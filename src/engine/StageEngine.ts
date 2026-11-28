@@ -644,6 +644,7 @@ export class StageEngine {
   private measureRigRevision = 0;
   private spotlight: SpotlightLease | null = null;
   private spotlightRay?: THREE.Raycaster;
+  private spotlightPointer?: THREE.Vector2;
   private lastMeasureTickMs = -Infinity;
   private measureOriginScratch = new THREE.Vector3();
   private measureDirScratch = new THREE.Vector3();
@@ -2477,8 +2478,10 @@ export class StageEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
     const ray = this.spotlightRay ??= new THREE.Raycaster();
+    const pointer = this.spotlightPointer ??= new THREE.Vector2();
+    pointer.set((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
     this.camera.updateMatrixWorld();
-    ray.setFromCamera({ x: (clientX - rect.left) / rect.width * 2 - 1, y: 1 - (clientY - rect.top) / rect.height * 2 }, this.camera);
+    ray.setFromCamera(pointer, this.camera);
     const { point } = castRayToScene(ray.ray.origin, ray.ray.direction, surfaces, this.camera.far, true);
     if (!point) return null;
     const previous = lease.pose.point;
