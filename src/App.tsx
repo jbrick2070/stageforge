@@ -161,7 +161,7 @@ import { calculateProductionEstimate, formatUSD } from './data/productionEstimat
 import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
 import { PreviewSpotlight } from './components/PreviewSpotlight';
-import { APC_PADS, APC_SCENES, apcActionAvailable, apcFaderValue, apcPadSelected, applyApcLook, resolveApcRig, type ApcAction } from './input/apc40Pack';
+import { APC_FADERS, APC_PADS, APC_SCENES, apcActionAvailable, apcFaderValue, apcPadSelected, applyApcLook, resolveApcRig, type ApcAction, type ApcFader } from './input/apc40Pack';
 import { useApc40 } from './input/useApc40';
 import {
   AudioMapConfig,
@@ -490,6 +490,9 @@ export const App: React.FC = () => {
   const apcModalRef = useRef(false);
   const [apcOpen, setApcOpen] = useState(false);
   const apcOpenRef = useRef(false);
+  // Levels held by the desk's channel stops, so a second press brings each one back. Never saved with the show.
+  const [apcStops, setApcStops] = useState<Partial<Record<ApcFader, number>>>({});
+  const apcStopsRef = useRef(apcStops);
   const spotlightRevoke = useRef<() => void>(() => {});
   const fenceApc = useCallback(() => {
     apcEpoch.current++;
@@ -3764,6 +3767,20 @@ export const App: React.FC = () => {
     if (!apcScope(epoch) || !apcAvailable(action)) return false;
     if (action.kind === 'blackout') {
       applyOperatorBlackout(true);
+    } else if (action.kind === 'stop') {
+      const level = apcFaderValue(showStateRef.current, action.fader, apcRig);
+      const held = apcStopsRef.current[action.fader];
+      const resume = held !== undefined && level === 0;
+      // A channel that is already out, and was not stopped from here, has nothing to stop.
+      if (!resume && level === 0) return true;
+      const move = { kind: 'fader', fader: action.fader, value: resume ? held : 0 } as const;
+      const next = { ...apcStopsRef.current };
+      if (resume) delete next[action.fader];
+      else next[action.fader] = level;
+      apcStopsRef.current = next;
+      setApcStops(next);
+      takeDesk();
+      setShowState(state => apcScope(epoch) && apcAvailable(move, state) ? applyApcLook(state, move) : state);
     } else if (action.kind === 'cue') {
       const cue = cuesRef.current.find(item => item.id === action.id);
       if (!cue) return false;
@@ -3782,9 +3799,27 @@ export const App: React.FC = () => {
   };
   const apcRenderEpoch = apcEpoch.current;
   const apcEligible = apcScope(apcRenderEpoch);
-  const apcFeedback = useMemo(() => apcRig.recognized
-    ? [...APC_PADS, ...APC_SCENES].map(pad => apcPadSelected(pad.action, showState, activeCueId) ? pad.selectedLed : pad.led)
-    : [], [apcRig.recognized, showState, activeCueId]);
+  const apcStopped = (fader: ApcFader) => apcStops[fader] !== undefined && apcFaderValue(showState, fader, apcRig) === 0;
+  // A stop ends when its channel comes back by any other route: a cue, a fader, the on-screen slider.
+  useEffect(() => {
+    const ended = (Object.keys(apcStops) as ApcFader[]).filter(fader => apcFaderValue(showState, fader, apcRig) !== 0);
+    if (!ended.length) return;
+    const next = { ...apcStops };
+    for (const fader of ended) delete next[fader];
+    apcStopsRef.current = next;
+    setApcStops(next);
+  }, [apcStops, showState, apcRig]);
+  // A different show starts with nothing stopped.
+  useEffect(() => {
+    if (!Object.keys(apcStopsRef.current).length) return;
+    apcStopsRef.current = {};
+    setApcStops({});
+  }, [apcSessionEpoch]);
+  const apcFeedback = useMemo(() => apcRig.recognized ? [
+    ...[...APC_PADS, ...APC_SCENES].map(pad => apcPadSelected(pad.action, showState, activeCueId) ? pad.selectedLed : pad.led),
+    // The eight Clip Stop lights: lit while that column's channel is stopped.
+    ...APC_FADERS.slice(0, 8).map(([fader]) => apcStops[fader] !== undefined && apcFaderValue(showState, fader, apcRig) === 0 ? 1 : 0),
+  ] : [], [apcRig, showState, activeCueId, apcStops]);
   const apcMidi = useApc40({
     open: apcOpen, eligible: apcEligible, epoch: apcRenderEpoch, feedback: apcFeedback, current: apcScope,
     read: fader => apcScope(apcEpoch.current) && apcAvailable({ kind: 'fader', fader, value: 0 })
@@ -4327,7 +4362,7 @@ export const App: React.FC = () => {
       <div ref={viewportRef} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing" />
       <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
       {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen}
-        look={showState} rig={apcRig} cueId={activeCueId} midi={apcMidi}
+        look={showState} rig={apcRig} cueId={activeCueId} midi={apcMidi} stopped={apcStopped}
         spotlight={<PreviewSpotlight engineRef={engineRef} stageRef={viewportRef} revokeRef={spotlightRevoke}
           rig={rig} allowed={apcEligible && !webglContextLost} current={() => apcScope(apcRenderEpoch)} />}
         available={action => apcEligible && apcAvailable(action)}

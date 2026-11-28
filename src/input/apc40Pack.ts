@@ -9,14 +9,17 @@ const rigAnchor = (group: { id: string; type: string }) =>
   (group.id === 'deep-house-beams' && group.type === 'beam') ||
   (group.id === 'deep-house-wash' && group.type === 'wash');
 
+// APC40 mkII pad colours come in fours: pale, full, dim, dimmest. A pad rests at the dim shade of its
+// colour and shows the full shade when it is the selected choice, so what is active reads at a glance.
+// (A paler shade for "selected" was tried first and looked like a fault on the real controller.)
 const colors = [
-  { name: 'Red', hex: '#ff243f', led: 5, selectedLed: 4 },
-  { name: 'Amber', hex: '#ff931a', led: 9, selectedLed: 8 },
-  { name: 'Yellow', hex: '#ffe644', led: 13, selectedLed: 12 },
-  { name: 'Green', hex: '#25ee75', led: 21, selectedLed: 20 },
-  { name: 'Cyan', hex: '#20e7f8', led: 37, selectedLed: 36 },
-  { name: 'Blue', hex: '#397aff', led: 41, selectedLed: 40 },
-  { name: 'Violet', hex: '#b15aff', led: 49, selectedLed: 48 },
+  { name: 'Red', hex: '#ff243f', led: 6, selectedLed: 5 },
+  { name: 'Amber', hex: '#ff931a', led: 10, selectedLed: 9 },
+  { name: 'Yellow', hex: '#ffe644', led: 14, selectedLed: 13 },
+  { name: 'Green', hex: '#25ee75', led: 22, selectedLed: 21 },
+  { name: 'Cyan', hex: '#20e7f8', led: 38, selectedLed: 37 },
+  { name: 'Blue', hex: '#397aff', led: 42, selectedLed: 41 },
+  { name: 'Violet', hex: '#b15aff', led: 50, selectedLed: 49 },
   { name: 'White', hex: '#ffffff', led: 2, selectedLed: 3 },
 ] as const;
 
@@ -74,7 +77,17 @@ export const APC_FADERS = [
   ['movementSpeed', 'Movement speed'], ['beamZoom', 'Beam width'], ['masterDimmer', 'Master dimmer'],
 ] as const;
 export type ApcFader = (typeof APC_FADERS)[number][0];
-export type ApcAction = ApcPatch | { kind: 'fader'; fader: ApcFader; value: number } | { kind: 'blackout' };
+/**
+ * The Clip Stop button under a column stops what that column's fader controls, and brings it back at the
+ * level it had when pressed again. Lift height and beam width have nothing to stop, and movement speed is
+ * left out because the heads still drift at speed zero: a stop there would not be one.
+ */
+export const APC_STOPS = [
+  ['beamIntensity', 'Stop beams'], ['washIntensity', 'Stop washes'], ['laser', 'Stop laser'],
+  ['wall', 'Stop wall'], ['haze', 'Stop haze'],
+] as const satisfies readonly (readonly [ApcFader, string])[];
+export type ApcAction = ApcPatch | { kind: 'fader'; fader: ApcFader; value: number } | { kind: 'stop'; fader: ApcFader }
+  | { kind: 'blackout' };
 
 export function resolveApcRig(rig: RigConfig) {
   const groups = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx];
@@ -113,6 +126,10 @@ export function apcActionAvailable(action: ApcAction, rig: ApcRig, state: ShowSt
   if (action.kind === 'blackout') return true;
   if (options.suspended) return false;
   if (action.kind === 'cue') return cues.some(cue => cue.id === action.id);
+  if (action.kind === 'stop') {
+    return APC_STOPS.some(([fader]) => fader === action.fader) &&
+      apcActionAvailable({ kind: 'fader', fader: action.fader, value: 0 }, rig, state, cues, options);
+  }
   if (action.kind === 'wall' || (action.kind === 'fader' && action.fader === 'wall')) return rig.wall && state.led.enabled;
   if (action.kind === 'laserColor' || (action.kind === 'fader' && action.fader === 'laser')) {
     return rig.rgb && state.laser.enabled && !options.laserClip && !Object.keys(state.laser.projectors ?? {}).length;
@@ -121,7 +138,7 @@ export function apcActionAvailable(action: ApcAction, rig: ApcRig, state: ShowSt
   return true;
 }
 
-export function applyApcLook(state: ShowState, action: Exclude<ApcAction, { kind: 'cue' | 'blackout' }>): ShowState {
+export function applyApcLook(state: ShowState, action: Exclude<ApcAction, { kind: 'cue' | 'blackout' | 'stop' }>): ShowState {
   switch (action.kind) {
     case 'lighting':
       return applyDeskPatch(state, { primaryColor: action.primary, accentColor: action.accent,

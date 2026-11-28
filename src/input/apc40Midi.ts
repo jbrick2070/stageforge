@@ -1,13 +1,38 @@
-import { APC_FADERS, APC_PADS, APC_SCENES, type ApcAction, type ApcFader } from './apc40Pack';
+import { APC_PADS, APC_SCENES, type ApcAction, type ApcFader } from './apc40Pack';
+import { APC40_PRESET, APC_CLIP_STOP_NOTE, compilePreset, reverseGridRows, type MidiDecoder } from './controllerPresets';
 
 // Akai APC40 Mk2 Communications Protocol v1.2, pages 5–9, 11, 14–20 and 30–35.
 export const APC_INQUIRY = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7];
 export const APC_MODE = [0xf0, 0x47, 0x7f, 0x29, 0x60, 0x00, 0x04, 0x42, 0x01, 0x00, 0x00, 0xf7];
+export const APC_READY = 'APC40 mkII ready';
+export const CONTROLLER_READY =
+  'Controller connected. It did not identify as an APC40 mkII, so it uses the APC40 note and fader numbers without pad lights.';
 const SCENE = 0x52;
-const STOP_ALL = 0x51;
+const CROSSFADER = 0x0f;
+/** Lights the desk drives: 40 pads, 5 scene buttons, then the 8 Clip Stop buttons. */
+const SCENE_LED = APC_PADS.length;
+const STOP_LED = SCENE_LED + APC_SCENES.length;
+export const APC_LED_COUNT = STOP_LED + 8;
+/** Time allowed for the selected ports to open. */
+const OPEN_MS = 2000;
+/** Time allowed for an APC40 mkII identity reply before the device is treated as another controller. */
+export const APC_IDENTIFY_MS = 700;
+/** Time allowed for an identified APC40 mkII to acknowledge the mode message before lights are sent anyway. */
 const HANDSHAKE_MS = 2000;
+/** After the mode message a real APC40 mkII reports where its faders are. Those positions seed pickup; they never move the desk. */
+const SETTLE_MS = 150;
 const LED_INTERVAL_MS = 30;
-const reverseGridRows = (index: number) => (4 - Math.floor(index / 8)) * 8 + index % 8;
+/** Stop All Clips has no light of its own, so the scene buttons flash amber when a blackout is latched from the controller. */
+export const APC_BLIP_MS = 320;
+const BLIP_COLOR = 9;
+/**
+ * Per-track buttons under the pad grid that keep whatever state they were left in: record arm, solo,
+ * activator, track select, clip stop and crossfade assign, on each of the eight track channels.
+ * They are switched off once on connect so only the lights the desk drives are lit.
+ */
+export const APC_UNUSED_LEDS: readonly number[][] = [0x30, 0x31, 0x32, 0x33, 0x34, 0x42]
+  .flatMap(note => Array.from({ length: 8 }, (_, channel) => [0x90 | channel, note, 0]));
+const now = () => performance.now();
 
 function sysex(bytes: ArrayLike<number>, size: number, prefix: number[]): boolean {
   if (bytes.length !== size || bytes[0] !== 0xf0 || bytes[size - 1] !== 0xf7) return false;
@@ -21,47 +46,46 @@ function sysex(bytes: ArrayLike<number>, size: number, prefix: number[]): boolea
 export const isApcIdentity = (bytes: ArrayLike<number>) =>
   sysex(bytes, 35, [0x7e, -1, 0x06, 0x02, 0x47, 0x29, 0x00, 0x19]);
 // The documented response declares 04 yet lists all nine fader bytes (17 bytes total).
+// A physical APC40 mkII (checked 2026-11-28) does not send it: see isApcControlDump.
 export const isApcIntroduction = (bytes: ArrayLike<number>) =>
   sysex(bytes, 17, [0x47, 0x7f, 0x29, 0x61, 0x00, 0x04]);
 
-type MidiIntent =
-  | { kind: 'note'; key: number; pressed: boolean; action: ApcAction }
-  | { kind: 'continuous'; fader: ApcFader; value: number };
+/** How the built-in APC40 mkII preset reads a message. A session can be given another preset's decoder. */
+export const decodeApcMidi: MidiDecoder = compilePreset(APC40_PRESET);
 
-export function decodeApcMidi(bytes: ArrayLike<number>): MidiIntent | null {
-  if (bytes.length !== 3) return null;
-  const [status, key, raw] = [bytes[0], bytes[1], bytes[2]];
-  if (![status, key, raw].every(Number.isInteger) || key < 0 || key > 0x7f || raw < 0 || raw > 0x7f) return null;
-  const channel = status & 0x0f;
-  if (status >= 0xb0 && status <= 0xbf) {
-    const index = key === 0x07 && channel < 8 ? channel : key === 0x0e && channel === 0 ? 8 : -1;
-    return index < 0 ? null : { kind: 'continuous', fader: APC_FADERS[index][0], value: raw / 127 };
-  }
-  if (status < 0x80 || status > 0x9f) return null;
-  // These global buttons ignore the MIDI channel per the device's inbound note table.
-  const action = (key < APC_PADS.length ? APC_PADS[reverseGridRows(key)].action : undefined) ?? APC_SCENES[key - SCENE]?.action ??
-    (key === STOP_ALL ? { kind: 'blackout' } as const : null);
-  return action ? { kind: 'note', key, pressed: status >= 0x90 && raw > 0, action } : null;
+/**
+ * What a physical APC40 mkII sends in answer to the mode message: the current position of each
+ * track fader (B0..B7 07 vv), the master (B0 0E vv) and the crossfader (B0 0F vv), as ordinary
+ * control changes. Any one of them shows the controller accepted the mode.
+ */
+export function isApcControlDump(bytes: ArrayLike<number>): boolean {
+  if (decodeApcMidi(bytes)?.kind === 'continuous') return true;
+  return bytes.length === 3 && bytes[0] === 0xb0 && bytes[1] === CROSSFADER && Number.isInteger(bytes[2]) && bytes[2] >= 0 && bytes[2] <= 0x7f;
 }
 
 export function apcLedMessage(index: number, color: number): number[] {
-  return [0x90, index < APC_PADS.length ? reverseGridRows(index) : SCENE + index - APC_PADS.length, color];
+  // Clip Stop lights are single-colour (0 off, 1 on) and live on each track's own channel.
+  if (index >= STOP_LED) return [0x90 | (index - STOP_LED), APC_CLIP_STOP_NOTE, color];
+  return [0x90, index < SCENE_LED ? reverseGridRows(index) : SCENE + index - SCENE_LED, color];
 }
 
 const matchingName = (port: MIDIPort) => {
   const name = port.name?.toLowerCase().replace(/[^a-z0-9]+/g, '') ?? '';
   return /^apc40(?:mkii|mk2)(?:midi\d*)?$/.test(name) ? name.replace('mk2', 'mkii') : '';
 };
+/** True when the port is named like an APC40 mkII. Used to list those ports first, never to refuse another controller. */
 export const isApcCandidate = (port: MIDIPort) => port.state === 'connected' && !!matchingName(port);
 
-export function selectApcPair(inputs: readonly MIDIInput[], outputs: readonly MIDIOutput[], inputId: string, outputId: string) {
+/**
+ * The ports the user chose. An input is required. An output is optional: without one the
+ * controller still plays the desk, it just cannot be identified or lit.
+ */
+export function selectMidiPair(inputs: readonly MIDIInput[], outputs: readonly MIDIOutput[], inputId: string, outputId: string) {
   const input = inputs.find(port => port.id === inputId && port.state === 'connected');
+  if (!input) return null;
+  if (!outputId) return { input, output: null };
   const output = outputs.find(port => port.id === outputId && port.state === 'connected');
-  const name = input && matchingName(input);
-  if (!input || !output || !name || matchingName(output) !== name ||
-      inputs.filter(port => port.state === 'connected' && matchingName(port) === name).length !== 1 ||
-      outputs.filter(port => port.state === 'connected' && matchingName(port) === name).length !== 1) return null;
-  return { input, output };
+  return output ? { input, output } : null;
 }
 
 type Pickup = { software: number; last: number; latched: boolean };
@@ -74,9 +98,16 @@ export function advanceApcPickup(previous: Pickup | undefined, software: number,
 }
 
 type ApcPhase = 'opening' | 'identifying' | 'initializing' | 'ready';
+export type ApcLinkState = 'connecting' | 'ready' | 'closed';
 type Binding = {
-  input: MIDIInput; output: MIDIOutput; epoch: number; phase: ApcPhase;
+  input: MIDIInput; output: MIDIOutput | null; epoch: number; phase: ApcPhase;
+  /** The device answered the identity inquiry as an APC40 mkII. Only then are mode and light messages sent to it. */
+  verified: boolean;
+  /** SysEx may be sent on this MIDI access. Without it the device cannot be identified. */
+  sysex: boolean;
+  settleUntil: number;
   listener: (event: MIDIMessageEvent) => void; timer?: ReturnType<typeof setTimeout>; ledTimer?: ReturnType<typeof setTimeout>;
+  blipTimer?: ReturnType<typeof setTimeout>;
   lastLeds: number[]; held: Set<number>; pickup: Map<ApcFader, { observed: Pickup; pending: number[] }>;
   claims: Map<MIDIPort, { opened: boolean }>;
 };
@@ -84,30 +115,34 @@ type Binding = {
 export class ApcMidiSession {
   private binding: Binding | null = null;
   private feedback: readonly number[] = [];
+  private decode: MidiDecoder = decodeApcMidi;
+  private learn: ((bytes: ArrayLike<number>) => void) | null = null;
   private readonly portWork = new WeakMap<MIDIPort, Promise<void>>();
 
   constructor(private readonly desk: {
     current: (epoch: number) => boolean;
     read: (fader: ApcFader) => number | null;
     send: (action: ApcAction, epoch: number) => boolean;
-    status: (status: string) => void;
+    status: (status: string, state: ApcLinkState) => void;
+    /** Every message received once the controller is connected, and whether the desk has a control for it. */
+    monitor?: (bytes: ArrayLike<number>, mapped: boolean) => void;
   }) {}
 
   get pair() { return this.binding; }
 
-  connect(input: MIDIInput, output: MIDIOutput, epoch: number) {
+  connect(input: MIDIInput, output: MIDIOutput | null, epoch: number, options: { sysex?: boolean } = {}) {
     this.disconnect();
     const binding: Binding = {
-      input, output, epoch, phase: 'opening',
+      input, output, epoch, phase: 'opening', verified: false, sysex: options.sysex !== false, settleUntil: 0,
       listener: event => this.onMessage(binding, event), lastLeds: [], held: new Set(), pickup: new Map(),
       claims: new Map(),
     };
     this.binding = binding;
     input.addEventListener('midimessage', binding.listener);
-    this.desk.status('Identifying the selected APC40 mkII…');
+    this.desk.status('Checking the selected controller…', 'connecting');
     binding.timer = setTimeout(() => {
-      if (this.binding === binding) this.disconnect('The selected pair did not complete APC40 mkII identification.');
-    }, HANDSHAKE_MS);
+      if (this.binding === binding) this.disconnect('The selected MIDI ports did not open in time.');
+    }, OPEN_MS);
     void this.open(binding);
   }
 
@@ -115,14 +150,20 @@ export class ApcMidiSession {
     try {
       await this.openPort(binding, binding.input);
       if (!this.current(binding)) return;
-      await this.openPort(binding, binding.output);
+      if (binding.output) await this.openPort(binding, binding.output);
     } catch {
-      if (this.binding === binding) this.disconnect('The selected APC40 mkII ports could not be opened.');
+      if (this.binding === binding) this.disconnect('The selected MIDI ports could not be opened.');
       return;
     }
     if (!this.current(binding)) return;
+    clearTimeout(binding.timer);
+    // Without an output, or without SysEx, the device cannot be asked what it is. Let it play the desk anyway.
+    if (!binding.output || !binding.sysex) { this.ready(binding, false); return; }
     binding.phase = 'identifying';
-    this.transmit(binding, APC_INQUIRY);
+    if (!this.transmit(binding, APC_INQUIRY)) return;
+    binding.timer = setTimeout(() => {
+      if (this.binding === binding && binding.phase === 'identifying') this.ready(binding, false);
+    }, APC_IDENTIFY_MS);
   }
 
   private queuePort(port: MIDIPort, work: () => Promise<void>): Promise<void> {
@@ -148,14 +189,38 @@ export class ApcMidiSession {
       binding.input.removeEventListener('midimessage', binding.listener);
       clearTimeout(binding.timer);
       clearTimeout(binding.ledTimer);
+      clearTimeout(binding.blipTimer);
       for (const [port, claim] of binding.claims) {
         void this.queuePort(port, async () => { if (claim.opened) await port.close(); }).catch(() => {});
       }
     }
-    if (status) this.desk.status(status);
+    if (status) this.desk.status(status, 'closed');
+  }
+
+  /** The bound device went away, or the desk it was bound to did. Rebinding is always an explicit Connect. */
+  lost() {
+    const binding = this.binding;
+    if (binding) this.disconnect((binding.verified ? 'APC40 mkII' : 'Controller') + ' disconnected. Select Connect to bind again.');
   }
 
   rearm() { this.binding?.pickup.clear(); }
+
+  /** Read incoming messages with this preset from now on. */
+  setDecoder(decode: MidiDecoder) {
+    this.decode = decode;
+    this.binding?.held.clear();
+    this.binding?.pickup.clear();
+  }
+
+  /**
+   * While a preset is being taught, every message goes to the teacher and nothing reaches the show,
+   * so pads and faders can be pressed freely. Pass null to play the desk again.
+   */
+  setLearn(learn: ((bytes: ArrayLike<number>) => void) | null) {
+    this.learn = learn;
+    this.binding?.held.clear();
+    this.binding?.pickup.clear();
+  }
 
   setFeedback(values: readonly number[]) {
     this.feedback = values;
@@ -164,53 +229,90 @@ export class ApcMidiSession {
 
   private current(binding: Binding): boolean {
     if (this.binding !== binding) return false;
-    if (binding.input.state !== 'connected' || binding.output.state !== 'connected' || !this.desk.current(binding.epoch)) {
-      this.disconnect('APC40 mkII disconnected. Select Connect to bind again.');
+    if (binding.input.state !== 'connected' || (binding.output && binding.output.state !== 'connected') || !this.desk.current(binding.epoch)) {
+      this.lost();
       return false;
     }
     return true;
   }
 
   private transmit(binding: Binding, bytes: number[]): boolean {
-    if (!this.current(binding)) return false;
+    if (!binding.output || !this.current(binding)) return false;
     try {
       binding.output.send(bytes);
       return true;
     } catch {
-      this.disconnect('The selected APC40 mkII output is unavailable.');
+      this.disconnect('The selected MIDI output is unavailable.');
       return false;
     }
+  }
+
+  private ready(binding: Binding, verified: boolean) {
+    clearTimeout(binding.timer);
+    binding.timer = undefined;
+    binding.phase = 'ready';
+    binding.verified = verified;
+    this.desk.status(verified ? APC_READY : CONTROLLER_READY, 'ready');
+    if (verified) {
+      for (const message of APC_UNUSED_LEDS) if (!this.transmit(binding, message)) return;
+      // Clip Stop was just switched off with the rest, so its lights are already known to be dark.
+      for (let i = STOP_LED; i < APC_LED_COUNT; i++) binding.lastLeds[i] = 0;
+    }
+    this.queueLeds(binding);
+  }
+
+  /** The device is an APC40 mkII: put it in the host-controlled mode and wait for it to answer. */
+  private identified(binding: Binding) {
+    clearTimeout(binding.timer);
+    binding.verified = true;
+    binding.phase = 'initializing';
+    if (!this.transmit(binding, APC_MODE)) return;
+    // An APC40 mkII that has identified itself is trusted even if the acknowledgement is lost.
+    binding.timer = setTimeout(() => {
+      if (this.binding === binding && binding.phase === 'initializing') this.ready(binding, true);
+    }, HANDSHAKE_MS);
   }
 
   private onMessage(binding: Binding, event: MIDIMessageEvent) {
     if (event.currentTarget !== binding.input || !event.data || !this.current(binding)) return;
     if (binding.phase === 'opening') return;
     if (binding.phase === 'identifying') {
-      if (!isApcIdentity(event.data)) return;
-      binding.phase = 'initializing';
-      this.transmit(binding, APC_MODE);
+      if (isApcIdentity(event.data)) this.identified(binding);
       return;
     }
     if (binding.phase === 'initializing') {
-      if (!isApcIntroduction(event.data)) return;
-      clearTimeout(binding.timer);
-      binding.phase = 'ready';
-      this.desk.status('APC40 mkII ready');
-      this.queueLeds(binding);
+      const introduced = isApcIntroduction(event.data);
+      if (!introduced && !isApcControlDump(event.data)) return;
+      this.ready(binding, true);
+      if (introduced) return;
+      binding.settleUntil = now() + SETTLE_MS;
+    } else if (!binding.verified && binding.output && binding.sysex && isApcIdentity(event.data)) {
+      // A slow APC40 mkII answered after it had been accepted as another controller.
+      this.identified(binding);
       return;
     }
-    const decoded = decodeApcMidi(event.data);
+    const decoded = this.decode(event.data);
+    this.desk.monitor?.(event.data, decoded !== null);
+    if (this.learn) { this.learn(event.data); return; }
     if (!decoded) return;
     if (decoded.kind === 'note') {
       if (!decoded.pressed) { binding.held.delete(decoded.key); return; }
       if (binding.held.has(decoded.key)) return;
       binding.held.add(decoded.key);
-      if (this.desk.send(decoded.action, binding.epoch)) binding.pickup.clear();
+      if (this.desk.send(decoded.action, binding.epoch)) {
+        binding.pickup.clear();
+        if (decoded.action.kind === 'blackout') this.blip(binding);
+      }
       return;
     }
     const { fader, value } = decoded;
     const software = this.desk.read(fader);
     if (software === null) { binding.pickup.delete(fader); return; }
+    if (now() < binding.settleUntil) {
+      // The controller reporting where a fader is, not a hand moving it.
+      binding.pickup.set(fader, { observed: advanceApcPickup(undefined, software, value), pending: [] });
+      return;
+    }
     const previous = binding.pickup.get(fader);
     const echo = previous?.pending.lastIndexOf(software) ?? -1;
     const unchanged = previous?.observed.software === software;
@@ -224,12 +326,27 @@ export class ApcMidiSession {
     binding.pickup.set(fader, { observed, pending });
   }
 
+  /** Flash the five scene buttons amber, then let the normal feedback put their colours back. */
+  private blip(binding: Binding) {
+    if (!binding.verified || binding.phase !== 'ready') return;
+    for (let i = SCENE_LED; i < STOP_LED; i++) {
+      if (!this.transmit(binding, apcLedMessage(i, BLIP_COLOR))) return;
+      binding.lastLeds[i] = BLIP_COLOR;
+    }
+    clearTimeout(binding.blipTimer);
+    binding.blipTimer = setTimeout(() => {
+      binding.blipTimer = undefined;
+      if (this.binding === binding) this.queueLeds(binding);
+    }, APC_BLIP_MS);
+  }
+
   private queueLeds(binding: Binding) {
-    if (binding.ledTimer !== undefined) return;
+    // Pad lights are note-on messages. They are only ever sent to a device that identified as an APC40 mkII.
+    if (!binding.verified || binding.ledTimer !== undefined) return;
     binding.ledTimer = setTimeout(() => {
       binding.ledTimer = undefined;
-      if (!this.current(binding)) return;
-      const count = Math.min(this.feedback.length, APC_PADS.length + APC_SCENES.length);
+      if (!this.current(binding) || binding.blipTimer !== undefined) return;
+      const count = Math.min(this.feedback.length, APC_LED_COUNT);
       for (let i = 0; i < count; i++) {
         const color = this.feedback[i];
         if (binding.lastLeds[i] === color) continue;

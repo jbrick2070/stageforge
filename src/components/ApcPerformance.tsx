@@ -1,12 +1,12 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  APC_FADERS, APC_ROWS, APC_SCENES, apcFaderValue, apcPadSelected,
-  type ApcAction, type ApcRig,
+  APC_FADERS, APC_ROWS, APC_SCENES, APC_STOPS, apcFaderValue, apcPadSelected,
+  type ApcAction, type ApcFader, type ApcRig,
 } from '../input/apc40Pack';
 import type { useApc40 } from '../input/useApc40';
 import type { ShowState } from '../types/show';
 
-export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, spotlight }: {
+export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, stopped, spotlight }: {
   open: boolean;
   toggle: () => void;
   look: ShowState;
@@ -15,6 +15,8 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   available: (action: ApcAction) => boolean;
   send: (action: ApcAction) => void;
   midi: ReturnType<typeof useApc40>;
+  /** Whether a column's channel is currently held out by its stop button. */
+  stopped: (fader: ApcFader) => boolean;
   spotlight?: ReactNode;
 }) {
   const [input, setInput] = useState('');
@@ -65,6 +67,17 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
             <span>Latch blackout</span>
           </button>
         </div>
+        <div className="apc-stops" role="group" aria-label="Channel stops">
+          <h3>Channel stops</h3>
+          {APC_FADERS.slice(0, 8).map(([fader]) => {
+            const stop = APC_STOPS.find(([name]) => name === fader);
+            // Lift, movement speed and beam width have nothing to stop; the column stays empty, and dark on the controller.
+            if (!stop) return <span key={fader} aria-hidden="true" />;
+            const action = { kind: 'stop', fader } as const;
+            return <button type="button" key={fader} className="transport-btn" aria-pressed={stopped(fader)}
+              disabled={!available(action)} onClick={() => send(action)}>{stop[1]}</button>;
+          })}
+        </div>
         <div className="apc-faders" role="group" aria-label="Performance faders">
           {APC_FADERS.map(([fader, label]) => {
             const value = apcFaderValue(look, fader, rig);
@@ -79,23 +92,36 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
         </div>
         {spotlight}
         <details className="apc-midi">
-          <summary>APC40 mkII MIDI connection</summary>
+          <summary>MIDI controller connection</summary>
           <p role="status">{midi.status}</p>
-          <p>USB and controller LEDs have been checked with protocol mocks. A physical device check is pending.</p>
+          <p>Built for the Akai APC40 mkII, which also gets pad lights. Any other MIDI controller can be tried: it connects
+            without lights and uses the APC40 mkII’s note and fader numbers.</p>
           {!midi.ports ? <button type="button" className="transport-btn" disabled={blocked || midi.requesting} onClick={() => void midi.enable()}>
             {midi.requesting ? 'Requesting MIDI…' : 'Enable MIDI access'}
           </button> : <div>
-            <label>MIDI input<select aria-label="APC40 MIDI input" value={input} onChange={event => { midi.disconnect(); setInput(event.target.value); }}>
+            <label>MIDI input<select aria-label="Controller MIDI input" value={input} onChange={event => {
+              const id = event.target.value;
+              if (midi.connected) midi.disconnect();
+              setInput(id);
+              // A controller's own output usually carries the same name. Offer it, and leave the choice open.
+              const name = midi.ports?.inputs.find(port => port.id === id)?.name;
+              const twins = name ? midi.ports?.outputs.filter(port => port.name === name) ?? [] : [];
+              if (twins.length === 1) setOutput(twins[0].id);
+            }}>
               <option value="">Select input</option>
               {midi.ports.inputs.map(port => <option key={port.id} value={port.id}>{port.name}</option>)}
             </select></label>
-            <label>MIDI output<select aria-label="APC40 MIDI output" value={output} onChange={event => { midi.disconnect(); setOutput(event.target.value); }}>
-              <option value="">Select output</option>
+            <label>MIDI output<select aria-label="Controller MIDI output" value={output} onChange={event => {
+              if (midi.connected) midi.disconnect();
+              setOutput(event.target.value);
+            }}>
+              <option value="">No output (no pad lights)</option>
               {midi.ports.outputs.map(port => <option key={port.id} value={port.id}>{port.name}</option>)}
             </select></label>
-            {midi.connected ? <button type="button" className="transport-btn" onClick={midi.disconnect}>Disconnect APC40 mkII</button>
-              : <button type="button" className="transport-btn" disabled={blocked || !input || !output} onClick={() => midi.connect(input, output)}>Connect APC40 mkII</button>}
+            {midi.connected ? <button type="button" className="transport-btn" onClick={midi.disconnect}>Disconnect controller</button>
+              : <button type="button" className="transport-btn" disabled={blocked || !input} onClick={() => midi.connect(input, output)}>Connect controller</button>}
           </div>}
+          {midi.lastMessage && <p className="apc-midi-monitor">Last message: <code>{midi.lastMessage}</code></p>}
         </details>
       </div>}
     </aside>

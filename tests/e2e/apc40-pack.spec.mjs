@@ -19,10 +19,10 @@ async function openExample(page) {
 }
 
 async function openPorts(page) {
-  await panel(page).getByText('APC40 mkII MIDI connection', { exact: true }).click();
+  await panel(page).getByText('MIDI controller connection', { exact: true }).click();
   await button(panel(page), 'Enable MIDI access').click();
-  await panel(page).getByRole('combobox', { name: 'APC40 MIDI input' }).selectOption('in-a');
-  await panel(page).getByRole('combobox', { name: 'APC40 MIDI output' }).selectOption('out-a');
+  await panel(page).getByRole('combobox', { name: 'Controller MIDI input' }).selectOption('in-a');
+  await panel(page).getByRole('combobox', { name: 'Controller MIDI output' }).selectOption('out-a');
 }
 
 async function expectControllerGeometry(page, desk) {
@@ -33,7 +33,7 @@ async function expectControllerGeometry(page, desk) {
     });
     return {
       pads: bounds('.apc-row button'), scenes: bounds('.apc-scenes button'),
-      faders: bounds('.apc-faders input'), stop: bounds('.apc-stop')[0],
+      faders: bounds('.apc-faders input'), stop: bounds('.apc-stop')[0], stops: bounds('.apc-stops button'),
       labelsFit: Array.from(root.querySelectorAll('.apc-faders label span'), element => {
         const text = element.getBoundingClientRect();
         const slot = element.parentElement.getBoundingClientRect();
@@ -62,12 +62,22 @@ async function expectControllerGeometry(page, desk) {
   expect(geometry.stop.y).toBeGreaterThan(geometry.scenes[4].y);
   expect(Math.abs(geometry.faders[8].x - geometry.scenes[4].x)).toBeLessThan(2);
   expect(geometry.faders.every(fader => fader.height > fader.width && fader.y > geometry.stop.y)).toBe(true);
+  // The five channel stops sit under the pad grid, each above the fader it stops.
+  expect(geometry.stops).toHaveLength(5);
+  for (const [column, stop] of geometry.stops.entries()) {
+    expect(Math.abs(stop.x - geometry.faders[column].x)).toBeLessThan(2);
+    expect(stop.y).toBeGreaterThan(geometry.pads[32 + column].y);
+    expect(stop.y).toBeLessThan(geometry.faders[column].y);
+  }
   await button(desk, 'Cue looks White Room').focus();
   await page.keyboard.press('Tab');
   await expect(button(desk.getByRole('group', { name: 'Scene buttons' }), 'Intro')).toBeFocused();
   await button(desk.getByRole('group', { name: 'Scene buttons' }), 'Close').focus();
   await page.keyboard.press('Tab');
   await expect(button(desk, 'Latch blackout')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(button(desk, 'Stop beams')).toBeFocused();
+  await button(desk, 'Stop haze').focus();
   await page.keyboard.press('Tab');
   await expect(fader(page, 'Beam level')).toBeFocused();
 }
@@ -200,10 +210,10 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await openExample(page);
   expect(await page.evaluate(() => window.apcTest.calls)).toEqual([]);
   await openPorts(page);
-  await button(panel(page), 'Connect APC40 mkII').click();
+  await button(panel(page), 'Connect controller').click();
   await expect(panel(page).getByText('APC40 mkII ready', { exact: true })).toBeVisible();
   const midiCalls = () => page.evaluate(() => window.apcTest.calls);
-  await expect.poll(async () => (await midiCalls()).filter(([type]) => type === 'send').length).toBe(47);
+  await expect.poll(async () => (await midiCalls()).filter(([type]) => type === 'send').length).toBe(95);
   const beforeLayout = await midiCalls();
   const layout = button(panel(page), 'Compact view');
   await layout.click();
@@ -229,10 +239,42 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await fader(page, 'Beam level').press('End');
   await emit(page, [0xb0, 7, 40]);
   await expect.poll(async () => (await look(page)).beamIntensity).toBe(1);
+  // Clip Stop under column 3 stops the laser and lights; a second press brings the level back.
+  const laserLevel = fader(page, 'Virtual laser level');
+  const stopLaser = button(panel(page), 'Stop laser');
+  const laserBefore = await laserLevel.inputValue();
+  expect(Number(laserBefore)).toBeGreaterThan(0);
+  await emit(page, [0x92, 0x34, 127]);
+  await expect(laserLevel).toHaveValue('0');
+  await expect(stopLaser).toHaveAttribute('aria-pressed', 'true');
+  await page.clock.runFor(70);
+  await expect.poll(async () => (await midiCalls()).at(-1)).toEqual(['send', 'out-a', [0x92, 0x34, 1]]);
+  await emit(page, [0x82, 0x34, 0]);
+  await emit(page, [0x92, 0x34, 127]);
+  await expect(laserLevel).toHaveValue(laserBefore);
+  await expect(stopLaser).toHaveAttribute('aria-pressed', 'false');
+  await page.clock.runFor(70);
+  await expect.poll(async () => (await midiCalls()).at(-1)).toEqual(['send', 'out-a', [0x92, 0x34, 0]]);
+  await emit(page, [0x82, 0x34, 0]);
+  // Clip Stop 6 has nothing to stop.
+  const quiet = await midiCalls();
+  await emit(page, [0x95, 0x34, 127]);
+  await emit(page, [0x85, 0x34, 0]);
+  await page.clock.runFor(70);
+  expect(await midiCalls()).toEqual(quiet);
+  // On screen: stop the beams, then raise the fader. The stop ends by itself.
+  const stopBeams = button(panel(page), 'Stop beams');
+  await stopBeams.click();
+  await expect(fader(page, 'Beam level')).toHaveValue('0');
+  await expect(stopBeams).toHaveAttribute('aria-pressed', 'true');
+  await fader(page, 'Beam level').press('End');
+  await expect(stopBeams).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(async () => (await look(page)).beamIntensity).toBe(1);
   await button(page, 'Show control').click();
   await page.getByTestId('clock-mode-chase').click();
   await button(page.getByRole('complementary', { name: 'Show control', exact: true }), 'Close show control').press('Enter');
   await expect(fader(page, 'Master dimmer')).toBeDisabled();
+  await expect(button(panel(page), 'Stop beams')).toBeDisabled();
   await expect(button(panel(page), 'Latch blackout')).toBeEnabled();
   const before = await look(page);
   await emit(page, [0xb0, 14, 114]);
@@ -272,7 +314,8 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   expect((await look(page)).operatorBlackout).toBe(false);
   expect(await page.evaluate(() => window.apcTest.priorSync.events)).toBe(1);
   const traffic = await page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send'));
-  expect(traffic.every(([, port, bytes]) => port === 'out-a' && (bytes[0] === 0x90 || bytes[0] === 0xf0))).toBe(true);
+  // Only notes (pad, scene and track lights) and SysEx are ever written, and only to the bound output.
+  expect(traffic.every(([, port, bytes]) => port === 'out-a' && ((bytes[0] & 0xf0) === 0x90 || bytes[0] === 0xf0))).toBe(true);
 });
 
 test('APC40 drops a pending identity on a mixed U1 show and Viewer entry and leaves the pack unavailable', async ({ page }) => {
@@ -281,7 +324,7 @@ test('APC40 drops a pending identity on a mixed U1 show and Viewer entry and lea
   await openExample(page);
   await page.evaluate(() => { window.apcTest.deferIdentity = true; });
   await openPorts(page);
-  await button(panel(page), 'Connect APC40 mkII').click();
+  await button(panel(page), 'Connect controller').click();
   await expect.poll(() => page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send').length)).toBe(1);
   await button(page, 'Show files').click();
   const show = JSON.parse(await readFile(sourceShow, 'utf8'));
@@ -299,4 +342,78 @@ test('APC40 drops a pending identity on a mixed U1 show and Viewer entry and lea
   await files(page).getByLabel('Open show in viewer').setInputFiles(payload);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.viewerMode())).toBe(true);
   await expect(panel(page)).toHaveCount(0);
+});
+
+const sends = page => page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send'));
+async function enableMidi(page) {
+  await panel(page).getByText('MIDI controller connection', { exact: true }).click();
+  await button(panel(page), 'Enable MIDI access').click();
+}
+
+test('another MIDI controller connects unidentified, plays the desk and is never sent pad lights or a mode message', async ({ page }) => {
+  await page.addInitScript(installApcMidiMock);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/?probe');
+  await openExample(page);
+  await enableMidi(page);
+  const input = panel(page).getByRole('combobox', { name: 'Controller MIDI input' });
+  const output = panel(page).getByRole('combobox', { name: 'Controller MIDI output' });
+  // Every connected port is offered, APC40 mkII ports first.
+  await expect(input.locator('option')).toHaveText(['Select input', 'APC40 mkII', 'Unrelated controller']);
+  await input.selectOption('in-other');
+  await expect(output).toHaveValue('out-other');
+  await button(panel(page), 'Connect controller').click();
+  await expect(panel(page).getByText(/did not identify as an APC40 mkII/)).toBeVisible();
+  const inquiry = [['send', 'out-other', [0xf0, 0x7e, 0x7f, 6, 1, 0xf7]]];
+  expect(await sends(page)).toEqual(inquiry);
+  await emit(page, [0x90, 32, 127], 'in-other');
+  await expect(button(panel(page), 'Lighting color Red')).toHaveAttribute('aria-pressed', 'true');
+  await emit(page, [0x90, 100, 127], 'in-other');
+  await expect(panel(page).getByText(/note 100 on, channel 1 · not used by the desk/)).toBeVisible();
+  await emit(page, [0x90, 0x51, 127], 'in-other');
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(true);
+  await button(page, 'Operator blackout hold').press('Enter');
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(false);
+  // A second device appearing does not unbind the one in use.
+  await page.evaluate(() => window.apcTest.addDuplicate());
+  await expect(panel(page).getByText(/did not identify as an APC40 mkII/)).toBeVisible();
+  await emit(page, [0x90, 33, 127], 'in-other');
+  await expect(button(panel(page), 'Lighting color Amber')).toHaveAttribute('aria-pressed', 'true');
+  expect(await sends(page)).toEqual(inquiry);
+
+  // Input only: nothing at all is written to any device.
+  await button(panel(page), 'Disconnect controller').click();
+  await output.selectOption('');
+  await page.evaluate(() => { window.apcTest.calls.length = 0; });
+  await button(panel(page), 'Connect controller').click();
+  await expect(panel(page).getByText(/did not identify as an APC40 mkII/)).toBeVisible();
+  await emit(page, [0x90, 34, 127], 'in-other');
+  await expect(button(panel(page), 'Lighting color Yellow')).toHaveAttribute('aria-pressed', 'true');
+  expect(await sends(page)).toEqual([]);
+  const wire = await page.evaluate(() => window.stageforgeProbe.physicalDmxSnapshot());
+  expect([...wire.u1, ...wire.u2].every(byte => byte === 0)).toBe(true);
+});
+
+test('MIDI without SysEx still connects a controller, and the documented APC40 reply is still accepted', async ({ page }) => {
+  await page.addInitScript(installApcMidiMock);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/?probe');
+  await openExample(page);
+  await page.evaluate(() => { window.apcTest.denySysex = true; });
+  await openPorts(page);
+  await expect(panel(page).getByText(/SysEx is off/)).toBeVisible();
+  await button(panel(page), 'Connect controller').click();
+  await expect(panel(page).getByText(/did not identify as an APC40 mkII/)).toBeVisible();
+  await emit(page, [0x90, 32, 127]);
+  await expect(button(panel(page), 'Lighting color Red')).toHaveAttribute('aria-pressed', 'true');
+  expect(await sends(page)).toEqual([]);
+  expect(await page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'access'))).toEqual([['access', true], ['access', false]]);
+
+  await page.reload();
+  await openExample(page);
+  await page.evaluate(() => { window.apcTest.documentedIntroduction = true; });
+  await openPorts(page);
+  await button(panel(page), 'Connect controller').click();
+  await expect(panel(page).getByText('APC40 mkII ready', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await sends(page)).length).toBe(95);
 });

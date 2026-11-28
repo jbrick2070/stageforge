@@ -11,16 +11,18 @@ const compiler = await createServer({
 after(() => compiler.close());
 const { parseShowFile, makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const {
-  APC_CUE_IDS, APC_FADERS, APC_LIFT_ID, APC_PADS, APC_ROWS, APC_SCENES,
+  APC_CUE_IDS, APC_FADERS, APC_LIFT_ID, APC_PADS, APC_ROWS, APC_SCENES, APC_STOPS,
   apcActionAvailable, apcFaderValue, apcPadSelected, applyApcLook, resolveApcRig,
 } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
 const {
-  APC_INQUIRY, APC_MODE, ApcMidiSession, advanceApcPickup, apcLedMessage,
-  decodeApcMidi, isApcIdentity, isApcIntroduction, selectApcPair,
+  APC_BLIP_MS, APC_IDENTIFY_MS, APC_INQUIRY, APC_LED_COUNT, APC_MODE, APC_READY, APC_UNUSED_LEDS, CONTROLLER_READY, ApcMidiSession, advanceApcPickup,
+  apcLedMessage, decodeApcMidi, isApcControlDump, isApcIdentity, isApcIntroduction, selectMidiPair,
 } = await compiler.ssrLoadModule('/src/input/apc40Midi.ts');
 const bundled = await readFile(new URL('../public/examples/deep-house.stageforge.show.json', import.meta.url), 'utf8');
 const identity = [0xf0, 0x7e, 0, 6, 2, 0x47, 0x29, 0, 0x19, ...Array(25).fill(0), 0xf7];
 const introduced = [0xf0, 0x47, 0x7f, 0x29, 0x61, 0, 4, ...Array(9).fill(0), 0xf7];
+// A physical APC40 mkII's answer to the mode message, captured 2026-11-28: fader positions, not SysEx.
+const faderReport = [[0xb0, 7, 0], ...[1, 2, 3, 4, 5, 6, 7].map(channel => [0xb0 + channel, 7, 127]), [0xb0, 14, 127], [0xb0, 15, 0]];
 const active = { suspended: false, motorDrop: false, laserClip: false };
 
 test('APC40 authoring round trips the complete U3 rehearsal and rejects a mixed, conflicting or arbitrary rig', () => {
@@ -29,6 +31,9 @@ test('APC40 authoring round trips the complete U3 rehearsal and rejects a mixed,
   assert.equal(APC_FADERS.length, 9);
   assert.deepEqual(show.cues.map(cue => cue.id), APC_CUE_IDS);
   assert.deepEqual(APC_SCENES.map(scene => scene.name), ['Intro', 'Groove', 'Build', 'Peak', 'Close']);
+  // Every pad rests one step dimmer than the shade it shows when selected (white: grey, then white).
+  assert.equal(APC_PADS.every(pad => pad.led === (pad.selectedLed === 3 ? 2 : pad.selectedLed + 1)), true);
+  assert.deepEqual(APC_ROWS[0].pads.map(pad => pad.selectedLed), [5, 9, 13, 21, 37, 41, 49, 3]);
   const rig = resolveApcRig(show.rig);
   assert.equal(rig.eligible, true);
   assert.equal(rig.rgb, true);
@@ -137,8 +142,12 @@ test('APC40 selected-port handshake is ordered, scoped and deduped and sends onl
   const input = fakePort('A', calls);
   const output = fakePort('out-A', calls);
   const other = fakePort('B', calls);
-  assert.equal(selectApcPair([input, other], [output], 'A', 'out-A'), null);
-  assert.deepEqual(selectApcPair([input], [output], 'A', 'out-A'), { input, output });
+  // A second device with the same name never blocks the ports the user picked, and the output is optional.
+  assert.deepEqual(selectMidiPair([input, other], [output], 'A', 'out-A'), { input, output });
+  assert.deepEqual(selectMidiPair([input], [output], 'A', ''), { input, output: null });
+  assert.equal(selectMidiPair([input], [output], 'missing', 'out-A'), null);
+  assert.equal(selectMidiPair([input], [output], 'A', 'missing'), null);
+  assert.equal(selectMidiPair([Object.assign(fakePort('gone', []), { state: 'disconnected' })], [output], 'gone', ''), null);
   let liveEpoch = 1;
   let software = 0.5;
   let mirrorLag = false;
@@ -163,14 +172,17 @@ test('APC40 selected-port handshake is ordered, scoped and deduped and sends onl
   input.emit([0x90, 32, 127]);
   assert.equal(actions.length, 0);
   input.emit(introduced);
+  // Unused track lights are switched off first, in the same turn; pad lights follow.
+  assert.deepEqual(calls.slice(4).map(([, , bytes]) => bytes), APC_UNUSED_LEDS);
+  assert.equal(APC_UNUSED_LEDS.length, 48);
   await wait(45);
-  assert.equal(calls.length, 49);
+  assert.equal(calls.length, 97);
   const change = Array(45).fill(37).with(0, 4);
   session.setFeedback(change);
   session.setFeedback(change);
   await wait(45);
   assert.deepEqual(calls.at(-1), ['send', 'out-A', [0x90, 32, 4]]);
-  assert.equal(calls.length, 50);
+  assert.equal(calls.length, 98);
   input.emit([0x90, 32, 127]);
   input.emit([0x90, 32, 127]);
   input.emit([0x90, 32, 0]);
@@ -200,7 +212,7 @@ test('APC40 selected-port handshake is ordered, scoped and deduped and sends onl
   input.emit([0x90, 0x51, 127]);
   await wait(45);
   assert.equal(actions.length, 8);
-  assert.equal(calls.filter(([type]) => type === 'send').length, 48);
+  assert.equal(calls.filter(([type]) => type === 'send').length, 96);
   assert.deepEqual(calls.slice(-2), [['close', 'A'], ['close', 'out-A']]);
 });
 
@@ -227,4 +239,157 @@ test('APC40 canceled async opens are drained before a same-port rebind while bor
   await turn();
   assert.deepEqual(calls.at(-1), ['close', 'A']);
   assert.equal(calls.some(([type, id]) => type === 'close' && id === output.id), false);
+});
+
+function deskSession(t, software = {}) {
+  const calls = [], statuses = [], actions = [], seen = [];
+  const session = new ApcMidiSession({
+    current: () => true, read: fader => software[fader] ?? 0.5,
+    status: (message, state) => statuses.push([message, state]),
+    monitor: (bytes, mapped) => seen.push([Array.from(bytes), mapped]),
+    send(action) { actions.push(action); if (action.kind === 'fader') software[action.fader] = action.value; return true; },
+  });
+  t.after(() => session.disconnect());
+  const sends = () => calls.filter(([type]) => type === 'send');
+  return { calls, statuses, actions, seen, session, sends, input: fakePort('A', calls), output: fakePort('out-A', calls) };
+}
+
+test('a physical APC40 mkII finishes the handshake with its fader report, which seeds pickup and never moves the desk', async t => {
+  assert.equal(faderReport.every(isApcControlDump), true);
+  for (const other of [[0x90, 32, 127], [0xb0, 16, 5], [0xf8], introduced]) assert.equal(isApcControlDump(other), false);
+  // Fader 1 already sits where the desk is; fader 2 (wash) is above it.
+  const { calls, statuses, actions, session, sends, input, output } = deskSession(t, { beamIntensity: 0, washIntensity: 0.5 });
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, output, 1);
+  await turn();
+  input.emit(identity);
+  assert.deepEqual(calls.at(-1), ['send', 'out-A', APC_MODE]);
+  for (const message of faderReport) input.emit(message);
+  assert.deepEqual(statuses.at(-1), [APC_READY, 'ready']);
+  assert.equal(actions.length, 0, 'the report says where the faders are; it is not a hand moving them');
+  await wait(200);
+  assert.equal(sends().length, 95, 'identity inquiry, mode, 48 unused lights off, then 45 pad and scene lights');
+  input.emit([0xb1, 7, 100]);
+  assert.equal(actions.length, 0, 'a fader above the desk value has to cross it first');
+  input.emit([0xb1, 7, 50]);
+  assert.deepEqual(actions.at(-1), { kind: 'fader', fader: 'washIntensity', value: 50 / 127 });
+  input.emit([0xb0, 7, 30]);
+  assert.deepEqual(actions.at(-1), { kind: 'fader', fader: 'beamIntensity', value: 30 / 127 }, 'a fader already at the desk value takes over at once');
+  input.emit([0x90, 32, 127]);
+  assert.deepEqual(actions.at(-1), APC_ROWS[0].pads[0].action);
+});
+
+test('another controller that never identifies is accepted, plays the desk and is never sent lights or a mode message', async t => {
+  const { statuses, actions, seen, session, sends, calls, input, output } = deskSession(t);
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, output, 1);
+  await turn();
+  assert.equal(statuses.at(-1)[1], 'connecting');
+  input.emit([0x90, 32, 127]);
+  input.emit([0x90, 32, 0]);
+  assert.equal(actions.length, 0, 'nothing is acted on while the device is still being identified');
+  await wait(APC_IDENTIFY_MS + 80);
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  input.emit([0x90, 32, 127]);
+  assert.deepEqual(actions, [APC_ROWS[0].pads[0].action]);
+  input.emit([0x90, 100, 127]);
+  assert.deepEqual(seen.slice(-2), [[[0x90, 32, 127], true], [[0x90, 100, 127], false]]);
+  input.emit([0x90, 0x51, 127]);
+  assert.deepEqual(actions.at(-1), { kind: 'blackout' });
+  session.setFeedback(Array(45).fill(4));
+  await wait(APC_BLIP_MS + 80);
+  assert.deepEqual(sends(), [['send', 'out-A', APC_INQUIRY]], 'no lights, no flash and no mode message for an unidentified device');
+  // An APC40 mkII that was slow to answer is still recognised afterwards.
+  input.emit(identity);
+  assert.deepEqual(calls.at(-1), ['send', 'out-A', APC_MODE]);
+  input.emit(introduced);
+  assert.deepEqual(statuses.at(-1), [APC_READY, 'ready']);
+  await wait(45);
+  assert.equal(sends().length, 95);
+});
+
+test('a controller with no output, or without SysEx, connects at once and nothing is ever sent to it', async t => {
+  const { statuses, actions, session, sends, calls, input, output } = deskSession(t);
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, null, 1);
+  await turn();
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  assert.deepEqual(calls, [['open', 'A']]);
+  input.emit([0xb0, 7, 64]);
+  assert.deepEqual(actions, [{ kind: 'fader', fader: 'beamIntensity', value: 64 / 127 }]);
+  session.disconnect();
+  await turn();
+  session.connect(input, output, 2, { sysex: false });
+  await turn();
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  input.emit(identity);
+  input.emit([0x90, 0x51, 127]);
+  await wait(APC_BLIP_MS + 80);
+  assert.deepEqual(sends(), [], 'without SysEx the device cannot be identified, so it is never written to');
+  assert.deepEqual(actions.at(-1), { kind: 'blackout' });
+});
+
+test('Stop All Clips flashes the APC40 mkII scene buttons amber and then restores their colours', async t => {
+  const { actions, session, sends, input, output } = deskSession(t);
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, output, 1);
+  await turn();
+  input.emit(identity);
+  input.emit(introduced);
+  await wait(45);
+  assert.equal(sends().length, 95);
+  input.emit([0x90, 0x51, 127]);
+  assert.deepEqual(actions, [{ kind: 'blackout' }]);
+  assert.deepEqual(sends().slice(95).map(([, , bytes]) => bytes), [0x52, 0x53, 0x54, 0x55, 0x56].map(note => [0x90, note, 9]));
+  // A pad lit during the flash waits for it to finish.
+  session.setFeedback(Array(45).fill(37).with(0, 4));
+  await wait(45);
+  assert.equal(sends().length, 100);
+  await wait(APC_BLIP_MS + 60);
+  assert.deepEqual(sends().slice(100).map(([, , bytes]) => bytes),
+    [[0x90, 32, 4], ...[0x52, 0x53, 0x54, 0x55, 0x56].map(note => [0x90, note, 37])]);
+});
+
+test('Clip Stop buttons stop the channel in their column and light while it is stopped', async t => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  assert.deepEqual(APC_STOPS.map(([fader]) => fader), ['beamIntensity', 'washIntensity', 'laser', 'wall', 'haze']);
+  // Clip Stop is one note on each track's own channel; columns 6 to 8 have nothing to stop.
+  assert.deepEqual(decodeApcMidi([0x90, 0x34, 127]).action, { kind: 'stop', fader: 'beamIntensity' });
+  assert.deepEqual(decodeApcMidi([0x94, 0x34, 127]).action, { kind: 'stop', fader: 'haze' });
+  assert.notEqual(decodeApcMidi([0x90, 0x34, 127]).key, decodeApcMidi([0x91, 0x34, 127]).key);
+  for (const unused of [5, 6, 7, 8]) assert.equal(decodeApcMidi([0x90 | unused, 0x34, 127]), null);
+  assert.equal(APC_LED_COUNT, 53);
+  assert.deepEqual(apcLedMessage(45, 1), [0x90, 0x34, 1]);
+  assert.deepEqual(apcLedMessage(49, 1), [0x94, 0x34, 1]);
+  // A stop is available exactly when its fader is, and only for a column that has one.
+  const stop = fader => ({ kind: 'stop', fader });
+  assert.equal(apcActionAvailable(stop('laser'), rig, show.look, show.cues, active), true);
+  assert.equal(apcActionAvailable(stop('laser'), rig, show.look, show.cues, { ...active, laserClip: true }), false);
+  assert.equal(apcActionAvailable(stop('beamIntensity'), rig, show.look, show.cues, { ...active, suspended: true }), false);
+  for (const none of ['lift', 'movementSpeed', 'beamZoom', 'masterDimmer']) {
+    assert.equal(apcActionAvailable(stop(none), rig, show.look, show.cues, active), false);
+  }
+
+  const { actions, session, sends, input, output } = deskSession(t);
+  const idle = [...Array(45).fill(37), ...Array(8).fill(0)];
+  session.setFeedback(idle);
+  session.connect(input, output, 1);
+  await turn();
+  input.emit(identity);
+  input.emit(introduced);
+  await wait(45);
+  assert.equal(sends().length, 95, 'Clip Stop lights go dark with the other track lights and are not sent again');
+  input.emit([0x92, 0x34, 127]);
+  input.emit([0x92, 0x34, 127]);
+  assert.deepEqual(actions, [{ kind: 'stop', fader: 'laser' }], 'a held button acts once');
+  input.emit([0x82, 0x34, 0]);
+  session.setFeedback(idle.with(47, 1));
+  await wait(45);
+  assert.deepEqual(sends().slice(95).map(([, , bytes]) => bytes), [[0x92, 0x34, 1]]);
+  session.setFeedback(idle);
+  await wait(45);
+  assert.deepEqual(sends().at(-1)[2], [0x92, 0x34, 0]);
+  input.emit([0x92, 0x34, 127]);
+  assert.equal(actions.length, 2, 'released, so the next press acts again');
 });
