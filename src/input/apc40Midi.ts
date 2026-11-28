@@ -6,7 +6,7 @@ export const APC_INQUIRY = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7];
 export const APC_MODE = [0xf0, 0x47, 0x7f, 0x29, 0x60, 0x00, 0x04, 0x42, 0x01, 0x00, 0x00, 0xf7];
 export const APC_READY = 'APC40 mkII ready';
 export const CONTROLLER_READY =
-  'Controller connected. It did not identify as an APC40 mkII, so it uses the APC40 note and fader numbers without pad lights.';
+  'Controller connected. It did not identify as an APC40 mkII, so it plays the desk through the selected controller preset, without pad lights.';
 const SCENE = 0x52;
 const CROSSFADER = 0x0f;
 /** Lights the desk drives: 40 pads, 5 scene buttons, then the 8 Clip Stop buttons. */

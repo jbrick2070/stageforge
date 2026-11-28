@@ -91,7 +91,8 @@ const slot = (kind: MidiBinding['kind'], number: number, channel: number | null)
   (kind === 'note' ? 'n' : 'c') + number + '/' + (channel ?? '*');
 /** A fader needs a control change (a value that travels). A button takes a note or a control change. */
 const fits = (control: ControlTarget, binding: MidiBinding) => control.kind === 'button' || binding.kind === 'control';
-const sameMessage = (a: MidiBinding, b: MidiBinding) =>
+/** True when both bindings would answer to one and the same incoming message. */
+export const sameMessage = (a: MidiBinding, b: MidiBinding) =>
   a.kind === b.kind && a.number === b.number && (a.channel === null || b.channel === null || a.channel === b.channel);
 
 /** Turn a preset into a function from incoming MIDI bytes to what the desk should do. */
@@ -145,6 +146,12 @@ export function describeBinding(binding: MidiBinding | undefined): string {
   return (binding.kind === 'note' ? 'Note ' : 'CC ') + binding.number + (binding.channel === null ? '' : ' · ch ' + (binding.channel + 1));
 }
 
+/** The same, small enough to print on a pad: N32, C7·1, or a dash when nothing is bound. */
+export function shortBinding(binding: MidiBinding | undefined): string {
+  if (!binding) return '–';
+  return (binding.kind === 'note' ? 'N' : 'C') + binding.number + (binding.channel === null ? '' : '·' + (binding.channel + 1));
+}
+
 const fail = (message: string): never => { throw new Error(message); };
 const cleanName = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, MAX_PRESET_NAME) : '';
 
@@ -190,6 +197,17 @@ export function serializeControllerPreset(preset: ControllerPreset): string {
 
 export type ControllerStore = { presets: ControllerPreset[]; activeId: string };
 const EMPTY_STORE: ControllerStore = { presets: [], activeId: APC40_PRESET_ID };
+/** Reading `localStorage` itself can throw (a sandboxed frame, storage blocked), so it is never a bare default. */
+const deviceStorage = (): Storage | undefined => { try { return globalThis.localStorage; } catch { return undefined; } };
+
+/** A new preset holding a copy of these bindings. */
+export function makePreset(id: string, name: string, bindings: Readonly<Record<ControlId, MidiBinding>> = {}): ControllerPreset {
+  const copy: Record<ControlId, MidiBinding> = {};
+  for (const control of CONTROLS) {
+    if (Object.hasOwn(bindings, control.id)) copy[control.id] = { ...bindings[control.id] };
+  }
+  return { format: CONTROLLER_PRESET_FORMAT, version: 1, id, name: cleanName(name) || 'My controller', bindings: copy };
+}
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value) && value !== APC40_PRESET_ID;
 
 export function newPresetId(taken: readonly string[]): string {
@@ -212,7 +230,7 @@ export function uniquePresetName(wanted: string, taken: readonly string[]): stri
 }
 
 /** Read the device's saved presets. Anything damaged is dropped; this never throws. */
-export function loadControllerStore(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): ControllerStore {
+export function loadControllerStore(storage: Pick<Storage, 'getItem'> | undefined = deviceStorage()): ControllerStore {
   try {
     const text = storage?.getItem(CONTROLLER_PRESETS_STORAGE_KEY);
     if (!text || text.length > MAX_USER_PRESETS * MAX_PRESET_FILE_BYTES) return { ...EMPTY_STORE };
@@ -232,7 +250,7 @@ export function loadControllerStore(storage: Pick<Storage, 'getItem'> | undefine
 }
 
 /** Save the presets. False when the browser refuses (private window, storage full). */
-export function saveControllerStore(store: ControllerStore, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): boolean {
+export function saveControllerStore(store: ControllerStore, storage: Pick<Storage, 'setItem'> | undefined = deviceStorage()): boolean {
   try {
     if (!storage) return false;
     storage.setItem(CONTROLLER_PRESETS_STORAGE_KEY, JSON.stringify({ presets: store.presets, activeId: store.activeId }));

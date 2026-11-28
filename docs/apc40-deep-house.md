@@ -18,7 +18,7 @@ To connect, expand **MIDI controller connection**, enable MIDI access, choose yo
 
 ## Other MIDI controllers
 
-Any MIDI controller can be tried. A device that does not answer as an APC40 mkII connects as an unidentified controller: it plays the desk through the APC40 mkII's note and fader numbers, and StageForge never sends it pad lights or a mode message. The output is optional, and a controller also connects when the browser grants MIDI without SysEx. **Last message** under the connection shows what the controller just sent and whether the desk uses it, which is the quickest way to see why a control does nothing.
+Any MIDI controller can be tried. A device that does not answer as an APC40 mkII connects as an unidentified controller: it plays the desk through the selected controller preset, and StageForge never sends it pad lights or a mode message. The built-in preset is the APC40 mkII's own note and fader numbers, listed below. The output is optional, and a controller also connects when the browser grants MIDI without SysEx. **Last message** under the connection shows what the controller just sent and whether the desk uses it, which is the quickest way to see why a control does nothing.
 
 | APC40 mkII message | Desk control |
 | --- | --- |
@@ -28,6 +28,19 @@ Any MIDI controller can be tried. A device that does not answer as an APC40 mkII
 | Note 52 on channels 1–5 | Clip Stop 1–5, the channel stops |
 | Control 7 on channels 1–8 | Track faders 1–8 |
 | Control 14 on channel 1 | Master fader |
+
+## Controller presets
+
+A controller preset is a named map from each control on the desk (40 pads, 5 scene buttons, blackout, 5 channel stops and 9 faders) to the MIDI message that plays it. **Akai APC40 mkII (built in)** cannot be edited. To use your own controller, make a preset of your own under **MIDI controller connection**:
+
+1. Select **New empty preset**, or **Duplicate preset** to start from the map in use, and give it a name.
+2. Connect the controller, then select **Edit mapping**. Every control on the desk becomes a target and shows what is bound to it.
+3. Select a control on screen, then press the pad or button, or move the fader or knob, that should play it. The desk moves on to the next control by itself, so a whole controller can be taught in one pass. Select any control to jump to it, and **Clear this control** to unbind it.
+4. Select **Done mapping**. While mapping is on, the controller plays nothing.
+
+A button takes a note or a control change; a fader needs a control change. One message plays one control, so teaching it to a second control takes it away from the first. **Export preset** saves a small JSON file to share, and **Import preset** adds one, refusing a file with the reason if it maps something the desk does not have or gives one message to two controls.
+
+Presets are kept in this browser (up to 16) and are never written into show files or bundles. Pad lights always follow the APC40 mkII's own layout, and are only ever sent to a device that identified itself as one.
 
 The controller is scoped to the editable Deep House U3 rehearsal with physical output off. Chase and take playback suspend cues, pads and faders while retaining the blackout latch. The lift only moves a simulated pod in Manual mode. The sample does not arm or send output, and the controller does not configure Sync.
 

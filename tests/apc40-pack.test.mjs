@@ -393,3 +393,33 @@ test('Clip Stop buttons stop the channel in their column and light while it is s
   input.emit([0x92, 0x34, 127]);
   assert.equal(actions.length, 2, 'released, so the next press acts again');
 });
+
+test('a session reads the selected controller preset, and while one is being taught the controller plays nothing', async t => {
+  const { CONTROLS, assignBinding, compilePreset, makePreset } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const { statuses, actions, seen, session, sends, input } = deskSession(t);
+  session.connect(input, null, 1);
+  await turn();
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  const preset = assignBinding(makePreset('preset-a', 'Grid'), CONTROLS[0].id, { kind: 'note', number: 60, channel: 9 });
+  session.setDecoder(compilePreset(preset));
+  input.emit([0x90, 32, 127]);
+  assert.equal(actions.length, 0, 'the APC40 mkII number is not in this preset');
+  input.emit([0x99, 60, 100]);
+  assert.deepEqual(actions, [APC_ROWS[0].pads[0].action]);
+  input.emit([0x89, 60, 0]);
+  const taught = [];
+  session.setLearn(bytes => taught.push(Array.from(bytes)));
+  input.emit([0x99, 60, 100]);
+  input.emit([0xb2, 20, 64]);
+  assert.equal(actions.length, 1, 'nothing reaches the show while a preset is being taught');
+  assert.deepEqual(taught, [[0x99, 60, 100], [0xb2, 20, 64]]);
+  assert.deepEqual(seen.at(-1), [[0xb2, 20, 64], false]);
+  session.setLearn(null);
+  input.emit([0x89, 60, 0]);
+  input.emit([0x99, 60, 100]);
+  assert.equal(actions.length, 2);
+  session.setDecoder(decodeApcMidi);
+  input.emit([0x90, 33, 127]);
+  assert.deepEqual(actions.at(-1), APC_ROWS[0].pads[1].action, 'back on the built-in map');
+  assert.deepEqual(sends(), []);
+});

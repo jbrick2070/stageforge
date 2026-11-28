@@ -417,3 +417,121 @@ test('MIDI without SysEx still connects a controller, and the documented APC40 r
   await expect(panel(page).getByText('APC40 mkII ready', { exact: true })).toBeVisible();
   await expect.poll(async () => (await sends(page)).length).toBe(95);
 });
+
+test('a controller preset is made, taught from the controller, kept on the device, exported and imported', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(installApcMidiMock);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/?probe');
+  await openExample(page);
+  await enableMidi(page);
+  const desk = panel(page);
+  const presets = desk.getByRole('combobox', { name: 'Controller preset', exact: true });
+  await expect(presets.locator('option')).toHaveText(['Akai APC40 mkII (built in)']);
+  // The built-in map is never edited: mapping is only offered on a preset of your own.
+  await expect(button(desk, 'Edit mapping')).toHaveCount(0);
+  await button(desk, 'New empty preset').click();
+  await expect(desk.getByText('Made “My controller” with nothing mapped yet.')).toBeVisible();
+  await expect(presets.locator('option')).toHaveText(['Akai APC40 mkII (built in)', 'My controller']);
+  await expect(button(desk, 'Edit mapping')).toBeDisabled();
+  await expect(desk.getByText('Connect your controller to edit this preset’s mapping.')).toBeVisible();
+  await desk.getByRole('combobox', { name: 'Controller MIDI input' }).selectOption('in-other');
+  await button(desk, 'Connect controller').click();
+  await expect(desk.getByText(/did not identify as an APC40 mkII/)).toBeVisible();
+  // Nothing is mapped yet, so the APC40 mkII's numbers do nothing.
+  await emit(page, [0x90, 32, 127], 'in-other');
+  await expect(desk.getByText(/note 32 on, channel 1 · not used by the desk/)).toBeVisible();
+  await emit(page, [0x90, 32, 0], 'in-other');
+  expect((await look(page)).primaryColor).not.toBe('#ff243f');
+
+  await button(desk, 'Edit mapping').click();
+  const mapper = desk.getByRole('group', { name: 'Controller mapping' });
+  const prompt = mapper.getByRole('status');
+  await expect(prompt).toHaveText(/Select a pad, button or fader below/);
+  const red = button(desk, 'Lighting color Red');
+  const amber = button(desk, 'Lighting color Amber');
+  await red.click();
+  await expect(red).toHaveAttribute('aria-pressed', 'true');
+  await expect(prompt).toHaveText('Lighting color Red: Not set. Press a pad or button on your controller.');
+  await emit(page, [0x99, 60, 100], 'in-other');
+  // Learned and shown on the pad, and the next control is ready to be taught.
+  await expect(red.locator('.apc-binding')).toHaveText('N60·10');
+  await expect(prompt).toHaveText('Lighting color Amber: Not set. Press a pad or button on your controller.');
+  // The pad that was just learned does not teach the next control as well.
+  await emit(page, [0x89, 60, 0], 'in-other');
+  await emit(page, [0x99, 60, 100], 'in-other');
+  await emit(page, [0x89, 60, 0], 'in-other');
+  await expect(amber.locator('.apc-binding')).toHaveText('–');
+  await emit(page, [0x99, 61, 100], 'in-other');
+  await expect(amber.locator('.apc-binding')).toHaveText('N61·10');
+  // A fader is taught by moving it, and a note cannot be a fader.
+  const mapBeam = button(desk, 'Map Beam level');
+  await mapBeam.click();
+  await expect(prompt).toHaveText('Beam level: Not set. Move a fader or knob on your controller.');
+  await emit(page, [0x99, 62, 100], 'in-other');
+  await expect(mapBeam).toHaveText('–');
+  await emit(page, [0xb3, 21, 64], 'in-other');
+  await expect(mapBeam).toHaveText('C21·4');
+  await expect(prompt).toHaveText(/^Wash level: Not set\./);
+  await amber.click();
+  await button(mapper, 'Clear this control').click();
+  await expect(amber.locator('.apc-binding')).toHaveText('–');
+  // Mapping played nothing.
+  expect((await look(page)).primaryColor).not.toBe('#ff243f');
+  await button(mapper, 'Done mapping').click();
+  await expect(mapper).toBeHidden();
+
+  // The taught preset plays the desk, and still nothing but the identity question was ever written.
+  await emit(page, [0x99, 60, 100], 'in-other');
+  await expect(red).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await look(page)).primaryColor).toBe('#ff243f');
+  const beamNow = Math.round((await look(page)).beamIntensity * 127);
+  await emit(page, [0xb3, 21, beamNow], 'in-other');
+  await emit(page, [0xb3, 21, 127], 'in-other');
+  await expect.poll(async () => (await look(page)).beamIntensity).toBe(1);
+  expect(await sends(page)).toEqual([['send', 'out-other', [0xf0, 0x7e, 0x7f, 6, 1, 0xf7]]]);
+
+  const name = desk.getByRole('textbox', { name: 'Controller preset name' });
+  await name.fill('Club grid');
+  await name.press('Enter');
+  await expect(presets.locator('option')).toHaveText(['Akai APC40 mkII (built in)', 'Club grid']);
+  const download = page.waitForEvent('download');
+  await button(desk, 'Export preset').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('club-grid.stageforge-controller.json');
+  const exported = JSON.parse(await readFile(await file.path(), 'utf8'));
+  expect(exported).toEqual({ format: 'stageforge-controller-preset', version: 1, name: 'Club grid', bindings: {
+    'pad:0': { kind: 'note', number: 60, channel: 9 }, 'fader:beamIntensity': { kind: 'control', number: 21, channel: 3 },
+  } });
+
+  // Kept on this device: after a reload the preset is still there and still selected. It is not in the show file.
+  await page.reload();
+  await openExample(page);
+  await desk.getByText('MIDI controller connection', { exact: true }).click();
+  await expect(presets).toHaveValue(/^preset-/);
+  await expect(desk.getByRole('textbox', { name: 'Controller preset name' })).toHaveValue('Club grid');
+  const picker = desk.getByLabel('Import controller preset');
+  const shared = { ...exported, bindings: { ...exported.bindings, blackout: { kind: 'note', number: 70, channel: null } } };
+  await picker.setInputFiles({ name: 'shared.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(shared)) });
+  await expect(desk.getByText('Imported “Club grid 2”.')).toBeVisible();
+  await expect(presets.locator('option')).toHaveText(['Akai APC40 mkII (built in)', 'Club grid', 'Club grid 2']);
+  // A file that gives one message to two controls is refused, with the reason.
+  const clash = { ...shared, bindings: { ...shared.bindings, 'pad:1': { kind: 'note', number: 60, channel: null } } };
+  await picker.setInputFiles({ name: 'clash.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(clash)) });
+  await expect(desk.getByText('Note 60 is mapped to more than one control.')).toBeVisible();
+  await picker.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+  await expect(desk.getByText('That file is not a StageForge controller preset.')).toBeVisible();
+  await expect(presets.locator('option')).toHaveCount(3);
+
+  await button(desk, 'Delete preset').click();
+  await button(desk, 'Confirm delete').click();
+  await expect(desk.getByText('Deleted “Club grid 2”.')).toBeVisible();
+  await expect(presets).toHaveValue('akai-apc40-mk2');
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('stageforge.controllers.v1')));
+  expect(stored.presets.map(preset => preset.name)).toEqual(['Club grid']);
+  expect(stored.activeId).toBe('akai-apc40-mk2');
+  await button(page, 'Show files').click();
+  const save = page.waitForEvent('download');
+  await button(files(page), 'Save show JSON').click();
+  expect(await readFile(await (await save).path(), 'utf8')).not.toContain('stageforge-controller-preset');
+});
