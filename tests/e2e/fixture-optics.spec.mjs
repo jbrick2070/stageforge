@@ -33,11 +33,11 @@ test('import a chosen GDTF emitter, change its lumens, keep the DMX dimmer and r
   const flux = editor.getByRole('spinbutton', { name: 'Rated lumens per fixture' });
   await flux.fill('15000');
   await flux.press('Enter');
+  let rated;
   await expect.poll(async () => {
-    const r = await reading();
-    return [r.lumens, r.dimmer];
-  }).toEqual([15000, before.dimmer]);
-  const rated = await reading();
+    rated = await reading();
+    return [rated.lumens, rated.dimmer, rated.emitted > 0];
+  }).toEqual([15000, before.dimmer, true]);
   await flux.fill('7500');
   await flux.press('Enter');
   await expect.poll(async () => (await reading()).emitted).toBeCloseTo(rated.emitted / 2, 3);
