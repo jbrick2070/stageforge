@@ -325,6 +325,7 @@ export function castRayToScene(
   rawDir: Vec3Tuple,
   surfaces: SceneRaySurfaces,
   maxDistance = Infinity,
+  groundOnly = false,
 ): RayHitResult {
   const len = Math.hypot(rawDir.x, rawDir.y, rawDir.z);
   if (!Number.isFinite(len) || len < EPS) {
@@ -393,7 +394,7 @@ export function castRayToScene(
   }
 
   // 3. Authored & stock LED walls (finite vertical quads)
-  for (const wall of surfaces.walls) {
+  for (const wall of groundOnly ? [] : surfaces.walls) {
     const denom = dx * wall.nx + dy * wall.ny + dz * wall.nz;
     if (Math.abs(denom) < EPS) continue;
     const t = ((wall.cx - origin.x) * wall.nx + (wall.cy - origin.y) * wall.ny + (wall.cz - origin.z) * wall.nz) / denom;
@@ -409,7 +410,7 @@ export function castRayToScene(
 
   // 4. Physical venue walls & ceiling (theatre, club, arena, warehouse — never open-air festival)
   const b = surfaces.bounds;
-  if (b.hasPhysicalWalls) {
+  if (!groundOnly && b.hasPhysicalWalls) {
     const wallTop = b.ceilingY ?? 40;
     if (Math.abs(dx) > EPS) {
       for (const side of [-1, 1] as const) {
@@ -439,7 +440,7 @@ export function castRayToScene(
     }
   }
 
-  if (b.ceilingY !== null && Math.abs(dy) > EPS) {
+  if (!groundOnly && b.ceilingY !== null && Math.abs(dy) > EPS) {
     const t = (b.ceilingY - origin.y) / dy;
     if (t > EPS && t < bestT) {
       const hx = origin.x + t * dx;

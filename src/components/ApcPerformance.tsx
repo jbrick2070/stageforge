@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import {
   APC_FADERS, APC_ROWS, APC_SCENES, apcFaderValue, apcPadSelected,
   type ApcAction, type ApcRig,
@@ -6,7 +6,7 @@ import {
 import type { useApc40 } from '../input/useApc40';
 import type { ShowState } from '../types/show';
 
-export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi }: {
+export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, spotlight }: {
   open: boolean;
   toggle: () => void;
   look: ShowState;
@@ -15,6 +15,7 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   available: (action: ApcAction) => boolean;
   send: (action: ApcAction) => void;
   midi: ReturnType<typeof useApc40>;
+  spotlight?: ReactNode;
 }) {
   const [input, setInput] = useState('');
   const [output, setOutput] = useState('');
@@ -76,6 +77,7 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
             </label>;
           })}
         </div>
+        {spotlight}
         <details className="apc-midi">
           <summary>APC40 mkII MIDI connection</summary>
           <p role="status">{midi.status}</p>

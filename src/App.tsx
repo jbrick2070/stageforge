@@ -160,6 +160,7 @@ import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
 import { calculateProductionEstimate, formatUSD } from './data/productionEstimator';
 import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
+import { PreviewSpotlight } from './components/PreviewSpotlight';
 import { APC_PADS, APC_SCENES, apcActionAvailable, apcFaderValue, apcPadSelected, applyApcLook, resolveApcRig, type ApcAction } from './input/apc40Pack';
 import { useApc40 } from './input/useApc40';
 import {
@@ -489,9 +490,11 @@ export const App: React.FC = () => {
   const apcModalRef = useRef(false);
   const [apcOpen, setApcOpen] = useState(false);
   const apcOpenRef = useRef(false);
+  const spotlightRevoke = useRef<() => void>(() => {});
   const fenceApc = useCallback(() => {
     apcEpoch.current++;
     apcInvalidate.current();
+    spotlightRevoke.current();
   }, []);
   const beginApcDocumentRequest = (request: number) => {
     apcDocumentRequest.current = request;
@@ -2272,6 +2275,10 @@ export const App: React.FC = () => {
       beamPrisms: () => engine.beamPrismsForTest(),
       beamLevels: () => engine.beamLevelsForTest(),
       ...(import.meta.env.DEV && { laserPreviewColors: () => engine.laserPreviewColorsForTest() }),
+      ...(import.meta.env.DEV && {
+        spotlightPickPoints: () => engine.previewSpotlightPickPoints(),
+        spotlightProjectPoint: (x: number, y: number, z: number) => engine.projectPreviewSpotlightPoint(x, y, z),
+      }),
       blinderLensPixels: () => engine.blinderPreviewPixelsForTest().lenses,
       blinderPreviewPixels: () => engine.blinderPreviewPixelsForTest(true),
       poolFrusta: () => engine.poolFrustaForTest(),
@@ -4321,6 +4328,8 @@ export const App: React.FC = () => {
       <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
       {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen}
         look={showState} rig={apcRig} cueId={activeCueId} midi={apcMidi}
+        spotlight={<PreviewSpotlight engineRef={engineRef} stageRef={viewportRef} revokeRef={spotlightRevoke}
+          rig={rig} allowed={apcEligible && !webglContextLost} current={() => apcScope(apcRenderEpoch)} />}
         available={action => apcEligible && apcAvailable(action)}
         send={action => { if (dispatchApc(action, apcRenderEpoch)) apcMidi.rearm(); }}
         toggle={() => {

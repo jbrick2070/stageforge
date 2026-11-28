@@ -68,6 +68,11 @@ import { crowdModel, type CrowdResourceAdmission } from '../data/crowdModels';
 import { FixtureModelCache, type FixtureMotion } from './fixtureModels';
 import { detectRenderTier, maxPixelRatioForTier, type RenderTier } from './hardwareMaterials';
 import { FocusMark, PAN_LIMIT, TILT_LIMIT, aimAngles, aimTiltOnly, axisDmx, focusMarks, focusPoint, reachablePan } from './focusAim';
+import {
+  aimSpotlightAxis, createSpotlightPose, pickSpotlightPoint, returnSpotlightToCue, stepSpotlightPose, sweepSpotlight,
+  type SpotlightPickPoint, type SpotlightPose,
+} from './previewSpotlight';
+import { castRayToScene } from '../data/venueBounds';
 import { headLook } from '../data/movingGroups';
 import { buildDmxPatch, fixtureScope, FLOOR_FIXTURE_SCOPE, writeDmxChannels, type DmxPatch } from '../data/dmxPatch';
 import {
@@ -253,6 +258,14 @@ interface MovingFixtureInstance {
   physicalClass: PhysicalGroupClassification;
   previewRgbGov: RgbGovernorState;
   physRgbGov: RgbGovernorState;
+}
+
+interface SpotlightLease {
+  unit: MovingFixtureInstance;
+  pose: SpotlightPose;
+  current: () => boolean;
+  revoked: () => void;
+  returned: () => void;
 }
 
 interface LaserUnitInstance {
@@ -629,6 +642,8 @@ export class StageEngine {
   private lastNohdZones: ReturnType<typeof evaluateLaserZones>['zones'] = [];
   private ildaClipRevision = 0;
   private measureRigRevision = 0;
+  private spotlight: SpotlightLease | null = null;
+  private spotlightRay?: THREE.Raycaster;
   private lastMeasureTickMs = -Infinity;
   private measureOriginScratch = new THREE.Vector3();
   private measureDirScratch = new THREE.Vector3();
@@ -769,6 +784,7 @@ export class StageEngine {
     this.handleContextLostBound = (event: Event) => {
       event.preventDefault();
       this.contextLost = true;
+      this.clearPreviewSpotlight();
       lostDuringXr = this.webXrLease !== null;
       this.releaseLostContextBindings();
       if (this.webXrLease) void this.exitWebXrSession('context-loss');
@@ -1524,6 +1540,7 @@ export class StageEngine {
     if (!active && (this.webXrLease || this.disposed)) return;
     this.webXrPhysicalOutputInterlock = active;
     if (active) {
+      this.clearPreviewSpotlight();
       this.dmxFrameListener = undefined;
       this.stopControlFallbackTimer();
     }
@@ -2358,6 +2375,135 @@ export class StageEngine {
     return this.measureSurfacesCache;
   }
 
+  private isSpotlightUnit(unit: MovingFixtureInstance): boolean {
+    return unit.type === 'beam' && unit.motion === 'pan-tilt' && unit.dmxUniverse === 3 && unit.dmxStart > 0;
+  }
+
+  public previewSpotlightFixtures() {
+    return this.movingFixtures.filter(unit => this.isSpotlightUnit(unit)).map(({ unitId, label }) => ({ unitId, label }));
+  }
+
+  public previewSpotlightPickPoints(): SpotlightPickPoint[] {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return [];
+    this.camera.updateMatrixWorld();
+    const projected = this.measureProjScratch;
+    const points: SpotlightPickPoint[] = [];
+    for (const unit of this.movingFixtures) {
+      if (!this.isSpotlightUnit(unit)) continue;
+      unit.head.updateWorldMatrix(true, false);
+      projected.set(0, (unit.isFloor ? 1 : -1) * unit.lensOffsetY, 0)
+        .applyMatrix4(unit.head.matrixWorld).applyMatrix4(this.camera.matrixWorldInverse);
+      if (projected.z >= 0) continue;
+      projected.applyMatrix4(this.camera.projectionMatrix);
+      if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) continue;
+      points.push({ unitId: unit.unitId, x: rect.left + (projected.x + 1) * rect.width / 2,
+        y: rect.top + (1 - projected.y) * rect.height / 2, depth: projected.z });
+    }
+    return points;
+  }
+
+  public pickPreviewSpotlight(clientX: number, clientY: number): string | null {
+    return pickSpotlightPoint(this.previewSpotlightPickPoints(), clientX, clientY);
+  }
+
+  public projectPreviewSpotlightPoint(x: number, y: number, z: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    const projected = this.measureProjScratch.set(x, y, z).project(this.camera);
+    return { x: rect.left + (projected.x + 1) * rect.width / 2, y: rect.top + (1 - projected.y) * rect.height / 2 };
+  }
+
+  public selectPreviewSpotlight(unitId: string, current: () => boolean, revoked: () => void, returned: () => void) {
+    if (!current() || this.contextLost || this.disposed || this.webXrPhysicalOutputInterlock || this.dmxFrameListener) return null;
+    const unit = this.movingFixtures.find(candidate => candidate.unitId === unitId && this.isSpotlightUnit(candidate));
+    if (!unit) return null;
+    if (this.currentPreviewSpotlight()?.unit === unit) return this.previewSpotlightState();
+    this.clearPreviewSpotlight(false);
+    this.spotlight = {
+      unit, current, revoked, returned, pose: createSpotlightPose(unit.currentPan, unit.currentTilt),
+    };
+    return this.previewSpotlightState();
+  }
+
+  public clearPreviewSpotlight(notify = true) {
+    const lease = this.spotlight;
+    if (!lease) return;
+    this.spotlight = null;
+    lease.unit.yoke.rotation.y = lease.unit.currentPan;
+    lease.unit.head.rotation.x = lease.unit.currentTilt;
+    if (notify) lease.revoked();
+  }
+
+  private currentPreviewSpotlight() {
+    const lease = this.spotlight;
+    if (lease && (!lease.current() || !this.isSpotlightUnit(lease.unit) || this.contextLost || this.disposed ||
+        this.webXrPhysicalOutputInterlock || this.dmxFrameListener)) {
+      this.clearPreviewSpotlight();
+      return null;
+    }
+    return lease;
+  }
+
+  public previewSpotlightState() {
+    const lease = this.spotlight;
+    if (!lease) return null;
+    const { unit, pose } = lease;
+    const aiming = pose.mode === 'aim';
+    return { unitId: unit.unitId, mode: pose.mode, pan: aiming ? pose.centerPan : pose.pan,
+      tilt: aiming ? pose.centerTilt : pose.tilt, sweeping: pose.sweeping, speed: pose.speed };
+  }
+
+  private resolvePreviewSpotlightPoint(lease: SpotlightLease): boolean {
+    const { unit, pose } = lease;
+    if (!pose.point) return false;
+    unit.root.updateWorldMatrix(true, false);
+    const point = unit.root.worldToLocal(this.focusLocal.set(pose.point.x, pose.point.y, pose.point.z));
+    const sign = unit.isFloor ? 1 : -1;
+    const rise = point.y - sign * unit.pivotY;
+    const distance = Math.hypot(point.x, rise, point.z);
+    if (distance < 1e-6 || sign * rise < distance * Math.cos(TILT_LIMIT) - 1e-6) return false;
+    const { pan, tilt } = aimAngles(point, unit.isFloor, pose.pan, pose.tilt, unit.pivotY);
+    pose.centerPan = reachablePan(pan, pose.pan);
+    pose.centerTilt = tilt;
+    return true;
+  }
+
+  public aimPreviewSpotlightAt(clientX: number, clientY: number) {
+    const lease = this.currentPreviewSpotlight();
+    if (!lease) return null;
+    const surfaces = this.getMeasureSurfaces();
+    if (!surfaces) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    const ray = this.spotlightRay ??= new THREE.Raycaster();
+    this.camera.updateMatrixWorld();
+    ray.setFromCamera({ x: (clientX - rect.left) / rect.width * 2 - 1, y: 1 - (clientY - rect.top) / rect.height * 2 }, this.camera);
+    const { point } = castRayToScene(ray.ray.origin, ray.ray.direction, surfaces, this.camera.far, true);
+    if (!point) return null;
+    const previous = lease.pose.point;
+    lease.pose.point = point;
+    if (!this.resolvePreviewSpotlightPoint(lease)) {
+      lease.pose.point = previous;
+      return null;
+    }
+    lease.pose.mode = 'aim';
+    return this.previewSpotlightState();
+  }
+
+  public adjustPreviewSpotlight(action: { axis: 'pan' | 'tilt'; radians: number } |
+    { sweeping: boolean } | { speed: number } | 'cue') {
+    const lease = this.currentPreviewSpotlight();
+    if (!lease) return null;
+    const { unit, pose } = lease;
+    if (action === 'cue') {
+      returnSpotlightToCue(pose, unit.currentPan, unit.currentTilt);
+    } else if ('axis' in action) aimSpotlightAxis(pose, action.axis, action.radians);
+    else if ('sweeping' in action) sweepSpotlight(pose, action.sweeping);
+    else if (Number.isFinite(action.speed)) pose.speed = THREE.MathUtils.clamp(action.speed, 0, 1);
+    return this.previewSpotlightState();
+  }
+
   private sampleMeasureHeads(projectToScreen: boolean): EngineHeadSample[] {
     const out: EngineHeadSample[] = new Array(this.movingFixtures.length);
     const origin = this.measureOriginScratch;
@@ -2397,8 +2543,8 @@ export class StageEngine {
         mountPosition: { x: mount.x, y: mount.y, z: mount.z },
         lensOrigin: { x: origin.x, y: origin.y, z: origin.z },
         direction: { x: dir.x, y: dir.y, z: dir.z },
-        panRad: fx.currentPan,
-        tiltRad: fx.currentTilt,
+        panRad: fx.yoke.rotation.y,
+        tiltRad: fx.head.rotation.x,
         zoomScale: fx.lastZoomScale,
         optics: fx.optics,
         configuredLumens: fx.opticalSetup.configuredLumens,
@@ -2963,7 +3109,19 @@ export class StageEngine {
   public async exportCurrentStageGlb(): Promise<Blob> {
     if (!this.currentRig) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
-    return exportStageGlb(this.currentRig, roots, this.mats);
+    const selected = this.spotlight?.unit;
+    if (!selected) return exportStageGlb(this.currentRig, roots, this.mats);
+    const pan = selected.yoke.rotation.y;
+    const tilt = selected.head.rotation.x;
+    selected.yoke.rotation.y = selected.currentPan;
+    selected.head.rotation.x = selected.currentTilt;
+    try {
+      // exportStageGlb copies the stage synchronously before its first await.
+      return exportStageGlb(this.currentRig, roots, this.mats);
+    } finally {
+      selected.yoke.rotation.y = pan;
+      selected.head.rotation.x = tilt;
+    }
   }
 
   public setStageScreens(walls?: StageScreen[]) {
@@ -3062,6 +3220,7 @@ export class StageEngine {
       old.platforms === rig.platforms && oldCrowd === crowd &&
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
       old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) return;
+    this.clearPreviewSpotlight();
     this.beamPools?.dispose();
     this.measureSurfacesCache = null;
     this.measureReachCache = null;
@@ -4194,6 +4353,7 @@ export class StageEngine {
     if (lost) {
       if (this.contextLost) return;
       this.contextLost = true;
+      this.clearPreviewSpotlight();
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId);
         this.rafId = null;
@@ -4363,6 +4523,7 @@ export class StageEngine {
       this.stopControlFallbackTimer();
       return;
     }
+    if (listener) this.clearPreviewSpotlight();
     this.dmxFrameListener = listener;
     this.dmxAccum = 0;
     if (!listener) {
@@ -4521,6 +4682,7 @@ export class StageEngine {
   }
 
   private updateScene(dt: number, audio: AudioMetrics, audioDt = dt) {
+    const spotlight = this.currentPreviewSpotlight();
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
     // The frame loop still clears the canvas and publishes telemetry while the desk is idle.
     if (this.standby) return false;
@@ -4885,8 +5047,17 @@ export class StageEngine {
       if (!Number.isFinite(fx.currentTilt)) fx.currentTilt = 0;
       if (Number.isFinite(targetPan)) fx.currentPan = THREE.MathUtils.lerp(fx.currentPan, reachablePan(targetPan, fx.currentPan), moveFraction);
       if (Number.isFinite(targetTilt)) fx.currentTilt = THREE.MathUtils.lerp(fx.currentTilt, targetTilt, moveFraction);
-      fx.yoke.rotation.y = fx.currentPan;
-      fx.head.rotation.x = fx.currentTilt;
+      if (spotlight?.unit === fx) {
+        this.resolvePreviewSpotlightPoint(spotlight);
+        const returning = spotlight.pose.mode === 'returning';
+        stepSpotlightPose(spotlight.pose, fx.currentPan, fx.currentTilt, dt);
+        fx.yoke.rotation.y = spotlight.pose.pan;
+        fx.head.rotation.x = spotlight.pose.tilt;
+        if (returning && spotlight.pose.mode === 'cue') spotlight.returned();
+      } else {
+        fx.yoke.rotation.y = fx.currentPan;
+        fx.head.rotation.x = fx.currentTilt;
+      }
 
       // Fixture color resolution (DMX uses authored color; preview uses flash-governed color)
       if (look.colorSplitMode === 'solid') {
@@ -5648,6 +5819,7 @@ export class StageEngine {
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearPreviewSpotlight();
     if (this.webXrLease) {
       const lease = this.webXrLease;
       lease.endReason = 'dispose';

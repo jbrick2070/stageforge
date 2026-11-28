@@ -239,6 +239,16 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .apc-midi > div { display: flex; align-items: end; flex-wrap: wrap; gap: 5px; padding-top: 5px; }
 .apc-midi label { display: grid; gap: 2px; }
 .apc-midi select { color: #e8f6ff; background: #1b2838; padding: 3px; border: 1px solid #4d687b; border-radius: 4px; }
+.spotlight-panel { border-top: 1px solid #384a58; padding-top: 5px; }
+.spotlight-panel summary { cursor: pointer; font-weight: 700; }
+.spotlight-panel > div { display: grid; gap: 5px; padding-top: 5px; }
+.spotlight-fixture { display: grid; gap: 2px; }
+.spotlight-fixture select { min-width: 0; color: #edf6ff; background: #202c3b; padding: 4px; border: 1px solid #4d687b; border-radius: 4px; }
+.spotlight-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.spotlight-ranges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 9px; }
+.spotlight-ranges label { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 4px; }
+.spotlight-ranges input { width: 100%; grid-column: 1 / -1; accent-color: #8bcefb; }
+.spotlight-input-layer { position: absolute; inset: 0; z-index: 1; touch-action: none; cursor: crosshair; }
 @media (max-width: 540px) {
   .apc-row { grid-template-columns: minmax(0, 1fr); }
   .apc-row > div { grid-template-columns: repeat(4, minmax(0, 1fr)); }
