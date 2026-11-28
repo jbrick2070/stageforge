@@ -41,7 +41,7 @@ test('Spotlight packaged preview adjusts one beam without starting physical outp
       const p = window.stageforgeProbe;
       for (let i = 0; i < 4; i++) p.stepAndReadLuminance(125);
       const selected = p.measureSnapshot().units.find(unit => unit.unitId === id);
-      return { pan: selected.panRad, tilt: selected.tiltRad, direction: selected.direction,
+      return { pan: selected.panDeg, tilt: selected.tiltDeg, panDmx: selected.panDmx, tiltDmx: selected.tiltDmx, direction: selected.direction,
         emittedVisible: selected.emittedVisible, cue: p.activeCueId(), physical: p.physicalDmxSnapshot() };
     }, id);
     const before = await sample();
@@ -49,8 +49,8 @@ test('Spotlight packaged preview adjusts one beam without starting physical outp
     await controls.getByRole('slider', { name: 'Pan', exact: true }).press('End');
     await controls.getByRole('slider', { name: 'Tilt', exact: true }).press('Home');
     const aimed = await sample();
-    expect(aimed.pan).toBeCloseTo(1.5 * Math.PI, 3);
-    expect(aimed.tilt).toBeCloseTo(-0.75 * Math.PI, 3);
+    expect(aimed.pan).toBeCloseTo(270, 3);
+    expect(aimed.tilt).toBeCloseTo(-135, 3);
     expect(aimed.direction).not.toEqual(before.direction);
     expect(aimed.cue).toBe(before.cue);
     expect(aimed.emittedVisible).toBe(true);
@@ -59,7 +59,9 @@ test('Spotlight packaged preview adjusts one beam without starting physical outp
     expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }).then(status => status.enabled))).toBe(false);
     const release = button(controls, 'Return to cue');
     await release.press('Enter');
-    await sample();
+    const released = await sample();
+    expect(Math.round(255 * (released.pan + 270) / 540)).toBe(released.panDmx);
+    expect(Math.round(255 * (released.tilt + 135) / 270)).toBe(released.tiltDmx);
     await expect(release).toBeDisabled();
   } finally {
     await app?.close().catch(() => {});

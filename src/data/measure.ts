@@ -396,6 +396,9 @@ export interface EngineHeadSample {
   readonly direction: Vec3Tuple;
   readonly panRad: number;
   readonly tiltRad: number;
+  /** Cue axes used by the normal DMX encoder when the preview pose differs. */
+  readonly cuePanRad?: number;
+  readonly cueTiltRad?: number;
   readonly zoomScale: number;
   readonly optics: Pick<ReturnType<typeof fixtureOptics>, 'length' | 'nearRadius' | 'farRadius'>;
   readonly frustum?: CalibratedFrustum;
@@ -536,8 +539,8 @@ export function measureFixtureUnit(
 
   const panDeg = sample.panRad * RAD_TO_DEG;
   const tiltDeg = sample.tiltRad * RAD_TO_DEG;
-  const panDmx = axisDmx(sample.panRad, PAN_LIMIT);
-  const tiltDmx = axisDmx(sample.tiltRad, TILT_LIMIT);
+  const panDmx = axisDmx(sample.cuePanRad ?? sample.panRad, PAN_LIMIT);
+  const tiltDmx = axisDmx(sample.cueTiltRad ?? sample.tiltRad, TILT_LIMIT);
   const frustum = sample.frustum;
   const beamAngleDeg = frustum?.beamAngleDeg ?? effectiveBeamAngleDeg(sample.optics, sample.zoomScale);
 

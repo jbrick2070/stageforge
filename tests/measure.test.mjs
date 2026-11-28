@@ -438,6 +438,12 @@ test('measureFixtureUnit matches focusAim angles/DMX, warns within 5° of limits
   assert.ok(Math.abs(mLegacy.tiltDeg - (solved.tilt * 180) / Math.PI) < 1e-6);
   assert.equal(mLegacy.panDmx, axisDmx(solved.pan, PAN_LIMIT));
   assert.equal(mLegacy.tiltDmx, axisDmx(solved.tilt, TILT_LIMIT));
+  const mSpotlight = measureFixtureUnit({ ...sampleLegacy, cuePanRad: 0, cueTiltRad: -0.15 }, rig, surfaces);
+  assert.equal(mSpotlight.panDeg, mLegacy.panDeg);
+  assert.equal(mSpotlight.tiltDeg, mLegacy.tiltDeg);
+  assert.deepEqual(mSpotlight.hitPoint, mLegacy.hitPoint);
+  assert.equal(mSpotlight.panDmx, axisDmx(0, PAN_LIMIT));
+  assert.equal(mSpotlight.tiltDmx, axisDmx(-0.15, TILT_LIMIT));
   assert.equal(mLegacy.luxFullEst, null, 'legacy fixture with no photometrics must report null (n/a)');
   assert.equal(mLegacy.luxLiveEst, null);
 

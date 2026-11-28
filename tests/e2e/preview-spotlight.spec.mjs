@@ -36,7 +36,12 @@ const pointsAt = (unit, [x, y, z]) => {
   const v = [x - unit.lensOrigin.x, y - unit.lensOrigin.y, z - unit.lensOrigin.z];
   return (unit.direction.x * v[0] + unit.direction.y * v[1] + unit.direction.z * v[2]) / Math.hypot(...v);
 };
-const encode = (radians, limit) => Math.round(255 * Math.max(0, Math.min(1, (radians + limit) / (2 * limit))));
+const encode = (degrees, limit) => Math.round(255 * Math.max(0, Math.min(1, (degrees + limit) / (2 * limit))));
+const previewAxes = unit => [encode(unit.panDeg, 270), encode(unit.tiltDeg, 135)];
+const measureDmx = unit => [unit.panDmx, unit.tiltDmx];
+const simulatedAxes = (snapshot, start) => snapshot.buffers.simulated[3].slice(start - 1, start + 1);
+const patchStart = (page, id) => page.evaluate(id =>
+  window.stageforgeProbe.patchOccupancy('resolved').units.find(unit => unit.unitId === id).effectiveStart, id);
 const deck = [[2.7, 0.82, 0.4], [4.4, 0.82, 1.5]];
 
 test('Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue', async ({ page }, info) => {
@@ -86,9 +91,13 @@ test('Spotlight picks one mounted beam, drags across the stage, sweeps and relea
   await button(desk(page).getByRole('group', { name: 'Scene buttons' }), 'Groove').press('Enter');
   const next = await sample(page, 10);
   expect(next.cue).toBe('deep-house-groove');
-  expect(fixture(next, pick.unitId).lensOrigin.y).toBeGreaterThan(fixture(aimed, pick.unitId).lensOrigin.y + 0.15);
-  expect(pointsAt(fixture(next, pick.unitId), deck[1])).toBeGreaterThan(0.995);
+  const nextAim = fixture(next, pick.unitId);
+  expect(nextAim.lensOrigin.y).toBeGreaterThan(fixture(aimed, pick.unitId).lensOrigin.y + 0.15);
+  expect(pointsAt(nextAim, deck[1])).toBeGreaterThan(0.995);
   expect(distance(fixture(next, sibling.unitId).direction, sibling.direction)).toBeGreaterThan(0.07);
+  const start = await patchStart(page, pick.unitId);
+  expect(measureDmx(nextAim)).toEqual(simulatedAxes(next, start));
+  expect(previewAxes(nextAim)).not.toEqual(simulatedAxes(next, start));
   const imagePath = info.outputPath('preview-spotlight.png');
   await page.screenshot({ path: imagePath });
   await info.attach('Preview Spotlight', { path: imagePath, contentType: 'image/png' });
@@ -98,7 +107,7 @@ test('Spotlight picks one mounted beam, drags across the stage, sweeps and relea
   await slider(page, 'Sweep speed').press('End');
   await expect(slider(page, 'Sweep speed')).toHaveValue('100');
   const swept = await sample(page, 3, 62);
-  expect(Math.abs(fixture(swept, pick.unitId).panRad - fixture(next, pick.unitId).panRad)).toBeGreaterThan(0.07);
+  expect(Math.abs(fixture(swept, pick.unitId).panDeg - nextAim.panDeg)).toBeGreaterThan(0.07 * 180 / Math.PI);
   await button(controls(page), 'Pick in preview').press('Enter');
   await expect(layer(page)).toBeVisible();
   const sameHead = await page.evaluate(id => window.stageforgeProbe.spotlightPickPoints().find(point => point.unitId === id), pick.unitId);
@@ -109,9 +118,7 @@ test('Spotlight picks one mounted beam, drags across the stage, sweeps and relea
   await button(controls(page), 'Return to cue').press('Enter');
   const released = await sample(page, 26, 1000 / 60);
   const current = fixture(released, pick.unitId);
-  const patch = await page.evaluate(id => window.stageforgeProbe.patchOccupancy('resolved').units.find(unit => unit.unitId === id), pick.unitId);
-  expect(released.buffers.simulated[3].slice(patch.effectiveStart - 1, patch.effectiveStart + 1))
-    .toEqual([encode(current.panRad, Math.PI * 1.5), encode(current.tiltRad, Math.PI * 0.75)]);
+  expect(previewAxes(current)).toEqual(simulatedAxes(released, start));
   await expect(button(controls(page), 'Return to cue')).toBeDisabled();
 });
 
@@ -121,21 +128,31 @@ test('Spotlight keyboard aim leaves full SIM, wire, serial and recorded show sta
   await page.evaluate(() => window.stageforgeProbe.patchShowState({ movementMode: 'manual', manualPan: 0.16, manualTilt: 0.51 }));
   const baseline = await sample(page, 12);
   const id = await chooser(page).locator('option').nth(1).getAttribute('value');
-  await chooser(page).focus();
-  await chooser(page).press('ArrowDown');
-  await chooser(page).press('Enter');
+  await desk(page).getByText('Spotlight', { exact: true }).press('Tab');
+  await expect(chooser(page)).toBeFocused();
+  await chooser(page).selectOption(id);
   await expect(chooser(page)).toHaveValue(id);
   await button(page, 'Show cues').press('Enter');
   await button(page, 'Record take').press('Enter');
   await slider(page, 'Tilt').press('Home');
   await slider(page, 'Pan').press('End');
   const changed = await sample(page, 12);
-  expect(fixture(changed, id).panRad).toBeCloseTo(Math.PI * 1.5, 3);
-  expect(fixture(changed, id).tiltRad).toBeCloseTo(-Math.PI * 0.75, 3);
-  expect(distance(fixture(changed, id).direction, fixture(baseline, id).direction)).toBeGreaterThan(0.1);
+  const selected = fixture(changed, id);
+  expect(selected.panDeg).toBeCloseTo(270, 3);
+  expect(selected.tiltDeg).toBeCloseTo(-135, 3);
+  expect(distance(selected.direction, fixture(baseline, id).direction)).toBeGreaterThan(0.1);
   expect(changed.buffers).toEqual(baseline.buffers);
   expect(changed.buffers.simulated[3].some(Boolean)).toBe(true);
   expect(changed.cue).toBe(baseline.cue);
+  const [pan, tilt] = simulatedAxes(changed, await patchStart(page, id));
+  expect(measureDmx(selected)).toEqual([pan, tilt]);
+  expect([pan, tilt]).not.toEqual([255, 0]);
+  await page.getByTestId('topbar-measure-toggle').press('Enter');
+  await page.getByTestId('measure-fixture-select').selectOption(id);
+  await expect(page.getByText('Preview pan / cue DMX', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('measure-pan')).toHaveText(`270.0° (DMX ${pan})`);
+  await expect(page.getByTestId('measure-tilt')).toHaveText(`-135.0° (DMX ${tilt})`);
+  await button(page, 'Close measure overlay').press('Enter');
   await button(page, 'Operator blackout hold').press('Enter');
   const dark = await sample(page);
   expect(fixture(dark, id).emittedVisible).toBe(false);
@@ -257,23 +274,25 @@ test('Spotlight aim leaves an admitted Art-Net External Levels blinder and its r
   await button(dmx, 'Close DMX monitor').press('Enter');
 
   const id = await chooser(page).inputValue();
-  const inspect = (page, id) => page.evaluate(id => {
+  const expectedLevel = show.look.masterDimmer;
+  const inspect = () => page.evaluate(({ id, expectedLevel }) => {
     const p = window.stageforgeProbe;
     let blinder;
     for (let i = 0; i < 25; i++) {
       p.stepAndReadLuminance(80);
       blinder = p.blinderLensPixels().find(unit => unit.address?.start === 345);
-      if (i >= 7 && blinder?.deliveredLevel === 1) break;
+      if (i >= 7 && blinder?.deliveredLevel === expectedLevel) break;
     }
     return { blinder: blinder?.deliveredLevel, direction: p.measureSnapshot().units.find(unit => unit.unitId === id).direction,
       acknowledgements: window.spotlightInput.acknowledgements };
-  }, id);
-  const before = await inspect(page, id);
-  expect(before.blinder, 'actual External Levels delivered to the blinder').toBe(1);
+  }, { id, expectedLevel });
+  const before = await inspect();
+  expect(expectedLevel).toBeGreaterThan(0);
+  expect(before.blinder, 'full external byte at the active preview master').toBe(expectedLevel);
   expect(before.acknowledgements).toEqual([1]);
   await slider(page, 'Pan').press('End');
   await slider(page, 'Tilt').press('Home');
-  const aimed = await inspect(page, id);
+  const aimed = await inspect();
   expect(distance(aimed.direction, before.direction)).toBeGreaterThan(0.1);
   expect(aimed.blinder).toBe(before.blinder);
   expect(aimed.acknowledgements).toEqual(before.acknowledgements);

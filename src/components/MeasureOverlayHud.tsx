@@ -229,13 +229,13 @@ export const MeasureOverlayHud: React.FC<MeasureOverlayHudProps> = ({
               <>
                 <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[9px]">
                   <div>
-                    <dt className="text-zinc-400">Pan / DMX</dt>
+                    <dt className="text-zinc-400">Preview pan / cue DMX</dt>
                     <dd data-testid="measure-pan" className="text-white font-semibold">
                       {selected.panDeg.toFixed(1)}° (DMX {selected.panDmx})
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-zinc-400">Tilt / DMX</dt>
+                    <dt className="text-zinc-400">Preview tilt / cue DMX</dt>
                     <dd data-testid="measure-tilt" className="text-white font-semibold">
                       {selected.tiltDeg.toFixed(1)}° (DMX {selected.tiltDmx})
                     </dd>

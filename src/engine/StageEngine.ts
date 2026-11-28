@@ -2548,6 +2548,8 @@ export class StageEngine {
         direction: { x: dir.x, y: dir.y, z: dir.z },
         panRad: fx.yoke.rotation.y,
         tiltRad: fx.head.rotation.x,
+        cuePanRad: fx.currentPan,
+        cueTiltRad: fx.currentTilt,
         zoomScale: fx.lastZoomScale,
         optics: fx.optics,
         configuredLumens: fx.opticalSetup.configuredLumens,
