@@ -348,8 +348,10 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
     line-height: 1.15;
   }
   .apc-performance[data-compact="false"] .apc-stop-hardware { display: inline; font-weight: 700; }
+  /* Row 6 of the launch bank: the same legend and eight columns as a pad row, beside Stop All Clips. */
   .apc-performance[data-compact="false"] .apc-stops {
-    grid-template-columns: var(--apc-legend) repeat(8, minmax(0, 1fr)) var(--apc-scene);
+    grid-column: 1;
+    grid-template-columns: var(--apc-legend) repeat(8, minmax(0, 1fr));
     gap: var(--apc-gap);
   }
   .apc-performance[data-compact="false"] .apc-stops > h3 { grid-column: 1; }

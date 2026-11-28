@@ -62,11 +62,14 @@ async function expectControllerGeometry(page, desk) {
   expect(geometry.stop.y).toBeGreaterThan(geometry.scenes[4].y);
   expect(Math.abs(geometry.faders[8].x - geometry.scenes[4].x)).toBeLessThan(2);
   expect(geometry.faders.every(fader => fader.height > fader.width && fader.y > geometry.stop.y)).toBe(true);
-  // The five channel stops sit under the pad grid, each above the fader it stops.
+  // As on the controller, the five channel stops run under the pad grid in the row that ends at Stop All Clips,
+  // each in the column of the fader it stops.
   expect(geometry.stops).toHaveLength(5);
   for (const [column, stop] of geometry.stops.entries()) {
     expect(Math.abs(stop.x - geometry.faders[column].x)).toBeLessThan(2);
+    expect(Math.abs(stop.x - geometry.pads[32 + column].x)).toBeLessThan(2);
     expect(stop.y).toBeGreaterThan(geometry.pads[32 + column].y);
+    expect(Math.abs(stop.y - geometry.stop.y)).toBeLessThan(6);
     expect(stop.y).toBeLessThan(geometry.faders[column].y);
   }
   await button(desk, 'Cue looks White Room').focus();
@@ -74,10 +77,10 @@ async function expectControllerGeometry(page, desk) {
   await expect(button(desk.getByRole('group', { name: 'Scene buttons' }), 'Intro')).toBeFocused();
   await button(desk.getByRole('group', { name: 'Scene buttons' }), 'Close').focus();
   await page.keyboard.press('Tab');
-  await expect(button(desk, 'Latch blackout')).toBeFocused();
-  await page.keyboard.press('Tab');
   await expect(button(desk, 'Stop beams')).toBeFocused();
   await button(desk, 'Stop haze').focus();
+  await page.keyboard.press('Tab');
+  await expect(button(desk, 'Latch blackout')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(fader(page, 'Beam level')).toBeFocused();
 }

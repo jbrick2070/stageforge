@@ -92,6 +92,19 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
               </button>;
             })}
           </div>
+          {/* As on the controller: the Clip Stop row runs under the pads and ends at Stop All Clips. */}
+          <div className="apc-stops" role="group" aria-label="Channel stops">
+            <h3>Channel stops</h3>
+            {APC_FADERS.slice(0, 8).map(([fader]) => {
+              const stop = APC_STOPS.find(([name]) => name === fader);
+              // Lift, movement speed and beam width have nothing to stop; the column stays empty, and dark on the controller.
+              if (!stop) return <span key={fader} aria-hidden="true" />;
+              const id = stopControlId(fader);
+              const action = { kind: 'stop', fader } as const;
+              return <button type="button" key={fader} className="transport-btn" aria-pressed={lit(id, stopped(fader))}
+                disabled={off(action)} onClick={press(id, action)}>{stop[1]}{tag(id)}</button>;
+            })}
+          </div>
           <button type="button" className="transport-btn apc-stop" aria-label="Latch blackout"
             aria-pressed={mapping ? map.target === BLACKOUT_CONTROL_ID : undefined}
             disabled={!mapping && blocked} onClick={press(BLACKOUT_CONTROL_ID, { kind: 'blackout' })}>
@@ -99,18 +112,6 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
             <span>Latch blackout</span>
             {tag(BLACKOUT_CONTROL_ID)}
           </button>
-        </div>
-        <div className="apc-stops" role="group" aria-label="Channel stops">
-          <h3>Channel stops</h3>
-          {APC_FADERS.slice(0, 8).map(([fader]) => {
-            const stop = APC_STOPS.find(([name]) => name === fader);
-            // Lift, movement speed and beam width have nothing to stop; the column stays empty, and dark on the controller.
-            if (!stop) return <span key={fader} aria-hidden="true" />;
-            const id = stopControlId(fader);
-            const action = { kind: 'stop', fader } as const;
-            return <button type="button" key={fader} className="transport-btn" aria-pressed={lit(id, stopped(fader))}
-              disabled={off(action)} onClick={press(id, action)}>{stop[1]}{tag(id)}</button>;
-          })}
         </div>
         <div className="apc-faders" role="group" aria-label="Performance faders">
           {APC_FADERS.map(([fader, label]) => {
