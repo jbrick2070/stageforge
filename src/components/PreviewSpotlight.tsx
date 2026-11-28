@@ -122,6 +122,7 @@ export function PreviewSpotlight({ engineRef, stageRef, revokeRef, rig, allowed,
       const expanded = event.currentTarget.open;
       setOpen(expanded);
       if (!expanded) revoke();
+      else if (allowed && current()) engineRef.current?.previewRig();
     }}>
       <summary>Spotlight</summary>
       {open && <div role="group" aria-label="Spotlight controls">

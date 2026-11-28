@@ -168,6 +168,31 @@ test('Spotlight keyboard aim leaves full SIM, wire, serial and recorded show sta
   expect(saved.timeline.events.every(event => !event.look || (event.look.manualPan === undefined ||
     (event.look.manualPan === 0.16 && event.look.manualTilt === 0.51)))).toBe(true);
   expect(JSON.stringify(saved)).not.toMatch(/previewSpotlight|spotlightPose|spotlightLease/);
+
+  await button(files(page), 'Save as local design').press('Enter');
+  await expect(button(files(page), 'Save as local design')).toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name)).toBe(saved.rig.name);
+  await button(desk(page), 'APC40 performance').press('Enter');
+  const renderTriangles = () => page.evaluate(() => window.stageforgeProbe.renderStats().triangles);
+  expect(await renderTriangles()).toBe(0);
+
+  await desk(page).getByText('Spotlight', { exact: true }).click();
+  await expect.poll(renderTriangles).toBeGreaterThan(0);
+  await chooser(page).selectOption(id);
+  const readRestored = () => page.evaluate(id => {
+    const p = window.stageforgeProbe;
+    return { head: p.measureSnapshot().units.find(unit => unit.unitId === id), cue: p.activeCueId(),
+      audioTime: p.audioPlaybackTime() };
+  }, id);
+  const restored = await readRestored();
+  await slider(page, 'Pan').press('End');
+  await expect.poll(async () => (await readRestored()).head.panDeg).toBeCloseTo(270, 3);
+  const restoredAim = await readRestored();
+  expect(distance(restoredAim.head.direction, restored.head.direction)).toBeGreaterThan(0.1);
+  expect(restoredAim.cue).toBe(restored.cue);
+  expect(restoredAim.audioTime).toBe(0);
+  await expect(button(page, 'Play demo')).toBeVisible();
 });
 
 test('Spotlight releases pointer capture and revokes selection during XR and Viewer replacement', async ({ page }) => {
