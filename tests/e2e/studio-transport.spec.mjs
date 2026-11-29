@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { expect, test } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +76,7 @@ test('reopening a paused bundle holds the main LED offset, and removing wall-onl
   test.setTimeout(90_000);
   const video = await readFile(new URL('../../public/examples/amber-clouds.mp4', import.meta.url));
   await page.goto('/?probe');
+  await openLegacyArena(page);
 
   // 1. Add a wall cue on a fresh rig, verify Show files lists it, then delete it and verify Replay take disables again.
   await page.getByRole('button', { name: 'Rig builder', exact: true }).click();

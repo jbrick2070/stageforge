@@ -1,4 +1,5 @@
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { chromium, expect, test } from '@playwright/test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -75,6 +76,10 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 
   try {
     await page.goto('/?probe');
+    // This round-trip targets the legacy v8 audio-map format, before authored walls.
+    await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+    await page.getByRole('button', { name: /Arena World Tour Rig/ }).click();
+    await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.fixtureParams)).toBe('function');
 
     // Select Laser Tunnel cue so lasers are enabled (rotation 0.65) and wash/beam have headroom.
@@ -216,8 +221,10 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 
 test('live microphone FFT source drives audio mappings periodically from fake audio capture stream', async ({ baseURL }) => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-mic-e2e-'));
-  const wavPath = path.join(tmpDir, 'mic-pulse-2hz.wav').replace(/\\/g, '/');
-  await writeFile(wavPath, buildPulsedTestWav(4));
+  const wavPath = path.join(tmpDir, 'mic-pulse.wav').replace(/\\/g, '/');
+  // Allow several render frames per pulse even with software rendering.
+  const periodSec = 0.8;
+  await writeFile(wavPath, buildPulsedTestWav(8, periodSec, 0.32));
 
   const browser = await chromium.launch({
     args: [
@@ -228,7 +235,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
   });
   try {
     const origin = new URL(baseURL || 'http://127.0.0.1:4173').origin;
-    const context = await browser.newContext();
+    const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
     await context.grantPermissions(['microphone'], { origin });
     const page = await context.newPage();
 
@@ -244,20 +251,19 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     await page.getByRole('button', { name: /^Mic$/ }).click();
     await expect(page.getByText('Live Mic / Line-In')).toBeVisible();
 
-    // Sample over 2.4 s and count rising peaks (2 Hz -> ~4-5 peaks over 2.4 s).
-    const micSamples = await page.evaluate(async () => {
+    // Sample five pulse periods and count distinct rising crossings.
+    const micSamples = await page.evaluate(async (sampleMs) => {
       const out = [];
       const start = performance.now();
-      while (performance.now() - start < 2400) {
+      while (performance.now() - start < sampleMs) {
         await new Promise((r) => requestAnimationFrame(r));
         out.push({
-          ms: performance.now() - start,
           wash: window.stageforgeProbe.fixtureParams('wash').dimmer,
           rot: window.stageforgeProbe.fixtureParams('laser').rotation,
         });
       }
       return out;
-    });
+    }, periodSec * 5000);
 
     const washVals = micSamples.map((s) => s.wash);
     const rotVals = micSamples.map((s) => s.rot);
@@ -266,7 +272,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     expect(washSpan).toBeGreaterThan(0.12);
     expect(rotSpan).toBeGreaterThan(0.08);
 
-    // Count distinct rising crossings above midpoint to confirm ~2 Hz periodicity.
+    // Hysteresis keeps fluctuations around the midpoint from counting as pulses.
     const mid = (Math.max(...washVals) + Math.min(...washVals)) / 2;
     let peaks = 0;
     let above = false;
@@ -351,13 +357,17 @@ test('frozen-frame pixel parity: no mappings and disabled mappings match bit-for
   await page.clock.resume();
 });
 
-test('phone-like 4x CPU throttle performance: 16 active audio mappings stay within budget vs 0 mappings', async ({ page }) => {
+test('phone-like 4x CPU throttle performance: 16 active audio mappings stay within budget vs 0 mappings on Arena Rock', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.audioModulation)).toBe('function');
 
+  // The Arena Rock cue sets the look. Select the Arena rig explicitly for the Sprint 9 baseline.
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.demoPosition()?.step ?? 0)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.stageforgeProbe.audioModulation().entries)).toHaveLength(0);
 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -389,9 +399,11 @@ test('phone-like 4x CPU throttle performance: 16 active audio mappings stay with
     await page.getByRole('button', { name: /\+ Bass → LED wall/ }).click();
     await page.getByRole('button', { name: /\+ Energy → beam zoom/ }).click();
   }
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioModulation().entries.length)).toBe(16);
-  // Collapse back to the same UI chrome as the 0-mapping measurement so we compare engine frame cost apples-to-apples,
-  // AND also measure with the 16-row Audio section open.
+  await expect.poll(() => page.evaluate(() => {
+    const { active, entries } = window.stageforgeProbe.audioModulation();
+    return active ? entries.filter((entry) => entry.enabled).length : 0;
+  })).toBe(16);
+  // Keep the Audio section collapsed during both measurements.
   await page.getByRole('button', { name: /^Audio \(/ }).click();
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 

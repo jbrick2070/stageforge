@@ -19,8 +19,13 @@ const { buildDmxPatch } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 test('existing rigs round-trip, and an empty design has no deck', () => {
   for (const rig of Object.values(RIG_TEMPLATES)) {
     assert.deepEqual(parseRigJson(JSON.stringify(rig)), rig);
-    assert.equal(getPlatforms(rig).length, 1);
-    assert.equal(stageSurfaceHeight(rig, 0, 0), rig.stageHeight);
+    if (rig === RIG_TEMPLATES.signal_tower) {
+      assert.equal(getPlatforms(rig).length, 6);
+      assert.equal(stageSurfaceHeight(rig, 0, 0), 2.25);
+    } else {
+      assert.equal(getPlatforms(rig).length, 1);
+      assert.equal(stageSurfaceHeight(rig, 0, 0), rig.stageHeight);
+    }
     const blankRoom = createBlankDesign(rig);
     assert.deepEqual([blankRoom.venue, blankRoom.stageWidth, blankRoom.stageDepth], [rig.venue, rig.stageWidth, rig.stageDepth]);
     assert.deepEqual(getPlatforms(blankRoom), []);

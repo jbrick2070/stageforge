@@ -21,6 +21,7 @@ export interface DemoSection {
 
 export interface CompiledDemoSection extends DemoSection {
   readonly index: number;
+  readonly roleOccurrence: number;
   readonly startBar: number;
   readonly startStep: number;
   readonly steps: number;
@@ -60,17 +61,21 @@ export function compileDemoTimeline(sections: readonly DemoSection[]): DemoTimel
   }
   const compiled: CompiledDemoSection[] = [];
   let startBar = 0;
+  const occurrences = new Map<DemoSectionId, number>();
   for (let i = 0; i < sections.length; i++) {
     const section = sections[i];
     if (!Number.isInteger(section.bars) || section.bars < 1) {
       throw new RangeError(`Demo section "${section.label}" must have a positive integer bar count.`);
     }
     const steps = section.bars * 16;
+    const roleOccurrence = (occurrences.get(section.role) ?? 0) + 1;
+    occurrences.set(section.role, roleOccurrence);
     compiled.push(Object.freeze({
       role: section.role,
       label: section.label,
       bars: section.bars,
       index: i,
+      roleOccurrence,
       startBar,
       startStep: startBar * 16,
       steps,
@@ -101,6 +106,7 @@ export const DEFAULT_DEMO_TIMELINE: DemoTimeline = compileDemoTimeline(DEFAULT_D
 export interface DemoPosition {
   sectionId: DemoSectionId;
   sectionIndex: number;
+  roleOccurrence: number;
   label: string;
   bar: number;
   barInSection: number;
@@ -115,6 +121,7 @@ export interface DemoPosition {
   openingBlackoutBars: number;
   /** True only for the one-time opening intro occurrence (`sectionIndex === 0 && role === 'intro'`). */
   isOpening: boolean;
+  followsOpeningIntro: boolean;
   /** True only for the immediate post-intro transition groove (`sectionIndex === 1 && leadingIntroSteps > 0 && role === 'groove'`). */
   isOpeningTransition: boolean;
   finished: boolean;
@@ -159,6 +166,7 @@ export function getDemoPosition(
       return {
         sectionId: section.role,
         sectionIndex: section.index,
+        roleOccurrence: section.roleOccurrence,
         label: section.label,
         bar,
         barInSection: bar - section.startBar,
@@ -172,6 +180,7 @@ export function getDemoPosition(
         openingStep,
         openingBlackoutBars: timeline.openingBlackoutBars,
         isOpening: section.index === 0 && section.role === 'intro',
+        followsOpeningIntro: section.index === 1 && timeline.leadingIntroSteps > 0,
         isOpeningTransition: section.index === 1 && timeline.leadingIntroSteps > 0 && section.role === 'groove',
         finished: step === timeline.totalSteps,
       };

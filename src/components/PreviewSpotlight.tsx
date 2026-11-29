@@ -129,12 +129,13 @@ export function PreviewSpotlight({ engineRef, stageRef, revokeRef, rig, allowed,
         <p>Preview only. The current cue keeps running.</p>
         <label className="spotlight-fixture">
           <span>Moving spotlight</span>
-          <select aria-label="Moving spotlight" disabled={!allowed} value={state?.unitId ?? ''}
+          <select aria-label="Moving spotlight" disabled={!allowed || !fixtures.length} value={state?.unitId ?? ''}
             onChange={event => event.target.value ? select(event.target.value) : revoke()}>
             <option value="">Select a moving spotlight</option>
             {fixtures.map(fixture => <option key={fixture.unitId} value={fixture.unitId}>{fixture.label}</option>)}
           </select>
         </label>
+        {allowed && !fixtures.length && <p>This stage has no eligible moving spotlights.</p>}
         <div className="spotlight-actions">
           <button type="button" className="transport-btn" disabled={!allowed || !fixtures.length} aria-pressed={interaction === 'pick'}
             onClick={() => interaction === 'pick' ? finishInteraction() : setInteraction('pick')}>Pick in preview</button>
