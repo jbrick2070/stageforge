@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApcMidiSession, isApcCandidate, selectMidiPair } from './apc40Midi';
-import type { ApcAction, ApcFader } from './apc40Pack';
+import type { ApcAction, ApcDial } from './apc40Pack';
 import {
   APC40_PRESET, APC40_PRESET_ID, CONTROLS, MAX_PRESET_FILE_BYTES, MAX_USER_PRESETS, assignBinding, bindingFromMessage,
   clearBinding, compilePreset, controlById, loadControllerStore, makePreset, newPresetId, parseControllerPreset, sameMessage,
@@ -34,8 +34,10 @@ export function describeMidiMessage(bytes: ArrayLike<number>, mapped: boolean): 
 
 export function useApc40(options: {
   open: boolean; eligible: boolean; epoch: number; feedback: readonly number[];
+  /** Where each of the controller's sixteen ringed knobs stands, 0 to 127. */
+  rings: readonly number[];
   current: (epoch: number) => boolean;
-  read: (fader: ApcFader) => number | null;
+  read: (fader: ApcDial) => number | null;
   send: (action: ApcAction, epoch: number) => boolean;
 }) {
   const latest = useRef(options);
@@ -102,6 +104,7 @@ export function useApc40(options: {
     return () => { window.removeEventListener('pagehide', revoke); revoke(); };
   }, [revoke]);
   useEffect(() => { session.setFeedback(options.feedback); }, [options.feedback, session]);
+  useEffect(() => { session.setRings(options.rings); }, [options.rings, session]);
 
   const activePreset = store.presets.find(preset => preset.id === store.activeId) ?? APC40_PRESET;
   const builtIn = activePreset.id === APC40_PRESET_ID;

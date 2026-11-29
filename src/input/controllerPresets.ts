@@ -1,4 +1,7 @@
-import { APC_FADERS, APC_ROWS, APC_SCENES, APC_STOPS, type ApcAction, type ApcFader } from './apc40Pack';
+import {
+  APC_BUTTONS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, APC_TEMPO_STEP,
+  type ApcAction, type ApcDial, type ApcFader, type ApcKnob,
+} from './apc40Pack';
 
 /**
  * Controller presets: a named map from each control on the performance desk to the MIDI message
@@ -17,8 +20,12 @@ export const MAX_PRESET_NAME = 48;
 /** A preset file is a few kilobytes. Anything much larger is not one. */
 export const MAX_PRESET_FILE_BYTES = 64 * 1024;
 
-/** `channel` is 0–15, or null when the control answers on any channel. */
-export type MidiBinding = { kind: 'note' | 'control'; number: number; channel: number | null };
+/**
+ * `channel` is 0–15, or null when the control answers on any channel.
+ * `step` marks an endless knob that reports how far it turned rather than where it is: each click
+ * moves its fader or knob by that share of the whole travel. Bindings taught on the desk have none.
+ */
+export type MidiBinding = { kind: 'note' | 'control'; number: number; channel: number | null; step?: number };
 export type ControlId = string;
 export type ControllerPreset = {
   format: typeof CONTROLLER_PRESET_FORMAT; version: 1; id: string; name: string;
@@ -26,11 +33,13 @@ export type ControllerPreset = {
 };
 export type ControlTarget =
   | { id: ControlId; label: string; kind: 'button'; action: ApcAction }
-  | { id: ControlId; label: string; kind: 'fader'; fader: ApcFader };
+  | { id: ControlId; label: string; kind: 'fader'; fader: ApcDial };
 
 export type MidiIntent =
   | { kind: 'note'; key: number; pressed: boolean; action: ApcAction }
-  | { kind: 'continuous'; fader: ApcFader; value: number };
+  | { kind: 'continuous'; fader: ApcDial; value: number }
+  /** An endless knob turned: move the fader or knob by this much of its travel, up or down. */
+  | { kind: 'relative'; fader: ApcDial; delta: number };
 export type MidiDecoder = (bytes: ArrayLike<number>) => MidiIntent | null;
 
 export const padControlId = (index: number): ControlId => 'pad:' + index;
@@ -38,6 +47,9 @@ export const sceneControlId = (index: number): ControlId => 'scene:' + index;
 export const BLACKOUT_CONTROL_ID: ControlId = 'blackout';
 export const stopControlId = (fader: ApcFader): ControlId => 'stop:' + fader;
 export const faderControlId = (fader: ApcFader): ControlId => 'fader:' + fader;
+export const knobControlId = (knob: ApcKnob): ControlId => 'knob:' + knob;
+/** A second, finer tempo control: the APC40 mkII has two endless knobs, and both are put on tempo. */
+export const TEMPO_FINE_CONTROL_ID: ControlId = 'knob:tempoFine';
 
 /** Every control a preset can bind, in desk order. */
 export const CONTROLS: readonly ControlTarget[] = [
@@ -48,6 +60,9 @@ export const CONTROLS: readonly ControlTarget[] = [
   { id: BLACKOUT_CONTROL_ID, label: 'Latch blackout', kind: 'button', action: { kind: 'blackout' } },
   ...APC_STOPS.map(([fader, label]): ControlTarget => ({ id: stopControlId(fader), label, kind: 'button', action: { kind: 'stop', fader } })),
   ...APC_FADERS.map(([fader, label]): ControlTarget => ({ id: faderControlId(fader), label, kind: 'fader', fader })),
+  ...APC_BUTTONS.map(({ id, label, action }): ControlTarget => ({ id, label, kind: 'button', action })),
+  ...APC_KNOBS.map(([knob, label]): ControlTarget => ({ id: knobControlId(knob), label, kind: 'fader', fader: knob })),
+  { id: TEMPO_FINE_CONTROL_ID, label: 'Tempo fine', kind: 'fader', fader: 'tempo' },
 ];
 const CONTROL_BY_ID = new Map(CONTROLS.map(control => [control.id, control]));
 export const controlById = (id: ControlId) => CONTROL_BY_ID.get(id);
@@ -58,6 +73,7 @@ const APC_SCENE_NOTE = 0x52;
 const APC_STOP_ALL_NOTE = 0x51;
 /** Clip Stop is one note on each track's own channel. */
 export const APC_CLIP_STOP_NOTE = 0x34;
+export const APC_CROSSFADER = 0x0f;
 
 // Akai APC40 Mk2 Communications Protocol v1.2. The pad, scene and Stop All Clips buttons ignore the MIDI channel.
 export const APC40_PRESET: ControllerPreset = Object.freeze({
@@ -71,6 +87,14 @@ export const APC40_PRESET: ControllerPreset = Object.freeze({
       [stopControlId(fader), { kind: 'note', number: APC_CLIP_STOP_NOTE, channel: APC_FADERS.findIndex(([name]) => name === fader) }]),
     ...APC_FADERS.map(([fader], index): [ControlId, MidiBinding] =>
       [faderControlId(fader), index < 8 ? { kind: 'control', number: 0x07, channel: index } : { kind: 'control', number: 0x0e, channel: 0 }]),
+    ...APC_BUTTONS.map(({ id, note, channel }): [ControlId, MidiBinding] => [id, { kind: 'note', number: note, channel }]),
+    // Track knobs 1–8 are controls 0x30–0x37 and device knobs 1–8 are 0x10–0x17; the crossfader is 0x0F.
+    ...APC_KNOBS.slice(0, 16).map(([knob], index): [ControlId, MidiBinding] =>
+      [knobControlId(knob), { kind: 'control', number: index < 8 ? 0x30 + index : 0x10 + index - 8, channel: null }]),
+    [knobControlId('glow'), { kind: 'control', number: APC_CROSSFADER, channel: null }],
+    // The Tempo knob and the Cue Level knob are endless: one click is one BPM, or a tenth of one.
+    [knobControlId('tempo'), { kind: 'control', number: 0x0d, channel: null, step: APC_TEMPO_STEP }],
+    [TEMPO_FINE_CONTROL_ID, { kind: 'control', number: 0x2f, channel: null, step: APC_TEMPO_STEP / 10 }],
   ])),
 });
 
@@ -97,16 +121,22 @@ export const sameMessage = (a: MidiBinding, b: MidiBinding) =>
 
 /** Turn a preset into a function from incoming MIDI bytes to what the desk should do. */
 export function compilePreset(preset: ControllerPreset): MidiDecoder {
-  const table = new Map<string, ControlTarget>();
+  const table = new Map<string, { control: ControlTarget; step?: number }>();
   for (const control of CONTROLS) {
     const binding = Object.hasOwn(preset.bindings, control.id) ? preset.bindings[control.id] : undefined;
-    if (binding && fits(control, binding)) table.set(slot(binding.kind, binding.number, binding.channel), control);
+    if (binding && fits(control, binding)) table.set(slot(binding.kind, binding.number, binding.channel), { control, step: binding.step });
   }
   return bytes => {
     const message = readMidiMessage(bytes);
     if (!message) return null;
-    const control = table.get(slot(message.kind, message.number, message.channel)) ?? table.get(slot(message.kind, message.number, null));
-    if (!control) return null;
+    const entry = table.get(slot(message.kind, message.number, message.channel)) ?? table.get(slot(message.kind, message.number, null));
+    if (!entry) return null;
+    const { control, step } = entry;
+    if (control.kind === 'fader' && step) {
+      // 1 to 63 is that many clicks up; 127 down to 64 is one to 64 clicks down; 0 is no movement.
+      const clicks = message.value < 64 ? message.value : message.value - 128;
+      return clicks ? { kind: 'relative', fader: control.fader, delta: clicks * step } : null;
+    }
     if (control.kind === 'fader') return { kind: 'continuous', fader: control.fader, value: message.value / 127 };
     // One held-key id per physical button, so a press is acted on once until its release.
     return { kind: 'note', key: (message.kind === 'note' ? 0 : 0x800) | (message.channel << 7) | message.number, pressed: message.on, action: control.action };
@@ -143,7 +173,8 @@ export function clearBinding(preset: ControllerPreset, id: ControlId): Controlle
 
 export function describeBinding(binding: MidiBinding | undefined): string {
   if (!binding) return 'Not set';
-  return (binding.kind === 'note' ? 'Note ' : 'CC ') + binding.number + (binding.channel === null ? '' : ' · ch ' + (binding.channel + 1));
+  return (binding.kind === 'note' ? 'Note ' : 'CC ') + binding.number + (binding.channel === null ? '' : ' · ch ' + (binding.channel + 1)) +
+    (binding.step ? ' · endless' : '');
 }
 
 /** The same, small enough to print on a pad: N32, C7·1, or a dash when nothing is bound. */
@@ -175,12 +206,16 @@ export function parseControllerPreset(input: unknown, id: string): ControllerPre
     const control = CONTROL_BY_ID.get(key);
     if (!control) fail(`The preset maps "${key.slice(0, 40)}", which is not a control on this desk.`);
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`The mapping for ${control!.label} is not valid.`);
-    const { kind, number, channel } = value as Record<string, unknown>;
+    const { kind, number, channel, step } = value as Record<string, unknown>;
     if (kind !== 'note' && kind !== 'control') fail(`The mapping for ${control!.label} must be a note or a control change.`);
     if (!Number.isInteger(number) || (number as number) < 0 || (number as number) > 127) fail(`The mapping for ${control!.label} needs a number from 0 to 127.`);
     if (channel !== null && (!Number.isInteger(channel) || (channel as number) < 0 || (channel as number) > 15)) fail(`The mapping for ${control!.label} needs a channel from 1 to 16, or any.`);
     const binding: MidiBinding = { kind: kind as MidiBinding['kind'], number: number as number, channel: channel as number | null };
     if (!fits(control!, binding)) fail(`${control!.label} is a fader and needs a control change, not a note.`);
+    if (step !== undefined) {
+      if (control!.kind !== 'fader' || typeof step !== 'number' || !(step > 0 && step <= 1)) fail(`The mapping for ${control!.label} has a step that is not valid.`);
+      binding.step = step as number;
+    }
     if (taken.some(other => sameMessage(other, binding))) fail(`${describeBinding(binding)} is mapped to more than one control.`);
     taken.push(binding);
     bindings[control!.id] = binding;

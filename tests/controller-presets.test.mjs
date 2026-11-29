@@ -25,9 +25,9 @@ const taught = () => {
 };
 
 test('the built-in APC40 mkII preset binds every desk control to its own message', () => {
-  // 40 pads, 5 scenes, blackout, 5 channel stops and 9 faders.
-  assert.equal(CONTROLS.length, 60);
-  assert.equal(new Set(CONTROLS.map(control => control.id)).size, 60);
+  // 40 pads, 5 scenes, blackout, 8 Clip Stops, 9 faders, 65 other buttons, 18 knobs and the second tempo knob.
+  assert.equal(CONTROLS.length, 147);
+  assert.equal(new Set(CONTROLS.map(control => control.id)).size, 147);
   const bindings = CONTROLS.map(control => APC40_PRESET.bindings[control.id]);
   assert.equal(bindings.every(Boolean), true);
   for (const [index, binding] of bindings.entries()) {
@@ -39,6 +39,7 @@ test('the built-in APC40 mkII preset binds every desk control to its own message
   assert.equal(shortBinding(APC40_PRESET.bindings[red.id]), 'N32');
   assert.equal(describeBinding(APC40_PRESET.bindings[beam.id]), 'CC 7 · ch 1');
   assert.equal(shortBinding(APC40_PRESET.bindings[beam.id]), 'C7·1');
+  assert.equal(describeBinding(APC40_PRESET.bindings['knob:tempo']), 'CC 13 · endless');
   assert.equal(describeBinding(undefined), 'Not set');
   assert.equal(shortBinding(undefined), '–');
 });
@@ -108,6 +109,12 @@ test('an imported preset is checked field by field and refused with a reason', (
   refused(copy => { copy.bindings['pad:0'].channel = 16; }, /channel from 1 to 16/);
   refused(copy => { copy.bindings['fader:beamIntensity'] = { kind: 'note', number: 3, channel: 0 }; }, /needs a control change/);
   refused(copy => { copy.bindings['pad:1'] = { kind: 'note', number: 60, channel: null }; }, /Note 60 is mapped to more than one control/);
+  // Only a fader or knob can be an endless knob, and its step has to be a share of the travel.
+  refused(copy => { copy.bindings['pad:0'].step = 0.1; }, /step that is not valid/);
+  refused(copy => { copy.bindings['fader:beamIntensity'].step = 2; }, /step that is not valid/);
+  const endless = structuredClone(good);
+  endless.bindings['fader:beamIntensity'].step = 0.01;
+  assert.equal(parseControllerPreset(endless, 'preset-x').bindings['fader:beamIntensity'].step, 0.01);
   for (const junk of [null, 'text', 7, [], {}]) assert.throws(() => parseControllerPreset(junk, 'preset-x'), /not a StageForge controller preset/);
   // A hostile key is just an unknown control.
   const hostile = '{"format":"stageforge-controller-preset","version":1,"name":"x","bindings":{"__proto__":{"kind":"note","number":1,"channel":0}}}';

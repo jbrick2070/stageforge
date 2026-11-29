@@ -2,7 +2,9 @@ import { buildDmxPatch } from '../data/dmxPatch';
 import { hasExtendedDmx } from '../data/dmxUniverses';
 import { getCatalogEntry } from '../data/equipmentCatalog';
 import { applyDeskPatch, headLook } from '../data/movingGroups';
-import type { LedVisualMode, MovementMode, RigConfig, ShowCue, ShowState } from '../types/show';
+import type {
+  ColorSplitMode, HeadGroup, HeadLook, LaserPattern, LedVisualMode, MotorMode, MovementMode, RigConfig, ShowCue, ShowState,
+} from '../types/show';
 
 export const APC_LIFT_ID = 'deep-house-lift';
 const rigAnchor = (group: { id: string; type: string }) =>
@@ -28,6 +30,10 @@ export type ApcPatch =
   | { kind: 'laserColor'; primary: string }
   | { kind: 'wall'; mode: LedVisualMode }
   | { kind: 'movement'; mode: MovementMode }
+  | { kind: 'laserPattern'; pattern: LaserPattern }
+  | { kind: 'split'; mode: ColorSplitMode }
+  | { kind: 'truss'; mode: MotorMode }
+  | { kind: 'toggle'; what: 'prism' | 'beatSync' }
   | { kind: 'cue'; id: string };
 type ApcPad = { name: string; hex: string; accent?: string; led: number; selectedLed: number; action: ApcPatch };
 
@@ -77,17 +83,144 @@ export const APC_FADERS = [
   ['movementSpeed', 'Movement speed'], ['beamZoom', 'Beam width'], ['masterDimmer', 'Master dimmer'],
 ] as const;
 export type ApcFader = (typeof APC_FADERS)[number][0];
+/** The five columns that are a level: what flash, solo and all-flash act on. */
+export const APC_LEVELS = ['beamIntensity', 'washIntensity', 'laser', 'wall', 'haze'] as const satisfies readonly ApcFader[];
+
 /**
- * The Clip Stop button under a column stops what that column's fader controls, and brings it back at the
- * level it had when pressed again. Lift height and beam width have nothing to stop, and movement speed is
- * left out because the heads still drift at speed zero: a stop there would not be one.
+ * Continuous controls beyond the faders. On the desk every one runs 0..1, whatever range the show keeps.
+ * The first eight are the knobs above the faders: each shapes the column it sits over. The next eight are
+ * the knobs on the right: knob N is column N's speed where that column has one, and the rest shape the laser.
+ * Both rows are live at once, so a column's shape and speed can be played together, one hand each.
+ */
+export const APC_KNOBS = [
+  ['beamSpread', 'Beam spread'], ['washSpread', 'Wash spread'], ['laserTilt', 'Laser tilt'], ['wallSpeed', 'Wall speed'],
+  ['smoke', 'Smoke level'], ['liftTilt', 'Lift tilt'], ['strobeRate', 'Strobe rate'], ['blinder', 'Blinder level'],
+  ['beamSpeed', 'Beam speed'], ['washSpeed', 'Wash speed'], ['laserSpeed', 'Laser speed'], ['laserRotation', 'Laser rotation'],
+  ['laserWidth', 'Laser width'], ['trussSpeed', 'Truss speed'], ['laserHeight', 'Laser height'], ['laserStrobe', 'Laser strobe'],
+  ['glow', 'Glow'], ['tempo', 'Tempo'],
+] as const;
+export type ApcKnob = (typeof APC_KNOBS)[number][0];
+/** Anything with a 0..1 value on the desk: a fader or a knob. */
+export type ApcDial = ApcFader | ApcKnob;
+/** Knobs whose middle is "none": drawn from the centre on the controller's light ring. */
+export const APC_CENTRED_KNOBS: readonly ApcKnob[] = ['laserTilt', 'liftTilt'];
+const TEMPO_MIN = 70;
+const TEMPO_SPAN = 110;
+/** One BPM, as a share of the tempo knob's whole travel. */
+export const APC_TEMPO_STEP = 1 / TEMPO_SPAN;
+export const apcTempoBpm = (value: number) => Math.round((TEMPO_MIN + Math.max(0, Math.min(1, value)) * TEMPO_SPAN) * 10) / 10;
+
+/**
+ * The Clip Stop button under a column takes that column's fader to zero, and brings it back at the level it
+ * had when pressed again. For a level that is a stop. For the other three it is the low end of the fader:
+ * the lift at its lowest trim, the slowest movement (the heads still drift at zero) and the narrowest beam.
  */
 export const APC_STOPS = [
   ['beamIntensity', 'Stop beams'], ['washIntensity', 'Stop washes'], ['laser', 'Stop laser'],
-  ['wall', 'Stop wall'], ['haze', 'Stop haze'],
+  ['wall', 'Stop wall'], ['haze', 'Stop haze'], ['lift', 'Lower lift'], ['movementSpeed', 'Slow movement'],
+  ['beamZoom', 'Narrow beams'],
 ] as const satisfies readonly (readonly [ApcFader, string])[];
-export type ApcAction = ApcPatch | { kind: 'fader'; fader: ApcFader; value: number } | { kind: 'stop'; fader: ApcFader }
+
+/** Which moving heads the colour pads, movement looks and colour split address. */
+export type ApcHeads = 'all' | HeadGroup;
+export type ApcBump = 'blinder' | 'strobe' | 'co2' | 'smoke' | 'laser' | 'motorDrop';
+/** Something that lasts only while its button is held. */
+export type ApcHoldId = `flash:${ApcFader}` | `solo:${ApcFader}` | `bump:${ApcBump}` | 'movement' | 'prism' | 'all';
+export type ApcCommand = 'play' | 'prevCue' | 'nextCue' | 'firstCue' | 'prevCamera' | 'nextCamera' |
+  'tapTempo' | 'halfTime' | 'doubleTime' | 'autoLd';
+export type ApcAction = ApcPatch
+  | { kind: 'fader'; fader: ApcDial; value: number }
+  | { kind: 'stop'; fader: ApcFader }
+  | { kind: 'hold'; id: ApcHoldId; down: boolean }
+  | { kind: 'command'; command: ApcCommand }
+  | { kind: 'heads'; heads: ApcHeads }
   | { kind: 'blackout' };
+
+/** How a button's light is driven on an APC40 mkII: one colour, either shade of the two-colour A/B light, or no light. */
+type ApcLamp = 'mono' | 'yellow' | 'orange' | 'none';
+export type ApcButton = {
+  id: string; label: string; action: ApcAction;
+  /** The APC40 mkII note, and the track channel for the per-column buttons (null: the channel is ignored). */
+  note: number; channel: number | null; lamp: ApcLamp;
+};
+const hold = (id: ApcHoldId): ApcAction => ({ kind: 'hold', id, down: true });
+const column = (prefix: string, note: number, lamp: ApcLamp, items: readonly (readonly [string, string, ApcAction])[]): ApcButton[] =>
+  items.map(([id, label, action], channel) => ({ id: prefix + id, label, action, note, channel, lamp }));
+const single = (id: string, label: string, action: ApcAction, note: number, lamp: ApcLamp = 'mono'): ApcButton =>
+  ({ id, label, action, note, channel: null, lamp });
+const flashNames = ['Flash beams', 'Flash washes', 'Flash laser', 'Flash wall', 'Flash haze', 'Raise lift', 'Fast movement', 'Wide beams'];
+const movementLooks = [
+  ['fan', 'Move Fan'], ['sweep', 'Move Sweep'], ['circle', 'Move Circle'], ['figure8', 'Move Figure 8'],
+  ['flyout', 'Move Flyout'], ['wave', 'Move Wave'], ['ballyhoo', 'Move Ballyhoo'], ['crowd_scan', 'Move Crowd scan'],
+] as const satisfies readonly (readonly [MovementMode, string])[];
+const laserPatterns = [
+  ['liquid_sky', 'Laser Liquid Sky'], ['tunnel', 'Laser Tunnel'], ['fan', 'Laser Beam Fan'], ['wave', 'Laser Sine Wave'],
+  ['matrix', 'Laser Matrix Cage'], ['starburst', 'Laser Starburst'], ['horizon', 'Laser Horizon Scan'], ['dual_cones', 'Laser Dual Vortex'],
+] as const satisfies readonly (readonly [LaserPattern, string])[];
+const splits = [
+  ['solid', 'Split Solid'], ['alternate', 'Split Alternate'], ['gradient', 'Split Gradient'], ['rainbow', 'Split Rainbow'],
+] as const satisfies readonly (readonly [ColorSplitMode, string])[];
+const trussModes = [
+  ['manual', 'Truss Manual hoists'], ['high', 'Truss High roof'], ['low', 'Truss Low intimate'], ['wave', 'Truss Kinetic wave'],
+] as const satisfies readonly (readonly [MotorMode, string])[];
+
+/**
+ * Every button beyond the pads, scenes and Clip Stop row, grouped the way the controller is laid out.
+ * Each row of per-column buttons does one kind of thing, and the column says which fixture.
+ * Akai APC40 Mk2 Communications Protocol v1.2, pages 15–17 and 30–33, for the notes and lights.
+ */
+export const APC_BUTTON_GROUPS: readonly { name: string; hardware: string; buttons: readonly ApcButton[] }[] = [
+  { name: 'Flash', hardware: 'Track Select and Master: full while held', buttons: [
+    ...column('flash:', 0x33, 'mono', APC_FADERS.slice(0, 8).map(([fader], index) =>
+      [fader, flashNames[index], hold(`flash:${fader}`)] as const)),
+    single('flash:masterDimmer', 'Flash master', hold('flash:masterDimmer'), 0x50),
+  ] },
+  { name: 'Solo and specials', hardware: 'Solo: while held', buttons: column('', 0x31, 'mono', [
+    ...APC_LEVELS.map((fader, index) =>
+      ['solo:' + fader, 'Solo ' + ['beams', 'washes', 'laser', 'wall', 'haze'][index], hold(`solo:${fader}`)] as const),
+    ['bump:motorDrop', 'Truss drop', hold('bump:motorDrop')], ['hold:movement', 'Hold movement', hold('movement')],
+    ['hold:prism', 'Prism', hold('prism')],
+  ]) },
+  { name: 'Movement look', hardware: 'Activator 1–8', buttons: column('move:', 0x32, 'mono',
+    movementLooks.map(([mode, label]) => [mode, label, { kind: 'movement', mode }] as const)) },
+  { name: 'Laser pattern', hardware: 'Record Arm 1–8', buttons: column('laser:', 0x30, 'mono',
+    laserPatterns.map(([pattern, label]) => [pattern, label, { kind: 'laserPattern', pattern }] as const)) },
+  { name: 'Colour split and truss', hardware: 'A/B 1–8', buttons: [
+    ...column('split:', 0x42, 'yellow', splits.map(([mode, label]) => [mode, label, { kind: 'split', mode }] as const)),
+    ...column('truss:', 0x42, 'orange', trussModes.map(([mode, label]) => [mode, label, { kind: 'truss', mode }] as const))
+      .map((button, index) => ({ ...button, channel: 4 + index })),
+  ] },
+  { name: 'Effects', hardware: 'The eight buttons under the right-hand knobs', buttons: [
+    single('bump:blinder', 'Blinders', hold('bump:blinder'), 0x3a), single('bump:strobe', 'Strobe', hold('bump:strobe'), 0x3b),
+    single('bump:co2', 'CO2', hold('bump:co2'), 0x3c), single('bump:smoke', 'Smoke', hold('bump:smoke'), 0x3d),
+    single('bump:laser', 'Laser burst', hold('bump:laser'), 0x3e), single('toggle:prism', 'Prism on', { kind: 'toggle', what: 'prism' }, 0x3f),
+    single('truss:v_tilt', 'Truss V-chevron', { kind: 'truss', mode: 'v_tilt' }, 0x40),
+    single('truss:breathe', 'Truss Breathe', { kind: 'truss', mode: 'breathe' }, 0x41),
+  ] },
+  { name: 'Pads address', hardware: 'Pan, Sends, User', buttons: [
+    single('heads:all', 'All heads', { kind: 'heads', heads: 'all' }, 0x57),
+    single('heads:beam', 'Beams only', { kind: 'heads', heads: 'beam' }, 0x58),
+    single('heads:wash', 'Washes only', { kind: 'heads', heads: 'wash' }, 0x59),
+  ] },
+  { name: 'Music and tempo', hardware: 'Play, Record, Session, Metronome, Tap Tempo, Nudge', buttons: [
+    single('do:play', 'Play or pause music', { kind: 'command', command: 'play' }, 0x5b),
+    single('wall:strobe_bars', 'Wall Strobe bars', { kind: 'wall', mode: 'strobe_bars' }, 0x5d),
+    single('do:autoLd', 'Auto-LD', { kind: 'command', command: 'autoLd' }, 0x66),
+    single('toggle:beatSync', 'Beat sync', { kind: 'toggle', what: 'beatSync' }, 0x5a),
+    single('do:tapTempo', 'Tap tempo', { kind: 'command', command: 'tapTempo' }, 0x63, 'none'),
+    single('do:halfTime', 'Half time', { kind: 'command', command: 'halfTime' }, 0x64, 'none'),
+    single('do:doubleTime', 'Double time', { kind: 'command', command: 'doubleTime' }, 0x65, 'none'),
+  ] },
+  { name: 'Cues and cameras', hardware: 'Arrows, Shift, Bank', buttons: [
+    single('do:prevCue', 'Previous cue', { kind: 'command', command: 'prevCue' }, 0x61, 'none'),
+    single('do:nextCue', 'Next cue', { kind: 'command', command: 'nextCue' }, 0x60, 'none'),
+    single('do:prevCamera', 'Previous camera', { kind: 'command', command: 'prevCamera' }, 0x5e, 'none'),
+    single('do:nextCamera', 'Next camera', { kind: 'command', command: 'nextCamera' }, 0x5f, 'none'),
+    single('hold:all', 'All flash', hold('all'), 0x62, 'none'),
+    single('do:firstCue', 'First cue', { kind: 'command', command: 'firstCue' }, 0x67, 'none'),
+  ] },
+];
+export const APC_BUTTONS = APC_BUTTON_GROUPS.flatMap(group => group.buttons);
 
 export function resolveApcRig(rig: RigConfig) {
   const groups = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx];
@@ -106,7 +239,10 @@ export function resolveApcRig(rig: RigConfig) {
 }
 export type ApcRig = ReturnType<typeof resolveApcRig>;
 
-export function apcFaderValue(state: ShowState, fader: ApcFader, rig: ApcRig): number {
+const unit = (value: number) => Math.max(0, Math.min(1, value));
+const centred = (value: number) => unit((value + 1) / 2);
+
+export function apcFaderValue(state: ShowState, fader: ApcDial, rig: ApcRig): number {
   switch (fader) {
     case 'laser': return state.laser.intensity;
     case 'wall': return state.led.brightness;
@@ -114,69 +250,207 @@ export function apcFaderValue(state: ShowState, fader: ApcFader, rig: ApcRig): n
     case 'lift': {
       const pod = rig.lift;
       return state.motors.podTargets[APC_LIFT_ID]?.height ??
-        (pod ? Math.max(0, Math.min(1, (pod.baseY - pod.motorMinY) / (pod.motorMaxY - pod.motorMinY))) : 0);
+        (pod ? unit((pod.baseY - pod.motorMinY) / (pod.motorMaxY - pod.motorMinY)) : 0);
     }
+    case 'beamSpread': return headLook(state, 'beam').movementSpread;
+    case 'washSpread': return headLook(state, 'wash').movementSpread;
+    case 'beamSpeed': return headLook(state, 'beam').movementSpeed;
+    case 'washSpeed': return headLook(state, 'wash').movementSpeed;
+    case 'laserTilt': return centred(state.laser.tilt);
+    case 'laserSpeed': return state.laser.speed;
+    case 'laserRotation': return state.laser.rotation;
+    case 'laserWidth': return unit((state.laser.spreadX - 0.1) / 0.9);
+    case 'laserHeight': return unit((state.laser.spreadY - 0.1) / 0.9);
+    case 'laserStrobe': return state.laser.strobe;
+    case 'wallSpeed': return state.led.speed;
+    case 'smoke': return state.atmo.smokeOutput;
+    case 'liftTilt': return centred(state.motors.podTargets[APC_LIFT_ID]?.tilt ?? 0);
+    case 'trussSpeed': return state.motors.speed;
+    case 'strobeRate': return state.strobeRate;
+    case 'blinder': return state.blinderLevel;
+    case 'glow': return unit(state.bloomStrength / 2);
+    case 'tempo': return unit((state.bpm - TEMPO_MIN) / TEMPO_SPAN);
     default: return state[fader];
   }
 }
+
+const laserDials: readonly ApcDial[] = ['laser', 'laserTilt', 'laserSpeed', 'laserRotation', 'laserWidth', 'laserHeight', 'laserStrobe'];
 
 export function apcActionAvailable(action: ApcAction, rig: ApcRig, state: ShowState, cues: readonly ShowCue[],
   options: { suspended: boolean; motorDrop: boolean; laserClip: boolean }): boolean {
   if (!rig.eligible) return false;
   if (action.kind === 'blackout') return true;
+  // Letting go of a held button is always allowed: nothing may be left stuck.
+  if (action.kind === 'hold' && !action.down) return true;
   if (options.suspended) return false;
-  if (action.kind === 'cue') return cues.some(cue => cue.id === action.id);
-  if (action.kind === 'stop') {
-    return APC_STOPS.some(([fader]) => fader === action.fader) &&
-      apcActionAvailable({ kind: 'fader', fader: action.fader, value: 0 }, rig, state, cues, options);
+  const dial = (fader: ApcDial) => apcActionAvailable({ kind: 'fader', fader, value: 0 }, rig, state, cues, options);
+  switch (action.kind) {
+    case 'cue': return cues.some(cue => cue.id === action.id);
+    case 'stop': return APC_STOPS.some(([fader]) => fader === action.fader) && dial(action.fader);
+    case 'wall': return rig.wall && state.led.enabled;
+    case 'laserColor': case 'laserPattern': return dial('laser');
+    case 'truss': return !options.motorDrop;
+    case 'hold': {
+      const [type, target] = action.id.split(':') as [string, string | undefined];
+      if (type === 'flash' || type === 'solo') return dial(target as ApcFader);
+      if (action.id === 'bump:laser') return dial('laser');
+      if (action.id === 'bump:motorDrop') return !!rig.lift;
+      return true;
+    }
+    case 'fader':
+      if (action.fader === 'wall' || action.fader === 'wallSpeed') return rig.wall && state.led.enabled;
+      if (laserDials.includes(action.fader)) {
+        return rig.rgb && state.laser.enabled && !options.laserClip && !Object.keys(state.laser.projectors ?? {}).length;
+      }
+      if (action.fader === 'lift' || action.fader === 'liftTilt') return !!rig.lift && state.motors.mode === 'manual' && !options.motorDrop;
+      return true;
+    default: return true;
   }
-  if (action.kind === 'wall' || (action.kind === 'fader' && action.fader === 'wall')) return rig.wall && state.led.enabled;
-  if (action.kind === 'laserColor' || (action.kind === 'fader' && action.fader === 'laser')) {
-    return rig.rgb && state.laser.enabled && !options.laserClip && !Object.keys(state.laser.projectors ?? {}).length;
-  }
-  if (action.kind === 'fader' && action.fader === 'lift') return !!rig.lift && state.motors.mode === 'manual' && !options.motorDrop;
-  return true;
 }
 
-export function applyApcLook(state: ShowState, action: Exclude<ApcAction, { kind: 'cue' | 'blackout' | 'stop' }>): ShowState {
+const headGroups = (heads: ApcHeads): readonly HeadGroup[] => heads === 'all' ? ['beam', 'wash'] : [heads];
+const groupPatch = (state: ShowState, group: HeadGroup, patch: Partial<HeadLook>): ShowState =>
+  ({ ...state, movingGroups: { ...state.movingGroups, [group]: { ...state.movingGroups?.[group], ...patch } } });
+/** An edit to the heads the pads address: both groups together, or one group on its own. */
+const headPatch = (state: ShowState, heads: ApcHeads, patch: Partial<HeadLook>): ShowState =>
+  heads === 'all' ? applyDeskPatch(state, patch) : groupPatch(state, heads, patch);
+
+type ApcLook = Exclude<ApcAction, { kind: 'cue' | 'blackout' | 'stop' | 'hold' | 'command' | 'heads' }>;
+/** Whether an action is a plain change to the look, with nothing else to do. */
+export const isApcLook = (action: ApcAction): action is ApcLook =>
+  !['cue', 'blackout', 'stop', 'hold', 'command', 'heads'].includes(action.kind);
+
+export function applyApcLook(state: ShowState, action: ApcLook, context: { heads?: ApcHeads; rig?: ApcRig } = {}): ShowState {
+  const heads = context.heads ?? 'all';
   switch (action.kind) {
     case 'lighting':
-      return applyDeskPatch(state, { primaryColor: action.primary, accentColor: action.accent,
+      return headPatch(state, heads, { primaryColor: action.primary, accentColor: action.accent,
         colorSplitMode: action.primary === action.accent ? 'solid' : 'alternate' });
     case 'laserColor':
       return { ...state, laser: { ...state.laser, colorMode: 'custom', colorA: action.primary } };
     case 'wall':
       return { ...state, led: { ...state.led, visualMode: action.mode } };
     case 'movement':
-      return applyDeskPatch(state, { movementMode: action.mode });
+      return headPatch(state, heads, { movementMode: action.mode });
+    case 'split':
+      return headPatch(state, heads, { colorSplitMode: action.mode });
+    case 'laserPattern':
+      return { ...state, laser: { ...state.laser, pattern: action.pattern } };
+    case 'truss':
+      return { ...state, motors: { ...state.motors, mode: action.mode } };
+    case 'toggle':
+      return action.what === 'prism' ? { ...state, goboPrism: !state.goboPrism } : { ...state, audioReactive: !state.audioReactive };
     case 'fader': {
       if (!Number.isFinite(action.value)) return state;
-      const value = Math.max(0, Math.min(1, action.value));
+      const value = unit(action.value);
+      const laser = (patch: Partial<ShowState['laser']>) => ({ ...state, laser: { ...state.laser, ...patch } });
+      const lift = (patch: { height?: number; tilt?: number }) => {
+        const now = state.motors.podTargets[APC_LIFT_ID];
+        const height = patch.height ?? now?.height ?? (context.rig ? apcFaderValue(state, 'lift', context.rig) : 0);
+        return { ...state, motors: { ...state.motors, podTargets: { ...state.motors.podTargets,
+          [APC_LIFT_ID]: { height, tilt: patch.tilt ?? now?.tilt ?? 0 } } } };
+      };
       switch (action.fader) {
-        case 'laser': return { ...state, laser: { ...state.laser, intensity: value } };
+        case 'laser': return laser({ intensity: value });
         case 'wall': return { ...state, led: { ...state.led, brightness: value } };
         case 'haze': return { ...state, atmo: { ...state.atmo, hazeLevel: value } };
-        case 'lift':
-          return { ...state, motors: { ...state.motors, podTargets: { ...state.motors.podTargets,
-            [APC_LIFT_ID]: { height: value, tilt: state.motors.podTargets[APC_LIFT_ID]?.tilt ?? 0 } } } };
+        case 'lift': return lift({ height: value });
+        case 'liftTilt': return lift({ tilt: value * 2 - 1 });
+        case 'beamSpread': return groupPatch(state, 'beam', { movementSpread: value });
+        case 'washSpread': return groupPatch(state, 'wash', { movementSpread: value });
+        case 'beamSpeed': return groupPatch(state, 'beam', { movementSpeed: value });
+        case 'washSpeed': return groupPatch(state, 'wash', { movementSpeed: value });
+        case 'laserTilt': return laser({ tilt: value * 2 - 1 });
+        case 'laserSpeed': return laser({ speed: value });
+        case 'laserRotation': return laser({ rotation: value });
+        case 'laserWidth': return laser({ spreadX: 0.1 + value * 0.9 });
+        case 'laserHeight': return laser({ spreadY: 0.1 + value * 0.9 });
+        case 'laserStrobe': return laser({ strobe: value });
+        case 'wallSpeed': return { ...state, led: { ...state.led, speed: value } };
+        case 'smoke': return { ...state, atmo: { ...state.atmo, smokeOutput: value } };
+        case 'trussSpeed': return { ...state, motors: { ...state.motors, speed: value } };
+        case 'strobeRate': return { ...state, strobeRate: value };
+        case 'blinder': return { ...state, blinderLevel: value };
+        case 'glow': return { ...state, bloomStrength: value * 2 };
+        case 'tempo': return { ...state, bpm: apcTempoBpm(value) };
         default: return applyDeskPatch(state, { [action.fader]: value });
       }
     }
   }
 }
 
-export function apcPadSelected(action: ApcPatch, state: ShowState, cueId: string | null): boolean {
+export function apcPadSelected(action: ApcPatch, state: ShowState, cueId: string | null, heads: ApcHeads = 'all'): boolean {
   switch (action.kind) {
     case 'cue': return cueId === action.id;
     case 'laserColor': return state.laser.colorMode === 'custom' && state.laser.colorA === action.primary;
     case 'wall': return state.led.visualMode === action.mode;
-    case 'movement': return headLook(state, 'beam').movementMode === action.mode && headLook(state, 'wash').movementMode === action.mode;
+    case 'laserPattern': return state.laser.pattern === action.pattern;
+    case 'truss': return state.motors.mode === action.mode;
+    case 'toggle': return action.what === 'prism' ? state.goboPrism : state.audioReactive;
+    case 'movement': return headGroups(heads).every(group => headLook(state, group).movementMode === action.mode);
+    case 'split': return headGroups(heads).every(group => headLook(state, group).colorSplitMode === action.mode);
     case 'lighting':
-      return (['beam', 'wash'] as const).every(group => {
+      return headGroups(heads).every(group => {
         const look = headLook(state, group);
         return look.primaryColor === action.primary && (action.primary === action.accent
           ? look.colorSplitMode === 'solid'
           : look.colorSplitMode === 'alternate' && look.accentColor === action.accent);
       });
   }
+}
+
+/** What the desk knows beyond the look itself: which heads the pads address, what is held, whether music plays. */
+export type ApcDeskState = { cueId: string | null; heads: ApcHeads; held: ReadonlySet<ApcHoldId>; playing: boolean };
+
+/** Whether a button shows as on: on screen, and as its light on the controller. */
+export function apcButtonLit(action: ApcAction, state: ShowState, desk: ApcDeskState): boolean {
+  switch (action.kind) {
+    case 'hold': return desk.held.has(action.id);
+    case 'heads': return desk.heads === action.heads;
+    case 'command': return action.command === 'play' ? desk.playing : action.command === 'autoLd' && state.autoDirector;
+    case 'fader': case 'stop': case 'blackout': return false;
+    default: return apcPadSelected(action, state, desk.cueId, desk.heads);
+  }
+}
+
+/** The light value an APC40 mkII button takes: 1 is on (yellow on an A/B button), 2 is that button's orange. */
+export const apcLampValue = (button: ApcButton, lit: boolean) => !lit ? 0 : button.lamp === 'orange' ? 2 : 1;
+
+/**
+ * What holding a button changes in the look, and how to put it back on release. Putting back only
+ * touches what the hold itself set and nothing has moved since, so a cue or a fader used meanwhile wins.
+ * Effect bumps (blinders, strobe and so on) are not part of the look and return null.
+ */
+export function apcHoldEffect(id: ApcHoldId, state: ShowState, rig: ApcRig, usable: (fader: ApcFader) => boolean):
+  { apply: (state: ShowState) => ShowState; undo: (state: ShowState) => ShowState } | null {
+  const set = (look: ShowState, fader: ApcFader, value: number) => applyApcLook(look, { kind: 'fader', fader, value }, { rig });
+  /** Take these faders to one value, and afterwards return each one that is still there to where it was. */
+  const park = (faders: readonly ApcFader[], value: number) => {
+    const before = faders.filter(usable).map(fader => [fader, apcFaderValue(state, fader, rig)] as const).filter(([, level]) => level !== value);
+    return {
+      apply: (look: ShowState) => before.reduce((next, [fader]) => set(next, fader, value), look),
+      undo: (look: ShowState) => before.reduce((next, [fader, level]) =>
+        apcFaderValue(next, fader, rig) === value ? set(next, fader, level) : next, look),
+    };
+  };
+  const [type, target] = id.split(':') as [string, string | undefined];
+  if (type === 'bump') return null;
+  if (type === 'flash') return park([target as ApcFader], 1);
+  if (type === 'solo') return park(APC_LEVELS.filter(fader => fader !== target), 0);
+  if (id === 'all') return park(APC_LEVELS, 1);
+  if (id === 'prism') {
+    return state.goboPrism ? { apply: look => look, undo: look => look }
+      : { apply: look => ({ ...look, goboPrism: true }), undo: look => look.goboPrism ? { ...look, goboPrism: false } : look };
+  }
+  // Hold movement: the heads stop where the Position look puts them, and take up their looks again on release.
+  const modes = (['beam', 'wash'] as const).map(group => headLook(state, group).movementMode);
+  const still = (look: ShowState) => (['beam', 'wash'] as const).every(group => headLook(look, group).movementMode === 'manual');
+  return {
+    apply: look => applyDeskPatch(look, { movementMode: 'manual' }),
+    undo: look => {
+      if (!still(look)) return look;
+      const next = applyDeskPatch(look, { movementMode: modes[0] });
+      return modes[1] === modes[0] ? next : groupPatch(next, 'wash', { movementMode: modes[1] });
+    },
+  };
 }

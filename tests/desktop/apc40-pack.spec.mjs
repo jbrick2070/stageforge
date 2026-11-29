@@ -61,18 +61,20 @@ test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and dis
     await desk.getByRole('combobox', { name: 'Controller MIDI output' }).selectOption('out-a');
     await button(desk, 'Connect controller').click();
     await expect(desk.getByText('APC40 mkII ready', { exact: true })).toBeVisible();
-    await expect.poll(() => page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send').length)).toBe(95);
+    // Two SysEx, 80 set-up messages, 45 pad and scene lights, 16 knob rings, and one for each button that starts lit.
+    const lit = await desk.locator('.apc-extra button[aria-pressed="true"]').count();
+    await expect.poll(() => page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send').length)).toBe(143 + lit);
     const before = await page.evaluate(() => window.apcTest.calls);
     expect(before.filter(([type]) => type === 'open')).toEqual([['open', 'in-a'], ['open', 'out-a']]);
     const wire = before.filter(([type]) => type === 'send');
     expect(wire.slice(0, 3)).toEqual([
       ['send', 'out-a', [0xf0, 0x7e, 0x7f, 6, 1, 0xf7]],
       ['send', 'out-a', [0xf0, 0x47, 0x7f, 0x29, 0x60, 0, 4, 0x42, 1, 0, 0, 0xf7]],
-      // Unused track lights go dark first: record arm on track 1.
-      ['send', 'out-a', [0x90, 0x30, 0]],
+      // Every button light goes dark first, starting with Clip Stop on track 1.
+      ['send', 'out-a', [0x90, 0x34, 0]],
     ]);
-    // Then the pads: the top-left pad rests at dim red.
-    expect(wire[50]).toEqual(['send', 'out-a', [0x90, 32, 6]]);
+    // Then, after the 80 set-up messages, the pads: the top-left pad rests at dim red.
+    expect(wire[82]).toEqual(['send', 'out-a', [0x90, 32, 6]]);
     const layout = button(desk, 'Compact view');
     await layout.click();
     await expect(beam).toHaveValue('1');

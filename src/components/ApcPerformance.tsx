@@ -1,17 +1,49 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { downloadStageFile } from '../data/rigImport';
 import {
-  APC_FADERS, APC_ROWS, APC_SCENES, APC_STOPS, apcFaderValue, apcPadSelected,
-  type ApcAction, type ApcFader, type ApcRig,
+  APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcFaderValue, apcPadSelected, apcTempoBpm,
+  type ApcAction, type ApcButton, type ApcDeskState, type ApcFader, type ApcRig,
 } from '../input/apc40Pack';
 import {
-  BLACKOUT_CONTROL_ID, MAX_PRESET_NAME, controlById, describeBinding, faderControlId, padControlId, sceneControlId,
-  shortBinding, stopControlId, type ControlId,
+  BLACKOUT_CONTROL_ID, MAX_PRESET_NAME, TEMPO_FINE_CONTROL_ID, controlById, describeBinding, faderControlId, knobControlId,
+  padControlId, sceneControlId, shortBinding, stopControlId, type ControlId,
 } from '../input/controllerPresets';
 import type { useApc40 } from '../input/useApc40';
 import type { ShowState } from '../types/show';
 
-export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, stopped, spotlight }: {
+const KNOB_BANKS = [
+  ['Knobs above the faders', APC_KNOBS.slice(0, 8)], ['Knobs on the right', APC_KNOBS.slice(8, 16)],
+  ['Crossfader and tempo', APC_KNOBS.slice(16)],
+] as const;
+/** Buttons that are on or off, as opposed to ones that just do something when pressed. */
+const hasState = (action: ApcAction) => action.kind !== 'command' || action.command === 'play' || action.command === 'autoLd';
+
+/** A button that acts for as long as it is held, with the mouse, a finger or the keyboard. */
+function HoldButton({ active, disabled, onDown, onUp, children }: {
+  active: boolean; disabled: boolean; onDown: () => void; onUp: () => void; children: ReactNode;
+}) {
+  return <button type="button" className="transport-btn" aria-pressed={active} disabled={disabled}
+    onPointerDown={event => {
+      if (event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      onDown();
+    }}
+    onPointerUp={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) onDown();
+    }}
+    onKeyUp={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      onUp();
+    }}
+    onBlur={() => { if (active) onUp(); }}>{children}</button>;
+}
+
+export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, stopped, desk, spotlight }: {
   open: boolean;
   toggle: () => void;
   look: ShowState;
@@ -20,13 +52,16 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   available: (action: ApcAction) => boolean;
   send: (action: ApcAction) => void;
   midi: ReturnType<typeof useApc40>;
-  /** Whether a column's channel is currently held out by its stop button. */
+  /** Whether a column's fader is currently held at zero by its stop button. */
   stopped: (fader: ApcFader) => boolean;
+  /** Which heads the pads address, what is held and whether music is playing. */
+  desk: ApcDeskState;
   spotlight?: ReactNode;
 }) {
   const [input, setInput] = useState('');
   const [output, setOutput] = useState('');
   const [compact, setCompact] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [draftName, setDraftName] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const importPicker = useRef<HTMLInputElement>(null);
@@ -41,7 +76,21 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   const off = (action: ApcAction) => !mapping && !available(action);
   const lit = (id: ControlId, state: boolean) => mapping ? map.target === id : state;
   const tag = (id: ControlId) => mapping ? <span className="apc-binding" aria-hidden="true">{shortBinding(bound(id))}</span> : null;
+  const pick = (id: ControlId, label: string) => mapping && <button type="button" className="transport-btn apc-map-pick"
+    aria-label={'Map ' + label} aria-pressed={map.target === id} onClick={() => map.pick(id)}>{shortBinding(bound(id))}</button>;
   const target = mapping && map.target ? controlById(map.target) : undefined;
+
+  const extra = (button: ApcButton) => {
+    const { id, label, action } = button;
+    const on = apcButtonLit(action, look, desk);
+    // A hold is played by holding. While mapping it is picked with a plain press, like everything else.
+    if (action.kind === 'hold' && !mapping) {
+      return <HoldButton key={id} active={on} disabled={off(action)} onDown={() => send(action)}
+        onUp={() => send({ ...action, down: false })}>{label}</HoldButton>;
+    }
+    return <button type="button" key={id} className="transport-btn" disabled={off(action)} onClick={press(id, action)}
+      aria-pressed={mapping ? map.target === id : hasState(action) ? on : undefined}>{label}{tag(id)}</button>;
+  };
 
   return (
     <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label="APC40 mkII Deep House performance">
@@ -71,7 +120,7 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
               <div>
                 {row.pads.map((pad, column) => {
                   const id = padControlId(rowIndex * 8 + column);
-                  const selected = apcPadSelected(pad.action, look, cueId);
+                  const selected = apcPadSelected(pad.action, look, cueId, desk.heads);
                   return <button type="button" key={pad.name} aria-label={row.name + ' ' + pad.name}
                     aria-pressed={lit(id, selected)} disabled={off(pad.action)} onClick={press(id, pad.action)}
                     style={{ '--pad-primary': pad.hex, '--pad-accent': pad.accent ?? pad.hex } as CSSProperties}>
@@ -95,14 +144,11 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
           {/* As on the controller: the Clip Stop row runs under the pads and ends at Stop All Clips. */}
           <div className="apc-stops" role="group" aria-label="Channel stops">
             <h3>Channel stops</h3>
-            {APC_FADERS.slice(0, 8).map(([fader]) => {
-              const stop = APC_STOPS.find(([name]) => name === fader);
-              // Lift, movement speed and beam width have nothing to stop; the column stays empty, and dark on the controller.
-              if (!stop) return <span key={fader} aria-hidden="true" />;
+            {APC_STOPS.map(([fader, label]) => {
               const id = stopControlId(fader);
               const action = { kind: 'stop', fader } as const;
               return <button type="button" key={fader} className="transport-btn" aria-pressed={lit(id, stopped(fader))}
-                disabled={off(action)} onClick={press(id, action)}>{stop[1]}{tag(id)}</button>;
+                disabled={off(action)} onClick={press(id, action)}>{label}{tag(id)}</button>;
             })}
           </div>
           <button type="button" className="transport-btn apc-stop" aria-label="Latch blackout"
@@ -115,19 +161,43 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
         </div>
         <div className="apc-faders" role="group" aria-label="Performance faders">
           {APC_FADERS.map(([fader, label]) => {
-            const id = faderControlId(fader);
             const value = apcFaderValue(look, fader, rig);
             const allowed = available({ kind: 'fader', fader, value });
             return <label key={fader}>
               <span>{label}</span>
               <input type="range" min="0" max="1" step="0.01" value={value} aria-label={label}
                 disabled={!allowed} onChange={event => send({ kind: 'fader', fader, value: Number(event.target.value) })} />
-              {mapping && <button type="button" className="transport-btn apc-map-pick" aria-label={'Map ' + label}
-                aria-pressed={map.target === id} onClick={() => map.pick(id)}>{shortBinding(bound(id))}</button>}
+              {pick(faderControlId(fader), label)}
               <span>{allowed ? Math.round(value * 100) + '%' : 'Unavailable'}</span>
             </label>;
           })}
         </div>
+        <details className="apc-more" open={moreOpen || mapping} onToggle={event => setMoreOpen(event.currentTarget.open)}>
+          <summary>More controls</summary>
+          <p>The rest of the controller: every button and knob, laid out the way the APC40 mkII is. Buttons marked
+            “while held” act for as long as you hold them.</p>
+          {APC_BUTTON_GROUPS.map(group => <div className="apc-extra" role="group" aria-label={group.name} key={group.name}>
+            <h3>{group.name}<small>{group.hardware}</small></h3>
+            <div>{group.buttons.map(extra)}</div>
+          </div>)}
+          {KNOB_BANKS.map(([name, knobs]) => <div className="apc-extra apc-knobs" role="group" aria-label={name} key={name}>
+            <h3>{name}</h3>
+            <div>
+              {knobs.map(([knob, label]) => {
+                const value = apcFaderValue(look, knob, rig);
+                const allowed = available({ kind: 'fader', fader: knob, value });
+                return <label key={knob}>
+                  <span>{label}</span>
+                  <input type="range" min="0" max="1" step="0.01" value={value} aria-label={label}
+                    disabled={!allowed} onChange={event => send({ kind: 'fader', fader: knob, value: Number(event.target.value) })} />
+                  {pick(knobControlId(knob), label)}
+                  <span>{!allowed ? 'Unavailable' : knob === 'tempo' ? apcTempoBpm(value) + ' BPM' : Math.round(value * 100) + '%'}</span>
+                </label>;
+              })}
+              {name === 'Crossfader and tempo' && pick(TEMPO_FINE_CONTROL_ID, 'Tempo fine')}
+            </div>
+          </div>)}
+        </details>
         {spotlight}
         <details className="apc-midi">
           <summary>MIDI controller connection</summary>

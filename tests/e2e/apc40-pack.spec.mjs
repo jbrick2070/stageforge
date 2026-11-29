@@ -18,6 +18,11 @@ async function openExample(page) {
   await expect(panel(page).getByRole('heading', { name: 'Deep House', exact: true })).toBeVisible();
 }
 
+// What an APC40 mkII is sent on connect: two SysEx messages, 80 to set the lights and knob rings up, 45 pad
+// and scene lights, 16 ring values, and one more for each button that starts lit (the current movement look,
+// laser pattern, colour split, truss mode and the heads the pads address).
+const connectTraffic = async page => 143 + await panel(page).locator('.apc-extra button[aria-pressed="true"]').count();
+
 async function openPorts(page) {
   await panel(page).getByText('MIDI controller connection', { exact: true }).click();
   await button(panel(page), 'Enable MIDI access').click();
@@ -62,9 +67,9 @@ async function expectControllerGeometry(page, desk) {
   expect(geometry.stop.y).toBeGreaterThan(geometry.scenes[4].y);
   expect(Math.abs(geometry.faders[8].x - geometry.scenes[4].x)).toBeLessThan(2);
   expect(geometry.faders.every(fader => fader.height > fader.width && fader.y > geometry.stop.y)).toBe(true);
-  // As on the controller, the five channel stops run under the pad grid in the row that ends at Stop All Clips,
-  // each in the column of the fader it stops.
-  expect(geometry.stops).toHaveLength(5);
+  // As on the controller, the eight Clip Stop buttons run under the pad grid in the row that ends at
+  // Stop All Clips, each in the column of the fader it takes to zero.
+  expect(geometry.stops).toHaveLength(8);
   for (const [column, stop] of geometry.stops.entries()) {
     expect(Math.abs(stop.x - geometry.faders[column].x)).toBeLessThan(2);
     expect(Math.abs(stop.x - geometry.pads[32 + column].x)).toBeLessThan(2);
@@ -78,7 +83,7 @@ async function expectControllerGeometry(page, desk) {
   await button(desk.getByRole('group', { name: 'Scene buttons' }), 'Close').focus();
   await page.keyboard.press('Tab');
   await expect(button(desk, 'Stop beams')).toBeFocused();
-  await button(desk, 'Stop haze').focus();
+  await button(desk, 'Narrow beams').focus();
   await page.keyboard.press('Tab');
   await expect(button(desk, 'Latch blackout')).toBeFocused();
   await page.keyboard.press('Tab');
@@ -216,7 +221,9 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await button(panel(page), 'Connect controller').click();
   await expect(panel(page).getByText('APC40 mkII ready', { exact: true })).toBeVisible();
   const midiCalls = () => page.evaluate(() => window.apcTest.calls);
-  await expect.poll(async () => (await midiCalls()).filter(([type]) => type === 'send').length).toBe(95);
+  const onConnect = await connectTraffic(page);
+  expect(onConnect).toBeGreaterThan(143);
+  await expect.poll(async () => (await midiCalls()).filter(([type]) => type === 'send').length).toBe(onConnect);
   const beforeLayout = await midiCalls();
   const layout = button(panel(page), 'Compact view');
   await layout.click();
@@ -259,10 +266,22 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await page.clock.runFor(70);
   await expect.poll(async () => (await midiCalls()).at(-1)).toEqual(['send', 'out-a', [0x92, 0x34, 0]]);
   await emit(page, [0x82, 0x34, 0]);
-  // Clip Stop 6 has nothing to stop.
-  const quiet = await midiCalls();
+  // Clip Stop 6 lowers the lift to its bottom trim, and a second press raises it again.
+  const lift = fader(page, 'Simulated lift height');
+  const liftBefore = await lift.inputValue();
+  expect(Number(liftBefore)).toBeGreaterThan(0);
   await emit(page, [0x95, 0x34, 127]);
+  await expect(lift).toHaveValue('0');
+  await expect(button(panel(page), 'Lower lift')).toHaveAttribute('aria-pressed', 'true');
   await emit(page, [0x85, 0x34, 0]);
+  await emit(page, [0x95, 0x34, 127]);
+  await expect(lift).toHaveValue(liftBefore);
+  await emit(page, [0x85, 0x34, 0]);
+  // A Clip Stop note on a channel past the eight tracks is nothing.
+  await page.clock.runFor(70);
+  const quiet = await midiCalls();
+  await emit(page, [0x98, 0x34, 127]);
+  await emit(page, [0x88, 0x34, 0]);
   await page.clock.runFor(70);
   expect(await midiCalls()).toEqual(quiet);
   // On screen: stop the beams, then raise the fader. The stop ends by itself.
@@ -317,8 +336,9 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   expect((await look(page)).operatorBlackout).toBe(false);
   expect(await page.evaluate(() => window.apcTest.priorSync.events)).toBe(1);
   const traffic = await page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send'));
-  // Only notes (pad, scene and track lights) and SysEx are ever written, and only to the bound output.
-  expect(traffic.every(([, port, bytes]) => port === 'out-a' && ((bytes[0] & 0xf0) === 0x90 || bytes[0] === 0xf0))).toBe(true);
+  // Only notes (lights), control changes (knob rings) and SysEx are ever written, and only to the bound output.
+  expect(traffic.every(([, port, bytes]) => port === 'out-a' &&
+    ((bytes[0] & 0xf0) === 0x90 || bytes[0] === 0xb0 || bytes[0] === 0xf0))).toBe(true);
 });
 
 test('APC40 drops a pending identity on a mixed U1 show and Viewer entry and leaves the pack unavailable', async ({ page }) => {
@@ -371,8 +391,8 @@ test('another MIDI controller connects unidentified, plays the desk and is never
   expect(await sends(page)).toEqual(inquiry);
   await emit(page, [0x90, 32, 127], 'in-other');
   await expect(button(panel(page), 'Lighting color Red')).toHaveAttribute('aria-pressed', 'true');
-  await emit(page, [0x90, 100, 127], 'in-other');
-  await expect(panel(page).getByText(/note 100 on, channel 1 · not used by the desk/)).toBeVisible();
+  await emit(page, [0x90, 110, 127], 'in-other');
+  await expect(panel(page).getByText(/note 110 on, channel 1 · not used by the desk/)).toBeVisible();
   await emit(page, [0x90, 0x51, 127], 'in-other');
   await expect.poll(async () => (await look(page)).operatorBlackout).toBe(true);
   await button(page, 'Operator blackout hold').press('Enter');
@@ -418,7 +438,7 @@ test('MIDI without SysEx still connects a controller, and the documented APC40 r
   await openPorts(page);
   await button(panel(page), 'Connect controller').click();
   await expect(panel(page).getByText('APC40 mkII ready', { exact: true })).toBeVisible();
-  await expect.poll(async () => (await sends(page)).length).toBe(95);
+  await expect.poll(async () => (await sends(page)).length).toBe(await connectTraffic(page));
 });
 
 test('a controller preset is made, taught from the controller, kept on the device, exported and imported', async ({ page }) => {
@@ -537,4 +557,129 @@ test('a controller preset is made, taught from the controller, kept on the devic
   const save = page.waitForEvent('download');
   await button(files(page), 'Save show JSON').click();
   expect(await readFile(await (await save).path(), 'utf8')).not.toContain('stageforge-controller-preset');
+});
+
+test('the rest of the controller: held buttons, knobs with rings, endless tempo, looks, heads and their lights', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(installApcMidiMock);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/?probe');
+  await openExample(page);
+  await openPorts(page);
+  const desk = panel(page);
+  await button(desk, 'Connect controller').click();
+  await expect(desk.getByText('APC40 mkII ready', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await sends(page)).length).toBe(await connectTraffic(page));
+  await desk.getByText('More controls', { exact: true }).click();
+  const last = async () => (await sends(page)).at(-1)[2];
+  const sent = async bytes => (await sends(page)).some(([, , data]) => String(data) === String(bytes));
+  const value = name => fader(page, name).inputValue();
+
+  // Track Select 4 flashes the wall for as long as it is held, and its light follows.
+  const wallBefore = await value('LED wall brightness');
+  expect(wallBefore).not.toBe('1');
+  await emit(page, [0x93, 0x33, 127]);
+  await expect(fader(page, 'LED wall brightness')).toHaveValue('1');
+  await expect(button(desk, 'Flash wall')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(last).toEqual([0x93, 0x33, 1]);
+  await emit(page, [0x83, 0x33, 0]);
+  await expect(fader(page, 'LED wall brightness')).toHaveValue(wallBefore);
+  await expect.poll(last).toEqual([0x93, 0x33, 0]);
+
+  // Solo 3 leaves only the laser while it is held.
+  const beamBefore = await value('Beam level');
+  await emit(page, [0x92, 0x31, 127]);
+  await expect(fader(page, 'Beam level')).toHaveValue('0');
+  await expect(fader(page, 'Haze level')).toHaveValue('0');
+  expect(Number(await value('Virtual laser level'))).toBeGreaterThan(0);
+  await emit(page, [0x82, 0x31, 0]);
+  await expect(fader(page, 'Beam level')).toHaveValue(beamBefore);
+
+  // The knob above column 1 spreads the beams and nothing else; its ring is lit from the desk.
+  const washSpread = await value('Wash spread');
+  const spreadNow = Math.round(Number(await value('Beam spread')) * 127);
+  await emit(page, [0xb0, 0x30, spreadNow]);
+  await emit(page, [0xb0, 0x30, 12]);
+  await expect(fader(page, 'Beam spread')).toHaveValue('0.09');
+  expect(await value('Wash spread')).toBe(washSpread);
+  await expect.poll(last).toEqual([0xb0, 0x30, 12]);
+  // Right-hand knob 1 is the same column's speed, live at the same time.
+  const speedNow = Math.round(Number(await value('Beam speed')) * 127);
+  await emit(page, [0xb0, 0x10, speedNow]);
+  await emit(page, [0xb0, 0x10, 120]);
+  await expect(fader(page, 'Beam speed')).toHaveValue('0.94');
+  await expect(fader(page, 'Beam spread')).toHaveValue('0.09');
+
+  // The endless Tempo knob counts clicks: three up, one down, then half a BPM on the fine knob.
+  const bpm = (await look(page)).bpm;
+  await emit(page, [0xb0, 0x0d, 3]);
+  await expect.poll(async () => (await look(page)).bpm).toBe(bpm + 3);
+  await emit(page, [0xb0, 0x0d, 127]);
+  await expect.poll(async () => (await look(page)).bpm).toBe(bpm + 2);
+  await emit(page, [0xb0, 0x2f, 5]);
+  await expect.poll(async () => (await look(page)).bpm).toBe(bpm + 2.5);
+
+  // Activator 3 picks the Circle movement look. The pad that does the same lights with it.
+  await emit(page, [0x92, 0x32, 127]);
+  await emit(page, [0x82, 0x32, 0]);
+  await expect(button(desk, 'Move Circle')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(desk, 'Wall and movement Movement Circle')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => sent([0x92, 0x32, 1])).toBe(true);
+  // A/B 6 sets the truss to High roof, and lights orange.
+  await emit(page, [0x95, 0x42, 127]);
+  await emit(page, [0x85, 0x42, 0]);
+  await expect(button(desk, 'Truss High roof')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => sent([0x95, 0x42, 2])).toBe(true);
+  await expect(fader(page, 'Simulated lift height')).toBeDisabled();
+  await emit(page, [0x94, 0x42, 127]);
+  await emit(page, [0x84, 0x42, 0]);
+  await expect(fader(page, 'Simulated lift height')).toBeEnabled();
+
+  // Sends makes the colour pads address the beams alone; User, the washes; Pan, all the heads again.
+  await emit(page, [0x90, 0x58, 127]);
+  await emit(page, [0x80, 0x58, 0]);
+  await expect(button(desk, 'Beams only')).toHaveAttribute('aria-pressed', 'true');
+  await emit(page, [0x90, 32, 127]);
+  await emit(page, [0x80, 32, 0]);
+  await expect(button(desk, 'Lighting color Red')).toHaveAttribute('aria-pressed', 'true');
+  await emit(page, [0x90, 0x59, 127]);
+  await emit(page, [0x80, 0x59, 0]);
+  await expect(button(desk, 'Washes only')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(desk, 'Lighting color Red')).toHaveAttribute('aria-pressed', 'false');
+  await emit(page, [0x90, 0x57, 127]);
+  await emit(page, [0x80, 0x57, 0]);
+  await expect(button(desk, 'All heads')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(desk, 'Lighting color Red')).toHaveAttribute('aria-pressed', 'false');
+
+  // The first button under the right-hand knobs holds the blinders, as the desk's own bump button does.
+  const blinders = page.locator('.bump-btn', { hasText: 'BLINDERS' });
+  await emit(page, [0x90, 0x3a, 127]);
+  await expect(button(desk, 'Blinders')).toHaveAttribute('aria-pressed', 'true');
+  await expect(blinders).toHaveAttribute('aria-pressed', 'true');
+  await emit(page, [0x80, 0x3a, 0]);
+  await expect(blinders).toHaveAttribute('aria-pressed', 'false');
+
+  // On screen a hold is held with the keyboard or the mouse.
+  const hazeBefore = await value('Haze level');
+  await button(desk, 'Flash haze').focus();
+  await page.keyboard.down('Enter');
+  await expect(fader(page, 'Haze level')).toHaveValue('1');
+  await page.keyboard.up('Enter');
+  await expect(fader(page, 'Haze level')).toHaveValue(hazeBefore);
+  // Next cue and previous cue on the arrows.
+  await emit(page, [0x90, 0x60, 127]);
+  await emit(page, [0x80, 0x60, 0]);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.activeCueId())).toBe('deep-house-groove');
+  await emit(page, [0x90, 0x61, 127]);
+  await emit(page, [0x80, 0x61, 0]);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.activeCueId())).toBe('deep-house-intro');
+
+  // A controller that goes away while a button is held lets go of it. Nothing physical was ever driven.
+  const wallNow = await value('LED wall brightness');
+  await emit(page, [0x93, 0x33, 127]);
+  await expect(fader(page, 'LED wall brightness')).toHaveValue('1');
+  await button(desk, 'Disconnect controller').click();
+  await expect(fader(page, 'LED wall brightness')).toHaveValue(wallNow);
+  const wire = await page.evaluate(() => window.stageforgeProbe.physicalDmxSnapshot());
+  expect([...wire.u1, ...wire.u2].every(byte => byte === 0)).toBe(true);
 });

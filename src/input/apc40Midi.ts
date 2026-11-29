@@ -1,4 +1,4 @@
-import { APC_PADS, APC_SCENES, type ApcAction, type ApcFader } from './apc40Pack';
+import { APC_BUTTONS, APC_CENTRED_KNOBS, APC_KNOBS, APC_PADS, APC_SCENES, type ApcAction, type ApcDial } from './apc40Pack';
 import { APC40_PRESET, APC_CLIP_STOP_NOTE, compilePreset, reverseGridRows, type MidiDecoder } from './controllerPresets';
 
 // Akai APC40 Mk2 Communications Protocol v1.2, pages 5–9, 11, 14–20 and 30–35.
@@ -9,10 +9,16 @@ export const CONTROLLER_READY =
   'Controller connected. It did not identify as an APC40 mkII, so it plays the desk through the selected controller preset, without pad lights.';
 const SCENE = 0x52;
 const CROSSFADER = 0x0f;
-/** Lights the desk drives: 40 pads, 5 scene buttons, then the 8 Clip Stop buttons. */
+/** Lights the desk drives: 40 pads, 5 scene buttons, the 8 Clip Stop buttons, then every other button in desk order. */
 const SCENE_LED = APC_PADS.length;
 const STOP_LED = SCENE_LED + APC_SCENES.length;
-export const APC_LED_COUNT = STOP_LED + 8;
+const BUTTON_LED = STOP_LED + 8;
+export const APC_LED_COUNT = BUTTON_LED + APC_BUTTONS.length;
+/** The sixteen knobs with a light ring: track knobs 1–8 (controls 0x30–0x37), then device knobs 1–8 (0x10–0x17). */
+export const APC_RING_COUNT = 16;
+const ringControl = (index: number) => index < 8 ? 0x30 + index : 0x10 + index - 8;
+/** After a knob is turned, the desk leaves its ring alone for this long, so a late update cannot pull the knob back. */
+const RING_HOLD_MS = 250;
 /** Time allowed for the selected ports to open. */
 const OPEN_MS = 2000;
 /** Time allowed for an APC40 mkII identity reply before the device is treated as another controller. */
@@ -26,12 +32,16 @@ const LED_INTERVAL_MS = 30;
 export const APC_BLIP_MS = 320;
 const BLIP_COLOR = 9;
 /**
- * Per-track buttons under the pad grid that keep whatever state they were left in: record arm, solo,
- * activator, track select, clip stop and crossfade assign, on each of the eight track channels.
- * They are switched off once on connect so only the lights the desk drives are lit.
+ * Sent once on connect, before any light is lit. Every single-colour button light is switched off, because
+ * the controller keeps whatever state it was left in, and each knob ring is given its style: a bar from
+ * the left for a level (2), or a bar from the centre for a knob whose middle is "none" (3).
+ * Akai APC40 Mk2 Communications Protocol v1.2, pages 15–17 and 23–25.
  */
-export const APC_UNUSED_LEDS: readonly number[][] = [0x30, 0x31, 0x32, 0x33, 0x34, 0x42]
-  .flatMap(note => Array.from({ length: 8 }, (_, channel) => [0x90 | channel, note, 0]));
+export const APC_CONNECT_SETUP: readonly number[][] = [
+  ...Array.from({ length: 8 }, (_, channel) => [0x90 | channel, APC_CLIP_STOP_NOTE, 0]),
+  ...APC_BUTTONS.filter(button => button.lamp !== 'none').map(button => [0x90 | (button.channel ?? 0), button.note, 0]),
+  ...APC_KNOBS.slice(0, APC_RING_COUNT).map(([knob], index) => [0xb0, ringControl(index) + 8, APC_CENTRED_KNOBS.includes(knob) ? 3 : 2]),
+];
 const now = () => performance.now();
 
 function sysex(bytes: ArrayLike<number>, size: number, prefix: number[]): boolean {
@@ -59,14 +69,26 @@ export const decodeApcMidi: MidiDecoder = compilePreset(APC40_PRESET);
  * control changes. Any one of them shows the controller accepted the mode.
  */
 export function isApcControlDump(bytes: ArrayLike<number>): boolean {
-  if (decodeApcMidi(bytes)?.kind === 'continuous') return true;
-  return bytes.length === 3 && bytes[0] === 0xb0 && bytes[1] === CROSSFADER && Number.isInteger(bytes[2]) && bytes[2] >= 0 && bytes[2] <= 0x7f;
+  if (bytes.length !== 3 || !Number.isInteger(bytes[2]) || bytes[2] < 0 || bytes[2] > 0x7f) return false;
+  const channel = bytes[0] - 0xb0;
+  return bytes[1] === 0x07 ? channel >= 0 && channel <= 7 : channel === 0 && (bytes[1] === 0x0e || bytes[1] === CROSSFADER);
 }
 
-export function apcLedMessage(index: number, color: number): number[] {
+export function apcLedMessage(index: number, color: number): number[] | null {
+  if (index >= BUTTON_LED) {
+    const button = APC_BUTTONS[index - BUTTON_LED];
+    return button && button.lamp !== 'none' ? [0x90 | (button.channel ?? 0), button.note, color] : null;
+  }
   // Clip Stop lights are single-colour (0 off, 1 on) and live on each track's own channel.
   if (index >= STOP_LED) return [0x90 | (index - STOP_LED), APC_CLIP_STOP_NOTE, color];
   return [0x90, index < SCENE_LED ? reverseGridRows(index) : SCENE + index - SCENE_LED, color];
+}
+
+/** Which ringed knob a message from an APC40 mkII came from, or -1. */
+function ringIndex(bytes: ArrayLike<number>): number {
+  if (bytes.length !== 3 || (bytes[0] & 0xf0) !== 0xb0) return -1;
+  if (bytes[1] >= 0x30 && bytes[1] <= 0x37) return bytes[1] - 0x30;
+  return bytes[1] >= 0x10 && bytes[1] <= 0x17 ? 8 + bytes[1] - 0x10 : -1;
 }
 
 const matchingName = (port: MIDIPort) => {
@@ -90,9 +112,15 @@ export function selectMidiPair(inputs: readonly MIDIInput[], outputs: readonly M
 
 type Pickup = { software: number; last: number; latched: boolean };
 const PICKUP_TOLERANCE = 2 / 127;
+/** Some values are kept in the show on another scale, so one read back is equal only to within rounding. */
+const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+function lastIndexNear(values: readonly number[], target: number): number {
+  for (let i = values.length - 1; i >= 0; i--) if (same(values[i], target)) return i;
+  return -1;
+}
 
 export function advanceApcPickup(previous: Pickup | undefined, software: number, value: number): Pickup {
-  const sameTarget = previous && Math.abs(previous.software - software) < 1e-6;
+  const sameTarget = previous && same(previous.software, software);
   const crossed = sameTarget && (previous.last - software) * (value - software) <= 0;
   return { software, last: value, latched: !!(sameTarget && previous.latched || crossed || Math.abs(value - software) <= PICKUP_TOLERANCE) };
 }
@@ -108,20 +136,25 @@ type Binding = {
   settleUntil: number;
   listener: (event: MIDIMessageEvent) => void; timer?: ReturnType<typeof setTimeout>; ledTimer?: ReturnType<typeof setTimeout>;
   blipTimer?: ReturnType<typeof setTimeout>;
-  lastLeds: number[]; held: Set<number>; pickup: Map<ApcFader, { observed: Pickup; pending: number[] }>;
+  lastLeds: number[]; lastRings: number[]; ringBusy: number[];
+  held: Set<number>;
+  /** Buttons being held whose release has to be passed on, by key. */
+  holds: Map<number, Extract<ApcAction, { kind: 'hold' }>>;
+  pickup: Map<ApcDial, { observed: Pickup; pending: number[] }>;
   claims: Map<MIDIPort, { opened: boolean }>;
 };
 
 export class ApcMidiSession {
   private binding: Binding | null = null;
   private feedback: readonly number[] = [];
+  private rings: readonly number[] = [];
   private decode: MidiDecoder = decodeApcMidi;
   private learn: ((bytes: ArrayLike<number>) => void) | null = null;
   private readonly portWork = new WeakMap<MIDIPort, Promise<void>>();
 
   constructor(private readonly desk: {
     current: (epoch: number) => boolean;
-    read: (fader: ApcFader) => number | null;
+    read: (fader: ApcDial) => number | null;
     send: (action: ApcAction, epoch: number) => boolean;
     status: (status: string, state: ApcLinkState) => void;
     /** Every message received once the controller is connected, and whether the desk has a control for it. */
@@ -134,8 +167,8 @@ export class ApcMidiSession {
     this.disconnect();
     const binding: Binding = {
       input, output, epoch, phase: 'opening', verified: false, sysex: options.sysex !== false, settleUntil: 0,
-      listener: event => this.onMessage(binding, event), lastLeds: [], held: new Set(), pickup: new Map(),
-      claims: new Map(),
+      listener: event => this.onMessage(binding, event), lastLeds: [], lastRings: [], ringBusy: [],
+      held: new Set(), holds: new Map(), pickup: new Map(), claims: new Map(),
     };
     this.binding = binding;
     input.addEventListener('midimessage', binding.listener);
@@ -184,6 +217,7 @@ export class ApcMidiSession {
 
   disconnect(status?: string) {
     const binding = this.binding;
+    if (binding) this.releaseHolds(binding);
     this.binding = null;
     if (binding) {
       binding.input.removeEventListener('midimessage', binding.listener);
@@ -205,11 +239,24 @@ export class ApcMidiSession {
 
   rearm() { this.binding?.pickup.clear(); }
 
+  /** Let go of everything the controller is holding down. Nothing held is ever left behind. */
+  private releaseHolds(binding: Binding) {
+    const holds = [...binding.holds.values()];
+    binding.holds.clear();
+    for (const action of holds) this.desk.send({ ...action, down: false }, binding.epoch);
+  }
+
+  private forget(binding: Binding | null) {
+    if (!binding) return;
+    this.releaseHolds(binding);
+    binding.held.clear();
+    binding.pickup.clear();
+  }
+
   /** Read incoming messages with this preset from now on. */
   setDecoder(decode: MidiDecoder) {
     this.decode = decode;
-    this.binding?.held.clear();
-    this.binding?.pickup.clear();
+    this.forget(this.binding);
   }
 
   /**
@@ -218,12 +265,17 @@ export class ApcMidiSession {
    */
   setLearn(learn: ((bytes: ArrayLike<number>) => void) | null) {
     this.learn = learn;
-    this.binding?.held.clear();
-    this.binding?.pickup.clear();
+    this.forget(this.binding);
   }
 
   setFeedback(values: readonly number[]) {
     this.feedback = values;
+    if (this.binding?.phase === 'ready') this.queueLeds(this.binding);
+  }
+
+  /** Where each ringed knob stands, 0 to 127: track knobs 1–8, then device knobs 1–8. */
+  setRings(values: readonly number[]) {
+    this.rings = values;
     if (this.binding?.phase === 'ready') this.queueLeds(this.binding);
   }
 
@@ -254,8 +306,8 @@ export class ApcMidiSession {
     binding.verified = verified;
     this.desk.status(verified ? APC_READY : CONTROLLER_READY, 'ready');
     if (verified) {
-      for (const message of APC_UNUSED_LEDS) if (!this.transmit(binding, message)) return;
-      // Clip Stop was just switched off with the rest, so its lights are already known to be dark.
+      for (const message of APC_CONNECT_SETUP) if (!this.transmit(binding, message)) return;
+      // Those lights were just switched off, so they are already known to be dark.
       for (let i = STOP_LED; i < APC_LED_COUNT; i++) binding.lastLeds[i] = 0;
     }
     this.queueLeds(binding);
@@ -293,16 +345,39 @@ export class ApcMidiSession {
     }
     const decoded = this.decode(event.data);
     this.desk.monitor?.(event.data, decoded !== null);
+    const ring = binding.verified ? ringIndex(event.data) : -1;
+    if (ring >= 0) {
+      // The controller's rings are lit by the desk. Show the knob where it now is at once, and hold off
+      // the desk's own, slightly later, update so it cannot pull the knob back mid-turn.
+      binding.ringBusy[ring] = now() + RING_HOLD_MS;
+      if (binding.lastRings[ring] !== event.data[2] && this.transmit(binding, [0xb0, ringControl(ring), event.data[2]])) {
+        binding.lastRings[ring] = event.data[2];
+      }
+      if (this.binding !== binding) return;
+      this.queueLeds(binding);
+    }
     if (this.learn) { this.learn(event.data); return; }
     if (!decoded) return;
     if (decoded.kind === 'note') {
-      if (!decoded.pressed) { binding.held.delete(decoded.key); return; }
+      if (!decoded.pressed) {
+        binding.held.delete(decoded.key);
+        const held = binding.holds.get(decoded.key);
+        if (held && binding.holds.delete(decoded.key)) this.desk.send({ ...held, down: false }, binding.epoch);
+        return;
+      }
       if (binding.held.has(decoded.key)) return;
       binding.held.add(decoded.key);
       if (this.desk.send(decoded.action, binding.epoch)) {
         binding.pickup.clear();
+        if (decoded.action.kind === 'hold') binding.holds.set(decoded.key, decoded.action);
         if (decoded.action.kind === 'blackout') this.blip(binding);
       }
+      return;
+    }
+    if (decoded.kind === 'relative') {
+      // An endless knob has no position to pick up: it moves the value from wherever it stands.
+      const from = this.desk.read(decoded.fader);
+      if (from !== null) this.desk.send({ kind: 'fader', fader: decoded.fader, value: Math.max(0, Math.min(1, from + decoded.delta)) }, binding.epoch);
       return;
     }
     const { fader, value } = decoded;
@@ -314,12 +389,12 @@ export class ApcMidiSession {
       return;
     }
     const previous = binding.pickup.get(fader);
-    const echo = previous?.pending.lastIndexOf(software) ?? -1;
-    const unchanged = previous?.observed.software === software;
+    const echo = previous ? lastIndexNear(previous.pending, software) : -1;
+    const unchanged = !!previous && same(previous.observed.software, software);
     const observed = advanceApcPickup(echo >= 0 && previous ? { ...previous.observed, software } : previous?.observed, software, value);
     const pending = echo >= 0 && previous ? previous.pending.slice(echo + 1) : unchanged && previous ? previous.pending : [];
     if (observed.latched && this.desk.send({ kind: 'fader', fader, value }, binding.epoch) &&
-        value !== software && pending.at(-1) !== value) {
+        !same(value, software) && pending.at(-1) !== value) {
       pending.push(value);
       if (pending.length > 128) pending.shift();
     }
@@ -330,7 +405,7 @@ export class ApcMidiSession {
   private blip(binding: Binding) {
     if (!binding.verified || binding.phase !== 'ready') return;
     for (let i = SCENE_LED; i < STOP_LED; i++) {
-      if (!this.transmit(binding, apcLedMessage(i, BLIP_COLOR))) return;
+      if (!this.transmit(binding, [0x90, SCENE + i - SCENE_LED, BLIP_COLOR])) return;
       binding.lastLeds[i] = BLIP_COLOR;
     }
     clearTimeout(binding.blipTimer);
@@ -350,9 +425,22 @@ export class ApcMidiSession {
       for (let i = 0; i < count; i++) {
         const color = this.feedback[i];
         if (binding.lastLeds[i] === color) continue;
-        if (!this.transmit(binding, apcLedMessage(i, color))) return;
+        const message = apcLedMessage(i, color);
+        if (message && !this.transmit(binding, message)) return;
         binding.lastLeds[i] = color;
       }
+      // Knob rings. Sending a ring its value also moves the knob to it, so the next turn starts from the show.
+      let waiting = 0;
+      for (let i = 0; i < Math.min(this.rings.length, APC_RING_COUNT); i++) {
+        const value = this.rings[i];
+        if (binding.lastRings[i] === value) continue;
+        const busy = (binding.ringBusy[i] ?? 0) - now();
+        if (busy > 0) { waiting = Math.max(waiting, busy); continue; }
+        if (!this.transmit(binding, [0xb0, ringControl(i), value])) return;
+        binding.lastRings[i] = value;
+      }
+      // A knob that was just turned is brought into line with the show once it has come to rest.
+      if (waiting > 0) binding.ledTimer = setTimeout(() => { binding.ledTimer = undefined; this.queueLeds(binding); }, waiting + 5);
     }, LED_INTERVAL_MS);
   }
 }

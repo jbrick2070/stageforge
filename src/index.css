@@ -233,7 +233,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .apc-stops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center; }
 .apc-stops > h3 { grid-column: 1 / -1; color: #cbdce8; font-weight: 700; line-height: 1.13; }
 .apc-stops > span { display: none; }
-.apc-stops .transport-btn { justify-content: center; min-height: 28px; padding: 2px 3px; font-size: 10px; line-height: 1.1; text-align: center; }
+.apc-stops .transport-btn { justify-content: center; min-height: 28px; padding: 2px 3px; font-size: 10px; line-height: 1.1; text-align: center; white-space: normal; }
 .apc-stops .transport-btn[aria-pressed="true"] { border-color: #ffb454; background: #3a2a14; color: #ffe1b5; }
 .apc-faders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px 8px; }
 .apc-faders label { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 4px; }
@@ -260,11 +260,35 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .apc-row .apc-binding { position: absolute; inset: 5px 2px auto auto; }
 .apc-scenes .apc-binding, .apc-stops .apc-binding, .apc-stop .apc-binding { margin-left: 4px; }
 .apc-map-pick { grid-column: 1 / -1; grid-row: 3; justify-content: center; min-height: 20px; padding: 1px 3px; font-size: 10px; }
-.apc-performance[data-mapping="true"] :is(.apc-row button, .apc-scenes button, .apc-stop, .apc-stops button, .apc-map-pick) {
+.apc-performance[data-mapping="true"] :is(.apc-row button, .apc-scenes button, .apc-stop, .apc-stops button, .apc-extra button, .apc-map-pick) {
   outline: 1px dashed #ffb45499; outline-offset: -3px;
 }
-.apc-performance[data-mapping="true"] :is(.apc-row button, .apc-scenes button, .apc-stop, .apc-stops button, .apc-map-pick)[aria-pressed="true"] {
+.apc-performance[data-mapping="true"] :is(.apc-row button, .apc-scenes button, .apc-stop, .apc-stops button, .apc-extra button, .apc-map-pick)[aria-pressed="true"] {
   border-color: #ffb454; background: #3a2a14; box-shadow: 0 0 0 2px #ffb454;
+}
+/* The rest of the controller: every other button and knob, grouped the way the hardware is laid out. */
+.apc-more { border-top: 1px solid #384a58; padding-top: 5px; color: #cbdce8; }
+.apc-more > summary { cursor: pointer; font-weight: 700; }
+.apc-more > p { padding-top: 4px; color: #9fb6c6; }
+.apc-extra { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 5px; align-items: start; padding-top: 7px; }
+.apc-extra > h3 { color: #cbdce8; font-weight: 700; line-height: 1.15; }
+.apc-extra > h3 small { display: block; padding-top: 2px; color: #8fa5b5; font-size: 9px; font-weight: 400; line-height: 1.2; }
+.apc-extra > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 4px; }
+.apc-extra .transport-btn { justify-content: center; min-height: 28px; padding: 2px 3px; font-size: 10px; line-height: 1.1; text-align: center; white-space: normal; }
+.apc-extra .transport-btn[aria-pressed="true"] { border-color: #ffb454; background: #3a2a14; color: #ffe1b5; }
+.apc-extra .apc-binding { margin-left: 4px; }
+.apc-knobs > div { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 5px 8px; }
+.apc-knobs label { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 4px; }
+.apc-knobs input { width: 100%; grid-column: 1 / -1; grid-row: 2; accent-color: #8bcefb; }
+.apc-knobs label span:last-child { color: #c6d9e7; font-variant-numeric: tabular-nums; }
+@media (max-width: 540px) {
+  .apc-extra { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1080px) {
+  /* Eight to a row, so each per-column button sits in its fixture's column; knobs four to a row, as on the controller. */
+  .apc-performance[data-compact="false"] .apc-extra { grid-template-columns: var(--apc-legend) minmax(0, 1fr); gap: var(--apc-gap); }
+  .apc-performance[data-compact="false"] .apc-extra > div { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: var(--apc-gap); }
+  .apc-performance[data-compact="false"] .apc-knobs > div { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .spotlight-panel { border-top: 1px solid #384a58; padding-top: 5px; }
 .spotlight-panel summary { cursor: pointer; font-weight: 700; }
