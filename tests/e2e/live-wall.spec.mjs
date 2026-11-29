@@ -32,8 +32,29 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const screen = page => page.evaluate(() => window.stageforgeProbe.primaryScreen());
 const lastTrack = page => page.evaluate(() => window.liveTest.streams.at(-1).getVideoTracks()[0].readyState);
 
-async function openWallControls(page) {
-  await page.addInitScript(installFeeds);
+// A laptop with a webcam and OBS running. As in a real browser, the cameras have no names until one has been
+// allowed, asking for "any camera" opens the first, and each opened track says which camera it is.
+function installCameras() {
+  const cameras = [['cam-1', 'Integrated Webcam'], ['obs-1', 'OBS Virtual Camera']];
+  const open = navigator.mediaDevices.getUserMedia;
+  window.liveTest.allowed = false;
+  window.liveTest.tracks = [];
+  navigator.mediaDevices.enumerateDevices = async () => cameras.map(([deviceId, label]) => ({
+    kind: 'videoinput', deviceId: window.liveTest.allowed ? deviceId : '', label: window.liveTest.allowed ? label : '',
+  }));
+  navigator.mediaDevices.getUserMedia = async options => {
+    const stream = await open(options);
+    window.liveTest.allowed = true;
+    const deviceId = options.video === true ? cameras[0][0] : options.video.deviceId.exact;
+    const track = stream.getVideoTracks()[0];
+    track.getSettings = () => ({ deviceId });
+    window.liveTest.tracks.push(track);
+    return stream;
+  };
+}
+
+async function openWallControls(page, ...more) {
+  for (const script of [installFeeds, ...more]) await page.addInitScript(script);
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => !!window.stageforgeProbe), { timeout: 45_000 }).toBe(true);
   await button(page, 'Motors & FX').click();
@@ -102,4 +123,56 @@ test('a camera feed ends when the browser ends it, when other media goes on the 
   await page.getByLabel('Load screen media').setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: dot });
   await expect(button(page, 'Stop live video')).toHaveCount(0);
   expect(await lastTrack(page)).toBe('ended');
+});
+
+test('Live camera names every camera once one is allowed, switches the wall to the one picked and remembers it', async ({ page }) => {
+  test.setTimeout(150_000);
+  await openWallControls(page, installCameras);
+  const picker = page.getByLabel('Camera for the LED wall');
+  const asked = () => page.evaluate(() => window.liveTest.asked.map(([, options]) => options));
+  const tracks = () => page.evaluate(() => window.liveTest.streams.map(stream => stream.getVideoTracks()[0].readyState));
+  const obs = { video: { deviceId: { exact: 'obs-1' } } };
+  // Nothing has been allowed yet, so the browser names no cameras and there is nothing to pick from.
+  await expect(picker).toHaveCount(0);
+
+  await button(page, 'Live camera').click();
+  await expect(button(page, 'Stop live video')).toBeVisible({ timeout: 15_000 });
+  expect(await asked()).toEqual([{ video: true }]);
+  // Now every camera is listed by name, and the one that opened is shown as the choice.
+  await expect(picker).toHaveValue('cam-1');
+  expect(await picker.locator('option').allTextContents()).toEqual(['Camera…', 'Integrated Webcam', 'OBS Virtual Camera']);
+
+  // Picking another while a camera is up switches the wall to it and lets the first one go.
+  await picker.selectOption({ label: 'OBS Virtual Camera' });
+  await expect.poll(asked, { timeout: 15_000 }).toEqual([{ video: true }, obs]);
+  await expect.poll(tracks, { timeout: 15_000 }).toEqual(['ended', 'live']);
+  await expect(picker).toHaveValue('obs-1');
+  await expect(button(page, 'Stop live video')).toBeVisible();
+  await expect.poll(async () => (await screen(page)).playing, { timeout: 15_000 }).toBe(true);
+
+  // With the camera off the list stays. Choosing from it opens nothing; Live camera then opens the one chosen.
+  await button(page, 'Stop live video').click();
+  await expect(button(page, 'Live camera')).toBeVisible();
+  await expect(picker).toHaveValue('obs-1');
+  await picker.selectOption({ label: 'Integrated Webcam' });
+  await picker.selectOption({ label: 'OBS Virtual Camera' });
+  expect(await asked()).toHaveLength(2);
+  await button(page, 'Live camera').click();
+  await expect(button(page, 'Stop live video')).toBeVisible({ timeout: 15_000 });
+  expect(await asked()).toEqual([{ video: true }, obs, obs]);
+  await button(page, 'Stop live video').click();
+  await expect(button(page, 'Live camera')).toBeVisible();
+
+  // The device remembers the camera by name. On the next visit the browser names no cameras until one is
+  // open, so the remembered one is found then and swapped in for the one that opened first.
+  expect(await page.evaluate(() => localStorage.getItem('stageforge.liveWall.camera.v1'))).toBe('OBS Virtual Camera');
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!window.stageforgeProbe), { timeout: 45_000 }).toBe(true);
+  await button(page, 'Motors & FX').click();
+  await expect(picker).toHaveCount(0);
+  await button(page, 'Live camera').click();
+  await expect(button(page, 'Stop live video')).toBeVisible({ timeout: 15_000 });
+  await expect.poll(asked, { timeout: 15_000 }).toEqual([{ video: true }, obs]);
+  expect(await tracks()).toEqual(['ended', 'live']);
+  await expect(picker).toHaveValue('obs-1');
 });

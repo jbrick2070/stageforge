@@ -167,7 +167,10 @@ import {
   type ApcAction, type ApcDeskState, type ApcFader, type ApcHeads, type ApcHoldId,
 } from './input/apc40Pack';
 import { useApc40 } from './input/useApc40';
-import { LIVE_WALL_URL, type LiveWallSource } from './data/liveWall';
+import {
+  LIVE_WALL_URL, listedCameras, loadCameraChoice, openLiveCamera, rememberedCamera, saveCameraChoice,
+  type LiveCamera, type LiveWallSource,
+} from './data/liveWall';
 import {
   AudioMapConfig,
   AudioMetrics,
@@ -874,6 +877,14 @@ export const App: React.FC = () => {
   const [liveWall, setLiveWall] = useState<LiveWallSource | null>(null);
   const liveWallStream = useRef<MediaStream | null>(null);
   const liveWallBefore = useRef<ShowState['led']['visualMode']>('tunnel');
+  const liveWallRef = useRef(liveWall);
+  liveWallRef.current = liveWall;
+  // The cameras this browser can open, by name, and the one picked for the wall. A browser only names its
+  // cameras once one has been allowed, so the picker appears after the first use.
+  const [liveCameras, setLiveCameras] = useState<LiveCamera[]>([]);
+  const [liveCameraId, setLiveCameraId] = useState<string | null>(null);
+  const liveCameraIdRef = useRef(liveCameraId);
+  liveCameraIdRef.current = liveCameraId;
   const [captureVideoPosition, setCaptureVideoPosition] = useState(false);
   const [linkedVersion, setLinkedVersion] = useState(0);
   const assets = useRef(new Map<string, { file: File; url?: string }>());
@@ -3002,10 +3013,17 @@ export const App: React.FC = () => {
     const media = navigator.mediaDevices;
     const epoch = sessionEpochRef.current;
     let stream: MediaStream;
+    let camera: LiveCamera | null = null;
     try {
       // Only the picture is asked for. A shared window never brings its sound along here.
-      stream = source === 'window' ? await media.getDisplayMedia({ video: true, audio: false })
-        : await media.getUserMedia({ video: true });
+      if (source === 'window') stream = await media.getDisplayMedia({ video: true, audio: false });
+      else {
+        // The camera picked on this visit, else the one this device used last, else the browser's own choice.
+        const opened = await openLiveCamera(media, liveCameraIdRef.current, loadCameraChoice());
+        stream = opened.stream;
+        camera = opened.camera;
+        setLiveCameras(opened.cameras);
+      }
     } catch {
       showToast(window.stageforgeDesktop ? 'Live video on the wall is available in Chrome or Edge, not yet in the desktop app.'
         : source === 'window' ? 'Nothing was shared, so the wall is unchanged.' : 'No camera could be opened.');
@@ -3026,13 +3044,49 @@ export const App: React.FC = () => {
     setCaptureVideoPosition(false);
     setScreen(NO_SCREEN);
     setLiveWall(source);
+    if (camera) {
+      liveCameraIdRef.current = camera.id;
+      setLiveCameraId(camera.id);
+      saveCameraChoice(camera.label);
+    }
     setShowState(s => {
       if (s.led.customMediaUrl !== LIVE_WALL_URL && s.led.visualMode !== 'custom') liveWallBefore.current = s.led.visualMode;
       return { ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
         customMediaUrl: LIVE_WALL_URL, customMediaType: 'video', visualMode: 'custom', enabled: true } };
     });
-    showToast(source === 'window' ? 'Live video on the wall: only the picture is used, nothing is recorded' : 'Camera on the wall');
+    showToast(source === 'window' ? 'Live video on the wall: only the picture is used, nothing is recorded'
+      : camera ? 'Camera on the wall: ' + camera.label : 'Camera on the wall');
   };
+  // Pick the camera for the wall: a webcam, a capture card, or a virtual camera. While a camera is up the wall
+  // switches to it at once; otherwise it is the one Live camera opens next. This device remembers it by name.
+  const handleLiveCamera = (id: string) => {
+    const picked = liveCameras.find(item => item.id === id);
+    if (!picked || !capabilitiesRef.current.edit) return;
+    liveCameraIdRef.current = picked.id;
+    setLiveCameraId(picked.id);
+    saveCameraChoice(picked.label);
+    if (liveWallRef.current === 'camera') void handleLiveWall('camera');
+  };
+  // Keep the list current: plugging a camera in, or a virtual camera's app starting, adds it to the picker.
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return;
+    let gone = false;
+    const refresh = () => {
+      media.enumerateDevices().then(devices => {
+        if (gone) return;
+        const list = listedCameras(devices);
+        setLiveCameras(list);
+        setLiveCameraId(id => list.some(item => item.id === id) ? id : rememberedCamera(list, loadCameraChoice())?.id ?? null);
+      }).catch(() => { /* no list: Live camera still opens the browser's own choice */ });
+    };
+    refresh();
+    media.addEventListener?.('devicechange', refresh);
+    return () => {
+      gone = true;
+      media.removeEventListener?.('devicechange', refresh);
+    };
+  }, []);
   // Other media on the wall, another show, or leaving the page ends the feed: nothing keeps capturing unseen.
   const liveWallShown = showState.led.customMediaUrl === LIVE_WALL_URL;
   useEffect(() => {
@@ -5204,6 +5258,7 @@ export const App: React.FC = () => {
               customMediaUrl: asset.url!, customMediaType: kind, visualMode: 'custom', enabled: true } }));
           }}
           liveVideo={liveWall} onLiveVideo={source => { void handleLiveWall(source); }}
+          liveCameras={liveCameras} liveCameraId={liveCameraId} onLiveCamera={handleLiveCamera}
           screenName={liveWall ? 'Live video' : media.screen.name} videoPlaying={media.screen.playing}
           captureVideoPosition={captureVideoPosition} onCaptureVideoPosition={setCaptureVideoPosition}
           onToggleVideo={() => {
