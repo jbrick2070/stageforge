@@ -114,3 +114,7 @@ Because physical MIDI interfaces, audio rooms and external show controllers cann
 6. **Offline Beat Grid & Live Mic BPM:**
    - Load a 128 BPM WAV/MP3 track; confirm `Grid 128.0` appears, nudge downbeat `±10 ms`, click `1!`, and confirm fixture beat pulses lock to the kick.
    - Switch to **Mic input**, enable **Live BPM**, play steady 124 BPM audio into the room mic, and verify BPM updates smoothly after ~4 s of lock.
+
+## Live video on the LED wall
+
+In **Motors & FX → LED video wall**, **Live window** puts a window or screen on the main LED wall as a live picture: a VJ app's output such as Resolume's, a browser tab, a video call. **Live camera** does the same with a camera, which includes a virtual camera. It opens the browser's own share or camera dialog, so nothing is captured that you did not pick. Only the picture is used: a shared window never brings its sound along here, and nothing is recorded, stored or sent anywhere. **Stop live video** takes it off and stops the capture, as do the browser's own sharing bar, loading other media onto the wall, and opening another show. A saved show never carries the live picture, so it reopens with its own media or pattern. Live video works in Chrome and Edge; the desktop app does not offer it yet.

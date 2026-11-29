@@ -167,6 +167,7 @@ import {
   type ApcAction, type ApcDeskState, type ApcFader, type ApcHeads, type ApcHoldId,
 } from './input/apc40Pack';
 import { useApc40 } from './input/useApc40';
+import { LIVE_WALL_URL, type LiveWallSource } from './data/liveWall';
 import {
   AudioMapConfig,
   AudioMetrics,
@@ -869,6 +870,10 @@ export const App: React.FC = () => {
   const [cueEditor, setCueEditor] = useState(false);
   const [follow, setFollow] = useState<number | 'held' | null>(null);
   const [screen, setScreen] = useState<ScreenRef>(NO_SCREEN);
+  // A live picture on the LED wall: a shared window or a camera. Only this session holds it; a show never does.
+  const [liveWall, setLiveWall] = useState<LiveWallSource | null>(null);
+  const liveWallStream = useRef<MediaStream | null>(null);
+  const liveWallBefore = useRef<ShowState['led']['visualMode']>('tunnel');
   const [captureVideoPosition, setCaptureVideoPosition] = useState(false);
   const [linkedVersion, setLinkedVersion] = useState(0);
   const assets = useRef(new Map<string, { file: File; url?: string }>());
@@ -2970,6 +2975,70 @@ export const App: React.FC = () => {
         : 'Computer audio is not available in this browser. Chrome and Edge can share it.');
     }
   };
+
+  // Stop the live picture. `clearLook` also takes the wall back to the pattern it showed before.
+  const stopLiveWall = (clearLook: boolean) => {
+    const stream = liveWallStream.current;
+    if (!stream) return;
+    liveWallStream.current = null;
+    stream.getTracks().forEach(track => track.stop());
+    engineRef.current?.setLiveScreen(null);
+    setLiveWall(null);
+    if (clearLook) {
+      const mode = liveWallBefore.current;
+      setShowState(s => s.led.customMediaUrl === LIVE_WALL_URL
+        ? { ...s, led: { ...s.led, customMediaUrl: null, customMediaType: null, visualMode: mode } } : s);
+    }
+  };
+  const stopLiveWallRef = useRef(stopLiveWall);
+  stopLiveWallRef.current = stopLiveWall;
+  const handleLiveWall = async (source: LiveWallSource | null) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (!source) {
+      stopLiveWall(true);
+      showToast('Live video stopped');
+      return;
+    }
+    const media = navigator.mediaDevices;
+    const epoch = sessionEpochRef.current;
+    let stream: MediaStream;
+    try {
+      // Only the picture is asked for. A shared window never brings its sound along here.
+      stream = source === 'window' ? await media.getDisplayMedia({ video: true, audio: false })
+        : await media.getUserMedia({ video: true });
+    } catch {
+      showToast(window.stageforgeDesktop ? 'Live video on the wall is available in Chrome or Edge, not yet in the desktop app.'
+        : source === 'window' ? 'Nothing was shared, so the wall is unchanged.' : 'No camera could be opened.');
+      return;
+    }
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || !stream.getVideoTracks().length) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stopLiveWall(false);
+    liveWallStream.current = stream;
+    // Ended from the browser's own sharing bar, or the camera was unplugged.
+    stream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (liveWallStream.current === stream) stopLiveWallRef.current(true);
+    }, { once: true });
+    engineRef.current?.setLiveScreen(stream);
+    takeDesk();
+    setCaptureVideoPosition(false);
+    setScreen(NO_SCREEN);
+    setLiveWall(source);
+    setShowState(s => {
+      if (s.led.customMediaUrl !== LIVE_WALL_URL && s.led.visualMode !== 'custom') liveWallBefore.current = s.led.visualMode;
+      return { ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
+        customMediaUrl: LIVE_WALL_URL, customMediaType: 'video', visualMode: 'custom', enabled: true } };
+    });
+    showToast(source === 'window' ? 'Live video on the wall: only the picture is used, nothing is recorded' : 'Camera on the wall');
+  };
+  // Other media on the wall, another show, or leaving the page ends the feed: nothing keeps capturing unseen.
+  const liveWallShown = showState.led.customMediaUrl === LIVE_WALL_URL;
+  useEffect(() => {
+    if (!liveWallShown) stopLiveWallRef.current(false);
+  }, [liveWallShown]);
+  useEffect(() => () => stopLiveWallRef.current(false), []);
 
   const handleSaveCue = (cueId: string) => {
     if (!capabilitiesRef.current.edit) return;
@@ -5134,7 +5203,8 @@ export const App: React.FC = () => {
             setShowState(s => ({ ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
               customMediaUrl: asset.url!, customMediaType: kind, visualMode: 'custom', enabled: true } }));
           }}
-          screenName={media.screen.name} videoPlaying={media.screen.playing}
+          liveVideo={liveWall} onLiveVideo={source => { void handleLiveWall(source); }}
+          screenName={liveWall ? 'Live video' : media.screen.name} videoPlaying={media.screen.playing}
           captureVideoPosition={captureVideoPosition} onCaptureVideoPosition={setCaptureVideoPosition}
           onToggleVideo={() => {
             if (!capabilitiesRef.current.edit) return;

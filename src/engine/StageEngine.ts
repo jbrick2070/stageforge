@@ -1,3 +1,4 @@
+import { LIVE_WALL_URL } from '../data/liveWall';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -524,6 +525,8 @@ export class StageEngine {
   private customTex: THREE.Texture | null = null;
   private missingScreenTex: THREE.CanvasTexture | null = null;
   private customVideoEl: HTMLVideoElement | null = null;
+  /** The live picture for the main wall, shown while the look's custom media is the live marker. */
+  private liveScreen: MediaStream | null = null;
   private screenWantsPlay = true;
   private screenRunning = false;
   private pendingScreenOffset?: number;
@@ -2909,6 +2912,16 @@ export class StageEngine {
     this.textTex.needsUpdate = true;
   }
 
+  /**
+   * Hand over, or take away, the live picture for the main LED wall. The stream belongs to the caller,
+   * who stops it; the wall only shows it.
+   */
+  public setLiveScreen(stream: MediaStream | null) {
+    if (stream === this.liveScreen) return;
+    this.liveScreen = stream;
+    if (this.lastCustomUrl === LIVE_WALL_URL) this.updateCustomLedMedia(LIVE_WALL_URL, 'video');
+  }
+
   public setMissingScreen(name: string | null) {
     if ((this.missingScreenTex?.name ?? null) === name) return;
     this.missingScreenTex?.dispose();
@@ -3002,6 +3015,7 @@ export class StageEngine {
     this.videoPlayRequest = undefined;
     if (this.customVideoEl) {
       this.customVideoEl.pause();
+      this.customVideoEl.srcObject = null;
       this.customVideoEl.removeAttribute('src');
       this.customVideoEl.load();
       this.customVideoEl = null;
@@ -3021,6 +3035,9 @@ export class StageEngine {
     };
 
     if (type === 'video') {
+      // A live picture has no file behind it. Until a feed is handed over the wall has nothing to show.
+      const live = url === LIVE_WALL_URL;
+      if (live && !this.liveScreen) return;
       const video = document.createElement('video');
       this.customVideoEl = video;
       video.preload = 'auto';
@@ -3032,7 +3049,12 @@ export class StageEngine {
       video.addEventListener('loadedmetadata', () => {
         if (generation === this.mediaGeneration) this.syncScreenPlayback();
       }, { once: true });
-      video.src = url;
+      if (live) {
+        video.loop = false;
+        video.srcObject = this.liveScreen;
+      } else {
+        video.src = url;
+      }
       const vTex = new THREE.VideoTexture(video);
       vTex.colorSpace = THREE.SRGBColorSpace;
       this.customTex = vTex;
@@ -5902,6 +5924,7 @@ export class StageEngine {
     if (this.customTex) this.customTex.dispose();
     if (this.customVideoEl) {
       this.customVideoEl.pause();
+      this.customVideoEl.srcObject = null;
       this.customVideoEl.removeAttribute('src');
       this.customVideoEl.load();
     }

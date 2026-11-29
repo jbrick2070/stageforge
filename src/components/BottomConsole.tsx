@@ -1,3 +1,4 @@
+import type { LiveWallSource } from '../data/liveWall';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Zap,
@@ -81,6 +82,9 @@ interface BottomConsoleProps {
   onTriggerCue: (cue: ShowCue) => void;
   onSaveCue: (cueId: string) => void;
   onUploadScreen: (file: File) => void;
+  /** The live picture on the wall, if one is up: a shared window or a camera. */
+  liveVideo: LiveWallSource | null;
+  onLiveVideo: (source: LiveWallSource | null) => void;
   screenName: string;
   captureVideoPosition: boolean;
   onCaptureVideoPosition: (capture: boolean) => void;
@@ -297,7 +301,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   onTriggerCue,
   onSaveCue,
   captureVideoPosition, onCaptureVideoPosition,
-  onUploadScreen, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
+  onUploadScreen, liveVideo, onLiveVideo, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
   stage, mainScreen, missingMedia, onApplyWallCue, onRemoveWallCue, take,
   clockMode, tempo, audioStore, audioModStore, onToggleAudioReactive, onChangeAudioMap, onUploadAudio, onToggleMic, ilda,
   onSetBump, measureEnabled = false, onToggleMeasure,
@@ -1028,9 +1032,17 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                         <InlineSlider label="BRIGHT" value={state.led.brightness} onChange={(v) => onPatchLed({ brightness: v })} color="#e879f9" />
                       </div>
                       {screenName && <span className="max-w-28 truncate text-xs" title={screenName}>{screenName}</span>}
-                      {state.led.customMediaType === 'video' && <button className="transport-btn" onClick={onToggleVideo}>
+                      {state.led.customMediaType === 'video' && !liveVideo && <button className="transport-btn" onClick={onToggleVideo}>
                         {videoPlaying ? 'Pause video' : 'Play video'}
                       </button>}
+                      {liveVideo ? <button className="transport-btn" aria-pressed="true" onClick={() => onLiveVideo(null)}
+                        title="Take the live picture off the LED wall and stop capturing">Stop live video</button>
+                        : <>
+                          <button className="transport-btn" onClick={() => onLiveVideo('window')}
+                            title="Show a window or screen on the LED wall, for example a VJ app's output. Only the picture is used and nothing is recorded.">Live window</button>
+                          <button className="transport-btn" onClick={() => onLiveVideo('camera')}
+                            title="Show a camera or virtual camera on the LED wall">Live camera</button>
+                        </>}
                       <input
                         aria-label="Load screen media"
                         ref={mediaInputRef}
@@ -1051,7 +1063,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                         <Upload className="w-3 h-3" /> MEDIA
                       </button>
                     </div>
-                    {state.led.customMediaType === 'video' && <label className="capture-video-position">
+                    {state.led.customMediaType === 'video' && !liveVideo && <label className="capture-video-position">
                       <input type="checkbox" checked={captureVideoPosition} onChange={e => onCaptureVideoPosition(e.target.checked)} />
                       Store cues at current video position
                     </label>}
