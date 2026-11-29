@@ -804,3 +804,17 @@ test('show v9 cue fades are additive, bounded, lossless, and leave prior writer 
     'frozen v8 rejects v9 fields',
   );
 });
+
+test('legacy live wall markers load without media in a show, cue and take', () => {
+  const authored = structuredClone(example);
+  const legacy = { ...authored.look.led, customMediaUrl: 'stageforge-live:wall', customMediaType: 'video', visualMode: 'custom' };
+  authored.look.led = legacy;
+  authored.cues[0].state.led = legacy;
+  authored.timeline.events[0].look.led = legacy;
+  const restored = parse(authored);
+  const expected = { ...legacy, customMediaUrl: null, customMediaType: null, visualMode: 'tunnel' };
+  assert.deepEqual(restored.look.led, expected);
+  assert.deepEqual(restored.cues[0].state.led, expected);
+  assert.deepEqual(restored.timeline.events[0].look.led, expected);
+  assert.equal(JSON.stringify(write(restored)).includes('stageforge-live'), false);
+});

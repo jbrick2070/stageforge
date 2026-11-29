@@ -873,12 +873,15 @@ export const App: React.FC = () => {
   const [cueEditor, setCueEditor] = useState(false);
   const [follow, setFollow] = useState<number | 'held' | null>(null);
   const [screen, setScreen] = useState<ScreenRef>(NO_SCREEN);
+  const [screenPlaying, setScreenPlaying] = useState(false);
   // A live picture on the LED wall: a shared window or a camera. Only this session holds it; a show never does.
   const [liveWall, setLiveWall] = useState<LiveWallSource | null>(null);
   const liveWallStream = useRef<MediaStream | null>(null);
-  const liveWallBefore = useRef<ShowState['led']['visualMode']>('tunnel');
-  const liveWallRef = useRef(liveWall);
-  liveWallRef.current = liveWall;
+  const [liveWallOpening, setLiveWallOpening] = useState(false);
+  const liveWallRequest = useRef<AbortController | null>(null);
+  const activeWallCamera = useRef<LiveCamera | null>(null);
+  const cameraListRequest = useRef(0);
+  const stopLiveWallRef = useRef<() => boolean>(() => false);
   // The cameras this browser can open, by name, and the one picked for the wall. A browser only names its
   // cameras once one has been allowed, so the picker appears after the first use.
   const [liveCameras, setLiveCameras] = useState<LiveCamera[]>([]);
@@ -1482,7 +1485,9 @@ export const App: React.FC = () => {
   }, []);
   const wallLook = (look: ShowState, ref: ScreenRef): ShowState => ({
     ...look, led: { ...look.led, customMediaUrl: assets.current.get(ref.kind + ':' + ref.name)?.url ?? null,
-      customMediaType: ref.kind === 'none' ? null : ref.kind },
+      customMediaType: ref.kind === 'none' ? null : ref.kind,
+      visualMode: ref.kind === 'none' && look.led.customMediaUrl === LIVE_WALL_URL && look.led.visualMode === 'custom'
+        ? 'tunnel' : look.led.visualMode },
   });
   const readMusic = (): MusicRef => {
     const actual = audioEngineRef.current?.timelineMusic();
@@ -1501,9 +1506,13 @@ export const App: React.FC = () => {
   };
   const replayScreenOffset = () => (replayScreen.current.offsetSeconds ?? 0) +
     (replayScreen.current.playing ? (performance.now() - replayScreenClock.current) / 1000 : 0);
+  const liveMusicNotice = (ref: MusicRef) => viewerModeRef.current
+    ? 'Live audio input is disabled in pitch viewer mode.'
+    : `Select ${ref.name.startsWith('Computer audio') ? 'Computer audio' : 'Mic input'} in Audio settings to use the live input.`;
   const restoreReplayMusic = (ref: MusicRef, lateMs: number) => {
     const ae = audioEngineRef.current;
     if (!ae) return;
+    if (ref.kind === 'live' && ref.playing && !ae.matchesLiveInput(ref)) showToast(liveMusicNotice(ref));
     const epoch = sessionEpochRef.current;
     cancelDemoLoads();
     const available = availableDemoTrackRef.current;
@@ -1543,6 +1552,7 @@ export const App: React.FC = () => {
       const ae = audioEngineRef.current, engine = engineRef.current;
       const resolvedPreview = 'resolvedCuePreview' in event ? event.resolvedCuePreview : undefined;
       if (event.screen) {
+        stopLiveWallRef.current();
         replayScreen.current = event.screen;
         replayScreenClock.current = performance.now() - lateMs;
         setScreen(event.screen);
@@ -1823,6 +1833,7 @@ export const App: React.FC = () => {
       ? makeCueFadeDescriptor(origin, target, durationMs)
       : undefined;
     publishCueTransitionRef.current({ look: target, cueId: cue.id, ...(nextScreen ? { screen: nextScreen } : {}) }, descriptor);
+    if (nextScreen || target.led.customMediaUrl !== showStateRef.current.led.customMediaUrl) stopLiveWallRef.current();
     if (nextScreen) setScreen(nextScreen);
     if (target.bpm !== showStateRef.current.bpm) audioEngineRef.current?.setBpm(target.bpm);
     activeCueIdRef.current = cue.id;
@@ -1988,6 +1999,7 @@ export const App: React.FC = () => {
       restoreReplayMusic(music as MusicRef, 0);
     },
     restoreTimelineScreen: (screen) => {
+      stopLiveWallRef.current();
       replayScreen.current = screen as ScreenRef;
       replayScreenClock.current = performance.now();
       engineRef.current?.restoreScreenTransport(true, screen.offsetSeconds ?? 0);
@@ -2216,7 +2228,7 @@ export const App: React.FC = () => {
     const container = viewportRef.current;
     if (!container) return;
 
-    const audio = new AudioEngine();
+    const audio = new AudioEngine(status => live.audio.set({ ...EMPTY_AUDIO, ...status }));
     audioEngineRef.current = audio;
     let idleMetrics: AudioMetrics | undefined;
 
@@ -2277,6 +2289,7 @@ export const App: React.FC = () => {
           fullRateStrobePreview: effectiveFullRateStrobeRef.current,
           prefersReducedMotion,
           operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
+          onScreenPlayingChange: setScreenPlaying,
           onContextLossChange: (lost) => {
             setWebglContextLost(lost);
             if (lost) {
@@ -2342,6 +2355,8 @@ export const App: React.FC = () => {
       setSecondaryScreenStates: (states: Readonly<Record<string, SecondaryScreenState>>) =>
         engine.syncSecondaryScreens(states),
       primaryScreen: () => engine.screenTransport(),
+      liveScreen: () => engine.liveScreenTransport(),
+      ...(import.meta.env.DEV && { captureWallFrame: () => engine.captureJpeg({ maxWidth: 640 }) }),
       setPrimaryScreenTransport: (playing: boolean, offsetSeconds?: number) =>
         engine.restoreScreenTransport(playing, offsetSeconds),
       hangs: () => engine.hangDiagnostics(),
@@ -2457,6 +2472,7 @@ export const App: React.FC = () => {
       intent?.prepared?.cleanup();
       cancelReplayDemoLoad();
       if (probe) delete (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe;
+      stopLiveWallRef.current();
       engine.dispose();
       audio.dispose();
       engineRef.current = null;
@@ -2769,9 +2785,7 @@ export const App: React.FC = () => {
       return;
     }
     if (status.source === 'none' && expectedMusic.current.kind === 'live') {
-      showToast(viewerModeRef.current
-        ? 'Live microphone input is disabled in pitch viewer mode.'
-        : 'Select Mic in Audio settings to use the live input.');
+      showToast(liveMusicNotice(expectedMusic.current));
       return;
     }
     if (status.source === 'none' && expectedMusic.current.kind === 'file') {
@@ -2925,12 +2939,13 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
-    if (ae.getStatus().source !== 'mic' && !navigator.mediaDevices?.getUserMedia) {
+    const micActive = ae.getStatus().liveInput === 'mic';
+    if (!micActive && !navigator.mediaDevices?.getUserMedia) {
       showToast('Microphone input is unavailable.');
       return;
     }
     cancelDemoLoads();
-    if (ae.getStatus().source === 'mic') {
+    if (micActive) {
       ae.stopAll();
       expectedMusic.current = NO_MUSIC;
       showToast('Live Mic Stopped');
@@ -2979,120 +2994,150 @@ export const App: React.FC = () => {
       showToast('Computer audio on: the lights follow what this computer plays');
     } catch (error) {
       const name = error instanceof DOMException ? error.name : '';
-      if (name === 'AbortError') return;
-      showToast(name === 'NotFoundError' ? 'No sound was shared. Choose Entire screen or a tab, and switch on “Also share audio”.'
+      if (name === 'AbortError' || epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
+      showToast(name === 'ShareNeedsClick' ? 'Select Computer audio again to open the share dialog.'
+        : name === 'NotFoundError' ? 'No sound was shared. Choose Entire screen or a tab, and switch on “Also share audio”.'
         : name !== 'NotSupportedError' ? 'Computer audio was not shared.'
         : desktop ? 'Computer audio in the desktop app needs a loopback device such as Stereo Mix or BlackHole.'
         : 'Computer audio is not available in this browser. Chrome and Edge can share it.');
     }
   };
 
-  // Stop the live picture. `clearLook` also takes the wall back to the pattern it showed before.
-  const stopLiveWall = (clearLook: boolean) => {
+  const stopLiveWall = () => {
+    const request = liveWallRequest.current;
     const stream = liveWallStream.current;
-    if (!stream) return;
+    liveWallRequest.current = null;
     liveWallStream.current = null;
-    stream.getTracks().forEach(track => track.stop());
-    engineRef.current?.setLiveScreen(null);
-    setLiveWall(null);
-    if (clearLook) {
-      const mode = liveWallBefore.current;
-      setShowState(s => s.led.customMediaUrl === LIVE_WALL_URL
-        ? { ...s, led: { ...s.led, customMediaUrl: null, customMediaType: null, visualMode: mode } } : s);
+    activeWallCamera.current = null;
+    request?.abort();
+    stream?.getTracks().forEach(track => track.stop());
+    if (stream) {
+      engineRef.current?.clearLiveScreen();
+      setLiveWall(null);
     }
+    if (request) setLiveWallOpening(false);
+    return !!(request || stream);
   };
-  const stopLiveWallRef = useRef(stopLiveWall);
   stopLiveWallRef.current = stopLiveWall;
-  const handleLiveWall = async (source: LiveWallSource | null) => {
+
+  const chooseWallCamera = (camera: LiveCamera) => {
+    liveCameraIdRef.current = camera.id;
+    setLiveCameraId(camera.id);
+    saveCameraChoice(camera.label);
+  };
+
+  const handleLiveWall = async (source: LiveWallSource | null, picked?: LiveCamera) => {
     if (!capabilitiesRef.current.edit) return;
     if (!source) {
-      stopLiveWall(true);
-      showToast('Live video stopped');
+      if (stopLiveWall()) showToast('Live video stopped');
       return;
     }
+    if (liveWallRequest.current) return;
     const media = navigator.mediaDevices;
-    const epoch = sessionEpochRef.current;
-    let stream: MediaStream;
-    let camera: LiveCamera | null = null;
+    if (source === 'window' && window.stageforgeDesktop) {
+      showToast('Live window sharing is not yet available in the desktop app.');
+      return;
+    }
+    if (!media || (source === 'window' ? !media.getDisplayMedia : !media.getUserMedia)) {
+      showToast(source === 'window' ? 'Live window sharing is unavailable in this browser.'
+        : 'Live camera capture is unavailable in this browser.');
+      return;
+    }
+
+    const request = new AbortController();
+    liveWallRequest.current = request;
+    setLiveWallOpening(true);
+    let stream: MediaStream | undefined;
     try {
-      // Only the picture is asked for. A shared window never brings its sound along here.
-      if (source === 'window') stream = await media.getDisplayMedia({ video: true, audio: false });
-      else {
-        // The camera picked on this visit, else the one this device used last, else the browser's own choice.
-        const opened = await openLiveCamera(media, liveCameraIdRef.current, loadCameraChoice());
-        stream = opened.stream;
-        camera = opened.camera;
-        setLiveCameras(opened.cameras);
+      let camera: LiveCamera | null = null;
+      let cameras: LiveCamera[] | undefined;
+      let listRequest = 0;
+      if (source === 'window') {
+        stream = await media.getDisplayMedia({ video: true, audio: false });
+      } else {
+        const opened = await openLiveCamera({
+          getUserMedia: options => media.getUserMedia(options),
+          enumerateDevices: () => {
+            listRequest = ++cameraListRequest.current;
+            return media.enumerateDevices();
+          },
+        }, picked?.id ?? liveCameraIdRef.current, loadCameraChoice(), { signal: request.signal, switchTo: picked });
+        ({ stream, camera, cameras } = opened);
       }
-    } catch {
-      showToast(window.stageforgeDesktop ? 'Live video on the wall is available in Chrome or Edge, not yet in the desktop app.'
-        : source === 'window' ? 'Nothing was shared, so the wall is unchanged.' : 'No camera could be opened.');
-      return;
+      request.signal.throwIfAborted();
+      const track = stream.getVideoTracks().find(item => item.readyState === 'live');
+      if (!track) throw new DOMException('No live video track', 'NotFoundError');
+      const engine = engineRef.current;
+      if (!engine || !capabilitiesRef.current.edit) return;
+
+      const adopted = stream;
+      await engine.playLiveScreen(adopted, track, request.signal, () => {
+        if (liveWallStream.current !== adopted) return;
+        stopLiveWallRef.current();
+        showToast('Live video stopped because the wall could not play the feed.');
+      });
+      request.signal.throwIfAborted();
+      engine.previewRig();
+      if (cameras?.length && listRequest === cameraListRequest.current) setLiveCameras(cameras);
+      const previous = liveWallStream.current;
+      liveWallStream.current = adopted;
+      activeWallCamera.current = camera;
+      stream = undefined;
+      previous?.getTracks().forEach(item => item.stop());
+      track.addEventListener('ended', () => {
+        if (liveWallStream.current === adopted) stopLiveWallRef.current();
+      }, { once: true });
+      setLiveWall(source);
+      if (camera) chooseWallCamera(camera);
+      showToast(source === 'window' ? 'Live video on the wall: only the picture is used, nothing is recorded'
+        : camera ? 'Camera on the wall: ' + camera.label : 'Camera on the wall');
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (picked && activeWallCamera.current) chooseWallCamera(activeWallCamera.current);
+      const name = (error as { name?: string } | null)?.name;
+      showToast(name === 'OperationError' ? 'The wall could not play the new feed.'
+        : source === 'window' ? 'Nothing was shared, so the wall is unchanged.'
+        : name === 'NotAllowedError' || name === 'SecurityError' ? 'Camera permission was refused.'
+        : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'The requested camera was not found.'
+        : name === 'NotReadableError' || name === 'TrackStartError' ? 'The camera is busy or could not be read.'
+        : 'No camera could be opened.');
+    } finally {
+      stream?.getTracks().forEach(track => track.stop());
+      if (liveWallRequest.current === request) {
+        liveWallRequest.current = null;
+        setLiveWallOpening(false);
+      }
     }
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || !stream.getVideoTracks().length) {
-      stream.getTracks().forEach(track => track.stop());
-      return;
-    }
-    stopLiveWall(false);
-    liveWallStream.current = stream;
-    // Ended from the browser's own sharing bar, or the camera was unplugged.
-    stream.getVideoTracks()[0].addEventListener('ended', () => {
-      if (liveWallStream.current === stream) stopLiveWallRef.current(true);
-    }, { once: true });
-    engineRef.current?.setLiveScreen(stream);
-    takeDesk();
-    setCaptureVideoPosition(false);
-    setScreen(NO_SCREEN);
-    setLiveWall(source);
-    if (camera) {
-      liveCameraIdRef.current = camera.id;
-      setLiveCameraId(camera.id);
-      saveCameraChoice(camera.label);
-    }
-    setShowState(s => {
-      if (s.led.customMediaUrl !== LIVE_WALL_URL && s.led.visualMode !== 'custom') liveWallBefore.current = s.led.visualMode;
-      return { ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
-        customMediaUrl: LIVE_WALL_URL, customMediaType: 'video', visualMode: 'custom', enabled: true } };
-    });
-    showToast(source === 'window' ? 'Live video on the wall: only the picture is used, nothing is recorded'
-      : camera ? 'Camera on the wall: ' + camera.label : 'Camera on the wall');
   };
-  // Pick the camera for the wall: a webcam, a capture card, or a virtual camera. While a camera is up the wall
-  // switches to it at once; otherwise it is the one Live camera opens next. This device remembers it by name.
   const handleLiveCamera = (id: string) => {
     const picked = liveCameras.find(item => item.id === id);
-    if (!picked || !capabilitiesRef.current.edit) return;
-    liveCameraIdRef.current = picked.id;
-    setLiveCameraId(picked.id);
-    saveCameraChoice(picked.label);
-    if (liveWallRef.current === 'camera') void handleLiveWall('camera');
+    if (!picked || !capabilitiesRef.current.edit || liveWallRequest.current) return;
+    if (liveWall === 'camera') void handleLiveWall('camera', picked);
+    else chooseWallCamera(picked);
   };
-  // Keep the list current: plugging a camera in, or a virtual camera's app starting, adds it to the picker.
   useEffect(() => {
     const media = navigator.mediaDevices;
     if (!media?.enumerateDevices) return;
-    let gone = false;
     const refresh = () => {
+      const request = ++cameraListRequest.current;
       media.enumerateDevices().then(devices => {
-        if (gone) return;
+        if (request !== cameraListRequest.current) return;
         const list = listedCameras(devices);
+        if (!list.length && devices.some(device => device.kind === 'videoinput' && !device.label)) return;
+        const camera = activeWallCamera.current ?? list.find(item => item.id === liveCameraIdRef.current)
+          ?? rememberedCamera(list, loadCameraChoice());
         setLiveCameras(list);
-        setLiveCameraId(id => list.some(item => item.id === id) ? id : rememberedCamera(list, loadCameraChoice())?.id ?? null);
-      }).catch(() => { /* no list: Live camera still opens the browser's own choice */ });
+        liveCameraIdRef.current = camera?.id ?? null;
+        setLiveCameraId(camera?.id ?? null);
+      }).catch(() => { /* Live camera can still open the browser's choice. */ });
     };
     refresh();
     media.addEventListener?.('devicechange', refresh);
     return () => {
-      gone = true;
+      cameraListRequest.current++;
       media.removeEventListener?.('devicechange', refresh);
     };
   }, []);
-  // Other media on the wall, another show, or leaving the page ends the feed: nothing keeps capturing unseen.
-  const liveWallShown = showState.led.customMediaUrl === LIVE_WALL_URL;
-  useEffect(() => {
-    if (!liveWallShown) stopLiveWallRef.current(false);
-  }, [liveWallShown]);
-  useEffect(() => () => stopLiveWallRef.current(false), []);
 
   const handleSaveCue = (cueId: string) => {
     if (!capabilitiesRef.current.edit) return;
@@ -3172,7 +3217,10 @@ export const App: React.FC = () => {
     next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit',
   ) => {
     if (!capabilitiesRef.current.edit) return;
-    if (mode === 'document' || mode === 'preset' || mode === 'replace') advanceArtNetDocument();
+    if (mode === 'document' || mode === 'preset' || mode === 'replace') {
+      stopLiveWallRef.current();
+      advanceArtNetDocument();
+    }
     cancelDemoTrackLoad();
     stopLiveOutputBeforeStructuralChange('Rig or patch changed while live output was active — re-run pre-flight.');
     if (mode === 'document' || mode === 'preset') {
@@ -3251,8 +3299,9 @@ export const App: React.FC = () => {
     const pausedMusic: MusicRef = { ...snap.expectedMusic, playing: false };
     const pausedScreen: ScreenRef = snap.screen.kind === 'video' ? { ...snap.screen, playing: false } : { ...snap.screen };
     expectedMusic.current = pausedMusic;
+    const deskLook = snap.showState.led.customMediaUrl === LIVE_WALL_URL ? wallLook(snap.showState, NO_SCREEN) : snap.showState;
     timeline.replace(snap.timeline, {
-      look: snap.showState, cueId: snap.activeCueId, camera: snap.activeCamera,
+      look: deskLook, cueId: snap.activeCueId, camera: snap.activeCamera,
       volume: snap.volume, bump: EMPTY_BUMP, screen: pausedScreen, music: pausedMusic,
     });
     wallClock.set(0, false);
@@ -3260,7 +3309,7 @@ export const App: React.FC = () => {
     replaying.current = false;
     directorArmed.current = false;
     autoDirRef.current = snap.showState.autoDirector;
-    replayLook.current = snap.showState;
+    replayLook.current = deskLook;
     replayScreen.current = pausedScreen;
     replayScreenClock.current = 0;
     replayMusicClock.current = 0;
@@ -3271,7 +3320,7 @@ export const App: React.FC = () => {
     setCues(snap.cues);
     setActiveCueId(snap.activeCueId);
     setCueModified(snap.cueModified);
-    setShowState(snap.showState);
+    setShowState(deskLook);
     setScreen(pausedScreen);
     setCaptureVideoPosition(snap.captureVideoPosition);
     setActiveCamera(snap.activeCamera);
@@ -3286,7 +3335,7 @@ export const App: React.FC = () => {
     engineRef.current?.setIldaClip(snap.ildaClip);
     engineRef.current?.setIldaSettings(snap.ildaMode, snap.ildaFps);
     engineRef.current?.releaseDirector(false);
-    engineRef.current?.setShowState(snap.showState);
+    engineRef.current?.setShowState(deskLook);
     engineRef.current?.setBumpState(EMPTY_BUMP);
     engineRef.current?.setCameraPreset(snap.activeCamera);
     if (pausedScreen.kind === 'video') {
@@ -3436,6 +3485,7 @@ export const App: React.FC = () => {
       followLiveBpmRef.current = false;
       setLiveBpmStatus({ state: 'off' });
       setBeatGridStatus({ state: 'idle' });
+      stopLiveWallRef.current();
       deskSnapshotRef.current = captureDeskSession(deskTimeline);
       // Swap in fresh isolated asset containers so viewer media never touches or revokes desk URLs.
       assets.current = new Map();
@@ -3585,6 +3635,7 @@ export const App: React.FC = () => {
     const wall = file.media?.screen ?? NO_SCREEN;
 
     cancelDemoLoads();
+    stopLiveWallRef.current();
     stopLiveOutputBeforeStructuralChange('Opened a show file while live output was active — re-run pre-flight.');
     setPendingMvr(null);
     aiBridgeRef.current?.notifyDocumentChanged();
@@ -3855,6 +3906,7 @@ export const App: React.FC = () => {
       for (const kind of ['file','video','image'] as const) {
         const key = kind + ':' + f.name;
         if (!referencedMedia.has(key) || assets.current.has(key)) continue;
+        if (kind !== 'file') stopLiveWallRef.current();
         const asset = registerAsset(kind, f);
         if (replaying.current && replayMusicClock.current > 0 && kind === 'file' && expectedMusic.current.kind === 'file' && expectedMusic.current.name === f.name) {
           restoreReplayMusic(expectedMusic.current, performance.now() - replayMusicClock.current);
@@ -4286,6 +4338,7 @@ export const App: React.FC = () => {
     if (candidate.kind === 'propose_show' && candidate.show) {
       const file = candidate.show;
       const nextRig = normalizeDesign(file.rig);
+      stopLiveWallRef.current();
       cancelDemoLoads();
       const wall = file.media?.screen ?? NO_SCREEN;
       // Preserve existing asset blob URLs so Revert AI changes can restore media intact.
@@ -4344,6 +4397,8 @@ export const App: React.FC = () => {
     }
     if ((candidate.kind === 'propose_look' || candidate.kind === 'propose_audio_mapping') && candidate.look) {
       const next = structuredClone(candidate.look);
+      if (next.led.visualMode !== showStateRef.current.led.visualMode ||
+          next.led.customMediaUrl !== showStateRef.current.led.customMediaUrl) stopLiveWallRef.current();
       takeDesk();
       setShowState(next);
       autoDirRef.current = next.autoDirector;
@@ -4422,6 +4477,7 @@ export const App: React.FC = () => {
     const nextMusic = snap.music ? structuredClone(snap.music) : NO_MUSIC;
     const nextExpectedMusic = snap.expectedMusic ? structuredClone(snap.expectedMusic) : nextMusic;
     const nextLook = wallLook(structuredClone(snap.look), nextScreen);
+    stopLiveWallRef.current();
     timelineRef.current.stop();
     replaying.current = false;
     setFollow(null);
@@ -5227,6 +5283,7 @@ export const App: React.FC = () => {
           onPatchLed={(patch) => {
             if (!capabilitiesRef.current.edit) return;
             takeDesk();
+            if (patch.visualMode !== undefined) stopLiveWallRef.current();
             setShowState((s) => ({ ...s, led: { ...s.led, ...patch } }));
           }}
           onSetPodMotor={(podId, height, tilt) => {
@@ -5252,20 +5309,22 @@ export const App: React.FC = () => {
           onUploadScreen={file => {
             if (!capabilitiesRef.current.edit) return;
             const kind = file.type.startsWith('video/') || (!file.type && VIDEO_EXT.test(file.name)) ? 'video' : 'image';
+            stopLiveWallRef.current();
             const asset = registerAsset(kind, file);
             takeDesk(); setCaptureVideoPosition(false); setScreen({ target: 'main-led', kind, name: file.name, playing: kind === 'video', offsetSeconds: 0 });
             setShowState(s => ({ ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
               customMediaUrl: asset.url!, customMediaType: kind, visualMode: 'custom', enabled: true } }));
           }}
-          liveVideo={liveWall} onLiveVideo={source => { void handleLiveWall(source); }}
+          liveVideo={liveWall} liveVideoOpening={liveWallOpening} onLiveVideo={source => { void handleLiveWall(source); }}
           liveCameras={liveCameras} liveCameraId={liveCameraId} onLiveCamera={handleLiveCamera}
-          screenName={liveWall ? 'Live video' : media.screen.name} videoPlaying={media.screen.playing}
+          screenName={liveWall ? 'Live video' : media.screen.name} videoPlaying={screenPlaying}
           captureVideoPosition={captureVideoPosition} onCaptureVideoPosition={setCaptureVideoPosition}
           onToggleVideo={() => {
             if (!capabilitiesRef.current.edit) return;
             if (missing.includes(screen.name)) { setFilesOpen(true); return; }
             takeDesk();
-            const next = { ...readScreen(), playing: !media.screen.playing };
+            const current = readScreen();
+            const next = { ...current, playing: !current.playing };
             setScreen(next);
             if (next.playing) setShowState(s => ({ ...s, led: { ...s.led, enabled: true, visualMode: 'custom' } }));
           }}

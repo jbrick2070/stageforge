@@ -525,10 +525,11 @@ export class StageEngine {
   private customTex: THREE.Texture | null = null;
   private missingScreenTex: THREE.CanvasTexture | null = null;
   private customVideoEl: HTMLVideoElement | null = null;
-  /** The live picture for the main wall, shown while the look's custom media is the live marker. */
-  private liveScreen: MediaStream | null = null;
+  /** Session-only video texture for the main wall. */
+  private liveScreenTexture: THREE.VideoTexture | null = null;
   private screenWantsPlay = true;
   private screenRunning = false;
+  private onScreenPlayingChange?: (playing: boolean) => void;
   private pendingScreenOffset?: number;
   private screenSeekClock = 0;
   private videoPlayRequest?: Promise<void>;
@@ -747,6 +748,7 @@ export class StageEngine {
       prefersReducedMotion?: boolean;
       operatorBlackout?: boolean;
       onContextLossChange?: (lost: boolean) => void;
+      onScreenPlayingChange?: (playing: boolean) => void;
     },
   ) {
     this.container = container;
@@ -755,6 +757,7 @@ export class StageEngine {
     this.audioGetter = audioGetter;
     this.onFrameTelemetry = onFrameTelemetry;
     this.onContextLossChange = options?.onContextLossChange;
+    this.onScreenPlayingChange = options?.onScreenPlayingChange;
     this.renderSettings = parseRenderSettings(options?.renderSettings);
     this.effectiveFullRateStrobe = Boolean(options?.fullRateStrobePreview);
     this.prefersReducedMotion = Boolean(options?.prefersReducedMotion);
@@ -2912,14 +2915,68 @@ export class StageEngine {
     this.textTex.needsUpdate = true;
   }
 
-  /**
-   * Hand over, or take away, the live picture for the main LED wall. The stream belongs to the caller,
-   * who stops it; the wall only shows it.
-   */
-  public setLiveScreen(stream: MediaStream | null) {
-    if (stream === this.liveScreen) return;
-    this.liveScreen = stream;
-    if (this.lastCustomUrl === LIVE_WALL_URL) this.updateCustomLedMedia(LIVE_WALL_URL, 'video');
+  /** Replace the wall picture only after the candidate starts playing. The caller owns the tracks. */
+  public async playLiveScreen(stream: MediaStream, track: MediaStreamTrack, signal: AbortSignal, onFailure: () => void) {
+    signal.throwIfAborted();
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          signal.removeEventListener('abort', fail);
+          video.removeEventListener('error', fail);
+          track.removeEventListener('ended', fail);
+        };
+        const fail = () => {
+          cleanup();
+          reject(new DOMException('Live video could not play', 'OperationError'));
+        };
+        signal.addEventListener('abort', fail, { once: true });
+        video.addEventListener('error', fail, { once: true });
+        track.addEventListener('ended', fail, { once: true });
+        try {
+          video.srcObject = stream;
+          void video.play().then(() => { cleanup(); resolve(); }, fail);
+        } catch {
+          fail();
+        }
+      });
+      signal.throwIfAborted();
+      if (video.error || track.readyState !== 'live') throw new DOMException('Live video could not play', 'OperationError');
+    } catch (error) {
+      video.pause();
+      video.srcObject = null;
+      throw error;
+    }
+    const texture = new THREE.VideoTexture(video);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    video.addEventListener('error', () => {
+      if (this.liveScreenTexture === texture) onFailure();
+    }, { once: true });
+    this.replaceLiveScreen(texture);
+  }
+
+  public clearLiveScreen() {
+    this.replaceLiveScreen(null);
+  }
+
+  private replaceLiveScreen(texture: THREE.VideoTexture | null) {
+    const previous = this.liveScreenTexture;
+    if (!previous && !texture) return;
+    this.liveScreenTexture = texture;
+    if (previous) {
+      const video = previous.image as HTMLVideoElement;
+      video.pause();
+      video.srcObject = null;
+      previous.dispose();
+    }
+    this.bindScreenTexture();
+  }
+
+  public liveScreenTransport(): { playing: boolean; offsetSeconds: number } {
+    const video = this.liveScreenTexture?.image as HTMLVideoElement | undefined;
+    return { playing: !!video && !video.paused && video.readyState >= 2, offsetSeconds: video?.currentTime ?? 0 };
   }
 
   public setMissingScreen(name: string | null) {
@@ -2930,13 +2987,11 @@ export class StageEngine {
   }
 
   private bindScreenTexture() {
-    const texture = this.customTex ?? this.missingScreenTex;
-    const decodeVideo = Boolean(
-      this.customTex &&
-      this.customVideoEl &&
-      resolveEffectiveLookOutput(this.renderSettings, this.renderTier, this.prefersReducedMotion).videoSrgbDecode
-    );
+    const videoDecode = resolveEffectiveLookOutput(this.renderSettings, this.renderTier, this.prefersReducedMotion).videoSrgbDecode;
     for (const material of this.ledWallMats) {
+      const live = material === this.ledWallMats[0] ? this.liveScreenTexture : null;
+      const texture = live ?? this.customTex ?? this.missingScreenTex;
+      const decodeVideo = videoDecode && (live || (this.customTex && this.customVideoEl));
       material.uniforms.uCustomTex.value = texture ?? this.textTex;
       material.uniforms.uHasCustom.value = texture ? 1 : 0;
       if (material.uniforms.uCustomTexDecode) {
@@ -2963,6 +3018,12 @@ export class StageEngine {
     this.syncScreenPlayback();
   }
 
+  private setScreenRunning(playing: boolean) {
+    if (this.screenRunning === playing) return;
+    this.screenRunning = playing;
+    this.onScreenPlayingChange?.(playing);
+  }
+
   private syncScreenPlayback() {
     const video = this.customVideoEl;
     if (!video) return;
@@ -2975,7 +3036,7 @@ export class StageEngine {
     // A bare {id:'main-led'} entry follows the rig; only a custom frame builds a wall on its own.
     const hasAuthoredPrimary = isCustomMainWall(this.screenLayout?.find(wall => wall.id === 'main-led'));
     const hasPrimary = hasAuthoredPrimary || !!this.currentRig?.ledWall.enabled;
-    this.screenRunning = hasPrimary && led.enabled && led.visualMode === 'custom' && this.screenWantsPlay;
+    this.setScreenRunning(hasPrimary && led.enabled && led.visualMode === 'custom' && this.screenWantsPlay);
     if (video.readyState < 1) return;
     if (this.pendingScreenOffset !== undefined) {
       const offset = this.pendingScreenOffset;
@@ -2998,7 +3059,8 @@ export class StageEngine {
       this.videoPlayRequest = play;
       void play.catch(error => {
         if (this.customVideoEl !== video || this.videoPlayRequest !== play || error?.name === 'AbortError') return;
-        this.screenWantsPlay = this.screenRunning = false;
+        this.screenWantsPlay = false;
+        this.setScreenRunning(false);
         this.onMediaError?.('The LED video could not play. Try playing it again or choose another file.');
       }).finally(() => {
         if (this.videoPlayRequest === play) this.videoPlayRequest = undefined;
@@ -3010,7 +3072,7 @@ export class StageEngine {
     const generation = ++this.mediaGeneration;
     this.lastCustomUrl = url;
     this.screenWantsPlay = true;
-    this.screenRunning = false;
+    this.setScreenRunning(false);
     this.pendingScreenOffset = undefined;
     this.videoPlayRequest = undefined;
     if (this.customVideoEl) {
@@ -3026,7 +3088,7 @@ export class StageEngine {
     }
     this.bindScreenTexture();
 
-    if (!url || !type) return;
+    if (!url || !type || url === LIVE_WALL_URL) return;
     const failed = () => {
       if (generation !== this.mediaGeneration) return;
       this.updateCustomLedMedia(null, null);
@@ -3035,9 +3097,6 @@ export class StageEngine {
     };
 
     if (type === 'video') {
-      // A live picture has no file behind it. Until a feed is handed over the wall has nothing to show.
-      const live = url === LIVE_WALL_URL;
-      if (live && !this.liveScreen) return;
       const video = document.createElement('video');
       this.customVideoEl = video;
       video.preload = 'auto';
@@ -3049,12 +3108,7 @@ export class StageEngine {
       video.addEventListener('loadedmetadata', () => {
         if (generation === this.mediaGeneration) this.syncScreenPlayback();
       }, { once: true });
-      if (live) {
-        video.loop = false;
-        video.srcObject = this.liveScreen;
-      } else {
-        video.src = url;
-      }
+      video.src = url;
       const vTex = new THREE.VideoTexture(video);
       vTex.colorSpace = THREE.SRGBColorSpace;
       this.customTex = vTex;
@@ -3581,6 +3635,8 @@ export class StageEngine {
       }
     }
 
+    this.bindScreenTexture();
+
     // 4. Overhead Truss Pods + Kinetic Chain Hoist Motors + Mounted Fixtures
     let globalMovingIndex = 0;
     let globalLaserIndex = 0;
@@ -3868,8 +3924,7 @@ export class StageEngine {
         uHasCustom: { value: (this.customTex || this.missingScreenTex) ? 1 : 0 },
         uCustomTexDecode: {
           value: (
-            this.customTex &&
-            this.customVideoEl &&
+            this.customTex && this.customVideoEl &&
             resolveEffectiveLookOutput(this.renderSettings, this.renderTier, this.prefersReducedMotion).videoSrgbDecode
           ) ? 1.0 : 0.0,
         },
@@ -5652,7 +5707,7 @@ export class StageEngine {
     for (const m of this.ledWallMats) {
       m.uniforms.uTime.value = t;
       m.uniforms.uPhaseOffset.value = this.ledPhaseOffset;
-      m.uniforms.uMode.value = ledModeNum;
+      m.uniforms.uMode.value = this.liveScreenTexture && m === this.ledWallMats[0] ? LED_MODE_INDEX.custom : ledModeNum;
       m.uniforms.uBrightness.value = previewLedBright;
       m.uniforms.uSpeed.value = s.led.speed;
       m.uniforms.uColorA.value.copy(previewPrimaryColor);
@@ -5938,6 +5993,7 @@ export class StageEngine {
     this.particles?.dispose();
     this.textTex?.dispose();
     this.missingScreenTex?.dispose();
+    this.clearLiveScreen();
     if (this.customTex) this.customTex.dispose();
     if (this.customVideoEl) {
       this.customVideoEl.pause();

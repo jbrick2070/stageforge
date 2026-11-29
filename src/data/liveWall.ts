@@ -1,9 +1,4 @@
-/**
- * A live picture on the main LED wall: a shared window or screen (a VJ app's output such as Resolume's,
- * a browser tab) or a camera, which includes a virtual camera. While the feed is up the look holds only
- * this marker in place of a media file. A saved show never carries it, so a show opened later comes back
- * with its own media or pattern.
- */
+// Legacy marker accepted when reading old looks. Live feeds now belong to the session.
 export const LIVE_WALL_URL = 'stageforge-live:wall';
 export type LiveWallSource = 'window' | 'camera';
 
@@ -75,31 +70,53 @@ export async function openLiveCamera(
   media: Pick<MediaDevices, 'enumerateDevices' | 'getUserMedia'>,
   pickedId: string | null,
   rememberedName: string | null,
+  { signal, switchTo }: { signal?: AbortSignal; switchTo?: LiveCamera } = {},
 ): Promise<OpenedLiveCamera> {
   const list = async () => { try { return listedCameras(await media.enumerateDevices()); } catch { return []; } };
-  const open = (id: string | null) => media.getUserMedia({ video: id ? { deviceId: { exact: id } } : true });
-  const before = await list();
-  const wanted = before.find(camera => camera.id === pickedId) ?? rememberedCamera(before, rememberedName);
-  let stream: MediaStream;
-  try {
-    stream = await open(wanted?.id ?? null);
-  } catch (error) {
-    const refused = ['NotAllowedError', 'SecurityError', 'AbortError'].includes((error as { name?: string } | null)?.name ?? '');
-    if (!wanted || refused) throw error;
-    stream = await open(null);
-  }
-  const cameras = await list();
-  const opened = (from: MediaStream) => {
-    const id = from.getVideoTracks()[0]?.getSettings?.().deviceId;
-    return cameras.find(camera => camera.id === id) ?? null;
+  let pending: MediaStream | undefined;
+  const stopPending = () => {
+    pending?.getTracks().forEach(track => track.stop());
+    pending = undefined;
   };
-  const late = wanted ? null : rememberedCamera(cameras, rememberedName);
-  if (late && late.id !== opened(stream)?.id) {
+  const open = async (id: string | null) => {
+    signal?.throwIfAborted();
+    const stream = await media.getUserMedia({ video: id ? { deviceId: { exact: id } } : true });
+    stopPending();
+    pending = stream;
+    signal?.throwIfAborted();
+    return stream;
+  };
+
+  signal?.addEventListener('abort', stopPending, { once: true });
+  try {
+    const before = switchTo ? [] : await list();
+    const wanted = switchTo ?? before.find(camera => camera.id === pickedId) ?? rememberedCamera(before, rememberedName);
+    let stream: MediaStream;
     try {
-      const other = await open(late.id);
-      stream.getTracks().forEach(track => track.stop());
-      stream = other;
-    } catch { /* the camera that opened stays */ }
+      stream = await open(wanted?.id ?? null);
+    } catch (error) {
+      const name = (error as { name?: string } | null)?.name;
+      if (switchTo || !wanted || (name !== 'NotFoundError' && name !== 'OverconstrainedError')) throw error;
+      stream = await open(null);
+    }
+    const cameras = await list();
+    signal?.throwIfAborted();
+    const opened = (from: MediaStream) => {
+      const id = from.getVideoTracks()[0]?.getSettings?.().deviceId;
+      return cameras.find(camera => camera.id === id) ?? null;
+    };
+    const late = wanted ? null : rememberedCamera(cameras, rememberedName);
+    if (late && late.id !== opened(stream)?.id) {
+      try {
+        stream = await open(late.id);
+      } catch {
+        signal?.throwIfAborted();
+      }
+    }
+    pending = undefined;
+    return { stream, cameras, camera: switchTo ?? opened(stream) };
+  } finally {
+    stopPending();
+    signal?.removeEventListener('abort', stopPending);
   }
-  return { stream, cameras, camera: opened(stream) };
 }

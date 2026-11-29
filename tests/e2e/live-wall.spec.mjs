@@ -9,11 +9,14 @@ function installFeeds() {
     canvas.height = 36;
     const context = canvas.getContext('2d');
     let frame = 0;
-    const paint = () => { context.fillStyle = frame++ % 2 ? '#ff00ff' : '#00ffff'; context.fillRect(0, 0, 64, 36); };
+    const paint = () => { context.fillStyle = window.liveTest.color ?? (frame++ % 2 ? '#ff00ff' : '#00ffff'); context.fillRect(0, 0, 64, 36); };
     paint();
     const timer = setInterval(paint, 50);
     const stream = canvas.captureStream(20);
-    stream.getVideoTracks()[0].addEventListener('ended', () => clearInterval(timer));
+    const track = stream.getVideoTracks()[0];
+    const stop = track.stop.bind(track);
+    track.stop = () => { clearInterval(timer); stop(); };
+    track.addEventListener('ended', () => clearInterval(timer));
     return stream;
   };
   window.liveTest = { asked: [], streams: [], refuse: false };
@@ -29,7 +32,7 @@ function installFeeds() {
 }
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
-const screen = page => page.evaluate(() => window.stageforgeProbe.primaryScreen());
+const screen = page => page.evaluate(() => window.stageforgeProbe.liveScreen());
 const lastTrack = page => page.evaluate(() => window.liveTest.streams.at(-1).getVideoTracks()[0].readyState);
 
 // A laptop with a webcam and OBS running. As in a real browser, the cameras have no names until one has been
@@ -71,6 +74,8 @@ test('a shared window goes onto the LED wall as a live picture, is never saved, 
   expect(await page.evaluate(() => window.liveTest.asked)).toEqual([['window', { video: true, audio: false }]]);
   // The wall is playing the feed: its clock runs, with no file behind it and nothing to pause or seek.
   await expect.poll(async () => (await screen(page)).playing, { timeout: 15_000 }).toBe(true);
+  // Starting the feed from the idle desk also wakes the preview.
+  expect(await page.evaluate(async () => (await window.stageforgeProbe.captureWallFrame()).width)).toBeGreaterThan(0);
   const before = (await screen(page)).offsetSeconds;
   await expect.poll(async () => (await screen(page)).offsetSeconds, { timeout: 20_000 }).toBeGreaterThan(before + 0.2);
   await expect(page.getByRole('button', { name: /Play video|Pause video/ })).toHaveCount(0);
@@ -83,7 +88,7 @@ test('a shared window goes onto the LED wall as a live picture, is never saved, 
   await button(files, 'Save show JSON').click();
   const saved = await readFile(await (await download).path(), 'utf8');
   expect(saved).not.toContain('stageforge-live');
-  expect(JSON.parse(saved).look.led.customMediaUrl).toBeNull();
+  expect(JSON.parse(saved).look.led).toMatchObject({ visualMode: 'tunnel', customMediaUrl: null, customMediaType: null });
   await page.keyboard.press('Escape');
   await expect(files).toBeHidden();
 
@@ -104,7 +109,7 @@ test('a camera feed ends when the browser ends it, when other media goes on the 
   await page.evaluate(() => { window.liveTest.refuse = false; });
 
   await button(page, 'Live camera').click();
-  await expect(button(page, 'Stop live video')).toBeVisible();
+  await expect(button(page, 'Stop live video')).toHaveAttribute('aria-pressed', 'true');
   expect((await page.evaluate(() => window.liveTest.asked)).at(-1)).toEqual(['camera', { video: true }]);
   await expect.poll(async () => (await screen(page)).playing).toBe(true);
   // Ended from outside: the browser's sharing bar, or a camera unplugged.
@@ -175,4 +180,331 @@ test('Live camera names every camera once one is allowed, switches the wall to t
   await expect.poll(asked, { timeout: 15_000 }).toEqual([{ video: true }, obs]);
   expect(await tracks()).toEqual(['ended', 'live']);
   await expect(picker).toHaveValue('obs-1');
+});
+
+test('Stop wins over a pending window and live playback errors release the feed', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page);
+  await page.evaluate(() => {
+    const capture = navigator.mediaDevices.getDisplayMedia;
+    navigator.mediaDevices.getDisplayMedia = options => new Promise(resolve => {
+      window.liveTest.release = () => {
+        delete window.liveTest.release;
+        resolve(capture(options));
+      };
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject');
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+      ...descriptor,
+      set(stream) {
+        if (stream?.getVideoTracks().length) window.liveTest.video = this;
+        descriptor.set.call(this, stream);
+      },
+    });
+  });
+  await button(page, 'Live window').click();
+  await expect(button(page, 'Live window')).toBeDisabled();
+  await expect(button(page, 'Live camera')).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => !!window.liveTest.release)).toBe(true);
+  await button(page, 'Stop live video').click();
+  await page.evaluate(() => { window.liveTest.release(); });
+  await expect.poll(() => lastTrack(page)).toBe('ended');
+  await expect(button(page, 'Stop live video')).toHaveCount(0);
+
+  await button(page, 'Live window').click();
+  await expect.poll(() => page.evaluate(() => !!window.liveTest.release)).toBe(true);
+  await page.evaluate(() => { window.liveTest.release(); });
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  await page.evaluate(() => window.liveTest.video.dispatchEvent(new Event('error')));
+  await expect(page.getByText('Live video stopped because the wall could not play the feed.')).toBeVisible();
+  expect(await lastTrack(page)).toBe('ended');
+  await expect(button(page, 'Stop live video')).toHaveCount(0);
+});
+
+test('a failed or canceled camera switch preserves the saved choice and releases every track', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page, installCameras);
+  await button(page, 'Live camera').click();
+  const picker = page.getByLabel('Camera for the LED wall');
+  await expect(picker).toHaveValue('cam-1');
+  await page.evaluate(() => {
+    const capture = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = async options => {
+      if (window.liveTest.busy) throw new DOMException('Busy', 'NotReadableError');
+      return new Promise(resolve => { window.liveTest.release = () => resolve(capture(options)); });
+    };
+    window.liveTest.busy = true;
+  });
+  await picker.selectOption('obs-1');
+  await expect(page.getByText('The camera is busy or could not be read.')).toBeVisible();
+  await expect(picker).toHaveValue('cam-1');
+  expect(await lastTrack(page)).toBe('live');
+  expect(await page.evaluate(() => localStorage.getItem('stageforge.liveWall.camera.v1'))).toBe('Integrated Webcam');
+  await page.evaluate(() => { window.liveTest.busy = false; });
+  await picker.selectOption('obs-1');
+  await expect(picker).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => !!window.liveTest.release)).toBe(true);
+  await button(page, 'Stop live video').click();
+  await page.evaluate(() => { window.liveTest.release(); });
+  await expect.poll(() => page.evaluate(() => window.liveTest.tracks.map(track => track.readyState))).toEqual(['ended', 'ended']);
+  await expect(picker).toHaveValue('cam-1');
+});
+
+test('selecting a pattern and going through Pitch Viewer each stop the live feed', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page);
+  await button(page, 'Live window').click();
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  await button(page, 'Mandala').click();
+  expect(await lastTrack(page)).toBe('ended');
+  await button(page, 'Live window').click();
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  await button(page, 'Show files').click();
+  await page.getByLabel('Open show in viewer').setInputFiles('public/examples/amber-walk-on.stageforge.show.json');
+  await expect(button(page, 'Exit viewer')).toBeVisible();
+  expect(await lastTrack(page)).toBe('ended');
+  await button(page, 'Exit viewer').click();
+  await expect(button(page, 'Motors & FX')).toBeVisible();
+  if (!(await button(page, 'Live window').isVisible())) await button(page, 'Motors & FX').click();
+  await expect(button(page, 'Stop live video')).toHaveCount(0);
+  await button(page, 'Show files').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Save show JSON').click();
+  const saved = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  expect(saved.look.led.visualMode).toBe('mandala');
+});
+
+test('the live overlay leaves a paused video and the wall power intact', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page);
+  await page.getByLabel('Load screen media').setInputFiles('tests/fixtures/transport.webm');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.primaryScreen().playing)).toBe(true);
+  await button(page, 'Pause video').click();
+  const fileScreen = () => page.evaluate(() => window.stageforgeProbe.primaryScreen());
+  await expect.poll(async () => (await fileScreen()).playing).toBe(false);
+  const paused = await fileScreen();
+  const power = page.getByText('LED VIDEO WALL', { exact: true }).locator('..');
+  await button(power, 'ON').click();
+  await button(page, 'Live window').click();
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  await expect(button(power, 'OFF')).toBeVisible();
+  expect(await fileScreen()).toEqual(paused);
+  await button(page, 'Stop live video').click();
+  await expect(button(power, 'OFF')).toBeVisible();
+  await expect(page.getByText('transport.webm', { exact: true })).toBeVisible();
+  expect(await fileScreen()).toEqual(paused);
+  expect(await lastTrack(page)).toBe('ended');
+});
+
+test('camera discovery ignores stale and unnamed device lists', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page, installCameras);
+  await button(page, 'Live camera').click();
+  const picker = page.getByLabel('Camera for the LED wall');
+  await expect(picker).toHaveValue('cam-1');
+  await button(page, 'Stop live video').click();
+  await page.evaluate(async () => {
+    const media = navigator.mediaDevices;
+    const old = [{ kind: 'videoinput', deviceId: 'old', label: 'Old list' }];
+    const latest = [
+      { kind: 'videoinput', deviceId: 'cam-1', label: 'Integrated Webcam' },
+      { kind: 'videoinput', deviceId: 'new', label: 'New camera' },
+    ];
+    let stale;
+    media.enumerateDevices = () => new Promise(resolve => { stale = resolve; });
+    media.dispatchEvent(new Event('devicechange'));
+    media.enumerateDevices = async () => latest;
+    media.dispatchEvent(new Event('devicechange'));
+    await Promise.resolve();
+    stale(old);
+  });
+  await expect(picker.locator('option')).toHaveText(['Camera…', 'Integrated Webcam', 'New camera']);
+  await page.evaluate(() => {
+    navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: '', label: '' }];
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+  });
+  await expect(picker.locator('option')).toHaveText(['Camera…', 'Integrated Webcam', 'New camera']);
+  await expect(picker).toHaveValue('cam-1');
+});
+
+test('unavailable capture, camera refusal and a missing camera have distinct messages', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page);
+  await page.evaluate(() => { navigator.mediaDevices.getDisplayMedia = undefined; });
+  await button(page, 'Live window').click();
+  await expect(page.getByText('Live window sharing is unavailable in this browser.')).toBeVisible();
+  await page.evaluate(() => { window.liveTest.refuse = true; });
+  await button(page, 'Live camera').click();
+  await expect(page.getByText('Camera permission was refused.')).toBeVisible();
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('No camera', 'NotFoundError'); };
+  });
+  await button(page, 'Live camera').click();
+  await expect(page.getByText('The requested camera was not found.')).toBeVisible();
+  await page.evaluate(() => { Object.defineProperty(navigator, 'mediaDevices', { value: undefined }); });
+  await button(page, 'Live camera').click();
+  await expect(page.getByText('Live camera capture is unavailable in this browser.')).toBeVisible();
+  await expect(button(page, 'Stop live video')).toHaveCount(0);
+});
+
+test('cues and takes save the authored wall while live, and cue media or a new show stops capture', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page);
+  await button(page, 'Live window').click();
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  await button(page, 'Show cues').click();
+  const firstCue = page.getByRole('button', { name: /^Cue 1,/ });
+  await button(page, 'Store cue').click();
+  await firstCue.click();
+  await button(page, 'Record take').click();
+  await button(page, 'Stop recording').click();
+  await button(page, 'Show files').click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  const download = page.waitForEvent('download');
+  await button(files, 'Save show JSON').click();
+  const saved = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  expect(saved.cues[0].state.led).toMatchObject({ visualMode: 'tunnel', customMediaUrl: null });
+  expect(saved.timeline.events[0].look.led).toMatchObject({ visualMode: 'tunnel', customMediaUrl: null });
+  expect(await lastTrack(page)).toBe('live');
+  await page.keyboard.press('Escape');
+  await expect(files).toBeHidden();
+  await firstCue.click();
+  expect(await lastTrack(page)).toBe('ended');
+
+  await button(page, 'Motors & FX').click();
+  await button(page, 'Live window').click();
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  await button(page, 'Show files').click();
+  await page.getByLabel('Open show file').setInputFiles('public/examples/amber-walk-on.stageforge.show.json');
+  await expect(files).toBeHidden();
+  expect(await lastTrack(page)).toBe('ended');
+});
+
+test('a replacement camera must play before it can take over the wall', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page, installCameras);
+  await button(page, 'Live camera').click();
+  const picker = page.getByLabel('Camera for the LED wall');
+  await expect(picker).toHaveValue('cam-1');
+  await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (this.srcObject?.getVideoTracks()[0]?.getSettings().deviceId !== 'obs-1') return play.call(this);
+      return new Promise((resolve, reject) => {
+        window.liveTest.failPlayback = () => reject(new DOMException('Could not play', 'NotSupportedError'));
+        window.liveTest.failVideo = () => this.dispatchEvent(new Event('error'));
+      });
+    };
+  });
+  for (const failure of ['failPlayback', 'failVideo']) {
+    await picker.selectOption('obs-1');
+    await expect(picker).toBeDisabled();
+    await expect.poll(() => page.evaluate(key => !!window.liveTest[key], failure)).toBe(true);
+    expect(await page.evaluate(() => window.liveTest.tracks[0].readyState)).toBe('live');
+    expect((await screen(page)).playing).toBe(true);
+    await page.evaluate(key => {
+      window.liveTest[key]();
+      delete window.liveTest.failPlayback;
+      delete window.liveTest.failVideo;
+    }, failure);
+    await expect(page.getByText('The wall could not play the new feed.')).toBeVisible();
+    await expect(picker).toBeEnabled();
+    await expect(picker).toHaveValue('cam-1');
+    expect(await lastTrack(page)).toBe('ended');
+    expect(await page.evaluate(() => localStorage.getItem('stageforge.liveWall.camera.v1'))).toBe('Integrated Webcam');
+  }
+});
+
+test('a camera switch cannot replace a newer devicechange list', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page, installCameras);
+  await button(page, 'Live camera').click();
+  const picker = page.getByLabel('Camera for the LED wall');
+  await expect(picker).toHaveValue('cam-1');
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const enumerate = media.enumerateDevices;
+    media.enumerateDevices = async () => {
+      const devices = await enumerate();
+      return new Promise(resolve => { window.liveTest.releaseList = () => resolve(devices); });
+    };
+    window.liveTest.refreshDevices = () => {
+      media.enumerateDevices = async () => [...await enumerate(),
+        { kind: 'videoinput', deviceId: 'usb-1', label: 'USB camera' }];
+      media.dispatchEvent(new Event('devicechange'));
+    };
+  });
+  await picker.selectOption('obs-1');
+  await expect.poll(() => page.evaluate(() => !!window.liveTest.releaseList)).toBe(true);
+  await page.evaluate(() => window.liveTest.refreshDevices());
+  await expect(picker.getByRole('option', { name: 'USB camera' })).toHaveCount(1);
+  await page.evaluate(() => window.liveTest.releaseList());
+  await expect(picker).toHaveValue('obs-1');
+  await expect(picker.getByRole('option', { name: 'USB camera' })).toHaveCount(1);
+});
+
+test('desktop window sharing explains that it is unavailable and never opens capture', async ({ page }) => {
+  await openWallControls(page, () => { window.stageforgeDesktop = { onRigCommand: () => () => {} }; });
+  await button(page, 'Live window').click();
+  await expect(page.getByText('Live window sharing is not yet available in the desktop app.')).toBeVisible();
+  expect(await page.evaluate(() => window.liveTest.asked)).toEqual([]);
+});
+
+test('the rendered live picture follows wall power, brightness, master dimmer and blackout', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page);
+  const power = page.getByText('LED VIDEO WALL', { exact: true }).locator('..');
+  const brightness = page.getByRole('slider', { name: 'BRIGHT', exact: true });
+  const greenLight = () => page.evaluate(async () => {
+    const { base64, width, height } = await window.stageforgeProbe.captureWallFrame();
+    const image = new Image();
+    image.src = 'data:image/jpeg;base64,' + base64;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    let green = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      green += Math.max(0, pixels[i + 1] - Math.max(pixels[i], pixels[i + 2]) - 30);
+    }
+    return green;
+  });
+  // A fresh desk is idle until a desk control is used. Take the baseline with the wall off.
+  if (await button(power, 'OFF').isVisible()) await button(power, 'OFF').click();
+  await button(power, 'ON').click();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const baseline = await greenLight();
+  await page.evaluate(() => { window.liveTest.color = '#00ff00'; });
+  await button(page, 'Live window').click();
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  await button(power, 'OFF').click();
+  await brightness.press('End');
+  await expect.poll(greenLight).toBeGreaterThan(baseline + 2000);
+  const full = await greenLight();
+  const dark = () => expect.poll(greenLight).toBeLessThan(full / 3);
+  const bright = () => expect.poll(greenLight).toBeGreaterThan(full * 0.75);
+
+  await brightness.press('Home');
+  await brightness.press('ArrowRight');
+  await dark();
+  await brightness.press('End');
+  await bright();
+  await button(power, 'ON').click();
+  await dark();
+  await button(power, 'OFF').click();
+  await bright();
+
+  await button(page, 'Show cues').click();
+  const master = page.getByRole('slider', { name: 'MASTER', exact: true });
+  await master.press('Home');
+  await dark();
+  await master.press('End');
+  await bright();
+  await page.getByRole('button', { name: /^BLACKOUT HOLD \[/ }).click();
+  await dark();
+  expect((await screen(page)).playing).toBe(true);
+  expect(await lastTrack(page)).toBe('live');
 });

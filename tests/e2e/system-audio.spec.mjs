@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 
 // Engine-level checks run on a bare page, after one click so the browser allows audio.
@@ -66,6 +67,8 @@ test('a share without sound, a cancelled share, no share dialog and a changed mi
     navigator.mediaDevices.getDisplayMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
     const cancelled = await outcome();
     // The desktop app has no share dialog for sound, and here there is no loopback device either.
+    navigator.mediaDevices.enumerateDevices = async () => [];
+    navigator.mediaDevices.getUserMedia = async () => new MediaStream();
     let dialogOpened = false;
     navigator.mediaDevices.getDisplayMedia = async () => { dialogOpened = true; return new MediaStream(); };
     const noDialog = await outcome({ picker: false });
@@ -90,46 +93,63 @@ test('a share without sound, a cancelled share, no share dialog and a changed mi
     status: { source: 'none', playing: false } });
 });
 
-test('a loopback recording device is used with no share dialog, and only when the microphone is already allowed', async ({ page }) => {
+test('desktop discovers loopback after a microphone prompt and browser falls back when loopback is busy', async ({ page }) => {
   await barePage(page);
   const result = await page.evaluate(async () => {
     const { AudioEngine } = await import('/src/audio/AudioEngine.ts');
     const tone = new AudioContext();
-    const out = tone.createMediaStreamDestination();
-    let dialogOpened = false, listed = 0;
+    const probe = tone.createMediaStreamDestination().stream;
+    const loopback = tone.createMediaStreamDestination().stream;
+    const shared = tone.createMediaStreamDestination().stream;
     const asked = [];
-    navigator.mediaDevices.getDisplayMedia = async () => { dialogOpened = true; return new MediaStream(); };
-    navigator.mediaDevices.getUserMedia = async constraints => { asked.push(constraints); return out.stream; };
+    let listed = 0;
+    let allowed = false;
+    let busy = false;
+    let dialogOpened = 0;
+    navigator.mediaDevices.getDisplayMedia = async () => { dialogOpened++; return shared; };
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      asked.push(constraints);
+      if (constraints.audio === true) {
+        allowed = true;
+        return probe;
+      }
+      if (busy) throw new DOMException('Device busy', 'NotReadableError');
+      return loopback;
+    };
     navigator.mediaDevices.enumerateDevices = async () => {
       listed++;
-      return [
-        { kind: 'audioinput', deviceId: 'mic-1', label: 'Headset Microphone' },
-        { kind: 'audiooutput', deviceId: 'out-1', label: 'Speakers (Loopback Audio)' },
-        { kind: 'audioinput', deviceId: 'mix-1', label: 'Stereo Mix (Realtek Audio)' },
-      ];
+      return [{ kind: 'audioinput', deviceId: 'mix-1', label: allowed ? 'Stereo Mix (Realtek Audio)' : '' }];
     };
-    const engine = new AudioEngine();
-    // Device names are only given once the microphone is allowed, and it is never asked for just to look.
-    navigator.permissions.query = async () => ({ state: 'prompt' });
-    const withoutPermission = await engine.startSystemAudio({ picker: false }).then(() => 'started', error => error.name);
-    const listedWithoutPermission = listed;
     navigator.permissions.query = async () => ({ state: 'granted' });
+    const engine = new AudioEngine();
+    await engine.startSystemAudio({ picker: false });
+    const desktop = { status: engine.getStatus(), listed, dialogOpened, probe: probe.getTracks()[0].readyState };
+    busy = true;
     await engine.startSystemAudio();
-    const status = engine.getStatus();
+    const browser = { status: engine.getStatus(), dialogOpened, loopback: loopback.getTracks()[0].readyState };
     engine.dispose();
     await tone.close();
-    return { withoutPermission, listedWithoutPermission, status, asked, dialogOpened };
+    return { desktop, browser, asked, shared: shared.getTracks()[0].readyState };
   });
-  expect(result.withoutPermission).toBe('NotSupportedError');
-  expect(result.listedWithoutPermission).toBe(0);
-  expect(result.status).toMatchObject({ source: 'mic', liveInput: 'system', trackName: 'Computer audio · Stereo Mix (Realtek Audio)' });
-  expect(result.asked).toEqual([{ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, deviceId: { exact: 'mix-1' } } }]);
-  expect(result.dialogOpened).toBe(false);
+  expect(result.desktop).toMatchObject({ listed: 2, dialogOpened: 0, probe: 'ended',
+    status: { source: 'mic', liveInput: 'system', trackName: 'Computer audio · Stereo Mix (Realtek Audio)' } });
+  expect(result.browser).toMatchObject({ dialogOpened: 1, loopback: 'ended',
+    status: { source: 'mic', liveInput: 'system', trackName: 'Computer audio' } });
+  const exact = { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, deviceId: { exact: 'mix-1' } } };
+  expect(result.asked).toEqual([{ audio: true }, exact, exact]);
+  expect(result.shared).toBe('ended');
 });
 
-test('Audio settings has Computer audio beside Mic input, and says when it is on, off or was not shared', async ({ page }) => {
+test('Audio settings fits every source at each width and switches between live inputs', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
+    navigator.mediaDevices.enumerateDevices = async () => [];
+    navigator.mediaDevices.getUserMedia = async () => {
+      const tone = new AudioContext();
+      const input = tone.createMediaStreamDestination().stream;
+      window.micTrack = input.getAudioTracks()[0];
+      return input;
+    };
     navigator.mediaDevices.getDisplayMedia = async () => {
       const tone = new AudioContext();
       const oscillator = tone.createOscillator();
@@ -149,14 +169,55 @@ test('Audio settings has Computer audio beside Mic input, and says when it is on
   const computer = audio.getByRole('button', { name: 'Computer audio', exact: true });
   const mic = audio.getByRole('button', { name: 'Mic input', exact: true });
   await expect(computer).toHaveAttribute('aria-pressed', 'false');
+  // Everything in the box is inside the box: no button is cut off at its edge and it never scrolls sideways.
+  const fit = () => audio.evaluate(region => {
+    const box = region.getBoundingClientRect();
+    return {
+      scrollsSideways: region.scrollWidth > region.clientWidth,
+      outsideWindow: box.left < 0 || box.right > window.innerWidth,
+      cutOff: Array.from(region.querySelectorAll('button, input, output, .audio-grid-summary span')).filter(control => {
+        const item = control.getBoundingClientRect();
+        return item.width > 0 && (item.right > box.right + 0.5 || item.left < box.left - 0.5);
+      }).map(control => control.getAttribute('aria-label') ?? control.textContent.trim()),
+    };
+  });
+  const fitsAtEveryWidth = async () => {
+    for (const width of [390, 1024, 1280, 1707]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await fit(), `Audio settings at ${width}px`).toEqual({ scrollsSideways: false, outsideWindow: false, cutOff: [] });
+    }
+  };
+  await fitsAtEveryWidth();
+  await expect(audio.getByRole('button', { name: 'Play demo track' })).toBeVisible();
+  await audio.getByRole('button', { name: 'Play demo track' }).click();
+  await expect(page.getByRole('button', { name: 'Audio settings', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Audio settings', exact: true }).click();
+  await expect(audio.getByRole('button', { name: 'Next section' })).toBeVisible({ timeout: 25_000 });
+  await expect(audio.getByText('Track grid', { exact: true })).toBeVisible();
+  await fitsAtEveryWidth();
+  await page.getByLabel('Load audio file').setInputFiles('public/demo/track.mp3');
+  await expect(audio.getByText('track', { exact: true })).toBeVisible({ timeout: 25_000 });
+  await expect(audio.getByRole('slider', { name: 'Track position' })).toBeVisible();
+  await expect(audio.getByRole('button', { name: 'Restart 0:00' })).toBeVisible();
+  await expect(audio.getByRole('button', { name: 'Next section' })).toHaveCount(0);
+  await fitsAtEveryWidth();
   await computer.click();
   // The message is only up for a moment, so it is looked for first.
   await expect(page.getByText('Computer audio on: the lights follow what this computer plays')).toBeVisible();
   await expect(computer).toHaveAttribute('aria-pressed', 'true');
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  await fitsAtEveryWidth();
   expect(await page.evaluate(() => window.sharedSound.readyState)).toBe('live');
   // Nothing about a live input is written into a saved show beyond the fact that it was live.
   expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().blackout)).toBe(false);
+  await mic.click();
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await expect(computer).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => [window.sharedSound.readyState, window.micTrack.readyState])).toEqual(['ended', 'live']);
+  await fitsAtEveryWidth();
+  await computer.click();
+  await expect(computer).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.micTrack.readyState)).toBe('ended');
   await computer.click();
   await expect(page.getByText('Computer audio stopped')).toBeVisible();
   await expect(computer).toHaveAttribute('aria-pressed', 'false');
@@ -166,4 +227,107 @@ test('Audio settings has Computer audio beside Mic input, and says when it is on
   await computer.click();
   await expect(page.getByText(/No sound was shared\. Choose Entire screen or a tab/)).toBeVisible();
   await expect(computer).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('opening a show with live music names the saved input when you try to play it', async ({ page }) => {
+  const show = JSON.parse(await readFile('public/examples/amber-walk-on.stageforge.show.json', 'utf8'));
+  delete show.timeline;
+  await page.goto('/?probe');
+  for (const name of ['Computer audio', 'Mic input']) {
+    show.media.music = { kind: 'live', name, playing: true };
+    await page.getByRole('button', { name: 'Show files', exact: true }).click();
+    await page.getByLabel('Open show file').setInputFiles({
+      name: 'live-audio.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+    });
+    const play = page.getByRole('button', { name: 'Live input', exact: true });
+    await expect(page.getByRole('dialog', { name: 'Show files' })).toBeHidden();
+    await play.click();
+    await expect(page.getByText(`Select ${name} in Audio settings to use the live input.`)).toBeVisible();
+  }
+});
+
+test('desktop skips microphone capture when the listed inputs are already named', async ({ page }) => {
+  await barePage(page);
+  const result = await page.evaluate(async () => {
+    const { AudioEngine } = await import('/src/audio/AudioEngine.ts');
+    const engine = new AudioEngine();
+    let micOpens = 0;
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: 'audioinput', deviceId: 'built-in', label: 'Built-in Microphone' },
+    ];
+    navigator.mediaDevices.getUserMedia = async () => { micOpens++; return new MediaStream(); };
+    const outcomes = [];
+    for (let i = 0; i < 2; i++) {
+      outcomes.push(await engine.startSystemAudio({ picker: false }).catch(error => error.name));
+    }
+    engine.dispose();
+    return { outcomes, micOpens };
+  });
+  expect(result).toEqual({ outcomes: ['NotSupportedError', 'NotSupportedError'], micOpens: 0 });
+});
+
+test('a slow loopback failure offers a fresh click to open the browser share dialog', async ({ page }) => {
+  await page.addInitScript(() => {
+    let active = false;
+    Object.defineProperty(navigator, 'userActivation', { value: { get isActive() { return active; } } });
+    document.addEventListener('click', event => {
+      if (event.target.closest('button')?.textContent.trim() === 'Computer audio') active = true;
+    }, true);
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: 'audioinput', deviceId: 'loopback', label: 'BlackHole' },
+    ];
+    window.captureCalls = { loopback: 0, share: 0 };
+    navigator.mediaDevices.getUserMedia = () => new Promise((resolve, reject) => {
+      window.captureCalls.loopback++;
+      window.rejectLoopback = () => {
+        active = false;
+        reject(new DOMException('Loopback busy', 'NotReadableError'));
+      };
+    });
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      window.captureCalls.share++;
+      if (!active) throw new DOMException('Activation expired', 'InvalidStateError');
+      return new AudioContext().createMediaStreamDestination().stream;
+    };
+  });
+  await page.goto('/?probe');
+  await expect.poll(() => page.evaluate(() => !!window.stageforgeProbe), { timeout: 45_000 }).toBe(true);
+  await page.getByRole('button', { name: 'Audio settings', exact: true }).click();
+  const computer = page.getByRole('button', { name: 'Computer audio', exact: true });
+  await computer.click();
+  await expect.poll(() => page.evaluate(() => !!window.rejectLoopback)).toBe(true);
+  await page.evaluate(() => window.rejectLoopback());
+  await expect(page.getByText('Select Computer audio again to open the share dialog.')).toBeVisible();
+  expect(await page.evaluate(() => window.captureCalls)).toEqual({ loopback: 1, share: 0 });
+  await computer.click();
+  await expect(computer).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.captureCalls)).toEqual({ loopback: 1, share: 1 });
+});
+
+test('replaying a take that expects Computer audio releases Mic input and names the expected source', async ({ page }) => {
+  const show = JSON.parse(await readFile('public/examples/amber-walk-on.stageforge.show.json', 'utf8'));
+  const music = { kind: 'live', name: 'Computer audio', playing: true };
+  show.media.music = music;
+  show.timeline = { durationMs: 60000, events: [{ ...show.timeline.events[0], music }] };
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = new AudioContext().createMediaStreamDestination().stream;
+      window.replayMic = stream.getAudioTracks()[0];
+      return stream;
+    };
+  });
+  await page.goto('/?probe');
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  await page.getByLabel('Open show file').setInputFiles({
+    name: 'live-take.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+  });
+  await expect(page.getByRole('dialog', { name: 'Show files' })).toBeHidden();
+  await page.getByRole('button', { name: 'Audio settings', exact: true }).click();
+  const mic = page.getByRole('button', { name: 'Mic input', exact: true });
+  await mic.click();
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Audio settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Replay take', exact: true }).click();
+  await expect(page.getByText('Select Computer audio in Audio settings to use the live input.')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.replayMic.readyState)).toBe('ended');
 });
