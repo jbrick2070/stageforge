@@ -1,12 +1,53 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { downloadStageFile } from '../data/rigImport';
 import {
-  APC_FADERS, APC_ROWS, APC_SCENES, apcFaderValue, apcPadSelected,
-  type ApcAction, type ApcRig,
+  APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcFaderValue, apcPadSelected, apcTempoBpm,
+  type ApcAction, type ApcButton, type ApcDeskState, type ApcFader, type ApcRig,
 } from '../input/apc40Pack';
+import {
+  BLACKOUT_CONTROL_ID, MAX_PRESET_NAME, TEMPO_FINE_CONTROL_ID, controlById, describeBinding, faderControlId, knobControlId,
+  padControlId, sceneControlId, shortBinding, stopControlId, type ControlId,
+} from '../input/controllerPresets';
 import type { useApc40 } from '../input/useApc40';
 import type { ShowState } from '../types/show';
 
-export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, spotlight }: {
+const KNOB_BANKS = [
+  ['Knobs above the faders', APC_KNOBS.slice(0, 8)], ['Knobs on the right', APC_KNOBS.slice(8, 16)],
+  ['Crossfader and tempo', APC_KNOBS.slice(16)],
+] as const;
+const LINK_TEXT = {
+  off: 'No controller connected', connecting: 'Connecting…',
+  apc: 'APC40 mkII connected', controller: 'Controller connected, no lights',
+} as const;
+/** Buttons that are on or off, as opposed to ones that just do something when pressed. */
+const hasState = (action: ApcAction) => action.kind !== 'command' || action.command === 'play' || action.command === 'autoLd';
+
+/** A button that acts for as long as it is held, with the mouse, a finger or the keyboard. */
+function HoldButton({ active, disabled, onDown, onUp, children }: {
+  active: boolean; disabled: boolean; onDown: () => void; onUp: () => void; children: ReactNode;
+}) {
+  return <button type="button" className="transport-btn" aria-pressed={active} disabled={disabled}
+    onPointerDown={event => {
+      if (event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      onDown();
+    }}
+    onPointerUp={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) onDown();
+    }}
+    onKeyUp={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      onUp();
+    }}
+    onBlur={() => { if (active) onUp(); }}>{children}</button>;
+}
+
+export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, stopped, desk, blackout, spotlight }: {
   open: boolean;
   toggle: () => void;
   look: ShowState;
@@ -15,54 +56,131 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   available: (action: ApcAction) => boolean;
   send: (action: ApcAction) => void;
   midi: ReturnType<typeof useApc40>;
+  /** Whether a column's fader is currently held at zero by its stop button. */
+  stopped: (fader: ApcFader) => boolean;
+  /** Which heads the pads address, what is held and whether music is playing. */
+  desk: ApcDeskState;
+  /** Whether the operator blackout is on. */
+  blackout: boolean;
   spotlight?: ReactNode;
 }) {
   const [input, setInput] = useState('');
   const [output, setOutput] = useState('');
   const [compact, setCompact] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [draftName, setDraftName] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const importPicker = useRef<HTMLInputElement>(null);
   const blocked = !available({ kind: 'blackout' });
   const suspended = !blocked && !available({ kind: 'fader', fader: 'masterDimmer', value: 0 });
+  // The connection panel shows the ports in use, including when the desk's own Connect picked them.
+  const boundInput = midi.bound?.input, boundOutput = midi.bound?.output;
+  useEffect(() => {
+    if (boundInput === undefined || boundOutput === undefined) return;
+    setInput(boundInput);
+    setOutput(boundOutput);
+  }, [boundInput, boundOutput]);
+
+  // Controller presets. While a preset is being mapped, a desk control is picked to be taught instead of played.
+  const map = midi.presets;
+  const mapping = map.mapping;
+  const bound = (id: ControlId) => Object.hasOwn(map.active.bindings, id) ? map.active.bindings[id] : undefined;
+  const press = (id: ControlId, action: ApcAction) => () => { if (mapping) map.pick(id); else send(action); };
+  const off = (action: ApcAction) => !mapping && !available(action);
+  const lit = (id: ControlId, state: boolean) => mapping ? map.target === id : state;
+  const tag = (id: ControlId) => mapping ? <span className="apc-binding" aria-hidden="true">{shortBinding(bound(id))}</span> : null;
+  const pick = (id: ControlId, label: string) => mapping && <button type="button" className="transport-btn apc-map-pick"
+    aria-label={'Map ' + label} aria-pressed={map.target === id} onClick={() => map.pick(id)}>{shortBinding(bound(id))}</button>;
+  const target = mapping && map.target ? controlById(map.target) : undefined;
+
+  const extra = (button: ApcButton) => {
+    const { id, label, action } = button;
+    const on = apcButtonLit(action, look, desk);
+    // A hold is played by holding. While mapping it is picked with a plain press, like everything else.
+    if (action.kind === 'hold' && !mapping) {
+      return <HoldButton key={id} active={on} disabled={off(action)} onDown={() => send(action)}
+        onUp={() => send({ ...action, down: false })}>{label}</HoldButton>;
+    }
+    return <button type="button" key={id} className="transport-btn" disabled={off(action)} onClick={press(id, action)}
+      aria-pressed={mapping ? map.target === id : hasState(action) ? on : undefined}>{label}{tag(id)}</button>;
+  };
+
+  // Always in view, with the panel open or closed: whether a controller is playing the desk, and one press to get it back.
+  const link = <div className="apc-link" data-link={midi.link}>
+    <span role="status" aria-label="Controller connection">{LINK_TEXT[midi.link]}</span>
+    {midi.link === 'off' && <button type="button" className="transport-btn" disabled={blocked || midi.requesting}
+      onClick={() => void midi.quickConnect()}>Connect now</button>}
+  </div>;
+
   return (
-    <aside className="apc-performance" data-compact={compact} aria-label="APC40 mkII Deep House performance">
-      <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
-        {open ? 'Close APC40 desk' : 'APC40 performance'}
-      </button>
+    <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label="APC40 mkII Deep House performance">
+      <div className="apc-bar">
+        <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
+          {open ? 'Close APC40 desk' : 'APC40 performance'}
+        </button>
+        {!open && link}
+      </div>
       {open && <div className="apc-desk">
         <header>
           <h2>Deep House</h2>
+          {link}
           <button type="button" className="transport-btn apc-layout-toggle" aria-pressed={compact}
             onClick={() => setCompact(value => !value)}>Compact view</button>
         </header>
         {blocked && <p role="status">Available on the Deep House U3 rehearsal stage in the editor with physical output off.</p>}
         {suspended && <p role="status">Playback owns the desk. Blackout is available.</p>}
+        {mapping && <div className="apc-mapping" role="group" aria-label="Controller mapping">
+          <p role="status">{target
+            ? `${target.label}: ${describeBinding(bound(target.id))}. ${target.kind === 'fader'
+              ? 'Move a fader or knob on your controller.' : 'Press a pad or button on your controller.'}`
+            : 'Select a pad, button or fader below, then use the control you want for it on your controller.'}</p>
+          <button type="button" className="transport-btn" disabled={!target || !bound(target.id)} onClick={map.clear}>Clear this control</button>
+          <button type="button" className="transport-btn" onClick={() => map.setMapping(false)}>Done mapping</button>
+        </div>}
         <div className="apc-launch-bank">
           <div className="apc-pads">
-            {APC_ROWS.map(row => <div className="apc-row" role="group" aria-label={row.name} key={row.name}>
+            {APC_ROWS.map((row, rowIndex) => <div className="apc-row" role="group" aria-label={row.name} key={row.name}>
               <h3>{row.name}</h3>
               <div>
-                {row.pads.map(pad => {
-                  const selected = apcPadSelected(pad.action, look, cueId);
+                {row.pads.map((pad, column) => {
+                  const id = padControlId(rowIndex * 8 + column);
+                  const selected = apcPadSelected(pad.action, look, cueId, desk.heads);
                   return <button type="button" key={pad.name} aria-label={row.name + ' ' + pad.name}
-                    aria-pressed={selected} disabled={!available(pad.action)} onClick={() => send(pad.action)}
+                    aria-pressed={lit(id, selected)} disabled={off(pad.action)} onClick={press(id, pad.action)}
                     style={{ '--pad-primary': pad.hex, '--pad-accent': pad.accent ?? pad.hex } as CSSProperties}>
                     <span className="apc-color-strip" aria-hidden="true" />
                     <span>{pad.name}</span>
-                    {selected && <span className="apc-selected" aria-hidden="true">✓</span>}
+                    {mapping ? tag(id) : selected && <span className="apc-selected" aria-hidden="true">✓</span>}
                   </button>;
                 })}
               </div>
             </div>)}
           </div>
           <div className="apc-scenes" role="group" aria-label="Scene buttons">
-            {APC_SCENES.map(scene => <button type="button" key={scene.name} aria-pressed={apcPadSelected(scene.action, look, cueId)}
-              disabled={!available(scene.action)} onClick={() => send(scene.action)} className="transport-btn">
-              {scene.name}
-            </button>)}
+            {APC_SCENES.map((scene, index) => {
+              const id = sceneControlId(index);
+              return <button type="button" key={scene.name} aria-pressed={lit(id, apcPadSelected(scene.action, look, cueId))}
+                disabled={off(scene.action)} onClick={press(id, scene.action)} className="transport-btn">
+                {scene.name}{tag(id)}
+              </button>;
+            })}
           </div>
-          <button type="button" className="transport-btn apc-stop" aria-label="Latch blackout"
-            disabled={blocked} onClick={() => send({ kind: 'blackout' })}>
+          {/* As on the controller: the Clip Stop row runs under the pads and ends at Stop All Clips. */}
+          <div className="apc-stops" role="group" aria-label="Channel stops">
+            <h3>Channel stops</h3>
+            {APC_STOPS.map(([fader, label]) => {
+              const id = stopControlId(fader);
+              const action = { kind: 'stop', fader } as const;
+              return <button type="button" key={fader} className="transport-btn" aria-pressed={lit(id, stopped(fader))}
+                disabled={off(action)} onClick={press(id, action)}>{label}{tag(id)}</button>;
+            })}
+          </div>
+          <button type="button" className="transport-btn apc-stop" aria-label="Blackout"
+            aria-pressed={mapping ? map.target === BLACKOUT_CONTROL_ID : blackout}
+            disabled={!mapping && blocked} onClick={press(BLACKOUT_CONTROL_ID, { kind: 'blackout' })}>
             <span className="apc-stop-hardware" aria-hidden="true">Stop All Clips</span>
-            <span>Latch blackout</span>
+            <span>{blackout && !mapping ? 'End blackout' : 'Blackout'}</span>
+            {tag(BLACKOUT_CONTROL_ID)}
           </button>
         </div>
         <div className="apc-faders" role="group" aria-label="Performance faders">
@@ -73,29 +191,103 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
               <span>{label}</span>
               <input type="range" min="0" max="1" step="0.01" value={value} aria-label={label}
                 disabled={!allowed} onChange={event => send({ kind: 'fader', fader, value: Number(event.target.value) })} />
+              {pick(faderControlId(fader), label)}
               <span>{allowed ? Math.round(value * 100) + '%' : 'Unavailable'}</span>
             </label>;
           })}
         </div>
+        <details className="apc-more" open={moreOpen || mapping} onToggle={event => setMoreOpen(event.currentTarget.open)}>
+          <summary>More controls</summary>
+          <p>The rest of the controller: every button and knob, laid out the way the APC40 mkII is. Buttons marked
+            “while held” act for as long as you hold them.</p>
+          {APC_BUTTON_GROUPS.map(group => <div className="apc-extra" role="group" aria-label={group.name} key={group.name}>
+            <h3>{group.name}<small>{group.hardware}</small></h3>
+            <div>{group.buttons.map(extra)}</div>
+          </div>)}
+          {KNOB_BANKS.map(([name, knobs]) => <div className="apc-extra apc-knobs" role="group" aria-label={name} key={name}>
+            <h3>{name}</h3>
+            <div>
+              {knobs.map(([knob, label]) => {
+                const value = apcFaderValue(look, knob, rig);
+                const allowed = available({ kind: 'fader', fader: knob, value });
+                return <label key={knob}>
+                  <span>{label}</span>
+                  <input type="range" min="0" max="1" step="0.01" value={value} aria-label={label}
+                    disabled={!allowed} onChange={event => send({ kind: 'fader', fader: knob, value: Number(event.target.value) })} />
+                  {pick(knobControlId(knob), label)}
+                  <span>{!allowed ? 'Unavailable' : knob === 'tempo' ? apcTempoBpm(value) + ' BPM' : Math.round(value * 100) + '%'}</span>
+                </label>;
+              })}
+              {name === 'Crossfader and tempo' && pick(TEMPO_FINE_CONTROL_ID, 'Tempo fine')}
+            </div>
+          </div>)}
+        </details>
         {spotlight}
         <details className="apc-midi">
-          <summary>APC40 mkII MIDI connection</summary>
+          <summary>MIDI controller connection</summary>
           <p role="status">{midi.status}</p>
-          <p>USB and controller LEDs have been checked with protocol mocks. A physical device check is pending.</p>
+          <p>Built for the Akai APC40 mkII, which also gets pad lights. Any other MIDI controller can be tried: it connects
+            without lights. Make a controller preset below to teach the desk your own pads, buttons and faders.</p>
           {!midi.ports ? <button type="button" className="transport-btn" disabled={blocked || midi.requesting} onClick={() => void midi.enable()}>
             {midi.requesting ? 'Requesting MIDI…' : 'Enable MIDI access'}
           </button> : <div>
-            <label>MIDI input<select aria-label="APC40 MIDI input" value={input} onChange={event => { midi.disconnect(); setInput(event.target.value); }}>
+            <label>MIDI input<select aria-label="Controller MIDI input" value={input} onChange={event => {
+              const id = event.target.value;
+              if (midi.connected) midi.disconnect();
+              setInput(id);
+              // A controller's own output usually carries the same name. Offer it, and leave the choice open.
+              const name = midi.ports?.inputs.find(port => port.id === id)?.name;
+              const twins = name ? midi.ports?.outputs.filter(port => port.name === name) ?? [] : [];
+              if (twins.length === 1) setOutput(twins[0].id);
+            }}>
               <option value="">Select input</option>
               {midi.ports.inputs.map(port => <option key={port.id} value={port.id}>{port.name}</option>)}
             </select></label>
-            <label>MIDI output<select aria-label="APC40 MIDI output" value={output} onChange={event => { midi.disconnect(); setOutput(event.target.value); }}>
-              <option value="">Select output</option>
+            <label>MIDI output<select aria-label="Controller MIDI output" value={output} onChange={event => {
+              if (midi.connected) midi.disconnect();
+              setOutput(event.target.value);
+            }}>
+              <option value="">No output (no pad lights)</option>
               {midi.ports.outputs.map(port => <option key={port.id} value={port.id}>{port.name}</option>)}
             </select></label>
-            {midi.connected ? <button type="button" className="transport-btn" onClick={midi.disconnect}>Disconnect APC40 mkII</button>
-              : <button type="button" className="transport-btn" disabled={blocked || !input || !output} onClick={() => midi.connect(input, output)}>Connect APC40 mkII</button>}
+            {midi.connected ? <button type="button" className="transport-btn" onClick={midi.disconnect}>Disconnect controller</button>
+              : <button type="button" className="transport-btn" disabled={blocked || !input} onClick={() => midi.connect(input, output)}>Connect controller</button>}
           </div>}
+          {midi.lastMessage && <p className="apc-midi-monitor">Last message: <code>{midi.lastMessage}</code></p>}
+          <div className="apc-presets" role="group" aria-label="Controller presets">
+            <label>Controller preset<select aria-label="Controller preset" value={map.active.id} disabled={blocked} onChange={event => {
+              setDraftName(null);
+              setConfirmDelete(false);
+              map.select(event.target.value);
+            }}>
+              {map.list.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+            </select></label>
+            {!map.builtIn && <label>Name<input type="text" aria-label="Controller preset name" maxLength={MAX_PRESET_NAME} disabled={blocked}
+              value={draftName ?? map.active.name} onChange={event => setDraftName(event.target.value)}
+              onBlur={() => { if (draftName !== null) map.rename(draftName); setDraftName(null); }}
+              onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></label>}
+            <button type="button" className="transport-btn" disabled={blocked} onClick={map.duplicate}>Duplicate preset</button>
+            <button type="button" className="transport-btn" disabled={blocked} onClick={map.createEmpty}>New empty preset</button>
+            {!map.builtIn && <>
+              <button type="button" className="transport-btn" aria-pressed={mapping} disabled={!map.canMap}
+                onClick={() => map.setMapping(!mapping)}>Edit mapping</button>
+              <button type="button" className="transport-btn" disabled={blocked} onBlur={() => setConfirmDelete(false)} onClick={() => {
+                if (!confirmDelete) { setConfirmDelete(true); return; }
+                setConfirmDelete(false);
+                map.remove();
+              }}>{confirmDelete ? 'Confirm delete' : 'Delete preset'}</button>
+            </>}
+            <button type="button" className="transport-btn" onClick={() => downloadStageFile(map.active.name, 'stageforge-controller.json',
+              new Blob([map.exportText()], { type: 'application/json' }))}>Export preset</button>
+            <button type="button" className="transport-btn" disabled={blocked} onClick={() => importPicker.current?.click()}>Import preset</button>
+            <input type="file" hidden ref={importPicker} accept=".json,application/json" aria-label="Import controller preset" onChange={event => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void map.importFile(file);
+            }} />
+            {!map.builtIn && !map.canMap && <p>Connect your controller to edit this preset’s mapping.</p>}
+            {map.note && <p role="status">{map.note}</p>}
+          </div>
         </details>
       </div>}
     </aside>

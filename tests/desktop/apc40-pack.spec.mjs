@@ -50,25 +50,31 @@ test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and dis
     await expect(beam).toHaveValue('1');
     expect(await page.evaluate(() => window.apcTest.calls)).toEqual([]);
     const syncBefore = await page.evaluate(() => window.stageforgeProbe.showControlActive());
-    await desk.getByText('APC40 mkII MIDI connection', { exact: true }).click();
+    await desk.getByText('MIDI controller connection', { exact: true }).click();
     await page.evaluate(() => { window.apcTest.deny = true; });
     await button(desk, 'Enable MIDI access').click();
-    await expect(desk.getByText(/MIDI SysEx access was denied/)).toBeVisible();
+    await expect(desk.getByText(/MIDI access was denied/)).toBeVisible();
     await expect(button(desk, 'Lighting color Red')).toBeEnabled();
     await page.evaluate(() => { window.apcTest.deny = false; });
     await button(desk, 'Enable MIDI access').click();
-    await desk.getByRole('combobox', { name: 'APC40 MIDI input' }).selectOption('in-a');
-    await desk.getByRole('combobox', { name: 'APC40 MIDI output' }).selectOption('out-a');
-    await button(desk, 'Connect APC40 mkII').click();
+    await desk.getByRole('combobox', { name: 'Controller MIDI input' }).selectOption('in-a');
+    await desk.getByRole('combobox', { name: 'Controller MIDI output' }).selectOption('out-a');
+    await button(desk, 'Connect controller').click();
     await expect(desk.getByText('APC40 mkII ready', { exact: true })).toBeVisible();
-    await expect.poll(() => page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send').length)).toBe(47);
+    // Two SysEx, 80 set-up messages, 45 pad and scene lights, 16 knob rings, and one for each button that starts lit.
+    const lit = await desk.locator('.apc-extra button[aria-pressed="true"]').count();
+    await expect.poll(() => page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send').length)).toBe(143 + lit);
     const before = await page.evaluate(() => window.apcTest.calls);
     expect(before.filter(([type]) => type === 'open')).toEqual([['open', 'in-a'], ['open', 'out-a']]);
-    expect(before.filter(([type]) => type === 'send').slice(0, 3)).toEqual([
+    const wire = before.filter(([type]) => type === 'send');
+    expect(wire.slice(0, 3)).toEqual([
       ['send', 'out-a', [0xf0, 0x7e, 0x7f, 6, 1, 0xf7]],
       ['send', 'out-a', [0xf0, 0x47, 0x7f, 0x29, 0x60, 0, 4, 0x42, 1, 0, 0, 0xf7]],
-      ['send', 'out-a', [0x90, 32, 5]],
+      // Every button light goes dark first, starting with Clip Stop on track 1.
+      ['send', 'out-a', [0x90, 0x34, 0]],
     ]);
+    // Then, after the 80 set-up messages, the pads: the top-left pad rests at dim red.
+    expect(wire[82]).toEqual(['send', 'out-a', [0x90, 32, 6]]);
     const layout = button(desk, 'Compact view');
     await layout.click();
     await expect(beam).toHaveValue('1');
@@ -78,10 +84,13 @@ test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and dis
     expect(await page.evaluate(() => window.apcTest.calls)).toEqual(before);
     await page.evaluate(() => window.apcTest.emit([0x90, 32, 127]));
     await expect(button(desk, 'Lighting color Red')).toHaveAttribute('aria-pressed', 'true');
+    // A second controller arriving leaves the bound one working. Unplugging the bound one ends the session.
     await page.evaluate(() => window.apcTest.addDuplicate());
+    await expect(desk.getByText('APC40 mkII ready', { exact: true })).toBeVisible();
+    await page.evaluate(() => window.apcTest.emit([0x90, 33, 127]));
+    await expect(button(desk, 'Lighting color Amber')).toHaveAttribute('aria-pressed', 'true');
+    await page.evaluate(() => window.apcTest.unplug());
     await expect(desk.getByText(/APC40 mkII disconnected/)).toBeVisible();
-    await button(desk, 'Connect APC40 mkII').click();
-    await expect(desk.getByText(/matching, unambiguous APC40/)).toBeVisible();
     await page.evaluate(() => window.apcTest.emit([0x90, 0x51, 127]));
     expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().operatorBlackout)).toBe(false);
     expect(await page.evaluate(() => window.stageforgeProbe.showControlActive())).toBe(syncBefore);

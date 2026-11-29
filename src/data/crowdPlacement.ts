@@ -1,6 +1,6 @@
 import type { RigConfig } from '../types/show';
 import { computeVenueBounds } from './venueBounds';
-import { STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS } from './crowdFilmCast';
+import { STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS, STEAMBOAT_MODEL_IDS } from './crowdFilmCast';
 import {
   CROWD_MAX_AUTHORED_OCCUPANTS,
   CROWD_HUMAN_CLOTHING_COLORS,
@@ -759,6 +759,66 @@ export const CROWD_MODEL_PRESETS = {
 } as const satisfies Record<string, { label: string; weights: readonly CrowdModelWeight[] }>;
 
 export type CrowdModelMix = keyof typeof CROWD_MODEL_PRESETS;
+
+/**
+ * What an audience is made of when a show does not say: the person with their own skin and clothes,
+ * the fox, the moth and the ticket taker, and the sixteen public-domain figures from the 1928 film cast
+ * at about one in seven. The plain grey figure is not in it.
+ *
+ * Every model here shares one packed figure batch, so this audience is drawn in fewer calls than the
+ * plain figures it replaces and stays inside the headset budget with the comfort menu open. That is why
+ * the robot and the alien, which each need a draw of their own per eye, are left to designed crowds.
+ * Packed figures cannot hold a phone, so this audience has no raised phones.
+ */
+export const DEFAULT_AUDIENCE_WEIGHTS: readonly CrowdModelWeight[] = [
+  { modelId: 'stageforge-human-v2', weight: 6 },
+  { modelId: 'stageforge-fox-v1', weight: 1 },
+  { modelId: 'stageforge-moth-v1', weight: 1 },
+  { modelId: 'stageforge-ticket-taker-v1', weight: 1 },
+  ...STEAMBOAT_MODEL_IDS.map(modelId => ({ modelId, weight: 0.1 })),
+];
+
+/** The pit a standing crowd gathers in on an open floor: this far either side of centre, this deep from the rail. */
+const DEFAULT_PIT_HALF_WIDTH_M = 16.5;
+const DEFAULT_PIT_DEPTH_M = 23.5;
+
+/**
+ * The audience drawn for a stage that has no crowd layout of its own: the character mix, to the head count
+ * the rig's crowd density has always meant. That is up to 300 in a club, up to 680 elsewhere, and a share of
+ * the seats in a theatre. A density of zero is still an empty house.
+ *
+ * A standing crowd packs the pit in front of the stage, as the plain crowd did, instead of thinning out over
+ * an arena floor or a festival field. A lower density thins the same pit. Only a room too small to hold the
+ * count in its pit, such as the warehouse, fills the floor behind it as well.
+ *
+ * It is only ever drawn. It is not the show's crowd and is never stored, so a show with no crowd of its
+ * own is saved exactly as before.
+ */
+export function defaultAudienceCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>): CrowdLayout | undefined {
+  const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity));
+  if (!(density > 0)) return undefined;
+  const house = makeDefaultCrowd(rig);
+  const whole = house.zones[0].rect;
+  const capacityOf = (rect: CrowdRect) =>
+    resolveCrowdLayout(rig, { ...house, zones: [{ ...house.zones[0], rect, occupancy: 0 }] }).zones[0]?.capacity ?? 0;
+  const houseCapacity = capacityOf(whole);
+  const most = rig.venue === 'theatre' ? houseCapacity : rig.venue === 'club' ? 300 : CROWD_MAX_AUTHORED_OCCUPANTS;
+  const heads = Math.min(houseCapacity, CROWD_MAX_AUTHORED_OCCUPANTS, Math.floor(most * density));
+  if (!houseCapacity || heads < 1) return undefined;
+  let rect = whole;
+  if (rig.venue !== 'theatre') {
+    const across = { ...whole, minX: Math.max(whole.minX, -DEFAULT_PIT_HALF_WIDTH_M), maxX: Math.min(whole.maxX, DEFAULT_PIT_HALF_WIDTH_M) };
+    const pit = { ...across, maxZ: Math.min(whole.maxZ, whole.minZ + DEFAULT_PIT_DEPTH_M) };
+    // The smallest of these that holds everyone with a little room to move.
+    rect = [pit, across].find(area => capacityOf(area) * 0.95 >= heads) ?? whole;
+  }
+  const capacity = capacityOf(rect);
+  return {
+    ...house,
+    generatorVersion: CROWD_GENERATOR_VERSION_2,
+    zones: [{ ...house.zones[0], rect, occupancy: Math.min(1, heads / capacity), modelWeights: DEFAULT_AUDIENCE_WEIGHTS.map(item => ({ ...item })) }],
+  };
+}
 
 function totalModelWeight(weights: readonly CrowdModelWeight[]): number {
   return weights.reduce((sum, item) => sum + item.weight, 0);

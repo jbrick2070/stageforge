@@ -161,8 +161,16 @@ import { calculateProductionEstimate, formatUSD } from './data/productionEstimat
 import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
 import { PreviewSpotlight } from './components/PreviewSpotlight';
-import { APC_PADS, APC_SCENES, apcActionAvailable, apcFaderValue, apcPadSelected, applyApcLook, resolveApcRig, type ApcAction } from './input/apc40Pack';
+import {
+  APC_BUTTONS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcClearLook, apcFaderValue, apcHoldEffect,
+  apcLampValue, apcPadSelected, apcTempoBpm, applyApcLook, resolveApcRig,
+  type ApcAction, type ApcDeskState, type ApcFader, type ApcHeads, type ApcHoldId,
+} from './input/apc40Pack';
 import { useApc40 } from './input/useApc40';
+import {
+  LIVE_WALL_URL, listedCameras, loadCameraChoice, openLiveCamera, rememberedCamera, saveCameraChoice,
+  type LiveCamera, type LiveWallSource,
+} from './data/liveWall';
 import {
   AudioMapConfig,
   AudioMetrics,
@@ -490,6 +498,20 @@ export const App: React.FC = () => {
   const apcModalRef = useRef(false);
   const [apcOpen, setApcOpen] = useState(false);
   const apcOpenRef = useRef(false);
+  // Whether the desk's panel is showing. Closing the panel only gets it out of the way of the stage:
+  // a connected controller keeps playing, as it does in Cinema mode.
+  const [apcPanel, setApcPanel] = useState(true);
+  // Levels held by the desk's channel stops, so a second press brings each one back. Never saved with the show.
+  const [apcStops, setApcStops] = useState<Partial<Record<ApcFader, number>>>({});
+  const apcStopsRef = useRef(apcStops);
+  // Which heads the colour pads address, and what is being held down on the desk or the controller.
+  // Like the stops, neither is part of the show.
+  const [apcHeads, setApcHeads] = useState<ApcHeads>('all');
+  const apcHeadsRef = useRef<ApcHeads>('all');
+  const [apcHeld, setApcHeld] = useState<ReadonlySet<ApcHoldId>>(() => new Set());
+  // The levels Clear to dark took to zero, while the blackout it switched on is still on.
+  const [apcCleared, setApcCleared] = useState<readonly ApcFader[] | null>(null);
+  const apcHoldsRef = useRef(new Map<ApcHoldId, { sources: Set<'midi' | 'screen'>; undo?: (state: ShowState) => ShowState }>());
   const spotlightRevoke = useRef<() => void>(() => {});
   const fenceApc = useCallback(() => {
     apcEpoch.current++;
@@ -851,6 +873,18 @@ export const App: React.FC = () => {
   const [cueEditor, setCueEditor] = useState(false);
   const [follow, setFollow] = useState<number | 'held' | null>(null);
   const [screen, setScreen] = useState<ScreenRef>(NO_SCREEN);
+  // A live picture on the LED wall: a shared window or a camera. Only this session holds it; a show never does.
+  const [liveWall, setLiveWall] = useState<LiveWallSource | null>(null);
+  const liveWallStream = useRef<MediaStream | null>(null);
+  const liveWallBefore = useRef<ShowState['led']['visualMode']>('tunnel');
+  const liveWallRef = useRef(liveWall);
+  liveWallRef.current = liveWall;
+  // The cameras this browser can open, by name, and the one picked for the wall. A browser only names its
+  // cameras once one has been allowed, so the picker appears after the first use.
+  const [liveCameras, setLiveCameras] = useState<LiveCamera[]>([]);
+  const [liveCameraId, setLiveCameraId] = useState<string | null>(null);
+  const liveCameraIdRef = useRef(liveCameraId);
+  liveCameraIdRef.current = liveCameraId;
   const [captureVideoPosition, setCaptureVideoPosition] = useState(false);
   const [linkedVersion, setLinkedVersion] = useState(0);
   const assets = useRef(new Map<string, { file: File; url?: string }>());
@@ -2918,6 +2952,148 @@ export const App: React.FC = () => {
     }
   };
 
+  // Lights that follow whatever this computer is playing: another app, a browser tab, a DJ deck.
+  const handleToggleSystemAudio = async () => {
+    if (!capabilitiesRef.current.edit) return;
+    const ae = audioEngineRef.current;
+    if (!ae) return;
+    cancelDemoLoads();
+    const status = ae.getStatus();
+    if (status.source === 'mic' && status.liveInput === 'system') {
+      ae.stopAll();
+      expectedMusic.current = NO_MUSIC;
+      showToast('Computer audio stopped');
+      return;
+    }
+    const desktop = !!window.stageforgeDesktop;
+    const epoch = sessionEpochRef.current;
+    try {
+      // The desktop app has no share dialog for sound, so there it needs a loopback recording device.
+      const generation = await ae.startSystemAudio({ picker: !desktop });
+      if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) {
+        ae.stopSourceGeneration(generation);
+        return;
+      }
+      if (!ae.isSourceGenerationActive(generation)) return;
+      previewRig();
+      showToast('Computer audio on: the lights follow what this computer plays');
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : '';
+      if (name === 'AbortError') return;
+      showToast(name === 'NotFoundError' ? 'No sound was shared. Choose Entire screen or a tab, and switch on “Also share audio”.'
+        : name !== 'NotSupportedError' ? 'Computer audio was not shared.'
+        : desktop ? 'Computer audio in the desktop app needs a loopback device such as Stereo Mix or BlackHole.'
+        : 'Computer audio is not available in this browser. Chrome and Edge can share it.');
+    }
+  };
+
+  // Stop the live picture. `clearLook` also takes the wall back to the pattern it showed before.
+  const stopLiveWall = (clearLook: boolean) => {
+    const stream = liveWallStream.current;
+    if (!stream) return;
+    liveWallStream.current = null;
+    stream.getTracks().forEach(track => track.stop());
+    engineRef.current?.setLiveScreen(null);
+    setLiveWall(null);
+    if (clearLook) {
+      const mode = liveWallBefore.current;
+      setShowState(s => s.led.customMediaUrl === LIVE_WALL_URL
+        ? { ...s, led: { ...s.led, customMediaUrl: null, customMediaType: null, visualMode: mode } } : s);
+    }
+  };
+  const stopLiveWallRef = useRef(stopLiveWall);
+  stopLiveWallRef.current = stopLiveWall;
+  const handleLiveWall = async (source: LiveWallSource | null) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (!source) {
+      stopLiveWall(true);
+      showToast('Live video stopped');
+      return;
+    }
+    const media = navigator.mediaDevices;
+    const epoch = sessionEpochRef.current;
+    let stream: MediaStream;
+    let camera: LiveCamera | null = null;
+    try {
+      // Only the picture is asked for. A shared window never brings its sound along here.
+      if (source === 'window') stream = await media.getDisplayMedia({ video: true, audio: false });
+      else {
+        // The camera picked on this visit, else the one this device used last, else the browser's own choice.
+        const opened = await openLiveCamera(media, liveCameraIdRef.current, loadCameraChoice());
+        stream = opened.stream;
+        camera = opened.camera;
+        setLiveCameras(opened.cameras);
+      }
+    } catch {
+      showToast(window.stageforgeDesktop ? 'Live video on the wall is available in Chrome or Edge, not yet in the desktop app.'
+        : source === 'window' ? 'Nothing was shared, so the wall is unchanged.' : 'No camera could be opened.');
+      return;
+    }
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || !stream.getVideoTracks().length) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stopLiveWall(false);
+    liveWallStream.current = stream;
+    // Ended from the browser's own sharing bar, or the camera was unplugged.
+    stream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (liveWallStream.current === stream) stopLiveWallRef.current(true);
+    }, { once: true });
+    engineRef.current?.setLiveScreen(stream);
+    takeDesk();
+    setCaptureVideoPosition(false);
+    setScreen(NO_SCREEN);
+    setLiveWall(source);
+    if (camera) {
+      liveCameraIdRef.current = camera.id;
+      setLiveCameraId(camera.id);
+      saveCameraChoice(camera.label);
+    }
+    setShowState(s => {
+      if (s.led.customMediaUrl !== LIVE_WALL_URL && s.led.visualMode !== 'custom') liveWallBefore.current = s.led.visualMode;
+      return { ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
+        customMediaUrl: LIVE_WALL_URL, customMediaType: 'video', visualMode: 'custom', enabled: true } };
+    });
+    showToast(source === 'window' ? 'Live video on the wall: only the picture is used, nothing is recorded'
+      : camera ? 'Camera on the wall: ' + camera.label : 'Camera on the wall');
+  };
+  // Pick the camera for the wall: a webcam, a capture card, or a virtual camera. While a camera is up the wall
+  // switches to it at once; otherwise it is the one Live camera opens next. This device remembers it by name.
+  const handleLiveCamera = (id: string) => {
+    const picked = liveCameras.find(item => item.id === id);
+    if (!picked || !capabilitiesRef.current.edit) return;
+    liveCameraIdRef.current = picked.id;
+    setLiveCameraId(picked.id);
+    saveCameraChoice(picked.label);
+    if (liveWallRef.current === 'camera') void handleLiveWall('camera');
+  };
+  // Keep the list current: plugging a camera in, or a virtual camera's app starting, adds it to the picker.
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return;
+    let gone = false;
+    const refresh = () => {
+      media.enumerateDevices().then(devices => {
+        if (gone) return;
+        const list = listedCameras(devices);
+        setLiveCameras(list);
+        setLiveCameraId(id => list.some(item => item.id === id) ? id : rememberedCamera(list, loadCameraChoice())?.id ?? null);
+      }).catch(() => { /* no list: Live camera still opens the browser's own choice */ });
+    };
+    refresh();
+    media.addEventListener?.('devicechange', refresh);
+    return () => {
+      gone = true;
+      media.removeEventListener?.('devicechange', refresh);
+    };
+  }, []);
+  // Other media on the wall, another show, or leaving the page ends the feed: nothing keeps capturing unseen.
+  const liveWallShown = showState.led.customMediaUrl === LIVE_WALL_URL;
+  useEffect(() => {
+    if (!liveWallShown) stopLiveWallRef.current(false);
+  }, [liveWallShown]);
+  useEffect(() => () => stopLiveWallRef.current(false), []);
+
   const handleSaveCue = (cueId: string) => {
     if (!capabilitiesRef.current.edit) return;
     stopLiveOutputBeforeStructuralChange('Cue list changed while live output was active — re-run pre-flight.');
@@ -3667,7 +3843,7 @@ export const App: React.FC = () => {
     if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     openDocument(json, videoBlob && mediaName ? [{ kind: 'video', file: new File([videoBlob], mediaName, { type: 'video/mp4' }) }] : []);
-    if (name === 'deep-house') { apcOpenRef.current = true; setApcOpen(true); }
+    if (name === 'deep-house') { apcOpenRef.current = true; setApcOpen(true); setApcPanel(true); }
   };
   const media = { music: readMusic(), screen: readScreen() };
   const referencedMedia = useMemo(() => referencedFiles(media, cues, timeline.timeline, studioStage),
@@ -3748,26 +3924,127 @@ export const App: React.FC = () => {
 
   const apcRig = useMemo(() => resolveApcRig(rig), [rig]);
   const apcSessionEpoch = sessionEpochRef.current;
-  apcModalRef.current = cinemaMode || !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
+  // Dialogs that can change the show pause the desk. Cinema mode does not: it is how a show is watched while it is played.
+  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
   const apcScope = (epoch: number) => epoch === apcEpoch.current && apcSessionEpoch === sessionEpochRef.current &&
     apcOpenRef.current && capabilitiesRef.current.edit && capabilitiesRef.current.controllers && !viewerModeRef.current &&
     window.top === window.self && !pendingViewerEntriesRef.current && apcDocumentRequest.current === null && !apcModalRef.current &&
     !designerOpenRef.current && rigRef.current === rig && apcRig.eligible &&
     !isWebXrPageInterlocked() && webXrPhaseRef.current !== 'warning' && !webXrBlocksPhysicalOutput(webXrPhaseRef.current) &&
     !engineRef.current?.isWebXrPhysicalOutputInterlocked() && !liveDmxRef.current.hasOutputActivity();
+  // The demo track carries its own tempo map, so the desk cannot retime it.
+  const apcTempoLocked = (action: ApcAction) => !!audioEngineRef.current?.isDemoTrackActive() &&
+    (action.kind === 'fader' ? action.fader === 'tempo'
+      : action.kind === 'command' && (action.command === 'tapTempo' || action.command === 'halfTime' || action.command === 'doubleTime'));
   const apcAvailable = (action: ApcAction, state = showStateRef.current) =>
-    apcActionAvailable(action, apcRig, state, cuesRef.current, {
+    !apcTempoLocked(action) && apcActionAvailable(action, apcRig, state, cuesRef.current, {
       suspended: clockModeRef.current === 'chase' || timeline.isPlaying() || replaying.current,
       motorDrop: liveBumpRef.current.motorDrop, laserClip: !!ildaClip,
     });
-  const dispatchApc = (action: ApcAction, epoch: number) => {
+  const apcSyncHeld = () => setApcHeld(new Set(apcHoldsRef.current.keys()));
+  // A hold ends when the last thing holding it lets go: the controller button, the on-screen button, or both.
+  const apcHoldUp = (id: ApcHoldId, source: 'midi' | 'screen') => {
+    const held = apcHoldsRef.current.get(id);
+    if (!held || !held.sources.delete(source) || held.sources.size) return;
+    apcHoldsRef.current.delete(id);
+    if (id.startsWith('bump:')) setSourceBump('apc', 'local', id.slice(5) as keyof BumpState, false);
+    else if (held.undo) setShowState(held.undo);
+    apcSyncHeld();
+  };
+  const apcHoldDown = (id: ApcHoldId, source: 'midi' | 'screen') => {
+    const held = apcHoldsRef.current.get(id);
+    if (held) { held.sources.add(source); return; }
+    if (id.startsWith('bump:')) {
+      apcHoldsRef.current.set(id, { sources: new Set([source]) });
+      setSourceBump('apc', 'local', id.slice(5) as keyof BumpState, true);
+    } else {
+      const effect = apcHoldEffect(id, showStateRef.current, apcRig, fader => apcAvailable({ kind: 'fader', fader, value: 0 }));
+      if (!effect) return;
+      apcHoldsRef.current.set(id, { sources: new Set([source]), undo: effect.undo });
+      takeDesk();
+      setShowState(effect.apply);
+    }
+    apcSyncHeld();
+  };
+  const apcDropHolds = (source: 'midi' | 'screen') => {
+    for (const id of [...apcHoldsRef.current.keys()]) apcHoldUp(id, source);
+  };
+  const dispatchApc = (action: ApcAction, epoch: number, source: 'midi' | 'screen' = 'midi') => {
+    // Letting go is never refused: whatever a button was holding is always put back.
+    if (action.kind === 'hold' && !action.down) { apcHoldUp(action.id, source); return true; }
     if (!apcScope(epoch) || !apcAvailable(action)) return false;
     if (action.kind === 'blackout') {
-      applyOperatorBlackout(true);
+      // One button, on and off: the blackout is ended from where it was started.
+      applyOperatorBlackout();
+    } else if (action.kind === 'hold') {
+      apcHoldDown(action.id, source);
+    } else if (action.kind === 'heads') {
+      apcHeadsRef.current = action.heads;
+      setApcHeads(action.heads);
+    } else if (action.kind === 'command') {
+      switch (action.command) {
+        case 'play':
+          if (!live.audio.get().playing && navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+            showToast('Click Play once to enable browser audio.');
+          } else handleTogglePlay();
+          break;
+        case 'prevCue': case 'nextCue': case 'firstCue': {
+          // Worked out from the live cue list when the button is pressed, so two quick presses step twice.
+          const list = cuesRef.current;
+          const index = list.findIndex(cue => cue.id === activeCueIdRef.current);
+          const cue = action.command === 'firstCue' ? list[0]
+            : action.command === 'nextCue' ? list[index >= 0 && index + 1 < list.length ? index + 1 : 0]
+            : list[index > 0 ? index - 1 : list.length - 1];
+          if (!cue) return false;
+          triggerCue(cue);
+          break;
+        }
+        case 'prevCamera': case 'nextCamera': {
+          const index = CAMERAS.findIndex(camera => camera.id === activeCamera);
+          handleCamera(CAMERAS[(index + (action.command === 'nextCamera' ? 1 : -1) + CAMERAS.length) % CAMERAS.length].id);
+          break;
+        }
+        case 'tapTempo': handleTapTempo(); break;
+        case 'halfTime': handleHalfTime(); break;
+        case 'doubleTime': handleDoubleTime(); break;
+        case 'autoLd': toggleDirector(); break;
+        case 'clear': {
+          // Everything dark and nothing remembered: whatever was held or stopped is let go of first.
+          apcDropHolds('midi');
+          apcDropHolds('screen');
+          apcStopsRef.current = {};
+          setApcStops({});
+          takeDesk();
+          const usable = (fader: ApcFader, state = showStateRef.current) => apcAvailable({ kind: 'fader', fader, value: 0 }, state);
+          setShowState(state => apcScope(epoch) ? apcClearLook(state, fader => usable(fader, state)) : state);
+          // The levels alone leave the set dressing lit (the neon frame, the scenic lamps), so the stage is
+          // blacked out as well. That blackout ends by itself as soon as one of these levels is brought up.
+          setApcCleared(APC_LEVELS.filter(fader => usable(fader)));
+          applyOperatorBlackout(true);
+          break;
+        }
+      }
+    } else if (action.kind === 'stop') {
+      const level = apcFaderValue(showStateRef.current, action.fader, apcRig);
+      const held = apcStopsRef.current[action.fader];
+      const resume = held !== undefined && level === 0;
+      // A channel that is already out, and was not stopped from here, has nothing to stop.
+      if (!resume && level === 0) return true;
+      const move = { kind: 'fader', fader: action.fader, value: resume ? held : 0 } as const;
+      const next = { ...apcStopsRef.current };
+      if (resume) delete next[action.fader];
+      else next[action.fader] = level;
+      apcStopsRef.current = next;
+      setApcStops(next);
+      takeDesk();
+      setShowState(state => apcScope(epoch) && apcAvailable(move, state) ? applyApcLook(state, move) : state);
     } else if (action.kind === 'cue') {
       const cue = cuesRef.current.find(item => item.id === action.id);
       if (!cue) return false;
       triggerCue(cue);
+    } else if (action.kind === 'fader' && action.fader === 'tempo') {
+      // Tempo also retimes the audio engine and the beat grid, so it goes through the desk's own tempo control.
+      applyDeskBpm(apcTempoBpm(action.value));
     } else {
       if (action.kind === 'fader' && action.fader === 'masterDimmer') {
         previewRig();
@@ -3775,24 +4052,74 @@ export const App: React.FC = () => {
       } else {
         takeDesk();
       }
+      const heads = apcHeadsRef.current;
       // React may commit after an operator or rig transition; validate the live desk again in the updater.
-      setShowState(state => apcScope(epoch) && apcAvailable(action, state) ? applyApcLook(state, action) : state);
+      setShowState(state => apcScope(epoch) && apcAvailable(action, state) ? applyApcLook(state, action, { heads, rig: apcRig }) : state);
     }
     return true;
   };
   const apcRenderEpoch = apcEpoch.current;
   const apcEligible = apcScope(apcRenderEpoch);
-  const apcFeedback = useMemo(() => apcRig.recognized
-    ? [...APC_PADS, ...APC_SCENES].map(pad => apcPadSelected(pad.action, showState, activeCueId) ? pad.selectedLed : pad.led)
-    : [], [apcRig.recognized, showState, activeCueId]);
+  const apcStopped = (fader: ApcFader) => apcStops[fader] !== undefined && apcFaderValue(showState, fader, apcRig) === 0;
+  // A stop ends when its channel comes back by any other route: a cue, a fader, the on-screen slider.
+  useEffect(() => {
+    const ended = (Object.keys(apcStops) as ApcFader[]).filter(fader => apcFaderValue(showState, fader, apcRig) !== 0);
+    if (!ended.length) return;
+    const next = { ...apcStops };
+    for (const fader of ended) delete next[fader];
+    apcStopsRef.current = next;
+    setApcStops(next);
+  }, [apcStops, showState, apcRig]);
+  // A different show starts with nothing stopped or held, and the pads addressing all the heads.
+  useEffect(() => {
+    if (apcHoldsRef.current.size) {
+      apcHoldsRef.current.clear();
+      setApcHeld(new Set());
+      clearSourceBumps('apc');
+    }
+    apcHeadsRef.current = 'all';
+    setApcHeads('all');
+    setApcCleared(null);
+    if (!Object.keys(apcStopsRef.current).length) return;
+    apcStopsRef.current = {};
+    setApcStops({});
+  }, [apcSessionEpoch, clearSourceBumps]);
+  useEffect(() => {
+    if (!apcCleared) return;
+    // Ended by hand: the levels stay at zero, and there is nothing left to lift.
+    if (!operatorBlackout) { setApcCleared(null); return; }
+    if (apcCleared.some(fader => apcFaderValue(showState, fader, apcRig) > 0)) {
+      setApcCleared(null);
+      applyOperatorBlackout(false);
+    }
+  }, [apcCleared, operatorBlackout, showState, apcRig, applyOperatorBlackout]);
+  const apcDesk = useMemo<ApcDeskState>(() => ({ cueId: activeCueId, heads: apcHeads, held: apcHeld, playing: audioDiscrete.playing }),
+    [activeCueId, apcHeads, apcHeld, audioDiscrete.playing]);
+  const apcFeedback = useMemo(() => apcRig.recognized ? [
+    ...APC_PADS.map(pad => apcPadSelected(pad.action, showState, activeCueId, apcHeads) ? pad.selectedLed : pad.led),
+    // The five scene buttons stay red for as long as the blackout is on: Stop All Clips beside them has no light to show it.
+    ...APC_SCENES.map(pad => operatorBlackout ? 5 : apcPadSelected(pad.action, showState, activeCueId) ? pad.selectedLed : pad.led),
+    // The eight Clip Stop lights: lit while that column's fader is held at zero by its button.
+    ...APC_FADERS.slice(0, 8).map(([fader]) => apcStops[fader] !== undefined && apcFaderValue(showState, fader, apcRig) === 0 ? 1 : 0),
+    // Every other button, in desk order.
+    ...APC_BUTTONS.map(button => apcLampValue(button, apcButtonLit(button.action, showState, apcDesk))),
+  ] : [], [apcRig, showState, activeCueId, apcStops, apcHeads, apcDesk, operatorBlackout]);
+  // The sixteen knobs with a light ring on the controller: the row above the faders, then the eight on the right.
+  const apcRings = useMemo(() => apcRig.recognized
+    ? APC_KNOBS.slice(0, 16).map(([knob]) => Math.round(apcFaderValue(showState, knob, apcRig) * 127)) : [],
+  [apcRig, showState]);
   const apcMidi = useApc40({
-    open: apcOpen, eligible: apcEligible, epoch: apcRenderEpoch, feedback: apcFeedback, current: apcScope,
+    open: apcOpen, eligible: apcEligible, epoch: apcRenderEpoch, feedback: apcFeedback, rings: apcRings, current: apcScope,
     read: fader => apcScope(apcEpoch.current) && apcAvailable({ kind: 'fader', fader, value: 0 })
       ? apcFaderValue(showStateRef.current, fader, apcRig) : null,
     send: dispatchApc,
   });
   apcInvalidate.current = apcMidi.invalidate;
   apcRearm.current = apcMidi.rearm;
+  // A controller that goes away lets go of everything it was holding down.
+  const apcDropHoldsRef = useRef(apcDropHolds);
+  apcDropHoldsRef.current = apcDropHolds;
+  useEffect(() => { if (!apcMidi.connected) apcDropHoldsRef.current('midi'); }, [apcMidi.connected]);
   useEffect(() => { apcRearm.current(); }, [activeCueId, showControl.clockMode, timeline.mode]);
 
   const controller = useShowGamepad({
@@ -4326,16 +4653,18 @@ export const App: React.FC = () => {
       {/* Full-Viewport HQ 3D WebGL2 Canvas */}
       <div ref={viewportRef} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing" />
       <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
-      {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen}
-        look={showState} rig={apcRig} cueId={activeCueId} midi={apcMidi}
+      {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen && apcPanel}
+        look={showState} rig={apcRig} cueId={activeCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
+        blackout={operatorBlackout}
         spotlight={<PreviewSpotlight engineRef={engineRef} stageRef={viewportRef} revokeRef={spotlightRevoke}
           rig={rig} allowed={apcEligible && !webglContextLost} current={() => apcScope(apcRenderEpoch)} />}
         available={action => apcEligible && apcAvailable(action)}
-        send={action => { if (dispatchApc(action, apcRenderEpoch)) apcMidi.rearm(); }}
+        send={action => { if (dispatchApc(action, apcRenderEpoch, 'screen')) apcMidi.rearm(); }}
         toggle={() => {
-          apcOpenRef.current = !apcOpenRef.current;
-          setApcOpen(apcOpenRef.current);
-          if (!apcOpenRef.current) fenceApc();
+          // The first press brings the desk into use. After that the button only shows or hides its panel.
+          if (!apcOpenRef.current) { apcOpenRef.current = true; setApcOpen(true); setApcPanel(true); return; }
+          if (apcPanel) spotlightRevoke.current();
+          setApcPanel(!apcPanel);
         }} />}
 
       {viewerMode ? (
@@ -4438,6 +4767,7 @@ export const App: React.FC = () => {
         onShowFiles={() => setFilesOpen(true)}
         onUploadAudio={handleUploadAudio}
         onToggleMic={handleToggleMic}
+        onToggleSystemAudio={() => { void handleToggleSystemAudio(); }}
         onVolumeChange={(v) => {
           setVolume(v);
           audioEngineRef.current?.setVolume(v);
@@ -4927,7 +5257,9 @@ export const App: React.FC = () => {
             setShowState(s => ({ ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
               customMediaUrl: asset.url!, customMediaType: kind, visualMode: 'custom', enabled: true } }));
           }}
-          screenName={media.screen.name} videoPlaying={media.screen.playing}
+          liveVideo={liveWall} onLiveVideo={source => { void handleLiveWall(source); }}
+          liveCameras={liveCameras} liveCameraId={liveCameraId} onLiveCamera={handleLiveCamera}
+          screenName={liveWall ? 'Live video' : media.screen.name} videoPlaying={media.screen.playing}
           captureVideoPosition={captureVideoPosition} onCaptureVideoPosition={setCaptureVideoPosition}
           onToggleVideo={() => {
             if (!capabilitiesRef.current.edit) return;

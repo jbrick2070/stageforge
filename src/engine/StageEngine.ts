@@ -1,3 +1,4 @@
+import { LIVE_WALL_URL } from '../data/liveWall';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -64,7 +65,7 @@ import {
   type CrowdPlacementBinding,
   type VenueRoom,
 } from './geometryBuilders';
-import { crowdModel, type CrowdResourceAdmission } from '../data/crowdModels';
+import { crowdModel, crowdResourceAdmission, type CrowdResourceAdmission } from '../data/crowdModels';
 import { FixtureModelCache, type FixtureMotion } from './fixtureModels';
 import { detectRenderTier, maxPixelRatioForTier, type RenderTier } from './hardwareMaterials';
 import { FocusMark, PAN_LIMIT, TILT_LIMIT, aimAngles, aimTiltOnly, axisDmx, focusMarks, focusPoint, reachablePan } from './focusAim';
@@ -85,7 +86,7 @@ import { floorUnitX, hungUnits, mountSlotIndex, resolvedPatchSnapshot } from '..
 import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { NativeStage } from '../data/showFile';
-import { resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
+import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
 import { ledPlacement, monitorPositions, type LedSurface } from '../data/stageEquipment';
@@ -524,6 +525,8 @@ export class StageEngine {
   private customTex: THREE.Texture | null = null;
   private missingScreenTex: THREE.CanvasTexture | null = null;
   private customVideoEl: HTMLVideoElement | null = null;
+  /** The live picture for the main wall, shown while the look's custom media is the live marker. */
+  private liveScreen: MediaStream | null = null;
   private screenWantsPlay = true;
   private screenRunning = false;
   private pendingScreenOffset?: number;
@@ -2909,6 +2912,16 @@ export class StageEngine {
     this.textTex.needsUpdate = true;
   }
 
+  /**
+   * Hand over, or take away, the live picture for the main LED wall. The stream belongs to the caller,
+   * who stops it; the wall only shows it.
+   */
+  public setLiveScreen(stream: MediaStream | null) {
+    if (stream === this.liveScreen) return;
+    this.liveScreen = stream;
+    if (this.lastCustomUrl === LIVE_WALL_URL) this.updateCustomLedMedia(LIVE_WALL_URL, 'video');
+  }
+
   public setMissingScreen(name: string | null) {
     if ((this.missingScreenTex?.name ?? null) === name) return;
     this.missingScreenTex?.dispose();
@@ -3002,6 +3015,7 @@ export class StageEngine {
     this.videoPlayRequest = undefined;
     if (this.customVideoEl) {
       this.customVideoEl.pause();
+      this.customVideoEl.srcObject = null;
       this.customVideoEl.removeAttribute('src');
       this.customVideoEl.load();
       this.customVideoEl = null;
@@ -3021,6 +3035,9 @@ export class StageEngine {
     };
 
     if (type === 'video') {
+      // A live picture has no file behind it. Until a feed is handed over the wall has nothing to show.
+      const live = url === LIVE_WALL_URL;
+      if (live && !this.liveScreen) return;
       const video = document.createElement('video');
       this.customVideoEl = video;
       video.preload = 'auto';
@@ -3032,7 +3049,12 @@ export class StageEngine {
       video.addEventListener('loadedmetadata', () => {
         if (generation === this.mediaGeneration) this.syncScreenPlayback();
       }, { once: true });
-      video.src = url;
+      if (live) {
+        video.loop = false;
+        video.srcObject = this.liveScreen;
+      } else {
+        video.src = url;
+      }
       const vTex = new THREE.VideoTexture(video);
       vTex.colorSpace = THREE.SRGBColorSpace;
       this.customTex = vTex;
@@ -3198,9 +3220,26 @@ export class StageEngine {
     };
   }
 
+  /**
+   * The character audience for a stage without a crowd layout, or nothing when the plain figures should
+   * be drawn instead: an empty house, or a crowd that would not pass the headroom check an authored one has to.
+   */
+  private defaultAudience(rig: RigConfig) {
+    try {
+      const layout = defaultAudienceCrowd(rig);
+      if (!layout) return undefined;
+      const resolved = resolveCrowdLayout(rig, layout);
+      return crowdResourceAdmission(resolved.placements, this.renderTier).admitted ? resolved : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
     // Resolve and validate every authored placement before releasing or allocating Three resources.
-    const resolvedCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : undefined;
+    // A stage with no crowd of its own gets the character audience. That one is only drawn: `crowd`, the
+    // diagnostics' "authored" and everything that is saved stay as they were.
+    const resolvedCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : this.defaultAudience(sourceRig);
     this.lastRebuildSource = sourceRig;
     this.lastRebuildStage = stage;
     this.lastRebuildCrowd = crowd;
@@ -5902,6 +5941,7 @@ export class StageEngine {
     if (this.customTex) this.customTex.dispose();
     if (this.customVideoEl) {
       this.customVideoEl.pause();
+      this.customVideoEl.srcObject = null;
       this.customVideoEl.removeAttribute('src');
       this.customVideoEl.load();
     }

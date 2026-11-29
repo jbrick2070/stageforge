@@ -11,16 +11,19 @@ const compiler = await createServer({
 after(() => compiler.close());
 const { parseShowFile, makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const {
-  APC_CUE_IDS, APC_FADERS, APC_LIFT_ID, APC_PADS, APC_ROWS, APC_SCENES,
-  apcActionAvailable, apcFaderValue, apcPadSelected, applyApcLook, resolveApcRig,
+  APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_LIFT_ID, APC_PADS, APC_ROWS, APC_SCENES, APC_STOPS,
+  apcActionAvailable, apcButtonLit, apcClearLook, apcDark, apcFaderValue, apcHoldEffect, apcLampValue, apcPadSelected, applyApcLook,
+  resolveApcRig,
 } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
 const {
-  APC_INQUIRY, APC_MODE, ApcMidiSession, advanceApcPickup, apcLedMessage,
-  decodeApcMidi, isApcIdentity, isApcIntroduction, selectApcPair,
+  APC_BLIP_MS, APC_CONNECT_SETUP, APC_IDENTIFY_MS, APC_INQUIRY, APC_LED_COUNT, APC_MODE, APC_READY, CONTROLLER_READY, ApcMidiSession, advanceApcPickup,
+  apcLedMessage, decodeApcMidi, isApcControlDump, isApcIdentity, isApcIntroduction, selectMidiPair,
 } = await compiler.ssrLoadModule('/src/input/apc40Midi.ts');
 const bundled = await readFile(new URL('../public/examples/deep-house.stageforge.show.json', import.meta.url), 'utf8');
 const identity = [0xf0, 0x7e, 0, 6, 2, 0x47, 0x29, 0, 0x19, ...Array(25).fill(0), 0xf7];
 const introduced = [0xf0, 0x47, 0x7f, 0x29, 0x61, 0, 4, ...Array(9).fill(0), 0xf7];
+// A physical APC40 mkII's answer to the mode message, captured 2026-11-28: fader positions, not SysEx.
+const faderReport = [[0xb0, 7, 0], ...[1, 2, 3, 4, 5, 6, 7].map(channel => [0xb0 + channel, 7, 127]), [0xb0, 14, 127], [0xb0, 15, 0]];
 const active = { suspended: false, motorDrop: false, laserClip: false };
 
 test('APC40 authoring round trips the complete U3 rehearsal and rejects a mixed, conflicting or arbitrary rig', () => {
@@ -29,6 +32,9 @@ test('APC40 authoring round trips the complete U3 rehearsal and rejects a mixed,
   assert.equal(APC_FADERS.length, 9);
   assert.deepEqual(show.cues.map(cue => cue.id), APC_CUE_IDS);
   assert.deepEqual(APC_SCENES.map(scene => scene.name), ['Intro', 'Groove', 'Build', 'Peak', 'Close']);
+  // Every pad rests one step dimmer than the shade it shows when selected (white: grey, then white).
+  assert.equal(APC_PADS.every(pad => pad.led === (pad.selectedLed === 3 ? 2 : pad.selectedLed + 1)), true);
+  assert.deepEqual(APC_ROWS[0].pads.map(pad => pad.selectedLed), [5, 9, 13, 21, 37, 41, 49, 3]);
   const rig = resolveApcRig(show.rig);
   assert.equal(rig.eligible, true);
   assert.equal(rig.rgb, true);
@@ -137,8 +143,12 @@ test('APC40 selected-port handshake is ordered, scoped and deduped and sends onl
   const input = fakePort('A', calls);
   const output = fakePort('out-A', calls);
   const other = fakePort('B', calls);
-  assert.equal(selectApcPair([input, other], [output], 'A', 'out-A'), null);
-  assert.deepEqual(selectApcPair([input], [output], 'A', 'out-A'), { input, output });
+  // A second device with the same name never blocks the ports the user picked, and the output is optional.
+  assert.deepEqual(selectMidiPair([input, other], [output], 'A', 'out-A'), { input, output });
+  assert.deepEqual(selectMidiPair([input], [output], 'A', ''), { input, output: null });
+  assert.equal(selectMidiPair([input], [output], 'missing', 'out-A'), null);
+  assert.equal(selectMidiPair([input], [output], 'A', 'missing'), null);
+  assert.equal(selectMidiPair([Object.assign(fakePort('gone', []), { state: 'disconnected' })], [output], 'gone', ''), null);
   let liveEpoch = 1;
   let software = 0.5;
   let mirrorLag = false;
@@ -163,14 +173,18 @@ test('APC40 selected-port handshake is ordered, scoped and deduped and sends onl
   input.emit([0x90, 32, 127]);
   assert.equal(actions.length, 0);
   input.emit(introduced);
+  // Every button light is switched off and each knob ring given its style first, in the same turn; pad lights follow.
+  assert.deepEqual(calls.slice(4).map(([, , bytes]) => bytes), APC_CONNECT_SETUP);
+  // 8 Clip Stop lights, the 56 other buttons that have a light, and 16 knob rings.
+  assert.equal(APC_CONNECT_SETUP.length, 80);
   await wait(45);
-  assert.equal(calls.length, 49);
+  assert.equal(calls.length, 129);
   const change = Array(45).fill(37).with(0, 4);
   session.setFeedback(change);
   session.setFeedback(change);
   await wait(45);
   assert.deepEqual(calls.at(-1), ['send', 'out-A', [0x90, 32, 4]]);
-  assert.equal(calls.length, 50);
+  assert.equal(calls.length, 130);
   input.emit([0x90, 32, 127]);
   input.emit([0x90, 32, 127]);
   input.emit([0x90, 32, 0]);
@@ -200,7 +214,7 @@ test('APC40 selected-port handshake is ordered, scoped and deduped and sends onl
   input.emit([0x90, 0x51, 127]);
   await wait(45);
   assert.equal(actions.length, 8);
-  assert.equal(calls.filter(([type]) => type === 'send').length, 48);
+  assert.equal(calls.filter(([type]) => type === 'send').length, 128);
   assert.deepEqual(calls.slice(-2), [['close', 'A'], ['close', 'out-A']]);
 });
 
@@ -227,4 +241,391 @@ test('APC40 canceled async opens are drained before a same-port rebind while bor
   await turn();
   assert.deepEqual(calls.at(-1), ['close', 'A']);
   assert.equal(calls.some(([type, id]) => type === 'close' && id === output.id), false);
+});
+
+function deskSession(t, software = {}) {
+  const calls = [], statuses = [], actions = [], seen = [];
+  const session = new ApcMidiSession({
+    current: () => true, read: fader => software[fader] ?? 0.5,
+    status: (message, state) => statuses.push([message, state]),
+    monitor: (bytes, mapped) => seen.push([Array.from(bytes), mapped]),
+    send(action) { actions.push(action); if (action.kind === 'fader') software[action.fader] = action.value; return true; },
+  });
+  t.after(() => session.disconnect());
+  const sends = () => calls.filter(([type]) => type === 'send');
+  return { calls, statuses, actions, seen, session, sends, input: fakePort('A', calls), output: fakePort('out-A', calls) };
+}
+
+test('a physical APC40 mkII finishes the handshake with its fader report, which seeds pickup and never moves the desk', async t => {
+  assert.equal(faderReport.every(isApcControlDump), true);
+  for (const other of [[0x90, 32, 127], [0xb0, 16, 5], [0xf8], introduced]) assert.equal(isApcControlDump(other), false);
+  // Fader 1 already sits where the desk is; fader 2 (wash) is above it.
+  const { calls, statuses, actions, session, sends, input, output } = deskSession(t, { beamIntensity: 0, washIntensity: 0.5 });
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, output, 1);
+  await turn();
+  input.emit(identity);
+  assert.deepEqual(calls.at(-1), ['send', 'out-A', APC_MODE]);
+  for (const message of faderReport) input.emit(message);
+  assert.deepEqual(statuses.at(-1), [APC_READY, 'ready']);
+  assert.equal(actions.length, 0, 'the report says where the faders are; it is not a hand moving them');
+  await wait(200);
+  assert.equal(sends().length, 127, 'identity inquiry, mode, the 80 connect messages, then 45 pad and scene lights');
+  input.emit([0xb1, 7, 100]);
+  assert.equal(actions.length, 0, 'a fader above the desk value has to cross it first');
+  input.emit([0xb1, 7, 50]);
+  assert.deepEqual(actions.at(-1), { kind: 'fader', fader: 'washIntensity', value: 50 / 127 });
+  input.emit([0xb0, 7, 30]);
+  assert.deepEqual(actions.at(-1), { kind: 'fader', fader: 'beamIntensity', value: 30 / 127 }, 'a fader already at the desk value takes over at once');
+  input.emit([0x90, 32, 127]);
+  assert.deepEqual(actions.at(-1), APC_ROWS[0].pads[0].action);
+});
+
+test('another controller that never identifies is accepted, plays the desk and is never sent lights or a mode message', async t => {
+  const { statuses, actions, seen, session, sends, calls, input, output } = deskSession(t);
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, output, 1);
+  await turn();
+  assert.equal(statuses.at(-1)[1], 'connecting');
+  input.emit([0x90, 32, 127]);
+  input.emit([0x90, 32, 0]);
+  assert.equal(actions.length, 0, 'nothing is acted on while the device is still being identified');
+  await wait(APC_IDENTIFY_MS + 80);
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  input.emit([0x90, 32, 127]);
+  assert.deepEqual(actions, [APC_ROWS[0].pads[0].action]);
+  input.emit([0x90, 110, 127]);
+  assert.deepEqual(seen.slice(-2), [[[0x90, 32, 127], true], [[0x90, 110, 127], false]]);
+  input.emit([0x90, 0x51, 127]);
+  assert.deepEqual(actions.at(-1), { kind: 'blackout' });
+  session.setFeedback(Array(45).fill(4));
+  await wait(APC_BLIP_MS + 80);
+  assert.deepEqual(sends(), [['send', 'out-A', APC_INQUIRY]], 'no lights, no flash and no mode message for an unidentified device');
+  // An APC40 mkII that was slow to answer is still recognised afterwards.
+  input.emit(identity);
+  assert.deepEqual(calls.at(-1), ['send', 'out-A', APC_MODE]);
+  input.emit(introduced);
+  assert.deepEqual(statuses.at(-1), [APC_READY, 'ready']);
+  await wait(45);
+  assert.equal(sends().length, 127);
+});
+
+test('a controller with no output, or without SysEx, connects at once and nothing is ever sent to it', async t => {
+  const { statuses, actions, session, sends, calls, input, output } = deskSession(t);
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, null, 1);
+  await turn();
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  assert.deepEqual(calls, [['open', 'A']]);
+  input.emit([0xb0, 7, 64]);
+  assert.deepEqual(actions, [{ kind: 'fader', fader: 'beamIntensity', value: 64 / 127 }]);
+  session.disconnect();
+  await turn();
+  session.connect(input, output, 2, { sysex: false });
+  await turn();
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  input.emit(identity);
+  input.emit([0x90, 0x51, 127]);
+  await wait(APC_BLIP_MS + 80);
+  assert.deepEqual(sends(), [], 'without SysEx the device cannot be identified, so it is never written to');
+  assert.deepEqual(actions.at(-1), { kind: 'blackout' });
+});
+
+test('Stop All Clips flashes the APC40 mkII scene buttons amber and then restores their colours', async t => {
+  const { actions, session, sends, input, output } = deskSession(t);
+  session.setFeedback(Array(45).fill(37));
+  session.connect(input, output, 1);
+  await turn();
+  input.emit(identity);
+  input.emit(introduced);
+  await wait(45);
+  assert.equal(sends().length, 127);
+  input.emit([0x90, 0x51, 127]);
+  assert.deepEqual(actions, [{ kind: 'blackout' }]);
+  assert.deepEqual(sends().slice(127).map(([, , bytes]) => bytes), [0x52, 0x53, 0x54, 0x55, 0x56].map(note => [0x90, note, 9]));
+  // A pad lit during the flash waits for it to finish.
+  session.setFeedback(Array(45).fill(37).with(0, 4));
+  await wait(45);
+  assert.equal(sends().length, 132);
+  await wait(APC_BLIP_MS + 60);
+  assert.deepEqual(sends().slice(132).map(([, , bytes]) => bytes),
+    [[0x90, 32, 4], ...[0x52, 0x53, 0x54, 0x55, 0x56].map(note => [0x90, note, 37])]);
+});
+
+test('Clip Stop buttons stop the channel in their column and light while it is stopped', async t => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  // Every column has one: a stop for the five levels, and the low end of the fader for the other three.
+  assert.deepEqual(APC_STOPS.map(([fader]) => fader), APC_FADERS.slice(0, 8).map(([fader]) => fader));
+  // Clip Stop is one note on each track's own channel.
+  assert.deepEqual(decodeApcMidi([0x90, 0x34, 127]).action, { kind: 'stop', fader: 'beamIntensity' });
+  assert.deepEqual(decodeApcMidi([0x94, 0x34, 127]).action, { kind: 'stop', fader: 'haze' });
+  assert.deepEqual(decodeApcMidi([0x95, 0x34, 127]).action, { kind: 'stop', fader: 'lift' });
+  assert.notEqual(decodeApcMidi([0x90, 0x34, 127]).key, decodeApcMidi([0x91, 0x34, 127]).key);
+  assert.equal(decodeApcMidi([0x98, 0x34, 127]), null);
+  // Pads, scenes and Clip Stops, then every other button. Stop All Clips has no light.
+  assert.equal(APC_LED_COUNT, 53 + APC_BUTTONS.length);
+  assert.equal(apcLedMessage(APC_LED_COUNT, 1), null);
+  assert.deepEqual(apcLedMessage(45, 1), [0x90, 0x34, 1]);
+  assert.deepEqual(apcLedMessage(49, 1), [0x94, 0x34, 1]);
+  // A stop is available exactly when its fader is, and only for a column that has one.
+  const stop = fader => ({ kind: 'stop', fader });
+  assert.equal(apcActionAvailable(stop('laser'), rig, show.look, show.cues, active), true);
+  assert.equal(apcActionAvailable(stop('laser'), rig, show.look, show.cues, { ...active, laserClip: true }), false);
+  assert.equal(apcActionAvailable(stop('beamIntensity'), rig, show.look, show.cues, { ...active, suspended: true }), false);
+  assert.equal(apcActionAvailable(stop('lift'), rig, show.look, show.cues, active), true);
+  assert.equal(apcActionAvailable(stop('lift'), rig, show.look, show.cues, { ...active, motorDrop: true }), false);
+  assert.equal(apcActionAvailable(stop('masterDimmer'), rig, show.look, show.cues, active), false, 'the master has no Clip Stop');
+
+  const { actions, session, sends, input, output } = deskSession(t);
+  const idle = [...Array(45).fill(37), ...Array(8).fill(0)];
+  session.setFeedback(idle);
+  session.connect(input, output, 1);
+  await turn();
+  input.emit(identity);
+  input.emit(introduced);
+  await wait(45);
+  assert.equal(sends().length, 127, 'Clip Stop lights go dark with the other track lights and are not sent again');
+  input.emit([0x92, 0x34, 127]);
+  input.emit([0x92, 0x34, 127]);
+  assert.deepEqual(actions, [{ kind: 'stop', fader: 'laser' }], 'a held button acts once');
+  input.emit([0x82, 0x34, 0]);
+  session.setFeedback(idle.with(47, 1));
+  await wait(45);
+  assert.deepEqual(sends().slice(127).map(([, , bytes]) => bytes), [[0x92, 0x34, 1]]);
+  session.setFeedback(idle);
+  await wait(45);
+  assert.deepEqual(sends().at(-1)[2], [0x92, 0x34, 0]);
+  input.emit([0x92, 0x34, 127]);
+  assert.equal(actions.length, 2, 'released, so the next press acts again');
+});
+
+test('a session reads the selected controller preset, and while one is being taught the controller plays nothing', async t => {
+  const { CONTROLS, assignBinding, compilePreset, makePreset } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const { statuses, actions, seen, session, sends, input } = deskSession(t);
+  session.connect(input, null, 1);
+  await turn();
+  assert.deepEqual(statuses.at(-1), [CONTROLLER_READY, 'ready']);
+  const preset = assignBinding(makePreset('preset-a', 'Grid'), CONTROLS[0].id, { kind: 'note', number: 60, channel: 9 });
+  session.setDecoder(compilePreset(preset));
+  input.emit([0x90, 32, 127]);
+  assert.equal(actions.length, 0, 'the APC40 mkII number is not in this preset');
+  input.emit([0x99, 60, 100]);
+  assert.deepEqual(actions, [APC_ROWS[0].pads[0].action]);
+  input.emit([0x89, 60, 0]);
+  const taught = [];
+  session.setLearn(bytes => taught.push(Array.from(bytes)));
+  input.emit([0x99, 60, 100]);
+  input.emit([0xb2, 20, 64]);
+  assert.equal(actions.length, 1, 'nothing reaches the show while a preset is being taught');
+  assert.deepEqual(taught, [[0x99, 60, 100], [0xb2, 20, 64]]);
+  assert.deepEqual(seen.at(-1), [[0xb2, 20, 64], false]);
+  session.setLearn(null);
+  input.emit([0x89, 60, 0]);
+  input.emit([0x99, 60, 100]);
+  assert.equal(actions.length, 2);
+  session.setDecoder(decodeApcMidi);
+  input.emit([0x90, 33, 127]);
+  assert.deepEqual(actions.at(-1), APC_ROWS[0].pads[1].action, 'back on the built-in map');
+  assert.deepEqual(sends(), []);
+});
+
+test('every other APC40 mkII button and knob has a job, a light where it has one, and a place in the preset', async () => {
+  const { CONTROLS } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  assert.equal(APC_BUTTONS.length, 65);
+  assert.equal(new Set(APC_BUTTONS.map(button => button.id)).size, 65);
+  assert.equal(APC_KNOBS.length, 18);
+  // 40 pads, 5 scenes, blackout, 8 Clip Stops, 9 faders, 65 other buttons, 18 knobs and the second tempo knob.
+  assert.equal(CONTROLS.length, 147);
+  // Note numbers and channels as printed in Akai's protocol document, pages 30 to 33.
+  const at = id => { const { note, channel, lamp } = APC_BUTTONS.find(button => button.id === id); return [note, channel, lamp]; };
+  assert.deepEqual(at('flash:wall'), [0x33, 3, 'mono']);
+  assert.deepEqual(at('do:clear'), [0x50, null, 'mono']);
+  assert.deepEqual(at('solo:laser'), [0x31, 2, 'mono']);
+  assert.deepEqual(at('hold:prism'), [0x31, 7, 'mono']);
+  assert.deepEqual(at('move:circle'), [0x32, 2, 'mono']);
+  assert.deepEqual(at('laser:tunnel'), [0x30, 1, 'mono']);
+  assert.deepEqual(at('split:rainbow'), [0x42, 3, 'yellow']);
+  assert.deepEqual(at('truss:manual'), [0x42, 4, 'orange']);
+  assert.deepEqual(['bump:blinder', 'truss:breathe', 'heads:all', 'heads:wash', 'toggle:beatSync', 'do:play', 'wall:strobe_bars', 'do:autoLd',
+    'do:tapTempo', 'do:halfTime', 'do:doubleTime', 'do:prevCamera', 'do:nextCamera', 'do:nextCue', 'do:prevCue', 'hold:all', 'do:firstCue']
+    .map(id => at(id)[0]), [0x3a, 0x41, 0x57, 0x59, 0x5a, 0x5b, 0x5d, 0x66, 0x63, 0x64, 0x65, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x67]);
+  assert.deepEqual(decodeApcMidi([0x93, 0x33, 127]).action, { kind: 'hold', id: 'flash:wall', down: true });
+  assert.deepEqual(decodeApcMidi([0x90, 0x3b, 127]).action, { kind: 'hold', id: 'bump:strobe', down: true });
+  assert.deepEqual(decodeApcMidi([0x97, 0x32, 127]).action, { kind: 'movement', mode: 'crowd_scan' });
+  // Track knobs are controls 0x30 to 0x37, device knobs 0x10 to 0x17, and the crossfader 0x0F.
+  assert.deepEqual(decodeApcMidi([0xb0, 0x30, 127]), { kind: 'continuous', fader: 'beamSpread', value: 1 });
+  assert.deepEqual(decodeApcMidi([0xb0, 0x35, 0]), { kind: 'continuous', fader: 'liftTilt', value: 0 });
+  assert.deepEqual(decodeApcMidi([0xb0, 0x15, 0]), { kind: 'continuous', fader: 'trussSpeed', value: 0 });
+  assert.deepEqual(decodeApcMidi([0xb0, 0x0f, 127]), { kind: 'continuous', fader: 'glow', value: 1 });
+  // The Tempo and Cue Level knobs are endless: 1 to 63 is that many clicks up, 127 down to 64 is clicks down.
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, a + ' is not ' + b);
+  const up = decodeApcMidi([0xb0, 0x0d, 2]);
+  assert.deepEqual([up.kind, up.fader], ['relative', 'tempo']);
+  near(up.delta, 2 / 110);
+  near(decodeApcMidi([0xb0, 0x0d, 127]).delta, -1 / 110);
+  near(decodeApcMidi([0xb0, 0x0d, 64]).delta, -64 / 110);
+  near(decodeApcMidi([0xb0, 0x2f, 1]).delta, 0.1 / 110);
+  assert.equal(decodeApcMidi([0xb0, 0x0d, 0]), null);
+  // Lights: one message per button, on that button's own note and channel; some buttons have none.
+  const light = id => 53 + APC_BUTTONS.findIndex(button => button.id === id);
+  assert.deepEqual(apcLedMessage(light('flash:wall'), 1), [0x93, 0x33, 1]);
+  assert.deepEqual(apcLedMessage(light('truss:low'), 2), [0x96, 0x42, 2]);
+  assert.deepEqual(apcLedMessage(light('do:play'), 1), [0x90, 0x5b, 1]);
+  assert.equal(apcLedMessage(light('do:tapTempo'), 1), null);
+  // Knob rings: a bar for a level, a bar from the centre for the two tilts.
+  assert.deepEqual(APC_CONNECT_SETUP.slice(-16), [
+    ...[2, 2, 3, 2, 2, 3, 2, 2].map((style, index) => [0xb0, 0x38 + index, style]),
+    ...Array.from({ length: 8 }, (_, index) => [0xb0, 0x18 + index, 2]),
+  ]);
+});
+
+test('knobs, the heads the pads address and the new looks each change only their own part of the show', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const look = show.look;
+  const knob = (state, fader, value) => applyApcLook(state, { kind: 'fader', fader, value }, { rig });
+  // Every knob reads back what it was set to, on the desk's 0 to 1 scale.
+  for (const [name] of APC_KNOBS) for (const value of [0, 0.25, 0.5, 1]) {
+    assert.ok(Math.abs(apcFaderValue(knob(look, name, value), name, rig) - value) < 1e-9, name + ' at ' + value);
+  }
+  // A group knob moves its own heads; the Movement speed fader then takes both together.
+  const fast = knob(look, 'beamSpeed', 0.9);
+  assert.equal(apcFaderValue(fast, 'beamSpeed', rig), 0.9);
+  assert.equal(apcFaderValue(fast, 'washSpeed', rig), apcFaderValue(look, 'washSpeed', rig));
+  const together = knob(fast, 'movementSpeed', 0.2);
+  assert.deepEqual([apcFaderValue(together, 'beamSpeed', rig), apcFaderValue(together, 'washSpeed', rig)], [0.2, 0.2]);
+  assert.equal(knob(look, 'laserTilt', 0).laser.tilt, -1);
+  assert.equal(knob(look, 'glow', 1).bloomStrength, 2);
+  assert.deepEqual([knob(look, 'tempo', 0).bpm, knob(look, 'tempo', 1).bpm], [70, 180]);
+  assert.deepEqual(knob(look, 'liftTilt', 1).motors.podTargets[APC_LIFT_ID], { height: look.motors.podTargets[APC_LIFT_ID].height, tilt: 1 });
+  // Laser, wall and lift knobs follow the same rules as their faders.
+  const can = (action, state = look, options = active, on = rig) => apcActionAvailable(action, on, state, show.cues, options);
+  assert.equal(can({ kind: 'fader', fader: 'laserRotation', value: 0 }), true);
+  assert.equal(can({ kind: 'fader', fader: 'laserRotation', value: 0 }, look, { ...active, laserClip: true }), false);
+  assert.equal(can({ kind: 'laserPattern', pattern: 'tunnel' }, look, active, { ...rig, rgb: false }), false);
+  assert.equal(can({ kind: 'fader', fader: 'liftTilt', value: 0 }, { ...look, motors: { ...look.motors, mode: 'high' } }), false);
+  assert.equal(can({ kind: 'truss', mode: 'wave' }, look, { ...active, motorDrop: true }), false);
+  assert.equal(can({ kind: 'hold', id: 'flash:laser', down: true }, look, { ...active, laserClip: true }), false);
+  // Playback owns the desk: every new button is refused, but letting go of one never is.
+  for (const button of APC_BUTTONS) assert.equal(can(button.action, look, { ...active, suspended: true }), false, button.id);
+  assert.equal(can({ kind: 'hold', id: 'flash:laser', down: false }, look, { ...active, suspended: true }), true);
+  // With the pads addressing one group, a colour or a movement look goes to that group alone.
+  const red = APC_ROWS[0].pads[0].action;
+  const beamsRed = applyApcLook(look, red, { heads: 'beam' });
+  assert.deepEqual(['beam', 'wash', 'all'].map(heads => apcPadSelected(red, beamsRed, null, heads)), [true, false, false]);
+  assert.equal(apcPadSelected(red, applyApcLook(beamsRed, red), null), true);
+  const eight = { kind: 'movement', mode: 'figure8' };
+  const washEight = applyApcLook(look, eight, { heads: 'wash' });
+  assert.deepEqual(['beam', 'wash'].map(heads => apcPadSelected(eight, washEight, null, heads)), [false, true]);
+  assert.equal(applyApcLook(look, { kind: 'laserPattern', pattern: 'matrix' }).laser.pattern, 'matrix');
+  assert.equal(applyApcLook(look, { kind: 'truss', mode: 'breathe' }).motors.mode, 'breathe');
+  assert.equal(applyApcLook(look, { kind: 'toggle', what: 'prism' }).goboPrism, !look.goboPrism);
+  assert.equal(applyApcLook(look, { kind: 'toggle', what: 'beatSync' }).audioReactive, !look.audioReactive);
+  assert.equal(apcPadSelected({ kind: 'split', mode: 'rainbow' }, applyApcLook(look, { kind: 'split', mode: 'rainbow' }), null), true);
+  // What shows as on, and the light value it takes: 1, or 2 for the orange of an A/B button.
+  const button = id => APC_BUTTONS.find(item => item.id === id);
+  const desk = { cueId: null, heads: 'beam', held: new Set(['flash:wall']), playing: true };
+  assert.deepEqual(['flash:wall', 'flash:laser', 'heads:beam', 'heads:all', 'do:play', 'do:nextCue', 'truss:manual']
+    .map(id => apcButtonLit(button(id).action, look, desk)), [true, false, true, false, true, false, look.motors.mode === 'manual']);
+  assert.deepEqual([apcLampValue(button('truss:manual'), true), apcLampValue(button('split:solid'), true), apcLampValue(button('split:solid'), false)], [2, 1, 0]);
+});
+
+test('a held button changes the look only while it is held, and leaves alone whatever was moved meanwhile', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const look = { ...show.look, goboPrism: false };
+  const level = (state, fader) => apcFaderValue(state, fader, rig);
+  const every = () => true;
+  const flash = apcHoldEffect('flash:wall', look, rig, every);
+  const flashed = flash.apply(look);
+  assert.equal(level(flashed, 'wall'), 1);
+  assert.deepEqual(flash.undo(flashed), look);
+  const moved = applyApcLook(flashed, { kind: 'fader', fader: 'wall', value: 0.3 });
+  assert.equal(flash.undo(moved), moved, 'the fader was moved during the flash, so it stays where it was put');
+  const solo = apcHoldEffect('solo:laser', look, rig, every);
+  const soloed = solo.apply(look);
+  assert.deepEqual(APC_LEVELS.map(fader => level(soloed, fader) > 0), [false, false, true, false, false]);
+  assert.deepEqual(solo.undo(soloed), look);
+  // A channel that cannot be used now is not touched by an all-flash.
+  const partial = apcHoldEffect('all', look, rig, fader => fader !== 'laser').apply(look);
+  assert.deepEqual(APC_LEVELS.map(fader => level(partial, fader)), [1, 1, level(look, 'laser'), 1, 1]);
+  // Hold movement: both groups stand still, then take up the looks they had.
+  const mode = { kind: 'movement', mode: look.movementMode };
+  const hold = apcHoldEffect('movement', look, rig, every);
+  const still = hold.apply(look);
+  assert.equal(apcPadSelected({ kind: 'movement', mode: 'manual' }, still, null), true);
+  assert.equal(apcPadSelected(mode, hold.undo(still), null), apcPadSelected(mode, look, null));
+  const changed = applyApcLook(still, { kind: 'movement', mode: 'circle' });
+  assert.equal(hold.undo(changed), changed, 'a look chosen during the hold is kept');
+  const prism = apcHoldEffect('prism', look, rig, every);
+  assert.equal(prism.apply(look).goboPrism, true);
+  assert.equal(prism.undo(prism.apply(look)).goboPrism, false);
+  assert.equal(apcHoldEffect('bump:strobe', look, rig, every), null, 'effect bumps are not part of the look');
+});
+
+test('on an APC40 mkII held buttons are let go, endless knobs nudge and the knob rings follow the show', async t => {
+  const { actions, session, sends, input, output } = deskSession(t, { tempo: 0.5, beamSpread: 0.25 });
+  session.setFeedback([]);
+  session.setRings(Array(16).fill(0).with(0, 32));
+  session.connect(input, output, 1);
+  await turn();
+  input.emit(identity);
+  input.emit(introduced);
+  await wait(45);
+  assert.equal(sends().length, 2 + APC_CONNECT_SETUP.length + 16, 'the two SysEx messages, the connect set-up, then the sixteen ring values');
+  assert.deepEqual(sends().at(-16)[2], [0xb0, 0x30, 32]);
+  assert.deepEqual(sends().at(-1)[2], [0xb0, 0x17, 0]);
+  // A hold is passed on when pressed and again when released, once each.
+  input.emit([0x93, 0x33, 127]);
+  input.emit([0x93, 0x33, 127]);
+  assert.deepEqual(actions, [{ kind: 'hold', id: 'flash:wall', down: true }]);
+  input.emit([0x83, 0x33, 0]);
+  assert.deepEqual(actions.slice(1), [{ kind: 'hold', id: 'flash:wall', down: false }]);
+  // Starting to teach a preset lets go of whatever is held.
+  input.emit([0x90, 0x3a, 127]);
+  session.setLearn(() => {});
+  assert.deepEqual(actions.slice(-2), [{ kind: 'hold', id: 'bump:blinder', down: true }, { kind: 'hold', id: 'bump:blinder', down: false }]);
+  session.setLearn(null);
+  // The endless Tempo knob moves the value from where it stands.
+  input.emit([0xb0, 0x0d, 3]);
+  assert.equal(actions.at(-1).fader, 'tempo');
+  assert.ok(Math.abs(actions.at(-1).value - (0.5 + 3 / 110)) < 1e-9);
+  input.emit([0xb0, 0x0d, 126]);
+  assert.ok(Math.abs(actions.at(-1).value - (0.5 + 1 / 110)) < 1e-9);
+  // A turned knob has its ring lit where it now is at once, and the desk holds off writing to it.
+  input.emit([0xb0, 0x30, 33]);
+  assert.deepEqual(actions.at(-1), { kind: 'fader', fader: 'beamSpread', value: 33 / 127 });
+  assert.deepEqual(sends().at(-1)[2], [0xb0, 0x30, 33]);
+  const afterTurn = sends().length;
+  session.setRings(Array(16).fill(0).with(0, 50));
+  await wait(60);
+  assert.equal(sends().length, afterTurn, 'a knob in use is not written to');
+  await wait(330);
+  assert.deepEqual(sends().at(-1)[2], [0xb0, 0x30, 50], 'once at rest it is brought into line with the show');
+  // Going away lets go as well.
+  input.emit([0x90, 0x3a, 127]);
+  session.disconnect();
+  assert.deepEqual(actions.at(-1), { kind: 'hold', id: 'bump:blinder', down: false });
+});
+
+test('Clear to dark takes every level to zero and remembers nothing', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const look = { ...show.look, blinderLevel: 0.4, strobeRate: 0.3, atmo: { ...show.look.atmo, smokeOutput: 0.5 } };
+  assert.equal(apcDark(look), false);
+  const dark = apcClearLook(look, () => true);
+  assert.deepEqual(APC_LEVELS.map(fader => apcFaderValue(dark, fader, rig)), [0, 0, 0, 0, 0]);
+  assert.deepEqual([dark.blinderLevel, dark.strobeRate, dark.atmo.smokeOutput, dark.laser.strobe], [0, 0, 0, 0]);
+  assert.equal(apcDark(dark), true);
+  // Colours, looks, positions and the master are left as they are, ready for the levels to come up.
+  assert.deepEqual([dark.primaryColor, dark.movementMode, dark.masterDimmer, dark.laser.pattern, dark.led.visualMode, dark.motors],
+    [look.primaryColor, look.movementMode, look.masterDimmer, look.laser.pattern, look.led.visualMode, look.motors]);
+  // A channel the desk cannot use now is left alone.
+  const partial = apcClearLook(look, fader => fader !== 'laser');
+  assert.equal(partial.laser.intensity, look.laser.intensity);
+  assert.equal(apcDark(partial), false);
+  const clear = APC_BUTTONS.find(button => button.id === 'do:clear');
+  const desk = { cueId: null, heads: 'all', held: new Set(), playing: false };
+  assert.deepEqual([apcButtonLit(clear.action, look, desk), apcButtonLit(clear.action, dark, desk)], [false, true]);
 });
