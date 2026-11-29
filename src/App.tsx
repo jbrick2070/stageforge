@@ -2936,6 +2936,41 @@ export const App: React.FC = () => {
     }
   };
 
+  // Lights that follow whatever this computer is playing: another app, a browser tab, a DJ deck.
+  const handleToggleSystemAudio = async () => {
+    if (!capabilitiesRef.current.edit) return;
+    const ae = audioEngineRef.current;
+    if (!ae) return;
+    cancelDemoLoads();
+    const status = ae.getStatus();
+    if (status.source === 'mic' && status.liveInput === 'system') {
+      ae.stopAll();
+      expectedMusic.current = NO_MUSIC;
+      showToast('Computer audio stopped');
+      return;
+    }
+    const desktop = !!window.stageforgeDesktop;
+    const epoch = sessionEpochRef.current;
+    try {
+      // The desktop app has no share dialog for sound, so there it needs a loopback recording device.
+      const generation = await ae.startSystemAudio({ picker: !desktop });
+      if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) {
+        ae.stopSourceGeneration(generation);
+        return;
+      }
+      if (!ae.isSourceGenerationActive(generation)) return;
+      previewRig();
+      showToast('Computer audio on: the lights follow what this computer plays');
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : '';
+      if (name === 'AbortError') return;
+      showToast(name === 'NotFoundError' ? 'No sound was shared. Choose Entire screen or a tab, and switch on “Also share audio”.'
+        : name !== 'NotSupportedError' ? 'Computer audio was not shared.'
+        : desktop ? 'Computer audio in the desktop app needs a loopback device such as Stereo Mix or BlackHole.'
+        : 'Computer audio is not available in this browser. Chrome and Edge can share it.');
+    }
+  };
+
   const handleSaveCue = (cueId: string) => {
     if (!capabilitiesRef.current.edit) return;
     stopLiveOutputBeforeStructuralChange('Cue list changed while live output was active — re-run pre-flight.');
@@ -4609,6 +4644,7 @@ export const App: React.FC = () => {
         onShowFiles={() => setFilesOpen(true)}
         onUploadAudio={handleUploadAudio}
         onToggleMic={handleToggleMic}
+        onToggleSystemAudio={() => { void handleToggleSystemAudio(); }}
         onVolumeChange={(v) => {
           setVolume(v);
           audioEngineRef.current?.setVolume(v);

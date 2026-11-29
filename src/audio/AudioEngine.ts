@@ -83,6 +83,34 @@ export interface DemoTrackLoadResult extends AudioFileLoadResult {
 const SCHEDULE_AHEAD = 0.15; // Audio seconds; covers main-thread rendering jitter.
 const PUMP_INTERVAL_MS = 25;
 
+/** What a live input asks of the browser: the sound as it is, with none of the processing meant for calls. */
+const RAW_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false } as const;
+/**
+ * Browsers refuse a share of sound alone, so the picture is asked for too and given up as soon as it arrives.
+ * `systemAudio` asks for the whole computer's sound to be offered, and the captured sound keeps playing
+ * through the speakers as it was.
+ */
+const SHARE_SOUND = {
+  video: true, audio: { ...RAW_AUDIO, suppressLocalAudioPlayback: false }, systemAudio: 'include',
+} as DisplayMediaStreamOptions;
+/** Recording devices that carry what the computer is playing. The names are those the owner's LogBlaster project looks for. */
+const LOOPBACK_NAME = /stereo ?mix|what u hear|wave out mix|loopback|monitor of|blackhole|soundflower/i;
+
+/**
+ * A loopback recording device, when the browser will name one without asking: device names are only
+ * given once microphone access exists, and it is never requested just to look.
+ */
+async function findLoopbackInput(): Promise<MediaDeviceInfo | null> {
+  try {
+    const permission = await navigator.permissions?.query({ name: 'microphone' as PermissionName });
+    if (permission?.state !== 'granted') return null;
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices.find(device => device.kind === 'audioinput' && LOOPBACK_NAME.test(device.label)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -93,6 +121,8 @@ export class AudioEngine {
   private pendingFile: FileSource | null = null;
   private micStream: MediaStream | null = null;
   private micSrc: MediaStreamAudioSourceNode | null = null;
+  /** Which live input is in use while the source is 'mic': a microphone or line-in, or what the computer is playing. */
+  private liveInput: 'mic' | 'system' = 'mic';
   private sourceGeneration = 0;
   private activeSourceGeneration: number | null = null;
 
@@ -149,6 +179,7 @@ export class AudioEngine {
         demo,
         demoTrackTitle,
         source: this.source,
+        liveInput: this.source === 'mic' ? this.liveInput : undefined,
         trackName: this.trackName,
         energy: 0,
         bass: 0,
@@ -243,6 +274,7 @@ export class AudioEngine {
       demo,
       demoTrackTitle,
       source: this.source,
+      liveInput: this.source === 'mic' ? this.liveInput : undefined,
       trackName: this.trackName,
       energy,
       bass,
@@ -674,7 +706,9 @@ export class AudioEngine {
         offsetSeconds: this.activeFile.element.currentTime };
     }
     if (this.source === 'synth') return { kind: 'demo', name: this.trackName, playing: this.playing, demoStep: this.currentDemoStep() };
-    if (this.source === 'mic') return { kind: 'live', name: 'Live input', playing: this.playing };
+    if (this.source === 'mic') {
+      return { kind: 'live', name: this.liveInput === 'system' ? 'Computer audio' : 'Live input', playing: this.playing };
+    }
     return { kind: 'none', name: '', playing: false };
   }
 
@@ -823,13 +857,7 @@ export class AudioEngine {
     let stream: MediaStream | undefined;
     let node: MediaStreamAudioSourceNode | undefined;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { ...RAW_AUDIO } });
       if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
       if (!stream.getAudioTracks().some(track => track.readyState === 'live')) {
         throw new DOMException('Microphone disconnected', 'NotReadableError');
@@ -842,17 +870,66 @@ export class AudioEngine {
       if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
       throw error;
     }
+    return this.adoptLiveInput(generation, stream, node, 'mic', 'Live Mic / Line-In');
+  }
+
+  /**
+   * Listen to what this computer is playing, so the lights can follow any music source: another app,
+   * a browser tab, a DJ deck. A loopback recording device (Stereo Mix, BlackHole, a PulseAudio monitor)
+   * is used when one is there and microphone access was already given. Otherwise the browser's own share
+   * dialog is asked for the sound. Only the sound is kept: the picture that comes with a share is given up
+   * at once, nothing is recorded, and the sound goes to the analyser alone, never back out to the speakers.
+   */
+  public async startSystemAudio(options: { picker?: boolean } = {}): Promise<number> {
+    const generation = this.cancelPendingSource();
+    const ctx = this.ensureContext(this.source !== 'synth' || this.playing);
+    let stream: MediaStream | undefined;
+    let node: MediaStreamAudioSourceNode | undefined;
+    let name = 'Computer audio';
+    try {
+      const media = navigator.mediaDevices;
+      const loopback = await findLoopbackInput();
+      if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
+      if (loopback) {
+        stream = await media.getUserMedia({ audio: { ...RAW_AUDIO, deviceId: { exact: loopback.deviceId } } });
+        name = 'Computer audio · ' + loopback.label;
+      } else if (options.picker !== false && typeof media?.getDisplayMedia === 'function') {
+        stream = await media.getDisplayMedia(SHARE_SOUND);
+        for (const track of stream.getVideoTracks()) track.stop();
+      } else {
+        throw new DOMException('Computer audio capture is not available here', 'NotSupportedError');
+      }
+      if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
+      if (!stream.getAudioTracks().some(track => track.readyState === 'live')) {
+        throw new DOMException('No audio was shared', 'NotFoundError');
+      }
+      node = ctx.createMediaStreamSource(stream);
+      node.connect(this.analyser!);
+    } catch (error) {
+      node?.disconnect();
+      stream?.getTracks().forEach(track => track.stop());
+      if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
+      throw error;
+    }
+    return this.adoptLiveInput(generation, stream, node, 'system', name);
+  }
+
+  /** Make a live stream the source. It feeds the analyser only, so a live input is never played back. */
+  private adoptLiveInput(generation: number, stream: MediaStream, node: MediaStreamAudioSourceNode,
+    input: 'mic' | 'system', name: string) {
     this.releaseActiveSource();
     this.activeSourceGeneration = generation;
     this.micStream = stream;
     this.micSrc = node;
     for (const track of stream.getAudioTracks()) {
+      // Unplugged, or sharing stopped from the browser's own bar.
       track.addEventListener('ended', () => {
         if (stream === this.micStream) this.releaseActiveSource();
       }, { once: true });
     }
     this.source = 'mic';
-    this.trackName = 'Live Mic / Line-In';
+    this.liveInput = input;
+    this.trackName = name;
     this.playing = true;
     this.ensureContext();
     if (this.liveBpmEnabled) void this.attachLiveBpm();
@@ -871,6 +948,7 @@ export class AudioEngine {
       demoTrackFinished,
       playing: this.playing,
       source: this.source,
+      liveInput: this.source === 'mic' ? this.liveInput : null,
       trackName: this.trackName,
       volume: this.volume,
     };

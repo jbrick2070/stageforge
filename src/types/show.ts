@@ -397,6 +397,8 @@ export interface AudioMetrics {
   demoTrackTitle?: string;
   playing: boolean;
   source: 'none' | 'synth' | 'file' | 'mic';
+  /** Which live input, when the source is 'mic': a microphone or line-in, or what the computer itself is playing. */
+  liveInput?: 'mic' | 'system';
   trackName: string;
   energy: number; // 0..1 overall
   bass: number; // 0..1 sub/kick

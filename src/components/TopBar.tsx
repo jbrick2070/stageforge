@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Layers, Mic, Music2, Pause,
+  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Layers, Mic, Monitor, Music2, Pause,
   Play, Radio, RotateCcw, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen,
 } from 'lucide-react';
 import { AudioMetrics, CameraPreset, MusicRef } from '../types/show';
@@ -63,6 +63,7 @@ interface TopBarProps {
   onShowFiles: () => void;
   onUploadAudio: (file: File) => void;
   onToggleMic: () => void;
+  onToggleSystemAudio: () => void;
   onVolumeChange: (v: number) => void;
   onBpmChange: (bpm: number) => void;
   onToggleAutoDirector: () => void;
@@ -97,7 +98,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
-  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onVolumeChange, onBpmChange,
+  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, displaySettings,
 }) => {
@@ -201,7 +202,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
               <div className="audio-options">
                 <button className="transport-btn" onClick={() => fileRef.current?.click()}><Upload /> Load track</button>
-                <button className="transport-btn" onClick={onToggleMic} aria-pressed={audio.source === 'mic'}><Mic /> Mic input</button>
+                <button className="transport-btn" onClick={onToggleMic}
+                  aria-pressed={audio.source === 'mic' && audio.liveInput !== 'system'}><Mic /> Mic input</button>
+                <button className="transport-btn" onClick={onToggleSystemAudio} aria-pressed={audio.source === 'mic' && audio.liveInput === 'system'}
+                  title="Follow what this computer is playing. Only the sound is used, and nothing is recorded."><Monitor /> Computer audio</button>
               </div>
               {linkedMusic.kind === 'file' && <>
                 {safeTrackDuration > 0 && <label className="audio-level"><span>Position</span>
