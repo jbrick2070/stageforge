@@ -13,7 +13,7 @@ import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
 import { stageSurfaceHeight } from '../data/stageDesign';
-import { AUDIENCE_FRONT_RAILS } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, clubStandingArea } from '../data/venueBounds';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
 import type { SpeakerHang } from '../data/studioGeometry';
 import { theatreSeatAnchors, type ResolvedCrowdLayout, type ResolvedCrowdPlacement, type TheatreSeatAnchor } from '../data/crowdPlacement';
@@ -1531,6 +1531,7 @@ function buildClubRoom(
 ): { room: VenueRoom; floor: { minX: number; maxX: number; minZ: number; maxZ: number } } {
   const front = stageDepth / 2;
   const halfW = stageBayWidth('club', stageWidth) / 2;
+  const { floor, columns, columnSize } = clubStandingArea(halfW, front);
   const backZ = -stageDepth / 2 - 0.9;
   const rearZ = front + 19;
   const wallH = roofY + 0.4;
@@ -1598,13 +1599,13 @@ function buildClubRoom(
   addBox(group, consoleGlow, 0, 1.31, fohZ, 1.9, 0.02, 0.5);
   addBox(group, mats.darkSteel, 0, 1.2, fohZ - 0.75, 3.2, 0.05, 0.05);
 
-  for (const s of [-1, 1]) addBox(group, paint, s * (halfW - 2.6), roofY / 2, front + 7, 0.5, roofY, 0.5);
+  for (const { x, z } of columns) addBox(group, paint, x, roofY / 2, z, columnSize, roofY, columnSize);
   const exitSign = new THREE.MeshBasicMaterial({ color: 0x2bd46b });
   for (const s of [-1, 1]) addBox(group, exitSign, s * (halfW - 1.4), 2.4, rearZ - 0.23, 0.6, 0.22, 0.04);
 
   return {
     room: { halfWidth: halfW, rearZ, ceilingY: roofY },
-    floor: { minX: -halfW + 2.4, maxX: halfW - 1.0, minZ: front + 0.9, maxZ: front + 12.2 },
+    floor,
   };
 }
 

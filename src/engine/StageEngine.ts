@@ -446,6 +446,7 @@ export class StageEngine {
   private lastRebuildStage?: NativeStage;
   private lastRebuildCrowd?: CrowdLayout;
   private currentCrowd?: CrowdLayout;
+  private defaultAudienceCache?: { key: string; resolved: ReturnType<typeof resolveCrowdLayout> | undefined };
   private beamPools?: BeamPools;
   private lastPoolTime = 0;
   private spillFluxGain = 1;
@@ -3205,7 +3206,14 @@ export class StageEngine {
   }
 
   public crowdDiagnostics() {
+    const rig = this.currentRig;
     return {
+      rig: rig ? {
+        venue: rig.venue,
+        stageWidth: rig.stageWidth,
+        stageDepth: rig.stageDepth,
+        crowdDensity: rig.audioRig.crowdDensity,
+      } : null,
       authored: Boolean(this.currentCrowd),
       count: this.crowdBatches.reduce((total, batch) => total + batch.mesh.count, 0),
       transforms: this.crowdBaseTransforms.map((item) => ({ ...item })),
@@ -3225,26 +3233,26 @@ export class StageEngine {
     };
   }
 
-  /**
-   * The character audience for a stage without a crowd layout, or nothing when the plain figures should
-   * be drawn instead: an empty house, or a crowd that would not pass the headroom check an authored one has to.
-   */
   private defaultAudience(rig: RigConfig) {
+    const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier]);
+    if (this.defaultAudienceCache?.key === key) return this.defaultAudienceCache.resolved;
+    let resolved: ReturnType<typeof resolveCrowdLayout> | undefined;
     try {
       const layout = defaultAudienceCrowd(rig);
-      if (!layout) return undefined;
-      const resolved = resolveCrowdLayout(rig, layout);
-      return crowdResourceAdmission(resolved.placements, this.renderTier).admitted ? resolved : undefined;
+      if (layout) {
+        const candidate = resolveCrowdLayout(rig, layout);
+        if (crowdResourceAdmission(candidate.placements, this.renderTier).admitted) resolved = candidate;
+      }
     } catch {
-      return undefined;
+      // Some custom venue dimensions leave no valid space for a generated crowd.
     }
+    this.defaultAudienceCache = { key, resolved };
+    return resolved;
   }
 
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
-    // Resolve and validate every authored placement before releasing or allocating Three resources.
-    // A stage with no crowd of its own gets the character audience. That one is only drawn: `crowd`, the
-    // diagnostics' "authored" and everything that is saved stay as they were.
-    const resolvedCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : this.defaultAudience(sourceRig);
+    // Validate authored crowds before recording rebuild state or changing Three resources.
+    const authoredCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : undefined;
     this.lastRebuildSource = sourceRig;
     this.lastRebuildStage = stage;
     this.lastRebuildCrowd = crowd;
@@ -3269,6 +3277,8 @@ export class StageEngine {
       old.platforms === rig.platforms && oldCrowd === crowd &&
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
       old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) return;
+    // The fallback audience is only drawn. Keep it out of the authored state and saved show.
+    const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig);
     this.clearPreviewSpotlight();
     this.beamPools?.dispose();
     this.measureSurfacesCache = null;
@@ -3303,7 +3313,7 @@ export class StageEngine {
     this.djStripMat = null;
 
     // 1. Venue architecture + animated arena crowd
-    const venueBuild = buildVenueArchitecture(rig.venue, rig.audioRig.crowdDensity, this.mats, rig.stageWidth,
+    const venueBuild = buildVenueArchitecture(rig.venue, 0, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier);
     venueBuild.group.userData.kind = 'venue';
     this.rigGroup.add(venueBuild.group);

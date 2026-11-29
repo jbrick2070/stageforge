@@ -15,6 +15,34 @@ export const AUDIENCE_FRONT_RAILS = {
   theatre: { offset: 2.1, depth: 0.25, height: 1 },
 } as const;
 
+export function clubStandingArea(halfWidth: number, front: number) {
+  const floor = { minX: -halfWidth + 2.4, maxX: halfWidth - 1, minZ: front + 0.9, maxZ: front + 12.2 };
+  const columnSize = 0.5;
+  const columns = [-1, 1].map(side => ({ x: side * (halfWidth - 2.6), z: front + 7 }));
+  return { floor, columns, columnSize };
+}
+
+export const AUDIENCE_LANDING_RADIUS_M = 0.25;
+
+export function audienceFloorLandings(bounds: VenueBounds) {
+  const zone = bounds.audienceZone;
+  const maxX = bounds.halfWidth - 0.75;
+  const minZ = zone.minZ + 1.25;
+  const maxZ = Math.min(zone.maxZ, bounds.rearZ) - 1.25;
+  const rail = bounds.venue === 'theatre' ? AUDIENCE_FRONT_RAILS.theatre
+    : bounds.venue === 'club' ? undefined : AUDIENCE_FRONT_RAILS.concert;
+  const frontMinZ = rail ? Math.max(minZ, zone.minZ + rail.offset + rail.depth / 2 + AUDIENCE_LANDING_RADIUS_M) : minZ;
+  const sightlineMinZ = rail === AUDIENCE_FRONT_RAILS.concert ? frontMinZ + 0.75 : frontMinZ;
+  const front = { x: 0, z: Math.min(maxZ, sightlineMinZ + 0.08), floorY: 0 };
+  const floorZ = minZ + (maxZ - minZ) * 0.34;
+  const floor = {
+    x: -Math.min(2.2, Math.max(0, maxX * 0.2)),
+    z: bounds.venue === 'theatre' ? floorZ : Math.max(frontMinZ, floorZ),
+    floorY: 0,
+  };
+  return { maxX, minZ, maxZ, frontMinZ, sightlineMinZ, front, floor };
+}
+
 export interface Vec3Tuple {
   readonly x: number;
   readonly y: number;

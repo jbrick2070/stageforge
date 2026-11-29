@@ -1,5 +1,5 @@
 import type { RigConfig } from '../types/show';
-import { computeVenueBounds } from './venueBounds';
+import { AUDIENCE_FRONT_RAILS, AUDIENCE_LANDING_RADIUS_M, audienceFloorLandings, clubStandingArea, computeVenueBounds } from './venueBounds';
 import { STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS, STEAMBOAT_MODEL_IDS } from './crowdFilmCast';
 import {
   CROWD_MAX_AUTHORED_OCCUPANTS,
@@ -418,12 +418,12 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
       if (exclusions.some((item) => circleHitsRect(candidate.x, candidate.z, radius, item.rect))) { excluded++; continue; }
       eligible.push(candidate);
     }
-    const ranked = eligible.sort((a, b) => {
+    const requested = Math.floor(eligible.length * zone.occupancy + 1e-9);
+    const ranked = requested === 0 ? [] : eligible.sort((a, b) => {
       const ah = crowdSelection(layout.seed, 'occupancy', `${zone.id}:${a.id}`);
       const bh = crowdSelection(layout.seed, 'occupancy', `${zone.id}:${b.id}`);
       return ah - bh || a.id.localeCompare(b.id);
     });
-    const requested = Math.floor(ranked.length * zone.occupancy + 1e-9);
     let placed = 0;
     for (const candidate of ranked.slice(0, requested)) {
       const key = `${zone.id}:${candidate.id}`;
@@ -699,11 +699,11 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
   }
 }
 
-export function makeDefaultCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth'>): CrowdLayout {
+function baseCrowdLayout(rig: CrowdPlannerRig): CrowdLayout {
   const bounds = computeVenueBounds(rig).audienceZone;
   const marginX = Math.min(1.5, Math.max(0.5, (bounds.maxX - bounds.minX) * 0.08));
   const marginZ = Math.min(2, Math.max(0.5, (bounds.maxZ - bounds.minZ) * 0.08));
-  const layout: CrowdLayout = {
+  return {
     generatorVersion: CROWD_GENERATOR_VERSION_1,
     seed: 249057,
     zones: [{
@@ -716,6 +716,10 @@ export function makeDefaultCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth' | '
     exclusions: [],
     placements: [],
   };
+}
+
+export function makeDefaultCrowd(rig: CrowdPlannerRig): CrowdLayout {
+  const layout = baseCrowdLayout(rig);
   const capacity = resolveCrowdLayout(rig, layout).zones[0]?.capacity ?? 0;
   layout.zones[0].occupancy = capacity ? Math.min(0.65, 640 / capacity) : 0;
   return layout;
@@ -797,27 +801,58 @@ const DEFAULT_PIT_DEPTH_M = 23.5;
 export function defaultAudienceCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>): CrowdLayout | undefined {
   const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity));
   if (!(density > 0)) return undefined;
-  const house = makeDefaultCrowd(rig);
-  const whole = house.zones[0].rect;
-  const capacityOf = (rect: CrowdRect) =>
-    resolveCrowdLayout(rig, { ...house, zones: [{ ...house.zones[0], rect, occupancy: 0 }] }).zones[0]?.capacity ?? 0;
-  const houseCapacity = capacityOf(whole);
-  const most = rig.venue === 'theatre' ? houseCapacity : rig.venue === 'club' ? 300 : CROWD_MAX_AUTHORED_OCCUPANTS;
-  const heads = Math.min(houseCapacity, CROWD_MAX_AUTHORED_OCCUPANTS, Math.floor(most * density));
-  if (!houseCapacity || heads < 1) return undefined;
-  let rect = whole;
+  const house = baseCrowdLayout(rig);
+  house.generatorVersion = CROWD_GENERATOR_VERSION_2;
+  const zone = house.zones[0];
+  zone.modelWeights = DEFAULT_AUDIENCE_WEIGHTS.map(item => ({ ...item }));
+
+  let whole = zone.rect;
   if (rig.venue !== 'theatre') {
+    const bounds = computeVenueBounds(rig);
+    const frontZ = rig.stageDepth / 2;
+    const exclude = (id: string, x: number, z: number, halfSize: number) => {
+      house.exclusions.push({ id, rect: { minX: x - halfSize, maxX: x + halfSize, minZ: z - halfSize, maxZ: z + halfSize } });
+    };
+    if (rig.venue === 'club') {
+      const { floor, columns, columnSize } = clubStandingArea(bounds.halfWidth, frontZ);
+      whole = { ...floor, maxZ: Math.min(floor.maxZ, bounds.audienceZone.maxZ) };
+      columns.forEach(({ x, z }, index) => exclude(`club-column-${index}`, x, z, columnSize / 2));
+    } else {
+      // Keep the first centre at least 0.6 m behind the rail, with its full circle clear.
+      const rail = AUDIENCE_FRONT_RAILS.concert;
+      const barricadeZ = frontZ + rail.offset;
+      whole = { ...whole, minZ: barricadeZ + Math.max(rail.depth / 2,
+        0.6 - CROWD_PLACEMENT_ENVELOPE.standing.clearanceRadiusM) };
+    }
+    const { front, floor } = audienceFloorLandings(bounds);
+    exclude('xr-stage-front', front.x, front.z, AUDIENCE_LANDING_RADIUS_M);
+    exclude('xr-floor', floor.x, floor.z, AUDIENCE_LANDING_RADIUS_M);
+  }
+  if (whole.minX >= whole.maxX || whole.minZ >= whole.maxZ) return undefined;
+
+  const capacityOf = (rect: CrowdRect) => {
+    zone.rect = rect;
+    const { capacity, excluded } = resolveCrowdLayout(rig, house).zones[0];
+    return capacity - excluded;
+  };
+  const most = rig.venue === 'theatre' ? capacityOf(whole) : rig.venue === 'club' ? 300 : CROWD_MAX_AUTHORED_OCCUPANTS;
+  const heads = Math.min(CROWD_MAX_AUTHORED_OCCUPANTS, Math.floor(most * density));
+  if (heads < 1) return undefined;
+  let capacity: number;
+  if (rig.venue === 'theatre') {
+    capacity = most;
+  } else if (rig.venue === 'club') {
+    capacity = capacityOf(whole);
+  } else {
     const across = { ...whole, minX: Math.max(whole.minX, -DEFAULT_PIT_HALF_WIDTH_M), maxX: Math.min(whole.maxX, DEFAULT_PIT_HALF_WIDTH_M) };
     const pit = { ...across, maxZ: Math.min(whole.maxZ, whole.minZ + DEFAULT_PIT_DEPTH_M) };
-    // The smallest of these that holds everyone with a little room to move.
-    rect = [pit, across].find(area => capacityOf(area) * 0.95 >= heads) ?? whole;
+    capacity = capacityOf(pit);
+    if (capacity * 0.95 < heads && across.maxZ > pit.maxZ) capacity = capacityOf(across);
+    if (capacity * 0.95 < heads && (across.minX > whole.minX || across.maxX < whole.maxX)) capacity = capacityOf(whole);
   }
-  const capacity = capacityOf(rect);
-  return {
-    ...house,
-    generatorVersion: CROWD_GENERATOR_VERSION_2,
-    zones: [{ ...house.zones[0], rect, occupancy: Math.min(1, heads / capacity), modelWeights: DEFAULT_AUDIENCE_WEIGHTS.map(item => ({ ...item })) }],
-  };
+  if (!capacity) return undefined;
+  zone.occupancy = Math.min(1, heads / capacity);
+  return house;
 }
 
 function totalModelWeight(weights: readonly CrowdModelWeight[]): number {
