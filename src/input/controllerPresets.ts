@@ -57,7 +57,7 @@ export const CONTROLS: readonly ControlTarget[] = [
     id: padControlId(rowIndex * 8 + column), label: row.name + ' ' + pad.name, kind: 'button', action: pad.action,
   }))),
   ...APC_SCENES.map((scene, index): ControlTarget => ({ id: sceneControlId(index), label: 'Scene ' + scene.name, kind: 'button', action: scene.action })),
-  { id: BLACKOUT_CONTROL_ID, label: 'Latch blackout', kind: 'button', action: { kind: 'blackout' } },
+  { id: BLACKOUT_CONTROL_ID, label: 'Blackout', kind: 'button', action: { kind: 'blackout' } },
   ...APC_STOPS.map(([fader, label]): ControlTarget => ({ id: stopControlId(fader), label, kind: 'button', action: { kind: 'stop', fader } })),
   ...APC_FADERS.map(([fader, label]): ControlTarget => ({ id: faderControlId(fader), label, kind: 'fader', fader })),
   ...APC_BUTTONS.map(({ id, label, action }): ControlTarget => ({ id, label, kind: 'button', action })),

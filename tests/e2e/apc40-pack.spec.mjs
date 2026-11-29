@@ -85,7 +85,7 @@ async function expectControllerGeometry(page, desk) {
   await expect(button(desk, 'Stop beams')).toBeFocused();
   await button(desk, 'Narrow beams').focus();
   await page.keyboard.press('Tab');
-  await expect(button(desk, 'Latch blackout')).toBeFocused();
+  await expect(button(desk, 'Blackout')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(fader(page, 'Beam level')).toBeFocused();
 }
@@ -297,7 +297,7 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await button(page.getByRole('complementary', { name: 'Show control', exact: true }), 'Close show control').press('Enter');
   await expect(fader(page, 'Master dimmer')).toBeDisabled();
   await expect(button(panel(page), 'Stop beams')).toBeDisabled();
-  await expect(button(panel(page), 'Latch blackout')).toBeEnabled();
+  await expect(button(panel(page), 'Blackout')).toBeEnabled();
   const before = await look(page);
   await emit(page, [0xb0, 14, 114]);
   await emit(page, [0x90, 0x54, 127]);
@@ -357,7 +357,7 @@ test('APC40 drops a pending identity on a mixed U1 show and Viewer entry and lea
   };
   await files(page).getByLabel('Open show file').setInputFiles(payload);
   await expect(files(page)).toBeHidden();
-  await expect(button(panel(page), 'Latch blackout')).toBeDisabled();
+  await expect(button(panel(page), 'Blackout')).toBeDisabled();
   await page.evaluate(() => { window.apcTest.identity(); window.apcTest.emit([0x90, 0x51, 127]); });
   expect((await look(page)).operatorBlackout).toBe(false);
   expect(await page.evaluate(() => window.apcTest.calls.filter(([type]) => type === 'send').length)).toBe(1);
@@ -682,4 +682,77 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   await expect(fader(page, 'LED wall brightness')).toHaveValue(wallNow);
   const wire = await page.evaluate(() => window.stageforgeProbe.physicalDmxSnapshot());
   expect([...wire.u1, ...wire.u2].every(byte => byte === 0)).toBe(true);
+});
+
+test('the desk shows whether a controller is connected, connects in one step and keeps playing with its panel closed', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(installApcMidiMock);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/?probe');
+  await openExample(page);
+  const desk = panel(page);
+  const link = desk.getByRole('status', { name: 'Controller connection' });
+  const sent = async bytes => (await sends(page)).some(([, , data]) => String(data) === String(bytes));
+  await expect(link).toHaveText('No controller connected');
+  // One press: MIDI is asked for, the APC40 mkII and its own output are picked, and the desk says so.
+  await button(desk, 'Connect now').click();
+  await expect(link).toHaveText('APC40 mkII connected');
+  await expect(button(desk, 'Connect now')).toHaveCount(0);
+  await desk.getByText('MIDI controller connection', { exact: true }).click();
+  await expect(desk.getByRole('combobox', { name: 'Controller MIDI input' })).toHaveValue('in-a');
+  await expect(desk.getByRole('combobox', { name: 'Controller MIDI output' })).toHaveValue('out-a');
+  await expect.poll(async () => (await sends(page)).length).toBe(await connectTraffic(page));
+
+  // Closing the panel only gets it out of the way of the stage: the controller stays connected and keeps playing.
+  await button(desk, 'Close APC40 desk').click();
+  await expect(desk.getByRole('group', { name: 'Scene buttons' })).toHaveCount(0);
+  await expect(link).toHaveText('APC40 mkII connected');
+  await emit(page, [0x90, 32, 127]);
+  await emit(page, [0x80, 32, 0]);
+  await expect.poll(async () => (await look(page)).primaryColor).toBe('#ff243f');
+  // The same in Cinema mode, where the whole desk is hidden.
+  await page.keyboard.press('h');
+  await expect(desk).toHaveCount(0);
+  await emit(page, [0x90, 33, 127]);
+  await emit(page, [0x80, 33, 0]);
+  await expect.poll(async () => (await look(page)).primaryColor).toBe('#ff931a');
+  await page.keyboard.press('h');
+  await expect(link).toHaveText('APC40 mkII connected');
+
+  // Stop All Clips is the blackout, on and off. It has no light of its own, so the scene buttons stay red while it is on.
+  await emit(page, [0x90, 0x51, 127]);
+  await emit(page, [0x80, 0x51, 0]);
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(true);
+  await expect.poll(() => sent([0x90, 0x56, 5])).toBe(true);
+  expect(await sent([0x90, 0x51, 1])).toBe(false);
+  await emit(page, [0x90, 0x51, 127]);
+  await emit(page, [0x80, 0x51, 0]);
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(false);
+  // The scene lights go back to their own colours: the last one sent is no longer red.
+  await expect.poll(async () => (await sends(page)).filter(([, , data]) => data[0] === 0x90 && data[1] === 0x56).at(-1)[2][2]).not.toBe(5);
+
+  // Master, right under it, is the other kind: every level to zero and the stage blacked out, set dressing
+  // included, with nothing remembered.
+  await button(desk, 'APC40 performance').click();
+  await expect(button(desk, 'Blackout')).toHaveAttribute('aria-pressed', 'false');
+  await emit(page, [0x90, 0x50, 127]);
+  await emit(page, [0x80, 0x50, 0]);
+  for (const name of ['Beam level', 'Wash level', 'Virtual laser level', 'LED wall brightness', 'Haze level']) {
+    await expect(fader(page, name)).toHaveValue('0');
+  }
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(true);
+  await expect.poll(() => sent([0x90, 0x50, 1])).toBe(true);
+  // Bringing one level up ends the dark by itself, and only that level comes back.
+  await fader(page, 'Beam level').press('ArrowUp');
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(false);
+  await expect(fader(page, 'Beam level')).toHaveValue('0.01');
+  await expect(fader(page, 'Wash level')).toHaveValue('0');
+  await expect.poll(() => sent([0x90, 0x50, 0])).toBe(true);
+
+  // Unplugged: the desk says so at once. Plugged back in, one press brings it back.
+  await page.evaluate(() => window.apcTest.unplug());
+  await expect(link).toHaveText('No controller connected');
+  await page.evaluate(() => window.apcTest.replug());
+  await button(desk, 'Connect now').click();
+  await expect(link).toHaveText('APC40 mkII connected');
 });

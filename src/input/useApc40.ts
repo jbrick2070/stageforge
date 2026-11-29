@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApcMidiSession, isApcCandidate, selectMidiPair } from './apc40Midi';
+import { APC_READY, ApcMidiSession, isApcCandidate, selectMidiPair } from './apc40Midi';
 import type { ApcAction, ApcDial } from './apc40Pack';
 import {
   APC40_PRESET, APC40_PRESET_ID, CONTROLS, MAX_PRESET_FILE_BYTES, MAX_USER_PRESETS, assignBinding, bindingFromMessage,
@@ -9,6 +9,8 @@ import {
 } from './controllerPresets';
 
 const CLOSED = 'MIDI disconnected';
+/** What the desk shows at a glance: nothing bound, binding, an APC40 mkII with lights, or another controller without. */
+export type ApcLink = 'off' | 'connecting' | 'apc' | 'controller';
 const MONITOR_INTERVAL_MS = 150;
 /** Every connected port. APC40 mkII ports are listed first, and no controller is left out because of its name. */
 const connectedPorts = <T extends MIDIPort>(list: Iterable<T>) => [...list]
@@ -46,6 +48,11 @@ export function useApc40(options: {
   const [availablePorts, setPorts] = useState<Ports | null>(null);
   const [requesting, setRequesting] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [link, setLink] = useState<ApcLink>('off');
+  /** The ports in use, so the connection panel shows them however the controller was connected. */
+  const [bound, setBound] = useState<{ input: string; output: string } | null>(null);
+  /** The names of the ports last connected. Names survive a replug and a dropped binding; ids may not. */
+  const lastPorts = useRef<{ input: string; output: string } | null>(null);
   const [lastMessage, setLastMessage] = useState('');
   // Controller presets live on this device only. They are never part of a show file.
   const [store, setStore] = useState<ControllerStore>(() => loadControllerStore());
@@ -65,6 +72,7 @@ export function useApc40(options: {
     status: (message, state) => {
       setStatus(message);
       setConnected(state !== 'closed');
+      setLink(state === 'closed' ? 'off' : state === 'connecting' ? 'connecting' : message === APC_READY ? 'apc' : 'controller');
       if (state !== 'closed') return;
       clearTimeout(monitor.current.timer);
       monitor.current = { text: '' };
@@ -92,6 +100,7 @@ export function useApc40(options: {
     setPorts(null);
     setRequesting(false);
     setConnected(false);
+    setLink('off');
     setLastMessage('');
     setStatus(CLOSED);
   }, [revoke]);
@@ -254,11 +263,35 @@ export function useApc40(options: {
       session.disconnect('A selected MIDI port is no longer connected. Select the ports again.');
       return;
     }
+    lastPorts.current = { input: pair.input.name ?? '', output: pair.output?.name ?? '' };
+    setBound({ input: pair.input.id, output: pair.output?.id ?? '' });
     session.connect(pair.input, pair.output, epoch, { sysex: access.sysexEnabled });
   };
 
+  /**
+   * Connect in one step from the desk: ask for MIDI if that has not been done, then bind the controller
+   * used last, or else the APC40 mkII, or else the only controller plugged in. With several other
+   * controllers and nothing to go on, the choice is left to the connection panel.
+   */
+  const quickConnect = async () => {
+    if (!active.current) await enable();
+    const granted = active.current;
+    if (!granted) return;
+    const available = ports(granted.access);
+    const last = lastPorts.current;
+    const input = (last && available.inputs.find(port => port.name === last.input)) ||
+      available.inputs.find(isApcCandidate) || (available.inputs.length === 1 ? available.inputs[0] : undefined);
+    if (!input) {
+      setStatus(available.inputs.length ? 'More than one MIDI controller is plugged in. Choose yours under MIDI controller connection.'
+        : 'No MIDI input is connected.');
+      return;
+    }
+    const named = available.outputs.filter(port => port.name === (last?.input === input.name ? last.output : input.name));
+    connect(input.id, named.length === 1 ? named[0].id : '');
+  };
+
   return {
-    status, ports: availablePorts, requesting, connected, lastMessage, presets, enable, connect, invalidate,
+    status, ports: availablePorts, requesting, connected, link, bound, lastMessage, presets, enable, connect, quickConnect, invalidate,
     disconnect: () => session.disconnect(CLOSED), rearm: () => session.rearm(),
   };
 }

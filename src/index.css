@@ -200,13 +200,23 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   pointer-events: none;
 }
 .apc-performance > * { pointer-events: auto; }
-.apc-toggle { flex: none; order: 1; }
+.apc-bar { flex: none; order: 1; display: flex; align-items: center; gap: 6px; }
+.apc-toggle { flex: none; }
+.apc-bar .apc-link { margin-right: 0; box-shadow: 0 4px 12px #0009; }
+.apc-stop[aria-pressed="true"] { border-color: #ff5a5a; background: #3a1414; color: #ffd0d0; }
 .apc-desk {
   width: 100%; overflow: auto; min-height: 0; padding: 10px;
   background: #111822f2; border: 1px solid #4d687b; border-radius: 10px; color: #f3f6fb;
   box-shadow: 0 12px 28px #0009; font-size: 11px; display: grid; gap: 7px;
 }
-.apc-desk > header { display: flex; justify-content: space-between; align-items: center; }
+.apc-desk > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* Whether a controller is playing the desk: green when it is, amber with a way back when it is not. */
+.apc-link { display: flex; align-items: center; gap: 6px; margin-right: auto; padding: 2px 8px 2px 6px;
+  border: 1px solid #b98a3c; border-radius: 999px; background: #2a2112; color: #ffe1b5; font-weight: 700; }
+.apc-link > span::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #ffb454; }
+.apc-link[data-link="apc"], .apc-link[data-link="controller"] { border-color: #3f9c68; background: #10261b; color: #c9f7dc; }
+.apc-link[data-link="apc"] > span::before, .apc-link[data-link="controller"] > span::before { background: #3fe08a; box-shadow: 0 0 6px #3fe08a; }
+.apc-link .transport-btn { min-height: 22px; padding: 0 8px; border-color: #ffb454; color: #ffe1b5; }
 .apc-desk .apc-layout-toggle, .apc-stop-hardware { display: none; }
 .apc-launch-bank { display: grid; min-width: 0; gap: 5px; }
 .apc-stop { justify-self: start; }

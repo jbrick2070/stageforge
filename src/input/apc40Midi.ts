@@ -28,7 +28,10 @@ const HANDSHAKE_MS = 2000;
 /** After the mode message a real APC40 mkII reports where its faders are. Those positions seed pickup; they never move the desk. */
 const SETTLE_MS = 150;
 const LED_INTERVAL_MS = 30;
-/** Stop All Clips has no light of its own, so the scene buttons flash amber when a blackout is latched from the controller. */
+/**
+ * Stop All Clips has no light of its own (Akai's document says so, and a physical controller confirmed it),
+ * so the scene buttons beside it flash amber when the blackout is switched from the controller.
+ */
 export const APC_BLIP_MS = 320;
 const BLIP_COLOR = 9;
 /**

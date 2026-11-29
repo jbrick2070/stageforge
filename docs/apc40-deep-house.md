@@ -12,7 +12,8 @@ Open **Show files → Open Deep House rehearsal** to load Signal Room. The sampl
 | Clip Stop 1–8 | Take that column's fader to zero and light. Press again to bring it back where it was. For columns 1–5 that stops the beams, washes, virtual laser, LED wall or haze. For 6–8 it lowers the lift to its bottom trim, slows the movement to its slowest (the heads still drift) and narrows the beams. Raising the fader, or a cue that does, also ends it. |
 | Track faders 1–8 | Beam, wash, virtual laser, wall brightness, haze, simulated lift, movement speed, beam width |
 | Master fader | Desk master dimmer |
-| Stop All Clips | Latch the operator blackout. The five scene buttons flash amber to confirm it. Clear it from the existing StageForge desk. |
+| Stop All Clips | Blackout on and off: press to black the stage out, press again to bring the same look back. The five scene buttons flash amber, then stay red for as long as the blackout is on. |
+| Master | Clear to dark: every level goes to zero and the stage is blacked out, set dressing included. Nothing is remembered. Bringing any level up ends the dark by itself, and only that level comes back, so the look is rebuilt from zero. The button is lit while every level is at zero. |
 
 ## The rest of the controller
 
@@ -22,7 +23,7 @@ Every other button and knob has a job. Each row of per-column buttons does one k
 | --- | --- |
 | Knob above each fader | Shapes that column: beam spread, wash spread, laser tilt, wall speed, smoke level, lift tilt, strobe rate, blinder level |
 | Right-hand knobs 1–8 | Knob N is column N's speed where it has one: beam speed, wash speed, laser speed, (4) laser rotation, (5) laser width, truss speed, (7) laser height, (8) laser strobe. Both knob rows are live at once, so a column's shape and speed can be played together |
-| Track Select 1–8 and Master | Flash: that fader to full while held, back on release. On 6–8 that raises the lift, speeds the movement and widens the beams |
+| Track Select 1–8 | Flash: that fader to full while held, back on release. On 6–8 that raises the lift, speeds the movement and widens the beams |
 | Solo 1–8 | While held: 1–5 solo that level (the other four go out), 6 truss drop, 7 hold the movement still, 8 prism |
 | Activator 1–8 | Movement look: Fan, Sweep, Circle, Figure 8, Flyout, Wave, Ballyhoo, Crowd scan |
 | Record Arm 1–8 | Laser pattern: Liquid Sky, Tunnel, Beam Fan, Sine Wave, Matrix Cage, Starburst, Horizon Scan, Dual Vortex |
@@ -46,7 +47,9 @@ A held button always lets go: on release, when the controller is unplugged or un
 
 On an APC40 mkII the desk lights every button that has a light, and lights the ring round each of the sixteen knobs at the value the show holds. Setting a ring also sets the knob, so a knob never jumps when it is first turned.
 
-To connect, expand **MIDI controller connection**, enable MIDI access, choose your controller's input and select **Connect controller**. Choose its output as well if it is an APC40 mkII. StageForge asks the device what it is. An APC40 mkII is put in its host-controlled mode and its pads are lit. Faders pick up when they reach or cross the current software value. StageForge clears the controller binding when its session or rehearsal scope changes. Reconnect explicitly after unplugging or replacing a show. Plugging in a second device does not unbind the one in use.
+The desk always shows whether a controller is connected, in its header and beside its button when the panel is closed. **Connect now** binds a controller in one step: the one used last, or else the APC40 mkII, or else the only controller plugged in. Closing the panel only gets it out of the way of the stage. A connected controller keeps playing with the panel closed and in Cinema mode.
+
+For the full choice of ports, expand **MIDI controller connection**, enable MIDI access, choose your controller's input and select **Connect controller**. Choose its output as well if it is an APC40 mkII. StageForge asks the device what it is. An APC40 mkII is put in its host-controlled mode and its pads are lit. Faders pick up when they reach or cross the current software value. StageForge clears the controller binding when its session or rehearsal scope changes. Reconnect explicitly after unplugging or replacing a show. Plugging in a second device does not unbind the one in use.
 
 ## Other MIDI controllers
 
@@ -79,7 +82,7 @@ A button takes a note or a control change; a fader or knob needs a control chang
 
 Presets are kept in this browser (up to 16) and are never written into show files or bundles. Lights and knob rings always follow the APC40 mkII's own layout, and are only ever sent to a device that identified itself as one.
 
-The controller is scoped to the editable Deep House U3 rehearsal with physical output off. Chase and take playback suspend cues, pads and faders while retaining the blackout latch. The lift only moves a simulated pod in Manual mode. The sample does not arm or send output, and the controller does not configure Sync.
+The controller is scoped to the editable Deep House U3 rehearsal with physical output off. Chase and take playback suspend cues, pads and faders; the blackout stays available. Dialogs that can change the show (files, the stage plan, the cue editor) drop the controller, and **Connect now** brings it back. The lift only moves a simulated pod in Manual mode. The sample does not arm or send output, and the controller does not configure Sync.
 
 ## What has been checked on hardware
 

@@ -12,7 +12,8 @@ after(() => compiler.close());
 const { parseShowFile, makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const {
   APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_LIFT_ID, APC_PADS, APC_ROWS, APC_SCENES, APC_STOPS,
-  apcActionAvailable, apcButtonLit, apcFaderValue, apcHoldEffect, apcLampValue, apcPadSelected, applyApcLook, resolveApcRig,
+  apcActionAvailable, apcButtonLit, apcClearLook, apcDark, apcFaderValue, apcHoldEffect, apcLampValue, apcPadSelected, applyApcLook,
+  resolveApcRig,
 } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
 const {
   APC_BLIP_MS, APC_CONNECT_SETUP, APC_IDENTIFY_MS, APC_INQUIRY, APC_LED_COUNT, APC_MODE, APC_READY, CONTROLLER_READY, ApcMidiSession, advanceApcPickup,
@@ -362,7 +363,9 @@ test('Clip Stop buttons stop the channel in their column and light while it is s
   assert.deepEqual(decodeApcMidi([0x95, 0x34, 127]).action, { kind: 'stop', fader: 'lift' });
   assert.notEqual(decodeApcMidi([0x90, 0x34, 127]).key, decodeApcMidi([0x91, 0x34, 127]).key);
   assert.equal(decodeApcMidi([0x98, 0x34, 127]), null);
+  // Pads, scenes and Clip Stops, then every other button. Stop All Clips has no light.
   assert.equal(APC_LED_COUNT, 53 + APC_BUTTONS.length);
+  assert.equal(apcLedMessage(APC_LED_COUNT, 1), null);
   assert.deepEqual(apcLedMessage(45, 1), [0x90, 0x34, 1]);
   assert.deepEqual(apcLedMessage(49, 1), [0x94, 0x34, 1]);
   // A stop is available exactly when its fader is, and only for a column that has one.
@@ -437,7 +440,7 @@ test('every other APC40 mkII button and knob has a job, a light where it has one
   // Note numbers and channels as printed in Akai's protocol document, pages 30 to 33.
   const at = id => { const { note, channel, lamp } = APC_BUTTONS.find(button => button.id === id); return [note, channel, lamp]; };
   assert.deepEqual(at('flash:wall'), [0x33, 3, 'mono']);
-  assert.deepEqual(at('flash:masterDimmer'), [0x50, null, 'mono']);
+  assert.deepEqual(at('do:clear'), [0x50, null, 'mono']);
   assert.deepEqual(at('solo:laser'), [0x31, 2, 'mono']);
   assert.deepEqual(at('hold:prism'), [0x31, 7, 'mono']);
   assert.deepEqual(at('move:circle'), [0x32, 2, 'mono']);
@@ -604,4 +607,25 @@ test('on an APC40 mkII held buttons are let go, endless knobs nudge and the knob
   input.emit([0x90, 0x3a, 127]);
   session.disconnect();
   assert.deepEqual(actions.at(-1), { kind: 'hold', id: 'bump:blinder', down: false });
+});
+
+test('Clear to dark takes every level to zero and remembers nothing', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const look = { ...show.look, blinderLevel: 0.4, strobeRate: 0.3, atmo: { ...show.look.atmo, smokeOutput: 0.5 } };
+  assert.equal(apcDark(look), false);
+  const dark = apcClearLook(look, () => true);
+  assert.deepEqual(APC_LEVELS.map(fader => apcFaderValue(dark, fader, rig)), [0, 0, 0, 0, 0]);
+  assert.deepEqual([dark.blinderLevel, dark.strobeRate, dark.atmo.smokeOutput, dark.laser.strobe], [0, 0, 0, 0]);
+  assert.equal(apcDark(dark), true);
+  // Colours, looks, positions and the master are left as they are, ready for the levels to come up.
+  assert.deepEqual([dark.primaryColor, dark.movementMode, dark.masterDimmer, dark.laser.pattern, dark.led.visualMode, dark.motors],
+    [look.primaryColor, look.movementMode, look.masterDimmer, look.laser.pattern, look.led.visualMode, look.motors]);
+  // A channel the desk cannot use now is left alone.
+  const partial = apcClearLook(look, fader => fader !== 'laser');
+  assert.equal(partial.laser.intensity, look.laser.intensity);
+  assert.equal(apcDark(partial), false);
+  const clear = APC_BUTTONS.find(button => button.id === 'do:clear');
+  const desk = { cueId: null, heads: 'all', held: new Set(), playing: false };
+  assert.deepEqual([apcButtonLit(clear.action, look, desk), apcButtonLit(clear.action, dark, desk)], [false, true]);
 });

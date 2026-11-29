@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { downloadStageFile } from '../data/rigImport';
 import {
   APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcFaderValue, apcPadSelected, apcTempoBpm,
@@ -15,6 +15,10 @@ const KNOB_BANKS = [
   ['Knobs above the faders', APC_KNOBS.slice(0, 8)], ['Knobs on the right', APC_KNOBS.slice(8, 16)],
   ['Crossfader and tempo', APC_KNOBS.slice(16)],
 ] as const;
+const LINK_TEXT = {
+  off: 'No controller connected', connecting: 'Connecting…',
+  apc: 'APC40 mkII connected', controller: 'Controller connected, no lights',
+} as const;
 /** Buttons that are on or off, as opposed to ones that just do something when pressed. */
 const hasState = (action: ApcAction) => action.kind !== 'command' || action.command === 'play' || action.command === 'autoLd';
 
@@ -43,7 +47,7 @@ function HoldButton({ active, disabled, onDown, onUp, children }: {
     onBlur={() => { if (active) onUp(); }}>{children}</button>;
 }
 
-export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, stopped, desk, spotlight }: {
+export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, stopped, desk, blackout, spotlight }: {
   open: boolean;
   toggle: () => void;
   look: ShowState;
@@ -56,6 +60,8 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   stopped: (fader: ApcFader) => boolean;
   /** Which heads the pads address, what is held and whether music is playing. */
   desk: ApcDeskState;
+  /** Whether the operator blackout is on. */
+  blackout: boolean;
   spotlight?: ReactNode;
 }) {
   const [input, setInput] = useState('');
@@ -67,6 +73,13 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   const importPicker = useRef<HTMLInputElement>(null);
   const blocked = !available({ kind: 'blackout' });
   const suspended = !blocked && !available({ kind: 'fader', fader: 'masterDimmer', value: 0 });
+  // The connection panel shows the ports in use, including when the desk's own Connect picked them.
+  const boundInput = midi.bound?.input, boundOutput = midi.bound?.output;
+  useEffect(() => {
+    if (boundInput === undefined || boundOutput === undefined) return;
+    setInput(boundInput);
+    setOutput(boundOutput);
+  }, [boundInput, boundOutput]);
 
   // Controller presets. While a preset is being mapped, a desk control is picked to be taught instead of played.
   const map = midi.presets;
@@ -92,14 +105,25 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
       aria-pressed={mapping ? map.target === id : hasState(action) ? on : undefined}>{label}{tag(id)}</button>;
   };
 
+  // Always in view, with the panel open or closed: whether a controller is playing the desk, and one press to get it back.
+  const link = <div className="apc-link" data-link={midi.link}>
+    <span role="status" aria-label="Controller connection">{LINK_TEXT[midi.link]}</span>
+    {midi.link === 'off' && <button type="button" className="transport-btn" disabled={blocked || midi.requesting}
+      onClick={() => void midi.quickConnect()}>Connect now</button>}
+  </div>;
+
   return (
     <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label="APC40 mkII Deep House performance">
-      <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
-        {open ? 'Close APC40 desk' : 'APC40 performance'}
-      </button>
+      <div className="apc-bar">
+        <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
+          {open ? 'Close APC40 desk' : 'APC40 performance'}
+        </button>
+        {!open && link}
+      </div>
       {open && <div className="apc-desk">
         <header>
           <h2>Deep House</h2>
+          {link}
           <button type="button" className="transport-btn apc-layout-toggle" aria-pressed={compact}
             onClick={() => setCompact(value => !value)}>Compact view</button>
         </header>
@@ -151,11 +175,11 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
                 disabled={off(action)} onClick={press(id, action)}>{label}{tag(id)}</button>;
             })}
           </div>
-          <button type="button" className="transport-btn apc-stop" aria-label="Latch blackout"
-            aria-pressed={mapping ? map.target === BLACKOUT_CONTROL_ID : undefined}
+          <button type="button" className="transport-btn apc-stop" aria-label="Blackout"
+            aria-pressed={mapping ? map.target === BLACKOUT_CONTROL_ID : blackout}
             disabled={!mapping && blocked} onClick={press(BLACKOUT_CONTROL_ID, { kind: 'blackout' })}>
             <span className="apc-stop-hardware" aria-hidden="true">Stop All Clips</span>
-            <span>Latch blackout</span>
+            <span>{blackout && !mapping ? 'End blackout' : 'Blackout'}</span>
             {tag(BLACKOUT_CONTROL_ID)}
           </button>
         </div>

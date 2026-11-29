@@ -127,7 +127,7 @@ export type ApcBump = 'blinder' | 'strobe' | 'co2' | 'smoke' | 'laser' | 'motorD
 /** Something that lasts only while its button is held. */
 export type ApcHoldId = `flash:${ApcFader}` | `solo:${ApcFader}` | `bump:${ApcBump}` | 'movement' | 'prism' | 'all';
 export type ApcCommand = 'play' | 'prevCue' | 'nextCue' | 'firstCue' | 'prevCamera' | 'nextCamera' |
-  'tapTempo' | 'halfTime' | 'doubleTime' | 'autoLd';
+  'tapTempo' | 'halfTime' | 'doubleTime' | 'autoLd' | 'clear';
 export type ApcAction = ApcPatch
   | { kind: 'fader'; fader: ApcDial; value: number }
   | { kind: 'stop'; fader: ApcFader }
@@ -170,10 +170,13 @@ const trussModes = [
  * Akai APC40 Mk2 Communications Protocol v1.2, pages 15–17 and 30–33, for the notes and lights.
  */
 export const APC_BUTTON_GROUPS: readonly { name: string; hardware: string; buttons: readonly ApcButton[] }[] = [
-  { name: 'Flash', hardware: 'Track Select and Master: full while held', buttons: [
-    ...column('flash:', 0x33, 'mono', APC_FADERS.slice(0, 8).map(([fader], index) =>
-      [fader, flashNames[index], hold(`flash:${fader}`)] as const)),
-    single('flash:masterDimmer', 'Flash master', hold('flash:masterDimmer'), 0x50),
+  { name: 'Flash', hardware: 'Track Select: full while held', buttons:
+    column('flash:', 0x33, 'mono', APC_FADERS.slice(0, 8).map(([fader], index) =>
+      [fader, flashNames[index], hold(`flash:${fader}`)] as const)) },
+  // Under Stop All Clips on the controller. The blackout there hides the look and gives it back;
+  // this one takes every level to zero for good and blacks the stage out, to be built up again by hand.
+  { name: 'Clear', hardware: 'Master: everything dark, rebuilt from zero', buttons: [
+    single('do:clear', 'Clear to dark', { kind: 'command', command: 'clear' }, 0x50),
   ] },
   { name: 'Solo and specials', hardware: 'Solo: while held', buttons: column('', 0x31, 'mono', [
     ...APC_LEVELS.map((fader, index) =>
@@ -407,10 +410,26 @@ export function apcButtonLit(action: ApcAction, state: ShowState, desk: ApcDeskS
   switch (action.kind) {
     case 'hold': return desk.held.has(action.id);
     case 'heads': return desk.heads === action.heads;
-    case 'command': return action.command === 'play' ? desk.playing : action.command === 'autoLd' && state.autoDirector;
+    case 'command':
+      return action.command === 'play' ? desk.playing : action.command === 'autoLd' ? state.autoDirector
+        : action.command === 'clear' && apcDark(state);
     case 'fader': case 'stop': case 'blackout': return false;
     default: return apcPadSelected(action, state, desk.cueId, desk.heads);
   }
+}
+
+/** Every level is at zero: nothing on stage is lit by the desk. */
+export const apcDark = (state: ShowState) => state.beamIntensity === 0 && state.washIntensity === 0 &&
+  state.laser.intensity === 0 && state.led.brightness === 0 && state.atmo.hazeLevel === 0;
+
+/**
+ * Clear to dark: every level the desk can reach goes to zero, with the blinders, strobe and smoke.
+ * Nothing is remembered. Colours, looks and positions stay as they are, ready for the levels to come up.
+ */
+export function apcClearLook(state: ShowState, usable: (fader: ApcFader) => boolean): ShowState {
+  const levels = APC_LEVELS.filter(usable).reduce<ShowState>((look, fader) => applyApcLook(look, { kind: 'fader', fader, value: 0 }), state);
+  const next = { ...levels, blinderLevel: 0, strobeRate: 0, atmo: { ...levels.atmo, smokeOutput: 0 } };
+  return usable('laser') ? { ...next, laser: { ...next.laser, strobe: 0 } } : next;
 }
 
 /** The light value an APC40 mkII button takes: 1 is on (yellow on an A/B button), 2 is that button's orange. */

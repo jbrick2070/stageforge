@@ -162,7 +162,7 @@ import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
 import { PreviewSpotlight } from './components/PreviewSpotlight';
 import {
-  APC_BUTTONS, APC_FADERS, APC_KNOBS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcFaderValue, apcHoldEffect,
+  APC_BUTTONS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcClearLook, apcFaderValue, apcHoldEffect,
   apcLampValue, apcPadSelected, apcTempoBpm, applyApcLook, resolveApcRig,
   type ApcAction, type ApcDeskState, type ApcFader, type ApcHeads, type ApcHoldId,
 } from './input/apc40Pack';
@@ -494,6 +494,9 @@ export const App: React.FC = () => {
   const apcModalRef = useRef(false);
   const [apcOpen, setApcOpen] = useState(false);
   const apcOpenRef = useRef(false);
+  // Whether the desk's panel is showing. Closing the panel only gets it out of the way of the stage:
+  // a connected controller keeps playing, as it does in Cinema mode.
+  const [apcPanel, setApcPanel] = useState(true);
   // Levels held by the desk's channel stops, so a second press brings each one back. Never saved with the show.
   const [apcStops, setApcStops] = useState<Partial<Record<ApcFader, number>>>({});
   const apcStopsRef = useRef(apcStops);
@@ -502,6 +505,8 @@ export const App: React.FC = () => {
   const [apcHeads, setApcHeads] = useState<ApcHeads>('all');
   const apcHeadsRef = useRef<ApcHeads>('all');
   const [apcHeld, setApcHeld] = useState<ReadonlySet<ApcHoldId>>(() => new Set());
+  // The levels Clear to dark took to zero, while the blackout it switched on is still on.
+  const [apcCleared, setApcCleared] = useState<readonly ApcFader[] | null>(null);
   const apcHoldsRef = useRef(new Map<ApcHoldId, { sources: Set<'midi' | 'screen'>; undo?: (state: ShowState) => ShowState }>());
   const spotlightRevoke = useRef<() => void>(() => {});
   const fenceApc = useCallback(() => {
@@ -3680,7 +3685,7 @@ export const App: React.FC = () => {
     if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     openDocument(json, videoBlob && mediaName ? [{ kind: 'video', file: new File([videoBlob], mediaName, { type: 'video/mp4' }) }] : []);
-    if (name === 'deep-house') { apcOpenRef.current = true; setApcOpen(true); }
+    if (name === 'deep-house') { apcOpenRef.current = true; setApcOpen(true); setApcPanel(true); }
   };
   const media = { music: readMusic(), screen: readScreen() };
   const referencedMedia = useMemo(() => referencedFiles(media, cues, timeline.timeline, studioStage),
@@ -3761,7 +3766,8 @@ export const App: React.FC = () => {
 
   const apcRig = useMemo(() => resolveApcRig(rig), [rig]);
   const apcSessionEpoch = sessionEpochRef.current;
-  apcModalRef.current = cinemaMode || !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
+  // Dialogs that can change the show pause the desk. Cinema mode does not: it is how a show is watched while it is played.
+  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
   const apcScope = (epoch: number) => epoch === apcEpoch.current && apcSessionEpoch === sessionEpochRef.current &&
     apcOpenRef.current && capabilitiesRef.current.edit && capabilitiesRef.current.controllers && !viewerModeRef.current &&
     window.top === window.self && !pendingViewerEntriesRef.current && apcDocumentRequest.current === null && !apcModalRef.current &&
@@ -3810,7 +3816,8 @@ export const App: React.FC = () => {
     if (action.kind === 'hold' && !action.down) { apcHoldUp(action.id, source); return true; }
     if (!apcScope(epoch) || !apcAvailable(action)) return false;
     if (action.kind === 'blackout') {
-      applyOperatorBlackout(true);
+      // One button, on and off: the blackout is ended from where it was started.
+      applyOperatorBlackout();
     } else if (action.kind === 'hold') {
       apcHoldDown(action.id, source);
     } else if (action.kind === 'heads') {
@@ -3843,6 +3850,21 @@ export const App: React.FC = () => {
         case 'halfTime': handleHalfTime(); break;
         case 'doubleTime': handleDoubleTime(); break;
         case 'autoLd': toggleDirector(); break;
+        case 'clear': {
+          // Everything dark and nothing remembered: whatever was held or stopped is let go of first.
+          apcDropHolds('midi');
+          apcDropHolds('screen');
+          apcStopsRef.current = {};
+          setApcStops({});
+          takeDesk();
+          const usable = (fader: ApcFader, state = showStateRef.current) => apcAvailable({ kind: 'fader', fader, value: 0 }, state);
+          setShowState(state => apcScope(epoch) ? apcClearLook(state, fader => usable(fader, state)) : state);
+          // The levels alone leave the set dressing lit (the neon frame, the scenic lamps), so the stage is
+          // blacked out as well. That blackout ends by itself as soon as one of these levels is brought up.
+          setApcCleared(APC_LEVELS.filter(fader => usable(fader)));
+          applyOperatorBlackout(true);
+          break;
+        }
       }
     } else if (action.kind === 'stop') {
       const level = apcFaderValue(showStateRef.current, action.fader, apcRig);
@@ -3899,19 +3921,31 @@ export const App: React.FC = () => {
     }
     apcHeadsRef.current = 'all';
     setApcHeads('all');
+    setApcCleared(null);
     if (!Object.keys(apcStopsRef.current).length) return;
     apcStopsRef.current = {};
     setApcStops({});
   }, [apcSessionEpoch, clearSourceBumps]);
+  useEffect(() => {
+    if (!apcCleared) return;
+    // Ended by hand: the levels stay at zero, and there is nothing left to lift.
+    if (!operatorBlackout) { setApcCleared(null); return; }
+    if (apcCleared.some(fader => apcFaderValue(showState, fader, apcRig) > 0)) {
+      setApcCleared(null);
+      applyOperatorBlackout(false);
+    }
+  }, [apcCleared, operatorBlackout, showState, apcRig, applyOperatorBlackout]);
   const apcDesk = useMemo<ApcDeskState>(() => ({ cueId: activeCueId, heads: apcHeads, held: apcHeld, playing: audioDiscrete.playing }),
     [activeCueId, apcHeads, apcHeld, audioDiscrete.playing]);
   const apcFeedback = useMemo(() => apcRig.recognized ? [
-    ...[...APC_PADS, ...APC_SCENES].map(pad => apcPadSelected(pad.action, showState, activeCueId, apcHeads) ? pad.selectedLed : pad.led),
+    ...APC_PADS.map(pad => apcPadSelected(pad.action, showState, activeCueId, apcHeads) ? pad.selectedLed : pad.led),
+    // The five scene buttons stay red for as long as the blackout is on: Stop All Clips beside them has no light to show it.
+    ...APC_SCENES.map(pad => operatorBlackout ? 5 : apcPadSelected(pad.action, showState, activeCueId) ? pad.selectedLed : pad.led),
     // The eight Clip Stop lights: lit while that column's fader is held at zero by its button.
     ...APC_FADERS.slice(0, 8).map(([fader]) => apcStops[fader] !== undefined && apcFaderValue(showState, fader, apcRig) === 0 ? 1 : 0),
     // Every other button, in desk order.
     ...APC_BUTTONS.map(button => apcLampValue(button, apcButtonLit(button.action, showState, apcDesk))),
-  ] : [], [apcRig, showState, activeCueId, apcStops, apcHeads, apcDesk]);
+  ] : [], [apcRig, showState, activeCueId, apcStops, apcHeads, apcDesk, operatorBlackout]);
   // The sixteen knobs with a light ring on the controller: the row above the faders, then the eight on the right.
   const apcRings = useMemo(() => apcRig.recognized
     ? APC_KNOBS.slice(0, 16).map(([knob]) => Math.round(apcFaderValue(showState, knob, apcRig) * 127)) : [],
@@ -4461,16 +4495,18 @@ export const App: React.FC = () => {
       {/* Full-Viewport HQ 3D WebGL2 Canvas */}
       <div ref={viewportRef} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing" />
       <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
-      {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen}
+      {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen && apcPanel}
         look={showState} rig={apcRig} cueId={activeCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
+        blackout={operatorBlackout}
         spotlight={<PreviewSpotlight engineRef={engineRef} stageRef={viewportRef} revokeRef={spotlightRevoke}
           rig={rig} allowed={apcEligible && !webglContextLost} current={() => apcScope(apcRenderEpoch)} />}
         available={action => apcEligible && apcAvailable(action)}
         send={action => { if (dispatchApc(action, apcRenderEpoch, 'screen')) apcMidi.rearm(); }}
         toggle={() => {
-          apcOpenRef.current = !apcOpenRef.current;
-          setApcOpen(apcOpenRef.current);
-          if (!apcOpenRef.current) fenceApc();
+          // The first press brings the desk into use. After that the button only shows or hides its panel.
+          if (!apcOpenRef.current) { apcOpenRef.current = true; setApcOpen(true); setApcPanel(true); return; }
+          if (apcPanel) spotlightRevoke.current();
+          setApcPanel(!apcPanel);
         }} />}
 
       {viewerMode ? (
