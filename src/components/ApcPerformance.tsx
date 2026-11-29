@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { downloadStageFile } from '../data/rigImport';
 import {
-  APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcFaderValue, apcPadSelected, apcTempoBpm,
+  APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcCue, apcFaderValue, apcPadSelected, apcTempoBpm,
   type ApcAction, type ApcButton, type ApcDeskState, type ApcFader, type ApcRig,
 } from '../input/apc40Pack';
 import {
@@ -9,7 +9,7 @@ import {
   padControlId, sceneControlId, shortBinding, stopControlId, type ControlId,
 } from '../input/controllerPresets';
 import type { useApc40 } from '../input/useApc40';
-import type { ShowState } from '../types/show';
+import type { ShowCue, ShowState } from '../types/show';
 
 const KNOB_BANKS = [
   ['Knobs above the faders', APC_KNOBS.slice(0, 8)], ['Knobs on the right', APC_KNOBS.slice(8, 16)],
@@ -47,11 +47,13 @@ function HoldButton({ active, disabled, onDown, onUp, children }: {
     onBlur={() => { if (active) onUp(); }}>{children}</button>;
 }
 
-export function ApcPerformance({ open, toggle, look, rig, cueId, available, send, midi, stopped, desk, blackout, spotlight }: {
+export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available, send, midi, stopped, desk, blackout, spotlight, showName }: {
+  showName: string;
   open: boolean;
   toggle: () => void;
   look: ShowState;
   rig: ApcRig;
+  cues: readonly ShowCue[];
   cueId: string | null;
   available: (action: ApcAction) => boolean;
   send: (action: ApcAction) => void;
@@ -86,6 +88,12 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   const mapping = map.mapping;
   const bound = (id: ControlId) => Object.hasOwn(map.active.bindings, id) ? map.active.bindings[id] : undefined;
   const press = (id: ControlId, action: ApcAction) => () => { if (mapping) map.pick(id); else send(action); };
+  const padName = (pad: (typeof APC_SCENES)[number]) => {
+    if (!rig.showcase) return pad.name;
+    if (pad.action.kind === 'cue') return apcCue(pad.action.id, rig, cues)?.name ?? 'Empty cue';
+    if (pad.action.kind === 'wall' && pad.action.mode === 'tour_text') return 'Wall Signal Tower';
+    return pad.name;
+  };
   const off = (action: ApcAction) => !mapping && !available(action);
   const lit = (id: ControlId, state: boolean) => mapping ? map.target === id : state;
   const tag = (id: ControlId) => mapping ? <span className="apc-binding" aria-hidden="true">{shortBinding(bound(id))}</span> : null;
@@ -113,7 +121,7 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
   </div>;
 
   return (
-    <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label="APC40 mkII Deep House performance">
+    <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label={`APC40 mkII ${showName} performance`}>
       <div className="apc-bar">
         <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
           {open ? 'Close APC40 desk' : 'APC40 performance'}
@@ -122,12 +130,12 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
       </div>
       {open && <div className="apc-desk">
         <header>
-          <h2>Deep House</h2>
+          <h2>{showName}</h2>
           {link}
           <button type="button" className="transport-btn apc-layout-toggle" aria-pressed={compact}
             onClick={() => setCompact(value => !value)}>Compact view</button>
         </header>
-        {blocked && <p role="status">Available on the Deep House U3 rehearsal stage in the editor with physical output off.</p>}
+        {blocked && <p role="status">The controller needs a valid patch in the editor and physical output off.</p>}
         {suspended && <p role="status">Playback owns the desk. Blackout is available.</p>}
         {mapping && <div className="apc-mapping" role="group" aria-label="Controller mapping">
           <p role="status">{target
@@ -145,11 +153,11 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
                 {row.pads.map((pad, column) => {
                   const id = padControlId(rowIndex * 8 + column);
                   const selected = apcPadSelected(pad.action, look, cueId, desk.heads);
-                  return <button type="button" key={pad.name} aria-label={row.name + ' ' + pad.name}
+                  return <button type="button" key={pad.name} aria-label={row.name + ' ' + padName(pad)}
                     aria-pressed={lit(id, selected)} disabled={off(pad.action)} onClick={press(id, pad.action)}
                     style={{ '--pad-primary': pad.hex, '--pad-accent': pad.accent ?? pad.hex } as CSSProperties}>
                     <span className="apc-color-strip" aria-hidden="true" />
-                    <span>{pad.name}</span>
+                    <span>{padName(pad)}</span>
                     {mapping ? tag(id) : selected && <span className="apc-selected" aria-hidden="true">✓</span>}
                   </button>;
                 })}
@@ -161,7 +169,7 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
               const id = sceneControlId(index);
               return <button type="button" key={scene.name} aria-pressed={lit(id, apcPadSelected(scene.action, look, cueId))}
                 disabled={off(scene.action)} onClick={press(id, scene.action)} className="transport-btn">
-                {scene.name}{tag(id)}
+                {padName(scene)}{tag(id)}
               </button>;
             })}
           </div>
@@ -198,6 +206,8 @@ export function ApcPerformance({ open, toggle, look, rig, cueId, available, send
         </div>
         <details className="apc-more" open={moreOpen || mapping} onToggle={event => setMoreOpen(event.currentTarget.open)}>
           <summary>More controls</summary>
+          {rig.showcase && (!look.laser.enabled || !look.led.enabled) &&
+            <p>Raise the virtual laser or wall level before using that channel’s Flash or Solo button.</p>}
           <p>The rest of the controller: every button and knob, laid out the way the APC40 mkII is. Buttons marked
             “while held” act for as long as you hold them.</p>
           {APC_BUTTON_GROUPS.map(group => <div className="apc-extra" role="group" aria-label={group.name} key={group.name}>

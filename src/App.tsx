@@ -1,3 +1,4 @@
+import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/signalTower';
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
 import type { SecondaryScreenState } from './engine/StageScreens';
@@ -43,7 +44,7 @@ import {
   type CueFadeLevels,
   type ResolvedCuePreview,
 } from './data/cueFade';
-import { applyDemoLighting, DEMO_BLACKOUT_STEPS } from './data/demoLighting';
+import { applyDemoLighting, DEMO_BLACKOUT_STEPS, signalTowerCamera } from './data/demoLighting';
 import { getDemoPosition } from './data/demoShow';
 import {
   demoTrackMsForStep,
@@ -162,7 +163,7 @@ import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
 import { PreviewSpotlight } from './components/PreviewSpotlight';
 import {
-  APC_BUTTONS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcClearLook, apcFaderValue, apcHoldEffect,
+  APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcClearLook, apcCue, apcFaderValue, apcHoldEffect,
   apcLampValue, apcPadSelected, apcTempoBpm, applyApcLook, resolveApcRig,
   type ApcAction, type ApcDeskState, type ApcFader, type ApcHeads, type ApcHoldId,
 } from './input/apc40Pack';
@@ -280,6 +281,25 @@ const REPLAY_BUMP_SOURCE = 'replay';
 
 const NO_MUSIC: MusicRef = { kind: 'none', name: '', playing: false };
 const NO_SCREEN: ScreenRef = { target: 'main-led', kind: 'none', name: '', playing: false };
+
+function presetLook(rig: RigConfig): ShowState {
+  const look = structuredClone(INITIAL_SHOW_STATE);
+  if (!isSignalTower(rig)) return look;
+  look.laser = signalTowerLaser(look.laser);
+  look.led.tourText = 'SIGNAL TOWER // LIVE FEED';
+  return look;
+}
+
+function presetCues(rig: RigConfig): ShowCue[] {
+  const cues = structuredClone(SHOW_CUES);
+  if (isSignalTower(rig)) {
+    for (const cue of cues) {
+      if (cue.state.laser) cue.state.laser = signalTowerLaser(cue.state.laser);
+      if (cue.state.led) cue.state.led.tourText = 'SIGNAL TOWER // LIVE FEED';
+    }
+  }
+  return cues;
+}
 
 const PRESET_JSON = new Set(Object.values(RIG_TEMPLATES).map((t) => JSON.stringify(t)));
 const isPristinePreset = (rig: RigConfig) => PRESET_JSON.has(JSON.stringify(rig));
@@ -537,11 +557,12 @@ export const App: React.FC = () => {
   const localDesignMode = useRef<'attached' | 'document' | 'preset'>(initialDesign ? 'attached' : 'preset');
   const [designSaveFailed, setDesignSaveFailed] = useState(false);
   const stopLiveOutputSyncRef = useRef<(reason: string) => void>(() => {});
-  const nativeStage = useRef<NativeStage | undefined>(initialDesign?.stage);
+  const [initialStage] = useState(() => initialDesign ? initialDesign.stage : structuredClone(SIGNAL_TOWER_STAGE));
+  const nativeStage = useRef<NativeStage | undefined>(initialStage);
   const crowdRef = useRef<CrowdLayout | undefined>(initialDesign?.crowd);
   const interchangeRef = useRef<ShowInterchange | undefined>(undefined);
   const mvrResourcesRef = useRef<Map<string, Uint8Array> | undefined>(undefined);
-  const [studioStage, setStudioStage] = useState<NativeStage | undefined>(initialDesign?.stage);
+  const [studioStage, setStudioStage] = useState(nativeStage.current);
   const [studioCrowd, setStudioCrowd] = useState<CrowdLayout | undefined>(initialDesign?.crowd);
   const setStageDirect = (stage?: NativeStage) => {
     nativeStage.current = stage;
@@ -573,6 +594,8 @@ export const App: React.FC = () => {
     const stage = pruneNativeStage(nativeStage.current);
     const crowd = crowdRef.current;
     if (!stage && !crowd) return true;
+    if (!crowd && localDesignMode.current === 'preset' &&
+      JSON.stringify(stage) === JSON.stringify(SIGNAL_TOWER_STAGE)) return true;
     const parts = [
       stage?.walls.some(w => w.id !== 'main-led') && 'secondary screens',
       stage?.screenEvents.length && `${stage.screenEvents.length} wall cues`,
@@ -583,12 +606,12 @@ export const App: React.FC = () => {
     return window.confirm(`Replacing the rig discards ${parts.length ? parts.join(', ') : 'the authored stage layout'}. Continue?`);
   };
   const [rig, setRig] = useState<RigConfig>(() =>
-    initialDesign?.rig ?? structuredClone(RIG_TEMPLATES.arena_mainstage)
+    initialDesign?.rig ?? structuredClone(RIG_TEMPLATES.signal_tower)
   );
   const rigRef = useRef(rig);
   rigRef.current = rig;
   const cancelCuePreviewRef = useRef<(record?: boolean) => void>(() => {});
-  const [showState, setShowStateRaw] = useState<ShowState>(() => structuredClone(INITIAL_SHOW_STATE));
+  const [showState, setShowStateRaw] = useState<ShowState>(() => presetLook(rig));
   const showStateRef = useRef(showState);
   showStateRef.current = showState;
   const operatorBlackoutRef = useRef(false);
@@ -704,10 +727,24 @@ export const App: React.FC = () => {
       }, Math.max(10, Math.ceil(nextExpiry - performance.now()) + 1));
     }
   }, []);
+  const live = useMemo(() => ({
+    fps: createLiveStore(60),
+    audio: createLiveStore<AudioMetrics>(EMPTY_AUDIO),
+    audioMod: createLiveStore<AudioModulationTelemetry>(EMPTY_AUDIO_MOD_TELEMETRY),
+    dmx: createLiveStore<DmxSnapshot>(EMPTY_DMX),
+    measure: createLiveStore<MeasureSnapshot | null>(null),
+  }), []);
+  const takeDeskRef = useRef<() => void>(() => {});
   const setSourceBump = useCallback((sourceId: string, sourceClass: BumpSourceClass, key: keyof BumpState, active: boolean) => {
+    if (active && sourceClass !== 'remote' && isSignalTower(rigRef.current)) {
+      const demo = live.audio.get().demo;
+      if (autoDirRef.current && demo && (demo.beforeDownbeat || demo.openingStep <= DEMO_BLACKOUT_STEPS)) {
+        takeDeskRef.current();
+      }
+    }
     bumpLedgerRef.current.setHold(sourceId, sourceClass, key, active, performance.now());
     syncLiveBump();
-  }, [syncLiveBump]);
+  }, [live, syncLiveBump]);
   const clearSourceBumps = useCallback((prefix: string) => {
     if (bumpLedgerRef.current.clearSourcePrefix(prefix)) syncLiveBump();
   }, [syncLiveBump]);
@@ -723,17 +760,10 @@ export const App: React.FC = () => {
   useEffect(() => () => {
     if (bumpExpiryTimerRef.current !== null) window.clearTimeout(bumpExpiryTimerRef.current);
   }, []);
-  const [cues, setCues] = useState<ShowCue[]>(() => structuredClone(SHOW_CUES));
+  const [cues, setCues] = useState<ShowCue[]>(() => presetCues(rig));
   const [activeCueId, setActiveCueId] = useState<string | null>(null);
   const [cueModified, setCueModified] = useState(false);
 
-  const live = useMemo(() => ({
-    fps: createLiveStore(60),
-    audio: createLiveStore<AudioMetrics>(EMPTY_AUDIO),
-    audioMod: createLiveStore<AudioModulationTelemetry>(EMPTY_AUDIO_MOD_TELEMETRY),
-    dmx: createLiveStore<DmxSnapshot>(EMPTY_DMX),
-    measure: createLiveStore<MeasureSnapshot | null>(null),
-  }), []);
   const [audioDiscrete, setAudioDiscrete] = useState(INITIAL_DISCRETE_AUDIO);
   const [volume, setVolume] = useState(0.72);
   const volumeRef = useRef(volume);
@@ -741,6 +771,15 @@ export const App: React.FC = () => {
   const webXrUnmutedVolumeRef = useRef(0.72);
   const [activeCamera, setActiveCamera] = useState<CameraPreset>('foh');
   const activeCameraRef = useRef(activeCamera);
+  const demoCameraManual = useRef(false);
+  const updateDemoCamera = (position: ReturnType<typeof getDemoPosition>, engine: StageEngine | null) => {
+    if (demoCameraManual.current || !isSignalTower(rigRef.current)) return;
+    const camera = signalTowerCamera(position);
+    if (camera === activeCameraRef.current) return;
+    activeCameraRef.current = camera;
+    setActiveCamera(camera);
+    engine?.setCameraPreset(camera);
+  };
   activeCameraRef.current = activeCamera;
   const [rigDrawerOpen, setRigDrawerOpen] = useState(false);
   const [dmxDrawerOpen, setDmxDrawerOpen] = useState(false);
@@ -1797,7 +1836,10 @@ export const App: React.FC = () => {
       return;
     }
     if (!automatic) {
-      if (!fromFollow) cancelDemoTrackLoad();
+      if (!fromFollow) {
+        cancelDemoTrackLoad();
+        if (source === 'manual' && autoDirRef.current) showToast(`Desk took over · ${cue.name}`);
+      }
       previewRig();
       engineRef.current?.releaseDirector(false);
       autoDirRef.current = false;
@@ -1833,7 +1875,7 @@ export const App: React.FC = () => {
     engineRef.current?.setShowState(target);
     if (descriptor && descriptor.durationMs > 0) installCuePreview(descriptor, 0, true);
     else clearCuePreview();
-  }, [cancelDemoTrackLoad, clearCuePreview, currentCuePreviewLevels, installCuePreview, previewRig]);
+  }, [cancelDemoTrackLoad, clearCuePreview, currentCuePreviewLevels, installCuePreview, previewRig, showToast]);
   const currentIndex = cues.findIndex(c => c.id === activeCueId);
   const followingCue = cues[currentIndex + 1];
   const nextCue = followingCue ?? cues[0];
@@ -1884,6 +1926,8 @@ export const App: React.FC = () => {
     if (tapped !== null) {
       applyDeskBpm(tapped);
       showToast(`Tap tempo: ${tapped} BPM`);
+    } else {
+      showToast('Tap again to set tempo');
     }
   }, [applyDeskBpm, showToast]);
 
@@ -2187,6 +2231,8 @@ export const App: React.FC = () => {
   }, [capabilities.showControl, activeCueId, cues, showState.bpm, showControl.clockMode, showControl.sendFeedback]);
 
   const tempoProps: TempoControlProps = useMemo(() => ({
+    trackLocked: audioEngineRef.current?.isDemoTrackActive() ?? false,
+    hasAudio: audioDiscrete.source !== 'none',
     canHalfTime: halfTimeBpm(showState.bpm) !== null,
     canDoubleTime: doubleTimeBpm(showState.bpm) !== null,
     onTapTempo: handleTapTempo,
@@ -2200,6 +2246,7 @@ export const App: React.FC = () => {
     onToggleFollowLiveBpm: handleToggleFollowLiveBpm,
   }), [
     showState.bpm,
+    audioDiscrete,
     handleTapTempo,
     handleHalfTime,
     handleDoubleTime,
@@ -2257,9 +2304,10 @@ export const App: React.FC = () => {
             const position = metrics.demo;
             const tick = position.beforeDownbeat ? -2 : Math.floor(position.step / 2);
             if (autoDirRef.current && (metrics.playing || position.finished) && tick !== lastDemoTick.current) {
+              updateDemoCamera(position, engine);
               lastDemoTick.current = tick;
               setActiveCueId(null);
-              setShowState(s => s.autoDirector ? applyDemoLighting(s, position) : s);
+              setShowState(s => s.autoDirector ? applyDemoLighting(s, position, isSignalTower(rigRef.current)) : s);
             }
           } else if (autoDirRef.current && cuesRef.current.length > 0) {
             const now = performance.now();
@@ -2277,6 +2325,9 @@ export const App: React.FC = () => {
           fullRateStrobePreview: effectiveFullRateStrobeRef.current,
           prefersReducedMotion,
           operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
+          stage: studioStage,
+          crowd: studioCrowd,
+          onManualOrbit: () => { demoCameraManual.current = true; },
           onContextLossChange: (lost) => {
             setWebglContextLost(lost);
             if (lost) {
@@ -2309,7 +2360,9 @@ export const App: React.FC = () => {
       beamFrusta: () => engine.beamFrustaForTest(),
       beamPrisms: () => engine.beamPrismsForTest(),
       beamLevels: () => engine.beamLevelsForTest(),
-      ...(import.meta.env.DEV && { laserPreviewColors: () => engine.laserPreviewColorsForTest() }),
+      trussPositions: () => engine.trussPositions(),
+      showcaseVisuals: () => engine.showcaseVisualsForTest(),
+      laserPreviewColors: () => engine.laserPreviewColorsForTest(),
       ...(import.meta.env.DEV && {
         spotlightPickPoints: () => engine.previewSpotlightPickPoints(),
         spotlightProjectPoint: (x: number, y: number, z: number) => engine.projectPreviewSpotlightPoint(x, y, z),
@@ -2412,6 +2465,9 @@ export const App: React.FC = () => {
         beamIntensity: showStateRef.current.beamIntensity,
         washIntensity: showStateRef.current.washIntensity,
         movementMode: showStateRef.current.movementMode,
+        motorMode: showStateRef.current.motors.mode,
+        motorSpeed: showStateRef.current.motors.speed,
+        tourText: showStateRef.current.led.tourText,
       }),
       takeState: () => {
         const tl = timelineRef.current;
@@ -2490,7 +2546,6 @@ export const App: React.FC = () => {
       firstRigMount.current = false;
       return;
     }
-    engineRef.current?.setStageScreens(studioStage?.walls);
     engineRef.current?.rebuildRig(rig, studioStage, studioCrowd);
     wallClock.refresh();
   }, [rig, studioStage, studioCrowd, wallClock.refresh]);
@@ -2585,6 +2640,7 @@ export const App: React.FC = () => {
   }, [applyOperatorBlackout, clearAllBumps, handleTapTempo, setSourceBump, toggleMeasureOverlay]);
 
   const handleCamera = (cam: CameraPreset) => {
+    demoCameraManual.current = true;
     previewRig();
     setActiveCamera(cam);
     engineRef.current?.setCameraPreset(cam);
@@ -2602,7 +2658,9 @@ export const App: React.FC = () => {
     const look = showStateRef.current;
     ae.startDemoSynth(look.bpm);
     const demo = getDemoPosition(0);
-    const opening = applyDemoLighting({ ...look, autoDirector: true }, demo);
+    demoCameraManual.current = false;
+    updateDemoCamera(demo, engineRef.current);
+    const opening = applyDemoLighting({ ...look, autoDirector: true }, demo, isSignalTower(rigRef.current));
     engineRef.current?.beginDemo(opening, demo.openingStep);
     autoDirRef.current = true;
     clearAllBumps();
@@ -2669,7 +2727,9 @@ export const App: React.FC = () => {
       expectedMusic.current = { kind: 'file', name: file.name, playing: loadResult.playing, offsetSeconds: 0 };
       setFollow(null);
       const demo = getDemoTrackPosition(map, ae.getPlaybackMs(), false);
-      const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo);
+      demoCameraManual.current = false;
+      updateDemoCamera(demo, engineRef.current);
+      const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, isSignalTower(rigRef.current));
       engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
       autoDirRef.current = true;
       clearAllBumps();
@@ -2731,9 +2791,10 @@ export const App: React.FC = () => {
         openingBeforeDownbeat,
       }));
       if (autoDirRef.current && !replaying.current && directorArmed.current && allows(clockModeRef.current, 'autoLD', 'auto_ld')) {
+        updateDemoCamera(position, engineRef.current);
         lastDemoTick.current = position.beforeDownbeat ? -2 : Math.floor(position.step / 2);
         setActiveCueId(null);
-        setShowState(s => (s.autoDirector ? applyDemoLighting(s, position) : s));
+        setShowState(s => (s.autoDirector ? applyDemoLighting(s, position, isSignalTower(rigRef.current)) : s));
       }
     }
   }, [live]);
@@ -2801,10 +2862,24 @@ export const App: React.FC = () => {
       else showToast('No audio track or recorded take in this show.');
       return;
     }
-    if (status.demoTrackFinished) {
-      lastDemoTick.current = -1;
-    }
     const playing = ae.togglePlayPause();
+    if (playing && status.demoTrackFinished) {
+      demoCameraManual.current = false;
+      lastDemoTick.current = -1;
+      const demo = ae.getMetrics(0).demo;
+      if (demo && !viewerModeRef.current && isSignalTower(rigRef.current) &&
+          allows(clockModeRef.current, 'autoLD', 'auto_ld')) {
+        directorArmed.current = true;
+        autoDirRef.current = true;
+        clearAllBumps();
+        setFollow(null);
+        updateDemoCamera(demo, engineRef.current);
+        const opening = applyDemoLighting({ ...showStateRef.current, autoDirector: true }, demo, true);
+        engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
+        setActiveCueId(null);
+        setShowState(opening);
+      }
+    }
     showToast(playing ? `Playing: ${ae.getStatus().trackName}` : 'Audio Paused');
   };
 
@@ -3157,7 +3232,7 @@ export const App: React.FC = () => {
     lastAutoSwitchRef.current = performance.now();
     const position = live.audio.get().demo;
     if (next && position) setActiveCueId(null);
-    setShowState(s => next && position ? applyDemoLighting({ ...s, autoDirector: true }, position) : { ...s, autoDirector: next });
+    setShowState(s => next && position ? applyDemoLighting({ ...s, autoDirector: true }, position, isSignalTower(rigRef.current)) : { ...s, autoDirector: next });
     showToast(next ? 'Auto-LD on' : 'Manual lighting control');
   };
   const takeDesk = () => {
@@ -3165,10 +3240,20 @@ export const App: React.FC = () => {
     cancelDemoTrackLoad();
     previewRig();
     setCueModified(true);
-    if (autoDirRef.current) engineRef.current?.releaseDirector(true);
+    if (autoDirRef.current) {
+      engineRef.current?.releaseDirector(true);
+      showToast('Desk took over from Auto-LD');
+    }
     autoDirRef.current = false;
-    setShowState(s => s.autoDirector ? { ...s, autoDirector: false } : s);
+    const opening = live.audio.get().demo;
+    const reveal = opening && opening.openingStep < 96 && isSignalTower(rigRef.current);
+    setShowState(s => s.autoDirector ? {
+      ...s,
+      ...(reveal ? { beamIntensity: INITIAL_SHOW_STATE.beamIntensity, washIntensity: INITIAL_SHOW_STATE.washIntensity } : {}),
+      autoDirector: false,
+    } : s);
   };
+  takeDeskRef.current = takeDesk;
   const applyRig = useCallback((
     next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit',
   ) => {
@@ -3521,9 +3606,9 @@ export const App: React.FC = () => {
     setSavedDesign(stored);
     const design = stored.status === 'ready' ? stored.record.current : undefined;
     localDesignMode.current = design ? 'attached' : 'preset';
-    const nextRig = design?.rig ?? structuredClone(RIG_TEMPLATES.arena_mainstage);
-    const freshLook = structuredClone(INITIAL_SHOW_STATE);
-    setStageDirect(design?.stage);
+    const nextRig = design?.rig ?? structuredClone(RIG_TEMPLATES.signal_tower);
+    const freshLook = presetLook(nextRig);
+    setStageDirect(design ? design.stage : structuredClone(SIGNAL_TOWER_STAGE));
     setCrowdDirect(design?.crowd);
     installInterchange(undefined, undefined);
     expectedMusic.current = NO_MUSIC;
@@ -3538,7 +3623,7 @@ export const App: React.FC = () => {
     setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
     clearAllBumps();
     setRig(nextRig);
-    setCues(structuredClone(SHOW_CUES));
+    setCues(presetCues(nextRig));
     setActiveCueId(null);
     setCueModified(false);
     setShowState(freshLook);
@@ -3970,6 +4055,12 @@ export const App: React.FC = () => {
   const apcDropHolds = (source: 'midi' | 'screen') => {
     for (const id of [...apcHoldsRef.current.keys()]) apcHoldUp(id, source);
   };
+  const showcaseOpeningBlack = () => {
+    const demo = live.audio.get().demo;
+    return autoDirRef.current && isSignalTower(rigRef.current) && !!demo &&
+      (demo.beforeDownbeat || demo.openingStep < DEMO_BLACKOUT_STEPS);
+  };
+
   const dispatchApc = (action: ApcAction, epoch: number, source: 'midi' | 'screen' = 'midi') => {
     // Letting go is never refused: whatever a button was holding is always put back.
     if (action.kind === 'hold' && !action.down) { apcHoldUp(action.id, source); return true; }
@@ -4038,26 +4129,34 @@ export const App: React.FC = () => {
       apcStopsRef.current = next;
       setApcStops(next);
       takeDesk();
-      setShowState(state => apcScope(epoch) && apcAvailable(move, state) ? applyApcLook(state, move) : state);
+      setShowState(state => apcScope(epoch) && apcAvailable(move, state) ? applyApcLook(state, move, { rig: apcRig }) : state);
     } else if (action.kind === 'cue') {
-      const cue = cuesRef.current.find(item => item.id === action.id);
+      const cue = apcCue(action.id, apcRig, cuesRef.current);
       if (!cue) return false;
       triggerCue(cue);
     } else if (action.kind === 'fader' && action.fader === 'tempo') {
       // Tempo also retimes the audio engine and the beat grid, so it goes through the desk's own tempo control.
       applyDeskBpm(apcTempoBpm(action.value));
     } else {
-      if (action.kind === 'fader' && action.fader === 'masterDimmer') {
+      if (action.kind === 'fader' && action.fader === 'masterDimmer' && !showcaseOpeningBlack()) {
         previewRig();
         setCueModified(true);
       } else {
         takeDesk();
       }
       const heads = apcHeadsRef.current;
+      const podTargets = action.kind === 'truss' ? captureManualTrims(action.mode) : undefined;
       // React may commit after an operator or rig transition; validate the live desk again in the updater.
-      setShowState(state => apcScope(epoch) && apcAvailable(action, state) ? applyApcLook(state, action, { heads, rig: apcRig }) : state);
+      setShowState(state => apcScope(epoch) && apcAvailable(action, state) ? applyApcLook(state, action, { heads, rig: apcRig, wake: true, podTargets }) : state);
     }
     return true;
+  };
+  const captureManualTrims = (mode: ShowState['motors']['mode'] | undefined) => {
+    if (mode !== 'manual' || showStateRef.current.motors.mode === 'manual') return undefined;
+    const trims = engineRef.current?.trussPositions();
+    return trims && Object.fromEntries(trims.filter(trim => trim.range > 0).map(trim => [
+      trim.id, { height: Math.max(0, Math.min(1, (trim.y - trim.minY) / trim.range)), tilt: trim.roll / 0.28 },
+    ]));
   };
   const apcRenderEpoch = apcEpoch.current;
   const apcEligible = apcScope(apcRenderEpoch);
@@ -4094,18 +4193,19 @@ export const App: React.FC = () => {
       applyOperatorBlackout(false);
     }
   }, [apcCleared, operatorBlackout, showState, apcRig, applyOperatorBlackout]);
-  const apcDesk = useMemo<ApcDeskState>(() => ({ cueId: activeCueId, heads: apcHeads, held: apcHeld,
+  const apcCueId = apcRig.showcase ? APC_CUE_IDS[cues.findIndex(cue => cue.id === activeCueId)] ?? null : activeCueId;
+  const apcDesk = useMemo<ApcDeskState>(() => ({ cueId: apcCueId, heads: apcHeads, held: apcHeld,
     playing: audioDiscrete.playing, hasMotorizedPods: apcRig.hasMotorizedPods }),
-    [activeCueId, apcHeads, apcHeld, audioDiscrete.playing, apcRig.hasMotorizedPods]);
+    [apcCueId, apcHeads, apcHeld, audioDiscrete.playing, apcRig.hasMotorizedPods]);
   const apcFeedback = useMemo(() => apcRig.recognized ? [
-    ...APC_PADS.map(pad => apcPadSelected(pad.action, showState, activeCueId, apcHeads) ? pad.selectedLed : pad.led),
+    ...APC_PADS.map(pad => apcPadSelected(pad.action, showState, apcCueId, apcHeads) ? pad.selectedLed : pad.led),
     // The five scene buttons stay red for as long as the blackout is on: Stop All Clips beside them has no light to show it.
-    ...APC_SCENES.map(pad => operatorBlackout ? 5 : apcPadSelected(pad.action, showState, activeCueId) ? pad.selectedLed : pad.led),
+    ...APC_SCENES.map(pad => operatorBlackout ? 5 : apcPadSelected(pad.action, showState, apcCueId) ? pad.selectedLed : pad.led),
     // The eight Clip Stop lights: lit while that column's fader is held at zero by its button.
     ...APC_FADERS.slice(0, 8).map(([fader]) => apcStops[fader] !== undefined && apcFaderValue(showState, fader, apcRig) === 0 ? 1 : 0),
     // Every other button, in desk order.
     ...APC_BUTTONS.map(button => apcLampValue(button, apcButtonLit(button.action, showState, apcDesk))),
-  ] : [], [apcRig, showState, activeCueId, apcStops, apcHeads, apcDesk, operatorBlackout]);
+  ] : [], [apcRig, showState, apcCueId, apcStops, apcHeads, apcDesk, operatorBlackout]);
   // The sixteen knobs with a light ring on the controller: the row above the faders, then the eight on the right.
   const apcRings = useMemo(() => apcRig.recognized
     ? APC_KNOBS.slice(0, 16).map(([knob]) => Math.round(apcFaderValue(showState, knob, apcRig) * 127)) : [],
@@ -4138,8 +4238,9 @@ export const App: React.FC = () => {
         case 'nextCue': {
           const cue = action === 'nextCue' ? nextCue : previousCue;
           if (!cue) break;
+          const wasDirected = autoDirRef.current;
           triggerCue(cue);
-          showToast(cue.name);
+          if (!wasDirected) showToast(cue.name);
           break;
         }
         case 'prevCamera':
@@ -4151,8 +4252,8 @@ export const App: React.FC = () => {
         }
         case 'masterUp':
         case 'masterDown':
-          previewRig();
-          setCueModified(true);
+          if (showcaseOpeningBlack()) takeDesk();
+          else { previewRig(); setCueModified(true); }
           setShowState(s => ({ ...s, masterDimmer: Math.max(0, Math.min(1, s.masterDimmer + (action === 'masterUp' ? 0.05 : -0.05))) }));
           break;
         case 'auto': toggleDirector(); break;
@@ -4656,7 +4757,8 @@ export const App: React.FC = () => {
       <div ref={viewportRef} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing" />
       <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
       {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen && apcPanel}
-        look={showState} rig={apcRig} cueId={activeCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
+        showName={isSignalTower(rig) ? 'Signal Tower' : 'Deep House'}
+        look={showState} rig={apcRig} cues={cues} cueId={apcCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
         blackout={operatorBlackout}
         spotlight={<PreviewSpotlight engineRef={engineRef} stageRef={viewportRef} revokeRef={spotlightRevoke}
           rig={rig} allowed={apcEligible && !webglContextLost} current={() => apcScope(apcRenderEpoch)} />}
@@ -4740,6 +4842,7 @@ export const App: React.FC = () => {
         volume={volume}
         bpm={showState.bpm}
         tempo={tempoProps}
+        showcase={isSignalTower(rig)}
         openingBar={demoOpeningBlack ? audioDiscrete.openingBar : undefined}
         openingTotalBars={demoOpeningBlack ? audioDiscrete.openingTotalBars : undefined}
         openingBeforeDownbeat={demoOpeningBlack ? audioDiscrete.openingBeforeDownbeat : undefined}
@@ -5084,7 +5187,17 @@ export const App: React.FC = () => {
               }
               if (replacing && !confirmDiscardStage()) return;
               if (replacing) {
-                installStage();
+                if (JSON.stringify(cuesRef.current) === JSON.stringify(presetCues(rigRef.current))) setCues(presetCues(next));
+                const showcase = isPristinePreset(next) && isSignalTower(next);
+                installStage(showcase ? structuredClone(SIGNAL_TOWER_STAGE) : undefined);
+                if (showcase) {
+                  takeDesk();
+                  activeCueIdRef.current = null;
+                  setActiveCueId(null);
+                  setFollow(null);
+                  setShowState(presetLook(next));
+                  setScreen(NO_SCREEN);
+                }
                 installCrowd();
                 installInterchange();
               }
@@ -5198,6 +5311,8 @@ export const App: React.FC = () => {
       {!cinemaMode && (
         <BottomConsole
           state={showState}
+          bloomDisabledReason={effectiveLookOutput.bloomScaleCap === 0 ? 'True colour bypasses bloom.'
+            : renderSettings.bloom === 'off' ? 'Bloom is off in Display settings.' : undefined}
           bump={liveBump}
           operatorBlackout={operatorBlackout}
           onOperatorBlackout={() => applyOperatorBlackout()}
@@ -5207,19 +5322,33 @@ export const App: React.FC = () => {
           cueModified={cueModified}
           onPatchState={(patch) => {
             if (!capabilitiesRef.current.edit) return;
-            if (Object.keys(patch).some(key => key !== 'masterDimmer' && key !== 'bloomStrength')) takeDesk();
+            if (showcaseOpeningBlack() || Object.keys(patch).some(key => key !== 'masterDimmer' && key !== 'bloomStrength')) takeDesk();
             else { previewRig(); setCueModified(true); }
             setShowState((s) => applyDeskPatch(s, patch));
           }}
           onPatchLaser={(patch) => {
             if (!capabilitiesRef.current.edit) return;
             takeDesk();
-            setShowState((s) => ({ ...s, laser: { ...s.laser, ...patch } }));
+            setShowState(s => {
+              const wake = patch.enabled ?? (isSignalTower(rig) && patch.audienceScan === undefined);
+              return {
+                ...s,
+                laser: {
+                  ...s.laser,
+                  ...patch,
+                  ...(wake ? { enabled: true } : {}),
+                  ...(wake && patch.intensity === undefined && s.laser.intensity < 0.05 ? { intensity: 0.48 } : {}),
+                },
+              };
+            });
           }}
           onPatchMotors={(patch) => {
             if (!capabilitiesRef.current.edit) return;
             takeDesk();
-            setShowState((s) => ({ ...s, motors: { ...s.motors, ...patch } }));
+            const podTargets = captureManualTrims(patch.mode);
+            setShowState(s => ({
+              ...s, motors: { ...s.motors, ...(podTargets ? { podTargets } : {}), ...patch },
+            }));
           }}
           onPatchAtmo={(patch) => {
             if (!capabilitiesRef.current.edit) return;
@@ -5229,7 +5358,12 @@ export const App: React.FC = () => {
           onPatchLed={(patch) => {
             if (!capabilitiesRef.current.edit) return;
             takeDesk();
-            setShowState((s) => ({ ...s, led: { ...s.led, ...patch } }));
+            setShowState(s => ({
+              ...s,
+              led: { ...s.led, ...patch,
+                ...(patch.enabled && patch.brightness === undefined && s.led.brightness < 0.05 ? { brightness: 0.63 } : {}),
+              },
+            }));
           }}
           onSetPodMotor={(podId, height, tilt) => {
             if (!capabilitiesRef.current.edit) return;
@@ -5247,8 +5381,9 @@ export const App: React.FC = () => {
             }));
           }}
           onTriggerCue={(cue) => {
+            const wasDirected = autoDirRef.current;
             triggerCue(cue);
-            showToast(`Cue Triggered: ${cue.name}`);
+            if (!wasDirected) showToast(`Cue Triggered: ${cue.name}`);
           }}
           onSaveCue={handleSaveCue}
           onUploadScreen={file => {

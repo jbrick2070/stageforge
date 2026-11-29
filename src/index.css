@@ -519,6 +519,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .transport-btn.preflight-status-btn[data-preflight-status="blocked"] .preflight-status-dot {
   background: #fb7185;
 }
+.transport-btn.play-demo-primary { font-weight: 800; padding-inline: 1.15rem; }
 .transport-btn.play-btn:hover { background: #b6ffed; }
 .transport-btn.play-btn svg { fill: currentColor; width: 12px; height: 12px; }
 .camera-select { position: relative; padding-right: 9px; }

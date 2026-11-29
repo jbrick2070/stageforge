@@ -603,7 +603,7 @@ test('shipped public/demo/track.json and track.mp3 parse cleanly, match pinned d
   const mapLf = mapRaw.replace(/\r\n/g, '\n');
   const mapDigest = createHash('sha256').update(mapLf, 'utf8').digest('hex');
   const mapCrlfDigest = createHash('sha256').update(mapLf.replace(/\n/g, '\r\n').replace(/\r\n/g, '\n'), 'utf8').digest('hex');
-  assert.equal(mapDigest, '90d70f524b9579fcdb18c94d8010d58594e8273f5ceb5f43fc82a18fcf15c920');
+  assert.equal(mapDigest, '70ec3e36e060c0680d3994145cd08a877df4763077a6786dea90b04bb49a774d');
   assert.equal(mapCrlfDigest, mapDigest);
 
   const map = parseDemoTrackMap(JSON.parse(mapLf));

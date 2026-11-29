@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LED_MODE_INDEX } from './ledModes';
 import type { NativeStage } from '../data/showFile';
 
 export type StageScreen = NativeStage['walls'][number];
@@ -50,6 +51,7 @@ export function createMissingMediaSlate(name: string): THREE.CanvasTexture {
 /** Each screen owns its decoder. Linked asset URLs remain owned by the desk. */
 export class WallPlayer {
   private state: SecondaryScreenState = EMPTY;
+  private hasScreenCue = false;
   private anchoredAt = 0;
   private texture: THREE.Texture | null = null;
   private missingTex: THREE.CanvasTexture | null = null;
@@ -104,7 +106,9 @@ export class WallPlayer {
     this.bindTexture();
   }
 
-  apply(state = EMPTY) {
+  apply(cue?: SecondaryScreenState) {
+    const state = cue ?? EMPTY;
+    this.hasScreenCue = Boolean(cue);
     const change = state.url !== this.state.url || state.kind !== this.state.kind;
     const previousPosition = this.video?.currentTime ?? 0;
     this.anchoredAt = performance.now();
@@ -170,10 +174,34 @@ export class WallPlayer {
     }
   }
 
-  setMaster(master: number) {
+  setProcedural(mode: number, brightness: number, time: number, phase: number, speed: number,
+    primary: THREE.Color, accent: THREE.Color,
+    audio: { bass: number; mid: number; high: number; beatPulse: number; ledFlashLimited: boolean }) {
+    if (!this.material || this.hasScreenCue) return;
+    const u = this.material.uniforms;
+    u.uMode.value = mode;
+    u.uBrightness.value = brightness;
+    u.uTime.value = time;
+    u.uPhaseOffset.value = phase;
+    u.uSpeed.value = speed;
+    u.uColorA.value.copy(primary);
+    u.uColorB.value.copy(accent);
+    u.uBass.value = audio.bass;
+    u.uMid.value = audio.mid;
+    u.uHigh.value = audio.high;
+    u.uBeatPulse.value = audio.beatPulse;
+    u.uFlashLimited.value = Number(audio.ledFlashLimited);
+  }
+
+  setMaster(master: number, procedural = false) {
     if (!this.material) return;
     const level = THREE.MathUtils.clamp(this.state.brightness ?? 1, 0, 1);
     const active = this.texture ?? this.missingTex;
+    if (procedural && !this.hasScreenCue) {
+      if (master === 0) this.material.uniforms.uBrightness.value = 0;
+      return;
+    }
+    this.material.uniforms.uMode.value = LED_MODE_INDEX.custom;
     this.material.uniforms.uBrightness.value = active ? master * level : 0;
   }
 
@@ -183,6 +211,8 @@ export class WallPlayer {
       playing: !!this.video && !this.video.paused, offsetSeconds: this.video?.currentTime ?? 0,
       width: this.video?.videoWidth ?? 0, height: this.video?.videoHeight ?? 0,
       brightness: this.material?.uniforms.uBrightness.value ?? 0,
+      mode: this.material?.uniforms.uMode.value ?? null,
+      audio: ['uBass', 'uMid', 'uHigh', 'uBeatPulse'].map(name => this.material?.uniforms[name].value ?? 0),
       videoSrgbDecode: (this.material?.uniforms.uCustomTexDecode?.value ?? 0) > 0.5 };
   }
 

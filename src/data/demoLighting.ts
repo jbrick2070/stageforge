@@ -1,5 +1,6 @@
+import { SIGNAL_TOWER, signalTowerLaser } from './signalTower';
 import type { DemoPosition, DemoSectionId } from './demoShow';
-import type { LaserPattern, LedVisualMode, MotorMode, MovementMode, ShowState } from '../types/show';
+import type { CameraPreset, LaserPattern, LedVisualMode, MotorMode, MovementMode, ShowState } from '../types/show';
 
 interface DemoLook {
   colors: [string, string];
@@ -21,6 +22,15 @@ const looks: Record<DemoSectionId, DemoLook> = {
   outro:     { colors: ['#ffb779', '#ae7d80'], level: [0.57, 0.045], movement: 'fan', motor: 'breathe', screen: 'tour_text' },
 };
 
+const signalTowerCameras: Partial<Record<DemoSectionId, CameraPreset>> = {
+  groove: 'stage_side', drop: 'wide_arena', breakdown: 'front_row', rebuild: 'stage_side', finale: 'wide_arena',
+};
+
+export function signalTowerCamera(position: DemoPosition): CameraPreset {
+  if (position.sectionId === 'drop' && position.roleOccurrence === 3) return 'overhead';
+  return position.isOpeningTransition ? 'foh' : signalTowerCameras[position.sectionId] ?? 'foh';
+}
+
 export const DEMO_BLACKOUT_STEPS = 32;
 
 export function demoFade(step: number, startStep: number, endStep: number): number {
@@ -41,7 +51,7 @@ function fadeColor(from: string, to: string, amount: number): string {
 
 // The director owns show fixtures. The operator keeps the master, blackout, camera and media.
 // Section timing metadata (sectionBars, stepInSection, openingStep, beforeDownbeat) is carried on `pos` by getDemoPosition().
-export function applyDemoLighting(state: ShowState, pos: DemoPosition): ShowState {
+export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTower = false): ShowState {
   const id = pos.sectionId;
   const look = looks[id];
   if (pos.beforeDownbeat) {
@@ -90,7 +100,7 @@ export function applyDemoLighting(state: ShowState, pos: DemoPosition): ShowStat
     id === 'build' ? fadeColor(looks.groove.colors[1], look.colors[1], demoFade(stepInSection, 0, 32)) : look.colors[1];
   const accent = peak && pos.barInSection % 4 === 0 && pos.stepInBar < 2;
   const laserLevel = look.laser && !rest ? (peak ? 0.48 + level * 0.35 : Math.max(0, progress - 0.35) * 0.55) : 0;
-  return {
+  const next: ShowState = {
     ...state,
     ...(state.movingGroups && Object.keys(state.movingGroups).length ? { movingGroups: {} } : {}),
     primaryColor: look.colors[0], accentColor,
@@ -111,4 +121,58 @@ export function applyDemoLighting(state: ShowState, pos: DemoPosition): ShowStat
     led: { ...state.led, enabled: !intro && (!groove || !isOpeningGroove || ledFade > 0), visualMode: look.screen,
       brightness: level * 0.72 * (isOpeningIntro || isOpeningGroove ? ledFade : intro ? 0 : 1), speed: 0.07 + level * 0.48 },
   };
+  if (!signalTower || isOpeningIntro) return next;
+  next.laser = signalTowerLaser(next.laser);
+  if ((id === 'build' && pos.followsOpeningIntro) || isOpeningGroove) {
+    return next;
+  }
+
+  const halfway = progress >= 0.5;
+  const firstDrop = id === 'drop' && pos.roleOccurrence === 1;
+  const mainDrop = id === 'drop' && pos.roleOccurrence === 2;
+  if (id === 'groove') {
+    next.motors.mode = halfway ? 'breathe' : 'wave';
+    next.movingGroups = {
+      beam: { movementMode: 'circle', movementSpeed: 0.44, movementSpread: 0.68 },
+      wash: { movementMode: 'sweep', movementSpeed: 0.28, movementSpread: 0.82 },
+    };
+    next.goboPrism = pos.barInSection >= 8;
+    next.led.visualMode = halfway ? 'mandala' : 'cybergrid';
+    next.laser = { ...next.laser, enabled: true, intensity: 0.52, pattern: 'liquid_sky' };
+    next.atmo.smokeOutput = 0.12;
+  } else if (firstDrop) {
+    next.motors.mode = halfway ? 'wave' : 'v_tilt';
+    next.led.visualMode = pos.barInSection >= 4 ? 'tour_text' : 'spectrum';
+  } else if (mainDrop) {
+    next.motors.mode = halfway ? 'wave' : 'drop';
+    next.laser.pattern = halfway ? 'wave' : 'tunnel';
+    next.led.visualMode = halfway ? 'tour_text' : 'tunnel';
+    next.goboPrism = halfway;
+  } else if (id === 'drop' && pos.roleOccurrence === 3) {
+    next.laser.pattern = 'starburst';
+    next.goboPrism = true;
+    next.led.visualMode = halfway ? 'strobe_bars' : 'spectrum';
+  } else if (id === 'breakdown' || id === 'rebuild') {
+    const ascent = id === 'rebuild' ? ease : 0;
+    next.motors.mode = 'manual';
+    next.motors.podTargets = Object.fromEntries(SIGNAL_TOWER.trussPods.map(pod => {
+      const bottom = pod.id === 'pod-halo' ? 0 : pod.id === 'pod-skyline' ? 0.3 : 0.15;
+      const tilt = pod.x < -1 ? 0.65 : pod.x > 1 ? -0.65 : 0;
+      return [pod.id, { height: bottom + (1 - bottom) * ascent, tilt: tilt * (1 - ascent) }];
+    }));
+  } else if (id === 'finale') {
+    next.led.visualMode = halfway ? 'tour_text' : 'tunnel';
+    next.goboPrism = true;
+    next.blinderLevel = accent ? 0.75 : 0.24;
+  }
+  if (peak) {
+    next.strobeRate = pos.barInSection >= 2 && pos.barInSection < 4 ? 0.24 : 0;
+    next.atmo.co2Active = pos.stepInSection < 12;
+    next.atmo.co2AutoOnDrop = false;
+    next.atmo.smokeOutput = id === 'finale' ? 0.34 : 0.24;
+  }
+  // Keep the existing simulated laser controls and audience-scan policy.
+  next.led.tourText = id === 'outro' ? 'SIGNAL TOWER // END TRANSMISSION'
+    : id === 'finale' ? 'SIGNAL TOWER // FULL SPECTRUM' : 'SIGNAL TOWER // LIVE FEED';
+  return next;
 }

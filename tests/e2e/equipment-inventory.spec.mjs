@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -100,13 +101,14 @@ test('Gear & production modal defaults to Inventory, supports ARIA tabs, focus t
 });
 
 test('shop stock limits block over-stock additions, unblock in Unlimited, and preserve over-stock shows while allowing removals', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?probe');
+  await openLegacyArena(page);
 
   // Select Local Club Shop in Gear -> Inventory.
   await page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Gear & production' });
   await dialog.getByRole('combobox', { name: 'Shop stock profile' }).selectOption('club');
-  // Default Arena Mainstage exceeds Local Club Shop stock -> shortages appear immediately without deleting any gear.
+  // Arena Mainstage exceeds Local Club Shop stock -> shortages appear immediately without deleting any gear.
   await expect(dialog.getByTestId('inventory-stock-status')).toContainText(/Shortage:/);
   await expect(dialog.getByText(/Sub-rent/).first()).toBeVisible();
   await page.keyboard.press('Escape');

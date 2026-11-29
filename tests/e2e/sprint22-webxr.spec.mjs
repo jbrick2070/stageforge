@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
@@ -388,6 +389,7 @@ test('dispose stays fail-closed when the headset session rejects termination', a
 
 test('audience viewpoints, comfort menu, preview workflows and emulator budgets stay isolated', async ({ page }) => {
   await boot(page);
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await enter(page, true);
@@ -520,6 +522,7 @@ test('the expanded original crowd renders in both stereo profiles and preserves 
     }
   });
   await boot(page);
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -583,6 +586,7 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
     }
   });
   await boot(page);
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();

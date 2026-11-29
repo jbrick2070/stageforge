@@ -4,6 +4,16 @@
 
 The editor opens silent. Idle discovery and the first Play share one metadata request. Audio downloads only after an explicit Play. If the bundled map or recording is unavailable, **Play demo** falls back to the synth and explains the reason.
 
+## Signal Tower
+
+The default arena preset has six loaded motorized trusses, six deck platforms, ten screens and four marquee towers. The patch contains 83 fixtures and effects on two simulated DMX universes. Seven secondary screens boot in groups over the build-up and first drop. The spectrum cubes react to the demo audio. The header keeps a procedural grid when the main wall plays custom media. Linked screen cues take precedence. The DMX Monitor shows simulated control values for all seven projectors.
+
+The recording keeps its 96 ms count-in, two dark bars and amber reveal. **Rising** raises the rig. **Kick enters** starts at about 0:31.6 and brings in the angled trusses, cryo, a brief strobe passage, a full screen stack and a wide camera view. Later sections roll the pods in waves, lower the halo for the breakdown, and raise it again for the finale. Simulated lasers use the preview’s existing audience-scan controls and flash limiting stays active at its default setting.
+
+Change a look or move a hoist to take the desk while the track keeps playing. The status message confirms the handoff. Re-enable **Auto-LD** to rejoin the current section. Camera presets and mouse or Xbox stick orbit hold the operator’s view through section changes. **Replay track** restores automatic camera changes. The on-screen APC40 desk and standard-mapped Xbox controls work without patching the stage.
+
+Run `npm run build` and then `PW_PRODUCTION=1 npx playwright test tests/e2e/showcase.spec.mjs --workers=1` to check first load and the playing desk against the production bundle. It writes five captures to `test-results/showcase/` spanning idle, build-up and 15, 45 and 90 seconds after the first drop. The high-tier test checks draw calls and triangle count with all seven secondary screens and seven projectors active. On the RTX 4060 laptop, set `PW_HARDWARE=1` alongside `PW_PRODUCTION=1` to measure frame timing against the 60 fps target. The usual render tier scales crowd, particles, effects and pixel ratio on lower-power devices.
+
 ---
 
 ## Shipped Demo Track
@@ -12,7 +22,7 @@ StageForge ships with the following mapped track in `public/demo/`:
 
 - **Audio:** `public/demo/track.mp3` — 96 kbps constant-bitrate (CBR) stereo MP3, 3,715,925 bytes (~3.72 MB, under the 4 MB mobile budget), duration 5:09.6 (309.6 s).
 - **Section map:** `public/demo/track.json` — **122 BPM**, `firstDownbeatMs: 96`, **11 sections**, **158 bars** total:
-  - `Walk-on` (`intro`, 8) → `Rising` (`build`, 8) → `Kick enters` (`drop`, 16, bar 17 at `0:31.6`) → `Main groove` (`groove`, 32) → `Lift` (`build`, 8) → `Main drop` (`drop`, 36) → `Breakdown` (`breakdown`, 8, bar 109 at `3:32.6`) → `Rebuild` (`rebuild`, 12) → `Second drop` (`drop`, 12) → `Finale` (`finale`, 8) → `Curtain call` (`outro`, 10).
+  - `Walk-on` (`intro`, 8) → `Rising` (`build`, 8) → `Kick enters` (`drop`, 16, bar 17 at `0:31.6`) → `Broadcast Grid` (`groove`, 32) → `Lift` (`build`, 8) → `Main drop` (`drop`, 36) → `Breakdown` (`breakdown`, 8, bar 109 at `3:32.6`) → `Rebuild` (`rebuild`, 12) → `Second drop` (`drop`, 12) → `Full Spectrum` (`finale`, 8) → `End Transmission` (`outro`, 10).
 - **Trailing margin:** 158 bars at 122 BPM plus the 96 ms first downbeat spans 310.92 s, running 1.32 s past the 309.6 s audio file on purpose so the measured bar lines stay exact. When the audio reaches the end of its trailing silence, playback finishes cleanly through the audio element's `ended` event and switches the transport button to **Replay track**.
 - **Replacing or removing:** to use a different track, replace `public/demo/track.mp3` (or point `"file"` at another plain basename in `public/demo/`) and update `public/demo/track.json` + [`docs/assets.md`](assets.md). To disable the feature in a custom build, delete `public/demo/`.
 - **Provenance & licence:** see **Demo Track Provenance** in [`docs/assets.md`](assets.md). `public/demo/track.mp3` is not covered by this repository's MIT licence (licence terms pending owner decision).

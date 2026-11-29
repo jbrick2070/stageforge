@@ -1,0 +1,436 @@
+import { mkdir } from 'node:fs/promises';
+import { installApcMidiMock } from '../support/apc40-midi.mjs';
+import { expect, test } from '@playwright/test';
+
+const buildEnd = 0.096 + 16 * 4 * 60 / 122;
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const read = (page, key) => page.evaluate(key => window.stageforgeProbe[key](), key);
+const fader = (page, name) => page.getByRole('slider', { name, exact: true });
+
+async function play(page) {
+  await button(page, 'Play demo').click();
+  await expect.poll(() => read(page, 'audioPlaybackTime'), { timeout: 20_000 }).toBeGreaterThan(0.1);
+}
+
+async function seek(page, seconds) {
+  await page.evaluate(time => window.stageforgeProbe.seekTrack(time), seconds);
+  await expect.poll(() => read(page, 'audioPlaybackTime')).toBeGreaterThanOrEqual(seconds - 0.1);
+}
+
+async function shot(page, name) {
+  await page.screenshot({ path: `test-results/showcase/${name}.png` });
+}
+
+test('Signal Tower plays all stage systems through 90 seconds after the build-up', async ({ page }) => {
+  await page.goto('/?probe');
+  await expect.poll(() => read(page, 'rig')).toMatchObject({ name: 'Signal Tower Broadcast Rig' });
+  await expect(page.getByText(/fixtures · \d+ lasers · [1-9]\d* fps/)).toBeVisible();
+  expect((await read(page, 'controlLoopHealth')).standby).toBe(true);
+  expect((await read(page, 'graphicsProbe')).ledWalls.secondaryMaterialCount).toBe(7);
+  expect((await read(page, 'screens')).map(screen => screen.id)).toHaveLength(7);
+  await mkdir('test-results/showcase', { recursive: true });
+  await shot(page, '01-before-play');
+  await play(page);
+  await seek(page, 0.4);
+  await expect.poll(async () => (await read(page, 'fixtureParams')).master).toBe(0);
+  await seek(page, 24);
+  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('high');
+  await expect.poll(async () => (await read(page, 'trussPositions')).find(pod => pod.id === 'pod-halo').y).toBeGreaterThan(13);
+  await shot(page, '02-build-up');
+  const roof = await read(page, 'trussPositions');
+
+  await seek(page, buildEnd + 0.05);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).particles.cryo.alive).toBeGreaterThan(0);
+  await seek(page, buildEnd + 4.3);
+  await expect.poll(async () => (await read(page, 'fixtureParams')).strobe.strobe.rate).toBeGreaterThan(0);
+  expect((await read(page, 'graphicsProbe')).fullRateStrobePreview).toBe(false);
+  await seek(page, buildEnd + 15);
+  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('v_tilt');
+  await expect.poll(async () => (await read(page, 'trussPositions')).every((pod, index) => roof[index].y - pod.y > 0.35)).toBe(true);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(6);
+  await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(7);
+  await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).particles.smoke.alive).toBeGreaterThan(0);
+  const applied = await read(page, 'fixtureParams');
+  expect(applied.laser.audienceScan).toBe(false);
+  expect(applied.atmo.haze).toBeGreaterThan(0.4);
+  expect(applied.wash.dimmer).toBeGreaterThan(0.4);
+  expect(applied.beam.dimmer).toBeGreaterThan(0.4);
+  expect((await read(page, 'crowd')).count).toBeGreaterThan(0);
+  expect((await read(page, 'showcaseVisuals')).props).toBe(4);
+  expect(await read(page, 'camera')).toBe('wide_arena');
+  await expect.poll(async () => {
+    const { u2 } = await read(page, 'dmxSnapshot');
+    return [237, 253, 269, 285, 317, 336, 355].every(start => u2[start - 1] > 0);
+  }).toBe(true);
+  const physical = (await read(page, 'physicalDmxSnapshot')).u2;
+  expect([...physical.slice(236, 300), ...physical.slice(316, 373)].every(byte => byte === 0)).toBe(true);
+  await expect.poll(async () => (await read(page, 'screens'))
+    .filter(screen => screen.id.startsWith('wall-cube'))
+    .every(screen => screen.mode === 2 && screen.audio.slice(0, 3).some(band => band > 0))).toBe(true);
+  await shot(page, '03-build-plus-15s');
+
+  await seek(page, buildEnd + 45);
+  await expect.poll(() => read(page, 'camera')).toBe('stage_side');
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
+  await shot(page, '04-build-plus-45s');
+  await seek(page, buildEnd + 90);
+  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('breathe');
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(5);
+  await shot(page, '05-build-plus-90s');
+  expect(await read(page, 'dmxLive')).toBe(false);
+});
+
+test('the desk and controllers make visible changes while the demo keeps playing', async ({ page }) => {
+  await page.addInitScript(installApcMidiMock);
+  await page.goto('/?probe');
+  await button(page, 'Motors & FX').click();
+  await button(page, 'High Roof').click();
+  const halo = async () => (await read(page, 'trussPositions')).find(pod => pod.id === 'pod-halo').y;
+  await expect.poll(halo).toBeGreaterThan(13);
+  await button(page, 'Manual Hoists').click();
+  const hoists = page.getByRole('group', { name: 'Kinetic chain motors' });
+  const hoistNames = ['Downstage Bridge', 'Broadcast Halo', 'SR Satellite Chevron',
+    'SL Satellite Chevron', 'Broadcast M-Arch', 'Upstage Skyline'];
+  const hoistRows = hoistNames.map(name => hoists.getByRole('slider', { name, exact: true }));
+  for (const slider of hoistRows) await expect(slider).toBeEnabled();
+  expect(await hoistRows[0].evaluate((first, lastName) => {
+    const last = first.closest('[role=group]').querySelector(`input[aria-label="${lastName}"]`);
+    let list = first.parentElement;
+    while (!list.contains(last)) list = list.parentElement;
+    return list.clientHeight >= list.scrollHeight;
+  }, hoistNames.at(-1))).toBe(true);
+  await fader(page, 'Broadcast Halo').fill('0.1');
+  await expect.poll(halo).toBeLessThan(7.5);
+  await play(page);
+  await seek(page, buildEnd + 12);
+  await expect(button(page, 'Auto-LD')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'High Roof').click();
+  await expect(page.getByText('Desk took over from Auto-LD')).toBeVisible();
+  await expect(button(page, 'Auto-LD')).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(halo).toBeGreaterThan(13);
+  await button(page, 'Manual Hoists').click();
+  await fader(page, 'Broadcast Halo').fill('0.1');
+  await expect.poll(halo).toBeLessThan(7.5);
+
+  await button(page, 'Kinetic Wave').click();
+  const before = await halo();
+  await fader(page, 'Pattern speed').fill('0.92');
+  await expect.poll(async () => (await read(page, 'showStateSummary')).motorSpeed).toBe(0.92);
+  await expect.poll(async () => Math.abs(await halo() - before)).toBeGreaterThan(0.5);
+  await button(page, 'Plasma').click();
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(3);
+  await fader(page, 'BRIGHT').fill('0.25');
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallBrightness).toBeLessThan(0.3);
+  await fader(page, 'ARENA HAZE').fill('0.8');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).atmo.haze).toBeGreaterThan(0.7);
+  await fader(page, 'SMOKE JETS').fill('0.75');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).atmo.smoke).toBe(0.75);
+  await button(page, 'CO2 LATCH OFF').click();
+  await expect.poll(async () => (await read(page, 'fixtureParams')).atmo.co2).toBe(true);
+
+  await button(page, 'Lighting').click();
+  await page.getByLabel('PRIMARY', { exact: true }).fill('#44da23');
+  await page.getByLabel('ACCENT', { exact: true }).fill('#c027fb');
+  await expect.poll(async () => (await read(page, 'showStateSummary')).primaryColor).toBe('#44da23');
+  await expect.poll(async () => (await read(page, 'showStateSummary')).accentColor).toBe('#c027fb');
+  await fader(page, 'SPREAD').fill('0.42');
+  const prismMix = async () => Math.max(...(await read(page, 'beamPrisms')).map(beam => beam.mix));
+  const beforePrism = await prismMix();
+  await page.getByRole('button', { name: /8-FACET PRISM/ }).click();
+  await expect.poll(prismMix).not.toBe(beforePrism);
+  await button(page, 'Sweep').click();
+  const axes = await read(page, 'beamAxes');
+  await expect.poll(async () => (await read(page, 'beamAxes'))[0].dir).not.toEqual(axes[0].dir);
+  await fader(page, 'SPEED').fill('0.83');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).beam.speed).toBeCloseTo(0.83, 2);
+  await fader(page, 'BEAM').fill('0.25');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).beam.dimmer).toBeLessThan(0.4);
+  await fader(page, 'ZOOM').fill('0.72');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).beam.zoom).toBeCloseTo(0.72, 2);
+  await fader(page, 'WASH').fill('0.24');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).wash.dimmer).toBeLessThan(0.4);
+  await fader(page, 'BLIND').fill('0.55');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).blinder.dimmer).toBeGreaterThan(0.25);
+  await fader(page, 'STROBE').fill('0.28');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).strobe.strobe.rate).toBeGreaterThan(0);
+
+  await button(page, 'Lasers').click();
+  await page.getByRole('button', { name: /Beam Fan/ }).click();
+  for (const name of ['X-SPREAD', 'Y-WAVE', 'SCAN SPD', 'ROTATE', 'PITCH', 'BLANKING']) {
+    await fader(page, name).fill('0.66');
+    await expect(fader(page, name)).toHaveValue('0.66');
+  }
+  await fader(page, 'Beams per projector').fill('13');
+  await page.getByLabel('Laser color mode').selectOption('custom');
+  await page.getByLabel('Laser color A').fill('#23e571');
+  await expect.poll(async () => (await read(page, 'laserPreviewColors'))[0].visible).toBe(true);
+  await fader(page, 'POWER').fill('0.35');
+  await expect.poll(async () => (await read(page, 'fixtureParams')).laser.intensity).toBeGreaterThan(0.15);
+  const cameraAtStart = (await read(page, 'showcaseVisuals')).cameraPosition;
+  await page.getByLabel('Camera view', { exact: true }).selectOption('front_row');
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).cameraPosition).not.toEqual(cameraAtStart);
+  await button(page, 'Auto-LD').click();
+  await seek(page, buildEnd + 48);
+  expect(await read(page, 'camera')).toBe('front_row');
+
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
+  const oldRgb = (await read(page, 'beamAxes'))[0].rgb;
+  await button(page, 'APC40 performance').click();
+  await page.getByRole('group', { name: 'Lighting color', exact: true }).getByRole('button').first().click();
+  await expect.poll(async () => (await read(page, 'beamAxes'))[0].rgb).not.toBe(oldRgb);
+  await page.getByText('MIDI controller connection', { exact: true }).click();
+  await button(page, 'Enable MIDI access').click();
+  await page.getByRole('combobox', { name: 'Controller MIDI input' }).selectOption('in-a');
+  await page.getByRole('combobox', { name: 'Controller MIDI output' }).selectOption('out-a');
+  await expect(page.getByText('APC40 mkII connected', { exact: true })).toBeVisible();
+  await page.evaluate(() => window.apcTest.emit([0x93, 32, 127]));
+  await expect.poll(async () => (await read(page, 'beamAxes'))[0].rgb).toBe('25ee75');
+  await expect(button(page, 'Pause')).toBeVisible();
+  expect(await read(page, 'dmxLive')).toBe(false);
+});
+
+test('a standard Xbox controller moves the camera and fires a simulated effect', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.showcaseAxes = [0, 0, 0, 0];
+    window.showcaseButtons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [{
+      id: 'Xbox Wireless Controller', mapping: 'standard', index: 0, connected: true,
+      axes: window.showcaseAxes, buttons: window.showcaseButtons, timestamp: performance.now(),
+    }] });
+  });
+  await page.goto('/?probe');
+  await play(page);
+  await seek(page, buildEnd + 10);
+  const initialCamera = await read(page, 'camera');
+  const initialPosition = (await read(page, 'showcaseVisuals')).cameraPosition;
+  await page.evaluate(() => { window.showcaseAxes[2] = 0.7; });
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).cameraPosition).not.toEqual(initialPosition);
+  await page.evaluate(() => { window.showcaseAxes[2] = 0; });
+  await seek(page, buildEnd + 45);
+  expect(await read(page, 'camera')).toBe(initialCamera);
+  await seek(page, 0.4);
+  await expect.poll(async () => (await read(page, 'fixtureParams')).master).toBe(0);
+  await page.evaluate(() => { window.showcaseButtons[12].pressed = true; window.showcaseButtons[12].value = 1; });
+  await expect(page.getByText('Desk took over from Auto-LD')).toBeVisible();
+  await expect.poll(async () => (await read(page, 'fixtureParams')).master).toBeGreaterThan(0);
+  await page.evaluate(() => { window.showcaseButtons[12].pressed = false; window.showcaseButtons[12].value = 0; });
+  await page.evaluate(() => { window.showcaseButtons[3].pressed = true; window.showcaseButtons[3].value = 1; });
+  await expect.poll(async () => (await read(page, 'fixtureParams')).atmo.co2).toBe(true);
+  await page.evaluate(() => { window.showcaseButtons[3].pressed = false; window.showcaseButtons[3].value = 0; });
+  expect(await read(page, 'dmxLive')).toBe(false);
+});
+
+test('Show cues, palette, quick levels and bump bank drive the playing stage', async ({ page }) => {
+  await page.goto('/?probe');
+  await play(page);
+  await seek(page, buildEnd + 8);
+  await button(page, 'GO').click();
+  await expect(page.getByText(/Desk took over ·/)).toBeVisible();
+  await button(page, 'Reset to cue 1').click();
+  await expect.poll(() => read(page, 'activeCueId')).toBe('cue-1');
+  await page.getByRole('button', { name: /^Cue 4, Arena Rock,/ }).click();
+  await expect.poll(() => read(page, 'activeCueId')).toBe('cue-4');
+  await button(page, 'Jade').click();
+  const colors = async () => new Set((await read(page, 'beamAxes')).slice(0, 10).map(beam => beam.rgb)).size;
+  for (const split of ['alternate', 'gradient', 'rainbow']) {
+    await button(page, split + ' color split').click();
+    await expect(button(page, split + ' color split')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(colors).toBeGreaterThan(1);
+  }
+  await button(page, 'solid color split').click();
+  await expect.poll(async () => (await read(page, 'beamAxes'))[0].rgb).toBe('38ecc1');
+  const levels = [
+    ['MASTER', '0.62', p => p.master, 0.62],
+    ['HAZE', '0.74', p => p.atmo.haze, 0.74],
+    ['LASER', '0.58', p => p.laser.intensity, 0.58 * 0.62],
+  ];
+  for (const [name, value, parameter, expected] of levels) {
+    await fader(page, name).fill(value);
+    await expect.poll(async () => parameter(await read(page, 'fixtureParams'))).toBeCloseTo(expected, 1);
+  }
+  const bloom = fader(page, 'BLOOM');
+  if (await bloom.isEnabled()) {
+    await bloom.fill('0.45');
+    await expect.poll(async () => (await read(page, 'graphicsProbe')).bloomStrength).toBeCloseTo(0.54, 2);
+  } else {
+    await expect(bloom).toHaveAttribute('title', /.+/);
+  }
+
+  await fader(page, 'LASER').fill('0');
+  const effects = [
+    ['BLINDERS', p => p.blinder.dimmer > 0.1],
+    ['STROBE', p => p.strobe.dimmer > 0],
+    ['CO2 CRYO', p => p.atmo.co2],
+    ['SMOKE', p => p.atmo.smoke > 0.4],
+    ['LASER HIT', p => p.laser.intensity > 0.2],
+  ];
+  for (const [name, applied] of effects) {
+    const bump = page.getByRole('button', { name: new RegExp('^' + name) });
+    await bump.focus();
+    await page.keyboard.down('Enter');
+    await expect.poll(async () => applied(await read(page, 'fixtureParams'))).toBe(true);
+    await page.keyboard.up('Enter');
+    await expect(bump).toHaveAttribute('aria-pressed', 'false');
+  }
+  await button(page, 'Motors & FX').click();
+  await button(page, 'High Roof').click();
+  const halo = async () => (await read(page, 'trussPositions')).find(pod => pod.id === 'pod-halo').y;
+  await expect.poll(halo).toBeGreaterThan(13);
+  const drop = page.getByRole('button', { name: /^RIG DROP/ });
+  await drop.focus();
+  await page.keyboard.down('Enter');
+  await expect.poll(halo).toBeLessThan(12);
+  await page.keyboard.up('Enter');
+  await button(page, 'Operator blackout hold').click();
+  await expect.poll(async () => (await read(page, 'fixtureParams')).master).toBe(0);
+  await button(page, 'Operator blackout hold').click();
+  await expect.poll(async () => (await read(page, 'fixtureParams')).master).toBeGreaterThan(0);
+  await expect(button(page, 'Pause')).toBeVisible();
+  expect(await read(page, 'dmxLive')).toBe(false);
+});
+
+test('APC40 spotlight, labels, trim capture and preview power work on Signal Tower', async ({ page }) => {
+  await page.goto('/?probe');
+  await play(page);
+  await seek(page, 0.4);
+  await button(page, 'APC40 performance').click();
+  await expect(button(page, 'Cue looks Liquid Sky')).toBeEnabled();
+  await expect(button(page, 'Wall and movement Wall Signal Tower')).toBeEnabled();
+  await expect(page.getByRole('group', { name: 'Scene buttons' }).getByRole('button', { name: 'Cyber Matrix' })).toBeEnabled();
+  await fader(page, 'Master dimmer').fill('0.76');
+  await expect(page.getByText('Desk took over from Auto-LD')).toBeVisible();
+  await expect.poll(async () => (await read(page, 'fixtureParams')).master).toBeCloseTo(0.76, 2);
+  await button(page, 'Wall and movement Wall Signal Tower').click();
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallBrightness).toBeGreaterThan(0);
+  await page.getByRole('group', { name: 'Virtual laser color' }).getByRole('button').first().click();
+  await expect.poll(async () => (await read(page, 'laserPreviewColors')).some(laser => laser.visible)).toBe(true);
+  await page.getByText('Spotlight', { exact: true }).click();
+  const fixture = page.getByLabel('Moving spotlight');
+  await expect(fixture).toBeEnabled();
+  await fixture.selectOption({ index: 1 });
+  await expect(button(page, 'Aim in preview')).toBeEnabled();
+  await page.getByRole('slider', { name: 'Pan', exact: true }).fill('20');
+  await expect(button(page, 'Return to cue')).toBeEnabled();
+  await button(page, 'Return to cue').click();
+  await page.getByText('Spotlight', { exact: true }).click();
+
+  await button(page, 'Auto-LD').click();
+  await seek(page, buildEnd + 1);
+  await page.getByText('More controls', { exact: true }).click();
+  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('v_tilt');
+  // Compare against the settled V rather than a sample taken while the pods are still moving.
+  await expect.poll(async () => (await read(page, 'trussPositions')).every((pod, index) => {
+    const target = pod.minY + pod.range * (index % 2 === 0 ? 0.45 : 0.70);
+    return Math.abs(pod.y - target) < 0.2;
+  })).toBe(true);
+  const before = await read(page, 'trussPositions');
+  await button(page, 'Truss Manual hoists').click();
+  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('manual');
+  const after = await page.evaluate(async () => {
+    for (let i = 0; i < 20; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+    return window.stageforgeProbe.trussPositions();
+  });
+  for (const [index, pod] of before.entries()) expect(Math.abs(after[index].y - pod.y)).toBeLessThan(0.8);
+  await expect(page.getByText('Desk took over from Auto-LD')).toBeVisible();
+  expect(await read(page, 'dmxLive')).toBe(false);
+});
+
+test('the mouse owns orbit until Replay track restores camera choreography', async ({ page }) => {
+  await page.goto('/?probe');
+  await play(page);
+  await seek(page, buildEnd + 8);
+  await expect.poll(() => read(page, 'camera')).toBe('wide_arena');
+  const canvas = await page.locator('.stage-viewport canvas').boundingBox();
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(canvas.x + canvas.width / 2 + 80, canvas.y + canvas.height / 2 + 20, { steps: 4 });
+  await page.mouse.up();
+  await seek(page, buildEnd + 45);
+  expect(await read(page, 'camera')).toBe('wide_arena');
+  await seek(page, 309.2);
+  await button(page, 'Replay track').click();
+  await expect.poll(() => read(page, 'camera')).toBe('foh');
+  await seek(page, buildEnd + 45);
+  await expect.poll(() => read(page, 'camera')).toBe('stage_side');
+});
+
+test('rig swaps reset the showcase look and leave unavailable desk controls explained', async ({ page }) => {
+  await page.goto('/?probe');
+  const preset = async name => {
+    await button(page, 'Rig builder').click();
+    await page.getByRole('button', { name }).click();
+    await button(page, 'Close Rig Builder').click();
+  };
+  await preset(/Arena World Tour Rig/);
+  await page.getByRole('button', { name: /^Cue 2, Laser Tunnel,/ }).click();
+  await expect.poll(async () => (await read(page, 'fixtureParams')).laser.audienceScan).toBe(true);
+  await preset(/Signal Tower Broadcast Rig/);
+  await expect.poll(async () => (await read(page, 'fixtureParams')).laser.audienceScan).toBe(false);
+  await expect.poll(async () => (await read(page, 'showStateSummary')).tourText).toBe('SIGNAL TOWER // LIVE FEED');
+
+  await button(page, 'Motors & FX').click();
+  await page.getByLabel('Load screen media').setInputFiles({
+    name: 'wall-test.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2iQAAAAASUVORK5CYII=', 'base64'),
+  });
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(7);
+  const header = async () => (await read(page, 'screens')).find(screen => screen.id === 'wall-ticker-top');
+  await expect.poll(header).toMatchObject({ mode: 1 });
+  await button(page, 'Rig builder').click();
+  await button(page, 'Remove Upstage Skyline').click();
+  await button(page, 'Close Rig Builder').click();
+  await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(7);
+
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Rig builder').click();
+  await page.getByRole('button', { name: /Blank Stage/ }).click();
+  const removeLaser = button(page, 'Remove one KVANT Clubmax 12W');
+  await removeLaser.click();
+  await removeLaser.click();
+  await button(page, 'Close Rig Builder').click();
+  await button(page, 'Lasers').click();
+  await expect(fader(page, 'POWER')).toBeDisabled();
+  await expect(page.getByLabel('Laser color mode')).toBeDisabled();
+  await expect(page.getByText('This stage has no laser projectors.', { exact: true })).toBeVisible();
+  await button(page, 'Motors & FX').click();
+  for (const name of ['MEDIA', 'Live window', 'Live camera']) await expect(button(page, name)).toBeDisabled();
+  await expect(page.getByText('This stage has no main wall.', { exact: true })).toBeVisible();
+});
+
+test('a laser encoder brings up the virtual projectors from a dark demo cue', async ({ page }) => {
+  await page.goto('/?probe');
+  await play(page);
+  await seek(page, 0.4);
+  await button(page, 'Lasers').click();
+  await fader(page, 'X-SPREAD').fill('0.77');
+  await expect(page.getByText('Desk took over from Auto-LD')).toBeVisible();
+  await expect.poll(async () => (await read(page, 'fixtureParams')).laser.spreadX).toBeCloseTo(0.77, 2);
+  await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
+  expect(await read(page, 'dmxLive')).toBe(false);
+});
+
+test('Signal Tower stays within the render budget with the full screen stack and lasers active', async ({ page }, testInfo) => {
+  await page.goto('/?probe');
+  await play(page);
+  await seek(page, buildEnd + 8);
+  await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(7);
+  await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
+  const stats = await read(page, 'renderStats');
+  expect(stats.tier).toBe('high');
+  expect(stats.calls).toBeGreaterThan(0);
+  expect(stats.calls).toBeLessThanOrEqual(270);
+  expect(stats.triangles).toBeLessThanOrEqual(760_000);
+  if (process.env.PW_HARDWARE === '1') {
+    const timing = await page.evaluate(async () => {
+      const frames = [];
+      for (let i = 0; i <= 120; i++) frames.push(await new Promise(resolve => requestAnimationFrame(resolve)));
+      const intervals = frames.slice(1).map((time, i) => time - frames[i]).sort((a, b) => a - b);
+      return { fps: 120e3 / (frames.at(-1) - frames[0]), p95Ms: intervals[113] };
+    });
+    await testInfo.attach('Signal Tower frame timing', { body: JSON.stringify({ ...stats, ...timing }), contentType: 'application/json' });
+    // A 60 Hz display commonly reports about 59.94 fps.
+    expect(timing.fps).toBeGreaterThanOrEqual(59);
+    expect(timing.p95Ms).toBeLessThanOrEqual(18);
+  }
+});

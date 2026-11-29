@@ -207,13 +207,16 @@ test('undo clears an index selection, and Delete never removes the rig LED wall'
   await expect(designer.getByLabel('Replace rig layout')).toBeVisible();
   await expect(field(designer, 'Boxes')).toHaveCount(0);
 
+  const walls = designer.locator('.sd-object[data-item="wall"]');
+  const wallCount = await walls.count();
+  expect(wallCount).toBeGreaterThan(0);
   await designer.getByLabel('Plan objects').selectOption('w:main-led');
   await expect(designer.getByRole('button', { name: 'Reset to rig LED wall' })).toBeDisabled();
   await plan.focus();
   await page.keyboard.press('Delete');
   await expect(designer.getByRole('status')).toContainText('comes from the rig');
   await expect(designer.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled(); // Delete added no history entry
-  await expect(designer.locator('.sd-object[data-item="wall"]')).toHaveCount(1);
+  await expect(walls).toHaveCount(wallCount);
   await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 
