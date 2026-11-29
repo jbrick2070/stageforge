@@ -65,7 +65,7 @@ import {
   type CrowdPlacementBinding,
   type VenueRoom,
 } from './geometryBuilders';
-import { crowdModel, type CrowdResourceAdmission } from '../data/crowdModels';
+import { crowdModel, crowdResourceAdmission, type CrowdResourceAdmission } from '../data/crowdModels';
 import { FixtureModelCache, type FixtureMotion } from './fixtureModels';
 import { detectRenderTier, maxPixelRatioForTier, type RenderTier } from './hardwareMaterials';
 import { FocusMark, PAN_LIMIT, TILT_LIMIT, aimAngles, aimTiltOnly, axisDmx, focusMarks, focusPoint, reachablePan } from './focusAim';
@@ -86,7 +86,7 @@ import { floorUnitX, hungUnits, mountSlotIndex, resolvedPatchSnapshot } from '..
 import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { NativeStage } from '../data/showFile';
-import { resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
+import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
 import { ledPlacement, monitorPositions, type LedSurface } from '../data/stageEquipment';
@@ -3220,9 +3220,26 @@ export class StageEngine {
     };
   }
 
+  /**
+   * The character audience for a stage without a crowd layout, or nothing when the plain figures should
+   * be drawn instead: an empty house, or a crowd that would not pass the headroom check an authored one has to.
+   */
+  private defaultAudience(rig: RigConfig) {
+    try {
+      const layout = defaultAudienceCrowd(rig);
+      if (!layout) return undefined;
+      const resolved = resolveCrowdLayout(rig, layout);
+      return crowdResourceAdmission(resolved.placements, this.renderTier).admitted ? resolved : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
     // Resolve and validate every authored placement before releasing or allocating Three resources.
-    const resolvedCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : undefined;
+    // A stage with no crowd of its own gets the character audience. That one is only drawn: `crowd`, the
+    // diagnostics' "authored" and everything that is saved stay as they were.
+    const resolvedCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : this.defaultAudience(sourceRig);
     this.lastRebuildSource = sourceRig;
     this.lastRebuildStage = stage;
     this.lastRebuildCrowd = crowd;

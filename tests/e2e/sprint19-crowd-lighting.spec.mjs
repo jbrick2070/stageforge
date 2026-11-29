@@ -27,7 +27,7 @@ async function exportGlbBytesAndJson(page) {
   };
 }
 
-test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-orbit & close-up halo checks, standing phones, seated theatre, GLB & context-restore lifecycle', async ({ page }) => {
+test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-orbit & close-up halo checks, standing characters, seated theatre, GLB & context-restore lifecycle', async ({ page }) => {
   test.setTimeout(180_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
@@ -297,7 +297,10 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
   expect(arenaAnalysis.initialCrowd.active).toBe(false);
   expect(arenaAnalysis.initialCrowd.lightSlotCount).toBe(0);
   expect(arenaAnalysis.initialCrowd.seated).toBe(false);
-  expect(arenaAnalysis.initialCrowd.phoneCount).toBeGreaterThan(0);
+  // A stage with no crowd of its own shows the character audience. Its figures share one packed batch and
+  // hold no phones; raised phones are checked on a designed crowd in sprint22-webxr and in the unit tests.
+  expect(arenaAnalysis.initialCrowd.spectatorCount).toBe(578);
+  expect(arenaAnalysis.initialCrowd.phoneCount).toBe(0);
   expect(arenaAnalysis.initialCrowd.phonesShareInstanceMatrix).toBe(true);
 
   expect(arenaAnalysis.callsOn).toBe(arenaAnalysis.callsOff);
