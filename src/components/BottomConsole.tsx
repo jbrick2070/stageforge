@@ -42,6 +42,7 @@ import { LaserSafetyChip, LaserSafetyPanel } from './LaserSafetyPanel';
 import { IldaLoader, type IldaControlProps } from './IldaLoader';
 import { evaluateLaserSafety } from '../data/laserSafety';
 import { resolveStudioGeometry } from '../data/studioGeometry';
+import { canMoveHoistHeight, usesMotorPatternSpeed } from '../data/trussMotors';
 import { evaluateLaserScan } from '../data/laserScan';
 import { getCatalogEntry } from '../data/equipmentCatalog';
 import { laserProjectors } from '../data/laserProjectors';
@@ -341,13 +342,13 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   const wallsRunning = take.mode === 'recording' || (take.mode === 'playing' && take.timeMs < take.durationMs);
   const glances = screenGlances(stage, glanceMs, wallsRunning, mainScreen, missingMedia ?? []);
   const marks = useMemo(() => focusMarks(rig), [rig]);
-  const resolvedLaserRig = useMemo(() => resolveStudioGeometry(rig, stage?.layout).rig, [rig, stage?.layout]);
+  const resolvedRig = useMemo(() => resolveStudioGeometry(rig, stage?.layout).rig, [rig, stage?.layout]);
   const laserSafety = useMemo(
-    () => evaluateLaserSafety(resolvedLaserRig, state.laser, { ildaClip: ilda.clip, bumpLaser: bump.laser }),
-    [resolvedLaserRig, state.laser, ilda.clip, bump.laser],
+    () => evaluateLaserSafety(resolvedRig, state.laser, { ildaClip: ilda.clip, bumpLaser: bump.laser }),
+    [resolvedRig, state.laser, ilda.clip, bump.laser],
   );
   const { allLasersBeamOnly, ildaFlickerWarning } = useMemo(() => {
-    const units = laserProjectors(resolvedLaserRig);
+    const units = laserProjectors(resolvedRig);
     const specs = units.map((u) => getCatalogEntry(u.catalogId)?.laser);
     const allBeamOnly = units.length > 0 && specs.every((sp) => sp?.capability === 'beam');
     let flickerWarning: string | null = null;
@@ -357,7 +358,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
       flickerWarning = evaluateLaserScan(Number.isFinite(slowestKpps) ? slowestKpps : 30, peakPts).warning;
     }
     return { allLasersBeamOnly: allBeamOnly, ildaFlickerWarning: flickerWarning };
-  }, [resolvedLaserRig, ilda.clip]);
+  }, [resolvedRig, ilda.clip]);
   const [headTarget, setHeadTarget] = useState<'all' | HeadGroup>('all');
   const head = headTarget === 'all' ? state : headLook(state, headTarget);
   const focusMark = marks.find(m => m.id === head.focusMarkId);
@@ -374,6 +375,18 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   };
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-height: 500px)').matches);
   const [storeMode, setStoreMode] = useState(false);
+  const motorizedPods = resolvedRig.trussPods.filter(canMoveHoistHeight);
+  const hasMotorizedPods = motorizedPods.length > 0;
+  const { mode: motorMode } = state.motors;
+  const patternSpeedDisabledReason = !hasMotorizedPods
+    ? 'This stage has no motorized trusses.'
+    : bump.motorDrop ? 'Pattern speed is paused during Rig Drop.'
+      : usesMotorPatternSpeed(motorMode) ? undefined
+        : 'Pattern speed only applies to V-Chevron, Kinetic Wave, and Breathe.';
+  const motorSetupHint = stage?.layout?.replace ? 'Turn off Replace rig layout in Stage Designer.'
+    : rig.trussPods.some(pod => !pod.motorized) ? 'In Rig Builder, click STATIC on a truss.'
+      : rig.trussPods.length ? 'In Rig Builder, toggle a truss motor off and on.'
+        : 'Add a truss in Rig Builder.';
   const mediaInputRef = useRef<HTMLInputElement>(null);
 
   const handleMediaUpload = onUploadScreen;
@@ -913,17 +926,18 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
             {tab === 'motors_fx' && (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {/* Kinetic Chain Hoist Motors */}
-                <div className="bg-black/40 border border-white/10 rounded-lg p-2">
+                <div role="group" aria-label="Kinetic chain motors" className="min-w-0 bg-black/40 border border-white/10 rounded-lg p-2">
                   <div className="font-mono-tech text-[10px] tracking-widest text-amber-400 mb-1.5">
                     KINETIC CHAIN MOTORS
                   </div>
-                  <div className="grid grid-cols-2 gap-1 mb-2">
+                  <div className="grid grid-cols-2 gap-1 mb-1">
                     {MOTOR_MODES.map((m) => (
                       <button
                         key={m.id}
+                        disabled={!hasMotorizedPods}
                         onClick={() => onPatchMotors({ mode: m.id })}
-                        className={`py-1 px-1.5 rounded text-[10px] font-mono-tech border cursor-pointer ${
-                          state.motors.mode === m.id
+                        className={`py-0.5 px-1.5 rounded text-[10px] font-mono-tech border cursor-pointer disabled:cursor-default disabled:opacity-50 ${
+                          hasMotorizedPods && motorMode === m.id
                             ? 'bg-amber-500/30 border-amber-400 text-amber-100'
                             : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white'
                         }`}
@@ -932,9 +946,21 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       </button>
                     ))}
                   </div>
-                  {state.motors.mode === 'manual' ? (
-                    <div className="space-y-1 max-h-20 overflow-y-auto pr-1">
-                      {rig.trussPods.filter((p) => p.motorized).map((pod) => {
+                  <InlineSlider
+                    label="Pattern speed"
+                    value={state.motors.speed}
+                    onChange={(v) => onPatchMotors({ speed: v })}
+                    color="#f59e0b"
+                    disabledReason={patternSpeedDisabledReason}
+                  />
+                  {!hasMotorizedPods && (
+                    <p className="mt-1 text-[10px] leading-tight text-zinc-400">
+                      This stage has no motorized trusses.<br />{motorSetupHint}
+                    </p>
+                  )}
+                  {hasMotorizedPods && motorMode === 'manual' && (
+                    <div className="mt-1 space-y-1 max-h-10 overflow-y-auto pr-1">
+                      {motorizedPods.map((pod) => {
                         const target = state.motors.podTargets[pod.id] || { height: 0.65, tilt: 0 };
                         return (
                           <InlineSlider
@@ -943,12 +969,11 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                             value={target.height}
                             onChange={(v) => onSetPodMotor(pod.id, v, target.tilt)}
                             color="#f59e0b"
+                            disabledReason={bump.motorDrop ? 'Manual heights are paused during Rig Drop.' : undefined}
                           />
                         );
                       })}
                     </div>
-                  ) : (
-                    <InlineSlider label="HOIST SPD" value={state.motors.speed} onChange={(v) => onPatchMotors({ speed: v })} color="#f59e0b" />
                   )}
                 </div>
 
@@ -1209,8 +1234,9 @@ const InlineSlider: React.FC<{
   display?: string;
   color: string;
   onChange: (v: number) => void;
-}> = ({ label, value, display, color, onChange }) => (
-  <div className="flex flex-col gap-0.5">
+  disabledReason?: string;
+}> = ({ label, value, display, color, onChange, disabledReason }) => (
+  <div className="flex flex-col gap-0.5" title={disabledReason}>
     <div className="flex justify-between items-center font-mono-tech text-[9px]">
       <span className="text-zinc-400 uppercase">{label}</span>
       <span style={{ color }}>{display ?? `${Math.round(value * 100)}%`}</span>
@@ -1224,7 +1250,9 @@ const InlineSlider: React.FC<{
       step={0.01}
       value={Math.max(0, Math.min(1, value))}
       onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="console-slider w-full"
+      disabled={!!disabledReason}
+      title={disabledReason}
+      className="console-slider w-full disabled:opacity-50"
     />
   </div>
 );

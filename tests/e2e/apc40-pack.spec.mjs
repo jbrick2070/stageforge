@@ -233,6 +233,25 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await expect(layout).toHaveAttribute('aria-pressed', 'false');
   await page.clock.runFor(70);
   expect(await midiCalls()).toEqual(beforeLayout);
+  const extras = panel(page).getByText('More controls', { exact: true });
+  await extras.click();
+  const trussSpeed = fader(page, 'Truss speed');
+  await expect(trussSpeed).toBeDisabled();
+  const originalSpeed = await trussSpeed.inputValue();
+  const pickup = Math.round(Number(originalSpeed) * 127);
+  const turn = pickup < 64 ? 127 : 0;
+  await emit(page, [0xb0, 0x15, pickup]);
+  await emit(page, [0xb0, 0x15, turn]);
+  await expect(trussSpeed).toHaveValue(originalSpeed);
+
+  await button(panel(page), 'Truss Kinetic wave').click();
+  await expect(trussSpeed).toBeEnabled();
+  await emit(page, [0xb0, 0x15, pickup]);
+  await emit(page, [0xb0, 0x15, turn]);
+  await expect(trussSpeed).toHaveValue(String(turn / 127));
+  await button(panel(page), 'Truss Manual hoists').click();
+  await expect(trussSpeed).toBeDisabled();
+  await extras.click();
   await emit(page, [0x90, 32, 127], 'in-other');
   expect((await look(page)).primaryColor).not.toBe('#ff243f');
   await emit(page, [0x90, 32, 127]);

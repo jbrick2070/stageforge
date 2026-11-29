@@ -2641,6 +2641,11 @@ export class StageEngine {
     }
   }
 
+  motorizedPodHeightsForTest() {
+    return Object.fromEntries(this.trussPods.filter(pod => pod.config.motorized)
+      .map(pod => [pod.config.id, pod.group.position.y]));
+  }
+
   /** Test probe: each moving head's beam axis in world space (origin at the tilt pivot). */
   public beamAxes() {
     const origin = new THREE.Vector3(),

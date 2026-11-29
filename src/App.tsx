@@ -64,7 +64,7 @@ import { DEMO_ILDA_PRESETS, generateDemoIlda, ILDA_MAX_BYTES, parseIlda, type De
 import type { IldaRenderMode } from './engine/ildaRenderer';
 import type { MusicRef, ScreenRef, TimelineEvent } from './data/showFile';
 import type { BundleAsset } from './data/showBundle';
-import { isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
+import { isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
 import type { FileAction, ShowExample } from './components/ShowFiles';
 import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
@@ -2305,6 +2305,7 @@ export const App: React.FC = () => {
     const probe = new URLSearchParams(window.location.search).has('probe');
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
       beamAxes: () => engine.beamAxes(),
+      motorizedPodHeights: () => engine.motorizedPodHeightsForTest(),
       beamFrusta: () => engine.beamFrustaForTest(),
       beamPrisms: () => engine.beamPrismsForTest(),
       beamLevels: () => engine.beamLevelsForTest(),
@@ -3922,7 +3923,7 @@ export const App: React.FC = () => {
   });
   useEffect(() => window.stageforgeDesktop?.onRigCommand(fileCommand), []);
 
-  const apcRig = useMemo(() => resolveApcRig(rig), [rig]);
+  const apcRig = useMemo(() => resolveApcRig(resolveStudioGeometry(rig, studioStage?.layout).rig), [rig, studioStage?.layout]);
   const apcSessionEpoch = sessionEpochRef.current;
   // Dialogs that can change the show pause the desk. Cinema mode does not: it is how a show is watched while it is played.
   apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
@@ -4093,8 +4094,9 @@ export const App: React.FC = () => {
       applyOperatorBlackout(false);
     }
   }, [apcCleared, operatorBlackout, showState, apcRig, applyOperatorBlackout]);
-  const apcDesk = useMemo<ApcDeskState>(() => ({ cueId: activeCueId, heads: apcHeads, held: apcHeld, playing: audioDiscrete.playing }),
-    [activeCueId, apcHeads, apcHeld, audioDiscrete.playing]);
+  const apcDesk = useMemo<ApcDeskState>(() => ({ cueId: activeCueId, heads: apcHeads, held: apcHeld,
+    playing: audioDiscrete.playing, hasMotorizedPods: apcRig.hasMotorizedPods }),
+    [activeCueId, apcHeads, apcHeld, audioDiscrete.playing, apcRig.hasMotorizedPods]);
   const apcFeedback = useMemo(() => apcRig.recognized ? [
     ...APC_PADS.map(pad => apcPadSelected(pad.action, showState, activeCueId, apcHeads) ? pad.selectedLed : pad.led),
     // The five scene buttons stay red for as long as the blackout is on: Stop All Clips beside them has no light to show it.

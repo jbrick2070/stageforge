@@ -1,3 +1,4 @@
+import { canMoveHoistHeight, usesMotorPatternSpeed } from '../data/trussMotors';
 import { buildDmxPatch } from '../data/dmxPatch';
 import { hasExtendedDmx } from '../data/dmxUniverses';
 import { getCatalogEntry } from '../data/equipmentCatalog';
@@ -228,7 +229,7 @@ export const APC_BUTTONS = APC_BUTTON_GROUPS.flatMap(group => group.buttons);
 export function resolveApcRig(rig: RigConfig) {
   const groups = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx];
   const recognized = groups.some(rigAnchor);
-  if (!recognized) return { recognized, eligible: false, rgb: false, lift: undefined, wall: false };
+  if (!recognized) return { recognized, eligible: false, rgb: false, lift: undefined, hasMotorizedPods: false, wall: false };
   const atU3 = hasExtendedDmx(rig) && groups.every(group => group.dmxUniverse === 3);
   const units = atU3 ? buildDmxPatch(rig).units : [];
   const eligible = units.length === groups.reduce((count, group) => count + group.count, 0) &&
@@ -237,8 +238,9 @@ export function resolveApcRig(rig: RigConfig) {
   const lasers = groups.filter(group => group.type === 'laser' || group.type === 'floor_laser');
   const projector = lasers.length === 1 && lasers[0].count === 1 ? lasers[0] : undefined;
   const rgb = !!projector && (!projector.catalogId || getCatalogEntry(projector.catalogId)?.laser?.colorType === 'rgb');
-  const lift = rig.trussPods.find(pod => pod.id === APC_LIFT_ID && pod.motorized && pod.motorMaxY > pod.motorMinY);
-  return { recognized, eligible, rgb, lift, wall: rig.ledWall.enabled };
+  const lift = rig.trussPods.find(pod => pod.id === APC_LIFT_ID && canMoveHoistHeight(pod));
+  const hasMotorizedPods = rig.trussPods.some(canMoveHoistHeight);
+  return { recognized, eligible, rgb, lift, hasMotorizedPods, wall: rig.ledWall.enabled };
 }
 export type ApcRig = ReturnType<typeof resolveApcRig>;
 
@@ -292,15 +294,16 @@ export function apcActionAvailable(action: ApcAction, rig: ApcRig, state: ShowSt
     case 'stop': return APC_STOPS.some(([fader]) => fader === action.fader) && dial(action.fader);
     case 'wall': return rig.wall && state.led.enabled;
     case 'laserColor': case 'laserPattern': return dial('laser');
-    case 'truss': return !options.motorDrop;
+    case 'truss': return rig.hasMotorizedPods && !options.motorDrop;
     case 'hold': {
       const [type, target] = action.id.split(':') as [string, string | undefined];
       if (type === 'flash' || type === 'solo') return dial(target as ApcFader);
       if (action.id === 'bump:laser') return dial('laser');
-      if (action.id === 'bump:motorDrop') return !!rig.lift;
+      if (action.id === 'bump:motorDrop') return rig.hasMotorizedPods;
       return true;
     }
     case 'fader':
+      if (action.fader === 'trussSpeed') return rig.hasMotorizedPods && !options.motorDrop && usesMotorPatternSpeed(state.motors.mode);
       if (action.fader === 'wall' || action.fader === 'wallSpeed') return rig.wall && state.led.enabled;
       if (laserDials.includes(action.fader)) {
         return rig.rgb && state.laser.enabled && !options.laserClip && !Object.keys(state.laser.projectors ?? {}).length;
@@ -403,12 +406,13 @@ export function apcPadSelected(action: ApcPatch, state: ShowState, cueId: string
 }
 
 /** What the desk knows beyond the look itself: which heads the pads address, what is held, whether music plays. */
-export type ApcDeskState = { cueId: string | null; heads: ApcHeads; held: ReadonlySet<ApcHoldId>; playing: boolean };
+export type ApcDeskState = { cueId: string | null; heads: ApcHeads; held: ReadonlySet<ApcHoldId>; playing: boolean; hasMotorizedPods: boolean };
 
 /** Whether a button shows as on: on screen, and as its light on the controller. */
 export function apcButtonLit(action: ApcAction, state: ShowState, desk: ApcDeskState): boolean {
   switch (action.kind) {
     case 'hold': return desk.held.has(action.id);
+    case 'truss': return desk.hasMotorizedPods && apcPadSelected(action, state, desk.cueId, desk.heads);
     case 'heads': return desk.heads === action.heads;
     case 'command':
       return action.command === 'play' ? desk.playing : action.command === 'autoLd' ? state.autoDirector
