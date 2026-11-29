@@ -216,8 +216,10 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 
 test('live microphone FFT source drives audio mappings periodically from fake audio capture stream', async ({ baseURL }) => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-mic-e2e-'));
-  const wavPath = path.join(tmpDir, 'mic-pulse-2hz.wav').replace(/\\/g, '/');
-  await writeFile(wavPath, buildPulsedTestWav(4));
+  const wavPath = path.join(tmpDir, 'mic-pulse.wav').replace(/\\/g, '/');
+  // Match the file-input test pulse so slow render frames can see both phases.
+  const periodSec = 0.8;
+  await writeFile(wavPath, buildPulsedTestWav(4, periodSec, 0.26));
 
   const browser = await chromium.launch({
     args: [
@@ -244,11 +246,11 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     await page.getByRole('button', { name: /^Mic$/ }).click();
     await expect(page.getByText('Live Mic / Line-In')).toBeVisible();
 
-    // Sample over 2.4 s and count rising peaks (2 Hz -> ~4-5 peaks over 2.4 s).
-    const micSamples = await page.evaluate(async () => {
+    // Sample five pulse periods and count distinct rises.
+    const micSamples = await page.evaluate(async (durationMs) => {
       const out = [];
       const start = performance.now();
-      while (performance.now() - start < 2400) {
+      while (performance.now() - start < durationMs) {
         await new Promise((r) => requestAnimationFrame(r));
         out.push({
           ms: performance.now() - start,
@@ -257,7 +259,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
         });
       }
       return out;
-    });
+    }, periodSec * 5000);
 
     const washVals = micSamples.map((s) => s.wash);
     const rotVals = micSamples.map((s) => s.rot);
@@ -266,7 +268,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     expect(washSpan).toBeGreaterThan(0.12);
     expect(rotSpan).toBeGreaterThan(0.08);
 
-    // Count distinct rising crossings above midpoint to confirm ~2 Hz periodicity.
+    // Count distinct rising crossings above midpoint to confirm repeated modulation.
     const mid = (Math.max(...washVals) + Math.min(...washVals)) / 2;
     let peaks = 0;
     let above = false;

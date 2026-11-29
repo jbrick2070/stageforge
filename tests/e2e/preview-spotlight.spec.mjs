@@ -173,7 +173,7 @@ test('Spotlight keyboard aim leaves full SIM, wire, serial and recorded show sta
   await expect(button(files(page), 'Save as local design')).toHaveCount(0);
   await page.reload();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name)).toBe(saved.rig.name);
-  await button(desk(page), 'APC40 performance').press('Enter');
+  await button(desk(page), 'Show desk').press('Enter');
   const renderTriangles = () => page.evaluate(() => window.stageforgeProbe.renderStats().triangles);
   expect(await renderTriangles()).toBe(0);
 
@@ -280,7 +280,7 @@ test('Spotlight aim leaves an admitted Art-Net External Levels blinder and its r
     name: 'spotlight-external.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
   });
   await expect(files(page)).toBeHidden();
-  await button(desk(page), 'APC40 performance').press('Enter');
+  await button(desk(page), 'Show desk').press('Enter');
   await desk(page).getByText('Spotlight', { exact: true }).click();
   await expect.poll(() => chooser(page).locator('option').count()).toBeGreaterThan(2);
   await chooser(page).selectOption({ index: 1 });

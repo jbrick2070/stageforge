@@ -36,6 +36,7 @@ test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and dis
     await expect(desk.getByRole('heading', { name: 'Deep House', exact: true })).toBeVisible();
     const beam = desk.getByRole('slider', { name: 'Beam level', exact: true });
     await expect.poll(() => beam.evaluate(element => getComputedStyle(element).writingMode)).toBe('vertical-lr');
+    await expect(beam).toBeEnabled();
     await beam.press('Home');
     await expect(beam).toHaveValue('0');
     await beam.press('ArrowUp');
@@ -44,8 +45,10 @@ test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and dis
     await expect(beam).toHaveValue('0');
     await beam.press('End');
     await expect(beam).toHaveValue('1');
+    await expect(beam).toBeEnabled();
     await dragApcFaderTo(page, beam, 'bottom');
     await expect(beam).toHaveValue('0');
+    await expect(beam).toBeEnabled();
     await dragApcFaderTo(page, beam, 'top');
     await expect(beam).toHaveValue('1');
     expect(await page.evaluate(() => window.apcTest.calls)).toEqual([]);
