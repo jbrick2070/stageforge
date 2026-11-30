@@ -217,6 +217,12 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .apc-link[data-link="apc"], .apc-link[data-link="controller"] { border-color: #3f9c68; background: #10261b; color: #c9f7dc; }
 .apc-link[data-link="apc"] > span::before, .apc-link[data-link="controller"] > span::before { background: #3fe08a; box-shadow: 0 0 6px #3fe08a; }
 .apc-link .transport-btn { min-height: 22px; padding: 0 8px; border-color: #ffb454; color: #ffe1b5; }
+/* Phones: controllers are rare there, so the closed desk is one short "APC40" button until a controller connects.
+   The full name stays for screen readers, and the open desk still offers Connect now. */
+@media (max-width: 640px), (max-width: 820px) and (pointer: coarse) {
+  .apc-bar .apc-link[data-link="off"] { display: none; }
+  .apc-toggle-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 .apc-desk .apc-layout-toggle, .apc-stop-hardware { display: none; }
 .apc-launch-bank { display: grid; min-width: 0; gap: 5px; }
 .apc-stop { justify-self: start; }
@@ -461,6 +467,10 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .controller-guide summary { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: pointer; font-size: 11px; list-style: none; }
 .controller-guide summary::-webkit-details-marker { display: none; }
 .controller-guide summary[data-connected=true] { color: #99edd8; border-color: #568e80; }
+/* Phones: the Xbox controller guide shrinks to its icon until a controller connects. */
+@media (max-width: 640px), (max-width: 820px) and (pointer: coarse) {
+  .controller-guide summary[data-connected=false] > span { display: none; }
+}
 .controller-card { position: absolute; bottom: calc(100% + 5px); right: 0; width: min(280px,calc(100vw - 24px)); padding: 12px; font-size: 12px; max-height: min(55vh, 290px); overflow: auto; }
 .controller-card strong { font-size: 14px; }
 .controller-card p { color: #b9c8c7; margin: 3px 0 10px; }

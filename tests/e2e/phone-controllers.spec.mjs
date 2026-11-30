@@ -1,0 +1,61 @@
+import { expect, test } from '@playwright/test';
+
+const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+
+async function open(page) {
+  await page.goto('/?probe');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.rig)).toBe('function');
+}
+
+/** Whether an element takes no visible space (hidden, or clipped down to a screen-reader-only box). */
+const visuallyGone = locator => locator.evaluate(element => {
+  const rect = element.getBoundingClientRect();
+  return getComputedStyle(element).display === 'none' || rect.width <= 1 || rect.height <= 1;
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('controller chips stay small until a controller connects, and the desk still offers Connect now', async ({ page }) => {
+    await open(page);
+    const toggle = button(page, 'APC40 performance');
+    await expect(toggle).toBeVisible();
+    // The button reads "APC40" on screen; its full name stays for screen readers.
+    expect(await visuallyGone(toggle.locator('.apc-toggle-more'))).toBe(true);
+    await expect(page.getByRole('status', { name: 'Controller connection' })).toBeHidden();
+    await expect(button(page, 'Connect now')).toBeHidden();
+
+    // The Xbox controller guide keeps its icon and drops its label while nothing is connected.
+    const guide = page.getByLabel('Xbox controller guide', { exact: true });
+    await expect(guide).toBeVisible();
+    expect(await visuallyGone(guide.locator('span'))).toBe(true);
+
+    await toggle.click();
+    const desk = page.locator('.apc-desk');
+    await expect(desk.getByRole('status', { name: 'Controller connection' })).toHaveText('No controller connected');
+    await expect(button(desk, 'Connect now')).toBeVisible();
+  });
+});
+
+test('a browser without Web MIDI says so instead of offering a Connect now that cannot work', async ({ page }) => {
+  await page.addInitScript(() => { delete Navigator.prototype.requestMIDIAccess; });
+  await open(page);
+  // Closed, the desk shows only its button: there is nothing to connect.
+  await expect(button(page, 'APC40 performance')).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Controller connection' })).toBeHidden();
+
+  await button(page, 'APC40 performance').click();
+  const desk = page.locator('.apc-desk');
+  await expect(desk.getByRole('status', { name: 'Controller connection' })).toHaveText('No MIDI in this browser');
+  await expect(button(desk, 'Connect now')).toHaveCount(0);
+  await desk.getByText('MIDI controller connection', { exact: true }).click();
+  await expect(desk.getByText(/This browser has no Web MIDI/)).toBeVisible();
+  await expect(button(desk, 'Enable MIDI access')).toBeDisabled();
+});
+
+test('a desktop browser with Web MIDI keeps the connection chip in view', async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole('status', { name: 'Controller connection' })).toHaveText('No controller connected');
+  await expect(button(page, 'Connect now')).toBeVisible();
+  expect(await visuallyGone(button(page, 'APC40 performance').locator('.apc-toggle-more'))).toBe(false);
+});
