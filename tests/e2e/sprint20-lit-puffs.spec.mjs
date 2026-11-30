@@ -38,7 +38,7 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();

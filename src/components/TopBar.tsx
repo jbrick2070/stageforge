@@ -200,7 +200,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ))}
                 </div>
               </div>
-              <div className="audio-options">
+              <div className="audio-options audio-inputs">
                 <button className="transport-btn" onClick={() => fileRef.current?.click()}><Upload /> Load track</button>
                 <button className="transport-btn" onClick={onToggleMic}
                   aria-pressed={audio.source === 'mic' && audio.liveInput !== 'system'}><Mic /> Mic input</button>
@@ -271,7 +271,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
               {tempo.beatGridStatus.state !== 'idle' && (
                 <div className="rounded border border-white/10 bg-black/40 p-1.5 space-y-1 text-[10px] font-mono-tech">
-                  <div className="flex items-center justify-between text-zinc-300">
+                  <div className="audio-grid-summary flex items-center justify-between text-zinc-300">
                     <span>{tempoLocked ? 'Track grid' : 'Beat grid'}</span>
                     <span className="text-cyan-300">
                       {tempo.beatGridStatus.state === 'analyzing' && 'Analysing…'}

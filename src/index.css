@@ -558,8 +558,8 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .pitch-viewer-bar .viewer-exit-btn span { display: inline; }
 }
 .audio-popover {
-  position: absolute; z-index: 2; top: calc(100% - 3px); width: 260px; padding: 14px;
-  display: grid; gap: 12px; font-size: 12px; background: #1b1e22; border: 1px solid var(--line);
+  position: absolute; z-index: 2; top: calc(100% - 3px); width: min(260px, calc(100vw - 20px)); padding: 14px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 12px; background: #1b1e22; border: 1px solid var(--line);
   border-radius: 7px; box-shadow: 0 10px 35px #0009;
 }
 #sound-settings { max-height: calc(100dvh - 106px); overflow-y: auto; }
@@ -570,8 +570,15 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .audio-meter { display: flex; align-items: flex-end; height: 22px; gap: 2px; margin-left: auto; }
 .audio-meter i { width: 3px; background: var(--mint); }
 .audio-options > *, .audio-level input { flex: 1; min-width: 0; }
+.audio-level input { width: 0; }
+.audio-options .transport-btn { white-space: normal; }
+.audio-grid-summary { flex-wrap: wrap; gap: 4px 8px; }
+.audio-tempo button, .audio-tempo output { flex-shrink: 0; }
 .audio-options > *, .audio-popover > .transport-btn { justify-content: center; }
 .audio-options.demo-choices { display: grid; }
+/* Three sources do not fit one row of the box: they wrap, and the last takes the row it lands on. */
+.audio-options.audio-inputs { flex-wrap: wrap; }
+.audio-options.audio-inputs > * { flex: 1 1 100px; }
 .audio-popover input { accent-color: var(--mint); }
 .audio-source strong, .audio-level span, .audio-tempo span { font-weight: 600; }
 .audio-level output, .audio-tempo output { font: 11px 'JetBrains Mono', monospace; }

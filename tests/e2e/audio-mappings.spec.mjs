@@ -216,8 +216,9 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 
 test('live microphone FFT source drives audio mappings periodically from fake audio capture stream', async ({ baseURL }) => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-mic-e2e-'));
-  const wavPath = path.join(tmpDir, 'mic-pulse-2hz.wav').replace(/\\/g, '/');
-  await writeFile(wavPath, buildPulsedTestWav(4));
+  const wavPath = path.join(tmpDir, 'mic-pulse-1hz.wav').replace(/\\/g, '/');
+  // Give the render loop time to sample both halves of each pulse under software rendering.
+  await writeFile(wavPath, buildPulsedTestWav(12, 1, 0.5));
 
   const browser = await chromium.launch({
     args: [
@@ -228,7 +229,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
   });
   try {
     const origin = new URL(baseURL || 'http://127.0.0.1:4173').origin;
-    const context = await browser.newContext();
+    const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
     await context.grantPermissions(['microphone'], { origin });
     const page = await context.newPage();
 
@@ -244,14 +245,13 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     await page.getByRole('button', { name: /^Mic$/ }).click();
     await expect(page.getByText('Live Mic / Line-In')).toBeVisible();
 
-    // Sample over 2.4 s and count rising peaks (2 Hz -> ~4-5 peaks over 2.4 s).
+    // Sample ten cycles, allowing for occasional missed peaks.
     const micSamples = await page.evaluate(async () => {
       const out = [];
       const start = performance.now();
-      while (performance.now() - start < 2400) {
+      while (performance.now() - start < 10_000) {
         await new Promise((r) => requestAnimationFrame(r));
         out.push({
-          ms: performance.now() - start,
           wash: window.stageforgeProbe.fixtureParams('wash').dimmer,
           rot: window.stageforgeProbe.fixtureParams('laser').rotation,
         });
@@ -266,7 +266,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     expect(washSpan).toBeGreaterThan(0.12);
     expect(rotSpan).toBeGreaterThan(0.08);
 
-    // Count distinct rising crossings above midpoint to confirm ~2 Hz periodicity.
+    // Count distinct rising crossings above midpoint for the 1 Hz input.
     const mid = (Math.max(...washVals) + Math.min(...washVals)) / 2;
     let peaks = 0;
     let above = false;
@@ -278,8 +278,8 @@ test('live microphone FFT source drives audio mappings periodically from fake au
         above = false;
       }
     }
-    expect(peaks).toBeGreaterThanOrEqual(3);
-    expect(peaks).toBeLessThanOrEqual(7);
+    expect(peaks).toBeGreaterThanOrEqual(6);
+    expect(peaks).toBeLessThanOrEqual(12);
   } finally {
     await browser.close();
     await rm(tmpDir, { recursive: true, force: true });
@@ -352,6 +352,7 @@ test('frozen-frame pixel parity: no mappings and disabled mappings match bit-for
 });
 
 test('phone-like 4x CPU throttle performance: 16 active audio mappings stay within budget vs 0 mappings', async ({ page }) => {
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.audioModulation)).toBe('function');
@@ -360,8 +361,6 @@ test('phone-like 4x CPU throttle performance: 16 active audio mappings stay with
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
 
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-
   const measureFrames = () => page.evaluate(async () => {
     for (let i = 0; i < 8; i++) await new Promise((r) => requestAnimationFrame(r));
     const deltas = [];
@@ -378,10 +377,6 @@ test('phone-like 4x CPU throttle performance: 16 active audio mappings stay with
     return { median, mean, p95: deltas[Math.floor(deltas.length * 0.95)] };
   });
 
-  const zeroMapPerf = await measureFrames();
-
-  // Temporarily disable throttle to click through 16 preset additions quickly, then restore 4x CPU throttle.
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await page.getByRole('button', { name: /^Audio \(/ }).click();
   for (let round = 0; round < 4; round++) {
     await page.getByRole('button', { name: /\+ Kick → wash dimmer/ }).click();
@@ -390,17 +385,32 @@ test('phone-like 4x CPU throttle performance: 16 active audio mappings stay with
     await page.getByRole('button', { name: /\+ Energy → beam zoom/ }).click();
   }
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioModulation().entries.length)).toBe(16);
-  // Collapse back to the same UI chrome as the 0-mapping measurement so we compare engine frame cost apples-to-apples,
-  // AND also measure with the 16-row Audio section open.
   await page.getByRole('button', { name: /^Audio \(/ }).click();
+  await expect(page.getByRole('button', { name: 'Auto-LD', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  const audioMap = await page.evaluate(() => window.stageforgeProbe.captureAiSnapshot().look.audioMap);
+  expect(audioMap.mappings).toHaveLength(16);
+
+  // Adding a mapping takes manual control of the desk. Measure both configurations
+  // after that transition, in both orders, with the same look and collapsed controls.
+  const deltas = [];
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-
-  const sixteenMapPerf = await measureFrames();
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-  await cdp.detach();
-
-  console.log(
-    `[Sprint 9 perf 390x844 4x CPU] 0 mappings: median=${zeroMapPerf.median.toFixed(2)}ms mean=${zeroMapPerf.mean.toFixed(2)}ms p95=${zeroMapPerf.p95.toFixed(2)}ms | 16 mappings: median=${sixteenMapPerf.median.toFixed(2)}ms mean=${sixteenMapPerf.mean.toFixed(2)}ms p95=${sixteenMapPerf.p95.toFixed(2)}ms | deltaMedian=${(sixteenMapPerf.median - zeroMapPerf.median).toFixed(2)}ms`,
-  );
-  expect(sixteenMapPerf.median - zeroMapPerf.median).toBeLessThan(8);
+  try {
+    for (const order of [[false, true], [true, false]]) {
+      const samples = new Map();
+      for (const enabled of order) {
+        await page.evaluate(map => window.stageforgeProbe.patchShowState({ audioMap: map ?? undefined }), enabled ? audioMap : null);
+        await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioModulation().entries.length))
+          .toBe(enabled ? 16 : 0);
+        samples.set(enabled, await measureFrames());
+      }
+      const zero = samples.get(false);
+      const sixteen = samples.get(true);
+      deltas.push(sixteen.median - zero.median);
+      console.log('[Sprint 9 perf 390x844 4x CPU]', { order, zero, sixteen, deltaMedian: deltas.at(-1) });
+    }
+  } finally {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await cdp.detach();
+  }
+  expect((deltas[0] + deltas[1]) / 2).toBeLessThan(8);
 });

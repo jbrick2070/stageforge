@@ -768,3 +768,46 @@ test('P2 preserves corrupt and newer local drafts through editing and pagehide',
     await expect(files(page).getByText(notice)).toBeVisible();
   }
 });
+
+test('AI Revert restores the authored wall look and releases its live camera', async ({ page }) => {
+  test.setTimeout(120_000);
+  const show = p2Rehearsal();
+  show.rig.ledWall.enabled = true;
+  show.look.led = { ...show.look.led, visualMode: 'mandala', customMediaUrl: null, customMediaType: null,
+    enabled: true, brightness: 0.42 };
+  await installMockAi(page, designEnvelope({ rig: legacyShow().rig }));
+  await page.addInitScript(() => {
+    navigator.mediaDevices.enumerateDevices = async () => [];
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 32;
+      const context = canvas.getContext('2d');
+      const stream = canvas.captureStream();
+      const track = stream.getVideoTracks()[0];
+      window.aiCameraTrack = track;
+      const timer = setInterval(() => context.fillRect(0, 0, 32, 32), 50);
+      const stop = track.stop.bind(track);
+      track.stop = () => { clearInterval(timer); stop(); };
+      return stream;
+    };
+  });
+  await page.goto('/?probe');
+  await openShow(page, show);
+  await enableAi(page);
+  await button(page, 'Motors & FX').click();
+  await button(page, 'Live camera').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.liveScreen().playing)).toBe(true);
+
+  const look = { patch: { primaryColor: '#ed27aa' } };
+  await acceptAiProposal(page, 'propose_look', look);
+  expect((await callAi(page, 'get_state', {})).look.primaryColor).toBe(look.patch.primaryColor);
+  expect(await page.evaluate(() => window.aiCameraTrack.readyState)).toBe('live');
+  await revertAi(page);
+
+  expect(await page.evaluate(() => window.aiCameraTrack.readyState)).toBe('ended');
+  await expect(button(page, 'Stop live video')).toHaveCount(0);
+  await button(page, 'Show files').press('Enter');
+  const restored = await exportOpenShow(page);
+  expect(restored.look.primaryColor).toBe(show.look.primaryColor);
+  expect(restored.look.led).toMatchObject(show.look.led);
+});
