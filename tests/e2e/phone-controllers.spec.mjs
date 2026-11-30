@@ -33,6 +33,18 @@ test.describe('on a phone', () => {
     await expect(guide).toBeVisible();
     expect(await visuallyGone(guide.locator('span'))).toBe(true);
 
+    // While the demo plays, its progress card sits between the two icons without covering either.
+    await button(page, 'Play demo').click();
+    const progress = page.locator('.demo-progress');
+    await expect(progress).toBeVisible({ timeout: 20_000 });
+    const overlaps = async (a, b) => {
+      const [p, q] = [await a.boundingBox(), await b.boundingBox()];
+      return p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+    };
+    expect(await overlaps(progress, toggle)).toBe(false);
+    expect(await overlaps(progress, guide)).toBe(false);
+    await button(page, 'Pause').click();
+
     await toggle.click();
     const desk = page.locator('.apc-desk');
     await expect(desk.getByRole('status', { name: 'Controller connection' })).toHaveText('No controller connected');
