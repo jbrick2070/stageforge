@@ -329,13 +329,16 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await button(page, 'Operator blackout hold').press('Enter');
   await expect.poll(async () => (await look(page)).operatorBlackout).toBe(false);
 
-  await button(page, 'Show control').click();
-  await page.getByTestId('clock-mode-master').click();
-  await button(page.getByRole('complementary', { name: 'Show control', exact: true }), 'Close show control').press('Enter');
+  const returnToMaster = page.getByTestId('clock-badge-master');
+  await expect(returnToMaster).toBeVisible();
+  await returnToMaster.press('Enter');
+  await expect(fader(page, 'Master dimmer')).toBeEnabled();
   await button(page, 'Show cues').press('Enter');
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
   await button(page, 'Record take').press('Enter');
-  await page.clock.runFor(1600);
+  await expect(button(page, 'Stop recording')).toBeVisible();
+  // Stopping samples the elapsed time, so the test can skip the intervening preview frames.
+  await page.clock.fastForward(1600);
   await button(page, 'Stop recording').press('Enter');
   await button(page, 'Replay take').press('Enter');
   await expect(fader(page, 'Master dimmer')).toBeDisabled();

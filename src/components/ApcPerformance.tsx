@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Grid3x3 } from 'lucide-react';
 import { downloadStageFile } from '../data/rigImport';
 import {
   APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcCue, apcFaderValue, apcPadSelected, apcTempoBpm,
@@ -19,6 +20,8 @@ const LINK_TEXT = {
   off: 'No controller connected', connecting: 'Connecting…',
   apc: 'APC40 mkII connected', controller: 'Controller connected, no lights',
 } as const;
+/** Safari on iPhone and iPad (and some other browsers) have no Web MIDI, so no controller can connect there. */
+const midiSupported = () => typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
 /** Buttons that are on or off, as opposed to ones that just do something when pressed. */
 const hasState = (action: ApcAction) => action.kind !== 'command' || action.command === 'play' || action.command === 'autoLd';
 
@@ -113,10 +116,16 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
       aria-pressed={mapping ? map.target === id : hasState(action) ? on : undefined}>{label}{tag(id)}</button>;
   };
 
-  // Always in view, with the panel open or closed: whether a controller is playing the desk, and one press to get it back.
+  // Whether a controller is playing the desk, and one press to get it back. With the panel closed it shows
+  // only where a controller can connect, and phones hide it (in CSS) until one does: controllers are rare there.
+  const needsSecureContext = globalThis.isSecureContext === false;
+  const canConnect = !needsSecureContext && midiSupported();
+  const unavailable = needsSecureContext ? 'MIDI requires HTTPS' : 'No MIDI in this browser';
   const link = <div className="apc-link" data-link={midi.link}>
-    <span role="status" aria-label="Controller connection">{LINK_TEXT[midi.link]}</span>
-    {midi.link === 'off' && <button type="button" className="transport-btn" disabled={blocked || midi.requesting}
+    <span role="status" aria-label="Controller connection">
+      {midi.link === 'off' && !canConnect ? unavailable : LINK_TEXT[midi.link]}
+    </span>
+    {midi.link === 'off' && canConnect && <button type="button" className="transport-btn" disabled={blocked || midi.requesting}
       onClick={() => void midi.quickConnect()}>Connect now</button>}
   </div>;
 
@@ -124,9 +133,9 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
     <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label={`APC40 mkII ${showName} performance`}>
       <div className="apc-bar">
         <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
-          {open ? 'Close APC40 desk' : 'APC40 performance'}
+          {open ? 'Close APC40 desk' : <><Grid3x3 size={14} aria-hidden="true" /><span className="apc-toggle-label">APC40 performance</span></>}
         </button>
-        {!open && link}
+        {!open && (canConnect || midi.link !== 'off') && link}
       </div>
       {open && <div className="apc-desk">
         <header>
@@ -238,7 +247,12 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
           <p role="status">{midi.status}</p>
           <p>Built for the Akai APC40 mkII, which also gets pad lights. Any other MIDI controller can be tried: it connects
             without lights. Make a controller preset below to teach the desk your own pads, buttons and faders.</p>
-          {!midi.ports ? <button type="button" className="transport-btn" disabled={blocked || midi.requesting} onClick={() => void midi.enable()}>
+          {needsSecureContext && <p>Web MIDI requires a secure connection. Open StageForge over HTTPS to connect a controller in a browser that supports Web MIDI.</p>}
+          {!needsSecureContext && !canConnect && <p>This browser has no Web MIDI, so a controller cannot connect here. Safari on iPhone and iPad
+            has none, but a browser app with Web MIDI support can connect a controller through a MIDI interface. Every
+            control on this desk works by touch or mouse.</p>}
+          {!midi.ports ? <button type="button" className="transport-btn" disabled={blocked || midi.requesting || !canConnect}
+            onClick={() => void midi.enable()}>
             {midi.requesting ? 'Requesting MIDI…' : 'Enable MIDI access'}
           </button> : <div>
             <label>MIDI input<select aria-label="Controller MIDI input" value={input} onChange={event => {
