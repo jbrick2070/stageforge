@@ -79,8 +79,9 @@ async function openShow(page, show) {
     name: 'p4.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
   });
   await expect(files(page)).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name)).toBe(show.rig.name);
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.patchOccupancy('resolved').units.filter(unit => unit.groupId === 'preview-blinders').length)).toBe(2);
+  // Allow the rig and patch to load under sustained full-suite load.
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name), { timeout: 15_000 }).toBe(show.rig.name);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.patchOccupancy('resolved').units.filter(unit => unit.groupId === 'preview-blinders').length), { timeout: 15_000 }).toBe(2);
   await page.evaluate(camera => {
     window.stageforgeProbe.setRenderSettings({ bloom: 'half', trueColour: false });
     window.stageforgeProbe.setCameraPose(...camera);

@@ -86,6 +86,7 @@ interface BottomConsoleProps {
   onUploadScreen: (file: File) => void;
   /** The live picture on the wall, if one is up: a shared window or a camera. */
   liveVideo: LiveWallSource | null;
+  liveVideoOpening: boolean;
   onLiveVideo: (source: LiveWallSource | null) => void;
   /** The cameras the browser lists by name, and the one picked for the wall. Empty until a camera has been allowed. */
   liveCameras: readonly LiveCamera[];
@@ -308,7 +309,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   onTriggerCue,
   onSaveCue,
   captureVideoPosition, onCaptureVideoPosition,
-  onUploadScreen, liveVideo, onLiveVideo, liveCameras, liveCameraId, onLiveCamera, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
+  onUploadScreen, liveVideo, liveVideoOpening, onLiveVideo, liveCameras, liveCameraId, onLiveCamera, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
   stage, mainScreen, missingMedia, onApplyWallCue, onRemoveWallCue, take,
   clockMode, tempo, audioStore, audioModStore, onToggleAudioReactive, onChangeAudioMap, onUploadAudio, onToggleMic, ilda,
   onSetBump, measureEnabled = false, onToggleMeasure,
@@ -1111,18 +1112,19 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     </div>
                     {/* The live picture has a row of its own: its buttons and the camera list wrap in a narrow panel. */}
                     <div className="live-wall-row">
-                      {liveVideo ? <button className="transport-btn" aria-pressed="true" onClick={() => onLiveVideo(null)}
-                        title="Take the live picture off the LED wall and stop capturing">Stop live video</button>
-                        : <>
-                          <button className="transport-btn" disabled={!hasWall} onClick={() => onLiveVideo('window')}
+                      {(liveVideo || liveVideoOpening) && <button className="transport-btn" aria-pressed={!!liveVideo} onClick={() => onLiveVideo(null)}
+                        title="Take the live picture off the LED wall and stop capturing">Stop live video</button>}
+                      {!liveVideo && <>
+                          <button className="transport-btn" disabled={!hasWall || liveVideoOpening} onClick={() => onLiveVideo('window')}
                             title={noWall ?? "Show a window or screen on the LED wall, for example a VJ app's output. Only the picture is used and nothing is recorded."}>Live window</button>
-                          <button className="transport-btn" disabled={!hasWall} onClick={() => onLiveVideo('camera')}
+                          <button className="transport-btn" disabled={!hasWall || liveVideoOpening} onClick={() => onLiveVideo('camera')}
                             title={noWall ?? "Show a camera or virtual camera on the LED wall"}>Live camera</button>
                         </>}
                       {liveCameras.length > 1 && liveVideo !== 'window' && <select className="live-camera-select"
                         aria-label="Camera for the LED wall"
                         title="The camera that goes on the LED wall: a webcam, a capture card, or a virtual camera such as the one OBS provides"
                         value={liveCameras.some(camera => camera.id === liveCameraId) ? liveCameraId ?? '' : ''}
+                        disabled={liveVideoOpening}
                         onChange={e => onLiveCamera(e.target.value)}>
                         <option value="" disabled>Camera…</option>
                         {liveCameras.map(camera => <option key={camera.id} value={camera.id}>{camera.label}</option>)}

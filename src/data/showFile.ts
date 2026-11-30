@@ -1,3 +1,4 @@
+import { LIVE_WALL_URL } from './liveWall';
 import schemaV1 from '../schemas/show-v1.schema.json';
 import schemaV2 from '../schemas/show-v2.schema.json';
 import schemaV3 from '../schemas/show-v3.schema.json';
@@ -228,7 +229,13 @@ function read(value: unknown, rule: Rule, path: string, writing: boolean, schema
       invalid(path, 'has an invalid number of entries');
     return value.map((item, i) => read(item, rule.prefixItems?.[i] ?? rule.items!, path + '[' + i + ']', writing, schema));
   } else if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
+    let record = value as Record<string, unknown>;
+    if (rule.properties?.customMediaUrl && rule.properties.visualMode && record.customMediaUrl === LIVE_WALL_URL) {
+      // Accept the former live marker without relaxing the schema for other media URLs.
+      record = { ...record, customMediaUrl: null };
+      if (record.customMediaType === 'video') record.customMediaType = null;
+      if (record.visualMode === 'custom') record.visualMode = 'tunnel';
+    }
     const required = rule.required ?? [];
     for (const key of required) {
       if (!Object.hasOwn(record, key) || record[key] === undefined) invalid(path + '.' + key, 'is required');
@@ -272,7 +279,10 @@ function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences
     const projectors = Object.fromEntries(Object.entries(look.laser.projectors).filter(([key]) => refs.lasers.has(key)));
     result.laser = { ...look.laser, projectors: Object.keys(projectors).length ? projectors : undefined };
   }
-  if (look.led) result.led = { ...look.led, customMediaUrl: null, customMediaType: null };
+  if (look.led) result.led = {
+    ...look.led, customMediaUrl: null, customMediaType: null,
+    visualMode: look.led.customMediaUrl === LIVE_WALL_URL && look.led.visualMode === 'custom' ? 'tunnel' : look.led.visualMode,
+  };
   if (look.motors) {
     result.motors = {
       ...look.motors,

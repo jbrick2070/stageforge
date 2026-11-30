@@ -392,22 +392,25 @@ test('a controller with no output, or without SysEx, connects at once and nothin
 });
 
 test('Stop All Clips flashes the APC40 mkII scene buttons amber and then restores their colours', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { actions, session, sends, input, output } = deskSession(t);
   session.setFeedback(Array(45).fill(37));
   session.connect(input, output, 1);
   await turn();
   input.emit(identity);
   input.emit(introduced);
-  await wait(45);
+  t.mock.timers.tick(45);
   assert.equal(sends().length, 127);
   input.emit([0x90, 0x51, 127]);
   assert.deepEqual(actions, [{ kind: 'blackout' }]);
   assert.deepEqual(sends().slice(127).map(([, , bytes]) => bytes), [0x52, 0x53, 0x54, 0x55, 0x56].map(note => [0x90, note, 9]));
   // A pad lit during the flash waits for it to finish.
   session.setFeedback(Array(45).fill(37).with(0, 4));
-  await wait(45);
+  t.mock.timers.tick(45);
   assert.equal(sends().length, 132);
-  await wait(APC_BLIP_MS + 60);
+  t.mock.timers.tick(APC_BLIP_MS - 46);
+  assert.equal(sends().length, 132);
+  t.mock.timers.tick(1);
   assert.deepEqual(sends().slice(132).map(([, , bytes]) => bytes),
     [[0x90, 32, 4], ...[0x52, 0x53, 0x54, 0x55, 0x56].map(note => [0x90, note, 37])]);
 });
@@ -661,7 +664,13 @@ test('on an APC40 mkII held buttons are let go, endless knobs nudge and the knob
   session.setRings(Array(16).fill(0).with(0, 50));
   await wait(60);
   assert.equal(sends().length, afterTurn, 'a knob in use is not written to');
-  await wait(330);
+  const stopLeds = Array(53).fill(0).with(47, 1);
+  session.setFeedback(stopLeds);
+  await wait(60);
+  assert.ok(sends().slice(afterTurn).some(([, , bytes]) => bytes.join() === [0x92, 0x34, 1].join()),
+    'a pending knob retry does not delay the Clip Stop light');
+  assert.ok(sends().slice(afterTurn).every(([, , bytes]) => bytes[0] !== 0xb0));
+  await wait(270);
   assert.deepEqual(sends().at(-1)[2], [0xb0, 0x30, 50], 'once at rest it is brought into line with the show');
   // Going away lets go as well.
   input.emit([0x90, 0x3a, 127]);
