@@ -5,6 +5,9 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 async function open(page) {
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.rig)).toBe('function');
+  // Phones open on a bare stage with Play demo and Show desk; the controllers live on the desk.
+  const showDesk = button(page, 'Show desk');
+  if (await showDesk.isVisible()) await showDesk.click();
 }
 
 /** Whether an element takes no visible space (hidden, or clipped down to a screen-reader-only box). */
