@@ -48,6 +48,7 @@ export function installApcMidiMock() {
   const mock = {
     calls, priorSync, deferIdentity: false, deny: false, denySysex: false, documentedIntroduction: false,
     emit: (bytes, id = 'in-a') => access.inputs.get(id)?.emit(bytes),
+    burst: messages => { for (const bytes of messages) first.emit(bytes); },
     identity: () => first.emit(identity()),
     addDuplicate: () => { access.inputs.set('in-b', new Port('in-b')); access.dispatchEvent(new Event('statechange')); },
     unplug: () => { first.state = 'disconnected'; access.dispatchEvent(new Event('statechange')); },

@@ -1,5 +1,6 @@
 import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/signalTower';
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
 import type { SecondaryScreenState } from './engine/StageScreens';
 import {
@@ -163,9 +164,9 @@ import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
 import { PreviewSpotlight } from './components/PreviewSpotlight';
 import {
-  APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcClearLook, apcCue, apcFaderValue, apcHoldEffect,
+  APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcClearDials, apcClearLook, apcCue, apcDark, ApcLevelHolds, apcFaderValue, apcHoldEffect,
   apcLampValue, apcPadSelected, apcTempoBpm, applyApcLook, resolveApcRig,
-  type ApcAction, type ApcDeskState, type ApcFader, type ApcHeads, type ApcHoldId,
+  type ApcAction, type ApcDeskState, type ApcDial, type ApcFader, type ApcHeads, type ApcHoldId,
 } from './input/apc40Pack';
 import { useApc40 } from './input/useApc40';
 import {
@@ -534,8 +535,11 @@ export const App: React.FC = () => {
   const apcHeadsRef = useRef<ApcHeads>('all');
   const [apcHeld, setApcHeld] = useState<ReadonlySet<ApcHoldId>>(() => new Set());
   // The levels Clear to dark took to zero, while the blackout it switched on is still on.
-  const [apcCleared, setApcCleared] = useState<readonly ApcFader[] | null>(null);
+  const [apcCleared, setApcCleared] = useState<readonly ApcDial[] | null>(null);
+  const apcLevelHolds = useRef(new ApcLevelHolds());
   const apcHoldsRef = useRef(new Map<ApcHoldId, { sources: Set<'midi' | 'screen'>; undo?: (state: ShowState) => ShowState }>());
+  const apcDocumentEpoch = useRef(0);
+  const apcResetRig = useRef<(resetDesk: boolean, replaceLook: boolean) => void>(() => {});
   const spotlightRevoke = useRef<() => void>(() => {});
   const fenceApc = useCallback(() => {
     apcEpoch.current++;
@@ -979,6 +983,7 @@ export const App: React.FC = () => {
     if (capabilitiesRef.current.edit) {
       const next = active ?? !operatorBlackoutRef.current;
       operatorBlackoutRef.current = next;
+      if (!next) setApcCleared(null);
       const engine = engineRef.current;
       if (engine) {
         engine.setOperatorBlackout(next);
@@ -1889,6 +1894,18 @@ export const App: React.FC = () => {
     activeCueIdRef.current = cue.id;
     setActiveCueId(cue.id);
     setCueModified(false);
+    // Cue levels are authored even when they happen to match a held flash.
+    if (cue.state.beamIntensity !== undefined) apcLevelHolds.current.commit('beamIntensity');
+    if (cue.state.washIntensity !== undefined) apcLevelHolds.current.commit('washIntensity');
+    if (cue.state.laser !== undefined) apcLevelHolds.current.commit('laser');
+    if (cue.state.led?.brightness !== undefined) apcLevelHolds.current.commit('wall');
+    if (cue.state.atmo?.hazeLevel !== undefined) apcLevelHolds.current.commit('haze');
+    if (cue.state.movementSpeed !== undefined) apcLevelHolds.current.commit('movementSpeed');
+    if (cue.state.beamZoom !== undefined) apcLevelHolds.current.commit('beamZoom');
+    if (cue.state.motors) {
+      const lift = resolveApcRig(rigRef.current).lift;
+      if (lift && Object.hasOwn(cue.state.motors.podTargets, lift.id)) apcLevelHolds.current.commit('lift');
+    }
     showStateRef.current = target;
     setShowStateRaw(target);
     engineRef.current?.setShowState(target);
@@ -1920,22 +1937,39 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [follow, followingCue, showToast, triggerCue]);
 
-  const applyDeskBpm = useCallback((nextBpm: number) => {
-    if (!capabilitiesRef.current.edit) return;
-    if (audioEngineRef.current?.isDemoTrackActive()) return;
-    const clamped = Math.round(Math.max(70, Math.min(180, nextBpm)) * 10) / 10;
-    setCueModified(true);
-    setShowState((s) => ({ ...s, bpm: clamped }));
-    audioEngineRef.current?.setBpm(clamped);
+  const pendingApcBpm = useRef<{ bpm: number; current: () => boolean } | null>(null);
+  const retimeDeskAudio = useCallback((bpm: number) => {
+    audioEngineRef.current?.setBpm(bpm);
     const currentGrid = audioEngineRef.current?.getBeatGrid();
     if (currentGrid) {
-      const updated = retimeBeatGrid(currentGrid, clamped);
+      const updated = retimeBeatGrid(currentGrid, bpm);
       audioEngineRef.current?.setBeatGrid(updated);
       setBeatGridStatus({ state: 'ready', grid: updated });
     }
   }, []);
+  useLayoutEffect(() => {
+    const pending = pendingApcBpm.current;
+    if (!pending) return;
+    if (!pending.current()) pendingApcBpm.current = null;
+    else if (pending.bpm === showState.bpm) {
+      pendingApcBpm.current = null;
+      retimeDeskAudio(pending.bpm);
+    }
+  });
 
-  const handleTapTempo = useCallback(() => {
+  const applyDeskBpm = useCallback((nextBpm: number, current?: () => boolean) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (audioEngineRef.current?.isDemoTrackActive()) return;
+    const clamped = Math.round(Math.max(70, Math.min(180, nextBpm)) * 10) / 10;
+    setCueModified(true);
+    bpmRef.current = clamped;
+    showStateRef.current = { ...showStateRef.current, bpm: clamped };
+    pendingApcBpm.current = current ? { bpm: clamped, current } : null;
+    setShowState(s => !current || current() ? { ...s, bpm: clamped } : s);
+    if (!current) retimeDeskAudio(clamped);
+  }, [retimeDeskAudio]);
+
+  const handleTapTempo = useCallback((current?: () => boolean) => {
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) {
       showToast('Tempo is locked to the demo track map.');
@@ -1943,25 +1977,25 @@ export const App: React.FC = () => {
     }
     const { bpm: tapped } = tapTrackerRef.current.tap(performance.now());
     if (tapped !== null) {
-      applyDeskBpm(tapped);
+      applyDeskBpm(tapped, current);
       showToast(`Tap tempo: ${tapped} BPM`);
     } else {
       showToast('Tap again to set tempo');
     }
   }, [applyDeskBpm, showToast]);
 
-  const handleHalfTime = useCallback(() => {
+  const handleHalfTime = useCallback((current?: () => boolean) => {
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) return;
     const next = halfTimeBpm(bpmRef.current);
-    if (next !== null) applyDeskBpm(next);
+    if (next !== null) applyDeskBpm(next, current);
   }, [applyDeskBpm]);
 
-  const handleDoubleTime = useCallback(() => {
+  const handleDoubleTime = useCallback((current?: () => boolean) => {
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) return;
     const next = doubleTimeBpm(bpmRef.current);
-    if (next !== null) applyDeskBpm(next);
+    if (next !== null) applyDeskBpm(next, current);
   }, [applyDeskBpm]);
 
   const handleNudgeGrid = useCallback((deltaMs: number) => {
@@ -2254,7 +2288,7 @@ export const App: React.FC = () => {
     hasAudio: audioDiscrete.source !== 'none',
     canHalfTime: halfTimeBpm(showState.bpm) !== null,
     canDoubleTime: doubleTimeBpm(showState.bpm) !== null,
-    onTapTempo: handleTapTempo,
+    onTapTempo: () => handleTapTempo(),
     onHalfTime: handleHalfTime,
     onDoubleTime: handleDoubleTime,
     beatGridStatus,
@@ -3297,6 +3331,8 @@ export const App: React.FC = () => {
     next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit',
   ) => {
     if (!capabilitiesRef.current.edit) return;
+    apcResetRig.current(mode !== 'edit', mode === 'document' || mode === 'transient' ||
+      (mode === 'preset' && isSignalTower(next)));
     if (mode === 'document' || mode === 'preset' || mode === 'replace') advanceArtNetDocument();
     cancelDemoTrackLoad();
     stopLiveOutputBeforeStructuralChange('Rig or patch changed while live output was active — re-run pre-flight.');
@@ -4066,9 +4102,11 @@ export const App: React.FC = () => {
 
   const apcRig = useMemo(() => resolveApcRig(resolveStudioGeometry(rig, studioStage?.layout).rig), [rig, studioStage?.layout]);
   const apcSessionEpoch = sessionEpochRef.current;
+  const apcLookEpoch = apcDocumentEpoch.current;
   // Dialogs that can change the show pause the desk. Cinema mode does not: it is how a show is watched while it is played.
   apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
-  const apcScope = (epoch: number) => epoch === apcEpoch.current && apcSessionEpoch === sessionEpochRef.current &&
+  const apcScope = (epoch: number) => epoch === apcEpoch.current && apcLookEpoch === apcDocumentEpoch.current &&
+    apcSessionEpoch === sessionEpochRef.current &&
     apcOpenRef.current && capabilitiesRef.current.edit && capabilitiesRef.current.controllers && !viewerModeRef.current &&
     window.top === window.self && !pendingViewerEntriesRef.current && apcDocumentRequest.current === null && !apcModalRef.current &&
     !designerOpenRef.current && rigRef.current === rig && apcRig.eligible &&
@@ -4083,6 +4121,28 @@ export const App: React.FC = () => {
       suspended: clockModeRef.current === 'chase' || timeline.isPlaying() || replaying.current,
       motorDrop: liveBumpRef.current.motorDrop, laserClip: !!ildaClip,
     });
+  // MIDI can deliver several messages before React renders the first change.
+  const apcWriteLook = (next: ShowState, manual: boolean, update: (state: ShowState) => ShowState) => {
+    if (manual) {
+      takeDesk();
+      if (next.autoDirector) next = { ...next, autoDirector: false };
+    }
+    if (showStateRef.current === next) return;
+    showStateRef.current = next;
+    setShowState(update);
+  };
+  // Replay only the held controls against React's latest look. Release yields
+  // to a queued edit when its value differs from the one applied by the hold.
+  const apcLevelUpdate = (before: ShowState, after: ShowState, releasing: boolean) => {
+    const changes = APC_FADERS.flatMap(([fader]) => {
+      const previous = apcFaderValue(before, fader, apcRig);
+      const value = apcFaderValue(after, fader, apcRig);
+      return previous === value ? [] : [{ fader, previous, value }];
+    });
+    return (state: ShowState) => changes.reduce((look, { fader, previous, value }) =>
+      releasing && apcFaderValue(look, fader, apcRig) !== previous
+        ? look : applyApcLook(look, { kind: 'fader', fader, value }, { rig: apcRig }), state);
+  };
   const apcSyncHeld = () => setApcHeld(new Set(apcHoldsRef.current.keys()));
   // A hold ends when the last thing holding it lets go: the controller button, the on-screen button, or both.
   const apcHoldUp = (id: ApcHoldId, source: 'midi' | 'screen') => {
@@ -4090,22 +4150,31 @@ export const App: React.FC = () => {
     if (!held || !held.sources.delete(source) || held.sources.size) return;
     apcHoldsRef.current.delete(id);
     if (id.startsWith('bump:')) setSourceBump('apc', 'local', id.slice(5) as keyof BumpState, false);
-    else if (held.undo) setShowState(held.undo);
+    else if (apcSessionEpoch === sessionEpochRef.current && rigRef.current === rig) {
+      const state = showStateRef.current;
+      const next = held.undo ? held.undo(state) : apcLevelHolds.current.end(id, state, apcRig);
+      const update = held.undo ?? apcLevelUpdate(state, next, true);
+      apcWriteLook(next, false, current =>
+        apcSessionEpoch === sessionEpochRef.current && apcLookEpoch === apcDocumentEpoch.current
+          ? update(current) : current);
+    }
     apcSyncHeld();
   };
-  const apcHoldDown = (id: ApcHoldId, source: 'midi' | 'screen') => {
+  const apcHoldDown = (id: ApcHoldId, source: 'midi' | 'screen', epoch: number) => {
     const held = apcHoldsRef.current.get(id);
     if (held) { held.sources.add(source); return; }
     if (id.startsWith('bump:')) {
       apcHoldsRef.current.set(id, { sources: new Set([source]) });
       setSourceBump('apc', 'local', id.slice(5) as keyof BumpState, true);
     } else {
-      const manual = manualDirectorLook(showStateRef.current, live.audio.get().demo);
-      const effect = apcHoldEffect(id, manual, apcRig, fader => apcAvailable({ kind: 'fader', fader, value: 0 }, manual));
-      if (!effect) return;
-      apcHoldsRef.current.set(id, { sources: new Set([source]), undo: effect.undo });
-      takeDesk();
-      setShowState(effect.apply);
+      const state = manualDirectorLook(showStateRef.current, live.audio.get().demo);
+      const levels = apcLevelHolds.current.start(id, state, apcRig, fader => apcAvailable({ kind: 'fader', fader, value: 0 }, state));
+      const effect = levels ? null : apcHoldEffect(id, state);
+      const next = levels ?? effect?.apply(state);
+      if (!next) return;
+      apcHoldsRef.current.set(id, { sources: new Set([source]), undo: effect?.undo });
+      const update = effect?.apply ?? apcLevelUpdate(state, next, false);
+      apcWriteLook(next, true, current => apcScope(epoch) ? update(current) : current);
     }
     apcSyncHeld();
   };
@@ -4117,6 +4186,25 @@ export const App: React.FC = () => {
     return autoDirRef.current && isSignalTower(rigRef.current) && isDemoOpeningBlack(demo);
   };
 
+  apcResetRig.current = (resetDesk, replaceLook) => {
+    if (replaceLook) {
+      apcDocumentEpoch.current++;
+      apcHoldsRef.current.clear();
+      clearSourceBumps('apc');
+      apcSyncHeld();
+    } else {
+      apcDropHolds('midi');
+      apcDropHolds('screen');
+    }
+    apcLevelHolds.current.clear();
+    if (resetDesk) {
+      apcHeadsRef.current = 'all';
+      setApcHeads('all');
+      apcStopsRef.current = {};
+      setApcStops({});
+      setApcCleared(null);
+    }
+  };
   const dispatchApc = (action: ApcAction, epoch: number, source: 'midi' | 'screen' = 'midi') => {
     // Letting go is never refused: whatever a button was holding is always put back.
     if (action.kind === 'hold' && !action.down) { apcHoldUp(action.id, source); return true; }
@@ -4125,7 +4213,7 @@ export const App: React.FC = () => {
       // One button, on and off: the blackout is ended from where it was started.
       applyOperatorBlackout();
     } else if (action.kind === 'hold') {
-      apcHoldDown(action.id, source);
+      apcHoldDown(action.id, source, epoch);
     } else if (action.kind === 'heads') {
       apcHeadsRef.current = action.heads;
       setApcHeads(action.heads);
@@ -4152,23 +4240,25 @@ export const App: React.FC = () => {
           handleCamera(CAMERAS[(index + (action.command === 'nextCamera' ? 1 : -1) + CAMERAS.length) % CAMERAS.length].id);
           break;
         }
-        case 'tapTempo': handleTapTempo(); break;
-        case 'halfTime': handleHalfTime(); break;
-        case 'doubleTime': handleDoubleTime(); break;
+        case 'tapTempo': handleTapTempo(() => apcScope(epoch)); break;
+        case 'halfTime': handleHalfTime(() => apcScope(epoch)); break;
+        case 'doubleTime': handleDoubleTime(() => apcScope(epoch)); break;
         case 'autoLd': toggleDirector(); break;
         case 'clear': {
-          // Everything dark and nothing remembered: whatever was held or stopped is let go of first.
-          apcDropHolds('midi');
-          apcDropHolds('screen');
-          apcStopsRef.current = {};
-          setApcStops({});
-          takeDesk();
-          const usable = (fader: ApcFader, state = showStateRef.current) => apcAvailable({ kind: 'fader', fader, value: 0 }, state);
-          setShowState(state => apcScope(epoch) ? apcClearLook(state, fader => usable(fader, state)) : state);
-          // The levels alone leave the set dressing lit (the neon frame, the scenic lamps), so the stage is
-          // blacked out as well. That blackout ends by itself as soon as one of these levels is brought up.
-          setApcCleared(APC_LEVELS.filter(fader => usable(fader)));
-          applyOperatorBlackout(true);
+          // Commit the zero levels and blackout ownership together before another MIDI message can edit the look.
+          flushSync(() => {
+            apcDropHolds('midi');
+            apcDropHolds('screen');
+            apcStopsRef.current = {};
+            setApcStops({});
+            const usable = (fader: ApcFader, state = showStateRef.current) =>
+              apcAvailable({ kind: 'fader', fader, value: 0 }, state);
+            apcWriteLook(apcClearLook(showStateRef.current, usable), true,
+              state => apcScope(epoch) ? apcClearLook(state, fader => usable(fader, state)) : state);
+            // Blackout covers set dressing too. A pre-existing operator blackout retains its ownership.
+            if (!operatorBlackoutRef.current) setApcCleared(apcClearDials(usable));
+            applyOperatorBlackout(true);
+          });
           break;
         }
       }
@@ -4184,26 +4274,31 @@ export const App: React.FC = () => {
       else next[action.fader] = level;
       apcStopsRef.current = next;
       setApcStops(next);
-      takeDesk();
-      setShowState(state => apcScope(epoch) && apcAvailable(move, state) ? applyApcLook(state, move, { rig: apcRig, wake: resume }) : state);
+      apcLevelHolds.current.commit(action.fader);
+      apcWriteLook(applyApcLook(manualDirectorLook(showStateRef.current, live.audio.get().demo), move, { rig: apcRig, wake: resume }), true,
+        state => apcScope(epoch) && apcAvailable(move, state) ? applyApcLook(state, move, { rig: apcRig, wake: resume }) : state);
     } else if (action.kind === 'cue') {
       const cue = apcCue(action.id, apcRig, cuesRef.current);
       if (!cue) return false;
       triggerCue(cue);
     } else if (action.kind === 'fader' && action.fader === 'tempo') {
       // Tempo also retimes the audio engine and the beat grid, so it goes through the desk's own tempo control.
-      applyDeskBpm(apcTempoBpm(action.value));
+      applyDeskBpm(apcTempoBpm(action.value), () => apcScope(epoch));
     } else {
-      if (action.kind === 'fader' && action.fader === 'masterDimmer' && !showcaseOpeningBlack()) {
+      const keepDirector = action.kind === 'fader' && action.fader === 'masterDimmer' && !showcaseOpeningBlack();
+      if (keepDirector) {
         previewRig();
         setCueModified(true);
-      } else {
-        takeDesk();
+      }
+      if (action.kind === 'fader') {
+        const level = APC_FADERS.find(([fader]) => fader === action.fader);
+        if (level) apcLevelHolds.current.commit(level[0]);
       }
       const heads = apcHeadsRef.current;
       const podTargets = action.kind === 'truss' ? captureManualTrims(action.mode) : undefined;
-      // React may commit after an operator or rig transition; validate the live desk again in the updater.
-      setShowState(state => apcScope(epoch) && apcAvailable(action, state) ? applyApcLook(state, action, { heads, rig: apcRig, wake: true, podTargets }) : state);
+      const update = (state: ShowState) => applyApcLook(state, action, { heads, rig: apcRig, wake: true, podTargets });
+      apcWriteLook(update(keepDirector ? showStateRef.current : manualDirectorLook(showStateRef.current, live.audio.get().demo)), !keepDirector,
+        state => apcScope(epoch) && apcAvailable(action, state) ? update(state) : state);
     }
     return true;
   };
@@ -4226,7 +4321,7 @@ export const App: React.FC = () => {
     apcStopsRef.current = next;
     setApcStops(next);
   }, [apcStops, showState, apcRig]);
-  // A different show starts with nothing stopped or held, and the pads addressing all the heads.
+  // A viewer session change resets the desk. Rig replacements reset it in applyRig.
   useEffect(() => {
     if (apcHoldsRef.current.size) {
       apcHoldsRef.current.clear();
@@ -4236,23 +4331,25 @@ export const App: React.FC = () => {
     apcHeadsRef.current = 'all';
     setApcHeads('all');
     setApcCleared(null);
+    apcLevelHolds.current.clear();
     if (!Object.keys(apcStopsRef.current).length) return;
     apcStopsRef.current = {};
     setApcStops({});
   }, [apcSessionEpoch, clearSourceBumps]);
   useEffect(() => {
-    if (!apcCleared) return;
-    // Ended by hand: the levels stay at zero, and there is nothing left to lift.
-    if (!operatorBlackout) { setApcCleared(null); return; }
-    if (apcCleared.some(fader => apcFaderValue(showState, fader, apcRig) > 0)) {
-      setApcCleared(null);
+    // A release can update the hold ledger from a child layout effect before its look commits.
+    if (apcLookEpoch === apcDocumentEpoch.current && operatorBlackout && operatorBlackoutRef.current && apcCleared?.some(fader =>
+      apcLevelHolds.current.lastingValue(showStateRef.current, fader, apcRig) > 0)) {
       applyOperatorBlackout(false);
     }
-  }, [apcCleared, operatorBlackout, showState, apcRig, applyOperatorBlackout]);
+  }, [apcLookEpoch, operatorBlackout, apcCleared, showState, apcRig, applyOperatorBlackout]);
+  const apcIsDark = apcDark(showState, apcRig, fader => apcActionAvailable(
+    { kind: 'fader', fader, value: 0 }, apcRig, showState, cues, { suspended: false, motorDrop: false, laserClip: !!ildaClip },
+  ));
   const apcCueId = apcRig.showcase ? APC_CUE_IDS[cues.findIndex(cue => cue.id === activeCueId)] ?? null : activeCueId;
   const apcDesk = useMemo<ApcDeskState>(() => ({ cueId: apcCueId, heads: apcHeads, held: apcHeld,
-    playing: audioDiscrete.playing, hasMotorizedPods: apcRig.hasMotorizedPods }),
-    [apcCueId, apcHeads, apcHeld, audioDiscrete.playing, apcRig.hasMotorizedPods]);
+    playing: audioDiscrete.playing, hasMotorizedPods: apcRig.hasMotorizedPods, dark: apcIsDark }),
+    [apcCueId, apcHeads, apcHeld, audioDiscrete.playing, apcRig.hasMotorizedPods, apcIsDark]);
   const apcFeedback = useMemo(() => apcRig.recognized ? [
     ...APC_PADS.map(pad => apcPadSelected(pad.action, showState, apcCueId, apcHeads) ? pad.selectedLed : pad.led),
     // The five scene buttons stay red for as long as the blackout is on: Stop All Clips beside them has no light to show it.
@@ -5387,12 +5484,17 @@ export const App: React.FC = () => {
           cueModified={cueModified}
           onPatchState={(patch) => {
             if (!capabilitiesRef.current.edit) return;
+            if (patch.beamIntensity !== undefined) apcLevelHolds.current.commit('beamIntensity');
+            if (patch.washIntensity !== undefined) apcLevelHolds.current.commit('washIntensity');
+            if (patch.movementSpeed !== undefined) apcLevelHolds.current.commit('movementSpeed');
+            if (patch.beamZoom !== undefined) apcLevelHolds.current.commit('beamZoom');
             if (showcaseOpeningBlack() || Object.keys(patch).some(key => key !== 'masterDimmer' && key !== 'bloomStrength')) takeDesk();
             else { previewRig(); setCueModified(true); }
             setShowState((s) => applyDeskPatch(s, patch));
           }}
           onPatchLaser={(patch) => {
             if (!capabilitiesRef.current.edit) return;
+            if (patch.intensity !== undefined) apcLevelHolds.current.commit('laser');
             takeDesk();
             setShowState(s => {
               const arm = patch.enabled === true;
@@ -5416,11 +5518,13 @@ export const App: React.FC = () => {
           }}
           onPatchAtmo={(patch) => {
             if (!capabilitiesRef.current.edit) return;
+            if (patch.hazeLevel !== undefined) apcLevelHolds.current.commit('haze');
             takeDesk();
             setShowState((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
           }}
           onPatchLed={(patch) => {
             if (!capabilitiesRef.current.edit) return;
+            if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
             takeDesk();
             setShowState(s => ({
               ...s,
@@ -5431,6 +5535,7 @@ export const App: React.FC = () => {
           }}
           onSetPodMotor={(podId, height, tilt) => {
             if (!capabilitiesRef.current.edit) return;
+            if (podId === apcRig.lift?.id) apcLevelHolds.current.commit('lift');
             takeDesk();
             setShowState((s) => ({
               ...s,
