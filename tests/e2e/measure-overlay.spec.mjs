@@ -2,6 +2,13 @@ import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+// The legacy arena supplies the deliberately unassessed projectors in these scenarios.
+async function openLegacyArena(page) {
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  await page.getByRole('button', { name: /Arena World Tour Rig/ }).click();
+  await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
+}
+
 const frameStats = (page) =>
   page.evaluate(
     () =>
@@ -20,6 +27,7 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
   page.on('pageerror', (err) => errors.push(err.message));
 
   await page.goto('/?probe');
+  await openLegacyArena(page);
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureSnapshot)).toBe('function');
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -136,9 +144,10 @@ test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale
   page.on('pageerror', (err) => errors.push(err.message));
 
   // Sprint 24 (SF-H2 / N2): First verify in pure browser mode (Web Serial transport only, no stageforgeDesktop)
-  // that default arena_mainstage (with generic fixtures, lasers, blinders, strobes, CO2, smoke) stays HARD-BLOCKED
+  // that the stock arena_mainstage (with generic fixtures, lasers, blinders, strobes, CO2, smoke) stays HARD-BLOCKED
   // on Web Serial even after acknowledging warnings and inhibiting every laser projector!
   await page.goto('/?probe');
+  await openLegacyArena(page);
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.preflightReport)).toBe('function');
   await page.getByRole('button', { name: 'DMX monitor', exact: true }).click();
   await page.getByTestId('dmx-advanced-summary').click();

@@ -75,11 +75,13 @@ The plan format, fixture attachment rules and rendering flow are described in [S
 
 ## Run a show
 
-The stage opens dark and silent. To preview the rig before playback, open **Rig builder**, select a camera or tap a cue. **Play demo** starts the bundled 122 BPM deep-house recording and its mapped lighting show.
+Signal Tower opens dark and silent. Press **Play demo** to start the bundled 122 BPM recording. The first two bars stay dark, then amber backlights reveal the stage and the broadcast screens come online. At the first drop, six motorized trusses change trim above the stepped deck and ten screens.
+
+To explore before playing, select a camera, tap a cue or open **Motors & FX**. **Manual Hoists** lets you move each pod independently. Open **APC40 performance** for the on-screen desk and MIDI connection, or **Controller** for Xbox bindings.
 
 1. Press **Play demo** to start the recording. **Pause** holds your place, and **Play track** resumes it. Open **Audio** for the section controls, your own tracks, microphone input, or **Play synth demo**. The built-in 64-bar synth also plays when the recording is unavailable. At its default 128 BPM the synth opening stays dark for two bars, followed by amber backlights, beams and washes. **Replay demo** restarts that synth opening.
 2. To start from the opening again, choose **Restart demo track** or **Restart synth demo** in **Audio**. Select a pad in **Show cues** for an immediate lighting change. To save a look for this session, choose **Store cue** and then a destination pad.
-3. **Auto-LD** follows the demo score from the first bar. Select a cue or edit a fixture to take over the lights while the music continues. Turn **Auto-LD** back on to rejoin the current phrase. The master dimmer, blackout, camera and momentary effects stay under your control.
+3. **Auto-LD** follows the demo score from the first bar. Select a cue or edit a fixture to take over the lights while the music continues. Turn **Auto-LD** back on to rejoin the current phrase. The master dimmer, blackout and momentary effects stay under your control. Choose a camera at any point to hold that view for the rest of the playback.
 4. Open **DMX** to inspect simulated channel values and fixture patches in either 512-channel universe. **Cost & crew** shows an illustrative production estimate for the current rig.
 
 | Keyboard | Action |

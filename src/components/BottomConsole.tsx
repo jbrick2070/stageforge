@@ -41,7 +41,7 @@ import { LaserProjectorControls } from './LaserProjectorControls';
 import { LaserSafetyChip, LaserSafetyPanel } from './LaserSafetyPanel';
 import { IldaLoader, type IldaControlProps } from './IldaLoader';
 import { evaluateLaserSafety } from '../data/laserSafety';
-import { resolveStudioGeometry } from '../data/studioGeometry';
+import { isCustomMainWall, resolveStudioGeometry } from '../data/studioGeometry';
 import { canMoveHoistHeight, usesMotorPatternSpeed } from '../data/trussMotors';
 import { evaluateLaserScan } from '../data/laserScan';
 import { getCatalogEntry } from '../data/equipmentCatalog';
@@ -67,6 +67,7 @@ type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx';
 
 interface BottomConsoleProps {
   state: ShowState;
+  bloomDisabledReason?: string;
   bump: BumpState;
   operatorBlackout: boolean;
   onOperatorBlackout: () => void;
@@ -290,6 +291,7 @@ function FollowCountdown({ deadline }: { deadline: number }) {
 
 export const BottomConsole: React.FC<BottomConsoleProps> = ({
   state,
+  bloomDisabledReason,
   bump,
   operatorBlackout,
   onOperatorBlackout,
@@ -377,6 +379,14 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   const [storeMode, setStoreMode] = useState(false);
   const motorizedPods = resolvedRig.trussPods.filter(canMoveHoistHeight);
   const hasMotorizedPods = motorizedPods.length > 0;
+  const hasLaser = laserSafety.projectorCount > 0;
+  const hasWall = rig.ledWall.enabled || isCustomMainWall(stage?.walls.find(wall => wall.id === 'main-led'));
+  const hasFloor = (type: string) => resolvedRig.floorFx.some(group => group.type === type && group.count > 0);
+  const noWall = hasWall ? undefined : 'This stage has no main wall.';
+  const noLaser = hasLaser ? undefined : 'This stage has no laser projectors.';
+  const noSmoke = hasFloor('smoke') ? undefined : 'This stage has no smoke jets.';
+  const noCo2 = hasFloor('co2') ? undefined : 'This stage has no CO₂ jets.';
+  const tempoReason = tempo.trackLocked ? 'Tempo is locked to the demo track map.' : undefined;
   const { mode: motorMode } = state.motors;
   const patternSpeedDisabledReason = !hasMotorizedPods
     ? 'This stage has no motorized trusses.'
@@ -437,7 +447,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
 
       {/* Main Console Deck Body */}
       {!collapsed && (
-        <div className="desk-body grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_234px] gap-3">
+        <div className={`desk-body ${tab === 'motors_fx' ? 'desk-body--motors' : ''} grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_234px] gap-3`}>
           {/* LEFT WORKSPACE: Active Tab */}
           <div className="min-w-0">
             {tab === 'show' && (
@@ -459,7 +469,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                   </div>
                   <div className="cue-actions">
                     <button disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onBack}>Back</button>
-                    <button className="cue-go" data-editor-blackout-space disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onGo}>GO</button>
+                    <button className="cue-go" data-editor-blackout-space title="Enter to GO. Space toggles operator blackout." disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onGo}>GO</button>
                     <button onClick={onResetCue} disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'}>Reset to cue 1</button>
                     <button onClick={onEditCues} disabled={take.mode !== 'idle'}>Edit cue list</button>
                     <button
@@ -479,7 +489,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                   <div className="cue-actions take-actions">
                     {take.mode === 'idle' ? <>
                       <button onClick={take.record}>{take.hasTake ? 'Record new take' : 'Record take'}</button>
-                      <button onClick={take.play} disabled={!take.hasTake || clockMode !== 'master'}>Replay take</button>
+                      <button onClick={take.play} disabled={!take.hasTake || clockMode !== 'master'} title={!take.hasTake ? 'Record a take first' : clockMode !== 'master' ? 'Replay requires the desk clock' : undefined}>Replay take</button>
                       {take.canResume && clockMode === 'master' && <button onClick={take.resume}>Resume take</button>}
                     </> : <>
                       {take.mode === 'playing' && <button onClick={take.pause}>Pause replay</button>}
@@ -620,8 +630,8 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                     <InlineSlider label="MASTER" value={state.masterDimmer} onChange={(v) => onPatchState({ masterDimmer: v })} color="#00f0ff" />
                     <InlineSlider label="HAZE" value={state.atmo.hazeLevel} onChange={(v) => onPatchAtmo({ hazeLevel: v })} color="#94a3b8" />
-                    <InlineSlider label="LASER" value={state.laser.intensity} onChange={(v) => onPatchLaser({ intensity: v, enabled: v > 0.01 })} color="#00ff88" />
-                    <InlineSlider label="BLOOM" value={state.bloomStrength / 1.2} display={`${Math.round((state.bloomStrength / 1.2) * 100)}%`} onChange={(v) => onPatchState({ bloomStrength: v * 1.2 })} color="#e879f9" />
+                    <InlineSlider label="LASER" disabledReason={noLaser} value={state.laser.intensity} onChange={(v) => onPatchLaser({ intensity: v, enabled: v > 0.01 })} color="#00ff88" />
+                    <InlineSlider label="BLOOM" disabledReason={bloomDisabledReason} value={state.bloomStrength / 1.2} display={`${Math.round((state.bloomStrength / 1.2) * 100)}%`} onChange={(v) => onPatchState({ bloomStrength: v * 1.2 })} color="#e879f9" />
                   </div>
 
                   {/* Tempo & Beat Grid Strip */}
@@ -630,16 +640,18 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     <button
                       type="button"
                       data-testid="desk-tap-tempo"
+                      disabled={tempo.trackLocked}
                       onClick={tempo.onTapTempo}
-                      title="Tap tempo (key T)"
+                      title={tempoReason ?? 'Tap tempo (key T)'}
                       className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 hover:bg-cyan-500/30 cursor-pointer"
                     >Tap</button>
                     <button
                       type="button"
                       data-testid="desk-half-time"
                       aria-label="Desk half time"
-                      aria-disabled={!tempo.canHalfTime}
-                      title={tempo.canHalfTime ? 'Half time (½×)' : 'Half time would fall below 70 BPM'}
+                      aria-disabled={tempo.trackLocked || !tempo.canHalfTime}
+                      disabled={tempo.trackLocked || !tempo.canHalfTime}
+                      title={tempoReason ?? (tempo.canHalfTime ? 'Half time (½×)' : 'Half time would fall below 70 BPM')}
                       onClick={() => { if (tempo.canHalfTime) tempo.onHalfTime(); }}
                       className={`px-1.5 py-0.5 rounded border cursor-pointer ${tempo.canHalfTime ? 'bg-white/5 border-white/15 text-zinc-200 hover:bg-white/10' : 'bg-white/5 border-white/5 text-zinc-600 cursor-not-allowed'}`}
                     >½×</button>
@@ -647,17 +659,19 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       type="button"
                       data-testid="desk-double-time"
                       aria-label="Desk double time"
-                      aria-disabled={!tempo.canDoubleTime}
-                      title={tempo.canDoubleTime ? 'Double time (2×)' : 'Double time would exceed 180 BPM'}
+                      aria-disabled={tempo.trackLocked || !tempo.canDoubleTime}
+                      disabled={tempo.trackLocked || !tempo.canDoubleTime}
+                      title={tempoReason ?? (tempo.canDoubleTime ? 'Double time (2×)' : 'Double time would exceed 180 BPM')}
                       onClick={() => { if (tempo.canDoubleTime) tempo.onDoubleTime(); }}
                       className={`px-1.5 py-0.5 rounded border cursor-pointer ${tempo.canDoubleTime ? 'bg-white/5 border-white/15 text-zinc-200 hover:bg-white/10' : 'bg-white/5 border-white/5 text-zinc-600 cursor-not-allowed'}`}
                     >2×</button>
                     <button
                       type="button"
                       data-testid="desk-live-bpm"
+                      disabled={tempo.trackLocked || (!tempo.hasAudio && !tempo.followLiveBpm)}
                       aria-pressed={tempo.followLiveBpm}
                       onClick={tempo.onToggleFollowLiveBpm}
-                      title={tempo.liveBpmStatus.state === 'unavailable' ? tempo.liveBpmStatus.reason : 'Follow live audio tempo'}
+                      title={tempoReason ?? (!tempo.hasAudio ? 'Start an audio source first' : tempo.liveBpmStatus.state === 'unavailable' ? tempo.liveBpmStatus.reason : 'Follow live audio tempo')}
                       className={`px-1.5 py-0.5 rounded border cursor-pointer ${
                         tempo.followLiveBpm
                           ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
@@ -666,6 +680,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     >
                       Live BPM{tempo.liveBpmStatus.state === 'locked' ? ` ${tempo.liveBpmStatus.candidateBpm.toFixed(0)}` : ''}
                     </button>
+                    {tempoReason && <span className="text-zinc-400">{tempoReason}</span>}
                     {tempo.beatGridStatus.state === 'analyzing' && (
                       <span className="text-cyan-300 ml-auto">Grid analysing…</span>
                     )}
@@ -675,11 +690,11 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     {tempo.beatGridStatus.state === 'ready' && (
                       <span className="ml-auto flex items-center gap-0.5" data-testid="desk-grid-controls">
                         <span className="text-cyan-300 mr-0.5">Grid {tempo.beatGridStatus.grid.bpm.toFixed(1)}</span>
-                        <button type="button" onClick={() => tempo.onNudgeGrid(-50)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" title="Nudge downbeat -50 ms">−50</button>
-                        <button type="button" onClick={() => tempo.onNudgeGrid(-10)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" title="Nudge downbeat -10 ms">−10</button>
-                        <button type="button" onClick={() => tempo.onNudgeGrid(10)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" title="Nudge downbeat +10 ms">+10</button>
-                        <button type="button" onClick={() => tempo.onNudgeGrid(50)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" title="Nudge downbeat +50 ms">+50</button>
-                        <button type="button" onClick={tempo.onSetDownbeat} className="px-1 rounded bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 cursor-pointer" title="Set downbeat at current track position">1!</button>
+                        <button type="button" onClick={() => tempo.onNudgeGrid(-50)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" disabled={tempo.trackLocked} title="Nudge downbeat -50 ms">−50</button>
+                        <button type="button" onClick={() => tempo.onNudgeGrid(-10)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" disabled={tempo.trackLocked} title="Nudge downbeat -10 ms">−10</button>
+                        <button type="button" onClick={() => tempo.onNudgeGrid(10)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" disabled={tempo.trackLocked} title="Nudge downbeat +10 ms">+10</button>
+                        <button type="button" onClick={() => tempo.onNudgeGrid(50)} className="px-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer" disabled={tempo.trackLocked} title="Nudge downbeat +50 ms">+50</button>
+                        <button type="button" onClick={tempo.onSetDownbeat} className="px-1 rounded bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 cursor-pointer" disabled={tempo.trackLocked} title="Set downbeat at current track position">1!</button>
                       </span>
                     )}
                   </div>
@@ -839,7 +854,8 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
             )}
 
             {tab === 'laser' && (
-              <div className="grid grid-cols-1 md:grid-cols-[1.25fr_1fr] gap-3">
+              <fieldset disabled={!hasLaser} className="grid min-w-0 grid-cols-1 md:grid-cols-[1.25fr_1fr] gap-3">
+                {noLaser && <legend className="text-xs text-zinc-400">{noLaser}</legend>}
                 {/* IEC 60825 / ANSI Z136 Safety Guidance Panel — visible above the fold on phone & desktop */}
                 <div className="md:col-span-2">
                   <LaserSafetyPanel summary={laserSafety} flickerWarning={ildaFlickerWarning} />
@@ -879,6 +895,8 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       </button>
                     </div>
                   </div>
+                  {hasLaser && !state.laser.enabled &&
+                    <p className="text-xs text-zinc-400">Arm the laser preview or raise POWER to see settings changes.</p>}
                   <IldaLoader {...ilda} allBeamOnly={allLasersBeamOnly} />
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                     {LASER_PATTERNS.map((p) => (
@@ -904,7 +922,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                 {/* Laser Scanner Encoders & Color Engine */}
                 <div className="flex flex-col justify-between gap-2 md:border-l border-white/10 md:pl-3">
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-                    <InlineSlider label="POWER" value={state.laser.intensity} onChange={(v) => onPatchLaser({ intensity: v })} color="#10b981" />
+                    <InlineSlider label="POWER" value={state.laser.intensity} onChange={(v) => onPatchLaser({ intensity: v, enabled: v > 0.01 })} color="#10b981" />
                     <InlineSlider label="X-SPREAD" value={state.laser.spreadX} onChange={(v) => onPatchLaser({ spreadX: v })} color="#00f0ff" />
                     <InlineSlider label="Y-WAVE" value={state.laser.spreadY} onChange={(v) => onPatchLaser({ spreadY: v })} color="#00f0ff" />
                     <InlineSlider label="SCAN SPD" value={state.laser.speed} onChange={(v) => onPatchLaser({ speed: v })} color="#a855f7" />
@@ -920,7 +938,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                   </div>
                   <LaserProjectorControls rig={rig} laser={state.laser} onPatch={onPatchLaser}/>
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {tab === 'motors_fx' && (
@@ -959,13 +977,13 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     </p>
                   )}
                   {hasMotorizedPods && motorMode === 'manual' && (
-                    <div className="mt-1 space-y-1 max-h-10 overflow-y-auto pr-1">
+                    <div role="group" aria-label="Manual hoist heights" className="mt-1 grid grid-cols-1 gap-x-3 gap-y-1 md:grid-cols-2">
                       {motorizedPods.map((pod) => {
-                        const target = state.motors.podTargets[pod.id] || { height: 0.65, tilt: 0 };
+                        const target = state.motors.podTargets[pod.id] || { height: (pod.baseY - pod.motorMinY) / (pod.motorMaxY - pod.motorMinY), tilt: 0 };
                         return (
                           <InlineSlider
                             key={pod.id}
-                            label={pod.name.slice(0, 10)}
+                            label={pod.name}
                             value={target.height}
                             onChange={(v) => onSetPodMotor(pod.id, v, target.tilt)}
                             color="#f59e0b"
@@ -985,11 +1003,12 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     </div>
                     <div className="space-y-2">
                       <InlineSlider label="ARENA HAZE" value={state.atmo.hazeLevel} onChange={(v) => onPatchAtmo({ hazeLevel: v })} color="#38bdf8" />
-                      <InlineSlider label="SMOKE JETS" value={state.atmo.smokeOutput} onChange={(v) => onPatchAtmo({ smokeOutput: v })} color="#94a3b8" />
+                      <InlineSlider label="SMOKE JETS" disabledReason={noSmoke} value={state.atmo.smokeOutput} onChange={(v) => onPatchAtmo({ smokeOutput: v })} color="#94a3b8" />
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 mt-2">
                     <button
+                      disabled={!!noCo2} title={noCo2}
                       onClick={() => onPatchAtmo({ co2Active: !state.atmo.co2Active })}
                       className={`py-1.5 rounded text-[10px] font-mono-tech font-bold border cursor-pointer ${
                         state.atmo.co2Active
@@ -1000,6 +1019,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       CO2 LATCH {state.atmo.co2Active ? 'ON' : 'OFF'}
                     </button>
                     <button
+                      disabled={!!noCo2} title={noCo2 ?? 'Fires when beat sync detects a drop'}
                       onClick={() => onPatchAtmo({ co2AutoOnDrop: !state.atmo.co2AutoOnDrop })}
                       className={`py-1.5 rounded text-[10px] font-mono-tech border cursor-pointer ${
                         state.atmo.co2AutoOnDrop
@@ -1020,6 +1040,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                         <Tv className="w-3 h-3" /> LED VIDEO WALL
                       </span>
                       <button
+                        disabled={!hasWall} title={noWall}
                         onClick={() => onPatchLed({ enabled: !state.led.enabled })}
                         className={`px-1.5 py-0.5 rounded text-[9px] font-mono-tech border cursor-pointer ${
                           state.led.enabled
@@ -1034,6 +1055,8 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       {LED_MODES.map((m) => (
                         <button
                           key={m.id}
+                          disabled={!hasWall || (m.id === 'custom' && !state.led.customMediaType)}
+                          title={noWall ?? (m.id === 'custom' && !state.led.customMediaType ? 'Load screen media first' : undefined)}
                           onClick={() => onPatchLed({ visualMode: m.id, enabled: true })}
                           className={`py-1 px-1 rounded text-[9px] font-mono-tech border truncate cursor-pointer ${
                             state.led.visualMode === m.id
@@ -1047,6 +1070,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     </div>
                   </div>
                   <div className="space-y-1.5">
+                    {noWall && <p className="text-xs text-zinc-400">{noWall}</p>}
                     {state.led.visualMode === 'tour_text' && (
                       <input
                         type="text"
@@ -1058,7 +1082,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     )}
                     <div className="flex items-center gap-2">
                       <div className="flex-1">
-                        <InlineSlider label="BRIGHT" value={state.led.brightness} onChange={(v) => onPatchLed({ brightness: v })} color="#e879f9" />
+                        <InlineSlider label="BRIGHT" disabledReason={noWall} value={state.led.brightness} onChange={(v) => onPatchLed({ brightness: v, enabled: v > 0 })} color="#e879f9" />
                       </div>
                       {screenName && <span className="max-w-28 truncate text-xs" title={screenName}>{screenName}</span>}
                       {state.led.customMediaType === 'video' && !liveVideo && <button className="transport-btn" onClick={onToggleVideo}>
@@ -1077,9 +1101,10 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                         }}
                       />
                       <button
+                        disabled={!hasWall}
                         onClick={() => mediaInputRef.current?.click()}
                         className="px-2 py-1 rounded bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/50 text-[10px] font-mono-tech text-fuchsia-200 flex items-center gap-1 shrink-0 cursor-pointer"
-                        title="Upload custom video or image onto the concert LED wall"
+                        title={noWall ?? "Upload custom video or image onto the concert LED wall"}
                       >
                         <Upload className="w-3 h-3" /> MEDIA
                       </button>
@@ -1089,10 +1114,10 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       {liveVideo ? <button className="transport-btn" aria-pressed="true" onClick={() => onLiveVideo(null)}
                         title="Take the live picture off the LED wall and stop capturing">Stop live video</button>
                         : <>
-                          <button className="transport-btn" onClick={() => onLiveVideo('window')}
-                            title="Show a window or screen on the LED wall, for example a VJ app's output. Only the picture is used and nothing is recorded.">Live window</button>
-                          <button className="transport-btn" onClick={() => onLiveVideo('camera')}
-                            title="Show a camera or virtual camera on the LED wall">Live camera</button>
+                          <button className="transport-btn" disabled={!hasWall} onClick={() => onLiveVideo('window')}
+                            title={noWall ?? "Show a window or screen on the LED wall, for example a VJ app's output. Only the picture is used and nothing is recorded."}>Live window</button>
+                          <button className="transport-btn" disabled={!hasWall} onClick={() => onLiveVideo('camera')}
+                            title={noWall ?? "Show a camera or virtual camera on the LED wall"}>Live camera</button>
                         </>}
                       {liveCameras.length > 1 && liveVideo !== 'window' && <select className="live-camera-select"
                         aria-label="Camera for the LED wall"
@@ -1158,6 +1183,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               />
               <BumpButton
                 label="CO2 CRYO"
+                disabledReason={noCo2}
                 hotkey="C"
                 active={bump.co2}
                 accent="sky"
@@ -1167,6 +1193,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               />
               <BumpButton
                 label="SMOKE"
+                disabledReason={noSmoke}
                 hotkey="F"
                 active={bump.smoke}
                 accent="slate"
@@ -1176,6 +1203,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               />
               <BumpButton
                 label="LASER HIT"
+                disabledReason={noLaser}
                 hotkey="L"
                 active={bump.laser}
                 accent="emerald"
@@ -1185,6 +1213,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               />
               <BumpButton
                 label="RIG DROP"
+                disabledReason={!hasMotorizedPods ? 'This stage has no motorized trusses.' : undefined}
                 hotkey="D"
                 active={bump.motorDrop}
                 accent="fuchsia"
@@ -1287,7 +1316,8 @@ const BumpButton: React.FC<{
   icon: React.ReactNode;
   onDown: () => void;
   onUp: () => void;
-}> = ({ label, hotkey, active, accent, icon, onDown, onUp }) => {
+  disabledReason?: string;
+}> = ({ label, hotkey, active, accent, icon, onDown, onUp, disabledReason }) => {
   const activeMap = {
     amber: 'bg-amber-400 text-black border-amber-200 shadow-[0_0_18px_rgba(251,191,36,0.7)]',
     white: 'bg-white text-black border-white shadow-[0_0_20px_rgba(255,255,255,0.85)]',
@@ -1322,7 +1352,8 @@ const BumpButton: React.FC<{
       }}
       onBlur={() => { if (active) onUp(); }}
       aria-pressed={active}
-      className={`bump-btn rounded-lg border px-2 py-1.5 font-mono-tech text-[10px] font-bold flex items-center justify-between transition cursor-pointer ${
+      disabled={!!disabledReason} title={disabledReason}
+      className={`bump-btn disabled:opacity-50 rounded-lg border px-2 py-1.5 font-mono-tech text-[10px] font-bold flex items-center justify-between transition cursor-pointer ${
         active
           ? activeMap
           : 'bg-black/50 border-white/15 text-zinc-200 hover:bg-white/10 hover:border-white/30'

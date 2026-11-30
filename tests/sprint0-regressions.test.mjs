@@ -193,6 +193,36 @@ test('createLiveStore notifies subscribers only on changes and cleans up on unsu
   assert.equal(calls, 1);
 });
 
+test('StageEngine reports the authored paused screen hold after the decoder rounds the seek', async () => {
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const video = {
+    readyState: 0,
+    duration: 10,
+    paused: true,
+    currentTime: 0,
+    addEventListener() {},
+  };
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    customVideoEl: video,
+    currentRig: { ledWall: { enabled: true } },
+    currentState: { led: { enabled: true, visualMode: 'custom' } },
+    screenRunning: true,
+  });
+  engine.restoreScreenTransport(false, 2.25);
+  assert.deepEqual(engine.screenTransport(), { playing: false, offsetSeconds: 2.25 });
+  video.readyState = 1;
+  engine.syncScreenPlayback();
+  assert.equal(video.currentTime, 2.25);
+  video.currentTime = 2.2501;
+  engine.restoreScreenTransport(false);
+  assert.deepEqual(engine.screenTransport(), { playing: false, offsetSeconds: 2.25 });
+
+  video.paused = false;
+  engine.restoreScreenTransport(true);
+  video.currentTime = 2.75;
+  assert.deepEqual(engine.screenTransport(), { playing: true, offsetSeconds: 2.75 });
+});
+
 test('StageEngine.dispose safely cleans up a partially constructed instance (before mats exists)', async () => {
   const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
   const partial = Object.create(StageEngine.prototype);
