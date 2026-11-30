@@ -12,7 +12,7 @@ after(() => compiler.close());
 const { parseShowFile, makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const {
   APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_LIFT_ID, APC_PADS, APC_ROWS, APC_SCENES, APC_STOPS,
-  apcActionAvailable, apcButtonLit, apcClearLook, apcDark, apcFaderValue, apcHoldEffect, apcLampValue, apcPadSelected, applyApcLook,
+  ApcLevelHolds, apcActionAvailable, apcButtonLit, apcClearDials, apcClearLook, apcDark, apcFaderValue, apcHoldEffect, apcLampValue, apcPadSelected, apcTempoBpm, applyApcLook,
   resolveApcRig,
 } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
 const {
@@ -362,12 +362,34 @@ test('another controller that never identifies is accepted, plays the desk and i
   await wait(APC_BLIP_MS + 80);
   assert.deepEqual(sends(), [['send', 'out-A', APC_INQUIRY]], 'no lights, no flash and no mode message for an unidentified device');
   // An APC40 mkII that was slow to answer is still recognised afterwards.
+  input.emit([0x93, 0x33, 127]);
   input.emit(identity);
-  assert.deepEqual(calls.at(-1), ['send', 'out-A', APC_MODE]);
-  input.emit(introduced);
+  input.emit([0x93, 0x33, 0]);
+  assert.deepEqual(actions.slice(-2), [
+    { kind: 'hold', id: 'flash:wall', down: true },
+    { kind: 'hold', id: 'flash:wall', down: false },
+  ]);
+  assert.deepEqual(calls[3], ['send', 'out-A', APC_MODE]);
   assert.deepEqual(statuses.at(-1), [APC_READY, 'ready']);
+  const { APC40_PRESET, assignBinding, compilePreset } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  session.setDecoder(compilePreset(assignBinding(APC40_PRESET, 'flash:wall',
+    { kind: 'control', number: 0x70, channel: 15 })));
+  input.emit([0xbf, 0x70, 127]);
+  input.emit([0xbf, 0x70, 0]);
+  assert.deepEqual(actions.slice(-2), [
+    { kind: 'hold', id: 'flash:wall', down: true },
+    { kind: 'hold', id: 'flash:wall', down: false },
+  ]);
   await wait(45);
   assert.equal(sends().length, 127);
+  await wait(160);
+  const beforeDump = actions.length;
+  input.emit([0xb0, 7, 64]);
+  for (const message of faderReport.slice(1)) input.emit(message);
+  assert.equal(actions.length, beforeDump);
+  await wait(160);
+  input.emit([0xb0, 7, 80]);
+  assert.deepEqual(actions.at(-1), { kind: 'fader', fader: 'beamIntensity', value: 80 / 127 });
 });
 
 test('a controller with no output, or without SysEx, connects at once and nothing is ever sent to it', async t => {
@@ -597,31 +619,30 @@ test('a held button changes the look only while it is held, and leaves alone wha
   const look = { ...show.look, goboPrism: false };
   const level = (state, fader) => apcFaderValue(state, fader, rig);
   const every = () => true;
-  const flash = apcHoldEffect('flash:wall', look, rig, every);
-  const flashed = flash.apply(look);
+  const holds = new ApcLevelHolds();
+  const flashed = holds.start('flash:wall', look, rig, every);
   assert.equal(level(flashed, 'wall'), 1);
-  assert.deepEqual(flash.undo(flashed), look);
+  assert.deepEqual(holds.end('flash:wall', flashed, rig), look);
+  holds.start('flash:wall', look, rig, every);
   const moved = applyApcLook(flashed, { kind: 'fader', fader: 'wall', value: 0.3 });
-  assert.equal(flash.undo(moved), moved, 'the fader was moved during the flash, so it stays where it was put');
-  const solo = apcHoldEffect('solo:laser', look, rig, every);
-  const soloed = solo.apply(look);
+  assert.equal(holds.end('flash:wall', moved, rig), moved);
+  const soloed = holds.start('solo:laser', look, rig, every);
   assert.deepEqual(APC_LEVELS.map(fader => level(soloed, fader) > 0), [false, false, true, false, false]);
-  assert.deepEqual(solo.undo(soloed), look);
-  // A channel that cannot be used now is not touched by an all-flash.
-  const partial = apcHoldEffect('all', look, rig, fader => fader !== 'laser').apply(look);
+  assert.deepEqual(holds.end('solo:laser', soloed, rig), look);
+  const partial = holds.start('all', look, rig, fader => fader !== 'laser');
   assert.deepEqual(APC_LEVELS.map(fader => level(partial, fader)), [1, 1, level(look, 'laser'), 1, 1]);
   // Hold movement: both groups stand still, then take up the looks they had.
   const mode = { kind: 'movement', mode: look.movementMode };
-  const hold = apcHoldEffect('movement', look, rig, every);
+  const hold = apcHoldEffect('movement', look);
   const still = hold.apply(look);
   assert.equal(apcPadSelected({ kind: 'movement', mode: 'manual' }, still, null), true);
   assert.equal(apcPadSelected(mode, hold.undo(still), null), apcPadSelected(mode, look, null));
   const changed = applyApcLook(still, { kind: 'movement', mode: 'circle' });
   assert.equal(hold.undo(changed), changed, 'a look chosen during the hold is kept');
-  const prism = apcHoldEffect('prism', look, rig, every);
+  const prism = apcHoldEffect('prism', look);
   assert.equal(prism.apply(look).goboPrism, true);
   assert.equal(prism.undo(prism.apply(look)).goboPrism, false);
-  assert.equal(apcHoldEffect('bump:strobe', look, rig, every), null, 'effect bumps are not part of the look');
+  assert.equal(apcHoldEffect('bump:strobe', look), null, 'effect bumps are not part of the look');
 });
 
 test('on an APC40 mkII held buttons are let go, endless knobs nudge and the knob rings follow the show', async t => {
@@ -673,19 +694,205 @@ test('Clear to dark takes every level to zero and remembers nothing', () => {
   const show = parseShowFile(bundled);
   const rig = resolveApcRig(show.rig);
   const look = { ...show.look, blinderLevel: 0.4, strobeRate: 0.3, atmo: { ...show.look.atmo, smokeOutput: 0.5 } };
-  assert.equal(apcDark(look), false);
-  const dark = apcClearLook(look, () => true);
+  assert.equal(apcDark(look, rig, () => true), false);
+  const canClear = (fader, state = look) => apcActionAvailable({ kind: 'fader', fader, value: 0 }, rig, state, [],
+    { suspended: false, motorDrop: false, laserClip: false });
+  const dark = apcClearLook(look, canClear);
   assert.deepEqual(APC_LEVELS.map(fader => apcFaderValue(dark, fader, rig)), [0, 0, 0, 0, 0]);
   assert.deepEqual([dark.blinderLevel, dark.strobeRate, dark.atmo.smokeOutput, dark.laser.strobe], [0, 0, 0, 0]);
-  assert.equal(apcDark(dark), true);
+  assert.equal(apcDark(dark, rig, () => true), true);
   // Colours, looks, positions and the master are left as they are, ready for the levels to come up.
   assert.deepEqual([dark.primaryColor, dark.movementMode, dark.masterDimmer, dark.laser.pattern, dark.led.visualMode, dark.motors],
     [look.primaryColor, look.movementMode, look.masterDimmer, look.laser.pattern, look.led.visualMode, look.motors]);
   // A channel the desk cannot use now is left alone.
-  const partial = apcClearLook(look, fader => fader !== 'laser');
+  const reducedRig = { ...rig, rgb: false, wall: false };
+  const usable = fader => apcActionAvailable({ kind: 'fader', fader, value: 0 }, reducedRig, look, [],
+    { suspended: false, motorDrop: false, laserClip: false });
+  const partial = apcClearLook(look, usable);
   assert.equal(partial.laser.intensity, look.laser.intensity);
-  assert.equal(apcDark(partial), false);
+  assert.equal(partial.led.brightness, look.led.brightness);
+  assert.equal(apcDark(partial, rig, () => true), false);
+  assert.equal(apcDark(partial, rig, usable), true);
   const clear = APC_BUTTONS.find(button => button.id === 'do:clear');
   const desk = { cueId: null, heads: 'all', held: new Set(), playing: false, hasMotorizedPods: true };
-  assert.deepEqual([apcButtonLit(clear.action, look, desk), apcButtonLit(clear.action, dark, desk)], [false, true]);
+  assert.deepEqual([look, dark, partial].map(state =>
+    apcButtonLit(clear.action, state, { ...desk, dark: apcDark(state, rig, usable) })), [false, true, true]);
+});
+
+test('overlapping flash and solo holds share their base in either release order', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const look = { ...show.look, beamIntensity: 0.37 };
+  for (const flash of ['flash:beamIntensity', 'all']) {
+    const solo = 'solo:washIntensity';
+    for (const order of [[flash, solo], [solo, flash]]) {
+      const holds = new ApcLevelHolds();
+      const flashed = holds.start(flash, look, rig, () => true);
+      const overlapped = holds.start(solo, flashed, rig, () => true);
+      assert.equal(overlapped.beamIntensity, 0);
+      const remaining = holds.end(order[0], overlapped, rig);
+      assert.equal(remaining.beamIntensity, order[0] === flash ? 0 : 1);
+      assert.deepEqual(holds.end(order[1], remaining, rig), look);
+    }
+  }
+  const holds = new ApcLevelHolds();
+  const flashed = holds.start('flash:beamIntensity', look, rig, () => true);
+  const soloed = holds.start('solo:washIntensity', flashed, rig, () => true);
+  const edited = { ...soloed, beamIntensity: 0.24 };
+  assert.equal(holds.end('flash:beamIntensity', holds.end('solo:washIntensity', edited, rig), rig).beamIntensity, 0.24);
+});
+
+test('both endless tempo knobs accumulate ten clicks before the desk renders', async t => {
+  let software = 0.5;
+  const sent = [];
+  const input = fakePort('input', []);
+  const session = new ApcMidiSession({
+    current: () => true, read: () => software, status: () => {},
+    send: action => { sent.push(action.value); return true; },
+  });
+  t.after(() => session.disconnect());
+  session.connect(input, null, 1);
+  await turn();
+  for (const [cc, step] of [[0x0d, 1 / 110], [0x2f, 0.1 / 110]]) {
+    for (let i = 0; i < 10; i++) input.emit([0xb0, cc, 1]);
+    assert.ok(Math.abs(sent.at(-1) - (software + 10 * step)) < 1e-9);
+    software = sent.at(-1);
+  }
+  software = 0.25;
+  input.emit([0xb0, 0x0d, 1]);
+  assert.ok(Math.abs(sent.at(-1) - (0.25 + 1 / 110)) < 1e-9);
+});
+
+
+test('releasing an overlapping hold after an edit abandons the old restoration point', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const holds = new ApcLevelHolds();
+  const flashed = holds.start('flash:beamIntensity', { ...show.look, beamIntensity: 0.4 }, rig, () => true);
+  const soloed = holds.start('solo:washIntensity', flashed, rig, () => true);
+  const turnedUp = holds.end('solo:washIntensity', { ...soloed, beamIntensity: 0.6 }, rig);
+  assert.equal(turnedUp.beamIntensity, 0.6);
+  const turnedDown = { ...turnedUp, beamIntensity: 0 };
+  assert.equal(holds.end('flash:beamIntensity', turnedDown, rig), turnedDown);
+});
+
+test('a new hold after an external edit does not revive a superseded hold', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const holds = new ApcLevelHolds();
+  const flashed = holds.start('flash:beamIntensity', { ...show.look, beamIntensity: 0.4 }, rig, () => true);
+  const soloed = holds.start('solo:washIntensity', { ...flashed, beamIntensity: 0.6 }, rig, () => true);
+  assert.equal(soloed.beamIntensity, 0);
+  const released = holds.end('solo:washIntensity', soloed, rig);
+  assert.equal(released.beamIntensity, 0.6);
+  assert.equal(holds.end('flash:beamIntensity', released, rig), released);
+});
+
+test('Clear tracks every level it zeroes including the effect knobs', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  for (const hasLaser of [true, false]) {
+    const usable = fader => fader !== 'laser' || hasLaser;
+    const dials = apcClearDials(usable);
+    assert.deepEqual(dials.filter(dial => !APC_LEVELS.includes(dial)),
+      ['blinder', 'strobeRate', 'smoke', ...(hasLaser ? ['laserStrobe'] : [])]);
+    const raised = dials.reduce((state, fader) => applyApcLook(state, { kind: 'fader', fader, value: 1 }), show.look);
+    const cleared = apcClearLook(raised, usable);
+    assert.ok(dials.every(dial => apcFaderValue(cleared, dial, rig) === 0));
+  }
+});
+
+async function tempoDesk(t, bpm, applyImmediately) {
+  const { APC40_PRESET, assignBinding, compilePreset, parseControllerPreset } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const input = fakePort('input', []);
+  const session = new ApcMidiSession({
+    current: () => true, read: () => (bpm - 70) / 110, status: () => {},
+    send: action => {
+      if (applyImmediately) bpm = apcTempoBpm(action.value);
+      else pendingBpm = apcTempoBpm(action.value);
+      return true;
+    },
+  });
+  let pendingBpm;
+  t.after(() => session.disconnect());
+  session.connect(input, null, 1);
+  await turn();
+  return {
+    teachAbsolute: () => session.setDecoder(compilePreset(assignBinding(APC40_PRESET, 'knob:tempo',
+      { kind: 'control', number: 21, channel: 15 }))),
+    importRelative: step => session.setDecoder(compilePreset(parseControllerPreset({
+      ...APC40_PRESET, bindings: { 'knob:tempo': { kind: 'control', number: 21, channel: 15, step } },
+    }, 'test-tempo'))),
+    emit: (cc, value, status = 0xb0) => input.emit([status, cc, value]),
+    set bpm(value) { bpm = value; },
+    get bpm() { return bpm; },
+    get pendingBpm() { return pendingBpm; },
+    render: () => { if (pendingBpm !== undefined) bpm = pendingBpm; pendingBpm = undefined; },
+  };
+}
+
+test('absolute Tempo stays picked up after its own move rounds to the next tenth', async t => {
+  for (const immediate of [true, false]) {
+    const desk = await tempoDesk(t, 70.8, immediate);
+    desk.teachAbsolute();
+    desk.emit(21, 1, 0xbf);
+    if (!immediate) desk.render();
+    assert.equal(desk.bpm, 70.9);
+    desk.emit(21, 20, 0xbf);
+    if (!immediate) desk.render();
+    assert.equal(desk.bpm, 87.3);
+    desk.bpm = 87.4;
+    desk.emit(21, 100, 0xbf);
+    if (!immediate) desk.render();
+    assert.equal(desk.bpm, 87.4);
+  }
+});
+
+test('endless Tempo starts from the desk after an external reset to an earlier BPM', async t => {
+  const desk = await tempoDesk(t, 125, true);
+  for (let i = 0; i < 10; i++) desk.emit(0x0d, 1);
+  assert.equal(desk.bpm, 135);
+  desk.bpm = 125;
+  desk.emit(0x0d, 127);
+  assert.equal(desk.bpm, 124);
+  desk.bpm = 125;
+  desk.emit(0x0d, 1);
+  assert.equal(desk.bpm, 126);
+});
+
+test('Tempo fine forces a taught absolute knob to pick up again', async t => {
+  const desk = await tempoDesk(t, 125.4, true);
+  desk.teachAbsolute();
+  desk.emit(21, 64, 0xbf);
+  assert.equal(desk.bpm, 125.4);
+  desk.emit(0x2f, 1);
+  assert.equal(desk.bpm, 125.5);
+  desk.emit(21, 100, 0xbf);
+  assert.equal(desk.bpm, 125.5);
+  desk.emit(21, 64, 0xbf);
+  desk.emit(21, 100, 0xbf);
+  assert.equal(desk.bpm, 156.6);
+});
+
+
+test('relative Tempo keeps fractional imported steps below the desk rounding threshold', async t => {
+  const desk = await tempoDesk(t, 125, true);
+  desk.importRelative(0.0004);
+  desk.emit(21, 1, 0xbf);
+  assert.equal(desk.bpm, 125);
+  desk.emit(21, 1, 0xbf);
+  desk.emit(21, 1, 0xbf);
+  desk.emit(21, 1, 0xbf);
+  assert.equal(desk.bpm, 125.2);
+});
+
+test('relative Tempo keeps a reversal queued when an earlier write renders first', async t => {
+  const desk = await tempoDesk(t, 125, false);
+  desk.emit(0x0d, 1);
+  const first = desk.pendingBpm;
+  desk.emit(0x0d, 127);
+  assert.equal(desk.pendingBpm, 125);
+  desk.bpm = first;
+  desk.emit(0x0d, 1);
+  assert.equal(desk.pendingBpm, 126);
 });

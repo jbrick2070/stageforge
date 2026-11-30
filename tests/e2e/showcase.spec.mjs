@@ -6,6 +6,7 @@ import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
 const buildEnd = 0.096 + 16 * 4 * 60 / 122;
 const button = (page, name) => page.getByRole('button', { name, exact: true });
+const apcDesk = page => page.getByRole('complementary', { name: 'APC40 mkII Signal Tower performance' });
 const read = (page, key) => page.evaluate(key => window.stageforgeProbe[key](), key);
 const fader = (page, name) => page.getByRole('slider', { name, exact: true });
 
@@ -202,7 +203,7 @@ test('the desk and controllers make visible changes while the demo keeps playing
 
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
   const oldRgb = (await read(page, 'beamAxes'))[0].rgb;
-  await button(page, 'APC40 performance').click();
+  await button(apcDesk(page), 'Show desk').click();
   await page.getByRole('group', { name: 'Lighting color', exact: true }).getByRole('button').first().click();
   await expect.poll(async () => (await read(page, 'beamAxes'))[0].rgb).not.toBe(oldRgb);
   await page.getByText('MIDI controller connection', { exact: true }).click();
@@ -321,7 +322,7 @@ test('Show cues, palette, quick levels and bump bank drive the playing stage', a
 test('APC40 spotlight, labels, trim capture and preview power work on Signal Tower', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
-  await button(page, 'APC40 performance').click();
+  await button(apcDesk(page), 'Show desk').click();
   await expect(button(page, 'Cue looks Liquid Sky')).toBeEnabled();
   await expect(button(page, 'Wall and movement Wall Signal Tower')).toBeEnabled();
   await expect(page.getByRole('group', { name: 'Scene buttons' }).getByRole('button', { name: 'Cyber Matrix' })).toBeEnabled();
@@ -437,7 +438,7 @@ for (const action of ['orbit', 'blinder hotkey', 'Spotlight']) {
     } else if (action === 'blinder hotkey') {
       await page.keyboard.press('KeyB');
     } else {
-      await button(page, 'APC40 performance').click();
+      await button(apcDesk(page), 'Show desk').click();
       await expect(ready).toBeVisible();
       await page.getByText('Spotlight', { exact: true }).click();
     }
@@ -466,7 +467,7 @@ test('the demo track keeps its mapped tempo through preset reloads and replay', 
 
 test('APC40 channel stops restore disabled laser and wall previews', async ({ page }) => {
   await page.goto('/?probe');
-  await button(page, 'APC40 performance').click();
+  await button(apcDesk(page), 'Show desk').click();
   await page.getByText('More controls', { exact: true }).click();
   const laser = button(page, 'Stop laser');
   const wall = button(page, 'Stop wall');
@@ -540,7 +541,7 @@ test('rig swaps reset the showcase look and leave unavailable desk controls expl
   await button(page, 'Rig builder').click();
   await button(page, 'Remove Upstage Skyline').click();
   await button(page, 'Close Rig Builder').click();
-  await expect(button(page, 'APC40 performance')).toBeVisible();
+  await expect(button(apcDesk(page), 'Show desk')).toBeVisible();
   await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(7);
 
   page.once('dialog', dialog => dialog.accept());
@@ -608,7 +609,7 @@ test('APC40 All flash leaves disabled devices and their levels at rest', async (
   await play(page);
   await button(page, 'Pause').click();
   await seek(page, 0.4);
-  await button(page, 'APC40 performance').click();
+  await button(apcDesk(page), 'Show desk').click();
   await page.getByText('More controls', { exact: true }).click();
   const flash = button(page, 'All flash');
   await flash.focus();

@@ -240,6 +240,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     const page = await context.newPage();
 
     await page.goto(`${origin}/?probe`);
+    await openLegacyArena(page);
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.fixtureParams)).toBe('function');
 
     await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();

@@ -203,7 +203,7 @@ test('the skyline profile clears the header ribbon through its entire vertical t
 });
 
 test('Signal Tower APC keeps aiming and color edits independent of device power', async () => {
-  const { apcActionAvailable, apcHoldEffect } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
+  const { apcActionAvailable, ApcLevelHolds } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
   const controller = resolveApcRig(rig);
   const dark = look(0);
   const options = { suspended: false, motorDrop: false, laserClip: false };
@@ -236,18 +236,17 @@ test('Signal Tower APC keeps aiming and color edits independent of device power'
   assert.equal(wallSpeed.led.speed, 0.7);
   assert.equal(wallSpeed.led.enabled, false);
   assert.equal(wallSpeed.led.brightness, 0);
-  const all = apcHoldEffect('all', dark, controller, () => true);
-  const flashed = all.apply(dark);
+  const holds = new ApcLevelHolds();
+  const flashed = holds.start('all', dark, controller, () => true);
   assert.equal(flashed.beamIntensity, 1);
   assert.deepEqual(flashed.laser, dark.laser);
   assert.deepEqual(flashed.led, dark.led);
-  assert.deepEqual(all.undo(flashed), dark);
+  assert.deepEqual(holds.end('all', flashed, controller), dark);
   const on = fader(powered, 'wall', 0.5);
-  const onFlash = apcHoldEffect('all', on, controller, () => true);
-  const full = onFlash.apply(on);
+  const full = holds.start('all', on, controller, () => true);
   assert.equal(full.laser.intensity, 1);
   assert.equal(full.led.brightness, 1);
-  assert.deepEqual(onFlash.undo(full), on);
+  assert.deepEqual(holds.end('all', full, controller), on);
   const wallLook = applyApcLook(dark, wall, context);
   assert.equal(wallLook.led.enabled, true);
   assert.ok(wallLook.led.brightness > 0);
