@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Grid3x3 } from 'lucide-react';
 import { downloadStageFile } from '../data/rigImport';
 import {
   APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcCue, apcFaderValue, apcPadSelected, apcTempoBpm,
@@ -130,7 +131,7 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
     <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label={`APC40 mkII ${showName} performance`}>
       <div className="apc-bar">
         <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
-          {open ? 'Close APC40 desk' : <>APC40<span className="apc-toggle-more"> performance</span></>}
+          {open ? 'Close APC40 desk' : <><Grid3x3 size={14} aria-hidden="true" /><span className="apc-toggle-label">APC40 performance</span></>}
         </button>
         {!open && (canConnect || midi.link !== 'off') && link}
       </div>
@@ -244,8 +245,9 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
           <p role="status">{midi.status}</p>
           <p>Built for the Akai APC40 mkII, which also gets pad lights. Any other MIDI controller can be tried: it connects
             without lights. Make a controller preset below to teach the desk your own pads, buttons and faders.</p>
-          {!canConnect && <p>This browser has no Web MIDI (Safari on iPhone and iPad, for example), so a controller
-            cannot connect here. Every control on this desk works by touch or mouse.</p>}
+          {!canConnect && <p>This browser has no Web MIDI, so a controller cannot connect here. Safari on iPhone and iPad
+            has none, but a browser app with Web MIDI support can connect a controller through a MIDI interface. Every
+            control on this desk works by touch or mouse.</p>}
           {!midi.ports ? <button type="button" className="transport-btn" disabled={blocked || midi.requesting || !canConnect}
             onClick={() => void midi.enable()}>
             {midi.requesting ? 'Requesting MIDI…' : 'Enable MIDI access'}

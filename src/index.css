@@ -217,11 +217,12 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .apc-link[data-link="apc"], .apc-link[data-link="controller"] { border-color: #3f9c68; background: #10261b; color: #c9f7dc; }
 .apc-link[data-link="apc"] > span::before, .apc-link[data-link="controller"] > span::before { background: #3fe08a; box-shadow: 0 0 6px #3fe08a; }
 .apc-link .transport-btn { min-height: 22px; padding: 0 8px; border-color: #ffb454; color: #ffe1b5; }
-/* Phones: controllers are rare there, so the closed desk is one short "APC40" button until a controller connects.
+/* Phones: controllers are rare there, so the closed desk is one small pads icon until a controller connects.
    The full name stays for screen readers, and the open desk still offers Connect now. */
 @media (max-width: 640px), (max-width: 820px) and (pointer: coarse) {
   .apc-bar .apc-link[data-link="off"] { display: none; }
-  .apc-toggle-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .apc-toggle { padding-inline: 7px; }
+  .apc-toggle-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 .apc-desk .apc-layout-toggle, .apc-stop-hardware { display: none; }
 .apc-launch-bank { display: grid; min-width: 0; gap: 5px; }

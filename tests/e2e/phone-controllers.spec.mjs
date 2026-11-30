@@ -20,8 +20,8 @@ test.describe('on a phone', () => {
     await open(page);
     const toggle = button(page, 'APC40 performance');
     await expect(toggle).toBeVisible();
-    // The button reads "APC40" on screen; its full name stays for screen readers.
-    expect(await visuallyGone(toggle.locator('.apc-toggle-more'))).toBe(true);
+    // On screen the button is a small pads icon; its full name stays for screen readers.
+    expect(await visuallyGone(toggle.locator('.apc-toggle-label'))).toBe(true);
     await expect(page.getByRole('status', { name: 'Controller connection' })).toBeHidden();
     await expect(button(page, 'Connect now')).toBeHidden();
 
@@ -57,5 +57,5 @@ test('a desktop browser with Web MIDI keeps the connection chip in view', async 
   await open(page);
   await expect(page.getByRole('status', { name: 'Controller connection' })).toHaveText('No controller connected');
   await expect(button(page, 'Connect now')).toBeVisible();
-  expect(await visuallyGone(button(page, 'APC40 performance').locator('.apc-toggle-more'))).toBe(false);
+  expect(await visuallyGone(button(page, 'APC40 performance').locator('.apc-toggle-label'))).toBe(false);
 });
