@@ -7,6 +7,7 @@ import { SpeakerHangsEditor } from './SpeakerHangsEditor';
 import { ScreenWallsEditor } from './ScreenWallsEditor';
 import type { NativeStage } from '../data/showFile';
 import { isCustomMainWall } from '../data/studioGeometry';
+import { toggleTrussMotor } from '../data/trussMotors';
 import { addPatchedUnits, allocateDmx, fixtureScope, FLOOR_FIXTURE_SCOPE, repatchGroup, repatchGroupUniverse, type GroupModelUpdate } from '../data/dmxPatch';
 import { countRigFixtureUnits, isLogicalDmxUniverse, LOGICAL_DMX_UNIVERSES, MAX_RIG_FIXTURE_UNITS, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { checkCatalogChannelDrift } from '../data/equipmentCatalog';
@@ -788,7 +789,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={() => updatePod(pod.id, { motorized: !pod.motorized })}
+                      onClick={() => updatePod(pod.id, toggleTrussMotor(pod))}
                       className={`px-1.5 py-0.5 rounded text-[9px] font-mono-tech border cursor-pointer ${
                         pod.motorized
                           ? 'bg-amber-500/25 border-amber-400 text-amber-200'

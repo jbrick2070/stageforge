@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -38,6 +39,7 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -204,8 +206,14 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
     const magCropOn = cropStats(magOn, 0.20, 0.54, 0.80, 0.90);
     const restoreMaxLsb = maxAbsLsb(fohOff, fohRestored);
 
-    // C. Camera orbit around to reverse upstage-looking-house view (front-lit crowd, no uniform rim outline)
-    probe.setCameraPose([0, 3.8, 5.8], [0, 1.4, 16.0]);
+    // C. Frame a front-row spectator off the centre aisle from the stage side.
+    // The barricade and XR landing clearance can move the occupied rows out of a fixed crop.
+    const standing = probe.crowd().transforms.filter(person => person.pose === 'standing');
+    const firstRowZ = Math.min(...standing.map(person => person.z));
+    const frontRow = standing.filter(person => person.z < firstRowZ + 0.1);
+    const spectator = frontRow.reduce((nearest, person) =>
+      Math.abs(person.x - 3) < Math.abs(nearest.x - 3) ? person : nearest);
+    probe.setCameraPose([spectator.x, 2.8, spectator.z - 4], [spectator.x, 1.8, spectator.z]);
     probe.setRenderSettings({ crowdLighting: false });
     const revUrlOff = probe.redrawAndCapture();
     probe.setRenderSettings({ crowdLighting: true });
@@ -565,6 +573,7 @@ test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await waitFrames(page, 8);
@@ -685,6 +694,7 @@ test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();

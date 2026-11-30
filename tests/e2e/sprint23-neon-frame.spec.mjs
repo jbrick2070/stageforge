@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -73,6 +74,7 @@ test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle a
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();

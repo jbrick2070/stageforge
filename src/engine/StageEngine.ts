@@ -1,3 +1,5 @@
+import { LED_MODE_INDEX } from './ledModes';
+import { isSignalTower, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -132,7 +134,7 @@ import { exportStageGlb, nameFixtureUnit } from './stageGlb';
 import { RenderBatcher } from './renderBatcher';
 import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
-import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade } from '../data/demoLighting';
+import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
 import {
   createAudioModulationFrame,
   createAudioModulationState,
@@ -384,16 +386,7 @@ const PATTERN_INDEX: Record<LaserPattern, number> = {
   dual_cones: 7,
 };
 
-const LED_MODE_INDEX: Record<LedVisualMode, number> = {
-  tunnel: 0,
-  cybergrid: 1,
-  spectrum: 2,
-  plasma: 3,
-  strobe_bars: 4,
-  mandala: 5,
-  tour_text: 6,
-  custom: 7,
-};
+const BROADCAST_WALL_ORDER = new Map(SIGNAL_TOWER_STAGE.walls.slice(1).map((wall, index) => [wall.id, index]));
 
 export class StageEngine {
   private standby = true;
@@ -441,11 +434,13 @@ export class StageEngine {
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private wetDeckEnvironmentStats!: Omit<WetDeckEnvironmentStats, 'sceneOwnsTargetTexture'>;
   private currentRig?: RigConfig;
+  private signalTower = false;
   private resolvedDmxPatch?: DmxPatch;
   private lastRebuildSource?: RigConfig;
   private lastRebuildStage?: NativeStage;
   private lastRebuildCrowd?: CrowdLayout;
   private currentCrowd?: CrowdLayout;
+  private defaultAudienceCache?: { key: string; resolved: ReturnType<typeof resolveCrowdLayout> | undefined };
   private beamPools?: BeamPools;
   private lastPoolTime = 0;
   private spillFluxGain = 1;
@@ -530,6 +525,7 @@ export class StageEngine {
   private screenWantsPlay = true;
   private screenRunning = false;
   private pendingScreenOffset?: number;
+  private heldScreenOffset?: number;
   private screenSeekClock = 0;
   private videoPlayRequest?: Promise<void>;
   private lastCustomUrl: string | null = null;
@@ -664,6 +660,7 @@ export class StageEngine {
       colorMix: 0,
       speed: 0,
       tiltOffset: 0,
+      spread: 0,
       strobe: { mode: 'unmapped' as 'unmapped' | 'mapped', rate: 0, envelope: 0, gateOn: false, lastFlashMs: -Infinity, limited: false },
     },
     wash: {
@@ -672,6 +669,7 @@ export class StageEngine {
       colorMix: 0,
       speed: 0,
       tiltOffset: 0,
+      spread: 0,
       strobe: { mode: 'unmapped' as 'unmapped' | 'mapped', rate: 0, envelope: 0, gateOn: false, lastFlashMs: -Infinity, limited: false },
     },
     blinder: { dimmer: 0, limited: false },
@@ -746,6 +744,9 @@ export class StageEngine {
       fullRateStrobePreview?: boolean;
       prefersReducedMotion?: boolean;
       operatorBlackout?: boolean;
+      stage?: NativeStage;
+      crowd?: CrowdLayout;
+      onManualOrbit?: () => void;
       onContextLossChange?: (lost: boolean) => void;
     },
   ) {
@@ -755,6 +756,7 @@ export class StageEngine {
     this.audioGetter = audioGetter;
     this.onFrameTelemetry = onFrameTelemetry;
     this.onContextLossChange = options?.onContextLossChange;
+    this.onManualOrbit = options?.onManualOrbit;
     this.renderSettings = parseRenderSettings(options?.renderSettings);
     this.effectiveFullRateStrobe = Boolean(options?.fullRateStrobePreview);
     this.prefersReducedMotion = Boolean(options?.prefersReducedMotion);
@@ -860,12 +862,7 @@ export class StageEngine {
     this.controls.minDistance = 4;
     this.controls.maxDistance = 68;
     this.controls.target.copy(this.cameraTargetLook);
-    this.controls.addEventListener('start', () => {
-      this.previewRig();
-      this.fitFohOnResize = false;
-      this.cameraLerpActive = false;
-      this.orbitAuto = false;
-    });
+    this.controls.addEventListener('start', () => this.beginManualOrbit());
 
     // Post-processing: HDR Render -> optional ScaledBloomPass -> OutputPass -> optional FXAA
     this.composer = new EffectComposer(this.renderer);
@@ -946,7 +943,7 @@ export class StageEngine {
     }
     this.scene.add(this.particles.group);
 
-    this.rebuildRig(initialRig);
+    this.rebuildRig(initialRig, options?.stage, options?.crowd);
     this.setShowState(initialState);
     this.setCameraPreset('foh');
     this.camera.position.copy(this.cameraTargetPos);
@@ -2380,7 +2377,7 @@ export class StageEngine {
   }
 
   private isSpotlightUnit(unit: MovingFixtureInstance): boolean {
-    return unit.type === 'beam' && unit.motion === 'pan-tilt' && unit.dmxUniverse === 3 && unit.dmxStart > 0;
+    return unit.type === 'beam' && unit.motion === 'pan-tilt' && (this.signalTower || unit.dmxUniverse === 3) && unit.dmxStart > 0;
   }
 
   public previewSpotlightFixtures() {
@@ -2641,6 +2638,11 @@ export class StageEngine {
     }
   }
 
+  motorizedPodHeightsForTest() {
+    return Object.fromEntries(this.trussPods.filter(pod => pod.config.motorized)
+      .map(pod => [pod.config.id, pod.group.position.y]));
+  }
+
   /** Test probe: each moving head's beam axis in world space (origin at the tilt pivot). */
   public beamAxes() {
     const origin = new THREE.Vector3(),
@@ -2703,10 +2705,30 @@ export class StageEngine {
     }));
   }
 
+  public trussPositions() {
+    return this.trussPods.map(({ config, group }) => ({
+      id: config.id, y: group.position.y, pitch: group.rotation.x, roll: group.rotation.z,
+      minY: config.motorMinY, range: config.motorized ? config.motorMaxY - config.motorMinY : 0,
+    }));
+  }
+
+  public showcaseVisualsForTest() {
+    const wall = this.ledWallMats[0]?.uniforms;
+    return {
+      cameraPosition: this.camera.position.toArray(),
+      wallMode: wall?.uMode.value,
+      wallBrightness: wall?.uBrightness.value,
+      particles: this.particles.getStats(),
+      props: [...this.scenicPieces.values()].filter(piece => piece.root.visible).length,
+    };
+  }
+
   public laserPreviewColorsForTest() {
     return this.laserUnits.map(unit => ({
       color: unit.sheetMat.uniforms.uColorA.value.toArray() as number[],
       intensity: Number(unit.sheetMat.uniforms.uIntensity.value),
+      beamCount: Number(unit.sheetMat.uniforms.uBeamCount.value),
+      pitch: unit.root.rotation.x,
       visible: unit.sheetMesh.visible || unit.coneMesh.visible,
     }));
   }
@@ -2716,14 +2738,20 @@ export class StageEngine {
       ? this.elapsed : undefined;
   }
 
+  private readonly onManualOrbit?: () => void;
   private orbitOffset = new THREE.Vector3();
   private orbitAngles = new THREE.Spherical();
 
-  public orbitBy(horizontal: number, vertical: number) {
+  private beginManualOrbit() {
+    this.onManualOrbit?.();
     this.previewRig();
     this.fitFohOnResize = false;
     this.cameraLerpActive = false;
     this.orbitAuto = false;
+  }
+
+  public orbitBy(horizontal: number, vertical: number) {
+    this.beginManualOrbit();
     this.orbitOffset.subVectors(this.camera.position, this.controls.target);
     this.orbitAngles.setFromVector3(this.orbitOffset);
     this.orbitAngles.theta += horizontal;
@@ -2949,24 +2977,26 @@ export class StageEngine {
     const video = this.customVideoEl;
     if (!video) return { playing: false, offsetSeconds: 0 };
     const loadingTime = this.screenRunning ? (performance.now() - this.screenSeekClock) / 1000 : 0;
-    const offsetSeconds = this.pendingScreenOffset === undefined ? video.currentTime : this.pendingScreenOffset + loadingTime;
+    const offsetSeconds = this.pendingScreenOffset === undefined
+      ? this.heldScreenOffset ?? video.currentTime
+      : this.pendingScreenOffset + loadingTime;
     return { playing: this.screenRunning, offsetSeconds };
   }
 
   public restoreScreenTransport(playing: boolean, offsetSeconds?: number) {
     if (!this.customVideoEl) return;
+    const now = performance.now();
     this.screenWantsPlay = playing;
     if (offsetSeconds !== undefined && Number.isFinite(offsetSeconds)) {
       this.pendingScreenOffset = Math.max(0, offsetSeconds);
-      this.screenSeekClock = performance.now();
+      this.screenSeekClock = now;
     }
-    this.syncScreenPlayback();
+    this.syncScreenPlayback(now);
   }
 
-  private syncScreenPlayback() {
+  private syncScreenPlayback(now = performance.now()) {
     const video = this.customVideoEl;
     if (!video) return;
-    const now = performance.now();
     if (this.pendingScreenOffset !== undefined && this.screenRunning) {
       this.pendingScreenOffset += (now - this.screenSeekClock) / 1000;
     }
@@ -2976,10 +3006,13 @@ export class StageEngine {
     const hasAuthoredPrimary = isCustomMainWall(this.screenLayout?.find(wall => wall.id === 'main-led'));
     const hasPrimary = hasAuthoredPrimary || !!this.currentRig?.ledWall.enabled;
     this.screenRunning = hasPrimary && led.enabled && led.visualMode === 'custom' && this.screenWantsPlay;
+    if (this.screenRunning) this.heldScreenOffset = undefined;
     if (video.readyState < 1) return;
     if (this.pendingScreenOffset !== undefined) {
       const offset = this.pendingScreenOffset;
       const target = Number.isFinite(video.duration) && video.duration > 0 ? offset % video.duration : offset;
+      // A paused hold keeps its authored position even if the decoder rounds the seek.
+      if (!this.screenRunning) this.heldScreenOffset = target;
       if (Math.abs(video.currentTime - target) > 0.015) {
         video.addEventListener('seeked', () => {
           if (this.customTex) this.customTex.needsUpdate = true;
@@ -3012,6 +3045,7 @@ export class StageEngine {
     this.screenWantsPlay = true;
     this.screenRunning = false;
     this.pendingScreenOffset = undefined;
+    this.heldScreenOffset = undefined;
     this.videoPlayRequest = undefined;
     if (this.customVideoEl) {
       this.customVideoEl.pause();
@@ -3151,7 +3185,7 @@ export class StageEngine {
     }
   }
 
-  public setStageScreens(walls?: StageScreen[]) {
+  private setStageScreens(walls?: StageScreen[]) {
     if (this.screenLayout === walls) return;
     this.screenLayout = walls;
     if (this.currentRig) this.neonFrame?.setLayout(this.currentRig, walls);
@@ -3200,7 +3234,14 @@ export class StageEngine {
   }
 
   public crowdDiagnostics() {
+    const rig = this.currentRig;
     return {
+      rig: rig ? {
+        venue: rig.venue,
+        stageWidth: rig.stageWidth,
+        stageDepth: rig.stageDepth,
+        crowdDensity: rig.audioRig.crowdDensity,
+      } : null,
       authored: Boolean(this.currentCrowd),
       count: this.crowdBatches.reduce((total, batch) => total + batch.mesh.count, 0),
       transforms: this.crowdBaseTransforms.map((item) => ({ ...item })),
@@ -3220,26 +3261,27 @@ export class StageEngine {
     };
   }
 
-  /**
-   * The character audience for a stage without a crowd layout, or nothing when the plain figures should
-   * be drawn instead: an empty house, or a crowd that would not pass the headroom check an authored one has to.
-   */
   private defaultAudience(rig: RigConfig) {
+    const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier]);
+    if (this.defaultAudienceCache?.key === key) return this.defaultAudienceCache.resolved;
+    let resolved: ReturnType<typeof resolveCrowdLayout> | undefined;
     try {
       const layout = defaultAudienceCrowd(rig);
-      if (!layout) return undefined;
-      const resolved = resolveCrowdLayout(rig, layout);
-      return crowdResourceAdmission(resolved.placements, this.renderTier).admitted ? resolved : undefined;
+      if (layout) {
+        const candidate = resolveCrowdLayout(rig, layout);
+        if (crowdResourceAdmission(candidate.placements, this.renderTier).admitted) resolved = candidate;
+      }
     } catch {
-      return undefined;
+      // Some custom venue dimensions leave no valid space for a generated crowd.
     }
+    this.defaultAudienceCache = { key, resolved };
+    return resolved;
   }
 
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
-    // Resolve and validate every authored placement before releasing or allocating Three resources.
-    // A stage with no crowd of its own gets the character audience. That one is only drawn: `crowd`, the
-    // diagnostics' "authored" and everything that is saved stay as they were.
-    const resolvedCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : this.defaultAudience(sourceRig);
+    // Validate authored crowds before recording rebuild state or changing Three resources.
+    const authoredCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : undefined;
+    this.setStageScreens(stage?.walls);
     this.lastRebuildSource = sourceRig;
     this.lastRebuildStage = stage;
     this.lastRebuildCrowd = crowd;
@@ -3257,6 +3299,7 @@ export class StageEngine {
     const old = this.currentRig;
     const oldCrowd = this.currentCrowd;
     this.currentRig = rig;
+    this.signalTower = isSignalTower(rig);
     this.currentCrowd = crowd;
     this.syncScreenPlayback();
     this.syncScenery(rig);
@@ -3264,6 +3307,8 @@ export class StageEngine {
       old.platforms === rig.platforms && oldCrowd === crowd &&
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
       old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) return;
+    // The fallback audience is only drawn. Keep it out of the authored state and saved show.
+    const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig);
     this.clearPreviewSpotlight();
     this.beamPools?.dispose();
     this.measureSurfacesCache = null;
@@ -3298,7 +3343,7 @@ export class StageEngine {
     this.djStripMat = null;
 
     // 1. Venue architecture + animated arena crowd
-    const venueBuild = buildVenueArchitecture(rig.venue, rig.audioRig.crowdDensity, this.mats, rig.stageWidth,
+    const venueBuild = buildVenueArchitecture(rig.venue, 0, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier);
     venueBuild.group.userData.kind = 'venue';
     this.rigGroup.add(venueBuild.group);
@@ -4733,7 +4778,7 @@ export class StageEngine {
     const demo = this.currentState.autoDirector ? audio.demo : undefined;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
     // Render opening fades on the audio clock, between the slower console readouts.
-    const s = demo && (demo.beforeDownbeat || demoOpeningStep! < 224) ? applyDemoLighting(this.currentState, demo) : this.currentState;
+    const s = demo && (demo.beforeDownbeat || demoOpeningStep! < 224) ? applyDemoLighting(this.currentState, demo, this.signalTower) : this.currentState;
     const b = this.currentBump;
     const t = this.elapsed;
     if (demo) this.directedStep = demoOpeningStep;
@@ -4746,7 +4791,7 @@ export class StageEngine {
 
     // Effective master blackout / dimmer
     const blackoutActive = this.operatorBlackout || Boolean(s.blackout);
-    const darkOpening = !!demo && (!!demo.beforeDownbeat || demoOpeningStep! <= DEMO_BLACKOUT_STEPS);
+    const darkOpening = isDemoOpeningBlack(demo);
     const master = blackoutActive || darkOpening ? 0 : s.masterDimmer;
     this.neonFrame.setBlackout(blackoutActive || darkOpening);
     this.neonFrame.setMasterDimmer(master);
@@ -4890,7 +4935,11 @@ export class StageEngine {
         }
       }
 
-      const lerpRate = Math.min(1, dt * (b.motorDrop ? 7.5 : 3.2));
+      // Keep showcase hoists responsive at low frame rates while limiting catch-up after a stall.
+      const response = b.motorDrop ? 7.5 : 3.2;
+      const lerpRate = this.signalTower
+        ? -Math.expm1(-Math.min(0.25, audioDt) * response)
+        : Math.min(1, dt * response);
       if (!Number.isFinite(pod.currentY)) pod.currentY = cfg.baseY;
       if (!Number.isFinite(pod.currentTiltZ)) pod.currentTiltZ = 0;
       if (!Number.isFinite(pod.currentTiltX)) pod.currentTiltX = 0;
@@ -5646,7 +5695,20 @@ export class StageEngine {
     if (mod.active && mod.ledWall.speedMapped) {
       this.ledPhaseOffset += dt * ((0.4 + effLedSpeed * 2.2) - (0.4 + s.led.speed * 2.2));
     }
-    for (const player of this.secondaryPlayers.values()) player.setMaster(previewMaster);
+    for (const player of this.secondaryPlayers.values()) {
+      const index = BROADCAST_WALL_ORDER.get(player.id);
+      if (index !== undefined) {
+        const bootStep = index === 0 ? 128 : index < 3 ? 160 : index < 5 ? 192 : 256;
+        const ready = !demo || demoOpeningStep! >= bootStep;
+        const off = demo?.sectionId === 'outro' && demo.sectionProgress >= (index === 0 ? 0.8 : index < 3 ? 0.6 : index < 5 ? 0.3 : 0);
+        const quiet = demo?.sectionId === 'breakdown' && index >= 3;
+        const mode = index === 0 && s.led.visualMode !== 'custom' ? s.led.visualMode
+          : index < 3 ? 'cybergrid' : index < 5 ? 'spectrum' : 'plasma';
+        player.setProcedural(LED_MODE_INDEX[mode], ready && !off && !quiet && s.led.enabled ? previewLedBright : 0,
+          t, index, s.led.speed, previewPrimaryColor, previewAccentColor, previewFlash);
+      }
+      player.setMaster(darkOpening ? 0 : previewMaster, index !== undefined);
+    }
     const ledModeNum = LED_MODE_INDEX[s.led.visualMode];
     const ledFlashLimitedUniform = previewFlash.ledFlashLimited ? 1.0 : 0.0;
     for (const m of this.ledWallMats) {
@@ -5801,6 +5863,7 @@ export class StageEngine {
     ap.beam.colorMix = bGrp.colorMix;
     ap.beam.speed = bGrp.effSpeedNorm;
     ap.beam.tiltOffset = bGrp.tiltOffset;
+    ap.beam.spread = bGrp.spread;
     ap.beam.strobe.mode = bGrp.strobeMapped ? 'mapped' : 'unmapped';
     ap.beam.strobe.rate = bGrp.strobeMapped || b.strobe ? 0 : effectiveStrobe;
     ap.beam.strobe.envelope = bGrp.gMod?.strobe.envelope ?? 0;
@@ -5814,6 +5877,7 @@ export class StageEngine {
     ap.wash.colorMix = wGrp.colorMix;
     ap.wash.speed = wGrp.effSpeedNorm;
     ap.wash.tiltOffset = wGrp.tiltOffset;
+    ap.wash.spread = wGrp.spread;
     ap.wash.strobe.mode = wGrp.strobeMapped ? 'mapped' : 'unmapped';
     ap.wash.strobe.rate = wGrp.strobeMapped || b.strobe ? 0 : effectiveStrobe;
     ap.wash.strobe.envelope = wGrp.gMod?.strobe.envelope ?? 0;

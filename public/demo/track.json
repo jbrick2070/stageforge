@@ -23,7 +23,7 @@
     },
     {
       "role": "groove",
-      "label": "Main groove",
+      "label": "Broadcast Grid",
       "bars": 32
     },
     {
@@ -53,12 +53,12 @@
     },
     {
       "role": "finale",
-      "label": "Finale",
+      "label": "Full Spectrum",
       "bars": 8
     },
     {
       "role": "outro",
-      "label": "Curtain call",
+      "label": "End Transmission",
       "bars": 10
     }
   ]

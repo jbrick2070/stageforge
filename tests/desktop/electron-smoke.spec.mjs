@@ -449,6 +449,7 @@ test('live DMX output stays off by default, streams on enable, stays visible in 
     //    Molefay 4-Lite Warm (CHAUVET STRIKE 4, U1 129..144) so Universe 1 has implemented physical personalities
     //    alongside generic non-catalogue fixtures (U1 1..128 and 145..432, which MUST stay 0 per SF-H1).
     await dmxPage.getByRole('button', { name: 'Rig builder', exact: true }).click();
+    await dmxPage.getByRole('button', { name: /Arena World Tour Rig/ }).click();
     await dmxPage.getByRole('button', { name: /Choose equipment model for MAC Aura Pro RGBW/ }).first().click();
     const eqPicker = dmxPage.getByRole('dialog', { name: /Equipment catalogue for/ });
     await expect(eqPicker).toBeVisible();

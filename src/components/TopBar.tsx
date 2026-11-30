@@ -10,6 +10,8 @@ import type { ClockMode } from '../showControl/clockOwner';
 import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './DisplaySettingsPopover';
 
 export interface TempoControlProps {
+  trackLocked: boolean;
+  hasAudio: boolean;
   canHalfTime: boolean;
   canDoubleTime: boolean;
   onTapTempo: () => void;
@@ -24,6 +26,7 @@ export interface TempoControlProps {
 }
 
 interface TopBarProps {
+  showcase?: boolean;
   fpsStore: LiveStore<number>;
   fixtureCount: number;
   laserCount: number;
@@ -95,7 +98,7 @@ function clockTime(seconds: number) {
 
 export const TopBar: React.FC<TopBarProps> = ({
   fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, volume, bpm, tempo,
-  openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
+  showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
@@ -142,7 +145,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     audio.source === 'file' || linkedMusic.kind === 'file' ? 'Play track' : linkedMusic.kind === 'live' ? 'Live input' : 'Play demo';
   const loadingLabel = demoTrackProgress != null ? `Loading ${Math.round(demoTrackProgress * 100)}%` : 'Loading…';
   const playButton = (
-    <button type="button" className="transport-btn play-btn" onClick={onTogglePlay}
+    <button type="button" className={`transport-btn play-btn ${playLabel === 'Play demo' ? 'play-demo-primary' : ''}`} onClick={onTogglePlay}
+      title={showcase && playLabel === 'Play demo' ? 'Start the Signal Tower show and its dark opening' : undefined}
       aria-busy={demoTrackLoading || undefined} aria-disabled={demoTrackLoading || undefined}
       aria-label={demoTrackLoading ? `${loadingLabel} demo track` : undefined}>
       {audio.playing && !demoTrackLoading ? <Pause /> : <Play />} {demoTrackLoading ? loadingLabel : playLabel}
@@ -254,7 +258,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   type="button"
                   className="transport-btn"
                   aria-label="Half time"
-                  disabled={tempoLocked}
+                  disabled={tempoLocked || !tempo.canHalfTime}
                   aria-disabled={tempoLocked || !tempo.canHalfTime}
                   title={tempoLocked ? 'Locked to demo track map' : tempo.canHalfTime ? 'Halve BPM' : 'Half time would fall below 70 BPM'}
                   onClick={() => { if (!tempoLocked && tempo.canHalfTime) tempo.onHalfTime(); }}
@@ -263,7 +267,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   type="button"
                   className="transport-btn"
                   aria-label="Double time"
-                  disabled={tempoLocked}
+                  disabled={tempoLocked || !tempo.canDoubleTime}
                   aria-disabled={tempoLocked || !tempo.canDoubleTime}
                   title={tempoLocked ? 'Locked to demo track map' : tempo.canDoubleTime ? 'Double BPM' : 'Double time would exceed 180 BPM'}
                   onClick={() => { if (!tempoLocked && tempo.canDoubleTime) tempo.onDoubleTime(); }}
@@ -291,7 +295,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   )}
                 </div>
               )}
-              <button className="transport-btn" aria-pressed={tempo.followLiveBpm} onClick={tempo.onToggleFollowLiveBpm}>
+              <button className="transport-btn" aria-pressed={tempo.followLiveBpm} disabled={tempoLocked || (audio.source === 'none' && !tempo.followLiveBpm)} title={tempoLocked ? 'Locked to demo track map' : audio.source === 'none' ? 'Start an audio source first' : undefined} onClick={tempo.onToggleFollowLiveBpm}>
                 <Clock /> Live BPM <strong>
                   {tempo.liveBpmStatus.state === 'unavailable'
                     ? 'N/A'

@@ -1,5 +1,5 @@
 import type { RigConfig, VenueType } from '../types/show';
-import { AUDIENCE_FRONT_RAILS, computeVenueBounds } from '../data/venueBounds';
+import { AUDIENCE_LANDING_RADIUS_M as LANDING_RADIUS_M, audienceFloorLandings, computeVenueBounds } from '../data/venueBounds';
 import { theatreSeatAnchors, type TheatreSeatAnchor } from '../data/crowdPlacement';
 
 export const XR_STANDING_EYE_HEIGHT_M = 1.6;
@@ -81,7 +81,6 @@ export interface XrAudienceObstacle {
   height: number;
 }
 
-const LANDING_RADIUS_M = 0.25;
 const LANDING_HEIGHT_M = XR_STANDING_EYE_HEIGHT_M + 0.25;
 
 function landingClear(landing: Landing, obstacles: readonly XrAudienceObstacle[]): boolean {
@@ -173,11 +172,8 @@ export function deriveAudienceViewpoints(
   obstacles: readonly XrAudienceObstacle[] = [],
 ): XrViewpoint[] {
   const bounds = computeVenueBounds(rig);
-  const zone = bounds.audienceZone;
-  const minX = -bounds.halfWidth + 0.75;
-  const maxX = bounds.halfWidth - 0.75;
-  const minZ = zone.minZ + 1.25;
-  const maxZ = Math.min(zone.maxZ, bounds.rearZ) - 1.25;
+  const { maxX, minZ, maxZ, frontMinZ, sightlineMinZ, front, floor } = audienceFloorLandings(bounds);
+  const minX = -maxX;
   if (!(minX < maxX) || !(minZ < maxZ)) throw new Error('Venue has no usable audience preview area.');
   const zAt = (ratio: number) => minZ + (maxZ - minZ) * ratio;
   const [mezzFloor, balconyFloor] = tierFloorYs(rig.venue, bounds.ceilingY);
@@ -196,13 +192,6 @@ export function deriveAudienceViewpoints(
   };
   const side = Math.min(maxX * 0.68, Math.max(0, bounds.halfWidth * 0.55));
   const limits = { minX, maxX, minZ, maxZ };
-  const rail = rig.venue === 'theatre' ? AUDIENCE_FRONT_RAILS.theatre
-    : rig.venue === 'club' ? undefined : AUDIENCE_FRONT_RAILS.concert;
-  const frontMinZ = rail ? Math.max(minZ, zone.minZ + rail.offset + rail.depth / 2 + LANDING_RADIUS_M) : minZ;
-  // Keep the rail in sight from the standing eye position. Theatre has a much narrower pit aisle.
-  const sightlineMinZ = rail === AUDIENCE_FRONT_RAILS.concert ? frontMinZ + 0.75 : frontMinZ;
-  const front = { x: 0, z: Math.min(maxZ, sightlineMinZ + 0.08), floorY: 0 };
-  const floor = { x: -Math.min(2.2, Math.max(0, maxX * 0.2)), z: zAt(0.34), floorY: 0 };
   const frontLimits = { ...limits, minZ: sightlineMinZ, maxZ: Math.min(maxZ, frontMinZ + (rig.venue === 'theatre' ? 0.3 : 3)) };
   const theatreSeats = theatreSeatAnchors(rig);
   // The existing chair cushion and back occupy x ±0.235, z −0.28 to +0.25 and y up to 1.02 from the seat anchor.

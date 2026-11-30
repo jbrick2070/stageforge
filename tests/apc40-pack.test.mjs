@@ -19,6 +19,7 @@ const {
   APC_BLIP_MS, APC_CONNECT_SETUP, APC_IDENTIFY_MS, APC_INQUIRY, APC_LED_COUNT, APC_MODE, APC_READY, CONTROLLER_READY, ApcMidiSession, advanceApcPickup,
   apcLedMessage, decodeApcMidi, isApcControlDump, isApcIdentity, isApcIntroduction, selectMidiPair,
 } = await compiler.ssrLoadModule('/src/input/apc40Midi.ts');
+const { toggleTrussMotor } = await compiler.ssrLoadModule('/src/data/trussMotors.ts');
 const bundled = await readFile(new URL('../public/examples/deep-house.stageforge.show.json', import.meta.url), 'utf8');
 const identity = [0xf0, 0x7e, 0, 6, 2, 0x47, 0x29, 0, 0x19, ...Array(25).fill(0), 0xf7];
 const introduced = [0xf0, 0x47, 0x7f, 0x29, 0x61, 0, 4, ...Array(9).fill(0), 0xf7];
@@ -57,6 +58,65 @@ test('APC40 authoring round trips the complete U3 rehearsal and rejects a mixed,
   noLift.trussPods = noLift.trussPods.filter(pod => pod.id !== APC_LIFT_ID);
   assert.equal(resolveApcRig(noLift).eligible, true);
   assert.equal(resolveApcRig(noLift).lift, undefined);
+});
+
+test('APC40 pattern speed requires travel, a moving pattern and no drop override', () => {
+  const show = parseShowFile(bundled);
+  const knob = { kind: 'fader', fader: 'trussSpeed', value: 0.5 };
+  const rig = resolveApcRig(show.rig);
+  for (const mode of ['manual', 'high', 'low', 'drop', 'v_tilt', 'wave', 'breathe']) {
+    const look = { ...show.look, motors: { ...show.look.motors, mode } };
+    assert.equal(apcActionAvailable(knob, rig, look, show.cues, active), ['v_tilt', 'wave', 'breathe'].includes(mode), mode);
+    assert.equal(apcActionAvailable(knob, rig, look, show.cues, { ...active, motorDrop: true }), false, mode);
+  }
+});
+
+test('APC40 motor controls require travel, and Truss drop works without the named lift', () => {
+  const show = parseShowFile(bundled);
+  const manual = APC_BUTTONS.find(button => button.id === 'truss:manual');
+  const drop = { kind: 'hold', id: 'bump:motorDrop', down: true };
+  const knob = { kind: 'fader', fader: 'trussSpeed', value: 1 };
+  const liftActions = [
+    { kind: 'fader', fader: 'lift', value: 1 },
+    { kind: 'fader', fader: 'liftTilt', value: 1 },
+    { kind: 'stop', fader: 'lift' },
+    { kind: 'hold', id: 'flash:lift', down: true },
+  ];
+  const available = (action, look = show.look) =>
+    apcActionAvailable(action, resolveApcRig(show.rig), look, show.cues, active);
+  const wave = { ...show.look, motors: { ...show.look.motors, mode: 'wave' } };
+  const lamp = () => apcLampValue(manual, apcButtonLit(manual.action, show.look, {
+    cueId: null, heads: 'all', held: new Set(), playing: false,
+    hasMotorizedPods: resolveApcRig(show.rig).hasMotorizedPods,
+  }));
+
+  assert.equal(available(manual.action), true);
+  assert.equal(lamp(), 2);
+  for (const pod of show.rig.trussPods) pod.motorized = false;
+  assert.equal(resolveApcRig(show.rig).eligible, true);
+  assert.equal(available(knob, wave), false);
+  assert.equal(lamp(), 0);
+
+  const wash = show.rig.trussPods.find(pod => pod.id === 'deep-house-wash-truss');
+  wash.motorized = true;
+  for (const max of [wash.motorMinY, wash.motorMinY - 1]) {
+    wash.motorMaxY = max;
+    for (const action of [manual.action, drop, ...liftActions]) {
+      assert.equal(available(action), false, JSON.stringify(action));
+    }
+    assert.equal(available(knob, wave), false);
+    assert.equal(lamp(), 0);
+  }
+  assert.equal(available({ ...drop, down: false }), true);
+
+  wash.motorized = false;
+  Object.assign(wash, toggleTrussMotor(wash));
+  assert.equal(resolveApcRig(show.rig).lift, undefined);
+  assert.equal(available(manual.action), true);
+  assert.equal(available(drop), true);
+  assert.equal(available(knob, wave), true);
+  assert.equal(lamp(), 2);
+  for (const action of liftActions) assert.equal(available(action), false);
 });
 
 test('APC40 shared actions isolate laser, lighting, wall, lift and neighboring state', () => {
@@ -525,7 +585,7 @@ test('knobs, the heads the pads address and the new looks each change only their
   assert.equal(apcPadSelected({ kind: 'split', mode: 'rainbow' }, applyApcLook(look, { kind: 'split', mode: 'rainbow' }), null), true);
   // What shows as on, and the light value it takes: 1, or 2 for the orange of an A/B button.
   const button = id => APC_BUTTONS.find(item => item.id === id);
-  const desk = { cueId: null, heads: 'beam', held: new Set(['flash:wall']), playing: true };
+  const desk = { cueId: null, heads: 'beam', held: new Set(['flash:wall']), playing: true, hasMotorizedPods: true };
   assert.deepEqual(['flash:wall', 'flash:laser', 'heads:beam', 'heads:all', 'do:play', 'do:nextCue', 'truss:manual']
     .map(id => apcButtonLit(button(id).action, look, desk)), [true, false, true, false, true, false, look.motors.mode === 'manual']);
   assert.deepEqual([apcLampValue(button('truss:manual'), true), apcLampValue(button('split:solid'), true), apcLampValue(button('split:solid'), false)], [2, 1, 0]);
@@ -626,6 +686,6 @@ test('Clear to dark takes every level to zero and remembers nothing', () => {
   assert.equal(partial.laser.intensity, look.laser.intensity);
   assert.equal(apcDark(partial), false);
   const clear = APC_BUTTONS.find(button => button.id === 'do:clear');
-  const desk = { cueId: null, heads: 'all', held: new Set(), playing: false };
+  const desk = { cueId: null, heads: 'all', held: new Set(), playing: false, hasMotorizedPods: true };
   assert.deepEqual([apcButtonLit(clear.action, look, desk), apcButtonLit(clear.action, dark, desk)], [false, true]);
 });

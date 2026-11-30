@@ -1,3 +1,5 @@
+import { isSignalTower } from '../data/signalTower';
+import { canMoveHoistHeight, usesMotorPatternSpeed } from '../data/trussMotors';
 import { buildDmxPatch } from '../data/dmxPatch';
 import { hasExtendedDmx } from '../data/dmxUniverses';
 import { getCatalogEntry } from '../data/equipmentCatalog';
@@ -227,20 +229,28 @@ export const APC_BUTTONS = APC_BUTTON_GROUPS.flatMap(group => group.buttons);
 
 export function resolveApcRig(rig: RigConfig) {
   const groups = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx];
-  const recognized = groups.some(rigAnchor);
-  if (!recognized) return { recognized, eligible: false, rgb: false, lift: undefined, wall: false };
+  const showcase = isSignalTower(rig);
+  const recognized = showcase || groups.some(rigAnchor);
+  if (!recognized) return { showcase, recognized, eligible: false, rgb: false, lift: undefined, hasMotorizedPods: false, wall: false };
   const atU3 = hasExtendedDmx(rig) && groups.every(group => group.dmxUniverse === 3);
-  const units = atU3 ? buildDmxPatch(rig).units : [];
+  const units = atU3 || showcase ? buildDmxPatch(rig).units : [];
   const eligible = units.length === groups.reduce((count, group) => count + group.count, 0) &&
     units.length > 0 &&
     units.every(unit => unit.effectiveStart > 0 && !unit.conflict && !unit.overflow && !unit.unsupportedUniverse);
   const lasers = groups.filter(group => group.type === 'laser' || group.type === 'floor_laser');
   const projector = lasers.length === 1 && lasers[0].count === 1 ? lasers[0] : undefined;
-  const rgb = !!projector && (!projector.catalogId || getCatalogEntry(projector.catalogId)?.laser?.colorType === 'rgb');
-  const lift = rig.trussPods.find(pod => pod.id === APC_LIFT_ID && pod.motorized && pod.motorMaxY > pod.motorMinY);
-  return { recognized, eligible, rgb, lift, wall: rig.ledWall.enabled };
+  const rgb = showcase
+    ? lasers.length > 0 && lasers.every(group => getCatalogEntry(group.catalogId)?.laser?.colorType === 'rgb')
+    : !!projector && (!projector.catalogId || getCatalogEntry(projector.catalogId)?.laser?.colorType === 'rgb');
+  const lift = rig.trussPods.find(pod => pod.id === (showcase ? 'pod-halo' : APC_LIFT_ID) && canMoveHoistHeight(pod));
+  const hasMotorizedPods = rig.trussPods.some(canMoveHoistHeight);
+  return { showcase, recognized, eligible, rgb, lift, hasMotorizedPods, wall: rig.ledWall.enabled };
 }
 export type ApcRig = ReturnType<typeof resolveApcRig>;
+
+export function apcCue(id: string, rig: ApcRig, cues: readonly ShowCue[]) {
+  return rig.showcase ? cues[APC_CUE_IDS.indexOf(id)] : cues.find(cue => cue.id === id);
+}
 
 const unit = (value: number) => Math.max(0, Math.min(1, value));
 const centred = (value: number) => unit((value + 1) / 2);
@@ -252,8 +262,9 @@ export function apcFaderValue(state: ShowState, fader: ApcDial, rig: ApcRig): nu
     case 'haze': return state.atmo.hazeLevel;
     case 'lift': {
       const pod = rig.lift;
-      return state.motors.podTargets[APC_LIFT_ID]?.height ??
-        (pod ? unit((pod.baseY - pod.motorMinY) / (pod.motorMaxY - pod.motorMinY)) : 0);
+      if (!pod) return 0;
+      return state.motors.podTargets[pod.id]?.height ??
+        unit((pod.baseY - pod.motorMinY) / (pod.motorMaxY - pod.motorMinY));
     }
     case 'beamSpread': return headLook(state, 'beam').movementSpread;
     case 'washSpread': return headLook(state, 'wash').movementSpread;
@@ -267,7 +278,7 @@ export function apcFaderValue(state: ShowState, fader: ApcDial, rig: ApcRig): nu
     case 'laserStrobe': return state.laser.strobe;
     case 'wallSpeed': return state.led.speed;
     case 'smoke': return state.atmo.smokeOutput;
-    case 'liftTilt': return centred(state.motors.podTargets[APC_LIFT_ID]?.tilt ?? 0);
+    case 'liftTilt': return centred(rig.lift ? state.motors.podTargets[rig.lift.id]?.tilt ?? 0 : 0);
     case 'trussSpeed': return state.motors.speed;
     case 'strobeRate': return state.strobeRate;
     case 'blinder': return state.blinderLevel;
@@ -288,22 +299,26 @@ export function apcActionAvailable(action: ApcAction, rig: ApcRig, state: ShowSt
   if (options.suspended) return false;
   const dial = (fader: ApcDial) => apcActionAvailable({ kind: 'fader', fader, value: 0 }, rig, state, cues, options);
   switch (action.kind) {
-    case 'cue': return cues.some(cue => cue.id === action.id);
+    case 'cue': return !!apcCue(action.id, rig, cues);
     case 'stop': return APC_STOPS.some(([fader]) => fader === action.fader) && dial(action.fader);
-    case 'wall': return rig.wall && state.led.enabled;
+    case 'wall': return rig.wall && (rig.showcase || state.led.enabled);
     case 'laserColor': case 'laserPattern': return dial('laser');
-    case 'truss': return !options.motorDrop;
+    case 'truss': return rig.hasMotorizedPods && !options.motorDrop;
     case 'hold': {
       const [type, target] = action.id.split(':') as [string, string | undefined];
-      if (type === 'flash' || type === 'solo') return dial(target as ApcFader);
+      if (type === 'flash' || type === 'solo') {
+        if ((target === 'laser' && !state.laser.enabled) || (target === 'wall' && !state.led.enabled)) return false;
+        return dial(target as ApcFader);
+      }
       if (action.id === 'bump:laser') return dial('laser');
-      if (action.id === 'bump:motorDrop') return !!rig.lift;
+      if (action.id === 'bump:motorDrop') return rig.hasMotorizedPods;
       return true;
     }
     case 'fader':
-      if (action.fader === 'wall' || action.fader === 'wallSpeed') return rig.wall && state.led.enabled;
+      if (action.fader === 'trussSpeed') return rig.hasMotorizedPods && !options.motorDrop && usesMotorPatternSpeed(state.motors.mode);
+      if (action.fader === 'wall' || action.fader === 'wallSpeed') return rig.wall && (rig.showcase || state.led.enabled);
       if (laserDials.includes(action.fader)) {
-        return rig.rgb && state.laser.enabled && !options.laserClip && !Object.keys(state.laser.projectors ?? {}).length;
+        return rig.rgb && (rig.showcase || state.laser.enabled) && !options.laserClip && !Object.keys(state.laser.projectors ?? {}).length;
       }
       if (action.fader === 'lift' || action.fader === 'liftTilt') return !!rig.lift && state.motors.mode === 'manual' && !options.motorDrop;
       return true;
@@ -323,39 +338,49 @@ type ApcLook = Exclude<ApcAction, { kind: 'cue' | 'blackout' | 'stop' | 'hold' |
 export const isApcLook = (action: ApcAction): action is ApcLook =>
   !['cue', 'blackout', 'stop', 'hold', 'command', 'heads'].includes(action.kind);
 
-export function applyApcLook(state: ShowState, action: ApcLook, context: { heads?: ApcHeads; rig?: ApcRig } = {}): ShowState {
+export function applyApcLook(state: ShowState, action: ApcLook, context: { heads?: ApcHeads; rig?: ApcRig; wake?: boolean; podTargets?: ShowState['motors']['podTargets'] } = {}): ShowState {
   const heads = context.heads ?? 'all';
+  const wake = context.rig?.showcase && context.wake;
+  const laser = (patch: Partial<ShowState['laser']>) => ({
+    ...state, laser: { ...state.laser, ...patch },
+  });
+  const wall = (patch: Partial<ShowState['led']>) => ({
+    ...state, led: { ...state.led, ...patch },
+  });
   switch (action.kind) {
     case 'lighting':
       return headPatch(state, heads, { primaryColor: action.primary, accentColor: action.accent,
         colorSplitMode: action.primary === action.accent ? 'solid' : 'alternate' });
     case 'laserColor':
-      return { ...state, laser: { ...state.laser, colorMode: 'custom', colorA: action.primary } };
+      return laser({ colorMode: 'custom', colorA: action.primary });
     case 'wall':
-      return { ...state, led: { ...state.led, visualMode: action.mode } };
+      return wall({
+        visualMode: action.mode,
+        ...(wake ? { enabled: true, brightness: state.led.brightness >= 0.05 ? state.led.brightness : 0.63 } : {}),
+      });
     case 'movement':
       return headPatch(state, heads, { movementMode: action.mode });
     case 'split':
       return headPatch(state, heads, { colorSplitMode: action.mode });
     case 'laserPattern':
-      return { ...state, laser: { ...state.laser, pattern: action.pattern } };
+      return laser({ pattern: action.pattern });
     case 'truss':
-      return { ...state, motors: { ...state.motors, mode: action.mode } };
+      return { ...state, motors: { ...state.motors, mode: action.mode, podTargets: context.podTargets ?? state.motors.podTargets } };
     case 'toggle':
       return action.what === 'prism' ? { ...state, goboPrism: !state.goboPrism } : { ...state, audioReactive: !state.audioReactive };
     case 'fader': {
       if (!Number.isFinite(action.value)) return state;
       const value = unit(action.value);
-      const laser = (patch: Partial<ShowState['laser']>) => ({ ...state, laser: { ...state.laser, ...patch } });
       const lift = (patch: { height?: number; tilt?: number }) => {
-        const now = state.motors.podTargets[APC_LIFT_ID];
+        const id = context.rig?.lift?.id ?? APC_LIFT_ID;
+        const now = state.motors.podTargets[id];
         const height = patch.height ?? now?.height ?? (context.rig ? apcFaderValue(state, 'lift', context.rig) : 0);
         return { ...state, motors: { ...state.motors, podTargets: { ...state.motors.podTargets,
-          [APC_LIFT_ID]: { height, tilt: patch.tilt ?? now?.tilt ?? 0 } } } };
+          [id]: { height, tilt: patch.tilt ?? now?.tilt ?? 0 } } } };
       };
       switch (action.fader) {
-        case 'laser': return laser({ intensity: value });
-        case 'wall': return { ...state, led: { ...state.led, brightness: value } };
+        case 'laser': return laser({ intensity: value, ...(wake ? { enabled: value > 0.01 } : {}) });
+        case 'wall': return wall({ brightness: value, ...(wake ? { enabled: value > 0 } : {}) });
         case 'haze': return { ...state, atmo: { ...state.atmo, hazeLevel: value } };
         case 'lift': return lift({ height: value });
         case 'liftTilt': return lift({ tilt: value * 2 - 1 });
@@ -369,7 +394,7 @@ export function applyApcLook(state: ShowState, action: ApcLook, context: { heads
         case 'laserWidth': return laser({ spreadX: 0.1 + value * 0.9 });
         case 'laserHeight': return laser({ spreadY: 0.1 + value * 0.9 });
         case 'laserStrobe': return laser({ strobe: value });
-        case 'wallSpeed': return { ...state, led: { ...state.led, speed: value } };
+        case 'wallSpeed': return wall({ speed: value });
         case 'smoke': return { ...state, atmo: { ...state.atmo, smokeOutput: value } };
         case 'trussSpeed': return { ...state, motors: { ...state.motors, speed: value } };
         case 'strobeRate': return { ...state, strobeRate: value };
@@ -403,12 +428,13 @@ export function apcPadSelected(action: ApcPatch, state: ShowState, cueId: string
 }
 
 /** What the desk knows beyond the look itself: which heads the pads address, what is held, whether music plays. */
-export type ApcDeskState = { cueId: string | null; heads: ApcHeads; held: ReadonlySet<ApcHoldId>; playing: boolean };
+export type ApcDeskState = { cueId: string | null; heads: ApcHeads; held: ReadonlySet<ApcHoldId>; playing: boolean; hasMotorizedPods: boolean };
 
 /** Whether a button shows as on: on screen, and as its light on the controller. */
 export function apcButtonLit(action: ApcAction, state: ShowState, desk: ApcDeskState): boolean {
   switch (action.kind) {
     case 'hold': return desk.held.has(action.id);
+    case 'truss': return desk.hasMotorizedPods && apcPadSelected(action, state, desk.cueId, desk.heads);
     case 'heads': return desk.heads === action.heads;
     case 'command':
       return action.command === 'play' ? desk.playing : action.command === 'autoLd' ? state.autoDirector
@@ -456,7 +482,8 @@ export function apcHoldEffect(id: ApcHoldId, state: ShowState, rig: ApcRig, usab
   if (type === 'bump') return null;
   if (type === 'flash') return park([target as ApcFader], 1);
   if (type === 'solo') return park(APC_LEVELS.filter(fader => fader !== target), 0);
-  if (id === 'all') return park(APC_LEVELS, 1);
+  if (id === 'all') return park(APC_LEVELS.filter(fader =>
+    (fader !== 'laser' || state.laser.enabled) && (fader !== 'wall' || state.led.enabled)), 1);
   if (id === 'prism') {
     return state.goboPrism ? { apply: look => look, undo: look => look }
       : { apply: look => ({ ...look, goboPrism: true }), undo: look => look.goboPrism ? { ...look, goboPrism: false } : look };

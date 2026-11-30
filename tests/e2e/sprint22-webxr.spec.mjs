@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
@@ -386,8 +387,62 @@ test('dispose stays fail-closed when the headset session rejects termination', a
   expect(disposed.physicalOutputListenerAttached).toBe(false);
 });
 
+test('the Rig Builder closes by pointer with VR ready on Signal Tower', async ({ page }) => {
+  await boot(page);
+  const enterVr = page.getByTestId('webxr-enter');
+  await expect(enterVr).toBeVisible();
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  const builder = page.getByRole('complementary', { name: 'Rig Builder' });
+  await builder.getByRole('button', { name: 'Close Rig Builder', exact: true }).click({ timeout: 5_000 });
+  await expect(builder).toBeHidden();
+  await expect(enterVr).toBeEnabled();
+});
+
+test('stock venues keep stage-front and floor XR landings clear with a packed default crowd', async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page);
+  const shows = await page.evaluate(async () => {
+    const { makeShowFile } = await import('/src/data/showFile.ts');
+    const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await import('/src/data/presets.ts');
+    return Object.entries(RIG_TEMPLATES).map(([name, rig]) => [name, makeShowFile(
+      { ...rig, audioRig: { ...rig.audioRig, crowdDensity: 1 } }, [], INITIAL_SHOW_STATE, null,
+    )]);
+  });
+  for (const [index, [name, show]] of shows.entries()) {
+    await page.getByRole('button', { name: 'Show files', exact: true }).click();
+    const files = page.getByRole('dialog', { name: 'Show files' });
+    await files.getByLabel('Open show file').setInputFiles({
+      name: 'stock-venue.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+    });
+    await expect(files).toBeHidden();
+    await expect.poll(() => page.evaluate(() => {
+      const { rig, authored, count } = window.stageforgeProbe.crowd();
+      return { rig, authored, hasCrowd: count > 0 };
+    }), { message: name }).toEqual({
+      rig: {
+        venue: show.rig.venue,
+        stageWidth: show.rig.stageWidth,
+        stageDepth: show.rig.stageDepth,
+        crowdDensity: 1,
+      },
+      authored: false,
+      hasCrowd: true,
+    });
+    await enter(page, index === 0);
+    try {
+      const { blockedViewpoints } = (await xrState(page)).audience;
+      for (const view of ['stage-front', 'floor']) {
+        expect(blockedViewpoints, name).not.toContain(view);
+      }
+    } finally {
+      await exit(page);
+    }
+  }
+});
+
 test('audience viewpoints, comfort menu, preview workflows and emulator budgets stay isolated', async ({ page }) => {
   await boot(page);
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await enter(page, true);
@@ -520,6 +575,7 @@ test('the expanded original crowd renders in both stereo profiles and preserves 
     }
   });
   await boot(page);
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -583,6 +639,7 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
     }
   });
   await boot(page);
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
