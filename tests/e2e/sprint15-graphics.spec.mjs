@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 
@@ -22,6 +23,7 @@ test('Sprint 15: graphics probe, output controls (bloom/FXAA/MSAA), zero-bloom p
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await waitFrames(page, 6);
@@ -197,6 +199,7 @@ test('Sprint 15: graphics probe, output controls (bloom/FXAA/MSAA), zero-bloom p
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await waitFrames(page, 6);

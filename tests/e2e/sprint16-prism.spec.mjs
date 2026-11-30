@@ -1,3 +1,4 @@
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -36,6 +37,7 @@ test('Sprint 16: default-off parity, localized floor prism projections, prism ro
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();
   await expect.poll(async () => page.evaluate(() =>
@@ -322,6 +324,7 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();
   await waitFrames(page, 8);
@@ -437,6 +440,7 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();
   await waitFrames(page, 6);

@@ -425,6 +425,10 @@ test('show v6 catalogue fields are additive, round-trip each field independently
   // Stock templates without catalogue fields never drift to v6.
   for (const [key, rig] of Object.entries(RIG_TEMPLATES)) {
     const saved = makeShowFile(rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id);
+    if (key === 'signal_tower') {
+      assert.equal(saved.version, 7);
+      continue;
+    }
     assert.ok(saved.version <= 2, `${key} stays at version <= 2 (got ${saved.version})`);
   }
 

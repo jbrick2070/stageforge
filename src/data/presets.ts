@@ -1,3 +1,4 @@
+import { SIGNAL_TOWER } from './signalTower';
 import { RigConfig, ShowCue, ShowState } from '../types/show';
 import { scenicPreset } from './stageProps';
 
@@ -564,6 +565,7 @@ export const RIG_TEMPLATES: Record<string, RigConfig> = {
       { id: 'fx-co2', type: 'co2', modelName: 'MagicFX CO2Jet II', count: 4, x: 0, z: 4.2, spread: 12, dmxUniverse: 2, dmxStartChannel: 66 },
     ],
   },
+  signal_tower: SIGNAL_TOWER,
 };
 
 export const INITIAL_SHOW_STATE: ShowState = {
