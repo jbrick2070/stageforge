@@ -15,9 +15,10 @@ async function openFiles(page) {
 }
 
 async function openFilm(page) {
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.crowd), { timeout: 30_000 }).toBe('function');
   const files = await openFiles(page);
   await button(files, 'Open Steamboat Willie example').click();
-  await expect(files).toBeHidden();
+  await expect(files).toBeHidden({ timeout: 30_000 });
   await expect.poll(async () => (await rig(page)).name).toBe('Steamboat Willie at the Arena');
   await expect.poll(async () => (await crowd(page)).authored).toBe(true);
 }

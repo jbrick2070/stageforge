@@ -29,6 +29,37 @@ const timeline = compileDemoTimeline(track.sections);
 const position = bar => getDemoPosition(bar * 16, timeline);
 const look = bar => applyDemoLighting(INITIAL_SHOW_STATE, position(bar), true);
 
+test('phone laser meshes reduce lengthwise triangles and retain the selected scan resolution', async () => {
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const makeEngine = renderTier => Object.assign(Object.create(StageEngine.prototype), {
+    renderTier, laserShapes: new Map(), laserShapeGeometries: new Set(),
+  });
+  const phone = makeEngine('low');
+  const desktop = makeEngine('high');
+  try {
+    const segments = 96;
+    const low = phone.laserShape(segments);
+    const high = desktop.laserShape(segments);
+    assert.equal(low.sheet.parameters.widthSegments, segments);
+    assert.equal(low.cone.parameters.radialSegments, segments);
+    // Keep the scan resolution across the beam and cap tessellation along it.
+    assert.equal(low.sheet.index.count, segments * 2 * 6);
+    assert.equal(low.cone.index.count, segments * 4 * 6);
+    assert.equal(high.sheet.index.count, segments * 24 * 6);
+    assert.equal(high.cone.index.count, segments * 20 * 6);
+    for (const shape of ['sheet', 'cone']) {
+      low[shape].computeBoundingBox();
+      high[shape].computeBoundingBox();
+      assert.ok(low[shape].boundingBox.equals(high[shape].boundingBox));
+    }
+    assert.equal(phone.laserShape(segments), low);
+  } finally {
+    for (const engine of [phone, desktop]) {
+      for (const geometry of engine.laserShapeGeometries) geometry.dispose();
+    }
+  }
+});
+
 test('hoist chains follow a tilted truss without updating its fixture subtree', async () => {
   const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
   const engine = Object.assign(Object.create(StageEngine.prototype), {
