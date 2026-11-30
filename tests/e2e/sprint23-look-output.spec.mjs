@@ -257,10 +257,12 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   expect(glbOffAfter.imagePayloads).toEqual(glbOffBefore.imagePayloads);
   await page.evaluate(() => window.stageforgeProbe.setFullRateStrobePreview(false));
 
-  const measurePairs = async (pairs, warmupFrames, sampleFrames) => {
+  const measurePairs = async (pairs, warmupFrames, sampleFrames, alternateOrder = false) => {
     const out = [];
     for (let i = 0; i < pairs; i++) {
-      for (const enabled of [false, true]) {
+      // Alternate order so warm-up and renderer drift do not always fall on the same setting.
+      const order = alternateOrder && i % 2 === 1 ? [true, false] : [false, true];
+      for (const enabled of order) {
         await page.evaluate((lookOutput) => window.stageforgeProbe.setRenderSettings({
           lookOutput,
           trueColour: false,
@@ -333,10 +335,11 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
       blinderLevel: 0, strobeRate: 0, movementMode: 'manual', manualPan: 0, manualTilt: 0.42,
     });
   });
-  const phonePairs = await measurePairs(3, 10, 30);
+  const phonePairs = await measurePairs(3, 10, 30, true);
   const phoneOff = phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
   const phoneOn = phonePairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const phoneDelta = Number((median(phoneOn) - median(phoneOff)).toFixed(3));
+  const phoneDeltas = phoneOn.map((on, pair) => on - phoneOff[pair]);
+  const phoneDelta = Number(median(phoneDeltas).toFixed(3));
   const phoneOffProbe = phonePairs.find((x) => !x.enabled).probe;
   const phoneOnProbe = phonePairs.find((x) => x.enabled).probe;
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
@@ -352,7 +355,7 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
       debugRenderer: desktopOffProbe.debugRenderer,
     },
     phone: {
-      offP50: phoneOff, onP50: phoneOn, deltaP50: phoneDelta,
+      offP50: phoneOff, onP50: phoneOn, pairDeltasP50: phoneDeltas, deltaP50: phoneDelta,
       offP95: phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p95),
       onP95: phonePairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p95),
       offP99: phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p99),

@@ -243,6 +243,22 @@ describe('Sprint 16: Jacobian, EWA Gaussian filtering, energy conservation & con
     assert.equal(prismMod.prismPoolProfile(0.3, -0.4, 0.8, 0.8, 0, 0, 0, 0, 0.0), prismMod.baseBeamPoolProfile(0.5));
   });
 
+  it('reuses receiver bounds storage across hits and returns null for a miss', () => {
+    const bounds = new THREE.Vector4(-11, -5.5, 11, 5.5);
+    const lens = new THREE.Vector3(0, 10, 0);
+    const direction = new THREE.Vector3(0, -1, 0);
+    const solve = (x, target) => beamPoolsMod.computeConeReceiverBounds(
+      lens.setX(x), direction, 0.12, 0.05, 30, 1.803, bounds, target,
+    );
+    const scratch = solve(0);
+    assert.ok(scratch);
+    assert.equal(solve(3, scratch), scratch);
+    assert.deepEqual(scratch, solve(3));
+    assert.equal(solve(100, scratch), null);
+    assert.equal(solve(-3, scratch), scratch);
+    assert.deepEqual(scratch, solve(-3));
+  });
+
   it('computes conservative receiver bounds for diverging, converging, grazing, and upward cones', () => {
     const receiverBounds = new THREE.Vector4(-11, -5.5, 11, 5.5);
     const lens = new THREE.Vector3(0, 10, 0);

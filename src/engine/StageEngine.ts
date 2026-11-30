@@ -91,7 +91,7 @@ import type { NativeStage } from '../data/showFile';
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
-import { ledPlacement, monitorPositions, type LedSurface } from '../data/stageEquipment';
+import { ledPlacement, monitorPositions, stageBayWidth, type LedSurface } from '../data/stageEquipment';
 import { AtmosphericParticles, type ParticleLightingUpdate } from './ParticleSystem';
 import type { LitPuffsStats } from './litPuffs';
 import { laserGeometry } from './laserGeometry';
@@ -208,6 +208,14 @@ class ScaledBloomPass extends UnrealBloomPass {
       Math.max(2, Math.round(height * this.scaleFactor)),
     );
   }
+}
+
+/** Bake local transforms that stay fixed even while an ancestor moves. */
+export function freezeLocalTransforms(root: THREE.Object3D) {
+  root.traverse(node => {
+    node.updateMatrix();
+    node.matrixAutoUpdate = false;
+  });
 }
 
 interface MovingFixtureInstance {
@@ -588,6 +596,8 @@ export class StageEngine {
   private dmxAccum = 0;
   private lastDmxU1 = new Uint8Array(512);
   private lastDmxU2 = new Uint8Array(512);
+  private readonly movingDmxBytes = new Uint8Array(8);
+  private readonly strobeDmxBytes = new Uint8Array(2);
   private physicalDmxScratch: number[] = [];
   private physicalUnitScratch: PhysicalUnitState = { blackout: false };
 
@@ -835,6 +845,10 @@ export class StageEngine {
 
     // Scene & deep arena atmosphere
     this.scene = new THREE.Scene();
+    // These identity roots never move. Keep them from forcing a world-matrix
+    // rebuild on static descendants on every render.
+    this.scene.matrixAutoUpdate = false;
+    this.rigGroup.matrixAutoUpdate = false;
     this.batcher = new RenderBatcher(this.scene);
     this.batcher.registerShaderProxy(volumetricBeamProxy);
     this.neonFrame = new NeonFrameController(this.scene, this.renderTier, this.renderer.domElement.height);
@@ -2711,6 +2725,18 @@ export class StageEngine {
     }));
   }
 
+  private updateHoistChains(pod: TrussPodRuntime) {
+    if (!pod.hoists.length) return;
+    // Compute anchor heights without walking the fixture and truss meshes before rendering.
+    pod.group.updateWorldMatrix(true, false);
+    for (const hoist of pod.hoists) {
+      const worldY = this.hoistWorldPosScratch.copy(hoist.anchorLocal).applyMatrix4(pod.group.matrixWorld).y;
+      hoist.chainMesh.scale.y = Math.max(0.5, this.roofY - worldY - 0.32);
+      hoist.root.rotation.z = -pod.currentTiltZ;
+      hoist.root.rotation.x = -pod.currentTiltX;
+    }
+  }
+
   public trussPositions() {
     return this.trussPods.map(({ config, group }) => ({
       id: config.id, y: group.position.y, pitch: group.rotation.x, roll: group.rotation.z,
@@ -2856,7 +2882,15 @@ export class StageEngine {
         }
         break;
       case 'stage_side':
-        if (this.room) {
+        if (this.signalTower && !this.room) {
+          // Frame the deck from the audience wing, outside the downstage fixture and speaker line.
+          const rig = this.currentRig;
+          const x = rig?.venue === 'warehouse'
+            ? Math.max(-17, -stageBayWidth(rig.venue, rig.stageWidth) / 2 + 1.2)
+            : -17;
+          this.cameraTargetPos.set(x, 7.5, 18);
+          this.cameraTargetLook.set(0, 6, 0);
+        } else if (this.room) {
           const x = -Math.min(14.5, this.room.halfWidth - 0.8);
           const rig = this.currentRig;
           const front = rig ? rig.stageDepth / 2 : 5.5;
@@ -3474,6 +3508,7 @@ export class StageEngine {
       wedge.rotation.y = rotationY;
       stageGroup.add(wedge);
     }
+    freezeLocalTransforms(stageGroup);
     this.rigGroup.add(stageGroup);
 
     // 3. Giant Concert LED Video Wall + Side IMAG Wings + Authored Secondary Walls
@@ -3501,6 +3536,7 @@ export class StageEngine {
         const backs = this.createLedCabinetBacks(surface, -0.008);
         if (backs) mount.add(backs);
       }
+      freezeLocalTransforms(mount);
       this.rigGroup.add(mount);
       if (primary) this.ledWallMats.push(material);
       else {
@@ -3656,6 +3692,7 @@ export class StageEngine {
         pod.hoistCount,
       );
       built.group.name = 'Truss structure';
+      freezeLocalTransforms(built.group);
       podGroup.add(built.group);
 
       // Attach CM Lodestar / Kinesys Chain Hoist Motors at every anchor point
@@ -4092,6 +4129,10 @@ export class StageEngine {
     beamMesh.userData.lensOffsetY = parts.lensOffsetY;
     beamMesh.frustumCulled = false;
     head.add(beamMesh);
+
+    for (const part of [base, mount, yokeMesh, headBody, headGlass, lens]) {
+      freezeLocalTransforms(part);
+    }
 
     const unitId = meta?.unitId ?? `head:${index}`;
     return {
@@ -4957,17 +4998,7 @@ export class StageEngine {
       pod.group.position.y = pod.currentY;
       pod.group.rotation.z = pod.currentTiltZ;
       pod.group.rotation.x = pod.currentTiltX;
-      pod.group.updateMatrixWorld();
-
-      // Update dynamic steel hoist chains so they stay vertical and locked straight to roofY!
-      for (const h of pod.hoists) {
-        h.root.getWorldPosition(this.hoistWorldPosScratch);
-        const chainLen = Math.max(0.5, this.roofY - this.hoistWorldPosScratch.y - 0.32);
-        h.chainMesh.scale.y = chainLen;
-        // Counter-rotate chain slightly so steel hoist stays plumb vertical toward ceiling!
-        h.root.rotation.z = -pod.currentTiltZ;
-        h.root.rotation.x = -pod.currentTiltX;
-      }
+      this.updateHoistChains(pod);
     });
 
     // 2. Update Moving Head Beams & Washes (Articulated Pan/Tilt + Volumetric Shaders)
@@ -5062,7 +5093,6 @@ export class StageEngine {
       let targetTilt = 0.28;
 
       if (focus) {
-        fx.root.updateWorldMatrix(true, false);
         const local = fx.root.worldToLocal(this.focusLocal.set(focus.x, focus.y, focus.z));
         if (fx.motion === 'tilt') {
           targetPan = 0;
@@ -5277,16 +5307,16 @@ export class StageEngine {
       const physBuf = this.physicalDmxBuffer(fx.dmxUniverse);
       const serialPhysBuf = this.physicalDmxBuffer(fx.dmxUniverse, true);
       if (fx.dmxStart > 0) {
-        writeDmxChannels(uBuf, fx.dmxStart, fx.dmxWidth, [
-          axisDmx(fx.currentPan, PAN_LIMIT),
-          axisDmx(fx.currentTilt, TILT_LIMIT),
-          Math.round(THREE.MathUtils.clamp(finalInt * 255, 0, 255)),
-          Math.round(tempCol.r * 255),
-          Math.round(tempCol.g * 255),
-          Math.round(tempCol.b * 255),
-          Math.round(effZoom * 255),
-          groupDmxStrobe,
-        ]);
+        const bytes = this.movingDmxBytes;
+        bytes[0] = axisDmx(fx.currentPan, PAN_LIMIT);
+        bytes[1] = axisDmx(fx.currentTilt, TILT_LIMIT);
+        bytes[2] = Math.round(THREE.MathUtils.clamp(finalInt * 255, 0, 255));
+        bytes[3] = Math.round(tempCol.r * 255);
+        bytes[4] = Math.round(tempCol.g * 255);
+        bytes[5] = Math.round(tempCol.b * 255);
+        bytes[6] = Math.round(effZoom * 255);
+        bytes[7] = groupDmxStrobe;
+        writeDmxChannels(uBuf, fx.dmxStart, fx.dmxWidth, bytes);
         if (fx.physicalClass.status === 'implemented') {
           const unitRgb = stepDeliveredUnitRgb(
             this.audioModState,
@@ -5523,11 +5553,11 @@ export class StageEngine {
         su.uAudioPulse.value = previewFlash.beatPulse;
 
         // Update cone / dual cone uniforms
-        for (const [cm, dirMult] of [
-          [l.coneMat, 1],
-          [l.innerConeMat, -1.45],
-        ] as const) {
-          const cu = cm.uniforms;
+        for (let pass = 0; pass < 2; pass++) {
+          const mesh = pass === 0 ? l.coneMesh : l.innerConeMesh;
+          if (!mesh.visible) continue;
+          const dirMult = pass === 0 ? 1 : -1.45;
+          const cu = (pass === 0 ? l.coneMat : l.innerConeMat).uniforms;
           cu.uColorA.value.copy(dirMult < 0 ? su.uColorB.value : su.uColorA.value);
           cu.uColorB.value.copy(dirMult < 0 ? su.uColorA.value : su.uColorB.value);
           cu.uColorMode.value = su.uColorMode.value;
@@ -5671,11 +5701,10 @@ export class StageEngine {
     for (const st of this.strobes) {
       if (st.start) {
         const w = st.width ?? 2;
-        const dimByte = Math.round(255 * strobeBarBright / 3.8);
-        writeDmxChannels(st.buffer, st.start, w, [
-          dimByte,
-          strobeBarDmxRate,
-        ]);
+        const bytes = this.strobeDmxBytes;
+        bytes[0] = Math.round(255 * strobeBarBright / 3.8);
+        bytes[1] = strobeBarDmxRate;
+        writeDmxChannels(st.buffer, st.start, w, bytes);
         const ps = this.physicalUnitScratch;
         ps.blackout = blackoutActive;
         writePhysicalUnitBytes(st.physBuffer, st.buffer, st.start, w, st.physicalClass, ps, this.physicalDmxScratch);

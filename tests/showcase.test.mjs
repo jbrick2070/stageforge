@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
+import { Group, PerspectiveCamera, Vector3 } from 'three';
 
 const compiler = await createServer({
   configFile: false,
@@ -27,6 +28,75 @@ const track = JSON.parse(readFileSync(new URL('../public/demo/track.json', impor
 const timeline = compileDemoTimeline(track.sections);
 const position = bar => getDemoPosition(bar * 16, timeline);
 const look = bar => applyDemoLighting(INITIAL_SHOW_STATE, position(bar), true);
+
+test('hoist chains follow a tilted truss without updating its fixture subtree', async () => {
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    roofY: 20, hoistWorldPosScratch: new Vector3(),
+  });
+  const parent = new Group();
+  parent.position.y = 2;
+  const group = new Group();
+  group.position.y = 8;
+  group.rotation.z = Math.PI / 6;
+  parent.add(group);
+  const root = new Group();
+  root.position.x = 4;
+  group.add(root);
+  const chainMesh = new Group();
+  let descendantUpdates = 0;
+  root.updateMatrixWorld = () => { descendantUpdates++; };
+  root.updateWorldMatrix = () => { descendantUpdates++; };
+
+  engine.updateHoistChains({
+    group, currentTiltX: 0, currentTiltZ: group.rotation.z,
+    hoists: [{ anchorLocal: root.position.clone(), root, chainMesh }],
+  });
+
+  assert.ok(Math.abs(chainMesh.scale.y - 7.68) < 1e-9);
+  assert.equal(root.rotation.z, -Math.PI / 6);
+  assert.equal(descendantUpdates, 0);
+});
+
+test('fixed truss and fixture parts retain their local transforms and follow moving parents', async () => {
+  const { freezeLocalTransforms } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const motor = new Group();
+  const assembly = new Group();
+  const part = new Group();
+  motor.add(assembly);
+  assembly.add(part);
+  assembly.position.y = 2;
+  part.position.x = 3;
+  freezeLocalTransforms(assembly);
+  assert.equal(assembly.matrixAutoUpdate, false);
+  assert.equal(part.matrixAutoUpdate, false);
+  motor.position.y = 5;
+  motor.rotation.z = Math.PI / 2;
+  const at = part.getWorldPosition(new Vector3());
+  assert.ok(at.distanceTo(new Vector3(-2, 8, 0)) < 1e-9);
+});
+
+test('Signal Tower Stage side frames the deck from beyond the downstage fixtures', async () => {
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    signalTower: true, currentRig: rig, camera: new PerspectiveCamera(),
+    cameraTargetPos: new Vector3(), cameraTargetLook: new Vector3(),
+  });
+  engine.setCameraPreset('stage_side');
+  assert.ok(engine.cameraTargetPos.z > Math.max(...rig.floorFx.map(fx => fx.z)));
+  assert.equal(engine.cameraTargetLook.x, 0);
+
+  const { stageBayWidth } = await compiler.ssrLoadModule('/src/data/stageEquipment.ts');
+  engine.currentRig = { ...rig, venue: 'warehouse' };
+  engine.setCameraPreset('stage_side');
+  assert.ok(Math.abs(engine.cameraTargetPos.x) < stageBayWidth('warehouse', rig.stageWidth) / 2 - 0.3);
+  assert.ok(engine.cameraTargetPos.z > Math.max(...rig.floorFx.map(fx => fx.z)));
+
+  engine.currentRig = rig;
+  engine.signalTower = false;
+  engine.setCameraPreset('stage_side');
+  assert.deepEqual(engine.cameraTargetPos.toArray(), [-14.5, 4.6, 5.5]);
+});
 
 test('Signal Tower has six loaded motors, four types of truss and a conflict-free patch', () => {
   assert.equal(RIG_TEMPLATES.signal_tower, rig);

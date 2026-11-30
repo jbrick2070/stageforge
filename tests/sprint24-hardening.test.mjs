@@ -829,7 +829,7 @@ test('Sprint 24 (Codex SF-M1): live TOCTOU pre-flight staleness and runtime haza
   assert.equal(guarded.length, 1);
 
   // Also verify App.tsx's stopLiveOutputBeforeStructuralChange detaches the frame listener synchronously, both
-  // `!preflightReport.canArm` and `!rep.canArm` paths invoke emergencyStopOnFault (qa-08 R3), `openViewerPayload`
+  // `!preflightReport?.canArm` and `!rep.canArm` paths invoke emergencyStopOnFault (qa-08 R3), `openViewerPayload`
   // invokes the barrier BEFORE `syncDesktopViewerMode(true)` (qa-08 R1), and normal `disable()` detaches the
   // engine listener synchronously before any await (qa-10 M-N1).
   const appSrc = await fs.readFile(path.join(repoRoot, 'src/App.tsx'), 'utf8');
@@ -837,7 +837,7 @@ test('Sprint 24 (Codex SF-M1): live TOCTOU pre-flight staleness and runtime haza
     appSrc,
     /const\s+stopLiveOutputBeforeStructuralChange\s*=\s*useCallback[\s\S]{0,320}?engineRef\.current\?\.setDmxFrameListener\(undefined\);[\s\S]{0,160}?dmx\.emergencyStopOnFault/,
   );
-  assert.match(appSrc, /if\s*\(\s*!preflightReport\.canArm\s*\)\s*\{[\s\S]{0,400}?clearAllBumps\(\);[\s\S]{0,160}?emergencyStopOnFault/);
+  assert.match(appSrc, /if\s*\(\s*!preflightReport\?\.canArm\s*\)\s*\{[\s\S]{0,400}?clearAllBumps\(\);[\s\S]{0,160}?emergencyStopOnFault/);
   assert.match(appSrc, /if\s*\(\s*rep\s*&&\s*!rep\.canArm\s*\)\s*\{[\s\S]{0,400}?emergencyStopOnFault/);
 
   const viewerHelperStart = appSrc.indexOf('const openVerifiedViewerPayload = async');

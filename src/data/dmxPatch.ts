@@ -73,7 +73,7 @@ export function writeDmxChannels(
   buffer: Uint8Array,
   start: number,
   width: number,
-  values: readonly number[],
+  values: ArrayLike<number>,
 ): void {
   const ch = start - 1;
   if (ch < 0 || width <= 0) return;

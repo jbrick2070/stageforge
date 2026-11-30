@@ -993,7 +993,8 @@ export const App: React.FC = () => {
     setToast(msg);
   }, []);
 
-  const preflightRef = useRef<ReturnType<typeof evaluatePreflight> | null>(null);
+  const preflightRef = useRef<(() => ReturnType<typeof evaluatePreflight>) | null>(null);
+  const preflightEvaluationCount = useRef(0);
   const aiBridgeRef = useRef<AiBridgeApi | null>(null);
   const [aiBridgeSuspendOutbound, setAiBridgeSuspendOutbound] = useState(false);
   const liveDmx = useLiveDmxOutput(
@@ -1024,7 +1025,7 @@ export const App: React.FC = () => {
           reason: 'Disable the AI bridge before arming or starting live DMX output.',
         };
       }
-      const rep = preflightRef.current;
+      const rep = preflightRef.current?.();
       if (!rep) return { allowed: false, reason: 'Run pre-flight check before starting live DMX output.' };
       return { allowed: rep.canArm, reason: rep.blockingReasons[0], revision: rep.configRevision };
     },
@@ -1242,29 +1243,38 @@ export const App: React.FC = () => {
     ],
   );
 
-  // Evaluate pre-flight across EVERY fixture group and laser projector regardless of Measure overlay visibility.
-  const preflightReport = useMemo(
-    () =>
-      evaluatePreflight({
-        rig,
-        stage: studioStage,
-        cues,
-        showState: preflightShowSnapshot,
-        ildaClip,
-        dmxSettings: liveDmx.settings,
-        loads: preflightLoads,
-        power: preflightPower,
-        acks: preflightAcks,
-      }),
-    [rig, studioStage, cues, preflightShowSnapshot, ildaClip, liveDmx.settings, preflightLoads, preflightPower, preflightAcks],
-  );
-  preflightRef.current = preflightReport;
+  // Unarmed Cinema playback has no pre-flight badge. Defer the work until a
+  // report is displayed or requested, while evaluating the current inputs on every safety read.
+  const readPreflightReport = useMemo(() => {
+    let report: ReturnType<typeof evaluatePreflight> | undefined;
+    return () => {
+      if (!report) {
+        report = evaluatePreflight({
+          rig,
+          stage: studioStage,
+          cues,
+          showState: preflightShowSnapshot,
+          ildaClip,
+          dmxSettings: liveDmx.settings,
+          loads: preflightLoads,
+          power: preflightPower,
+          acks: preflightAcks,
+        });
+        preflightEvaluationCount.current++;
+      }
+      return report;
+    };
+  }, [rig, studioStage, cues, preflightShowSnapshot, ildaClip, liveDmx.settings, preflightLoads, preflightPower, preflightAcks]);
+  const preflightReport = !cinemaMode || preflightOpen || costModalOpen || liveDmx.armed || liveDmx.isLive || liveDmx.busy
+    ? readPreflightReport()
+    : null;
+  preflightRef.current = readPreflightReport;
 
   // Session-sticky physical DMX 0 laser inhibit list (plus live fail-safe auto-inhibit for any laser
   // that becomes unassessed, breaching, audience-scanning, or unacknowledged while live DMX output is active).
   const effectiveInhibitedLasers = useMemo(() => {
-    const keys = new Set<string>(preflightReport.inhibitedLaserKeys);
-    if (liveDmx.isLive) {
+    const keys = new Set(Object.keys(preflightAcks.inhibitedLasers).filter(key => preflightAcks.inhibitedLasers[key]));
+    if (liveDmx.isLive && preflightReport) {
       for (const row of preflightReport.rows) {
         if (!row.isLaser || !row.projectorKey) continue;
         const currentlyAcked =
@@ -1279,7 +1289,7 @@ export const App: React.FC = () => {
       }
     }
     return Array.from(keys);
-  }, [preflightReport, preflightAcks.acknowledgedLasers, liveDmx.isLive]);
+  }, [preflightReport, preflightAcks.acknowledgedLasers, preflightAcks.inhibitedLasers, liveDmx.isLive]);
   const effectiveInhibitedLasersRef = useRef<readonly string[]>(effectiveInhibitedLasers);
   effectiveInhibitedLasersRef.current = effectiveInhibitedLasers;
 
@@ -1311,7 +1321,7 @@ export const App: React.FC = () => {
         live.measure.set(snap);
       }
       if (liveDmxRef.current.isLive) {
-        const rep = preflightRef.current;
+        const rep = preflightRef.current?.();
         if (rep && !rep.canArm) {
           const reason =
             rep.blockingReasons[0] ?? 'Pre-flight safety check is no longer eligible while live output is active.';
@@ -1338,9 +1348,9 @@ export const App: React.FC = () => {
       setLiveSafetyViolation(null);
       return;
     }
-    if (!preflightReport.canArm) {
+    if (!preflightReport?.canArm) {
       const reason =
-        preflightReport.blockingReasons[0] ??
+        preflightReport?.blockingReasons[0] ??
         'Pre-flight safety check is no longer eligible while live output is active.';
       setLiveSafetyViolation(reason);
       clearAllBumps();
@@ -1367,7 +1377,8 @@ export const App: React.FC = () => {
   }, []);
 
   const handleRunPreflightCheck = useCallback(() => {
-    const rev = preflightRef.current?.configRevision ?? null;
+    const report = preflightRef.current?.();
+    const rev = report?.configRevision ?? null;
     setPreflightAcks((prev) => {
       // Preserve still-valid per-row fingerprints while locking checkedRevision to current config.
       return {
@@ -1376,7 +1387,7 @@ export const App: React.FC = () => {
         checkedRevision: rev,
       };
     });
-    if (preflightRef.current && preflightRef.current.overallStatus !== 'blocked') {
+    if (report && report.overallStatus !== 'blocked') {
       setLiveSafetyViolation(null);
     }
   }, []);
@@ -1394,7 +1405,7 @@ export const App: React.FC = () => {
   }, [stopLiveOutputBeforeStructuralChange]);
 
   const handleToggleLaserAck = useCallback((projectorKey: string, checked: boolean) => {
-    const row = preflightRef.current?.rows.find((r) => r.isLaser && r.projectorKey === projectorKey);
+    const row = preflightRef.current?.().rows.find((r) => r.isLaser && r.projectorKey === projectorKey);
     if (!row) return;
     if (!checked) {
       stopLiveOutputBeforeStructuralChange('Laser pre-flight acknowledgement was revoked while live output was active.');
@@ -1408,7 +1419,7 @@ export const App: React.FC = () => {
   }, [stopLiveOutputBeforeStructuralChange]);
 
   const handleToggleLaserInhibit = useCallback((projectorKey: string, inhibited: boolean) => {
-    const rev = preflightRef.current?.configRevision;
+    const rev = preflightRef.current?.().configRevision;
     if (!rev) return;
     if (!inhibited) {
       stopLiveOutputBeforeStructuralChange('Laser physical DMX inhibit was removed while live output was active.');
@@ -2273,6 +2284,9 @@ export const App: React.FC = () => {
 
     const audio = new AudioEngine();
     audioEngineRef.current = audio;
+    const probe = new URLSearchParams(window.location.search).has('probe');
+    let framePlaybackTime: number | null = null;
+    let renderedPlaybackTime: number | null = null;
     let idleMetrics: AudioMetrics | undefined;
 
     let engine: StageEngine;
@@ -2281,8 +2295,12 @@ export const App: React.FC = () => {
         container,
         rig,
         showState,
-        (dt) => audio.getMetrics(dt),
+        (dt) => {
+          if (probe) framePlaybackTime = audio.isSeeking() ? null : audio.getPlaybackMs() / 1000;
+          return audio.getMetrics(dt);
+        },
         (metrics, curFps) => {
+          if (probe) renderedPlaybackTime = framePlaybackTime;
           live.fps.set(curFps);
           if (metrics.playing || !idleMetrics || idleMetrics.source !== metrics.source ||
             idleMetrics.trackName !== metrics.trackName || idleMetrics.demo?.step !== metrics.demo?.step ||
@@ -2362,7 +2380,6 @@ export const App: React.FC = () => {
     engine.setMeasureOverlay(measureOptionsRef.current);
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
-    const probe = new URLSearchParams(window.location.search).has('probe');
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
       beamAxes: () => engine.beamAxes(),
       motorizedPodHeights: () => engine.motorizedPodHeightsForTest(),
@@ -2380,7 +2397,8 @@ export const App: React.FC = () => {
       blinderPreviewPixels: () => engine.blinderPreviewPixelsForTest(true),
       poolFrusta: () => engine.poolFrustaForTest(),
       measureSnapshot: () => engine.getMeasureSnapshot(false),
-      preflightReport: () => preflightRef.current,
+      preflightReport: () => preflightRef.current?.(),
+      preflightEvaluationCount: () => preflightEvaluationCount.current,
       audioModulation: () => engine.getAudioModulationSnapshot(),
       fixtureParams: (group?: AudioTargetGroup) => engine.getFixtureParams(group),
       dmxSnapshot: () => ({ u1: Array.from(engine.dmxUniverse1), u2: Array.from(engine.dmxUniverse2) }),
@@ -2397,6 +2415,7 @@ export const App: React.FC = () => {
       ...(import.meta.env.DEV && { serialDmxSnapshot: () => ({ u1: Array.from(engine.serialPhysicalDmxU1), u2: Array.from(engine.serialPhysicalDmxU2) }) }),
       cuePreview: () => engine.getCuePreviewLevels(),
       audioPlaybackTime: () => (audioEngineRef.current?.getPlaybackMs() ?? 0) / 1000,
+      renderedPlaybackTime: () => renderedPlaybackTime,
       demoPosition: () => live.audio.get().demo ?? null,
       demoTrackAvailable: () => demoTrackProbeRef.current?.available?.map ?? null,
       seekTrack: (seconds: number) => handleSeekTrackRef.current(seconds),
@@ -2943,7 +2962,7 @@ export const App: React.FC = () => {
     getStatus: () => {
       const active = cuesRef.current.find((cue) => cue.id === activeCueIdRef.current);
       const audio = audioEngineRef.current?.getStatus();
-      const preflight = preflightRef.current;
+      const preflight = preflightRef.current?.();
       return {
         cueLabel: active ? `Cue: ${active.name}` : 'Cue: none',
         hazeLevel: showStateRef.current.atmo.hazeLevel,
@@ -4644,7 +4663,7 @@ export const App: React.FC = () => {
           },
         };
       },
-      getSafetyReport: () => preflightRef.current,
+      getSafetyReport: () => preflightRef.current?.() ?? null,
       getAudioLevels: () => live.audio.get(),
       captureFrame: async (maxWidth?: number) => {
         const engine = engineRef.current;
@@ -4899,8 +4918,8 @@ export const App: React.FC = () => {
         oneNightCostLabel={oneNightCostLabel}
         cinemaMode={cinemaMode}
         measureEnabled={isMeasureOverlayActive(measureOptions)}
-        preflightLabel={preflightReport.badgeLabel}
-        preflightStatus={preflightReport.overallStatus}
+        preflightLabel={preflightReport?.badgeLabel}
+        preflightStatus={preflightReport?.overallStatus}
         availableDemoTrackTitle={availableDemoTrack?.map.title ?? null}
         demoTrackSectionCount={availableDemoTrack?.map.sections.length ?? 0}
         demoTrackLoading={demoTrackLoading}
@@ -5011,8 +5030,8 @@ export const App: React.FC = () => {
           busy={liveDmx.busy}
           hasCatalogFixtures={hasCatalogFixtures(rig)}
           hasSimulationOnly={summarizePhysicalDrive(rig).hasSimulationOnly}
-          preflightLabel={preflightReport.badgeLabel}
-          preflightStatus={preflightReport.overallStatus}
+          preflightLabel={preflightReport?.badgeLabel}
+          preflightStatus={preflightReport?.overallStatus}
           liveViolationMessage={liveSafetyViolation}
           onOpenPreflight={() => {
             setCinemaMode(false);
@@ -5178,7 +5197,7 @@ export const App: React.FC = () => {
         <ErrorBoundary label="Pre-flight check" onReset={() => setPreflightOpen(false)} {...recoveryExports}>
           <PreflightPanel
             open={preflightOpen}
-            report={preflightReport}
+            report={readPreflightReport()}
             acks={preflightAcks}
             liveViolationMessage={liveSafetyViolation}
             onRunCheck={handleRunPreflightCheck}
@@ -5273,7 +5292,7 @@ export const App: React.FC = () => {
             artNetInput={artNetInput}
             inputView={dmxInputView}
             onToggleInputView={() => setDmxInputView(value => !value)}
-            preflight={preflightReport}
+            preflight={readPreflightReport()}
             liveViolationMessage={liveSafetyViolation}
             aiBridgeBlocking={aiBridgeBlocking}
             webXrBlocking={webXrOutputBlocked}
@@ -5336,7 +5355,7 @@ export const App: React.FC = () => {
               stage={studioStage}
               cues={cues}
               timeline={timeline.timeline}
-              preflight={preflightReport}
+              preflight={readPreflightReport()}
               preflightAcks={preflightAcks}
               shopStock={shopStock}
               onChangeShopStock={updateShopStock}

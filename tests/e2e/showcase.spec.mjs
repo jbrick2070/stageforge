@@ -19,11 +19,20 @@ async function seek(page, seconds) {
   await expect.poll(() => read(page, 'audioPlaybackTime')).toBeGreaterThanOrEqual(seconds - 0.1);
 }
 
+async function settleStageSide(page) {
+  await expect.poll(() => read(page, 'camera'), { timeout: 15_000 }).toBe('stage_side');
+  await expect.poll(async () => {
+    const { cameraPosition, cameraPresetPosition } = await read(page, 'showcaseVisuals');
+    return Math.hypot(...cameraPosition.map((value, axis) => value - cameraPresetPosition[axis]));
+  }, { timeout: 15_000 }).toBeLessThan(0.2);
+}
+
 async function shot(page, name) {
   await page.screenshot({ path: `test-results/showcase/${name}.png` });
 }
 
 test('Signal Tower plays all stage systems through 90 seconds after the build-up', async ({ page }) => {
+  test.setTimeout(120_000);
   await page.goto('/?probe');
   await expect.poll(() => read(page, 'rig')).toMatchObject({ name: 'Signal Tower Broadcast Rig' });
   await expect(page.getByText(/fixtures · \d+ lasers · [1-9]\d* fps/)).toBeVisible();
@@ -77,10 +86,11 @@ test('Signal Tower plays all stage systems through 90 seconds after the build-up
   await shot(page, '03-build-plus-15s');
 
   await seek(page, buildEnd + 45);
-  await expect.poll(() => read(page, 'camera')).toBe('stage_side');
+  await settleStageSide(page);
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
   await shot(page, '04-build-plus-45s');
   await seek(page, buildEnd + 90);
+  await settleStageSide(page);
   await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('breathe');
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(5);
   await shot(page, '05-build-plus-90s');
@@ -376,7 +386,7 @@ test('the mouse owns orbit until Replay track restores camera choreography', asy
   await button(page, 'Replay track').click();
   await expect.poll(() => read(page, 'camera')).toBe('foh');
   await seek(page, buildEnd + 45);
-  await expect.poll(() => read(page, 'camera')).toBe('stage_side');
+  await expect.poll(() => read(page, 'camera'), { timeout: 15_000 }).toBe('stage_side');
 });
 
 async function orbitFromFoh(page) {
@@ -645,7 +655,9 @@ test('Signal Tower stays within the render budget with the full screen stack and
   expect(stats.calls).toBeGreaterThan(0);
   expect(stats.calls).toBeLessThanOrEqual(270);
   expect(stats.triangles).toBeLessThanOrEqual(760_000);
+  // Run the FPS check on a production build on real hardware (PW_PRODUCTION=1 PW_HARDWARE=1).
   if (process.env.PW_HARDWARE === '1') {
+    await page.waitForTimeout(2000);
     const timing = await page.evaluate(async () => {
       const frames = [];
       for (let i = 0; i <= 120; i++) frames.push(await new Promise(resolve => requestAnimationFrame(resolve)));

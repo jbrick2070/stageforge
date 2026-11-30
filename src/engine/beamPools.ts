@@ -233,6 +233,16 @@ export interface BeamPoolsStats {
   uploadBytes: number;
 }
 
+interface ConeReceiverBounds {
+  left: number;
+  back: number;
+  right: number;
+  front: number;
+  start: number;
+  end: number;
+  radius: number;
+}
+
 /**
  * Compute conservative horizontal XZ receiver bounds for a finite cone intersecting `surfaceY`.
  * Handles both diverging (`slope >= 0`) and converging (`slope < 0`) optics safely by taking
@@ -246,7 +256,8 @@ export function computeConeReceiverBounds(
   throwLength: number,
   surfaceY: number,
   receiverBounds: THREE.Vector4,
-): { left: number; back: number; right: number; front: number; start: number; end: number; radius: number } | null {
+  result?: ConeReceiverBounds,
+): ConeReceiverBounds | null {
   const height = lens.y - surfaceY;
   if (!Number.isFinite(height) || height <= 0) return null;
   const dy = direction.y;
@@ -276,7 +287,15 @@ export function computeConeReceiverBounds(
   const back = Math.max(receiverBounds.y, Math.min(z0, z1) - radius);
   const front = Math.min(receiverBounds.w, Math.max(z0, z1) + radius);
   if (!(left < right && back < front)) return null;
-  return { left, back, right, front, start, end, radius };
+  if (!result) return { left, back, right, front, start, end, radius };
+  result.left = left;
+  result.back = back;
+  result.right = right;
+  result.front = front;
+  result.start = start;
+  result.end = end;
+  result.radius = radius;
+  return result;
 }
 
 class Receiver {
@@ -412,6 +431,7 @@ class Receiver {
 /** Direct fixture light received on the deck and arena floor. */
 export class BeamPools {
   readonly group = new THREE.Group();
+  private readonly receiverHit: ConeReceiverBounds = { left: 0, back: 0, right: 0, front: 0, start: 0, end: 0, radius: 0 };
   readonly prismRequested: boolean;
   readonly derivativesSupported: boolean;
   readonly prismAllocated: boolean;
@@ -533,7 +553,7 @@ export class BeamPools {
     for (const receiver of this.receivers) {
       if (receiver.count >= this.capacity) continue;
       const hit = computeConeReceiverBounds(
-        this.lens, this.direction, nearRadius, slope, throwLength, receiver.surfaceY, receiver.bounds,
+        this.lens, this.direction, nearRadius, slope, throwLength, receiver.surfaceY, receiver.bounds, this.receiverHit,
       );
       if (!hit) continue;
       const { left, back, right, front } = hit;

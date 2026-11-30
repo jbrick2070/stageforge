@@ -20,6 +20,7 @@ test('export the rig as MVR and reopen it in a fresh desk with no warnings and t
   await expect(dialog).toBeHidden();
   await expect.poll(async () => (await page.evaluate(() => window.stageforgeProbe.hangs())).length).toBe(2);
   const hangs = await page.evaluate(() => window.stageforgeProbe.hangs());
+  const trusses = await page.evaluate(() => window.stageforgeProbe.rig().trussPods);
   const heads = (await page.evaluate(() => window.stageforgeProbe.beamAxes())).length;
   expect(heads).toBeGreaterThan(0);
 
@@ -39,12 +40,11 @@ test('export the rig as MVR and reopen it in a fresh desk with no warnings and t
     await second.goto('/?probe');
     const opener = await files(second);
     await opener.getByLabel('Open show file').setInputFiles(path);
-    // A fresh context may still be compiling the MVR import path on slower gate hosts.
-    // Wait for the real import completion signal without weakening the clean-round-trip checks below.
+    // Wait for the asynchronous import and use the persistent report to verify the outcome.
     await expect(opener).toBeHidden({ timeout: 15_000 });
     // Clean StageForge round trip commits directly with no preflight warnings.
-    await expect(second.getByText(/from MVR/)).toBeVisible();
     await expect(second.getByRole('dialog', { name: 'MVR import preflight' })).toHaveCount(0);
+    await expect.poll(() => second.evaluate(() => window.stageforgeProbe.rig().trussPods)).toEqual(trusses);
     await expect.poll(() => second.evaluate(() => window.stageforgeProbe.hangs())).toEqual(hangs);
     await expect.poll(async () => (await second.evaluate(() => window.stageforgeProbe.screens())).map(s => s.id).sort()).toEqual(['side-led']);
     await expect.poll(async () => (await second.evaluate(() => window.stageforgeProbe.beamAxes())).length).toBe(heads);

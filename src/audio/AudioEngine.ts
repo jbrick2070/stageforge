@@ -624,6 +624,10 @@ export class AudioEngine {
     return this.beatGrid;
   }
 
+  public isSeeking(): boolean {
+    return this.source === 'file' && this.activeFile?.element.seeking === true;
+  }
+
   public getPlaybackMs(): number {
     if (this.source === 'file' && this.activeFile) {
       return this.activeFile.element.currentTime * 1000;
