@@ -96,22 +96,19 @@ const SHARE_SOUND = {
 /** Recording devices that carry what the computer is playing. The names are those the owner's LogBlaster project looks for. */
 const LOOPBACK_NAME = /stereo ?mix|what u hear|wave out mix|loopback|monitor of|blackhole|soundflower/i;
 
-/**
- * A loopback recording device, when the browser will name one without asking: device names are only
- * given once microphone access exists, and it is never requested just to look.
- */
-async function findLoopbackInput(): Promise<MediaDeviceInfo | null> {
+/** Browsers only name recording devices after microphone access. */
+async function listAudioInputs(media: MediaDevices | undefined): Promise<MediaDeviceInfo[]> {
   try {
-    const permission = await navigator.permissions?.query({ name: 'microphone' as PermissionName });
-    if (permission?.state !== 'granted') return null;
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    return devices.find(device => device.kind === 'audioinput' && LOOPBACK_NAME.test(device.label)) ?? null;
+    return (await media?.enumerateDevices() ?? []).filter(device => device.kind === 'audioinput');
   } catch {
-    return null;
+    return [];
   }
 }
 
 export class AudioEngine {
+  constructor(private readonly onLiveInputChange?: (status: Pick<AudioMetrics,
+    'source' | 'playing' | 'trackName' | 'liveInput'>) => void) {}
+
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
@@ -119,6 +116,9 @@ export class AudioEngine {
 
   private activeFile: FileSource | null = null;
   private pendingFile: FileSource | null = null;
+  private shareOnNextClick = false;
+  private requestedLoopbackPermission = false;
+  private loopbackPermissionProbe: MediaStream | null = null;
   private micStream: MediaStream | null = null;
   private micSrc: MediaStreamAudioSourceNode | null = null;
   /** Which live input is in use while the source is 'mic': a microphone or line-in, or what the computer is playing. */
@@ -338,12 +338,16 @@ export class AudioEngine {
   }
 
   public cancelPendingSource() {
+    this.shareOnNextClick = false;
+    this.loopbackPermissionProbe?.getTracks().forEach(track => track.stop());
+    this.loopbackPermissionProbe = null;
     if (this.pendingFile) releaseFile(this.pendingFile);
     this.pendingFile = null;
     return ++this.sourceGeneration;
   }
 
-  private releaseActiveSource() {
+  private releaseActiveSource(notify = true) {
+    const wasLive = this.source === 'mic';
     this.detachLiveBpm();
     this.activeSourceGeneration = null;
     this.playing = false;
@@ -367,6 +371,9 @@ export class AudioEngine {
       this.micStream.getTracks().forEach((t) => t.stop());
       this.micStream = null;
     }
+    if (wasLive && notify) this.onLiveInputChange?.({
+      source: this.source, playing: this.playing, trackName: this.trackName,
+    });
   }
 
   public startDemoSynth(bpm = this.bpm) {
@@ -711,9 +718,14 @@ export class AudioEngine {
     }
     if (this.source === 'synth') return { kind: 'demo', name: this.trackName, playing: this.playing, demoStep: this.currentDemoStep() };
     if (this.source === 'mic') {
-      return { kind: 'live', name: this.liveInput === 'system' ? 'Computer audio' : 'Live input', playing: this.playing };
+      return { kind: 'live', name: this.liveInput === 'system' ? 'Computer audio' : 'Mic input', playing: this.playing };
     }
     return { kind: 'none', name: '', playing: false };
+  }
+
+  public matchesLiveInput(ref: MusicRef) {
+    const input = ref.name.startsWith('Computer audio') ? 'system' : 'mic';
+    return this.source === 'mic' && this.playing && this.liveInput === input;
   }
 
   public async restoreTimelineMusic(
@@ -728,7 +740,7 @@ export class AudioEngine {
     this.setBpm(bpm);
     const late = Number.isFinite(lateMs) ? Math.max(0, lateMs) / 1000 : 0;
     if (ref.kind === 'live' || ref.kind === 'none') {
-      if (ref.kind === 'live' && ref.playing && this.source === 'mic') this.cancelPendingSource();
+      if (ref.kind === 'live' && ref.playing && this.matchesLiveInput(ref)) this.cancelPendingSource();
       else this.stopAll();
       return;
     }
@@ -880,11 +892,12 @@ export class AudioEngine {
   /**
    * Listen to what this computer is playing, so the lights can follow any music source: another app,
    * a browser tab, a DJ deck. A loopback recording device (Stereo Mix, BlackHole, a PulseAudio monitor)
-   * is used when one is there and microphone access was already given. Otherwise the browser's own share
-   * dialog is asked for the sound. Only the sound is kept: the picture that comes with a share is given up
+   * is used when available. Desktop can request microphone access to find it. The browser's share
+   * dialog supplies the sound when a loopback device cannot be used. Only the sound is kept: the picture that comes with a share is given up
    * at once, nothing is recorded, and the sound goes to the analyser alone, never back out to the speakers.
    */
   public async startSystemAudio(options: { picker?: boolean } = {}): Promise<number> {
+    const shareDirectly = this.shareOnNextClick && options.picker !== false;
     const generation = this.cancelPendingSource();
     const ctx = this.ensureContext(this.source !== 'synth' || this.playing);
     let stream: MediaStream | undefined;
@@ -892,16 +905,68 @@ export class AudioEngine {
     let name = 'Computer audio';
     try {
       const media = navigator.mediaDevices;
-      const loopback = await findLoopbackInput();
-      if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
+      const canShare = options.picker !== false && typeof media?.getDisplayMedia === 'function';
+      const hasShareActivation = () => navigator.userActivation?.isActive !== false;
+      const checkCurrent = () => {
+        if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
+      };
+      const inputs = shareDirectly ? [] : await listAudioInputs(media);
+      checkCurrent();
+      let loopback = inputs.find(device => LOOPBACK_NAME.test(device.label));
+      if (!loopback && options.picker === false && media?.getUserMedia &&
+          !this.requestedLoopbackPermission && inputs.length > 0 && !inputs.some(device => device.label)) {
+        // Electron can report permission before the OS has granted microphone access.
+        let probe: MediaStream;
+        try {
+          probe = await media.getUserMedia({ audio: true });
+        } catch (error) {
+          const name = (error as DOMException | null)?.name;
+          if (name === 'NotAllowedError' || name === 'SecurityError') throw error;
+          throw new DOMException('The default microphone could not be opened', 'RecordingDeviceProbeError');
+        }
+        try {
+          checkCurrent();
+          this.loopbackPermissionProbe = probe;
+          loopback = (await listAudioInputs(media)).find(device => LOOPBACK_NAME.test(device.label));
+        } finally {
+          probe.getTracks().forEach(track => track.stop());
+          if (this.loopbackPermissionProbe === probe) this.loopbackPermissionProbe = null;
+        }
+        checkCurrent();
+        this.requestedLoopbackPermission = true;
+      }
       if (loopback) {
-        stream = await media.getUserMedia({ audio: { ...RAW_AUDIO, deviceId: { exact: loopback.deviceId } } });
-        name = 'Computer audio · ' + loopback.label;
-      } else if (options.picker !== false && typeof media?.getDisplayMedia === 'function') {
-        stream = await media.getDisplayMedia(SHARE_SOUND);
+        try {
+          stream = await media.getUserMedia({ audio: { ...RAW_AUDIO, deviceId: { exact: loopback.deviceId } } });
+          checkCurrent();
+          if (!stream.getAudioTracks().some(track => track.readyState === 'live')) {
+            throw new DOMException('The loopback device has no audio', 'NotFoundError');
+          }
+          name = 'Computer audio · ' + loopback.label;
+        } catch (error) {
+          if (!canShare) throw error;
+          stream?.getTracks().forEach(track => track.stop());
+          stream = undefined;
+          checkCurrent();
+        }
+      }
+      if (!stream) {
+        if (!canShare) throw new DOMException('Computer audio capture is not available here', 'NotSupportedError');
+        // A slow device open can outlast the browser's transient activation.
+        if (!hasShareActivation()) {
+          this.shareOnNextClick = true;
+          throw new DOMException('Screen sharing needs a fresh click', 'ShareNeedsClick');
+        }
+        try {
+          stream = await media.getDisplayMedia(SHARE_SOUND);
+        } catch (error) {
+          checkCurrent();
+          if ((error as DOMException | null)?.name !== 'InvalidStateError' ||
+              hasShareActivation()) throw error;
+          this.shareOnNextClick = true;
+          throw new DOMException('Screen sharing needs a fresh click', 'ShareNeedsClick');
+        }
         for (const track of stream.getVideoTracks()) track.stop();
-      } else {
-        throw new DOMException('Computer audio capture is not available here', 'NotSupportedError');
       }
       if (generation !== this.sourceGeneration) throw new DOMException('Source changed', 'AbortError');
       if (!stream.getAudioTracks().some(track => track.readyState === 'live')) {
@@ -921,7 +986,7 @@ export class AudioEngine {
   /** Make a live stream the source. It feeds the analyser only, so a live input is never played back. */
   private adoptLiveInput(generation: number, stream: MediaStream, node: MediaStreamAudioSourceNode,
     input: 'mic' | 'system', name: string) {
-    this.releaseActiveSource();
+    this.releaseActiveSource(false);
     this.activeSourceGeneration = generation;
     this.micStream = stream;
     this.micSrc = node;
@@ -936,6 +1001,7 @@ export class AudioEngine {
     this.trackName = name;
     this.playing = true;
     this.ensureContext();
+    this.onLiveInputChange?.({ source: this.source, playing: this.playing, trackName: name, liveInput: input });
     if (this.liveBpmEnabled) void this.attachLiveBpm();
     return generation;
   }

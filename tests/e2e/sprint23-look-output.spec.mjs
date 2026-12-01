@@ -50,18 +50,11 @@ async function exportGlbParts(page) {
   return { bufferPayloads, byteLength: glb.byteLength, imagePayloads, json };
 }
 
-function materialsWithoutBaseColours(materials) {
-  return structuredClone(materials).map((material) => {
-    if (material.pbrMetallicRoughness) delete material.pbrMetallicRoughness.baseColorFactor;
-    return material;
-  });
-}
-
 test('Sprint 23A: restrained bloom, accessibility policy, export parity, localized references and warmed budgets', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -205,16 +198,18 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
 
   await page.evaluate(() => {
     const p = window.stageforgeProbe;
-    // Freeze fixture preview colours without rebuilding the rig: audio is paused and this session-only
-    // opt-in bypasses the time-easing flash governor. Restore safe limiting immediately after export.
+    // Set the look before freezing the simulation for export.
     p.setFullRateStrobePreview(true);
     p.patchShowState({
       autoDirector: false, audioReactive: false, primaryColor: '#00d9ff', accentColor: '#ff2d86',
+      colorSplitMode: 'solid',
       beamIntensity: 0.82, washIntensity: 0.72, blinderLevel: 0, strobeRate: 0,
       movementMode: 'manual', manualPan: 0, manualTilt: 0.42,
     });
   });
   await waitFrames(page, 4);
+  // Idle preview still animates fixture materials and the DJ strip even with audio paused.
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
   const showBeforeExport = await page.evaluate(() => window.stageforgeProbe.showStateSummary());
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ lookOutput: false, trueColour: false, reducedEffects: false }));
   const glbOffBefore = await exportGlbParts(page);
@@ -223,32 +218,12 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ lookOutput: false, trueColour: false, reducedEffects: false }));
   const glbOffAfter = await exportGlbParts(page);
   const showAfterExport = await page.evaluate(() => window.stageforgeProbe.showStateSummary());
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(false));
   expect(showAfterExport).toEqual(showBeforeExport);
   expect(glbOn.json.nodes.length).toBe(glbOffBefore.json.nodes.length);
   expect(glbOn.json.meshes.length).toBe(glbOffBefore.json.meshes.length);
-  expect(materialsWithoutBaseColours(glbOn.json.materials)).toEqual(materialsWithoutBaseColours(glbOffBefore.json.materials));
-  expect(materialsWithoutBaseColours(glbOffAfter.json.materials)).toEqual(materialsWithoutBaseColours(glbOffBefore.json.materials));
-  // Identify time-varying preview materials only from the two identical-setting captures. Every
-  // stable base colour must compare exactly. A settled preview can leave every colour stable.
-  let dynamicMaterialCount = 0;
-  for (let i = 0; i < glbOn.json.materials.length; i++) {
-    const before = glbOffBefore.json.materials[i].pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-    const during = glbOn.json.materials[i].pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-    const after = glbOffAfter.json.materials[i].pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-    expect(during).toHaveLength(before.length);
-    const dynamic = before.some((value, channel) => Math.abs(value - after[channel]) > 1e-9);
-    if (!dynamic) {
-      expect(during).toEqual(before);
-      continue;
-    }
-    dynamicMaterialCount++;
-    for (let channel = 0; channel < before.length; channel++) {
-      const drift = Math.max(0.015, Math.abs(before[channel] - after[channel]) * 1.5);
-      expect(during[channel]).toBeGreaterThanOrEqual(Math.min(before[channel], after[channel]) - drift);
-      expect(during[channel]).toBeLessThanOrEqual(Math.max(before[channel], after[channel]) + drift);
-    }
-  }
-  expect(dynamicMaterialCount).toBeLessThanOrEqual(2);
+  expect(glbOn.json.materials).toEqual(glbOffBefore.json.materials);
+  expect(glbOffAfter.json.materials).toEqual(glbOffBefore.json.materials);
   expect(glbOn.json.textures).toEqual(glbOffBefore.json.textures);
   expect(glbOffAfter.json.textures).toEqual(glbOffBefore.json.textures);
   expect([...glbOn.bufferPayloads].sort()).toEqual([...glbOffBefore.bufferPayloads].sort());
@@ -257,12 +232,11 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   expect(glbOffAfter.imagePayloads).toEqual(glbOffBefore.imagePayloads);
   await page.evaluate(() => window.stageforgeProbe.setFullRateStrobePreview(false));
 
-  const measurePairs = async (pairs, warmupFrames, sampleFrames, alternateOrder = false) => {
+  const measurePairs = async (pairs, warmupFrames, sampleFrames) => {
     const out = [];
     for (let i = 0; i < pairs; i++) {
-      // Alternate order so warm-up and renderer drift do not always fall on the same setting.
-      const order = alternateOrder && i % 2 === 1 ? [true, false] : [false, true];
-      for (const enabled of order) {
+      // Counterbalance which setting runs first as the renderer and CPU warm up.
+      for (const enabled of i % 2 === 0 ? [false, true] : [true, false]) {
         await page.evaluate((lookOutput) => window.stageforgeProbe.setRenderSettings({
           lookOutput,
           trueColour: false,
@@ -281,12 +255,22 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
     }
     return out;
   };
-  const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+  const median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
+  };
+  const pairedDeltas = (samples) => samples
+    .filter((_, i) => i % 2 === 0)
+    .map((first, i) => {
+      const second = samples[i * 2 + 1];
+      const delta = first.report.cpuTotalMs.p50 - second.report.cpuTotalMs.p50;
+      return first.enabled ? delta : -delta;
+    });
 
   const desktopPairs = await measurePairs(3, 12, 36);
   const desktopOff = desktopPairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
   const desktopOn = desktopPairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const desktopDelta = Number((median(desktopOn) - median(desktopOff)).toFixed(3));
+  const desktopDelta = Number(median(pairedDeltas(desktopPairs)).toFixed(3));
   const desktopOffProbe = desktopPairs.find((x) => !x.enabled).probe;
   const desktopOnProbe = desktopPairs.find((x) => x.enabled).probe;
   expect(desktopDelta).toBeLessThanOrEqual(0.10);
@@ -324,21 +308,26 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.evaluate(() => {
     window.stageforgeProbe.patchShowState({
       autoDirector: false, audioReactive: false, masterDimmer: 1, bloomStrength: 0.38,
       primaryColor: '#00d9ff', accentColor: '#ff2d86', beamIntensity: 0.82, washIntensity: 0.72,
       blinderLevel: 0, strobeRate: 0, movementMode: 'manual', manualPan: 0, manualTilt: 0.42,
+      led: { enabled: true, brightness: 0.72, visualMode: 'custom', customMediaUrl: null, customMediaType: null, speed: 0 },
+      laser: { enabled: false, intensity: 0, strobe: 0 },
     });
   });
-  const phonePairs = await measurePairs(3, 10, 30, true);
+  // Warm both bloom sizes before recording the counterbalanced phone samples.
+  await measurePairs(1, 20, 12);
+  const phonePairs = await measurePairs(4, 20, 90);
   const phoneOff = phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
   const phoneOn = phonePairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const phoneDeltas = phoneOn.map((on, pair) => on - phoneOff[pair]);
+  const phoneDeltas = pairedDeltas(phonePairs);
   const phoneDelta = Number(median(phoneDeltas).toFixed(3));
   const phoneOffProbe = phonePairs.find((x) => !x.enabled).probe;
   const phoneOnProbe = phonePairs.find((x) => x.enabled).probe;
@@ -372,6 +361,8 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   expect(phoneOnProbe.resources.lookOutputExtraGpuBytes).toBe(0);
   expect(phoneOnProbe.resources.renderTargetBytesEstimate).toBeLessThan(phoneOffProbe.resources.renderTargetBytesEstimate);
 
+  // The last counterbalanced sample has Look Output disabled.
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ lookOutput: true }));
   await page.getByTestId('display-settings-toggle').click();
   await expect(page.getByTestId('display-settings-panel')).toBeVisible();
   await expect(page.getByTestId('look-accessibility-status')).toContainText('automatically for this low-tier device');

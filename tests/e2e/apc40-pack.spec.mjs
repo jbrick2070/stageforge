@@ -12,9 +12,11 @@ const look = page => page.evaluate(() => window.stageforgeProbe.showStateSummary
 const emit = (page, bytes, id) => page.evaluate(([data, port]) => window.apcTest.emit(data, port), [bytes, id]);
 
 async function openExample(page) {
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe)), { timeout: 30_000 }).toBe(true);
   await button(page, 'Show files').click();
   await button(files(page), 'Open Deep House rehearsal').click();
-  await expect(files(page)).toBeHidden();
+  // Opening the rehearsal fetches the show and builds its stage before closing the dialog.
+  await expect(files(page)).toBeHidden({ timeout: 30_000 });
   await expect(panel(page).getByRole('heading', { name: 'Deep House', exact: true })).toBeVisible();
 }
 
@@ -216,6 +218,8 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/?probe');
   await openExample(page);
+  // Keep the graphics loop out of the fake clock used for MIDI and take scheduling.
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
   expect(await page.evaluate(() => window.apcTest.calls)).toEqual([]);
   await openPorts(page);
   await button(panel(page), 'Connect controller').click();
@@ -271,19 +275,21 @@ test('APC40 mocked MIDI shares cue and pickup paths, latches blackout and suspen
   // Clip Stop under column 3 stops the laser and lights; a second press brings the level back.
   const laserLevel = fader(page, 'Virtual laser level');
   const stopLaser = button(panel(page), 'Stop laser');
+  const laserLed = async () => (await midiCalls()).findLast(([kind, port, bytes]) =>
+    kind === 'send' && port === 'out-a' && bytes[0] === 0x92 && bytes[1] === 0x34);
   const laserBefore = await laserLevel.inputValue();
   expect(Number(laserBefore)).toBeGreaterThan(0);
   await emit(page, [0x92, 0x34, 127]);
   await expect(laserLevel).toHaveValue('0');
   await expect(stopLaser).toHaveAttribute('aria-pressed', 'true');
   await page.clock.runFor(70);
-  await expect.poll(async () => (await midiCalls()).at(-1)).toEqual(['send', 'out-a', [0x92, 0x34, 1]]);
+  await expect.poll(laserLed).toEqual(['send', 'out-a', [0x92, 0x34, 1]]);
   await emit(page, [0x82, 0x34, 0]);
   await emit(page, [0x92, 0x34, 127]);
   await expect(laserLevel).toHaveValue(laserBefore);
   await expect(stopLaser).toHaveAttribute('aria-pressed', 'false');
   await page.clock.runFor(70);
-  await expect.poll(async () => (await midiCalls()).at(-1)).toEqual(['send', 'out-a', [0x92, 0x34, 0]]);
+  await expect.poll(laserLed).toEqual(['send', 'out-a', [0x92, 0x34, 0]]);
   await emit(page, [0x82, 0x34, 0]);
   // Clip Stop 6 lowers the lift to its bottom trim, and a second press raises it again.
   const lift = fader(page, 'Simulated lift height');

@@ -36,7 +36,7 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -448,7 +448,7 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
     if (msg.type() === 'error' || /THREE\.WebGLProgram/i.test(msg.text())) dprErrors.push(msg.text());
   });
   await dprPage.goto('/?probe');
-  await expect.poll(() => dprPage.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => dprPage.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(dprPage);
   await playSynthDemo(dprPage);
   await dprPage.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -576,7 +576,7 @@ test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view fl
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -698,7 +698,7 @@ test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view fl
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -737,7 +737,7 @@ test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view fl
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
   await page.getByTestId('render-led-angular-checkbox').check();
   await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   const persisted = await page.evaluate(() => window.stageforgeProbe.graphicsProbe().settings.ledAngularResponse);
   expect(persisted).toBe(true);
 
