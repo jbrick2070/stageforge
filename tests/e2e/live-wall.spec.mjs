@@ -616,42 +616,152 @@ test('a replacement camera must play before it can take over the wall', async ({
   }
 });
 
+async function holdCameraReplacement(page) {
+  await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      const camera = this.srcObject?.getVideoTracks()[0]?.getSettings().deviceId;
+      if (camera === 'cam-1') window.liveTest.outgoingVideo = this;
+      if (camera !== 'obs-1') return play.call(this);
+      const commit = new Promise(resolve => {
+        window.liveTest.startReplacement = () => {
+          delete window.liveTest.startReplacement;
+          resolve();
+        };
+      });
+      return Promise.all([play.call(this), commit]);
+    };
+  });
+}
+
+async function unplugCamera(page, id, holdList) {
+  await page.evaluate(({ id, holdList }) => {
+    const media = navigator.mediaDevices;
+    const enumerate = media.enumerateDevices;
+    media.enumerateDevices = async () => {
+      const list = enumerate().then(devices => {
+        const remaining = devices.filter(camera => camera.deviceId !== id);
+        const usb = { kind: 'videoinput', deviceId: 'usb-1', label: 'USB camera' };
+        // Put USB first for the outgoing unplug so a first-device fallback cannot pass.
+        return id === 'cam-1' ? [usb, ...remaining] : [...remaining, usb];
+      });
+      if (!holdList) return list;
+      return new Promise(resolve => {
+        window.liveTest.releaseDevices = () => {
+          delete window.liveTest.releaseDevices;
+          resolve(list);
+        };
+      });
+    };
+    media.dispatchEvent(new Event('devicechange'));
+    media.enumerateDevices = enumerate;
+  }, { id, holdList });
+}
+
+const releaseDeviceList = page => page.evaluate(() => window.liveTest.releaseDevices());
+
+async function switchAfterOutgoingDrop(page, event, delay, refreshDevices = null) {
+  const picker = page.getByLabel('Camera for the LED wall');
+  const stop = button(page, 'Stop live video');
+  await expect(picker).toHaveValue('cam-1');
+  await expect(stop).toHaveAttribute('aria-pressed', 'true');
+  await picker.selectOption('obs-1');
+  await expect.poll(() => page.evaluate(() => !!window.liveTest.startReplacement)).toBe(true);
+  await page.evaluate(event => {
+    const { outgoingVideo, tracks } = window.liveTest;
+    if (event === 'ended') {
+      const outgoing = tracks.at(-2);
+      outgoing.stop();
+      outgoing.dispatchEvent(new Event('ended'));
+    } else {
+      outgoingVideo.dispatchEvent(new Event('error'));
+    }
+  }, event);
+  if (refreshDevices) await unplugCamera(page, 'cam-1', refreshDevices === 'after');
+  await expect(stop).toHaveAttribute('aria-pressed', 'false');
+  expect((await screen(page)).playing).toBe(false);
+  const usb = picker.getByRole('option', { name: 'USB camera' });
+  if (refreshDevices === 'before') {
+    await expect(usb).toHaveCount(1);
+    await expect(picker).toHaveValue('obs-1');
+  }
+  await expect(picker).toBeDisabled();
+  await page.evaluate(delay => delay
+    ? new Promise(resolve => setTimeout(() => { window.liveTest.startReplacement(); resolve(); }, delay))
+    : window.liveTest.startReplacement(), delay);
+  await expect(picker).toHaveValue('obs-1');
+  await expect(picker).toBeEnabled();
+  if (refreshDevices === 'after') {
+    await releaseDeviceList(page);
+    await expect(usb).toHaveCount(1);
+    await expect(picker).toHaveValue('obs-1');
+  }
+  await expect(stop).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.liveTest.tracks.slice(-2).map(track => track.readyState))).toEqual(['ended', 'live']);
+  expect((await screen(page)).playing).toBe(true);
+}
+
 for (const outgoingEvent of ['ended', 'error']) {
   test(`an outgoing camera ${outgoingEvent} event leaves a pending replacement intact`, async ({ page }) => {
     test.setTimeout(120_000);
     await openWallControls(page, installCameras);
-    await page.evaluate(() => {
-      const play = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () {
-        const camera = this.srcObject?.getVideoTracks()[0]?.getSettings().deviceId;
-        if (camera === 'cam-1') window.liveTest.outgoingVideo = this;
-        if (camera !== 'obs-1') return play.call(this);
-        const commitPermission = new Promise(resolve => { window.liveTest.startReplacement = resolve; });
-        return Promise.all([play.call(this), commitPermission]);
-      };
-    });
+    await holdCameraReplacement(page);
+    await button(page, 'Live camera').click();
+    await switchAfterOutgoingDrop(page, outgoingEvent, 0);
+  });
+}
+
+test('repeated camera switches survive outgoing ended and error events', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openWallControls(page, installCameras);
+  await holdCameraReplacement(page);
+  for (const [index, delay] of [0, 20, 50, 75, 100, 125, 160, 200].entries()) {
+    if (index) {
+      await button(page, 'Stop live video').click();
+      await page.getByLabel('Camera for the LED wall').selectOption('cam-1');
+    }
+    await button(page, 'Live camera').click();
+    const event = index % 2 === 0 ? 'ended' : 'error';
+    const refreshDevices = [null, null, 'before', 'after'][index % 4];
+    await switchAfterOutgoingDrop(page, event, delay, refreshDevices);
+    if (refreshDevices) {
+      await page.evaluate(() => navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
+      await expect(page.getByRole('option', { name: 'Integrated Webcam' })).toHaveCount(1);
+    }
+  }
+});
+
+for (const refresh of ['before', 'after']) {
+  test(`an unplugged replacement stays out of the camera list when refresh resolves ${refresh} commit`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await openWallControls(page, installCameras);
+    await holdCameraReplacement(page);
     await button(page, 'Live camera').click();
     const picker = page.getByLabel('Camera for the LED wall');
-    await expect(picker).toHaveValue('cam-1');
+    const stop = button(page, 'Stop live video');
+    await expect(stop).toHaveAttribute('aria-pressed', 'true');
     await picker.selectOption('obs-1');
     await expect.poll(() => page.evaluate(() => !!window.liveTest.startReplacement)).toBe(true);
-    const outgoingStopped = await page.evaluate(event => {
-      const { outgoingVideo, tracks } = window.liveTest;
-      if (event === 'ended') {
-        tracks[0].stop();
-        tracks[0].dispatchEvent(new Event('ended'));
-      } else {
-        outgoingVideo.dispatchEvent(new Event('error'));
-      }
-      const stopped = !window.stageforgeProbe.liveScreen().playing;
-      window.liveTest.startReplacement();
-      return stopped;
-    }, outgoingEvent);
-    expect(outgoingStopped).toBe(true);
-    await expect(picker).toHaveValue('obs-1');
+
+    const usb = picker.getByRole('option', { name: 'USB camera' });
+    await unplugCamera(page, 'obs-1', refresh === 'after');
+    if (refresh === 'before') await expect(usb).toHaveCount(1);
+    await page.evaluate(() => window.liveTest.startReplacement());
     await expect(picker).toBeEnabled();
-    expect(await page.evaluate(() => window.liveTest.tracks.map(track => track.readyState))).toEqual(['ended', 'live']);
     expect((await screen(page)).playing).toBe(true);
+    if (refresh === 'after') await releaseDeviceList(page);
+    await expect(usb).toHaveCount(1);
+    await expect(picker.getByRole('option', { name: 'OBS Virtual Camera' })).toHaveCount(0);
+    await expect(picker).toHaveValue('cam-1');
+
+    await page.evaluate(() => {
+      const track = window.liveTest.tracks.at(-1);
+      track.stop();
+      track.dispatchEvent(new Event('ended'));
+    });
+    await expect(button(page, 'Live camera')).toBeEnabled();
+    await expect(picker).toHaveValue('cam-1');
+    expect((await screen(page)).playing).toBe(false);
   });
 }
 
@@ -662,7 +772,9 @@ test('the camera picker selects a remaining device when devicechange comes befor
   const picker = page.getByLabel('Camera for the LED wall');
   await expect(picker).toHaveValue('cam-1');
   await picker.selectOption('obs-1');
+  await expect(picker).toBeEnabled();
   await expect(picker).toHaveValue('obs-1');
+  expect(await page.evaluate(() => window.liveTest.tracks.map(track => track.readyState))).toEqual(['ended', 'live']);
   await page.evaluate(() => {
     const media = navigator.mediaDevices;
     const enumerate = media.enumerateDevices;
@@ -706,8 +818,10 @@ test('a camera switch cannot replace a newer devicechange list', async ({ page }
   await picker.selectOption('obs-1');
   await expect(picker.getByRole('option', { name: 'USB camera' })).toHaveCount(1, { timeout: 15_000 });
   await expect(picker).toBeDisabled();
+  await expect(picker).toHaveValue('obs-1');
   await page.evaluate(() => window.liveTest.releaseList());
-  await expect(picker).toHaveValue('obs-1', { timeout: 15_000 });
+  await expect(picker).toBeEnabled();
+  await expect(picker).toHaveValue('obs-1');
   await expect(picker.getByRole('option', { name: 'USB camera' })).toHaveCount(1);
 });
 

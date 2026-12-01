@@ -930,6 +930,7 @@ export const App: React.FC = () => {
   const [liveWall, setLiveWall] = useState<LiveWallSource | null>(null);
   const liveWallStream = useRef<MediaStream | null>(null);
   const [liveWallOpening, setLiveWallOpening] = useState(false);
+  const openingWallCamera = useRef<LiveCamera | null>(null);
   const liveWallRequest = useRef<AbortController | null>(null);
   const activeWallCamera = useRef<LiveCamera | null>(null);
   const cameraListRequest = useRef(0);
@@ -937,9 +938,9 @@ export const App: React.FC = () => {
   // The cameras this browser can open, by name, and the one picked for the wall. A browser only names its
   // cameras once one has been allowed, so the picker appears after the first use.
   const [liveCameras, setLiveCameras] = useState<LiveCamera[]>([]);
+  const liveCamerasRef = useRef(liveCameras);
   const [liveCameraId, setLiveCameraId] = useState<string | null>(null);
   const liveCameraIdRef = useRef(liveCameraId);
-  liveCameraIdRef.current = liveCameraId;
   const [captureVideoPosition, setCaptureVideoPosition] = useState(false);
   const [linkedVersion, setLinkedVersion] = useState(0);
   const assets = useRef(new Map<string, { file: File; url?: string }>());
@@ -3187,14 +3188,26 @@ export const App: React.FC = () => {
     liveWallRequest.current = null;
     request?.abort();
     clearActiveLiveWall();
-    if (request) setLiveWallOpening(false);
+    if (request) {
+      setLiveWallOpening(false);
+      openingWallCamera.current = null;
+    }
     return !!request || hadStream;
   };
   stopLiveWallRef.current = stopLiveWall;
 
+  const selectWallCamera = (id: string | null) => {
+    liveCameraIdRef.current = id;
+    setLiveCameraId(id);
+  };
+
+  const publishWallCameras = (list: LiveCamera[]) => {
+    liveCamerasRef.current = list;
+    setLiveCameras(list);
+  };
+
   const chooseWallCamera = (camera: LiveCamera) => {
-    liveCameraIdRef.current = camera.id;
-    setLiveCameraId(camera.id);
+    selectWallCamera(camera.id);
     saveCameraChoice(camera.label);
   };
 
@@ -3219,6 +3232,9 @@ export const App: React.FC = () => {
     const request = new AbortController();
     liveWallRequest.current = request;
     setLiveWallOpening(true);
+    openingWallCamera.current = source === 'camera'
+      ? picked ?? liveCamerasRef.current.find(camera => camera.id === liveCameraIdRef.current) ?? null
+      : null;
     let stream: MediaStream | undefined;
     try {
       let camera: LiveCamera | null = null;
@@ -3237,6 +3253,7 @@ export const App: React.FC = () => {
         ({ stream, camera, cameras } = opened);
       }
       request.signal.throwIfAborted();
+      openingWallCamera.current = camera;
       const track = stream.getVideoTracks().find(item => item.readyState === 'live');
       if (!track) throw new DOMException('No live video track', 'NotFoundError');
       const engine = engineRef.current;
@@ -3258,16 +3275,19 @@ export const App: React.FC = () => {
             if (liveWallStream.current === adopted) clearActiveLiveWall();
           }, { once: true });
           previous?.getTracks().forEach(item => item.stop());
-          if (cameras?.length && listRequest === cameraListRequest.current) setLiveCameras(cameras);
+          // A newer device refresh owns the picker list even if capture is still playing.
+          if (cameras?.length && listRequest === cameraListRequest.current) publishWallCameras(cameras);
           setLiveWall(source);
           setHasPreviewedRig(true);
-          if (camera) chooseWallCamera(camera);
+          if (camera && liveCamerasRef.current.some(item => item.id === camera.id)) chooseWallCamera(camera);
           showToast(source === 'window' ? 'Live video on the wall: only the picture is used, nothing is recorded'
             : camera ? 'Camera on the wall: ' + camera.label : 'Camera on the wall');
         },
       });
     } catch (error) {
       if (request.signal.aborted) return;
+      const active = activeWallCamera.current;
+      if (active && liveCamerasRef.current.some(item => item.id === active.id)) selectWallCamera(active.id);
       const name = (error as { name?: string } | null)?.name;
       showToast(name === 'OperationError' ? 'The wall could not play the new feed.'
         : source === 'window' ? 'Nothing was shared, so the wall is unchanged.'
@@ -3280,6 +3300,7 @@ export const App: React.FC = () => {
       if (liveWallRequest.current === request) {
         liveWallRequest.current = null;
         setLiveWallOpening(false);
+        openingWallCamera.current = null;
       }
     }
   };
@@ -3298,13 +3319,13 @@ export const App: React.FC = () => {
         if (request !== cameraListRequest.current) return;
         const list = listedCameras(devices);
         if (!list.length && devices.some(device => device.kind === 'videoinput' && !device.label)) return;
-        const camera = list.find(item => item.id === activeWallCamera.current?.id)
+        const camera = list.find(item => item.id === openingWallCamera.current?.id)
+          ?? list.find(item => item.id === activeWallCamera.current?.id)
           ?? list.find(item => item.id === liveCameraIdRef.current)
           ?? rememberedCamera(list, loadCameraChoice())
           ?? (liveCameraIdRef.current ? list[0] : undefined);
-        setLiveCameras(list);
-        liveCameraIdRef.current = camera?.id ?? null;
-        setLiveCameraId(camera?.id ?? null);
+        publishWallCameras(list);
+        selectWallCamera(camera?.id ?? null);
       }).catch(() => { /* Live camera can still open the browser's choice. */ });
     };
     refresh();
