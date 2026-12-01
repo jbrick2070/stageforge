@@ -130,3 +130,108 @@ test('the last camera is remembered by name on this device, and a blocked or dam
   assert.equal(saveCameraChoice('OBS Virtual Camera', blocked), false);
   assert.equal(saveCameraChoice('OBS Virtual Camera', undefined), false);
 });
+
+test('a failed camera switch never falls back to another device', async () => {
+  const media = browser({ allowed: true, fail: { [OBS.id]: 'NotReadableError' } });
+  await assert.rejects(openLiveCamera(media, OBS.id, WEBCAM.label, { switchTo: OBS }), { name: 'NotReadableError' });
+  assert.deepEqual(media.state.asked, [exact(OBS.id)]);
+});
+
+test('canceling a camera request stops a late stream before listing devices again', async () => {
+  const media = browser();
+  const controller = new AbortController();
+  const open = media.getUserMedia;
+  let release;
+  let requested;
+  const opening = new Promise(resolve => { requested = resolve; });
+  media.getUserMedia = constraints => new Promise(resolve => {
+    release = () => resolve(open(constraints));
+    requested();
+  });
+  const pending = openLiveCamera(media, null, OBS.label, { signal: controller.signal });
+  await opening;
+  controller.abort();
+  release();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(media.state.asked, [{ video: true }]);
+  assert.deepEqual(media.state.stopped, [WEBCAM.id]);
+});
+
+test('the wall keeps its current texture until a replacement plays and detaches failed candidates', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const engine = Object.create(StageEngine.prototype);
+  engine.ledWallMats = [];
+  engine.bindScreenTexture = () => {};
+  const videos = [];
+  const previousDocument = globalThis.document;
+  t.after(() => {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  });
+  globalThis.document = {
+    createElement() {
+      const video = Object.assign(new EventTarget(), {
+        paused: true, readyState: 2, currentTime: 1, srcObject: null,
+        pause() { this.paused = true; },
+        play() {
+          return new Promise((resolve, reject) => {
+            this.start = () => { this.paused = false; resolve(); };
+            this.reject = reject;
+          });
+        },
+      });
+      videos.push(video);
+      return video;
+    },
+  };
+  const track = Object.assign(new EventTarget(), { readyState: 'live' });
+  const request = new AbortController();
+  const stream = {};
+  const commits = [];
+  const play = (candidate, signal = request.signal) => engine.playLiveScreen(candidate, track, signal, {
+    onCommit: () => commits.push(engine.liveScreenTexture?.image.srcObject),
+    onFailure: () => {},
+  });
+  const initial = play(stream);
+  videos[0].start();
+  await initial;
+  videos[0].readyState = 1;
+  assert.equal(engine.liveScreenTransport().playing, true);
+
+  const failed = play({});
+  assert.equal(videos[0].srcObject, stream);
+  videos[1].dispatchEvent(new Event('error'));
+  await assert.rejects(failed, { name: 'OperationError' });
+  assert.equal(videos[1].srcObject, null);
+  assert.equal(videos[0].srcObject, stream);
+  assert.equal(engine.liveScreenTransport().playing, true);
+
+  const canceled = new AbortController();
+  const pending = play({}, canceled.signal);
+  canceled.abort();
+  await assert.rejects(pending);
+  assert.equal(videos[2].srcObject, null);
+  assert.equal(videos[0].srcObject, stream);
+
+  const stalled = play({});
+  t.mock.timers.tick(10_000);
+  await assert.rejects(stalled, { name: 'OperationError' });
+  assert.equal(videos[3].srcObject, null);
+  assert.equal(videos[0].srcObject, stream);
+
+  const replacement = {};
+  const next = play(replacement);
+  videos[4].start();
+  let committedBeforeResume;
+  queueMicrotask(() => queueMicrotask(() => {
+    committedBeforeResume = commits.at(-1);
+  }));
+  await next;
+  assert.equal(committedBeforeResume, replacement);
+  assert.deepEqual(commits, [stream, replacement]);
+  assert.equal(videos[0].srcObject, null);
+  assert.equal(engine.liveScreenTransport().playing, true);
+  engine.clearLiveScreen();
+  assert.equal(videos[4].srcObject, null);
+});

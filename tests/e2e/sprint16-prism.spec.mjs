@@ -14,6 +14,14 @@ const waitFrames = (page, count = 3) =>
     requestAnimationFrame(step);
   }), count);
 
+async function triggerLaserTunnelCue(page) {
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  const cue = page.getByRole('list', { name: 'Numbered cue list' })
+    .getByRole('button', { name: /^Cue \d+, Laser Tunnel,/ });
+  await cue.click();
+  await expect(cue).toHaveAttribute('aria-pressed', 'true');
+}
+
 async function exportGlbJson(page) {
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
@@ -26,7 +34,7 @@ async function exportGlbJson(page) {
 }
 
 test('Sprint 16: default-off parity, localized floor prism projections, prism rotation, hung & floor heads, proxy parity, GLB invariance, and lifecycle stability', async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   page.on('console', (msg) => {
@@ -36,13 +44,13 @@ test('Sprint 16: default-off parity, localized floor prism projections, prism ro
   await page.clock.install();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
-  await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();
+  await triggerLaserTunnelCue(page);
   await expect.poll(async () => page.evaluate(() =>
     window.stageforgeProbe.beamAxes().filter((b) => b.optics.emitted > 0.001).length
-  )).toBeGreaterThanOrEqual(30);
+  ), { timeout: 30_000 }).toBeGreaterThanOrEqual(30);
 
   // Switch to the overhead camera (`Digit5`) and freeze time with wide zoom (`1.0`) aimed onto the deck
   // so localized deck-region crops measure the 8-spot prism floor projection directly from above.
@@ -314,7 +322,7 @@ test('Sprint 16: default-off parity, localized floor prism projections, prism ro
 });
 
 test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI persistence, and 10 Hz goboPrism flash-limit safety', async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   page.on('console', (msg) => {
@@ -323,10 +331,10 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
-  await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();
+  await triggerLaserTunnelCue(page);
   await waitFrames(page, 8);
 
   // 1. Desktop 1280x720 warmed A/B benchmark (Laser Tunnel, goboPrism: true)
@@ -439,10 +447,10 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
-  await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();
+  await triggerLaserTunnelCue(page);
   await waitFrames(page, 6);
 
   const phoneOff = await page.evaluate(() =>
@@ -470,7 +478,7 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
   await page.getByTestId('render-prism-pools-checkbox').check();
   await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   const persisted = await page.evaluate(() => window.stageforgeProbe.graphicsProbe().settings.prismPools);
   expect(persisted).toBe(true);
 

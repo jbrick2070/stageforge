@@ -101,32 +101,33 @@ function uniqueMappingId(existing: readonly AudioMapping[], prefix = 'map'): str
   return `map-${Date.now().toString(36).slice(-8)}`;
 }
 
-/** Isolated header leaf that re-renders only when audio source or trackName changes (never on FFT frames). */
+/** Isolated header leaf that re-renders only when audio source, live input, or track name changes (never on FFT frames). */
 const AudioSourceControls: React.FC<{
   audioStore: LiveStore<AudioMetrics>;
   onToggleMic: () => void;
 }> = React.memo(({ audioStore, onToggleMic }) => {
   const [meta, setMeta] = useState(() => {
     const cur = audioStore.get();
-    return { source: cur.source, trackName: cur.trackName };
+    return { source: cur.source, liveInput: cur.liveInput, trackName: cur.trackName };
   });
   useEffect(() => audioStore.subscribe(() => {
     const cur = audioStore.get();
     setMeta((prev) =>
-      prev.source === cur.source && prev.trackName === cur.trackName
+      prev.source === cur.source && prev.liveInput === cur.liveInput && prev.trackName === cur.trackName
         ? prev
-        : { source: cur.source, trackName: cur.trackName },
+        : { source: cur.source, liveInput: cur.liveInput, trackName: cur.trackName },
     );
   }), [audioStore]);
 
+  const micActive = meta.source === 'mic' && meta.liveInput === 'mic';
   return (
     <>
       <button
         type="button"
-        aria-pressed={meta.source === 'mic'}
+        aria-pressed={micActive}
         onClick={onToggleMic}
         className={`px-1.5 py-0.5 rounded border flex items-center gap-1 cursor-pointer ${
-          meta.source === 'mic'
+          micActive
             ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
             : 'bg-white/5 border-white/10 text-zinc-300 hover:text-white'
         }`}

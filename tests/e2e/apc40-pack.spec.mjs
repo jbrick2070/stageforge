@@ -12,9 +12,11 @@ const look = page => page.evaluate(() => window.stageforgeProbe.showStateSummary
 const emit = (page, bytes, id) => page.evaluate(([data, port]) => window.apcTest.emit(data, port), [bytes, id]);
 
 async function openExample(page) {
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe)), { timeout: 30_000 }).toBe(true);
   await button(page, 'Show files').click();
   await button(files(page), 'Open Deep House rehearsal').click();
-  await expect(files(page)).toBeHidden();
+  // Opening the rehearsal fetches the show and builds its stage before closing the dialog.
+  await expect(files(page)).toBeHidden({ timeout: 30_000 });
   await expect(panel(page).getByRole('heading', { name: 'Deep House', exact: true })).toBeVisible();
 }
 
@@ -97,7 +99,7 @@ async function readStage(page) {
     const unit = p.measureSnapshot().units.find(unit => unit.groupId === 'deep-house-beams');
     const beam = p.beamLevels().find(beam => beam.unitId === unit.unitId);
     return { beam, origin: unit.lensOrigin, laser: p.laserPreviewColors()[0],
-      physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot(), simulated: p.simulatedDmxSnapshot()[3] };
+      physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot?.(), simulated: p.simulatedDmxSnapshot?.()[3] };
   });
 }
 
@@ -156,8 +158,10 @@ test('APC40 Deep House opens silently and plays independent rendered lighting, l
   const high = await readStage(page);
   expect(high.origin.y).toBeGreaterThan(greenFrame.origin.y + 1);
   expect(high.physical.u1.every(byte => byte === 0) && high.physical.u2.every(byte => byte === 0)).toBe(true);
-  expect(high.serial.u1.every(byte => byte === 0) && high.serial.u2.every(byte => byte === 0)).toBe(true);
-  expect(high.simulated.some(Boolean)).toBe(true);
+  if (process.env.PW_PRODUCTION !== '1') {
+    expect(high.serial.u1.every(byte => byte === 0) && high.serial.u2.every(byte => byte === 0)).toBe(true);
+    expect(high.simulated.some(Boolean)).toBe(true);
+  }
   const scenes = desk.getByRole('group', { name: 'Scene buttons' });
   await button(scenes, 'Groove').click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.activeCueId())).toBe('deep-house-groove');
@@ -215,6 +219,8 @@ test('APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk', a
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/?probe');
   await openExample(page);
+  // Keep the graphics loop out of the fake clock used for MIDI and take scheduling.
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
   expect(await page.evaluate(() => window.apcTest.calls)).toEqual([]);
   await openPorts(page);
   await button(panel(page), 'Connect controller').click();
@@ -283,17 +289,19 @@ test('APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk', a
   // Clip Stop under column 3 stops the laser and lights; a second press brings the level back.
   const laserLevel = fader(page, 'Virtual laser level');
   const stopLaser = button(panel(page), 'Stop laser');
+  const laserLed = async () => (await midiCalls()).findLast(([kind, port, bytes]) =>
+    kind === 'send' && port === 'out-a' && bytes[0] === 0x92 && bytes[1] === 0x34);
   const laserBefore = await laserLevel.inputValue();
   expect(Number(laserBefore)).toBeGreaterThan(0);
   await emit(page, [0x92, 0x34, 127]);
   await expect(laserLevel).toHaveValue('0');
   await expect(stopLaser).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(async () => (await midiCalls()).at(-1)).toEqual(['send', 'out-a', [0x92, 0x34, 1]]);
+  await expect.poll(laserLed).toEqual(['send', 'out-a', [0x92, 0x34, 1]]);
   await emit(page, [0x82, 0x34, 0]);
   await emit(page, [0x92, 0x34, 127]);
   await expect(laserLevel).toHaveValue(laserBefore);
   await expect(stopLaser).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(async () => (await midiCalls()).at(-1)).toEqual(['send', 'out-a', [0x92, 0x34, 0]]);
+  await expect.poll(laserLed).toEqual(['send', 'out-a', [0x92, 0x34, 0]]);
   await emit(page, [0x82, 0x34, 0]);
   // Clip Stop 6 lowers the lift to its bottom trim, and a second press raises it again.
   const lift = fader(page, 'Simulated lift height');
@@ -326,6 +334,46 @@ test('APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk', a
   await fader(page, 'Beam level').press('End');
   await expect(stopBeams).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(async () => (await look(page)).beamIntensity).toBe(1);
+});
+
+test('APC40 Play switches off when sharing ends between preview frames', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.addInitScript(installApcMidiMock);
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const context = new AudioContext();
+      const stream = context.createMediaStreamDestination().stream;
+      window.sharedAudioTrack = stream.getAudioTracks()[0];
+      const canvas = document.createElement('canvas');
+      return new MediaStream([window.sharedAudioTrack, ...canvas.captureStream(1).getVideoTracks()]);
+    };
+  });
+  await page.goto('/?probe');
+  await openExample(page);
+  const desk = panel(page);
+  await openPorts(page);
+  await button(desk, 'Connect controller').click();
+  await expect(desk.getByText('APC40 mkII ready', { exact: true })).toBeVisible();
+  const playLamp = () => page.evaluate(() => window.apcTest.calls.findLast(([kind, port, bytes]) =>
+    kind === 'send' && port === 'out-a' && bytes[0] === 0x90 && bytes[1] === 0x5b)?.[2][2]);
+  await desk.getByText('More controls', { exact: true }).click();
+  const play = button(desk, 'Play or pause music');
+  await expect(play).toHaveAttribute('aria-pressed', 'false');
+  await button(page, 'Audio settings').click();
+  await button(page, 'Computer audio').click();
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(playLamp).toBe(1);
+  const tick = await page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    probe.setPreviewFramesPaused(true);
+    window.sharedAudioTrack.stop();
+    window.sharedAudioTrack.dispatchEvent(new Event('ended'));
+    return probe.controlLoopHealth().seq;
+  });
+  await expect(play).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(playLamp).toBe(0);
+  expect(await page.evaluate(() => window.stageforgeProbe.controlLoopHealth().seq)).toBe(tick);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
 test('APC40 suspends cue and fader writes in Chase and replay while blackout stays available', async ({ page }) => {

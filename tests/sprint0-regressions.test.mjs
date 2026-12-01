@@ -223,6 +223,30 @@ test('StageEngine reports the authored paused screen hold after the decoder roun
   assert.deepEqual(engine.screenTransport(), { playing: true, offsetSeconds: 2.75 });
 });
 
+test('StageEngine queues the first live frame even before a video frame callback fires', async t => {
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const video = Object.assign(new EventTarget(), {
+    async play() {},
+    requestVideoFrameCallback() { return 1; },
+  });
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => video } });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else delete globalThis.document;
+  });
+  let installed;
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    replaceLiveScreen(texture) { installed = texture; },
+  });
+  const track = Object.assign(new EventTarget(), { readyState: 'live' });
+  await engine.playLiveScreen({}, track, new AbortController().signal, {
+    onCommit() {},
+    onFailure() { assert.fail('The live video should play'); },
+  });
+  assert.ok(installed.version > 0);
+});
+
 test('StageEngine.dispose safely cleans up a partially constructed instance (before mats exists)', async () => {
   const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
   const partial = Object.create(StageEngine.prototype);

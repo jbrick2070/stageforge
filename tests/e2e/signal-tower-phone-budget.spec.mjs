@@ -51,25 +51,28 @@ test('Signal Tower stays within phone render budgets alongside Arena', async ({ 
         await page.getByRole('button', { name: 'Play demo', exact: true }).click();
         const renderedTime = () => page.evaluate(() => window.stageforgeProbe.renderedPlaybackTime());
         await expect.poll(renderedTime, { timeout: 30_000 }).toBeGreaterThan(0.1);
+        await page.getByRole('button', { name: 'Pause', exact: true }).click();
+        const resume = page.getByRole('button', { name: 'Play track', exact: true });
+        await expect(resume).toBeVisible();
         const counters = [];
         for (const seconds of [40, 60]) {
-          let stats;
+          // Hold the audio clock so a slow render cannot miss the seek point.
           await page.evaluate(time => window.stageforgeProbe.seekTrack(time), seconds);
           await expect.poll(async () => {
-            stats = await page.evaluate(seconds => {
-              const probe = window.stageforgeProbe;
-              const time = probe.renderedPlaybackTime();
-              return time !== null && time >= seconds - 0.1 && time < seconds + 3
-                ? probe.graphicsProbe().stats : null;
-            }, seconds);
-            return stats !== null;
+            const time = await renderedTime();
+            return time !== null && Math.abs(time - seconds) < 0.1;
           }, { timeout: 30_000, message: `${stage} pair ${pair + 1}: render after seek to ${seconds}s` }).toBe(true);
+          const stats = await page.evaluate(async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return window.stageforgeProbe.graphicsProbe().stats;
+          });
           counters.push({ seconds, ...Object.fromEntries(Object.keys(counterLimits).map(key => [key, stats[key]])) });
         }
         console.log(JSON.stringify({ renderer, pair: pair + 1, stage, counters }));
         expect(await page.evaluate(() => window.stageforgeProbe.renderStats().tier)).toBe('low');
         expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
-        await page.waitForTimeout(2000);
+        await resume.click();
+        await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
         const { report, preflightRuns } = await page.evaluate(async sampleFrames => {
           const probe = window.stageforgeProbe;
           const before = probe.preflightEvaluationCount();

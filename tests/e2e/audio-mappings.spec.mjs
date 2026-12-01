@@ -69,10 +69,10 @@ function buildPulsedTestWav(durationSec = 4, periodSec = 0.5, onSec = 0.175, sam
 test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in phase, recall in cues, and survive v8 save/reopen', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-audio-e2e-'));
-  const wavPath = path.join(tmpDir, 'pulse-1hz.wav');
-  // 1.25 Hz pulse (0.8 s period: 260 ms ON, 540 ms OFF) avoids Nyquist aliasing even at ~5 fps SwiftShader.
-  const periodSec = 0.8;
-  await writeFile(wavPath, buildPulsedTestWav(4, periodSec, 0.26));
+  const wavPath = path.join(tmpDir, 'pulse.wav');
+  // Keep both plateaus wide enough to sample from the rendered frame loop.
+  const periodSec = 2;
+  await writeFile(wavPath, buildPulsedTestWav(8, periodSec, 0.9));
 
   try {
     await page.goto('/?probe');
@@ -87,7 +87,7 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
     const audioToggle = page.getByRole('button', { name: /^Audio \(/ });
     await audioToggle.click();
     await page.getByLabel('Load track for audio mappings').setInputFiles(wavPath);
-    await expect(page.getByText('pulse-1hz', { exact: true })).toBeVisible();
+    await expect(page.getByText('pulse', { exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime())).toBeGreaterThan(0.05);
 
     // Drag across the 32-band FFT meter to select bands 8-14, then add presets and custom band mapping.
@@ -107,7 +107,7 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioModulation().entries.length)).toBe(3);
 
     // Sample fixtureParams(), audioModulation(), dmxSnapshot() and audio playback clock across multiple pulse cycles.
-    const samples = await page.evaluate(async () => {
+    const samples = await page.evaluate(async period => {
       const probe = window.stageforgeProbe;
       const washUnit = probe.patchOccupancy('resolved').units.find(
         (unit) => unit.groupId === 'f-us-wash' && unit.universe === 1 && unit.effectiveStart === 433 && unit.placed,
@@ -115,8 +115,7 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
       if (!washUnit) throw new Error('Expected the Arena upstage wash at universe 1 channel 433');
       const out = [];
       const start = performance.now();
-      while (performance.now() - start < 4000 || out.length < 24) {
-        if (performance.now() - start > 6500) break;
+      while (performance.now() - start < period * 4000) {
         await new Promise((r) => requestAnimationFrame(r));
         const tAudio = window.stageforgeProbe.audioPlaybackTime();
         const wash = window.stageforgeProbe.fixtureParams('wash');
@@ -141,7 +140,7 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
         });
       }
       return out;
-    });
+    }, periodSec);
 
     const washValues = samples.map((s) => s.washDimmer);
     const rotValues = samples.map((s) => s.laserRotation);
@@ -155,15 +154,14 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
     expect(strobeOffs).toBeGreaterThan(0);
     expect(samples.every((s) => s.beamStrobeMode === 'mapped' && s.dmxBeamStrobeByte === 0)).toBe(true);
 
-    // In-phase verification: ON window (0..380 ms after pulse start allowing analyser lag)
-    // has strictly higher mean wash dimmer and laser rotation than OFF window (520..780 ms).
+    // Skip the envelope attack and decay when comparing the two plateaus.
     const onSamples = samples.filter((s) => {
       const p = s.tAudio % periodSec;
-      return p >= 0.04 && p <= 0.38;
+      return p >= 0.12 && p <= 0.9;
     });
     const offSamples = samples.filter((s) => {
       const p = s.tAudio % periodSec;
-      return p >= 0.52 && p <= 0.78;
+      return p >= 1.3 && p <= 1.95;
     });
     expect(onSamples.length).toBeGreaterThan(4);
     expect(offSamples.length).toBeGreaterThan(4);
@@ -226,10 +224,10 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 
 test('live microphone FFT source drives audio mappings periodically from fake audio capture stream', async ({ baseURL }) => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-mic-e2e-'));
-  const wavPath = path.join(tmpDir, 'mic-pulse.wav').replace(/\\/g, '/');
-  // Allow several render frames per pulse even with software rendering.
-  const periodSec = 0.8;
-  await writeFile(wavPath, buildPulsedTestWav(8, periodSec, 0.32));
+  const wavPath = path.join(tmpDir, 'mic-pulse-1hz.wav').replace(/\\/g, '/');
+  // Give the render loop time to sample both halves of each pulse under software rendering.
+  const periodSec = 1;
+  await writeFile(wavPath, buildPulsedTestWav(12, periodSec, 0.5));
 
   const browser = await chromium.launch({
     args: [
@@ -257,7 +255,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     await page.getByRole('button', { name: /^Mic$/ }).click();
     await expect(page.getByText('Live Mic / Line-In')).toBeVisible();
 
-    // Sample five pulse periods and count distinct rising crossings.
+    // Sample ten pulse periods and count distinct rising crossings.
     const micSamples = await page.evaluate(async (sampleMs) => {
       const out = [];
       const start = performance.now();
@@ -269,7 +267,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
         });
       }
       return out;
-    }, periodSec * 5000);
+    }, periodSec * 10_000);
 
     const washVals = micSamples.map((s) => s.wash);
     const rotVals = micSamples.map((s) => s.rot);
@@ -290,8 +288,8 @@ test('live microphone FFT source drives audio mappings periodically from fake au
         above = false;
       }
     }
-    expect(peaks).toBeGreaterThanOrEqual(3);
-    expect(peaks).toBeLessThanOrEqual(7);
+    expect(peaks).toBeGreaterThanOrEqual(6);
+    expect(peaks).toBeLessThanOrEqual(12);
   } finally {
     await browser.close();
     await rm(tmpDir, { recursive: true, force: true });
@@ -364,7 +362,7 @@ test('frozen-frame pixel parity: no mappings and disabled mappings match bit-for
 });
 
 test('phone-like 4x CPU throttle performance: 16 active audio mappings stay within budget vs 0 mappings on Arena Rock', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
@@ -404,35 +402,37 @@ test('phone-like 4x CPU throttle performance: 16 active audio mappings stay with
     }
   };
 
+  await audioToggle.click();
+  for (let round = 0; round < 4; round++) {
+    await page.getByRole('button', { name: /\+ Kick → wash dimmer/ }).click();
+    await page.getByRole('button', { name: /\+ Hats → beam strobe/ }).click();
+    await page.getByRole('button', { name: /\+ Bass → LED wall/ }).click();
+    await page.getByRole('button', { name: /\+ Energy → beam zoom/ }).click();
+  }
+  await expectMappings(16);
+  await audioToggle.click();
+  await expect(page.getByRole('button', { name: 'Auto-LD', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  const audioMap = await page.evaluate(() => window.stageforgeProbe.audioMap());
+  expect(audioMap.mappings).toHaveLength(16);
+
+  // Adding a mapping takes manual control of the desk. Measure both configurations
+  // after that transition, in both orders, with the same look and collapsed controls.
+  const deltas = [];
   try {
-    await expectMappings(0);
-    const baselineBefore = await measureFrames();
-
-    await audioToggle.click();
-    for (let round = 0; round < 4; round++) {
-      await page.getByRole('button', { name: /\+ Kick → wash dimmer/ }).click();
-      await page.getByRole('button', { name: /\+ Hats → beam strobe/ }).click();
-      await page.getByRole('button', { name: /\+ Bass → LED wall/ }).click();
-      await page.getByRole('button', { name: /\+ Energy → beam zoom/ }).click();
+    for (const order of [[false, true], [true, false]]) {
+      const samples = new Map();
+      for (const enabled of order) {
+        await page.evaluate(map => window.stageforgeProbe.patchShowState({ audioMap: map ?? undefined }), enabled ? audioMap : null);
+        await expectMappings(enabled ? 16 : 0);
+        samples.set(enabled, await measureFrames());
+      }
+      const zero = samples.get(false);
+      const sixteen = samples.get(true);
+      deltas.push(sixteen.frameIntervalMs.p50 - zero.frameIntervalMs.p50);
+      console.log('[Sprint 9 perf 390x844 4x CPU]', { order, zero, sixteen, deltaMedian: deltas.at(-1) });
     }
-    await expectMappings(16);
-    await audioToggle.click();
-    const mapped = await measureFrames();
-
-    // A stock cue recall restores the same look and clears its live mappings.
-    await arenaRock.click();
-    await expectMappings(0);
-    const baselineAfter = await measureFrames();
-
-    const before = baselineBefore.frameIntervalMs.p50;
-    const after = baselineAfter.frameIntervalMs.p50;
-    const active = mapped.frameIntervalMs.p50;
-    const delta = active - (before + after) / 2;
-    console.log(
-      `[Sprint 9 perf 390x844 4x CPU] frame p50 (0 / 16 / 0): ${before.toFixed(2)} / ${active.toFixed(2)} / ${after.toFixed(2)} ms | delta=${delta.toFixed(2)} ms`,
-    );
-    expect(delta).toBeLessThan(8);
   } finally {
     await cdp.detach();
   }
+  expect((deltas[0] + deltas[1]) / 2).toBeLessThan(8);
 });

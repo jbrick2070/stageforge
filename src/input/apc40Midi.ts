@@ -142,6 +142,7 @@ type Binding = {
   lateReport?: { messages: Map<number, MIDIMessageEvent>; timer: ReturnType<typeof setTimeout> };
   listener: (event: MIDIMessageEvent) => void; timer?: ReturnType<typeof setTimeout>; ledTimer?: ReturnType<typeof setTimeout>;
   blipTimer?: ReturnType<typeof setTimeout>;
+  ringRetryTimer?: ReturnType<typeof setTimeout>;
   lastLeds: number[]; lastRings: number[]; ringBusy: number[];
   held: Set<number>;
   /** Buttons being held whose release has to be passed on, by key. */
@@ -230,6 +231,7 @@ export class ApcMidiSession {
       binding.input.removeEventListener('midimessage', binding.listener);
       clearTimeout(binding.timer);
       clearTimeout(binding.ledTimer);
+      clearTimeout(binding.ringRetryTimer);
       clearTimeout(binding.blipTimer);
       clearTimeout(binding.lateReport?.timer);
       for (const [port, claim] of binding.claims) {
@@ -494,7 +496,9 @@ export class ApcMidiSession {
     clearTimeout(binding.blipTimer);
     binding.blipTimer = setTimeout(() => {
       binding.blipTimer = undefined;
-      if (this.binding === binding) this.queueLeds(binding);
+      clearTimeout(binding.ledTimer);
+      binding.ledTimer = undefined;
+      this.flushLeds(binding);
     }, APC_BLIP_MS);
   }
 
@@ -503,27 +507,36 @@ export class ApcMidiSession {
     if (!binding.verified || binding.ledTimer !== undefined) return;
     binding.ledTimer = setTimeout(() => {
       binding.ledTimer = undefined;
-      if (!this.current(binding) || binding.blipTimer !== undefined) return;
-      const count = Math.min(this.feedback.length, APC_LED_COUNT);
-      for (let i = 0; i < count; i++) {
-        const color = this.feedback[i];
-        if (binding.lastLeds[i] === color) continue;
-        const message = apcLedMessage(i, color);
-        if (message && !this.transmit(binding, message)) return;
-        binding.lastLeds[i] = color;
-      }
-      // Knob rings. Sending a ring its value also moves the knob to it, so the next turn starts from the show.
-      let waiting = 0;
-      for (let i = 0; i < Math.min(this.rings.length, APC_RING_COUNT); i++) {
-        const value = this.rings[i];
-        if (binding.lastRings[i] === value) continue;
-        const busy = (binding.ringBusy[i] ?? 0) - now();
-        if (busy > 0) { waiting = Math.max(waiting, busy); continue; }
-        if (!this.transmit(binding, [0xb0, ringControl(i), value])) return;
-        binding.lastRings[i] = value;
-      }
-      // A knob that was just turned is brought into line with the show once it has come to rest.
-      if (waiting > 0) binding.ledTimer = setTimeout(() => { binding.ledTimer = undefined; this.queueLeds(binding); }, waiting + 5);
+      this.flushLeds(binding);
     }, LED_INTERVAL_MS);
+  }
+
+  private flushLeds(binding: Binding) {
+    if (!this.current(binding) || binding.blipTimer !== undefined) return;
+    const count = Math.min(this.feedback.length, APC_LED_COUNT);
+    for (let i = 0; i < count; i++) {
+      const color = this.feedback[i];
+      if (binding.lastLeds[i] === color) continue;
+      const message = apcLedMessage(i, color);
+      if (message && !this.transmit(binding, message)) return;
+      binding.lastLeds[i] = color;
+    }
+    // Knob rings. Sending a ring its value also moves the knob to it, so the next turn starts from the show.
+    let waiting = 0;
+    for (let i = 0; i < Math.min(this.rings.length, APC_RING_COUNT); i++) {
+      const value = this.rings[i];
+      if (binding.lastRings[i] === value) continue;
+      const busy = (binding.ringBusy[i] ?? 0) - now();
+      if (busy > 0) { waiting = Math.max(waiting, busy); continue; }
+      if (!this.transmit(binding, [0xb0, ringControl(i), value])) return;
+      binding.lastRings[i] = value;
+    }
+    // A knob that was just turned is brought into line with the show once it has come to rest.
+    // A retry for a busy ring must not delay new button feedback.
+    clearTimeout(binding.ringRetryTimer);
+    binding.ringRetryTimer = waiting > 0 ? setTimeout(() => {
+      binding.ringRetryTimer = undefined;
+      this.queueLeds(binding);
+    }, waiting + 5) : undefined;
   }
 }

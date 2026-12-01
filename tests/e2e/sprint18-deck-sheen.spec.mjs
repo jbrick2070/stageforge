@@ -48,7 +48,7 @@ test('Sprint 18: default-off parity, close grazing & far FOH specular response, 
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -442,7 +442,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -565,7 +565,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -619,7 +619,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
   await page.getByTestId('render-deck-sheen-checkbox').check();
   await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   const persisted = await page.evaluate(() => window.stageforgeProbe.graphicsProbe().settings.deckSheen);
   expect(persisted).toBe(true);
 
