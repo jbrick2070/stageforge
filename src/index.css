@@ -220,7 +220,16 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 /* Phones: controllers are rare there, so the closed desk is one small pads icon until a controller connects.
    The full name stays for screen readers, and the open desk still offers Connect now. */
 @media (max-width: 640px), (pointer: coarse) and (max-width: 820px), (pointer: coarse) and (max-height: 500px) {
+  .apc-bar .apc-link { font-size: 11px; }
   .apc-bar .apc-link[data-link="off"] { display: none; }
+  .apc-bar .apc-link:is([data-link="apc-lost"], [data-link="controller-lost"]) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; border-radius: 6px;
+    width: min(232px, calc(100vw - 152px));
+  }
+  .apc-bar .apc-link > [role="status"] { grid-column: 1 / -1; }
+  .stage-workstation[data-cinema="false"]:has(.apc-bar .apc-link:is([data-link="apc-lost"], [data-link="controller-lost"])) .demo-progress {
+    bottom: 76px;
+  }
   .apc-toggle.transport-btn { padding-inline: 7px; }
   .apc-toggle-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .controller-guide summary[data-connected=false] > span { display: none; }

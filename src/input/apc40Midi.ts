@@ -1,4 +1,4 @@
-import { APC_BUTTONS, APC_CENTRED_KNOBS, APC_KNOBS, APC_PADS, APC_SCENES, type ApcAction, type ApcDial } from './apc40Pack';
+import { APC_BUTTONS, APC_CENTRED_KNOBS, APC_KNOBS, APC_PADS, APC_SCENES, apcTempoBpm, type ApcAction, type ApcDial } from './apc40Pack';
 import { APC40_PRESET, APC_CLIP_STOP_NOTE, compilePreset, reverseGridRows, type MidiDecoder } from './controllerPresets';
 
 // Akai APC40 Mk2 Communications Protocol v1.2, pages 5–9, 11, 14–20 and 30–35.
@@ -115,10 +115,12 @@ export function selectMidiPair(inputs: readonly MIDIInput[], outputs: readonly M
 
 type Pickup = { software: number; last: number; latched: boolean };
 const PICKUP_TOLERANCE = 2 / 127;
-/** Some values are kept in the show on another scale, so one read back is equal only to within rounding. */
+/** Allow for floating-point noise in continuous values. */
 const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-function lastIndexNear(values: readonly number[], target: number): number {
-  for (let i = values.length - 1; i >= 0; i--) if (same(values[i], target)) return i;
+
+
+function lastIndexNear(values: readonly number[], target: number, matches: (a: number, b: number) => boolean): number {
+  for (let i = values.length - 1; i >= 0; i--) if (matches(values[i], target)) return i;
   return -1;
 }
 
@@ -129,7 +131,7 @@ export function advanceApcPickup(previous: Pickup | undefined, software: number,
 }
 
 type ApcPhase = 'opening' | 'identifying' | 'initializing' | 'ready';
-export type ApcLinkState = 'connecting' | 'ready' | 'closed';
+export type ApcLinkState = 'connecting' | 'ready' | 'closed' | 'apc-lost' | 'controller-lost';
 type Binding = {
   input: MIDIInput; output: MIDIOutput | null; epoch: number; phase: ApcPhase;
   /** The device answered the identity inquiry as an APC40 mkII. Only then are mode and light messages sent to it. */
@@ -137,6 +139,7 @@ type Binding = {
   /** SysEx may be sent on this MIDI access. Without it the device cannot be identified. */
   sysex: boolean;
   settleUntil: number;
+  lateReport?: { messages: Map<number, MIDIMessageEvent>; timer: ReturnType<typeof setTimeout> };
   listener: (event: MIDIMessageEvent) => void; timer?: ReturnType<typeof setTimeout>; ledTimer?: ReturnType<typeof setTimeout>;
   blipTimer?: ReturnType<typeof setTimeout>;
   lastLeds: number[]; lastRings: number[]; ringBusy: number[];
@@ -144,6 +147,7 @@ type Binding = {
   /** Buttons being held whose release has to be passed on, by key. */
   holds: Map<number, Extract<ApcAction, { kind: 'hold' }>>;
   pickup: Map<ApcDial, { observed: Pickup; pending: number[] }>;
+  relative: Map<ApcDial, { software: number; target: number; pending: number[] }>;
   claims: Map<MIDIPort, { opened: boolean }>;
 };
 
@@ -171,7 +175,7 @@ export class ApcMidiSession {
     const binding: Binding = {
       input, output, epoch, phase: 'opening', verified: false, sysex: options.sysex !== false, settleUntil: 0,
       listener: event => this.onMessage(binding, event), lastLeds: [], lastRings: [], ringBusy: [],
-      held: new Set(), holds: new Map(), pickup: new Map(), claims: new Map(),
+      held: new Set(), holds: new Map(), pickup: new Map(), relative: new Map(), claims: new Map(),
     };
     this.binding = binding;
     input.addEventListener('midimessage', binding.listener);
@@ -218,7 +222,7 @@ export class ApcMidiSession {
     });
   }
 
-  disconnect(status?: string) {
+  disconnect(status?: string, state: 'closed' | 'apc-lost' | 'controller-lost' = 'closed') {
     const binding = this.binding;
     if (binding) this.releaseHolds(binding);
     this.binding = null;
@@ -227,20 +231,25 @@ export class ApcMidiSession {
       clearTimeout(binding.timer);
       clearTimeout(binding.ledTimer);
       clearTimeout(binding.blipTimer);
+      clearTimeout(binding.lateReport?.timer);
       for (const [port, claim] of binding.claims) {
         void this.queuePort(port, async () => { if (claim.opened) await port.close(); }).catch(() => {});
       }
     }
-    if (status) this.desk.status(status, 'closed');
+    if (status) this.desk.status(status, state);
   }
 
   /** The bound device went away, or the desk it was bound to did. Rebinding is always an explicit Connect. */
   lost() {
     const binding = this.binding;
-    if (binding) this.disconnect((binding.verified ? 'APC40 mkII' : 'Controller') + ' disconnected. Select Connect to bind again.');
+    if (binding) this.disconnect((binding.verified ? 'APC40 mkII' : 'Controller') + ' disconnected. Select Connect to bind again.',
+      binding.verified ? 'apc-lost' : 'controller-lost');
   }
 
-  rearm() { this.binding?.pickup.clear(); }
+  rearm() {
+    this.binding?.pickup.clear();
+    this.binding?.relative.clear();
+  }
 
   /** Let go of everything the controller is holding down. Nothing held is ever left behind. */
   private releaseHolds(binding: Binding) {
@@ -252,8 +261,11 @@ export class ApcMidiSession {
   private forget(binding: Binding | null) {
     if (!binding) return;
     this.releaseHolds(binding);
+    clearTimeout(binding.lateReport?.timer);
+    binding.lateReport = undefined;
     binding.held.clear();
     binding.pickup.clear();
+    binding.relative.clear();
   }
 
   /** Read incoming messages with this preset from now on. */
@@ -297,7 +309,7 @@ export class ApcMidiSession {
       binding.output.send(bytes);
       return true;
     } catch {
-      this.disconnect('The selected MIDI output is unavailable.');
+      if (this.binding === binding) this.lost();
       return false;
     }
   }
@@ -328,8 +340,35 @@ export class ApcMidiSession {
     }, HANDSHAKE_MS);
   }
 
-  private onMessage(binding: Binding, event: MIDIMessageEvent) {
-    if (event.currentTarget !== binding.input || !event.data || !this.current(binding)) return;
+  private finishLateReport(binding: Binding, complete = false) {
+    const report = binding.lateReport;
+    if (!report) return;
+    clearTimeout(report.timer);
+    binding.lateReport = undefined;
+    for (const event of report.messages.values()) this.onMessage(binding, event, complete);
+  }
+
+  private onMessage(binding: Binding, event: MIDIMessageEvent, startupReport?: boolean) {
+    if ((startupReport === undefined && event.currentTarget !== binding.input) || !event.data || !this.current(binding)) return;
+    const dump = isApcControlDump(event.data);
+    const report = binding.lateReport;
+    if (report) {
+      const control = event.data[0] * 128 + event.data[1];
+      if (dump && !report.messages.has(control)) {
+        report.messages.set(control, event);
+        if (report.messages.size === 10) this.finishLateReport(binding, true);
+        return;
+      }
+      this.finishLateReport(binding);
+      if (this.binding !== binding) return;
+    }
+    const decoded = this.decode(event.data);
+    // Release accepted buttons even while setup is in progress, including taught CC buttons.
+    if (!startupReport && decoded?.kind === 'note' && !decoded.pressed) {
+      binding.held.delete(decoded.key);
+      const hold = binding.holds.get(decoded.key);
+      if (hold && binding.holds.delete(decoded.key)) this.desk.send({ ...hold, down: false }, binding.epoch);
+    }
     if (binding.phase === 'opening') return;
     if (binding.phase === 'identifying') {
       if (isApcIdentity(event.data)) this.identified(binding);
@@ -337,16 +376,23 @@ export class ApcMidiSession {
     }
     if (binding.phase === 'initializing') {
       const introduced = isApcIntroduction(event.data);
-      if (!introduced && !isApcControlDump(event.data)) return;
+      if (!introduced && !dump) return;
       this.ready(binding, true);
-      if (introduced) return;
+      if (this.binding !== binding || introduced) return;
       binding.settleUntil = now() + SETTLE_MS;
     } else if (!binding.verified && binding.output && binding.sysex && isApcIdentity(event.data)) {
       // A slow APC40 mkII answered after it had been accepted as another controller.
-      this.identified(binding);
+      binding.verified = true;
+      // Only a complete burst identifies a report after the controls are already live.
+      // Replay a partial burst after a short window so a hand moving one fader still works.
+      binding.lateReport = {
+        messages: new Map(),
+        timer: setTimeout(() => this.finishLateReport(binding), 40),
+      };
+      if (this.transmit(binding, APC_MODE)) this.ready(binding, true);
       return;
     }
-    const decoded = this.decode(event.data);
+    const settlingDump = startupReport || (dump && now() < binding.settleUntil);
     this.desk.monitor?.(event.data, decoded !== null);
     const ring = binding.verified ? ringIndex(event.data) : -1;
     if (ring >= 0) {
@@ -362,44 +408,78 @@ export class ApcMidiSession {
     if (this.learn) { this.learn(event.data); return; }
     if (!decoded) return;
     if (decoded.kind === 'note') {
-      if (!decoded.pressed) {
-        binding.held.delete(decoded.key);
-        const held = binding.holds.get(decoded.key);
-        if (held && binding.holds.delete(decoded.key)) this.desk.send({ ...held, down: false }, binding.epoch);
-        return;
-      }
+      if (!decoded.pressed || settlingDump) return;
       if (binding.held.has(decoded.key)) return;
       binding.held.add(decoded.key);
       if (this.desk.send(decoded.action, binding.epoch)) {
         binding.pickup.clear();
+        binding.relative.clear();
         if (decoded.action.kind === 'hold') binding.holds.set(decoded.key, decoded.action);
         if (decoded.action.kind === 'blackout') this.blip(binding);
       }
       return;
     }
-    if (decoded.kind === 'relative') {
-      // An endless knob has no position to pick up: it moves the value from wherever it stands.
-      const from = this.desk.read(decoded.fader);
-      if (from !== null) this.desk.send({ kind: 'fader', fader: decoded.fader, value: Math.max(0, Math.min(1, from + decoded.delta)) }, binding.epoch);
-      return;
-    }
-    const { fader, value } = decoded;
+    const { fader } = decoded;
+    // Compare sent tempo values on the desk's rounded scale. Two adjacent desk
+    // values are distinct targets even when their normalized distance rounds down.
+    const matches = fader === 'tempo'
+      ? (a: number, b: number) => apcTempoBpm(a) === apcTempoBpm(b)
+      : same;
     const software = this.desk.read(fader);
-    if (software === null) { binding.pickup.delete(fader); return; }
-    if (now() < binding.settleUntil) {
-      // The controller reporting where a fader is, not a hand moving it.
-      binding.pickup.set(fader, { observed: advanceApcPickup(undefined, software, value), pending: [] });
+    if (settlingDump) {
+      // Startup positions seed absolute pickup without changing the relative target.
+      if (decoded.kind === 'continuous' && software !== null) {
+        binding.pickup.set(fader, { observed: advanceApcPickup(undefined, software, decoded.value), pending: [] });
+      }
       return;
     }
+    if (software === null) {
+      binding.pickup.delete(fader);
+      binding.relative.delete(fader);
+      return;
+    }
+    if (decoded.kind === 'relative') {
+      const previous = binding.relative.get(fader);
+      const unchanged = previous && matches(previous.software, software);
+      const echo = previous && !unchanged ? lastIndexNear(previous.pending, software, matches) : -1;
+      const continuing = previous && (unchanged || echo >= 0);
+      const pending = continuing ? previous.pending.slice(echo + 1) : [];
+      const from = continuing ? previous.target : software;
+      const value = Math.max(0, Math.min(1, from + decoded.delta));
+      if (this.desk.send({ kind: 'fader', fader, value }, binding.epoch)) {
+        binding.pickup.delete(fader);
+        const applied = this.desk.read(fader);
+        if (applied === null) {
+          binding.relative.delete(fader);
+        } else {
+          // Keep the unrounded target even when the desk has already rounded and applied it.
+          if (!matches(from, value)) pending.push(value);
+          const appliedEcho = matches(software, applied) ? -1 : lastIndexNear(pending, applied, matches);
+          binding.relative.set(fader, {
+            software: applied, target: value, pending: pending.slice(Math.max(appliedEcho + 1, pending.length - 128)),
+          });
+        }
+      }
+      return;
+    }
+    binding.relative.delete(fader);
+    const { value } = decoded;
     const previous = binding.pickup.get(fader);
-    const echo = previous ? lastIndexNear(previous.pending, software) : -1;
-    const unchanged = !!previous && same(previous.observed.software, software);
-    const observed = advanceApcPickup(echo >= 0 && previous ? { ...previous.observed, software } : previous?.observed, software, value);
+    const echo = previous ? lastIndexNear(previous.pending, software, matches) : -1;
+    const unchanged = !!previous && matches(previous.observed.software, software);
+    const observed = advanceApcPickup(previous && (echo >= 0 || unchanged)
+      ? { ...previous.observed, software } : undefined, software, value);
     const pending = echo >= 0 && previous ? previous.pending.slice(echo + 1) : unchanged && previous ? previous.pending : [];
-    if (observed.latched && this.desk.send({ kind: 'fader', fader, value }, binding.epoch) &&
-        !same(value, software) && pending.at(-1) !== value) {
-      pending.push(value);
-      if (pending.length > 128) pending.shift();
+    if (observed.latched && this.desk.send({ kind: 'fader', fader, value }, binding.epoch)) {
+      const applied = this.desk.read(fader);
+      if (applied !== null && matches(value, applied)) {
+        binding.pickup.set(fader, { observed: { ...observed, software: applied }, pending: [] });
+        return;
+      }
+      if (!matches(value, software) && pending.at(-1) !== value) {
+        pending.push(value);
+        if (pending.length > 128) pending.shift();
+      }
     }
     binding.pickup.set(fader, { observed, pending });
   }

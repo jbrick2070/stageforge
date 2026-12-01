@@ -16,6 +16,44 @@ async function waitFrames(page, count = 4) {
   }, count);
 }
 
+async function holdPreviewFrame(page) {
+  await page.evaluate(async () => {
+    const request = window.requestAnimationFrame;
+    const cancel = window.cancelAnimationFrame;
+    const deferred = new Map();
+    let held = true;
+    window.requestAnimationFrame = callback => {
+      const run = time => {
+        if (held) {
+          deferred.set(id, request(run));
+        } else {
+          deferred.delete(id);
+          callback(time);
+        }
+      };
+      const id = request(run);
+      deferred.set(id, id);
+      return id;
+    };
+    window.cancelAnimationFrame = id => {
+      cancel(deferred.get(id) ?? id);
+      deferred.delete(id);
+    };
+    window.releaseExportFrame = () => {
+      held = false;
+      window.requestAnimationFrame = request;
+      // Restore cancellation after the deferred callbacks have had a chance to run.
+      return new Promise(resolve => request(() => {
+        window.cancelAnimationFrame = cancel;
+        delete window.releaseExportFrame;
+        resolve();
+      }));
+    };
+    // Let any callback queued before the hold run and defer its successor.
+    await new Promise(resolve => request(resolve));
+  });
+}
+
 async function openAuthoredShow(page) {
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Show files' });
@@ -48,13 +86,6 @@ async function exportGlbParts(page) {
     return createHash('sha256').update(glb.subarray(start, start + view.byteLength)).digest('hex');
   });
   return { bufferPayloads, byteLength: glb.byteLength, imagePayloads, json };
-}
-
-function materialsWithoutBaseColours(materials) {
-  return structuredClone(materials).map((material) => {
-    if (material.pbrMetallicRoughness) delete material.pbrMetallicRoughness.baseColorFactor;
-    return material;
-  });
 }
 
 test('Sprint 23A: restrained bloom, accessibility policy, export parity, localized references and warmed budgets', async ({ page }) => {
@@ -205,9 +236,6 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
 
   await page.evaluate(() => {
     const p = window.stageforgeProbe;
-    // Freeze fixture preview colours without rebuilding the rig: audio is paused and this session-only
-    // opt-in bypasses the time-easing flash governor. Restore safe limiting immediately after export.
-    p.setFullRateStrobePreview(true);
     p.patchShowState({
       autoDirector: false, audioReactive: false, primaryColor: '#00d9ff', accentColor: '#ff2d86',
       beamIntensity: 0.82, washIntensity: 0.72, blinderLevel: 0, strobeRate: 0,
@@ -216,46 +244,35 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   });
   await waitFrames(page, 4);
   const showBeforeExport = await page.evaluate(() => window.stageforgeProbe.showStateSummary());
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ lookOutput: false, trueColour: false, reducedEffects: false }));
-  const glbOffBefore = await exportGlbParts(page);
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ lookOutput: true, trueColour: false, reducedEffects: false }));
-  const glbOn = await exportGlbParts(page);
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ lookOutput: false, trueColour: false, reducedEffects: false }));
-  const glbOffAfter = await exportGlbParts(page);
+  const exportWithLook = async lookOutput => {
+    await page.evaluate(lookOutput => window.stageforgeProbe.setRenderSettings({
+      lookOutput, trueColour: false, reducedEffects: false,
+    }), lookOutput);
+    return exportGlbParts(page);
+  };
+  // The DJ strip pulses on simulation time even with audio paused. Hold the same preview
+  // frame for all three exports while keeping the real clock for the performance measurements.
+  await holdPreviewFrame(page);
+  let glbOffBefore, glbOn, glbOffAfter;
+  try {
+    glbOffBefore = await exportWithLook(false);
+    glbOn = await exportWithLook(true);
+    glbOffAfter = await exportWithLook(false);
+  } finally {
+    await page.evaluate(() => window.releaseExportFrame());
+  }
   const showAfterExport = await page.evaluate(() => window.stageforgeProbe.showStateSummary());
   expect(showAfterExport).toEqual(showBeforeExport);
   expect(glbOn.json.nodes.length).toBe(glbOffBefore.json.nodes.length);
   expect(glbOn.json.meshes.length).toBe(glbOffBefore.json.meshes.length);
-  expect(materialsWithoutBaseColours(glbOn.json.materials)).toEqual(materialsWithoutBaseColours(glbOffBefore.json.materials));
-  expect(materialsWithoutBaseColours(glbOffAfter.json.materials)).toEqual(materialsWithoutBaseColours(glbOffBefore.json.materials));
-  // Identify time-varying preview materials only from the two identical-setting captures. Every
-  // stable base colour must compare exactly. A settled preview can leave every colour stable.
-  let dynamicMaterialCount = 0;
-  for (let i = 0; i < glbOn.json.materials.length; i++) {
-    const before = glbOffBefore.json.materials[i].pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-    const during = glbOn.json.materials[i].pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-    const after = glbOffAfter.json.materials[i].pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-    expect(during).toHaveLength(before.length);
-    const dynamic = before.some((value, channel) => Math.abs(value - after[channel]) > 1e-9);
-    if (!dynamic) {
-      expect(during).toEqual(before);
-      continue;
-    }
-    dynamicMaterialCount++;
-    for (let channel = 0; channel < before.length; channel++) {
-      const drift = Math.max(0.015, Math.abs(before[channel] - after[channel]) * 1.5);
-      expect(during[channel]).toBeGreaterThanOrEqual(Math.min(before[channel], after[channel]) - drift);
-      expect(during[channel]).toBeLessThanOrEqual(Math.max(before[channel], after[channel]) + drift);
-    }
-  }
-  expect(dynamicMaterialCount).toBeLessThanOrEqual(2);
+  expect(glbOn.json.materials).toEqual(glbOffBefore.json.materials);
+  expect(glbOffAfter.json.materials).toEqual(glbOffBefore.json.materials);
   expect(glbOn.json.textures).toEqual(glbOffBefore.json.textures);
   expect(glbOffAfter.json.textures).toEqual(glbOffBefore.json.textures);
   expect([...glbOn.bufferPayloads].sort()).toEqual([...glbOffBefore.bufferPayloads].sort());
   expect([...glbOffAfter.bufferPayloads].sort()).toEqual([...glbOffBefore.bufferPayloads].sort());
   expect(glbOn.imagePayloads).toEqual(glbOffBefore.imagePayloads);
   expect(glbOffAfter.imagePayloads).toEqual(glbOffBefore.imagePayloads);
-  await page.evaluate(() => window.stageforgeProbe.setFullRateStrobePreview(false));
 
   const measurePairs = async (pairs, warmupFrames, sampleFrames, alternateOrder = false) => {
     const out = [];

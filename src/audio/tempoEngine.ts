@@ -252,7 +252,7 @@ function probeAudioDurationSeconds(file: File, signal?: AbortSignal): Promise<nu
 /**
  * Compute an offline beat grid (`{ bpm, offsetMs }`) for an uploaded audio File using
  * `web-audio-beat-detector`. Enforces 64 MiB and 15-minute caps BEFORE `decodeAudioData`
- * and decodes into a mono 22.05 kHz OfflineAudioContext to limit PCM memory usage.
+ * and decodes into a mono 24 kHz OfflineAudioContext to limit PCM memory usage.
  */
 export async function analyzeFileBeatGrid(file: File, signal?: AbortSignal): Promise<BeatGridStatus> {
   const key = cacheKeyForFile(file);
@@ -287,8 +287,8 @@ export async function analyzeFileBeatGrid(file: File, signal?: AbortSignal): Pro
   try {
     const raw = await file.arrayBuffer();
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    // Mono 22.05 kHz decode cuts peak PCM memory by ~4x compared to stereo 48 kHz.
-    const decoderCtx = new OfflineAudioContext(1, 1, 22050);
+    // Keep the detector's quarter-second peak skip on a whole sample index.
+    const decoderCtx = new OfflineAudioContext(1, 1, 24000);
     buffer = await decoderCtx.decodeAudioData(raw);
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     // Re-check decoded duration in case container metadata header lied (L3).

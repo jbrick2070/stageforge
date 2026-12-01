@@ -9,8 +9,8 @@ import {
 } from './controllerPresets';
 
 const CLOSED = 'MIDI disconnected';
-/** What the desk shows at a glance: nothing bound, binding, an APC40 mkII with lights, or another controller without. */
-export type ApcLink = 'off' | 'connecting' | 'apc' | 'controller';
+/** What the desk shows at a glance: binding, ready, disconnected, or no controller. */
+export type ApcLink = 'off' | 'connecting' | 'apc' | 'controller' | 'apc-lost' | 'controller-lost';
 const MONITOR_INTERVAL_MS = 150;
 /** Every connected port. APC40 mkII ports are listed first, and no controller is left out because of its name. */
 const connectedPorts = <T extends MIDIPort>(list: Iterable<T>) => [...list]
@@ -71,9 +71,9 @@ export function useApc40(options: {
     send: (action, epoch) => latest.current.send(action, epoch),
     status: (message, state) => {
       setStatus(message);
-      setConnected(state !== 'closed');
-      setLink(state === 'closed' ? 'off' : state === 'connecting' ? 'connecting' : message === APC_READY ? 'apc' : 'controller');
-      if (state !== 'closed') return;
+      setConnected(state === 'connecting' || state === 'ready');
+      setLink(state === 'closed' ? 'off' : state === 'ready' ? (message === APC_READY ? 'apc' : 'controller') : state);
+      if (state === 'connecting' || state === 'ready') return;
       clearTimeout(monitor.current.timer);
       monitor.current = { text: '' };
       setLastMessage('');
@@ -274,6 +274,7 @@ export function useApc40(options: {
    * controllers and nothing to go on, the choice is left to the connection panel.
    */
   const quickConnect = async () => {
+    if (link === 'apc-lost' || link === 'controller-lost') session.disconnect(CLOSED);
     if (!active.current) await enable();
     const granted = active.current;
     if (!granted) return;
