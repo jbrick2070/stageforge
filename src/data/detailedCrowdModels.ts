@@ -1,0 +1,268 @@
+export const DETAILED_NEAR_DISTANCE_M = 18;
+export const DETAILED_FAR_DISTANCE_M = 22;
+export const DETAILED_HYSTERESIS_ADVANTAGE_M = 2;
+export const DETAILED_EVAL_INTERVAL_MS = 250;
+export const MAX_DETAILED_TRIANGLES = 1_200_000;
+export const MAX_DETAILED_DRAW_CALLS = 12;
+export const MAX_DETAILED_TEXTURE_BYTES = 64 * 1024 * 1024;
+export const MAX_HUMAN_GLB_BYTES = 3 * 1024 * 1024;
+export const MAX_HUMAN_DIRECTORY_BYTES = 20 * 1024 * 1024;
+export const DETAILED_SWAY_M = 0.025;
+
+export type HumanLod = 'near' | 'far';
+export type HumanAssetState = 'unrequested' | 'loading' | 'ready' | 'missing' | 'invalid';
+export type HumanFallback = 'tier' | 'xr' | 'seated' | 'nonhuman' | 'phone' | 'pose' |
+  'asset-missing' | 'asset-invalid' | 'clearance' | 'budget' | 'loading';
+export type Point = readonly [number, number, number];
+
+export interface HumanAsset {
+  id: string;
+  characterId: string;
+  poseId: string;
+  lod: HumanLod;
+  license: 'CC0-1.0';
+  file: string;
+  sha256: string;
+  byteLength: number;
+  triangles: number;
+  vertices: number;
+  materialCount: 1;
+  primitiveCount: 1;
+  alphaMode: 'OPAQUE';
+  baseColorSize: [1024, 1024];
+  normalSize: null;
+  aabb: { min: Point; max: Point };
+  maxXzRadiusM: number;
+}
+
+const name = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const digest = /^[a-f0-9]{64}$/;
+const integer = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const point = (value: unknown): value is Point => Array.isArray(value) && value.length === 3 &&
+  value.every(number => typeof number === 'number' && Number.isFinite(number) && Math.abs(number) <= 2);
+
+export function humanAssetIdentity(value: unknown) {
+  if (!record(value)) return null;
+  const { id, characterId, poseId, lod } = value;
+  if (typeof id !== 'string' || typeof characterId !== 'string' || typeof poseId !== 'string' ||
+    id.length > 96 || !name.test(characterId) || !name.test(poseId) || (lod !== 'near' && lod !== 'far') ||
+    id !== `${characterId}-${poseId}-${lod}`) return null;
+  return { id, key: `${characterId}-${poseId}`, lod };
+}
+
+export function parseHumanAsset(value: unknown): HumanAsset | null {
+  const identity = humanAssetIdentity(value);
+  if (!identity || !record(value)) return null;
+  const { file, sha256, byteLength, triangles, vertices, license, materialCount, primitiveCount,
+    alphaMode, baseColorSize, normalSize, aabb, maxXzRadiusM } = value;
+  const near = identity.lod === 'near';
+  if (file !== identity.id + '.glb' || typeof sha256 !== 'string' || !digest.test(sha256) ||
+    !integer(byteLength, 32, MAX_HUMAN_GLB_BYTES) || !integer(triangles, near ? 1500 : 300, near ? 3500 : 700) ||
+    !integer(vertices, 3, triangles * 3) || license !== 'CC0-1.0' || materialCount !== 1 ||
+    primitiveCount !== 1 || alphaMode !== 'OPAQUE' || normalSize !== null ||
+    !Array.isArray(baseColorSize) || baseColorSize.length !== 2 || baseColorSize.some(size => size !== 1024) ||
+    !record(aabb) || !point(aabb.min) || !point(aabb.max) || Math.abs(aabb.min[1]) > 1e-4 ||
+    aabb.max[1] - aabb.min[1] < 1.62 || aabb.max[1] - aabb.min[1] > 1.88 ||
+    aabb.min.some((min, axis) => min >= (aabb.max as Point)[axis]) ||
+    typeof maxXzRadiusM !== 'number' || !Number.isFinite(maxXzRadiusM) || maxXzRadiusM < 0.12 ||
+    maxXzRadiusM > 1) return null;
+  return value as unknown as HumanAsset;
+}
+
+export function humanAssetUrl(base: string, location: string, file: string) {
+  if (file !== 'manifest.json' && !/^[a-z0-9]+(?:-[a-z0-9]+)*\.glb$/.test(file)) {
+    throw new Error('Invalid detailed human asset filename');
+  }
+  const page = new URL(location);
+  const directory = new URL('models/humans/', new URL(base.endsWith('/') ? base : base + '/', page));
+  if (directory.protocol !== page.protocol || directory.host !== page.host || directory.username || directory.password) {
+    throw new Error('Detailed human assets must use the app origin');
+  }
+  return new URL(file, directory).href;
+}
+
+export function readHumanRenderer(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  try {
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+    if (typeof renderer === 'string' && renderer.trim()) return renderer;
+  } catch {
+    // Browsers can restrict access to unmasked renderer information.
+  }
+  try {
+    const renderer = gl.getParameter(gl.RENDERER);
+    return typeof renderer === 'string' ? renderer.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function isSoftwareHumanRenderer(renderer: string) {
+  return !renderer || /swiftshader|llvmpipe|softpipe|software|swrast|lavapipe|warp|basic render/i.test(renderer);
+}
+
+export function humanSuppression(tier: string, renderer: string, xr: boolean, testOverride = false) {
+  if (tier !== 'high' || (!testOverride && isSoftwareHumanRenderer(renderer))) return 'tier';
+  return xr ? 'xr' : null;
+}
+
+export function humanRandom(seed: number, domain: 'variant' | 'yaw' | 'scale', id: string) {
+  let hash = seed ^ 0x811c9dc5;
+  for (const char of `${domain}\0${id}`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  hash = Math.imul(hash ^ (hash >>> 16), 0x7feb352d);
+  hash = Math.imul(hash ^ (hash >>> 15), 0x846ca68b);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 0x1_0000_0000;
+}
+
+export function humanMipBytes(width: number, height: number) {
+  let bytes = 0;
+  while (true) {
+    bytes += width * height * 4;
+    if (width === 1 && height === 1) return bytes;
+    width = Math.max(1, width >> 1);
+    height = Math.max(1, height >> 1);
+  }
+}
+
+export interface HumanCandidate {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  proceduralRadius: number;
+  seated: boolean;
+  human: boolean;
+  phone: boolean;
+  standing: boolean;
+}
+
+export interface HumanRect { minX: number; maxX: number; minZ: number; maxZ: number }
+export interface HumanClearance extends HumanRect {
+  ceiling: number;
+  exclusions: readonly HumanRect[];
+}
+
+interface Version {
+  state: HumanAssetState;
+  asset: HumanAsset | null;
+  atlasKey?: string;
+}
+export interface HumanPromotion {
+  asset: HumanAsset;
+  scale: number;
+  yaw: number;
+  radius: number;
+}
+
+const rectDistance = (x: number, z: number, rect: HumanRect) =>
+  Math.hypot(x - Math.max(rect.minX, Math.min(x, rect.maxX)), z - Math.max(rect.minZ, Math.min(z, rect.maxZ)));
+
+export function selectDetailedHumans(params: {
+  candidates: readonly HumanCandidate[];
+  camera: { x: number; y: number; z: number };
+  current: ReadonlyMap<string, HumanPromotion>;
+  variants: readonly string[];
+  versions: ReadonlyMap<string, Version>;
+  manifest: HumanAssetState;
+  seed: number;
+  clearance: HumanClearance;
+  suppression: 'tier' | 'xr' | null;
+  triangleLimit?: number;
+  drawLimit?: number;
+  residentAtlases?: ReadonlySet<string>;
+  textureLimit?: number;
+}) {
+  const { candidates, camera, current, variants, versions, manifest, seed, clearance, suppression } = params;
+  const promotions = new Map<string, HumanPromotion>();
+  const fallback: Partial<Record<HumanFallback, number>> = {};
+  const batches: Record<string, number> = {};
+  let triangles = 0;
+  let draws = 0;
+  const atlasKeys = new Set(params.residentAtlases);
+  const atlasBytes = humanMipBytes(1024, 1024);
+  const textureLimit = params.textureLimit ?? MAX_DETAILED_TEXTURE_BYTES;
+  const atlasFits = (key?: string) =>
+    key === undefined || atlasKeys.has(key) || (atlasKeys.size + 1) * atlasBytes <= textureLimit;
+  const triangleLimit = params.triangleLimit ?? MAX_DETAILED_TRIANGLES;
+  const drawLimit = params.drawLimit ?? MAX_DETAILED_DRAW_CALLS;
+  const clear = (person: HumanCandidate, radius: number, height: number) => {
+    const { x, y, z } = person;
+    return Math.abs(y) <= 1e-4 && x - radius >= clearance.minX && x + radius <= clearance.maxX &&
+      z - radius >= clearance.minZ && z + radius <= clearance.maxZ && y + height <= clearance.ceiling &&
+      clearance.exclusions.every(rect => rectDistance(x, z, rect) >= radius) &&
+      candidates.every(other => {
+        if (other === person) return true;
+        const spacing = radius + (promotions.get(other.id)?.radius ?? other.proceduralRadius);
+        const dx = x - other.x;
+        const dz = z - other.z;
+        return Math.abs(dx) >= spacing || Math.abs(dz) >= spacing || dx * dx + dz * dz >= spacing * spacing;
+      });
+  };
+  const admit = (id: string, promotion: HumanPromotion, atlasKey?: string, ready = true) => {
+    const asset = promotion.asset;
+    const old = promotions.get(id)?.asset;
+    const losesDraw = old && batches[old.id] === 1 ? 1 : 0;
+    const gainsDraw = batches[asset.id] ? 0 : 1;
+    const nextTriangles = triangles + asset.triangles - (old?.triangles ?? 0);
+    const nextDraws = draws + gainsDraw - losesDraw;
+    if (nextTriangles > triangleLimit || nextDraws > drawLimit || !atlasFits(atlasKey)) return 'budget';
+    if (!ready) return 'loading';
+    if (atlasKey !== undefined) atlasKeys.add(atlasKey);
+    if (old && --batches[old.id] === 0) delete batches[old.id];
+    batches[asset.id] = (batches[asset.id] ?? 0) + 1;
+    promotions.set(id, promotion);
+    triangles = nextTriangles;
+    draws = nextDraws;
+    return null;
+  };
+  const ranked = candidates.map(person => {
+    const distance = Math.hypot(person.x - camera.x, person.y + 1 - camera.y, person.z - camera.z);
+    const score = distance - (current.has(person.id) ? DETAILED_HYSTERESIS_ADVANTAGE_M : 0);
+    return { person, distance, score };
+  }).sort((a, b) => a.score - b.score || (a.person.id < b.person.id ? -1 : 1));
+
+  const eligible = [];
+  const countFallback = (reason: HumanFallback) => {
+    fallback[reason] = (fallback[reason] ?? 0) + 1;
+  };
+  for (const { person, distance } of ranked) {
+    const reason = suppression ?? (person.seated ? 'seated' : !person.human ? 'nonhuman' :
+      person.phone ? 'phone' : !person.standing ? 'pose' : null);
+    if (reason) {
+      countFallback(reason);
+      continue;
+    }
+    const { id } = person;
+    const variant = variants[Math.floor(humanRandom(seed, 'variant', id) * variants.length)];
+    const incumbentNear = current.get(id)?.asset.lod === 'near';
+    const preferNear = incumbentNear ? distance < DETAILED_FAR_DISTANCE_M : distance <= DETAILED_NEAR_DISTANCE_M;
+    const scale = 0.96 + 0.08 * humanRandom(seed, 'scale', id);
+    const yaw = 0.28 * (humanRandom(seed, 'yaw', id) - 0.5);
+    const tryLod = (lod: HumanLod): HumanFallback | null => {
+      const version = versions.get(`${variant}-${lod}`);
+      const state = manifest === 'ready' ? version?.state ?? 'missing' : manifest;
+      if (state === 'missing') return 'asset-missing';
+      if (state === 'invalid') return 'asset-invalid';
+      const asset = version?.asset;
+      const radius = (asset?.maxXzRadiusM ?? person.proceduralRadius) * scale + DETAILED_SWAY_M;
+      if (!clear(person, radius, (asset?.aabb.max[1] ?? 1.88) * scale)) return 'clearance';
+      return asset ? admit(id, { asset, scale, yaw, radius }, version?.atlasKey, state === 'ready') : 'loading';
+    };
+    eligible.push({ person, preferNear, tryLod });
+  }
+
+  // Reserve far coverage across the crowd before spending capacity on near detail.
+  for (const { preferNear, tryLod } of eligible) {
+    const reason = tryLod('far');
+    if (!preferNear && reason) countFallback(reason);
+  }
+  for (const { person, preferNear, tryLod } of eligible) {
+    if (!preferNear) continue;
+    const reason = tryLod('near');
+    if (reason && !promotions.has(person.id)) countFallback(reason);
+  }
+  return { promotions, fallback, batches, triangles, draws, atlasKeys };
+}

@@ -2,6 +2,7 @@ import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/sign
 import { flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
+import type { DetailedHumanDisplay } from './engine/detailedHumans';
 import type { SecondaryScreenState } from './engine/StageScreens';
 import {
   loadRenderSettings,
@@ -380,6 +381,7 @@ export const App: React.FC = () => {
   viewerModeRef.current = viewerMode;
 
   // Device-local renderer preferences (Sprint 15: never serialized into show files)
+  const [detailedHumanDisplay, setDetailedHumanDisplay] = useState<DetailedHumanDisplay>({ suppression: 'tier', warning: false });
   const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => loadRenderSettings());
   const renderSettingsRef = useRef(renderSettings);
   renderSettingsRef.current = renderSettings;
@@ -2416,6 +2418,7 @@ export const App: React.FC = () => {
           onPreviewRig: () => setHasPreviewedRig(true),
           onManualOrbit: () => { demoCameraManual.current = true; },
           onScreenPlayingChange: setScreenPlaying,
+          onDetailedHumanDisplay: setDetailedHumanDisplay,
           onContextLossChange: (lost) => {
             setWebglContextLost(lost);
             if (lost) {
@@ -2497,8 +2500,10 @@ export const App: React.FC = () => {
         engine.restoreScreenTransport(playing, offsetSeconds),
       hangs: () => engine.hangDiagnostics(),
       crowd: () => engine.crowdDiagnostics(),
+      allowDetailedHumansOnSoftware: (allow: boolean) => engine.allowDetailedHumansOnSoftwareForTest(allow),
+      detailedHumanMatrices: () => engine.detailedHumanMatricesForTest(),
       renderStats: () => engine.renderStats(),
-      graphicsProbe: () => engine.graphicsProbe(),
+      graphicsProbe: () => engine.getRenderDiagnostics(),
       measureFrames: (options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }) =>
         engine.measureFrames(options),
       setRenderSettings: (patch: Partial<RenderSettings>) => updateRenderSettings(patch, false),
@@ -2590,7 +2595,7 @@ export const App: React.FC = () => {
       setBatching: (enabled: boolean, options?: { proxies?: boolean }) => engine.setBatching(enabled, options),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
-      redrawAndCapture: (options?: { hideBeams?: boolean; hidePools?: boolean; hideParticles?: boolean; hidePackedCrowd?: boolean }) => engine.redrawAndCapture(options),
+      redrawAndCapture: (options?: { hideBeams?: boolean; hidePools?: boolean; hideParticles?: boolean; hidePackedCrowd?: boolean; hideDetailedHumans?: boolean }) => engine.redrawAndCapture(options),
       rebuildRig: () => engine.forceRebuildCurrentRig(),
       controlLoopHealth: () => engine.getControlLoopHealth(),
       webXr: () => ({ phase: webXrPhaseRef.current, ...engine.webXrDiagnostics() }),
@@ -5086,6 +5091,11 @@ export const App: React.FC = () => {
           setApcPanel(!apcPanel);
         }} />}
 
+      {detailedHumanDisplay.warning && !detailedHumanDisplay.suppression && (
+        <div role="status" data-testid="detailed-humans-warning" className="px-3 py-1 text-xs text-amber-200 bg-zinc-950">
+          Some detailed human assets are unavailable. Affected audience members use procedural figures.
+        </div>
+      )}
       {viewerMode ? (
         <PitchViewer
           showName={rig.name}
@@ -5132,6 +5142,7 @@ export const App: React.FC = () => {
           onExitViewer={exitViewer}
           displaySettings={{
             settings: renderSettings,
+            detailedHumanDisplay,
             onChangeSettings: updateRenderSettings,
             fullRateOptIn: fullRateStrobeOptIn,
             effectiveFullRate: effectiveFullRateStrobe,
@@ -5228,6 +5239,7 @@ export const App: React.FC = () => {
         onOpenPreflight={() => setPreflightOpen(true)}
         displaySettings={{
           settings: renderSettings,
+          detailedHumanDisplay,
           onChangeSettings: updateRenderSettings,
           fullRateOptIn: fullRateStrobeOptIn,
           effectiveFullRate: effectiveFullRateStrobe,

@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
+import type { DetailedHumanDisplay } from '../engine/detailedHumans';
 import type { AaMode, BloomMode, RenderSettings } from '../engine/renderSettings';
 
 export interface DisplaySettingsPopoverProps {
   settings: RenderSettings;
+  detailedHumanDisplay: DetailedHumanDisplay;
   onChangeSettings: (patch: Partial<RenderSettings>) => void;
   fullRateOptIn: boolean;
   effectiveFullRate: boolean;
@@ -23,6 +25,7 @@ export interface DisplaySettingsPopoverProps {
  */
 export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
   settings,
+  detailedHumanDisplay,
   onChangeSettings,
   fullRateOptIn,
   effectiveFullRate,
@@ -147,6 +150,24 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
               </span>
             </label>
 
+            <label className="flex items-center gap-2 min-h-[44px] text-zinc-200">
+              <input
+                type="checkbox"
+                data-testid="render-detailed-humans-checkbox"
+                checked={settings.detailedHumans && !detailedHumanDisplay.suppression}
+                disabled={Boolean(detailedHumanDisplay.suppression)}
+                onChange={(e) => onChangeSettings({ detailedHumans: e.target.checked })}
+                className="h-4 w-4 accent-cyan-400"
+              />
+              <span>
+                Detailed humans
+                {detailedHumanDisplay.suppression && <span className="block text-zinc-400">
+                  {detailedHumanDisplay.suppression === 'xr'
+                    ? 'Temporarily disabled during VR preview.'
+                    : 'Needs a desktop graphics card at high quality.'}
+                </span>}
+              </span>
+            </label>
             {showWebXrSetting && (
               <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
                 <input

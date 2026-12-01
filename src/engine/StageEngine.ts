@@ -54,6 +54,7 @@ import {
   buildPlatformDeck,
   buildTrussGeometry,
   buildVenueArchitecture,
+  LEGACY_CROWD_SEED,
   createChainHoistUnit,
   createAuthoredLineArray,
   createDjBooth,
@@ -75,7 +76,9 @@ import {
   aimSpotlightAxis, createSpotlightPose, pickSpotlightPoint, returnSpotlightToCue, stepSpotlightPose, sweepSpotlight,
   type SpotlightPickPoint, type SpotlightPose,
 } from './previewSpotlight';
-import { castRayToScene } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, castRayToScene, clubStandingArea, computeVenueBounds } from '../data/venueBounds';
+import { humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
+import { DetailedHumans, type DetailedHumanDisplay } from './detailedHumans';
 import { headLook } from '../data/movingGroups';
 import { buildDmxPatch, fixtureScope, FLOOR_FIXTURE_SCOPE, writeDmxChannels, type DmxPatch } from '../data/dmxPatch';
 import {
@@ -439,6 +442,11 @@ export class StageEngine {
   private deckSheen!: DeckSheenController;
   private neonFrame!: NeonFrameController;
   private crowdLighting!: CrowdLightingController;
+  private detailedHumans: DetailedHumans;
+  private detailedCrowdLighting: CrowdLightingController;
+  private detailedRenderer = '';
+  private detailedRendererOverride = false;
+  private readonly suppressedCrowdMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
   private lastCrowdFrameInputs: CrowdFrameInputs = createCrowdFrameInputs();
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private wetDeckEnvironmentStats!: Omit<WetDeckEnvironmentStats, 'sceneOwnsTargetTexture'>;
@@ -449,7 +457,7 @@ export class StageEngine {
   private lastRebuildStage?: NativeStage;
   private lastRebuildCrowd?: CrowdLayout;
   private currentCrowd?: CrowdLayout;
-  private defaultAudienceCache?: { key: string; resolved: ReturnType<typeof resolveCrowdLayout> | undefined };
+  private defaultAudienceCache?: { key: string; layout?: CrowdLayout; resolved: ReturnType<typeof resolveCrowdLayout> | undefined };
   private beamPools?: BeamPools;
   private lastPoolTime = 0;
   private spillFluxGain = 1;
@@ -515,7 +523,7 @@ export class StageEngine {
   private crowdSeated = false;
   /** Interior of a small room (theatre, club); null for arena/warehouse/festival framing. */
   private room: VenueRoom | null = null;
-  private crowdDummy = new THREE.Object3D();
+  private crowdTransform = new THREE.Object3D();
   private crowdPoseFrozenForTest = false;
 
   // LED Wall
@@ -762,6 +770,7 @@ export class StageEngine {
       onPreviewRig?: () => void;
       onContextLossChange?: (lost: boolean) => void;
       onScreenPlayingChange?: (playing: boolean) => void;
+      onDetailedHumanDisplay?: (state: DetailedHumanDisplay) => void;
     },
   ) {
     this.container = container;
@@ -792,6 +801,17 @@ export class StageEngine {
       powerPreference: 'high-performance',
       alpha: false,
     });
+    if (this.renderTier === 'high') {
+      this.detailedRenderer = readHumanRenderer(this.renderer.getContext());
+    }
+    this.detailedCrowdLighting = new CrowdLightingController(this.renderTier);
+    this.detailedCrowdLighting.setEnabled(true);
+    this.detailedHumans = new DetailedHumans(
+      options?.onDetailedHumanDisplay ?? (() => {}),
+      () => this.restoreProceduralCrowd(),
+      () => this.bindDetailedCrowdLighting(),
+    );
+    this.syncDetailedHumanPolicy();
     this.renderer.setSize(width, height);
     const dpr = Math.min(window.devicePixelRatio || 1, maxPixelRatioForTier(this.renderTier));
     this.renderer.setPixelRatio(dpr);
@@ -838,6 +858,7 @@ export class StageEngine {
       this.restoreStageEnvironment(lostDuringXr ? wetDeckAfterXr : undefined);
       this.neonFrame?.onContextRestored();
       this.crowdLighting?.onContextRestored();
+      this.detailedCrowdLighting.onContextRestored();
       this.particles?.onContextRestored();
       this.bakedIlda?.onContextRestored();
       if (this.currentRig && this.beamPools) this.rebuildBeamPools(true, this.beamPools);
@@ -1054,6 +1075,7 @@ export class StageEngine {
     const next = parseRenderSettings({ ...this.renderSettings, ...partial });
     const prev = this.renderSettings;
     this.renderSettings = next;
+    this.syncDetailedHumanPolicy();
     this.syncAtmospherePolicy();
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
@@ -1174,9 +1196,10 @@ export class StageEngine {
    * without advancing simulation time or re-entering stateful flash governors.
    */
   private syncCrowdLightingFromCommittedState() {
-    if (!this.crowdLighting?.isActive()) return;
+    if (!this.crowdLighting?.isActive() && !this.detailedCrowdLighting.isActive()) return;
     this.refreshCommittedFixtureWorldTransforms();
     this.crowdLighting.updateFromScene(this.movingFixtures, this.lastCrowdFrameInputs);
+    this.detailedCrowdLighting.updateFromScene(this.movingFixtures, this.lastCrowdFrameInputs);
   }
 
   private applyLedAngularResponse(enabled: boolean) {
@@ -1314,6 +1337,7 @@ export class StageEngine {
       restored: false,
     };
     this.webXrLease = lease;
+    this.syncDetailedHumanPolicy();
     this.webXrLastLayerTargetPreserved = false;
     this.webXrVisibility = session.visibilityState;
     session.addEventListener('end', lease.endListener);
@@ -1456,6 +1480,7 @@ export class StageEngine {
     this.renderer.xr.enabled = lease.xrEnabled;
 
     this.camera.position.copy(lease.cameraPosition);
+    this.syncDetailedHumanPolicy();
     this.camera.quaternion.copy(lease.cameraQuaternion);
     this.camera.scale.copy(lease.cameraScale);
     this.camera.up.copy(lease.cameraUp);
@@ -1638,7 +1663,7 @@ export class StageEngine {
    * Reports drawing-buffer/CSS sizes, DPR, tier, backend, AA/bloom settings, active passes,
    * particle counts/caps, ILDA segment counts, and estimated offscreen render-target bytes.
    */
-  public graphicsProbe() {
+  public getRenderDiagnostics() {
     const stats = this.renderStats();
     const gl = this.renderer.getContext();
     const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
@@ -1824,6 +1849,7 @@ export class StageEngine {
         sceneOwnsFog: this.scene.fog === this.fog,
       },
       crowd,
+      detailedHumans: this.detailedHumanDiagnostics(),
       ilda: {
         activeProjectors: ildaActiveProjectors,
         visibleSegments: ildaVisibleSegments,
@@ -1946,7 +1972,7 @@ export class StageEngine {
   }
 
   /** Render the current scene state without advancing simulation time and capture the canvas PNG (probe only). */
-  public redrawAndCapture(options?: { hideBeams?: boolean; hidePools?: boolean; hideParticles?: boolean; hidePackedCrowd?: boolean }): string {
+  public redrawAndCapture(options?: { hideBeams?: boolean; hidePools?: boolean; hideParticles?: boolean; hidePackedCrowd?: boolean; hideDetailedHumans?: boolean }): string {
     if (this.standby && !this.liveWallWokeViewport) throw new Error('redrawAndCapture called while StageEngine is in standby');
     const savedVisibility = options?.hideBeams
       ? this.movingFixtures.map((fx) => {
@@ -1966,6 +1992,9 @@ export class StageEngine {
     const hiddenCrowd = options?.hidePackedCrowd
       ? this.crowdBatches.filter(batch => batch.packed).map(({ mesh }) => ({ mesh, visible: mesh.visible }))
       : [];
+    if (options?.hideDetailedHumans) {
+      hiddenCrowd.push(...this.detailedHumans.batches.map(({ mesh }) => ({ mesh, visible: mesh.visible })));
+    }
     hiddenCrowd.forEach(({ mesh }) => { mesh.visible = false; });
     try {
       this.renderer.info.reset();
@@ -2810,6 +2839,7 @@ export class StageEngine {
     this.orbitAngles.theta += horizontal;
     this.orbitAngles.phi = THREE.MathUtils.clamp(this.orbitAngles.phi + vertical, 0.05, this.controls.maxPolarAngle);
     this.camera.position.copy(this.controls.target).add(this.orbitOffset.setFromSpherical(this.orbitAngles));
+    this.detailedHumans?.invalidate();
     this.controls.update();
   }
 
@@ -2822,6 +2852,7 @@ export class StageEngine {
     this.cameraLerpActive = false;
     this.orbitAuto = false;
     this.camera.position.set(pos[0], pos[1], pos[2]);
+    this.detailedHumans?.invalidate();
     this.controls.target.set(target[0], target[1], target[2]);
     this.cameraTargetPos.copy(this.camera.position);
     this.cameraTargetLook.copy(this.controls.target);
@@ -2834,6 +2865,7 @@ export class StageEngine {
   }
 
   public setCameraPreset(preset: CameraPreset) {
+    this.detailedHumans?.invalidate();
     this.activeView = preset;
     this.fitFohOnResize = preset === 'foh';
     this.orbitAuto = preset === 'orbit';
@@ -3383,16 +3415,116 @@ export class StageEngine {
       placementBindings: this.crowdPlacementBindings.map(binding => ({ ...binding })),
       resourceAdmission: this.crowdResourceAdmission ? structuredClone(this.crowdResourceAdmission) : null,
       seated: this.crowdSeated,
+      detailedHumans: this.detailedHumanDiagnostics(),
+      phoneMatricesShared: this.crowdBatches.every(batch =>
+        !batch.phonesMesh || batch.phonesMesh.instanceMatrix === batch.mesh.instanceMatrix),
       phones: this.crowdLighting?.getStats().phoneCount ?? 0,
     };
+  }
+
+  private detailedHumanDiagnostics() {
+    return {
+      ...this.detailedHumans.diagnostics(this.crowdBaseTransforms.length, this.camera.position),
+      lighting: this.detailedCrowdLighting.getStats(),
+    };
+  }
+
+  /** Exposed only by the explicit browser probe. */
+  public detailedHumanMatricesForTest() {
+    const matrix = new THREE.Matrix4();
+    return {
+      detailed: this.detailedHumans.matricesForTest(),
+      hiddenProcedural: this.crowdBatches.flatMap(batch => batch.transforms.flatMap((person, index) => {
+        batch.mesh.getMatrixAt(index, matrix);
+        return matrix.elements[0] === 0 && matrix.elements[5] === 0 && matrix.elements[10] === 0
+          ? [person.placementId] : [];
+      })),
+    };
+  }
+
+  public allowDetailedHumansOnSoftwareForTest(allow: boolean) {
+    this.detailedRendererOverride = allow;
+    this.syncDetailedHumanPolicy();
+  }
+
+  private syncDetailedHumanPolicy() {
+    this.detailedHumans.setPolicy(this.renderSettings.detailedHumans,
+      humanSuppression(this.renderTier, this.detailedRenderer, Boolean(this.webXrLease), this.detailedRendererOverride));
+  }
+
+  private bindCrowdLighting() {
+    this.crowdLighting.bindVenue({
+      crowdMesh: this.crowdMesh,
+      phonesMesh: null,
+      batches: this.crowdBatches,
+      transforms: this.crowdBaseTransforms,
+      seated: this.crowdSeated,
+      stageDepth: this.currentRig?.stageDepth ?? 0,
+    });
+  }
+
+  private restoreProceduralCrowd() {
+    this.detailedCrowdLighting.unbindVenue();
+    if (!this.detailedHumans.hasPromotions()) return;
+    for (const batch of this.crowdBatches) {
+      batch.transforms.forEach((person, index) => {
+        if (!this.detailedHumans.isPromoted(person.placementId)) return;
+        setCrowdObjectMatrix(this.crowdTransform, person);
+        batch.mesh.setMatrixAt(index, this.crowdTransform.matrix);
+        batch.mesh.instanceMatrix.needsUpdate = true;
+      });
+    }
+  }
+
+  private bindDetailedCrowdLighting() {
+    this.detailedCrowdLighting.bindVenue({
+      crowdMesh: null, phonesMesh: null, batches: this.detailedHumans.batches,
+      transforms: this.crowdBaseTransforms, seated: false, stageDepth: this.currentRig?.stageDepth ?? 0,
+    });
+    this.syncCrowdLightingFromCommittedState();
+  }
+
+  private bindDetailedVenue(group: THREE.Group, rig: RigConfig, layout?: CrowdLayout) {
+    const bounds = computeVenueBounds(rig);
+    const front = rig.stageDepth / 2;
+    const floor = rig.venue === 'club' ? clubStandingArea(bounds.halfWidth, front) : null;
+    const rail = rig.venue === 'theatre' ? AUDIENCE_FRONT_RAILS.theatre : AUDIENCE_FRONT_RAILS.concert;
+    const railHalfWidth = rig.venue === 'theatre' ? bounds.halfWidth - 1
+      : (rig.stageWidth + (rig.venue === 'warehouse' ? 2 : 6)) / 2;
+    const exclusions = (layout?.exclusions ?? []).map(item => item.rect);
+    if (floor) {
+      const half = floor.columnSize / 2;
+      for (const column of floor.columns) exclusions.push({
+        minX: column.x - half, maxX: column.x + half, minZ: column.z - half, maxZ: column.z + half,
+      });
+    } else {
+      exclusions.push({
+        minX: -railHalfWidth, maxX: railHalfWidth,
+        minZ: front + rail.offset - rail.depth / 2, maxZ: front + rail.offset + rail.depth / 2,
+      });
+    }
+    const people = this.crowdBaseTransforms.map(person => {
+      const model = crowdModel(person.modelId ?? 'stageforge-human-v1');
+      const pose = person.pose ?? (this.crowdSeated ? 'seated' : 'standing');
+      return {
+        id: person.placementId!, x: person.x, y: person.y, z: person.z, phase: person.phase, rotY: person.rotY,
+        seated: pose === 'seated', standing: pose === 'standing', human: model.family === 'human',
+        phone: person.phone === true, proceduralRadius: model.poses[pose].clearanceRadiusM,
+      };
+    });
+    this.detailedHumans.setVenue(group, people, layout?.seed ?? LEGACY_CROWD_SEED, {
+      ...bounds.audienceZone,
+      ceiling: bounds.ceilingY ?? Infinity, exclusions,
+    });
   }
 
   private defaultAudience(rig: RigConfig) {
     const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier]);
     if (this.defaultAudienceCache?.key === key) return this.defaultAudienceCache.resolved;
     let resolved: ReturnType<typeof resolveCrowdLayout> | undefined;
+    let layout: CrowdLayout | undefined;
     try {
-      const layout = defaultAudienceCrowd(rig);
+      layout = defaultAudienceCrowd(rig);
       if (layout) {
         const candidate = resolveCrowdLayout(rig, layout);
         if (crowdResourceAdmission(candidate.placements, this.renderTier).admitted) resolved = candidate;
@@ -3400,7 +3532,7 @@ export class StageEngine {
     } catch {
       // Some custom venue dimensions leave no valid space for a generated crowd.
     }
-    this.defaultAudienceCache = { key, resolved };
+    this.defaultAudienceCache = { key, resolved, layout: resolved ? layout : undefined };
     return resolved;
   }
 
@@ -3445,6 +3577,7 @@ export class StageEngine {
     this.lastMeasureTickMs = -Infinity;
     this.detachIldaMeshes();
     this.batcher?.clear();
+    this.detailedHumans.clearVenue();
     this.crowdLighting?.unbindVenue();
     this.releaseGroup(this.rigGroup);
     this.modelCache.beginRebuild();
@@ -3469,7 +3602,8 @@ export class StageEngine {
     this.djStripMat = null;
 
     // 1. Venue architecture + animated arena crowd
-    const venueBuild = buildVenueArchitecture(rig.venue, 0, this.mats, rig.stageWidth,
+    const legacyDensity = resolvedCrowd ? 0 : rig.audioRig.crowdDensity;
+    const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier);
     venueBuild.group.userData.kind = 'venue';
     this.rigGroup.add(venueBuild.group);
@@ -3480,14 +3614,9 @@ export class StageEngine {
     this.crowdPlacementBindings = venueBuild.placementBindings;
     this.crowdResourceAdmission = venueBuild.resourceAdmission;
     this.crowdSeated = venueBuild.seated;
-    this.crowdLighting?.bindVenue({
-      crowdMesh: venueBuild.crowdMesh,
-      phonesMesh: venueBuild.phonesMesh,
-      batches: venueBuild.crowdBatches,
-      transforms: venueBuild.crowdBaseTransforms,
-      seated: venueBuild.seated,
-      stageDepth: rig.stageDepth,
-    });
+    this.bindCrowdLighting();
+    const detailedLayout = crowd ?? this.defaultAudienceCache?.layout;
+    if (this.renderTier === 'high') this.bindDetailedVenue(venueBuild.group, rig, detailedLayout);
     this.lastCrowdFrameInputs.stageWidth = rig.stageWidth;
     this.lastCrowdFrameInputs.stageDepth = rig.stageDepth;
     this.room = venueBuild.room;
@@ -4617,6 +4746,7 @@ export class StageEngine {
       this.scene.environment = this.environmentTarget?.texture ?? null;
       this.neonFrame?.onContextRestored();
       this.crowdLighting?.onContextRestored();
+      this.detailedCrowdLighting.onContextRestored();
       this.particles?.onContextRestored();
       this.bakedIlda?.onContextRestored();
       if (this.currentRig && this.beamPools) this.rebuildBeamPools(true, this.beamPools);
@@ -4915,6 +5045,29 @@ export class StageEngine {
       this.runControlTick(now, true);
     };
     this.rafId = requestAnimationFrame(animate);
+  }
+
+  private advancePreviewCamera(dt: number, time: number) {
+    if (!this.webXrLease && this.orbitAuto) {
+      // Small rooms orbit inside their walls and under the ceiling.
+      const room = this.room;
+      const radius = room ? Math.max(3, room.halfWidth - 1.2) : 29;
+      const angle = time * 0.16;
+      this.camera.position.x = Math.sin(angle) * radius;
+      this.camera.position.z = Math.cos(angle) * radius * 0.72 + 12;
+      this.camera.position.y = room
+        ? room.ceilingY * 0.6 + Math.sin(time * 0.28) * room.ceilingY * 0.15
+        : 7.5 + Math.sin(time * 0.28) * 3.4;
+      this.controls.target.lerp(this.cameraTargetLook, dt * 3);
+    } else if (!this.webXrLease && this.cameraLerpActive) {
+      this.camera.position.lerp(this.cameraTargetPos, Math.min(1, dt * 4.5));
+      this.controls.target.lerp(this.cameraTargetLook, Math.min(1, dt * 4.5));
+      if (this.camera.position.distanceTo(this.cameraTargetPos) < 0.08) {
+        this.cameraLerpActive = false;
+        this.detailedHumans.invalidate();
+      }
+    }
+    if (!this.webXrLease) this.controls.update();
   }
 
   private updateScene(dt: number, audio: AudioMetrics, audioDt = dt) {
@@ -5922,9 +6075,13 @@ export class StageEngine {
     cf.stageWidth = this.currentRig?.stageWidth ?? 22;
     cf.stageDepth = this.currentRig?.stageDepth ?? 11;
 
+    this.advancePreviewCamera(dt, t);
+
     const prof = this.profiler;
     const crowdStart = prof ? performance.now() : 0;
     if (this.crowdBatches.length > 0) {
+      if (this.renderTier === 'high') this.detailedHumans.evaluate(performance.now(), this.camera.position);
+      const detailed = this.detailedHumans.hasPromotions();
       const standingBounceAmp = this.crowdPoseFrozenForTest ? 0 :
         (s.audioReactive && audio.playing ? 0.06 + audio.bass * 0.16 : 0.045) * (0.5 + previewMaster * 0.5);
       const swayAmp = this.crowdPoseFrozenForTest ? 0 : 0.05;
@@ -5932,42 +6089,29 @@ export class StageEngine {
       for (const batch of this.crowdBatches) {
         for (let i = 0; i < batch.transforms.length; i++) {
           const c = batch.transforms[i];
+          if (detailed && this.detailedHumans.isPromoted(c.placementId)) {
+            batch.mesh.setMatrixAt(i, this.suppressedCrowdMatrix);
+            continue;
+          }
           const seated = c.pose ? c.pose === 'seated' : this.crowdSeated;
           const bounceAmp = standingBounceAmp * (seated ? 0.12 : 1);
           const hop = Math.abs(Math.sin(t * bounceFreq * 0.5 + c.phase)) * bounceAmp;
           const sway = Math.sin(t * 2.2 + c.phase) * swayAmp;
-          setCrowdObjectMatrix(this.crowdDummy, c, hop, sway);
-          batch.mesh.setMatrixAt(i, this.crowdDummy.matrix);
+          setCrowdObjectMatrix(this.crowdTransform, c, hop, sway);
+          batch.mesh.setMatrixAt(i, this.crowdTransform.matrix);
         }
         batch.mesh.instanceMatrix.needsUpdate = true;
         if (prof) prof.curUploadBytes += (batch.mesh.instanceMatrix.array as Float32Array).byteLength;
       }
     }
+    if (this.detailedHumans.hasPromotions()) {
+      this.detailedHumans.animate(t, this.crowdPoseFrozenForTest || this.prefersReducedMotion || this.renderSettings.reducedEffects);
+      this.detailedCrowdLighting.updateFromScene(this.movingFixtures, cf);
+    }
     if (this.crowdLighting.isActive()) {
       this.crowdLighting.updateFromScene(this.movingFixtures, cf);
     }
     if (prof) prof.curCrowdMs = performance.now() - crowdStart;
-
-    // 9. Camera Smooth Transitions & Arena Drone Orbit (updated before particle upload so depth sort matches this frame's view)
-    if (!this.webXrLease && this.orbitAuto) {
-      // Small rooms orbit inside their walls and under the ceiling.
-      const room = this.room;
-      const radius = room ? Math.max(3, room.halfWidth - 1.2) : 29;
-      const angle = t * 0.16;
-      this.camera.position.x = Math.sin(angle) * radius;
-      this.camera.position.z = Math.cos(angle) * radius * 0.72 + 12;
-      this.camera.position.y = room
-        ? room.ceilingY * 0.6 + Math.sin(t * 0.28) * room.ceilingY * 0.15
-        : 7.5 + Math.sin(t * 0.28) * 3.4;
-      this.controls.target.lerp(this.cameraTargetLook, dt * 3);
-    } else if (!this.webXrLease && this.cameraLerpActive) {
-      this.camera.position.lerp(this.cameraTargetPos, Math.min(1, dt * 4.5));
-      this.controls.target.lerp(this.cameraTargetLook, Math.min(1, dt * 4.5));
-      if (this.camera.position.distanceTo(this.cameraTargetPos) < 0.08) {
-        this.cameraLerpActive = false;
-      }
-    }
-    if (!this.webXrLease) this.controls.update();
 
     // 10. Smoke Machines, Haze, & CO2 Cryo Cannons
     // Emergency blackout suppresses CO2, smoke, and haze after all modulation and bumps (preserving programmed levels underneath).
@@ -6122,7 +6266,9 @@ export class StageEngine {
     this.activeIldaClip = null;
     this.batcher?.dispose();
     this.neonFrame?.dispose();
+    this.detailedHumans?.clearVenue();
     this.crowdLighting?.dispose();
+    this.detailedCrowdLighting?.dispose();
     this.releaseGroup(this.rigGroup);
     this.laserShapeGeometries.forEach(geometry => geometry.dispose());
     this.laserShapeGeometries.clear();

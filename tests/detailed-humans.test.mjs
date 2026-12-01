@@ -1,0 +1,534 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as THREE from 'three';
+import { createServer } from 'vite';
+import {
+  humanAssetUrl, humanMipBytes, humanRandom, humanSuppression, parseHumanAsset, readHumanRenderer, selectDetailedHumans,
+} from '../src/data/detailedCrowdModels.ts';
+import { humanSha256, inspectHumanGlb } from '../src/data/detailedHumanGlb.ts';
+import { humanFixture } from './fixtures/detailed-human-glb.mjs';
+
+const compiler = await createServer({
+  configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => compiler.close());
+const { validateDecodedHuman, DetailedHumans } = await compiler.ssrLoadModule('/src/engine/detailedHumans.ts');
+
+const asset = (lod, options = {}) => ({
+  id: `one-relaxed-${lod}`, characterId: 'one', poseId: 'relaxed', lod, license: 'CC0-1.0',
+  file: `one-relaxed-${lod}.glb`, sha256: '0'.repeat(64), byteLength: 1000,
+  triangles: lod === 'near' ? 2000 : 600, vertices: 1200, materialCount: 1, primitiveCount: 1,
+  alphaMode: 'OPAQUE', baseColorSize: [1024, 1024], normalSize: null,
+  aabb: { min: [-0.25, 0, -0.1], max: [0.25, 1.75, 0.15] }, maxXzRadiusM: 0.3, ...options,
+});
+const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+const { buildVenueArchitecture, createSharedMaterials } = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts');
+
+const near = asset('near');
+const far = asset('far');
+const ready = new Map([near, far].map(asset => [asset.id, { state: 'ready', asset }]));
+const person = (id, x, z, options = {}) => ({
+  id, x, y: 0, z, proceduralRadius: 0.3, seated: false, human: true, standing: true, phone: false, ...options,
+});
+const clearance = { minX: -60, maxX: 60, minZ: -60, maxZ: 60, ceiling: 4, exclusions: [] };
+const select = (candidates, overrides = {}) => selectDetailedHumans({
+  candidates, camera: { x: 0, y: 1, z: 0 }, current: new Map(), variants: ['one-relaxed'],
+  versions: ready, manifest: 'ready', seed: 21, clearance, suppression: null, ...overrides,
+});
+
+test('detailed humans require high tier hardware outside XR and resolve to the bundled origin', () => {
+  assert.equal(humanSuppression('high', 'ANGLE (Apple M4)', false), null);
+  for (const renderer of ['SwiftShader', 'llvmpipe', 'Microsoft Basic Render', '']) {
+    assert.equal(humanSuppression('high', renderer, false), 'tier');
+  }
+  assert.equal(humanSuppression('low', 'hw', true), 'tier');
+  assert.equal(humanSuppression('high', 'hw', true), 'xr');
+  assert.equal(humanSuppression('high', 'SwiftShader', false, true), null);
+  assert.equal(humanSuppression('high', 'SwiftShader', true, true), 'xr');
+  assert.equal(humanSuppression('low', 'SwiftShader', false, true), 'tier');
+  assert.equal(humanAssetUrl('/', 'http://localhost:5173/?probe', far.file), `http://localhost:5173/models/humans/${far.file}`);
+  assert.equal(humanAssetUrl('/stageforge/', 'https://example.invalid/stageforge/?probe', far.file),
+    `https://example.invalid/stageforge/models/humans/${far.file}`);
+  assert.equal(humanAssetUrl('./', 'stageforge://app/?probe', far.file), `stageforge://app/models/humans/${far.file}`);
+  for (const filename of ['../a.glb', 'https://example.invalid/a.glb', 'a.glb?x=1', 'a.glb#x', '%2e%2e.glb']) {
+    assert.throws(() => humanAssetUrl('/', 'https://example.invalid/', filename));
+  }
+  assert.throws(() => humanAssetUrl('https://other.invalid/', 'https://example.invalid/', far.file));
+  assert.throws(() => humanAssetUrl('stageforge://other/', 'stageforge://app/', far.file));
+  assert.equal(humanMipBytes(1024, 1024), 5_592_404);
+  assert.equal(humanMipBytes(1, 4), 28);
+});
+
+test('renderer information falls back to the standard renderer after absent, empty or restricted debug data', () => {
+  const gl = {
+    RENDERER: 1,
+    getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 2 }),
+    getParameter: key => key === 1 ? 'Apple GPU' : 'SwiftShader',
+  };
+  assert.equal(humanSuppression('high', readHumanRenderer(gl), false), 'tier');
+  for (const getExtension of [() => null, () => { throw new Error('restricted'); }]) {
+    assert.equal(humanSuppression('high', readHumanRenderer({ ...gl, getExtension }), false), null);
+  }
+  for (const unmasked of [null, '  ', new Error('restricted')]) {
+    assert.equal(readHumanRenderer({ ...gl, getParameter(key) {
+      if (key === 1) return 'WebKit WebGL';
+      if (unmasked instanceof Error) throw unmasked;
+      return unmasked;
+    } }), 'WebKit WebGL');
+  }
+  assert.equal(humanAssetUrl('/stageforge', 'https://example.invalid/stageforge/', 'manifest.json'),
+    'https://example.invalid/stageforge/models/humans/manifest.json');
+});
+
+test('selection deterministically assigns variants, scale and yaw, and uses three-dimensional LOD hysteresis', () => {
+  const people = [person('first', 0, 18), person('second', 0, 22), person('third', 0, 30)];
+  const first = select(people);
+  assert.deepEqual([...first.promotions.values()].map(item => item.asset.lod), ['near', 'far', 'far']);
+  for (const [id, promotion] of first.promotions) {
+    assert.equal(promotion.scale, 0.96 + 0.08 * humanRandom(21, 'scale', id));
+    assert.equal(promotion.yaw, 0.28 * (humanRandom(21, 'yaw', id) - 0.5));
+    assert.notEqual(humanRandom(21, 'variant', id), humanRandom(21, 'yaw', id));
+  }
+  assert.deepEqual(select(people.slice().reverse()).promotions, first.promotions);
+  assert.equal(select([person('first', 0, 21.99)], { current: first.promotions }).promotions.get('first').asset.lod, 'near');
+  assert.equal(select([person('first', 0, 22)], { current: first.promotions }).promotions.get('first').asset.lod, 'far');
+  assert.equal(select([people[0]], { camera: { x: 0, y: 5, z: 0 } }).promotions.get('first').asset.lod, 'far');
+  const secondFar = asset('far', { characterId: 'two', id: 'two-relaxed-far', file: 'two-relaxed-far.glb' });
+  const mixed = select([person('first', 0, 26)], {
+    variants: ['one-relaxed', 'two-relaxed'], versions: new Map([...ready, [secondFar.id, { state: 'ready', asset: secondFar }]]),
+  });
+  assert.equal(mixed.promotions.get('first').asset.id,
+    humanRandom(21, 'variant', 'first') < 0.5 ? far.id : secondFar.id);
+});
+
+test('selection spends capacity on people before near detail and skips ranked clearance and budget failures', () => {
+  const people = [person('b', 2, 7), person('a', -2, 7), person('c', 0, 21)];
+  const farOnly = select(people, { triangleLimit: 1800 });
+  assert.equal(farOnly.promotions.size, 3);
+  assert.equal(farOnly.draws, 1);
+  assert.deepEqual(farOnly.batches, { [far.id]: 3 });
+  const onlyOne = select(people, { triangleLimit: 600 });
+  assert.deepEqual([...onlyOne.promotions.keys()], ['a']);
+  assert.deepEqual(onlyOne.fallback, { budget: 2 });
+  const incumbent = select(people, { current: new Map([['b', onlyOne.promotions.get('a')]]), triangleLimit: 600 });
+  assert.deepEqual([...incumbent.promotions.keys()], ['b']);
+  const skipped = select(people, {
+    clearance: { ...clearance, exclusions: [{ minX: -2.5, maxX: -1.5, minZ: 6.5, maxZ: 7.5 }] },
+    triangleLimit: 600,
+  });
+  assert.deepEqual([...skipped.promotions.keys()], ['b']);
+  assert.deepEqual(skipped.fallback, { clearance: 1, budget: 1 });
+  const noFar = new Map(ready).set(far.id, { state: 'missing', asset: null });
+  const distantVariant = asset('far', { characterId: 'two', id: 'two-relaxed-far', file: 'two-relaxed-far.glb' });
+  const map = new Map(noFar).set(distantVariant.id, { state: 'ready', asset: distantVariant });
+  const idFor = (part, key) => Array.from({ length: 20 }, (_, index) => part + index)
+    .find(id => Math.floor(humanRandom(21, 'variant', id) * 2) === key);
+  const nearId = idFor('near', 0);
+  const farId = idFor('far', 1);
+  const candidates = [person(nearId, 0, 3), person(farId, 0, 25)];
+  const options = { variants: ['one-relaxed', 'two-relaxed'], versions: map, triangleLimit: 2000 };
+  for (const state of ['missing', 'invalid', 'loading']) {
+    map.set(far.id, { state, asset: null });
+    const laterFits = select(candidates, options);
+    assert.deepEqual([...laterFits.promotions.keys()], [farId]);
+    assert.deepEqual(laterFits.fallback, { budget: 1 });
+  }
+  for (const [state, reason] of [['loading', 'loading'], ['invalid', 'asset-invalid']]) {
+    map.set(far.id, { state: 'missing', asset: null });
+    map.set(near.id, { state, asset: near });
+    assert.deepEqual(select(candidates, { ...options, triangleLimit: 10_000 }).fallback, { [reason]: 1 });
+  }
+});
+
+test('texture selection budgets unique mip chains, including resident atlases without occupants', () => {
+  const versions = new Map([
+    [far.id, { state: 'ready', asset: far, atlasKey: 'shared' }],
+    [near.id, { state: 'ready', asset: near, atlasKey: 'near-only' }],
+  ]);
+  const candidates = [person('near', 0, 4), person('far', 0, 26)];
+  const bytes = humanMipBytes(1024, 1024);
+  const shared = select(candidates, { versions, textureLimit: bytes });
+  assert.deepEqual([...shared.promotions.values()].map(({ asset }) => asset.lod), ['far', 'far']);
+  assert.deepEqual([...shared.atlasKeys], ['shared']);
+  const resident = select(candidates, { versions, textureLimit: bytes, residentAtlases: new Set(['unused']) });
+  assert.deepEqual(resident.fallback, { budget: 2 });
+  assert.equal(resident.promotions.size, 0);
+  versions.set(near.id, { state: 'ready', asset: near, atlasKey: 'shared' });
+  assert.equal(select(candidates, { versions, textureLimit: bytes }).promotions.get('near').asset.lod, 'near');
+});
+
+test('fallbacks cover every occupant in precedence order and use clearance against non-promoted occupants', () => {
+  const candidates = [
+    person('seat', 2, 1, { seated: true, human: false, phone: true }),
+    person('robot', 5, 1, { human: false, phone: true }),
+    person('phone', 8, 1, { phone: true, standing: false }),
+    person('pose', 11, 1, { standing: false }),
+    person('blocked', 5.4, 1),
+    person('eligible', 14, 1),
+  ];
+  assert.deepEqual(select(candidates, { suppression: 'tier' }).fallback, { tier: candidates.length });
+  assert.deepEqual(select(candidates, { suppression: 'xr' }).fallback, { xr: candidates.length });
+  const initial = { seated: 1, nonhuman: 1, phone: 1, pose: 1 };
+  assert.deepEqual(select(candidates, { manifest: 'missing' }).fallback, { ...initial, 'asset-missing': 2 });
+  assert.deepEqual(select(candidates, { manifest: 'invalid' }).fallback, { ...initial, 'asset-invalid': 2 });
+  assert.deepEqual(select(candidates, { manifest: 'loading' }).fallback, { ...initial, clearance: 1, loading: 1 });
+  assert.deepEqual(select(candidates, { triangleLimit: 0 }).fallback, { ...initial, clearance: 1, budget: 1 });
+  assert.deepEqual(select(candidates).fallback, { ...initial, clearance: 1 });
+  assert.equal(select([person('float', 0, 2, { y: 0.05 })]).fallback.clearance, 1);
+  assert.equal(select([person('ceiling', 0, 2)], { clearance: { ...clearance, ceiling: 1.5 } }).fallback.clearance, 1);
+});
+
+test('manifest and GLB validation reject untrusted resources, geometry and measurements', async () => {
+  const { bytes, measured } = humanFixture();
+  const sha256 = await humanSha256(bytes);
+  const entry = asset('far', { ...measured, sha256 });
+  assert.deepEqual(parseHumanAsset(entry), entry);
+  assert.ok(inspectHumanGlb(bytes, entry).imageBytes.length);
+  for (const patch of [
+    { license: 'CC-BY-4.0' }, { sha256: 'wrong' }, { file: '../wrong.glb' }, { baseColorSize: [2048, 1024] },
+    { byteLength: 5e6 }, { vertices: 0 }, { aabb: { min: [0, -0.5, 0], max: [1, 2, 1] } },
+  ]) assert.equal(parseHumanAsset({ ...entry, ...patch }), null);
+  for (const mutation of [
+    json => { json.images[0].uri = 'https://example.invalid/a.png'; },
+    json => { json.buffers[0].uri = 'outside.bin'; },
+    json => { json.extensionsUsed = ['KHR_draco_mesh_compression']; },
+    json => { json.meshes[0].primitives.push(json.meshes[0].primitives[0]); },
+    json => { delete json.meshes[0].primitives[0].indices; },
+    json => { json.meshes[0].primitives[0].attributes.COLOR_0 = 1; },
+    json => { json.nodes[0].translation = [0, 1, 0]; },
+    (_json, buffer, png) => { buffer.writeUInt32BE(2048, png + 16); },
+    (_json, buffer) => { buffer.writeUInt16LE(500, 96); },
+  ]) {
+    const bad = humanFixture(mutation);
+    assert.throws(() => inspectHumanGlb(bad.bytes, asset('far', bad.measured)));
+  }
+  const badDigest = Buffer.from(bytes);
+  badDigest[badDigest.length - 1] ^= 1;
+  assert.notEqual(await humanSha256(badDigest), sha256);
+});
+
+test('GLB binary validation rejects malformed headers and truncated chunks', () => {
+  const { bytes, measured } = humanFixture();
+  const changedWord = (offset, word) => {
+    const copy = Buffer.from(bytes);
+    copy.writeUInt32LE(word, offset);
+    return copy;
+  };
+  const chunk = 20 + bytes.readUInt32LE(12);
+  for (const broken of [
+    changedWord(0, 0), changedWord(4, 1), changedWord(12, bytes.length),
+    changedWord(chunk + 4, 0), bytes.subarray(0, chunk + 4), bytes.subarray(0, -1),
+  ]) {
+    assert.throws(() => inspectHumanGlb(broken, asset('far', { ...measured, byteLength: broken.length })),
+      /violates the asset contract/);
+  }
+});
+
+test('decoded human validation rejects null or mis-sized textures and missing indices', () => {
+  const scene = new THREE.Group();
+  const geometry = new THREE.BufferGeometry();
+  const fixture = humanFixture().measured;
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    -0.25, 0, -0.125, 0.25, 0, -0.125, 0, 1.75, 0.125,
+  ], 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(6), 2));
+  geometry.setIndex(Array.from({ length: 900 }, (_, i) => i % 3));
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.86 });
+  const mesh = new THREE.Mesh(geometry, material);
+  scene.add(mesh);
+  const texture = new THREE.Texture({ width: 1024, height: 1024 });
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const entry = asset('far', fixture);
+  assert.throws(() => validateDecodedHuman(scene, entry, texture), /scene or texture/);
+  material.map = texture;
+  assert.equal(validateDecodedHuman(scene, entry, texture), mesh);
+  texture.image = { width: 1024, height: 2 };
+  assert.throws(() => validateDecodedHuman(scene, entry, texture), /scene or texture/);
+  texture.image = { width: 1024, height: 1024 };
+  geometry.setIndex(null);
+  assert.throws(() => validateDecodedHuman(scene, entry, texture), /geometry/);
+});
+
+test('an interrupted manifest generation cannot attach a batch or log a warning', async t => {
+  const controller = new DetailedHumans(() => {}, () => {}, () => {});
+  const group = new THREE.Group();
+  let finish;
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { finish = resolve; }));
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  t.after(() => { delete globalThis.window; });
+  controller.setVenue(group, [{ ...person('first', 0, 3), phase: 0, rotY: 0 }], 0, clearance);
+  controller.setPolicy(true, null);
+  assert.equal(controller.diagnostics().manifest, 'loading');
+  controller.setPolicy(false, null);
+  finish(new Response('bad json'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controller.diagnostics().manifest, 'unrequested');
+  assert.equal(controller.diagnostics().warning, false);
+  assert.equal(group.children.length, 0);
+});
+
+test('loader rejects a digest mismatch, renders other versions, and owns their decoded resources', async t => {
+  const { bytes, measured } = humanFixture();
+  const valid = asset('far', { ...measured, sha256: await humanSha256(bytes) });
+  const broken = asset('near', { byteLength: bytes.length });
+  const bitmaps = [];
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    value: async () => {
+      const bitmap = { width: 1024, height: 1024, closed: 0, close() { this.closed++; } };
+      bitmaps.push(bitmap);
+      return bitmap;
+    },
+    configurable: true,
+  });
+  t.after(() => { delete globalThis.window; delete globalThis.createImageBitmap; });
+  t.mock.method(globalThis, 'fetch', async url => new Response(url.endsWith('manifest.json')
+    ? JSON.stringify({ variants: [valid, broken] })
+    : bytes));
+  const errors = t.mock.method(console, 'error', () => {});
+  const group = new THREE.Group();
+  const controller = new DetailedHumans(() => {}, () => {}, () => {});
+  controller.setVenue(group, [{ ...person('first', 0, 3), phase: 0, rotY: 0 }], 0, clearance);
+  for (let i = 0; i < 5; i++) {
+    controller.setPolicy(true, null);
+    for (let attempt = 0; attempt < 100 && Object.values(controller.diagnostics().versions).filter(
+      status => status === 'ready' || status === 'invalid').length < 2; attempt++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    controller.evaluate(1000, new THREE.Vector3(0, 1, 0));
+    controller.animate(0, true);
+    assert.deepEqual(controller.diagnostics().versions, { [valid.id]: 'ready', [broken.id]: 'invalid' });
+    assert.deepEqual(controller.diagnostics().promotions, [{ id: 'first', variant: valid.id, lod: 'far' }]);
+    assert.equal(controller.diagnostics().textureBytes, humanMipBytes(1024, 1024));
+    assert.equal(group.children.length, 1);
+    const [mesh] = group.children;
+    const resources = [mesh, mesh.geometry, mesh.material, mesh.material.map];
+    const disposals = [0, 0, 0, 0];
+    resources.forEach((resource, index) => resource.addEventListener('dispose', () => disposals[index]++));
+    controller.setPolicy(false, null);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(disposals, [1, 1, 1, 1]);
+    assert.equal(bitmaps[i].closed, 1);
+    assert.equal(group.children.length, 0);
+  }
+  assert.equal(errors.mock.callCount(), 5);
+  assert.equal(bitmaps.length, 5);
+});
+
+test('standby diagnostics classify eligibility and an oversized manifest publishes no partial versions', async t => {
+  const controller = new DetailedHumans(() => {}, () => {}, () => {});
+  const candidates = [
+    person('seated', 2, 4, { seated: true }),
+    person('robot', 4, 4, { human: false }),
+    person('phone', 6, 4, { phone: true }),
+    person('posed', 8, 4, { standing: false }),
+  ].map(candidate => ({ ...candidate, phase: 0, rotY: 0 }));
+  const excluded = { seated: 1, nonhuman: 1, phone: 1, pose: 1 };
+  const group = new THREE.Group();
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  t.after(() => { delete globalThis.window; });
+  let finish;
+  const fetch = t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { finish = resolve; }));
+  const errors = t.mock.method(console, 'error', () => {});
+  controller.setPolicy(true, null);
+  controller.setVenue(group, candidates, 0, clearance);
+  assert.deepEqual(controller.diagnostics().fallback, excluded);
+  assert.equal(fetch.mock.callCount(), 0);
+  controller.clearVenue();
+  const mixed = [...candidates, { ...person('standing', 10, 4), phase: 0, rotY: 0 }];
+  controller.setVenue(group, mixed, 0, clearance);
+  assert.deepEqual(controller.diagnostics().fallback, { ...excluded, loading: 1 });
+  finish(new Response(null, { status: 404 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-missing': 1 });
+  controller.clearVenue();
+  controller.setVenue(group, mixed, 0, clearance);
+  finish(new Response(JSON.stringify({ variants: Array.from({ length: 10 }, (_, index) =>
+    asset('far', { id: `one-p${index}-far`, file: `one-p${index}-far.glb`, poseId: `p${index}`, byteLength: 2_500_000 })) })));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-invalid': 1 });
+  assert.deepEqual(controller.diagnostics().versions, {});
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(errors.mock.callCount(), 2);
+  controller.clearVenue();
+});
+
+test('detailed clearance uses the audience zone and the physical rail or column footprint', () => {
+  const group = new THREE.Group();
+  const front = 5;
+  for (const [venue, placements, expected] of [
+    ['theatre', [person('ahead', 0, front + 1), person('rail', 0, front + 2.1)], ['ahead']],
+    ['arena', [person('wing', 15, front + 1), person('rail', 0, front + 2.4)], ['wing']],
+    ['festival', [person('wing', 15, front + 1), person('rail', 0, front + 2.4)], ['wing']],
+    ['warehouse', [person('wing', 13, front + 1), person('rail', 0, front + 2.4)], ['wing']],
+    ['club', [person('rear', 0, front + 15)], ['rear']],
+  ]) {
+    let result;
+    StageEngine.prototype.bindDetailedVenue.call({
+      crowdBaseTransforms: placements.map(p => ({ ...p, placementId: p.id, pose: 'standing' })),
+      detailedHumans: { setVenue(_group, people, seed, clearance) {
+        result = select(people, { seed, clearance });
+      } },
+    }, group, { venue, stageWidth: 22, stageDepth: front * 2 });
+    assert.deepEqual([...result.promotions.keys()], expected, venue);
+  }
+});
+
+test('legacy scatter placements reach the same detailed admission and preserve phone slots', () => {
+  const rig = { venue: 'arena', stageWidth: 22, stageDepth: 11 };
+  const mats = createSharedMaterials({ tier: 'high' });
+  const venue = buildVenueArchitecture(rig.venue, 0.015, mats, rig.stageWidth, rig.stageDepth);
+  let result;
+  StageEngine.prototype.bindDetailedVenue.call({
+    crowdBaseTransforms: venue.crowdBaseTransforms,
+    detailedHumans: { setVenue(_group, people, seed, clearance) {
+      result = select(people, { seed, clearance });
+    } },
+  }, venue.group, rig);
+  assert.ok(result.promotions.size > 0);
+  assert.ok([...result.promotions.keys()].every(id => /^legacy-\d+$/.test(id)));
+
+  const withPhones = buildVenueArchitecture(rig.venue, 0.025, mats, rig.stageWidth, rig.stageDepth);
+  StageEngine.prototype.bindDetailedVenue.call({
+    crowdBaseTransforms: withPhones.crowdBaseTransforms,
+    detailedHumans: { setVenue(_group, people, seed, clearance) {
+      result = select(people, { seed, clearance });
+    } },
+  }, withPhones.group, rig);
+  assert.equal(result.fallback.phone, withPhones.phonesMesh.count);
+  assert.equal(result.promotions.has('legacy-0'), false);
+  assert.equal(withPhones.phonesMesh.instanceMatrix, withPhones.crowdMesh.instanceMatrix);
+});
+
+test('the last camera preset interpolation invalidates detailed LOD after moving', () => {
+  const observations = [];
+  const engine = {
+    cameraLerpActive: true,
+    camera: { position: new THREE.Vector3(0, 1, 0) },
+    controls: { target: new THREE.Vector3(), update() {} },
+    cameraTargetPos: new THREE.Vector3(0, 1, 25),
+    cameraTargetLook: new THREE.Vector3(),
+    detailedHumans: { invalidate: () => observations.push(engine.camera.position.z) },
+  };
+  StageEngine.prototype.advancePreviewCamera.call(engine, 0.11, 0);
+  assert.equal(engine.cameraLerpActive, true);
+  assert.deepEqual(observations, []);
+  StageEngine.prototype.advancePreviewCamera.call(engine, 1 / 4.5, 0);
+  assert.equal(engine.cameraLerpActive, false);
+  assert.deepEqual(observations, [25]);
+});
+
+test('verify:humans reports missing manifests and incomplete pairs and rejects synthetic GLBs', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'stageforge-human-verifier-'));
+  try {
+    for (const dir of ['scripts', 'src/data', 'assets-src/humans', 'public/models/humans']) {
+      await mkdir(path.join(root, dir), { recursive: true });
+    }
+    for (const file of ['scripts/verify-humans.mjs', 'src/data/detailedCrowdModels.ts',
+      'src/data/detailedHumanGlb.ts', 'assets-src/humans/provenance.json']) {
+      await cp(new URL(`../${file}`, import.meta.url), path.join(root, file));
+    }
+    const verify = message => assert.throws(
+      () => execFileSync(process.execPath, ['scripts/verify-humans.mjs'], { cwd: root, stdio: 'pipe' }),
+      error => error.status === 1 && error.stderr.toString().startsWith('Detailed human GLB assets not built') &&
+        error.stderr.toString().includes(message),
+    );
+    verify('');
+    const dir = path.join(root, 'public/models/humans');
+    const manifest = variants => writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ variants }));
+    await manifest([]);
+    verify('');
+    const incomplete = Array.from({ length: 4 }, (_, index) =>
+      asset('near', { id: `one-p${index}-near`, file: `one-p${index}-near.glb`, poseId: `p${index}` }));
+    await manifest(incomplete);
+    verify('');
+    await manifest([...incomplete, ...incomplete.slice(0, 2).map(near => ({
+      ...near, lod: 'far', id: near.id.replace('near', 'far'), file: near.file.replace('near', 'far'),
+    }))]);
+    verify('');
+    const provenance = JSON.parse(await readFile(path.join(root, 'assets-src/humans/provenance.json'), 'utf8'));
+    const synthetic = [];
+    for (const id of Object.keys(provenance.exports)) {
+      const [characterId, poseId, lod] = id.split('-');
+      const { bytes, measured } = humanFixture(undefined, lod === 'near' ? 1500 : 300);
+      const entry = asset(lod, { ...measured, id, characterId, poseId, file: id + '.glb', sha256: await humanSha256(bytes) });
+      assert.ok(inspectHumanGlb(bytes, entry));
+      synthetic.push(entry);
+      await writeFile(path.join(dir, entry.file), bytes);
+    }
+    await manifest(synthetic);
+    verify('GLB lacks matching MPFB export provenance');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('loader chooses resident atlases by crowd rank even when fetches finish in reverse order', async t => {
+  const entries = [];
+  const models = new Map();
+  const placements = [];
+  for (let variant = 0; variant < 6; variant++) {
+    const id = Array.from({ length: 100 }, (_, index) => `person-${index}`)
+      .find(id => Math.floor(humanRandom(0, 'variant', id) * 6) === variant);
+    placements.push({ ...person(id, 0, 3 + variant * 2), phase: 0, rotY: 0 });
+    for (const lod of ['near', 'far']) {
+      const { bytes, measured } = humanFixture((_json, binary, png) => {
+        binary[png + 30] = 2 * variant + Number(lod === 'near');
+      }, lod === 'near' ? 1500 : 300);
+      const model = asset(lod, {
+        ...measured, id: `one-p${variant}-${lod}`, file: `one-p${variant}-${lod}.glb`,
+        poseId: `p${variant}`, sha256: await humanSha256(bytes),
+      });
+      entries.push(model);
+      models.set(model.file, bytes);
+    }
+  }
+  const group = new THREE.Group();
+  const controller = new DetailedHumans(() => {}, () => {}, () => {}, 11 * humanMipBytes(1024, 1024));
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    value: async () => ({ width: 1024, height: 1024, close() {} }), configurable: true,
+  });
+  t.after(() => { delete globalThis.window; delete globalThis.createImageBitmap; });
+  const errors = t.mock.method(console, 'error', () => {});
+  const responses = new Map();
+  t.mock.method(globalThis, 'fetch', async url => {
+    const file = new URL(url).pathname.split('/').at(-1);
+    if (file === 'manifest.json') return new Response(JSON.stringify({ variants: entries }));
+    return new Promise(resolve => responses.set(file, resolve));
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  for (const order of [entries, entries.slice().reverse()]) {
+    controller.setVenue(group, placements, 0, clearance);
+    controller.setPolicy(true, null);
+    await tick();
+    assert.equal(responses.size, 12);
+    for (const entry of order) {
+      responses.get(entry.file)(new Response(models.get(entry.file)));
+      await tick();
+    }
+    responses.clear();
+    for (let frame = 0; frame < 100; frame++) {
+      controller.evaluate(frame * 250, new THREE.Vector3(0, 1, 0));
+      if (controller.diagnostics().promoted === placements.length &&
+          !Object.values(controller.diagnostics().versions).includes('loading')) break;
+      await tick();
+    }
+    const state = controller.diagnostics();
+    assert.equal(state.promoted, 6);
+    assert.equal(state.draws, 6);
+    assert.equal(state.textureBytes, 11 * humanMipBytes(1024, 1024));
+    assert.equal(state.warning, false);
+    assert.equal(state.versions['one-p5-near'], 'unrequested');
+    assert.deepEqual(state.promotions.map(promotion => promotion.lod), ['near', 'near', 'near', 'near', 'near', 'far']);
+    controller.setPolicy(false, null);
+    controller.clearVenue();
+  }
+  assert.equal(errors.mock.callCount(), 0);
+});
