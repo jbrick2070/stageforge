@@ -64,6 +64,7 @@ describe('Sprint 15: renderSettings & policy', () => {
   it('parses valid settings, rejects hostile input, and resolves bloom/AA/full-rate policies', () => {
     const def = renderSettings.parseRenderSettings(null);
     assert.deepEqual(def, {
+      detailedHumans: true,
       bloom: 'auto',
       aa: 'auto',
       lookOutput: true,
@@ -84,6 +85,7 @@ describe('Sprint 15: renderSettings & policy', () => {
     });
 
     const hostile = renderSettings.parseRenderSettings({
+      detailedHumans: 'yes',
       bloom: 'quarter',
       aa: '__proto__',
       lookOutput: 'yes',
@@ -109,6 +111,7 @@ describe('Sprint 15: renderSettings & policy', () => {
     assert.equal(migrated.videoSrgbDecode, true, 'old default-off decode migrates with promoted lookOutput');
 
     const valid = renderSettings.parseRenderSettings({
+      detailedHumans: false,
       bloom: 'half',
       aa: 'fxaa',
       lookOutput: true,
@@ -128,6 +131,7 @@ describe('Sprint 15: renderSettings & policy', () => {
       webxrAudience: true,
     });
     assert.deepEqual(valid, {
+      detailedHumans: false,
       bloom: 'half',
       aa: 'fxaa',
       lookOutput: true,

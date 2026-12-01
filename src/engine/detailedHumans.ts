@@ -1,0 +1,437 @@
+import * as THREE from 'three';
+import {
+  DETAILED_EVAL_INTERVAL_MS, DETAILED_SWAY_M, MAX_DETAILED_TEXTURE_BYTES, MAX_HUMAN_DIRECTORY_BYTES,
+  humanAssetIdentity, humanAssetUrl, humanMipBytes, humanRandom, parseHumanAsset, selectDetailedHumans,
+  type HumanAsset, type HumanAssetState, type HumanCandidate, type HumanClearance, type HumanPromotion,
+} from '../data/detailedCrowdModels';
+import { humanSha256, inspectHumanGlb } from '../data/detailedHumanGlb';
+
+const MANIFEST_LIMIT = 64 * 1024;
+const ATLAS_BYTES = humanMipBytes(1024, 1024);
+
+export interface DetailedHumanDisplay {
+  suppression: 'tier' | 'xr' | null;
+  warning: boolean;
+}
+
+interface Person extends HumanCandidate {
+  phase: number;
+  rotY: number;
+}
+
+interface Version {
+  asset: HumanAsset | null;
+  state: HumanAssetState;
+  mesh?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  atlas?: Atlas;
+}
+
+interface Atlas {
+  texture: Promise<THREE.Texture>;
+  references: number;
+}
+
+const same = (a: number, b: number) => Math.abs(a - b) <= 1e-5;
+
+export function validateDecodedHuman(scene: THREE.Group, asset: HumanAsset, texture: THREE.Texture) {
+  const mesh = scene.children[0];
+  const image = texture.image as ImageBitmap | null;
+  if (scene.children.length !== 1 || !(mesh instanceof THREE.Mesh) || mesh.children.length ||
+      !(mesh.material instanceof THREE.MeshStandardMaterial) || mesh.material.map !== texture ||
+      !image || image.width !== 1024 || image.height !== 1024 ||
+      texture.colorSpace !== THREE.SRGBColorSpace || mesh.material.transparent ||
+      mesh.material.metalness !== 0 || mesh.material.roughness < 0.82 || mesh.material.roughness > 0.90) {
+    throw new Error('Detailed human GLB decoded to an unsupported scene or texture');
+  }
+  const geometry = mesh.geometry as THREE.BufferGeometry;
+  if (geometry.index?.count !== asset.triangles * 3 || geometry.getAttribute('position')?.count !== asset.vertices ||
+      Object.keys(geometry.attributes).sort().join(' ') !== 'normal position uv') {
+    throw new Error('Detailed human GLB decoded to unsupported geometry');
+  }
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox!;
+  if (!bounds.min.toArray().every((value, axis) => same(value, asset.aabb.min[axis])) ||
+      !bounds.max.toArray().every((value, axis) => same(value, asset.aabb.max[axis]))) {
+    throw new Error('Detailed human decoded bounds differ from the manifest');
+  }
+  return mesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+}
+
+async function readAsset(url: string, limit: number, signal: AbortSignal) {
+  const response = await fetch(url, { signal, redirect: 'error' });
+  if (response.status === 404 || response.status === 410) return null;
+  if (!response.ok || !response.body) throw new Error('Could not read detailed human asset');
+  const bytes = new Uint8Array(limit);
+  const reader = response.body.getReader();
+  let size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return bytes.slice(0, size);
+      if (size + value.length > limit) throw new Error('Detailed human asset exceeds its size limit');
+      bytes.set(value, size);
+      size += value.length;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+export class DetailedHumans {
+  private cycle: AbortController | null = null;
+  private versions = new Map<string, Version>();
+  private atlases = new Map<string, Atlas>();
+  private manifest: HumanAssetState = 'unrequested';
+  private variants: string[] = [];
+  private people: readonly Person[] = [];
+  private group: THREE.Group | null = null;
+  private seed = 0;
+  private clearance: HumanClearance = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, ceiling: 0, exclusions: [] };
+  private suppression: DetailedHumanDisplay['suppression'] = 'tier';
+  private enabled = false;
+  private warning = false;
+  private lastEval = -Infinity;
+  private promotion = new Map<string, HumanPromotion>();
+  private members = new Map<string, Array<{ person: Person; promotion: HumanPromotion }>>();
+  private summary: ReturnType<typeof selectDetailedHumans> | null = null;
+  private matricesFrozen = false;
+  private readonly transform = new THREE.Object3D();
+  private readonly point = new THREE.Vector3();
+
+  constructor(private readonly onDisplay: (state: DetailedHumanDisplay) => void,
+              private readonly unbindLighting: () => void,
+              private readonly rebindLighting: () => void) {}
+
+  public get batches() {
+    return [...this.versions.values()].flatMap(version => version.mesh ? [{ mesh: version.mesh, phonesMesh: null }] : []);
+  }
+
+  public setVenue(group: THREE.Group, people: readonly Person[], seed: number, clearance: HumanClearance) {
+    this.group = group;
+    this.people = people;
+    this.seed = seed;
+    this.clearance = clearance;
+    this.startIfEligible();
+  }
+
+  public setPolicy(enabled: boolean, suppression: DetailedHumanDisplay['suppression']) {
+    if (this.enabled === enabled && this.suppression === suppression) return;
+    this.enabled = enabled;
+    this.suppression = suppression;
+    if (!enabled || suppression) this.resetAssets();
+    this.onDisplay({ warning: this.warning, suppression });
+    this.startIfEligible();
+    this.invalidate();
+  }
+
+  public clearVenue() {
+    this.resetAssets();
+    this.group = null;
+    this.people = [];
+  }
+
+  private resetAssets() {
+    this.cycle?.abort();
+    this.cycle = null;
+    const hadMeshes = this.batches.length > 0;
+    if (hadMeshes) this.unbindLighting();
+    for (const version of this.versions.values()) {
+      const mesh = version.mesh;
+      if (!mesh) continue;
+      mesh.removeFromParent();
+      mesh.dispose();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    this.versions.clear();
+    for (const atlas of this.atlases.values()) this.disposeAtlas(atlas);
+    this.atlases.clear();
+    this.variants = [];
+    this.manifest = 'unrequested';
+    if (this.warning) this.onDisplay({ warning: false, suppression: this.suppression });
+    this.warning = false;
+    this.promotion.clear();
+    this.members.clear();
+    this.summary = null;
+    this.invalidate();
+  }
+
+  public invalidate() {
+    this.lastEval = -Infinity;
+  }
+
+  private startIfEligible() {
+    if (!this.enabled || this.suppression || !this.group || this.cycle ||
+        !this.people.some(person => person.human && person.standing && !person.phone && !person.seated)) return;
+    const cycle = this.cycle = new AbortController();
+    this.manifest = 'loading';
+    this.invalidate();
+    void this.loadManifest(cycle.signal);
+  }
+
+  private url(file: string) {
+    return humanAssetUrl(import.meta.env.BASE_URL, window.location.href, file);
+  }
+
+  private failed(label: string, state: 'missing' | 'invalid') {
+    console.error(`Detailed human asset ${label} is ${state}`);
+    if (!this.warning) {
+      this.warning = true;
+      this.onDisplay({ warning: true, suppression: this.suppression });
+    }
+    this.invalidate();
+  }
+
+  private async loadManifest(signal: AbortSignal) {
+    try {
+      const bytes = await readAsset(this.url('manifest.json'), MANIFEST_LIMIT, signal);
+      if (signal.aborted) return;
+      const document = bytes ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) : null;
+      if (!bytes || (Array.isArray(document?.variants) && !document.variants.length)) {
+        this.manifest = 'missing';
+        this.failed('manifest', 'missing');
+        return;
+      }
+      if (!Array.isArray(document?.variants) || document.variants.length > 12) throw new Error('Invalid human manifest');
+      const variants = new Set<string>();
+      const invalidIds = new Set<string>();
+      let unidentified = false;
+      let total = bytes.length;
+      for (const raw of document.variants) {
+        const identity = humanAssetIdentity(raw);
+        if (!identity) {
+          unidentified = true;
+          continue;
+        }
+        variants.add(identity.key);
+        const asset = parseHumanAsset(raw);
+        if (!asset || this.versions.has(identity.id)) {
+          invalidIds.add(identity.id);
+          this.versions.set(identity.id, { asset: null, state: 'invalid' });
+        } else {
+          total += asset.byteLength;
+          this.versions.set(identity.id, { asset, state: 'unrequested' });
+        }
+      }
+      if (!variants.size || total > MAX_HUMAN_DIRECTORY_BYTES) throw new Error('Invalid human manifest');
+      this.variants = [...variants].sort();
+      this.manifest = 'ready';
+      if (unidentified) this.failed('manifest', 'invalid');
+      const needed = new Map<string, number>();
+      for (const person of this.people) {
+        if (!person.human || !person.standing || person.phone || person.seated) continue;
+        const id = this.variants[Math.floor(humanRandom(this.seed, 'variant', person.id) * this.variants.length)];
+        needed.set(id, (needed.get(id) ?? 0) + 1);
+      }
+      for (const [id, capacity] of needed) {
+        for (const lod of ['near', 'far']) {
+          const key = `${id}-${lod}`;
+          if (!this.versions.has(key)) {
+            this.versions.set(key, { asset: null, state: 'missing' });
+            this.failed(key, 'missing');
+          } else if (invalidIds.has(key)) {
+            this.failed(key, 'invalid');
+          } else {
+            const version = this.versions.get(key)!;
+            if (version.asset) {
+              version.state = 'loading';
+              void this.loadVersion(version, version.asset, capacity, signal);
+            }
+          }
+        }
+      }
+    } catch {
+      if (signal.aborted) return;
+      this.manifest = 'invalid';
+      this.failed('manifest', 'invalid');
+    }
+  }
+
+  private reserveAtlas(key: string, imageBytes: Uint8Array<ArrayBuffer>, signal: AbortSignal) {
+    const old = this.atlases.get(key);
+    if (old) {
+      old.references++;
+      return old;
+    }
+    if ((this.atlases.size + 1) * ATLAS_BYTES > MAX_DETAILED_TEXTURE_BYTES) {
+      throw new Error('Detailed human atlas budget exceeded');
+    }
+    const texture = (async () => {
+      const bitmap = await createImageBitmap(new Blob([imageBytes], { type: 'image/png' }),
+        { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      if (signal.aborted || bitmap.width !== 1024 || bitmap.height !== 1024) {
+        bitmap.close();
+        throw new Error('Invalid detailed human atlas');
+      }
+      const map = new THREE.Texture(bitmap);
+      map.flipY = false;
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.needsUpdate = true;
+      return map;
+    })();
+    const atlas = { texture, references: 1 };
+    this.atlases.set(key, atlas);
+    return atlas;
+  }
+
+  private disposeAtlas(atlas: Atlas) {
+    void atlas.texture.then(texture => {
+      texture.dispose();
+      (texture.image as ImageBitmap).close();
+    }, () => {});
+  }
+
+  private async loadVersion(version: Version, asset: HumanAsset, capacity: number, signal: AbortSignal) {
+    let scene: THREE.Group | undefined;
+    let atlas: Atlas | undefined;
+    let atlasKey: string | undefined;
+    try {
+      const bytes = await readAsset(this.url(asset.file), asset.byteLength, signal);
+      if (signal.aborted) return;
+      if (!bytes) {
+        version.state = 'missing';
+        this.failed(asset.id, 'missing');
+        return;
+      }
+      const hash = await humanSha256(bytes);
+      if (signal.aborted) return;
+      if (hash !== asset.sha256) throw new Error('Detailed human GLB digest mismatch');
+      const { imageBytes } = inspectHumanGlb(bytes, asset);
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+      if (signal.aborted) return;
+      const image = new Uint8Array(imageBytes);
+      atlasKey = await humanSha256(image);
+      if (signal.aborted) return;
+      atlas = this.reserveAtlas(atlasKey, image, signal);
+      const texture = await atlas.texture;
+      if (signal.aborted) return;
+      const loader = new GLTFLoader().register(() => ({ name: 'StageForgeHumanAtlas', loadTexture: () => Promise.resolve(texture) }));
+      scene = (await loader.parseAsync(bytes.buffer, '')).scene;
+      if (signal.aborted) return;
+      const source = validateDecodedHuman(scene, asset, texture);
+      const mesh = new THREE.InstancedMesh(source.geometry, source.material, capacity);
+      mesh.name = `Detailed human ${asset.id}`;
+      mesh.userData.cosmeticLook = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.visible = false;
+      this.group!.add(mesh);
+      version.mesh = mesh;
+      version.atlas = atlas;
+      version.state = 'ready';
+      scene = undefined;
+      this.rebindLighting();
+      this.invalidate();
+    } catch {
+      if (!signal.aborted) {
+        version.state = 'invalid';
+        this.failed(asset.id, 'invalid');
+      }
+    } finally {
+      scene?.traverse(node => {
+        if (node instanceof THREE.Mesh) {
+          node.geometry.dispose();
+          for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.dispose();
+        }
+      });
+      if (!signal.aborted && atlas && atlasKey && version.atlas !== atlas && --atlas.references === 0) {
+        this.atlases.delete(atlasKey);
+        this.disposeAtlas(atlas);
+      }
+    }
+  }
+
+  public evaluate(now: number, camera: THREE.Vector3) {
+    if (!this.enabled || !this.group || now - this.lastEval < DETAILED_EVAL_INTERVAL_MS) return;
+    this.lastEval = now;
+    if (this.suppression) {
+      this.summary = null;
+      return;
+    }
+    this.summary = selectDetailedHumans({
+      camera, candidates: this.people, current: this.promotion, variants: this.variants, versions: this.versions,
+      manifest: this.manifest, seed: this.seed, clearance: this.clearance, suppression: this.suppression,
+    });
+    this.promotion = this.summary.promotions;
+    this.matricesFrozen = false;
+    this.members.clear();
+    for (const person of this.people) {
+      const promotion = this.promotion.get(person.id);
+      if (!promotion) continue;
+      const id = promotion.asset.id;
+      const members = this.members.get(id) ?? [];
+      if (!members.length) this.members.set(id, members);
+      members.push({ person, promotion });
+    }
+    for (const [id, version] of this.versions) {
+      const mesh = version.mesh;
+      if (!mesh) continue;
+      const members = this.members.get(id) ?? [];
+      mesh.count = members.length;
+      mesh.visible = mesh.count > 0;
+      if (!mesh.visible) continue;
+      mesh.boundingBox ??= new THREE.Box3();
+      mesh.boundingBox.makeEmpty();
+      for (const { person, promotion } of members) {
+        const margin = promotion.radius;
+        mesh.boundingBox.expandByPoint(this.point.set(person.x - margin, person.y, person.z - margin));
+        mesh.boundingBox.expandByPoint(this.point.set(
+          person.x + margin, person.y + promotion.scale * promotion.asset.aabb.max[1], person.z + margin));
+      }
+      mesh.boundingSphere ??= new THREE.Sphere();
+      mesh.boundingBox.getBoundingSphere(mesh.boundingSphere);
+    }
+  }
+
+  public hasPromotions() {
+    return this.promotion.size > 0;
+  }
+
+  public isPromoted(id: string | undefined) {
+    return id !== undefined && this.promotion.has(id);
+  }
+
+  public animate(time: number, freeze: boolean) {
+    if (freeze && this.matricesFrozen) return;
+    this.matricesFrozen = freeze;
+    for (const [id, members] of this.members) {
+      const mesh = this.versions.get(id)!.mesh!;
+      members.forEach(({ person, promotion }, index) => {
+        const shift = freeze ? 0 : Math.sin(time * 1.7 + person.phase) * DETAILED_SWAY_M;
+        this.transform.position.set(person.x + shift, person.y, person.z);
+        this.transform.rotation.y = person.rotY + promotion.yaw;
+        this.transform.scale.setScalar(promotion.scale);
+        this.transform.updateMatrix();
+        mesh.setMatrixAt(index, this.transform.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public matricesForTest() {
+    const matrix = new THREE.Matrix4();
+    return [...this.members].flatMap(([id, members]) => {
+      const mesh = this.versions.get(id)!.mesh!;
+      return members.map(({ person }, index) => {
+        mesh.getMatrixAt(index, matrix);
+        return { id: person.id, matrix: matrix.toArray() };
+      });
+    });
+  }
+
+  public diagnostics(occupants = this.people.length) {
+    const fallback = this.enabled && this.suppression && occupants
+      ? { [this.suppression]: occupants }
+      : this.summary?.fallback ?? (this.enabled && this.people.length ? { loading: this.people.length } : {});
+    return {
+      requested: this.enabled, suppression: this.suppression, manifest: this.manifest, warning: this.warning,
+      versions: Object.fromEntries([...this.versions].map(([id, item]) => [id, item.state])),
+      promoted: this.promotion.size, fallback, batches: this.summary?.batches ?? {},
+      promotions: [...this.promotion].map(([id, promotion]) => ({ id, variant: promotion.asset.id, lod: promotion.asset.lod })),
+      triangles: this.summary?.triangles ?? 0, draws: this.summary?.draws ?? 0,
+      textureBytes: this.atlases.size * ATLAS_BYTES,
+    };
+  }
+}

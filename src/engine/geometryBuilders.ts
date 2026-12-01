@@ -1183,6 +1183,7 @@ export interface CrowdBaseTransform {
   phase: number;
   rotY: number;
   placementId?: string;
+  phone?: boolean;
   modelId?: CrowdModelId;
   pose?: CrowdPose;
   pivot?: readonly [number, number, number];
@@ -1612,6 +1613,8 @@ function buildClubRoom(
 /**
  * Venue architecture (Arena / Warehouse / Festival / Theatre / Club) + Instanced Animated Crowd
  */
+export const LEGACY_CROWD_SEED = 249057;
+
 export function buildVenueArchitecture(
   venue: VenueType,
   crowdDensity: number,
@@ -1860,7 +1863,7 @@ export function buildVenueArchitecture(
     footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
     const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
     const footprints = new THREE.InstancedMesh(footprint, shadowMat, maxCrowd);
-    let seed = 249057;
+    let seed = LEGACY_CROWD_SEED;
     const random = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
@@ -1904,7 +1907,11 @@ export function buildVenueArchitecture(
       crowdMesh.setMorphAt(i, dummy);
       crowdMesh.setColorAt(i, new THREE.Color(colors[Math.floor(random() * colors.length)]));
 
-      crowdBaseTransforms.push({ x, y, z, scaleY, phase, rotY });
+      const placementId = `legacy-${i}`;
+      const modelId = 'stageforge-human-v1';
+      const crowdPose = seats ? 'seated' : 'standing';
+      crowdBaseTransforms.push({ x, y, z, scaleY, phase, rotY, placementId, modelId, pose: crowdPose, phone: hasPhone });
+      placementBindings.push({ placementId, modelId, pose: crowdPose, batchIndex: 0, instanceIndex: i, phase });
       dummy.position.set(x, y, z);
       dummy.scale.set(1, scaleY, 1);
       dummy.rotation.set(0, rotY, 0);
@@ -1932,7 +1939,7 @@ export function buildVenueArchitecture(
     }
     crowdBatches.push({
       modelId: 'stageforge-human-v1', modelIds: ['stageforge-human-v1'], packed: false, batchIndex: 0, mesh: crowdMesh, phonesMesh,
-      transforms: crowdBaseTransforms, placementIds: [],
+      transforms: crowdBaseTransforms, placementIds: placementBindings.map(binding => binding.placementId),
     });
   } else if (maxCrowd > 0 && authoredPlacements) {
     resourceAdmission = crowdResourceAdmission(authoredPlacements, crowdTier);
@@ -2017,7 +2024,7 @@ export function buildVenueArchitecture(
         const pose = crowdModel(person.modelId).poses[person.pose];
         const transform: CrowdBaseTransform = {
           x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
-          placementId: person.id, modelId: person.modelId, pose: person.pose,
+          placementId: person.id, modelId: person.modelId, pose: person.pose, phone: person.phone,
           pivot: pose.pivot,
           generatorVersion: authoredGeneratorVersion,
           ...(supportedPeople.has(person) ? { supportedHumanSeat: true as const } : {}),

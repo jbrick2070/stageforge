@@ -248,6 +248,12 @@ test('the current venue builder renders authored placements with the existing fi
   assert.deepEqual(legacyB.crowdBaseTransforms, legacyA.crowdBaseTransforms);
   assert.equal(legacyA.crowdMesh.geometry.index.count / 3, 264);
   assert.equal(legacyA.crowdMesh.geometry.morphAttributes.position.length, 2);
+  const legacyIds = legacyA.crowdBaseTransforms.map(person => person.placementId);
+  assert.deepEqual(legacyIds, legacyA.crowdBaseTransforms.map((_person, i) => `legacy-${i}`));
+  assert.deepEqual(legacyA.placementBindings.map(binding => binding.placementId), legacyIds);
+  assert.deepEqual(legacyA.crowdBaseTransforms.filter(person => person.phone).map(person => person.placementId),
+    legacyIds.slice(0, legacyA.phonesMesh.count));
+  assert.equal(legacyA.phonesMesh.instanceMatrix, legacyA.crowdMesh.instanceMatrix);
 
   const layout = crowd.makeDefaultCrowd(arena);
   layout.zones[0].occupancy = 0.1;
@@ -259,6 +265,8 @@ test('the current venue builder renders authored placements with the existing fi
   const positions = new Set(authored.crowdBaseTransforms.map((item) => `${item.x}:${item.y}:${item.z}`));
   assert.ok(resolved.placements.every((person) => positions.has(`${person.x}:${person.y}:${person.z}`)));
   assert.equal(authored.phonesMesh?.count ?? 0, resolved.placements.filter((person) => person.phone).length);
+  assert.deepEqual(authored.crowdBaseTransforms.filter(person => person.phone).map(person => person.placementId).sort(),
+    resolved.placements.filter(person => person.phone).map(person => person.id).sort());
 
   const mixedLayout = crowd.withCrowdModelMix(crowd.makeDefaultCrowd(arena), 'original-trio');
   mixedLayout.zones[0].occupancy = 0.01;
