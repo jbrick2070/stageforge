@@ -77,9 +77,7 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
   try {
     await page.goto('/?probe');
     // This round-trip targets the legacy v8 audio-map format, before authored walls.
-    await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
-    await page.getByRole('button', { name: /Arena World Tour Rig/ }).click();
-    await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
+    await openLegacyArena(page);
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.fixtureParams)).toBe('function');
 
     // Select Laser Tunnel cue so lasers are enabled (rotation 0.65) and wash/beam have headroom.
@@ -110,6 +108,11 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 
     // Sample fixtureParams(), audioModulation(), dmxSnapshot() and audio playback clock across multiple pulse cycles.
     const samples = await page.evaluate(async () => {
+      const probe = window.stageforgeProbe;
+      const washUnit = probe.patchOccupancy('resolved').units.find(
+        (unit) => unit.groupId === 'f-us-wash' && unit.universe === 1 && unit.effectiveStart === 433 && unit.placed,
+      );
+      if (!washUnit) throw new Error('Expected the Arena upstage wash at universe 1 channel 433');
       const out = [];
       const start = performance.now();
       while (performance.now() - start < 4000 || out.length < 24) {
@@ -121,9 +124,11 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
         const laser = window.stageforgeProbe.fixtureParams('laser');
         const dmx = window.stageforgeProbe.dmxSnapshot();
         const modSnap = window.stageforgeProbe.audioModulation();
+        const washLevel = probe.beamLevels().find((level) => level.unitId === washUnit.unitId);
         out.push({
           tAudio,
           washDimmer: wash.dimmer,
+          appliedWashDimmer: washLevel.appliedDimmer,
           beamDimmer: beam.dimmer,
           beamStrobeGate: beam.strobe.gateOn,
           beamStrobeMode: beam.strobe.mode,
@@ -166,9 +171,9 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
     expect(mean(onSamples.map((s) => s.washDimmer))).toBeGreaterThan(mean(offSamples.map((s) => s.washDimmer)) + 0.06);
     expect(mean(onSamples.map((s) => s.laserRotation))).toBeGreaterThan(mean(offSamples.map((s) => s.laserRotation)) + 0.04);
 
-    // DMX wash dimmer byte agrees with fixtureParams('wash').dimmer on the exact same frames!
+    // The simulated DMX byte tracks the fixture level after the composed flash limiter.
     for (const s of samples.slice(4, Math.min(24, samples.length))) {
-      const expectedByte = Math.round(Math.min(1, s.washDimmer) * 255);
+      const expectedByte = Math.round(s.appliedWashDimmer * 255);
       expect(Math.abs(s.dmxWashDimmerByte - expectedByte)).toBeLessThanOrEqual(1);
     }
 
@@ -240,6 +245,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
     const page = await context.newPage();
 
     await page.goto(`${origin}/?probe`);
+    await openLegacyArena(page);
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.fixtureParams)).toBe('function');
 
     await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();

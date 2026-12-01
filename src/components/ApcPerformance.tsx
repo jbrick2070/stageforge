@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Grid3x3 } from 'lucide-react';
 import { downloadStageFile } from '../data/rigImport';
 import {
   APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcCue, apcFaderValue, apcPadSelected, apcTempoBpm,
-  type ApcAction, type ApcButton, type ApcDeskState, type ApcFader, type ApcRig,
+  type ApcAction, type ApcButton, type ApcDeskState, type ApcDial, type ApcFader, type ApcRig,
 } from '../input/apc40Pack';
 import {
   BLACKOUT_CONTROL_ID, MAX_PRESET_NAME, TEMPO_FINE_CONTROL_ID, controlById, describeBinding, faderControlId, knobControlId,
@@ -19,6 +19,7 @@ const KNOB_BANKS = [
 const LINK_TEXT = {
   off: 'No controller connected', connecting: 'Connecting…',
   apc: 'APC40 mkII connected', controller: 'Controller connected, no lights',
+  'apc-lost': 'APC40 mkII disconnected', 'controller-lost': 'Controller disconnected',
 } as const;
 /** Safari on iPhone and iPad (and some other browsers) have no Web MIDI, so no controller can connect there. */
 const midiSupported = () => typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
@@ -29,25 +30,40 @@ const hasState = (action: ApcAction) => action.kind !== 'command' || action.comm
 function HoldButton({ active, disabled, onDown, onUp, children }: {
   active: boolean; disabled: boolean; onDown: () => void; onUp: () => void; children: ReactNode;
 }) {
+  const held = useRef(false);
+  const onUpRef = useRef(onUp);
+  onUpRef.current = onUp;
+  const release = useRef(() => {
+    if (!held.current) return;
+    held.current = false;
+    onUpRef.current();
+  }).current;
+  useLayoutEffect(() => () => release(), [release]);
+  useLayoutEffect(() => { if (disabled || !active) release(); }, [disabled, active, release]);
+  const start = () => {
+    if (held.current || disabled) return;
+    held.current = true;
+    onDown();
+  };
   return <button type="button" className="transport-btn" aria-pressed={active} disabled={disabled}
     onPointerDown={event => {
       if (event.button !== 0) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      onDown();
+      start();
     }}
-    onPointerUp={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp}
+    onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}
     onKeyDown={event => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) onDown();
+      if (!event.repeat) start();
     }}
     onKeyUp={event => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
-      onUp();
+      release();
     }}
-    onBlur={() => { if (active) onUp(); }}>{children}</button>;
+    onBlur={release}>{children}</button>;
 }
 
 export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available, send, midi, stopped, desk, blackout, spotlight, showName }: {
@@ -69,6 +85,19 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
   blackout: boolean;
   spotlight?: ReactNode;
 }) {
+  const [dragging, setDragging] = useState<ApcDial | null>(null);
+  useEffect(() => { if (!open) setDragging(null); }, [open]);
+  const dragRange = (dial: ApcDial, allowed: boolean): InputHTMLAttributes<HTMLInputElement> => ({
+    disabled: !allowed && dragging !== dial,
+    onPointerDown: event => {
+      if (event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDragging(dial);
+    },
+    onLostPointerCapture: () => setDragging(null),
+    onPointerUp: () => setDragging(null),
+    onPointerCancel: () => setDragging(null),
+  });
   const [input, setInput] = useState('');
   const [output, setOutput] = useState('');
   const [compact, setCompact] = useState(false);
@@ -121,11 +150,14 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
   const needsSecureContext = globalThis.isSecureContext === false;
   const canConnect = !needsSecureContext && midiSupported();
   const unavailable = needsSecureContext ? 'MIDI requires HTTPS' : 'No MIDI in this browser';
+  const lost = midi.link === 'apc-lost' || midi.link === 'controller-lost';
   const link = <div className="apc-link" data-link={midi.link}>
     <span role="status" aria-label="Controller connection">
       {midi.link === 'off' && !canConnect ? unavailable : LINK_TEXT[midi.link]}
     </span>
-    {midi.link === 'off' && canConnect && <button type="button" className="transport-btn" disabled={blocked || midi.requesting}
+    {lost && <small>Select Connect now to bind again.</small>}
+    {!open && midi.connected && <button type="button" className="transport-btn" onClick={midi.disconnect}>Disconnect</button>}
+    {(midi.link === 'off' || lost) && canConnect && <button type="button" className="transport-btn" disabled={blocked || midi.requesting}
       onClick={() => void midi.quickConnect()}>Connect now</button>}
   </div>;
 
@@ -133,7 +165,7 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
     <aside className="apc-performance" data-compact={compact} data-mapping={mapping} aria-label={`APC40 mkII ${showName} performance`}>
       <div className="apc-bar">
         <button type="button" className="transport-btn apc-toggle" onClick={toggle} aria-expanded={open}>
-          {open ? 'Close APC40 desk' : <><Grid3x3 size={14} aria-hidden="true" /><span className="apc-toggle-label">APC40 performance</span></>}
+          {open ? 'Hide desk' : <><Grid3x3 size={14} aria-hidden="true" /><span className="apc-toggle-label">Show desk</span></>}
         </button>
         {!open && (canConnect || midi.link !== 'off') && link}
       </div>
@@ -207,7 +239,8 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
             return <label key={fader}>
               <span>{label}</span>
               <input type="range" min="0" max="1" step="0.01" value={value} aria-label={label}
-                disabled={!allowed} onChange={event => send({ kind: 'fader', fader, value: Number(event.target.value) })} />
+                {...dragRange(fader, allowed)}
+                onChange={event => send({ kind: 'fader', fader, value: Number(event.target.value) })} />
               {pick(faderControlId(fader), label)}
               <span>{allowed ? Math.round(value * 100) + '%' : 'Unavailable'}</span>
             </label>;
@@ -232,7 +265,7 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
                 return <label key={knob}>
                   <span>{label}</span>
                   <input type="range" min="0" max="1" step="0.01" value={value} aria-label={label}
-                    disabled={!allowed} onChange={event => send({ kind: 'fader', fader: knob, value: Number(event.target.value) })} />
+                    {...dragRange(knob, allowed)} onChange={event => send({ kind: 'fader', fader: knob, value: Number(event.target.value) })} />
                   {pick(knobControlId(knob), label)}
                   <span>{!allowed ? 'Unavailable' : knob === 'tempo' ? apcTempoBpm(value) + ' BPM' : Math.round(value * 100) + '%'}</span>
                 </label>;
@@ -244,7 +277,7 @@ export function ApcPerformance({ open, toggle, look, rig, cues, cueId, available
         {spotlight}
         <details className="apc-midi">
           <summary>MIDI controller connection</summary>
-          <p role="status">{midi.status}</p>
+          {!lost && <p role="status">{midi.status}</p>}
           <p>Built for the Akai APC40 mkII, which also gets pad lights. Any other MIDI controller can be tried: it connects
             without lights. Make a controller preset below to teach the desk your own pads, buttons and faders.</p>
           {needsSecureContext && <p>Web MIDI requires a secure connection. Open StageForge over HTTPS to connect a controller in a browser that supports Web MIDI.</p>}

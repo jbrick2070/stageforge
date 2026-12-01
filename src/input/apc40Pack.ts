@@ -428,7 +428,7 @@ export function apcPadSelected(action: ApcPatch, state: ShowState, cueId: string
 }
 
 /** What the desk knows beyond the look itself: which heads the pads address, what is held, whether music plays. */
-export type ApcDeskState = { cueId: string | null; heads: ApcHeads; held: ReadonlySet<ApcHoldId>; playing: boolean; hasMotorizedPods: boolean };
+export type ApcDeskState = { cueId: string | null; heads: ApcHeads; held: ReadonlySet<ApcHoldId>; playing: boolean; hasMotorizedPods: boolean; dark: boolean };
 
 /** Whether a button shows as on: on screen, and as its light on the controller. */
 export function apcButtonLit(action: ApcAction, state: ShowState, desk: ApcDeskState): boolean {
@@ -438,52 +438,88 @@ export function apcButtonLit(action: ApcAction, state: ShowState, desk: ApcDeskS
     case 'heads': return desk.heads === action.heads;
     case 'command':
       return action.command === 'play' ? desk.playing : action.command === 'autoLd' ? state.autoDirector
-        : action.command === 'clear' && apcDark(state);
+        : action.command === 'clear' && desk.dark;
     case 'fader': case 'stop': case 'blackout': return false;
     default: return apcPadSelected(action, state, desk.cueId, desk.heads);
   }
 }
 
-/** Every level is at zero: nothing on stage is lit by the desk. */
-export const apcDark = (state: ShowState) => state.beamIntensity === 0 && state.washIntensity === 0 &&
-  state.laser.intensity === 0 && state.led.brightness === 0 && state.atmo.hazeLevel === 0;
+/** Every usable level is at zero. */
+export const apcDark = (state: ShowState, rig: ApcRig, usable: (fader: ApcFader) => boolean) =>
+  APC_LEVELS.every(fader => !usable(fader) || apcFaderValue(state, fader, rig) === 0);
 
 /**
  * Clear to dark: every level the desk can reach goes to zero, with the blinders, strobe and smoke.
  * Nothing is remembered. Colours, looks and positions stay as they are, ready for the levels to come up.
  */
 export function apcClearLook(state: ShowState, usable: (fader: ApcFader) => boolean): ShowState {
-  const levels = APC_LEVELS.filter(usable).reduce<ShowState>((look, fader) => applyApcLook(look, { kind: 'fader', fader, value: 0 }), state);
-  const next = { ...levels, blinderLevel: 0, strobeRate: 0, atmo: { ...levels.atmo, smokeOutput: 0 } };
-  return usable('laser') ? { ...next, laser: { ...next.laser, strobe: 0 } } : next;
+  return apcClearDials(usable).reduce<ShowState>((look, fader) =>
+    applyApcLook(look, { kind: 'fader', fader, value: 0 }), state);
 }
+
+/** The controls zeroed by Clear that can bring the stage back up. */
+export const apcClearDials = (usable: (fader: ApcFader) => boolean): readonly ApcDial[] => [
+  ...APC_LEVELS.filter(fader => usable(fader)), 'blinder', 'strobeRate', 'smoke', ...(usable('laser') ? ['laserStrobe' as const] : []),
+];
 
 /** The light value an APC40 mkII button takes: 1 is on (yellow on an A/B button), 2 is that button's orange. */
 export const apcLampValue = (button: ApcButton, lit: boolean) => !lit ? 0 : button.lamp === 'orange' ? 2 : 1;
 
-/**
- * What holding a button changes in the look, and how to put it back on release. Putting back only
- * touches what the hold itself set and nothing has moved since, so a cue or a fader used meanwhile wins.
- * Effect bumps (blinders, strobe and so on) are not part of the look and return null.
- */
-export function apcHoldEffect(id: ApcHoldId, state: ShowState, rig: ApcRig, usable: (fader: ApcFader) => boolean):
+/** Level holds share the original level until the last overlapping hold ends. */
+export class ApcLevelHolds {
+  private readonly levels = new Map<ApcDial, { base: number; applied: number; holds: Map<ApcHoldId, number> }>();
+
+  clear() { this.levels.clear(); }
+
+  commit(fader: ApcFader) { this.levels.delete(fader); }
+
+  lastingValue(state: ShowState, fader: ApcDial, rig: ApcRig) {
+    const value = apcFaderValue(state, fader, rig);
+    const level = this.levels.get(fader);
+    return level && value === level.applied ? level.base : value;
+  }
+
+  start(id: ApcHoldId, state: ShowState, rig: ApcRig, usable: (fader: ApcFader) => boolean): ShowState | null {
+    const [type, target] = id.split(':');
+    const faders = type === 'flash' ? [target as ApcFader]
+      : type === 'solo' ? APC_LEVELS.filter(fader => fader !== target) : id === 'all' ? APC_LEVELS.filter(fader =>
+        (fader !== 'laser' || state.laser.enabled) && (fader !== 'wall' || state.led.enabled)) : null;
+    if (!faders) return null;
+    const value = type === 'solo' ? 0 : 1;
+    for (const fader of faders.filter(usable)) {
+      const current = apcFaderValue(state, fader, rig);
+      const previous = this.levels.get(fader);
+      const level = previous && current === previous.applied
+        ? previous : { base: current, applied: current, holds: new Map<ApcHoldId, number>() };
+      level.holds.set(id, value);
+      level.applied = value;
+      this.levels.set(fader, level);
+      if (current !== value) state = applyApcLook(state, { kind: 'fader', fader, value }, { rig });
+    }
+    return state;
+  }
+
+  end(id: ApcHoldId, state: ShowState, rig: ApcRig): ShowState {
+    for (const [fader, level] of this.levels) {
+      if (!level.holds.delete(id)) continue;
+      const remaining = [...level.holds.values()].at(-1);
+      if (apcFaderValue(state, fader, rig) !== level.applied) {
+        this.levels.delete(fader);
+        continue;
+      }
+      if (remaining === undefined) this.levels.delete(fader);
+      const value = remaining ?? level.base;
+      if (value !== level.applied) state = applyApcLook(state, { kind: 'fader', fader, value }, { rig });
+      level.applied = value;
+    }
+    return state;
+  }
+}
+
+/** Restore movement and prism on release if the operator has left the held setting in place. */
+export function apcHoldEffect(id: ApcHoldId, state: ShowState):
   { apply: (state: ShowState) => ShowState; undo: (state: ShowState) => ShowState } | null {
-  const set = (look: ShowState, fader: ApcFader, value: number) => applyApcLook(look, { kind: 'fader', fader, value }, { rig });
-  /** Take these faders to one value, and afterwards return each one that is still there to where it was. */
-  const park = (faders: readonly ApcFader[], value: number) => {
-    const before = faders.filter(usable).map(fader => [fader, apcFaderValue(state, fader, rig)] as const).filter(([, level]) => level !== value);
-    return {
-      apply: (look: ShowState) => before.reduce((next, [fader]) => set(next, fader, value), look),
-      undo: (look: ShowState) => before.reduce((next, [fader, level]) =>
-        apcFaderValue(next, fader, rig) === value ? set(next, fader, level) : next, look),
-    };
-  };
-  const [type, target] = id.split(':') as [string, string | undefined];
-  if (type === 'bump') return null;
-  if (type === 'flash') return park([target as ApcFader], 1);
-  if (type === 'solo') return park(APC_LEVELS.filter(fader => fader !== target), 0);
-  if (id === 'all') return park(APC_LEVELS.filter(fader =>
-    (fader !== 'laser' || state.laser.enabled) && (fader !== 'wall' || state.led.enabled)), 1);
+  if (id !== 'prism' && id !== 'movement') return null;
   if (id === 'prism') {
     return state.goboPrism ? { apply: look => look, undo: look => look }
       : { apply: look => ({ ...look, goboPrism: true }), undo: look => look.goboPrism ? { ...look, goboPrism: false } : look };

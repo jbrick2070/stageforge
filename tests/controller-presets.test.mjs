@@ -159,3 +159,32 @@ test('presets are kept on the device, and damaged or surplus entries are dropped
   assert.match(id, /^preset-[a-z0-9]{8}$/);
   assert.notEqual(id, 'preset-a');
 });
+
+test('a taught absolute tempo knob stays latched through rounded desk echoes', async t => {
+  const { ApcMidiSession } = await compiler.ssrLoadModule('/src/input/apc40Midi.ts');
+  const { apcTempoBpm } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
+  const input = Object.assign(new EventTarget(), { state: 'connected', connection: 'open' });
+  const preset = assignBinding(makePreset('tempo-test', 'Absolute tempo'), 'knob:tempo',
+    { kind: 'control', number: 40, channel: 0 });
+  let software = 64 / 127;
+  const sent = [];
+  const session = new ApcMidiSession({
+    current: () => true, read: () => software, status: () => {},
+    send(action) {
+      sent.push(action.value);
+      software = (apcTempoBpm(action.value) - 70) / 110;
+      return true;
+    },
+  });
+  t.after(() => session.disconnect());
+  session.setDecoder(compilePreset(preset));
+  session.connect(input, null, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  // The first move is within pickup distance. Later moves must stay latched as BPM rounds.
+  for (const position of [65, 95, 115]) {
+    const event = new Event('midimessage');
+    Object.defineProperty(event, 'data', { value: Uint8Array.of(0xb0, 40, position) });
+    input.dispatchEvent(event);
+  }
+  assert.deepEqual(sent, [65 / 127, 95 / 127, 115 / 127]);
+});

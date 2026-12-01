@@ -355,7 +355,16 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
     expect(enabled.onProbe.stats.calls - enabled.offProbe.stats.calls).toBeLessThanOrEqual(1);
     expect(enabled.combinedBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
     expect(enabled.onProbe.fullRateStrobePreview).toBe(false);
-    expect(enabled.onProbe.previewFlashLimiting).toBe(true);
+    // Step the preview clock so software rendering and CPU throttling cannot skip flash edges.
+    const limited = await page.evaluate(() => {
+      const probe = window.stageforgeProbe;
+      probe.patchShowState({ laser: { strobe: 1 } });
+      for (let frame = 0; frame < 60; frame++) {
+        if (probe.stepAndReadLuminance(10).previewFlashLimiting) return true;
+      }
+      return false;
+    });
+    expect(limited).toBe(true);
 
     await page.getByRole('button', { name: 'Display and safety settings' }).click();
     const checkbox = page.getByTestId('render-ilda-scan-energy-checkbox');

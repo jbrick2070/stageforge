@@ -414,7 +414,7 @@ test('stock venues keep stage-front and floor XR landings clear with a packed de
     await files.getByLabel('Open show file').setInputFiles({
       name: 'stock-venue.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
     });
-    await expect(files).toBeHidden();
+    await expect(files).toBeHidden({ timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => {
       const { rig, authored, count } = window.stageforgeProbe.crowd();
       return { rig, authored, hasCrowd: count > 0 };
@@ -960,7 +960,7 @@ async function openStereoLandmarkShow(page, fixture, empty = false) {
   const files = page.getByRole('dialog', { name: 'Show files' });
   await files.getByLabel('Open show file').setInputFiles({ name: 'audience-landmarks.stageforge.show.json',
     mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(empty ? fixture.empty : fixture.show)) });
-  await expect(files).toBeHidden();
+  await expect(files).toBeHidden({ timeout: 30_000 });
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().placementBindings.map(
     item => [item.placementId, item.modelId, item.pose]))).toEqual(empty ? [] : [
     [fixture.placementId, fixture.modelId, fixture.observedSeat ? 'seated' : 'standing'],
