@@ -140,11 +140,12 @@ test('Sprint 15: graphics probe, output controls (bloom/FXAA/MSAA), zero-bloom p
   expect(zeroParity.callsFull).toBe(zeroParity.callsOff);
   expect(zeroParity.maxLsb).toBeLessThanOrEqual(1);
 
-  // Restore defaults & verify monotonic dimmer ramp + saturated RGB emitter region (static manual aim, >334 ms apart).
+  // Restore defaults and verify monotonic luminance with a steady look.
   await page.evaluate(() => {
     window.stageforgeProbe.setRenderSettings({ aa: 'auto', bloom: 'auto' });
     window.stageforgeProbe.patchShowState({
       bloomStrength: 0.38,
+      audioReactive: false,
       primaryColor: '#ff0000',
       accentColor: '#0000ff',
       blackout: false,
@@ -153,16 +154,20 @@ test('Sprint 15: graphics probe, output controls (bloom/FXAA/MSAA), zero-bloom p
       manualTilt: 0.4,
       beamIntensity: 1,
       washIntensity: 1,
-      led: { enabled: true, brightness: 1, visualMode: 'cybergrid', speed: 0 },
+      // Cybergrid animates even at zero speed. The custom wall without media is a static gradient.
+      led: { enabled: true, brightness: 1, visualMode: 'custom', customMediaUrl: null, customMediaType: null },
+      masterDimmer: 0.25,
     });
   });
   const ramp = await page.evaluate(() => {
     const sample = (masterDimmer) => {
       window.stageforgeProbe.patchShowState({ masterDimmer });
-      // Advance 400 ms (> 334 ms flash refractory) in two bounded steps so the preview governor admits each steady level.
+      // Advance 400 ms (> 380 ms preview flash refractory) in two bounded steps so the preview governor admits each steady level.
       window.stageforgeProbe.stepAndReadLuminance(200);
       return window.stageforgeProbe.stepAndReadLuminance(200).grid.whole;
     };
+    // Settle the change from the preceding cue before sampling the first level.
+    for (let i = 0; i < 4; i++) window.stageforgeProbe.stepAndReadLuminance(200);
     return { low: sample(0.25), mid: sample(0.55), high: sample(1.0) };
   });
   expect(ramp.high.y).toBeGreaterThan(ramp.mid.y);

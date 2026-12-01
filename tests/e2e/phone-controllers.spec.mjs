@@ -6,7 +6,7 @@ async function open(page) {
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.rig)).toBe('function');
   // Phones open on a bare stage with Play demo and Show desk; the controllers live on the desk.
-  const showDesk = button(page, 'Show desk');
+  const showDesk = page.getByTitle('Show desk (H)', { exact: true });
   if (await showDesk.isVisible()) await showDesk.click();
 }
 
@@ -35,7 +35,7 @@ test.describe('on a phone', () => {
 
   test('controller chips stay small until a controller connects, and the desk still offers Connect now', async ({ page }) => {
     await open(page);
-    const toggle = button(page, 'APC40 performance');
+    const toggle = button(page, 'Show desk');
     await expect(toggle).toBeVisible();
     // On screen the button is a small pads icon; its full name stays for screen readers.
     expect(await visuallyGone(toggle.locator('.apc-toggle-label'))).toBe(true);
@@ -64,25 +64,42 @@ test.describe('on a phone', () => {
         id: 'test-midi', name: 'Test MIDI Controller', state: 'connected',
         open: async () => {}, close: async () => {},
       });
-      navigator.requestMIDIAccess = async () => Object.assign(new EventTarget(), {
+      const access = Object.assign(new EventTarget(), {
         inputs: new Map([[input.id, input]]), outputs: new Map(), sysexEnabled: false,
       });
+      navigator.requestMIDIAccess = async () => access;
+      window.unplugTestController = () => {
+        input.state = 'disconnected';
+        access.dispatchEvent(new Event('statechange'));
+      };
       navigator.getGamepads = () => [{
         id: 'Test Gamepad', index: 0, connected: true, mapping: 'standard', buttons: [], axes: [],
       }];
     });
     await open(page);
-    const toggle = button(page, 'APC40 performance');
+    const toggle = button(page, 'Show desk');
     await toggle.click();
     await button(page, 'Connect now').click();
     await expect(page.locator('.apc-desk .apc-link')).toHaveAttribute('data-link', 'controller');
-    await button(page, 'Close APC40 desk').click();
+    await button(page, 'Hide desk').click();
     const guide = page.getByLabel('Xbox controller guide', { exact: true });
     await expect(guide).toHaveAttribute('data-connected', 'true');
     await expect(guide.getByText('Controller', { exact: true })).toBeVisible();
     await button(page, 'Play demo').click();
     const midiChip = page.locator('.apc-bar .apc-link[data-link="controller"]');
     await expectProgressClear(page, toggle, midiChip, guide);
+    await page.evaluate(() => window.unplugTestController());
+    const status = page.getByRole('status', { name: 'Controller connection' });
+    await expect(status).toBeVisible();
+    await expect(status).toHaveText('Controller disconnected');
+    await expect(page.getByText('Select Connect now to bind again.')).toBeVisible();
+    const lostChip = page.locator('.apc-bar .apc-link[data-link="controller-lost"]');
+    await expectProgressClear(page, toggle, lostChip, guide);
+    const chip = await lostChip.boundingBox();
+    const gamepad = await guide.boundingBox();
+    expect(chip.x + chip.width).toBeLessThanOrEqual(gamepad.x);
+    await button(page, 'Connect now').click();
+    await expect(status).toBeHidden();
   });
 });
 
@@ -90,10 +107,10 @@ test('a browser without Web MIDI says so instead of offering a Connect now that 
   await page.addInitScript(() => { delete Navigator.prototype.requestMIDIAccess; });
   await open(page);
   // Closed, the desk shows only its button: there is nothing to connect.
-  await expect(button(page, 'APC40 performance')).toBeVisible();
+  await expect(button(page, 'Show desk')).toBeVisible();
   await expect(page.getByRole('status', { name: 'Controller connection' })).toBeHidden();
 
-  await button(page, 'APC40 performance').click();
+  await button(page, 'Show desk').click();
   const desk = page.locator('.apc-desk');
   await expect(desk.getByRole('status', { name: 'Controller connection' })).toHaveText('No MIDI in this browser');
   await expect(button(desk, 'Connect now')).toHaveCount(0);
@@ -106,7 +123,7 @@ test('a desktop browser with Web MIDI keeps the connection chip in view', async 
   await open(page);
   await expect(page.getByRole('status', { name: 'Controller connection' })).toHaveText('No controller connected');
   await expect(button(page, 'Connect now')).toBeVisible();
-  expect(await visuallyGone(button(page, 'APC40 performance').locator('.apc-toggle-label'))).toBe(false);
+  expect(await visuallyGone(button(page, 'Show desk').locator('.apc-toggle-label'))).toBe(false);
 });
 
 test.describe('on a landscape phone wider than 820px', () => {
@@ -114,7 +131,7 @@ test.describe('on a landscape phone wider than 820px', () => {
 
   test('controller chips stay compact and clear of demo progress', async ({ page }) => {
     await open(page);
-    const toggle = button(page, 'APC40 performance');
+    const toggle = button(page, 'Show desk');
     const guide = page.getByLabel('Xbox controller guide', { exact: true });
     expect(await visuallyGone(toggle.locator('.apc-toggle-label'))).toBe(true);
     expect(await visuallyGone(guide.locator('span'))).toBe(true);
@@ -142,7 +159,7 @@ test('an insecure page explains the HTTPS requirement for Web MIDI', async ({ pa
     delete Navigator.prototype.requestMIDIAccess;
   });
   await open(page);
-  await button(page, 'APC40 performance').click();
+  await button(page, 'Show desk').click();
   const desk = page.locator('.apc-desk');
   await expect(desk.getByRole('status', { name: 'Controller connection' })).toHaveText('MIDI requires HTTPS');
   await expect(button(desk, 'Connect now')).toHaveCount(0);

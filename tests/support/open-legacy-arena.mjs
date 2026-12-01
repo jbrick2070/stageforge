@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 
 export async function openLegacyArena(page) {
-  const showDesk = page.getByRole('button', { name: 'Show desk', exact: true });
+  const showDesk = page.getByTitle('Show desk (H)', { exact: true });
   const rigBuilder = page.getByRole('button', { name: 'Rig builder', exact: true });
   await expect(showDesk.or(rigBuilder)).toBeVisible({ timeout: 30_000 });
   if (await showDesk.isVisible()) await showDesk.click();

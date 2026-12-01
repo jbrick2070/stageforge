@@ -2716,6 +2716,7 @@ export class StageEngine {
   public beamLevelsForTest() {
     return this.movingFixtures.map((fx) => ({
       unitId: fx.unitId,
+      appliedDimmer: fx.appliedDimmer,
       squareLaw: fx.squareLawPreviewDimmer,
       preview: fx.lastPreviewIntensity,
       aerial: Number(fx.beamMat.uniforms.uIntensity.value),
