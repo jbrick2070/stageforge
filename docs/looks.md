@@ -55,6 +55,8 @@ $env:STAGEFORGE_UPDATE_LOOK_REFS='1'
 npx playwright test tests/e2e/sprint23-look-output.spec.mjs -g "restrained bloom" --workers=1
 ```
 
+The capture writes WebP files to the test’s `looks` directory under `test-results`. Copy approved panels into `docs/looks` to refresh the published references.
+
 The three WebP files total 76,644 bytes, below the 600 KB documentation allowance.
 
 ## Promoted neon architectural framing
@@ -94,8 +96,10 @@ Regenerate the three panels without changing the normal read-only gate:
 
 ```powershell
 $env:STAGEFORGE_UPDATE_LOOK_REFS='1'
-npx playwright test tests/e2e/sprint23-neon-frame.spec.mjs --workers=1
+npx playwright test tests/e2e/sprint23-neon-frame.spec.mjs -g "neon architecture visuals" --workers=1
 ```
+
+Review the captured panels under `test-results` before copying them into `docs/looks`.
 
 The B panels total 67,976 bytes; all six Sprint 23 panels total 144,620 bytes, below the 600 KB allowance.
 
@@ -172,8 +176,10 @@ Regenerate the three panels without changing the ordinary read-only gate:
 
 ```powershell
 $env:STAGEFORGE_UPDATE_LOOK_REFS='1'
-npx playwright test tests/e2e/sprint23-wet-deck.spec.mjs --workers=1
+npx playwright test tests/e2e/sprint23-wet-deck.spec.mjs -g "wet deck composition" --workers=1
 ```
+
+Review the captured panels under `test-results` before copying them into `docs/looks`.
 
 The C panels total `63,652 B`; all nine A–C panels total `208,272 B`, below the `600 KB` allowance. In the focused
 promotion run, changed/strong/mean-delta fractions were FOH `31.25% / 0.021% / 0.01126`, deck-close
@@ -242,8 +248,10 @@ Regenerate the three panels without changing the ordinary read-only gate:
 
 ```powershell
 $env:STAGEFORGE_UPDATE_LOOK_REFS='1'
-npx playwright test tests/e2e/sprint23-atmosphere.spec.mjs --workers=1
+npx playwright test tests/e2e/sprint23-atmosphere.spec.mjs -g "coloured depth visuals" --workers=1
 ```
+
+Review the captured panels under `test-results` before copying them into `docs/looks`.
 
 The D panels total `78,226 B`; all twelve A–D panels total `286,498 B`, below `600 KB`. Localized
 changed/strong/mean-delta fractions were FOH `70.204% / 0.046% / 0.03188`, deck-close

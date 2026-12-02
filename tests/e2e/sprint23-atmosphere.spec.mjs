@@ -129,7 +129,7 @@ function mvrFingerprint(bytes) {
   return Object.fromEntries(Object.entries(archive).sort(([a], [b]) => a.localeCompare(b)).map(([name, data]) => [name, sha256(data)]));
 }
 
-test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety and warmed budgets', async ({ page }) => {
+test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety', async ({ page }, testInfo) => {
   test.setTimeout(540_000);
   const views = [
     { name: 'foh', pos: [0, 6.2, 24.5], target: [0, 5.0, -0.6], region: [0.14, 0.14, 0.86, 0.88] },
@@ -165,7 +165,7 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety a
     expect(result.clippedFraction).toBeLessThan(0.15);
   }
   if (process.env.STAGEFORGE_UPDATE_LOOK_REFS === '1') {
-    const dir = join(process.cwd(), 'docs', 'looks'); await mkdir(dir, { recursive: true });
+    const dir = testInfo.outputPath('looks'); await mkdir(dir, { recursive: true });
     for (const result of visual) await writeFile(join(dir, `sprint23-d-${result.name}-before-after.webp`), Buffer.from(result.dataUrl.split(',')[1], 'base64'));
   }
 
@@ -251,28 +251,48 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety a
   console.log('[SPRINT23D_FINAL_BLOOM_SAFETY]', JSON.stringify(safety));
   expect(safety.edges).toBeLessThanOrEqual(1); expect(safety.maxRolling).toBeLessThanOrEqual(1); expect(safety.maxAffected).toBeLessThan(0.55); expect(safety.maxRedAffected).toBeLessThan(0.55);
 
-  const measurePairs = async (pairs, warmupFrames, sampleFrames) => {
-    const out = [];
-    for (let i = 0; i < pairs; i++) for (const enabled of (i % 2 === 0 ? [false, true] : [true, false])) {
-      await page.evaluate((lookAtmosphere) => window.stageforgeProbe.setRenderSettings({ lookAtmosphere, trueColour: false, reducedEffects: false }), enabled);
-      await waitFrames(page, 3);
-      const report = await page.evaluate((x) => window.stageforgeProbe.measureFrames(x), { warmupFrames, sampleFrames, gpu: true });
-      out.push({ enabled, report, probe: await page.evaluate(() => window.stageforgeProbe.graphicsProbe()) });
-    }
-    return out;
-  };
-  const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
-  const summarize = (pairs) => ({ offP50: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50), onP50: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50), offP95: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p95), onP95: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p95), offP99: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p99), onP99: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p99), gpuOffP50: pairs.filter((x) => !x.enabled).map((x) => x.report.gpuMs.p50), gpuOnP50: pairs.filter((x) => x.enabled).map((x) => x.report.gpuMs.p50) });
+});
 
-  await page.setViewportSize({ width: 1280, height: 720 }); const laptopPairs = await measurePairs(5, 12, 48), laptop = summarize(laptopPairs);
-  laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3)); laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
-  const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  await loadMode(page, true, 390, 844); const phonePairs = await measurePairs(5, 10, 40), phone = summarize(phonePairs);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3)); phone.debugRenderer = phonePairs[0].probe.debugRenderer;
-  console.log('[SPRINT23D_BUDGET]', JSON.stringify({ laptop, phone, measurementResolutionMs: 0.1 }));
-  expect(laptop.deltaP50).toBeLessThanOrEqual(0.10); expect(phone.deltaP50).toBeLessThanOrEqual(0.20);
+test('Sprint 23D: atmosphere draw, memory and low-tier budgets', async ({ page }) => {
+  await loadMode(page, true);
+  const laptopPairs = await measurePairs(page, 1, 0, 0);
+  await loadMode(page, true, 390, 844);
+  const phonePairs = await measurePairs(page, 1, 0, 0);
   expect(laptopPairs.find((x) => x.enabled).probe.stats.calls).toBe(laptopPairs.find((x) => !x.enabled).probe.stats.calls);
   expect(laptopPairs.find((x) => x.enabled).probe.resources.atmosphereExtraGpuBytes).toBe(0);
   expect(phonePairs.find((x) => x.enabled).probe.tier).toBe('low'); expect(phonePairs.find((x) => x.enabled).probe.atmosphere.active).toBe(false);
   expect(phonePairs.find((x) => x.enabled).probe.atmosphere.suppressedReason).toBe('reduced-effects');
+});
+
+const measurePairs = async (page, pairs, warmupFrames, sampleFrames) => {
+  const out = [];
+  for (let i = 0; i < pairs; i++) for (const enabled of (i % 2 === 0 ? [false, true] : [true, false])) {
+    await page.evaluate((lookAtmosphere) => window.stageforgeProbe.setRenderSettings({ lookAtmosphere, trueColour: false, reducedEffects: false }), enabled);
+    await waitFrames(page, 3);
+    const report = sampleFrames ? await page.evaluate((x) => window.stageforgeProbe.measureFrames(x), { warmupFrames, sampleFrames, gpu: true }) : undefined;
+    out.push({ enabled, report, probe: await page.evaluate(() => window.stageforgeProbe.graphicsProbe()) });
+  }
+  return out;
+};
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const summarize = (pairs) => ({ offP50: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50), onP50: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50), offP95: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p95), onP95: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p95), offP99: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p99), onP99: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p99), gpuOffP50: pairs.filter((x) => !x.enabled).map((x) => x.report.gpuMs.p50), gpuOnP50: pairs.filter((x) => x.enabled).map((x) => x.report.gpuMs.p50) });
+
+test('Sprint 23D: atmosphere desktop and phone CPU p50 budgets @serial-perf', async ({ page }) => {
+  test.setTimeout(480_000);
+  await loadMode(page, true);
+  await page.evaluate(() => {
+    const p = window.stageforgeProbe;
+    p.patchShowState({ movingGroups: {
+      beam: { primaryColor: '#0000ff', accentColor: '#0000ff', colorSplitMode: 'solid' },
+      wash: { primaryColor: '#0000ff', accentColor: '#0000ff', colorSplitMode: 'solid' },
+    } });
+  });
+  await settleAtmosphere(page);
+  const laptopPairs = await measurePairs(page, 5, 12, 48), laptop = summarize(laptopPairs);
+  laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3)); laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
+  const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await loadMode(page, true, 390, 844); const phonePairs = await measurePairs(page, 5, 10, 40), phone = summarize(phonePairs);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3)); phone.debugRenderer = phonePairs[0].probe.debugRenderer;
+  console.log('[SPRINT23D_BUDGET]', JSON.stringify({ laptop, phone, measurementResolutionMs: 0.1 }));
+  expect(laptop.deltaP50).toBeLessThanOrEqual(0.10); expect(phone.deltaP50).toBeLessThanOrEqual(0.20);
 });

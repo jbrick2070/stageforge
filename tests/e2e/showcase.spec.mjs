@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { Color } from 'three';
 import { installApcMidiMock } from '../support/apc40-midi.mjs';
 import { expect, test } from '@playwright/test';
@@ -28,11 +28,11 @@ async function settleStageSide(page) {
   }, { timeout: 15_000 }).toBeLessThan(0.2);
 }
 
-async function shot(page, name) {
-  await page.screenshot({ path: `test-results/showcase/${name}.png` });
+async function shot(page, testInfo, name) {
+  await page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
 }
 
-test('Signal Tower plays all stage systems through 90 seconds after the build-up', async ({ page }) => {
+test('Signal Tower plays all stage systems through 90 seconds after the build-up', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await page.goto('/?probe');
   await expect.poll(() => read(page, 'rig')).toMatchObject({ name: 'Signal Tower Broadcast Rig' });
@@ -42,8 +42,7 @@ test('Signal Tower plays all stage systems through 90 seconds after the build-up
   expect((await read(page, 'screens')).map(screen => screen.id)).toHaveLength(7);
   const ready = page.locator('.showcase-ready');
   await expect(ready).toHaveText('Signal Tower is ready. Select Play demo to start.');
-  await mkdir('test-results/showcase', { recursive: true });
-  await shot(page, '01-before-play');
+  await shot(page, testInfo, '01-before-play');
   await play(page);
   await expect(ready).toBeHidden();
   await seek(page, 0.4);
@@ -51,7 +50,7 @@ test('Signal Tower plays all stage systems through 90 seconds after the build-up
   await seek(page, 24);
   await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('high');
   await expect.poll(async () => (await read(page, 'trussPositions')).find(pod => pod.id === 'pod-halo').y).toBeGreaterThan(13);
-  await shot(page, '02-build-up');
+  await shot(page, testInfo, '02-build-up');
   const roof = await read(page, 'trussPositions');
 
   await seek(page, buildEnd + 0.05);
@@ -84,22 +83,21 @@ test('Signal Tower plays all stage systems through 90 seconds after the build-up
   await expect.poll(async () => (await read(page, 'screens'))
     .filter(screen => screen.id.startsWith('wall-cube'))
     .every(screen => screen.mode === 2 && screen.audio.slice(0, 3).some(band => band > 0))).toBe(true);
-  await shot(page, '03-build-plus-15s');
+  await shot(page, testInfo, '03-build-plus-15s');
 
   await seek(page, buildEnd + 45);
   await settleStageSide(page);
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
-  await shot(page, '04-build-plus-45s');
+  await shot(page, testInfo, '04-build-plus-45s');
   await seek(page, buildEnd + 90);
   await settleStageSide(page);
   await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('breathe');
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(5);
-  await shot(page, '05-build-plus-90s');
+  await shot(page, testInfo, '05-build-plus-90s');
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('the desk and controllers make visible changes while the demo keeps playing', async ({ page }) => {
-  await page.addInitScript(installApcMidiMock);
+test('the desk makes visible changes while the demo keeps playing', async ({ page }) => {
   await page.goto('/?probe');
   await button(page, 'Motors & FX').click();
   await button(page, 'High Roof').click();
@@ -201,6 +199,16 @@ test('the desk and controllers make visible changes while the demo keeps playing
   await seek(page, buildEnd + 48);
   expect(await read(page, 'camera')).toBe('front_row');
 
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
+  await expect(button(page, 'Pause')).toBeVisible();
+  expect(await read(page, 'dmxLive')).toBe(false);
+});
+
+test('the APC desk and MIDI controller change beam colors while the demo keeps playing', async ({ page }) => {
+  await page.addInitScript(installApcMidiMock);
+  await page.goto('/?probe');
+  await play(page);
+  await seek(page, buildEnd + 48);
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
   const oldRgb = (await read(page, 'beamAxes'))[0].rgb;
   await button(apcDesk(page), 'Show desk').click();
@@ -645,29 +653,36 @@ test('the desk controls a repositioned primary wall with inherited dimensions', 
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(3);
 });
 
-test('Signal Tower stays within the render budget with the full screen stack and lasers active', async ({ page }, testInfo) => {
+async function openFullScreenStack(page) {
   await page.goto('/?probe');
   await play(page);
   await seek(page, buildEnd + 8);
   await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(7);
   await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
+}
+
+test('Signal Tower stays within the render budget with the full screen stack and lasers active', async ({ page }) => {
+  await openFullScreenStack(page);
   const stats = await read(page, 'renderStats');
   expect(stats.tier).toBe('high');
   expect(stats.calls).toBeGreaterThan(0);
   expect(stats.calls).toBeLessThanOrEqual(270);
   expect(stats.triangles).toBeLessThanOrEqual(760_000);
-  // Run the FPS check on a production build on real hardware (PW_PRODUCTION=1 PW_HARDWARE=1).
-  if (process.env.PW_HARDWARE === '1') {
-    await page.waitForTimeout(2000);
-    const timing = await page.evaluate(async () => {
-      const frames = [];
-      for (let i = 0; i <= 120; i++) frames.push(await new Promise(resolve => requestAnimationFrame(resolve)));
-      const intervals = frames.slice(1).map((time, i) => time - frames[i]).sort((a, b) => a - b);
-      return { fps: 120e3 / (frames.at(-1) - frames[0]), p95Ms: intervals[113] };
-    });
-    await testInfo.attach('Signal Tower frame timing', { body: JSON.stringify({ ...stats, ...timing }), contentType: 'application/json' });
-    // A 60 Hz display commonly reports about 59.94 fps.
-    expect(timing.fps).toBeGreaterThanOrEqual(59);
-    expect(timing.p95Ms).toBeLessThanOrEqual(18);
-  }
+});
+
+test('Signal Tower full screen stack and lasers meet the hardware FPS budget @serial-perf', async ({ page }, testInfo) => {
+  test.skip(process.env.PW_HARDWARE !== '1', 'FPS budget requires a hardware GPU.');
+  await openFullScreenStack(page);
+  const stats = await read(page, 'renderStats');
+  await page.waitForTimeout(2000);
+  const timing = await page.evaluate(async () => {
+    const frames = [];
+    for (let i = 0; i <= 120; i++) frames.push(await new Promise(resolve => requestAnimationFrame(resolve)));
+    const intervals = frames.slice(1).map((time, i) => time - frames[i]).sort((a, b) => a - b);
+    return { fps: 120e3 / (frames.at(-1) - frames[0]), p95Ms: intervals[113] };
+  });
+  await testInfo.attach('Signal Tower frame timing', { body: JSON.stringify({ ...stats, ...timing }), contentType: 'application/json' });
+  // A 60 Hz display commonly reports about 59.94 fps.
+  expect(timing.fps).toBeGreaterThanOrEqual(59);
+  expect(timing.p95Ms).toBeLessThanOrEqual(18);
 });

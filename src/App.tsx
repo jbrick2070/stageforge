@@ -3670,6 +3670,8 @@ export const App: React.FC = () => {
   const openVerifiedViewerPayload = async (source: File | string | Uint8Array, request: number, startEpoch: number) => {
     // Parse and verify purely in memory before entering viewer mode or touching the desk.
     const parsed = await parseViewerSource(source);
+    // Have the viewer controls ready when the editor unmounts.
+    await PitchViewer.preload();
     if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current) return;
 
     if (!viewerModeRef.current) {
@@ -5207,7 +5209,6 @@ export const App: React.FC = () => {
         }}
         onSelectCamera={handleCamera}
         onToggleRigDrawer={() => {
-          previewRig();
           if (window.matchMedia('(max-width: 779px)').matches) {
             setDmxDrawerOpen(false);
             setShowControlOpen(false);
@@ -5487,6 +5488,7 @@ export const App: React.FC = () => {
             shopStock={shopStock}
             onChangeShopStock={updateShopStock}
             onOpenInventory={() => setCostModalOpen(true)}
+            onOpen={previewRig}
             onClose={() => setRigDrawerOpen(false)}
             onDesignStage={() => setDesignerRig(rig)}
             onOpenSavedDesign={savedDesign.status === 'ready' ? () => {

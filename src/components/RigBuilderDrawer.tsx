@@ -63,6 +63,7 @@ interface RigBuilderDrawerProps {
   shopStock?: ShopStockState;
   onChangeShopStock?: (next: ShopStockState) => void;
   onOpenInventory?: () => void;
+  onOpen?: () => void;
   onClose: () => void;
   onChangeRig: (next: RigConfig, replacing?: boolean) => void;
   onChangeStage: (next?: NativeStage) => void;
@@ -227,6 +228,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   shopStock = DEFAULT_SHOP_STATE,
   onChangeShopStock,
   onOpenInventory,
+  onOpen,
   onClose,
   onChangeRig,
   onChangeStage,
@@ -240,6 +242,11 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   const [patchError, setPatchError] = useState('');
   const [importError, setImportError] = useState('');
   const [loadAnnouncement, setLoadAnnouncement] = useState('');
+
+  // Keep the stage in standby while the deferred drawer chunk is still loading.
+  useEffect(() => {
+    if (open) onOpen?.();
+  }, [open, onOpen]);
 
   const rigLoads = useMemo(
     () => (open ? evaluateRigLoads(rig, stage) : null),

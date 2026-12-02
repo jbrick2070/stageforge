@@ -1,5 +1,5 @@
 // Focus points keep a designed look on its target while the stage is re-hung or re-blocked.
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser-source-test.mjs';
 
 const ON_TARGET = 0.15; // metres between a beam's axis and its focus point
 const BEAM_COUNT = 8;

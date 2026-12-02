@@ -102,7 +102,9 @@ async function frame(page, count = 1, dt = 20) {
     const p = window.stageforgeProbe;
     for (let index = 0; index < count; index++) p.stepAndReadLuminance(dt);
     const lens = p.blinderLensPixels();
-    const output = { legacy: p.dmxSnapshot(), extended: p.simulatedDmxSnapshot(), physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot() };
+    // Extended simulation and serial buffer probes are development-only.
+    const output = { legacy: p.dmxSnapshot(), extended: p.simulatedDmxSnapshot?.(),
+      physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot?.() };
     return { pixels: lens, levels: lens.map(unit => Math.max(...unit.lenses.map(p => p.luminance))), output,
       cue: p.activeCueId(), take: p.takeState().mode, live: p.dmxLive(), showControl: p.showControlActive() };
   }, [count, dt]);
@@ -168,8 +170,7 @@ function roomRehearsal() {
   return show;
 }
 
-test('P4 Art-Net External Levels renders independently while Desk buffers and cue ownership remain separate', async ({ page }, info) => {
-  test.setTimeout(120_000);
+async function cueDeskDuringExternalPreview(page) {
   await mockP3(page);
   const show = p4Rehearsal();
   await freezeAfterFirstFrame(page, show);
@@ -177,7 +178,6 @@ test('P4 Art-Net External Levels renders independently while Desk buffers and cu
   expect(initial.take).toBe('idle');
   expect(initial.pixels.map(unit => unit.address)).toEqual([{ universe: 3, start: 1 }, { universe: 3, start: 2 }]);
   expect(initial.output.physical.u1.slice(0, 3).some(Boolean)).toBe(true);
-  expect(initial.output.serial.u2.slice(0, 3).some(Boolean)).toBe(true);
   await expect(source(page)).toHaveValue('desk');
   await expect(source(page).locator('option[value="external"]')).toBeDisabled();
   const rx = await openInput(page);
@@ -208,7 +208,20 @@ test('P4 Art-Net External Levels renders independently while Desk buffers and cu
   expect(cued.take).toBe('idle');
   expect(cued.showControl).toBe(initial.showControl);
   expect(cued.levels[0] - cued.levels[1]).toBeGreaterThan(contrast);
+  return { show, initial, right, left, cued };
+}
+
+test('P4 Desk serial and extended SIM buffers retain their cue levels in External Levels', async ({ page }) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial and extended SIM snapshots require development probes.');
+  test.setTimeout(120_000);
+  const { initial, cued } = await cueDeskDuringExternalPreview(page);
+  expect(initial.output.serial.u2.slice(0, 3).some(Boolean)).toBe(true);
   expect(cued.output.extended[3].slice(0, 2)).toEqual([255, 255]);
+});
+
+test('P4 Art-Net External Levels renders independently while Desk buffers and cue ownership remain separate', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const { show, initial, right, left, cued } = await cueDeskDuringExternalPreview(page);
   await page.clock.fastForward(3001);
   await expect(sourceStatus(page)).toContainText('stale');
   const expired = await frame(page);

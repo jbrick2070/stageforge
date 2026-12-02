@@ -19,18 +19,28 @@ const frameStats = (page) =>
       }),
   );
 
-test('Measure overlay is off and zero-cost by default, matches live ?probe aim values, toggles 3D and plan safety zones, and stays within 1 ms frame budget', async ({
+async function openArenaRock(page) {
+  await page.goto('/?probe');
+  await openLegacyArena(page);
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureSnapshot)).toBe('function');
+  await playSynthDemo(page);
+  await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+}
+
+async function freezeArenaMovement(page) {
+  await page.evaluate(() => {
+    window.stageforgeProbe.patchShowState({ autoDirector: false, movementMode: 'manual', manualPan: 0, manualTilt: 0.35 });
+  });
+}
+
+test('Measure overlay is off and zero-cost by default, matches live ?probe aim values, toggles 3D and plan safety zones', async ({
   page,
 }) => {
   test.setTimeout(120_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
 
-  await page.goto('/?probe');
-  await openLegacyArena(page);
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureSnapshot)).toBe('function');
-  await playSynthDemo(page);
-  await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await openArenaRock(page);
 
   // 1. Measure is off by default; capture exact off-by-default renderStats.
   await expect(page.getByTestId('measure-overlay-hud')).toHaveCount(0);
@@ -89,21 +99,10 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
   const statsAllZones = await frameStats(page);
   expect(statsAllZones.objects).toBeGreaterThan(statsMeasureOnly.objects);
 
-  // 4. Warmed apples-to-apples CPU frame-time comparison (overlay ON vs OFF) via StageEngine's deterministic frame profiler
-  //    (freezing moving-head sweep phase so ON and OFF measure identical scene geometry without SwiftShader rasterization drift).
-  await page.evaluate(() => {
-    window.stageforgeProbe.patchShowState({ autoDirector: false, movementMode: 'manual', manualPan: 0, manualTilt: 0.35 });
-  });
-  const measureCpuFrameBudget = async () =>
-    page.evaluate(() =>
-      window.stageforgeProbe.measureFrames({ warmupFrames: 10, sampleFrames: 35, gpu: false }),
-    );
-
-  // Measure with rays only ON (typical overlay use) vs completely OFF
+  await freezeArenaMovement(page);
   await page.getByTestId('measure-toggle-audience').uncheck();
   await page.getByTestId('measure-toggle-nohd').uncheck();
   await page.getByTestId('measure-toggle-reach').uncheck();
-  const onPerf = await measureCpuFrameBudget();
 
   // Turn Measure OFF via console toggle -> zero overlay objects remain, renderStats matches off-by-default!
   await page.getByTestId('console-measure-toggle').click();
@@ -113,14 +112,7 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
   expect(offAfter.geometries).toBe(offBefore.geometries);
   expect(Math.abs(offAfter.calls - offBefore.calls)).toBeLessThanOrEqual(2);
 
-  const offPerf = await measureCpuFrameBudget();
-  const cpuDeltaMs = onPerf.cpuTotalMs.p50 - offPerf.cpuTotalMs.p50;
-  console.log(
-    `Measure overlay Arena Rock CPU p50: off=${offPerf.cpuTotalMs.p50.toFixed(2)}ms on=${onPerf.cpuTotalMs.p50.toFixed(2)}ms delta=${cpuDeltaMs.toFixed(2)}ms`,
-  );
-  expect(cpuDeltaMs).toBeLessThan(2);
-
-  // 5. Stage Designer 2D plan safety zone toggles (all off by default, show/hide cleanly).
+  // 4. Stage Designer 2D plan safety zone toggles (all off by default, show/hide cleanly).
   await page.getByRole('button', { name: 'Design stage', exact: true }).click();
   await expect(page.getByTestId('plan-audience-zone')).toHaveCount(0);
   await expect(page.getByTestId('plan-reach-map')).toHaveCount(0);
@@ -134,6 +126,30 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
   await page.keyboard.press('Escape');
 
   expect(errors).toEqual([]);
+});
+
+test('Measure overlay Arena Rock CPU p50 budget @serial-perf', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openArenaRock(page);
+  // Freeze the moving-head sweep so both samples render the same fixture geometry.
+  await freezeArenaMovement(page);
+  const measureCpuFrameBudget = async () =>
+    page.evaluate(() =>
+      window.stageforgeProbe.measureFrames({ warmupFrames: 10, sampleFrames: 35, gpu: false }),
+    );
+
+  await page.getByTestId('console-measure-toggle').click();
+  await expect(page.getByTestId('measure-overlay-hud')).toBeVisible();
+  const onPerf = await measureCpuFrameBudget();
+  await page.getByTestId('console-measure-toggle').click();
+  await expect(page.getByTestId('measure-overlay-hud')).toHaveCount(0);
+
+  const offPerf = await measureCpuFrameBudget();
+  const cpuDeltaMs = onPerf.cpuTotalMs.p50 - offPerf.cpuTotalMs.p50;
+  console.log(
+    `Measure overlay Arena Rock CPU p50: off=${offPerf.cpuTotalMs.p50.toFixed(2)}ms on=${onPerf.cpuTotalMs.p50.toFixed(2)}ms delta=${cpuDeltaMs.toFixed(2)}ms`,
+  );
+  expect(cpuDeltaMs).toBeLessThan(2);
 });
 
 test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale on fixture edit, keeps Advanced collapsed, and prints/exports Commissioning Record', async ({

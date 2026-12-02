@@ -1,7 +1,7 @@
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser-source-test.mjs';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
 async function boot(page, options = {}) {
@@ -391,10 +391,26 @@ test('the Rig Builder closes by pointer with VR ready on Signal Tower', async ({
   await boot(page);
   const enterVr = page.getByTestId('webxr-enter');
   await expect(enterVr).toBeVisible();
-  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  const ready = page.getByText('Signal Tower is ready.', { exact: false });
+  await expect(ready).toBeVisible();
+  const drawerModuleRequested = Promise.withResolvers();
+  const releaseDrawerModule = Promise.withResolvers();
+  await page.route(/\/RigBuilderDrawer(?:\.tsx|-[^/]+\.js)(?:\?|$)/, async route => {
+    drawerModuleRequested.resolve();
+    await releaseDrawerModule.promise;
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+    await drawerModuleRequested.promise;
+    await expect(ready).toBeVisible();
+  } finally {
+    releaseDrawerModule.resolve();
+  }
   const builder = page.getByRole('complementary', { name: 'Rig Builder' });
   await builder.getByRole('button', { name: 'Close Rig Builder', exact: true }).click({ timeout: 5_000 });
   await expect(builder).toBeHidden();
+  await expect(ready).toBeHidden();
   await expect(enterVr).toBeEnabled();
 });
 

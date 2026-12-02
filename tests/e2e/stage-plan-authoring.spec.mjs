@@ -223,12 +223,14 @@ test('undo clears an index selection, and Delete never removes the rig LED wall'
 test('authored crowd drafts cancel, apply, save offline, and stay isolated through Pitch Viewer', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.goto('/?probe');
+  // Keep the viewer round trip small on Signal Tower while exercising all three crowd models.
+  const occupancy = '0.02';
   let designer = await openDesigner(page);
   await designer.getByLabel('Authored crowd').check();
   await expect(designer.getByTestId('crowd-editor')).toContainText('reproducible people');
   await expect(designer.getByTestId('crowd-plan-overlay')).toBeVisible();
   await designer.getByLabel('Crowd generator seed').fill('123');
-  await designer.getByLabel('Crowd zone occupancy').fill('0.2');
+  await designer.getByLabel('Crowd zone occupancy').fill(occupancy);
   await designer.getByRole('button', { name: 'Add centre aisle' }).click();
   await expect(designer.getByTestId('crowd-editor')).toContainText('1 exclusion');
   await designer.getByRole('button', { name: 'Undo', exact: true }).click();
@@ -240,7 +242,7 @@ test('authored crowd drafts cancel, apply, save offline, and stay isolated throu
   await designer.getByLabel('Authored crowd').check();
   await designer.getByLabel('Crowd model mix').selectOption('original-trio');
   await designer.getByLabel('Crowd generator seed').fill('123');
-  await designer.getByLabel('Crowd zone occupancy').fill('0.2');
+  await designer.getByLabel('Crowd zone occupancy').fill(occupancy);
   await designer.getByRole('button', { name: 'Add centre aisle' }).click();
   await designer.getByRole('button', { name: 'Apply design' }).click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().authored)).toBe(true);
@@ -273,10 +275,25 @@ test('authored crowd drafts cancel, apply, save offline, and stay isolated throu
 
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   files = page.getByRole('dialog', { name: 'Show files' });
-  await files.getByLabel('Open show in viewer').setInputFiles(path);
+  const viewerModuleRequested = Promise.withResolvers();
+  const releaseViewerModule = Promise.withResolvers();
+  await page.route(/\/PitchViewer(?:\.tsx|-[^/]+\.js)(?:\?|$)/, async route => {
+    viewerModuleRequested.resolve();
+    await releaseViewerModule.promise;
+    await route.continue();
+  });
+  try {
+    await files.getByLabel('Open show in viewer').setInputFiles(path);
+    await viewerModuleRequested.promise;
+    await expect(files).toBeVisible();
+  } finally {
+    releaseViewerModule.resolve();
+  }
   await expect(page.getByText('VIEW ONLY', { exact: true })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().authored)).toBe(true);
-  expect((await page.evaluate(() => window.stageforgeProbe.crowd())).transforms).toEqual(savedCrowd.transforms);
+  await expect.poll(() => page.evaluate(() => {
+    const { authored, transforms } = window.stageforgeProbe.crowd();
+    return { authored, transforms };
+  })).toEqual({ authored: true, transforms: savedCrowd.transforms });
   await page.getByRole('button', { name: 'Exit viewer' }).click();
   await expect(page.getByText('VIEW ONLY', { exact: true })).toHaveCount(0);
   expect((await page.evaluate(() => window.stageforgeProbe.crowd())).transforms).toEqual(deskCrowd.transforms);

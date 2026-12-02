@@ -154,7 +154,7 @@ const measurePairs = async (page, pairs, warmupFrames, sampleFrames) => {
   for (let i = 0; i < pairs; i++) for (const enabled of (i % 2 === 0 ? [false, true] : [true, false])) {
     await page.evaluate((lookWetDeck) => window.stageforgeProbe.setRenderSettings({ lookWetDeck }), enabled);
     await waitFrames(page, 3);
-    const report = await page.evaluate(({ warmupFrames, sampleFrames }) => window.stageforgeProbe.measureFrames({ warmupFrames, sampleFrames, gpu: true }), { warmupFrames, sampleFrames });
+    const report = sampleFrames ? await page.evaluate(({ warmupFrames, sampleFrames }) => window.stageforgeProbe.measureFrames({ warmupFrames, sampleFrames, gpu: true }), { warmupFrames, sampleFrames }) : undefined;
     out.push({ enabled, report, probe: await page.evaluate(() => window.stageforgeProbe.graphicsProbe()) });
   }
   return out;
@@ -167,7 +167,7 @@ const summarize = (pairs) => ({
   gpuOffP50: pairs.filter((x) => !x.enabled).map((x) => x.report.gpuMs.p50), gpuOnP50: pairs.filter((x) => x.enabled).map((x) => x.report.gpuMs.p50),
 });
 
-test('Sprint 23C: wet deck composition, exports, lifecycle, safety and warmed desktop budget', async ({ page }) => {
+test('Sprint 23C: wet deck composition, exports, lifecycle, safety', async ({ page }, testInfo) => {
   test.setTimeout(480_000);
   let views = [
     { name: 'foh', pos: [0, 6.2, 24.5], target: [0, 4.0, -0.6], region: [0.18, 0.42, 0.82, 0.90] },
@@ -219,7 +219,7 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety and warmed de
     expect(result.clippedFraction).toBeLessThan(0.20);
   }
   if (process.env.STAGEFORGE_UPDATE_LOOK_REFS === '1') {
-    const dir = join(process.cwd(), 'docs', 'looks'); await mkdir(dir, { recursive: true });
+    const dir = testInfo.outputPath('looks'); await mkdir(dir, { recursive: true });
     for (const result of visual) {
       await writeFile(join(dir, `sprint23-c-${result.name}-before-after.webp`), Buffer.from(result.dataUrl.split(',')[1], 'base64'));
     }
@@ -353,12 +353,7 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety and warmed de
   expect(safety.maxAffected).toBeLessThan(0.55);
   expect(safety.maxRedAffected).toBeLessThan(0.55);
 
-  await page.setViewportSize({ width: 1280, height: 720 });
-  const laptopPairs = await measurePairs(page, 5, 12, 48), laptop = summarize(laptopPairs);
-  laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3));
-  laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
-  console.log('[SPRINT23C_DESKTOP_BUDGET]', JSON.stringify({ laptop, measurementResolutionMs: 0.1 }));
-  expect(laptop.deltaP50).toBeLessThanOrEqual(0.20);
+  const laptopPairs = await measurePairs(page, 1, 0, 0);
   expect(laptopPairs.find((x) => x.enabled).probe.stats.calls).toBe(laptopPairs.find((x) => !x.enabled).probe.stats.calls);
 
   await loadMode(page, true, 390, 844);
@@ -378,7 +373,18 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety and warmed de
   expect(lowTier.deckSheen.extraTextureBytes).toBe(0);
 });
 
-test('Sprint 23C: warmed phone budget and low-tier wet deck bypass', async ({ page }) => {
+test('Sprint 23C: low-tier wet deck bypass and memory budget', async ({ page }) => {
+  test.setTimeout(480_000);
+  await loadMode(page, true, 390, 844);
+  const phonePairs = await measurePairs(page, 1, 0, 0);
+  const onProbe = phonePairs.find((x) => x.enabled).probe;
+  expect(onProbe.resources.wetDeckExtraGpuBytes).toBe(0);
+  expect(onProbe.tier).toBe('low');
+  expect(onProbe.wetDeck.active).toBe(false);
+  expect(onProbe.wetDeck.composition).toBe('legacy');
+});
+
+test('Sprint 23C: wet deck phone CPU p50 budget @serial-perf', async ({ page }) => {
   test.setTimeout(480_000);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -389,9 +395,19 @@ test('Sprint 23C: warmed phone budget and low-tier wet deck bypass', async ({ pa
   phone.debugRenderer = phonePairs[0].probe.debugRenderer;
   console.log('[SPRINT23C_PHONE_BUDGET]', JSON.stringify({ phone, measurementResolutionMs: 0.1 }));
   expect(phone.deltaP50).toBeLessThanOrEqual(0.30);
-  const onProbe = phonePairs.find((x) => x.enabled).probe;
-  expect(onProbe.resources.wetDeckExtraGpuBytes).toBe(0);
-  expect(onProbe.tier).toBe('low');
-  expect(onProbe.wetDeck.active).toBe(false);
-  expect(onProbe.wetDeck.composition).toBe('legacy');
+});
+
+test('Sprint 23C: wet deck desktop CPU p50 budget @serial-perf', async ({ page }) => {
+  test.setTimeout(480_000);
+  await loadMode(page, true);
+  await page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const { stageHeight, stageDepth } = probe.rig();
+    probe.setCameraPose([3, stageHeight + 0.62, stageDepth * 0.42], [0, stageHeight, stageDepth * 0.12]);
+  });
+  const laptopPairs = await measurePairs(page, 5, 12, 48), laptop = summarize(laptopPairs);
+  laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3));
+  laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
+  console.log('[SPRINT23C_DESKTOP_BUDGET]', JSON.stringify({ laptop, measurementResolutionMs: 0.1 }));
+  expect(laptop.deltaP50).toBeLessThanOrEqual(0.20);
 });

@@ -5053,7 +5053,7 @@ export class StageEngine {
     this.rafId = requestAnimationFrame(animate);
   }
 
-  private advancePreviewCamera(dt: number, time: number) {
+  private advancePreviewCamera(dt: number, time: number, presetDt: number) {
     if (!this.webXrLease && this.orbitAuto) {
       // Small rooms orbit inside their walls and under the ceiling.
       const room = this.room;
@@ -5066,8 +5066,9 @@ export class StageEngine {
         : 7.5 + Math.sin(time * 0.28) * 3.4;
       this.controls.target.lerp(this.cameraTargetLook, dt * 3);
     } else if (!this.webXrLease && this.cameraLerpActive) {
-      this.camera.position.lerp(this.cameraTargetPos, Math.min(1, dt * 4.5));
-      this.controls.target.lerp(this.cameraTargetLook, Math.min(1, dt * 4.5));
+      const blend = -Math.expm1(-presetDt * 4.5);
+      this.camera.position.lerp(this.cameraTargetPos, blend);
+      this.controls.target.lerp(this.cameraTargetLook, blend);
       if (this.camera.position.distanceTo(this.cameraTargetPos) < 0.08) {
         this.cameraLerpActive = false;
         this.detailedHumans.invalidate();
@@ -6081,7 +6082,8 @@ export class StageEngine {
     cf.stageWidth = this.currentRig?.stageWidth ?? 22;
     cf.stageDepth = this.currentRig?.stageDepth ?? 11;
 
-    this.advancePreviewCamera(dt, t);
+    // Let preset transitions catch up when rendering runs below the simulation rate.
+    this.advancePreviewCamera(dt, t, audioDt);
 
     const prof = this.profiler;
     const crowdStart = prof ? performance.now() : 0;

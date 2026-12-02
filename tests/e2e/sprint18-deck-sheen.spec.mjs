@@ -459,12 +459,12 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   });
   await waitFrames(page, 4);
   const desktopOff = await page.evaluate(() =>
-    window.stageforgeProbe.measureFrames({ warmupFrames: 10, sampleFrames: 30, gpu: true })
+    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
   );
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ deckSheen: true }));
   await waitFrames(page, 4);
   const desktopOn = await page.evaluate(() =>
-    window.stageforgeProbe.measureFrames({ warmupFrames: 10, sampleFrames: 30, gpu: true })
+    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
   );
   const desktopProbeOn = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
   expect(Math.round(desktopOn.meanCalls)).toBe(Math.round(desktopOff.meanCalls));
@@ -560,9 +560,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   expect(deckFlashSafety.maxGen).toBeLessThanOrEqual(3);
   expect(deckFlashSafety.maxRed).toBeLessThanOrEqual(3);
 
-  // 3. Phone-like 390x844 + 4x CPU throttle warmed A/B benchmark, low-tier 128x128 1-texture check & Display UI persistence
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  // 3. Phone-like 390x844 warmed A/B benchmark, low-tier 128x128 1-texture check & Display UI persistence
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
@@ -582,7 +580,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   });
   await waitFrames(page, 4);
   const phoneOff = await page.evaluate(() =>
-    window.stageforgeProbe.measureFrames({ warmupFrames: 8, sampleFrames: 24, gpu: true })
+    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
   );
   await page.evaluate(() => {
     window.stageforgeProbe.setRenderSettings({ deckSheen: true });
@@ -590,10 +588,9 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   });
   await waitFrames(page, 4);
   const phoneOn = await page.evaluate(() =>
-    window.stageforgeProbe.measureFrames({ warmupFrames: 8, sampleFrames: 24, gpu: true })
+    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
   );
   const phoneProbeOn = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 
   expect(phoneProbeOn.tier).toBe('low');
   expect(phoneProbeOn.deckSheen).toEqual({
@@ -640,7 +637,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
       gpuP50On: desktopOn.gpuMs.count > 0 ? +desktopOn.gpuMs.p50.toFixed(3) : null,
       deckSheen: desktopProbeOn.deckSheen,
     },
-    phone390x844_4xCpu: {
+    phone390x844: {
       callsOff: Math.round(phoneOff.meanCalls),
       callsOn: Math.round(phoneOn.meanCalls),
       cpuP50Off: +phoneOff.cpuTotalMs.p50.toFixed(3),

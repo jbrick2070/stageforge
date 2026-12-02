@@ -417,18 +417,18 @@ test('AI bridge HTTP server enforces Origin, Host, Bearer token, body cap (incl.
 // ---------------------------------------------------------------------------
 // 2. Concurrency limit, request timeout, and in-flight cancellation on disable
 // ---------------------------------------------------------------------------
-test('AI bridge enforces concurrency caps, tool timeouts, and cancels in-flight work on disable', async () => {
-  let heldRequests = [];
-  let svc;
-  svc = createAiBridgeService({
+test('AI bridge enforces the concurrency cap and cancels in-flight work on disable', async () => {
+  const dispatched = Promise.withResolvers();
+  let dispatchCount = 0;
+  const svc = createAiBridgeService({
     allowZeroPort: true,
     maxInflightTools: 2,
-    toolTimeoutMs: 120,
-    dispatchToRenderer: (req) => {
-      heldRequests.push(req);
+    dispatchToRenderer: () => {
+      if (++dispatchCount === 2) dispatched.resolve();
     },
   });
   const { port, token } = await svc.enable({ port: 0 }, 55);
+  let pending;
   try {
     const s1 = await initSession(port, token);
     const s2 = await initSession(port, token);
@@ -437,28 +437,40 @@ test('AI bridge enforces concurrency caps, tool timeouts, and cancels in-flight 
     // Launch 2 slow calls (fills concurrency cap of 2) + 3rd call (must immediately return busy error)
     const p1 = s1.call('tools/call', { name: 'get_state', arguments: {} }, 101);
     const p2 = s2.call('tools/call', { name: 'get_state', arguments: {} }, 102);
-    // Wait briefly so p1 & p2 enter dispatchToRenderer
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(heldRequests.length, 2);
+    pending = Promise.allSettled([p1, p2]);
+    // Wait for actual dispatch. An early response or socket error must fail the gate.
+    const ready = await Promise.race([
+      dispatched.promise.then(() => true),
+      p1.then(() => false),
+      p2.then(() => false),
+    ]);
+    assert.equal(ready, true);
 
     const p3 = await s3.call('tools/call', { name: 'get_state', arguments: {} }, 103);
     assert.equal(p3.json.result.isError, true);
     assert.match(p3.json.result.content[0].text, /busy/i);
+    assert.equal(dispatchCount, 2);
 
     // Disable bridge while p1 & p2 are in flight -> they cancel immediately (never hang)
     await svc.disable('operator-stop');
-    const [r1, r2] = await Promise.allSettled([p1, p2]);
+    const [r1, r2] = await pending;
     assert.ok(r1.status === 'rejected' || r1.value?.json?.result?.isError === true);
     assert.ok(r2.status === 'rejected' || r2.value?.json?.result?.isError === true);
   } finally {
     await svc.disable('cleanup');
+    await pending;
   }
+});
 
-  // Test timeout path separately
-  heldRequests = [];
-  const { port: pTimeout, token: tTimeout } = await svc.enable({ port: 0 }, 55);
+test('AI bridge times out tools that never return a renderer result', async () => {
+  const svc = createAiBridgeService({
+    allowZeroPort: true,
+    toolTimeoutMs: 120,
+    dispatchToRenderer: () => {},
+  });
+  const { port, token } = await svc.enable({ port: 0 }, 55);
   try {
-    const s = await initSession(pTimeout, tTimeout);
+    const s = await initSession(port, token);
     const res = await s.call('tools/call', { name: 'get_state', arguments: {} }, 200);
     assert.equal(res.json.result.isError, true);
     assert.match(res.json.result.content[0].text, /timed out/i);

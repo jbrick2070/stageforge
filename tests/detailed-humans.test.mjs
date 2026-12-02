@@ -490,15 +490,24 @@ test('the last camera preset interpolation invalidates detailed LOD after moving
     camera: { position: new THREE.Vector3(0, 1, 0) },
     controls: { target: new THREE.Vector3(), update() {} },
     cameraTargetPos: new THREE.Vector3(0, 1, 25),
-    cameraTargetLook: new THREE.Vector3(),
+    cameraTargetLook: new THREE.Vector3(8, 0, 0),
     detailedHumans: { invalidate: () => observations.push(engine.camera.position.z) },
   };
-  StageEngine.prototype.advancePreviewCamera.call(engine, 0.11, 0);
+  StageEngine.prototype.advancePreviewCamera.call(engine, 0.08, 0, 0.11);
   assert.equal(engine.cameraLerpActive, true);
   assert.deepEqual(observations, []);
-  StageEngine.prototype.advancePreviewCamera.call(engine, 1 / 4.5, 0);
+  StageEngine.prototype.advancePreviewCamera.call(engine, 0.08, 0, 0.3);
+  const elapsed = 0.11 + 0.3;
+  assert.ok(Math.abs(engine.camera.position.z - 25 * (1 - Math.exp(-4.5 * elapsed))) < 1e-10);
+  assert.ok(Math.abs(engine.controls.target.x - 8 * (1 - Math.exp(-4.5 * elapsed))) < 1e-10);
+  assert.equal(engine.cameraLerpActive, true);
+  assert.deepEqual(observations, []);
+  for (let i = 0; i < 5 && engine.cameraLerpActive; i++) {
+    StageEngine.prototype.advancePreviewCamera.call(engine, 0.08, 0, 0.3);
+  }
   assert.equal(engine.cameraLerpActive, false);
-  assert.deepEqual(observations, [25]);
+  assert.deepEqual(observations, [engine.camera.position.z]);
+  assert.ok(engine.camera.position.distanceTo(engine.cameraTargetPos) < 0.08);
 });
 
 test('verify:humans reports missing manifests and incomplete pairs and rejects synthetic GLBs', async () => {
