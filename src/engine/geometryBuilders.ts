@@ -992,7 +992,7 @@ function crowdGeometry() {
   return geometry;
 }
 
-function originalCrowdGeometry(modelId: CrowdModelId) {
+export function originalCrowdGeometry(modelId: CrowdModelId) {
   if (modelId === 'stageforge-human-v2') return makeOriginalHumanGeometry();
   if (modelId === 'stageforge-fox-v1') return makeOriginalFoxGeometry();
   if (modelId === 'stageforge-moth-v1') return makeOriginalMothGeometry();

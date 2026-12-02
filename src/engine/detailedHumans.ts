@@ -2,13 +2,11 @@ import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import {
   DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, DETAILED_SWAY_M, MAX_DETAILED_TEXTURE_BYTES,
-  MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
-  humanAssetIdentity, humanAssetUrl, humanMipBytes, humanRandom, parseHumanAsset, selectDetailedHumans,
+  MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_MANIFEST_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
+  humanAssetIdentity, humanAssetUrl, humanMipBytes, detailedVariant, isCostumeVariant, parseHumanAsset, selectDetailedHumans,
   type HumanAsset, type HumanAssetState, type HumanCandidate, type HumanClearance, type HumanDiagnosticFallback, type HumanPromotion,
 } from '../data/detailedCrowdModels';
 import { humanSha256, inspectHumanGlb } from '../data/detailedHumanGlb';
-
-const MANIFEST_LIMIT = 64 * 1024;
 
 export interface DetailedHumanDisplay {
   suppression: 'tier' | 'xr' | null;
@@ -19,6 +17,9 @@ interface Person extends HumanCandidate {
   phase: number;
   rotY: number;
 }
+
+const eligibleForAssets = (person: Person) =>
+  (person.human || person.modelId !== undefined) && person.standing && !person.phone && !person.seated;
 
 interface Version {
   asset: HumanAsset | null;
@@ -176,7 +177,7 @@ export class DetailedHumans {
 
   private startIfEligible() {
     if (!this.enabled || this.suppression || !this.group || this.cycle ||
-        !this.people.some(person => person.human && person.standing && !person.phone && !person.seated)) return;
+        !this.people.some(eligibleForAssets)) return;
     const cycle = this.cycle = new AbortController();
     this.manifest = 'loading';
     this.invalidate();
@@ -198,7 +199,7 @@ export class DetailedHumans {
 
   private async loadManifest(signal: AbortSignal) {
     try {
-      const bytes = await readAsset(this.url('manifest.json'), MANIFEST_LIMIT, signal);
+      const bytes = await readAsset(this.url('manifest.json'), MAX_HUMAN_MANIFEST_BYTES, signal);
       if (signal.aborted) return;
       const document = bytes ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) : null;
       if (!bytes || (Array.isArray(document?.variants) && !document.variants.length)) {
@@ -228,12 +229,16 @@ export class DetailedHumans {
       }
       if (!variants.size || total > MAX_HUMAN_DIRECTORY_BYTES) throw new Error('Invalid human manifest');
       this.versions = versions;
-      this.variants = [...variants].sort();
+      this.variants = [...variants].filter(key => !isCostumeVariant(key)).sort();
       this.manifest = 'ready';
       if (unidentified) this.failed('manifest', 'invalid');
+      if (!this.variants.length && this.people.some(person => person.human && eligibleForAssets(person))) {
+        this.failed('ordinary human pool', 'missing');
+      }
       for (const person of this.people) {
-        if (!person.human || !person.standing || person.phone || person.seated) continue;
-        const id = this.variants[Math.floor(humanRandom(this.seed, 'variant', person.id) * this.variants.length)];
+        if (!eligibleForAssets(person)) continue;
+        const id = detailedVariant(person, this.variants, this.seed);
+        if (!id || !variants.has(id)) continue;
         const members = this.assignments.get(id) ?? [];
         members.push(person);
         this.assignments.set(id, members);

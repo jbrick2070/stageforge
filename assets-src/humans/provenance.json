@@ -847,6 +847,572 @@
     "kippah-relaxed-near": "48cc7b8374556e358d642785f4a2ef6dddec11fab4fbfabce8e4e407572af242",
     "kippah-relaxed-far": "e087eaa435764ba21b264331c28e599e5b3b19f0d60919460ac7abc9effb7cf0",
     "kippah-attentive-near": "a37b0e04f544186b36c21c69ba43d739a5a5f99a3e938ebd202c8d64ee72a133",
-    "kippah-attentive-far": "f6237f259853b7defbe0d89c930723178224b582d1b5ebf3b908867a8a91a484"
+    "kippah-attentive-far": "f6237f259853b7defbe0d89c930723178224b582d1b5ebf3b908867a8a91a484",
+    "costume-stageforge-fox-v1-relaxed-near": "f84ebb0f17e5e747435ac32ff00fcef8cd7cf22845cfbc4438fa3ffb824998e5",
+    "costume-stageforge-fox-v1-relaxed-far": "32218db0682fd1ed32b44e19d586d163c90b7622ebf1a90b0347e1c4004beae2",
+    "costume-stageforge-moth-v1-relaxed-near": "109e279ec8d9dd1b0c3ef35ef9f2ec9e8883c3bac2e6fc81975aa91c72378a84",
+    "costume-stageforge-moth-v1-relaxed-far": "d1ea58fe8bbdba2d5157acc8def51613b87b6467ef45674d4c854a637c41ff18",
+    "costume-stageforge-robot-v1-relaxed-near": "e2792b1ab70f6bf58b97314acc436b79f4875f03f8b39c1f9ca1a64883fcd951",
+    "costume-stageforge-robot-v1-relaxed-far": "234d7cdce9ff4f2261bfff207c72d197287e912f302f5210795a6ae9be2f1119",
+    "costume-stageforge-alien-v1-relaxed-near": "65e31dd25b6d8a013e7910263feecbe8b3e59db1b17ffa2ae15733b5fcac4428",
+    "costume-stageforge-alien-v1-relaxed-far": "58a0ec0d9bd399f9f67436cbdeb3b37ea49484db185da77f73a790c46d41a7d7",
+    "costume-stageforge-ticket-taker-v1-relaxed-near": "cb19d481095ecd38b8748ca50340a78da8a9a226966242598c489d705baf7dd0",
+    "costume-stageforge-ticket-taker-v1-relaxed-far": "d27167cb8505c7614a454630c7b5b1158bcab79303463c30025ffd81588d16f9",
+    "costume-stageforge-steamboat-1928-mickey-capped-relaxed-near": "6ecbd536438f8d9c900edbf34142362173ce8bf231992abaad7ebcefe97c38a1",
+    "costume-stageforge-steamboat-1928-mickey-capped-relaxed-far": "53ea1399cc82eb6435f54fdb09f52be2ef9d67f3f2b103efd4c2adcccf471072",
+    "costume-stageforge-steamboat-1928-mickey-bare-relaxed-near": "df8e61b3cea944c3dfd5df923a19ff8cac0347281bb47524749ee67a3496fcfa",
+    "costume-stageforge-steamboat-1928-mickey-bare-relaxed-far": "3c453a49ba2862aca741198c684c9d106ac65b46abc0a8bbdab3c6f8edb5aa9b",
+    "costume-stageforge-steamboat-1928-minnie-with-ukulele-relaxed-near": "d322771c787ee9afbfad8be6b80ff13b4bf1c5298afa8d8df7464fabf1aa3688",
+    "costume-stageforge-steamboat-1928-minnie-with-ukulele-relaxed-far": "3342ec2c82deab9485549f664168ba4727a2b170a6f0bc00fc31ac3da895d0f4",
+    "costume-stageforge-steamboat-1928-minnie-relaxed-near": "7d1b5c4a6bd198cef41d16fe17bd3bcb29bad94e2a09e4b0713560a24d5e3fee",
+    "costume-stageforge-steamboat-1928-minnie-relaxed-far": "995d9465a7e7763c05c9fcf16db2a1dfb422eda1eb6d1307aeb04440a3d20c70",
+    "costume-stageforge-steamboat-1928-pete-relaxed-near": "fb8f8f9c5f2e0efde57a199019a42710845b231d30a02b905e4e15b8400f41b0",
+    "costume-stageforge-steamboat-1928-pete-relaxed-far": "80d9fc9177d61005f2d03a172f9b8dd415be88355ecf13f44a6702f0e6534327",
+    "costume-stageforge-steamboat-1928-parrot-relaxed-near": "776f770b31de499660095c3a653ff1cc37b50c13eebf268e2d7ea9ca873c8b39",
+    "costume-stageforge-steamboat-1928-parrot-relaxed-far": "3e048415122e31d3b64938e5436a0c13470ff72e96cff6152c30750c6cd83749",
+    "costume-stageforge-steamboat-1928-cow-thin-relaxed-near": "873a38a9b7d0d8a338a0ff475b20ec0a6e174be6601c1543792c4b105bcbe63b",
+    "costume-stageforge-steamboat-1928-cow-thin-relaxed-far": "b1a9a258c043813e926a20def7e3202d51a9ef2266d252f0b30de56848241d5a",
+    "costume-stageforge-steamboat-1928-cow-round-relaxed-near": "61c7345f380474f4844e6429e62e6eefee806c929285476df90fd2104ae57838",
+    "costume-stageforge-steamboat-1928-cow-round-relaxed-far": "962c02379affb15f3a3c1c76b1bd58ff10cd9268b31dd975bb1ca2355a281ac2",
+    "costume-stageforge-steamboat-1928-goat-relaxed-near": "9db07d1d0005f2d1eac01ae7709d5f56f73bfb12bc750b462b8d28e51e56405d",
+    "costume-stageforge-steamboat-1928-goat-relaxed-far": "4beab23eb91e70128db064c39360fdf189669638cf454137cc261da622f79be7",
+    "costume-stageforge-steamboat-1928-galley-cat-relaxed-near": "ce4ac129306396ffac9495bdb6122fa4d0192820ae34e4cb4f883e7b52df93d0",
+    "costume-stageforge-steamboat-1928-galley-cat-relaxed-far": "0210c43c91bf3bcb22c62cd89cbcd85a487e5fb57aa2f2d7f031426461f93819",
+    "costume-stageforge-steamboat-1928-waterfowl-relaxed-near": "7080fa9c9e9645ea6bcb6e5c5a041a8321f9c60f1d7772d54be4556ec0e6e9a4",
+    "costume-stageforge-steamboat-1928-waterfowl-relaxed-far": "8eb82c128b3e00b9daa9a5ce40750d91fdb4983532e16db6cf11d1096573483b",
+    "costume-stageforge-steamboat-1928-sow-relaxed-near": "52f67a869f23450cdc032a9ed58416323f94a88ec38897e4238e1ccfb1133e95",
+    "costume-stageforge-steamboat-1928-sow-relaxed-far": "0284ed53f985d85269057a89c5f6123f94e944b7d00eca38db2fc7eb1b93e110",
+    "costume-stageforge-steamboat-1928-piglet-light-relaxed-near": "9ec1d554a96322a84358328854ffecff65d8e6852427db0b887ac3cf3b303c39",
+    "costume-stageforge-steamboat-1928-piglet-light-relaxed-far": "bbf0ee161ef971b09ea03bf1fed90abc28a030482ee7773ebd85283f332f9f92",
+    "costume-stageforge-steamboat-1928-piglet-dark-relaxed-near": "89466c37ee2c54e2c250580dffc53836e002285c1f42f901df06b54ca07e791d",
+    "costume-stageforge-steamboat-1928-piglet-dark-relaxed-far": "ec545f0d71a31be1abe1a78742201589ab3ccca989dc210540dae0db52ecfc0a",
+    "costume-stageforge-steamboat-1928-dock-bird-upright-relaxed-near": "d89c8980672d14b3c927c2355f07a76b862e599cb68150cb2526fbe121b3aeb4",
+    "costume-stageforge-steamboat-1928-dock-bird-upright-relaxed-far": "169b1ba338a7fd87b1f401530f86f7859a0f8251ece34e9b0e4b95b20a61ec1b",
+    "costume-stageforge-steamboat-1928-dock-bird-leaning-relaxed-near": "971ce0df31ad324b06b357cadb87512abf00888147747f1311684e6b6fdb5acf",
+    "costume-stageforge-steamboat-1928-dock-bird-leaning-relaxed-far": "4f672e3f230825ead4770d0b68554c28e5bfd9ce3e3dcfdbda9b7ce85733914a"
+  },
+  "costumes": {
+    "costume-stageforge-fox-v1": {
+      "modelId": "stageforge-fox-v1",
+      "sourceReference": {
+        "proceduralModelId": "stageforge-fox-v1"
+      },
+      "base": "denim",
+      "triangles": 532,
+      "masked": true,
+      "pieces": [
+        "Ear",
+        "Eye mesh",
+        "Hood",
+        "Mask shell",
+        "Nose",
+        "Pale inner ear",
+        "Pale muzzle",
+        "Tail base",
+        "Tail tip"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-moth-v1": {
+      "modelId": "stageforge-moth-v1",
+      "sourceReference": {
+        "proceduralModelId": "stageforge-moth-v1"
+      },
+      "base": "grey-bob",
+      "triangles": 560,
+      "masked": false,
+      "pieces": [
+        "Antenna",
+        "Antenna band",
+        "Folded wing",
+        "Fuzzy ruff",
+        "Ruff tuft"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-robot-v1": {
+      "modelId": "stageforge-robot-v1",
+      "sourceReference": {
+        "proceduralModelId": "stageforge-robot-v1"
+      },
+      "base": "cargo",
+      "triangles": 344,
+      "masked": true,
+      "pieces": [
+        "Belt plate",
+        "Box helmet",
+        "Chest backing",
+        "Chest plate",
+        "Ear housing",
+        "Vent",
+        "Visor light",
+        "Visor panel"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-alien-v1": {
+      "modelId": "stageforge-alien-v1",
+      "sourceReference": {
+        "proceduralModelId": "stageforge-alien-v1"
+      },
+      "base": "undercut",
+      "triangles": 544,
+      "masked": true,
+      "pieces": [
+        "Chin inset",
+        "Mask shell",
+        "Neck seal",
+        "Obsidian eye",
+        "Padded chest"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-ticket-taker-v1": {
+      "modelId": "stageforge-ticket-taker-v1",
+      "sourceReference": {
+        "proceduralModelId": "stageforge-ticket-taker-v1"
+      },
+      "base": "windbreaker",
+      "triangles": 304,
+      "masked": false,
+      "pieces": [
+        "Cap crown",
+        "Jacket button",
+        "Lapels",
+        "Pocket welts",
+        "Ticket",
+        "Visor"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-mickey-capped": {
+      "modelId": "stageforge-steamboat-1928-mickey-capped",
+      "sourceReference": {
+        "role": "Mickey Mouse",
+        "appearance": "Boat-hand cap",
+        "scene": "Opening wheelhouse sequence"
+      },
+      "base": "denim",
+      "triangles": 796,
+      "masked": true,
+      "pieces": [
+        "Cap crown",
+        "Eye mesh",
+        "Mask shell",
+        "Muzzle",
+        "Nose",
+        "Pupil",
+        "Round ear",
+        "Shorts button",
+        "Tail base",
+        "Tail tip",
+        "Visor"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-mickey-bare": {
+      "modelId": "stageforge-steamboat-1928-mickey-bare",
+      "sourceReference": {
+        "role": "Mickey Mouse",
+        "appearance": "Hat off",
+        "scene": "Potato peeling and parrot finale"
+      },
+      "base": "denim",
+      "triangles": 696,
+      "masked": true,
+      "pieces": [
+        "Eye mesh",
+        "Mask shell",
+        "Muzzle",
+        "Nose",
+        "Pupil",
+        "Round ear",
+        "Shorts button",
+        "Tail base",
+        "Tail tip"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-minnie-with-ukulele": {
+      "modelId": "stageforge-steamboat-1928-minnie-with-ukulele",
+      "sourceReference": {
+        "role": "Minnie Mouse",
+        "appearance": "With ukulele",
+        "scene": "Podunk Landing boarding"
+      },
+      "base": "cropped-jacket",
+      "triangles": 834,
+      "masked": true,
+      "pieces": [
+        "Eye mesh",
+        "Flared skirt",
+        "Flower petal",
+        "Flower stem",
+        "Flower-pot hat",
+        "Mask shell",
+        "Muzzle",
+        "Nose",
+        "Pupil",
+        "Round ear",
+        "Soundhole",
+        "Tail base",
+        "Tail tip",
+        "Ukulele neck",
+        "Ukulele soundbox"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-minnie": {
+      "modelId": "stageforge-steamboat-1928-minnie",
+      "sourceReference": {
+        "role": "Minnie Mouse",
+        "appearance": "Flower hat and skirt",
+        "scene": "Deck performance"
+      },
+      "base": "cropped-jacket",
+      "triangles": 752,
+      "masked": true,
+      "pieces": [
+        "Eye mesh",
+        "Flared skirt",
+        "Flower petal",
+        "Flower stem",
+        "Flower-pot hat",
+        "Mask shell",
+        "Muzzle",
+        "Nose",
+        "Pupil",
+        "Round ear",
+        "Tail base",
+        "Tail tip"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-pete": {
+      "modelId": "stageforge-steamboat-1928-pete",
+      "sourceReference": {
+        "role": "Captain Pete",
+        "appearance": "Captain's hat",
+        "scene": "Wheelhouse confrontation"
+      },
+      "base": "cargo",
+      "triangles": 668,
+      "masked": true,
+      "pieces": [
+        "Cap crown",
+        "Ear",
+        "Eye mesh",
+        "Mask shell",
+        "Muzzle",
+        "Nose",
+        "Padded chest",
+        "Pupil",
+        "Visor"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-parrot": {
+      "modelId": "stageforge-steamboat-1928-parrot",
+      "sourceReference": {
+        "role": "Ship's parrot",
+        "appearance": "Perched",
+        "scene": "Wheelhouse and porthole"
+      },
+      "base": "windbreaker",
+      "triangles": 608,
+      "masked": true,
+      "pieces": [
+        "Eye mesh",
+        "Folded wing",
+        "Hooked tip",
+        "Mask shell",
+        "Padded chest",
+        "Tail feathers",
+        "Upper bill"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-cow-thin": {
+      "modelId": "stageforge-steamboat-1928-cow-thin",
+      "sourceReference": {
+        "role": "Dock cow",
+        "appearance": "Before hay",
+        "scene": "Dock loading sequence"
+      },
+      "base": "undercut",
+      "triangles": 728,
+      "masked": true,
+      "pieces": [
+        "Ear",
+        "Eye mesh",
+        "Hide patch",
+        "Horn base",
+        "Horn tip",
+        "Mask shell",
+        "Muzzle",
+        "Padded chest",
+        "Tail base",
+        "Tail tip"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-cow-round": {
+      "modelId": "stageforge-steamboat-1928-cow-round",
+      "sourceReference": {
+        "role": "Dock cow",
+        "appearance": "After hay",
+        "scene": "Dock loading and deck performance"
+      },
+      "base": "wide-leg",
+      "triangles": 728,
+      "masked": true,
+      "pieces": [
+        "Ear",
+        "Eye mesh",
+        "Hide patch",
+        "Horn base",
+        "Horn tip",
+        "Mask shell",
+        "Muzzle",
+        "Padded chest",
+        "Tail base",
+        "Tail tip"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-goat": {
+      "modelId": "stageforge-steamboat-1928-goat",
+      "sourceReference": {
+        "role": "Goat",
+        "appearance": "Short tail and beard",
+        "scene": "Sheet-music and phonograph gag"
+      },
+      "base": "grey-bob",
+      "triangles": 624,
+      "masked": true,
+      "pieces": [
+        "Beard",
+        "Ear",
+        "Eye mesh",
+        "Horn base",
+        "Horn tip",
+        "Mask shell",
+        "Muzzle",
+        "Padded chest",
+        "Tail base",
+        "Tail tip"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-galley-cat": {
+      "modelId": "stageforge-steamboat-1928-galley-cat",
+      "sourceReference": {
+        "role": "Galley cat",
+        "appearance": "Long curled tail",
+        "scene": "Musical performance"
+      },
+      "base": "denim",
+      "triangles": 616,
+      "masked": true,
+      "pieces": [
+        "Ear",
+        "Eye mesh",
+        "Mask shell",
+        "Muzzle",
+        "Nose",
+        "Padded chest",
+        "Pupil",
+        "Tail base",
+        "Tail tip"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-waterfowl": {
+      "modelId": "stageforge-steamboat-1928-waterfowl",
+      "sourceReference": {
+        "role": "Duck",
+        "appearance": "Broad bill",
+        "scene": "Musical performance"
+      },
+      "base": "windbreaker",
+      "triangles": 692,
+      "masked": true,
+      "pieces": [
+        "Bill seam",
+        "Broad bill",
+        "Eye mesh",
+        "Folded wing",
+        "Mask shell",
+        "Padded chest",
+        "Tail feathers"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-sow": {
+      "modelId": "stageforge-steamboat-1928-sow",
+      "sourceReference": {
+        "role": "Mother pig",
+        "appearance": "Sow",
+        "scene": "Deck performance"
+      },
+      "base": "wide-leg",
+      "triangles": 624,
+      "masked": true,
+      "pieces": [
+        "Ear",
+        "Eye mesh",
+        "Mask shell",
+        "Nostril",
+        "Padded chest",
+        "Snout disk",
+        "Tail curl"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-piglet-light": {
+      "modelId": "stageforge-steamboat-1928-piglet-light",
+      "sourceReference": {
+        "role": "Piglet",
+        "appearance": "Light coat",
+        "scene": "Piglet litter on deck"
+      },
+      "base": "grey-bob",
+      "triangles": 624,
+      "masked": true,
+      "pieces": [
+        "Ear",
+        "Eye mesh",
+        "Mask shell",
+        "Nostril",
+        "Padded chest",
+        "Snout disk",
+        "Tail curl"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-piglet-dark": {
+      "modelId": "stageforge-steamboat-1928-piglet-dark",
+      "sourceReference": {
+        "role": "Piglet",
+        "appearance": "Dark coat",
+        "scene": "Piglet litter on deck"
+      },
+      "base": "cropped-jacket",
+      "triangles": 624,
+      "masked": true,
+      "pieces": [
+        "Ear",
+        "Eye mesh",
+        "Mask shell",
+        "Nostril",
+        "Padded chest",
+        "Snout disk",
+        "Tail curl"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-dock-bird-upright": {
+      "modelId": "stageforge-steamboat-1928-dock-bird-upright",
+      "sourceReference": {
+        "role": "Dock bird",
+        "appearance": "Upright",
+        "scene": "Podunk Landing crate"
+      },
+      "base": "grey-bob",
+      "triangles": 584,
+      "masked": true,
+      "pieces": [
+        "Eye mesh",
+        "Folded wing",
+        "Mask shell",
+        "Padded chest",
+        "Tail feathers",
+        "Upper bill"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    },
+    "costume-stageforge-steamboat-1928-dock-bird-leaning": {
+      "modelId": "stageforge-steamboat-1928-dock-bird-leaning",
+      "sourceReference": {
+        "role": "Dock bird",
+        "appearance": "Leaning",
+        "scene": "Podunk Landing crate"
+      },
+      "base": "cropped-jacket",
+      "triangles": 584,
+      "masked": true,
+      "pieces": [
+        "Eye mesh",
+        "Folded wing",
+        "Mask shell",
+        "Padded chest",
+        "Tail feathers",
+        "Upper bill"
+      ],
+      "author": "StageForge",
+      "license": "CC0-1.0",
+      "source": "costume_parts.py",
+      "sha256": "e8773846e50848e82f13eb8368edda41514701e7889ca33c0b04749657037d3b"
+    }
   }
 }

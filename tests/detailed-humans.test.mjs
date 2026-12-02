@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as THREE from 'three';
@@ -396,7 +396,7 @@ test('standby diagnostics classify eligibility and an oversized manifest publish
   assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-missing': 1 });
   controller.clearVenue();
   controller.setVenue(group, mixed, 0, clearance);
-  finish(new Response(JSON.stringify({ variants: Array.from({ length: 13 }, (_, index) =>
+  finish(new Response(JSON.stringify({ variants: Array.from({ length: 19 }, (_, index) =>
     asset('far', { id: `one-p${index}-far`, file: `one-p${index}-far.glb`, poseId: `p${index}`, byteLength: 2_500_000 })) })));
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-invalid': 1 });
@@ -518,7 +518,8 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
       await mkdir(path.join(root, dir), { recursive: true });
     }
     for (const file of ['scripts/verify-humans.mjs', 'src/data/detailedCrowdModels.ts',
-      'src/data/detailedHumanGlb.ts', 'assets-src/humans/modelled_parts.py', 'assets-src/humans/provenance.json', 'assets-src/humans/variants.json']) {
+      'src/data/detailedHumanGlb.ts', 'assets-src/humans/modelled_parts.py', 'assets-src/humans/provenance.json',
+      'assets-src/humans/variants.json', 'assets-src/humans/costumes.json', 'assets-src/humans/costume_parts.py']) {
       await cp(new URL(`../${file}`, import.meta.url), path.join(root, file));
     }
     const verify = message => assert.throws(
@@ -553,7 +554,7 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     await writeFile(configPath, JSON.stringify({ ...config, poses: [...config.poses, config.poses[0]] }));
     verify('Duplicate configured detailed human variant');
     await writeFile(configPath, JSON.stringify(config));
-    await manifest(Array(65).fill(synthetic[0]));
+    await manifest(Array(107).fill(synthetic[0]));
     verify('Detailed human manifest exceeds the runtime entry cap');
     await manifest(synthetic);
     const evidencePath = path.join(root, 'assets-src/humans/provenance.json');
@@ -569,6 +570,20 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     farWithNearAtlas.baseColorSize = [1024, 1024];
     await manifest(synthetic);
     verify('Invalid or repeated detailed human manifest entry');
+
+    const shipped = new URL('../public/models/humans/', import.meta.url);
+    await cp(shipped, dir, { recursive: true });
+    await cp(new URL('../assets-src/humans/provenance.json', import.meta.url), evidencePath);
+    const rosterPath = path.join(root, 'assets-src/humans/costumes.json');
+    const roster = JSON.parse(await readFile(rosterPath, 'utf8'));
+    const headwear = config.characters.find(character => character.modelled?.some(piece => piece !== 'glasses'));
+    await writeFile(rosterPath, JSON.stringify([{ ...roster[0], base: headwear.id }, ...roster.slice(1)]));
+    verify('Costumes require known bases without modelled headwear');
+    await writeFile(rosterPath, JSON.stringify(roster));
+    const constants = path.join(root, 'src/data/detailedCrowdModels.ts');
+    const source = await readFile(constants, 'utf8');
+    await writeFile(constants, source.replace('MAX_HUMAN_DIRECTORY_BYTES = 45', 'MAX_HUMAN_DIRECTORY_BYTES = 1'));
+    verify('Detailed human directory exceeds 1 MiB');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -809,7 +824,7 @@ test('the worldwide crowd ships 16 characters in two poses at both levels of det
   assert.equal(config.characters.length, 16);
   assert.equal(new Set(config.characters.map(character => character.id)).size, 16);
   assert.deepEqual(config.poses.map(pose => pose.id), ['relaxed', 'attentive']);
-  assert.equal(manifest.variants.length, 64);
+  assert.equal(manifest.variants.filter(asset => !asset.characterId.startsWith('costume-')).length, 64);
   assert.equal(Math.min(...config.characters.map(character => character.height)), 1.50);
   assert.equal(Math.max(...config.characters.map(character => character.height)), 1.97);
   assert.ok(config.characters.filter(character => character.macro.weight >= 0.65).length >= 4);
@@ -818,5 +833,131 @@ test('the worldwide crowd ships 16 characters in two poses at both levels of det
     ['beard', 'blade', 'cardigan-hem', 'dastar', 'glasses', 'head-wrap', 'hearing-aid', 'hijab', 'kippah', 'tunic']);
   assert.equal(pieces.filter(piece => piece === 'glasses').length, 2);
   assert.match(execFileSync(process.execPath, ['scripts/verify-humans.mjs'], { encoding: 'utf8' }),
-    /Verified 32 MPFB variants, 64 GLBs/);
+    /Verified 53 MPFB variants, 106 GLBs/);
+});
+
+
+test('every procedural nonhuman maps to its own verified standing costume pair', async () => {
+  const { CROWD_MODEL_IDS, crowdModel } = await compiler.ssrLoadModule('/src/data/crowdModels.ts');
+  const read = async file => JSON.parse(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
+  const roster = await read('assets-src/humans/costumes.json');
+  const manifest = await read('public/models/humans/manifest.json');
+  const nonhuman = CROWD_MODEL_IDS.map(crowdModel).filter(model => model.family !== 'human');
+  assert.deepEqual(roster.map(costume => costume.modelId).sort(), nonhuman.map(model => model.id).sort());
+  for (const model of nonhuman) {
+    const costume = roster.find(entry => entry.modelId === model.id);
+    const { role, appearance, scene } = model.filmReference ?? {};
+    assert.deepEqual(costume.sourceReference, role ? { role, appearance, scene } : { proceduralModelId: model.id });
+    const key = `costume-${model.id}-relaxed`;
+    const entries = manifest.variants.filter(asset => asset.id.startsWith(key + '-'));
+    assert.deepEqual(entries.map(asset => asset.lod).sort(), ['far', 'near']);
+    if (/piglet|dock-bird/.test(model.id)) {
+      assert.ok(entries.every(asset => asset.aabb.max[1] >= 1.50 && asset.aabb.max[1] <= 1.60));
+    }
+    const versions = new Map([...ready, ...entries.map(asset => [asset.id, { state: 'ready', asset }])]);
+    const audience = [
+      person('mascot', 3, 1, { human: false, modelId: model.id }),
+      person('audience', -3, 1),
+      person('unmapped', 7, 1, { human: false }),
+    ];
+    const result = select(audience, { versions });
+    assert.equal(result.promotions.get('mascot')?.asset.id, key + '-near');
+    assert.equal(result.promotions.get('audience')?.asset.id, near.id);
+    assert.equal(result.fallback.nonhuman, 1);
+    assert.equal(select(audience, { versions, suppression: 'tier' }).promotions.size, 0);
+  }
+});
+
+
+test('a costume-only manifest warns when eligible people need the ordinary human pool', async t => {
+  const root = new URL('../public/models/humans/', import.meta.url);
+  const manifest = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
+  const robot = { ...person('robot', 0, 4, { human: false, modelId: 'stageforge-robot-v1' }), phase: 0, rotY: 0 };
+  const ordinary = { ...person('ordinary', 2, 4), phase: 0, rotY: 0 };
+  const variants = manifest.variants.filter(entry => entry.characterId === 'costume-stageforge-robot-v1');
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ variants })));
+  const errors = t.mock.method(console, 'error', () => {});
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  t.after(() => { delete globalThis.window; });
+
+  for (const [people, warning] of [[[robot], false], [[robot, ordinary], true]]) {
+    const controller = new DetailedHumans(() => {}, () => {}, () => {});
+    t.after(() => controller.clearVenue());
+    controller.setVenue(new THREE.Group(), people, 0, clearance);
+    controller.setPolicy(true, null);
+    for (let i = 0; i < 2000 && controller.diagnostics().manifest !== 'ready'; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(controller.diagnostics().manifest, 'ready');
+    assert.equal(controller.diagnostics().warning, warning);
+    assert.equal(controller.diagnostics().versions[variants[0].id], 'unrequested');
+  }
+  assert.equal(errors.mock.callCount(), 1);
+  assert.match(errors.mock.calls[0].arguments[0], /ordinary human pool.*missing/);
+});
+
+test('procedural costume references export into a fresh directory', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'stageforge-costume-references-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const authoring = new URL('../assets-src/humans/', import.meta.url);
+  for (const file of ['export_costume_references.mjs', 'costumes.json']) {
+    await cp(new URL(file, authoring), path.join(root, file));
+  }
+  await symlink(path.resolve('node_modules'), path.join(root, 'node_modules'), 'junction');
+  execFileSync(process.execPath, [path.join(root, 'export_costume_references.mjs')], { stdio: 'pipe' });
+  const references = JSON.parse(await readFile(path.join(root, 'work/costume-references.json'), 'utf8'));
+  const roster = JSON.parse(await readFile(new URL('costumes.json', authoring), 'utf8'));
+  assert.deepEqual(Object.keys(references), roster.map(entry => `costume-${entry.modelId}`));
+  assert.ok(Object.values(references).every(reference => reference.positions.length && reference.indices.length));
+});
+
+test('ukulele Minnie keeps a clearance radius close to plain Minnie', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../public/models/humans/manifest.json', import.meta.url), 'utf8'));
+  for (const lod of ['near', 'far']) {
+    const find = design => manifest.variants.find(entry =>
+      entry.id === `costume-stageforge-steamboat-1928-${design}-relaxed-${lod}`);
+    assert.ok(find('minnie-with-ukulele').maxXzRadiusM <= find('minnie').maxXzRadiusM + .02);
+  }
+});
+
+test('a costume-only crowd lazily requests just the selected model and its needed LODs', async t => {
+  const root = new URL('../public/models/humans/', import.meta.url);
+  const controller = new DetailedHumans(() => {}, () => {}, () => {});
+  const robot = { ...person('robot', 0, 4, { human: false, modelId: 'stageforge-robot-v1' }), phase: 0, rotY: 0 };
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  t.after(() => { controller.clearVenue(); delete globalThis.window; });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const file = new URL(url).pathname.split('/').at(-1);
+    requests.push(file);
+    return new Response(await readFile(new URL(file, root)));
+  });
+  const bitmap = t.mock.fn(async blob => {
+    const header = new DataView(await blob.slice(0, 24).arrayBuffer());
+    return { width: header.getUint32(16), height: header.getUint32(20), close() {} };
+  });
+  Object.defineProperty(globalThis, 'createImageBitmap', { value: bitmap, configurable: true });
+  t.after(() => { delete globalThis.createImageBitmap; });
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  const until = async condition => {
+    for (let i = 0; i < 2000 && !condition(); i++) await turn();
+    assert.ok(condition());
+  };
+  const key = 'costume-stageforge-robot-v1-relaxed';
+  controller.setVenue(new THREE.Group(), [robot], 0, clearance);
+  controller.setPolicy(true, null);
+  await until(() => controller.diagnostics().manifest === 'ready');
+  const distant = new THREE.Vector3(0, 1, 34);
+  controller.evaluate(0, distant);
+  await until(() => controller.diagnostics().versions[key + '-far'] === 'ready');
+  controller.evaluate(250, distant);
+  assert.deepEqual(controller.diagnostics().promotions, [{ id: 'robot', variant: key + '-far', lod: 'far' }]);
+  assert.deepEqual(requests, ['manifest.json', key + '-far.glb']);
+  const nearby = new THREE.Vector3(0, 1, 0);
+  controller.evaluate(500, nearby);
+  await until(() => controller.diagnostics().versions[key + '-near'] === 'ready');
+  controller.evaluate(750, nearby);
+  assert.deepEqual(controller.diagnostics().promotions, [{ id: 'robot', variant: key + '-near', lod: 'near' }]);
+  assert.deepEqual(requests, ['manifest.json', key + '-far.glb', key + '-near.glb']);
+  assert.equal(bitmap.mock.callCount(), 2);
 });

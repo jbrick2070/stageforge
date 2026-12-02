@@ -1,0 +1,307 @@
+[
+  {
+    "modelId": "stageforge-fox-v1",
+    "design": "fox",
+    "base": "denim",
+    "height": 1.84,
+    "colors": [
+      "b55832",
+      "3d4249"
+    ],
+    "sourceReference": {
+      "proceduralModelId": "stageforge-fox-v1"
+    }
+  },
+  {
+    "modelId": "stageforge-moth-v1",
+    "design": "moth",
+    "base": "grey-bob",
+    "height": 1.8,
+    "colors": [
+      "7a7a7a",
+      "545454"
+    ],
+    "sourceReference": {
+      "proceduralModelId": "stageforge-moth-v1"
+    }
+  },
+  {
+    "modelId": "stageforge-robot-v1",
+    "design": "robot",
+    "base": "cargo",
+    "height": 1.91,
+    "colors": [
+      "334252",
+      "334252"
+    ],
+    "sourceReference": {
+      "proceduralModelId": "stageforge-robot-v1"
+    }
+  },
+  {
+    "modelId": "stageforge-alien-v1",
+    "design": "alien",
+    "base": "undercut",
+    "height": 1.91,
+    "colors": [
+      "637f70",
+      "4c665a"
+    ],
+    "sourceReference": {
+      "proceduralModelId": "stageforge-alien-v1"
+    }
+  },
+  {
+    "modelId": "stageforge-ticket-taker-v1",
+    "design": "ticket-taker",
+    "base": "windbreaker",
+    "height": 1.8,
+    "colors": [
+      "6a6a6a",
+      "555555"
+    ],
+    "sourceReference": {
+      "proceduralModelId": "stageforge-ticket-taker-v1"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-mickey-capped",
+    "design": "mickey-capped",
+    "base": "denim",
+    "height": 1.82,
+    "colors": [
+      "222222",
+      "888888"
+    ],
+    "sourceReference": {
+      "role": "Mickey Mouse",
+      "appearance": "Boat-hand cap",
+      "scene": "Opening wheelhouse sequence"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-mickey-bare",
+    "design": "mickey-bare",
+    "base": "denim",
+    "height": 1.82,
+    "colors": [
+      "222222",
+      "888888"
+    ],
+    "sourceReference": {
+      "role": "Mickey Mouse",
+      "appearance": "Hat off",
+      "scene": "Potato peeling and parrot finale"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-minnie-with-ukulele",
+    "design": "minnie-with-ukulele",
+    "base": "cropped-jacket",
+    "height": 1.82,
+    "colors": [
+      "222222",
+      "333333"
+    ],
+    "sourceReference": {
+      "role": "Minnie Mouse",
+      "appearance": "With ukulele",
+      "scene": "Podunk Landing boarding"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-minnie",
+    "design": "minnie",
+    "base": "cropped-jacket",
+    "height": 1.82,
+    "colors": [
+      "222222",
+      "333333"
+    ],
+    "sourceReference": {
+      "role": "Minnie Mouse",
+      "appearance": "Flower hat and skirt",
+      "scene": "Deck performance"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-pete",
+    "design": "pete",
+    "base": "cargo",
+    "height": 1.82,
+    "colors": [
+      "424242",
+      "cacaca"
+    ],
+    "sourceReference": {
+      "role": "Captain Pete",
+      "appearance": "Captain's hat",
+      "scene": "Wheelhouse confrontation"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-parrot",
+    "design": "parrot",
+    "base": "windbreaker",
+    "height": 1.82,
+    "colors": [
+      "888888",
+      "505050"
+    ],
+    "sourceReference": {
+      "role": "Ship's parrot",
+      "appearance": "Perched",
+      "scene": "Wheelhouse and porthole"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-cow-thin",
+    "design": "cow-thin",
+    "base": "undercut",
+    "height": 1.82,
+    "colors": [
+      "eeeeee",
+      "888888"
+    ],
+    "sourceReference": {
+      "role": "Dock cow",
+      "appearance": "Before hay",
+      "scene": "Dock loading sequence"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-cow-round",
+    "design": "cow-round",
+    "base": "wide-leg",
+    "height": 1.82,
+    "colors": [
+      "eeeeee",
+      "888888"
+    ],
+    "sourceReference": {
+      "role": "Dock cow",
+      "appearance": "After hay",
+      "scene": "Dock loading and deck performance"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-goat",
+    "design": "goat",
+    "base": "grey-bob",
+    "height": 1.82,
+    "colors": [
+      "eeeeee",
+      "888888"
+    ],
+    "sourceReference": {
+      "role": "Goat",
+      "appearance": "Short tail and beard",
+      "scene": "Sheet-music and phonograph gag"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-galley-cat",
+    "design": "galley-cat",
+    "base": "denim",
+    "height": 1.82,
+    "colors": [
+      "242424",
+      "242424"
+    ],
+    "sourceReference": {
+      "role": "Galley cat",
+      "appearance": "Long curled tail",
+      "scene": "Musical performance"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-waterfowl",
+    "design": "waterfowl",
+    "base": "windbreaker",
+    "height": 1.82,
+    "colors": [
+      "eeeeee",
+      "555555"
+    ],
+    "sourceReference": {
+      "role": "Duck",
+      "appearance": "Broad bill",
+      "scene": "Musical performance"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-sow",
+    "design": "sow",
+    "base": "wide-leg",
+    "height": 1.82,
+    "colors": [
+      "d4d4d4",
+      "bbbbbb"
+    ],
+    "sourceReference": {
+      "role": "Mother pig",
+      "appearance": "Sow",
+      "scene": "Deck performance"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-piglet-light",
+    "design": "piglet-light",
+    "base": "grey-bob",
+    "height": 1.55,
+    "colors": [
+      "d0d0d0",
+      "aaaaaa"
+    ],
+    "sourceReference": {
+      "role": "Piglet",
+      "appearance": "Light coat",
+      "scene": "Piglet litter on deck"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-piglet-dark",
+    "design": "piglet-dark",
+    "base": "cropped-jacket",
+    "height": 1.55,
+    "colors": [
+      "303030",
+      "303030"
+    ],
+    "sourceReference": {
+      "role": "Piglet",
+      "appearance": "Dark coat",
+      "scene": "Piglet litter on deck"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-dock-bird-upright",
+    "design": "dock-bird-upright",
+    "base": "grey-bob",
+    "height": 1.55,
+    "colors": [
+      "eeeeee",
+      "888888"
+    ],
+    "sourceReference": {
+      "role": "Dock bird",
+      "appearance": "Upright",
+      "scene": "Podunk Landing crate"
+    }
+  },
+  {
+    "modelId": "stageforge-steamboat-1928-dock-bird-leaning",
+    "design": "dock-bird-leaning",
+    "base": "cropped-jacket",
+    "height": 1.55,
+    "colors": [
+      "eeeeee",
+      "888888"
+    ],
+    "sourceReference": {
+      "role": "Dock bird",
+      "appearance": "Leaning",
+      "scene": "Podunk Landing crate"
+    }
+  }
+]

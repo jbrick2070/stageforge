@@ -2111,6 +2111,1392 @@
         ]
       },
       "maxXzRadiusM": 0.29587041828194727
+    },
+    {
+      "id": "costume-stageforge-fox-v1-relaxed-near",
+      "characterId": "costume-stageforge-fox-v1",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-fox-v1-relaxed-near.glb",
+      "sha256": "f84ebb0f17e5e747435ac32ff00fcef8cd7cf22845cfbc4438fa3ffb824998e5",
+      "byteLength": 679848,
+      "triangles": 3389,
+      "vertices": 3650,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25138038396835327,
+          0,
+          -0.3830488622188568
+        ],
+        "max": [
+          0.2569398880004883,
+          1.840000033378601,
+          0.20966750383377075
+        ]
+      },
+      "maxXzRadiusM": 0.38460574612944104
+    },
+    {
+      "id": "costume-stageforge-fox-v1-relaxed-far",
+      "characterId": "costume-stageforge-fox-v1",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-fox-v1-relaxed-far.glb",
+      "sha256": "32218db0682fd1ed32b44e19d586d163c90b7622ebf1a90b0347e1c4004beae2",
+      "byteLength": 99500,
+      "triangles": 608,
+      "vertices": 968,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25279271602630615,
+          0,
+          -0.3778637647628784
+        ],
+        "max": [
+          0.25246691703796387,
+          1.83662748336792,
+          0.20023533701896667
+        ]
+      },
+      "maxXzRadiusM": 0.3796594185389404
+    },
+    {
+      "id": "costume-stageforge-moth-v1-relaxed-near",
+      "characterId": "costume-stageforge-moth-v1",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-moth-v1-relaxed-near.glb",
+      "sha256": "109e279ec8d9dd1b0c3ef35ef9f2ec9e8883c3bac2e6fc81975aa91c72378a84",
+      "byteLength": 505836,
+      "triangles": 3386,
+      "vertices": 3861,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.35717421770095825,
+          0,
+          -0.20159567892551422
+        ],
+        "max": [
+          0.35717424750328064,
+          1.7999998331069946,
+          0.15563656389713287
+        ]
+      },
+      "maxXzRadiusM": 0.3881278415941665
+    },
+    {
+      "id": "costume-stageforge-moth-v1-relaxed-far",
+      "characterId": "costume-stageforge-moth-v1",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-moth-v1-relaxed-far.glb",
+      "sha256": "d1ea58fe8bbdba2d5157acc8def51613b87b6467ef45674d4c854a637c41ff18",
+      "byteLength": 79636,
+      "triangles": 600,
+      "vertices": 967,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.35961490869522095,
+          0,
+          -0.2026408165693283
+        ],
+        "max": [
+          0.35961490869522095,
+          1.7920743227005005,
+          0.1557241827249527
+        ]
+      },
+      "maxXzRadiusM": 0.38829092558570044
+    },
+    {
+      "id": "costume-stageforge-robot-v1-relaxed-near",
+      "characterId": "costume-stageforge-robot-v1",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-robot-v1-relaxed-near.glb",
+      "sha256": "e2792b1ab70f6bf58b97314acc436b79f4875f03f8b39c1f9ca1a64883fcd951",
+      "byteLength": 765720,
+      "triangles": 3388,
+      "vertices": 3336,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.27863574028015137,
+          0,
+          -0.21599309146404266
+        ],
+        "max": [
+          0.28088653087615967,
+          1.9100000858306885,
+          0.18820820748806
+        ]
+      },
+      "maxXzRadiusM": 0.288117465002317
+    },
+    {
+      "id": "costume-stageforge-robot-v1-relaxed-far",
+      "characterId": "costume-stageforge-robot-v1",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-robot-v1-relaxed-far.glb",
+      "sha256": "234d7cdce9ff4f2261bfff207c72d197287e912f302f5210795a6ae9be2f1119",
+      "byteLength": 101100,
+      "triangles": 600,
+      "vertices": 914,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.28246888518333435,
+          0,
+          -0.21279464662075043
+        ],
+        "max": [
+          0.2829621732234955,
+          1.907001256942749,
+          0.18661022186279297
+        ]
+      },
+      "maxXzRadiusM": 0.29124483951213176
+    },
+    {
+      "id": "costume-stageforge-alien-v1-relaxed-near",
+      "characterId": "costume-stageforge-alien-v1",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-alien-v1-relaxed-near.glb",
+      "sha256": "65e31dd25b6d8a013e7910263feecbe8b3e59db1b17ffa2ae15733b5fcac4428",
+      "byteLength": 730888,
+      "triangles": 3387,
+      "vertices": 3391,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26581963896751404,
+          0,
+          -0.23260770738124847
+        ],
+        "max": [
+          0.2654917240142822,
+          1.9100000858306885,
+          0.15794339776039124
+        ]
+      },
+      "maxXzRadiusM": 0.27380612874713045
+    },
+    {
+      "id": "costume-stageforge-alien-v1-relaxed-far",
+      "characterId": "costume-stageforge-alien-v1",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-alien-v1-relaxed-far.glb",
+      "sha256": "58a0ec0d9bd399f9f67436cbdeb3b37ea49484db185da77f73a790c46d41a7d7",
+      "byteLength": 101984,
+      "triangles": 609,
+      "vertices": 933,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2660577893257141,
+          0,
+          -0.22987642884254456
+        ],
+        "max": [
+          0.26578807830810547,
+          1.9020793437957764,
+          0.15581104159355164
+        ]
+      },
+      "maxXzRadiusM": 0.27208864084325546
+    },
+    {
+      "id": "costume-stageforge-ticket-taker-v1-relaxed-near",
+      "characterId": "costume-stageforge-ticket-taker-v1",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-ticket-taker-v1-relaxed-near.glb",
+      "sha256": "cb19d481095ecd38b8748ca50340a78da8a9a226966242598c489d705baf7dd0",
+      "byteLength": 503416,
+      "triangles": 3385,
+      "vertices": 4102,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2533354163169861,
+          0,
+          -0.21865206956863403
+        ],
+        "max": [
+          0.25743842124938965,
+          1.8000000715255737,
+          0.17876790463924408
+        ]
+      },
+      "maxXzRadiusM": 0.2680441938902912
+    },
+    {
+      "id": "costume-stageforge-ticket-taker-v1-relaxed-far",
+      "characterId": "costume-stageforge-ticket-taker-v1",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-ticket-taker-v1-relaxed-far.glb",
+      "sha256": "d27167cb8505c7614a454630c7b5b1158bcab79303463c30025ffd81588d16f9",
+      "byteLength": 78824,
+      "triangles": 603,
+      "vertices": 982,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2529764473438263,
+          0,
+          -0.20596051216125488
+        ],
+        "max": [
+          0.257980078458786,
+          1.798081398010254,
+          0.17608116567134857
+        ]
+      },
+      "maxXzRadiusM": 0.26817837436929776
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-mickey-capped-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-mickey-capped",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-mickey-capped-relaxed-near.glb",
+      "sha256": "6ecbd536438f8d9c900edbf34142362173ce8bf231992abaad7ebcefe97c38a1",
+      "byteLength": 500672,
+      "triangles": 3387,
+      "vertices": 3580,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24385519325733185,
+          0,
+          -0.37158212065696716
+        ],
+        "max": [
+          0.24924829602241516,
+          1.8199999332427979,
+          0.18716560304164886
+        ]
+      },
+      "maxXzRadiusM": 0.3730923988417816
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-mickey-capped-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-mickey-capped",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-mickey-capped-relaxed-far.glb",
+      "sha256": "53ea1399cc82eb6435f54fdb09f52be2ef9d67f3f2b103efd4c2adcccf471072",
+      "byteLength": 76168,
+      "triangles": 606,
+      "vertices": 924,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24522526562213898,
+          0,
+          -0.3647846579551697
+        ],
+        "max": [
+          0.24459224939346313,
+          1.8197368383407593,
+          0.18892443180084229
+        ]
+      },
+      "maxXzRadiusM": 0.36646849934826725
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-mickey-bare-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-mickey-bare",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-mickey-bare-relaxed-near.glb",
+      "sha256": "df8e61b3cea944c3dfd5df923a19ff8cac0347281bb47524749ee67a3496fcfa",
+      "byteLength": 514372,
+      "triangles": 3388,
+      "vertices": 3399,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24385519325733185,
+          0,
+          -0.37158212065696716
+        ],
+        "max": [
+          0.24924829602241516,
+          1.8199999332427979,
+          0.18716560304164886
+        ]
+      },
+      "maxXzRadiusM": 0.3730923988417816
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-mickey-bare-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-mickey-bare",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-mickey-bare-relaxed-far.glb",
+      "sha256": "3c453a49ba2862aca741198c684c9d106ac65b46abc0a8bbdab3c6f8edb5aa9b",
+      "byteLength": 75928,
+      "triangles": 606,
+      "vertices": 889,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24522526562213898,
+          0,
+          -0.3647846579551697
+        ],
+        "max": [
+          0.24459224939346313,
+          1.819861888885498,
+          0.18892443180084229
+        ]
+      },
+      "maxXzRadiusM": 0.36646849934826725
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-minnie-with-ukulele-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-minnie-with-ukulele",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-minnie-with-ukulele-relaxed-near.glb",
+      "sha256": "d322771c787ee9afbfad8be6b80ff13b4bf1c5298afa8d8df7464fabf1aa3688",
+      "byteLength": 502704,
+      "triangles": 3387,
+      "vertices": 3779,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2350321263074875,
+          0,
+          -0.34750667214393616
+        ],
+        "max": [
+          0.23347590863704681,
+          1.8200000524520874,
+          0.27855628728866577
+        ]
+      },
+      "maxXzRadiusM": 0.3489562430172158
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-minnie-with-ukulele-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-minnie-with-ukulele",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-minnie-with-ukulele-relaxed-far.glb",
+      "sha256": "3342ec2c82deab9485549f664168ba4727a2b170a6f0bc00fc31ac3da895d0f4",
+      "byteLength": 79188,
+      "triangles": 596,
+      "vertices": 993,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2356409728527069,
+          0,
+          -0.3410664200782776
+        ],
+        "max": [
+          0.22821523249149323,
+          1.803481101989746,
+          0.27971604466438293
+        ]
+      },
+      "maxXzRadiusM": 0.34268295847630176
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-minnie-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-minnie",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-minnie-relaxed-near.glb",
+      "sha256": "7d1b5c4a6bd198cef41d16fe17bd3bcb29bad94e2a09e4b0713560a24d5e3fee",
+      "byteLength": 511028,
+      "triangles": 3388,
+      "vertices": 3650,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.23302842676639557,
+          0,
+          -0.34750667214393616
+        ],
+        "max": [
+          0.23347590863704681,
+          1.8200000524520874,
+          0.20572875440120697
+        ]
+      },
+      "maxXzRadiusM": 0.3489562430172158
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-minnie-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-minnie",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-minnie-relaxed-far.glb",
+      "sha256": "995d9465a7e7763c05c9fcf16db2a1dfb422eda1eb6d1307aeb04440a3d20c70",
+      "byteLength": 77124,
+      "triangles": 598,
+      "vertices": 919,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2356409728527069,
+          0,
+          -0.3410664200782776
+        ],
+        "max": [
+          0.22810471057891846,
+          1.8003942966461182,
+          0.21847966313362122
+        ]
+      },
+      "maxXzRadiusM": 0.34268295847630176
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-pete-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-pete",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-pete-relaxed-near.glb",
+      "sha256": "fb8f8f9c5f2e0efde57a199019a42710845b231d30a02b905e4e15b8400f41b0",
+      "byteLength": 488028,
+      "triangles": 3388,
+      "vertices": 3336,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26167336106300354,
+          0,
+          -0.20163631439208984
+        ],
+        "max": [
+          0.2636314332485199,
+          1.8199999332427979,
+          0.19907014071941376
+        ]
+      },
+      "maxXzRadiusM": 0.2704181654834059
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-pete-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-pete",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-pete-relaxed-far.glb",
+      "sha256": "80d9fc9177d61005f2d03a172f9b8dd415be88355ecf13f44a6702f0e6534327",
+      "byteLength": 75344,
+      "triangles": 605,
+      "vertices": 894,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26366859674453735,
+          0,
+          -0.1952032446861267
+        ],
+        "max": [
+          0.2653849720954895,
+          1.8151270151138306,
+          0.19605326652526855
+        ]
+      },
+      "maxXzRadiusM": 0.27331242311555165
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-parrot-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-parrot",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-parrot-relaxed-near.glb",
+      "sha256": "776f770b31de499660095c3a653ff1cc37b50c13eebf268e2d7ea9ca873c8b39",
+      "byteLength": 482356,
+      "triangles": 3388,
+      "vertices": 3593,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.3157876431941986,
+          0,
+          -0.292683869600296
+        ],
+        "max": [
+          0.3157876431941986,
+          1.8200000524520874,
+          0.23231729865074158
+        ]
+      },
+      "maxXzRadiusM": 0.35510602362860166
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-parrot-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-parrot",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-parrot-relaxed-far.glb",
+      "sha256": "3e048415122e31d3b64938e5436a0c13470ff72e96cff6152c30750c6cd83749",
+      "byteLength": 78536,
+      "triangles": 607,
+      "vertices": 949,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.31293630599975586,
+          0,
+          -0.2824622690677643
+        ],
+        "max": [
+          0.3145780563354492,
+          1.8173223733901978,
+          0.22888900339603424
+        ]
+      },
+      "maxXzRadiusM": 0.3573914485824115
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-cow-thin-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-cow-thin",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-cow-thin-relaxed-near.glb",
+      "sha256": "873a38a9b7d0d8a338a0ff475b20ec0a6e174be6601c1543792c4b105bcbe63b",
+      "byteLength": 458868,
+      "triangles": 3387,
+      "vertices": 3566,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2512451708316803,
+          0,
+          -0.36167457699775696
+        ],
+        "max": [
+          0.25093522667884827,
+          1.8199999332427979,
+          0.17938554286956787
+        ]
+      },
+      "maxXzRadiusM": 0.36318742754720407
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-cow-thin-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-cow-thin",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-cow-thin-relaxed-far.glb",
+      "sha256": "b1a9a258c043813e926a20def7e3202d51a9ef2266d252f0b30de56848241d5a",
+      "byteLength": 77984,
+      "triangles": 604,
+      "vertices": 965,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25458791851997375,
+          0,
+          -0.3552987277507782
+        ],
+        "max": [
+          0.2510662376880646,
+          1.811935544013977,
+          0.1870270073413849
+        ]
+      },
+      "maxXzRadiusM": 0.3569970063535659
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-cow-round-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-cow-round",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-cow-round-relaxed-near.glb",
+      "sha256": "61c7345f380474f4844e6429e62e6eefee806c929285476df90fd2104ae57838",
+      "byteLength": 486368,
+      "triangles": 3389,
+      "vertices": 3367,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24748188257217407,
+          0,
+          -0.3657585680484772
+        ],
+        "max": [
+          0.2487170398235321,
+          1.8199999332427979,
+          0.17538101971149445
+        ]
+      },
+      "maxXzRadiusM": 0.3672550343170283
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-cow-round-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-cow-round",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-cow-round-relaxed-far.glb",
+      "sha256": "962c02379affb15f3a3c1c76b1bd58ff10cd9268b31dd975bb1ca2355a281ac2",
+      "byteLength": 78092,
+      "triangles": 605,
+      "vertices": 901,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2495889514684677,
+          0,
+          -0.3593817949295044
+        ],
+        "max": [
+          0.24913956224918365,
+          1.815644383430481,
+          0.18302364647388458
+        ]
+      },
+      "maxXzRadiusM": 0.36106136031371044
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-goat-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-goat",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-goat-relaxed-near.glb",
+      "sha256": "9db07d1d0005f2d1eac01ae7709d5f56f73bfb12bc750b462b8d28e51e56405d",
+      "byteLength": 450972,
+      "triangles": 3387,
+      "vertices": 3498,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25019001960754395,
+          0,
+          -0.3527560830116272
+        ],
+        "max": [
+          0.25095921754837036,
+          1.8199999332427979,
+          0.1879531443119049
+        ]
+      },
+      "maxXzRadiusM": 0.35430501028503486
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-goat-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-goat",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-goat-relaxed-far.glb",
+      "sha256": "4beab23eb91e70128db064c39360fdf189669638cf454137cc261da622f79be7",
+      "byteLength": 75124,
+      "triangles": 606,
+      "vertices": 908,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24888944625854492,
+          0,
+          -0.3463843762874603
+        ],
+        "max": [
+          0.24988259375095367,
+          1.8136506080627441,
+          0.19558964669704437
+        ]
+      },
+      "maxXzRadiusM": 0.34812389275832106
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-galley-cat-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-galley-cat",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-galley-cat-relaxed-near.glb",
+      "sha256": "ce4ac129306396ffac9495bdb6122fa4d0192820ae34e4cb4f883e7b52df93d0",
+      "byteLength": 531672,
+      "triangles": 3388,
+      "vertices": 3540,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24864798784255981,
+          0,
+          -0.37888529896736145
+        ],
+        "max": [
+          0.25414708256721497,
+          1.820000171661377,
+          0.19084420800209045
+        ]
+      },
+      "maxXzRadiusM": 0.3804252605994155
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-galley-cat-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-galley-cat",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-galley-cat-relaxed-far.glb",
+      "sha256": "0210c43c91bf3bcb22c62cd89cbcd85a487e5fb57aa2f2d7f031426461f93819",
+      "byteLength": 77104,
+      "triangles": 604,
+      "vertices": 900,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25004497170448303,
+          0,
+          -0.37195420265197754
+        ],
+        "max": [
+          0.2497451901435852,
+          1.816664218902588,
+          0.1926376223564148
+        ]
+      },
+      "maxXzRadiusM": 0.37367113925448364
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-waterfowl-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-waterfowl",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-waterfowl-relaxed-near.glb",
+      "sha256": "7080fa9c9e9645ea6bcb6e5c5a041a8321f9c60f1d7772d54be4556ec0e6e9a4",
+      "byteLength": 466328,
+      "triangles": 3388,
+      "vertices": 3521,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.3157876431941986,
+          0,
+          -0.2901448905467987
+        ],
+        "max": [
+          0.3157876431941986,
+          1.8200000524520874,
+          0.24874401092529297
+        ]
+      },
+      "maxXzRadiusM": 0.35510602362860166
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-waterfowl-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-waterfowl",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-waterfowl-relaxed-far.glb",
+      "sha256": "8eb82c128b3e00b9daa9a5ce40750d91fdb4983532e16db6cf11d1096573483b",
+      "byteLength": 77784,
+      "triangles": 607,
+      "vertices": 915,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.31293630599975586,
+          0,
+          -0.28408387303352356
+        ],
+        "max": [
+          0.3058670461177826,
+          1.8173223733901978,
+          0.24825865030288696
+        ]
+      },
+      "maxXzRadiusM": 0.3573914485824115
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-sow-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-sow",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-sow-relaxed-near.glb",
+      "sha256": "52f67a869f23450cdc032a9ed58416323f94a88ec38897e4238e1ccfb1133e95",
+      "byteLength": 483736,
+      "triangles": 3388,
+      "vertices": 3307,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2555246353149414,
+          0,
+          -0.25679343938827515
+        ],
+        "max": [
+          0.25679993629455566,
+          1.8200000524520874,
+          0.18263739347457886
+        ]
+      },
+      "maxXzRadiusM": 0.26087643594866244
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-sow-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-sow",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-sow-relaxed-far.glb",
+      "sha256": "0284ed53f985d85269057a89c5f6123f94e944b7d00eca38db2fc7eb1b93e110",
+      "byteLength": 76488,
+      "triangles": 605,
+      "vertices": 872,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2576327323913574,
+          0,
+          -0.25432318449020386
+        ],
+        "max": [
+          0.2572817802429199,
+          1.8164039850234985,
+          0.18500465154647827
+        ]
+      },
+      "maxXzRadiusM": 0.2620601012327732
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-piglet-light-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-piglet-light",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-piglet-light-relaxed-near.glb",
+      "sha256": "9ec1d554a96322a84358328854ffecff65d8e6852427db0b887ac3cf3b303c39",
+      "byteLength": 470780,
+      "triangles": 3387,
+      "vertices": 3463,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22019290924072266,
+          0,
+          -0.20752939581871033
+        ],
+        "max": [
+          0.22086988389492035,
+          1.5499999523162842,
+          0.16674400866031647
+        ]
+      },
+      "maxXzRadiusM": 0.22919763368151655
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-piglet-light-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-piglet-light",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-piglet-light-relaxed-far.glb",
+      "sha256": "bbf0ee161ef971b09ea03bf1fed90abc28a030482ee7773ebd85283f332f9f92",
+      "byteLength": 74664,
+      "triangles": 604,
+      "vertices": 868,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.21904827654361725,
+          0,
+          -0.20291516184806824
+        ],
+        "max": [
+          0.21992234885692596,
+          1.5464317798614502,
+          0.16876032948493958
+        ]
+      },
+      "maxXzRadiusM": 0.22778934989662925
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-piglet-dark-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-piglet-dark",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-piglet-dark-relaxed-near.glb",
+      "sha256": "89466c37ee2c54e2c250580dffc53836e002285c1f42f901df06b54ca07e791d",
+      "byteLength": 511912,
+      "triangles": 3387,
+      "vertices": 3636,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.21357855200767517,
+          0,
+          -0.21558377146720886
+        ],
+        "max": [
+          0.21398869156837463,
+          1.5500000715255737,
+          0.1586381047964096
+        ]
+      },
+      "maxXzRadiusM": 0.22733191655794988
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-piglet-dark-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-piglet-dark",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-piglet-dark-relaxed-far.glb",
+      "sha256": "ec545f0d71a31be1abe1a78742201589ab3ccca989dc210540dae0db52ecfc0a",
+      "byteLength": 77984,
+      "triangles": 603,
+      "vertices": 934,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.21607531607151031,
+          0,
+          -0.20838738977909088
+        ],
+        "max": [
+          0.21413065493106842,
+          1.5472344160079956,
+          0.1590467095375061
+        ]
+      },
+      "maxXzRadiusM": 0.2271069516441572
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-dock-bird-upright-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-dock-bird-upright",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-dock-bird-upright-relaxed-near.glb",
+      "sha256": "d89c8980672d14b3c927c2355f07a76b862e599cb68150cb2526fbe121b3aeb4",
+      "byteLength": 450584,
+      "triangles": 3387,
+      "vertices": 3559,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26894447207450867,
+          0,
+          -0.24582284688949585
+        ],
+        "max": [
+          0.26894447207450867,
+          1.5499999523162842,
+          0.19530126452445984
+        ]
+      },
+      "maxXzRadiusM": 0.30184596337504976
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-dock-bird-upright-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-dock-bird-upright",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-dock-bird-upright-relaxed-far.glb",
+      "sha256": "169b1ba338a7fd87b1f401530f86f7859a0f8251ece34e9b0e4b95b20a61ec1b",
+      "byteLength": 78448,
+      "triangles": 610,
+      "vertices": 970,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2665160894393921,
+          0,
+          -0.2406608909368515
+        ],
+        "max": [
+          0.2665160894393921,
+          1.5467761754989624,
+          0.19556660950183868
+        ]
+      },
+      "maxXzRadiusM": 0.30375940391848744
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-dock-bird-leaning-relaxed-near",
+      "characterId": "costume-stageforge-steamboat-1928-dock-bird-leaning",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-dock-bird-leaning-relaxed-near.glb",
+      "sha256": "971ce0df31ad324b06b357cadb87512abf00888147747f1311684e6b6fdb5acf",
+      "byteLength": 462904,
+      "triangles": 3387,
+      "vertices": 3554,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2694936990737915,
+          0,
+          -0.2544572949409485
+        ],
+        "max": [
+          0.2694936990737915,
+          1.5500000715255737,
+          0.22229845821857452
+        ]
+      },
+      "maxXzRadiusM": 0.3062402956768508
+    },
+    {
+      "id": "costume-stageforge-steamboat-1928-dock-bird-leaning-relaxed-far",
+      "characterId": "costume-stageforge-steamboat-1928-dock-bird-leaning",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "costume-stageforge-steamboat-1928-dock-bird-leaning-relaxed-far.glb",
+      "sha256": "4f672e3f230825ead4770d0b68554c28e5bfd9ce3e3dcfdbda9b7ce85733914a",
+      "byteLength": 77784,
+      "triangles": 607,
+      "vertices": 922,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2675812542438507,
+          0,
+          -0.24928483366966248
+        ],
+        "max": [
+          0.2698413133621216,
+          1.535248041152954,
+          0.22111818194389343
+        ]
+      },
+      "maxXzRadiusM": 0.30489576862349504
     }
   ]
 }

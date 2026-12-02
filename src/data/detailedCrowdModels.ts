@@ -1,13 +1,16 @@
+import type { CrowdModelId } from './crowdModels';
+
 export const DETAILED_NEAR_DISTANCE_M = 18;
 export const DETAILED_FAR_DISTANCE_M = 22;
 export const DETAILED_HYSTERESIS_ADVANTAGE_M = 2;
 export const DETAILED_EVAL_INTERVAL_MS = 250;
 export const MAX_DETAILED_TRIANGLES = 1_200_000;
-export const MAX_DETAILED_DRAW_CALLS = 64;
-export const MAX_DETAILED_TEXTURE_BYTES = 256 * 1024 * 1024;
-export const MAX_HUMAN_MANIFEST_ENTRIES = 64;
+export const MAX_DETAILED_DRAW_CALLS = 96;
+export const MAX_DETAILED_TEXTURE_BYTES = 384 * 1024 * 1024;
+export const MAX_HUMAN_MANIFEST_ENTRIES = 106;
+export const MAX_HUMAN_MANIFEST_BYTES = 128 * 1024;
 export const MAX_HUMAN_GLB_BYTES = 3 * 1024 * 1024;
-export const MAX_HUMAN_DIRECTORY_BYTES = 30 * 1024 * 1024;
+export const MAX_HUMAN_DIRECTORY_BYTES = 45 * 1024 * 1024;
 export const DETAILED_SWAY_M = 0.025;
 
 export type HumanLod = 'near' | 'far';
@@ -138,8 +141,18 @@ export interface HumanCandidate {
   proceduralRadius: number;
   seated: boolean;
   human: boolean;
+  modelId?: CrowdModelId;
   phone: boolean;
   standing: boolean;
+}
+
+export function isCostumeVariant(key: string) {
+  return key.startsWith('costume-');
+}
+
+export function detailedVariant(person: HumanCandidate, variants: readonly string[], seed: number) {
+  if (person.human) return variants[Math.floor(humanRandom(seed, 'variant', person.id) * variants.length)];
+  return person.modelId ? `costume-${person.modelId}-relaxed` : undefined;
 }
 
 export interface HumanRect { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -236,17 +249,19 @@ export function selectDetailedHumans(params: {
     fallback[reason] = (fallback[reason] ?? 0) + 1;
   };
   for (const { person, distance } of ranked) {
-    const reason = suppression ?? (person.seated ? 'seated' : !person.human ? 'nonhuman' :
+    const variant = detailedVariant(person, variants, seed) ?? '';
+    const hasCostume = variant && (manifest !== 'ready' ||
+      versions.has(`${variant}-near`) || versions.has(`${variant}-far`));
+    const reason = suppression ?? (person.seated ? 'seated' : !person.human && !hasCostume ? 'nonhuman' :
       person.phone ? 'phone' : !person.standing ? 'pose' : null);
     if (reason) {
       countFallback(person.id, reason);
       continue;
     }
     const { id } = person;
-    const variant = variants[Math.floor(humanRandom(seed, 'variant', id) * variants.length)];
     const incumbentNear = current.get(id)?.asset.lod === 'near';
     const preferNear = incumbentNear ? distance < DETAILED_FAR_DISTANCE_M : distance <= DETAILED_NEAR_DISTANCE_M;
-    const scale = 0.96 + 0.08 * humanRandom(seed, 'scale', id);
+    const scale = person.human ? 0.96 + 0.08 * humanRandom(seed, 'scale', id) : 1;
     const yaw = 0.28 * (humanRandom(seed, 'yaw', id) - 0.5);
     const tryLod = (lod: HumanLod, maxDraws = drawLimit): HumanFallback | null => {
       const version = versions.get(`${variant}-${lod}`);

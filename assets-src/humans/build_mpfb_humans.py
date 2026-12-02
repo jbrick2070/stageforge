@@ -12,11 +12,13 @@ import sys
 import tomllib
 from zipfile import ZipFile
 
+import bmesh
 import bpy
 from mathutils import Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import modelled_parts
+import costume_parts
 
 
 RELEASE = "https://extensions.blender.org/add-ons/mpfb/versions/"
@@ -148,7 +150,7 @@ def colour_material(obj, descriptor, tint=None, garments=None):
         output = wash.outputs[0]
     if garments:
         # Use the final standing height to separate textile colour washes at the waist.
-        top, trousers, waist = garments
+        top, trousers, waist, knee = garments
         location = tree.nodes.new('ShaderNodeNewGeometry')
         axis = tree.nodes.new('ShaderNodeSeparateXYZ')
         tree.links.new(location.outputs['Position'], axis.inputs[0])
@@ -160,6 +162,16 @@ def colour_material(obj, descriptor, tint=None, garments=None):
         tree.links.new(upper.outputs[0], palette.inputs[0])
         palette.inputs[1].default_value = (*trousers, 1)
         palette.inputs[2].default_value = (*top, 1)
+        if knee is not None:
+            lower = tree.nodes.new('ShaderNodeMath')
+            lower.operation = 'LESS_THAN'
+            tree.links.new(axis.outputs['Z'], lower.inputs[0])
+            lower.inputs[1].default_value = knee
+            shorts = tree.nodes.new('ShaderNodeMixRGB')
+            tree.links.new(lower.outputs[0], shorts.inputs[0])
+            tree.links.new(palette.outputs[0], shorts.inputs[1])
+            shorts.inputs[2].default_value = (*top, 1)
+            palette = shorts
         wash = tree.nodes.new('ShaderNodeMixRGB')
         wash.inputs[0].default_value = .83
         tree.links.new(output, wash.inputs[1])
@@ -216,7 +228,7 @@ def reduce_parts(copies, roles, modelled):
             collapse(obj, allocation / count)
 
 
-def build(human, targets, data, character, pose, work, out):
+def build(human, targets, data, character, pose, work, out, costume=None):
     clear()
     macro = targets.get_default_macro_info_dict()
     macro.update(character["macro"])
@@ -232,7 +244,15 @@ def build(human, targets, data, character, pose, work, out):
                                     material_type="NONE", import_subrig=False, import_weights=False)
         role = "footwear" if is_footwear(path) else source.split("/")[0]
         palette = character.get("garments")
-        garments = (*palette[:2], character["height"] * palette[2]) if palette and role == "clothes" else None
+        garments = None
+        if palette and role == "clothes":
+            waist = character["height"] * palette[2]
+            knee = None
+            if costume and costume["design"].startswith("mickey"):
+                # Bake shorts and dark leggings onto the fitted layer under the waist fasteners.
+                height = character["height"]
+                waist, knee = height * .53, height * .31
+            garments = (*palette[:2], waist, knee)
         colour_material(part, path.parent / fields(path)["material"], character.get("tints", {}).get(role), garments)
         objects.append(part)
         roles.append(role)
@@ -271,6 +291,26 @@ def build(human, targets, data, character, pose, work, out):
     shoes_center = foot_center(copies[0].data.vertices, [v for obj in shoes for v in obj.data.vertices])
     hair = [obj for obj, role in zip(copies, roles) if role == "hair"]
     modelled = modelled_parts.fitted_parts(copies[0], clothing, shoes, hair, character.get("modelled", []))
+    costume_record = None
+    if costume:
+        pieces, cutoff, triangle_count = costume_parts.fitted_parts(copies, costume["design"])
+        if costume["design"] in {"moth", "ticket-taker"}:
+            cutoff = None
+        if cutoff is not None:
+            edit = bmesh.new()
+            edit.from_mesh(copies[0].data)
+            bmesh.ops.delete(edit, geom=[v for v in edit.verts if v.co.z > cutoff], context='VERTS')
+            edit.to_mesh(copies[0].data)
+            edit.free()
+        modelled.extend(pieces)
+        source = Path(costume_parts.__file__)
+        costume_record = {
+            "modelId": costume["modelId"], "sourceReference": costume["sourceReference"],
+            "base": costume["base"], "triangles": triangle_count, "masked": cutoff is not None,
+            "pieces": sorted({piece.name.split(".")[0] for piece in pieces}),
+            "author": "StageForge", "license": "CC0-1.0", "source": source.name,
+            "sha256": sha(source.read_text(encoding="utf-8").encode("utf-8")),
+        }
     for part in copies:
         part.hide_set(True)
     bpy.ops.file.pack_all()
@@ -306,10 +346,17 @@ def build(human, targets, data, character, pose, work, out):
     baked = bpy.data.images.new(key, width=1024, height=1024, alpha=False)
     for material in mesh.materials:
         tree = material.node_tree
-        source = next(node for node in tree.nodes if node.type == 'TEX_IMAGE')
-        uv = tree.nodes.new('ShaderNodeUVMap')
-        uv.uv_map = "Source"
-        tree.links.new(uv.outputs['UV'], source.inputs['Vector'])
+        source = next((node for node in tree.nodes if node.type == 'TEX_IMAGE'), None)
+        if source:
+            uv = tree.nodes.new('ShaderNodeUVMap')
+            uv.uv_map = "Source"
+            tree.links.new(uv.outputs['UV'], source.inputs['Vector'])
+        if costume and (costume["modelId"].startswith("stageforge-steamboat-") or costume["design"] in {"moth", "ticket-taker"}):
+            base = tree.nodes.get("Principled BSDF").inputs["Base Color"]
+            output = base.links[0].from_socket
+            mono = tree.nodes.new('ShaderNodeRGBToBW')
+            tree.links.new(output, mono.inputs[0])
+            tree.links.new(mono.outputs[0], base)
         target = tree.nodes.new('ShaderNodeTexImage')
         target.image = baked
         tree.nodes.active = target
@@ -317,6 +364,9 @@ def build(human, targets, data, character, pose, work, out):
     scene.render.engine = 'CYCLES'
     scene.cycles.device = BAKE_DEVICE
     scene.cycles.samples = 1
+    if costume:
+        scene.render.threads_mode = 'FIXED'
+        scene.render.threads = 4
     scene.render.bake.use_pass_direct = False
     scene.render.bake.use_pass_indirect = False
     bpy.ops.object.bake(type='DIFFUSE', uv_layer="Atlas", margin=4)
@@ -375,6 +425,31 @@ def build(human, targets, data, character, pose, work, out):
             "alphaMode": "OPAQUE", "baseColorSize": [size, size], "normalSize": None,
             "aabb": {"min": position["min"], "max": position["max"]}, "maxXzRadiusM": radius,
         })
+    return (entries, costume_record) if costume else entries
+
+
+def build_costumes(config, human, targets, data, work, out, evidence):
+    roster = json.loads(Path(__file__).with_name("costumes.json").read_text(encoding="utf-8"))
+    bases = {character["id"]: character for character in config["characters"]}
+    pose = next(pose for pose in config["poses"] if pose["id"] == "relaxed")
+    entries = []
+    evidence["costumes"] = {}
+    for costume in roster:
+        base = bases[costume["base"]]
+        parts = [part for part in base["parts"] if part.startswith("clothes/") or
+                 costume["design"] in {"moth", "ticket-taker"}]
+        if base.get("modelled") and set(base["modelled"]) - {"glasses"}:
+            raise ValueError("Costumes require a base without modelled accessories")
+        colors = [[(int(value[i:i+2], 16) / 255) ** 2.2 for i in (0, 2, 4)] for value in costume["colors"]]
+        character = {**base, "id": "costume-" + costume["modelId"], "height": costume["height"],
+                     "parts": parts, "modelled": [], "garments": [*colors, .51], "wideLeg": False}
+        if costume["design"].endswith("ukulele"):
+            costume_pose = {**pose, "arms": [88, -94], "elbows": [-72, -60]}
+        else:
+            costume_pose = pose
+        result, record = build(human, targets, data, character, costume_pose, work, out, costume)
+        entries.extend(result)
+        evidence["costumes"][character["id"]] = record
     return entries
 
 
@@ -384,6 +459,9 @@ def main():
     parser.add_argument("--pack", type=Path,
                         default=Path.home() / "blender-assets/mpfb-packs/makehuman_system_assets_cc0.zip")
     parser.add_argument("--work", type=Path, help="Directory for intermediate files and candidate exports")
+    pool = parser.add_mutually_exclusive_group()
+    pool.add_argument("--costumes", action="store_true")
+    pool.add_argument("--all-pools", action="store_true")
     parser.add_argument("--preflight", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     config = json.loads(args.config.read_text(encoding="utf-8"))
@@ -394,9 +472,12 @@ def main():
     if args.preflight:
         return
     entries = []
-    for character in config["characters"]:
-        for pose in config["poses"]:
-            entries.extend(build(human, targets, data, character, pose, work, out))
+    if not args.costumes:
+        for character in config["characters"]:
+            for pose in config["poses"]:
+                entries.extend(build(human, targets, data, character, pose, work, out))
+    if args.costumes or args.all_pools:
+        entries.extend(build_costumes(config, human, targets, data, work, out, evidence))
     (out / "manifest.json").write_text(json.dumps({"variants": entries}, indent=2) + "\n", encoding="utf-8")
     evidence["exports"] = {entry["id"]: entry["sha256"] for entry in entries}
     (work / "provenance.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")

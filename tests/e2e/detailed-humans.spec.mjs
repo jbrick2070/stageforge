@@ -88,8 +88,13 @@ test('real GLBs replace eligible slots, preserve export and phones, and release 
   await settled(page);
   const crowd = await readCrowd(page);
   const state = crowd.detailedHumans;
-  const eligibility = crowd.transforms.filter(person => person.modelId === 'stageforge-human-v1' && !person.phone);
+  const eligibility = crowd.transforms.filter(person => !person.phone);
   expect(state.promoted).toBe(eligibility.length);
+  const robot = state.promotions.find(person => person.id === 'explicit:spectator-15');
+  expect(robot?.variant).toBe('costume-stageforge-robot-v1-relaxed-near');
+  expect(state.fallback.nonhuman).toBeUndefined();
+  expect([...new Set(assetRequests.filter(url => url.includes('/costume-')).map(url => new URL(url).pathname.split('/').at(-1)))].sort())
+    .toEqual(['costume-stageforge-robot-v1-relaxed-far.glb', 'costume-stageforge-robot-v1-relaxed-near.glb']);
   expect(state.promoted + Object.values(state.fallback).reduce((sum, count) => sum + count, 0)).toBe(crowd.count);
   expect(crowd.phoneMatricesShared).toBe(true);
   expect(crowd.phones).toBeGreaterThan(0);
@@ -241,7 +246,7 @@ test('a missing or corrupt GLB warns once and the other variants still render', 
   expect(Object.values(state.versions)).toContain('missing');
   expect(corrupted).toBeTruthy();
   expect(state.versions[corrupted]).toBe('invalid');
-  expect(state.promoted).toBeLessThan(15);
+  expect(state.promoted).toBeLessThan(16);
   expect(state.fallback['asset-invalid']).toBeGreaterThan(0);
   expect([...errors.values()].every(count => count === 1)).toBe(true);
   await page.getByRole('button', { name: 'Cinema mode', exact: true }).press('Enter');

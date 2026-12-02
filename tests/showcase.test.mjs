@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
 import { Group, PerspectiveCamera, Vector3 } from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 const compiler = await createServer({
   configFile: false,
@@ -96,6 +97,37 @@ test('Signal Tower Stage side frames the deck from beyond the downstage fixtures
   engine.signalTower = false;
   engine.setCameraPreset('stage_side');
   assert.deepEqual(engine.cameraTargetPos.toArray(), [-14.5, 4.6, 5.5]);
+});
+
+test('restoring FOH clears manual orbit momentum even with few rendered frames', async () => {
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const camera = new PerspectiveCamera();
+  const controls = new OrbitControls(camera);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.maxPolarAngle = Math.PI * 0.495;
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    currentRig: rig, roofY: 20, camera, controls, rigGroup: new Group(),
+    scenicPieces: new Map(), ledWallMats: [],
+    cameraTargetPos: new Vector3(), cameraTargetLook: new Vector3(),
+    detailedHumans: { invalidate() {} },
+  });
+  engine.setCameraPreset('foh');
+  camera.position.copy(engine.cameraTargetPos);
+  controls.target.copy(engine.cameraTargetLook);
+  // Seed the same angular and pan deltas that a pointer drag leaves in OrbitControls.
+  controls._rotateLeft(0.65);
+  controls._panOffset.set(0.6, 0, 0);
+  for (let frame = 0; frame < 4; frame++) controls.update();
+  const manualPosition = camera.position.clone();
+  assert.ok(manualPosition.distanceTo(engine.cameraTargetPos) > 2);
+
+  engine.setCameraPreset('foh');
+  assert.ok(camera.position.equals(manualPosition));
+  for (let frame = 0; frame < 24; frame++) engine.advancePreviewCamera(0.05, 0, 0.25);
+  assert.ok(camera.position.distanceTo(engine.cameraTargetPos) < 0.2);
+  assert.ok(controls.target.distanceTo(engine.cameraTargetLook) < 0.2);
+  assert.equal(controls.enableDamping, true);
 });
 
 test('Signal Tower has six loaded motors, four types of truss and a conflict-free patch', () => {

@@ -2867,6 +2867,17 @@ export class StageEngine {
 
   public setCameraPreset(preset: CameraPreset) {
     this.detailedHumans?.invalidate();
+    if (!this.webXrLease && this.controls?.enableDamping) {
+      // Clear pending orbit and pan deltas without moving the start of the preset transition.
+      const position = this.camera.position.clone();
+      const target = this.controls.target.clone();
+      this.controls.enableDamping = false;
+      this.controls.update();
+      this.controls.enableDamping = true;
+      this.camera.position.copy(position);
+      this.controls.target.copy(target);
+      this.camera.lookAt(target);
+    }
     this.activeView = preset;
     this.fitFohOnResize = preset === 'foh';
     this.orbitAuto = preset === 'orbit';
@@ -3517,7 +3528,7 @@ export class StageEngine {
       const pose = person.pose ?? (this.crowdSeated ? 'seated' : 'standing');
       return {
         id: person.placementId!, x: person.x, y: person.y, z: person.z, phase: person.phase, rotY: person.rotY,
-        seated: pose === 'seated', standing: pose === 'standing', human: model.family === 'human',
+        seated: pose === 'seated', standing: pose === 'standing', human: model.family === 'human', modelId: model.id,
         phone: person.phone === true, proceduralRadius: model.poses[pose].clearanceRadiusM,
       };
     });

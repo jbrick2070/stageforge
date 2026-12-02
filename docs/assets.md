@@ -94,7 +94,7 @@ StageForge bundles a recorded demo track in `public/demo/track.mp3` with its sec
 
 ## Detailed standing humans
 
-The **Detailed humans** device preference starts on. High-tier hardware WebGL loads the GLBs from the app's own origin. Low tier, software renderers and active WebXR use the procedural audience. The preference survives those restrictions. Seated people, nonhuman models and phone holders retain their procedural figures. When the manifest is empty or absent, the audience stays procedural and the app shows a warning on eligible devices. A failed GLB affects only the placements that need it.
+The **Detailed humans** device preference starts on. High-tier hardware WebGL loads the GLBs from the app's own origin. Low tier, software renderers and active WebXR use the procedural audience. The preference survives those restrictions. Seated people, phone holders and nonhuman models without a costume variant retain their procedural figures. Eligible mascots use their matching costume GLB. When the manifest is empty or absent, the audience stays procedural and the app shows a warning on eligible devices. A failed GLB affects only the placements that need it. A costume-only manifest also warns when the crowd contains eligible ordinary humans.
 
 The detailed figures are preview resources. The base placements and crowd layout still belong to the show. Stage framing, show files, MVR, DXF and stage GLB export use the existing scene contract.
 
@@ -132,25 +132,67 @@ The configuration records every source selection, palette and body setting. The 
 
 ### Export and crowd budgets
 
-Each GLB uses one opaque indexed primitive and one sRGB base-colour PNG. The directory contains 26,246,054 bytes including the manifest. The directory cap is 30 MiB.
+Each GLB uses one opaque indexed primitive and one sRGB base-colour PNG. The directory contains 38,938,103 bytes including the manifest. The directory cap is 45 MiB.
 
-| LOD | GLBs | Triangles per GLB | Vertices per GLB | Colour atlas | Bytes per GLB |
-|---|---:|---:|---:|---|---:|
-| Near | 32 | 3,382–3,388 | 3,426–4,211 | 1024×1024 | 645,720–841,912 |
-| Far | 32 | 607–610 | 887–1,139 | 256×256 | 95,740–108,172 |
+| Pool | LOD | GLBs | Triangles per GLB | Vertices per GLB | Colour atlas | Bytes per GLB |
+|---|---|---:|---:|---:|---|---:|
+| Human | Near | 32 | 3,382–3,388 | 3,426–4,211 | 1024×1024 | 645,720–841,912 |
+| Human | Far | 32 | 607–610 | 887–1,139 | 256×256 | 95,740–108,172 |
+| Costume | Near | 21 | 3,385–3,389 | 3,307–4,102 | 1024×1024 | 450,584–765,720 |
+| Costume | Far | 21 | 596–610 | 868–993 | 256×256 | 74,664–101,984 |
 
-The loader requests far models for crowd assignments and starts near requests within 18 m. Near detail stays active until 22 m. Selection reserves far geometry for occupants before upgrading near detail. The high-tier limits are 1,200,000 detailed triangles, 64 populated batches and 256 MiB of unique resident RGBA texture mip chains.
+The loader requests far assets for crowd assignments and starts near requests within 18 m. Near detail stays active until 22 m. Ordinary humans draw from the regular pool. Mascot wearers have one relaxed standing variant selected by their procedural model ID. Selection reserves far geometry before upgrading near detail. The high-tier limits are 1,200,000 detailed triangles, 96 populated batches and 384 MiB of unique resident RGBA texture mip chains.
 
-The front-row check used the real stock crowd placements and GLBs with the camera at `[0, 2.5, 11.4]`. The headless Node harness served the asset bytes from disk and used a bitmap stand-in. Triangle and batch counts describe admitted geometry before GPU frustum culling. First detail measures local loader-to-promotion time with a 60 Hz poll. Browser transfer, PNG decoding, GPU upload and time to the first drawn frame still need browser measurement.
+The front-row check used the stock crowd placements and shipped GLBs with the camera at `[0, 2.5, 11.4]`. The headless Node harness drove the high-tier admission controller, served asset bytes from disk and used a bitmap stand-in. Triangles and draw batches are the detailed crowd totals before GPU frustum culling. Resident texture bytes include mip levels. Browser GPU measurements are pending.
 
-| Stock scene | Occupants | Detailed | Procedural | Detailed triangles | Populated batches | Resident atlas bytes | Cold asset bytes | First promotion |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Signal Tower | 612 | 336 | 276 nonhuman | 893,292 | 63 | 190,141,696 | 26,246,054 | 48 ms |
-| Festival Mainstage | 680 | 371 | 309 nonhuman | 992,361 | 63 | 190,141,696 | 26,246,054 | 63 ms |
+| Stock scene | Occupants | Detailed | Detailed costumes | Detailed triangles | Populated draw batches | Resident texture bytes | Cold asset bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Signal Tower | 612 | 612 | 276 | 1,199,745 | 96 | 303,038,328 | 37,238,411 |
+| Festival Mainstage | 680 | 680 | 309 | 1,199,337 | 96 | 303,038,328 | 37,238,411 |
+| Steamboat Willie at the Arena | 156 | 152 | 73 | 278,465 | 63 | 217,055,124 | 26,776,863 |
+
+### Costume inventory
+
+StageForge modelled these pieces in Blender and dedicated them to CC0. The MPFB bodies use the pinned crowd inputs. The film costumes use monochrome diffuse atlases, and the piglets and dock birds are 1.55 m tall. The per-costume source record, piece inventory and geometry counts are in `assets-src/humans/provenance.json`.
+
+| Costume | Source | StageForge-modelled pieces | Extra triangles |
+|---|---|---|---:|
+| fox | `stageforge-fox-v1` | ear, eye mesh, hood, mask shell, nose, pale inner ear, pale muzzle, tail base, tail tip | 532 |
+| moth | `stageforge-moth-v1` | antenna, antenna band, folded wing, fuzzy ruff, ruff tuft | 560 |
+| robot | `stageforge-robot-v1` | belt plate, box helmet, chest backing, chest plate, ear housing, vent, visor light, visor panel | 344 |
+| alien | `stageforge-alien-v1` | chin inset, mask shell, neck seal, obsidian eye, padded chest | 544 |
+| ticket-taker | `stageforge-ticket-taker-v1` | cap crown, jacket button, lapels, pocket welts, ticket, visor | 304 |
+| mickey-capped | Mickey Mouse, boat-hand cap (Opening wheelhouse sequence) | cap crown, eye mesh, mask shell, muzzle, nose, pupil, round ear, shorts button, tail base, tail tip, visor | 796 |
+| mickey-bare | Mickey Mouse, hat off (Potato peeling and parrot finale) | eye mesh, mask shell, muzzle, nose, pupil, round ear, shorts button, tail base, tail tip | 696 |
+| minnie-with-ukulele | Minnie Mouse, with ukulele (Podunk Landing boarding) | eye mesh, flared skirt, flower petal, flower stem, flower-pot hat, mask shell, muzzle, nose, pupil, round ear, soundhole, tail base, tail tip, ukulele neck, ukulele soundbox | 834 |
+| minnie | Minnie Mouse, flower hat and skirt (Deck performance) | eye mesh, flared skirt, flower petal, flower stem, flower-pot hat, mask shell, muzzle, nose, pupil, round ear, tail base, tail tip | 752 |
+| pete | Captain Pete, captain's hat (Wheelhouse confrontation) | cap crown, ear, eye mesh, mask shell, muzzle, nose, padded chest, pupil, visor | 668 |
+| parrot | Ship's parrot, perched (Wheelhouse and porthole) | eye mesh, folded wing, hooked tip, mask shell, padded chest, tail feathers, upper bill | 608 |
+| cow-thin | Dock cow, before hay (Dock loading sequence) | ear, eye mesh, hide patch, horn base, horn tip, mask shell, muzzle, padded chest, tail base, tail tip | 728 |
+| cow-round | Dock cow, after hay (Dock loading and deck performance) | ear, eye mesh, hide patch, horn base, horn tip, mask shell, muzzle, padded chest, tail base, tail tip | 728 |
+| goat | Goat, short tail and beard (Sheet-music and phonograph gag) | beard, ear, eye mesh, horn base, horn tip, mask shell, muzzle, padded chest, tail base, tail tip | 624 |
+| galley-cat | Galley cat, long curled tail (Musical performance) | ear, eye mesh, mask shell, muzzle, nose, padded chest, pupil, tail base, tail tip | 616 |
+| waterfowl | Duck, broad bill (Musical performance) | bill seam, broad bill, eye mesh, folded wing, mask shell, padded chest, tail feathers | 692 |
+| sow | Mother pig, sow (Deck performance) | ear, eye mesh, mask shell, nostril, padded chest, snout disk, tail curl | 624 |
+| piglet-light | Piglet, light coat (Piglet litter on deck) | ear, eye mesh, mask shell, nostril, padded chest, snout disk, tail curl | 624 |
+| piglet-dark | Piglet, dark coat (Piglet litter on deck) | ear, eye mesh, mask shell, nostril, padded chest, snout disk, tail curl | 624 |
+| dock-bird-upright | Dock bird, upright (Podunk Landing crate) | eye mesh, folded wing, mask shell, padded chest, tail feathers, upper bill | 584 |
+| dock-bird-leaning | Dock bird, leaning (Podunk Landing crate) | eye mesh, folded wing, mask shell, padded chest, tail feathers, upper bill | 584 |
 
 ### Rebuild and verify
 
-The bundled exports used CPU geometry processing and a Cycles CPU diffuse bake, as recorded in the saved authoring scenes. The exporter now pins the bake device explicitly.
+The bundled exports use CPU geometry processing and a pinned Cycles CPU diffuse bake. Pass `--costumes` to `build_mpfb_humans.py` to build only the costume pool in a separate work directory. Replace the costume rows by ID in the shipped manifest, replace their export hashes and the `costumes` provenance map, then run `npm run verify:humans`. Use `--all-pools` to generate a complete manifest and provenance file for publication.
+
+To regenerate the costume contact sheet, use these commands from the checkout root.
+
+```sh
+node assets-src/humans/export_costume_references.mjs
+blender --background --python-exit-code 1 --python assets-src/humans/render_contact_sheet.py -- \
+  --costumes --references assets-src/humans/work/costume-references.json \
+  --output assets-src/humans/work/contact-sheet-03c1e.png
+```
+
+The command uses Eevee. Add `--cycles-preview` when Blender has no GPU device for headless Eevee.
 
 Use the pinned tools and the installed CC0 pack. The exporter expects the original ZIP for input verification. It reads from `~/blender-assets/mpfb-packs/makehuman_system_assets_cc0.zip` by default, or from the file passed to `--pack`. The script stages the editable rigged blends, baked atlases and candidate GLBs under the ignored `assets-src/humans/work/` directory.
 
@@ -163,10 +205,10 @@ mkdir -p "$w"
 cp -cR "$u/config" "$u/extensions" "$u/mpfb" "$w/"
 blender --background --version
 BLENDER_USER_RESOURCES="$w" blender --background --python-exit-code 1 \
-  --python assets-src/humans/build_mpfb_humans.py -- --config assets-src/humans/variants.json
+  --python assets-src/humans/build_mpfb_humans.py -- --config assets-src/humans/variants.json --all-pools
 ```
 
-Append `--preflight` after the config argument to validate the tool and input pins without authoring. Pass `--work` with a fresh staging directory to keep candidate exports separate from old builds. After review, copy the manifest and only the GLBs it lists to `public/models/humans/`, remove any retired GLBs from the previous roster, and copy the generated provenance to `assets-src/humans/provenance.json`. Run `npm run verify:humans` to compare the real bytes, measured geometry, provenance and the texture size for every configured near/far pair. The packaging tests also run with an empty manifest. They build isolated web and Electron app outputs to check the asset boundary.
+Append `--preflight` after the config argument to validate the tool and input pins without authoring. Pass `--work` with a fresh staging directory to keep candidate exports separate from old builds. After review, copy the manifest and only the GLBs it lists to `public/models/humans/`, remove any retired GLBs from the previous roster, and copy the generated provenance to `assets-src/humans/provenance.json`. Run `npm run verify:humans` to compare the real bytes, measured geometry, provenance and the texture size for every configured near/far pair. For a regular-pool-only rebuild, merge the new ordinary-human rows and export hashes with the shipped costume rows, hashes and costume provenance before publishing. The packaging tests also run with an empty manifest. They build isolated web and Electron app outputs to check the asset boundary.
 
 Render a contact sheet of the shipped near models with the same writable profile. Each row has a front and three-quarter view of each pose. The default renderer is Eevee. Add `-- --cycles-preview` to use Cycles CPU when Blender cannot open a GPU device.
 
@@ -187,10 +229,10 @@ From the StageForge checkout on Windows, the currently installed Blender 5.2 wil
 ```powershell
 $repo = (Get-Location).Path
 Set-Location $repo
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python "assets-src/humans/build_mpfb_humans.py" -- --config "assets-src/humans/variants.json"
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python "assets-src/humans/build_mpfb_humans.py" -- --config "assets-src/humans/variants.json" --all-pools --work "assets-src/humans/work/full-rebuild"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Copy-Item "assets-src/humans/work/exports/*" "public/models/humans/"
-Copy-Item "assets-src/humans/work/provenance.json" "assets-src/humans/provenance.json"
+Copy-Item "assets-src/humans/work/full-rebuild/exports/*" "public/models/humans/"
+Copy-Item "assets-src/humans/work/full-rebuild/provenance.json" "assets-src/humans/provenance.json"
 npm run verify:humans
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 npm run test:browser
