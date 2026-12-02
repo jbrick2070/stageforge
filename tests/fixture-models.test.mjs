@@ -290,6 +290,7 @@ test('stageSnapshot strips normalMap, preserves catalogId userData, and caps LED
 
   const rig = createBlankDesign();
   const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), mats.hardwareBody);
+  fixture.userData.exportRole = 'stage';
   nameFixtureUnit(
     fixture,
     { id: 'g1', type: 'beam', modelName: 'Robe MegaPointe', catalogId: 'robe-megapointe', count: 1, dmxUniverse: 1, dmxStartChannel: 1 },
@@ -297,6 +298,7 @@ test('stageSnapshot strips normalMap, preserves catalogId userData, and caps LED
     1,
   );
   const smallBacks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.5, 0.08), mats.hardwareBody, 4);
+  smallBacks.userData.exportRole = 'stage';
   smallBacks.name = 'LED cabinet backs';
   smallBacks.userData.kind = 'ledCabinetBacks';
   for (let i = 0; i < 4; i++) smallBacks.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i, 0, 0));
@@ -314,6 +316,7 @@ test('stageSnapshot strips normalMap, preserves catalogId userData, and caps LED
     mats.hardwareBody,
     MAX_GLB_CABINET_BACK_INSTANCES + 1,
   );
+  hugeBacks.userData.exportRole = 'stage';
   hugeBacks.name = 'LED cabinet backs';
   hugeBacks.userData.kind = 'ledCabinetBacks';
   const snapHuge = stageSnapshot(rig, [hugeBacks], mats);

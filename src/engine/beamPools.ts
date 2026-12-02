@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 
 import type { CalibratedFrustum, fixtureOptics } from '../data/fixtureOptics';
@@ -375,7 +376,7 @@ class Receiver {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh = withExportRole(new THREE.Mesh(geo, mat), 'preview');
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -2;
   }

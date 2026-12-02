@@ -1,11 +1,14 @@
 import * as THREE from 'three';
-import { buildPlatformDeck, type SharedMaterials } from './geometryBuilders';
+import { exportRoleOf, requiresExportRole } from './exportRole';
+import { orderGlbImages } from './orderGlbImages';
+import { buildPlatformDeck, buildVenueArchitecture, type SharedMaterials } from './geometryBuilders';
 import { STAGE_DECK_BASE_ROUGHNESS } from './hardwareMaterials';
 import { buildScenicPiece } from './scenicProps';
 import { LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig, StageProp } from '../types/show';
 
 export const MAX_GLB_CABINET_BACK_INSTANCES = 2000;
+let warnedMissingExportRole = false;
 
 export function nameFixtureUnit(
   object: THREE.Object3D, group: FloorFxUnit | MountedFixtureGroup, index: number, start: number,
@@ -77,8 +80,21 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
   }
 
   function copyNode(source: THREE.Object3D, index: number): THREE.Object3D | undefined {
-    if (source.userData.kind === 'venue' || source.userData.cosmeticLook || source instanceof THREE.Light || source instanceof THREE.Camera) return;
+    const role = exportRoleOf(source);
+    if (role === 'audience' || role === 'preview') return;
+    if (!role && requiresExportRole(source)) {
+      if (import.meta.env.DEV && !warnedMissingExportRole) {
+        warnedMissingExportRole = true;
+        console.warn('Stage GLB skipped a renderable object without an export role.', source.name || source.type);
+      }
+      return;
+    }
     let sourceForChildren = source;
+    if (source.userData.kind === 'venue' && rig.venue === 'theatre') {
+      // The live theatre fits cushions to seated figures. Export the empty house.
+      sourceForChildren = buildVenueArchitecture(rig.venue, 0, mats, rig.stageWidth,
+        rig.stageDepth, rig.stageHeight).group;
+    }
     if (source.userData.scenicProp && source.userData.scenicTier === 'low') {
       // Always export canonical high-detail scenery regardless of preview tier.
       sourceForChildren = buildScenicPiece(source.userData.scenicProp as StageProp, mats.fixtureBody, 'high').root;
@@ -87,10 +103,10 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
       ? buildPlatformDeck(rig, mats, true).children
       : sourceForChildren.children;
     let node: THREE.Object3D;
-    if (source instanceof THREE.Mesh) {
+    if (source instanceof THREE.Mesh || source instanceof THREE.Line || source instanceof THREE.Points) {
       const mapped = Array.isArray(source.material) ? source.material.map(materialFor) : null;
       const material = mapped ? mapped.every(m => m !== null) ? mapped : null : materialFor(source.material);
-      if (!material) return; // Volumetric beam, laser sheet or other shader-only effect.
+      if (!material) throw new Error('A stage export material has no glTF representation.');
       if (source instanceof THREE.InstancedMesh) {
         if (source.userData.kind === 'ledCabinetBacks' && cabinetBackNodes + source.count > MAX_GLB_CABINET_BACK_INSTANCES) {
           scene.userData.cabinetBacksOmitted = true;
@@ -110,12 +126,19 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
         if (source.userData.kind === 'ledCabinetBacks') cabinetBackNodes += source.count;
       } else {
         const geometry = geometryFor(source.geometry);
-        node = new THREE.Mesh(geometry, material);
+        if (source instanceof THREE.Mesh) node = new THREE.Mesh(geometry, material);
+        else if (source instanceof THREE.LineSegments) node = new THREE.LineSegments(geometry, material);
+        else if (source instanceof THREE.LineLoop) node = new THREE.LineLoop(geometry, material);
+        else if (source instanceof THREE.Line) node = new THREE.Line(geometry, material);
+        else node = new THREE.Points(geometry, material);
       }
-    } else node = new THREE.Group();
+    } else {
+      if (requiresExportRole(source)) throw new Error(`A stage ${source.type} has no glTF geometry representation.`);
+      node = new THREE.Group();
+    }
     node.name = source.name || `${source instanceof THREE.Mesh ? (names.get(source.material) || 'Mesh') : 'Assembly'} ${index + 1}`;
     // Strip runtime-only scenery LOD metadata so low-tier and high-tier exports produce identical glTF extras.
-    const { scenicProp: _scenicProp, scenicTier: _scenicTier, ...cleanUserData } = source.userData;
+    const { exportRole: _exportRole, scenicProp: _scenicProp, scenicTier: _scenicTier, ...cleanUserData } = source.userData;
     node.userData = cleanUserData;
     node.position.copy(source.position);
     node.quaternion.copy(source.quaternion);
@@ -125,6 +148,7 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
       const copy = copyNode(child, i);
       if (copy) node.add(copy);
     });
+    if (node instanceof THREE.Group && node.children.length === 0) return;
     return node;
   }
 
@@ -140,5 +164,5 @@ export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], ma
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
   const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });
   if (!(binary instanceof ArrayBuffer)) throw new Error('The stage could not be encoded as a binary glTF.');
-  return new Blob([binary], { type: 'model/gltf-binary' });
+  return new Blob(orderGlbImages(binary), { type: 'model/gltf-binary' });
 }

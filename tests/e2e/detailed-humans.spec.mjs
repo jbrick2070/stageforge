@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { detailedHumanShow } from '../fixtures/detailed-human-show.mjs';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
@@ -37,23 +36,6 @@ async function stageExport(page) {
   const bytes = await readFile(await (await download).path());
   await files.getByRole('button', { name: 'Close Show files' }).click();
   return bytes;
-}
-
-function stageExportContents(bytes) {
-  const jsonEnd = 20 + bytes.readUInt32LE(12);
-  const { buffers, bufferViews, images, ...scene } = JSON.parse(bytes.toString('utf8', 20, jsonEnd));
-  const binary = bytes.subarray(jsonEnd + 8);
-  const viewHash = ({ byteOffset = 0, byteLength }) =>
-    createHash('sha256').update(binary.subarray(byteOffset, byteOffset + byteLength)).digest('hex');
-  // Three.js appends encoded images in completion order, which can change between exports.
-  const imageViews = new Set((images ?? []).map(image => image.bufferView));
-  return {
-    ...scene,
-    buffers,
-    bufferViews: bufferViews.filter((_, index) => !imageViews.has(index))
-      .map(view => ({ ...view, hash: viewHash(view) })),
-    images: images?.map(({ bufferView, ...image }) => ({ ...image, hash: viewHash(bufferViews[bufferView]) })),
-  };
 }
 
 test('real GLBs replace eligible slots, preserve export and phones, and release GPU memory', async ({ page }, info) => {
@@ -147,7 +129,7 @@ test('real GLBs replace eligible slots, preserve export and phones, and release 
     const exportOn = await stageExport(page);
     await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
     const exportOff = await stageExport(page);
-    expect(stageExportContents(exportOn)).toEqual(stageExportContents(exportOff));
+    expect(exportOn.equals(exportOff)).toBe(true);
   } finally {
     await page.clock.resume();
   }

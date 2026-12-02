@@ -652,3 +652,15 @@ test('QA regressions: needsUpdate stays batched, non-additive or swapped shader 
     console.warn = warn;
   }
 });
+
+test('render-batch proxies are preview even when their sources have mixed or missing roles', () => {
+  const { scene, root, bodies } = rig(9);
+  const roles = ['stage', 'audience'];
+  bodies.slice(0, 6).forEach((body, i) => { body.userData.exportRole = roles[Math.floor(i / 3)]; });
+  const batcher = new RenderBatcher(scene);
+  batcher.rebuild(root);
+  assert.deepEqual(batches(batcher).map(batch => [batch.userData.exportRole, batch.count]),
+    [['preview', 9]]);
+  assert.deepEqual(bodies.map(body => body.userData.exportRole),
+    ['stage', 'stage', 'stage', 'audience', 'audience', 'audience', undefined, undefined, undefined]);
+});

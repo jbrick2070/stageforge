@@ -1,3 +1,4 @@
+import { exportRoleOf, withExportRole, type ExportRole } from './exportRole';
 import { GRID_HEIGHT, stageBayWidth } from '../data/stageEquipment';
 import { hoistPoints } from '../data/hoistPoints';
 import { getTrussProfile, trussAnchorY, trussBraceRadius, trussChordRadius, trussHalfHeight, trussMountY } from '../data/rigCatalog';
@@ -209,29 +210,35 @@ export function disposeSharedMaterials(mats: SharedMaterials | undefined) {
 function batchHardware(group: THREE.Group) {
   group.updateMatrixWorld(true);
   const local = group.matrixWorld.clone().invert();
-  const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const batches = new Map<THREE.Material, Map<ExportRole, THREE.BufferGeometry[]>>();
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
-    const parts = batches.get(object.material) ?? [];
+    const role = exportRoleOf(object);
+    if (!role) throw new Error('Hardware mesh is missing an export role.');
+    const byRole = batches.get(object.material) ?? new Map<ExportRole, THREE.BufferGeometry[]>();
+    const parts = byRole.get(role) ?? [];
     const geometry = object.geometry.clone();
     geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(local, object.matrixWorld));
     parts.push(geometry);
-    batches.set(object.material, parts);
+    byRole.set(role, parts);
+    batches.set(object.material, byRole);
   });
   const looseObjects = group.children.filter(child => !(child instanceof THREE.Mesh || child instanceof THREE.Group));
   group.clear();
   for (const object of looseObjects) group.add(object);
-  for (const [material, parts] of batches) {
-    const indexed = parts.every(geometry => geometry.index !== null);
-    const attributes = indexed ? parts : parts.map(geometry => geometry.index ? geometry.toNonIndexed() : geometry);
-    const geometry = mergeGeometries(attributes, false)!;
-    group.add(new THREE.Mesh(geometry, material));
+  for (const [material, byRole] of batches) {
+    for (const [role, parts] of byRole) {
+      const indexed = parts.every(geometry => geometry.index !== null);
+      const attributes = indexed ? parts : parts.map(geometry => geometry.index ? geometry.toNonIndexed() : geometry);
+      const geometry = mergeGeometries(attributes, false)!;
+      group.add(withExportRole(new THREE.Mesh(geometry, material), role));
+    }
   }
 }
 
 function addBox(group: THREE.Group, material: THREE.Material, x: number, y: number, z: number,
                 width: number, height: number, depth: number) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+  const mesh = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material), 'stage');
   mesh.position.set(x, y, z);
   group.add(mesh);
   return mesh;
@@ -243,13 +250,14 @@ function addTubeStrut(
   a: THREE.Vector3,
   b: THREE.Vector3,
   radius: number,
-  mat: THREE.Material
+  mat: THREE.Material,
+  role: ExportRole = 'stage',
 ) {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
   if (len < 0.001) return;
   const geom = new THREE.CylinderGeometry(radius, radius, len, 6, 1, false);
-  const mesh = new THREE.Mesh(geom, mat);
+  const mesh = withExportRole(new THREE.Mesh(geom, mat), role);
   mesh.position.copy(a).add(b).multiplyScalar(0.5);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
   group.add(mesh);
@@ -310,7 +318,7 @@ export function buildPlatformDeck(rig: RigConfig, mats: SharedMaterials, separat
       }
       geo.computeVertexNormals();
       if (separateModules) geo.translate(-part.position.x, 0, -part.position.z);
-      const surface = new THREE.Mesh(geo, material);
+      const surface = withExportRole(new THREE.Mesh(geo, material), 'stage');
       surface.name = faces === tops ? 'Deck surface' : 'Deck fascia';
       part.add(surface);
     }
@@ -420,7 +428,7 @@ export function buildTrussGeometry(
     const tubeGeo = new THREE.CylinderGeometry(chordR, chordR, width, 8);
     tubeGeo.rotateZ(Math.PI / 2);
     for (const [cy, cz] of corners) {
-      const m = new THREE.Mesh(tubeGeo, mats.aluminumTruss);
+      const m = withExportRole(new THREE.Mesh(tubeGeo, mats.aluminumTruss), 'stage');
       m.position.set(0, cy, cz);
       group.add(m);
     }
@@ -471,7 +479,7 @@ export function buildTrussGeometry(
     coupler.rotateZ(Math.PI / 2);
     for (let j = 1; j < baySections; j++) {
       for (const [cy, cz] of corners) {
-        const joint = new THREE.Mesh(coupler, mats.chrome);
+        const joint = withExportRole(new THREE.Mesh(coupler, mats.chrome), 'stage');
         joint.position.set(-halfW + width * (j / baySections), cy, cz);
         group.add(joint);
       }
@@ -479,7 +487,7 @@ export function buildTrussGeometry(
 
     // End square frame plates
     for (const ex of [-halfW, halfW]) {
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.06, hSize * 2.1, hSize * 2.1), mats.darkSteel);
+      const plate = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.06, hSize * 2.1, hSize * 2.1), mats.darkSteel), 'stage');
       plate.position.set(ex, 0, 0);
       group.add(plate);
     }
@@ -492,7 +500,7 @@ export function buildTrussGeometry(
       [radius + hSize, -hSize],
     ];
     for (const [r, y] of ringOffsets) {
-      const torus = new THREE.Mesh(new THREE.TorusGeometry(r, chordR, 8, 48), mats.aluminumTruss);
+      const torus = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(r, chordR, 8, 48), mats.aluminumTruss), 'stage');
       torus.rotation.x = Math.PI / 2;
       torus.position.y = y;
       group.add(torus);
@@ -527,7 +535,7 @@ export function buildTrussGeometry(
     group.add(rightArm.group);
 
     // Center steel corner junction block
-    const hub = new THREE.Mesh(new THREE.BoxGeometry(0.62, hSize * 2.2, hSize * 2.2), mats.darkSteel);
+    const hub = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.62, hSize * 2.2, hSize * 2.2), mats.darkSteel), 'stage');
     group.add(hub);
   }
 
@@ -542,13 +550,13 @@ export function createChainHoistUnit(mats: SharedMaterials) {
   const root = new THREE.Group();
 
   // Motor body sitting on the truss anchor
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12), mats.darkSteel);
+  const body = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12), mats.darkSteel), 'stage');
   body.rotation.z = Math.PI / 2;
   body.position.y = 0.24;
   root.add(body);
 
   // Orange safety housing cap (classic CM Lodestar accent)
-  const capL = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.06, 12), mats.hoistOrange);
+  const capL = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.06, 12), mats.hoistOrange), 'stage');
   capL.rotation.z = Math.PI / 2;
   capL.position.set(-0.2, 0.24, 0);
   root.add(capL);
@@ -557,12 +565,12 @@ export function createChainHoistUnit(mats: SharedMaterials) {
   root.add(capR);
 
   // Chain bag hanging slightly beside motor
-  const bag = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.14), mats.fixtureBody);
+  const bag = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.14), mats.fixtureBody), 'stage');
   bag.position.set(0.24, 0.05, 0.12);
   root.add(bag);
 
   // Shackle connecting to truss
-  const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.018, 6, 12), mats.chrome);
+  const shackle = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.018, 6, 12), mats.chrome), 'stage');
   shackle.position.y = 0.05;
   root.add(shackle);
 
@@ -570,7 +578,7 @@ export function createChainHoistUnit(mats: SharedMaterials) {
   batchHardware(root);
   const chainGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.0, 6);
   chainGeo.translate(0, 0.5, 0); // origin at bottom, grows +Y
-  const chainMesh = new THREE.Mesh(chainGeo, mats.chrome);
+  const chainMesh = withExportRole(new THREE.Mesh(chainGeo, mats.chrome), 'stage');
   chainMesh.position.y = 0.32;
   root.add(chainMesh);
 
@@ -584,7 +592,7 @@ function speakerCase(width: number, profile: [number, number][], material: THREE
     depth: width - 0.02, bevelEnabled: true, bevelSegments: 1, bevelSize: 0.01, bevelThickness: 0.01,
   });
   geometry.translate(0, 0, -(width - 0.02) / 2).rotateY(-Math.PI / 2);
-  return new THREE.Mesh(geometry, material);
+  return withExportRole(new THREE.Mesh(geometry, material), 'stage');
 }
 
 // The driver front is +Z. A concave paper cone, dust cap and rolled surround
@@ -594,10 +602,10 @@ function addDriver(group: THREE.Group, mats: SharedMaterials, x: number, y: numb
     [1, 0.16], [0.96, 0.22], [0.90, 0.23], [0.86, 0.16], [0.36, 0.012],
     [0.28, 0.064], [0.16, 0.12], [0, 0.145],
   ].map(([r, depth]) => new THREE.Vector2(r * radius, depth * radius));
-  const cone = new THREE.Mesh(new THREE.LatheGeometry(section, 24), mats.speakerCone);
+  const cone = withExportRole(new THREE.Mesh(new THREE.LatheGeometry(section, 24), mats.speakerCone), 'stage');
   cone.rotation.x = Math.PI / 2;
   cone.position.set(x, y, z);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.048, 6, 24), mats.speakerRim);
+  const rim = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.048, 6, 24), mats.speakerRim), 'stage');
   rim.position.set(x, y, z + radius * 0.17);
   group.add(cone, rim);
 }
@@ -612,21 +620,21 @@ function addWaveguide(group: THREE.Group, mats: SharedMaterials, w: number, h: n
     }
   }
   geo.computeVertexNormals();
-  const horn = new THREE.Mesh(geo, mats.speakerRim);
+  const horn = withExportRole(new THREE.Mesh(geo, mats.speakerRim), 'stage');
   horn.position.z = z;
   group.add(horn);
 }
 
 function addGrille(group: THREE.Group, mats: SharedMaterials, w: number, h: number, z: number,
                    frontMaterial = mats.speakerGrille) {
-  const grille = new THREE.Mesh(new THREE.PlaneGeometry(w, h), frontMaterial);
+  const grille = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(w, h), frontMaterial), 'stage');
   grille.position.z = z;
   group.add(grille);
   const fastener = new THREE.CylinderGeometry(0.009, 0.009, 0.005, 6);
   fastener.rotateX(Math.PI / 2);
   for (const x of [-w * 0.48, w * 0.48]) {
     for (const y of [-h * 0.45, h * 0.45]) {
-      const screw = new THREE.Mesh(fastener, mats.speakerRim);
+      const screw = withExportRole(new THREE.Mesh(fastener, mats.speakerRim), 'stage');
       screw.position.set(x, y, z + 0.003);
       group.add(screw);
     }
@@ -647,7 +655,7 @@ function touringArrayCabinet(mats: SharedMaterials) {
     addBox(cab, mats.speakerRim, direction * 0.65, 0, 0.337, 0.036, 0.393, 0.075);
     addBox(cab, mats.darkSteel, direction * 0.676, 0, -0.21, 0.023, 0.34, 0.14);
     addBox(cab, mats.fixtureBody, direction * 0.682, 0, 0.01, 0.017, 0.097, 0.23);
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.039, 8), mats.chrome);
+    const pin = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.039, 8), mats.chrome), 'stage');
     pin.rotation.z = Math.PI / 2;
     pin.position.set(direction * 0.68, -0.121, -0.215);
     cab.add(pin);
@@ -830,7 +838,7 @@ export function createMonitorWedge(mats: SharedMaterials, profile: SpeakerProfil
       new THREE.Vector2(0.41, -0.018), new THREE.Vector2(0.20, -0.028),
     ], 20);
     ellipse.rotateX(Math.PI / 2).scale(0.073, 0.05, 1);
-    const horn = new THREE.Mesh(ellipse, mats.speakerRim);
+    const horn = withExportRole(new THREE.Mesh(ellipse, mats.speakerRim), 'stage');
     horn.position.z = 0.171;
     cab.add(horn);
     addGrille(cab, mats, 0.473, 0.405, 0.18, mats.speakerFabric);
@@ -871,30 +879,30 @@ export function createDjBooth(mats: SharedMaterials): { group: THREE.Group; stri
   const group = new THREE.Group();
 
   // Main black acrylic booth riser
-  const table = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.15, 1.45), mats.fixtureBody);
+  const table = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.15, 1.45), mats.fixtureBody), 'stage');
   table.position.y = 0.575;
   group.add(table);
 
   // Illuminated front accent trim strip (reacts to primary show color!)
   const stripMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
-  const frontStrip = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.06, 0.04), stripMat);
+  const frontStrip = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.06, 0.04), stripMat), 'stage');
   frontStrip.position.set(0, 1.04, 0.74);
   group.add(frontStrip);
-  const bottomStrip = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.04, 0.04), stripMat);
+  const bottomStrip = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.04, 0.04), stripMat), 'stage');
   bottomStrip.position.set(0, 0.08, 0.74);
   group.add(bottomStrip);
 
   // 4 CDJ decks + DJM mixer on top
-  const mixer = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.09, 0.52), mats.darkSteel);
+  const mixer = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.09, 0.52), mats.darkSteel), 'stage');
   mixer.position.set(0, 1.19, 0.05);
   group.add(mixer);
 
   for (const dx of [-1.05, -0.58, 0.58, 1.05]) {
-    const cdj = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.48), mats.darkSteel);
+    const cdj = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.48), mats.darkSteel), 'stage');
     cdj.position.set(dx, 1.185, 0.05);
-    const jog = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.02, 16), mats.chrome);
+    const jog = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.02, 16), mats.chrome), 'stage');
     jog.position.set(dx, 1.235, 0.1);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.01, 6, 20), stripMat);
+    const ring = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.01, 6, 20), stripMat), 'stage');
     ring.rotation.x = Math.PI / 2;
     ring.position.set(dx, 1.24, 0.1);
     group.add(cdj, jog, ring);
@@ -902,19 +910,19 @@ export function createDjBooth(mats: SharedMaterials): { group: THREE.Group; stri
 
   // Stylized artist silhouette standing behind the decks
   const silhouetteMat = new THREE.MeshStandardMaterial({ color: 0x0a0b10, roughness: 0.85, metalness: 0.1 });
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.65, 10), silhouetteMat);
+  const torso = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.65, 10), silhouetteMat), 'audience');
   torso.position.set(0, 1.18, -0.58);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 12), silhouetteMat);
+  const head = withExportRole(new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 12), silhouetteMat), 'audience');
   head.position.set(0, 1.66, -0.56);
-  const headphones = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 6, 16, Math.PI), mats.chrome);
+  const headphones = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 6, 16, Math.PI), mats.chrome), 'audience');
   headphones.position.set(0, 1.67, -0.56);
   // A bent arm at each deck gives the performer a readable working posture.
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Vector3(side * 0.15, 1.45, -0.54);
     const elbow = new THREE.Vector3(side * 0.28, 1.23, -0.38);
     const hand = new THREE.Vector3(side * (side > 0 ? 0.56 : 0.23), 1.25, -0.09);
-    addTubeStrut(group, shoulder, elbow, 0.065, silhouetteMat);
-    addTubeStrut(group, elbow, hand, 0.045, silhouetteMat);
+    addTubeStrut(group, shoulder, elbow, 0.065, silhouetteMat, 'audience');
+    addTubeStrut(group, elbow, hand, 0.045, silhouetteMat, 'audience');
   }
   // Removable fluted fascia breaks up grazing reflections across the booth.
   for (let i = -12; i <= 12; i++) {
@@ -1373,7 +1381,7 @@ function pleatedDrape(width: number, height: number, material: THREE.Material, d
     folds.setZ(i, Math.cos(x * 5.0 + 0.2 * Math.sin(x * 1.4)) * depth);
   }
   geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, material);
+  return withExportRole(new THREE.Mesh(geometry, material), 'stage');
 }
 
 function theatreSeatLocation(point: { x: number; y: number; z: number }) {
@@ -1457,7 +1465,7 @@ function buildTheatreHouse(
 
   // Cyclorama with a black ground row along its base.
   const cycZ = -stageDepth / 2 + 0.45;
-  const cyc = new THREE.Mesh(new THREE.PlaneGeometry(openW + 3, 9.5), cyclorama);
+  const cyc = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(openW + 3, 9.5), cyclorama), 'stage');
   cyc.position.set(0, stageHeight + 4.75, cycZ);
   group.add(cyc);
   addBox(group, velour, 0, stageHeight + 0.25, cycZ + 0.6, openW + 3, 0.5, 0.1);
@@ -1503,7 +1511,7 @@ function buildTheatreHouse(
   const boothGlass = new THREE.MeshBasicMaterial({ color: 0x1d3550 });
   practicals.push(boothGlass);
   addBox(group, boothGlass, 0, 4.6, rearZ - 0.32, 4, 0.9, 0.04);
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(houseW, rearZ - prosZ), plaster);
+  const ceiling = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(houseW, rearZ - prosZ), plaster), 'stage');
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.set(0, houseCeiling, (prosZ + rearZ) / 2);
   group.add(ceiling);
@@ -1546,7 +1554,7 @@ function buildClubRoom(
   for (const s of [-1, 1]) addBox(group, paint, s * halfW, wallH / 2, (backZ + rearZ) / 2, VENUE_WALL_THICKNESS.club, wallH, rearZ - backZ);
   addBox(group, paint, 0, wallH / 2, backZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club);
   addBox(group, paint, 0, wallH / 2, rearZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club);
-  const soffit = new THREE.Mesh(new THREE.PlaneGeometry(2 * halfW, rearZ - backZ), paint);
+  const soffit = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(2 * halfW, rearZ - backZ), paint), 'stage');
   soffit.rotation.x = Math.PI / 2;
   soffit.position.set(0, roofY + 0.35, (backZ + rearZ) / 2);
   group.add(soffit);
@@ -1559,7 +1567,7 @@ function buildClubRoom(
     addBox(group, mats.darkSteel, 0, roofY - 0.06, z, 2 * halfW - 1, 0.04, 0.04);
   }
   for (const s of [-1, 1]) {
-    const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, rearZ - backZ - 2, 14, 1), galvanised);
+    const duct = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, rearZ - backZ - 2, 14, 1), galvanised), 'stage');
     duct.rotation.x = Math.PI / 2;
     duct.position.set(s * (halfW - 1.4), roofY - 0.1, (backZ + rearZ) / 2);
     group.add(duct);
@@ -1638,6 +1646,7 @@ export function buildVenueArchitecture(
   seated: boolean;
 } {
   const group = new THREE.Group();
+  group.userData.kind = 'venue';
   const roofY = GRID_HEIGHT[venue];
   const practicals: (THREE.MeshBasicMaterial | THREE.PointsMaterial)[] = [];
   let room: VenueRoom | null = null;
@@ -1650,7 +1659,7 @@ export function buildVenueArchitecture(
     roughness: venue === 'warehouse' ? 0.46 : venue === 'club' ? 0.32 : venue === 'theatre' ? 0.95 : 0.67,
     metalness: 0.08,
   });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), floorMat);
+  const floor = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(140, 140), floorMat), 'stage');
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 0;
   group.add(floor);
@@ -1677,21 +1686,21 @@ export function buildVenueArchitecture(
     // Overhead structural roof rigging grid (where the chain hoist motors hang from!)
     const beamMat = mats.darkSteel;
     for (let z = -12; z <= 18; z += 5) {
-      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(hallW, 0.42, 0.42), beamMat);
+      const crossBeam = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(hallW, 0.42, 0.42), beamMat), 'stage');
       crossBeam.position.set(0, roofY, z);
       group.add(crossBeam);
     }
     for (let x = -hallW / 2 + 4; x <= hallW / 2 - 4; x += 6) {
-      const longBeam = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 36), beamMat);
+      const longBeam = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 36), beamMat), 'stage');
       longBeam.position.set(x, roofY + 0.35, 3);
       group.add(longBeam);
     }
 
     // Dark ceiling shell
-    const ceiling = new THREE.Mesh(
+    const ceiling = withExportRole(new THREE.Mesh(
       new THREE.PlaneGeometry(hallW + 6, hallD),
       new THREE.MeshStandardMaterial({ color: 0x242831, roughness: 0.9 })
-    );
+    ), 'stage');
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, roofY + 1.2, 12);
     group.add(ceiling);
@@ -1701,13 +1710,13 @@ export function buildVenueArchitecture(
     const warehouseGlass = new THREE.MeshBasicMaterial({ color: 0x182b39 });
     practicals.push(warehouseGlass);
     for (const side of [-1, 1]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(VENUE_WALL_THICKNESS[venue], roofY + 2, hallD), wallMat);
+      const wall = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(VENUE_WALL_THICKNESS[venue], roofY + 2, hallD), wallMat), 'stage');
       wall.position.set(side * (hallW / 2), (roofY + 2) / 2, 12);
       group.add(wall);
 
       for (let z = -14; z <= 38; z += 7.5) {
         if (Math.abs(z - 12) >= hallD / 2) continue;
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.75, roofY + 1, 0.75), mats.darkSteel);
+        const col = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.75, roofY + 1, 0.75), mats.darkSteel), 'stage');
         col.position.set(side * (hallW / 2 - 0.5), roofY / 2, z);
         group.add(col);
         if (venue === 'warehouse') {
@@ -1743,7 +1752,7 @@ export function buildVenueArchitecture(
     }
 
     // Back arena wall behind stage & far rear FOH wall
-    const backStageWall = new THREE.Mesh(new THREE.BoxGeometry(hallW, roofY + 2, 0.6), wallMat);
+    const backStageWall = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(hallW, roofY + 2, 0.6), wallMat), 'stage');
     backStageWall.position.set(0, (roofY + 2) / 2, -16);
     group.add(backStageWall);
     // Pleated velour behind the show catches spill across the folds as the desk changes color.
@@ -1754,7 +1763,7 @@ export function buildVenueArchitecture(
       folds.setZ(i, Math.cos(x * 5.0 + 0.2 * Math.sin(x * 1.4)) * 0.14);
     }
     curtainGeo.computeVertexNormals();
-    const drape = new THREE.Mesh(curtainGeo, new THREE.MeshStandardMaterial({color: 0x302b32, roughness: 0.97}));
+    const drape = withExportRole(new THREE.Mesh(curtainGeo, new THREE.MeshStandardMaterial({color: 0x302b32, roughness: 0.97})), 'stage');
     drape.position.set(0, (roofY - 1.0) / 2, -14.9);
     group.add(drape);
   } else {
@@ -1772,7 +1781,7 @@ export function buildVenueArchitecture(
         tower.position.set(sx, roofY / 2, sz);
         group.add(tower);
       }
-      const sideRoof = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.7, canopyDepth), mats.darkSteel);
+      const sideRoof = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.7, canopyDepth), mats.darkSteel), 'stage');
       sideRoof.position.set(sx, roofY, centerZ);
       group.add(sideRoof);
     }
@@ -1782,8 +1791,8 @@ export function buildVenueArchitecture(
       span.position.set(0, roofY, sz);
       group.add(span);
     }
-    const canopy = new THREE.Mesh(new THREE.PlaneGeometry(2 * towerX + 1, canopyDepth),
-      new THREE.MeshStandardMaterial({ color: 0x333945, roughness: 0.88 }));
+    const canopy = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(2 * towerX + 1, canopyDepth),
+      new THREE.MeshStandardMaterial({ color: 0x333945, roughness: 0.88 })), 'stage');
     canopy.rotation.x = Math.PI / 2;
     canopy.position.set(0, roofY + 0.54, centerZ);
     group.add(canopy);
@@ -1801,10 +1810,10 @@ export function buildVenueArchitecture(
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
-    const stars = new THREE.Points(
+    const stars = withExportRole(new THREE.Points(
       starGeo,
       new THREE.PointsMaterial({ color: 0xbcd4ff, size: 0.35, transparent: true, opacity: 0.55 })
-    );
+    ), 'preview');
     group.add(stars);
     practicals.push(stars.material);
   }
@@ -1814,14 +1823,14 @@ export function buildVenueArchitecture(
   const rail = AUDIENCE_FRONT_RAILS.concert;
   const barricadeZ = stageDepth / 2 + rail.offset;
   if (!room) {
-    const barTop = new THREE.Mesh(new THREE.BoxGeometry(barricadeLen, 0.1, 0.14), mats.darkSteel);
+    const barTop = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(barricadeLen, 0.1, 0.14), mats.darkSteel), 'stage');
     barTop.position.set(0, rail.height, barricadeZ);
     group.add(barTop);
     const postGaps = Math.min(MAX_BARRICADE_BAYS, Math.floor(barricadeLen / 2.2));
     const postSpacing = Math.max(2.2, barricadeLen / MAX_BARRICADE_BAYS);
     for (let i = 0; i <= postGaps; i++) {
       const x = -barricadeLen / 2 + i * postSpacing;
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, rail.height, rail.depth), mats.darkSteel);
+      const post = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.08, rail.height, rail.depth), mats.darkSteel), 'stage');
       post.position.set(x, rail.height / 2, barricadeZ);
       group.add(post);
     }
@@ -1847,9 +1856,9 @@ export function buildVenueArchitecture(
     const personMat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.90, metalness: 0.02,
     });
-    crowdMesh = new THREE.InstancedMesh(personGeo, personMat, maxCrowd);
+    crowdMesh = withExportRole(new THREE.InstancedMesh(personGeo, personMat, maxCrowd), 'audience');
     crowdMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    const dummy = new THREE.Mesh(personGeo, personMat);
+    const personTransform = new THREE.Mesh(personGeo, personMat);
     const colors = [0x5c6579, 0x5e5156, 0x87939e, 0x858079, 0x666e62, 0x755d64, 0x688491];
     const phoneCount = seats ? 0 : Math.floor(maxCrowd * 0.09);
     // A feathered contact patch anchors feet to the floor even without shadow maps.
@@ -1862,7 +1871,7 @@ export function buildVenueArchitecture(
     opacity[3] = 0.68;
     footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
     const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
-    const footprints = new THREE.InstancedMesh(footprint, shadowMat, maxCrowd);
+    const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
     let seed = LEGACY_CROWD_SEED;
     const random = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -1902,9 +1911,9 @@ export function buildVenueArchitecture(
       const rotY = (seats ? Math.atan2(-x * 0.3, -z) : Math.atan2(-x, -z)) + (random() - 0.5) * (seats ? 0.12 : 0.45);
       const pose = seats ? 0 : random();
       const hasPhone = i < phoneCount;
-      dummy.morphTargetInfluences![0] = hasPhone || (pose > 0.64 && pose < 0.85) ? 1 : 0;
-      dummy.morphTargetInfluences![1] = !hasPhone && pose >= 0.85 ? 1 : 0;
-      crowdMesh.setMorphAt(i, dummy);
+      personTransform.morphTargetInfluences![0] = hasPhone || (pose > 0.64 && pose < 0.85) ? 1 : 0;
+      personTransform.morphTargetInfluences![1] = !hasPhone && pose >= 0.85 ? 1 : 0;
+      crowdMesh.setMorphAt(i, personTransform);
       crowdMesh.setColorAt(i, new THREE.Color(colors[Math.floor(random() * colors.length)]));
 
       const placementId = `legacy-${i}`;
@@ -1912,12 +1921,12 @@ export function buildVenueArchitecture(
       const crowdPose = seats ? 'seated' : 'standing';
       crowdBaseTransforms.push({ x, y, z, scaleY, phase, rotY, placementId, modelId, pose: crowdPose, phone: hasPhone });
       placementBindings.push({ placementId, modelId, pose: crowdPose, batchIndex: 0, instanceIndex: i, phase });
-      dummy.position.set(x, y, z);
-      dummy.scale.set(1, scaleY, 1);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.updateMatrix();
-      crowdMesh.setMatrixAt(i, dummy.matrix);
-      footprints.setMatrixAt(i, dummy.matrix);
+      personTransform.position.set(x, y, z);
+      personTransform.scale.set(1, scaleY, 1);
+      personTransform.rotation.set(0, rotY, 0);
+      personTransform.updateMatrix();
+      crowdMesh.setMatrixAt(i, personTransform.matrix);
+      footprints.setMatrixAt(i, personTransform.matrix);
     }
     crowdMesh.morphTexture!.needsUpdate = true;
     crowdMesh.instanceMatrix.needsUpdate = true;
@@ -1933,7 +1942,7 @@ export function buildVenueArchitecture(
       screen.rotateY(Math.PI).translate(0.37, 1.90, 0.145);
       const screenMat = new THREE.MeshBasicMaterial({ color: 0x94a9c6 });
       practicals.push(screenMat);
-      phonesMesh = new THREE.InstancedMesh(screen, screenMat, phoneCount);
+      phonesMesh = withExportRole(new THREE.InstancedMesh(screen, screenMat, phoneCount), 'audience');
       phonesMesh.instanceMatrix = crowdMesh.instanceMatrix;
       group.add(phonesMesh);
     }
@@ -1956,7 +1965,7 @@ export function buildVenueArchitecture(
     opacity[3] = 0.68;
     footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
     const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
-    const footprints = new THREE.InstancedMesh(footprint, shadowMat, maxCrowd);
+    const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
     const footprintDummy = new THREE.Object3D();
     for (const [index, person] of [...authoredPlacements].sort((a, b) => a.id.localeCompare(b.id)).entries()) {
       const transform: CrowdBaseTransform = {
@@ -2013,10 +2022,10 @@ export function buildVenueArchitecture(
         const turns = Float32Array.from(placements, person => supportedPeople.has(person) ? supportedHeadTurn(person.rotY) : 4);
         applySeatFacing(material, geometry, turns, packed ? 'packed' : mixedDirect ? 'mixed' : 'direct');
       }
-      const mesh = new THREE.InstancedMesh(geometry, material, placements.length);
+      const mesh = withExportRole(new THREE.InstancedMesh(geometry, material, placements.length), 'audience');
       if (packed) mesh.addEventListener('dispose', () => packed.vertexTexture.dispose());
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      const dummy = new THREE.Mesh(geometry, material);
+      const personTransform = new THREE.Mesh(geometry, material);
       const transforms: CrowdBaseTransform[] = [];
       const posedBounds = packed || hasSupportedSeat ? new THREE.Box3() : null;
       const boundCorner = new THREE.Vector3();
@@ -2035,13 +2044,13 @@ export function buildVenueArchitecture(
           placementId: person.id, modelId: person.modelId, batchIndex, instanceIndex, pose: person.pose, phase: person.phase,
         });
         if (plan.morphTextures) {
-          dummy.morphTargetInfluences![0] = person.phone || (person.gesture > 0.64 && person.gesture < 0.85) ? 1 : 0;
-          dummy.morphTargetInfluences![1] = !person.phone && person.gesture >= 0.85 ? 1 : 0;
-          mesh.setMorphAt(instanceIndex, dummy);
+          personTransform.morphTargetInfluences![0] = person.phone || (person.gesture > 0.64 && person.gesture < 0.85) ? 1 : 0;
+          personTransform.morphTargetInfluences![1] = !person.phone && person.gesture >= 0.85 ? 1 : 0;
+          mesh.setMorphAt(instanceIndex, personTransform);
         }
         if (!useVertexPalette) mesh.setColorAt(instanceIndex, new THREE.Color(colors[person.paletteIndex]));
-        setCrowdObjectMatrix(dummy, transform);
-        mesh.setMatrixAt(instanceIndex, dummy.matrix);
+        setCrowdObjectMatrix(personTransform, transform);
+        mesh.setMatrixAt(instanceIndex, personTransform.matrix);
         if (posedBounds) {
           // Three cannot infer the alternate or texture-backed vertices from its base position attribute.
           const radius = pose.clearanceRadiusM;
@@ -2076,7 +2085,7 @@ export function buildVenueArchitecture(
         validateCrowdHandsetAdmission(modelId, screen);
         const screenMat = new THREE.MeshBasicMaterial({ color: 0x94a9c6 });
         practicals.push(screenMat);
-        modelPhones = new THREE.InstancedMesh(screen, screenMat, phoneCount);
+        modelPhones = withExportRole(new THREE.InstancedMesh(screen, screenMat, phoneCount), 'audience');
         modelPhones.instanceMatrix = mesh.instanceMatrix;
         group.add(modelPhones);
       }

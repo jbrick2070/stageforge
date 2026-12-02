@@ -1,3 +1,4 @@
+import { withExportRole } from '../engine/exportRole';
 import * as THREE from 'three';
 import {
   XR_ARENA_EMULATOR_BUDGET,
@@ -167,15 +168,15 @@ export class WebXrAudienceScene {
     this.texture.generateMipmaps = false;
     this.texture.minFilter = THREE.LinearFilter;
     this.menuMaterial = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, side: THREE.DoubleSide, depthTest: true });
-    this.menu = new THREE.Mesh(new THREE.PlaneGeometry(MENU_WIDTH_M, MENU_HEIGHT_M), this.menuMaterial);
+    this.menu = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(MENU_WIDTH_M, MENU_HEIGHT_M), this.menuMaterial), 'preview');
     this.menu.name = 'VR preview menu';
     this.root.add(this.menu);
 
-    this.fade = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), this.fadeMaterial);
+    this.fade = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), this.fadeMaterial), 'preview');
     this.fade.renderOrder = 10_000;
     this.fade.frustumCulled = false;
     this.root.add(this.fade);
-    this.vignette = new THREE.Mesh(new THREE.RingGeometry(0.10, 0.95, 48), this.vignetteMaterial);
+    this.vignette = withExportRole(new THREE.Mesh(new THREE.RingGeometry(0.10, 0.95, 48), this.vignetteMaterial), 'preview');
     this.vignette.renderOrder = 9_999;
     this.vignette.frustumCulled = false;
     this.vignette.visible = false;
@@ -190,9 +191,9 @@ export class WebXrAudienceScene {
 
   private addController(index: number) {
     const group = this.renderer.xr.getController(index);
-    const ray = new THREE.Line(this.rayGeometry, this.rayMaterial);
+    const ray = withExportRole(new THREE.Line(this.rayGeometry, this.rayMaterial), 'preview');
     ray.name = `VR controller ray ${index + 1}`;
-    const reticle = new THREE.Mesh(this.reticleGeometry, this.reticleMaterial);
+    const reticle = withExportRole(new THREE.Mesh(this.reticleGeometry, this.reticleMaterial), 'preview');
     reticle.position.z = -2;
     reticle.visible = false;
     group.add(ray, reticle);

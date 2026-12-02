@@ -80,8 +80,9 @@ describe('Sprint 23B: static neon architecture', () => {
     assert.equal(stats.addedDraws, 1);
     assert.ok(stats.instanceCount > 0 && stats.instanceCount <= stats.capacity);
     assert.ok(stats.extraBufferBytes <= neon.NEON_FRAME_MAX_GPU_BYTES);
-    const batch = scene.children.find((node) => node.userData.cosmeticLook === 'neonFrame');
+    const batch = scene.children.find((node) => node.name === 'Neon architecture batch');
     assert.ok(batch);
+    assert.equal(batch.userData.exportRole, 'preview');
     const uploaded = new THREE.Color();
     const palette = new Set();
     for (let i = 0; i < batch.count; i++) {
@@ -89,21 +90,21 @@ describe('Sprint 23B: static neon architecture', () => {
       palette.add(uploaded.getHexString());
     }
     assert.deepEqual([...palette].sort(), [new THREE.Color('#eaa64e').getHexString(), new THREE.Color('#6fbbff').getHexString()].sort());
-    assert.equal(scene.children.filter((node) => node.userData.cosmeticLook === 'neonFrame').length, 1);
+    assert.equal(scene.children.filter((node) => node.name === 'Neon architecture batch').length, 1);
 
     controller.setBlackout(true);
     stats = controller.getStats();
     assert.equal(stats.active, false);
     assert.equal(stats.suppressedReason, 'blackout');
     controller.setBlackout(false);
-    const allocatedBatch = scene.children.find((node) => node.userData.cosmeticLook === 'neonFrame');
+    const allocatedBatch = scene.children.find((node) => node.name === 'Neon architecture batch');
     controller.setMasterDimmer(0.4);
-    assert.equal(scene.children.find((node) => node.userData.cosmeticLook === 'neonFrame'), allocatedBatch);
+    assert.equal(scene.children.find((node) => node.name === 'Neon architecture batch'), allocatedBatch);
     assert.equal(controller.getStats().active, true);
     controller.setMasterDimmer(0);
     assert.equal(controller.getStats().active, false);
     assert.equal(controller.getStats().suppressedReason, 'master-dimmer');
-    assert.equal(scene.children.find((node) => node.userData.cosmeticLook === 'neonFrame'), allocatedBatch);
+    assert.equal(scene.children.find((node) => node.name === 'Neon architecture batch'), allocatedBatch);
     controller.setMasterDimmer(1);
     assert.equal(controller.getStats().active, true);
     controller.setViewportHeight(844);
@@ -114,20 +115,21 @@ describe('Sprint 23B: static neon architecture', () => {
     stats = controller.getStats();
     assert.equal(stats.allocated, false);
     assert.equal(stats.suppressedReason, 'true-colour');
-    assert.equal(scene.children.some((node) => node.userData.cosmeticLook === 'neonFrame'), false);
+    assert.equal(scene.children.some((node) => node.name === 'Neon architecture batch'), false);
 
     controller.setPolicy(true, false);
     assert.equal(controller.getStats().active, true);
     controller.dispose();
     assert.equal(controller.getStats().allocated, false);
-    assert.equal(scene.children.some((node) => node.userData.cosmeticLook === 'neonFrame'), false);
+    assert.equal(scene.children.some((node) => node.name === 'Neon architecture batch'), false);
   });
 
   it('defensively excludes cosmetic look nodes from GLB snapshots', () => {
     const cosmetic = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
     cosmetic.name = 'must-not-export';
-    cosmetic.userData.cosmeticLook = 'neonFrame';
-    const authoredNode = new THREE.Group();
+    cosmetic.userData.exportRole = 'preview';
+    const authoredNode = new THREE.Mesh(cosmetic.geometry, cosmetic.material);
+    authoredNode.userData.exportRole = 'stage';
     authoredNode.name = 'authored-root';
     const snapshot = stageGlb.stageSnapshot(authored.rig, [authoredNode, cosmetic], {});
     assert.equal(snapshot.getObjectByName('must-not-export'), undefined);

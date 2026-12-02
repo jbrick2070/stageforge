@@ -1,3 +1,4 @@
+import { exportRoleOf, requiresExportRole, withExportRole } from './exportRole';
 import { LED_MODE_INDEX } from './ledModes';
 import { isSignalTower, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { LIVE_WALL_URL } from '../data/liveWall';
@@ -404,7 +405,7 @@ export class StageEngine {
   private liveWallWokeViewport = false;
   private directedStep?: number;
   private manualFadeStart?: number;
-  private houseAmbient = new THREE.HemisphereLight(0x929faf, 0x302723, 0.36);
+  private houseAmbient = withExportRole(new THREE.HemisphereLight(0x929faf, 0x302723, 0.36), 'preview');
   private houseColors: { color: THREE.Color; full: THREE.Color }[] = [];
   private backgroundColor = new THREE.Color(0x030408);
   private fogColor = new THREE.Color(0x04060c);
@@ -894,7 +895,7 @@ export class StageEngine {
     this.scene.environmentIntensity = 0.55;
 
     // Camera & OrbitControls
-    this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, width / height, 0.18, 220);
+    this.camera = withExportRole(new THREE.PerspectiveCamera(CAMERA_FOV, width / height, 0.18, 220), 'preview');
     this.camera.position.copy(this.cameraTargetPos);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -916,33 +917,33 @@ export class StageEngine {
 
     // Subtle ambient fill + dramatic real-time stage lights
     this.scene.add(this.houseAmbient);
-    this.scenicKey = new THREE.SpotLight(0xffe6d1, 280, 33, 0.80, 0.76, 1.65);
+    this.scenicKey = withExportRole(new THREE.SpotLight(0xffe6d1, 280, 33, 0.80, 0.76, 1.65), 'preview');
     this.scenicKey.position.set(-3, 12, 10);
     this.scenicKey.target.position.set(0, 2.8, -0.5);
-    this.scene.add(this.scenicKey, this.scenicKey.target);
+    this.scene.add(this.scenicKey, withExportRole(this.scenicKey.target, 'preview'));
     for (const side of [-1, 1]) {
-      const fill = new THREE.SpotLight(0xffdad0, 0, 27, 0.68, 0.85, 1.55);
-      this.scene.add(fill, fill.target);
+      const fill = withExportRole(new THREE.SpotLight(0xffdad0, 0, 27, 0.68, 0.85, 1.55), 'preview');
+      this.scene.add(fill, withExportRole(fill.target, 'preview'));
       this.sideFills.push(fill);
     }
 
-    this.stagePrimaryLight = new THREE.PointLight(0x00f0ff, 22, 42, 1.35);
+    this.stagePrimaryLight = withExportRole(new THREE.PointLight(0x00f0ff, 22, 42, 1.35), 'preview');
     this.stagePrimaryLight.position.set(-4, 8.5, 4);
     this.scene.add(this.stagePrimaryLight);
 
-    this.stageAccentLight = new THREE.PointLight(0xff00aa, 18, 42, 1.35);
+    this.stageAccentLight = withExportRole(new THREE.PointLight(0xff00aa, 18, 42, 1.35), 'preview');
     this.stageAccentLight.position.set(4, 8.5, 4);
     this.scene.add(this.stageAccentLight);
 
-    this.blinderLight = new THREE.PointLight(0xffbe55, 0, 58, 1.2);
+    this.blinderLight = withExportRole(new THREE.PointLight(0xffbe55, 0, 58, 1.2), 'preview');
     this.blinderLight.position.set(0, 9.5, 9.5);
     this.scene.add(this.blinderLight);
 
-    this.strobeLight = new THREE.PointLight(0xffffff, 0, 52, 1.15);
+    this.strobeLight = withExportRole(new THREE.PointLight(0xffffff, 0, 52, 1.15), 'preview');
     this.strobeLight.position.set(0, 10.0, 4.0);
     this.scene.add(this.strobeLight);
 
-    this.ledSpillLight = new THREE.PointLight(0x4488ff, 12, 34, 1.4);
+    this.ledSpillLight = withExportRole(new THREE.PointLight(0x4488ff, 12, 34, 1.4), 'preview');
     this.ledSpillLight.position.set(0, 5.5, -2.5);
     this.scene.add(this.ledSpillLight);
 
@@ -2194,7 +2195,7 @@ export class StageEngine {
         blending: THREE.AdditiveBlending,
         toneMapped: false,
       });
-      const mesh = new THREE.LineSegments(geo, mat);
+      const mesh = withExportRole(new THREE.LineSegments(geo, mat), 'preview');
       mesh.name = 'ILDA laser projection';
       mesh.frustumCulled = false;
       mesh.visible = false;
@@ -3325,6 +3326,14 @@ export class StageEngine {
     }
   }
 
+  public missingExportRolesForTest(): string[] {
+    const missing: string[] = [];
+    this.scene.traverse(object => {
+      if (requiresExportRole(object) && !exportRoleOf(object)) missing.push(object.name || object.type);
+    });
+    return missing;
+  }
+
   public async exportCurrentStageGlb(): Promise<Blob> {
     if (!this.currentRig) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
@@ -3611,7 +3620,7 @@ export class StageEngine {
     const legacyDensity = resolvedCrowd ? 0 : rig.audioRig.crowdDensity;
     const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier);
-    venueBuild.group.userData.kind = 'venue';
+    venueBuild.group.name = 'Venue';
     this.rigGroup.add(venueBuild.group);
     this.houseColors = venueBuild.practicals.map(material => ({ color: material.color, full: material.color.clone() }));
     this.crowdMesh = venueBuild.crowdMesh;
@@ -3643,25 +3652,25 @@ export class StageEngine {
       platforms.userData.kind = 'platforms';
       stageGroup.add(platforms);
     } else {
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth, rig.stageHeight, rig.stageDepth), this.mats.stageDeck);
+      const deck = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth, rig.stageHeight, rig.stageDepth), this.mats.stageDeck), 'stage');
       deck.position.y = rig.stageHeight / 2;
       deck.name = 'Main stage deck';
       stageGroup.add(deck);
 
-      const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth + 0.1, 0.14, 0.12), this.mats.aluminumTruss);
+      const frontTrim = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth + 0.1, 0.14, 0.12), this.mats.aluminumTruss), 'stage');
       frontTrim.position.set(0, rig.stageHeight - 0.06, rig.stageDepth / 2 + 0.04);
       frontTrim.name = 'Front deck trim';
       stageGroup.add(frontTrim);
 
       this.deckTrim = new THREE.MeshBasicMaterial();
-      const edgeGlow = new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth - 0.6, 0.04, 0.04), this.deckTrim);
+      const edgeGlow = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth - 0.6, 0.04, 0.04), this.deckTrim), 'stage');
       edgeGlow.position.set(0, rig.stageHeight - 0.16, rig.stageDepth / 2 + 0.05);
       edgeGlow.name = 'Deck edge strip';
       stageGroup.add(edgeGlow);
 
       for (const side of [-1, 1]) {
         for (let s = 0; s < 4; s++) {
-          const step = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.45), this.mats.darkSteel);
+          const step = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.45), this.mats.darkSteel), 'stage');
           step.name = `Stair ${side < 0 ? 'audience left' : 'audience right'} ${s + 1}`;
           step.position.set(side * (rig.stageWidth / 2 + 0.72), 0.18 + s * (rig.stageHeight / 4),
             rig.stageDepth / 2 - 1.2 - s * 0.45);
@@ -3747,9 +3756,9 @@ export class StageEngine {
       mount.name = screen.label || screen.id;
       mount.userData = { kind: 'screen', screenId: screen.id, width, height, yaw: placement.yaw, ...(cabinetGrid ? {
         cabinetGrid: [surface.columns, surface.rows], canvasPixels: [surface.pixelsWide, surface.pixelsHigh] } : {}) };
-      const panel = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+      const panel = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(width, height), material), 'stage');
       panel.name = 'LED surface ' + screen.id;
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(width + 0.10, height + 0.10, 0.12), this.mats.darkSteel);
+      const frame = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(width + 0.10, height + 0.10, 0.12), this.mats.darkSteel), 'stage');
       frame.position.z = -0.075;
       mount.add(panel, frame);
       if (cabinetGrid) {
@@ -3801,10 +3810,10 @@ export class StageEngine {
         for (let i = 0; i < uv.count; i++) {
           uv.setX(i, 1 - uv.getX(i));
         }
-        const wallMesh = new THREE.Mesh(wallGeo, ledMat);
+        const wallMesh = withExportRole(new THREE.Mesh(wallGeo, ledMat), 'stage');
         wallMesh.material.side = THREE.BackSide;
         wallMesh.name = 'Curved LED wall';
-        wallMesh.userData = cabinetMetadata(wall);
+        Object.assign(wallMesh.userData, cabinetMetadata(wall));
         wallMesh.position.set(wall.x, wallY, wallZ + radius);
         this.rigGroup.add(wallMesh);
 
@@ -3816,19 +3825,19 @@ export class StageEngine {
         profile.absarc(0, 0, radius + 0.035, start, end, false);
         profile.absarc(0, 0, radius + 0.29, end, start, true);
         profile.closePath();
-        const housing = new THREE.Mesh(new THREE.ExtrudeGeometry(profile, {
+        const housing = withExportRole(new THREE.Mesh(new THREE.ExtrudeGeometry(profile, {
           depth: wall.height + 0.20, bevelEnabled: false, curveSegments: 36,
-        }), this.mats.darkSteel);
+        }), this.mats.darkSteel), 'stage');
         housing.rotation.x = -Math.PI / 2;
         housing.name = 'Curved LED wall housing';
         housing.position.set(wall.x, wallY - wall.height / 2 - 0.10, wallMesh.position.z);
         this.rigGroup.add(housing);
       } else {
         wallGeo = new THREE.PlaneGeometry(wall.width, wall.height);
-        const wallMesh = new THREE.Mesh(wallGeo, ledMat);
+        const wallMesh = withExportRole(new THREE.Mesh(wallGeo, ledMat), 'stage');
         wallMesh.position.set(wall.x, wallY, wallZ);
         wallMesh.name = 'LED wall';
-        wallMesh.userData = cabinetMetadata(wall);
+        Object.assign(wallMesh.userData, cabinetMetadata(wall));
         this.rigGroup.add(wallMesh);
 
         if (rig.ledWall.cabinets) {
@@ -3838,19 +3847,19 @@ export class StageEngine {
             this.rigGroup.add(backs);
           }
           // Slim structural spine behind instanced LED cabinets
-          const spine = new THREE.Mesh(
+          const spine = withExportRole(new THREE.Mesh(
             new THREE.BoxGeometry(wall.width + 0.14, wall.height + 0.14, 0.06),
             this.mats.darkSteel,
-          );
+          ), 'stage');
           spine.position.set(wall.x, wallY, wallZ - 0.13);
           spine.name = 'LED wall housing';
           this.rigGroup.add(spine);
         } else {
           // Dark rear structural frame behind flat LED wall
-          const frame = new THREE.Mesh(
+          const frame = withExportRole(new THREE.Mesh(
             new THREE.BoxGeometry(wall.width + 0.5, wall.height + 0.5, 0.35),
             this.mats.darkSteel
-          );
+          ), 'stage');
           frame.position.set(wall.x, wallY, wallZ - 0.22);
           frame.name = 'LED wall housing';
           this.rigGroup.add(frame);
@@ -3867,11 +3876,11 @@ export class StageEngine {
           const wingGroup = new THREE.Group();
           wingGroup.name = `LED wing — audience ${side < 0 ? 'left' : 'right'}`;
           wingGroup.userData = cabinetMetadata(wall.wing);
-          const screen = new THREE.Mesh(new THREE.PlaneGeometry(wingW, wingH), wingMat);
-          const backing = new THREE.Mesh(
+          const screen = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(wingW, wingH), wingMat), 'stage');
+          const backing = withExportRole(new THREE.Mesh(
             new THREE.BoxGeometry(wingW + (rig.ledWall.cabinets ? 0.12 : 0.3), wingH + (rig.ledWall.cabinets ? 0.12 : 0.3), rig.ledWall.cabinets ? 0.06 : 0.26),
             this.mats.darkSteel
-          );
+          ), 'stage');
           backing.position.z = rig.ledWall.cabinets ? -0.13 : -0.16;
           wingGroup.add(screen, backing);
           if (rig.ledWall.cabinets) {
@@ -4204,9 +4213,9 @@ export class StageEngine {
     if (tileW <= 0.02 || tileH <= 0.02) return null;
 
     const backGeo = this.modelCache.getLedCabinetBack(tileW, tileH);
-    const mesh = new THREE.InstancedMesh(backGeo, this.mats.hardwareBody, count);
+    const mesh = withExportRole(new THREE.InstancedMesh(backGeo, this.mats.hardwareBody, count), 'stage');
     mesh.name = 'LED cabinet backs';
-    mesh.userData = { kind: 'ledCabinetBacks', columns: cols, rows };
+    Object.assign(mesh.userData, { kind: 'ledCabinetBacks', columns: cols, rows });
     const matrix = new THREE.Matrix4();
     let idx = 0;
     for (let r = 0; r < rows; r++) {
@@ -4251,9 +4260,9 @@ export class StageEngine {
     root.userData.motion = parts.spec.motion;
 
     // Base housing + separate clamp (hung) or rubber feet (floor)
-    const base = new THREE.Mesh(parts.baseGeo, this.mats.hardwareBody);
+    const base = withExportRole(new THREE.Mesh(parts.baseGeo, this.mats.hardwareBody), 'stage');
     base.name = 'Base housing';
-    const mount = new THREE.Mesh(parts.mountGeo, this.mats.hardwareBody);
+    const mount = withExportRole(new THREE.Mesh(parts.mountGeo, this.mats.hardwareBody), 'stage');
     mount.name = isFloor ? 'Rubber feet' : 'Truss clamp';
     root.add(base, mount);
 
@@ -4263,7 +4272,7 @@ export class StageEngine {
     yoke.position.y = dir * parts.yokeY;
     root.add(yoke);
 
-    const yokeMesh = new THREE.Mesh(parts.yokeGeo, this.mats.hardwareBody);
+    const yokeMesh = withExportRole(new THREE.Mesh(parts.yokeGeo, this.mats.hardwareBody), 'stage');
     yokeMesh.name = 'Yoke arms';
     yoke.add(yokeMesh);
 
@@ -4273,9 +4282,9 @@ export class StageEngine {
     head.position.y = dir * parts.headY;
     yoke.add(head);
 
-    const headBody = new THREE.Mesh(parts.headGeo, this.mats.hardwareBody);
+    const headBody = withExportRole(new THREE.Mesh(parts.headGeo, this.mats.hardwareBody), 'stage');
     headBody.name = 'Head housing';
-    const headGlass = new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass);
+    const headGlass = withExportRole(new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass), 'stage');
     headGlass.name = 'Lens bezel';
     head.add(headBody, headGlass);
 
@@ -4284,7 +4293,7 @@ export class StageEngine {
     const lensGeo = parts.lensShape.kind === 'rect'
       ? new THREE.PlaneGeometry(parts.lensShape.width, parts.lensShape.height)
       : new THREE.CircleGeometry(parts.lensShape.radius, 16);
-    const lens = new THREE.Mesh(lensGeo, lensMat);
+    const lens = withExportRole(new THREE.Mesh(lensGeo, lensMat), 'stage');
     lens.name = 'Optical lens';
     lens.position.y = dir * (parts.lensOffsetY + 0.005);
     lens.rotation.x = isFloor ? -Math.PI / 2 : Math.PI / 2;
@@ -4346,7 +4355,7 @@ export class StageEngine {
     });
     beamMat.userData.instancedVariant = VOLUMETRIC_BEAM_VARIANT;
 
-    const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+    const beamMesh = withExportRole(new THREE.Mesh(beamGeo, beamMat), 'preview');
     beamMesh.userData.lensOffsetY = parts.lensOffsetY;
     beamMesh.frustumCulled = false;
     head.add(beamMesh);
@@ -4445,24 +4454,24 @@ export class StageEngine {
     root.userData.bodyHeight = parts.spec.base.h;
     root.userData.mountOffsetY = parts.mountOffsetY;
 
-    const body = new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody);
+    const body = withExportRole(new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody), 'stage');
     body.name = 'Laser chassis';
     root.add(body);
     if (parts.glassGeo) {
-      const bezel = new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass);
+      const bezel = withExportRole(new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass), 'stage');
       bezel.name = 'Aperture bezel';
       root.add(bezel);
     }
 
     const apertureMat = new THREE.MeshBasicMaterial({ color: 0x00ff88 });
     const apertureSpec = parts.lenses[0];
-    const aperture = new THREE.Mesh(
+    const aperture = withExportRole(new THREE.Mesh(
       new THREE.PlaneGeometry(
         apertureSpec && apertureSpec.kind === 'rect' ? apertureSpec.w : 0.16,
         apertureSpec && apertureSpec.kind === 'rect' ? apertureSpec.h : 0.055,
       ),
       apertureMat,
-    );
+    ), 'stage');
     aperture.name = 'Laser aperture';
     aperture.position.set(0, 0, apertureSpec ? apertureSpec.z : 0.305);
     root.add(aperture);
@@ -4493,7 +4502,7 @@ export class StageEngine {
         uSeed: { value: index * 1.13 },
       },
     });
-    const sheetMesh = new THREE.Mesh(sheetGeo, sheetMat);
+    const sheetMesh = withExportRole(new THREE.Mesh(sheetGeo, sheetMat), 'preview');
     sheetMesh.frustumCulled = false;
     root.add(sheetMesh);
 
@@ -4526,13 +4535,13 @@ export class StageEngine {
       });
 
     const coneMat = makeConeMat(0);
-    const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+    const coneMesh = withExportRole(new THREE.Mesh(coneGeo, coneMat), 'preview');
     coneMesh.frustumCulled = false;
     coneMesh.visible = false;
     root.add(coneMesh);
 
     const innerConeMat = makeConeMat(3.7);
-    const innerConeMesh = new THREE.Mesh(coneGeo, innerConeMat);
+    const innerConeMesh = withExportRole(new THREE.Mesh(coneGeo, innerConeMat), 'preview');
     innerConeMesh.scale.set(0.55, 0.55, 1.0);
     innerConeMesh.frustumCulled = false;
     innerConeMesh.visible = false;
@@ -4569,18 +4578,18 @@ export class StageEngine {
     const group = new THREE.Group();
     const parts = this.modelCache.getStatic('strobe', catalogId, false);
     group.userData.mountOffsetY = parts.mountOffsetY;
-    const housing = new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody);
+    const housing = withExportRole(new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody), 'stage');
     housing.name = 'Strobe housing';
     group.add(housing);
     if (parts.glassGeo) {
-      const bezel = new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass);
+      const bezel = withExportRole(new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass), 'stage');
       bezel.name = 'Strobe bezel';
       group.add(bezel);
     }
     const lensMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
     for (const [i, lens] of parts.lenses.entries()) {
       if (lens.kind !== 'rect') continue;
-      const tube = new THREE.Mesh(new THREE.PlaneGeometry(lens.w, lens.h), lensMat);
+      const tube = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(lens.w, lens.h), lensMat), 'stage');
       tube.name = i === 0 ? 'Strobe tube' : `Strobe plate ${i}`;
       tube.position.set(lens.x, lens.y, lens.z);
       group.add(tube);
@@ -4592,11 +4601,11 @@ export class StageEngine {
     const group = new THREE.Group();
     const parts = this.modelCache.getStatic('blinder', catalogId, false);
     group.userData.mountOffsetY = parts.mountOffsetY;
-    const housing = new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody);
+    const housing = withExportRole(new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody), 'stage');
     housing.name = 'Blinder housing';
     group.add(housing);
     if (parts.glassGeo) {
-      const reflectors = new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass);
+      const reflectors = withExportRole(new THREE.Mesh(parts.glassGeo, this.mats.hardwareGlass), 'stage');
       reflectors.name = 'Blinder reflectors';
       group.add(reflectors);
     }
@@ -4604,7 +4613,7 @@ export class StageEngine {
     const lenses: THREE.Mesh[] = [];
     for (const [i, lens] of parts.lenses.entries()) {
       if (lens.kind !== 'circle') continue;
-      const pod = new THREE.Mesh(new THREE.CircleGeometry(lens.r, 14), lensMat);
+      const pod = withExportRole(new THREE.Mesh(new THREE.CircleGeometry(lens.r, 14), lensMat), 'stage');
       pod.name = `Blinder lamp ${i + 1}`;
       pod.position.set(lens.x, lens.y, lens.z);
       group.add(pod);
@@ -4616,7 +4625,7 @@ export class StageEngine {
   private createCo2JetUnit(catalogId?: string): THREE.Group {
     const g = new THREE.Group();
     const parts = this.modelCache.getStatic('co2', catalogId, true);
-    const mesh = new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody);
+    const mesh = withExportRole(new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody), 'stage');
     mesh.name = 'CO2 jet body';
     g.add(mesh);
     return g;
@@ -4625,7 +4634,7 @@ export class StageEngine {
   private createSmokeMachineUnit(catalogId?: string): THREE.Group {
     const g = new THREE.Group();
     const parts = this.modelCache.getStatic('smoke', catalogId, true);
-    const mesh = new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody);
+    const mesh = withExportRole(new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody), 'stage');
     mesh.name = 'Fogger chassis';
     g.add(mesh);
     return g;
@@ -4634,7 +4643,7 @@ export class StageEngine {
   private createHazerUnit(catalogId?: string): THREE.Group {
     const g = new THREE.Group();
     const parts = this.modelCache.getStatic('hazer', catalogId, true);
-    const mesh = new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody);
+    const mesh = withExportRole(new THREE.Mesh(parts.bodyGeo, this.mats.hardwareBody), 'stage');
     mesh.name = 'Hazer chassis';
     g.add(mesh);
     return g;

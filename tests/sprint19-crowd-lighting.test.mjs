@@ -369,8 +369,9 @@ describe('Sprint 19: shader specialization, CrowdLightingController lifecycle, v
     let litDisposed = 0;
     litMat.addEventListener('dispose', () => { litDisposed++; });
 
-    // GLB snapshot skips venue group completely whether crowdLighting is on or off
+    // GLB retains venue architecture while omitting the crowd in either lighting state.
     const deck = new THREE.Mesh(new THREE.BoxGeometry(22, 1.8, 11), mats.stageDeck);
+    deck.userData.exportRole = 'stage';
     deck.name = 'Main stage deck';
     const rig = { name: 'Arena Rig', venue: 'arena', stageWidth: 22, stageHeight: 1.8, stageDepth: 11 };
     const snapOn = stageGlb.stageSnapshot(rig, [arena.group, deck], mats);
@@ -382,7 +383,9 @@ describe('Sprint 19: shader specialization, CrowdLightingController lifecycle, v
     assert.equal(baseMat.customProgramCacheKey, origCacheKey);
     const snapOff = stageGlb.stageSnapshot(rig, [arena.group, deck], mats);
     assert.equal(snapOn.children.length, snapOff.children.length);
-    assert.equal(snapOn.children.length, 1, 'venue crowd is excluded from GLB export');
+    assert.equal(snapOn.children.length, 2);
+    assert.equal(snapOn.children[0].children.length,
+      arena.group.children.filter(child => child.userData.exportRole === 'stage').length);
 
     // 2. Seated Theatre venue: seated === true, phoneCount === 0, raked crowdCenter.y > standing crowdCenter.y
     const theatre = geoBuilders.buildVenueArchitecture('theatre', 0.8, mats, 16, 10, 1.2);

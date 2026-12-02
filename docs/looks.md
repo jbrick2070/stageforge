@@ -77,8 +77,7 @@ opacity without reallocating it. **True colour** releases its GPU resources; **R
 effects**, automatic low-tier policy, and reduced motion retain the framing because it is completely static.
 Authored stage geometry, fixture and material colours, show/DMX data, and production materials are not changed.
 
-GLB snapshotting defensively rejects nodes marked `cosmeticLook`, although the batch also lives outside the GLB
-root. Browser coverage invokes the actual GLB, DXF, MVR, and patch-paperwork download buttons with the feature
+The neon framing batch is assigned the `preview` export role and omitted from the stage GLB. Browser coverage invokes the actual GLB, DXF, MVR, and patch-paperwork download buttons with the feature
 off and on: structural GLB fingerprints, DXF bytes, normalized MVR archive contents, and paperwork bytes remain
 invariant. The setting remains absent from show schemas and bundle data.
 

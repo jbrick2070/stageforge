@@ -2503,6 +2503,7 @@ export const App: React.FC = () => {
       allowDetailedHumansOnSoftware: (allow: boolean) => engine.allowDetailedHumansOnSoftwareForTest(allow),
       detailedHumanMatrices: () => engine.detailedHumanMatricesForTest(),
       renderStats: () => engine.renderStats(),
+      missingExportRoles: () => engine.missingExportRolesForTest(),
       graphicsProbe: () => engine.getRenderDiagnostics(),
       measureFrames: (options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }) =>
         engine.measureFrames(options),

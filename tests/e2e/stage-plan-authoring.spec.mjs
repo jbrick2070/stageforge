@@ -278,7 +278,7 @@ test('authored crowd drafts cancel, apply, save offline, and stay isolated throu
   const viewerModuleRequested = Promise.withResolvers();
   const releaseViewerModule = Promise.withResolvers();
   await page.route(/\/PitchViewer(?:\.tsx|-[^/]+\.js)(?:\?|$)/, async route => {
-    viewerModuleRequested.resolve();
+    viewerModuleRequested.resolve(route.request());
     await releaseViewerModule.promise;
     await route.continue();
   });
@@ -289,6 +289,10 @@ test('authored crowd drafts cancel, apply, save offline, and stay isolated throu
   } finally {
     releaseViewerModule.resolve();
   }
+  // Releasing the route lets the download start. Check the viewer after the module arrives.
+  const viewerResponse = await (await viewerModuleRequested.promise).response();
+  expect(viewerResponse?.ok()).toBe(true);
+  expect(await viewerResponse.finished()).toBeNull();
   await expect(page.getByText('VIEW ONLY', { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => {
     const { authored, transforms } = window.stageforgeProbe.crowd();

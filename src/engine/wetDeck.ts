@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 
 export type StageEnvironmentComposition = 'legacy' | 'wet-neutral';
@@ -79,7 +80,7 @@ export function buildStageEnvironment(
     for (const panel of plan.panels) {
       const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
       material.color.setRGB(panel.radiance[0], panel.radiance[1], panel.radiance[2]);
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(panel.size[0], panel.size[1]), material);
+      const mesh = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(panel.size[0], panel.size[1]), material), 'preview');
       mesh.position.set(panel.position[0], panel.position[1], panel.position[2]);
       mesh.lookAt(panel.lookAt[0], panel.lookAt[1], panel.lookAt[2]);
       panels.push(mesh);

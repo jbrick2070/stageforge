@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 
 /**
@@ -427,7 +428,7 @@ export class RenderBatcher {
           (material as THREE.MeshBasicMaterial).color.setRGB(1, 1, 1);
         }
 
-        mesh = new THREE.InstancedMesh(batchGeometry, material, sources.length);
+        mesh = withExportRole(new THREE.InstancedMesh(batchGeometry, material, sources.length), 'preview');
       } catch (error) {
         ownedGeometry?.dispose();
         ownedMaterial?.dispose();

@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import type { RenderTier } from './hardwareMaterials';
 import { mulberry32 } from './prng';
@@ -242,7 +243,7 @@ class VaporBatch {
     this.aspect = aspect;
     const { geometry, material } = this.createResources(lit);
     this.litMode = lit;
-    this.mesh = new THREE.Mesh(geometry, material);
+    this.mesh = withExportRole(new THREE.Mesh(geometry, material), 'preview');
     this.mesh.frustumCulled = false;
     // Never admit transparent per-frame billboard batches into RenderBatcher.
     this.mesh.userData.noBatch = true;

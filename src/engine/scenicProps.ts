@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import type { StageProp } from '../types/show';
 import type { RenderTier } from './hardwareMaterials';
@@ -121,14 +122,14 @@ function foilStar(lod: ScenicLodParams) {
 }
 
 function box(parent: THREE.Group, size: number[], at: number[], mat: THREE.Material) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat);
+  const mesh = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat), 'stage');
   mesh.position.set(at[0], at[1], at[2]);
   parent.add(mesh);
 }
 
 function rod(parent: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material) {
   const delta = b.clone().sub(a);
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), mat);
+  const mesh = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), mat), 'stage');
   mesh.position.copy(a).lerp(b, 0.5);
   mesh.quaternion.setFromUnitVectors(point(0, 1, 0), delta.normalize());
   parent.add(mesh);
@@ -151,26 +152,26 @@ export function buildScenicPiece(prop: StageProp, hardware: THREE.Material, tier
     ]);
     const radius = (t: number) => 0.012 + 0.96 * Math.pow(1 - t, 0.85);
     const air = new THREE.Group();
-    air.add(new THREE.Mesh(fabricTube(curve, radius, 13, lod), fabric));
-    const cups = new THREE.InstancedMesh(
+    air.add(withExportRole(new THREE.Mesh(fabricTube(curve, radius, 13, lod), fabric), 'stage'));
+    const cups = withExportRole(new THREE.InstancedMesh(
       new THREE.TorusGeometry(1, 0.22, lod.cupRadialSegments, lod.cupTubularSegments),
       fabric.clone(),
       26,
-    );
+    ), 'stage');
     cups.material.vertexColors = false;
     cups.material.color.set('#e5b9a6');
-    const dummy = new THREE.Object3D();
+    const cupTransform = new THREE.Object3D();
     for (let i = 0; i < 13; i++) {
       const t = 0.08 + i * 0.063;
       const tangent = curve.getTangentAt(t);
       const side = point(tangent.y, -tangent.x, 0).normalize();
       for (let line = 0; line < 2; line++) {
         const outward = side.clone().multiplyScalar(line ? -0.52 : 0.2).add(point(0, 0, 0.85)).normalize();
-        dummy.position.copy(curve.getPointAt(t)).addScaledVector(outward, radius(t) * 0.97);
-        dummy.quaternion.setFromUnitVectors(point(0, 0, 1), outward);
-        dummy.scale.setScalar(radius(t) * 0.19);
-        dummy.updateMatrix();
-        cups.setMatrixAt(2 * i + line, dummy.matrix);
+        cupTransform.position.copy(curve.getPointAt(t)).addScaledVector(outward, radius(t) * 0.97);
+        cupTransform.quaternion.setFromUnitVectors(point(0, 0, 1), outward);
+        cupTransform.scale.setScalar(radius(t) * 0.19);
+        cupTransform.updateMatrix();
+        cups.setMatrixAt(2 * i + line, cupTransform.matrix);
       }
     }
     air.add(cups);
@@ -183,13 +184,13 @@ export function buildScenicPiece(prop: StageProp, hardware: THREE.Material, tier
       point(-3.5, -0.05, 0), point(-3.45, 2.3, 0), point(-2.48, 4.0, 0),
       point(0, 4.9, 0), point(2.48, 4.0, 0), point(3.45, 2.3, 0), point(3.5, -0.05, 0),
     ]);
-    const air = new THREE.Mesh(fabricTube(curve, () => 0.58, 17, lod), fabric);
+    const air = withExportRole(new THREE.Mesh(fabricTube(curve, () => 0.58, 17, lod), fabric), 'stage');
     root.add(air);
     for (const x of [-3.5, 3.5]) box(root, [1.3, 0.13, 1.3], [x, 0.065, 0], hardware);
     return { root, fabric, air };
   }
   if (prop.kind === 'star') {
-    const air = new THREE.Mesh(foilStar(lod), fabric);
+    const air = withExportRole(new THREE.Mesh(foilStar(lod), fabric), 'stage');
     air.position.y = 3.12;
     root.add(air);
     for (const sign of [-1, 1]) {
@@ -202,11 +203,11 @@ export function buildScenicPiece(prop: StageProp, hardware: THREE.Material, tier
     box(root, [1.45, 0.16, 1.05], [0, 0.08, 0], hardware);
     box(root, [0.84, 4.3, 0.35], [0, 2.25, 0], hardware);
     const lamps = new THREE.MeshStandardMaterial({ color: prop.color, emissive: prop.color, roughness: 0.34 });
-    const bulbs = new THREE.InstancedMesh(
+    const bulbs = withExportRole(new THREE.InstancedMesh(
       new THREE.SphereGeometry(0.12, lod.bulbWidthSegments, lod.bulbHeightSegments),
       lamps,
       16,
-    );
+    ), 'stage');
     const matrix = new THREE.Matrix4();
     for (let i = 0; i < 16; i++) {
       bulbs.setMatrixAt(i, matrix.makeTranslation(i % 2 ? 0.2 : -0.2, 0.48 + 0.51 * Math.floor(i / 2), 0.19));

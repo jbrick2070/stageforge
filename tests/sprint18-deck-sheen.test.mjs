@@ -300,6 +300,7 @@ describe('Sprint 18: DeckSheenController colour spaces, UV transforms, disposal 
     // 1. Legacy BoxGeometry deck
     const legacyRig = { name: 'Legacy Arena', venue: 'arena', stageWidth: 18, stageHeight: 1.2, stageDepth: 10 };
     const legacyDeck = new THREE.Mesh(new THREE.BoxGeometry(18, 1.2, 10), mats.stageDeck);
+    legacyDeck.userData.exportRole = 'stage';
     legacyDeck.name = 'Main stage deck';
 
     const snapLegacyOff = stageGlb.stageSnapshot(legacyRig, [legacyDeck], mats);

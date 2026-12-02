@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import {
   DETAILED_EVAL_INTERVAL_MS, DETAILED_SWAY_M, MAX_DETAILED_TEXTURE_BYTES, MAX_HUMAN_DIRECTORY_BYTES,
@@ -348,9 +349,8 @@ export class DetailedHumans {
       scene = (await loader.parseAsync(bytes.buffer, '')).scene;
       if (signal.aborted) return;
       const source = validateDecodedHuman(scene, asset, texture);
-      const mesh = new THREE.InstancedMesh(source.geometry, source.material, capacity);
+      const mesh = withExportRole(new THREE.InstancedMesh(source.geometry, source.material, capacity), 'audience');
       mesh.name = `Detailed human ${asset.id}`;
-      mesh.userData.cosmeticLook = true;
       mesh.matrixAutoUpdate = false;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.count = 0;

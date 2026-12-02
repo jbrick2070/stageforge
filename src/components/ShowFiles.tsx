@@ -154,6 +154,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, cueNames, las
     <h3>Exchange formats</h3>
     <div className="file-formats">{([['mvr','Rig for consoles and visualizers','MVR'],['dxf','CAD plan','DXF'],['glb','3D scene','GLB'],['csv','DMX channel patch','CSV'],['patchSheetCsv','Patch sheet (per unit)','CSV'],['instrumentScheduleCsv','Instrument schedule','CSV'],['channelHookupCsv','Channel hookup','CSV'],['cueSheetCsv','Cue sheet','CSV'],['inventoryCsv','Equipment list','CSV'],['riggingPowerCsv','Rigging & power report','CSV'],['rig','Rig only','JSON']] as const).map(([kind, label, extension]) =>
       <button key={kind} disabled={busy || (kind === 'rig' && Boolean(rigExportIssue))} onClick={() => void job(() => onSave(kind))}>{label} <small>{extension}</small></button>)}</div>
+    <p>The GLB stage model contains the venue, rig, set and screens. Audience and lighting preview are excluded.</p>
     {rigExportIssue && <p>{rigExportIssue}</p>}
     {lastMvrSummary && onViewMvrReport && (
       <div className="file-actions mvr-last-report-row">

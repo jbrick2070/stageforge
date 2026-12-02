@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import type {
   FixtureMeasurement,
@@ -90,7 +91,7 @@ export class MeasureOverlay3D {
       opacity: 0.9,
       depthWrite: false,
     });
-    const lines = new THREE.LineSegments(geom, mat);
+    const lines = withExportRole(new THREE.LineSegments(geom, mat), 'preview');
     lines.frustumCulled = false;
     lines.renderOrder = 20;
     this.rayLines = lines;
@@ -230,7 +231,7 @@ export class MeasureOverlay3D {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const boxMesh = new THREE.Mesh(boxGeo, boxMat);
+    const boxMesh = withExportRole(new THREE.Mesh(boxGeo, boxMat), 'preview');
     boxMesh.position.set(cx, cy, cz);
     boxMesh.renderOrder = 18;
 
@@ -241,7 +242,7 @@ export class MeasureOverlay3D {
       opacity: 0.72,
       depthWrite: false,
     });
-    const edges = new THREE.LineSegments(edgesGeo, edgesMat);
+    const edges = withExportRole(new THREE.LineSegments(edgesGeo, edgesMat), 'preview');
     edges.position.set(cx, cy, cz);
     edges.renderOrder = 19;
 
@@ -346,7 +347,7 @@ export class MeasureOverlay3D {
       opacity: 0.78,
       depthWrite: false,
     });
-    const lines = new THREE.LineSegments(geom, mat);
+    const lines = withExportRole(new THREE.LineSegments(geom, mat), 'preview');
     lines.frustumCulled = false;
     lines.renderOrder = 19;
     this.nohdLines = lines;
@@ -416,7 +417,7 @@ export class MeasureOverlay3D {
       opacity: 0.85,
       depthWrite: false,
     });
-    const lines = new THREE.LineSegments(geom, mat);
+    const lines = withExportRole(new THREE.LineSegments(geom, mat), 'preview');
     lines.frustumCulled = false;
     lines.renderOrder = 19;
     this.reachLines = lines;

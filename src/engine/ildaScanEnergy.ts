@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { ILDA_MAX_POINTS_PER_FRAME, normalizeIldaCoord, type IldaClip, type IldaFrameSlice } from '../data/ilda';
 import { LASER_APERTURE_Z_M, LASER_BEAM_LENGTH_M } from '../data/laserAim';
@@ -216,7 +217,7 @@ export class IldaScanEnergyProjector {
       toneMapped: false,
       side: THREE.DoubleSide,
     });
-    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh = withExportRole(new THREE.Mesh(this.geometry, this.material), 'preview');
     this.mesh.name = 'ILDA scan-energy ribbon';
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;

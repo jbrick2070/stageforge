@@ -1,3 +1,4 @@
+import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { GRID_HEIGHT, ledPlacement } from '../data/stageEquipment';
 import { isCustomMainWall, resolveWallFrame } from '../data/studioGeometry';
@@ -358,9 +359,8 @@ export class NeonFrameController {
       toneMapped: false,
     });
     material.name = 'Neon architectural framing';
-    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    const mesh = withExportRole(new THREE.InstancedMesh(geometry, material, capacity), 'preview');
     mesh.name = 'Neon architecture batch';
-    mesh.userData.cosmeticLook = 'neonFrame';
     mesh.frustumCulled = false;
     mesh.renderOrder = 1;
     mesh.count = Math.min(this.segments.length, capacity);
