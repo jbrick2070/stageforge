@@ -116,6 +116,7 @@ export function inspectHumanGlb(bytes: Uint8Array, entry: HumanAsset) {
   check(imageBytes.length >= 45 &&
     view.getUint32(imageRange.start) === 0x89504e47 && view.getUint32(imageRange.start + 4) === 0x0d0a1a0a &&
     view.getUint32(imageRange.start + 12) === 0x49484452 &&
-    view.getUint32(imageRange.start + 16) === 1024 && view.getUint32(imageRange.start + 20) === 1024);
+    view.getUint32(imageRange.start + 16) === entry.baseColorSize[0] &&
+    view.getUint32(imageRange.start + 20) === entry.baseColorSize[1]);
   return { imageBytes };
 }

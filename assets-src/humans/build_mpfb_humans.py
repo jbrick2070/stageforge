@@ -15,6 +15,10 @@ from zipfile import ZipFile
 import bpy
 from mathutils import Quaternion, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import modelled_parts
+
+
 RELEASE = "https://extensions.blender.org/add-ons/mpfb/versions/"
 CORE_LICENSE = "https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.ASSETS.md"
 PACK = "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip"
@@ -77,6 +81,7 @@ def preflight(config, pack_file):
         "core": {p.relative_to(root).as_posix(): sha(p.read_bytes()) for p in core_paths},
         "systemPack": {"source": PACK, "license": PACK_LICENSE, "sha256": PACK_SHA},
         "characters": {},
+        "modelled": {},
     }
     with ZipFile(pack_file) as archive:
         for character in config["characters"]:
@@ -104,15 +109,28 @@ def preflight(config, pack_file):
                 material = verify(part.parent / props["material"], True)
                 verify(material.parent / fields(material)["diffuseTexture"])
             evidence["characters"][character["id"]] = inputs
+            names = character.get("modelled", [])
+            if len(set(names)) != len(names) or not set(names) <= modelled_parts.PIECES:
+                raise RuntimeError("Invalid StageForge-modelled piece list")
+            if set(names) & (modelled_parts.HEADWEAR - {"kippah"}) and any(
+                    source.startswith("hair/") for source in character["parts"]):
+                raise RuntimeError("Remove the hair input on full-coverage headwear")
+            if names:
+                source = Path(modelled_parts.__file__)
+                evidence["modelled"][character["id"]] = {
+                    name: {"author": "StageForge", "license": "CC0-1.0", "source": source.name,
+                           "sha256": sha(source.read_text(encoding="utf-8").encode("utf-8"))}
+                    for name in names
+                }
     pinned = Path(__file__).with_name("provenance.json")
     expected = json.loads(pinned.read_text(encoding="utf-8"))
-    for key in ("core", "characters"):
-        if expected[key] != evidence[key]:
+    for key in ("core", "characters", "modelled"):
+        if expected.get(key, {}) != evidence[key]:
             raise RuntimeError("An input differs from the pinned CC0 inventory: " + key)
     return human, targets, data, evidence
 
 
-def colour_material(obj, descriptor):
+def colour_material(obj, descriptor, tint=None, garments=None):
     image = bpy.data.images.load(str((descriptor.parent / fields(descriptor)["diffuseTexture"]).resolve()),
                                  check_existing=True)
     material = bpy.data.materials.new(obj.name)
@@ -120,7 +138,34 @@ def colour_material(obj, descriptor):
     tree = material.node_tree
     source = tree.nodes.new('ShaderNodeTexImage')
     source.image = image
-    tree.links.new(source.outputs['Color'], tree.nodes.get("Principled BSDF").inputs["Base Color"])
+    output = source.outputs['Color']
+    if tint is not None:
+        wash = tree.nodes.new('ShaderNodeMixRGB')
+        wash.blend_type = 'MIX'
+        wash.inputs[0].default_value = tint[0]
+        wash.inputs[2].default_value = (*tint[1:], 1)
+        tree.links.new(output, wash.inputs[1])
+        output = wash.outputs[0]
+    if garments:
+        # Use the final standing height to separate textile colour washes at the waist.
+        top, trousers, waist = garments
+        location = tree.nodes.new('ShaderNodeNewGeometry')
+        axis = tree.nodes.new('ShaderNodeSeparateXYZ')
+        tree.links.new(location.outputs['Position'], axis.inputs[0])
+        upper = tree.nodes.new('ShaderNodeMath')
+        upper.operation = 'GREATER_THAN'
+        tree.links.new(axis.outputs['Z'], upper.inputs[0])
+        upper.inputs[1].default_value = waist
+        palette = tree.nodes.new('ShaderNodeMixRGB')
+        tree.links.new(upper.outputs[0], palette.inputs[0])
+        palette.inputs[1].default_value = (*trousers, 1)
+        palette.inputs[2].default_value = (*top, 1)
+        wash = tree.nodes.new('ShaderNodeMixRGB')
+        wash.inputs[0].default_value = .83
+        tree.links.new(output, wash.inputs[1])
+        tree.links.new(palette.outputs[0], wash.inputs[2])
+        output = wash.outputs[0]
+    tree.links.new(output, tree.nodes.get("Principled BSDF").inputs["Base Color"])
     obj.data.materials.clear()
     obj.data.materials.append(material)
 
@@ -152,22 +197,46 @@ def foot_center(body_vertices, shoe_vertices):
     return [(min(v.co[axis] for v in feet) + max(v.co[axis] for v in feet)) / 2 for axis in (0, 1)]
 
 
+def reduce_parts(copies, roles, modelled):
+    weights = {"body": 46, "clothes": 29, "footwear": 10, "hair": 12, "eyes": 3}
+
+    def triangles(obj):
+        obj.data.calc_loop_triangles()
+        return len(obj.data.loop_triangles)
+
+    reserved = sum(triangles(obj) for obj in modelled)
+    cap = 3390 - reserved
+    weight_total = sum(weights[role] for role in roles)
+    if cap < 1500:
+        raise RuntimeError("StageForge-modelled parts exceed the near geometry budget")
+    for obj, role in zip(copies, roles, strict=True):
+        allocation = cap * weights[role] / weight_total
+        count = triangles(obj)
+        if count > allocation:
+            collapse(obj, allocation / count)
+
+
 def build(human, targets, data, character, pose, work, out):
     clear()
     macro = targets.get_default_macro_info_dict()
     macro.update(character["macro"])
     body = human.create_human(macro_detail_dict=macro)
     rig = human.add_builtin_rig(body, "default")
-    colour_material(body, data / character["skin"])
+    colour_material(body, data / character["skin"], character.get("skinTint"))
     objects = [body]
+    roles = ["body"]
     footwear = set()
     for source in character["parts"]:
         path = data / source
         part = human.add_mhclo_asset(str(path), body, asset_type=source.split("/")[0], subdiv_levels=0,
                                     material_type="NONE", import_subrig=False, import_weights=False)
-        colour_material(part, path.parent / fields(path)["material"])
+        role = "footwear" if is_footwear(path) else source.split("/")[0]
+        palette = character.get("garments")
+        garments = (*palette[:2], character["height"] * palette[2]) if palette and role == "clothes" else None
+        colour_material(part, path.parent / fields(path)["material"], character.get("tints", {}).get(role), garments)
         objects.append(part)
-        if is_footwear(path):
+        roles.append(role)
+        if role == "footwear":
             footwear.add(part)
     for index, side in enumerate(("L", "R")):
         for prefix, axis, degrees in (("upperarm01", (0, 1, 0), pose["arms"][index]),
@@ -177,12 +246,9 @@ def build(human, targets, data, character, pose, work, out):
             bone.rotation_mode = "QUATERNION"
             bone.rotation_quaternion = Quaternion(local_axis, math.radians(degrees))
     key = character["id"] + "-" + pose["id"]
-    bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=str(work / (key + ".blend")))
     bpy.context.view_layer.update()
     graph = bpy.context.evaluated_depsgraph_get()
     copies = []
-    shoe_vertices = []
     for obj in objects:
         evaluated = obj.evaluated_get(graph)
         mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True, depsgraph=graph)
@@ -190,12 +256,31 @@ def build(human, targets, data, character, pose, work, out):
         part = bpy.data.objects.new(obj.name + " export", mesh)
         bpy.context.collection.objects.link(part)
         copies.append(part)
-        mesh.calc_loop_triangles()
-        allocation = 1740 if obj == body else (760 if obj == objects[1] else 350)
-        collapse(part, allocation / len(mesh.loop_triangles))
-        if obj in footwear:
-            shoe_vertices.extend(part.data.vertices)
-    center = foot_center(copies[0].data.vertices, shoe_vertices)
+    clothing = [obj for obj, role in zip(copies, roles) if role == "clothes"]
+    shoes = [obj for obj, role in zip(copies, roles) if role == "footwear"]
+    if character.get("wideLeg"):
+        top = max(v.co.z for v in copies[0].data.vertices)
+        for outfit in clothing:
+            for vertex in outfit.data.vertices:
+                x, y, z = vertex.co
+                below_knee = max(0, min(1, (.37 - z / top) / .2))
+                if below_knee:
+                    center_x = math.copysign(.13, x)
+                    vertex.co.x += (x - center_x) * .40 * below_knee
+                    vertex.co.y += (y + .06) * .46 * below_knee
+    shoes_center = foot_center(copies[0].data.vertices, [v for obj in shoes for v in obj.data.vertices])
+    hair = [obj for obj, role in zip(copies, roles) if role == "hair"]
+    modelled = modelled_parts.fitted_parts(copies[0], clothing, shoes, hair, character.get("modelled", []))
+    for part in copies:
+        part.hide_set(True)
+    bpy.ops.file.pack_all()
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.wm.save_as_mainfile(filepath=str(work / (key + ".blend")))
+    for part in copies:
+        part.hide_set(False)
+    reduce_parts(copies, roles, modelled)
+    copies.extend(modelled)
+    center = shoes_center
     joined = copies[0]
     select(joined)
     for part in copies:
@@ -255,7 +340,15 @@ def build(human, targets, data, character, pose, work, out):
         poly.use_smooth = True
     entries = []
     for lod in ("near", "far"):
+        size = 1024
         if lod == "far":
+            size = 256
+            # Keep the near atlas and UV layout, with a smaller image for the far mesh.
+            baked.unpack(method='REMOVE')
+            baked.scale(size, size)
+            baked.filepath_raw = str(work / (key + "-far.png"))
+            baked.save()
+            baked.pack()
             mesh.calc_loop_triangles()
             collapse(joined, 610 / len(mesh.loop_triangles))
             mesh = joined.data
@@ -263,6 +356,7 @@ def build(human, targets, data, character, pose, work, out):
             bottom = min(v.co.z for v in mesh.vertices)
             for vertex in mesh.vertices:
                 vertex.co.z -= bottom
+        mesh.validate(clean_customdata=False)
         filename = key + "-" + lod + ".glb"
         target = out / filename
         bpy.ops.export_scene.gltf(filepath=str(target), use_selection=True, export_yup=True,
@@ -278,7 +372,7 @@ def build(human, targets, data, character, pose, work, out):
             "id": key + "-" + lod, "characterId": character["id"], "poseId": pose["id"], "lod": lod,
             "license": "CC0-1.0", "file": filename, "sha256": sha(raw), "byteLength": len(raw),
             "triangles": triangles, "vertices": position["count"], "materialCount": 1, "primitiveCount": 1,
-            "alphaMode": "OPAQUE", "baseColorSize": [1024, 1024], "normalSize": None,
+            "alphaMode": "OPAQUE", "baseColorSize": [size, size], "normalSize": None,
             "aabb": {"min": position["min"], "max": position["max"]}, "maxXzRadiusM": radius,
         })
     return entries
@@ -289,10 +383,11 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--pack", type=Path,
                         default=Path.home() / "blender-assets/mpfb-packs/makehuman_system_assets_cc0.zip")
+    parser.add_argument("--work", type=Path, help="Directory for intermediate files and candidate exports")
     parser.add_argument("--preflight", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     config = json.loads(args.config.read_text(encoding="utf-8"))
-    work = args.config.resolve().parent / "work"
+    work = args.work.resolve() if args.work else args.config.resolve().parent / "work"
     out = work / "exports"
     out.mkdir(parents=True, exist_ok=True)
     human, targets, data, evidence = preflight(config, args.pack)

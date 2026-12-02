@@ -23,7 +23,7 @@ const asset = (lod, options = {}) => ({
   id: `one-relaxed-${lod}`, characterId: 'one', poseId: 'relaxed', lod, license: 'CC0-1.0',
   file: `one-relaxed-${lod}.glb`, sha256: '0'.repeat(64), byteLength: 1000,
   triangles: lod === 'near' ? 2000 : 600, vertices: 1200, materialCount: 1, primitiveCount: 1,
-  alphaMode: 'OPAQUE', baseColorSize: [1024, 1024], normalSize: null,
+  alphaMode: 'OPAQUE', baseColorSize: lod === 'near' ? [1024, 1024] : [256, 256], normalSize: null,
   aabb: { min: [-0.25, 0, -0.1], max: [0.25, 1.75, 0.15] }, maxXzRadiusM: 0.3, ...options,
 });
 const { computeVenueBounds } = await compiler.ssrLoadModule('/src/data/venueBounds.ts');
@@ -190,7 +190,7 @@ test('texture selection budgets unique mip chains, including resident atlases wi
   const shared = select(candidates, { versions, textureLimit: bytes });
   assert.deepEqual([...shared.promotions.values()].map(({ asset }) => asset.lod), ['far', 'far']);
   assert.deepEqual([...shared.atlasKeys], ['shared']);
-  const resident = select(candidates, { versions, textureLimit: bytes, residentAtlases: new Set(['unused']) });
+  const resident = select(candidates, { versions, textureLimit: bytes, residentAtlasBytes: new Map([['unused', bytes]]) });
   assert.deepEqual(resident.fallback, { budget: 2 });
   assert.equal(resident.promotions.size, 0);
   versions.set(near.id, { state: 'ready', asset: near, atlasKey: 'shared' });
@@ -277,15 +277,15 @@ test('decoded human validation rejects null or mis-sized textures and missing in
   const material = new THREE.MeshStandardMaterial({ roughness: 0.86 });
   const mesh = new THREE.Mesh(geometry, material);
   scene.add(mesh);
-  const texture = new THREE.Texture({ width: 1024, height: 1024 });
+  const texture = new THREE.Texture({ width: 256, height: 256 });
   texture.colorSpace = THREE.SRGBColorSpace;
   const entry = asset('far', fixture);
   assert.throws(() => validateDecodedHuman(scene, entry, texture), /scene or texture/);
   material.map = texture;
   assert.equal(validateDecodedHuman(scene, entry, texture), mesh);
-  texture.image = { width: 1024, height: 2 };
+  texture.image = { width: 256, height: 2 };
   assert.throws(() => validateDecodedHuman(scene, entry, texture), /scene or texture/);
-  texture.image = { width: 1024, height: 1024 };
+  texture.image = { width: 256, height: 256 };
   geometry.setIndex(null);
   assert.throws(() => validateDecodedHuman(scene, entry, texture), /geometry/);
 });
@@ -316,7 +316,7 @@ test('loader rejects a digest mismatch, renders other versions, and owns their d
   Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
   Object.defineProperty(globalThis, 'createImageBitmap', {
     value: async () => {
-      const bitmap = { width: 1024, height: 1024, closed: 0, close() { this.closed++; } };
+      const bitmap = { width: 256, height: 256, closed: 0, close() { this.closed++; } };
       bitmaps.push(bitmap);
       return bitmap;
     },
@@ -335,6 +335,7 @@ test('loader rejects a digest mismatch, renders other versions, and owns their d
     controller.setPolicy(true, null);
     for (let attempt = 0; attempt < 100 && Object.values(controller.diagnostics().versions).filter(
       status => status === 'ready' || status === 'invalid').length < 2; attempt++) {
+      controller.evaluate(attempt * 250, new THREE.Vector3(0, 1, 0));
       await new Promise(resolve => setImmediate(resolve));
     }
     assert.deepEqual(controller.diagnostics().fallback, { 'pending-frame': 1 });
@@ -342,7 +343,7 @@ test('loader rejects a digest mismatch, renders other versions, and owns their d
     controller.animate(0, true);
     assert.deepEqual(controller.diagnostics().versions, { [valid.id]: 'ready', [broken.id]: 'invalid' });
     assert.deepEqual(controller.diagnostics().promotions, [{ id: 'first', variant: valid.id, lod: 'far' }]);
-    assert.equal(controller.diagnostics().textureBytes, humanMipBytes(1024, 1024));
+    assert.equal(controller.diagnostics().textureBytes, humanMipBytes(256, 256));
     assert.equal(group.children.length, 1);
     const [mesh] = group.children;
     const resources = [mesh, mesh.geometry, mesh.material, mesh.material.map];
@@ -395,7 +396,7 @@ test('standby diagnostics classify eligibility and an oversized manifest publish
   assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-missing': 1 });
   controller.clearVenue();
   controller.setVenue(group, mixed, 0, clearance);
-  finish(new Response(JSON.stringify({ variants: Array.from({ length: 10 }, (_, index) =>
+  finish(new Response(JSON.stringify({ variants: Array.from({ length: 13 }, (_, index) =>
     asset('far', { id: `one-p${index}-far`, file: `one-p${index}-far.glb`, poseId: `p${index}`, byteLength: 2_500_000 })) })));
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-invalid': 1 });
@@ -517,7 +518,7 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
       await mkdir(path.join(root, dir), { recursive: true });
     }
     for (const file of ['scripts/verify-humans.mjs', 'src/data/detailedCrowdModels.ts',
-      'src/data/detailedHumanGlb.ts', 'assets-src/humans/provenance.json']) {
+      'src/data/detailedHumanGlb.ts', 'assets-src/humans/modelled_parts.py', 'assets-src/humans/provenance.json', 'assets-src/humans/variants.json']) {
       await cp(new URL(`../${file}`, import.meta.url), path.join(root, file));
     }
     const verify = message => assert.throws(
@@ -540,19 +541,34 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     const provenance = JSON.parse(await readFile(path.join(root, 'assets-src/humans/provenance.json'), 'utf8'));
     const synthetic = [];
     for (const id of Object.keys(provenance.exports)) {
-      const [characterId, poseId, lod] = id.split('-');
+      const [, characterId, poseId, lod] = id.match(/^(.+)-([^-]+)-(near|far)$/);
       const { bytes, measured } = humanFixture(undefined, lod === 'near' ? 1500 : 300);
       const entry = asset(lod, { ...measured, id, characterId, poseId, file: id + '.glb', sha256: await humanSha256(bytes) });
       assert.ok(inspectHumanGlb(bytes, entry));
       synthetic.push(entry);
       await writeFile(path.join(dir, entry.file), bytes);
     }
+    const configPath = path.join(root, 'assets-src/humans/variants.json');
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    await writeFile(configPath, JSON.stringify({ ...config, poses: [...config.poses, config.poses[0]] }));
+    verify('Duplicate configured detailed human variant');
+    await writeFile(configPath, JSON.stringify(config));
+    await manifest(Array(65).fill(synthetic[0]));
+    verify('Detailed human manifest exceeds the runtime entry cap');
     await manifest(synthetic);
     const evidencePath = path.join(root, 'assets-src/humans/provenance.json');
     await writeFile(evidencePath, JSON.stringify({ ...provenance, generation: undefined }));
     verify('Pinned MPFB provenance is incomplete');
+    await writeFile(evidencePath, JSON.stringify({ ...provenance, modelled: {} }));
+    verify('StageForge-modelled provenance is incomplete');
     await writeFile(evidencePath, JSON.stringify(provenance));
     verify('GLB lacks matching MPFB export provenance');
+    const farWithNearAtlas = synthetic.find(entry => entry.lod === 'far');
+    provenance.exports[farWithNearAtlas.id] = farWithNearAtlas.sha256;
+    await writeFile(evidencePath, JSON.stringify(provenance));
+    farWithNearAtlas.baseColorSize = [1024, 1024];
+    await manifest(synthetic);
+    verify('Invalid or repeated detailed human manifest entry');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -579,10 +595,14 @@ test('loader chooses resident atlases by crowd rank even when fetches finish in 
     }
   }
   const group = new THREE.Group();
-  const controller = new DetailedHumans(() => {}, () => {}, () => {}, 11 * humanMipBytes(1024, 1024));
+  const textureLimit = 5 * humanMipBytes(1024, 1024) + 6 * humanMipBytes(256, 256);
+  const controller = new DetailedHumans(() => {}, () => {}, () => {}, textureLimit);
   Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
   Object.defineProperty(globalThis, 'createImageBitmap', {
-    value: async () => ({ width: 1024, height: 1024, close() {} }), configurable: true,
+    value: async blob => {
+      const size = Buffer.from(await blob.arrayBuffer()).readUInt32BE(16);
+      return { width: size, height: size, close() {} };
+    }, configurable: true,
   });
   t.after(() => { delete globalThis.window; delete globalThis.createImageBitmap; });
   const errors = t.mock.method(console, 'error', () => {});
@@ -597,6 +617,7 @@ test('loader chooses resident atlases by crowd rank even when fetches finish in 
     controller.setVenue(group, placements, 0, clearance);
     controller.setPolicy(true, null);
     await tick();
+    controller.evaluate(-250, new THREE.Vector3(0, 1, 0));
     assert.equal(responses.size, 12);
     for (const entry of order) {
       responses.get(entry.file)(new Response(models.get(entry.file)));
@@ -612,7 +633,7 @@ test('loader chooses resident atlases by crowd rank even when fetches finish in 
     const state = controller.diagnostics();
     assert.equal(state.promoted, 6);
     assert.equal(state.draws, 6);
-    assert.equal(state.textureBytes, 11 * humanMipBytes(1024, 1024));
+    assert.equal(state.textureBytes, textureLimit);
     assert.equal(state.warning, false);
     const selectCalls = t.mock.method(controller, 'select');
     controller.evaluate(25_000, new THREE.Vector3(0, 1, 0));
@@ -626,4 +647,176 @@ test('loader chooses resident atlases by crowd rank even when fetches finish in 
     controller.clearVenue();
   }
   assert.equal(errors.mock.callCount(), 0);
+});
+
+test('crowd downloads assigned far assets and waits for the camera to approach before fetching near', async t => {
+  const controller = new DetailedHumans(() => {}, () => {}, () => {});
+  const requested = [];
+  const otherAssets = Array.from({ length: 31 }, (_, index) => {
+    const characterId = `unused-${index}`;
+    return ['far', 'near'].map(lod => {
+      const id = `${characterId}-relaxed-${lod}`;
+      return asset(lod, { id, characterId, file: id + '.glb' });
+    });
+  }).flat();
+  const id = Array.from({ length: 256 }, (_, i) => `person-${i}`)
+    .find(id => humanRandom(0, 'variant', id) < 1 / 32);
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  t.after(() => { controller.clearVenue(); delete globalThis.window; });
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    const file = url.split('/').at(-1);
+    if (file === 'manifest.json') return new Response(JSON.stringify({ variants: [near, far, ...otherAssets] }));
+    requested.push(file);
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  controller.setVenue(new THREE.Group(), [{ ...person(id, 0, 3), phase: 0, rotY: 0 }], 0, clearance);
+  controller.setPolicy(true, null);
+  await new Promise(resolve => setImmediate(resolve));
+  controller.evaluate(0, new THREE.Vector3(0, 1, 25));
+  assert.deepEqual(requested, [far.file]);
+  controller.evaluate(250, new THREE.Vector3(0, 1, 3));
+  controller.evaluate(500, new THREE.Vector3(0, 1, 3));
+  assert.deepEqual(requested, [far.file, near.file]);
+});
+
+test('256-pixel far atlases validate and consume only their own mip bytes', () => {
+  const { bytes, measured } = humanFixture((_json, binary, png) => {
+    binary.writeUInt32BE(256, png + 16);
+    binary.writeUInt32BE(256, png + 20);
+  });
+  const smallFar = asset('far', { ...measured, baseColorSize: [256, 256] });
+  assert.deepEqual(parseHumanAsset(smallFar), smallFar);
+  assert.equal(parseHumanAsset({ ...smallFar, baseColorSize: [1024, 1024] }), null);
+  assert.equal(parseHumanAsset({ ...near, baseColorSize: smallFar.baseColorSize }), null);
+  inspectHumanGlb(bytes, smallFar);
+  assert.throws(() => inspectHumanGlb(bytes, { ...smallFar, baseColorSize: [1024, 1024] }));
+  const versions = new Map([[far.id, { state: 'ready', asset: smallFar, atlasKey: 'far' }]]);
+  assert.equal(select([person('distant', 0, 3)], {
+    versions, textureLimit: humanMipBytes(256, 256),
+  }).promotions.get('distant').asset, smallFar);
+});
+
+test('a completed far batch renders during concurrent and later near downloads', async t => {
+  const { bytes, measured } = humanFixture();
+  const validFar = asset('far', { ...measured, sha256: await humanSha256(bytes) });
+  const controller = new DetailedHumans(() => {}, () => {}, () => {}, humanMipBytes(1024, 1024));
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    value: async () => ({ width: 256, height: 256, close() {} }), configurable: true,
+  });
+  t.after(() => { controller.clearVenue(); delete globalThis.window; delete globalThis.createImageBitmap; });
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    if (url.endsWith('manifest.json')) return new Response(JSON.stringify({ variants: [near, validFar] }));
+    if (url.endsWith(validFar.file)) return new Response(bytes);
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const group = new THREE.Group();
+  const camera = new THREE.Vector3(0, 1, 3);
+  for (const initialZ of [3, 25]) {
+    controller.setVenue(group, [{ ...person('standing', 0, 3), phase: 0, rotY: 0 }], 0, clearance);
+    controller.setPolicy(true, null);
+    await tick();
+    controller.evaluate(0, new THREE.Vector3(0, 1, initialZ));
+    for (let i = 0; i < 100 && controller.planningAtlases.far; i++) await tick();
+    assert.ok(controller.versions.get(validFar.id).pending);
+    for (let i = 1; i <= 100 && !controller.diagnostics().promoted; i++) {
+      controller.evaluate(i * 250, camera);
+      await tick();
+    }
+    assert.equal(controller.diagnostics().versions[near.id], 'loading');
+    assert.equal(controller.diagnostics().versions[validFar.id], 'ready');
+    assert.equal(controller.diagnostics().promoted, 1);
+    controller.clearVenue();
+  }
+});
+
+test('a crowded manifest without assigned variants does not defer an affordable far decode', async t => {
+  const controller = new DetailedHumans(() => {}, () => {}, () => {}, 2 * humanMipBytes(1024, 1024));
+  const { bytes, measured } = humanFixture();
+  const validFar = asset('far', { ...measured, sha256: await humanSha256(bytes) });
+  const unused = Array.from({ length: 4 }, (_, index) => asset('near', {
+    id: `unused-p${index}-near`, characterId: 'unused', poseId: `p${index}`, file: `unused-p${index}-near.glb`,
+  }));
+  const id = Array.from({ length: 100 }, (_, i) => `person-${i}`).find(id => humanRandom(0, 'variant', id) < 1 / 5);
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    value: async () => ({ width: 256, height: 256, close() {} }), configurable: true,
+  });
+  t.after(() => { controller.clearVenue(); delete globalThis.window; delete globalThis.createImageBitmap; });
+  t.mock.method(globalThis, 'fetch', async url => new Response(url.endsWith('manifest.json')
+    ? JSON.stringify({ variants: [validFar, near, ...unused] }) : bytes));
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  controller.setVenue(new THREE.Group(), [{ ...person(id, 0, 3), phase: 0, rotY: 0 }], 0, clearance);
+  controller.setPolicy(true, null);
+  await tick();
+  controller.evaluate(0, new THREE.Vector3(0, 1, 25));
+  for (let i = 0; i < 100 && controller.diagnostics().versions[validFar.id] === 'loading'; i++) await tick();
+  assert.equal(controller.diagnostics().versions[validFar.id], 'ready');
+});
+
+test('ranked admission releases individually affordable payloads rejected by clearance', () => {
+  const controller = new DetailedHumans(() => {}, () => {}, () => {}, humanMipBytes(1024, 1024));
+  const otherNear = asset('near', { id: 'two-relaxed-near', characterId: 'two', file: 'two-relaxed-near.glb' });
+  const pending = { bytes: new Uint8Array(32), image: new Uint8Array(32), capacity: 1 };
+  controller.cycle = new AbortController();
+  controller.suppression = null;
+  controller.manifest = 'ready';
+  controller.variants = ['one-relaxed', 'two-relaxed'];
+  controller.clearance = { ...clearance, ceiling: 1.5 };
+  controller.people = [person('first', 0, 3), person('second', 4, 3)];
+  controller.versions = new Map([near, otherNear].map(asset => [
+    asset.id, { asset, state: 'unrequested', atlasKey: asset.id, pending },
+  ]));
+  controller.loadRankedAtlases(new THREE.Vector3());
+  assert.ok([...controller.versions.values()].every(version => version.pending === undefined));
+});
+
+test('discarded atlas payloads are fetched again only when rank changes', async t => {
+  const controller = new DetailedHumans(() => {}, () => {}, () => {}, humanMipBytes(1024, 1024));
+  const otherNear = asset('near', { id: 'two-relaxed-near', characterId: 'two', file: 'two-relaxed-near.glb' });
+  const pending = { bytes: new Uint8Array(32), image: new Uint8Array(32), capacity: 1 };
+  const variants = ['one-relaxed', 'two-relaxed'];
+  controller.cycle = new AbortController();
+  controller.suppression = null;
+  controller.manifest = 'ready';
+  controller.variants = variants;
+  controller.clearance = clearance;
+  controller.people = variants.map((variant, index) => person(
+    Array.from({ length: 30 }, (_, i) => `rank-${i}`).find(id =>
+      Math.floor(2 * humanRandom(0, 'variant', id)) === index), index * 3, 4));
+  controller.assignments = new Map(variants.map((id, index) => [id, [controller.people[index]]]));
+  controller.versions = new Map([near, otherNear].map(asset => [
+    asset.id, { asset, state: 'unrequested', atlasKey: asset.id, pending },
+  ]));
+  const prepare = t.mock.method(controller, 'prepareVersion', async () => {});
+  const rank = t.mock.method(controller, 'select');
+  const distant = new THREE.Vector3(0, 1, 30);
+  controller.loadRankedAtlases(distant);
+  controller.loadRankedAtlases(distant);
+  assert.equal(rank.mock.callCount(), 1);
+  assert.equal(prepare.mock.callCount(), 0);
+  controller.loadRankedAtlases(new THREE.Vector3(0, 1, 4));
+  assert.equal(prepare.mock.callCount(), 1);
+  assert.equal(prepare.mock.calls[0].arguments[1], near);
+  assert.equal(prepare.mock.calls[0].arguments[2], 1);
+});
+
+test('the worldwide crowd ships 16 characters in two poses at both levels of detail', async () => {
+  const read = async file => JSON.parse(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
+  const config = await read('assets-src/humans/variants.json');
+  const manifest = await read('public/models/humans/manifest.json');
+  assert.equal(config.characters.length, 16);
+  assert.equal(new Set(config.characters.map(character => character.id)).size, 16);
+  assert.deepEqual(config.poses.map(pose => pose.id), ['relaxed', 'attentive']);
+  assert.equal(manifest.variants.length, 64);
+  assert.equal(Math.min(...config.characters.map(character => character.height)), 1.50);
+  assert.equal(Math.max(...config.characters.map(character => character.height)), 1.97);
+  assert.ok(config.characters.filter(character => character.macro.weight >= 0.65).length >= 4);
+  const pieces = config.characters.flatMap(character => character.modelled ?? []);
+  assert.deepEqual([...new Set(pieces)].sort(),
+    ['beard', 'blade', 'cardigan-hem', 'dastar', 'glasses', 'head-wrap', 'hearing-aid', 'hijab', 'kippah', 'tunic']);
+  assert.equal(pieces.filter(piece => piece === 'glasses').length, 2);
+  assert.match(execFileSync(process.execPath, ['scripts/verify-humans.mjs'], { encoding: 'utf8' }),
+    /Verified 32 MPFB variants, 64 GLBs/);
 });

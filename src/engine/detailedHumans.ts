@@ -1,14 +1,14 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import {
-  DETAILED_EVAL_INTERVAL_MS, DETAILED_SWAY_M, MAX_DETAILED_TEXTURE_BYTES, MAX_HUMAN_DIRECTORY_BYTES,
+  DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, DETAILED_SWAY_M, MAX_DETAILED_TEXTURE_BYTES,
+  MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
   humanAssetIdentity, humanAssetUrl, humanMipBytes, humanRandom, parseHumanAsset, selectDetailedHumans,
   type HumanAsset, type HumanAssetState, type HumanCandidate, type HumanClearance, type HumanDiagnosticFallback, type HumanPromotion,
 } from '../data/detailedCrowdModels';
 import { humanSha256, inspectHumanGlb } from '../data/detailedHumanGlb';
 
 const MANIFEST_LIMIT = 64 * 1024;
-const ATLAS_BYTES = humanMipBytes(1024, 1024);
 
 export interface DetailedHumanDisplay {
   suppression: 'tier' | 'xr' | null;
@@ -26,12 +26,14 @@ interface Version {
   mesh?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   atlas?: Atlas;
   atlasKey?: string;
+  reported?: boolean;
   pending?: { bytes: Uint8Array<ArrayBuffer>; image: Uint8Array<ArrayBuffer>; capacity: number };
 }
 
 interface Atlas {
   texture: Promise<THREE.Texture>;
   references: number;
+  bytes: number;
 }
 
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-5;
@@ -41,7 +43,7 @@ export function validateDecodedHuman(scene: THREE.Group, asset: HumanAsset, text
   const image = texture.image as ImageBitmap | null;
   if (scene.children.length !== 1 || !(mesh instanceof THREE.Mesh) || mesh.children.length ||
       !(mesh.material instanceof THREE.MeshStandardMaterial) || mesh.material.map !== texture ||
-      !image || image.width !== 1024 || image.height !== 1024 ||
+      !image || image.width !== asset.baseColorSize[0] || image.height !== asset.baseColorSize[1] ||
       texture.colorSpace !== THREE.SRGBColorSpace || mesh.material.transparent ||
       mesh.material.metalness !== 0 || mesh.material.roughness < 0.82 || mesh.material.roughness > 0.90) {
     throw new Error('Detailed human GLB decoded to an unsupported scene or texture');
@@ -85,9 +87,11 @@ export class DetailedHumans {
   private cycle: AbortController | null = null;
   private versions = new Map<string, Version>();
   private atlases = new Map<string, Atlas>();
-  private planningAtlases = false;
+  private planningAtlases = { far: 0, near: 0 };
+  private rankedCamera: THREE.Vector3 | null = null;
   private manifest: HumanAssetState = 'unrequested';
   private variants: string[] = [];
+  private assignments = new Map<string, Person[]>();
   private people: readonly Person[] = [];
   private group: THREE.Group | null = null;
   private seed = 0;
@@ -153,8 +157,10 @@ export class DetailedHumans {
     this.versions.clear();
     for (const atlas of this.atlases.values()) this.disposeAtlas(atlas);
     this.atlases.clear();
-    this.planningAtlases = false;
+    this.planningAtlases = { far: 0, near: 0 };
+    this.rankedCamera = null;
     this.variants = [];
+    this.assignments.clear();
     this.manifest = 'unrequested';
     if (this.warning) this.onDisplay({ warning: false, suppression: this.suppression });
     this.warning = false;
@@ -200,10 +206,9 @@ export class DetailedHumans {
         this.failed('manifest', 'missing');
         return;
       }
-      if (!Array.isArray(document?.variants) || document.variants.length > 12) throw new Error('Invalid human manifest');
+      if (!Array.isArray(document?.variants) || document.variants.length > MAX_HUMAN_MANIFEST_ENTRIES) throw new Error('Invalid human manifest');
       const versions = new Map<string, Version>();
       const variants = new Set<string>();
-      const invalidIds = new Set<string>();
       let unidentified = false;
       let total = bytes.length;
       for (const raw of document.variants) {
@@ -215,7 +220,6 @@ export class DetailedHumans {
         variants.add(identity.key);
         const asset = parseHumanAsset(raw);
         if (!asset || versions.has(identity.id)) {
-          invalidIds.add(identity.id);
           versions.set(identity.id, { asset: null, state: 'invalid' });
         } else {
           total += asset.byteLength;
@@ -227,39 +231,14 @@ export class DetailedHumans {
       this.variants = [...variants].sort();
       this.manifest = 'ready';
       if (unidentified) this.failed('manifest', 'invalid');
-      const needed = new Map<string, number>();
       for (const person of this.people) {
         if (!person.human || !person.standing || person.phone || person.seated) continue;
         const id = this.variants[Math.floor(humanRandom(this.seed, 'variant', person.id) * this.variants.length)];
-        needed.set(id, (needed.get(id) ?? 0) + 1);
+        const members = this.assignments.get(id) ?? [];
+        members.push(person);
+        this.assignments.set(id, members);
       }
-      const loads: Array<Promise<void>> = [];
-      // When worst-case atlases can exceed the cap, identify all of them before reserving slots.
-      const deferAtlases = needed.size * 2 * ATLAS_BYTES > this.textureLimit;
-      this.planningAtlases = deferAtlases;
-      for (const [id, capacity] of needed) {
-        for (const lod of ['near', 'far']) {
-          const key = `${id}-${lod}`;
-          if (!this.versions.has(key)) {
-            this.versions.set(key, { asset: null, state: 'missing' });
-            this.failed(key, 'missing');
-          } else if (invalidIds.has(key)) {
-            this.failed(key, 'invalid');
-          } else {
-            const version = this.versions.get(key)!;
-            if (version.asset) {
-              version.state = 'loading';
-              loads.push(this.prepareVersion(version, version.asset, capacity, signal, deferAtlases));
-            }
-          }
-        }
-      }
-      if (deferAtlases) {
-        await Promise.all(loads);
-        if (signal.aborted) return;
-        this.planningAtlases = false;
-        this.invalidate();
-      }
+      this.invalidate();
     } catch {
       if (signal.aborted) return;
       this.manifest = 'invalid';
@@ -267,19 +246,68 @@ export class DetailedHumans {
     }
   }
 
-  private reserveAtlas(key: string, imageBytes: Uint8Array<ArrayBuffer>, signal: AbortSignal) {
+  private requestVersions(camera: THREE.Vector3) {
+    if (this.manifest !== 'ready' || !this.cycle) return;
+    const { signal } = this.cycle;
+    const requests: Array<{ version: Version; asset: HumanAsset; capacity: number }> = [];
+    for (const [id, members] of this.assignments) {
+      const close = members.some(person =>
+        Math.hypot(person.x - camera.x, person.y + 1 - camera.y, person.z - camera.z) <= DETAILED_NEAR_DISTANCE_M);
+      for (const lod of close ? ['far', 'near'] : ['far']) {
+        const key = `${id}-${lod}`;
+        const version = this.versions.get(key);
+        if (!version) {
+          this.versions.set(key, { asset: null, state: 'missing' });
+          this.failed(key, 'missing');
+        } else if (version.state === 'invalid' && !version.asset && !version.reported) {
+          version.reported = true;
+          this.failed(key, 'invalid');
+        } else if (version.state === 'unrequested' && version.asset && !version.pending && !version.atlasKey) {
+          version.state = 'loading';
+          requests.push({ version, asset: version.asset, capacity: members.length });
+        }
+      }
+    }
+    if (!requests.length) return;
+    // Rank requests together when their textures could exceed the resident cap.
+    const potentialBytes = [...this.assignments.keys()].reduce((total, id) => {
+      const far = this.versions.get(`${id}-far`)?.asset;
+      const near = this.versions.get(`${id}-near`)?.asset;
+      return total + (far ? humanMipBytes(...far.baseColorSize) : 0) +
+        (near ? humanMipBytes(...near.baseColorSize) : 0);
+    }, 0);
+    const defer = potentialBytes > this.textureLimit;
+    for (const lod of ['far', 'near'] as const) {
+      const batch = requests.filter(({ asset }) => asset.lod === lod);
+      if (!batch.length) continue;
+      if (defer) this.planningAtlases[lod]++;
+      void Promise.all(batch.map(({ version, asset, capacity }) =>
+        this.prepareVersion(version, asset, capacity, signal, defer))).then(() => {
+        if (signal.aborted) return;
+        if (defer) this.planningAtlases[lod]--;
+        this.invalidate();
+      });
+    }
+  }
+
+  private get textureBytes() {
+    return [...this.atlases.values()].reduce((total, atlas) => total + atlas.bytes, 0);
+  }
+
+  private reserveAtlas(key: string, imageBytes: Uint8Array<ArrayBuffer>, asset: HumanAsset, signal: AbortSignal) {
     const old = this.atlases.get(key);
     if (old) {
       old.references++;
       return old;
     }
-    if (this.atlasBudgetFull()) {
+    const bytes = humanMipBytes(...asset.baseColorSize);
+    if (this.textureBytes + bytes > this.textureLimit) {
       return undefined;
     }
     const texture = (async () => {
       const bitmap = await createImageBitmap(new Blob([imageBytes], { type: 'image/png' }),
         { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-      if (signal.aborted || bitmap.width !== 1024 || bitmap.height !== 1024) {
+      if (signal.aborted || bitmap.width !== asset.baseColorSize[0] || bitmap.height !== asset.baseColorSize[1]) {
         bitmap.close();
         throw new Error('Invalid detailed human atlas');
       }
@@ -291,7 +319,7 @@ export class DetailedHumans {
     })();
     // The loader can still be importing while bitmap decoding finishes.
     void texture.catch(() => {});
-    const atlas = { texture, references: 1 };
+    const atlas = { texture, references: 1, bytes };
     this.atlases.set(key, atlas);
     return atlas;
   }
@@ -336,7 +364,7 @@ export class DetailedHumans {
     const { asset, atlasKey, pending } = version;
     if (!asset || !atlasKey || !pending) return;
     const { bytes, image, capacity } = pending;
-    const atlas = this.reserveAtlas(atlasKey, image, signal);
+    const atlas = this.reserveAtlas(atlasKey, image, asset, signal);
     if (!atlas) return;
     version.pending = undefined;
     version.state = 'loading';
@@ -377,22 +405,10 @@ export class DetailedHumans {
       if (!signal.aborted) {
         if (version.atlas !== atlas && --atlas.references === 0) {
           this.atlases.delete(atlasKey);
+          this.rankedCamera = null;
           this.disposeAtlas(atlas);
         }
-        this.discardUnaffordableAtlases();
       }
-    }
-  }
-
-  private atlasBudgetFull() {
-    return (this.atlases.size + 1) * ATLAS_BYTES > this.textureLimit;
-  }
-
-  private discardUnaffordableAtlases() {
-    if (!this.atlasBudgetFull() || [...this.versions.values()].some(version => version.state === 'loading')) return;
-    // All reservations have settled. Their slots stay occupied until the venue resets.
-    for (const version of this.versions.values()) {
-      if (version.pending && !this.atlases.has(version.atlasKey!)) version.pending = undefined;
     }
   }
 
@@ -400,29 +416,47 @@ export class DetailedHumans {
     return selectDetailedHumans({
       camera, candidates: this.people, current: this.promotion, variants: this.variants, versions,
       manifest: this.manifest, seed: this.seed, clearance: this.clearance, suppression: this.suppression,
-      residentAtlases: new Set(this.atlases.keys()), textureLimit: this.textureLimit,
+      residentAtlasBytes: new Map([...this.atlases].map(([key, atlas]) => [key, atlas.bytes])),
+      textureLimit: this.textureLimit,
     });
   }
 
   private loadRankedAtlases(camera: THREE.Vector3) {
-    if (this.planningAtlases || !this.cycle) return;
-    const pending = [...this.versions.values()].filter(version => version.pending);
-    if (!pending.length) return;
-    if (this.atlasBudgetFull()) {
-      for (const version of pending) {
-        if (this.atlases.has(version.atlasKey!)) void this.loadVersion(version, this.cycle.signal);
-      }
-      this.discardUnaffordableAtlases();
-      return;
-    }
-    const knownKeys = new Set(this.atlases.keys());
-    for (const version of pending) knownKeys.add(version.atlasKey!);
-    const allowed = knownKeys.size * ATLAS_BYTES <= this.textureLimit ? knownKeys :
+    if (this.planningAtlases.far || !this.cycle) return;
+    // Rank completed far assets while near requests are still in flight.
+    const candidates = [...this.versions.values()].filter(version =>
+      version.state === 'unrequested' && version.asset && version.atlasKey &&
+      (version.asset.lod === 'far' || !this.planningAtlases.near));
+    if (!candidates.length || (this.rankedCamera?.equals(camera) && !candidates.some(version => version.pending))) return;
+    const residentBytes = this.textureBytes;
+    const rankable = new Set(candidates.filter(version => version.pending || this.atlases.has(version.atlasKey!) ||
+      residentBytes + humanMipBytes(...version.asset!.baseColorSize) <= this.textureLimit));
+    if (!rankable.size) return;
+    this.rankedCamera = camera.clone();
+    const known = new Map([...this.atlases].map(([key, atlas]) => [key, atlas.bytes]));
+    for (const version of rankable) known.set(version.atlasKey!, humanMipBytes(...version.asset!.baseColorSize));
+    const allowed = [...known.values()].reduce((total, bytes) => total + bytes, 0) <= this.textureLimit ? known :
       this.select(camera, new Map([...this.versions].map(([id, version]) =>
-        [id, version.atlasKey && (version.pending || version.state === 'loading')
+        [id, version.atlasKey && (rankable.has(version) || version.state === 'loading')
           ? { ...version, state: 'ready' } : version]))).atlasKeys;
-    for (const version of pending) {
-      if (allowed.has(version.atlasKey!)) void this.loadVersion(version, this.cycle.signal);
+    const { signal } = this.cycle;
+    for (const version of rankable) {
+      if (allowed.has(version.atlasKey!)) {
+        if (version.pending) void this.loadVersion(version, signal);
+        else {
+          const asset = version.asset!;
+          const capacity = this.assignments.get(`${asset.characterId}-${asset.poseId}`)!.length;
+          version.state = 'loading';
+          this.planningAtlases[asset.lod]++;
+          void this.prepareVersion(version, asset, capacity, signal, true).then(() => {
+            if (signal.aborted) return;
+            this.planningAtlases[asset.lod]--;
+            this.invalidate();
+          });
+        }
+      }
+      // Keep the atlas digest for later ranking and release any unadmitted payload.
+      if (version.pending) version.pending = undefined;
     }
   }
 
@@ -434,6 +468,7 @@ export class DetailedHumans {
       return;
     }
     this.loadRankedAtlases(camera);
+    this.requestVersions(camera);
     this.summary = this.select(camera);
     this.promotion = this.summary.promotions;
     this.matricesFrozen = false;
@@ -521,7 +556,7 @@ export class DetailedHumans {
       promoted: this.promotion.size, fallback, batches: this.summary?.batches ?? {},
       promotions: [...this.promotion].map(([id, promotion]) => ({ id, variant: promotion.asset.id, lod: promotion.asset.lod })),
       triangles: this.summary?.triangles ?? 0, draws: this.summary?.draws ?? 0,
-      textureBytes: this.atlases.size * ATLAS_BYTES,
+      textureBytes: this.textureBytes,
     };
   }
 }

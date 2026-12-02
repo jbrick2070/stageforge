@@ -1,6 +1,8 @@
 """Run with Blender in background mode from the repository root."""
 from pathlib import Path
 import runpy
+import math
+import json
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -47,6 +49,40 @@ class HumanAuthoringTests(unittest.TestCase):
                          for vertex in vertices]
                 center = authoring["foot_center"](body, shoes)
                 self.assertEqual(center, [2, 3] if len(outfit) == 3 else [0, 0])
+
+    def test_headwear_and_accessories_have_uvs_and_low_triangle_counts(self):
+        authoring["clear"]()
+        pieces = authoring["modelled_parts"]
+        for name in sorted(pieces.HEADWEAR):
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=32, radius=1, location=(0, 0, 1.55))
+            body = bpy.context.object
+            body.scale = (0.075, 0.095, 0.115)
+            bpy.ops.object.transform_apply(location=True, rotation=False, scale=True)
+            before = len(body.data.vertices)
+            obj, = pieces.fitted_parts(body, [], [], [], [name])
+            obj.data.calc_loop_triangles()
+            self.assertGreaterEqual(len(obj.data.loop_triangles), 150)
+            self.assertLessEqual(len(obj.data.loop_triangles), 350)
+            self.assertLess(len(body.data.vertices), before)
+            self.assertTrue(obj.data.uv_layers["Source"])
+            self.assertTrue(all(math.isfinite(value) for loop in obj.data.uv_layers["Source"].data for value in loop.uv))
+
+    def test_contact_sheet_lays_out_both_poses_front_and_three_quarter(self):
+        layout = runpy.run_path("assets-src/humans/render_contact_sheet.py")["layout"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = root / "manifest.json"
+            rows = [{"characterId": "cap", "poseId": pose, "lod": lod, "file": f"cap-{pose}-{lod}.glb"}
+                    for pose in ("relaxed", "attentive") for lod in ("near", "far")]
+            manifest.write_text(json.dumps({"variants": rows}), encoding="utf-8")
+            panels = layout(root)
+            self.assertEqual([(pose, col, angle) for _, pose, _, _, col, angle in panels],
+                             [("relaxed", 0, 0), ("relaxed", 1, math.pi / 4),
+                              ("attentive", 2, 0), ("attentive", 3, math.pi / 4)])
+            self.assertTrue(all(path.name.endswith("-near.glb") for _, _, path, *_ in panels))
+            manifest.write_text(json.dumps({"variants": rows[:2]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "both standing poses"):
+                layout(root)
 
     @staticmethod
     def vertices(points):

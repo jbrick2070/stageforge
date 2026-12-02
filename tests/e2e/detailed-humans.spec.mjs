@@ -24,7 +24,10 @@ async function openFixture(page) {
     buffer: Buffer.from(JSON.stringify(await detailedHumanShow())),
   });
   await expect(files).toBeHidden();
-  await expect.poll(async () => (await readCrowd(page)).count).toBe(16);
+  await expect.poll(async () => {
+    const { authored, count } = await readCrowd(page);
+    return { authored, count };
+  }).toEqual({ authored: true, count: 16 });
   await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 2.5, 11.4], [0, 1, 16]));
 }
 
@@ -49,7 +52,6 @@ test('real GLBs replace eligible slots, preserve export and phones, and release 
   page.on('console', message => {
     if (/Detailed human asset|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
   });
-  await page.clock.install();
   await openFixture(page);
   const toggle = page.getByTestId('display-settings-toggle');
   const checkbox = page.getByTestId('render-detailed-humans-checkbox');
@@ -124,14 +126,14 @@ test('real GLBs replace eligible slots, preserve export and phones, and release 
   await expect.poll(async () => (await detail(page)).promotions.filter(person => person.lod === 'near').length)
     .toBe(state.promoted);
   // Stage export includes live fixture poses. Compare both settings on the same frame.
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
   try {
     const exportOn = await stageExport(page);
     await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
     const exportOff = await stageExport(page);
     expect(exportOn.equals(exportOff)).toBe(true);
   } finally {
-    await page.clock.resume();
+    await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(false));
   }
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: true }));
   await settled(page);
@@ -202,13 +204,19 @@ test('real GLBs replace eligible slots, preserve export and phones, and release 
 });
 
 test('a missing or corrupt GLB warns once and the other variants still render', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+  });
   const errors = new Map();
   page.on('console', message => {
     const match = /^Detailed human asset (\S+) is (?:missing|invalid)/.exec(message.text());
     if (match) errors.set(match[1], (errors.get(match[1]) ?? 0) + 1);
   });
   await page.route('**/models/humans/*-far.glb', route => route.fulfill({ status: 404 }));
-  await page.route('**/models/humans/jacket-relaxed-near.glb', async route => {
+  let corrupted;
+  await page.route('**/models/humans/*-near.glb', async route => {
+    if (corrupted) return route.continue();
+    corrupted = new URL(route.request().url()).pathname.split('/').at(-1).replace(/\.glb$/, '');
     const response = await route.fetch();
     const body = await response.body();
     body[body.length - 1] ^= 1;
@@ -217,7 +225,10 @@ test('a missing or corrupt GLB warns once and the other variants still render', 
   await openFixture(page);
   const viewport = page.locator('.stage-viewport');
   const before = await viewport.boundingBox();
-  await page.evaluate(() => window.stageforgeProbe.allowDetailedHumansOnSoftware(true));
+  await page.evaluate(() => {
+    window.stageforgeProbe.allowDetailedHumansOnSoftware(true);
+    window.stageforgeProbe.setRenderSettings({ detailedHumans: true });
+  });
   await settled(page);
   const warning = page.getByTestId('detailed-humans-warning');
   await expect(warning).toBeVisible();
@@ -228,7 +239,8 @@ test('a missing or corrupt GLB warns once and the other variants still render', 
   expect(box.y + box.height).toBeLessThanOrEqual(before.y + before.height);
   const state = await detail(page);
   expect(Object.values(state.versions)).toContain('missing');
-  expect(state.versions['jacket-relaxed-near']).toBe('invalid');
+  expect(corrupted).toBeTruthy();
+  expect(state.versions[corrupted]).toBe('invalid');
   expect(state.promoted).toBeLessThan(15);
   expect(state.fallback['asset-invalid']).toBeGreaterThan(0);
   expect([...errors.values()].every(count => count === 1)).toBe(true);

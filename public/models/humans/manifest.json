@@ -1,16 +1,16 @@
 {
   "variants": [
     {
-      "id": "jacket-relaxed-near",
-      "characterId": "jacket",
+      "id": "wide-leg-relaxed-near",
+      "characterId": "wide-leg",
       "poseId": "relaxed",
       "lod": "near",
       "license": "CC0-1.0",
-      "file": "jacket-relaxed-near.glb",
-      "sha256": "46a54b18b8c47dda383be99fcfcd5441bdc51c60878654518b2ef641c1a28d25",
-      "byteLength": 797888,
-      "triangles": 3372,
-      "vertices": 3975,
+      "file": "wide-leg-relaxed-near.glb",
+      "sha256": "8869a14af86d1a4360c5380a80a06d6f701d9bbfbd76755986d5ae1d31d8113e",
+      "byteLength": 726624,
+      "triangles": 3387,
+      "vertices": 3671,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
@@ -21,194 +21,62 @@
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.25672149658203125,
+          -0.22199571132659912,
           0,
-          -0.21652890741825104
+          -0.1767980009317398
         ],
         "max": [
-          0.2617781162261963,
-          1.790000081062317,
-          0.18914422392845154
+          0.22422951459884644,
+          1.5,
+          0.11825212091207504
         ]
       },
-      "maxXzRadiusM": 0.27121889105824054
+      "maxXzRadiusM": 0.24756291547330567
     },
     {
-      "id": "jacket-relaxed-far",
-      "characterId": "jacket",
+      "id": "wide-leg-relaxed-far",
+      "characterId": "wide-leg",
       "poseId": "relaxed",
       "lod": "far",
       "license": "CC0-1.0",
-      "file": "jacket-relaxed-far.glb",
-      "sha256": "bc274744f69f70e90bbcbb7be9cd15e0e85aa73e1e042eaa64fde7a47d73d392",
-      "byteLength": 690172,
-      "triangles": 610,
-      "vertices": 1127,
-      "materialCount": 1,
-      "primitiveCount": 1,
-      "alphaMode": "OPAQUE",
-      "baseColorSize": [
-        1024,
-        1024
-      ],
-      "normalSize": null,
-      "aabb": {
-        "min": [
-          -0.2607748508453369,
-          0,
-          -0.2106689214706421
-        ],
-        "max": [
-          0.25860595703125,
-          1.7805415391921997,
-          0.18506118655204773
-        ]
-      },
-      "maxXzRadiusM": 0.2709546408474676
-    },
-    {
-      "id": "jacket-attentive-near",
-      "characterId": "jacket",
-      "poseId": "attentive",
-      "lod": "near",
-      "license": "CC0-1.0",
-      "file": "jacket-attentive-near.glb",
-      "sha256": "5689e017908855ba64d9b1341e8b69c8f4857075ef31b924d87647b28cdeda82",
-      "byteLength": 792340,
-      "triangles": 3371,
-      "vertices": 4089,
-      "materialCount": 1,
-      "primitiveCount": 1,
-      "alphaMode": "OPAQUE",
-      "baseColorSize": [
-        1024,
-        1024
-      ],
-      "normalSize": null,
-      "aabb": {
-        "min": [
-          -0.2742511034011841,
-          0,
-          -0.21652890741825104
-        ],
-        "max": [
-          0.2684994637966156,
-          1.790000081062317,
-          0.25452086329460144
-        ]
-      },
-      "maxXzRadiusM": 0.3049718235518533
-    },
-    {
-      "id": "jacket-attentive-far",
-      "characterId": "jacket",
-      "poseId": "attentive",
-      "lod": "far",
-      "license": "CC0-1.0",
-      "file": "jacket-attentive-far.glb",
-      "sha256": "84a8ca8876fdfc7e711ae77c0ea5df6880d57d3d1d303c0bc95a9d827a111a92",
-      "byteLength": 682712,
-      "triangles": 610,
-      "vertices": 1181,
-      "materialCount": 1,
-      "primitiveCount": 1,
-      "alphaMode": "OPAQUE",
-      "baseColorSize": [
-        1024,
-        1024
-      ],
-      "normalSize": null,
-      "aabb": {
-        "min": [
-          -0.2754182517528534,
-          0,
-          -0.2107975333929062
-        ],
-        "max": [
-          0.2604900002479553,
-          1.7805415391921997,
-          0.24641351401805878
-        ]
-      },
-      "maxXzRadiusM": 0.3044342286495384
-    },
-    {
-      "id": "tee-relaxed-near",
-      "characterId": "tee",
-      "poseId": "relaxed",
-      "lod": "near",
-      "license": "CC0-1.0",
-      "file": "tee-relaxed-near.glb",
-      "sha256": "3c7c3280c05cc6ecc8bada98d25a86b32df9ba5b9906cf44d0eae51e05cf432e",
-      "byteLength": 906400,
-      "triangles": 3368,
-      "vertices": 3632,
-      "materialCount": 1,
-      "primitiveCount": 1,
-      "alphaMode": "OPAQUE",
-      "baseColorSize": [
-        1024,
-        1024
-      ],
-      "normalSize": null,
-      "aabb": {
-        "min": [
-          -0.23251941800117493,
-          0,
-          -0.18988293409347534
-        ],
-        "max": [
-          0.23251941800117493,
-          1.6599998474121094,
-          0.12471454590559006
-        ]
-      },
-      "maxXzRadiusM": 0.24367611943555975
-    },
-    {
-      "id": "tee-relaxed-far",
-      "characterId": "tee",
-      "poseId": "relaxed",
-      "lod": "far",
-      "license": "CC0-1.0",
-      "file": "tee-relaxed-far.glb",
-      "sha256": "403d757175b7e6fb01b308bf9776fbabf62f92c3e20d93458e51086b2a940632",
-      "byteLength": 802796,
+      "file": "wide-leg-relaxed-far.glb",
+      "sha256": "44210498c06d3ced84305cb31f9a673a7a34e77902adc38ff43414c5c7804d76",
+      "byteLength": 103604,
       "triangles": 609,
-      "vertices": 912,
+      "vertices": 989,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
       "baseColorSize": [
-        1024,
-        1024
+        256,
+        256
       ],
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.23440803587436676,
+          -0.22517424821853638,
           0,
-          -0.18871882557868958
+          -0.18066412210464478
         ],
         "max": [
-          0.2349807322025299,
-          1.652948260307312,
-          0.12023564428091049
+          0.2160532921552658,
+          1.5123778581619263,
+          0.11698375642299652
         ]
       },
-      "maxXzRadiusM": 0.2418463750371634
+      "maxXzRadiusM": 0.24856943850598584
     },
     {
-      "id": "tee-attentive-near",
-      "characterId": "tee",
+      "id": "wide-leg-attentive-near",
+      "characterId": "wide-leg",
       "poseId": "attentive",
       "lod": "near",
       "license": "CC0-1.0",
-      "file": "tee-attentive-near.glb",
-      "sha256": "266d8a4cd345a2019aaf1ef4e812d8a1ace76d37457b071611ebb9905afb1894",
-      "byteLength": 911920,
-      "triangles": 3368,
-      "vertices": 3555,
+      "file": "wide-leg-attentive-near.glb",
+      "sha256": "a883378344254cd2bc36f022d9a0211c4efb4b96c250f3c9f6616bfeff35f2a9",
+      "byteLength": 741924,
+      "triangles": 3387,
+      "vertices": 3703,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
@@ -219,62 +87,722 @@
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.23251941800117493,
+          -0.22199571132659912,
           0,
-          -0.18988293409347534
+          -0.17730467021465302
         ],
         "max": [
-          0.23251941800117493,
-          1.6599998474121094,
-          0.18388745188713074
+          0.22422951459884644,
+          1.5,
+          0.17055325210094452
         ]
       },
-      "maxXzRadiusM": 0.24367611943555975
+      "maxXzRadiusM": 0.24756291547330567
     },
     {
-      "id": "tee-attentive-far",
-      "characterId": "tee",
+      "id": "wide-leg-attentive-far",
+      "characterId": "wide-leg",
       "poseId": "attentive",
       "lod": "far",
       "license": "CC0-1.0",
-      "file": "tee-attentive-far.glb",
-      "sha256": "c8ef6baca0c13d84d1bea0eac5f4fad849d9959b6fb4d1df51630ed88993c8a1",
-      "byteLength": 810204,
+      "file": "wide-leg-attentive-far.glb",
+      "sha256": "abb60b837f13972539c1c972ea2e133763e7c655e618d515fb1222722d08a667",
+      "byteLength": 105156,
+      "triangles": 610,
+      "vertices": 998,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22517424821853638,
+          0,
+          -0.1800917685031891
+        ],
+        "max": [
+          0.2160532921552658,
+          1.5123790502548218,
+          0.1688089668750763
+        ]
+      },
+      "maxXzRadiusM": 0.24856943850598584
+    },
+    {
+      "id": "windbreaker-relaxed-near",
+      "characterId": "windbreaker",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "windbreaker-relaxed-near.glb",
+      "sha256": "32fd36a64e3232dc0944f8b531692c79dbf4725454ed6a5531c8d3aaf94815e9",
+      "byteLength": 659444,
+      "triangles": 3382,
+      "vertices": 4113,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2512666881084442,
+          0,
+          -0.21686653792858124
+        ],
+        "max": [
+          0.2553361654281616,
+          1.75,
+          0.1773080825805664
+        ]
+      },
+      "maxXzRadiusM": 0.26585533159332075
+    },
+    {
+      "id": "windbreaker-relaxed-far",
+      "characterId": "windbreaker",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "windbreaker-relaxed-far.glb",
+      "sha256": "4f4ae98078593c67001dad9fc283899b39282a5909559e56abaaf5c3d44bee40",
+      "byteLength": 99420,
+      "triangles": 607,
+      "vertices": 1026,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25091060996055603,
+          0,
+          -0.2042786031961441
+        ],
+        "max": [
+          0.2558733820915222,
+          1.7471051216125488,
+          0.17351868748664856
+        ]
+      },
+      "maxXzRadiusM": 0.265988412640825
+    },
+    {
+      "id": "windbreaker-attentive-near",
+      "characterId": "windbreaker",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "windbreaker-attentive-near.glb",
+      "sha256": "44caf9981b9d4c2178de121e6ab4c3a66aef746b2eca942aeef678e7f0ded838",
+      "byteLength": 656156,
+      "triangles": 3383,
+      "vertices": 4038,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.27363309264183044,
+          0,
+          -0.21686653792858124
+        ],
+        "max": [
+          0.265499085187912,
+          1.75,
+          0.24150261282920837
+        ]
+      },
+      "maxXzRadiusM": 0.29208251111975914
+    },
+    {
+      "id": "windbreaker-attentive-far",
+      "characterId": "windbreaker",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "windbreaker-attentive-far.glb",
+      "sha256": "442beb566f6b2996757262614cdd2901a4cdc38782152be2e85c491ae143d67f",
+      "byteLength": 98052,
+      "triangles": 607,
+      "vertices": 1006,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.27614766359329224,
+          0,
+          -0.21352922916412354
+        ],
+        "max": [
+          0.26662677526474,
+          1.7471051216125488,
+          0.24015037715435028
+        ]
+      },
+      "maxXzRadiusM": 0.291572094795527
+    },
+    {
+      "id": "grey-bob-relaxed-near",
+      "characterId": "grey-bob",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "grey-bob-relaxed-near.glb",
+      "sha256": "25ce61d3390ff627be2acd3481fec1eefc9908d16c7d960d34a1f7db38c46eb1",
+      "byteLength": 715452,
+      "triangles": 3386,
+      "vertices": 3778,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22361406683921814,
+          0,
+          -0.18478375673294067
+        ],
+        "max": [
+          0.2243015468120575,
+          1.5299999713897705,
+          0.14265736937522888
+        ]
+      },
+      "maxXzRadiusM": 0.2327586943079963
+    },
+    {
+      "id": "grey-bob-relaxed-far",
+      "characterId": "grey-bob",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "grey-bob-relaxed-far.glb",
+      "sha256": "8fc475a5cae8db45bf81c13ab4c63956a35e7fed2089c5d62e70f03646f6b742",
+      "byteLength": 101720,
+      "triangles": 610,
+      "vertices": 990,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.219767764210701,
+          0,
+          -0.18621826171875
+        ],
+        "max": [
+          0.2182328701019287,
+          1.5366218090057373,
+          0.14144809544086456
+        ]
+      },
+      "maxXzRadiusM": 0.2328039115655657
+    },
+    {
+      "id": "grey-bob-attentive-near",
+      "characterId": "grey-bob",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "grey-bob-attentive-near.glb",
+      "sha256": "45cf353421ae314827cb8b8dbda814b38c7dabe15236d4205e59b770e308481f",
+      "byteLength": 707184,
+      "triangles": 3386,
+      "vertices": 3822,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22361406683921814,
+          0,
+          -0.18478375673294067
+        ],
+        "max": [
+          0.2243015468120575,
+          1.5299999713897705,
+          0.1952487826347351
+        ]
+      },
+      "maxXzRadiusM": 0.23928367256937386
+    },
+    {
+      "id": "grey-bob-attentive-far",
+      "characterId": "grey-bob",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "grey-bob-attentive-far.glb",
+      "sha256": "2feeb1e387cf5e9b2a8972c4cb2dd01fb7d050dfdbee5bb17461a4aec10db3df",
+      "byteLength": 101044,
+      "triangles": 610,
+      "vertices": 994,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.219767764210701,
+          0,
+          -0.18621826171875
+        ],
+        "max": [
+          0.2182328701019287,
+          1.5366218090057373,
+          0.19505442678928375
+        ]
+      },
+      "maxXzRadiusM": 0.23871218076279643
+    },
+    {
+      "id": "cargo-relaxed-near",
+      "characterId": "cargo",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "cargo-relaxed-near.glb",
+      "sha256": "ea1355fa0aa16643593b3f47e06c9b2d49248f46435a432b9c0fdb28313ad050",
+      "byteLength": 725100,
+      "triangles": 3385,
+      "vertices": 3722,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.29157811403274536,
+          0,
+          -0.2248125672340393
+        ],
+        "max": [
+          0.2939334511756897,
+          1.9500000476837158,
+          0.19695031642913818
+        ]
+      },
+      "maxXzRadiusM": 0.3015002673510937
+    },
+    {
+      "id": "cargo-relaxed-far",
+      "characterId": "cargo",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "cargo-relaxed-far.glb",
+      "sha256": "f0472c560723eab2a74246c7f847301dd09d34af537a4ec374feca5f6d285673",
+      "byteLength": 97356,
+      "triangles": 610,
+      "vertices": 944,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.29558929800987244,
+          0,
+          -0.2248125672340393
+        ],
+        "max": [
+          0.2929161489009857,
+          1.9422273635864258,
+          0.1958109438419342
+        ]
+      },
+      "maxXzRadiusM": 0.30472717853440234
+    },
+    {
+      "id": "cargo-attentive-near",
+      "characterId": "cargo",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "cargo-attentive-near.glb",
+      "sha256": "8911d6245c7d8d64603ca9707fb20b2cceada3f460904f5a49f9cad0988df5a9",
+      "byteLength": 698576,
+      "triangles": 3385,
+      "vertices": 3999,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.29157811403274536,
+          0,
+          -0.2248125672340393
+        ],
+        "max": [
+          0.2939334511756897,
+          1.9500000476837158,
+          0.2679535150527954
+        ]
+      },
+      "maxXzRadiusM": 0.3254762414884794
+    },
+    {
+      "id": "cargo-attentive-far",
+      "characterId": "cargo",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "cargo-attentive-far.glb",
+      "sha256": "95a65d4a7e2304d9b3352f588c8813459047d4aef553f38601f2dc48ae9506b4",
+      "byteLength": 101252,
       "triangles": 609,
+      "vertices": 1047,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.29558929800987244,
+          0,
+          -0.2248125672340393
+        ],
+        "max": [
+          0.2929161489009857,
+          1.9422273635864258,
+          0.2679160237312317
+        ]
+      },
+      "maxXzRadiusM": 0.3257368022170006
+    },
+    {
+      "id": "denim-relaxed-near",
+      "characterId": "denim",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "denim-relaxed-near.glb",
+      "sha256": "dc11c6eb6e97e59beb3af5876d93e48e9b3b40efff908521c8884bd6ea2535ef",
+      "byteLength": 669240,
+      "triangles": 3384,
+      "vertices": 4200,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25846734642982483,
+          0,
+          -0.23921391367912292
+        ],
+        "max": [
+          0.2641836106777191,
+          1.8399999141693115,
+          0.14246374368667603
+        ]
+      },
+      "maxXzRadiusM": 0.27624706104717456
+    },
+    {
+      "id": "denim-relaxed-far",
+      "characterId": "denim",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "denim-relaxed-far.glb",
+      "sha256": "a4a995de50619aa2acc1a70c473762104eac9e6e7b78455720bd98e7604998c9",
+      "byteLength": 103788,
+      "triangles": 610,
+      "vertices": 1139,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2608319818973541,
+          0,
+          -0.23003624379634857
+        ],
+        "max": [
+          0.25958454608917236,
+          1.8202202320098877,
+          0.1397286206483841
+        ]
+      },
+      "maxXzRadiusM": 0.2778021002792206
+    },
+    {
+      "id": "denim-attentive-near",
+      "characterId": "denim",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "denim-attentive-near.glb",
+      "sha256": "71727685008df33abd1b743237a1690e39965f49ad6b40f32572279b5acd5404",
+      "byteLength": 661836,
+      "triangles": 3386,
+      "vertices": 4148,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2737855911254883,
+          0,
+          -0.23921391367912292
+        ],
+        "max": [
+          0.2641836106777191,
+          1.8399999141693115,
+          0.20814044773578644
+        ]
+      },
+      "maxXzRadiusM": 0.28410021411579545
+    },
+    {
+      "id": "denim-attentive-far",
+      "characterId": "denim",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "denim-attentive-far.glb",
+      "sha256": "ef3426e7f1f2109742e3275ba01975cce1eb5a525d949bc1b4eb270b74215de2",
+      "byteLength": 101392,
+      "triangles": 610,
+      "vertices": 1098,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2692512273788452,
+          0,
+          -0.23003624379634857
+        ],
+        "max": [
+          0.25958454608917236,
+          1.8208274841308594,
+          0.20323263108730316
+        ]
+      },
+      "maxXzRadiusM": 0.28831357932511137
+    },
+    {
+      "id": "head-wrap-relaxed-near",
+      "characterId": "head-wrap",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "head-wrap-relaxed-near.glb",
+      "sha256": "6413fe6a94b16ee4acb6fec68b95c832ef3de85fc7d0e295fae871e44c58ac79",
+      "byteLength": 803152,
+      "triangles": 3387,
+      "vertices": 3426,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2438795268535614,
+          0,
+          -0.18756718933582306
+        ],
+        "max": [
+          0.24357910454273224,
+          1.6899999380111694,
+          0.12723450362682343
+        ]
+      },
+      "maxXzRadiusM": 0.24524332598128537
+    },
+    {
+      "id": "head-wrap-relaxed-far",
+      "characterId": "head-wrap",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "head-wrap-relaxed-far.glb",
+      "sha256": "8ab40b22f4ece85fc327949485785918cf01b498c7c090af3c9ef70c13072e35",
+      "byteLength": 102704,
+      "triangles": 610,
+      "vertices": 887,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24405822157859802,
+          0,
+          -0.19431403279304504
+        ],
+        "max": [
+          0.24498511850833893,
+          1.6891512870788574,
+          0.1258549690246582
+        ]
+      },
+      "maxXzRadiusM": 0.2526399925304054
+    },
+    {
+      "id": "head-wrap-attentive-near",
+      "characterId": "head-wrap",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "head-wrap-attentive-near.glb",
+      "sha256": "bd492332a06e4266e59891582c3ffce00c15a2815d269d6d6d9aba64d8eb1343",
+      "byteLength": 801240,
+      "triangles": 3387,
+      "vertices": 3426,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2438795268535614,
+          0,
+          -0.18756718933582306
+        ],
+        "max": [
+          0.24357910454273224,
+          1.6899999380111694,
+          0.18671973049640656
+        ]
+      },
+      "maxXzRadiusM": 0.24524332598128537
+    },
+    {
+      "id": "head-wrap-attentive-far",
+      "characterId": "head-wrap",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "head-wrap-attentive-far.glb",
+      "sha256": "0375bf243271fe8882701146009d0aa22360cc9aa6c3da4e5e58c94bfbb9898f",
+      "byteLength": 102716,
+      "triangles": 610,
       "vertices": 894,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
       "baseColorSize": [
-        1024,
-        1024
+        256,
+        256
       ],
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.23440803587436676,
+          -0.24405822157859802,
           0,
-          -0.18871882557868958
+          -0.19179099798202515
         ],
         "max": [
-          0.2349807322025299,
-          1.652948260307312,
-          0.1804046332836151
+          0.24498511850833893,
+          1.6891512870788574,
+          0.1862843930721283
         ]
       },
-      "maxXzRadiusM": 0.2418463750371634
+      "maxXzRadiusM": 0.2526399925304054
     },
     {
-      "id": "shirt-relaxed-near",
-      "characterId": "shirt",
+      "id": "dastar-relaxed-near",
+      "characterId": "dastar",
       "poseId": "relaxed",
       "lod": "near",
       "license": "CC0-1.0",
-      "file": "shirt-relaxed-near.glb",
-      "sha256": "ffc4dbc0f928a2db6445e9000943548bbbea058356276f0097c8b7e4e694eaf8",
-      "byteLength": 922256,
-      "triangles": 3369,
-      "vertices": 3731,
+      "file": "dastar-relaxed-near.glb",
+      "sha256": "229b3894b5512e5bac8a723af44bc3f6ef09cf86f65273a7b43dc02daba0f5df",
+      "byteLength": 645720,
+      "triangles": 3386,
+      "vertices": 3656,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
@@ -285,62 +813,62 @@
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.2517017722129822,
+          -0.27353906631469727,
           0,
-          -0.20033404231071472
+          -0.2373872548341751
         ],
         "max": [
-          0.26156848669052124,
-          1.7300001382827759,
-          0.1790638566017151
+          0.27368760108947754,
+          1.909999966621399,
+          0.18214020133018494
         ]
       },
-      "maxXzRadiusM": 0.2676055464733041
+      "maxXzRadiusM": 0.28986859975200485
     },
     {
-      "id": "shirt-relaxed-far",
-      "characterId": "shirt",
+      "id": "dastar-relaxed-far",
+      "characterId": "dastar",
       "poseId": "relaxed",
       "lod": "far",
       "license": "CC0-1.0",
-      "file": "shirt-relaxed-far.glb",
-      "sha256": "57b90faa8acdb5f8ce99e144bc7c703729ff0cb5bd9fac1a4c4fb0d52afdefe0",
-      "byteLength": 816572,
+      "file": "dastar-relaxed-far.glb",
+      "sha256": "ab1f9551020a45bbe79c015fb65b7b82ced5c3c9403d4a05ab469ac560a4da2d",
+      "byteLength": 96360,
       "triangles": 610,
-      "vertices": 946,
+      "vertices": 938,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
       "baseColorSize": [
-        1024,
-        1024
+        256,
+        256
       ],
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.24738936126232147,
+          -0.26849982142448425,
           0,
-          -0.19419996440410614
+          -0.23003488779067993
         ],
         "max": [
-          0.25085508823394775,
-          1.7257893085479736,
-          0.17670759558677673
+          0.27268993854522705,
+          1.9092992544174194,
+          0.17888854444026947
         ]
       },
-      "maxXzRadiusM": 0.26306278427418434
+      "maxXzRadiusM": 0.2930261832377466
     },
     {
-      "id": "shirt-attentive-near",
-      "characterId": "shirt",
+      "id": "dastar-attentive-near",
+      "characterId": "dastar",
       "poseId": "attentive",
       "lod": "near",
       "license": "CC0-1.0",
-      "file": "shirt-attentive-near.glb",
-      "sha256": "abfbc951b48477134ccbb5b6cf6539d8347e384839bae2d4ca508f9e0c26fe47",
-      "byteLength": 937064,
-      "triangles": 3369,
-      "vertices": 3673,
+      "file": "dastar-attentive-near.glb",
+      "sha256": "d55f20e84b6dd315b1983c275a1084eac08a83603f0e775af15a4a5fbb69c530",
+      "byteLength": 647336,
+      "triangles": 3386,
+      "vertices": 3789,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
@@ -351,29 +879,62 @@
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.2529604434967041,
+          -0.29182443022727966,
           0,
-          -0.20167192816734314
+          -0.2373872548341751
         ],
         "max": [
-          0.26156848669052124,
-          1.7300001382827759,
-          0.2406998723745346
+          0.28723928332328796,
+          1.909999966621399,
+          0.24975697696208954
         ]
       },
-      "maxXzRadiusM": 0.29155789006231203
+      "maxXzRadiusM": 0.30683259202182944
     },
     {
-      "id": "shirt-attentive-far",
-      "characterId": "shirt",
+      "id": "dastar-attentive-far",
+      "characterId": "dastar",
       "poseId": "attentive",
       "lod": "far",
       "license": "CC0-1.0",
-      "file": "shirt-attentive-far.glb",
-      "sha256": "929c469134ec87273e1f24cfa4aeb81b7fc356834b9b9babcad7ad56e0e89e60",
-      "byteLength": 832816,
+      "file": "dastar-attentive-far.glb",
+      "sha256": "45145ac9cc4034261391051c5122d53c90db5d0cf406ce3916c531b6b1d36986",
+      "byteLength": 98424,
       "triangles": 609,
-      "vertices": 933,
+      "vertices": 968,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.28617051243782043,
+          0,
+          -0.22998790442943573
+        ],
+        "max": [
+          0.27915289998054504,
+          1.9092992544174194,
+          0.24751929938793182
+        ]
+      },
+      "maxXzRadiusM": 0.3046904356228028
+    },
+    {
+      "id": "kurta-relaxed-near",
+      "characterId": "kurta",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "kurta-relaxed-near.glb",
+      "sha256": "0ccd9952bc40ebc24c019446db23d3710eb5c4425abc152d1473c52ece9fb2fa",
+      "byteLength": 730092,
+      "triangles": 3388,
+      "vertices": 4017,
       "materialCount": 1,
       "primitiveCount": 1,
       "alphaMode": "OPAQUE",
@@ -384,17 +945,1172 @@
       "normalSize": null,
       "aabb": {
         "min": [
-          -0.25391367077827454,
+          -0.2216121256351471,
           0,
-          -0.19458486139774323
+          -0.2017439752817154
         ],
         "max": [
-          0.25523537397384644,
-          1.7257893085479736,
-          0.2393951714038849
+          0.22271811962127686,
+          1.540000081062317,
+          0.11772386729717255
         ]
       },
-      "maxXzRadiusM": 0.28965441311807005
+      "maxXzRadiusM": 0.23180571894604785
+    },
+    {
+      "id": "kurta-relaxed-far",
+      "characterId": "kurta",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "kurta-relaxed-far.glb",
+      "sha256": "342c0b49357bdccc375c9239270368a86e5c647d436449461b2f866cf6f279ad",
+      "byteLength": 108172,
+      "triangles": 609,
+      "vertices": 1121,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22344975173473358,
+          0,
+          -0.2033196985721588
+        ],
+        "max": [
+          0.22088703513145447,
+          1.5362982749938965,
+          0.11794121563434601
+        ]
+      },
+      "maxXzRadiusM": 0.23350769374067512
+    },
+    {
+      "id": "kurta-attentive-near",
+      "characterId": "kurta",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "kurta-attentive-near.glb",
+      "sha256": "1b9bbbd55edb30c598df6cb417c49e42f8fa5360999a7b333d1c6b34e4d6102e",
+      "byteLength": 736780,
+      "triangles": 3388,
+      "vertices": 3849,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22830158472061157,
+          0,
+          -0.20323534309864044
+        ],
+        "max": [
+          0.22830158472061157,
+          1.540000081062317,
+          0.17189258337020874
+        ]
+      },
+      "maxXzRadiusM": 0.237185573293629
+    },
+    {
+      "id": "kurta-attentive-far",
+      "characterId": "kurta",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "kurta-attentive-far.glb",
+      "sha256": "5b17ce4599bb8468a764ee4acc2c63a4fe0ff5e5eb7b31814df2347f790c6672",
+      "byteLength": 107188,
+      "triangles": 610,
+      "vertices": 1087,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.23123858869075775,
+          0,
+          -0.2050042301416397
+        ],
+        "max": [
+          0.23315615952014923,
+          1.532137393951416,
+          0.17108920216560364
+        ]
+      },
+      "maxXzRadiusM": 0.24017687143435335
+    },
+    {
+      "id": "sweater-relaxed-near",
+      "characterId": "sweater",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "sweater-relaxed-near.glb",
+      "sha256": "43259a3869c74eb1b17751695f3e60b3a43478ad432822155c131b69649bbe89",
+      "byteLength": 750936,
+      "triangles": 3382,
+      "vertices": 3728,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2507123053073883,
+          0,
+          -0.20788758993148804
+        ],
+        "max": [
+          0.2526927590370178,
+          1.7400000095367432,
+          0.17186589539051056
+        ]
+      },
+      "maxXzRadiusM": 0.26121444924259274
+    },
+    {
+      "id": "sweater-relaxed-far",
+      "characterId": "sweater",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "sweater-relaxed-far.glb",
+      "sha256": "2f03d9b9058e7aa1474db8e7c8bbd98600315e225df17abf41e3667288496400",
+      "byteLength": 104628,
+      "triangles": 607,
+      "vertices": 973,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24926598370075226,
+          0,
+          -0.20925502479076385
+        ],
+        "max": [
+          0.2551842927932739,
+          1.7360255718231201,
+          0.1681245118379593
+        ]
+      },
+      "maxXzRadiusM": 0.26096009769606004
+    },
+    {
+      "id": "sweater-attentive-near",
+      "characterId": "sweater",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "sweater-attentive-near.glb",
+      "sha256": "4ae65fdf047841aa07e884da43ec15572657581402e631597659069329461d3b",
+      "byteLength": 760588,
+      "triangles": 3383,
+      "vertices": 3735,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25776153802871704,
+          0,
+          -0.20788758993148804
+        ],
+        "max": [
+          0.2526927590370178,
+          1.7400000095367432,
+          0.23260702192783356
+        ]
+      },
+      "maxXzRadiusM": 0.2853084876613276
+    },
+    {
+      "id": "sweater-attentive-far",
+      "characterId": "sweater",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "sweater-attentive-far.glb",
+      "sha256": "be06b82ed3cf962b19e2d0dbb4b5599acd797291ba3b2d2ad09d59bc98f19960",
+      "byteLength": 105808,
+      "triangles": 607,
+      "vertices": 971,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2584127187728882,
+          0,
+          -0.20925502479076385
+        ],
+        "max": [
+          0.2551842927932739,
+          1.7360255718231201,
+          0.23022103309631348
+        ]
+      },
+      "maxXzRadiusM": 0.2824412697219064
+    },
+    {
+      "id": "hijab-relaxed-near",
+      "characterId": "hijab",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "hijab-relaxed-near.glb",
+      "sha256": "0e4a6d19f5cbf386f66d84ba94aa2a4ddd18079dd480e56552b90f2520049647",
+      "byteLength": 665856,
+      "triangles": 3388,
+      "vertices": 3499,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24037007987499237,
+          0,
+          -0.22094236314296722
+        ],
+        "max": [
+          0.24163706600666046,
+          1.659999966621399,
+          0.12858597934246063
+        ]
+      },
+      "maxXzRadiusM": 0.25242178983964325
+    },
+    {
+      "id": "hijab-relaxed-far",
+      "characterId": "hijab",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "hijab-relaxed-far.glb",
+      "sha256": "b0718495bca2974e82eaa8a79a9bb84aa388b75b9f9d3180c02c8f5cd6574000",
+      "byteLength": 95740,
+      "triangles": 610,
+      "vertices": 926,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.23876214027404785,
+          0,
+          -0.2227066308259964
+        ],
+        "max": [
+          0.2401488870382309,
+          1.6547267436981201,
+          0.12600867450237274
+        ]
+      },
+      "maxXzRadiusM": 0.24960868689967364
+    },
+    {
+      "id": "hijab-attentive-near",
+      "characterId": "hijab",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "hijab-attentive-near.glb",
+      "sha256": "4b271e2677c00d76d09a9c0049c7febadb3eff184f1879728681bd43ca53fa4f",
+      "byteLength": 676980,
+      "triangles": 3388,
+      "vertices": 3485,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.24607889354228973,
+          0,
+          -0.22255253791809082
+        ],
+        "max": [
+          0.24607889354228973,
+          1.659999966621399,
+          0.18674236536026
+        ]
+      },
+      "maxXzRadiusM": 0.2563582715858422
+    },
+    {
+      "id": "hijab-attentive-far",
+      "characterId": "hijab",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "hijab-attentive-far.glb",
+      "sha256": "cbaab2add9ece9d23c60667c117187fcbeabcdaddb44e6efad231b431afd1bb6",
+      "byteLength": 96184,
+      "triangles": 610,
+      "vertices": 904,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2512891888618469,
+          0,
+          -0.2245398312807083
+        ],
+        "max": [
+          0.24917729198932648,
+          1.6547267436981201,
+          0.1849900484085083
+        ]
+      },
+      "maxXzRadiusM": 0.260022623727901
+    },
+    {
+      "id": "button-up-relaxed-near",
+      "characterId": "button-up",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "button-up-relaxed-near.glb",
+      "sha256": "a1b0d7c433dca198fd8889a226c48c2a402c9418f4939a6d686e6ff6bdcfd810",
+      "byteLength": 841912,
+      "triangles": 3388,
+      "vertices": 4005,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26232439279556274,
+          0,
+          -0.20528273284435272
+        ],
+        "max": [
+          0.271415114402771,
+          1.7783586978912354,
+          0.18028217554092407
+        ]
+      },
+      "maxXzRadiusM": 0.2783467062931777
+    },
+    {
+      "id": "button-up-relaxed-far",
+      "characterId": "button-up",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "button-up-relaxed-far.glb",
+      "sha256": "8ebbbb7a52c1bd4ebedee1675933e406f96fb827d474b848be7cc628f4ec550a",
+      "byteLength": 102620,
+      "triangles": 610,
+      "vertices": 939,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2529886066913605,
+          0,
+          -0.19692625105381012
+        ],
+        "max": [
+          0.27294766902923584,
+          1.7722619771957397,
+          0.1791578233242035
+        ]
+      },
+      "maxXzRadiusM": 0.28033339533886
+    },
+    {
+      "id": "button-up-attentive-near",
+      "characterId": "button-up",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "button-up-attentive-near.glb",
+      "sha256": "d6d3d522d86fd41b587768599a3fff5e0221e3b4e053472550e9dc4e341843ac",
+      "byteLength": 802620,
+      "triangles": 3387,
+      "vertices": 4211,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26232439279556274,
+          0,
+          -0.20528201758861542
+        ],
+        "max": [
+          0.271415114402771,
+          1.7783586978912354,
+          0.24499255418777466
+        ]
+      },
+      "maxXzRadiusM": 0.29709635312387167
+    },
+    {
+      "id": "button-up-attentive-far",
+      "characterId": "button-up",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "button-up-attentive-far.glb",
+      "sha256": "54dca248fd3e14bc6b80ecbe08e64b6c734cd4913ca203b24315348998e86b3e",
+      "byteLength": 103684,
+      "triangles": 610,
+      "vertices": 1034,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2600763142108917,
+          0,
+          -0.1966833919286728
+        ],
+        "max": [
+          0.2729392349720001,
+          1.7722619771957397,
+          0.24487249553203583
+        ]
+      },
+      "maxXzRadiusM": 0.29732319939678065
+    },
+    {
+      "id": "cropped-jacket-relaxed-near",
+      "characterId": "cropped-jacket",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "cropped-jacket-relaxed-near.glb",
+      "sha256": "d4d8d0ac67c0cdf0dfcd5574999731d15ebfc26869bf7122512c7a7f61fc4915",
+      "byteLength": 685092,
+      "triangles": 3386,
+      "vertices": 4103,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2238864302635193,
+          0,
+          -0.20021885633468628
+        ],
+        "max": [
+          0.22431635856628418,
+          1.5800000429153442,
+          0.12922567129135132
+        ]
+      },
+      "maxXzRadiusM": 0.23830357760779508
+    },
+    {
+      "id": "cropped-jacket-relaxed-far",
+      "characterId": "cropped-jacket",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "cropped-jacket-relaxed-far.glb",
+      "sha256": "92687be21a8ccdf00e689dc7bae0ff1656e718d1ca8180d81aadbe9223cbaa22",
+      "byteLength": 105540,
+      "triangles": 610,
+      "vertices": 1064,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22650368511676788,
+          0,
+          -0.20669180154800415
+        ],
+        "max": [
+          0.22446610033512115,
+          1.567211389541626,
+          0.12812626361846924
+        ]
+      },
+      "maxXzRadiusM": 0.2380677390654527
+    },
+    {
+      "id": "cropped-jacket-attentive-near",
+      "characterId": "cropped-jacket",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "cropped-jacket-attentive-near.glb",
+      "sha256": "a9bf891bd1b6896c7a9aa16079c627df2840c050857dc789be612e96e73b7286",
+      "byteLength": 675184,
+      "triangles": 3384,
+      "vertices": 4043,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.23673641681671143,
+          0,
+          -0.20021885633468628
+        ],
+        "max": [
+          0.22636789083480835,
+          1.5800000429153442,
+          0.18550269305706024
+        ]
+      },
+      "maxXzRadiusM": 0.24202399410555595
+    },
+    {
+      "id": "cropped-jacket-attentive-far",
+      "characterId": "cropped-jacket",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "cropped-jacket-attentive-far.glb",
+      "sha256": "13c78145b33941908a61279e550c5238fd659f4c6375e5dded6f9ba687efd4a9",
+      "byteLength": 103324,
+      "triangles": 610,
+      "vertices": 1042,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.22887510061264038,
+          0,
+          -0.2082863450050354
+        ],
+        "max": [
+          0.22446610033512115,
+          1.567211389541626,
+          0.18495145440101624
+        ]
+      },
+      "maxXzRadiusM": 0.2386604325412737
+    },
+    {
+      "id": "flannel-relaxed-near",
+      "characterId": "flannel",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "flannel-relaxed-near.glb",
+      "sha256": "5e9af7b3a6f1861408bd6507435b178018c68a7ab6ac3499ac57acdc484139da",
+      "byteLength": 737692,
+      "triangles": 3386,
+      "vertices": 3907,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.27823057770729065,
+          0,
+          -0.20232939720153809
+        ],
+        "max": [
+          0.25415968894958496,
+          1.8899999856948853,
+          0.18357402086257935
+        ]
+      },
+      "maxXzRadiusM": 0.28371764115218273
+    },
+    {
+      "id": "flannel-relaxed-far",
+      "characterId": "flannel",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "flannel-relaxed-far.glb",
+      "sha256": "db6de076ea317135f493628083282401d1b434368103717c3f5c189a886eb1d5",
+      "byteLength": 103880,
+      "triangles": 610,
+      "vertices": 1120,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2830441892147064,
+          0,
+          -0.20283663272857666
+        ],
+        "max": [
+          0.24634981155395508,
+          1.8869599103927612,
+          0.175601527094841
+        ]
+      },
+      "maxXzRadiusM": 0.29351699916835317
+    },
+    {
+      "id": "flannel-attentive-near",
+      "characterId": "flannel",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "flannel-attentive-near.glb",
+      "sha256": "ff4579090efe7328cd0e1c4cb3b9ef28af86289946533af679b1732753964ca8",
+      "byteLength": 733180,
+      "triangles": 3386,
+      "vertices": 3938,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.27823057770729065,
+          0,
+          -0.20232939720153809
+        ],
+        "max": [
+          0.2549933195114136,
+          1.8899999856948853,
+          0.25090858340263367
+        ]
+      },
+      "maxXzRadiusM": 0.3068569750859675
+    },
+    {
+      "id": "flannel-attentive-far",
+      "characterId": "flannel",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "flannel-attentive-far.glb",
+      "sha256": "b81d7f9d7c9bdd1519f69fec2d48190491888ea895cc562c499d422f15b2fb00",
+      "byteLength": 103784,
+      "triangles": 610,
+      "vertices": 1124,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2830441892147064,
+          0,
+          -0.2028801590204239
+        ],
+        "max": [
+          0.2480408400297165,
+          1.8869599103927612,
+          0.24054059386253357
+        ]
+      },
+      "maxXzRadiusM": 0.3043348353205577
+    },
+    {
+      "id": "undercut-relaxed-near",
+      "characterId": "undercut",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "undercut-relaxed-near.glb",
+      "sha256": "de98eb5d7c101363edcd38c210f46addb9cfb9cc72e59c3a53fd5220878982b3",
+      "byteLength": 761428,
+      "triangles": 3385,
+      "vertices": 3577,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2528458535671234,
+          0,
+          -0.22125490009784698
+        ],
+        "max": [
+          0.2525339722633362,
+          1.7200000286102295,
+          0.15023471415042877
+        ]
+      },
+      "maxXzRadiusM": 0.26044256338102223
+    },
+    {
+      "id": "undercut-relaxed-far",
+      "characterId": "undercut",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "undercut-relaxed-far.glb",
+      "sha256": "558a4ec830f7905d5062244891da4acf406ddecda40a5aecbea146b4065da1d2",
+      "byteLength": 102576,
+      "triangles": 610,
+      "vertices": 911,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2530723810195923,
+          0,
+          -0.21926893293857574
+        ],
+        "max": [
+          0.252815842628479,
+          1.7128764390945435,
+          0.1483091562986374
+        ]
+      },
+      "maxXzRadiusM": 0.258808899448326
+    },
+    {
+      "id": "undercut-attentive-near",
+      "characterId": "undercut",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "undercut-attentive-near.glb",
+      "sha256": "37d2f7874c88c0e99c0cd9907febc994f1266b7591081e5f694d816d46c9eb50",
+      "byteLength": 770932,
+      "triangles": 3386,
+      "vertices": 3677,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26040947437286377,
+          0,
+          -0.22125490009784698
+        ],
+        "max": [
+          0.2525339722633362,
+          1.7200000286102295,
+          0.21133330464363098
+        ]
+      },
+      "maxXzRadiusM": 0.266282579301148
+    },
+    {
+      "id": "undercut-attentive-far",
+      "characterId": "undercut",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "undercut-attentive-far.glb",
+      "sha256": "633421a6541bdab797939d70613db33e0e6f742ddc8d3aee4896dca13e9d4050",
+      "byteLength": 106276,
+      "triangles": 610,
+      "vertices": 970,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.26087576150894165,
+          0,
+          -0.2177514135837555
+        ],
+        "max": [
+          0.252815842628479,
+          1.7128764390945435,
+          0.20994608104228973
+        ]
+      },
+      "maxXzRadiusM": 0.2662247909718526
+    },
+    {
+      "id": "hearing-aid-relaxed-near",
+      "characterId": "hearing-aid",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "hearing-aid-relaxed-near.glb",
+      "sha256": "e0b5f6327397b024c69bb576ccee992a04585ece87fd9c2649a667d42fdd5690",
+      "byteLength": 661648,
+      "triangles": 3386,
+      "vertices": 3997,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.28157350420951843,
+          0,
+          -0.24562646448612213
+        ],
+        "max": [
+          0.28391578793525696,
+          1.970000147819519,
+          0.1975700408220291
+        ]
+      },
+      "maxXzRadiusM": 0.2937086692814117
+    },
+    {
+      "id": "hearing-aid-relaxed-far",
+      "characterId": "hearing-aid",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "hearing-aid-relaxed-far.glb",
+      "sha256": "113f7352a8de5515fa390c73bf877cd19b96a407eabfa198e21d59e45e110368",
+      "byteLength": 101308,
+      "triangles": 607,
+      "vertices": 988,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2839016020298004,
+          0,
+          -0.24442559480667114
+        ],
+        "max": [
+          0.28521043062210083,
+          1.9597185850143433,
+          0.19445441663265228
+        ]
+      },
+      "maxXzRadiusM": 0.295534077897295
+    },
+    {
+      "id": "hearing-aid-attentive-near",
+      "characterId": "hearing-aid",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "hearing-aid-attentive-near.glb",
+      "sha256": "e8f7d36310d2bb0ffbb35ec5a42b084f00aec4d64c3f0189b97e92a5017be8d4",
+      "byteLength": 658084,
+      "triangles": 3387,
+      "vertices": 3990,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.30930569767951965,
+          0,
+          -0.24562649428844452
+        ],
+        "max": [
+          0.30076655745506287,
+          1.970000147819519,
+          0.2639850974082947
+        ]
+      },
+      "maxXzRadiusM": 0.32777675108756954
+    },
+    {
+      "id": "hearing-aid-attentive-far",
+      "characterId": "hearing-aid",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "hearing-aid-attentive-far.glb",
+      "sha256": "71568eb8e8190be2533a1c8b2cabb2bcdb740a8bd72f97d17359f5105ed40ab1",
+      "byteLength": 101032,
+      "triangles": 608,
+      "vertices": 991,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.3100742995738983,
+          0,
+          -0.24440649151802063
+        ],
+        "max": [
+          0.3015015423297882,
+          1.9597185850143433,
+          0.26228857040405273
+        ]
+      },
+      "maxXzRadiusM": 0.3263301796195243
+    },
+    {
+      "id": "kippah-relaxed-near",
+      "characterId": "kippah",
+      "poseId": "relaxed",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "kippah-relaxed-near.glb",
+      "sha256": "48cc7b8374556e358d642785f4a2ef6dddec11fab4fbfabce8e4e407572af242",
+      "byteLength": 705312,
+      "triangles": 3386,
+      "vertices": 3704,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.25564050674438477,
+          0,
+          -0.20327645540237427
+        ],
+        "max": [
+          0.2553828954696655,
+          1.7599999904632568,
+          0.1804351657629013
+        ]
+      },
+      "maxXzRadiusM": 0.26856028798201964
+    },
+    {
+      "id": "kippah-relaxed-far",
+      "characterId": "kippah",
+      "poseId": "relaxed",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "kippah-relaxed-far.glb",
+      "sha256": "e087eaa435764ba21b264331c28e599e5b3b19f0d60919460ac7abc9effb7cf0",
+      "byteLength": 97700,
+      "triangles": 610,
+      "vertices": 957,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2515299618244171,
+          0,
+          -0.20144300162792206
+        ],
+        "max": [
+          0.25830820202827454,
+          1.7578935623168945,
+          0.17934566736221313
+        ]
+      },
+      "maxXzRadiusM": 0.2706516449350368
+    },
+    {
+      "id": "kippah-attentive-near",
+      "characterId": "kippah",
+      "poseId": "attentive",
+      "lod": "near",
+      "license": "CC0-1.0",
+      "file": "kippah-attentive-near.glb",
+      "sha256": "a37b0e04f544186b36c21c69ba43d739a5a5f99a3e938ebd202c8d64ee72a133",
+      "byteLength": 718900,
+      "triangles": 3384,
+      "vertices": 3714,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        1024,
+        1024
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2624272406101227,
+          0,
+          -0.20327645540237427
+        ],
+        "max": [
+          0.2553828954696655,
+          1.7599999904632568,
+          0.24465499818325043
+        ]
+      },
+      "maxXzRadiusM": 0.2956713222762055
+    },
+    {
+      "id": "kippah-attentive-far",
+      "characterId": "kippah",
+      "poseId": "attentive",
+      "lod": "far",
+      "license": "CC0-1.0",
+      "file": "kippah-attentive-far.glb",
+      "sha256": "f6237f259853b7defbe0d89c930723178224b582d1b5ebf3b908867a8a91a484",
+      "byteLength": 99152,
+      "triangles": 609,
+      "vertices": 943,
+      "materialCount": 1,
+      "primitiveCount": 1,
+      "alphaMode": "OPAQUE",
+      "baseColorSize": [
+        256,
+        256
+      ],
+      "normalSize": null,
+      "aabb": {
+        "min": [
+          -0.2619189918041229,
+          0,
+          -0.20144300162792206
+        ],
+        "max": [
+          0.25830820202827454,
+          1.7578935623168945,
+          0.24457767605781555
+        ]
+      },
+      "maxXzRadiusM": 0.29587041828194727
     }
   ]
 }

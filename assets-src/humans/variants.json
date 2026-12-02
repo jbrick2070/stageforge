@@ -1,52 +1,661 @@
 {
   "characters": [
     {
-      "id": "jacket",
-      "height": 1.79,
+      "id": "wide-leg",
+      "height": 1.5,
       "macro": {
-        "gender": 0.92,
-        "weight": 0.57,
-        "muscle": 0.53
-      },
-      "skin": "skins/young_african_male/young_african_male.mhmat",
-      "parts": [
-        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
-        "clothes/shoes04/shoes04.mhclo",
-        "hair/afro01/afro01.mhclo",
-        "eyes/low-poly/low-poly.mhclo"
-      ]
-    },
-    {
-      "id": "tee",
-      "height": 1.66,
-      "macro": {
-        "gender": 0.14,
-        "weight": 0.43,
-        "muscle": 0.42
+        "gender": 0.18,
+        "weight": 0.39,
+        "muscle": 0.43,
+        "age": 0.39,
+        "proportions": 0.44,
+        "race": {
+          "asian": 0.58,
+          "caucasian": 0.25,
+          "african": 0.17
+        }
       },
       "skin": "skins/young_asian_female/young_asian_female.mhmat",
       "parts": [
-        "clothes/female_casualsuit02/female_casualsuit02.mhclo",
-        "clothes/shoes04/shoes04.mhclo",
-        "hair/short03/short03.mhclo",
+        "clothes/female_casualsuit01/female_casualsuit01.mhclo",
+        "clothes/shoes02/shoes02.mhclo",
+        "hair/long01/long01.mhclo",
         "eyes/low-poly/low-poly.mhclo"
+      ],
+      "garments": [
+        [
+          0.36,
+          0.27,
+          0.4
+        ],
+        [
+          0.27,
+          0.27,
+          0.24
+        ],
+        0.52
+      ],
+      "wideLeg": true
+    },
+    {
+      "id": "windbreaker",
+      "height": 1.75,
+      "macro": {
+        "gender": 0.8,
+        "weight": 0.5,
+        "muscle": 0.52,
+        "age": 0.48,
+        "proportions": 0.5,
+        "race": {
+          "asian": 0.58,
+          "caucasian": 0.25,
+          "african": 0.17
+        }
+      },
+      "skin": "skins/young_asian_male/young_asian_male.mhmat",
+      "parts": [
+        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/short04/short04.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "glasses"
+      ],
+      "garments": [
+        [
+          0.2,
+          0.28,
+          0.38
+        ],
+        [
+          0.18,
+          0.23,
+          0.3
+        ],
+        0.51
       ]
     },
     {
-      "id": "shirt",
-      "height": 1.73,
+      "id": "grey-bob",
+      "height": 1.53,
       "macro": {
-        "gender": 0.82,
-        "weight": 0.43,
+        "gender": 0.19,
+        "weight": 0.69,
         "muscle": 0.43,
-        "age": 0.63
+        "age": 0.76,
+        "proportions": 0.46,
+        "race": {
+          "asian": 0.58,
+          "caucasian": 0.25,
+          "african": 0.17
+        }
+      },
+      "skin": "skins/old_asian_female/old_asian_female.mhmat",
+      "parts": [
+        "clothes/male_casualsuit02/male_casualsuit02.mhclo",
+        "clothes/shoes03/shoes03.mhclo",
+        "hair/bob02/bob02.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "tints": {
+        "hair": [
+          0.7,
+          0.32,
+          0.32,
+          0.3
+        ]
+      },
+      "garments": [
+        [
+          0.32,
+          0.32,
+          0.23
+        ],
+        [
+          0.42,
+          0.34,
+          0.24
+        ],
+        0.52
+      ]
+    },
+    {
+      "id": "cargo",
+      "height": 1.95,
+      "macro": {
+        "gender": 0.87,
+        "weight": 0.52,
+        "muscle": 0.68,
+        "age": 0.43,
+        "proportions": 0.55,
+        "race": {
+          "asian": 0.17,
+          "caucasian": 0.25,
+          "african": 0.58
+        }
+      },
+      "skin": "skins/young_african_male/young_african_male.mhmat",
+      "parts": [
+        "clothes/male_casualsuit02/male_casualsuit02.mhclo",
+        "clothes/shoes02/shoes02.mhclo",
+        "hair/short04/short04.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "garments": [
+        [
+          0.28,
+          0.3,
+          0.23
+        ],
+        [
+          0.4,
+          0.38,
+          0.27
+        ],
+        0.52
+      ]
+    },
+    {
+      "id": "denim",
+      "height": 1.84,
+      "macro": {
+        "gender": 0.18,
+        "weight": 0.77,
+        "muscle": 0.5,
+        "age": 0.49,
+        "proportions": 0.54,
+        "race": {
+          "asian": 0.17,
+          "caucasian": 0.25,
+          "african": 0.58
+        }
+      },
+      "skin": "skins/young_african_female/young_african_female.mhmat",
+      "parts": [
+        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/braid01/braid01.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "tints": {},
+      "garments": [
+        [
+          0.2,
+          0.33,
+          0.46
+        ],
+        [
+          0.2,
+          0.23,
+          0.28
+        ],
+        0.51
+      ]
+    },
+    {
+      "id": "head-wrap",
+      "height": 1.69,
+      "macro": {
+        "gender": 0.21,
+        "weight": 0.52,
+        "muscle": 0.52,
+        "age": 0.48,
+        "proportions": 0.49,
+        "race": {
+          "asian": 0.17,
+          "caucasian": 0.25,
+          "african": 0.58
+        }
+      },
+      "skin": "skins/middleage_african_female/middleage_african_female.mhmat",
+      "parts": [
+        "clothes/female_casualsuit01/female_casualsuit01.mhclo",
+        "clothes/shoes02/shoes02.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "head-wrap"
+      ],
+      "garments": [
+        [
+          0.31,
+          0.18,
+          0.19
+        ],
+        [
+          0.22,
+          0.28,
+          0.39
+        ],
+        0.53
+      ]
+    },
+    {
+      "id": "dastar",
+      "height": 1.91,
+      "macro": {
+        "gender": 0.83,
+        "weight": 0.73,
+        "muscle": 0.52,
+        "age": 0.55,
+        "proportions": 0.56,
+        "race": {
+          "asian": 0.43,
+          "caucasian": 0.39,
+          "african": 0.18
+        }
       },
       "skin": "skins/middleage_caucasian_male/middleage_caucasian_male.mhmat",
       "parts": [
-        "clothes/male_casualsuit01/male_casualsuit01.mhclo",
-        "clothes/shoes04/shoes04.mhclo",
+        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
+        "clothes/shoes03/shoes03.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "dastar",
+        "beard"
+      ],
+      "skinTint": [
+        0.31,
+        0.44,
+        0.21,
+        0.1
+      ],
+      "garments": [
+        [
+          0.26,
+          0.32,
+          0.26
+        ],
+        [
+          0.21,
+          0.27,
+          0.35
+        ],
+        0.52
+      ]
+    },
+    {
+      "id": "kurta",
+      "height": 1.54,
+      "macro": {
+        "gender": 0.16,
+        "weight": 0.4,
+        "muscle": 0.4,
+        "age": 0.42,
+        "proportions": 0.45,
+        "race": {
+          "asian": 0.43,
+          "caucasian": 0.39,
+          "african": 0.18
+        }
+      },
+      "skin": "skins/young_asian_female/young_asian_female.mhmat",
+      "parts": [
+        "clothes/male_casualsuit02/male_casualsuit02.mhclo",
+        "clothes/shoes02/shoes02.mhclo",
+        "hair/braid01/braid01.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "tunic"
+      ],
+      "tints": {},
+      "skinTint": [
+        0.26,
+        0.42,
+        0.2,
+        0.11
+      ],
+      "garments": [
+        [
+          0.14,
+          0.36,
+          0.32
+        ],
+        [
+          0.19,
+          0.25,
+          0.34
+        ],
+        0.54
+      ]
+    },
+    {
+      "id": "sweater",
+      "height": 1.74,
+      "macro": {
+        "gender": 0.82,
+        "weight": 0.75,
+        "muscle": 0.43,
+        "age": 0.65,
+        "proportions": 0.5,
+        "race": {
+          "asian": 0.43,
+          "caucasian": 0.39,
+          "african": 0.18
+        }
+      },
+      "skin": "skins/middleage_caucasian_male/middleage_caucasian_male.mhmat",
+      "parts": [
+        "clothes/male_casualsuit02/male_casualsuit02.mhclo",
+        "clothes/shoes05/shoes05.mhclo",
         "hair/short02/short02.mhclo",
         "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "glasses"
+      ],
+      "tints": {
+        "hair": [
+          0.65,
+          0.29,
+          0.28,
+          0.27
+        ]
+      },
+      "skinTint": [
+        0.3,
+        0.43,
+        0.22,
+        0.12
+      ],
+      "garments": [
+        [
+          0.39,
+          0.24,
+          0.19
+        ],
+        [
+          0.41,
+          0.37,
+          0.29
+        ],
+        0.52
+      ]
+    },
+    {
+      "id": "hijab",
+      "height": 1.66,
+      "macro": {
+        "gender": 0.22,
+        "weight": 0.64,
+        "muscle": 0.42,
+        "age": 0.42,
+        "proportions": 0.48,
+        "race": {
+          "asian": 0.3,
+          "caucasian": 0.46,
+          "african": 0.24
+        }
+      },
+      "skin": "skins/young_caucasian_female2/young_caucasian_female2.mhmat",
+      "parts": [
+        "clothes/male_casualsuit02/male_casualsuit02.mhclo",
+        "clothes/shoes03/shoes03.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "hijab",
+        "cardigan-hem"
+      ],
+      "tints": {},
+      "skinTint": [
+        0.26,
+        0.47,
+        0.25,
+        0.15
+      ],
+      "garments": [
+        [
+          0.31,
+          0.22,
+          0.25
+        ],
+        [
+          0.21,
+          0.23,
+          0.23
+        ],
+        0.56
+      ]
+    },
+    {
+      "id": "button-up",
+      "height": 1.78,
+      "macro": {
+        "gender": 0.81,
+        "weight": 0.39,
+        "muscle": 0.46,
+        "age": 0.48,
+        "proportions": 0.54,
+        "race": {
+          "asian": 0.3,
+          "caucasian": 0.46,
+          "african": 0.24
+        }
+      },
+      "skin": "skins/young_caucasian_male2/young_caucasian_male2.mhmat",
+      "parts": [
+        "clothes/male_casualsuit01/male_casualsuit01.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/short01/short01.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "beard"
+      ],
+      "skinTint": [
+        0.26,
+        0.44,
+        0.23,
+        0.14
+      ]
+    },
+    {
+      "id": "cropped-jacket",
+      "height": 1.58,
+      "macro": {
+        "gender": 0.22,
+        "weight": 0.49,
+        "muscle": 0.48,
+        "age": 0.42,
+        "proportions": 0.47,
+        "race": {
+          "asian": 0.3,
+          "caucasian": 0.46,
+          "african": 0.24
+        }
+      },
+      "skin": "skins/young_caucasian_female2/young_caucasian_female2.mhmat",
+      "parts": [
+        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/bob02/bob02.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "tints": {},
+      "skinTint": [
+        0.29,
+        0.46,
+        0.24,
+        0.13
+      ],
+      "garments": [
+        [
+          0.44,
+          0.28,
+          0.22
+        ],
+        [
+          0.18,
+          0.24,
+          0.34
+        ],
+        0.55
+      ]
+    },
+    {
+      "id": "flannel",
+      "height": 1.89,
+      "macro": {
+        "gender": 0.8,
+        "weight": 0.4,
+        "muscle": 0.54,
+        "age": 0.42,
+        "proportions": 0.56,
+        "race": {
+          "asian": 0.19,
+          "caucasian": 0.34,
+          "african": 0.47
+        }
+      },
+      "skin": "skins/young_african_male/young_african_male.mhmat",
+      "parts": [
+        "clothes/female_casualsuit02/female_casualsuit02.mhclo",
+        "clothes/shoes02/shoes02.mhclo",
+        "hair/afro01/afro01.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "blade"
+      ],
+      "garments": [
+        [
+          0.32,
+          0.18,
+          0.19
+        ],
+        [
+          0.3,
+          0.33,
+          0.33
+        ],
+        0.53
+      ]
+    },
+    {
+      "id": "undercut",
+      "height": 1.72,
+      "macro": {
+        "gender": 0.5,
+        "weight": 0.4,
+        "muscle": 0.44,
+        "age": 0.43,
+        "proportions": 0.51,
+        "race": {
+          "asian": 0.19,
+          "caucasian": 0.62,
+          "african": 0.19
+        }
+      },
+      "skin": "skins/young_caucasian_male2/young_caucasian_male2.mhmat",
+      "parts": [
+        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
+        "clothes/shoes06/shoes06.mhclo",
+        "hair/short03/short03.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "tints": {},
+      "garments": [
+        [
+          0.16,
+          0.17,
+          0.2
+        ],
+        [
+          0.23,
+          0.25,
+          0.27
+        ],
+        0.52
+      ]
+    },
+    {
+      "id": "hearing-aid",
+      "height": 1.97,
+      "macro": {
+        "gender": 0.84,
+        "weight": 0.56,
+        "muscle": 0.41,
+        "age": 0.82,
+        "proportions": 0.56,
+        "race": {
+          "asian": 0.19,
+          "caucasian": 0.62,
+          "african": 0.19
+        }
+      },
+      "skin": "skins/old_caucasian_male/old_caucasian_male.mhmat",
+      "parts": [
+        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
+        "clothes/shoes05/shoes05.mhclo",
+        "hair/short04/short04.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "hearing-aid"
+      ],
+      "tints": {
+        "hair": [
+          0.84,
+          0.63,
+          0.62,
+          0.58
+        ]
+      },
+      "garments": [
+        [
+          0.22,
+          0.33,
+          0.36
+        ],
+        [
+          0.44,
+          0.37,
+          0.27
+        ],
+        0.52
+      ]
+    },
+    {
+      "id": "kippah",
+      "height": 1.76,
+      "macro": {
+        "gender": 0.84,
+        "weight": 0.54,
+        "muscle": 0.51,
+        "age": 0.48,
+        "proportions": 0.51,
+        "race": {
+          "asian": 0.22,
+          "caucasian": 0.55,
+          "african": 0.23
+        }
+      },
+      "skin": "skins/young_caucasian_male2/young_caucasian_male2.mhmat",
+      "parts": [
+        "clothes/male_casualsuit02/male_casualsuit02.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/short04/short04.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ],
+      "modelled": [
+        "kippah"
+      ],
+      "garments": [
+        [
+          0.33,
+          0.28,
+          0.21
+        ],
+        [
+          0.24,
+          0.28,
+          0.33
+        ],
+        0.53
       ]
     }
   ],

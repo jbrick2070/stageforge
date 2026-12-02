@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Minimal indexed geometry and PNG header used to exercise the binary contract.
-export function humanFixture(revise = () => {}, triangles = 300) {
+export function humanFixture(revise = () => {}, triangles = 300, atlasSize = triangles < 1500 ? 256 : 1024) {
   const vertices = 3;
   const aabb = { min: [-0.25, 0, -0.125], max: [0.25, 1.75, 0.125] };
   const indexBytes = triangles * 6;
@@ -12,8 +12,8 @@ export function humanFixture(revise = () => {}, triangles = 300) {
   buffer.writeUInt32BE(0x89504e47, png);
   buffer.writeUInt32BE(0x0d0a1a0a, png + 4);
   buffer.write('IHDR', png + 12);
-  buffer.writeUInt32BE(1024, png + 16);
-  buffer.writeUInt32BE(1024, png + 20);
+  buffer.writeUInt32BE(atlasSize, png + 16);
+  buffer.writeUInt32BE(atlasSize, png + 20);
   const gltf = {
     asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],

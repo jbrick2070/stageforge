@@ -3,10 +3,11 @@ export const DETAILED_FAR_DISTANCE_M = 22;
 export const DETAILED_HYSTERESIS_ADVANTAGE_M = 2;
 export const DETAILED_EVAL_INTERVAL_MS = 250;
 export const MAX_DETAILED_TRIANGLES = 1_200_000;
-export const MAX_DETAILED_DRAW_CALLS = 12;
-export const MAX_DETAILED_TEXTURE_BYTES = 64 * 1024 * 1024;
+export const MAX_DETAILED_DRAW_CALLS = 64;
+export const MAX_DETAILED_TEXTURE_BYTES = 256 * 1024 * 1024;
+export const MAX_HUMAN_MANIFEST_ENTRIES = 64;
 export const MAX_HUMAN_GLB_BYTES = 3 * 1024 * 1024;
-export const MAX_HUMAN_DIRECTORY_BYTES = 20 * 1024 * 1024;
+export const MAX_HUMAN_DIRECTORY_BYTES = 30 * 1024 * 1024;
 export const DETAILED_SWAY_M = 0.025;
 
 export type HumanLod = 'near' | 'far';
@@ -30,7 +31,7 @@ export interface HumanAsset {
   materialCount: 1;
   primitiveCount: 1;
   alphaMode: 'OPAQUE';
-  baseColorSize: [1024, 1024];
+  baseColorSize: [256 | 1024, 256 | 1024];
   normalSize: null;
   aabb: { min: Point; max: Point };
   maxXzRadiusM: number;
@@ -64,9 +65,10 @@ export function parseHumanAsset(value: unknown): HumanAsset | null {
     !integer(byteLength, 32, MAX_HUMAN_GLB_BYTES) || !integer(triangles, near ? 1500 : 300, near ? 3500 : 700) ||
     !integer(vertices, 3, triangles * 3) || license !== 'CC0-1.0' || materialCount !== 1 ||
     primitiveCount !== 1 || alphaMode !== 'OPAQUE' || normalSize !== null ||
-    !Array.isArray(baseColorSize) || baseColorSize.length !== 2 || baseColorSize.some(size => size !== 1024) ||
+    !Array.isArray(baseColorSize) || baseColorSize.length !== 2 || baseColorSize[0] !== baseColorSize[1] ||
+    baseColorSize[0] !== (near ? 1024 : 256) ||
     !record(aabb) || !point(aabb.min) || !point(aabb.max) || Math.abs(aabb.min[1]) > 1e-4 ||
-    aabb.max[1] - aabb.min[1] < 1.62 || aabb.max[1] - aabb.min[1] > 1.88 ||
+    aabb.max[1] - aabb.min[1] < 1.48 || aabb.max[1] - aabb.min[1] > 1.98 ||
     aabb.min.some((min, axis) => min >= (aabb.max as Point)[axis]) ||
     typeof maxXzRadiusM !== 'number' || !Number.isFinite(maxXzRadiusM) || maxXzRadiusM < 0.12 ||
     maxXzRadiusM > 1) return null;
@@ -173,7 +175,7 @@ export function selectDetailedHumans(params: {
   suppression: 'tier' | 'xr' | null;
   triangleLimit?: number;
   drawLimit?: number;
-  residentAtlases?: ReadonlySet<string>;
+  residentAtlasBytes?: ReadonlyMap<string, number>;
   textureLimit?: number;
 }) {
   const { candidates, camera, current, variants, versions, manifest, seed, clearance, suppression } = params;
@@ -183,11 +185,10 @@ export function selectDetailedHumans(params: {
   const batches: Record<string, number> = {};
   let triangles = 0;
   let draws = 0;
-  const atlasKeys = new Set(params.residentAtlases);
-  const atlasBytes = humanMipBytes(1024, 1024);
+  const atlasBytes = new Map(params.residentAtlasBytes);
+  const atlasKeys = new Set(atlasBytes.keys());
   const textureLimit = params.textureLimit ?? MAX_DETAILED_TEXTURE_BYTES;
-  const atlasFits = (key?: string) =>
-    key === undefined || atlasKeys.has(key) || (atlasKeys.size + 1) * atlasBytes <= textureLimit;
+  let textureBytes = [...atlasBytes.values()].reduce((total, bytes) => total + bytes, 0);
   const triangleLimit = params.triangleLimit ?? MAX_DETAILED_TRIANGLES;
   const drawLimit = params.drawLimit ?? MAX_DETAILED_DRAW_CALLS;
   const clear = (person: HumanCandidate, radius: number, height: number) => {
@@ -210,9 +211,12 @@ export function selectDetailedHumans(params: {
     const gainsDraw = batches[asset.id] ? 0 : 1;
     const nextTriangles = triangles + asset.triangles - (old?.triangles ?? 0);
     const nextDraws = draws + gainsDraw - losesDraw;
-    if (nextTriangles > triangleLimit || nextDraws > maxDraws || !atlasFits(atlasKey)) return 'budget';
+    const addedBytes = atlasKey !== undefined && !atlasKeys.has(atlasKey)
+      ? humanMipBytes(...asset.baseColorSize) : 0;
+    if (nextTriangles > triangleLimit || nextDraws > maxDraws || textureBytes + addedBytes > textureLimit) return 'budget';
     if (!ready) return 'loading';
     if (atlasKey !== undefined) atlasKeys.add(atlasKey);
+    textureBytes += addedBytes;
     if (old && --batches[old.id] === 0) delete batches[old.id];
     batches[asset.id] = (batches[asset.id] ?? 0) + 1;
     promotions.set(id, promotion);
@@ -251,7 +255,7 @@ export function selectDetailedHumans(params: {
       if (state === 'invalid') return 'asset-invalid';
       const asset = version?.asset;
       const radius = asset ? asset.maxXzRadiusM * scale + DETAILED_SWAY_M : person.proceduralRadius;
-      if (!clear(person, radius, (asset?.aabb.max[1] ?? 1.88) * scale)) return 'clearance';
+      if (!clear(person, radius, (asset?.aabb.max[1] ?? 1.98) * scale)) return 'clearance';
       return asset ? admit(id, { asset, scale, yaw, radius }, version?.atlasKey, state === 'ready', maxDraws) : 'loading';
     };
     eligible.push({ person, variant, preferNear, tryLod });
@@ -276,12 +280,14 @@ export function selectDetailedHumans(params: {
       if (members.every(item => item.preferNear)) {
         const previous = members.map(item => promotions.get(item.person.id)!);
         const previousTriangles = triangles;
+        const previousTextureBytes = textureBytes;
         const previousAtlases = new Set(atlasKeys);
         if (members.some(item => item.tryLod('near', drawLimit + 1))) {
           members.forEach((item, index) => promotions.set(item.person.id, previous[index]));
           batches[farId] = members.length;
           delete batches[nearId];
           triangles = previousTriangles;
+          textureBytes = previousTextureBytes;
           draws = drawLimit;
           for (const key of atlasKeys) if (!previousAtlases.has(key)) atlasKeys.delete(key);
         } else if (!promotions.has(person.id)) {

@@ -105,43 +105,48 @@ The detailed figures are preview resources. The base placements and crowd layout
 - Blender 5.3.0 build `02f0899d78e3` and MPFB 2.0.18 build `20261010` were run headless on macOS. MPFB loaded under `bl_ext.blender_org.mpfb`. The file inventory pins the installed release's base mesh, mesh groups, macro targets, rig and weights. [Official MPFB releases](https://extensions.blender.org/add-ons/mpfb/versions/) · [CC0 asset licence](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.ASSETS.md)
 - The clothes, shoes, hair, eyes, skins and diffuse images came from the MakeHuman system assets pack. The exporter matches each installed input to the verified archive and checks CC0 declarations in the geometry and material descriptors. Archive SHA-256 is `b542127a8e25547c7c29c19f2d1d2adb9a664c80396ecd694095dbc8028a0107`. [System assets listing](https://static.makehumancommunity.org/assets/assetpacks.html) · [Pack archive](https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip)
 
-| Character | System pack inputs | StageForge edits |
-|---|---|---|
-| Jacket | Young African male skin, casual suit 05, shoes 04, afro 01, low-poly brown eyes | Body proportions, height 1.79 m, relaxed and attentive arm poses |
-| Shirt | Middle-aged Caucasian male skin, casual suit 01, shoes 04, short hair 02, low-poly brown eyes | Body proportions, height 1.73 m, relaxed and attentive arm poses |
-| Tee | Young Asian female skin, casual suit 02, shoes 04, short hair 03, low-poly brown eyes | Body proportions, height 1.66 m, relaxed and attentive arm poses |
+### Worldwide crowd roster
 
-Every source file, licence source, release pin and input SHA-256 is recorded in [provenance.json](../assets-src/humans/provenance.json). The selected asset descriptors and embedded diffuse maps are covered there. The authoring configuration and bone rotations live alongside the exporter. The export applies masks and the posed armature, joins the visible parts, reduces triangles, unwraps a new atlas, and bakes diffuse colour without direct or indirect lighting. The far mesh is reduced from that posed near mesh and retains the same embedded PNG bytes.
+The 16 figures share the same assignment probability. Each has the relaxed and attentive poses. Macro columns list gender, age, weight, muscle and proportions, followed by the Asian, Caucasian and African MPFB blend. Those names are MPFB's labels for mesh targets. Skin, hair, wardrobe and the mix of body shapes carry the visual variety. The same CC0 low-poly brown eye mesh is used throughout.
 
-The earlier blue-shirt jacket candidate and face-obscuring bob were excluded after visual review. Proxies, brows, lashes, teeth, tongue, custom weights, third-party poses, other material maps and separately sourced community assets were excluded from the export inputs. The base skin supplies eyebrow detail. The build rejects absent or conflicting CC0 evidence.
+| Character | Height (m) | MPFB macros and blend | CC0 skin | CC0 clothes, footwear and hair | StageForge-modelled | Visual check |
+|---|---:|---|---|---|---|---|
+| `wide-leg` | 1.50 | 0.18, 0.39, 0.39, 0.43, 0.44; 0.58/0.25/0.17 | `young_asian_female` | `female_casualsuit01`, `shoes02`, `long01` | — | Long straight hair, widened trouser legs and sneakers. |
+| `windbreaker` | 1.75 | 0.80, 0.48, 0.50, 0.52, 0.50; 0.58/0.25/0.17 | `young_asian_male` | `male_casualsuit05`, `shoes04`, `short04` | glasses | Short hair, dark outerwear and fitted frames. The pack jacket is padded. |
+| `grey-bob` | 1.53 | 0.19, 0.76, 0.69, 0.43, 0.46; 0.58/0.25/0.17 | `old_asian_female` | `male_casualsuit02`, `shoes03`, `bob02` | — | Grey bob, fuller proportions and full-length separates. The top uses a recoloured crewneck. |
+| `cargo` | 1.95 | 0.87, 0.43, 0.52, 0.68, 0.55; 0.17/0.25/0.58 | `young_african_male` | `male_casualsuit02`, `shoes02`, `short04` | — | Tall, athletic build with dark short hair and olive trousers. The pack separates approximate the hoodie and cargo outfit. |
+| `denim` | 1.84 | 0.18, 0.49, 0.77, 0.50, 0.54; 0.17/0.25/0.58 | `young_african_female` | `male_casualsuit05`, `shoes04`, `braid01` | — | Tall, fuller build and denim palette. A braid stands in for locs. |
+| `head-wrap` | 1.69 | 0.21, 0.48, 0.52, 0.52, 0.49; 0.17/0.25/0.58 | `middleage_african_female` | `female_casualsuit01`, `shoes02` | head-wrap | Covered scalp and asymmetric folded wrap with a tuck. Worn with a plain top and jeans. |
+| `dastar` | 1.91 | 0.83, 0.55, 0.73, 0.52, 0.56; 0.43/0.39/0.18 | `middleage_caucasian_male` | `male_casualsuit05`, `shoes03` | dastar, beard | Peaked wrap with covered scalp and ear tops, beard, padded jacket and jeans. |
+| `kurta` | 1.54 | 0.16, 0.42, 0.40, 0.40, 0.45; 0.43/0.39/0.18 | `young_asian_female` | `male_casualsuit02`, `shoes02`, `braid01` | tunic | Long braid and a shaped tunic extension over full trousers. |
+| `sweater` | 1.74 | 0.82, 0.65, 0.75, 0.43, 0.50; 0.43/0.39/0.18 | `middleage_caucasian_male` | `male_casualsuit02`, `shoes05`, `short02` | glasses | Grey short hair, fuller build, crewneck and glasses. The hair uses the pack cut. |
+| `hijab` | 1.66 | 0.22, 0.42, 0.64, 0.42, 0.48; 0.30/0.46/0.24 | `young_caucasian_female2` | `male_casualsuit02`, `shoes03` | hijab, cardigan-hem | Hair, ears and neck under the drape with full sleeves and full trousers. |
+| `button-up` | 1.78 | 0.81, 0.48, 0.39, 0.46, 0.54; 0.30/0.46/0.24 | `young_caucasian_male2` | `male_casualsuit01`, `shoes04`, `short01` | beard | Button-front shirt and short hair with a beard. The pack cut has softer curls. |
+| `cropped-jacket` | 1.58 | 0.22, 0.42, 0.49, 0.48, 0.47; 0.30/0.46/0.24 | `young_caucasian_female2` | `male_casualsuit05`, `shoes04`, `bob02` | — | Short stature, layered jacket, jeans and a wavy bob. The pack jacket reaches the waist. |
+| `flannel` | 1.89 | 0.80, 0.42, 0.40, 0.54, 0.56; 0.19/0.34/0.47 | `young_african_male` | `female_casualsuit02`, `shoes02`, `afro01` | blade | Curl-textured hair and a dark curved blade below the knee. The pack top has short sleeves and is worn with shorts. |
+| `undercut` | 1.72 | 0.50, 0.43, 0.40, 0.44, 0.51; 0.19/0.62/0.19 | `young_caucasian_male2` | `male_casualsuit05`, `shoes06`, `short03` | — | Midpoint presentation macro and dark jacket. The pack hair is side-swept. |
+| `hearing-aid` | 1.97 | 0.84, 0.82, 0.56, 0.41, 0.56; 0.19/0.62/0.19 | `old_caucasian_male` | `male_casualsuit05`, `shoes05`, `short04` | hearing-aid | White hair, behind-the-ear aid, jacket and khaki-toned trousers. |
+| `kippah` | 1.76 | 0.84, 0.48, 0.54, 0.51, 0.51; 0.22/0.55/0.23 | `young_caucasian_male2` | `male_casualsuit02`, `shoes04`, `short04` | kippah | Short hair and a fitted rear-crown cap with casual full-length separates. |
 
-### Export budgets
+The configuration records every source selection, palette and body setting. The provenance inventory pins the official file bytes and links each StageForge piece to the CC0 model source. The exporter removes hidden geometry under the wraps and rear-crown cap and trims the replaced lower leg and shoe before joining and baking. It uses part-specific triangle weights and reserves geometry for the StageForge pieces. Far assets use the same posed figure and UV layout with a reduced mesh and a 256×256 texture downscaled from the near bake.
 
-The table lists the final measured GLBs. Each uses one opaque indexed primitive and one 1024×1024 sRGB base-colour PNG. There are six unique atlases. The whole output directory, including the generated manifest, is 9,912,874 bytes.
+### Export and crowd budgets
 
-| GLB | Triangles | Vertices | Colour atlas | Bytes | SHA-256 |
-|---|---:|---:|---|---:|---|
-| `jacket-attentive-near.glb` | 3,371 | 4,089 | 1024×1024 | 792,340 | `5689e017908855ba64d9b1341e8b69c8f4857075ef31b924d87647b28cdeda82` |
-| `jacket-attentive-far.glb` | 610 | 1,181 | 1024×1024 | 682,712 | `84a8ca8876fdfc7e711ae77c0ea5df6880d57d3d1d303c0bc95a9d827a111a92` |
-| `jacket-relaxed-near.glb` | 3,372 | 3,975 | 1024×1024 | 797,888 | `46a54b18b8c47dda383be99fcfcd5441bdc51c60878654518b2ef641c1a28d25` |
-| `jacket-relaxed-far.glb` | 610 | 1,127 | 1024×1024 | 690,172 | `bc274744f69f70e90bbcbb7be9cd15e0e85aa73e1e042eaa64fde7a47d73d392` |
-| `shirt-attentive-near.glb` | 3,369 | 3,673 | 1024×1024 | 937,064 | `abfbc951b48477134ccbb5b6cf6539d8347e384839bae2d4ca508f9e0c26fe47` |
-| `shirt-attentive-far.glb` | 609 | 933 | 1024×1024 | 832,816 | `929c469134ec87273e1f24cfa4aeb81b7fc356834b9b9babcad7ad56e0e89e60` |
-| `shirt-relaxed-near.glb` | 3,369 | 3,731 | 1024×1024 | 922,256 | `ffc4dbc0f928a2db6445e9000943548bbbea058356276f0097c8b7e4e694eaf8` |
-| `shirt-relaxed-far.glb` | 610 | 946 | 1024×1024 | 816,572 | `57b90faa8acdb5f8ce99e144bc7c703729ff0cb5bd9fac1a4c4fb0d52afdefe0` |
-| `tee-attentive-near.glb` | 3,368 | 3,555 | 1024×1024 | 911,920 | `266d8a4cd345a2019aaf1ef4e812d8a1ace76d37457b071611ebb9905afb1894` |
-| `tee-attentive-far.glb` | 609 | 894 | 1024×1024 | 810,204 | `c8ef6baca0c13d84d1bea0eac5f4fad849d9959b6fb4d1df51630ed88993c8a1` |
-| `tee-relaxed-near.glb` | 3,368 | 3,632 | 1024×1024 | 906,400 | `3c7c3280c05cc6ecc8bada98d25a86b32df9ba5b9906cf44d0eae51e05cf432e` |
-| `tee-relaxed-far.glb` | 609 | 912 | 1024×1024 | 802,796 | `403d757175b7e6fb01b308bf9776fbabf62f92c3e20d93458e51086b2a940632` |
+Each GLB uses one opaque indexed primitive and one sRGB base-colour PNG. The directory contains 26,246,054 bytes including the manifest. The directory cap is 30 MiB.
 
-The near version starts within 18 m and stays near until 22 m. Selection reserves far geometry for occupants before upgrading near detail. The limits are 1,200,000 detailed triangles, 12 populated batches and 64 MiB of unique resident RGBA texture mip chains.
+| LOD | GLBs | Triangles per GLB | Vertices per GLB | Colour atlas | Bytes per GLB |
+|---|---:|---:|---:|---|---:|
+| Near | 32 | 3,382–3,388 | 3,426–4,211 | 1024×1024 | 645,720–841,912 |
+| Far | 32 | 607–610 | 887–1,139 | 256×256 | 95,740–108,172 |
 
-The front-row camera check at `[0, 2.5, 11.4]` loaded the real GLB geometry through the selection and instancing code. It used a bitmap stand-in for the headless Node check. Counts describe admitted geometry and nonempty batches before GPU frustum culling.
+The loader requests far models for crowd assignments and starts near requests within 18 m. Near detail stays active until 22 m. Selection reserves far geometry for occupants before upgrading near detail. The high-tier limits are 1,200,000 detailed triangles, 64 populated batches and 256 MiB of unique resident RGBA texture mip chains.
 
-| Stock scene | Occupants | Detailed | Procedural | Detailed triangles | Populated batches | Resident atlas bytes |
-|---|---:|---:|---|---:|---:|---:|
-| Signal Tower demo | 612 | 336 | 276 nonhuman | 889,313 | 12 | 33,554,424 |
-| Festival Mainstage, largest stock crowd | 680 | 371 | 309 nonhuman | 987,938 | 12 | 33,554,424 |
+The front-row check used the real stock crowd placements and GLBs with the camera at `[0, 2.5, 11.4]`. The headless Node harness served the asset bytes from disk and used a bitmap stand-in. Triangle and batch counts describe admitted geometry before GPU frustum culling. First detail measures local loader-to-promotion time with a 60 Hz poll. Browser transfer, PNG decoding, GPU upload and time to the first drawn frame still need browser measurement.
+
+| Stock scene | Occupants | Detailed | Procedural | Detailed triangles | Populated batches | Resident atlas bytes | Cold asset bytes | First promotion |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Signal Tower | 612 | 336 | 276 nonhuman | 893,292 | 63 | 190,141,696 | 26,246,054 | 48 ms |
+| Festival Mainstage | 680 | 371 | 309 nonhuman | 992,361 | 63 | 190,141,696 | 26,246,054 | 63 ms |
 
 ### Rebuild and verify
 
@@ -161,7 +166,14 @@ BLENDER_USER_RESOURCES="$w" blender --background --python-exit-code 1 \
   --python assets-src/humans/build_mpfb_humans.py -- --config assets-src/humans/variants.json
 ```
 
-Append `--preflight` after the config argument to validate the tool and input pins without authoring. Once the output has been reviewed, copy `work/exports/manifest.json` and its GLBs to `public/models/humans/` and `work/provenance.json` to `assets-src/humans/provenance.json`. Run `npm run verify:humans` to compare the real bytes, measured geometry, provenance and paired texture digests. The unit tests also run with an empty manifest. They build isolated web and Electron app outputs to check the asset boundary.
+Append `--preflight` after the config argument to validate the tool and input pins without authoring. Pass `--work` with a fresh staging directory to keep candidate exports separate from old builds. After review, copy the manifest and only the GLBs it lists to `public/models/humans/`, remove any retired GLBs from the previous roster, and copy the generated provenance to `assets-src/humans/provenance.json`. Run `npm run verify:humans` to compare the real bytes, measured geometry, provenance and the texture size for every configured near/far pair. The packaging tests also run with an empty manifest. They build isolated web and Electron app outputs to check the asset boundary.
+
+Render a contact sheet of the shipped near models with the same writable profile. Each row has a front and three-quarter view of each pose. The default renderer is Eevee. Add `-- --cycles-preview` to use Cycles CPU when Blender cannot open a GPU device.
+
+```sh
+BLENDER_USER_RESOURCES="$w" blender --background --python-exit-code 1 \
+  --python assets-src/humans/render_contact_sheet.py
+```
 
 Run the Blender authoring regression tests with the same writable profile.
 
