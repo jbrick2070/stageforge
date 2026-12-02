@@ -13,3 +13,7 @@ Thumbs.db
 
 test-results/
 playwright-report/
+
+assets-src/humans/work/
+*.blend1
+__pycache__/

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/*.test.mjs tests/packaging/detailed-humans.test.mjs",
     "test:browser": "playwright test",
     "test:desktop": "playwright test -c playwright.desktop.config.mjs",
     "dev": "vite",
@@ -13,7 +13,8 @@
     "desktop:prepare": "tsc && vite build --base ./ --outDir desktop/build/app/renderer --emptyOutDir && node desktop/prepare.mjs",
     "desktop:start": "npm run desktop:prepare && electron desktop/build/app",
     "desktop:win": "npm run desktop:prepare && electron-builder --config desktop/builder.cjs --win portable --x64 --publish never",
-    "desktop:mac": "npm run desktop:prepare && electron-builder --config desktop/builder.cjs --mac zip --arm64 --publish never"
+    "desktop:mac": "npm run desktop:prepare && electron-builder --config desktop/builder.cjs --mac zip --arm64 --publish never",
+    "verify:humans": "node scripts/verify-humans.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

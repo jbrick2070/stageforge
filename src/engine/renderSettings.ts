@@ -9,6 +9,7 @@ export type AaMode = 'auto' | 'msaa' | 'fxaa' | 'none';
  * Experimental geometry/material features default off; the measured Sprint 23A output foundation is promoted.
  */
 export interface RenderSettings {
+  detailedHumans: boolean;
   bloom: BloomMode;
   aa: AaMode;
   /** Sprint 23A development gate for the promoted colour/output foundation. */
@@ -46,6 +47,7 @@ export interface RenderSettings {
 export const RENDER_SETTINGS_STORAGE_KEY = 'stageforge.render.v1';
 
 export const DEFAULT_RENDER_SETTINGS: Readonly<RenderSettings> = Object.freeze({
+  detailedHumans: true,
   bloom: 'auto',
   aa: 'auto',
   // Promoted by Sprint 23A after localized visual, lifecycle and measured-budget evidence.
@@ -134,6 +136,8 @@ export function parseRenderSettings(raw: unknown): RenderSettings {
     ? obj.webxrAudience
     : DEFAULT_RENDER_SETTINGS.webxrAudience;
   return {
+    detailedHumans: Object.hasOwn(obj, 'detailedHumans') && typeof obj.detailedHumans === 'boolean'
+      ? obj.detailedHumans : DEFAULT_RENDER_SETTINGS.detailedHumans,
     bloom,
     aa,
     lookOutput,

@@ -15,6 +15,8 @@ export const AUDIENCE_FRONT_RAILS = {
   theatre: { offset: 2.1, depth: 0.25, height: 1 },
 } as const;
 
+export const VENUE_WALL_THICKNESS = { club: 0.4, theatre: 0.6, arena: 0.6, warehouse: 0.6, festival: 0 } as const;
+
 export function clubStandingArea(halfWidth: number, front: number) {
   const floor = { minX: -halfWidth + 2.4, maxX: halfWidth - 1, minZ: front + 0.9, maxZ: front + 12.2 };
   const columnSize = 0.5;

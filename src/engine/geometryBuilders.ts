@@ -13,7 +13,7 @@ import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
 import { stageSurfaceHeight } from '../data/stageDesign';
-import { AUDIENCE_FRONT_RAILS, clubStandingArea } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, clubStandingArea, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
 import type { SpeakerHang } from '../data/studioGeometry';
 import { theatreSeatAnchors, type ResolvedCrowdLayout, type ResolvedCrowdPlacement, type TheatreSeatAnchor } from '../data/crowdPlacement';
@@ -1183,6 +1183,7 @@ export interface CrowdBaseTransform {
   phase: number;
   rotY: number;
   placementId?: string;
+  phone?: boolean;
   modelId?: CrowdModelId;
   pose?: CrowdPose;
   pivot?: readonly [number, number, number];
@@ -1491,14 +1492,14 @@ function buildTheatreHouse(
   // House shell: side walls with sconces, rear wall with the control-booth window, ceiling.
   const rearZ = firstZ + rows * pitch + 2.0;
   for (const s of [-1, 1]) {
-    addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, 0.6, houseCeiling, rearZ - prosZ);
+    addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, VENUE_WALL_THICKNESS.theatre, houseCeiling, rearZ - prosZ);
     for (const z of detailPositions(prosZ + 3, rearZ - 1.5, 3.5, 12)) {
       addBox(group, houseLamp, s * (houseW / 2 - 0.32), 3.4, z, 0.06, 0.35, 0.22);
     }
     // FOH box-boom pipes on the side walls.
     addBox(group, mats.darkSteel, s * (houseW / 2 - 0.6), 4.2, prosZ + 2.6, 0.06, 5.5, 0.06);
   }
-  addBox(group, plaster, 0, houseCeiling / 2, rearZ, houseW, houseCeiling, 0.6);
+  addBox(group, plaster, 0, houseCeiling / 2, rearZ, houseW, houseCeiling, VENUE_WALL_THICKNESS.theatre);
   const boothGlass = new THREE.MeshBasicMaterial({ color: 0x1d3550 });
   practicals.push(boothGlass);
   addBox(group, boothGlass, 0, 4.6, rearZ - 0.32, 4, 0.9, 0.04);
@@ -1542,9 +1543,9 @@ function buildClubRoom(
   const barWood = new THREE.MeshStandardMaterial({ color: 0x2e211a, roughness: 0.7 });
   const barTop = new THREE.MeshStandardMaterial({ color: 0x0f0f11, roughness: 0.3 });
 
-  for (const s of [-1, 1]) addBox(group, paint, s * halfW, wallH / 2, (backZ + rearZ) / 2, 0.4, wallH, rearZ - backZ);
-  addBox(group, paint, 0, wallH / 2, backZ, 2 * halfW, wallH, 0.4);
-  addBox(group, paint, 0, wallH / 2, rearZ, 2 * halfW, wallH, 0.4);
+  for (const s of [-1, 1]) addBox(group, paint, s * halfW, wallH / 2, (backZ + rearZ) / 2, VENUE_WALL_THICKNESS.club, wallH, rearZ - backZ);
+  addBox(group, paint, 0, wallH / 2, backZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club);
+  addBox(group, paint, 0, wallH / 2, rearZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club);
   const soffit = new THREE.Mesh(new THREE.PlaneGeometry(2 * halfW, rearZ - backZ), paint);
   soffit.rotation.x = Math.PI / 2;
   soffit.position.set(0, roofY + 0.35, (backZ + rearZ) / 2);
@@ -1612,6 +1613,8 @@ function buildClubRoom(
 /**
  * Venue architecture (Arena / Warehouse / Festival / Theatre / Club) + Instanced Animated Crowd
  */
+export const LEGACY_CROWD_SEED = 249057;
+
 export function buildVenueArchitecture(
   venue: VenueType,
   crowdDensity: number,
@@ -1698,7 +1701,7 @@ export function buildVenueArchitecture(
     const warehouseGlass = new THREE.MeshBasicMaterial({ color: 0x182b39 });
     practicals.push(warehouseGlass);
     for (const side of [-1, 1]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.6, roofY + 2, hallD), wallMat);
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(VENUE_WALL_THICKNESS[venue], roofY + 2, hallD), wallMat);
       wall.position.set(side * (hallW / 2), (roofY + 2) / 2, 12);
       group.add(wall);
 
@@ -1860,7 +1863,7 @@ export function buildVenueArchitecture(
     footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
     const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
     const footprints = new THREE.InstancedMesh(footprint, shadowMat, maxCrowd);
-    let seed = 249057;
+    let seed = LEGACY_CROWD_SEED;
     const random = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
@@ -1904,7 +1907,11 @@ export function buildVenueArchitecture(
       crowdMesh.setMorphAt(i, dummy);
       crowdMesh.setColorAt(i, new THREE.Color(colors[Math.floor(random() * colors.length)]));
 
-      crowdBaseTransforms.push({ x, y, z, scaleY, phase, rotY });
+      const placementId = `legacy-${i}`;
+      const modelId = 'stageforge-human-v1';
+      const crowdPose = seats ? 'seated' : 'standing';
+      crowdBaseTransforms.push({ x, y, z, scaleY, phase, rotY, placementId, modelId, pose: crowdPose, phone: hasPhone });
+      placementBindings.push({ placementId, modelId, pose: crowdPose, batchIndex: 0, instanceIndex: i, phase });
       dummy.position.set(x, y, z);
       dummy.scale.set(1, scaleY, 1);
       dummy.rotation.set(0, rotY, 0);
@@ -1932,7 +1939,7 @@ export function buildVenueArchitecture(
     }
     crowdBatches.push({
       modelId: 'stageforge-human-v1', modelIds: ['stageforge-human-v1'], packed: false, batchIndex: 0, mesh: crowdMesh, phonesMesh,
-      transforms: crowdBaseTransforms, placementIds: [],
+      transforms: crowdBaseTransforms, placementIds: placementBindings.map(binding => binding.placementId),
     });
   } else if (maxCrowd > 0 && authoredPlacements) {
     resourceAdmission = crowdResourceAdmission(authoredPlacements, crowdTier);
@@ -2017,7 +2024,7 @@ export function buildVenueArchitecture(
         const pose = crowdModel(person.modelId).poses[person.pose];
         const transform: CrowdBaseTransform = {
           x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
-          placementId: person.id, modelId: person.modelId, pose: person.pose,
+          placementId: person.id, modelId: person.modelId, pose: person.pose, phone: person.phone,
           pivot: pose.pivot,
           generatorVersion: authoredGeneratorVersion,
           ...(supportedPeople.has(person) ? { supportedHumanSeat: true as const } : {}),

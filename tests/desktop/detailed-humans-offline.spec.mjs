@@ -1,0 +1,72 @@
+import { _electron as electron, expect, test } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { detailedHumanShow } from '../fixtures/detailed-human-show.mjs';
+
+const preparedApp = fileURLToPath(new URL('../../desktop/build/app/', import.meta.url));
+const executable = process.env.STAGEFORGE_DESKTOP_EXE;
+
+test('the desktop loads real detailed humans under its offline protocol and CSP', async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), 'stageforge-humans-'));
+  let app;
+  try {
+    const args = [
+      '--user-data-dir=' + profile, '--proxy-server=http://localhost:9', '--proxy-bypass-list=<-loopback>',
+      '--disable-quic', '--disable-background-networking', '--disable-http-cache',
+    ];
+    app = await electron.launch(executable
+      ? { executablePath: path.resolve(executable), args }
+      : { executablePath: createRequire(import.meta.url)('electron'), args: [preparedApp, ...args] });
+    await app.evaluate(({ session }) => {
+      globalThis.externalHumanRequests = [];
+      session.defaultSession.webRequest.onBeforeRequest((request, respond) => {
+        const cancel = /^(?:https?|wss?|ftp):/i.test(request.url);
+        if (cancel) globalThis.externalHumanRequests.push(request.url);
+        respond({ cancel });
+      });
+    });
+    const page = await app.firstWindow();
+    const errors = [];
+    const humanRequests = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' || /Content Security Policy|THREE\.WebGLProgram/i.test(message.text())) {
+        errors.push(message.text());
+      }
+    });
+    page.on('request', request => {
+      if (request.url().includes('/models/humans/')) humanRequests.push(request.url());
+    });
+    await page.goto('stageforge://app/?probe');
+    await expect.poll(async () => ({
+      probe: await page.evaluate(() => typeof window.stageforgeProbe?.crowd),
+      errors: [...errors],
+    })).toEqual({ probe: 'function', errors: [] });
+    await page.getByRole('button', { name: 'Show files', exact: true }).click();
+    await page.getByLabel('Open show file').setInputFiles({
+      name: 'detailed-human.stageforge.show.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(await detailedHumanShow())),
+    });
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().count)).toBe(16);
+    await page.evaluate(() => {
+      const probe = window.stageforgeProbe;
+      probe.setCameraPose([0, 2.5, 11.4], [0, 1, 16]);
+      probe.allowDetailedHumansOnSoftware(true);
+    });
+    await expect.poll(() => page.evaluate(() => {
+      const detailed = window.stageforgeProbe.crowd().detailedHumans;
+      return detailed.promoted > 0 && !detailed.fallback.loading && detailed.textureBytes > 0;
+    })).toBe(true);
+    expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+    expect(humanRequests.length).toBeGreaterThan(1);
+    expect(humanRequests.every(url => url.startsWith('stageforge://app/models/humans/'))).toBe(true);
+    expect(errors).toEqual([]);
+    expect(await app.evaluate(() => globalThis.externalHumanRequests)).toEqual([]);
+  } finally {
+    await app?.close();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

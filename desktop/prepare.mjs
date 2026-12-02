@@ -131,9 +131,9 @@ export async function thirdPartyNotices(rootDir) {
   return `StageForge ${pkg.version} bundles the following third-party software.\n\n${sections.join('\n\n')}\n`;
 }
 
-async function main() {
-  const source = path.dirname(fileURLToPath(import.meta.url));
-  const app = path.join(source, 'build', 'app');
+const source = path.dirname(fileURLToPath(import.meta.url));
+
+export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
   const root = path.resolve(source, '..');
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const { version, license } = pkg;
@@ -202,5 +202,5 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main();
+  await prepareDesktop();
 }

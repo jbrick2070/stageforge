@@ -1,0 +1,77 @@
+{
+  "characters": [
+    {
+      "id": "jacket",
+      "height": 1.79,
+      "macro": {
+        "gender": 0.92,
+        "weight": 0.57,
+        "muscle": 0.53
+      },
+      "skin": "skins/young_african_male/young_african_male.mhmat",
+      "parts": [
+        "clothes/male_casualsuit05/male_casualsuit05.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/afro01/afro01.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ]
+    },
+    {
+      "id": "tee",
+      "height": 1.66,
+      "macro": {
+        "gender": 0.14,
+        "weight": 0.43,
+        "muscle": 0.42
+      },
+      "skin": "skins/young_asian_female/young_asian_female.mhmat",
+      "parts": [
+        "clothes/female_casualsuit02/female_casualsuit02.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/short03/short03.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ]
+    },
+    {
+      "id": "shirt",
+      "height": 1.73,
+      "macro": {
+        "gender": 0.82,
+        "weight": 0.43,
+        "muscle": 0.43,
+        "age": 0.63
+      },
+      "skin": "skins/middleage_caucasian_male/middleage_caucasian_male.mhmat",
+      "parts": [
+        "clothes/male_casualsuit01/male_casualsuit01.mhclo",
+        "clothes/shoes04/shoes04.mhclo",
+        "hair/short02/short02.mhclo",
+        "eyes/low-poly/low-poly.mhclo"
+      ]
+    }
+  ],
+  "poses": [
+    {
+      "id": "relaxed",
+      "arms": [
+        38,
+        -38
+      ],
+      "elbows": [
+        22,
+        26
+      ]
+    },
+    {
+      "id": "attentive",
+      "arms": [
+        37,
+        -35
+      ],
+      "elbows": [
+        10,
+        18
+      ]
+    }
+  ]
+}

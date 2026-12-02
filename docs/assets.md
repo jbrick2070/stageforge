@@ -2,13 +2,13 @@
 
 StageForge renders every real catalogue model across the 3D WebGL view, 2D SVG stage plan, DXF CAD export, GLB export, and equipment picker/manifest using **100% original procedural Three.js geometry and deterministic procedural PBR textures**.
 
-No third-party 3D meshes, photographs, logos, or image textures are bundled. An optional recorded audio demo track is bundled separately in `public/demo/track.mp3` (see **Demo Track Provenance** below).
+The hardware assets are original procedural work. The bundled CC0 audience GLBs include MakeHuman-derived meshes and baked textures. The optional recorded audio demo lives in `public/demo/track.mp3` (see **Demo Track Provenance** below).
 
 ---
 
 ## Asset Provenance & Licence Table
 
-Every visual asset ships as MIT-licensed source code in this repository, generated deterministically at runtime with zero network fetches (fully compatible with offline Electron and strict CSP):
+The procedural assets below ship as MIT-licensed source code and are generated at runtime. Detailed crowd figures ship as local CC0 GLBs and work with the same offline Electron and CSP setup.
 
 | Asset | Source module | Resolution / Format | Seed / Determinism | Licence |
 |---|---|---|---|---|
@@ -91,3 +91,99 @@ StageForge bundles a recorded demo track in `public/demo/track.mp3` with its sec
 - **Outside recording, editing, or arrangement:** unknown (owner to confirm whether any part was recorded, edited, or arranged outside Suno, for example in a DAW, and which parts).
 - **Audio file licence inside this MIT repository:** to be decided by the project owner (the code stays MIT; `public/demo/track.mp3` may carry its own terms).
 - **Proof of subscription / generation:** keep the Suno account receipt or plan page for the generation date privately (do not commit it to the repository).
+
+## Detailed standing humans
+
+The **Detailed humans** device preference starts on. High-tier hardware WebGL loads the GLBs from the app's own origin. Low tier, software renderers and active WebXR use the procedural audience. The preference survives those restrictions. Seated people, nonhuman models and phone holders retain their procedural figures. When the manifest is empty or absent, the audience stays procedural and the app shows a warning on eligible devices. A failed GLB affects only the placements that need it.
+
+The detailed figures are preview resources. The base placements and crowd layout still belong to the show. Stage framing, show files, MVR, DXF and stage GLB export use the existing scene contract.
+
+### Licence and input evidence
+
+- The application, desktop code, tests and procedural figures use MIT. The separate Blender authoring script uses GPL-3.0-or-later. Its full licence lives in [LICENSE-GPL-3.0.txt](../assets-src/humans/LICENSE-GPL-3.0.txt). The build ships only the final models and manifest from `public/models/humans/`.
+- The owner dedicated StageForge's poses, body settings and edits on 2026-11-30 with the words “Yes, CC0”. The verified exports use [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
+- Blender 5.3.0 build `02f0899d78e3` and MPFB 2.0.18 build `20261010` were run headless on macOS. MPFB loaded under `bl_ext.blender_org.mpfb`. The file inventory pins the installed release's base mesh, mesh groups, macro targets, rig and weights. [Official MPFB releases](https://extensions.blender.org/add-ons/mpfb/versions/) · [CC0 asset licence](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.ASSETS.md)
+- The clothes, shoes, hair, eyes, skins and diffuse images came from the MakeHuman system assets pack. The exporter matches each installed input to the verified archive and checks CC0 declarations in the geometry and material descriptors. Archive SHA-256 is `b542127a8e25547c7c29c19f2d1d2adb9a664c80396ecd694095dbc8028a0107`. [System assets listing](https://static.makehumancommunity.org/assets/assetpacks.html) · [Pack archive](https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip)
+
+| Character | System pack inputs | StageForge edits |
+|---|---|---|
+| Jacket | Young African male skin, casual suit 05, shoes 04, afro 01, low-poly brown eyes | Body proportions, height 1.79 m, relaxed and attentive arm poses |
+| Shirt | Middle-aged Caucasian male skin, casual suit 01, shoes 04, short hair 02, low-poly brown eyes | Body proportions, height 1.73 m, relaxed and attentive arm poses |
+| Tee | Young Asian female skin, casual suit 02, shoes 04, short hair 03, low-poly brown eyes | Body proportions, height 1.66 m, relaxed and attentive arm poses |
+
+Every source file, licence source, release pin and input SHA-256 is recorded in [provenance.json](../assets-src/humans/provenance.json). The selected asset descriptors and embedded diffuse maps are covered there. The authoring configuration and bone rotations live alongside the exporter. The export applies masks and the posed armature, joins the visible parts, reduces triangles, unwraps a new atlas, and bakes diffuse colour without direct or indirect lighting. The far mesh is reduced from that posed near mesh and retains the same embedded PNG bytes.
+
+The earlier blue-shirt jacket candidate and face-obscuring bob were excluded after visual review. Proxies, brows, lashes, teeth, tongue, custom weights, third-party poses, other material maps and separately sourced community assets were excluded from the export inputs. The base skin supplies eyebrow detail. The build rejects absent or conflicting CC0 evidence.
+
+### Export budgets
+
+The table lists the final measured GLBs. Each uses one opaque indexed primitive and one 1024×1024 sRGB base-colour PNG. There are six unique atlases. The whole output directory, including the generated manifest, is 9,912,874 bytes.
+
+| GLB | Triangles | Vertices | Colour atlas | Bytes | SHA-256 |
+|---|---:|---:|---|---:|---|
+| `jacket-attentive-near.glb` | 3,371 | 4,089 | 1024×1024 | 792,340 | `5689e017908855ba64d9b1341e8b69c8f4857075ef31b924d87647b28cdeda82` |
+| `jacket-attentive-far.glb` | 610 | 1,181 | 1024×1024 | 682,712 | `84a8ca8876fdfc7e711ae77c0ea5df6880d57d3d1d303c0bc95a9d827a111a92` |
+| `jacket-relaxed-near.glb` | 3,372 | 3,975 | 1024×1024 | 797,888 | `46a54b18b8c47dda383be99fcfcd5441bdc51c60878654518b2ef641c1a28d25` |
+| `jacket-relaxed-far.glb` | 610 | 1,127 | 1024×1024 | 690,172 | `bc274744f69f70e90bbcbb7be9cd15e0e85aa73e1e042eaa64fde7a47d73d392` |
+| `shirt-attentive-near.glb` | 3,369 | 3,673 | 1024×1024 | 937,064 | `abfbc951b48477134ccbb5b6cf6539d8347e384839bae2d4ca508f9e0c26fe47` |
+| `shirt-attentive-far.glb` | 609 | 933 | 1024×1024 | 832,816 | `929c469134ec87273e1f24cfa4aeb81b7fc356834b9b9babcad7ad56e0e89e60` |
+| `shirt-relaxed-near.glb` | 3,369 | 3,731 | 1024×1024 | 922,256 | `ffc4dbc0f928a2db6445e9000943548bbbea058356276f0097c8b7e4e694eaf8` |
+| `shirt-relaxed-far.glb` | 610 | 946 | 1024×1024 | 816,572 | `57b90faa8acdb5f8ce99e144bc7c703729ff0cb5bd9fac1a4c4fb0d52afdefe0` |
+| `tee-attentive-near.glb` | 3,368 | 3,555 | 1024×1024 | 911,920 | `266d8a4cd345a2019aaf1ef4e812d8a1ace76d37457b071611ebb9905afb1894` |
+| `tee-attentive-far.glb` | 609 | 894 | 1024×1024 | 810,204 | `c8ef6baca0c13d84d1bea0eac5f4fad849d9959b6fb4d1df51630ed88993c8a1` |
+| `tee-relaxed-near.glb` | 3,368 | 3,632 | 1024×1024 | 906,400 | `3c7c3280c05cc6ecc8bada98d25a86b32df9ba5b9906cf44d0eae51e05cf432e` |
+| `tee-relaxed-far.glb` | 609 | 912 | 1024×1024 | 802,796 | `403d757175b7e6fb01b308bf9776fbabf62f92c3e20d93458e51086b2a940632` |
+
+The near version starts within 18 m and stays near until 22 m. Selection reserves far geometry for occupants before upgrading near detail. The limits are 1,200,000 detailed triangles, 12 populated batches and 64 MiB of unique resident RGBA texture mip chains.
+
+The front-row camera check at `[0, 2.5, 11.4]` loaded the real GLB geometry through the selection and instancing code. It used a bitmap stand-in for the headless Node check. Counts describe admitted geometry and nonempty batches before GPU frustum culling.
+
+| Stock scene | Occupants | Detailed | Procedural | Detailed triangles | Populated batches | Resident atlas bytes |
+|---|---:|---:|---|---:|---:|---:|
+| Signal Tower demo | 612 | 336 | 276 nonhuman | 889,313 | 12 | 33,554,424 |
+| Festival Mainstage, largest stock crowd | 680 | 371 | 309 nonhuman | 987,938 | 12 | 33,554,424 |
+
+### Rebuild and verify
+
+The bundled exports used CPU geometry processing and a Cycles CPU diffuse bake, as recorded in the saved authoring scenes. The exporter now pins the bake device explicitly.
+
+Use the pinned tools and the installed CC0 pack. The exporter expects the original ZIP for input verification. It reads from `~/blender-assets/mpfb-packs/makehuman_system_assets_cc0.zip` by default, or from the file passed to `--pack`. The script stages the editable rigged blends, baked atlases and candidate GLBs under the ignored `assets-src/humans/work/` directory.
+
+On macOS, use a writable Blender user mirror when the real profile is read-only. A fresh workspace can clone the three profile directories as follows.
+
+```sh
+u="$HOME/Library/Application Support/Blender/5.3"
+w="$PWD/assets-src/humans/work/blender-user"
+mkdir -p "$w"
+cp -cR "$u/config" "$u/extensions" "$u/mpfb" "$w/"
+blender --background --version
+BLENDER_USER_RESOURCES="$w" blender --background --python-exit-code 1 \
+  --python assets-src/humans/build_mpfb_humans.py -- --config assets-src/humans/variants.json
+```
+
+Append `--preflight` after the config argument to validate the tool and input pins without authoring. Once the output has been reviewed, copy `work/exports/manifest.json` and its GLBs to `public/models/humans/` and `work/provenance.json` to `assets-src/humans/provenance.json`. Run `npm run verify:humans` to compare the real bytes, measured geometry, provenance and paired texture digests. The unit tests also run with an empty manifest. They build isolated web and Electron app outputs to check the asset boundary.
+
+Run the Blender authoring regression tests with the same writable profile.
+
+```sh
+BLENDER_USER_RESOURCES="$w" blender --background --python-exit-code 1 \
+  --python tests/authoring/detailed-humans.py
+```
+
+From the StageForge checkout on Windows, the currently installed Blender 5.2 will stop at the version pin. Use the equivalent Blender 5.3 executable with the pinned build and enable MPFB 2.0.18 before generating new exports. The Windows environment still needs an independent run.
+
+```powershell
+$repo = (Get-Location).Path
+Set-Location $repo
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python "assets-src/humans/build_mpfb_humans.py" -- --config "assets-src/humans/variants.json"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Copy-Item "assets-src/humans/work/exports/*" "public/models/humans/"
+Copy-Item "assets-src/humans/work/provenance.json" "assets-src/humans/provenance.json"
+npm run verify:humans
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+npm run test:browser
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+npm run desktop:prepare
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+npm run test:desktop
+```
