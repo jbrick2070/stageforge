@@ -12,7 +12,7 @@ after(() => compiler.close());
 const { parseShowFile, makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const {
   APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_LEVELS, APC_LIFT_ID, APC_PADS, APC_ROWS, APC_SCENES, APC_STOPS,
-  ApcLevelHolds, apcActionAvailable, apcButtonLit, apcClearDials, apcClearLook, apcDark, apcFaderValue, apcHoldEffect, apcLampValue, apcPadSelected, apcTempoBpm, applyApcLook,
+  ApcLevelHolds, apcActionAvailable, apcButtonLit, apcClearDials, apcClearLook, apcDark, apcFaderValue, apcHoldEffect, apcLampValue, apcPadSelected, apcRefusalReason, apcTempoBpm, applyApcLook,
   resolveApcRig,
 } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
 const {
@@ -149,6 +149,74 @@ test('APC40 shared actions isolate laser, lighting, wall, lift and neighboring s
   }
   assert.equal(apcActionAvailable({ kind: 'blackout' }, rig, wall, show.cues, { ...active, suspended: true }), true);
   assert.equal(apcActionAvailable({ kind: 'blackout' }, { ...rig, eligible: false }, wall, show.cues, active), false);
+});
+
+test('APC40 Nudge notes shift beat phase instead of changing tempo', async () => {
+  const { APC40_PRESET, compilePreset } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const decode = compilePreset(APC40_PRESET);
+  for (const [note, label, command] of [[0x64, 'Nudge −', 'nudgeEarlier'], [0x65, 'Nudge +', 'nudgeLater']]) {
+    const action = { kind: 'command', command };
+    assert.deepEqual(decodeApcMidi([0x90, note, 127]).action, action);
+    assert.deepEqual(decode([0x90, note, 127]).action, action);
+    assert.equal(APC_BUTTONS.find(button => button.note === note).label, label);
+  }
+});
+
+test('APC40 refusals explain each lock, and releasing a hold stays silent', () => {
+  const show = parseShowFile(bundled);
+  const rig = resolveApcRig(show.rig);
+  const look = show.look;
+  const command = command => ({ kind: 'command', command });
+  const fader = fader => ({ kind: 'fader', fader, value: 0 });
+  const hold = (id, down = true) => ({ kind: 'hold', id, down });
+  const wall = { kind: 'wall', mode: 'strobe_bars' };
+  const truss = { kind: 'truss', mode: 'high' };
+  const check = (expected, action, { patch = {}, state = look, options = {}, cues = show.cues } = {}) => {
+    const resolved = { ...rig, ...patch };
+    const availability = { ...active, ...options };
+    assert.equal(apcRefusalReason(action, resolved, state, cues, availability), expected);
+    assert.equal(apcActionAvailable(action, resolved, state, cues, availability), expected === null);
+  };
+
+  check('This rig needs a valid APC40 patch', wall, { patch: { eligible: false } });
+  check('No cue is assigned here', { kind: 'cue', id: 'missing' });
+  check('There are no show cues', command('nextCue'), { cues: [] });
+  check('This channel has no Clip Stop', { kind: 'stop', fader: 'masterDimmer' });
+  check('This rig has no LED wall', wall, { patch: { wall: false } });
+  const wallOff = { ...look, led: { ...look.led, enabled: false } };
+  check('Turn the LED wall on first', wall, { state: wallOff });
+  check('The demo has the LED wall off', wall, {
+    state: { ...wallOff, autoDirector: true }, options: { demoTrackActive: true },
+  });
+  check('Turn the LED wall on first', hold('flash:wall'), { state: wallOff });
+  check(null, wall, { patch: { showcase: true }, state: wallOff });
+  check('This rig needs an RGB laser', fader('laser'), { patch: { rgb: false } });
+  check('An ILDA clip owns the laser', fader('laser'), { options: { laserClip: true } });
+  check('Individual projector settings own the laser', fader('laser'), {
+    state: { ...look, laser: { ...look.laser, projectors: { 'virtual-laser': { enabled: true } } } },
+  });
+  check('Turn the laser on first', hold('flash:laser'), {
+    state: { ...look, laser: { ...look.laser, enabled: false } },
+  });
+  check('This rig has no moving truss', truss, { patch: { hasMotorizedPods: false } });
+  check('Release Truss drop first', truss, { options: { motorDrop: true } });
+  check('Select a moving truss pattern first', fader('trussSpeed'), {
+    state: { ...look, motors: { ...look.motors, mode: 'manual' } },
+  });
+  check('This rig has no desk-controlled lift', fader('lift'), { patch: { lift: undefined } });
+  check('Select Manual truss mode first', fader('liftTilt'), {
+    state: { ...look, motors: { ...look.motors, mode: 'high' } },
+  });
+  for (const action of [command('tapTempo'), command('nudgeEarlier'), command('nudgeLater'), fader('tempo')]) {
+    check('The demo track sets its own tempo', action, { options: { demoTrackActive: true } });
+  }
+  check('Playback owns the desk', wall, { options: { suspended: true } });
+  for (const suspensionReason of ['The desk is chasing an external clock', 'A recorded take is playing', 'The show timeline is playing']) {
+    const options = { suspended: true, suspensionReason };
+    check(suspensionReason, wall, { options });
+    check(null, { kind: 'blackout' }, { options });
+    check(null, hold('flash:wall', false), { options, patch: { eligible: false }, state: wallOff });
+  }
 });
 
 test('APC40 protocol checks exact model/format, reversed grid orientation, scene, note release and track faders', () => {

@@ -406,6 +406,7 @@ export interface AudioMetrics {
   high: number; // 0..1 hats/air
   beat: boolean; // impulse on detected kick/beat
   beatPulse: number; // decaying 0..1
+  gridDrivenBeat?: boolean;
   drop: boolean; // high-energy drop detection
   spectrum: Float32Array; // 32 bands normalized 0..1
 }

@@ -168,7 +168,7 @@ import { ApcPerformance } from './components/ApcPerformance';
 import { PreviewSpotlight } from './components/PreviewSpotlight';
 import {
   APC_BUTTONS, APC_CUE_IDS, APC_FADERS, APC_KNOBS, APC_PADS, APC_SCENES, apcActionAvailable, apcButtonLit, apcClearDials, apcClearLook, apcCue, apcDark, ApcLevelHolds, apcFaderValue, apcHoldEffect,
-  apcLampValue, apcPadSelected, apcTempoBpm, applyApcLook, resolveApcRig,
+  apcLampValue, apcPadSelected, apcRefusalReason, apcTempoBpm, applyApcLook, resolveApcRig,
   type ApcAction, type ApcDeskState, type ApcDial, type ApcFader, type ApcHeads, type ApcHoldId,
 } from './input/apc40Pack';
 import { useApc40 } from './input/useApc40';
@@ -963,7 +963,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!dmxDrawerOpen || cinemaMode) setDmxInputView(false);
   }, [dmxDrawerOpen, cinemaMode]);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string } | null>(null);
 
   const dmxOpenRef = useRef(false);
   dmxOpenRef.current = dmxDrawerOpen;
@@ -1005,8 +1005,8 @@ export const App: React.FC = () => {
     return showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current);
   }, [publishDmxMonitor]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((message: string) => {
+    setToast({ message });
   }, []);
 
   const preflightRef = useRef<(() => ReturnType<typeof evaluatePreflight>) | null>(null);
@@ -2478,6 +2478,9 @@ export const App: React.FC = () => {
       physicalDmxSnapshot: () => ({ u1: Array.from(engine.physicalDmxU1), u2: Array.from(engine.physicalDmxU2) }),
       ...(import.meta.env.DEV && { serialDmxSnapshot: () => ({ u1: Array.from(engine.serialPhysicalDmxU1), u2: Array.from(engine.serialPhysicalDmxU2) }) }),
       cuePreview: () => engine.getCuePreviewLevels(),
+      lightClockOffsetMs: () => engine.getLightClockOffsetMs(),
+      lightingBeat: () => engine.lightingBeatForTest(),
+      beatGrid: () => audio.getBeatGrid(),
       audioPlaybackTime: () => (audioEngineRef.current?.getPlaybackMs() ?? 0) / 1000,
       renderedPlaybackTime: () => renderedPlaybackTime,
       demoPosition: () => live.audio.get().demo ?? null,
@@ -2852,7 +2855,7 @@ export const App: React.FC = () => {
         openingTotalBars: openingBlack && !openingBeforeDownbeat ? demo.openingBlackoutBars : undefined,
         openingBeforeDownbeat,
       });
-      setToast(loadResult.autoplayBlocked ? 'Demo track ready — tap Play track to start.' : null);
+      setToast(loadResult.autoplayBlocked ? { message: 'Demo track ready — tap Play track to start.' } : null);
     } catch (error) {
       if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
       const reason = error instanceof Error ? error.message : 'Could not load demo track.';
@@ -4239,15 +4242,24 @@ export const App: React.FC = () => {
     !designerOpenRef.current && rigRef.current === rig && apcRig.eligible &&
     !isWebXrPageInterlocked() && webXrPhaseRef.current !== 'warning' && !webXrBlocksPhysicalOutput(webXrPhaseRef.current) &&
     !engineRef.current?.isWebXrPhysicalOutputInterlocked() && !liveDmxRef.current.hasOutputActivity();
-  // The demo track carries its own tempo map, so the desk cannot retime it.
-  const apcTempoLocked = (action: ApcAction) => !!audioEngineRef.current?.isDemoTrackActive() &&
-    (action.kind === 'fader' ? action.fader === 'tempo'
-      : action.kind === 'command' && (action.command === 'tapTempo' || action.command === 'halfTime' || action.command === 'doubleTime'));
-  const apcAvailable = (action: ApcAction, state = showStateRef.current) =>
-    !apcTempoLocked(action) && apcActionAvailable(action, apcRig, state, cuesRef.current, {
-      suspended: clockModeRef.current === 'chase' || timeline.isPlaying() || replaying.current,
+  const apcReason = (action: ApcAction, state = showStateRef.current) => {
+    const suspensionReason = clockModeRef.current === 'chase' ? 'The desk is chasing an external clock'
+      : replaying.current ? 'A recorded take is playing'
+      : timeline.isPlaying() ? 'The show timeline is playing' : undefined;
+    return apcRefusalReason(action, apcRig, state, cuesRef.current, {
+      suspended: suspensionReason !== undefined, suspensionReason,
       motorDrop: liveBumpRef.current.motorDrop, laserClip: !!ildaClip,
+      demoTrackActive: audioEngineRef.current?.isDemoTrackActive(),
     });
+  };
+  const apcAvailable = (action: ApcAction, state = showStateRef.current) => apcReason(action, state) === null;
+  const lastApcRefusal = useRef(-Infinity);
+  const showApcRefusal = (reason: string) => {
+    const now = performance.now();
+    if (now - lastApcRefusal.current < 1000) return;
+    lastApcRefusal.current = now;
+    showToast(reason);
+  };
   const [apcTakeoverRevision, setApcTakeoverRevision] = useState(0);
   useLayoutEffect(() => {
     const pending = pendingApcTakeover.current;
@@ -4357,7 +4369,12 @@ export const App: React.FC = () => {
   const dispatchApc = (action: ApcAction, epoch: number, source: 'midi' | 'screen' = 'midi') => {
     // Letting go is never refused: whatever a button was holding is always put back.
     if (action.kind === 'hold' && !action.down) { apcHoldUp(action.id, source); return true; }
-    if (!apcScope(epoch) || !apcAvailable(action)) return false;
+    if (!apcScope(epoch)) return false;
+    const reason = apcReason(action);
+    if (reason) {
+      showApcRefusal(reason);
+      return false;
+    }
     if (action.kind === 'wall') stopLiveWallRef.current();
     if (action.kind === 'blackout') {
       // One button, on and off: the blackout is ended from where it was started.
@@ -4391,8 +4408,18 @@ export const App: React.FC = () => {
           break;
         }
         case 'tapTempo': handleTapTempo(() => apcScope(epoch)); break;
-        case 'halfTime': handleHalfTime(() => apcScope(epoch)); break;
-        case 'doubleTime': handleDoubleTime(() => apcScope(epoch)); break;
+        case 'nudgeEarlier': case 'nudgeLater': {
+          const earlier = action.command === 'nudgeEarlier';
+          const deltaMs = earlier ? -10 : 10;
+          const audio = audioEngineRef.current;
+          if (audio?.getBeatGrid() && (showStateRef.current.audioReactive || !audio.getStatus().playing)) {
+            handleNudgeGrid(deltaMs);
+          } else {
+            engineRef.current?.nudgeLightClock(deltaMs);
+          }
+          showToast(earlier ? 'Beat 10 ms earlier' : 'Beat 10 ms later');
+          break;
+        }
         case 'autoLd': toggleDirector(); break;
         case 'clear': {
           // Commit the zero levels and blackout ownership together before another MIDI message can edit the look.
@@ -4515,6 +4542,11 @@ export const App: React.FC = () => {
     open: apcOpen, eligible: apcEligible, epoch: apcRenderEpoch, feedback: apcFeedback, rings: apcRings, current: apcScope,
     read: fader => apcScope(apcEpoch.current) && apcAvailable({ kind: 'fader', fader, value: 0 })
       ? apcFaderValue(showStateRef.current, fader, apcRig) : null,
+    unavailable: (fader, epoch) => {
+      if (!apcScope(epoch)) return;
+      const reason = apcReason({ kind: 'fader', fader, value: 0 });
+      if (reason) showApcRefusal(reason);
+    },
     send: dispatchApc,
   });
   apcInvalidate.current = apcMidi.invalidate;
@@ -5863,7 +5895,7 @@ export const App: React.FC = () => {
 
       {toast && (
         <div role="status" aria-live="polite" className="stage-top-center z-[39] glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg pointer-events-none">
-          {toast}
+          {toast.message}
         </div>
       )}
 

@@ -213,6 +213,100 @@ test('APC40 Deep House opens silently and plays independent rendered lighting, l
   expect(narrowFit).toBe(true);
 });
 
+async function connectApc(page) {
+  await openPorts(page);
+  await button(panel(page), 'Connect controller').click();
+  await expect(panel(page).locator('.apc-link')).toHaveAttribute('data-link', 'apc');
+}
+
+test('APC40 Nudge + moves the light clock 10 ms later at 124 BPM and reports the shift', async ({ page }) => {
+  await page.addInitScript(installApcMidiMock);
+  await page.goto('/?probe');
+  await openExample(page);
+  await connectApc(page);
+
+  await emit(page, [0xb0, 0x0d, 2]);
+  await expect.poll(async () => (await look(page)).bpm).toBe(124);
+  const offset = () => page.evaluate(() => window.stageforgeProbe.lightClockOffsetMs());
+  expect(await offset()).toBe(0);
+  await emit(page, [0x90, 0x65, 127]);
+  await expect(page.getByText('Beat 10 ms later', { exact: true })).toBeVisible();
+  expect(await offset()).toBe(10);
+  expect((await look(page)).bpm).toBe(124);
+  await emit(page, [0x90, 0x64, 127]);
+  await expect(page.getByText('Beat 10 ms earlier', { exact: true })).toBeVisible();
+  expect(await offset()).toBe(0);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('APC40 shifts the lighting pulse with Beat sync on and gridless audio playing', async ({ page }) => {
+  await page.addInitScript(installApcMidiMock);
+  await page.goto('/?probe');
+  await openExample(page);
+  await connectApc(page);
+  const audio = button(page, 'Audio settings');
+  if (await audio.getAttribute('aria-expanded') !== 'true') await audio.click();
+  const settings = page.getByRole('region', { name: 'Audio settings', exact: true });
+  await button(settings, 'Play synth demo').click();
+  await expect(button(page, 'Pause')).toBeVisible();
+  await expect(settings).toBeHidden();
+  await audio.click();
+  await expect(button(settings, 'Beat sync Off')).toBeVisible();
+  await emit(page, [0x90, 0x5a, 127]);
+  await expect(button(settings, 'Beat sync On')).toBeVisible();
+  const { bpm } = await look(page);
+  for (const [note, offsetMs] of [[0x65, 10], [0x64, 0], [0x64, -10]]) {
+    await emit(page, [0x90, note, 127]);
+    await emit(page, [0x80, note, 0]);
+    expect(await page.evaluate(() => window.stageforgeProbe.lightClockOffsetMs())).toBe(offsetMs);
+    if (offsetMs === 0) continue;
+    const toast = offsetMs > 0 ? 'Beat 10 ms later' : 'Beat 10 ms earlier';
+    await expect(page.getByText(toast, { exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(({ bpm, offsetMs }) => {
+      const probe = window.stageforgeProbe;
+      const { elapsedSeconds, pulse } = probe.lightingBeat();
+      const at = seconds => 0.15 * Math.max(0, Math.sin(seconds * (bpm / 60) * Math.PI));
+      const shifted = at(elapsedSeconds - offsetMs / 1000);
+      return probe.beatGrid() === null &&
+        Math.abs(shifted - at(elapsedSeconds)) > 0.001 && Math.abs(pulse - shifted) < 0.000001;
+    }, { bpm, offsetMs })).toBe(true);
+  }
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('APC40 reports the mapped demo tempo lock and explains Record while the wall is off', async ({ page }) => {
+  await page.addInitScript(installApcMidiMock);
+  await page.goto('/?probe');
+  await openExample(page);
+  await connectApc(page);
+  await button(page, 'Play demo').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime()),
+    { timeout: 20_000 }).toBeGreaterThan(0.1);
+
+  const tempoToast = page.getByText('The demo track sets its own tempo', { exact: true });
+  const wallToast = page.getByText('The demo has the LED wall off', { exact: true });
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(0.4));
+  await page.evaluate(() => window.apcTest.burst([[0x90, 0x63, 127], [0x90, 0x5d, 127], [0x80, 0x5d, 0]]));
+  await expect(tempoToast).toBeVisible();
+  await expect(wallToast).toBeHidden();
+  await expect(tempoToast).toBeHidden();
+
+  await emit(page, [0xb0, 0x0d, 2]);
+  await expect(tempoToast).toBeVisible();
+  await expect(tempoToast).toBeHidden();
+
+  await emit(page, [0x90, 0x5d, 127]);
+  await expect(wallToast).toBeVisible();
+  await emit(page, [0x80, 0x5d, 0]);
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(40));
+  const visuals = () => page.evaluate(() => window.stageforgeProbe.showcaseVisuals());
+  await expect.poll(async () => (await visuals()).wallBrightness).toBeGreaterThan(0);
+  expect((await visuals()).wallMode).not.toBe(4);
+  await emit(page, [0x90, 0x5d, 127]);
+  await expect.poll(async () => (await visuals()).wallMode).toBe(4);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
 test('APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(installApcMidiMock);
@@ -752,6 +846,29 @@ test('cue recall overrides a batched tempo request even when both specify the sa
   await expect(grid).toHaveText(originalGrid);
   await emit(page, [0xb0, 0x0d, 1]);
   await expect(grid).toHaveText(/^123\.0 BPM · /);
+  const beatGrid = () => page.evaluate(() => window.stageforgeProbe.beatGrid());
+  const clockOffset = () => page.evaluate(() => window.stageforgeProbe.lightClockOffsetMs());
+  const before = await beatGrid();
+  await expect(button(settings, 'Beat sync Off')).toBeVisible();
+  await expect(button(page, 'Pause')).toBeVisible();
+  await emit(page, [0x90, 0x65, 127]);
+  await emit(page, [0x80, 0x65, 0]);
+  await expect(page.getByText('Beat 10 ms later', { exact: true })).toBeVisible();
+  expect(await clockOffset()).toBe(10);
+  expect(await beatGrid()).toEqual(before);
+
+  await emit(page, [0x90, 0x5a, 127]);
+  await expect(button(settings, 'Beat sync On')).toBeVisible();
+  await emit(page, [0x90, 0x5b, 127]);
+  await expect(button(page, 'Play track')).toBeVisible();
+  await expect(page.getByText('Beat 10 ms later', { exact: true })).toBeHidden();
+  await emit(page, [0x90, 0x65, 127]);
+  await expect(page.getByText('Beat 10 ms later', { exact: true })).toBeVisible();
+  const after = await beatGrid();
+  expect(after.bpm).toBe(123);
+  expect(after.anchorMs).toBeCloseTo((before.anchorMs ?? before.offsetMs) + 10);
+  expect(await clockOffset()).toBe(10);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
 test('the rest of the controller: held buttons, knobs with rings, endless tempo, looks, heads and their lights', async ({ page }) => {
@@ -1258,10 +1375,13 @@ test('batched desk edits survive MIDI flashes and a document fence rejects queue
   await expect(fader(page, 'Master dimmer')).toHaveValue('0.42');
 
   const clicks = 140 - (await look(page)).bpm;
+  const lightClockOffset = () => page.evaluate(() => window.stageforgeProbe.lightClockOffsetMs());
+  const beforeNudge = await lightClockOffset();
   await page.evaluate(delta => window.apcTest.burst([
     [0xb0, 0x0d, delta], [0x90, 0x64, 127], [0x80, 0x64, 0],
   ]), clicks);
-  await expect.poll(async () => (await look(page)).bpm).toBe(70);
+  await expect.poll(async () => (await look(page)).bpm).toBe(140);
+  await expect.poll(lightClockOffset).toBe(beforeNudge - 10);
 
   await page.evaluate(() => window.stageforgeProbe.patchShowState({ autoDirector: true }));
   const autoLd = page.getByTitle('Auto-LD runs show cues automatically');
@@ -1275,5 +1395,5 @@ test('batched desk edits survive MIDI flashes and a document fence rejects queue
   await expect(autoLd).toHaveAttribute('aria-pressed', 'true');
   expect((await look(page)).masterDimmer).toBe(0.42);
   expect((await look(page)).beamIntensity).toBe(Number(before));
-  expect((await look(page)).bpm).toBe(70);
+  expect((await look(page)).bpm).toBe(140);
 });

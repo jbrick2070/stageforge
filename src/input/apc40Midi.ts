@@ -163,6 +163,7 @@ export class ApcMidiSession {
   constructor(private readonly desk: {
     current: (epoch: number) => boolean;
     read: (fader: ApcDial) => number | null;
+    unavailable?: (fader: ApcDial, epoch: number) => void;
     send: (action: ApcAction, epoch: number) => boolean;
     status: (status: string, state: ApcLinkState) => void;
     /** Every message received once the controller is connected, and whether the desk has a control for it. */
@@ -438,6 +439,7 @@ export class ApcMidiSession {
     if (software === null) {
       binding.pickup.delete(fader);
       binding.relative.delete(fader);
+      this.desk.unavailable?.(fader, binding.epoch);
       return;
     }
     if (decoded.kind === 'relative') {

@@ -227,6 +227,7 @@ export class AudioEngine {
 
     let beat = false;
     let drop = false;
+    let gridDrivenBeat = false;
     if (demo && audibleStep !== undefined) {
       const beatIndex = Math.floor(audibleStep / 4);
       const started = this.scheduled.length > 0 && this.outputTime() >= this.scheduled[0].time;
@@ -239,6 +240,7 @@ export class AudioEngine {
       drop = (demo.sectionId === 'drop' || demo.sectionId === 'finale') &&
         demo.barInSection === 0 && demo.stepInBar < 4;
     } else if (this.source === 'file' && this.activeFile && this.beatGrid) {
+      gridDrivenBeat = true;
       // Phase-locked beat pulse driven by the analyzed / nudged offline beat grid or authoritative track map.
       const playbackMs = this.activeFile.element.currentTime * 1000;
       if (demo?.beforeDownbeat) {
@@ -282,6 +284,7 @@ export class AudioEngine {
       high,
       beat,
       beatPulse: this.beatPulse,
+      gridDrivenBeat,
       drop,
       spectrum: this.spectrum32,
     };

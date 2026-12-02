@@ -40,6 +40,7 @@ export function useApc40(options: {
   rings: readonly number[];
   current: (epoch: number) => boolean;
   read: (fader: ApcDial) => number | null;
+  unavailable: (fader: ApcDial, epoch: number) => void;
   send: (action: ApcAction, epoch: number) => boolean;
 }) {
   const latest = useRef(options);
@@ -68,6 +69,7 @@ export function useApc40(options: {
   const [session] = useState(() => new ApcMidiSession({
     current: epoch => latest.current.open && latest.current.current(epoch),
     read: fader => latest.current.read(fader),
+    unavailable: (fader, epoch) => latest.current.unavailable(fader, epoch),
     send: (action, epoch) => latest.current.send(action, epoch),
     status: (message, state) => {
       setStatus(message);

@@ -129,7 +129,7 @@ export type ApcBump = 'blinder' | 'strobe' | 'co2' | 'smoke' | 'laser' | 'motorD
 /** Something that lasts only while its button is held. */
 export type ApcHoldId = `flash:${ApcFader}` | `solo:${ApcFader}` | `bump:${ApcBump}` | 'movement' | 'prism' | 'all';
 export type ApcCommand = 'play' | 'prevCue' | 'nextCue' | 'firstCue' | 'prevCamera' | 'nextCamera' |
-  'tapTempo' | 'halfTime' | 'doubleTime' | 'autoLd' | 'clear';
+  'tapTempo' | 'nudgeEarlier' | 'nudgeLater' | 'autoLd' | 'clear';
 export type ApcAction = ApcPatch
   | { kind: 'fader'; fader: ApcDial; value: number }
   | { kind: 'stop'; fader: ApcFader }
@@ -213,8 +213,9 @@ export const APC_BUTTON_GROUPS: readonly { name: string; hardware: string; butto
     single('do:autoLd', 'Auto-LD', { kind: 'command', command: 'autoLd' }, 0x66),
     single('toggle:beatSync', 'Beat sync', { kind: 'toggle', what: 'beatSync' }, 0x5a),
     single('do:tapTempo', 'Tap tempo', { kind: 'command', command: 'tapTempo' }, 0x63, 'none'),
-    single('do:halfTime', 'Half time', { kind: 'command', command: 'halfTime' }, 0x64, 'none'),
-    single('do:doubleTime', 'Double time', { kind: 'command', command: 'doubleTime' }, 0x65, 'none'),
+    // Keep the binding IDs used by saved controller presets.
+    single('do:halfTime', 'Nudge −', { kind: 'command', command: 'nudgeEarlier' }, 0x64, 'none'),
+    single('do:doubleTime', 'Nudge +', { kind: 'command', command: 'nudgeLater' }, 0x65, 'none'),
   ] },
   { name: 'Cues and cameras', hardware: 'Arrows, Shift, Bank', buttons: [
     single('do:prevCue', 'Previous cue', { kind: 'command', command: 'prevCue' }, 0x61, 'none'),
@@ -290,40 +291,77 @@ export function apcFaderValue(state: ShowState, fader: ApcDial, rig: ApcRig): nu
 
 const laserDials: readonly ApcDial[] = ['laser', 'laserTilt', 'laserSpeed', 'laserRotation', 'laserWidth', 'laserHeight', 'laserStrobe'];
 
-export function apcActionAvailable(action: ApcAction, rig: ApcRig, state: ShowState, cues: readonly ShowCue[],
-  options: { suspended: boolean; motorDrop: boolean; laserClip: boolean }): boolean {
-  if (!rig.eligible) return false;
-  if (action.kind === 'blackout') return true;
-  // Letting go of a held button is always allowed: nothing may be left stuck.
-  if (action.kind === 'hold' && !action.down) return true;
-  if (options.suspended) return false;
-  const dial = (fader: ApcDial) => apcActionAvailable({ kind: 'fader', fader, value: 0 }, rig, state, cues, options);
+export type ApcAvailability = {
+  suspended: boolean;
+  suspensionReason?: string;
+  motorDrop: boolean;
+  laserClip: boolean;
+  demoTrackActive?: boolean;
+};
+
+export function apcRefusalReason(action: ApcAction, rig: ApcRig, state: ShowState, cues: readonly ShowCue[],
+  options: ApcAvailability): string | null {
+  // A release only restores a hold and never produces a refusal.
+  if (action.kind === 'hold' && !action.down) return null;
+  if (!rig.eligible) return 'This rig needs a valid APC40 patch';
+  if (action.kind === 'blackout') return null;
+  if (options.demoTrackActive && (
+    (action.kind === 'fader' && action.fader === 'tempo') ||
+    (action.kind === 'command' && ['tapTempo', 'nudgeEarlier', 'nudgeLater'].includes(action.command))
+  )) return 'The demo track sets its own tempo';
+  if (options.suspended) return options.suspensionReason ?? 'Playback owns the desk';
+
+  const dial = (fader: ApcDial) => apcRefusalReason({ kind: 'fader', fader, value: 0 }, rig, state, cues, options);
+  const wall = (mustBeOn: boolean) => {
+    if (!rig.wall) return 'This rig has no LED wall';
+    if (!mustBeOn || state.led.enabled) return null;
+    return options.demoTrackActive && state.autoDirector
+      ? 'The demo has the LED wall off' : 'Turn the LED wall on first';
+  };
+  const laser = (mustBeOn: boolean) => !rig.rgb ? 'This rig needs an RGB laser'
+    : options.laserClip ? 'An ILDA clip owns the laser'
+    : Object.keys(state.laser.projectors ?? {}).length ? 'Individual projector settings own the laser'
+    : mustBeOn && !state.laser.enabled ? 'Turn the laser on first' : null;
+  const motor = () => !rig.hasMotorizedPods ? 'This rig has no moving truss'
+    : options.motorDrop ? 'Release Truss drop first' : null;
+
   switch (action.kind) {
-    case 'cue': return !!apcCue(action.id, rig, cues);
-    case 'stop': return APC_STOPS.some(([fader]) => fader === action.fader) && dial(action.fader);
-    case 'wall': return rig.wall && (rig.showcase || state.led.enabled);
+    case 'cue': return apcCue(action.id, rig, cues) ? null : 'No cue is assigned here';
+    case 'command':
+      return ['firstCue', 'prevCue', 'nextCue'].includes(action.command) && !cues.length ? 'There are no show cues' : null;
+    case 'stop': return APC_STOPS.some(([fader]) => fader === action.fader) ? dial(action.fader) : 'This channel has no Clip Stop';
+    case 'wall': return wall(!rig.showcase);
     case 'laserColor': case 'laserPattern': return dial('laser');
-    case 'truss': return rig.hasMotorizedPods && !options.motorDrop;
+    case 'truss': return motor();
     case 'hold': {
-      const [type, target] = action.id.split(':') as [string, string | undefined];
+      const [type, target] = action.id.split(':');
       if (type === 'flash' || type === 'solo') {
-        if ((target === 'laser' && !state.laser.enabled) || (target === 'wall' && !state.led.enabled)) return false;
+        if (target === 'laser') return laser(true);
+        if (target === 'wall') return wall(true);
         return dial(target as ApcFader);
       }
       if (action.id === 'bump:laser') return dial('laser');
-      if (action.id === 'bump:motorDrop') return rig.hasMotorizedPods;
-      return true;
+      if (action.id === 'bump:motorDrop' && !rig.hasMotorizedPods) return 'This rig has no moving truss';
+      return null;
     }
     case 'fader':
-      if (action.fader === 'trussSpeed') return rig.hasMotorizedPods && !options.motorDrop && usesMotorPatternSpeed(state.motors.mode);
-      if (action.fader === 'wall' || action.fader === 'wallSpeed') return rig.wall && (rig.showcase || state.led.enabled);
-      if (laserDials.includes(action.fader)) {
-        return rig.rgb && (rig.showcase || state.laser.enabled) && !options.laserClip && !Object.keys(state.laser.projectors ?? {}).length;
+      if (action.fader === 'trussSpeed') return motor() ??
+        (usesMotorPatternSpeed(state.motors.mode) ? null : 'Select a moving truss pattern first');
+      if (action.fader === 'wall' || action.fader === 'wallSpeed') return wall(!rig.showcase);
+      if (laserDials.includes(action.fader)) return laser(!rig.showcase);
+      if (action.fader === 'lift' || action.fader === 'liftTilt') {
+        if (!rig.lift) return 'This rig has no desk-controlled lift';
+        if (options.motorDrop) return 'Release Truss drop first';
+        return state.motors.mode === 'manual' ? null : 'Select Manual truss mode first';
       }
-      if (action.fader === 'lift' || action.fader === 'liftTilt') return !!rig.lift && state.motors.mode === 'manual' && !options.motorDrop;
-      return true;
-    default: return true;
+      return null;
+    default: return null;
   }
+}
+
+export function apcActionAvailable(action: ApcAction, rig: ApcRig, state: ShowState, cues: readonly ShowCue[],
+  options: ApcAvailability): boolean {
+  return apcRefusalReason(action, rig, state, cues, options) === null;
 }
 
 const headGroups = (heads: ApcHeads): readonly HeadGroup[] => heads === 'all' ? ['beam', 'wash'] : [heads];

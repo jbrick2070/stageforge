@@ -36,12 +36,14 @@ Every other button and knob has a job. Each row of per-column buttons does one k
 | Record | LED wall Strobe bars pattern |
 | Session | Auto-LD on or off |
 | Metronome | Beat sync on or off |
-| Tap Tempo, Nudge −, Nudge + | Tap tempo, half time, double time |
+| Tap Tempo, Nudge −, Nudge + | Tap tempo, shift the lighting beat 10 ms earlier, shift it 10 ms later |
 | Tempo knob, Cue Level knob | Tempo, one BPM a click, and a tenth of a BPM a click |
 | Left and right arrows | Previous and next cue |
 | Up and down arrows | Previous and next camera |
 | Shift | All flash: the five levels to full while held |
 | Bank | First cue |
+
+Nudge adjusts a ready track grid when Beat sync is on or the track is paused. During playback with Beat sync off, Nudge shifts the desk clock. With Beat sync on and gridless audio playing, a nonzero clock nudge uses the desk clock for the lighting pulse while audio levels still respond to the source. Returning the clock nudge to zero restores the audio-driven pulse.
 
 MIDI holds release when the controller is unplugged or disconnected and when preset mapping starts. Screen holds also release when the control becomes unavailable or the desk is hidden. When Flash, Solo and All flash overlap, the most recent active hold sets each shared level. Releasing the last hold on a fader restores its original level if the operator has left it in place. Fader edits (including from the Lighting desk) and cue levels made during a hold take ownership of those levels. A later hold restores the edited level when it ends. Strobe rate and the strobe button stay under StageForge's flash-rate limit. Laser controls follow the same rules as the laser fader and are unavailable when the virtual laser is off.
 

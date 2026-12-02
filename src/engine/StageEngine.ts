@@ -723,6 +723,8 @@ export class StageEngine {
   private lastRafTickMs = 0;
   private lastFrameTime = 0;
   private elapsed = 0;
+  private lightClockOffsetMs = 0;
+  private lightingBeatPulse = 0;
   private currentState: ShowState;
   // Cue fades are a render-only override. Authored/simulation/physical DMX stays on currentState.
   private cuePreviewBeamIntensity: number | null = null;
@@ -2814,6 +2816,18 @@ export class StageEngine {
       pitch: unit.root.rotation.x,
       visible: unit.sheetMesh.visible || unit.coneMesh.visible,
     }));
+  }
+
+  public nudgeLightClock(deltaMs: number) {
+    this.lightClockOffsetMs += deltaMs;
+  }
+
+  public getLightClockOffsetMs() {
+    return this.lightClockOffsetMs;
+  }
+
+  public lightingBeatForTest() {
+    return { elapsedSeconds: this.elapsed, pulse: this.lightingBeatPulse };
   }
 
   public releaseDirector(crossfade: boolean) {
@@ -5137,8 +5151,14 @@ export class StageEngine {
     // when never mapped they remain 0 (exact + 0.0 parity).
     // Suppress legacy global boost whenever explicit audio mappings are active so targets don't double-react
     // and laser intensity stays strictly <= look.laser.intensity.
-    const audioBoost = mod.active ? 0 : (s.audioReactive && audio.playing ? audio.beatPulse * 0.45 + audio.bass * 0.35 : 0);
-    const beatPulse = s.audioReactive && audio.playing ? audio.beatPulse : 0.15 * Math.max(0, Math.sin(t * (s.bpm / 60) * Math.PI));
+    const reactsToAudio = s.audioReactive && audio.playing;
+    // A grid can shift its own pulse. Gridless audio uses the desk pulse while a clock nudge is applied.
+    const useAudioPulse = reactsToAudio && (audio.gridDrivenBeat || this.lightClockOffsetMs === 0);
+    const lightClockSeconds = t - this.lightClockOffsetMs / 1000;
+    const beatPulse = useAudioPulse ? audio.beatPulse
+      : 0.15 * Math.max(0, Math.sin(lightClockSeconds * (s.bpm / 60) * Math.PI));
+    this.lightingBeatPulse = beatPulse;
+    const audioBoost = mod.active ? 0 : (reactsToAudio ? beatPulse * 0.45 + audio.bass * 0.35 : 0);
     const effHaze = blackoutActive ? 0 : (mod.active && mod.haze.mapped ? mod.haze.level : s.atmo.hazeLevel);
     this.atmosphereLook.beginFrame();
 
