@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser-source-test.mjs';
 import { readFile } from 'node:fs/promises';
 
 const example = JSON.parse(await readFile(new URL('../../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'));
@@ -67,9 +67,9 @@ async function freeze(page) {
   await page.goto('/?probe');
 }
 
-// This test uses only baseline probe methods plus serialDmxSnapshot. Attach the complete
+// Serial buffer probes are available only in development builds. Attach the complete
 // six-buffer capture so the exact same test can be run on both sides of the optics change.
-test('Realism 7 deterministic six-buffer DMX observation', async ({ page }, info) => {
+async function observeZoomDmx(page, info, checkSerial) {
   test.setTimeout(120_000);
   await freeze(page);
   await openRehearsal(page);
@@ -79,8 +79,9 @@ test('Realism 7 deterministic six-buffer DMX observation', async ({ page }, info
       const p = window.stageforgeProbe;
       p.patchShowState(patch);
       p.stepAndReadLuminance(200);
-      return { simulated: p.dmxSnapshot(), physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot() };
+      return { simulated: p.dmxSnapshot(), physical: p.physicalDmxSnapshot(), ...(p.serialDmxSnapshot && { serial: p.serialDmxSnapshot() }) };
     }, patch);
+    if (checkSerial) expect(buffers).toHaveProperty('serial');
     for (const output of Object.values(buffers)) {
       expect(output.u1).toHaveLength(512);
       expect(output.u2).toHaveLength(512);
@@ -95,12 +96,12 @@ test('Realism 7 deterministic six-buffer DMX observation', async ({ page }, info
   const middle = await tick('zoom-0.5', 0.5, { beamZoom: 0.5 });
   const wide = await tick('zoom-1', 1, { beamZoom: 1 });
   for (const { physical, serial } of [narrow, middle, wide]) {
-    for (const output of [physical, serial]) {
+    for (const output of serial ? [physical, serial] : [physical]) {
       expect(output.u1.slice(179, 182).every((byte) => byte > 0)).toBe(true);
       expect(output.u2.slice(169, 172).every((byte) => byte > 0)).toBe(true);
     }
     expect(physical).toEqual(narrow.physical);
-    expect(serial).toEqual(narrow.serial);
+    if (serial) expect(serial).toEqual(narrow.serial);
   }
   const focus = await tick('focus-mark', 1, { focusMarkId: 'platform:main-deck' });
   expect(focus.simulated.u1.slice(0, 2)).not.toEqual(wide.simulated.u1.slice(0, 2));
@@ -109,7 +110,7 @@ test('Realism 7 deterministic six-buffer DMX observation', async ({ page }, info
   const zero = await tick('zero-master', 1, { masterDimmer: 0 });
   expect(zero.simulated.u1[2]).toBe(0);
   const black = await tick('blackout', 1, { masterDimmer: 0.8, blackout: true });
-  for (const output of [black.physical, black.serial]) {
+  for (const output of black.serial ? [black.physical, black.serial] : [black.physical]) {
     expect(output.u1.every((byte) => byte === 0)).toBe(true);
     expect(output.u2.every((byte) => byte === 0)).toBe(true);
   }
@@ -124,6 +125,15 @@ test('Realism 7 deterministic six-buffer DMX observation', async ({ page }, info
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.activeCueId())).toBe('middle');
   await tick('fade-interrupted', 0.5);
   await info.attach('realism7-dmx-bytes', { body: Buffer.from(JSON.stringify(ticks)), contentType: 'application/json' });
+}
+
+test('Realism 7 deterministic SIM and wire DMX observation', async ({ page }, info) => {
+  await observeZoomDmx(page, info, false);
+});
+
+test('Realism 7 deterministic serial DMX observation', async ({ page }, info) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
+  await observeZoomDmx(page, info, true);
 });
 
 test('Realism 7 finite lens geometry, cold Measure, pool refill and batched rendering agree', async ({ page }, info) => {
@@ -288,7 +298,7 @@ function prismRehearsal() {
 }
 
 // This case uses baseline probe fields only. The same file and case run on both revisions.
-test('Realism 7 deterministic six-buffer prism DMX observation', async ({ page }, info) => {
+async function observePrismDmx(page, info, checkSerial) {
   test.setTimeout(120_000);
   await freeze(page);
   await openRehearsal(page, prismRehearsal());
@@ -302,16 +312,17 @@ test('Realism 7 deterministic six-buffer prism DMX observation', async ({ page }
       p.patchShowState({ beamZoom });
       for (let i = 0; i < 3; i++) p.stepAndReadLuminance(200);
       return {
-        buffers: { simulated: p.dmxSnapshot(), physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot() },
+        buffers: { simulated: p.dmxSnapshot(), physical: p.physicalDmxSnapshot(), ...(p.serialDmxSnapshot && { serial: p.serialDmxSnapshot() }) },
         active: p.graphicsProbe().prismPools.activePrismInstances,
       };
     }, zoom);
     expect(active > 0).toBe(prism);
+    if (checkSerial) expect(buffers).toHaveProperty('serial');
     for (const output of Object.values(buffers)) {
       expect(output.u1).toHaveLength(512);
       expect(output.u2).toHaveLength(512);
     }
-    for (const output of [buffers.physical, buffers.serial]) {
+    for (const output of buffers.serial ? [buffers.physical, buffers.serial] : [buffers.physical]) {
       expect(output.u1.slice(179, 182).every((byte) => byte > 0)).toBe(true);
       expect(output.u2.slice(169, 172).every((byte) => byte > 0)).toBe(true);
     }
@@ -328,6 +339,15 @@ test('Realism 7 deterministic six-buffer prism DMX observation', async ({ page }
     expect(after).toEqual(before);
   }
   await info.attach('realism7-dmx-bytes', { body: Buffer.from(JSON.stringify(ticks)), contentType: 'application/json' });
+}
+
+test('Realism 7 deterministic SIM and wire prism DMX observation', async ({ page }, info) => {
+  await observePrismDmx(page, info, false);
+});
+
+test('Realism 7 deterministic serial prism DMX observation', async ({ page }, info) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
+  await observePrismDmx(page, info, true);
 });
 
 test('Realism 7 MegaPointe linear prism agrees in aerial, receiver and restored preview', async ({ page }, info) => {
@@ -463,7 +483,7 @@ function dimmerRehearsal() {
 }
 
 // Baseline-compatible: only established probe methods and legal show settings are used here.
-test('Realism 7 deterministic six-buffer dimmer DMX observation', async ({ page }, info) => {
+async function observeDimmerDmx(page, info, checkSerial) {
   test.setTimeout(120_000);
   await freeze(page);
   await openRehearsal(page, dimmerRehearsal());
@@ -473,8 +493,9 @@ test('Realism 7 deterministic six-buffer dimmer DMX observation', async ({ page 
       const p = window.stageforgeProbe;
       p.patchShowState({ beamIntensity, masterDimmer, blackout });
       for (let i = 0; i < 3; i++) p.stepAndReadLuminance(200);
-      return { simulated: p.dmxSnapshot(), physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot() };
+      return { simulated: p.dmxSnapshot(), physical: p.physicalDmxSnapshot(), ...(p.serialDmxSnapshot && { serial: p.serialDmxSnapshot() }) };
     }, { beamIntensity, masterDimmer, blackout });
+    if (checkSerial) expect(buffers).toHaveProperty('serial');
     for (const output of Object.values(buffers)) {
       expect(output.u1).toHaveLength(512);
       expect(output.u2).toHaveLength(512);
@@ -483,7 +504,7 @@ test('Realism 7 deterministic six-buffer dimmer DMX observation', async ({ page 
     expect(buffers.simulated.u1[2]).toBe(byte);
     expect(buffers.simulated.u1[41]).toBe(byte);
     expect(buffers.simulated.u2[121]).toBe(byte);
-    for (const output of [buffers.physical, buffers.serial]) {
+    for (const output of buffers.serial ? [buffers.physical, buffers.serial] : [buffers.physical]) {
       if (blackout || masterDimmer === 0) {
         expect(output.u1.every((x) => x === 0)).toBe(true);
         expect(output.u2.every((x) => x === 0)).toBe(true);
@@ -500,6 +521,15 @@ test('Realism 7 deterministic six-buffer dimmer DMX observation', async ({ page 
   await tick('blackout', 1, 1, true);
   await tick('restore', 1, 1);
   await info.attach('realism7-dmx-bytes', { body: Buffer.from(JSON.stringify(ticks)), contentType: 'application/json' });
+}
+
+test('Realism 7 deterministic SIM and wire dimmer DMX observation', async ({ page }, info) => {
+  await observeDimmerDmx(page, info, false);
+});
+
+test('Realism 7 deterministic serial dimmer DMX observation', async ({ page }, info) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
+  await observeDimmerDmx(page, info, true);
 });
 
 async function openDimmerPreview(page) {
@@ -657,21 +687,60 @@ test('Realism 7 MegaPointe square-law preview reaches aerial, lens and receiver 
   expect(cache.darkPools).toEqual([]);
 });
 
-test('Realism 7 MegaPointe square-law preview keeps mapped audio, demo and flash composition in order', async ({ page }) => {
+test('Realism 7 MegaPointe square-law preview preserves addressed colour and limits flashes', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1000, height: 700 });
   await openDimmerPreview(page);
   const effects = await page.evaluate(async () => {
-    const { getDemoPosition } = await import('/src/data/demoShow.ts');
     const p = window.stageforgeProbe;
-    const audio = { playing: true, source: 'synth', trackName: 'Deterministic audio frame', energy: 1, bass: 1,
-      mid: 0, high: 0, beat: true, beatPulse: 1, drop: false, spectrum: new Float32Array(32) };
     const id = p.measureSnapshot().units.find(({ groupId }) => groupId === 'robe').unitId;
     const preview = () => p.beamLevels().find(({ unitId }) => unitId === id).preview;
-    const level = () => p.fixtureParams().beam.dimmer;
     p.patchShowState({ beamIntensity: 0.5, audioReactive: false, movingGroups: { beam: { primaryColor: '#00ffff' } } });
     p.stepAndReadLuminance(200);
     const addressed = { level: preview(), color: p.beamAxes()[p.measureSnapshot().units.findIndex(({ unitId }) => unitId === id)].rgb };
+    p.setFullRateStrobePreview(false);
+    p.setRenderSettings({ reducedEffects: true });
+    p.patchShowState({ autoDirector: false, audioReactive: false, strobeRate: 0, beamIntensity: 0.7 });
+    for (let i = 0; i < 6; i++) p.stepAndReadLuminance(250);
+    const reducedSteady = preview();
+    const rises = [];
+    let limited = false;
+    let prev = preview();
+    for (let i = 0; i < 40; i++) {
+      p.patchShowState({ beamIntensity: i % 2 === 0 ? 1 : 0.7 });
+      const frame = p.stepAndReadLuminance(50);
+      const next = preview();
+      if (next - prev > 0.1) rises.push(frame.elapsedMs);
+      prev = next;
+      limited ||= frame.previewFlashLimiting;
+    }
+    return { addressed, reducedSteady, limited, rises };
+  });
+  expect(effects.addressed.color).toBe('00ffff');
+  expect(effects.addressed.level).toBeCloseTo(0.25, 8);
+  expect(effects.reducedSteady).toBeCloseTo(0.49, 7);
+  expect(effects.limited).toBe(true);
+  expect(effects.rises.length).toBeGreaterThan(0);
+  for (const rise of effects.rises) {
+    expect(effects.rises.filter((time) => time >= rise && time < rise + 1000).length).toBeLessThanOrEqual(3);
+  }
+});
+
+test('Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe', async ({ page }) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Synthetic audio frame injection requires the development probe.');
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await openDimmerPreview(page);
+  const effects = await page.evaluate(async () => {
+    const p = window.stageforgeProbe;
+    const id = p.measureSnapshot().units.find(({ groupId }) => groupId === 'robe').unitId;
+    const preview = () => p.beamLevels().find(({ unitId }) => unitId === id).preview;
+    p.patchShowState({ beamIntensity: 0.5, audioReactive: false, movingGroups: { beam: { primaryColor: '#00ffff' } } });
+    p.stepAndReadLuminance(200);
+    const level = () => p.fixtureParams().beam.dimmer;
+    const { getDemoPosition } = await import('/src/data/demoShow.ts');
+    const audio = { playing: true, source: 'synth', trackName: 'Deterministic audio frame', energy: 1, bass: 1,
+      mid: 0, high: 0, beat: true, beatPulse: 1, drop: false, spectrum: new Float32Array(32) };
     p.patchShowState({ audioReactive: true, audioMap: { mappings: [] } });
     p.stepAndReadLuminance(200, audio);
     const amplified = { preview: preview(), boost: p.fixtureParams().legacyBoost };
@@ -697,27 +766,8 @@ test('Realism 7 MegaPointe square-law preview keeps mapped audio, demo and flash
     p.patchShowState({ beamIntensity: 0.05, audioReactive: false, autoDirector: true });
     p.stepAndReadLuminance(200, { ...audio, demo: getDemoPosition(192) });
     const directed = { command: level(), preview: preview() };
-
-    p.setFullRateStrobePreview(false);
-    p.setRenderSettings({ reducedEffects: true });
-    p.patchShowState({ autoDirector: false, beamIntensity: 0.7 });
-    for (let i = 0; i < 6; i++) p.stepAndReadLuminance(250);
-    const reducedSteady = preview();
-    const rises = [];
-    let limited = false;
-    let prev = preview();
-    for (let i = 0; i < 40; i++) {
-      p.patchShowState({ beamIntensity: i % 2 === 0 ? 1 : 0.7 });
-      const frame = p.stepAndReadLuminance(50);
-      const next = preview();
-      if (next - prev > 0.1) rises.push(frame.elapsedMs);
-      prev = next;
-      limited ||= frame.previewFlashLimiting;
-    }
-    return { addressed, amplified, halfStrobe, fullStrobe, mapped, directed, reducedSteady, limited, rises };
+    return { amplified, halfStrobe, fullStrobe, mapped, directed };
   });
-  expect(effects.addressed.color).toBe('00ffff');
-  expect(effects.addressed.level).toBeCloseTo(0.25, 8);
   expect(effects.amplified.boost).toBeCloseTo(0.8, 8);
   const gain = 1 + 0.48 * effects.amplified.boost;
   expect(effects.amplified.preview).toBeCloseTo(0.25 * gain, 8);
@@ -729,10 +779,4 @@ test('Realism 7 MegaPointe square-law preview keeps mapped audio, demo and flash
   expect(effects.mapped.preview).toBeCloseTo(effects.mapped.command ** 2, 7);
   expect(effects.directed.command).toBeGreaterThan(0.3);
   expect(effects.directed.preview).toBeCloseTo(effects.directed.command ** 2, 7);
-  expect(effects.reducedSteady).toBeCloseTo(0.49, 7);
-  expect(effects.limited).toBe(true);
-  expect(effects.rises.length).toBeGreaterThan(0);
-  for (const rise of effects.rises) {
-    expect(effects.rises.filter((time) => time >= rise && time < rise + 1000).length).toBeLessThanOrEqual(3);
-  }
 });

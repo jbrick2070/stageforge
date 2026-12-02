@@ -26,8 +26,8 @@ const sample = (page, count = 5, dt = 100) => page.evaluate(([count, dt]) => {
   return {
     fixtures: p.measureSnapshot().units,
     cue: p.activeCueId(),
-    buffers: { simulated: p.simulatedDmxSnapshot(), legacy: p.dmxSnapshot(),
-      physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot() },
+    buffers: { simulated: p.simulatedDmxSnapshot?.(), legacy: p.dmxSnapshot(),
+      physical: p.physicalDmxSnapshot(), serial: p.serialDmxSnapshot?.() },
   };
 }, [count, dt]);
 const fixture = (snapshot, id) => snapshot.fixtures.find(unit => unit.unitId === id);
@@ -45,6 +45,7 @@ const patchStart = (page, id) => page.evaluate(id =>
 const deck = [[2.7, 0.82, 0.4], [4.4, 0.82, 1.5]];
 
 test('Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue', async ({ page }, info) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Precise spotlight pick and projection coordinates require development probes.');
   test.setTimeout(120_000);
   await page.clock.install();
   await openSpotlight(page);
@@ -122,12 +123,60 @@ test('Spotlight picks one mounted beam, drags across the stage, sweeps and relea
   await expect(button(controls(page), 'Return to cue')).toBeDisabled();
 });
 
-test('Spotlight keyboard aim leaves full SIM, wire, serial and recorded show state unchanged', async ({ page }) => {
+async function expectMonitorAxes(page, id, [pan, tilt]) {
+  const start = await patchStart(page, id);
+  const drawer = page.getByRole('complementary', { name: 'DMX monitor', exact: true });
+  await button(page, 'DMX monitor').press('Enter');
+  await drawer.getByLabel('Extended DMX universe').selectOption('3');
+  await drawer.getByTestId('dmx-monitor-mode-sim').press('Enter');
+  for (const [address, value] of [[start, pan], [start + 1, tilt]]) {
+    const slot = String(address).padStart(3, '0');
+    await button(drawer, ['1–128', '129–256', '257–384', '385–512'][Math.floor((address - 1) / 128)]).press('Enter');
+    const channel = drawer.locator(`[aria-label^="U3.${slot} · "]`);
+    await expect(channel).toHaveAttribute('aria-label', new RegExp(` · ${value}$`));
+  }
+  await button(drawer, 'Close DMX monitor').press('Enter');
+}
+
+test('Spotlight follows the moving cue, sweeps and releases through desk controls', async ({ page }) => {
   test.setTimeout(120_000);
+  await page.clock.install();
+  await openSpotlight(page);
+  const id = await page.evaluate(() => window.stageforgeProbe.patchOccupancy('resolved').units
+    .find(unit => unit.groupId === 'deep-house-beams').unitId);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+  await chooser(page).selectOption(id);
+  await slider(page, 'Tilt').press('Home');
+  await slider(page, 'Pan').press('Home');
+  const aimed = fixture(await sample(page, 8), id);
+  await button(desk(page).getByRole('group', { name: 'Scene buttons' }), 'Groove').press('Enter');
+  const next = await sample(page, 10);
+  const nextAim = fixture(next, id);
+  expect(next.cue).toBe('deep-house-groove');
+  expect(nextAim.lensOrigin.y).toBeGreaterThan(aimed.lensOrigin.y + 0.15);
+  expect(previewAxes(nextAim)).toEqual(previewAxes(aimed));
+  expect(previewAxes(nextAim)).not.toEqual(measureDmx(nextAim));
+
+  const sweep = button(controls(page), 'Sweep');
+  await sweep.press('Enter');
+  await expect(sweep).toHaveAttribute('aria-pressed', 'true');
+  await slider(page, 'Sweep speed').press('End');
+  await expect(slider(page, 'Sweep speed')).toHaveValue('100');
+  const swept = fixture(await sample(page, 3, 62), id);
+  expect(Math.abs(swept.panDeg - nextAim.panDeg)).toBeGreaterThan(0.07 * 180 / Math.PI);
+  await button(controls(page), 'Return to cue').press('Enter');
+  const current = fixture(await sample(page, 26, 1000 / 60), id);
+  expect(previewAxes(current)).toEqual(measureDmx(current));
+  await expect(button(controls(page), 'Return to cue')).toBeDisabled();
+});
+
+async function aimSpotlightWhileRecording(page) {
   await openSpotlight(page);
   await page.evaluate(() => window.stageforgeProbe.patchShowState({ movementMode: 'manual', manualPan: 0.16, manualTilt: 0.51 }));
   const baseline = await sample(page, 12);
   const id = await chooser(page).locator('option').nth(1).getAttribute('value');
+  const [pan, tilt] = measureDmx(fixture(baseline, id));
+  await expectMonitorAxes(page, id, [pan, tilt]);
   await desk(page).getByText('Spotlight', { exact: true }).press('Tab');
   await expect(chooser(page)).toBeFocused();
   await chooser(page).selectOption(id);
@@ -142,11 +191,16 @@ test('Spotlight keyboard aim leaves full SIM, wire, serial and recorded show sta
   expect(selected.tiltDeg).toBeCloseTo(-135, 3);
   expect(distance(selected.direction, fixture(baseline, id).direction)).toBeGreaterThan(0.1);
   expect(changed.buffers).toEqual(baseline.buffers);
-  expect(changed.buffers.simulated[3].some(Boolean)).toBe(true);
   expect(changed.cue).toBe(baseline.cue);
-  const [pan, tilt] = simulatedAxes(changed, await patchStart(page, id));
+  await expectMonitorAxes(page, id, [pan, tilt]);
   expect(measureDmx(selected)).toEqual([pan, tilt]);
   expect([pan, tilt]).not.toEqual([255, 0]);
+  return { baseline, changed, id, pan, tilt };
+}
+
+test('Spotlight keyboard aim leaves U3 SIM, wire and recorded show state unchanged', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { baseline, id, pan, tilt } = await aimSpotlightWhileRecording(page);
   await page.getByTestId('topbar-measure-toggle').press('Enter');
   await page.getByTestId('measure-fixture-select').selectOption(id);
   await expect(page.getByText('Preview pan / cue DMX', { exact: true })).toBeVisible();
@@ -193,6 +247,17 @@ test('Spotlight keyboard aim leaves full SIM, wire, serial and recorded show sta
   expect(restoredAim.cue).toBe(restored.cue);
   expect(restoredAim.audioTime).toBe(0);
   await expect(button(page, 'Play demo')).toBeVisible();
+});
+
+test('Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged', async ({ page }) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Full extended SIM and serial snapshots require development probes.');
+  test.setTimeout(120_000);
+  const { baseline, changed, id } = await aimSpotlightWhileRecording(page);
+  expect(changed.buffers.serial).toBeDefined();
+  expect(changed.buffers.simulated[3].some(Boolean)).toBe(true);
+  expect(changed.buffers.serial).toEqual(baseline.buffers.serial);
+  expect(changed.buffers.simulated).toEqual(baseline.buffers.simulated);
+  expect(measureDmx(fixture(changed, id))).toEqual(simulatedAxes(changed, await patchStart(page, id)));
 });
 
 test('Spotlight releases pointer capture and revokes selection during XR and Viewer replacement', async ({ page }) => {

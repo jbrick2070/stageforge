@@ -88,8 +88,7 @@ async function exportGlbParts(page) {
   return { bufferPayloads, byteLength: glb.byteLength, imagePayloads, json };
 }
 
-test('Sprint 23A: restrained bloom, accessibility policy, export parity, localized references and warmed budgets', async ({ page }) => {
-  test.setTimeout(300_000);
+async function openBloomDesktop(page) {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
@@ -123,6 +122,30 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
     p.stepAndReadLuminance(220);
   });
   await waitFrames(page, 8);
+}
+
+async function openBloomPhone(page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?probe');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
+  await openLegacyArena(page);
+  await playSynthDemo(page);
+  await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.evaluate(() => {
+    window.stageforgeProbe.patchShowState({
+      autoDirector: false, audioReactive: false, masterDimmer: 1, bloomStrength: 0.38,
+      primaryColor: '#00d9ff', accentColor: '#ff2d86', beamIntensity: 0.82, washIntensity: 0.72,
+      blinderLevel: 0, strobeRate: 0, movementMode: 'manual', manualPan: 0, manualTilt: 0.42,
+      led: { enabled: true, brightness: 0.72, visualMode: 'custom', customMediaUrl: null, customMediaType: null, speed: 0 },
+      laser: { enabled: false, intensity: 0, strobe: 0 },
+    });
+  });
+}
+
+test('Sprint 23A: restrained bloom, accessibility policy, export parity, localized references', async ({ page }, testInfo) => {
+  test.setTimeout(300_000);
+  await openBloomDesktop(page);
 
   const visual = await page.evaluate(async () => {
     const p = window.stageforgeProbe;
@@ -184,7 +207,7 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
     expect(on.stage.chroma).toBeGreaterThanOrEqual(off.stage.chroma * 0.88);
   }
 
-  // Opt-in reference refresh: three compact, fixed-camera before/after panels. The normal gate is read-only.
+  // Opt-in reference capture: three compact, fixed-camera before/after panels. The normal gate is read-only.
   if (process.env.STAGEFORGE_UPDATE_LOOK_REFS === '1') {
     const references = await page.evaluate(async () => {
       const p = window.stageforgeProbe;
@@ -224,7 +247,7 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
       }
       return out;
     });
-    const dir = join(process.cwd(), 'docs', 'looks');
+    const dir = testInfo.outputPath('looks');
     await mkdir(dir, { recursive: true });
     for (const reference of references) {
       await writeFile(
@@ -278,48 +301,7 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   expect(glbOn.imagePayloads).toEqual(glbOffBefore.imagePayloads);
   expect(glbOffAfter.imagePayloads).toEqual(glbOffBefore.imagePayloads);
 
-  const measurePairs = async (pairs, warmupFrames, sampleFrames) => {
-    const out = [];
-    for (let i = 0; i < pairs; i++) {
-      // Counterbalance which setting runs first as the renderer and CPU warm up.
-      for (const enabled of i % 2 === 0 ? [false, true] : [true, false]) {
-        await page.evaluate((lookOutput) => window.stageforgeProbe.setRenderSettings({
-          lookOutput,
-          trueColour: false,
-          reducedEffects: false,
-          bloom: 'auto',
-          aa: 'auto',
-        }), enabled);
-        await waitFrames(page, 3);
-        const report = await page.evaluate(
-          ({ warmupFrames: warm, sampleFrames: samples }) =>
-            window.stageforgeProbe.measureFrames({ warmupFrames: warm, sampleFrames: samples, gpu: true }),
-          { warmupFrames, sampleFrames },
-        );
-        out.push({ enabled, report, probe: await page.evaluate(() => window.stageforgeProbe.graphicsProbe()) });
-      }
-    }
-    return out;
-  };
-  const median = (values) => {
-    const sorted = [...values].sort((a, b) => a - b);
-    return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
-  };
-  const pairedDeltas = (samples) => samples
-    .filter((_, i) => i % 2 === 0)
-    .map((first, i) => {
-      const second = samples[i * 2 + 1];
-      const delta = first.report.cpuTotalMs.p50 - second.report.cpuTotalMs.p50;
-      return first.enabled ? delta : -delta;
-    });
-
-  const desktopPairs = await measurePairs(3, 12, 36);
-  const desktopOff = desktopPairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const desktopOn = desktopPairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const desktopDelta = Number(median(pairedDeltas(desktopPairs)).toFixed(3));
-  const desktopOffProbe = desktopPairs.find((x) => !x.enabled).probe;
-  const desktopOnProbe = desktopPairs.find((x) => x.enabled).probe;
-  expect(desktopDelta).toBeLessThanOrEqual(0.10);
+  const [{ probe: desktopOffProbe }, { probe: desktopOnProbe }] = await measurePairs(page, 1, 0, 0);
   expect(desktopOnProbe.stats.calls).toBe(desktopOffProbe.stats.calls);
   expect(desktopOnProbe.stats.textures).toBe(desktopOffProbe.stats.textures);
   expect(desktopOnProbe.stats.geometries).toBe(desktopOffProbe.stats.geometries);
@@ -350,33 +332,87 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().lookOutput.reducedReason)).toBe('reduced-motion');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.reload();
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
-  await openLegacyArena(page);
-  await playSynthDemo(page);
-  await page.getByRole('button', { name: /Arena Rock/ }).first().click();
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await openBloomPhone(page);
+  const [{ probe: phoneOffProbe }, { probe: phoneOnProbe }] = await measurePairs(page, 1, 0, 0);
+  expect(phoneOnProbe.lookOutput.reducedReason).toBe('low-tier');
+  expect(phoneOnProbe.bloomScale).toBe(0.5);
+  expect(phoneOnProbe.stats.calls).toBe(phoneOffProbe.stats.calls);
+  expect(phoneOnProbe.resources.lookOutputExtraGpuBytes).toBe(0);
+  expect(phoneOnProbe.resources.renderTargetBytesEstimate).toBeLessThan(phoneOffProbe.resources.renderTargetBytesEstimate);
+
+  await page.getByTestId('display-settings-toggle').click();
+  await expect(page.getByTestId('display-settings-panel')).toBeVisible();
+  await expect(page.getByTestId('look-accessibility-status')).toContainText('automatically for this low-tier device');
+  const panelBox = await page.getByTestId('display-settings-panel').boundingBox();
+  expect(panelBox.x).toBeGreaterThanOrEqual(0);
+  expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
+});
+
+const measurePairs = async (page, pairs, warmupFrames, sampleFrames) => {
+  const out = [];
+  for (let i = 0; i < pairs; i++) {
+    // Counterbalance which setting runs first as the renderer and CPU warm up.
+    for (const enabled of i % 2 === 0 ? [false, true] : [true, false]) {
+      await page.evaluate((lookOutput) => window.stageforgeProbe.setRenderSettings({
+        lookOutput,
+        trueColour: false,
+        reducedEffects: false,
+        bloom: 'auto',
+        aa: 'auto',
+      }), enabled);
+      await waitFrames(page, 3);
+      const report = sampleFrames ? await page.evaluate(
+        ({ warmupFrames: warm, sampleFrames: samples }) =>
+          window.stageforgeProbe.measureFrames({ warmupFrames: warm, sampleFrames: samples, gpu: true }),
+        { warmupFrames, sampleFrames },
+      ) : undefined;
+      out.push({ enabled, report, probe: await page.evaluate(() => window.stageforgeProbe.graphicsProbe()) });
+    }
+  }
+  return out;
+};
+const median = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
+};
+const pairedDeltas = (samples) => samples
+  .filter((_, i) => i % 2 === 0)
+  .map((first, i) => {
+    const second = samples[i * 2 + 1];
+    const delta = first.report.cpuTotalMs.p50 - second.report.cpuTotalMs.p50;
+    return first.enabled ? delta : -delta;
+  });
+
+test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf', async ({ page }) => {
+  test.setTimeout(300_000);
+  await openBloomDesktop(page);
   await page.evaluate(() => {
-    window.stageforgeProbe.patchShowState({
-      autoDirector: false, audioReactive: false, masterDimmer: 1, bloomStrength: 0.38,
-      primaryColor: '#00d9ff', accentColor: '#ff2d86', beamIntensity: 0.82, washIntensity: 0.72,
-      blinderLevel: 0, strobeRate: 0, movementMode: 'manual', manualPan: 0, manualTilt: 0.42,
-      led: { enabled: true, brightness: 0.72, visualMode: 'custom', customMediaUrl: null, customMediaType: null, speed: 0 },
-      laser: { enabled: false, intensity: 0, strobe: 0 },
+    const p = window.stageforgeProbe;
+    p.patchShowState({
+      autoDirector: false, audioReactive: false, primaryColor: '#00d9ff', accentColor: '#ff2d86',
+      colorSplitMode: 'solid',
+      beamIntensity: 0.82, washIntensity: 0.72, blinderLevel: 0, strobeRate: 0,
+      movementMode: 'manual', manualPan: 0, manualTilt: 0.42,
     });
   });
+  await waitFrames(page, 4);
+  const desktopPairs = await measurePairs(page, 3, 12, 36);
+  const desktopOff = desktopPairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
+  const desktopOn = desktopPairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
+  const desktopDelta = Number(median(pairedDeltas(desktopPairs)).toFixed(3));
+  const desktopOffProbe = desktopPairs.find((x) => !x.enabled).probe;
+  expect(desktopDelta).toBeLessThanOrEqual(0.10);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await openBloomPhone(page);
   // Warm both bloom sizes before recording the counterbalanced phone samples.
-  await measurePairs(1, 20, 12);
-  const phonePairs = await measurePairs(4, 20, 90);
+  await measurePairs(page, 1, 20, 12);
+  const phonePairs = await measurePairs(page, 4, 20, 90);
   const phoneOff = phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
   const phoneOn = phonePairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
   const phoneDeltas = pairedDeltas(phonePairs);
   const phoneDelta = Number(median(phoneDeltas).toFixed(3));
   const phoneOffProbe = phonePairs.find((x) => !x.enabled).probe;
-  const phoneOnProbe = phonePairs.find((x) => x.enabled).probe;
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   console.log('[SPRINT23A_BUDGET]', JSON.stringify({
     desktop: {
@@ -401,20 +437,6 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
     },
   }));
   expect(phoneDelta).toBeLessThanOrEqual(0.20);
-  expect(phoneOnProbe.lookOutput.reducedReason).toBe('low-tier');
-  expect(phoneOnProbe.bloomScale).toBe(0.5);
-  expect(phoneOnProbe.stats.calls).toBe(phoneOffProbe.stats.calls);
-  expect(phoneOnProbe.resources.lookOutputExtraGpuBytes).toBe(0);
-  expect(phoneOnProbe.resources.renderTargetBytesEstimate).toBeLessThan(phoneOffProbe.resources.renderTargetBytesEstimate);
-
-  // The last counterbalanced sample has Look Output disabled.
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ lookOutput: true }));
-  await page.getByTestId('display-settings-toggle').click();
-  await expect(page.getByTestId('display-settings-panel')).toBeVisible();
-  await expect(page.getByTestId('look-accessibility-status')).toContainText('automatically for this low-tier device');
-  const panelBox = await page.getByTestId('display-settings-panel').boundingBox();
-  expect(panelBox.x).toBeGreaterThanOrEqual(0);
-  expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
 });
 
 test('Sprint 23A: controlled intermediate colour bars decode video once on main and secondary walls while stills stay unchanged', async ({ page }) => {

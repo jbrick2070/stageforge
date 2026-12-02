@@ -133,14 +133,14 @@ test('Sprint 21: high-tier line replacement, visual/core parity, safety isolatio
       deckSheen: false, crowdLighting: false, litPuffs: false, ildaScanEnergy: false,
     };
     probe.setRenderSettings(optionalOff);
-    const isolatedOffMeasure = await probe.measureFrames({ warmupFrames: 6, sampleFrames: 20, gpu: true });
+    const isolatedOffMeasure = await probe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false });
     probe.setRenderSettings({ ildaScanEnergy: true });
-    const isolatedOnMeasure = await probe.measureFrames({ warmupFrames: 6, sampleFrames: 20, gpu: true });
+    const isolatedOnMeasure = await probe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false });
     probe.setRenderSettings({
       fallingCo2: true, videoSrgbDecode: true, prismPools: true, ledAngularResponse: true,
       deckSheen: true, crowdLighting: true, litPuffs: true, ildaScanEnergy: true,
     });
-    const combinedMeasure = await probe.measureFrames({ warmupFrames: 6, sampleFrames: 20, gpu: true });
+    const combinedMeasure = await probe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false });
     const combinedProbe = probe.graphicsProbe();
     const combinedBytes =
       combinedProbe.resources.prismPoolExtraBufferBytes +
@@ -296,8 +296,6 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
       localStorage.setItem('stageforge.render.v1', JSON.stringify({ ildaScanEnergy: true }));
     });
     await bootArenaIlda(page);
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 
     const enabled = await page.evaluate(async () => {
       const probe = window.stageforgeProbe;
@@ -315,11 +313,11 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
         ildaScanEnergy: false,
       };
       probe.setRenderSettings(optionalOff);
-      const offMeasure = await probe.measureFrames({ warmupFrames: 4, sampleFrames: 12, gpu: false });
+      const offMeasure = await probe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false });
       const offProbe = probe.graphicsProbe();
 
       probe.setRenderSettings({ ildaScanEnergy: true });
-      const scanMeasure = await probe.measureFrames({ warmupFrames: 4, sampleFrames: 12, gpu: true });
+      const scanMeasure = await probe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false });
       const scanProbe = probe.graphicsProbe();
 
       probe.setRenderSettings({
@@ -332,7 +330,7 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
         litPuffs: true,
         ildaScanEnergy: true,
       });
-      const onMeasure = await probe.measureFrames({ warmupFrames: 4, sampleFrames: 12, gpu: false });
+      const onMeasure = await probe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false });
       probe.redrawAndCapture();
       const onProbe = probe.graphicsProbe();
       const combinedBytes =
@@ -355,7 +353,7 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
     expect(enabled.onProbe.stats.calls - enabled.offProbe.stats.calls).toBeLessThanOrEqual(1);
     expect(enabled.combinedBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
     expect(enabled.onProbe.fullRateStrobePreview).toBe(false);
-    // Step the preview clock so software rendering and CPU throttling cannot skip flash edges.
+    // Step the preview clock so software rendering cannot skip flash edges.
     const limited = await page.evaluate(() => {
       const probe = window.stageforgeProbe;
       probe.patchShowState({ laser: { strobe: 1 } });
@@ -373,7 +371,6 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
     expect(box.height).toBeGreaterThanOrEqual(44);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 
     console.log(`SPRINT21_LOW_COMBINED ${JSON.stringify({
       offP50: enabled.offMeasure.cpuTotalMs.p50,

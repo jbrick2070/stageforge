@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../support/browser-source-test.mjs';
 
 // Engine-level checks run on a bare page, after one click so the browser allows audio.
 async function barePage(page) {

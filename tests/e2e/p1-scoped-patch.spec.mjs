@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser-source-test.mjs';
 import { readFile } from 'node:fs/promises';
 
 const template = JSON.parse(await readFile(new URL('../../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'));
@@ -78,16 +78,7 @@ test('P1 Patch view and both Measure paths distinguish scoped fixtures and valid
   ]);
   await drawer.getByRole('button', { name: 'Close DMX monitor' }).click();
 
-  const duplicateKeys = [];
-  page.on('console', (message) => {
-    if (/two children with the same key/i.test(message.text())) duplicateKeys.push(message.text());
-  });
-  await page.getByRole('button', { name: 'Design stage', exact: true }).click();
-  const designer = page.getByRole('dialog', { name: 'Stage designer' });
-  await expect(designer.getByTestId('plan-fixture-symbols').locator('.sf-plan-fixture')).toHaveCount(4);
-  await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(designer).toBeHidden();
-  expect(duplicateKeys).toEqual([]);
+  await checkPlanSymbols(page);
 
   // Replacing the native layout clears installed fixtures and keeps the authored occupancy visible.
   show.stage = { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [], layout: { replace: true } };
@@ -96,37 +87,66 @@ test('P1 Patch view and both Measure paths distinguish scoped fixtures and valid
   expect(await page.evaluate(() => window.stageforgeProbe.patchOccupancy().units.length)).toBe(4);
 });
 
-test('P1 valid scoped ETC heads sustain independent preview and delivered RGB governor history', async ({ page }) => {
+async function checkPlanSymbols(page) {
+  await page.getByRole('button', { name: 'Design stage', exact: true }).click();
+  const designer = page.getByRole('dialog', { name: 'Stage designer' });
+  await expect(designer.getByTestId('plan-fixture-symbols').locator('.sf-plan-fixture')).toHaveCount(4);
+  await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(designer).toBeHidden();
+}
+
+test('P1 scoped fixture symbols do not emit duplicate React key diagnostics', async ({ page }) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'React emits duplicate-key diagnostics only in development.');
+  const duplicateKeys = [];
+  page.on('console', message => {
+    if (/two children with the same key/i.test(message.text())) duplicateKeys.push(message.text());
+  });
+  await page.goto('/?probe');
+  await openShow(page, rehearsal());
+  await checkPlanSymbols(page);
+  expect(duplicateKeys).toEqual([]);
+});
+
+async function readGovernorFrames(page) {
   const time = new Date('2026-01-01T00:00:00Z');
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(time.getTime() + 1000));
   await page.goto('/?probe');
   await openShow(page, rehearsal());
-  const frames = await page.evaluate(() => {
+  return page.evaluate(() => {
     const p = window.stageforgeProbe;
     p.setCameraPose([0, 4, 12], [0, 2, 0]);
     for (let i = 0; i < 3; i++) p.stepAndReadLuminance(200);
     return Array.from({ length: 12 }, () => {
       p.stepAndReadLuminance(16);
       const physical = p.physicalDmxSnapshot();
-      const serial = p.serialDmxSnapshot();
+      const serial = p.serialDmxSnapshot?.();
       const sim = p.dmxSnapshot();
       return {
         colors: p.beamAxes().slice(0, 2).map(({ rgb }) => rgb),
         physical: [physical.u1.slice(100, 103), physical.u2.slice(40, 43)],
-        serial: [serial.u1.slice(100, 103), serial.u2.slice(40, 43)],
+        serial: serial && [serial.u1.slice(100, 103), serial.u2.slice(40, 43)],
         simulated: [sim.u1[102], sim.u2[42]],
         validFloor: sim.u2[489],
         invalidFloor: sim.u2.slice(503),
       };
     });
   });
-  for (const frame of frames) {
+}
+
+test('P1 valid scoped ETC heads sustain independent preview and delivered RGB governor history', async ({ page }) => {
+  for (const frame of await readGovernorFrames(page)) {
     expect(frame.colors).toEqual(['ff0000', '00ffff']);
     expect(frame.physical).toEqual([[153, 0, 0], [0, 153, 153]]);
-    expect(frame.serial).toEqual(frame.physical);
     expect(frame.simulated).toEqual([153, 153]);
     expect(frame.validFloor).toBeGreaterThan(0);
     expect(frame.invalidFloor).toEqual(Array(9).fill(0));
+  }
+});
+
+test('P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers', async ({ page }) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
+  for (const frame of await readGovernorFrames(page)) {
+    expect(frame.serial).toEqual(frame.physical);
   }
 });

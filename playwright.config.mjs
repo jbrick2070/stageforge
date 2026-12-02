@@ -10,6 +10,7 @@ export default defineConfig({
   testDir: 'tests/e2e',
   timeout: 60_000,
   fullyParallel: false,
+  globalSetup: production ? './tests/support/browser-source-setup.mjs' : undefined,
   reporter: [['list']],
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,

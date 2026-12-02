@@ -1,5 +1,5 @@
 // Venue presets load as complete rooms, and a first-time user's edits to one survive a reload.
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser-source-test.mjs';
 
 const KEY = 'stageforge.design.v1';
 const saved = (page) => page.evaluate((k) => {

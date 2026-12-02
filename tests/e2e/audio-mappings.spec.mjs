@@ -222,7 +222,8 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
   }
 });
 
-test('live microphone FFT source drives audio mappings periodically from fake audio capture stream', async ({ baseURL }) => {
+// Real capture pulses must be observed by the render loop as they arrive.
+test('live microphone FFT source drives audio mappings periodically from fake audio capture stream @serial-perf', async ({ baseURL }) => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-mic-e2e-'));
   const wavPath = path.join(tmpDir, 'mic-pulse-1hz.wav').replace(/\\/g, '/');
   // Give the render loop time to sample both halves of each pulse under software rendering.
@@ -230,7 +231,9 @@ test('live microphone FFT source drives audio mappings periodically from fake au
   await writeFile(wavPath, buildPulsedTestWav(12, periodSec, 0.5));
 
   const browser = await chromium.launch({
+    channel: 'chrome',
     args: [
+      ...(process.env.PW_HARDWARE === '1' ? [] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']),
       '--use-fake-device-for-media-stream',
       '--use-fake-ui-for-media-stream',
       `--use-file-for-fake-audio-capture=${wavPath}`,
@@ -361,8 +364,7 @@ test('frozen-frame pixel parity: no mappings and disabled mappings match bit-for
   await page.clock.resume();
 });
 
-test('phone-like 4x CPU throttle performance: 16 active audio mappings stay within budget vs 0 mappings on Arena Rock', async ({ page }) => {
-  test.setTimeout(120_000);
+async function openArenaAudioMappings(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
@@ -381,12 +383,36 @@ test('phone-like 4x CPU throttle performance: 16 active audio mappings stay with
   await expect(page.getByText('Grid analysing…', { exact: true })).toBeHidden({ timeout: 15_000 });
   await audioToggle.click();
 
-  const cdp = await page.context().newCDPSession(page);
-  const setThrottle = (rate) => cdp.send('Emulation.setCPUThrottlingRate', { rate });
   const expectMappings = (count) => expect.poll(() => page.evaluate(() => {
     const { active, entries } = window.stageforgeProbe.audioModulation();
     return { active, count: entries.filter((entry) => entry.enabled).length };
   })).toEqual({ active: count > 0, count });
+  await audioToggle.click();
+  for (let round = 0; round < 4; round++) {
+    await page.getByRole('button', { name: /\+ Kick → wash dimmer/ }).click();
+    await page.getByRole('button', { name: /\+ Hats → beam strobe/ }).click();
+    await page.getByRole('button', { name: /\+ Bass → LED wall/ }).click();
+    await page.getByRole('button', { name: /\+ Energy → beam zoom/ }).click();
+  }
+  await expectMappings(16);
+  await audioToggle.click();
+  const audioMap = await page.evaluate(() => window.stageforgeProbe.audioMap());
+  return { audioToggle, expectMappings, audioMap };
+
+}
+
+test('phone-like Arena Rock adds 16 audio mappings and switches to manual control', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { audioMap } = await openArenaAudioMappings(page);
+  expect(audioMap.mappings).toHaveLength(16);
+  await expect(page.getByRole('button', { name: 'Auto-LD', exact: true })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('phone-like 4x CPU throttle with 16 audio mappings vs 0 on Arena Rock @serial-perf', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { audioToggle, expectMappings, audioMap } = await openArenaAudioMappings(page);
+  const cdp = await page.context().newCDPSession(page);
+  const setThrottle = (rate) => cdp.send('Emulation.setCPUThrottlingRate', { rate });
   const measureFrames = async () => {
     await expect(audioToggle).toHaveAttribute('aria-expanded', 'false');
     await setThrottle(4);
@@ -401,19 +427,6 @@ test('phone-like 4x CPU throttle performance: 16 active audio mappings stay with
       await setThrottle(1);
     }
   };
-
-  await audioToggle.click();
-  for (let round = 0; round < 4; round++) {
-    await page.getByRole('button', { name: /\+ Kick → wash dimmer/ }).click();
-    await page.getByRole('button', { name: /\+ Hats → beam strobe/ }).click();
-    await page.getByRole('button', { name: /\+ Bass → LED wall/ }).click();
-    await page.getByRole('button', { name: /\+ Energy → beam zoom/ }).click();
-  }
-  await expectMappings(16);
-  await audioToggle.click();
-  await expect(page.getByRole('button', { name: 'Auto-LD', exact: true })).toHaveAttribute('aria-pressed', 'false');
-  const audioMap = await page.evaluate(() => window.stageforgeProbe.audioMap());
-  expect(audioMap.mappings).toHaveLength(16);
 
   // Adding a mapping takes manual control of the desk. Measure both configurations
   // after that transition, in both orders, with the same look and collapsed controls.

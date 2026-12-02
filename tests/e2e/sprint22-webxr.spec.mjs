@@ -1,7 +1,7 @@
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser-source-test.mjs';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
 async function boot(page, options = {}) {

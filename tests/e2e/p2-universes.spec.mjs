@@ -35,19 +35,20 @@ function legacyShow() {
   return show;
 }
 
-test('P2 opens and saves three equal addresses, monitors extended SIM and clears it immediately on blackout', async ({ page }) => {
+async function checkExtendedShow(page, devBuffers) {
   await page.goto('/?probe');
   const show = p2Rehearsal();
   await openShow(page, show);
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.simulatedDmxSnapshot()[3]?.[2])).toBeGreaterThan(5);
+  if (devBuffers) await expect.poll(() => page.evaluate(() => window.stageforgeProbe.simulatedDmxSnapshot()[3]?.[2])).toBeGreaterThan(5);
   const readBuffers = () => page.evaluate(() => {
     const p = window.stageforgeProbe;
-    return { legacy: p.dmxSnapshot(), extended: p.simulatedDmxSnapshot(), physical: p.physicalDmxSnapshot() };
+    return { legacy: p.dmxSnapshot(), extended: p.simulatedDmxSnapshot?.(), physical: p.physicalDmxSnapshot(), seq: p.controlLoopHealth().seq };
   });
+  await expect.poll(async () => (await readBuffers()).physical.u2.slice(0, 3).some(Boolean)).toBe(true);
   const initial = await readBuffers();
-  expect(initial.extended[3][22]).toBeGreaterThan(5);
-  expect(initial.extended[3][100]).toBeGreaterThan(5);
-  expect(initial.extended[16][511]).toBeGreaterThan(5);
+  if (devBuffers) expect(initial.extended[3][22]).toBeGreaterThan(5);
+  if (devBuffers) expect(initial.extended[3][100]).toBeGreaterThan(5);
+  if (devBuffers) expect(initial.extended[16][511]).toBeGreaterThan(5);
   expect(initial.physical.u2.slice(0, 3).some(Boolean)).toBe(true);
 
   await button(page, 'DMX monitor').press('Enter');
@@ -69,26 +70,34 @@ test('P2 opens and saves three equal addresses, monitors extended SIM and clears
     document.body.focus();
     document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
     const p = window.stageforgeProbe;
-    return { u1: p.dmxSnapshot().u1, extended: p.simulatedDmxSnapshot() };
+    return { u1: p.dmxSnapshot().u1, physicalU2: p.physicalDmxSnapshot().u2, extended: p.simulatedDmxSnapshot?.() };
   });
   expect(immediate.u1.some(Boolean)).toBe(false);
-  expect(immediate.extended[3].some(Boolean)).toBe(false);
-  expect(immediate.extended[16].some(Boolean)).toBe(false);
+  expect(immediate.physicalU2.some(Boolean)).toBe(false);
+  if (devBuffers) expect(immediate.extended[3].some(Boolean)).toBe(false);
+  if (devBuffers) expect(immediate.extended[16].some(Boolean)).toBe(false);
   const heldTick = await page.evaluate(() => {
     const p = window.stageforgeProbe;
     p.stepAndReadLuminance(16);
-    return [p.dmxSnapshot().u1, p.simulatedDmxSnapshot()[3]].map(bytes => bytes.slice(0, 3).map(Boolean));
+    return [p.dmxSnapshot().u1, p.simulatedDmxSnapshot?.()[3]].filter(Boolean).map(bytes => bytes.slice(0, 3).map(Boolean));
   });
-  expect(heldTick).toEqual([[true, true, false], [true, true, false]]);
+  expect(heldTick).toEqual(devBuffers ? [[true, true, false], [true, true, false]] : [[true, true, false]]);
   await page.keyboard.press('Space');
-  await expect.poll(async () => (await readBuffers()).extended[3][2]).toBeGreaterThan(5);
+  await expect.poll(async () => (await readBuffers()).physical.u2.slice(0, 3)).toEqual(initial.physical.u2.slice(0, 3));
+  if (devBuffers) await expect.poll(async () => (await readBuffers()).extended[3][2]).toBeGreaterThan(5);
 
   const conflicting = structuredClone(show);
   conflicting.rig.trussPods[0].fixtures.push({ ...show.rig.trussPods[0].fixtures[2], id: 'conflict', count: 1 });
   await openShow(page, conflicting);
-  await expect.poll(async () => (await readBuffers()).extended[3][22]).toBeGreaterThan(5);
-  const afterConflict = await readBuffers();
-  expect(afterConflict.extended[3].slice(0, 20).some(Boolean)).toBe(false);
+  // Import can finish before the next animation frame repopulates output.
+  let afterConflict = await readBuffers();
+  const importedSeq = afterConflict.seq;
+  await expect.poll(async () => {
+    afterConflict = await readBuffers();
+    return afterConflict.seq;
+  }).toBeGreaterThan(importedSeq);
+  if (devBuffers) expect(afterConflict.extended[3][22]).toBeGreaterThan(5);
+  if (devBuffers) expect(afterConflict.extended[3].slice(0, 20).some(Boolean)).toBe(false);
   expect(afterConflict.legacy.u2.slice(0, 3)).toEqual(initial.legacy.u2.slice(0, 3));
   expect(afterConflict.physical.u2.slice(0, 3)).toEqual(initial.physical.u2.slice(0, 3));
 
@@ -103,8 +112,17 @@ test('P2 opens and saves three equal addresses, monitors extended SIM and clears
   const storageBeforeViewer = await savedRaw(page);
   await openShow(page, exported, true);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.viewerMode())).toBe(true);
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.simulatedDmxSnapshot()[3]?.[2])).toBeGreaterThan(5);
+  if (devBuffers) await expect.poll(() => page.evaluate(() => window.stageforgeProbe.simulatedDmxSnapshot()[3]?.[2])).toBeGreaterThan(5);
   expect(await savedRaw(page)).toBe(storageBeforeViewer);
+}
+
+test('P2 opens and saves three equal addresses, monitors the patch and preserves physical U2', async ({ page }) => {
+  await checkExtendedShow(page, false);
+});
+
+test('P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import', async ({ page }) => {
+  test.skip(process.env.PW_PRODUCTION === '1', 'Immediate extended SIM buffer snapshots require the development probe.');
+  await checkExtendedShow(page, true);
 });
 
 test('P2 applies Stage Designer edits from a v15 show and a saved design without changing the extended patch', async ({ page }) => {

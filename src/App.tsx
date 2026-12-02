@@ -3670,6 +3670,8 @@ export const App: React.FC = () => {
   const openVerifiedViewerPayload = async (source: File | string | Uint8Array, request: number, startEpoch: number) => {
     // Parse and verify purely in memory before entering viewer mode or touching the desk.
     const parsed = await parseViewerSource(source);
+    // Have the viewer controls ready when the editor unmounts.
+    await PitchViewer.preload();
     if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current) return;
 
     if (!viewerModeRef.current) {
