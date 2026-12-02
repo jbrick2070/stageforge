@@ -677,6 +677,13 @@ test('loader chooses resident atlases by crowd rank even when fetches finish in 
   assert.equal(errors.mock.callCount(), 0);
 });
 
+async function waitUntil(condition, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition() && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
 test('crowd downloads assigned far assets and waits for the camera to approach before fetching near', async t => {
   const controller = new DetailedHumans(() => {}, () => {}, () => {});
   const requested = [];
@@ -699,7 +706,7 @@ test('crowd downloads assigned far assets and waits for the camera to approach b
   });
   controller.setVenue(new THREE.Group(), [{ ...person(id, 0, 3), phase: 0, rotY: 0 }], 0, clearance);
   controller.setPolicy(true, null);
-  await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => controller.diagnostics().manifest === 'ready');
   controller.evaluate(0, new THREE.Vector3(0, 1, 25));
   assert.deepEqual(requested, [far.file]);
   controller.evaluate(250, new THREE.Vector3(0, 1, 3));
@@ -738,20 +745,20 @@ test('a completed far batch renders during concurrent and later near downloads',
     if (url.endsWith(validFar.file)) return new Response(bytes);
     return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   });
-  const tick = () => new Promise(resolve => setImmediate(resolve));
   const group = new THREE.Group();
   const camera = new THREE.Vector3(0, 1, 3);
   for (const initialZ of [3, 25]) {
     controller.setVenue(group, [{ ...person('standing', 0, 3), phase: 0, rotY: 0 }], 0, clearance);
     controller.setPolicy(true, null);
-    await tick();
+    await waitUntil(() => controller.diagnostics().manifest === 'ready');
     controller.evaluate(0, new THREE.Vector3(0, 1, initialZ));
-    for (let i = 0; i < 100 && controller.planningAtlases.far; i++) await tick();
+    await waitUntil(() => !controller.planningAtlases.far);
     assert.ok(controller.versions.get(validFar.id).pending);
-    for (let i = 1; i <= 100 && !controller.diagnostics().promoted; i++) {
-      controller.evaluate(i * 250, camera);
-      await tick();
-    }
+    let step = 1;
+    await waitUntil(() => {
+      controller.evaluate(step++ * 250, camera);
+      return controller.diagnostics().promoted > 0;
+    });
     assert.equal(controller.diagnostics().versions[near.id], 'loading');
     assert.equal(controller.diagnostics().versions[validFar.id], 'ready');
     assert.equal(controller.diagnostics().promoted, 1);
@@ -774,12 +781,11 @@ test('a crowded manifest without assigned variants does not defer an affordable 
   t.after(() => { controller.clearVenue(); delete globalThis.window; delete globalThis.createImageBitmap; });
   t.mock.method(globalThis, 'fetch', async url => new Response(url.endsWith('manifest.json')
     ? JSON.stringify({ variants: [validFar, near, ...unused] }) : bytes));
-  const tick = () => new Promise(resolve => setImmediate(resolve));
   controller.setVenue(new THREE.Group(), [{ ...person(id, 0, 3), phase: 0, rotY: 0 }], 0, clearance);
   controller.setPolicy(true, null);
-  await tick();
+  await waitUntil(() => controller.diagnostics().manifest === 'ready');
   controller.evaluate(0, new THREE.Vector3(0, 1, 25));
-  for (let i = 0; i < 100 && controller.diagnostics().versions[validFar.id] === 'loading'; i++) await tick();
+  await waitUntil(() => controller.diagnostics().versions[validFar.id] !== 'loading');
   assert.equal(controller.diagnostics().versions[validFar.id], 'ready');
 });
 
