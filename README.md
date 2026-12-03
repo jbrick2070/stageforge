@@ -48,7 +48,7 @@ Open **Files** next to **Design stage**. Choose the format for the next person w
 
 Use **Show cues → Edit cue list** to name and order your cues. **Add current look** captures the live desk. Set **Follow after** to advance automatically after a cue, or leave it empty to wait for **GO**. **Hold follow** cancels a pending advance.
 
-The desk shows the current cue and the next one. Changing a look marks the current cue **Modified** and keeps its place. **GO** and Xbox D-pad right advance from there. A timed follow keeps counting through a manual edit. After the final cue, **Next** shows the first cue with a **Wrap** indicator. Removing cues in the editor moves forward and offers **Undo remove**.
+The desk shows the current cue and the next one. Changing a look marks the current cue **Modified** and keeps its place. **GO** and controller D-pad right advance from there. A timed follow keeps counting through a manual edit. After the final cue, **Next** shows the first cue with a **Wrap** indicator. Removing cues in the editor moves forward and offers **Undo remove**.
 
 Choose **Record take**, perform the show, then **Stop recording**. **Replay take** starts its recorded action sequence at zero. **Files → Recorded actions** shows what changed at each timestamp. **Save show JSON** writes the complete project. StageForge records desk and transport changes, including momentary effects, camera selections, music, and the main LED wall. The recording uses stage lighting parameters rather than a sampled DMX packet stream.
 
@@ -77,7 +77,7 @@ The plan format, fixture attachment rules and rendering flow are described in [S
 
 Signal Tower opens dark and silent. Press **Play demo** to start the bundled 122 BPM recording. The first two bars stay dark, then amber backlights reveal the stage and the broadcast screens come online. At the first drop, six motorized trusses change trim above the stepped deck and ten screens.
 
-To explore before playing, select a camera, tap a cue or open **Motors & FX**. **Manual Hoists** lets you move each pod independently. Open **APC40 performance** for the on-screen desk and MIDI connection, or **Controller** for Xbox bindings.
+To explore before playing, select a camera, tap a cue or open **Motors & FX**. **Manual Hoists** lets you move each pod independently. Open **APC40 performance** for the on-screen desk and MIDI connection, or **Controller** for game controller bindings.
 
 1. Press **Play demo** to start the recording. **Pause** holds your place, and **Play track** resumes it. Open **Audio** for the section controls, your own tracks, microphone input, or **Play synth demo**. The built-in 64-bar synth also plays when the recording is unavailable. At its default 128 BPM the synth opening stays dark for two bars, followed by amber backlights, beams and washes. **Replay demo** restarts that synth opening.
 2. To start from the opening again, choose **Restart demo track** or **Restart synth demo** in **Audio**. Select a pad in **Show cues** for an immediate lighting change. To save a look for this session, choose **Store cue** and then a destination pad.
@@ -95,20 +95,21 @@ To explore before playing, select a camera, tap a cue or open **Motors & FX**. *
 | H | Toggle cinema mode |
 | M | Toggle live measurements & safety zones |
 
-## Xbox controller
+## Game controller
 
-Connect a standard-mapped Xbox controller by USB or Bluetooth, focus the show, and press a button to connect. Open **Controller** on the stage for its connection status and bindings. If the browser asks for an audio gesture, click **Play demo** once.
+StageForge works with standard-mapped Xbox, PlayStation and Switch Pro controllers over USB or Bluetooth. On iPhone and iPad, pair your controller in Settings → Bluetooth. With the show open, press any button to connect. Open **Controller** on the stage for its connection status and bindings. If the browser asks for an audio gesture, click **Play demo** once.
 
-| Controller | Action |
-| --- | --- |
-| A | Play, pause, resume or replay |
-| D-pad left / right | Previous / next cue |
-| D-pad up / down | Raise / lower the master by 5 percentage points |
-| LB / RB | Previous / next camera |
-| Right stick | Orbit the camera |
-| B / X / Y | Hold blinders / laser hit / CO₂ |
-| LT / RT | Hold smoke / strobe |
-| View / Menu | Toggle Auto-LD / cinema mode |
+| Xbox | PlayStation | Switch | Action |
+| --- | --- | --- | --- |
+| A | ✕ | B | Play, pause, resume or replay |
+| D-pad left / right | D-pad left / right | D-pad left / right | Previous / next cue |
+| D-pad up / down | D-pad up / down | D-pad up / down | Raise / lower the master by 5 percentage points |
+| LB / RB | L1 / R1 | L / R | Previous / next camera |
+| Right stick | Right stick | Right stick | Orbit the camera |
+| B / X / Y | ○ / □ / △ | A / Y / X | Hold blinders / laser hit / CO₂ |
+| LT / RT | L2 / R2 | ZL / ZR | Hold smoke / strobe |
+| L3 | L3 | L-stick press | Hold to toggle Beat sync |
+| View / Menu | Create or Share / Options | − / + | Toggle Auto-LD / cinema mode |
 
 ## Contributing
 

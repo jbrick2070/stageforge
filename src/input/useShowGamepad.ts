@@ -17,23 +17,40 @@ type Handlers = {
   hold: (effect: keyof BumpState, down: boolean) => void;
   orbit: (horizontal: number, vertical: number) => void;
 };
-type ControllerStatus = 'waiting' | 'connected' | 'unsupported';
+export type ControllerFamily = 'Xbox' | 'PlayStation' | 'Switch';
+export type ControllerConnection =
+  | { status: 'waiting' | 'unsupported'; family?: undefined }
+  | { status: 'connected'; family: ControllerFamily };
+
+function controllerFamily(id: string): ControllerFamily {
+  // Chromium labels the vendor, while Firefox can prefix the ID with vendor and product.
+  const vendor = id.match(/\bvendor:\s*([\da-f]+)\b|^([\da-f]{3,4})-[\da-f]{1,4}-/i);
+  const vendorId = Number.parseInt(vendor?.[1] ?? vendor?.[2] ?? '', 16);
+  if (vendorId === 0x045e || /xbox/i.test(id)) return 'Xbox';
+  if (vendorId === 0x054c || /dualsense|dualshock|playstation/i.test(id)) return 'PlayStation';
+  if (vendorId === 0x057e || /nintendo|\b(?:joy-con|pro controller)\b/i.test(id)) return 'Switch';
+  if (/(?:^|\bsony\b.*\b)wireless controller(?:\s+extended gamepad|\s+\(standard gamepad\))?$/i.test(id)) return 'PlayStation';
+  return 'Xbox';
+}
 
 export function useShowGamepad(handlers: Handlers) {
   const latest = useRef(handlers);
   latest.current = handlers;
-  const [status, setStatus] = useState<ControllerStatus>('waiting');
+  const [connection, setConnection] = useState<ControllerConnection>({ status: 'waiting' });
   useEffect(() => {
     if (!navigator.getGamepads) {
-      setStatus('unsupported');
+      setConnection({ status: 'unsupported' });
       return;
     }
     let frame = 0;
-    let lastStatus: ControllerStatus = 'waiting';
-    const report = (next: ControllerStatus) => {
-      if (next !== lastStatus) {
-        lastStatus = next;
-        setStatus(next);
+    let status: ControllerConnection['status'] = 'waiting';
+    let padIndex: number | undefined;
+    let padId: string | undefined;
+    const report = (next: 'waiting' | 'unsupported') => {
+      if (next !== status) {
+        status = next;
+        padIndex = padId = undefined;
+        setConnection({ status: next });
       }
     };
     let current = '';
@@ -65,11 +82,17 @@ export function useShowGamepad(handlers: Handlers) {
         return;
       }
       const pad = pads.find(p => p?.connected && p.mapping === 'standard');
+      if (!pad) report('waiting');
+      else if (pad.index !== padIndex || pad.id !== padId) {
+        padIndex = pad.index;
+        padId = pad.id;
+        status = 'connected';
+        setConnection({ status, family: controllerFamily(pad.id) });
+      }
       const editable = document.activeElement?.matches('textarea, input:not([type=button]):not([type=range]), [contenteditable=true]');
       const ready = latest.current.enabled && activeWindow && !document.hidden && !editable;
       if (!pad || !ready) {
         if (current) reset();
-        report(pad ? 'connected' : 'waiting');
       } else {
         const identity = pad.index + '/' + pad.id;
         const buttons = pad.buttons.map((button, index) => button.pressed ||
@@ -77,7 +100,6 @@ export function useShowGamepad(handlers: Handlers) {
         if (current !== identity) {
           reset();
           current = identity;
-          report('connected');
         } else {
           for (const [i, action] of taps) if (buttons[i] && !previous[i]) latest.current.command(action);
           if (buttons[AUDIO_REACTIVE_BUTTON]) {
@@ -115,7 +137,10 @@ export function useShowGamepad(handlers: Handlers) {
     const focus = () => { activeWindow = true; };
     const visibility = () => { if (document.hidden) reset(); };
     const disconnect = (event: GamepadEvent) => {
-      if (current === event.gamepad.index + '/' + event.gamepad.id) { reset(); report('waiting'); }
+      if (padIndex === event.gamepad.index && padId === event.gamepad.id) {
+        reset();
+        report('waiting');
+      }
     };
     window.addEventListener('blur', blur);
     window.addEventListener('focus', focus);
@@ -131,5 +156,5 @@ export function useShowGamepad(handlers: Handlers) {
       reset();
     };
   }, []);
-  return status;
+  return connection;
 }
