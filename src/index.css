@@ -227,11 +227,12 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
     width: min(232px, calc(100vw - 152px));
   }
   .apc-bar .apc-link > [role="status"] { grid-column: 1 / -1; }
-  .stage-workstation[data-cinema="false"]:has(.apc-bar .apc-link:is([data-link="apc-lost"], [data-link="controller-lost"])) .demo-progress {
-    bottom: 76px;
+  .stage-workstation:has(.apc-bar .apc-link:is([data-link="apc-lost"], [data-link="controller-lost"])) .stage-show-hud {
+    --progress-bottom: 76px;
   }
   .apc-toggle.transport-btn { padding-inline: 7px; }
   .apc-toggle-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Phones: the game controller guide shows only its icon until a pad connects. */
   .controller-guide summary[data-connected=false] > span { display: none; }
 }
 .apc-desk .apc-layout-toggle, .apc-stop-hardware { display: none; }
@@ -465,12 +466,12 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   background: #24272c; color: #e8ecef; font-size: 12px; cursor: pointer;
 }
 .live-camera-select option { background: #202226; }
-.stage-show-hud { position: relative; grid-area: stage; z-index: 12; pointer-events: none; min-width: 0; min-height: 0; }
+.stage-show-hud { --progress-bottom: 48px; --progress-width: 238px; position: relative; grid-area: stage; z-index: 12; pointer-events: none; min-width: 0; min-height: 0; }
 .stage-workstation[data-demo-blackout="true"] .stage-show-hud { visibility: hidden; }
 .demo-progress, .controller-guide summary, .controller-card { background: #101418eb; color: #f2f4f4; border: 1px solid #41484c; border-radius: 5px; }
-.demo-progress { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; width: min(238px, 61%); padding: 8px 11px; font-size: 12px; }
+.demo-progress { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; width: min(var(--progress-width), 61%); padding: 8px 11px; font-size: 12px; }
 /* In desk mode, leave a row below the progress card for the controller chips. */
-.stage-workstation[data-cinema="false"] .demo-progress { bottom: 48px; }
+.stage-workstation[data-cinema="false"] .demo-progress { bottom: var(--progress-bottom); }
 .demo-progress > div { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
 .demo-progress span { color: #b4c1c2; font: 10px monospace; }
 .demo-progress progress { display: block; width: 100%; height: 3px; margin-top: 6px; border: none; accent-color: #99edd8; background: #343e40; }
@@ -485,6 +486,33 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .controller-card p { color: #b9c8c7; margin: 3px 0 10px; }
 .controller-card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; }
 .controller-card dt { font: 11px monospace; color: #99edd8; } .controller-card dd { margin: 0; }
+.controller-names { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.controller-names select { background: #24272c; color: inherit; border: 1px solid #41484c; border-radius: 4px; padding: 3px 6px; }
+@media (max-width: 640px), (max-width: 820px) and (pointer: coarse), (max-height: 500px) and (pointer: coarse) {
+  .stage-show-hud:has(.controller-guide[open]) { z-index: 28; }
+  /* Position the card within the stage and leave room for two lines of progress text. */
+  .controller-guide[open] {
+    --guide-bottom: var(--progress-bottom);
+    inset: 0; pointer-events: none;
+  }
+  .stage-show-hud:has(> .demo-progress) > .controller-guide[open] {
+    --guide-bottom: calc(var(--progress-bottom) + 4.5rem);
+  }
+  .controller-guide[open] summary { position: absolute; bottom: 10px; right: 10px; pointer-events: auto; }
+  .controller-guide[open] .controller-card {
+    right: 10px; bottom: var(--guide-bottom); max-width: calc(100% - 20px);
+    max-height: min(290px, calc(100% - var(--guide-bottom) - 4px)); pointer-events: auto;
+  }
+}
+/* Short, wide phone stages have room beside the centered progress card. */
+@media (min-width: 600px) and (max-width: 640px) and (orientation: landscape),
+       (min-width: 600px) and (max-width: 820px) and (pointer: coarse) and (orientation: landscape),
+       (min-width: 600px) and (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  .stage-show-hud:has(> .demo-progress) > .controller-guide[open] { --guide-bottom: 42px; }
+  .stage-show-hud:has(> .demo-progress) .controller-guide[open] .controller-card {
+    max-width: calc((100% - var(--progress-width)) / 2 - 16px);
+  }
+}
 .stage-workstation[data-cinema="true"] { grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr); }
 .stage-transport, .stage-dock, .cinema-tools, .audio-popover { --mint: #99edd8; --line: #34383e; --muted: #a4a9b1; }
 .stage-transport {

@@ -42,8 +42,8 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('status', { name: 'Controller connection' })).toBeHidden();
     await expect(button(page, 'Connect now')).toBeHidden();
 
-    // The Xbox controller guide keeps its icon and drops its label while nothing is connected.
-    const guide = page.getByLabel('Xbox controller guide', { exact: true });
+    // The game controller guide keeps its icon and drops its label while nothing is connected.
+    const guide = page.getByLabel('Game controller guide', { exact: true });
     await expect(guide).toBeVisible();
     expect(await visuallyGone(guide.locator('span'))).toBe(true);
 
@@ -82,7 +82,7 @@ test.describe('on a phone', () => {
     await button(page, 'Connect now').click();
     await expect(page.locator('.apc-desk .apc-link')).toHaveAttribute('data-link', 'controller');
     await button(page, 'Hide desk').click();
-    const guide = page.getByLabel('Xbox controller guide', { exact: true });
+    const guide = page.getByLabel('Game controller guide', { exact: true });
     await expect(guide).toHaveAttribute('data-connected', 'true');
     await expect(guide.getByText('Controller', { exact: true })).toBeVisible();
     await button(page, 'Play demo').click();
@@ -132,7 +132,7 @@ test.describe('on a landscape phone wider than 820px', () => {
   test('controller chips stay compact and clear of demo progress', async ({ page }) => {
     await open(page);
     const toggle = button(page, 'Show desk');
-    const guide = page.getByLabel('Xbox controller guide', { exact: true });
+    const guide = page.getByLabel('Game controller guide', { exact: true });
     expect(await visuallyGone(toggle.locator('.apc-toggle-label'))).toBe(true);
     expect(await visuallyGone(guide.locator('span'))).toBe(true);
     await expect(page.locator('.apc-bar .apc-link[data-link="off"]')).toBeHidden();
