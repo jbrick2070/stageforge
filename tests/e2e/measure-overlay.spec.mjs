@@ -363,7 +363,7 @@ test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale
   expect(errors).toEqual([]);
 });
 
-test('phone 390x844 TopBar fits without horizontal overflow and shows pre-flight status indicator (M6 regression)', async ({
+test('narrow desktop 390x844 TopBar fits without horizontal overflow and shows pre-flight status indicator (M6 regression)', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });

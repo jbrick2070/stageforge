@@ -1,5 +1,5 @@
 import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/signalTower';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
 import type { DetailedHumanDisplay } from './engine/detailedHumans';
@@ -154,6 +154,8 @@ const PitchViewer = deferredComponent(() => import('./components/PitchViewer').t
 const MvrImportReportDialog = deferredComponent(() => import('./components/MvrImportReport').then((m) => m.MvrImportReport));
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
 const StageDesigner = deferredComponent(() => import('./components/StageDesigner').then((m) => m.StageDesigner));
+const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
+
 const RigBuilderDrawer = deferredComponent(() => import('./components/RigBuilderDrawer').then((m) => m.RigBuilderDrawer));
 const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitorDrawer').then((m) => m.DmxMonitorDrawer));
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
@@ -797,6 +799,7 @@ export const App: React.FC = () => {
   };
   activeCameraRef.current = activeCamera;
   const [rigDrawerOpen, setRigDrawerOpen] = useState(false);
+  const [rigSheetStatus, setRigSheetStatus] = useState<HTMLDivElement | null>(null);
   const [dmxDrawerOpen, setDmxDrawerOpen] = useState(false);
   const [dmxInputView, setDmxInputView] = useState(false);
   const [showControlOpen, setShowControlOpen] = useState(false);
@@ -957,9 +960,15 @@ export const App: React.FC = () => {
   const replayMusicClock = useRef(0);
   const pendingDesign = useRef<PendingLocalDesign | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
-  const [cinemaMode, setCinemaMode] = useState(() =>
-    window.matchMedia('(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)').matches
-  );
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE_LAYOUT).matches);
+  useEffect(() => {
+    const query = window.matchMedia(PHONE_LAYOUT);
+    const updatePhone = () => setPhone(query.matches);
+    query.addEventListener('change', updatePhone);
+    updatePhone();
+    return () => query.removeEventListener('change', updatePhone);
+  }, []);
+  const [cinemaMode, setCinemaMode] = useState(phone);
   useEffect(() => {
     if (!dmxDrawerOpen || cinemaMode) setDmxInputView(false);
   }, [dmxDrawerOpen, cinemaMode]);
@@ -5102,9 +5111,43 @@ export const App: React.FC = () => {
     camera: handleCamera,
   };
 
+  const showApc = capabilities.controllers && !cinemaMode && apcRig.recognized;
+  const apcDeskOpen = showApc && apcOpen && apcPanel;
+
+  const outputBadge = (
+    <LiveDmxBadge
+      banner={liveDmx.banner}
+      busy={liveDmx.busy}
+      hasCatalogFixtures={hasCatalogFixtures(rig)}
+      hasSimulationOnly={summarizePhysicalDrive(rig).hasSimulationOnly}
+      preflightLabel={preflightReport?.badgeLabel}
+      preflightStatus={preflightReport?.overallStatus}
+      liveViolationMessage={liveSafetyViolation}
+      onOpenPreflight={() => {
+        if (rigSheetStatus) setRigDrawerOpen(false);
+        setCinemaMode(false);
+        setPreflightOpen(true);
+      }}
+      onStop={() => {
+        clearAllBumps();
+        void liveDmx.disable();
+      }}
+      onDismissNotice={liveDmx.dismissStoppedNotice}
+      onOpenOutput={() => {
+        if (rigSheetStatus) setRigDrawerOpen(false);
+        setCinemaMode(false);
+        setDmxDrawerOpen(true);
+      }}
+    />
+  );
+  const toastStatus = toast && (
+    <div role="status" aria-live="polite" className="stage-top-center z-[39] glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg pointer-events-none">
+      {toast.message}
+    </div>
+  );
   return (
     <CapabilitiesProvider value={capabilities}>
-    <main data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
+    <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
       {/* Full-Viewport HQ 3D WebGL2 Canvas */}
       <div ref={viewportRef} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing" />
       {!hasPreviewedRig && !viewerMode && !cinemaMode && isSignalTower(rig) &&
@@ -5112,7 +5155,7 @@ export const App: React.FC = () => {
           <p className="showcase-ready">Signal Tower is ready. Select <strong>Play demo</strong> to start.</p>
         )}
       <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
-      {capabilities.controllers && !cinemaMode && apcRig.recognized && <ApcPerformance open={apcOpen && apcPanel}
+      {showApc && <ApcPerformance open={apcDeskOpen} phone={phone}
         showName={isSignalTower(rig) ? 'Signal Tower' : 'Deep House'}
         look={showState} rig={apcRig} cues={cues} cueId={apcCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
         blackout={operatorBlackout}
@@ -5243,7 +5286,7 @@ export const App: React.FC = () => {
         }}
         onSelectCamera={handleCamera}
         onToggleRigDrawer={() => {
-          if (window.matchMedia('(max-width: 779px)').matches) {
+          if (phone || window.matchMedia('(max-width: 779px)').matches) {
             setDmxDrawerOpen(false);
             setShowControlOpen(false);
           }
@@ -5251,14 +5294,14 @@ export const App: React.FC = () => {
         }}
         onToggleDmxDrawer={() => {
           setShowControlOpen(false);
-          if (window.matchMedia('(max-width: 779px)').matches) {
+          if (phone || window.matchMedia('(max-width: 779px)').matches) {
             setRigDrawerOpen(false);
           }
           setDmxDrawerOpen((v) => !v);
         }}
         onToggleShowControl={() => {
           setDmxDrawerOpen(false);
-          if (window.matchMedia('(max-width: 779px)').matches) {
+          if (phone || window.matchMedia('(max-width: 779px)').matches) {
             setRigDrawerOpen(false);
           }
           setShowControlOpen((v) => !v);
@@ -5322,28 +5365,7 @@ export const App: React.FC = () => {
         onClose={() => setCueEditor(false)}/></ErrorBoundary>}
       {/* Always-visible safety badge whenever live DMX output is enabled or stopped on heartbeat loss (including cinema mode) */}
       <div className="stage-status-stack">
-        <LiveDmxBadge
-          banner={liveDmx.banner}
-          busy={liveDmx.busy}
-          hasCatalogFixtures={hasCatalogFixtures(rig)}
-          hasSimulationOnly={summarizePhysicalDrive(rig).hasSimulationOnly}
-          preflightLabel={preflightReport?.badgeLabel}
-          preflightStatus={preflightReport?.overallStatus}
-          liveViolationMessage={liveSafetyViolation}
-          onOpenPreflight={() => {
-            setCinemaMode(false);
-            setPreflightOpen(true);
-          }}
-          onStop={() => {
-            clearAllBumps();
-            void liveDmx.disable();
-          }}
-          onDismissNotice={liveDmx.dismissStoppedNotice}
-          onOpenOutput={() => {
-            setCinemaMode(false);
-            setDmxDrawerOpen(true);
-          }}
-        />
+        {!rigSheetStatus && outputBadge}
 
         {!cinemaMode && detailedHumanDisplay.warning && !detailedHumanDisplay.suppression && (
           <div role="status" data-testid="detailed-humans-warning" className="px-3 py-1 text-xs text-amber-200 bg-zinc-950">
@@ -5517,15 +5539,24 @@ export const App: React.FC = () => {
         <ErrorBoundary label="Rig Builder" onReset={() => setRigDrawerOpen(false)} {...recoveryExports}>
           <RigBuilderDrawer
             open={rigDrawerOpen}
+            phone={phone}
+            phoneStatusRef={setRigSheetStatus}
             rig={rig}
             stage={studioStage}
             shopStock={shopStock}
             onChangeShopStock={updateShopStock}
-            onOpenInventory={() => setCostModalOpen(true)}
+            onOpenInventory={() => {
+              if (phone) setRigDrawerOpen(false);
+              setCostModalOpen(true);
+            }}
             onOpen={previewRig}
             onClose={() => setRigDrawerOpen(false)}
-            onDesignStage={() => setDesignerRig(rig)}
+            onDesignStage={() => {
+              if (phone) setRigDrawerOpen(false);
+              setDesignerRig(rig);
+            }}
             onOpenSavedDesign={savedDesign.status === 'ready' ? () => {
+              if (phone) setRigDrawerOpen(false);
               const draft = savedDesign.record.current;
               setDesignerSavedDraft(draft);
               setDesignerRig(draft.rig);
@@ -5679,6 +5710,8 @@ export const App: React.FC = () => {
       {/* Bottom FOH DMX Console & Laser Visuals Deck */}
       {!cinemaMode && (
         <BottomConsole
+          phone={phone}
+          hidden={phone && apcDeskOpen}
           state={showState}
           bloomDisabledReason={effectiveLookOutput.bloomScaleCap === 0 ? 'True colour bypasses bloom.'
             : renderSettings.bloom === 'off' ? 'Bloom is off in Display settings.' : undefined}
@@ -5894,11 +5927,7 @@ export const App: React.FC = () => {
       </>
       )}
 
-      {toast && (
-        <div role="status" aria-live="polite" className="stage-top-center z-[39] glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg pointer-events-none">
-          {toast.message}
-        </div>
-      )}
+      {rigSheetStatus ? createPortal(<>{outputBadge}{toastStatus}</>, rigSheetStatus) : toastStatus}
 
       {effectiveBlackout && (!demoOpeningBlack || (!viewerMode && operatorBlackout)) && (
         <div role="alert" className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none px-5 py-2 rounded-xl bg-rose-950/80 border border-rose-500/70 font-mono-tech text-sm tracking-widest text-rose-200 shadow-[0_0_30px_rgba(244,63,94,0.45)]">

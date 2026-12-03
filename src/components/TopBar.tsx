@@ -9,6 +9,16 @@ import type { BeatGridStatus, LiveBpmStatus } from '../audio/tempoEngine';
 import type { ClockMode } from '../showControl/clockOwner';
 import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './DisplaySettingsPopover';
 
+// Popovers share the toolbar's bottom edge, even when its buttons wrap.
+export function fitTransportPopovers(header: HTMLElement | null) {
+  if (!header) return;
+  const measure = () => header.style.setProperty('--transport-height', `${header.offsetHeight}px`);
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(header, { box: 'border-box' });
+  return () => observer.disconnect();
+}
+
 export interface TempoControlProps {
   trackLocked: boolean;
   hasAudio: boolean;
@@ -171,7 +181,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       : null;
 
   return (
-    <header className="stage-transport">
+    <header ref={fitTransportPopovers} className="stage-transport">
       <div className="transport-brand">
         <Layers aria-hidden="true" />
         <div>
