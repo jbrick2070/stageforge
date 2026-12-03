@@ -478,7 +478,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                         <td data-label="Model" className="py-2 pr-3 text-white">
                           <span>
                             {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                            {u.modelName}
+                            {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                           </span>
                         </td>
                         <td data-label="DMX Mode" className="py-2 pr-3 text-zinc-300">
@@ -555,7 +555,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                         <td data-label="Model" className="py-2 pr-3 text-zinc-100">
                           <span>
                             {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                            {u.modelName}
+                            {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                           </span>
                         </td>
                         <td data-label="DMX" className="py-2 pr-3 font-mono-tech text-cyan-200 whitespace-nowrap">
@@ -637,7 +637,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                         <td data-label="Model" className="py-2 pr-3 text-zinc-100">
                           <span>
                             {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                            {u.modelName}
+                            {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                           </span>
                         </td>
                         <td data-label="DMX Range" className="py-2 pr-3 font-mono-tech text-cyan-200 whitespace-nowrap">

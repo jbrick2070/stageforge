@@ -59,7 +59,7 @@ import {
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, readSavedDesign, SAVED_DESIGN_KEY, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
-import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, referencedFiles, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { resolveCrowdLayout, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -3475,6 +3475,10 @@ export const App: React.FC = () => {
     if (replacing) advanceArtNetDocument();
     cancelDemoTrackLoad();
     stopLiveOutputBeforeStructuralChange('Rig or patch changed while live output was active — re-run pre-flight.');
+    if (mode === 'edit') {
+      const retained = pruneRemovedFixtureInterchange(interchangeRef.current, next);
+      interchangeRef.current = retireSupersededFixtureFocus(retained, rigRef.current, next);
+    }
     if (mode === 'document' || mode === 'preset') {
       flushDesign();
       localDesignMode.current = mode;
@@ -4115,9 +4119,9 @@ export const App: React.FC = () => {
       downloadStageFile(rig.name, 'glb', await engineRef.current.exportCurrentStageGlb());
     } else if (action === 'mvr') {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
-      const prev = interchangeRef.current;
+      const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
       const exported = exportMvrDocument(rig, nativeStage.current, version, prev, mvrResourcesRef.current);
-      // Persist emitted UUIDs while keeping any prior passthrough intact (never silently prune it on export).
+      // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
       interchangeRef.current = prev?.mvr?.passthrough
         ? { mvr: { ...exported.interchange.mvr, passthrough: prev.mvr.passthrough } }
         : exported.interchange;
@@ -5555,6 +5559,7 @@ export const App: React.FC = () => {
             phoneStatusRef={setRigSheetStatus}
             rig={rig}
             stage={studioStage}
+            legacyFixtureUuids={interchangeRef.current?.mvr?.uuids}
             shopStock={shopStock}
             onChangeShopStock={updateShopStock}
             onOpenInventory={() => {
@@ -5668,6 +5673,7 @@ export const App: React.FC = () => {
       {designerRig && (
         <ErrorBoundary label="Stage Designer" onReset={closeDesigner} {...recoveryExports}>
           <StageDesigner rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : studioStage}
+            legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing) => {
             if (!capabilitiesRef.current.edit) return;
             // A new blank design replaces the authored overlay and its wall cues, even if the user then

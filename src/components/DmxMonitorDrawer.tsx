@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { X, Radio } from 'lucide-react';
-import { buildDmxPatch, DMX_CHANNELS, type FixturePatchUnit } from '../data/dmxPatch';
+import { buildDmxPatch, DMX_CHANNELS, formatDmxLabel, unitPatchRanges } from '../data/dmxPatch';
 import { isLogicalDmxUniverse, isPhysicalDmxUniverse, LOGICAL_DMX_UNIVERSES, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { getCatalogEntry, getCatalogMode, hasCatalogFixtures, type LaserChannelRole } from '../data/equipmentCatalog';
 import { classifyPhysicalGroup } from '../dmx/physicalDmx';
@@ -83,17 +83,15 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
   const dmx = useLive(dmxStore);
 
   const patch = useMemo(() => (open ? buildDmxPatch(rig) : null), [open, rig.trussPods, rig.floorFx]);
-  const rows = useMemo(() => (patch ? patch.rows.filter(row => row.group.dmxUniverse === universe) : []), [patch, universe]);
-  const unitsByGroup = useMemo(() => {
-    const groups = new Map<string, FixturePatchUnit[]>();
-    for (const unit of patch?.units ?? []) {
-      if (unit.universe !== universe) continue;
-      const group = groups.get(unit.groupKey);
-      if (group) group.push(unit);
-      else groups.set(unit.groupKey, [unit]);
-    }
-    return groups;
-  }, [patch, universe]);
+  const rows = useMemo(() => (patch?.rows ?? []).flatMap(row => {
+    const units = row.units.filter(unit => unit.universe === universe);
+    if (!units.length) return [];
+    const ranges = unitPatchRanges(units);
+    const slots = patch?.claimed[universe];
+    const conflicts = row.conflicts.filter(channel => (slots?.[channel] ?? 0) > 1 &&
+      units.some(unit => unit.start <= channel && unit.end >= channel));
+    return [{ ...row, units, ranges, conflicts }];
+  }), [patch, universe]);
   const channelNames = useMemo(() => {
     if (!patch) return [];
     const names = Array.from({ length: 512 }, () => [] as string[]);
@@ -102,10 +100,9 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
       const resolvedMode = entry ? getCatalogMode(entry, row.group.dmxMode) : undefined;
       const modeLayout = resolvedMode?.layout;
       const isUnmappedLaser = Boolean(entry?.laser && resolvedMode && !resolvedMode.legacy && !modeLayout?.length);
-      const phys = classifyPhysicalGroup(row.group);
-      for (let address = Math.max(1, row.start); address <= Math.min(row.end, 512); address++) {
-        const index = Math.floor((address - row.start) / row.width);
-        const offset = (address - row.start) % row.width;
+      const phys = classifyPhysicalGroup({ ...row.group, dmxUniverse: universe });
+      for (const unit of row.units) for (let address = Math.max(1, unit.start); address <= Math.min(unit.end, 512); address++) {
+        const offset = address - unit.start;
         let channel: string;
         if (bufferMode === 'physical') {
           if (phys.status === 'simulation-only') {
@@ -122,15 +119,14 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
               ? 'Unmapped (safe 0)'
               : DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
         }
-        const unit = patch.unitFor(row.group, index, row.scope);
         const disabled = unit?.effectiveStart ? '' : ' · output disabled';
-        names[address - 1].push(`${row.group.modelName} #${index + 1} · ${channel}${disabled}`);
+        names[address - 1].push(`${unit.label ?? `${row.group.modelName} #${unit.ordinal + 1}`} · ${channel}${disabled}`);
       }
     }
     return names.map(parts => parts.join(' / ') || 'Unpatched');
   }, [bufferMode, patch, rows]);
   if (!open) return null;
-  const invalid = rows.some(row => row.conflicts.length > 0 || row.end > 512);
+  const invalid = rows.some(row => row.conflicts.length > 0 || row.units.some(unit => unit.overflow));
   const catalogPatched = hasCatalogFixtures(rig);
 
   const data = bufferMode === 'physical'
@@ -305,22 +301,22 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
           </div>
         ) : (
           <div className="space-y-1.5 font-mono-tech text-[10px]">
-            {rows.map(({ group, groupKey, location, width, start, end, conflicts }) => (
+            {rows.map(({ group, groupKey, location, width, ranges, units, conflicts }) => (
               <details key={groupKey} className="bg-black/45 border border-white/10 rounded px-2 py-1.5">
                 <summary className="cursor-pointer">
-                  <span className="font-semibold text-white">{group.modelName} ×{group.count}</span>
-                  <span className="ml-2 text-cyan-300">U{universe}.{String(start).padStart(3, '0')}–{String(end).padStart(3, '0')}</span>
+                  <span className="font-semibold text-white">{group.modelName} ×{units.length}</span>
+                  <span className="ml-2 text-cyan-300">{ranges.map(({ start, end }) => `${formatDmxLabel(universe, start)}–${String(end).padStart(3, '0')}`).join(', ')}</span>
                   <span className="block text-zinc-400">
                     {location} · {width} channels per fixture{group.dmxMode ? ` (${group.dmxMode})` : ''}
                   </span>
                   {conflicts.length > 0 && <span className="block text-amber-300">Overlapping channels {formatRanges(conflicts)}</span>}
-                  {end > 512 && <span className="block text-amber-300">Outside universe from channel {Math.max(513, start)}</span>}
+                  {units.some(unit => unit.overflow) && <span className="block text-amber-300">Fixture address exceeds this universe</span>}
                 </summary>
                 <ul className="pt-1 space-y-0.5" aria-label={`${group.modelName} patch units`}>
-                  {unitsByGroup.get(groupKey)?.map((unit) => (
+                  {units.map((unit) => (
                     <li key={unit.unitId} data-testid="dmx-patch-unit"
                       className={unit.effectiveStart ? 'text-zinc-300' : 'text-amber-300'}>
-                      #{unit.ordinal + 1} · U{unit.universe}.{String(unit.start).padStart(3, '0')}–{String(unit.end).padStart(3, '0')}
+                      {unit.label ? `${unit.label} · ` : ''}#{unit.ordinal + 1} · U{unit.universe}.{String(unit.start).padStart(3, '0')}–{String(unit.end).padStart(3, '0')}
                       {unit.conflict && ' · Conflict'}{unit.overflow && ' · Overflow'}
                       {unit.effectiveStart ? ' · Patch valid' : ' · Output disabled'}
                     </li>
@@ -332,7 +328,7 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
                     ` · ${DMX_CHANNELS[group.type].length + 1}${width > DMX_CHANNELS[group.type].length + 1 ? `–${width}` : ''} Reserved`}
                 </p>
                 {(() => {
-                  const phys = classifyPhysicalGroup(group);
+                  const phys = classifyPhysicalGroup({ ...group, dmxUniverse: universe });
                   if (phys.status === 'implemented') {
                     return (
                       <p className="pt-1 text-[9px] text-emerald-300/90">

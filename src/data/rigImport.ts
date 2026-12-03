@@ -8,6 +8,7 @@ import { requestedWallSize } from './stageEquipment';
 import { isStageProp } from './stageProps';
 import { MAX_PLATFORMS, MAX_PATH_POINTS, MAX_RIG_COORDINATE, MIN_TRUSS_SPAN, normalizeDesign } from './stageDesign';
 import { hasExtendedDmx, MAX_LOGICAL_DMX_UNIVERSE, MAX_RIG_FIXTURE_UNITS } from './dmxUniverses';
+import { FIXTURE_UUID_PATTERN } from './dmxPatch';
 import { hasFixtureUnitOverrides } from './fixturePlacement';
 
 export const MAX_RIG_JSON_BYTES = 32 * 1024 * 1024;
@@ -124,27 +125,42 @@ function checkOptics(item: Fields, path: string) {
   }
 }
 
-function checkUnitOverrides(group: Fields, path: string, allow: boolean) {
+const unitText = (max: number): Check => v => typeof v === 'string' && v.length <= max * 2 &&
+  [...v].length <= max && v.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(v);
+
+function checkUnitOverrides(group: Fields, path: string, level: number, maxUniverse: number, ids: Set<string>) {
   const entries = group.unitOverrides;
   if (entries === undefined) return;
   const field = path + '.unitOverrides';
-  if (!allow) throw new Error(`${field} requires a newer show or MVR format.`);
+  if (!level) throw new Error(`${field} requires a newer show or MVR format.`);
   if (!Array.isArray(entries) || !entries.length || entries.length > Number(group.count)) {
     throw new Error(`Invalid list at ${field}.`);
   }
   const seen = new Set<number>();
   entries.forEach((entry: unknown, i) => {
     const at = `${field}[${i}]`;
-    checkFields(entry, at, {
+    const fields = {
       index: integer(0, Number(group.count) - 1),
-      fixtureId: optional(v => typeof v === 'string' && v.length <= 512 &&
-        [...v].length <= 256 && v.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(v)),
-    });
+      fixtureId: optional(unitText(256)),
+      pose: optional(v => typeof v === 'object' && v !== null),
+      ...(level >= 2 ? {
+        unitId: optional(v => typeof v === 'string' && v.length === 36 && FIXTURE_UUID_PATTERN.test(v)),
+        label: optional(unitText(256)),
+        focusMarkId: optional(unitText(265)),
+        dmxUniverse: optional(integer(1, maxUniverse)),
+        dmxStartChannel: optional(integer(1, 512)),
+      } : {}),
+    };
+    checkFields(entry, at, fields);
+    if (typeof entry.unitId === 'string') {
+      const id = entry.unitId.toUpperCase();
+      if (ids.has(id)) throw new Error(`Duplicate fixture unit UUID at ${at}.unitId.`);
+      ids.add(id);
+    }
     const index = Number(entry.index);
     if (seen.has(index)) throw new Error(`Duplicate fixture unit index at ${at}.`);
     seen.add(index);
-    if (Object.keys(entry).some(key => !['index', 'fixtureId', 'pose'].includes(key)) ||
-        (entry.pose === undefined && entry.fixtureId === undefined)) {
+    if (Object.keys(entry).some(key => !Object.hasOwn(fields, key)) || Object.keys(entry).length < 2) {
       throw new Error(`Invalid fixture unit override at ${at}.`);
     }
     if (entry.pose !== undefined) {
@@ -156,8 +172,9 @@ function checkUnitOverrides(group: Fields, path: string, allow: boolean) {
   });
 }
 
-function checkRig(value: unknown, maxUniverse: number, allowUnitOverrides: boolean): asserts value is RigConfig {
+function checkRig(value: unknown, maxUniverse: number, unitOverrideLevel: number): asserts value is RigConfig {
   let fixtureCount = 0;
+  const unitIds = new Set<string>();
   const patchFields = { ...equipment, dmxUniverse: integer(1, maxUniverse) };
   checkFields(value, 'rig', {
     schemaVersion: optional((v) => v === 1),
@@ -252,7 +269,7 @@ function checkRig(value: unknown, maxUniverse: number, allowUnitOverrides: boole
       checkFields(fixture, fixturePath, { ...patchFields, type: catalogKey(FIXTURE_CATALOG) });
       checkCatalogMetadata(fixture, fixturePath);
       checkOptics(fixture, fixturePath);
-      checkUnitOverrides(fixture, fixturePath, allowUnitOverrides);
+      checkUnitOverrides(fixture, fixturePath, unitOverrideLevel, maxUniverse, unitIds);
       fixtureCount += Number(fixture.count);
     }, MAX_RIG_FIXTURE_UNITS);
   }, MAX_TRUSS_PODS);
@@ -266,7 +283,7 @@ function checkRig(value: unknown, maxUniverse: number, allowUnitOverrides: boole
     });
     checkCatalogMetadata(unit, path);
     checkOptics(unit, path);
-    checkUnitOverrides(unit, path, allowUnitOverrides);
+    checkUnitOverrides(unit, path, unitOverrideLevel, maxUniverse, unitIds);
     fixtureCount += Number(unit.count);
   }, MAX_RIG_FIXTURE_UNITS);
   if (fixtureCount > MAX_RIG_FIXTURE_UNITS)
@@ -308,7 +325,7 @@ function checkRig(value: unknown, maxUniverse: number, allowUnitOverrides: boole
   }
 }
 
-export function parseRigJson(source: string, maxUniverse: 2 | typeof MAX_LOGICAL_DMX_UNIVERSE = 2, allowUnitOverrides = false): RigConfig {
+export function parseRigJson(source: string, maxUniverse: 2 | typeof MAX_LOGICAL_DMX_UNIVERSE = 2, unitOverrideLevel = 0): RigConfig {
   const clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   if (clean.length > MAX_RIG_JSON_BYTES || new TextEncoder().encode(clean).length > MAX_RIG_JSON_BYTES) {
     throw new Error('This rig JSON file exceeds the 32 MiB limit.');
@@ -319,7 +336,7 @@ export function parseRigJson(source: string, maxUniverse: 2 | typeof MAX_LOGICAL
   } catch {
     throw new Error('Choose a valid JSON file.');
   }
-  checkRig(rig, maxUniverse, allowUnitOverrides);
+  checkRig(rig, maxUniverse, unitOverrideLevel);
   if (rig.ledWall.cabinets) Object.assign(rig.ledWall, requestedWallSize(rig.ledWall.cabinets));
   return rig.platforms !== undefined || rig.trussPods.some((pod) => pod.shape === 'path')
     ? normalizeDesign(rig)

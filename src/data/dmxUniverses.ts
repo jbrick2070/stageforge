@@ -11,9 +11,17 @@ export const isLogicalDmxUniverse = (value: unknown): value is LogicalDmxUnivers
   typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_LOGICAL_DMX_UNIVERSE;
 export const isPhysicalDmxUniverse = (value: unknown): value is PhysicalDmxUniverse => value === 1 || value === 2;
 
+type FixtureGroup = RigConfig['floorFx'][number] | RigConfig['trussPods'][number]['fixtures'][number];
+
+export function fixtureUsesExtendedDmx(group: FixtureGroup): boolean {
+  const extended = (universe: unknown) => isLogicalDmxUniverse(universe) && !isPhysicalDmxUniverse(universe);
+  const overrides = group.unitOverrides ?? [];
+  return overrides.some(unit => extended(unit.dmxUniverse)) ||
+    (extended(group.dmxUniverse) && overrides.filter(unit => isPhysicalDmxUniverse(unit.dmxUniverse)).length < group.count);
+}
+
 export function hasExtendedDmx(rig: RigConfig): boolean {
-  const extended = (fixture: { dmxUniverse: number }) => isLogicalDmxUniverse(fixture.dmxUniverse) && !isPhysicalDmxUniverse(fixture.dmxUniverse);
-  return rig.floorFx.some(extended) || rig.trussPods.some(pod => pod.fixtures.some(extended));
+  return rig.floorFx.some(fixtureUsesExtendedDmx) || rig.trussPods.some(pod => pod.fixtures.some(fixtureUsesExtendedDmx));
 }
 
 export function countRigFixtureUnits(rig: RigConfig): number {

@@ -72,7 +72,7 @@ import {
 import { crowdModel, crowdResourceAdmission, type CrowdResourceAdmission } from '../data/crowdModels';
 import { FixtureModelCache, type FixtureMotion } from './fixtureModels';
 import { detectRenderTier, maxPixelRatioForTier, type RenderTier } from './hardwareMaterials';
-import { FocusMark, PAN_LIMIT, TILT_LIMIT, aimAngles, aimTiltOnly, axisDmx, focusMarks, focusPoint, reachablePan } from './focusAim';
+import { FocusMark, PAN_LIMIT, TILT_LIMIT, aimAngles, aimTiltOnly, axisDmx, fixtureDefaultFocus, focusMarks, lookFocusPoint, reachablePan, type Vec3 } from './focusAim';
 import {
   aimSpotlightAxis, createSpotlightPose, pickSpotlightPoint, returnSpotlightToCue, stepSpotlightPose, sweepSpotlight,
   type SpotlightPickPoint, type SpotlightPose,
@@ -91,7 +91,7 @@ import {
   type PhysicalGroupClassification,
   type PhysicalUnitState,
 } from '../dmx/physicalDmx';
-import { fixtureUnitOverride, floorFixturePose, hungUnits, mountSlotIndex, resolvedPatchSnapshot } from '../data/fixturePlacement';
+import { floorFixturePose, hungFixtureMounts, resolvedPatchSnapshot } from '../data/fixturePlacement';
 import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { NativeStage } from '../data/showFile';
@@ -234,6 +234,7 @@ interface MovingFixtureInstance {
   podId: string | null;
   positionName: string;
   label: string;
+  defaultFocus: FocusMark | null;
   modelName: string;
   type: 'beam' | 'wash';
   opticalSetup: ReturnType<typeof resolveMovingFixtureOptics>;
@@ -4036,26 +4037,16 @@ export class StageEngine {
         hoists.push({ anchorLocal: anchor.clone(), chainMesh: hoist.chainMesh, root: hoist.root });
       }
 
-      // Interleave fixture families across the same bar and preserve their DMX order.
-      // Uses the same hungUnits + mountSlotIndex helpers as fixturePlacement (CAD and MVR exports).
       const movingOptics = new Map(pod.fixtures
         .filter((group) => group.type === 'beam' || group.type === 'wash')
         .map((group) => [group, resolveMovingFixtureOptics(group)] as const));
-      const hung = hungUnits(pod.fixtures);
       const scope = fixtureScope(pod.id);
-      hung.forEach(({ group: fg, index: i }, ordinal) => {
-        const slotIdx = mountSlotIndex(ordinal, hung.length, built.mountSlots.length);
-        const slot = built.mountSlots[slotIdx];
-        const authored = fixtureUnitOverride(fg, i)?.pose;
-        const position = authored ?? slot?.pos;
-        if (!position) return;
-        const yaw = authored?.yaw ?? slot.rotY;
-
+      hungFixtureMounts(pod, built.mountSlots).forEach(({ group: fg, index: i, position, yaw, authored }) => {
         const patchUnit = patch.unitFor(fg, i, scope)!;
         const { effectiveStart: start, width, universe, unitId, groupKey } = patchUnit;
         const buffer = this.simulatedDmxBuffer(universe);
         const physBuffer = this.physicalDmxBuffer(universe);
-        const physicalClass = classifyPhysicalGroup(fg);
+        const physicalClass = classifyPhysicalGroup({ ...fg, dmxUniverse: universe });
         if (fg.type === 'beam' || fg.type === 'wash') {
           const lateral = position.x * Math.cos(pod.rotationY) + position.z * Math.sin(pod.rotationY);
           const inst = this.createMovingFixture(
@@ -4077,14 +4068,15 @@ export class StageEngine {
               groupId: fg.id,
               podId: pod.id,
               positionName: pod.name,
-              label: `${pod.name} · ${fg.modelName} #${i + 1}`,
+              label: patchUnit.label ?? `${pod.name} · ${fg.modelName} #${i + 1}`,
+              focusMarkId: patchUnit.focusMarkId,
               modelName: fg.modelName,
             },
           );
           inst.root.position.copy(position);
           inst.root.rotation.y = yaw;
           inst.mountYaw = pod.rotationY + yaw;
-          podGroup.add(nameFixtureUnit(inst.root, fg, i, start));
+          podGroup.add(nameFixtureUnit(inst.root, fg, patchUnit));
           this.movingFixtures.push(inst);
         } else if (fg.type === 'laser') {
           const laser = this.createLaserProjector(
@@ -4099,10 +4091,10 @@ export class StageEngine {
           );
           const drop = (laser.root.userData.mountOffsetY as number | undefined) ?? 0.22;
           laser.root.position.set(position.x, position.y - drop, position.z);
-          laser.root.rotation.y = authored?.yaw ?? (pod.shape === 'circle' || pod.shape === 'path' ? -pod.rotationY : slot.rotY);
+          laser.root.rotation.y = yaw;
           if (authored) laser.root.translateZ(0.12);
           else laser.root.position.z += 0.12;
-          podGroup.add(nameFixtureUnit(laser.root, fg, i, start));
+          podGroup.add(nameFixtureUnit(laser.root, fg, patchUnit));
           this.laserUnits.push(laser);
         } else if (fg.type === 'strobe') {
           const st = this.createStrobeBar(globalStrobeIndex++, fg.catalogId);
@@ -4110,7 +4102,7 @@ export class StageEngine {
           st.mesh.position.copy(position);
           st.mesh.rotation.y = yaw;
           st.mesh.translateY(-drop).translateZ(0.24);
-          podGroup.add(nameFixtureUnit(st.mesh, fg, i, start));
+          podGroup.add(nameFixtureUnit(st.mesh, fg, patchUnit));
           this.strobes.push({ lensMat: st.lensMat, index: st.index, buffer, physBuffer, start, width, physicalClass });
         } else if (fg.type === 'blinder') {
           const bl = this.createBlinderBank(fg.catalogId);
@@ -4118,7 +4110,7 @@ export class StageEngine {
           bl.group.position.copy(position);
           bl.group.rotation.y = yaw;
           bl.group.translateY(-drop).translateZ(0.28);
-          podGroup.add(nameFixtureUnit(bl.group, fg, i, start));
+          podGroup.add(nameFixtureUnit(bl.group, fg, patchUnit));
           this.blinders.push({ lensMat: bl.lensMat, lenses: bl.lenses, binding: resolveBlinderPreviewBinding(fg, patchUnit),
             buffer, physBuffer, start, width, physicalClass });
         }
@@ -4144,8 +4136,9 @@ export class StageEngine {
       for (let i = 0; i < fx.count; i++) {
         const { x: px, y: py, z: pz, yaw } = floorFixturePose(rig, fx, i);
 
-        const { effectiveStart: start, width, universe, unitId, groupKey } = patch.unitFor(fx, i, FLOOR_FIXTURE_SCOPE)!;
-        const physicalClass = classifyPhysicalGroup(fx);
+        const patchUnit = patch.unitFor(fx, i, FLOOR_FIXTURE_SCOPE)!;
+        const { effectiveStart: start, width, universe, unitId, groupKey } = patchUnit;
+        const physicalClass = classifyPhysicalGroup({ ...fx, dmxUniverse: universe });
         if (start && (fx.type === 'co2' || fx.type === 'smoke' || fx.type === 'hazer')) {
           this.atmosphereDmx.push({
             type: fx.type,
@@ -4160,19 +4153,19 @@ export class StageEngine {
           const jet = this.createCo2JetUnit(fx.catalogId);
           jet.position.set(px, py, pz);
           jet.rotation.y = yaw;
-          this.rigGroup.add(nameFixtureUnit(jet, fx, i, start));
+          this.rigGroup.add(nameFixtureUnit(jet, fx, patchUnit));
           co2Emitters.push(new THREE.Vector3(px, py + 0.38, pz));
         } else if (fx.type === 'smoke') {
           const sm = this.createSmokeMachineUnit(fx.catalogId);
           sm.position.set(px, py, pz);
           sm.rotation.y = yaw;
-          this.rigGroup.add(nameFixtureUnit(sm, fx, i, start));
+          this.rigGroup.add(nameFixtureUnit(sm, fx, patchUnit));
           smokeEmitters.push(new THREE.Vector3(px, py + 0.32, pz));
         } else if (fx.type === 'hazer') {
           const hz = this.createHazerUnit(fx.catalogId);
           hz.position.set(px, py, pz);
           hz.rotation.y = yaw;
-          this.rigGroup.add(nameFixtureUnit(hz, fx, i, start));
+          this.rigGroup.add(nameFixtureUnit(hz, fx, patchUnit));
         } else if (fx.type === 'floor_laser') {
           const fl = this.createLaserProjector(
             laserProjectorKey(null, fx.id, i + 1), globalLaserIndex++,
@@ -4187,7 +4180,7 @@ export class StageEngine {
           const halfH = (fl.root.userData.bodyHeight as number | undefined ?? 0.28) / 2 + 0.02;
           fl.root.position.set(px, py + halfH, pz);
           fl.root.rotation.y = yaw;
-          this.rigGroup.add(nameFixtureUnit(fl.root, fx, i, start));
+          this.rigGroup.add(nameFixtureUnit(fl.root, fx, patchUnit));
           this.laserUnits.push(fl);
         } else if (fx.type === 'floor_beam') {
           const fb = this.createMovingFixture(
@@ -4209,19 +4202,21 @@ export class StageEngine {
               groupId: fx.id,
               podId: null,
               positionName: 'Stage floor',
-              label: `Floor · ${fx.modelName} #${i + 1}`,
+              label: patchUnit.label ?? `Floor · ${fx.modelName} #${i + 1}`,
+              focusMarkId: patchUnit.focusMarkId,
               modelName: fx.modelName,
             },
           );
           fb.root.position.set(px, py, pz);
           fb.root.rotation.y = yaw;
           fb.mountYaw = yaw;
-          this.rigGroup.add(nameFixtureUnit(fb.root, fx, i, start));
+          this.rigGroup.add(nameFixtureUnit(fb.root, fx, patchUnit));
           this.movingFixtures.push(fb);
         }
       }
     }
 
+    this.initializeFixtureFocus();
     this.reconcileBlinderPreview();
     this.assignOpeningGroups(rig.stageWidth);
     this.laserSpeedPhaseOffsets = new Array(this.laserUnits.length).fill(0);
@@ -4243,6 +4238,29 @@ export class StageEngine {
     }
     } finally {
       this.modelCache.endRebuild();
+    }
+  }
+
+  private fixtureFocusAngles(fixture: MovingFixtureInstance, focus: Vec3) {
+    const local = fixture.root.worldToLocal(this.focusLocal.set(focus.x, focus.y, focus.z));
+    return fixture.motion === 'tilt'
+      ? { pan: 0, tilt: aimTiltOnly(local, fixture.isFloor, fixture.pivotY) }
+      : aimAngles(local, fixture.isFloor, fixture.currentPan, fixture.currentTilt, fixture.pivotY);
+  }
+
+  private initializeFixtureFocus() {
+    const focusFor = (type: 'beam' | 'wash') => {
+      const look = headLook(this.currentState, type);
+      return look.focusMarkId ? lookFocusPoint(this.getFocusMarks(), look) : null;
+    };
+    const explicitFocus = { beam: focusFor('beam'), wash: focusFor('wash') };
+    // New mounts should already point at their focus when the rebuilt rig becomes visible.
+    for (const fixture of this.movingFixtures) {
+      const focus = explicitFocus[fixture.type] ?? fixture.defaultFocus;
+      if (!focus) continue;
+      const { pan, tilt } = this.fixtureFocusAngles(fixture, focus);
+      fixture.yoke.rotation.y = fixture.currentPan = reachablePan(pan, fixture.currentPan);
+      fixture.head.rotation.x = fixture.currentTilt = tilt;
     }
   }
 
@@ -4359,6 +4377,7 @@ export class StageEngine {
       podId: string | null;
       positionName: string;
       label: string;
+      focusMarkId?: string;
       modelName: string;
     },
   ): MovingFixtureInstance {
@@ -4482,6 +4501,7 @@ export class StageEngine {
       podId: meta?.podId ?? null,
       positionName: meta?.positionName ?? (isFloor ? 'Stage floor' : 'Truss'),
       label: meta?.label ?? `${type} #${index + 1}`,
+      defaultFocus: meta?.focusMarkId ? fixtureDefaultFocus(this.getFocusMarks(), meta.focusMarkId) : null,
       modelName: meta?.modelName ?? type,
       type,
       opticalSetup,
@@ -5438,8 +5458,7 @@ export class StageEngine {
     // 2. Update Moving Head Beams & Washes (Articulated Pan/Tilt + Volumetric Shaders)
     const opticsLook = (kind: 'beam' | 'wash') => {
       const look = headLook(s, kind);
-      const focus = look.movementMode === 'manual'
-        ? focusPoint(this.getFocusMarks(), look.focusMarkId, look.manualPan, look.manualTilt) : null;
+      const focus = look.focusMarkId ? lookFocusPoint(this.getFocusMarks(), look) : null;
       const gMod = mod.active ? (kind === 'beam' ? mod.beam : mod.wash) : null;
       const baseMoveSpd = 0.35 + look.movementSpeed * 3.1;
       const effSpeedNorm = gMod?.speedMapped ? gMod.speed : look.movementSpeed;
@@ -5515,9 +5534,10 @@ export class StageEngine {
     this.beamPools?.begin();
     for (const fx of this.movingFixtures) {
       const {
-        look, focus, moveSpd, phaseOffset, spread, effZoom, colorMix, previewColorMix, tiltOffset,
+        look, focus: explicitFocus, moveSpd, phaseOffset, spread, effZoom, colorMix, previewColorMix, tiltOffset,
         gMod, groupStrobeGate, composedBrightScale, previewGroupStrobeGate, groupDmxStrobe, primary, accent, previewPrimary, previewAccent,
       } = groups[fx.type];
+      const focus = explicitFocus ?? fx.defaultFocus;
       const i = fx.index;
       const count = Math.max(1, this.movingFixtures.length);
       const norm = i / count;
@@ -5527,14 +5547,7 @@ export class StageEngine {
       let targetTilt = 0.28;
 
       if (focus) {
-        const local = fx.root.worldToLocal(this.focusLocal.set(focus.x, focus.y, focus.z));
-        if (fx.motion === 'tilt') {
-          targetPan = 0;
-          targetTilt = aimTiltOnly(local, fx.isFloor, fx.pivotY);
-        } else {
-          // Both pan-tilt heads and manually focused PAR cans aim onto explicit focus marks.
-          ({ pan: targetPan, tilt: targetTilt } = aimAngles(local, fx.isFloor, fx.currentPan, fx.currentTilt, fx.pivotY));
-        }
+        ({ pan: targetPan, tilt: targetTilt } = this.fixtureFocusAngles(fx, focus));
       } else if (fx.motion === 'fixed') {
         if (look.movementMode === 'manual') {
           targetPan = look.manualPan * 1.45 - fx.mountYaw;

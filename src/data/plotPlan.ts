@@ -309,6 +309,7 @@ export interface PlotFixtureLabel {
 
 export interface PlotFixture {
   fixtureNumber: number;
+  fixtureLabel?: string;
   unitNumber: number;
   mountOrder: number;
   positionId: string;
@@ -990,8 +991,10 @@ export function buildPlotPlan(
     const isIssue = u.status !== 'ok';
     const primaryStr = isIssue ? `${u.fixtureNumber}!` : String(u.fixtureNumber);
 
+    const shortLabel = u.label ? [...u.label].slice(0, 24).join('') + ([...u.label].length > 24 ? '…' : '') : '';
+    const fullTitle = shortLabel ? `${primaryStr} ${shortLabel}` : primaryStr;
     const fullW =
-      Math.max(estimateTextWidthMm(primaryStr, 2.0, true), estimateTextWidthMm(u.dmxLabel, 1.45, false)) + 0.9;
+      Math.max(estimateTextWidthMm(fullTitle, 2.0, true), estimateTextWidthMm(u.dmxLabel, 1.45, false)) + 0.9;
     const fullH = 4.1;
     const numOnlyW = estimateTextWidthMm(primaryStr, 1.8, true) + 0.8;
     const numOnlyH = 2.4;
@@ -1020,7 +1023,7 @@ export function buildPlotPlan(
       const leader = withLeader ? leaderToBox(pageX, pageY, box) : undefined;
       chosen = {
         mode,
-        primaryText: primaryStr,
+        primaryText: mode === 'number-only' ? primaryStr : fullTitle,
         secondaryText: mode === 'number-only' ? null : u.dmxLabel,
         box,
         textX: box.x + box.w / 2,
@@ -1121,6 +1124,7 @@ export function buildPlotPlan(
 
     return {
       fixtureNumber: u.fixtureNumber,
+      fixtureLabel: u.label,
       unitNumber: u.unitNumber,
       mountOrder: u.mountOrder,
       positionId: u.positionId,

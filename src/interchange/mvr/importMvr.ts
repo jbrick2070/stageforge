@@ -2,6 +2,7 @@ import {
   MAX_PASSTHROUGH_BYTES,
   normalizeInterchange,
   parseInterchange,
+  parseDesignContent,
   type MvrFixtureSpec,
   type MvrPassthrough,
   type NativeStage,
@@ -39,6 +40,7 @@ import {
   PAYLOAD_FILE,
   PAYLOAD_PROVIDER,
   resolveUuid,
+  stageforgeUuid,
   UUID_CANONICAL,
   type ExportedFixtureNumbers,
   type MvrPayload,
@@ -125,7 +127,7 @@ interface Item {
   kind: Kind; node: XmlNode; uuid: string; name: string; matrix: MvrMatrix; parentTruss?: number; index: number;
   /** Its own matrix, or one it is nested in, is malformed or absurd, so its placement is unknown. */
   invalid: boolean;
-  /** Whether an ancestor was already captured intact for passthrough (prevents duplicate passthrough). */
+  /** Whether this node is already retained in a passthrough fragment. */
   capturedByAncestor: boolean;
 }
 
@@ -336,8 +338,8 @@ function collect(
     if (recorder && !capturedByAncestor && !hasImportedKind(groupChildren)) {
       // Preserve an entire GroupObject subtree that contains no StageForge-imported objects.
       const nodeToSave = groupInvalid ? group : withBakedMatrix(group, matrix, false);
-      recorder.push(recorder.sceneNodes, 'GroupObject', nodeToSave);
-      collect(groupChildren, matrix, out, parentTruss, depth + 1, groupInvalid, recorder, true);
+      const saved = recorder.push(recorder.sceneNodes, 'GroupObject', nodeToSave);
+      collect(groupChildren, matrix, out, parentTruss, depth + 1, groupInvalid, recorder, saved);
     } else {
       if (recorder && !capturedByAncestor) recorder.flattenedGroups++;
       collect(groupChildren, matrix, out, parentTruss, depth + 1, groupInvalid, recorder, capturedByAncestor);
@@ -353,8 +355,7 @@ function collect(
       let capturedHere = capturedByAncestor;
       if (recorder && !capturedByAncestor && itemInvalid) {
         // Invalid-matrix subtrees cannot be placed in StageForge, so capture them intact.
-        recorder.push(recorder.sceneNodes, kind, node);
-        capturedHere = true;
+        capturedHere = recorder.push(recorder.sceneNodes, kind, node);
       }
       out.push({ kind, node, uuid: normUuid(attr(node, 'uuid')), name: attr(node, 'name') ?? '', matrix, parentTruss, index, invalid: itemInvalid, capturedByAncestor: capturedHere });
       collect(itemChildList, matrix, out, kind === 'Truss' ? index : parentTruss, depth + 1, itemInvalid, recorder, capturedHere);
@@ -614,7 +615,7 @@ function restore(
   unsupportedResources: string[],
 ): MvrImport {
   const maxUniverse = payload.version >= 2 ? MAX_LOGICAL_DMX_UNIVERSE : 2;
-  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse, payload.version === 3);
+  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse, payload.version >= 3 ? payload.version - 2 : 0);
   const collector = createFindings();
   recordUnreadable(items, 'ignored', collector);
 
@@ -622,7 +623,8 @@ function restore(
   if (payload.interchange !== undefined) {
     try {
       interchange = normalizeInterchange(parseInterchange(payload.interchange));
-    } catch {
+    } catch (error) {
+      if (payload.version >= 4) throw error;
       collector.add('warn', 'payload-damaged', 'The interchange metadata in this MVR file was unreadable and was left out.', 1);
     }
   }
@@ -677,13 +679,16 @@ function restore(
       trussTransformIgnored,
     );
   }
-  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse, payload.version === 3);
+  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse, payload.version >= 3 ? payload.version - 2 : 0);
   // The payload is untrusted too: a damaged stage overlay is left out rather than failing the open.
   let stage: NativeStage | undefined;
   let stageReadable = true;
   try {
-    stage = payload.stage ? finalizeStage(rig, payload.stage) : undefined;
-  } catch {
+    const candidate = payload.version >= 4 && payload.stage !== undefined
+      ? parseDesignContent({ rig, stage: payload.stage }, 2).stage : payload.stage;
+    stage = candidate ? finalizeStage(rig, candidate) : undefined;
+  } catch (error) {
+    if (payload.version >= 4) throw error;
     stageReadable = false;
     collector.add('warn', 'payload-damaged', 'The StageForge screens, screen cues and layout in this file were unreadable and were left out.', 1);
   }
@@ -756,7 +761,7 @@ function restore(
   const units = placeFixtures(resolvedSourceRig);
   const expectedNums = fixtureNumbers(resolvedSourceRig);
   const fixtures = items.filter((i) => i.kind === 'Fixture');
-  const known = new Set(units.map((u) => resolveUuid(fixtureKey(u), interchange)));
+  const known = new Set(units.map((u) => UUID_CANONICAL.test(u.unitId) ? u.unitId : resolveUuid(fixtureKey(u), interchange)));
   const expectedUuids = new Set(expected.map((e) => e.uuid));
   const foreignFixtures = fixtures.filter((f) => !known.has(f.uuid) && !expectedUuids.has(f.uuid));
   if (foreignFixtures.length) {
@@ -773,7 +778,7 @@ function restore(
   const renumberedIds: string[] = [];
   for (const u of units) {
     const key = fixtureKey(u);
-    const uuid = resolveUuid(key, interchange);
+    const uuid = UUID_CANONICAL.test(u.unitId) ? u.unitId : resolveUuid(key, interchange);
     const item = byUuid.get(uuid);
     if (!item) continue;
     const addrs = readAddresses(item.node);
@@ -839,11 +844,16 @@ function restore(
       if (recorder.push(recorder.userData, 'Data', data)) existingUserData.add(frag);
     }
   }
+  let foreignFocusCount = 0;
   for (const item of items) {
     if (!item.uuid || expectedUuids.has(item.uuid) || known.has(item.uuid)) continue;
     if (item.kind === 'Support' || item.kind === 'Projector' || item.kind === 'FocusPoint') {
-      recorder.push(recorder.sceneNodes, item.kind, item.invalid ? item.node : withBakedMatrix(item.node, item.matrix, true));
+      const retained = recorder.push(recorder.sceneNodes, item.kind, item.invalid ? item.node : withBakedMatrix(item.node, item.matrix, true));
+      if (retained && item.kind === 'FocusPoint') foreignFocusCount++;
     }
+  }
+  if (foreignFocusCount) {
+    collector.add('info', 'object-skipped', 'Foreign focus points were retained for MVR re-export as passthrough.', foreignFocusCount);
   }
   if (recorder.truncated) {
     collector.add('warn', 'passthrough-truncated', 'Some unrecognised MVR XML exceeded the 8 MiB passthrough limit and was truncated.', 1);
@@ -952,10 +962,10 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     resources.set(entry.name, entry.data);
   }
 
-  const marked = list(child(root, 'UserData'), 'Data').some((d) => attr(d, 'provider') === PAYLOAD_PROVIDER);
+  const marker = list(child(root, 'UserData'), 'Data').find(d => attr(d, 'provider') === PAYLOAD_PROVIDER);
   const payloadFile = files.get(PAYLOAD_FILE.toLowerCase());
   let payloadFallbackNote: string | undefined;
-  if (marked && payloadFile) {
+  if (marker && payloadFile) {
     let payload: MvrPayload | undefined;
     try {
       payload = JSON.parse(utf8.decode(payloadFile.data));
@@ -963,14 +973,16 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
       payload = undefined;
     }
     if (payload?.format === 'stageforge-mvr') {
-      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3) {
+      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4) {
         throw new Error('Unsupported embedded StageForge MVR version.');
       }
-      if (payload.version === 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');
+      if (payload.version >= 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');
       if (payload.rig) return restore(payload, root, sceneItems(root), provider, resources, droppedResources, maxResourceBytes, unsupportedResources);
     }
+    if (Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is unreadable.');
     payloadFallbackNote = 'The embedded StageForge payload was unreadable; the scene was imported as a generic MVR.';
-  } else if (marked && !payloadFile) {
+  } else if (marker) {
+    if (Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is missing.');
     payloadFallbackNote = 'The embedded StageForge payload was missing; the scene was imported as a generic MVR.';
   }
 
@@ -1003,7 +1015,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   const readable = items.filter((i) => !i.invalid);
   checkSceneUnits(readable, collector);
 
-  const outOfRangeItems = readable.filter((i) => !inRange(readPose(i.matrix).position));
+  const outOfRangeItems = readable.filter((i) => i.kind !== 'FocusPoint' && !inRange(readPose(i.matrix).position));
   if (outOfRangeItems.length) {
     const outOfRangeFixtures = outOfRangeItems.filter((i) => i.kind === 'Fixture').length;
     collector.add(
@@ -1024,13 +1036,14 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
 
   const seenUuids = new Set<string>(layerUuid ? [layerUuid] : []);
   const uuidChangedIds: string[] = [];
+  const foreignObjects = new Set(items.filter(item => item.kind !== 'Fixture').map(item => item.uuid));
   const trackObjectUuid = (key: string, item: Pick<Item, 'node' | 'name' | 'uuid' | 'kind'>) => {
     const u = canonicalUuid(item.uuid);
     if (!u) {
       uuidChangedIds.push(itemLabel(item.node, item.name, item.uuid, item.kind, 'missing or non-canonical UUID'));
       return;
     }
-    if (seenUuids.has(u)) {
+    if (seenUuids.has(u) || (item.kind === 'Fixture' && foreignObjects.has(u))) {
       uuidChangedIds.push(itemLabel(item.node, item.name, item.uuid, item.kind, 'duplicate UUID'));
       return;
     }
@@ -1299,7 +1312,8 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     const pose = supportedFixtureBasis(unit.matrix, sourcePose, !pod) && inRange({ ...local, y })
       ? { x: local.x, y, z: local.z, yaw } : undefined;
     const fixtureId = name(text(unit.node, 'FixtureID') ?? '', 256) || undefined;
-    if (pose || fixtureId) group.unitOverrides = [{ index: 0, pose, fixtureId }];
+    const label = name(unit.itemName, 256) || undefined;
+    if (pose || fixtureId || label) group.unitOverrides = [{ index: 0, pose, fixtureId, label }];
     const fKey = fixtureKey({ podId: pod?.id, group: group as MountedFixtureGroup | FloorFxUnit, index: 0 });
     sourceByKey.set(fKey, unit);
     if (unit.spec) fixtureSpecs[fKey] = { spec: unit.spec, mode: unit.mode ?? '' };
@@ -1385,18 +1399,31 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     );
   }
 
-  const finalRig = parseRigJson(JSON.stringify(rig), MAX_LOGICAL_DMX_UNIVERSE, true);
+  // Assign UUIDs only to surviving fixtures, after claiming imported truss and layer UUIDs.
+  const surviving = placeFixtures(rig);
+  for (const placed of surviving) {
+    const key = fixtureKey(placed);
+    const src = sourceByKey.get(key);
+    if (src) trackObjectUuid(key, { node: src.node, name: src.itemName, uuid: src.rawUuid, kind: 'Fixture' });
+  }
+  for (const placed of surviving) {
+    const key = fixtureKey(placed);
+    let unitId = uuids[key];
+    if (!unitId) {
+      unitId = stageforgeUuid(key);
+      let suffix = 0;
+      while (seenUuids.has(unitId) || foreignObjects.has(unitId)) unitId = stageforgeUuid(`${key}#${++suffix}`);
+      seenUuids.add(unitId);
+      uuids[key] = unitId;
+    }
+    const previous = placed.group.unitOverrides?.[0];
+    placed.group.unitOverrides = [{ ...previous, index: 0, unitId }];
+  }
+
+  const finalRig = parseRigJson(JSON.stringify(rig), MAX_LOGICAL_DMX_UNIVERSE, 2);
   const normalizedRig = normalizeDesign(finalRig);
   const placedUnits = placeFixtures(normalizedRig);
   const exportedNumbers = fixtureNumbers(normalizedRig);
-
-  // Record UUIDs for surviving placed fixtures in placement order and detect missing/duplicate UUIDs.
-  for (const placed of placedUnits) {
-    const key = fixtureKey(placed);
-    const src = sourceByKey.get(key);
-    if (!src) continue;
-    trackObjectUuid(key, { node: src.node, name: src.itemName, uuid: src.rawUuid, kind: 'Fixture' });
-  }
 
   const overlappingUnits = placedUnits.filter((u) => !u.patched);
   const overlappingGroupCount = new Set(overlappingUnits.map((u) => u.group)).size;
@@ -1574,18 +1601,19 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     );
   }
 
-  const focusPointItems = usable.filter((i) => i.kind === 'FocusPoint');
-  for (const item of focusPointItems) {
-    if (!item.capturedByAncestor) {
-      recorder.push(recorder.sceneNodes, 'FocusPoint', withBakedMatrix(item.node, item.matrix, hasImportedKind(child(item.node, 'ChildList'))));
-    }
-  }
-  if (focusPointItems.length) {
+  const focusPointItems = items.filter(item => item.kind === 'FocusPoint');
+  const savedFocusPoints = focusPointItems.filter(item => {
+    if (item.capturedByAncestor) return true;
+    if (item.invalid) return false;
+    const stripChildList = hasImportedKind(child(item.node, 'ChildList'));
+    return recorder.push(recorder.sceneNodes, 'FocusPoint', withBakedMatrix(item.node, item.matrix, stripChildList));
+  });
+  if (savedFocusPoints.length) {
     collector.add(
       'info',
       'object-skipped',
-      `${plural(focusPointItems.length, 'focus point')} ${focusPointItems.length === 1 ? 'was' : 'were'} retained for MVR re-export. StageForge derives its preview focus points from the decks.`,
-      focusPointItems.length,
+      `${plural(savedFocusPoints.length, 'focus point')} ${savedFocusPoints.length === 1 ? 'was' : 'were'} retained for MVR re-export. Foreign focus points are passthrough and do not affect StageForge aiming.`,
+      savedFocusPoints.length,
     );
   }
 

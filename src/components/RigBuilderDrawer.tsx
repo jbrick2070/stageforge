@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScenicBuilder } from './ScenicBuilder';
 import { LedCabinetEditor } from './LedCabinetEditor';
+import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { FixtureOpticsEditor } from './FixtureOpticsEditor';
 import { EquipmentPicker } from './EquipmentPicker';
 import { SpeakerHangsEditor } from './SpeakerHangsEditor';
@@ -8,7 +9,7 @@ import { ScreenWallsEditor } from './ScreenWallsEditor';
 import type { NativeStage } from '../data/showFile';
 import { isCustomMainWall } from '../data/studioGeometry';
 import { toggleTrussMotor } from '../data/trussMotors';
-import { addPatchedUnits, allocateDmx, fixtureScope, FLOOR_FIXTURE_SCOPE, repatchGroup, repatchGroupUniverse, type GroupModelUpdate } from '../data/dmxPatch';
+import { addPatchedUnits, allocateDmx, buildDmxPatch, fixtureGroupKey, fixtureScope, fixtureUnitOverride, FLOOR_FIXTURE_SCOPE, formatDmxLabel, repatchGroup, repatchGroupUniverse, unitPatchRanges, type FixturePatchUnit, type GroupModelUpdate } from '../data/dmxPatch';
 import { countRigFixtureUnits, isLogicalDmxUniverse, LOGICAL_DMX_UNIVERSES, MAX_RIG_FIXTURE_UNITS, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { checkCatalogChannelDrift } from '../data/equipmentCatalog';
 import { hoistPoints } from '../data/hoistPoints';
@@ -28,7 +29,7 @@ import {
   type ShopStockState,
 } from '../data/shopStock';
 import { downloadRig, MAX_RIG_JSON_BYTES, parseRigJson, standaloneRigExportIssue } from '../data/rigImport';
-import { removeLastFixtureUnit } from '../data/fixturePlacement';
+import { placeFixtures, removeLastFixtureUnit } from '../data/fixturePlacement';
 import { GRID_HEIGHT, ledPlacement } from '../data/stageEquipment';
 import { normalizeDesign } from '../data/stageDesign';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
@@ -63,6 +64,7 @@ interface RigBuilderDrawerProps {
   phoneStatusRef: React.Ref<HTMLDivElement>;
   rig: RigConfig;
   stage?: NativeStage;
+  legacyFixtureUuids?: Readonly<Record<string, string>>;
   shopStock?: ShopStockState;
   onChangeShopStock?: (next: ShopStockState) => void;
   onOpenInventory?: () => void;
@@ -76,19 +78,31 @@ interface RigBuilderDrawerProps {
   onModelChanged?: (podId: string | undefined, groupId: string) => void;
 }
 
-function FixtureUniverseSelect({ group, location, onChange }: {
+function FixtureGroupPatch({ group, location, units, onChange }: {
   group: MountedFixtureGroup | FloorFxUnit;
   location: string;
+  units: readonly FixturePatchUnit[];
   onChange: (universe: LogicalDmxUniverse) => void;
 }) {
-  return <select aria-label={`DMX universe for ${group.modelName} on ${location}`} value={group.dmxUniverse}
-    className="rounded border border-white/15 bg-zinc-900 px-1 text-[9px] text-zinc-300"
-    onChange={event => {
-      const universe = Number(event.target.value);
-      if (isLogicalDmxUniverse(universe)) onChange(universe);
-    }}>
-    {LOGICAL_DMX_UNIVERSES.map(universe => <option key={universe} value={universe}>U{universe}</option>)}
-  </select>;
+  const ranges = unitPatchRanges(units);
+  const independentPatch = group.unitOverrides?.some(unit =>
+    unit.dmxUniverse !== undefined || unit.dmxStartChannel !== undefined);
+  return <>
+    <span className="font-mono-tech text-[9px] text-zinc-500 shrink-0">
+      {ranges.map(({ universe, start }) => formatDmxLabel(universe, start)).join(', ')}
+    </span>
+    {units.some(({ ordinal }) => fixtureUnitOverride(group, ordinal)?.dmxUniverse === undefined) && (
+      <select aria-label={`${independentPatch ? 'Group default DMX universe' : 'DMX universe'} for ${group.modelName} on ${location}`}
+        value={group.dmxUniverse}
+        className="rounded border border-white/15 bg-zinc-900 px-1 text-[9px] text-zinc-300"
+        onChange={event => {
+          const universe = Number(event.target.value);
+          if (isLogicalDmxUniverse(universe)) onChange(universe);
+        }}>
+        {LOGICAL_DMX_UNIVERSES.map(universe => <option key={universe} value={universe}>U{universe}</option>)}
+      </select>
+    )}
+  </>;
 }
 
 function TrussDimension({ label, value, low, high, minimum, increment, onChange }: {
@@ -230,6 +244,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   phoneStatusRef,
   rig,
   stage,
+  legacyFixtureUuids,
   shopStock = DEFAULT_SHOP_STATE,
   onChangeShopStock,
   onOpenInventory,
@@ -286,6 +301,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
     return () => window.clearTimeout(id);
   }, [open, loadDigest]);
 
+  const patch = useMemo(() => buildDmxPatch(rig), [rig]);
+  const fixtureUnits = useMemo(() => stage?.layout?.replace ? [] : placeFixtures(rig, patch), [rig, patch, stage?.layout?.replace]);
+  const patchByGroup = useMemo(() => new Map(patch.rows.map(row => [row.groupKey, row.units])), [patch]);
   if (!open) return null;
   const profileId = rig.audioRig.speakerProfile ?? 'touring';
   const speakerProfile = SPEAKER_PROFILES[profileId];
@@ -937,10 +955,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                           shopStock={shopStock}
                           onApply={(update) => changePodFixtureModel(pod.id, fg.id, update)}
                         />
-                        <span className="font-mono-tech text-[9px] text-zinc-500 shrink-0">
-                          U{fg.dmxUniverse}.{String(fg.dmxStartChannel).padStart(3, '0')}
-                        </span>
-                        <FixtureUniverseSelect group={fg} location={pod.name} onChange={universe => changeUniverse(
+                        <FixtureGroupPatch group={fg} location={pod.name}
+                          units={patchByGroup.get(fixtureGroupKey(fixtureScope(pod.id), fg.id)) ?? []} onChange={universe => changeUniverse(
                           fg, universe, group => updatePod(pod.id, { fixtures: pod.fixtures.map(item => item === fg ? group : item) }), pod.id,
                         )} />
                       </div>
@@ -1000,6 +1016,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                         </button>
                       </div>
                     )}
+                    <FixtureUnitEditor rig={rig} legacyFixtureUuids={legacyFixtureUuids}
+                      units={fixtureUnits.filter(unit => unit.podId === pod.id && unit.group === fg)} onChange={onChangeRig} />
                     {(fg.type === 'beam' || fg.type === 'wash') && <FixtureOpticsEditor kind={fg.type} catalogId={fg.catalogId} settings={fg.optics}
                       onChange={optics => updatePod(pod.id, { fixtures: pod.fixtures.map(item => item.id === fg.id ? { ...item, optics } : item) })}/>}
                     </React.Fragment>
@@ -1056,10 +1074,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                     shopStock={shopStock}
                     onApply={(update) => changeFloorFxModel(fx.id, update)}
                   />
-                  <span className="font-mono-tech text-[9px] text-zinc-500 shrink-0">
-                    U{fx.dmxUniverse}.{String(fx.dmxStartChannel).padStart(3, '0')}
-                  </span>
-                  <FixtureUniverseSelect group={fx} location="Stage floor" onChange={universe => changeUniverse(
+                  <FixtureGroupPatch group={fx} location="Stage floor"
+                    units={patchByGroup.get(fixtureGroupKey(FLOOR_FIXTURE_SCOPE, fx.id)) ?? []} onChange={universe => changeUniverse(
                     fx, universe, group => onChangeRig({ ...rig, floorFx: rig.floorFx.map(item => item === fx ? group : item) }),
                   )} />
                 </div>
@@ -1127,6 +1143,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                   </button>
                 </div>
               )}
+              <FixtureUnitEditor rig={rig} legacyFixtureUuids={legacyFixtureUuids}
+                units={fixtureUnits.filter(unit => unit.floor && unit.group === fx)} onChange={onChangeRig} />
               {fx.type === 'floor_beam' && <FixtureOpticsEditor kind="beam" catalogId={fx.catalogId} settings={fx.optics}
                 onChange={optics => onChangeRig({ ...rig, floorFx: rig.floorFx.map(item => item.id === fx.id ? { ...item, optics } : item) })}/>}
               </React.Fragment>

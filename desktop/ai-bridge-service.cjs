@@ -60,11 +60,11 @@ function loadMcpSdk(options = {}) {
 }
 
 function loadCanonicalShowSchema() {
-  const preparedPath = path.join(__dirname, 'show-v17.schema.json');
+  const preparedPath = path.join(__dirname, 'show-v18.schema.json');
   if (fs.existsSync(preparedPath)) {
     return fs.readFileSync(preparedPath, 'utf8');
   }
-  const sourcePath = path.resolve(__dirname, '..', 'src', 'schemas', 'show-v17.schema.json');
+  const sourcePath = path.resolve(__dirname, '..', 'src', 'schemas', 'show-v18.schema.json');
   return fs.readFileSync(sourcePath, 'utf8');
 }
 

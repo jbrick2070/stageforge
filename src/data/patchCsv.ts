@@ -5,12 +5,15 @@ import type { RigConfig } from '../types/show';
 export function patchCsv(rig: RigConfig) {
   const patch = buildDmxPatch(rig);
   const lines: (string | number)[][] = [['Location', 'Group ID', 'Fixture', 'Unit', 'Universe', 'Address', 'Offset', 'Function', 'Output']];
-  for (const { group, location, width, scope } of patch.rows) {
-    for (let unit = 0; unit < group.count; unit++) {
-      const record = patch.unitFor(group, unit, scope)!;
+  const includeLabels = patch.units.some(unit => unit.label || unit.fixtureId);
+  if (includeLabels) lines[0].push('Fixture label', 'Original FixtureID');
+  for (const { group, location, width, units } of patch.rows) {
+    for (const record of units) {
       for (let offset = 0; offset < width; offset++) {
-        lines.push([location, group.id, group.modelName, unit + 1, record.universe,
-          record.start + offset, offset + 1, DMX_CHANNELS[group.type][offset] ?? 'Reserved', record.effectiveStart ? 'Enabled' : 'Disabled']);
+        const row = [location, group.id, group.modelName, record.ordinal + 1, record.universe,
+          record.start + offset, offset + 1, DMX_CHANNELS[group.type][offset] ?? 'Reserved', record.effectiveStart ? 'Enabled' : 'Disabled'];
+        if (includeLabels) row.push(record.label ?? '', record.fixtureId ?? '');
+        lines.push(row);
       }
     }
   }

@@ -1,6 +1,6 @@
 import type { FixtureType, MountedFixtureGroup, PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { getCatalogEntry, isFieldUnverified } from './equipmentCatalog';
-import { fixtureUnitOverride, hungUnits, mountSlotIndex } from './fixturePlacement';
+import { hungFixtureMounts } from './fixturePlacement';
 import { hoistPoints } from './hoistPoints';
 import {
   getHoistProfile,
@@ -17,7 +17,6 @@ import { pathLength } from './stageDesign';
 import { GRID_HEIGHT, ledPlacement } from './stageEquipment';
 import type { NativeStage } from './showFile';
 import { authoredWallFrames, authoredWallSurface, resolveStudioGeometry } from './studioGeometry';
-import { trussMounts } from './trussMounts';
 
 export const RIGGING_DISCLAIMER =
   'Simplified static guidance only — not structural engineering sign-off. Always verify spans, bridles, dynamic loads, and roof steel with a qualified rigger.';
@@ -563,22 +562,17 @@ export function evaluateRigLoads(
     const lengthM = podTrussLengthM(pod);
     const trussSelfWeightKg = trussProfileUnknown ? 0 : trussProfile.kgPerMeter * lengthM;
 
-    const hung = hungUnits(pod.fixtures);
-    const slots = trussMounts(pod.shape, pod.width, pod.path, hung.length);
-
     let fixtureWeightKg = 0;
     let hasEstimatedFixtureWeight = false;
     const mountedLoads: Array<{ x: number; z: number; payloadKg: number }> = [];
 
-    hung.forEach(({ group, index }, idx) => {
-      const slot = fixtureUnitOverride(group, index)?.pose ?? slots[mountSlotIndex(idx, hung.length, slots.length)];
-      if (!slot) return;
+    for (const { group, position } of hungFixtureMounts(pod)) {
       const { kg, estimated } = fixtureUnitWeightKg(group);
       if (estimated) hasEstimatedFixtureWeight = true;
       fixtureWeightKg += kg;
       const payloadKg = kg + CLAMP_ALLOWANCE_KG + kg * CABLE_ALLOWANCE_FRACTION;
-      mountedLoads.push({ x: slot.x, z: slot.z, payloadKg });
-    });
+      mountedLoads.push({ x: position.x, z: position.z, payloadKg });
+    }
 
     const clampAllowanceKg = mountedLoads.length * CLAMP_ALLOWANCE_KG;
     const cableAllowanceKg = fixtureWeightKg * CABLE_ALLOWANCE_FRACTION;

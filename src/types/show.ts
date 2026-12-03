@@ -170,6 +170,13 @@ export interface FixtureUnitOverride {
   pose?: { x: number; y: number; z: number; yaw: number };
   /** Original console FixtureID from MVR, independent of the model name. */
   fixtureId?: string;
+  /** Durable fixture UUID, independent of its label, console FixtureID and patch. */
+  unitId?: string;
+  label?: string;
+  dmxUniverse?: LogicalDmxUniverse;
+  dmxStartChannel?: number;
+  /** StageForge deck or audience focus mark used when no explicit target resolves. */
+  focusMarkId?: string;
 }
 
 export interface MountedFixtureGroup {

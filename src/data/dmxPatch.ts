@@ -3,6 +3,8 @@ import { FIXTURE_CATALOG, FLOOR_FX_CATALOG } from './presets';
 import { isLogicalDmxUniverse, isPhysicalDmxUniverse, PHYSICAL_DMX_UNIVERSES, type LogicalDmxUniverse } from './dmxUniverses';
 import { MAX_RIG_COORDINATE } from './stageDesign';
 
+export const FIXTURE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type Group = MountedFixtureGroup | FloorFxUnit;
 type Hardware = FixtureType | FloorFxType;
 type Universe = LogicalDmxUniverse;
@@ -23,11 +25,28 @@ export function fixtureUnitKey(scope: FixtureScope, groupId: string, ordinal: nu
   return JSON.stringify([...scope, groupId, ordinal]);
 }
 
+export function fixtureInterchangeKey(scope: FixtureScope, groupId: string, ordinal: number): string {
+  return 'fixture:' + fixtureUnitKey(scope, groupId, ordinal);
+}
+
+export function fixtureUnitOverride(group: Group, index: number) {
+  return group.unitOverrides?.find(unit => unit.index === index);
+}
+
+function unitAddress(group: Group, width: number, ordinal: number) {
+  const { dmxUniverse, dmxStartChannel } = fixtureUnitOverride(group, ordinal) ?? {};
+  const start = dmxStartChannel ?? group.dmxStartChannel + ordinal * width;
+  return { universe: dmxUniverse ?? group.dmxUniverse, start, end: start + width - 1 };
+}
+
 export interface FixturePatchUnit {
   readonly scope: FixtureScope;
   readonly groupId: string;
   readonly groupKey: string;
   readonly unitId: string;
+  readonly fixtureId?: string;
+  readonly label?: string;
+  readonly focusMarkId?: string;
   readonly ordinal: number;
   readonly universe: Universe;
   readonly start: number;
@@ -67,6 +86,21 @@ export const DMX_CHANNELS: Record<Hardware, string[]> = {
 /** Format a DMX universe and 1-based channel as the canonical StageForge patch label (e.g. `U1.001`). */
 export function formatDmxLabel(universe: Universe, address: number): string {
   return `U${universe}.${String(address).padStart(3, '0')}`;
+}
+
+/** Contiguous address spans for display and reports, including invalid entries. */
+export function unitPatchRanges(units: readonly FixturePatchUnit[]) {
+  const ranges: { universe: Universe; start: number; end: number; count: number }[] = [];
+  for (const { universe, start, end } of [...units].sort((a, b) => a.universe - b.universe || a.start - b.start)) {
+    const last = ranges.at(-1);
+    if (last && last.universe === universe && last.end + 1 === start) {
+      last.end = end;
+      last.count++;
+    } else {
+      ranges.push({ universe, start, end, count: 1 });
+    }
+  }
+  return ranges;
 }
 
 /** Write simulated control channel values clamped strictly to the unit's patched DMX footprint (1..512). */
@@ -140,20 +174,15 @@ export function buildDmxPatch(rig: RigConfig, exclude?: Group, excludeScope?: Fi
     });
   const claimed: Partial<Record<Universe, Uint16Array>> = { 1: new Uint16Array(513), 2: new Uint16Array(513) };
   const universes = new Set<Universe>(PHYSICAL_DMX_UNIVERSES);
-  for (const row of groups) {
-    const universe = row.group.dmxUniverse;
-    if (!isLogicalDmxUniverse(universe)) continue;
-    universes.add(universe);
-    const slots = claimed[universe] ??= new Uint16Array(513);
-    for (let n = Math.max(1, Math.ceil(row.start)); n <= Math.min(512, row.end); n++) slots[n]++;
+  for (const { group, width } of groups) {
+    for (let ordinal = 0; ordinal < group.count; ordinal++) {
+      const { universe, start, end } = unitAddress(group, width, ordinal);
+      if (!isLogicalDmxUniverse(universe)) continue;
+      universes.add(universe);
+      const slots = claimed[universe] ??= new Uint16Array(513);
+      for (let n = Math.max(1, Math.ceil(start)); n <= Math.min(512, end); n++) slots[n]++;
+    }
   }
-  const makeRows = () => groups.map((row) => {
-    const slots = claimed[row.group.dmxUniverse];
-    const conflicts: number[] = [];
-    if (slots) for (let n = Math.max(1, Math.ceil(row.start)); n <= Math.min(512, row.end); n++) if (slots[n] > 1) conflicts.push(n);
-    return { ...row, groupKey: fixtureGroupKey(row.scope, row.group.id), conflicts };
-  });
-  let rows: ReturnType<typeof makeRows> | undefined;
 
   function occupancy(universe: Universe, start: number, end: number) {
     const overflow = !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end > 512 || end < start;
@@ -170,34 +199,44 @@ export function buildDmxPatch(rig: RigConfig, exclude?: Group, excludeScope?: Fi
   }
 
   type UnitsByScope = Map<string | null, FixturePatchUnit[]>;
-  let records: { units: FixturePatchUnit[]; byGroup: Map<Group, UnitsByScope> } | undefined;
-  function resolvedRecords() {
-    if (records) return records;
+  const makeRows = () => {
     const units: FixturePatchUnit[] = [];
     const byGroup = new Map<Group, UnitsByScope>();
-    const groupRows = rows ??= makeRows();
-    for (const { group, scope, width, groupKey } of groupRows) {
+    const rows = groups.map(row => {
+      const { group, scope, width } = row;
+      const groupKey = fixtureGroupKey(scope, group.id);
       const members: FixturePatchUnit[] = [];
+      const conflicts = new Set<number>();
       let byScope = byGroup.get(group);
       if (!byScope) byGroup.set(group, byScope = new Map());
       byScope.set(scope[1] ?? null, members);
       for (let ordinal = 0; ordinal < group.count; ordinal++) {
-        const start = group.dmxStartChannel + ordinal * width;
-        const end = start + width - 1;
+        const { universe, start, end } = unitAddress(group, width, ordinal);
+        const authored = fixtureUnitOverride(group, ordinal);
         const unit = {
-          scope, groupKey, groupId: group.id, unitId: fixtureUnitKey(scope, group.id, ordinal), ordinal,
-          universe: group.dmxUniverse, start, end, width, ...occupancy(group.dmxUniverse, start, end),
+          scope, groupKey, groupId: group.id, ordinal, universe, start, end, width,
+          unitId: authored?.unitId?.toUpperCase() ?? fixtureUnitKey(scope, group.id, ordinal),
+          fixtureId: authored?.fixtureId, label: authored?.label, focusMarkId: authored?.focusMarkId,
+          ...occupancy(universe, start, end),
         };
+        if (unit.conflict) {
+          for (let n = Math.max(1, Math.ceil(start)); n <= Math.min(512, end); n++) {
+            if (claimed[universe]![n] > 1) conflicts.add(n);
+          }
+        }
         units.push(unit);
         members.push(unit);
       }
-    }
-    return records = { units, byGroup };
-  }
+      return { ...row, groupKey, units: members, conflicts: [...conflicts].sort((a, b) => a - b) };
+    });
+    return { rows, units, byGroup };
+  };
+  let records: ReturnType<typeof makeRows> | undefined;
+  const resolvedRecords = () => records ??= makeRows();
 
   return {
     rig, claimed, universes: [...universes].sort((a, b) => a - b), exclusionIssue,
-    get rows() { return rows ??= makeRows(); },
+    get rows() { return resolvedRecords().rows; },
     get units(): readonly FixturePatchUnit[] { return resolvedRecords().units; },
     unitFor(group: Group, ordinal: number, scope?: FixtureScope): FixturePatchUnit | undefined {
       const byScope = resolvedRecords().byGroup.get(group);
@@ -205,9 +244,8 @@ export function buildDmxPatch(rig: RigConfig, exclude?: Group, excludeScope?: Fi
       return byScope?.size === 1 ? byScope.values().next().value?.[ordinal] : undefined;
     },
     unitStart(group: Group, ordinal: number): number {
-      const width = groupFootprint(group);
-      const start = group.dmxStartChannel + ordinal * width;
-      return occupancy(group.dmxUniverse, start, start + width - 1).effectiveStart;
+      const { universe, start, end } = unitAddress(group, groupFootprint(group), ordinal);
+      return occupancy(universe, start, end).effectiveStart;
     },
   };
 }
@@ -356,6 +394,30 @@ function withModelUpdate<G extends Group>(group: G, update: GroupModelUpdate): G
   return next;
 }
 
+function fitsGroupPatch(group: Group, width: number, claimed: DmxPatch['claimed']) {
+  const own: Partial<Record<Universe, Uint8Array>> = {};
+  for (let ordinal = 0; ordinal < group.count; ordinal++) {
+    const { universe, start, end } = unitAddress(group, width, ordinal);
+    if (!isLogicalDmxUniverse(universe) || !Number.isInteger(start) || start < 1 || end > 512 ||
+        !isFreePatch(claimed, universe, start, width)) return false;
+    const used = own[universe] ??= new Uint8Array(513);
+    for (let channel = start; channel <= end; channel++) {
+      if (used[channel]) return false;
+      used[channel] = 1;
+    }
+  }
+  return true;
+}
+
+function findGroupPatch<G extends Group>(group: G, width: number, claimed: DmxPatch['claimed'], universes: readonly Universe[]) {
+  for (const dmxUniverse of universes) {
+    for (let dmxStartChannel = 1; dmxStartChannel <= 512; dmxStartChannel++) {
+      const next = { ...group, dmxUniverse, dmxStartChannel };
+      if (fitsGroupPatch(next, width, claimed)) return next;
+    }
+  }
+}
+
 /**
  * Apply a catalogue model / DMX mode change to an existing group without creating conflicts or overflows.
  * Keeps the current address if the new span fits; otherwise relocates cleanly (same universe first, then other).
@@ -371,30 +433,19 @@ export function repatchGroup<G extends Group>(
   if (!Number.isSafeInteger(width) || width < 1 || width > 512) {
     return { ok: false, reason: 'Invalid DMX channel footprint.' };
   }
-  const needed = width * group.count;
-  if (needed > 512) {
+  if (!group.unitOverrides?.some(unit => unit.dmxUniverse !== undefined || unit.dmxStartChannel !== undefined) &&
+      width * group.count > 512) {
     return { ok: false, reason: `Not enough free channels (${width} ch × ${group.count} exceeds 512).` };
   }
   const { claimed, exclusionIssue } = buildDmxPatch(rig, group, scope);
   if (exclusionIssue) return { ok: false, reason: exclusionIssue };
-  const start = group.dmxStartChannel;
-  const end = start + needed - 1;
-  if (start >= 1 && end <= 512 && isFreePatch(claimed, group.dmxUniverse, start, needed)) {
-    return { ok: true, moved: false, group: withModelUpdate(group, update), width };
-  }
-  const relocated = firstFreePatch(claimed, group.dmxUniverse, needed);
-  if (!relocated) {
-    return { ok: false, reason: `Not enough free channels in ${isPhysicalDmxUniverse(group.dmxUniverse) ? 'U1–U2' : `U${group.dmxUniverse}`}.` };
-  }
-  return {
-    ok: true,
-    moved: true,
-    group: {
-      ...withModelUpdate(group, update),
-      dmxUniverse: relocated.dmxUniverse,
-      dmxStartChannel: relocated.dmxStartChannel,
-    },
-    width,
+  const updated = withModelUpdate(group, update);
+  if (fitsGroupPatch(updated, width, claimed)) return { ok: true, moved: false, group: updated, width };
+  const universe = group.dmxUniverse;
+  const order = isPhysicalDmxUniverse(universe) ? [universe, universe === 1 ? 2 : 1] as const : [universe];
+  const relocated = findGroupPatch(updated, width, claimed, order);
+  return relocated ? { ok: true, moved: true, group: relocated, width } : {
+    ok: false, reason: `Not enough free channels in ${isPhysicalDmxUniverse(universe) ? 'U1–U2' : `U${universe}`}.`,
   };
 }
 
@@ -403,17 +454,15 @@ export function repatchGroupUniverse<G extends Group>(
   rig: RigConfig, group: G, scope: FixtureScope, universe: Universe,
 ): RepatchResult<G> {
   const width = groupFootprint(group);
-  const span = width * group.count;
-  if (!isLogicalDmxUniverse(universe) || !Number.isSafeInteger(span) || span < 1 || span > 512) {
+  if (!isLogicalDmxUniverse(universe) || !Number.isSafeInteger(width) || width < 1 || width > 512) {
     return { ok: false, reason: 'This group does not fit in the selected universe.' };
   }
   if (universe === group.dmxUniverse) return { ok: true, moved: false, group, width };
   const { claimed, exclusionIssue } = buildDmxPatch(rig, group, scope);
   if (exclusionIssue) return { ok: false, reason: exclusionIssue };
-  const preferred = group.dmxStartChannel;
-  const fits = preferred >= 1 && preferred + span <= 513 && isFreePatch(claimed, universe, preferred, span);
-  let start = fits ? preferred : 0;
-  for (let i = 1; !start && i + span <= 513; i++) if (isFreePatch(claimed, universe, i, span)) start = i;
-  if (!start) return { ok: false, reason: `Not enough free channels in U${universe}.` };
-  return { ok: true, moved: true, width, group: { ...group, dmxUniverse: universe, dmxStartChannel: start } };
+  const preferred = { ...group, dmxUniverse: universe };
+  const next = fitsGroupPatch(preferred, width, claimed) ? preferred : findGroupPatch(preferred, width, claimed, [universe]);
+  return next ? { ok: true, moved: true, width, group: next } : {
+    ok: false, reason: `Not enough free channels in U${universe}.`,
+  };
 }

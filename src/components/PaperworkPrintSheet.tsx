@@ -146,7 +146,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
             </div>
             <div>
               <strong>MVR / DXF Parity</strong>
-              <span>Fixture # matches MVR FixtureID; U.Addr matches DXF PATCH_TAGS</span>
+              <span>Fixture # matches MVR FixtureIDNumeric. U.Addr matches DXF PATCH_TAGS.</span>
             </div>
           </div>
 
@@ -181,7 +181,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
                     <td>{u.unitNumber}</td>
                     <td className="print-wrap">
                       {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                      {u.modelName}
+                      {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                     </td>
                     <td className="print-wrap">{u.dmxMode ?? 'Default'}</td>
                     <td>{u.footprint}</td>
@@ -248,7 +248,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
                     <td>{u.unitNumber}</td>
                     <td className="print-wrap">
                       {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                      {u.modelName}
+                      {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                     </td>
                     <td>
                       {u.dmxLabel}
@@ -332,7 +332,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
                     <td>{u.unitNumber}</td>
                     <td className="print-wrap">
                       {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                      {u.modelName}
+                      {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                     </td>
                     <td>{u.dmxRangeLabel}</td>
                     <td>{u.absoluteAddress ?? '—'}</td>

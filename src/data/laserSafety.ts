@@ -402,7 +402,7 @@ export function evaluateLaserSafety(
     const location = unit.podId ? rig.trussPods.find((p) => p.id === unit.podId)?.name ?? 'Truss' : 'Floor';
     projectors.push({
       projectorKey: key,
-      label: `${location} · ${unit.group.modelName} #${unit.index + 1}`,
+      label: unit.label ?? `${location} · ${unit.group.modelName} #${unit.index + 1}`,
       catalogId: unit.group.catalogId,
       laserClass,
       opticalPowerW,

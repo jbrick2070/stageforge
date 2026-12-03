@@ -45,7 +45,8 @@ import {
   axisDmx,
   evaluateAimReachability,
   focusMarks,
-  focusPoint,
+  fixtureDefaultFocus,
+  lookFocusPoint,
   HEAD_PIVOT,
   PAN_LIMIT,
   TILT_LIMIT,
@@ -706,6 +707,7 @@ export interface LaserHazardZone {
   readonly projectorKey: string;
   readonly label: string;
   readonly groupId: string;
+  readonly dmxUniverse: FixturePlacement['universe'];
   readonly podId: string | null;
   readonly catalogId?: string;
   readonly origin: Vec3Tuple;
@@ -859,6 +861,7 @@ export function evaluateLaserZones(
       projectorKey: key,
       label: safety.label,
       groupId: unit.group.id,
+      dmxUniverse: unit.universe,
       podId: unit.podId ?? null,
       catalogId: unit.group.catalogId,
       origin,
@@ -932,7 +935,7 @@ export function computeReachMap(sourceRig: RigConfig, stage?: NativeStage): Reac
     const dir = unit.floor ? 1 : -1;
     const pivotWorldY = unit.position.y + dir * pivotY;
     const unitId = unit.patch.unitId;
-    const label = `${unit.group.modelName} #${unit.index + 1}`;
+    const label = unit.label ?? `${unit.group.modelName} #${unit.index + 1}`;
 
     if (spec.motion === 'fixed') {
       areas.push({
@@ -1067,16 +1070,21 @@ export function checkRigAimReachability(
     if (unit.group.type !== 'beam' && unit.group.type !== 'wash' && unit.group.type !== 'floor_beam') continue;
     const headType = unit.group.type === 'wash' ? 'wash' : 'beam';
     const look = headLook(showState as ShowState, headType);
-    const target = focusPoint(marks, look.focusMarkId, look.manualPan, look.manualTilt);
+    const lookTarget = lookFocusPoint(marks, look);
+    const defaultTarget = fixtureDefaultFocus(marks, unit.focusMarkId);
+    const target = lookTarget ?? defaultTarget;
     const spec = resolveModelSpec(unit.group.type, unit.group.catalogId);
     const pivotY = unit.group.catalogId ? spec.pivotY : HEAD_PIVOT;
 
-    if (look.focusMarkId && !target) {
-      const rec = ensure(unit);
-      rec.unreachableCount++;
-      rec.reasons.add(`Focus mark "${look.focusMarkId}" does not exist on this stage.`);
-      continue;
+    const missingMarks = [
+      look.movementMode === 'manual' && !lookTarget ? look.focusMarkId : undefined,
+      defaultTarget ? undefined : unit.focusMarkId,
+    ].filter(Boolean);
+    for (const mark of missingMarks) {
+      ensure(unit).reasons.add(`Focus mark "${mark}" does not exist on this stage.`);
     }
+
+    let unreachable = missingMarks.length > 0;
 
     if (target) {
       // Transform world target into fixture root local frame (inverse Y rotation by unit.yaw).
@@ -1092,8 +1100,8 @@ export function checkRigAimReachability(
       };
       const check = evaluateAimReachability(local, unit.floor, spec.motion, pivotY);
       if (!check.reachable) {
+        unreachable = true;
         const rec = ensure(unit);
-        rec.unreachableCount++;
         if (check.clampedTilt) {
           rec.reasons.add(
             `Focus target exceeds ±${TILT_LIMIT_DEG}° tilt limit (${(Math.abs(check.unclampedTiltRad) * RAD_TO_DEG).toFixed(0)}° required).`,
@@ -1103,6 +1111,7 @@ export function checkRigAimReachability(
         }
       }
     }
+    if (unreachable) ensure(unit).unreachableCount++;
   }
 
   const out = new Map<string, GroupAimReachability>();
@@ -1142,7 +1151,7 @@ export function evaluateStaticHeadMeasures(
     movingHeadNumber++;
     const headType: 'beam' | 'wash' = unit.group.type === 'wash' ? 'wash' : 'beam';
     const look = headLook(showState as ShowState, headType);
-    const target = focusPoint(marks, look.focusMarkId, look.manualPan, look.manualTilt);
+    const target = lookFocusPoint(marks, look) ?? fixtureDefaultFocus(marks, unit.focusMarkId);
     const spec = resolveModelSpec(unit.group.type, unit.group.catalogId);
     const pivotY = unit.group.catalogId ? spec.pivotY : HEAD_PIVOT;
     const { optics, calibration, configuredLumens, hasAuthoredLumens } = resolveMovingFixtureOptics(unit.group);
@@ -1228,7 +1237,7 @@ export function evaluateStaticHeadMeasures(
       groupId: unit.group.id,
       podId: unit.podId ?? null,
       positionName: unit.podId ? podNames.get(unit.podId) ?? 'Truss' : 'Stage floor',
-      label: `${unit.group.modelName} #${unit.index + 1}`,
+      label: unit.label ?? `${unit.group.modelName} #${unit.index + 1}`,
       modelName: unit.group.modelName,
       type: headType,
       motion: spec.motion,

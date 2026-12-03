@@ -1,8 +1,8 @@
 import type { LogicalDmxUniverse } from './dmxUniverses';
-import type { FloorFxUnit, MountedFixtureGroup, RigConfig } from '../types/show';
-import { buildDmxPatch, fixtureScope, FLOOR_FIXTURE_SCOPE, type DmxPatch, type FixturePatchUnit, type FixtureScope } from './dmxPatch';
+import type { FixtureUnitOverride, FloorFxUnit, MountedFixtureGroup, RigConfig, TrussPodConfig } from '../types/show';
+import { buildDmxPatch, FIXTURE_UUID_PATTERN, fixtureScope, fixtureUnitOverride, FLOOR_FIXTURE_SCOPE, type DmxPatch, type FixturePatchUnit, type FixtureScope } from './dmxPatch';
 import { getTrussProfile, trussMountY } from './rigCatalog';
-import { podWorldPoint, stageSurfaceHeight } from './stageDesign';
+import { MAX_RIG_COORDINATE, podLocalPoint, podWorldPoint, stageSurfaceHeight } from './stageDesign';
 import { trussMounts } from './trussMounts';
 
 /** One installed fixture unit with its world placement and patch address. */
@@ -25,6 +25,9 @@ export interface FixturePlacement {
   /** False when the unit's channels fall outside the universe or collide with another group. */
   patched: boolean;
   fixtureId?: string;
+  unitId: string;
+  label?: string;
+  focusMarkId?: string;
   /** Scoped patch record from the same resolved rig. */
   patch: FixturePatchUnit;
 }
@@ -51,10 +54,6 @@ export function floorUnitX(group: Pick<FloorFxUnit, 'x' | 'spread' | 'count'>, i
   return group.x + (group.count <= 1 ? 0 : group.spread * (index / (group.count - 1) - 0.5));
 }
 
-export function fixtureUnitOverride(group: FixturePlacement['group'], index: number) {
-  return group.unitOverrides?.find((unit) => unit.index === index);
-}
-
 export function removeLastFixtureUnit<T extends FixturePlacement['group']>(group: T): T {
   const count = group.count - 1;
   if (!group.unitOverrides) return { ...group, count };
@@ -62,9 +61,42 @@ export function removeLastFixtureUnit<T extends FixturePlacement['group']>(group
   return { ...group, count, unitOverrides: unitOverrides.length ? unitOverrides : undefined };
 }
 
+export function fixtureUnitOverrideLevel(rig: RigConfig): 0 | 1 | 2 {
+  let level: 0 | 1 = 0;
+  for (const group of [...rig.floorFx, ...rig.trussPods.flatMap(pod => pod.fixtures)]) {
+    for (const unit of group.unitOverrides ?? []) {
+      if (unit.unitId !== undefined || unit.label !== undefined || unit.focusMarkId !== undefined ||
+          unit.dmxUniverse !== undefined || unit.dmxStartChannel !== undefined) return 2;
+      level = 1;
+    }
+  }
+  return level;
+}
+
 export function hasFixtureUnitOverrides(rig: RigConfig): boolean {
-  return rig.floorFx.some((group) => group.unitOverrides?.length) ||
-    rig.trussPods.some((pod) => pod.fixtures.some((group) => group.unitOverrides?.length));
+  return fixtureUnitOverrideLevel(rig) > 0;
+}
+
+/** Mount coordinates in the truss frame, in the same order as the generated hardware. */
+export function hungFixtureMounts(
+  pod: TrussPodConfig,
+  builtSlots?: readonly { pos: FixturePlacement['position']; rotY: number }[],
+) {
+  const hung = hungUnits(pod.fixtures);
+  const mountY = !builtSlots && getTrussProfile(pod.trussProfileId)
+    ? trussMountY(pod.trussProfileId, pod.shape, pod.width)
+    : undefined;
+  const slots = builtSlots ?? trussMounts(pod.shape, pod.width, pod.path, hung.length, mountY)
+    .map(pos => ({ pos, rotY: pos.rotY }));
+  return hung.flatMap(({ group, index }, ordinal) => {
+    const authored = fixtureUnitOverride(group, index)?.pose;
+    const slot = slots[mountSlotIndex(ordinal, hung.length, slots.length)];
+    const position = authored ?? slot?.pos;
+    if (!position) return [];
+    const frontFacing = group.type === 'laser' && (pod.shape === 'circle' || pod.shape === 'path');
+    const yaw = authored?.yaw ?? (frontFacing ? -pod.rotationY : slot.rotY);
+    return [{ group, index, position, yaw, authored: authored !== undefined }];
+  });
 }
 
 export function floorFixturePose(rig: RigConfig, group: FloorFxUnit, index: number) {
@@ -89,32 +121,24 @@ export function placeFixtures(rig: RigConfig, patch = buildDmxPatch(rig)): Fixtu
       address: record.start,
       footprint: record.width,
       patched: record.effectiveStart !== 0,
-      fixtureId: fixtureUnitOverride(group, index)?.fixtureId,
+      fixtureId: record.fixtureId,
+      unitId: record.unitId,
+      label: record.label,
+      focusMarkId: record.focusMarkId,
       patch: record,
     };
   };
   for (const pod of rig.trussPods) {
     const scope = fixtureScope(pod.id);
-    const hung = hungUnits(pod.fixtures);
-    const mountY = getTrussProfile(pod.trussProfileId)
-      ? trussMountY(pod.trussProfileId, pod.shape, pod.width)
-      : undefined;
-    const slots = trussMounts(pod.shape, pod.width, pod.path, hung.length, mountY);
-    hung.forEach(({ group, index }, n) => {
-      const authored = fixtureUnitOverride(group, index)?.pose;
-      const slot = slots[mountSlotIndex(n, hung.length, slots.length)];
-      const mount = authored ?? slot;
-      if (!mount) return;
-      const at = podWorldPoint(pod, mount);
-      // Projectors on rings and paths face downstage regardless of truss bearing.
-      const frontFacing = group.type === 'laser' && (pod.shape === 'circle' || pod.shape === 'path');
+    for (const { group, index, position, yaw } of hungFixtureMounts(pod)) {
+      const at = podWorldPoint(pod, position);
       out.push({
         group, index, podId: pod.id, floor: false,
-        position: { x: at.x, y: pod.baseY + mount.y, z: at.z },
-        yaw: authored ? pod.rotationY + authored.yaw : frontFacing ? 0 : pod.rotationY + slot.rotY,
+        position: { x: at.x, y: pod.baseY + position.y, z: at.z },
+        yaw: pod.rotationY + yaw,
         ...unit(group, index, scope),
       });
-    });
+    }
   }
   for (const group of rig.floorFx) {
     for (let i = 0; i < group.count; i++) {
@@ -133,4 +157,54 @@ export function placeFixtures(rig: RigConfig, patch = buildDmxPatch(rig)): Fixtu
 export function resolvedPatchSnapshot(patch: DmxPatch) {
   const placed = new Set(placeFixtures(patch.rig, patch).map(({ patch: unit }) => unit.unitId));
   return patch.units.map((unit) => ({ ...unit, scope: [...unit.scope], placed: placed.has(unit.unitId) }));
+}
+
+type UnitEdit = Pick<FixtureUnitOverride, 'pose' | 'label' | 'focusMarkId' | 'dmxUniverse' | 'dmxStartChannel'>;
+
+export function supportsFixtureFocus(type: FixturePlacement['group']['type']): boolean {
+  return type === 'beam' || type === 'wash' || type === 'floor_beam';
+}
+
+/** Replace one override by scoped group reference, preserving the original console identity. */
+export function editFixtureUnit(rig: RigConfig, unit: FixturePlacement, changes: UnitEdit, legacyUuid?: string): RigConfig {
+  if (changes.focusMarkId !== undefined && !supportsFixtureFocus(unit.group.type)) {
+    throw new Error('This fixture type does not support a default focus mark.');
+  }
+  const previous = fixtureUnitOverride(unit.group, unit.index);
+  const oldPatch = buildDmxPatch(rig);
+  const claimedIds = new Set(oldPatch.units.map(record => record.unitId));
+  const legacy = legacyUuid?.toUpperCase();
+  const unitId = previous?.unitId ?? (legacy && FIXTURE_UUID_PATTERN.test(legacy) && !claimedIds.has(legacy)
+    ? legacy : crypto.randomUUID());
+  const override = { ...previous, ...changes, index: unit.index, unitId };
+  const replace = <T extends FixturePlacement['group']>(group: T): T => group !== unit.group ? group : {
+    ...group,
+    unitOverrides: [...(group.unitOverrides ?? []).filter(item => item.index !== unit.index), override]
+      .sort((a, b) => a.index - b.index),
+  };
+  const next = unit.floor ? { ...rig, floorFx: rig.floorFx.map(replace) } : {
+    ...rig, trussPods: rig.trussPods.map(pod => pod.id !== unit.podId ? pod : { ...pod, fixtures: pod.fixtures.map(replace) }),
+  };
+
+  if (Object.hasOwn(changes, 'dmxUniverse') || Object.hasOwn(changes, 'dmxStartChannel')) {
+    const patch = buildDmxPatch(next);
+    const record = patch.units.find(item => item.groupKey === unit.patch.groupKey && item.ordinal === unit.index);
+    if (!record?.effectiveStart) throw new Error('This fixture patch overlaps an occupied channel or exceeds the universe.');
+  }
+  return next;
+}
+
+export function localFixturePose(rig: RigConfig, unit: FixturePlacement, world: NonNullable<FixtureUnitOverride['pose']>) {
+  const pod = rig.trussPods.find(item => item.id === unit.podId);
+  const offsets = pod ? podLocalPoint(pod, world) : {
+    x: world.x - (unit.group as FloorFxUnit).x,
+    z: world.z - (unit.group as FloorFxUnit).z,
+  };
+  const turn = 2 * Math.PI;
+  const yaw = world.yaw - (pod?.rotationY ?? 0);
+  const pose = { ...offsets, y: world.y - (pod?.baseY ?? 0), yaw: ((yaw + Math.PI) % turn + turn) % turn - Math.PI };
+  if (Object.values(pose).some(value => !Number.isFinite(value) || Math.abs(value) > MAX_RIG_COORDINATE)) {
+    throw new Error('The fixture position is outside the supported coordinate range.');
+  }
+  return pose;
 }

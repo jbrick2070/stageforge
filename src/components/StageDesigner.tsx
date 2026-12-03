@@ -55,6 +55,7 @@ import { CROWD_CHARACTERS, CROWD_CHARACTER_IDS, worldwideCrowdWeights, type Crow
 import { STEAMBOAT_MODEL_IDS } from '../data/crowdFilmCast';
 import { CROWD_MAX_AUTHORED_OCCUPANTS, CROWD_MODEL_REGISTRY, crowdModel, type CrowdModelId, type CrowdPose } from '../data/crowdModels';
 import { GRID_HEIGHT } from '../data/stageEquipment';
+import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { placeFixtures } from '../data/fixturePlacement';
 import { computeReachMap, computeVenueBounds, evaluateLaserZones } from '../data/measure';
 import { INITIAL_SHOW_STATE } from '../data/presets';
@@ -113,6 +114,7 @@ type EditorProps = {
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
+  legacyFixtureUuids?: Readonly<Record<string, string>>;
   laserState?: ShowState['laser'];
   ildaClip?: IldaClip | null;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
@@ -418,7 +420,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
   );
 }
 
-export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChange, onClose }: EditorProps) {
+export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, onChange, onClose }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
     // The designer edits private copies; Cancel discards them without touching the live rig or stage.
@@ -512,10 +514,11 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
   const spans = shownStage?.layout?.trusses ?? [];
   const layoutProps = shownStage?.layout?.props ?? [];
   const replaced = shownStage?.layout?.replace === true;
-  const planFixtures = useMemo(
-    () => (showFixtures && !replaced ? placeFixtures(shownRig) : []),
-    [showFixtures, replaced, shownRig],
-  );
+  const draftFixtures = useMemo(() => stageDraft?.layout?.replace ? [] : placeFixtures(draft), [draft, stageDraft?.layout?.replace]);
+  const planFixtures = useMemo(() => {
+    if (!showFixtures || replaced) return [];
+    return shownRig === draft ? draftFixtures : placeFixtures(shownRig);
+  }, [showFixtures, replaced, shownRig, draft, draftFixtures]);
   const planAudienceZone = useMemo(
     () => (showAudienceZone ? computeVenueBounds(shownRig).audienceZone : null),
     [showAudienceZone, shownRig],
@@ -983,7 +986,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
     let nextStage: NativeStage | undefined;
     let nextCrowd: CrowdLayout | undefined;
     try {
-      next = normalizeDesign(parseRigJson(JSON.stringify(draft), MAX_LOGICAL_DMX_UNIVERSE, true));
+      next = normalizeDesign(parseRigJson(JSON.stringify(draft), MAX_LOGICAL_DMX_UNIVERSE, 2));
       nextStage = finalizeStage(next, stageDraft);
       nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
       if (nextCrowd) resolveCrowdLayout(next, nextCrowd);
@@ -1364,6 +1367,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                         className={`sf-plan-fixture sf-family-${symbol.family}`}
                         transform={`translate(${unit.position.x} ${unit.position.z}) rotate(${deg})`}
                       >
+                        {unit.label && <title>{unit.label}</title>}
                         {symbol.plan.map((spec, si) => (
                           <path
                             key={si}
@@ -1696,6 +1700,8 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
               </>
             ) : (
               <>
+                <FixtureUnitEditor rig={draft} units={draftFixtures} onChange={commit}
+                  legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} />
                 <label className="sd-field">
                   <span>Plan objects</span>
                   <select

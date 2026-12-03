@@ -1,10 +1,10 @@
 import { DxfWriter, LWPolylineFlags, Units, point2d, point3d } from '@tarikjabiri/dxf';
 import type { DxfBlock, ExtendedData } from '@tarikjabiri/dxf';
-import type { FixtureType, FloorFxType, PlanPoint, RigConfig, StagePropKind, TrussPodConfig } from '../types/show';
-import { buildDmxPatch, formatDmxLabel } from './dmxPatch';
+import type { FixtureType, FloorFxType, PlanPoint, RigConfig, StagePropKind } from '../types/show';
+import { formatDmxLabel } from './dmxPatch';
 import { getPlatforms, podWorldPoint, stageSurfaceHeight, trussCenterLine } from './stageDesign';
 import { PROP_CATALOG } from './stageProps';
-import { placeFixtures } from './fixturePlacement';
+import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import { dxfBlockName, symbolForHardware } from './equipmentSymbols';
 import type { NativeStage } from './showFile';
 import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
@@ -91,8 +91,6 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   if (hangs?.length) drawing.addLayer('PA', 5, 'Continuous');
   if (walls.length) drawing.addLayer('VIDEO_WALLS', 6, 'Continuous');
   drawing.tables.addAppId('STAGEFORGE');
-  const patch = buildDmxPatch(rig);
-  const footprint = new Map(patch.rows.map(row => [row.group, row.width]));
   const defined = new Set<string>();
   let minX = 0, downstage = 0;
   function include(p: PlanPoint) {
@@ -102,18 +100,23 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   function label(name: string, p: PlanPoint, elevation: number, size=0.19, layerName='LABELS') {
     drawing.addText(cad(p,elevation),size,labelText(name),{ layerName });
   }
-  function fixture(group: RigConfig['floorFx'][number] | TrussPodConfig['fixtures'][number],
-    i: number, p: PlanPoint, elevation: number, rotation: number) {
+  function fixture(unit: FixturePlacement) {
+    const { group, position: p, yaw: rotation } = unit;
+    const elevation = p.y;
     const name = dxfBlockName(group.type, group.catalogId);
     if (!defined.has(name)) { fixtureSymbol(drawing.addBlock(name), group.type, group.catalogId); defined.add(name); }
     const insert = drawing.addInsert(name,cad(p,elevation),{layerName:'FIXTURES',rotationAngle: rotation * degrees});
     const metadata = insert.addXData('STAGEFORGE');
     addProperty(metadata,group.modelName);
     addProperty(metadata,group.id);
-    const address = group.dmxStartChannel + i * footprint.get(group)!;
-    const patchLabel = `${formatDmxLabel(group.dmxUniverse, address)}${patch.unitStart(group,i) ? '' : ' (invalid patch)'}`;
+    const patchLabel = `${formatDmxLabel(unit.universe, unit.address)}${unit.patched ? '' : ' (invalid patch)'}`;
     addProperty(metadata,patchLabel);
     if (group.catalogId !== undefined) addProperty(metadata, group.catalogId);
+    if (unit.fixtureId) addProperty(metadata, `FixtureID: ${unit.fixtureId}`);
+    if (unit.label) {
+      addProperty(metadata, `Fixture label: ${unit.label}`);
+      label(unit.label, { x: p.x + 0.18, z: p.z - 0.15 }, elevation, 0.13);
+    }
     label(patchLabel,{x:p.x+0.18,z:p.z+0.1},elevation,0.13,'PATCH_TAGS');
     include(p);
   }
@@ -143,7 +146,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   }
   // Shared with the MVR export and StageEngine's mount distribution.
   for (const unit of placeFixtures(rig)) {
-    fixture(unit.group,unit.index,{x:unit.position.x,z:unit.position.z},unit.position.y,unit.yaw);
+    fixture(unit);
   }
   for (const prop of rig.props ?? []) {
     const name = 'PROP_' + prop.kind.toUpperCase();

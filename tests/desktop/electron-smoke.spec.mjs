@@ -1515,10 +1515,11 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
       jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_schema', arguments: {} },
     }, sid);
     const packagedSchema = JSON.parse(schemaRes.json.result.content[0].text);
-    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v17.schema.json');
-    expect(packagedSchema.properties.version.const).toBe(17);
+    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v18.schema.json');
+    expect(packagedSchema.properties.version.const).toBe(18);
     expect(packagedSchema.$defs.crowdSettings.properties).toHaveProperty('characterWeights');
     expect(packagedSchema.$defs.fixture.properties).toHaveProperty('unitOverrides');
+    expect(packagedSchema.$defs.fixtureUnitOverride.properties).toHaveProperty('focusMarkId');
 
     const stateBefore = await postMcp(aiPort, token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_state', arguments: {} } }, sid);
     const beforeObj = JSON.parse(stateBefore.json.result.content[0].text);
@@ -1662,12 +1663,14 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
   }
 });
 
-test('File menu round-trips Show v17 and MVR v3 and rejects an older payload with overrides', async () => {
+test('File menu round-trips Show v18 and MVR v4 and rejects an older payload with overrides', async () => {
   const show = structuredClone(fixture);
-  show.version = 17;
-  show.$schema = show.$schema.replace('v3', 'v17');
+  show.version = 18;
+  show.$schema = show.$schema.replace('v3', 'v18');
   show.rig.name = 'Desktop fixture rehearsal';
-  const overrides = [{ index: 0, fixtureId: 'Spot-A17', pose: { x: -0.75, y: -0.28, z: 0.125, yaw: 0.4 } }];
+  const unitId = 'ABCD0000-0000-4000-8000-000000000001';
+  const overrides = [{ index: 0, fixtureId: 'Spot-A17', unitId, label: 'Trim accent', focusMarkId: 'audience',
+    dmxUniverse: 3, dmxStartChannel: 401, pose: { x: -0.75, y: -0.28, z: 0.125, yaw: 0.4 } }];
   show.rig.trussPods[0].fixtures[0].unitOverrides = overrides;
   const source = path.join(tmp, 'fixture-poses.stageforge.show.json');
   const savedPath = path.join(tmp, 'saved-fixture-poses.stageforge.show.json');
@@ -1677,7 +1680,7 @@ test('File menu round-trips Show v17 and MVR v3 and rejects an older payload wit
   await saveThroughMenu('Save show as', savedPath);
   const readSavedShow = async () => JSON.parse(await readFile(savedPath, 'utf8'));
   const saved = await readSavedShow();
-  expect(saved.version).toBe(17);
+  expect(saved.version).toBe(18);
   expect(saved.rig.trussPods[0].fixtures[0].unitOverrides).toEqual(overrides);
   expect(saved.stage).toEqual(fixture.stage);
 
@@ -1685,8 +1688,10 @@ test('File menu round-trips Show v17 and MVR v3 and rejects an older payload wit
   await saveThroughMenu('MVR scene', mvrPath);
   const archive = unzipSync(await readFile(mvrPath));
   const payload = JSON.parse(strFromU8(archive['StageForge_show.json']));
-  expect(payload.version).toBe(3);
-  expect(strFromU8(archive['GeneralSceneDescription.xml'])).toContain('<FixtureID>Spot-A17</FixtureID>');
+  expect(payload.version).toBe(4);
+  const xml = strFromU8(archive['GeneralSceneDescription.xml']);
+  expect(xml).toContain('<FixtureID>Spot-A17</FixtureID>');
+  expect(xml).toContain(`uuid="${unitId}" name="Trim accent"`);
 
   await openThroughMenu(examplePath);
   await expect(page.getByText('Opened Amber Walk-on', { exact: false }).first()).toBeVisible();
@@ -1695,11 +1700,11 @@ test('File menu round-trips Show v17 and MVR v3 and rejects an older payload wit
   const reopenedPath = path.join(tmp, 'reopened-fixture-poses.stageforge.show.json');
   await saveThroughMenu('Save show as', reopenedPath);
   const reopened = JSON.parse(await readFile(reopenedPath, 'utf8'));
-  expect(reopened.version).toBe(17);
+  expect(reopened.version).toBe(18);
   expect(reopened.rig.trussPods[0].fixtures[0].unitOverrides).toEqual(overrides);
 
   const rejectedPath = path.join(tmp, 'rejected-fixture-poses.mvr');
-  payload.version = 2;
+  payload.version = 3;
   payload.rig.name = 'Rejected desktop rig';
   archive['StageForge_show.json'] = strToU8(JSON.stringify(payload));
   await writeFile(rejectedPath, zipSync(archive));
@@ -1707,7 +1712,7 @@ test('File menu round-trips Show v17 and MVR v3 and rejects an older payload wit
   await openThroughMenu(rejectedPath);
   const rejected = await alert;
   expect(rejected.type()).toBe('alert');
-  expect(rejected.message()).toMatch(/unitOverrides requires a newer/);
+  expect(rejected.message()).toMatch(/unitOverride/i);
   const recorded = problems.indexOf('alert: ' + rejected.message());
   expect(recorded).toBeGreaterThanOrEqual(0);
   problems.splice(recorded, 1);

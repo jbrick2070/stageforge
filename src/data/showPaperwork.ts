@@ -52,6 +52,8 @@ export interface PaperworkUnit {
   groupId: string;
   patch: FixturePatchUnit;
   modelName: string;
+  label?: string;
+  fixtureId?: string;
   manufacturer: string;
   type: FixtureType | FloorFxType;
   catalogId?: string;
@@ -462,6 +464,8 @@ export function buildShowPaperwork(
       groupId: p.group.id,
       patch: p.patch,
       modelName: p.group.modelName,
+      label: p.label,
+      fixtureId: p.fixtureId,
       manufacturer: specs.manufacturer,
       type: p.group.type,
       catalogId: p.group.catalogId,
@@ -645,8 +649,10 @@ export function patchSheetCsv(paperwork: ShowPaperwork): string {
       'Notes',
     ],
   ];
+  const includeLabels = paperwork.units.some(unit => unit.label || unit.fixtureId);
+  if (includeLabels) rows[0].push('Fixture label', 'Original FixtureID');
   for (const u of paperwork.patchRows) {
-    rows.push([
+    const row: CsvValue[] = [
       u.universe,
       u.dmxLabel,
       u.dmxRangeLabel,
@@ -662,7 +668,9 @@ export function patchSheetCsv(paperwork: ShowPaperwork): string {
       u.groupId,
       u.status.toUpperCase(),
       PAPERWORK_SIMULATED_MAP_NOTICE,
-    ]);
+    ];
+    if (includeLabels) row.push(u.label, u.fixtureId);
+    rows.push(row);
   }
   for (const u of paperwork.unplaced) rows.push(unplacedCsvRow(rows[0] as string[], u));
   return formatCsv(rows, { bom: true });
@@ -698,8 +706,10 @@ export function instrumentScheduleCsv(paperwork: ShowPaperwork): string {
       'Notes',
     ],
   ];
+  const includeLabels = paperwork.units.some(unit => unit.label || unit.fixtureId);
+  if (includeLabels) rows[0].push('Fixture label', 'Original FixtureID');
   for (const u of paperwork.instrumentRows) {
-    rows.push([
+    const row: CsvValue[] = [
       u.positionName,
       u.mountOrder,
       u.fixtureNumber,
@@ -724,7 +734,9 @@ export function instrumentScheduleCsv(paperwork: ShowPaperwork): string {
       u.dxfBlock,
       u.status.toUpperCase(),
       PAPERWORK_SIMULATED_MAP_NOTICE,
-    ]);
+    ];
+    if (includeLabels) row.push(u.label, u.fixtureId);
+    rows.push(row);
   }
   for (const u of paperwork.unplaced) rows.push(unplacedCsvRow(rows[0] as string[], u));
   return formatCsv(rows, { bom: true });
@@ -755,8 +767,10 @@ export function channelHookupCsv(paperwork: ShowPaperwork): string {
       'Notes',
     ],
   ];
+  const includeLabels = paperwork.units.some(unit => unit.label || unit.fixtureId);
+  if (includeLabels) rows[0].push('Fixture label', 'Original FixtureID');
   for (const u of paperwork.units) {
-    rows.push([
+    const row: CsvValue[] = [
       u.fixtureNumber,
       u.positionName,
       u.unitNumber,
@@ -776,7 +790,9 @@ export function channelHookupCsv(paperwork: ShowPaperwork): string {
       u.dxfBlock,
       u.status.toUpperCase(),
       PAPERWORK_SIMULATED_MAP_NOTICE,
-    ]);
+    ];
+    if (includeLabels) row.push(u.label, u.fixtureId);
+    rows.push(row);
   }
   for (const u of paperwork.unplaced) rows.push(unplacedCsvRow(rows[0] as string[], u));
   return formatCsv(rows, { bom: true });

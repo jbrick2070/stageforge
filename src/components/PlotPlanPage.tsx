@@ -319,6 +319,7 @@ export const PlotPlanPage: React.FC<PlotPlanPageProps> = ({ plan }) => {
                 data-status={f.status}
                 transform={`translate(${f.x} ${f.z}) rotate(${deg})`}
               >
+                {f.fixtureLabel && <title>{f.fixtureLabel}</title>}
                 {isIssue && (
                   <circle
                     cx={0}

@@ -294,8 +294,7 @@ test('stageSnapshot strips normalMap, preserves catalogId userData, and caps LED
   nameFixtureUnit(
     fixture,
     { id: 'g1', type: 'beam', modelName: 'Robe MegaPointe', catalogId: 'robe-megapointe', count: 1, dmxUniverse: 1, dmxStartChannel: 1 },
-    0,
-    1,
+    { ordinal: 0, universe: 1, effectiveStart: 1, unitId: 'fixture-1' },
   );
   const smallBacks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.5, 0.08), mats.hardwareBody, 4);
   smallBacks.userData.exportRole = 'stage';

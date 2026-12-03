@@ -1,5 +1,5 @@
 import type { LaserResolution, RigConfig } from '../types/show';
-import { buildDmxPatch } from './dmxPatch';
+import { buildDmxPatch, fixtureScope, formatDmxLabel } from './dmxPatch';
 
 export const LASER_RESOLUTIONS: LaserResolution[] = [8, 16, 48, 96];
 export const DEFAULT_LASER_RESOLUTION: LaserResolution = 48;
@@ -18,11 +18,11 @@ export function laserProjectors(rig: RigConfig) {
     ...rig.floorFx.filter(g => g.type === 'floor_laser').map(group => ({ podId: null, location: 'Floor', group })),
   ];
   return groups.flatMap(({ podId, location, group }) => Array.from({ length: group.count }, (_, i) => {
-    const address = patch.unitStart(group, i);
-    const patchLabel = address ? `U${group.dmxUniverse}.${String(address).padStart(3, '0')}` : 'Unpatched';
+    const unit = patch.unitFor(group, i, fixtureScope(podId))!;
+    const patchLabel = unit.effectiveStart ? formatDmxLabel(unit.universe, unit.effectiveStart) : 'Unpatched';
     return {
       key: laserProjectorKey(podId, group.id, i + 1),
-      label: `${location} · ${group.modelName} #${i + 1} · ${patchLabel}`,
+      label: `${unit.label ?? `${location} · ${group.modelName} #${i + 1}`} · ${patchLabel}`,
       catalogId: group.catalogId,
       dmxMode: group.dmxMode,
     };

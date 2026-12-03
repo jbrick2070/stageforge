@@ -1,3 +1,4 @@
+import { fixtureInterchangeKey, fixtureScope } from '../../data/dmxPatch';
 import {
   normalizeInterchange,
   type MvrFixtureSpec,
@@ -9,7 +10,7 @@ import type { PlanPoint, RigConfig, TrussPodConfig } from '../../types/show';
 import { getPlatforms, stageSurfaceHeight } from '../../data/stageDesign';
 import { resolveStudioGeometry } from '../../data/studioGeometry';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
-import { hasFixtureUnitOverrides, placeFixtures, type FixturePlacement } from '../../data/fixturePlacement';
+import { fixtureUnitOverrideLevel, placeFixtures, supportsFixtureFocus, type FixturePlacement } from '../../data/fixturePlacement';
 import { absoluteDmxAddress, hasExtendedDmx } from '../../data/dmxUniverses';
 import { focusMarks } from '../../engine/focusAim';
 import { isRootName, MAX_ARCHIVE_BYTES, MAX_ENTRIES, writeArchive, utf8, type ArchiveEntry } from './archive';
@@ -30,7 +31,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -55,7 +56,7 @@ export function resolveUuid(key: string, interchange?: ShowInterchange): string 
 
 /** UUID key of a fixture unit; JSON keeps IDs containing ':' from colliding. */
 export const fixtureKey = (unit: Pick<FixturePlacement, 'podId' | 'group' | 'index'>) =>
-  'fixture:' + JSON.stringify(unit.podId !== undefined ? ['pod', unit.podId, unit.group.id, unit.index] : ['floor', unit.group.id, unit.index]);
+  fixtureInterchangeKey(fixtureScope(unit.podId), unit.group.id, unit.index);
 
 export interface ExportedFixtureNumbers {
   fixtureId: string;
@@ -188,6 +189,23 @@ function remapCollidingUuids(
   }
 }
 
+function collectForeignFocusIds(node: unknown, ids: Set<string>) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) collectForeignFocusIds(child, ids);
+    return;
+  }
+  for (const [tag, value] of Object.entries(node)) {
+    if (tag === 'FocusPoint') {
+      for (const focus of Array.isArray(value) ? value : [value]) {
+        const id = attr(focus as XmlNode, 'uuid')?.toUpperCase();
+        if (id && UUID_CANONICAL.test(id)) ids.add(id);
+      }
+    }
+    collectForeignFocusIds(value, ids);
+  }
+}
+
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.byteLength !== b.byteLength) return false;
   for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
@@ -260,7 +278,8 @@ export function exportMvrDocument(
   interchange?: ShowInterchange,
   resources?: ReadonlyMap<string, Uint8Array>,
 ): MvrExportResult {
-  const payloadVersion = hasFixtureUnitOverrides(sourceRig) ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
+  const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
+  const payloadVersion = overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();
@@ -311,10 +330,18 @@ export function exportMvrDocument(
   const notes: string[] = [];
   const emittedUuids: Record<string, string> = {};
   const usedUuids = new Set<string>();
-  const claimUuid = (key: string): string => {
-    let candidate = resolveUuid(key, interchange);
-    if (usedUuids.has(candidate)) candidate = stageforgeUuid(key);
-    while (usedUuids.has(candidate)) candidate = stageforgeUuid(`${key}#${usedUuids.size}`);
+  const fixtures = placeFixtures(rig);
+  const reservedIds = new Set(fixtures.filter(unit => UUID_CANONICAL.test(unit.unitId)).map(unit => unit.unitId));
+  const foreignNodes = (interchange?.mvr?.passthrough?.sceneNodes ?? []).map(xml => ({ xml, parsed: parseSingleFragment(xml) }));
+  for (const { parsed } of foreignNodes) {
+    if (parsed) collectForeignFocusIds({ [parsed.tag]: parsed.value }, reservedIds);
+  }
+  const claimUuid = (key: string, id?: string): string => {
+    let candidate = id ?? resolveUuid(key, interchange);
+    let suffix = 0;
+    while (usedUuids.has(candidate) || (!id && reservedIds.has(candidate))) {
+      candidate = stageforgeUuid(`${key}#${++suffix}`);
+    }
     usedUuids.add(candidate);
     emittedUuids[key] = candidate;
     return candidate;
@@ -331,9 +358,12 @@ export function exportMvrDocument(
     FocusPoint: [], SceneObject: [], Truss: [], VideoScreen: [], Fixture: [], Support: [], Projector: [], GroupObject: [],
   };
 
+  const focusUuids = new Map<string, string>();
   for (const mark of focusMarks(rig)) {
+    const uuid = claimUuid(`focus:${mark.id}`);
+    focusUuids.set(mark.id, uuid);
     children.FocusPoint.push({
-      '@_uuid': claimUuid(`focus:${mark.id}`), '@_name': mark.name,
+      '@_uuid': uuid, '@_name': mark.name,
       Matrix: matrixText(poseMatrix({ x: mark.x, y: mark.y, z: mark.z }, 0)),
       Classing: classUuid('Focus'),
       Geometries: '',
@@ -424,9 +454,10 @@ export function exportMvrDocument(
   let missingResourceCount = 0;
 
   const exportedNumbers = fixtureNumbers(rig);
-  placeFixtures(rig).forEach((unit, n) => {
+  fixtures.forEach((unit, n) => {
     const key = fixtureKey(unit);
-    const fixtureUuid = claimUuid(key);
+    const fixtureUuid = claimUuid(key, UUID_CANONICAL.test(unit.unitId) ? unit.unitId : undefined);
+    const focusUuid = unit.focusMarkId && supportsFixtureFocus(unit.group.type) ? focusUuids.get(unit.focusMarkId) : undefined;
     const numbers = exportedNumbers.get(key) ?? {
       fixtureId: String(n + 1),
       fixtureIdNumeric: n + 1,
@@ -459,6 +490,7 @@ export function exportMvrDocument(
       FixtureID: numbers.fixtureId,
       FixtureIDNumeric: String(numbers.fixtureIdNumeric),
       UnitNumber: String(numbers.unitNumber),
+      ...(focusUuid ? { Focus: focusUuid } : {}),
       ...(unit.patched ? { Addresses: { Address: [{ '@_break': '0', '#text': String(absoluteDmxAddress(unit.universe, unit.address)) }] } } : {}),
       CustomIdType: '1',
       CustomId: numbers.customId,
@@ -474,6 +506,7 @@ export function exportMvrDocument(
           droppedFragments++;
           continue;
         }
+        if (parsed.tag === 'Focus' && unit.focusMarkId !== undefined) continue;
         extraFields[parsed.tag] = parsed.value;
         validExtras.push(fragment);
       }
@@ -483,7 +516,7 @@ export function exportMvrDocument(
     // Emit fixture children in strict MVR 1.6 XSD sequence order.
     const fixtureNode: XmlNode = {
       '@_uuid': fixtureUuid,
-      '@_name': `${unit.group.modelName} ${unit.index + 1}`,
+      '@_name': unit.label ?? `${unit.group.modelName} ${unit.index + 1}`,
     };
     for (const tag of FIXTURE_XSD_ORDER) {
       if (Object.hasOwn(baseFields, tag)) fixtureNode[tag] = baseFields[tag];
@@ -539,8 +572,7 @@ export function exportMvrDocument(
 
   const keptSceneNodes: string[] = [];
   let remappedUuids = 0;
-  for (const fragment of interchange?.mvr?.passthrough?.sceneNodes ?? []) {
-    const parsed = parseSingleFragment(fragment);
+  for (const { xml, parsed } of foreignNodes) {
     if (!parsed || !SCENE_NODE_ALLOWED_TAGS.has(parsed.tag) || !parsed.value || typeof parsed.value !== 'object') {
       droppedFragments++;
       continue;
@@ -549,7 +581,7 @@ export function exportMvrDocument(
     remapCollidingUuids(node, usedUuids, () => { remappedUuids++; });
     reconcilePassthroughResources(node, bundleResource, ensureGenericFallback, () => { missingResourceCount++; });
     children[parsed.tag as SceneBucket].push(node);
-    keptSceneNodes.push(fragment);
+    keptSceneNodes.push(xml);
   }
 
   for (const profile of usedGeneric.values()) {

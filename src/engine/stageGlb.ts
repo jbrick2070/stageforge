@@ -7,18 +7,23 @@ import { buildScenicPiece } from './scenicProps';
 import { LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig, StageProp } from '../types/show';
 
+import type { FixturePatchUnit } from '../data/dmxPatch';
+
 export const MAX_GLB_CABINET_BACK_INSTANCES = 2000;
 let warnedMissingExportRole = false;
 
 export function nameFixtureUnit(
-  object: THREE.Object3D, group: FloorFxUnit | MountedFixtureGroup, index: number, start: number,
+  object: THREE.Object3D, group: FloorFxUnit | MountedFixtureGroup, unit: FixturePatchUnit,
 ) {
-  object.name = `${group.modelName} ${index + 1}`;
+  object.name = unit.label ?? `${group.modelName} ${unit.ordinal + 1}`;
   object.userData = {
     ...object.userData,
-    kind: group.type, groupId: group.id, unit: index + 1, model: group.modelName,
+    kind: group.type, groupId: group.id, unit: unit.ordinal + 1, model: group.modelName,
     ...(group.catalogId !== undefined ? { catalogId: group.catalogId } : {}),
-    dmxUniverse: group.dmxUniverse, dmxStartChannel: start || null,
+    dmxUniverse: unit.universe, dmxStartChannel: unit.effectiveStart || null,
+    unitId: unit.unitId,
+    ...(unit.fixtureId && { fixtureId: unit.fixtureId }),
+    ...(unit.focusMarkId && { focusMarkId: unit.focusMarkId }),
   };
   return object;
 }

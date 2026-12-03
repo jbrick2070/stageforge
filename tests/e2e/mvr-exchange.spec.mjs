@@ -71,6 +71,7 @@ test('foreign MVR preflight preserves asymmetric poses and console identity thro
    <ChildList>
     ${[-1234, -333, 70, 910].map((x, i) => `<Fixture uuid="BBBBBBBB-0000-4000-8000-00000000000${i}" name="Spot ${i + 1}">
      <Matrix>{1,0,0}{0,1,0}{0,0,1}{${x},0,-280}</Matrix><GDTFSpec>missing.gdtf</GDTFSpec><GDTFMode>Std</GDTFMode>
+     <Focus>CCCCCCCC-0000-4000-8000-000000000001</Focus>
      <FixtureID>Spot-${i + 11}</FixtureID><FixtureIDNumeric>${i + 1}</FixtureIDNumeric><UnitNumber>1</UnitNumber>
      <Addresses><Address break="0">${1 + i * 16}</Address></Addresses></Fixture>`).join('')}
    </ChildList></Truss>
@@ -116,7 +117,7 @@ test('foreign MVR preflight preserves asymmetric poses and console identity thro
   const jsonPath = info.outputPath(jsonDownload.suggestedFilename());
   await jsonDownload.saveAs(jsonPath);
   const savedShow = JSON.parse(await readFile(jsonPath, 'utf8'));
-  expect(savedShow.version).toBe(17);
+  expect(savedShow.version).toBe(18);
   expect(savedShow.rig.trussPods[0].name).toBe('Edited front truss');
   expect(savedShow.interchange?.mvr?.uuids?.['truss:mvr-truss-1']).toBe('AAAAAAAA-0000-4000-8000-000000000001');
   expect(savedShow.interchange?.mvr?.passthrough?.sceneNodes?.some(s => s.includes('CCCCCCCC-0000-4000-8000-000000000001'))).toBe(true);
@@ -143,6 +144,7 @@ test('foreign MVR preflight preserves asymmetric poses and console identity thro
   expect(reexportedXml).toContain('BBBBBBBB-0000-4000-8000-000000000000');
   expect(reexportedXml).toContain('CCCCCCCC-0000-4000-8000-000000000001');
   expect(reexportedXml).toContain('<FixtureID>Spot-11</FixtureID>');
+  expect(reexportedXml).toContain('<Focus>CCCCCCCC-0000-4000-8000-000000000001</Focus>');
   expect(reexportedXml).toContain('{-1234,-1000,4220}');
 
   const before = await page.evaluate(() => JSON.stringify({

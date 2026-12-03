@@ -103,7 +103,10 @@ test('resolved U1/U2/U3 addresses stay independent in placement, reports, both C
     const result = evaluatePreflight({ ...base, rig, dmxSettings: { ...settings, mode },
       stage: { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [], layout: { replace: true } } });
     assert.equal(result.canArm, false);
-    assert.ok(result.rows.some(row => row.hardBlock && !row.canAcknowledge && row.findings.some(f => f.code === 'dmx_universe_unsupported')));
+    const unsupported = result.rows.filter(row => row.findings.some(finding => finding.code === 'dmx_universe_unsupported'));
+    assert.ok(unsupported.length > 0);
+    assert.ok(unsupported.every(row => row.hardBlock && !row.canAcknowledge));
+    assert.ok(unsupported.some(row => /Logical U3 is unsupported/.test(row.summary)));
   }
   assert.equal(checkSerialTransportSafety(rig).allowed, false);
   assert.equal(checkSerialTransportSafety(base.rig).allowed, true);

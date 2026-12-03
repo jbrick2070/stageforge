@@ -1,5 +1,5 @@
-﻿import { getPlatforms } from '../data/stageDesign';
-import type { RigConfig } from '../types/show';
+import { getPlatforms } from '../data/stageDesign';
+import type { RigConfig, ShowState } from '../types/show';
 
 /**
  * Focus points: named stage coordinates that moving heads solve pan/tilt onto, in the spirit of
@@ -79,6 +79,17 @@ export function focusPoint(
     y: mark.y,
     z: mark.z + nudgeZ * FOCUS_NUDGE_RANGE,
   };
+}
+
+export function lookFocusPoint(
+  marks: FocusMark[],
+  look: Pick<ShowState, 'movementMode' | 'focusMarkId' | 'manualPan' | 'manualTilt'>,
+): Vec3 | null {
+  return look.movementMode === 'manual' ? focusPoint(marks, look.focusMarkId, look.manualPan, look.manualTilt) : null;
+}
+
+export function fixtureDefaultFocus(marks: FocusMark[], markId?: string): FocusMark | null {
+  return (markId && marks.find(mark => mark.id === markId)) || null;
 }
 
 const wrap = (a: number) => {

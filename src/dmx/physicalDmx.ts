@@ -1,7 +1,7 @@
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig } from '../types/show';
-import { buildDmxPatch, groupFootprint, writeDmxChannels } from '../data/dmxPatch';
+import { buildDmxPatch, unitPatchRanges, groupFootprint, writeDmxChannels } from '../data/dmxPatch';
 import { getCatalogEntry, getCatalogMode } from '../data/equipmentCatalog';
-import { hasExtendedDmx, isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
+import { fixtureUsesExtendedDmx, isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 
 export type PhysicalDriveStatus = 'implemented' | 'simulation-only';
 
@@ -46,6 +46,8 @@ export interface PhysicalGroupClassification {
 
 export interface PhysicalGroupReport {
   readonly id: string;
+  readonly groupKey: string;
+  readonly rangeIndex: number;
   readonly modelName: string;
   readonly count: number;
   readonly location: string;
@@ -278,11 +280,11 @@ export function checkSerialTransportSafety(rig: RigConfig): {
   blockingGroupIds: string[];
 } {
   const blockingGroupIds: string[] = [];
-  if (hasExtendedDmx(rig)) {
-    const groups = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx];
+  const extended = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx].filter(fixtureUsesExtendedDmx);
+  if (extended.length) {
     return {
       allowed: false, reason: 'USB Serial DMX supports logical U1–U2 only.',
-      blockingGroupIds: groups.filter(group => !isPhysicalDmxUniverse(group.dmxUniverse)).map(group => group.id),
+      blockingGroupIds: extended.map(group => group.id),
     };
   }
   for (const pod of rig.trussPods) {
@@ -346,21 +348,15 @@ export function summarizePhysicalDrive(rig: RigConfig): PhysicalDriveSummary {
   const simulationOnly: PhysicalGroupReport[] = [];
 
   for (const row of patch.rows) {
-    const classification = classifyPhysicalGroup(row.group);
-    const report: PhysicalGroupReport = {
-      id: row.group.id,
-      modelName: row.group.modelName,
-      count: row.group.count,
-      location: row.location,
-      dmxMode: row.group.dmxMode,
-      universe: row.group.dmxUniverse,
-      start: row.start,
-      end: row.end,
-      width: row.width,
-      classification,
-    };
-    if (classification.status === 'implemented') implemented.push(report);
-    else simulationOnly.push(report);
+    for (const [rangeIndex, range] of unitPatchRanges(row.units).entries()) {
+      const classification = classifyPhysicalGroup({ ...row.group, dmxUniverse: range.universe });
+      const report: PhysicalGroupReport = {
+        ...range, id: row.group.id, groupKey: row.groupKey, rangeIndex, modelName: row.group.modelName, location: row.location,
+        dmxMode: row.group.dmxMode, width: row.width, classification,
+      };
+      if (classification.status === 'implemented') implemented.push(report);
+      else simulationOnly.push(report);
+    }
   }
 
   return {
@@ -389,15 +385,13 @@ export function buildPhysicalUniverses(
   const scratch: number[] = [];
 
   for (const row of patch.rows) {
-    if (!isPhysicalDmxUniverse(row.group.dmxUniverse)) continue;
-    const classification = classifyPhysicalGroup(row.group);
-    const simBuf = row.group.dmxUniverse === 1 ? simU1 : simU2;
-    const physBuf = row.group.dmxUniverse === 1 ? outU1 : outU2;
-    for (let i = 0; i < row.group.count; i++) {
-      const start = patch.unitStart(row.group, i);
-      if (start <= 0) continue;
-      const unitState = stateForUnit(row.group, i);
-      writePhysicalUnitBytes(physBuf, simBuf, start, row.width, classification, unitState, scratch);
+    for (const unit of row.units) {
+      if (!unit.effectiveStart || !isPhysicalDmxUniverse(unit.universe)) continue;
+      const classification = classifyPhysicalGroup({ ...row.group, dmxUniverse: unit.universe });
+      const simBuf = unit.universe === 1 ? simU1 : simU2;
+      const physBuf = unit.universe === 1 ? outU1 : outU2;
+      const unitState = stateForUnit(row.group, unit.ordinal);
+      writePhysicalUnitBytes(physBuf, simBuf, unit.effectiveStart, unit.width, classification, unitState, scratch);
     }
   }
   return { u1: outU1, u2: outU2 };

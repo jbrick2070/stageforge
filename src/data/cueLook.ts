@@ -80,8 +80,10 @@ export function cueLook(previous: ShowState, cue: ShowCue, automatic = false): S
   const state = cue.state;
   const fullScene = isFullLookSnapshot(state);
   const captured = state.masterDimmer !== undefined;
+  // A focus-only cue selects manual aim even when the previous look was running a chase.
+  const patch = state.focusMarkId && state.movementMode === undefined ? { ...state, movementMode: 'manual' as const } : state;
   const next: ShowState = {
-    ...applyDeskPatch(previous, state),
+    ...applyDeskPatch(previous, patch),
     ...(state.movementMode !== undefined && captured && !state.movingGroups
       && previous.movingGroups ? { movingGroups: {} } : {}),
     autoDirector: automatic && previous.autoDirector,
@@ -101,6 +103,12 @@ export function cueLook(previous: ShowState, cue: ShowCue, automatic = false): S
       customMediaType: previous.led.customMediaType,
     } : previous.led,
   };
+  for (const kind of ['beam', 'wash'] as const) {
+    const aim = state.movingGroups?.[kind];
+    if (aim?.focusMarkId && aim.movementMode === undefined) {
+      next.movingGroups = { ...next.movingGroups, [kind]: { ...aim, movementMode: 'manual' } };
+    }
+  }
   if (state.audioMap !== undefined) {
     if (state.audioMap.mappings.length > 0) {
       next.audioMap = structuredClone(state.audioMap);
