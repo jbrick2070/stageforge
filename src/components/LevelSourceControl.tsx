@@ -1,8 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { ArtNetInputApi } from '../dmx/useArtNetInput';
 
-const TIMING_UNAVAILABLE = 'Preview timing unavailable. Stop and restart Art-Net input.';
-
 export function LevelSourceControl({ input }: { input: ArtNetInputApi }) {
   const { store, preview, setLevelSource } = input;
   const subscribe = useCallback((notify: () => void) => {
@@ -11,12 +9,13 @@ export function LevelSourceControl({ input }: { input: ArtNetInputApi }) {
     return () => { off(); window.clearInterval(timer); };
   }, [store]);
   const read = useCallback(() => {
-    const { phase, error, config } = store.get();
+    const { phase, error, config, errorProtocol } = store.get();
     const locked = preview.timing === 'unavailable' || (phase !== 'starting' && phase !== 'listening');
-    let status = 'Art-Net stopped';
-    if (preview.timing === 'unavailable') status = TIMING_UNAVAILABLE;
-    else if (phase === 'starting') status = 'Art-Net starting';
-    else if (phase === 'stopping') status = 'Art-Net stopping';
+    const protocol = (config?.protocol ?? errorProtocol) === 'sacn' ? 'sACN' : 'Art-Net';
+    let status = `${protocol} stopped`;
+    if (preview.timing === 'unavailable') status = `Preview timing unavailable. Stop and restart ${protocol} input.`;
+    else if (phase === 'starting') status = `${protocol} starting`;
+    else if (phase === 'stopping') status = `${protocol} stopping`;
     else if (phase === 'listening') {
       const now = performance.now();
       let active = false;
@@ -25,10 +24,10 @@ export function LevelSourceControl({ input }: { input: ArtNetInputApi }) {
         if (preview.read(row.universe, now)) active = true;
         else if (preview.latestSequence(row.universe) > 0) stale = true;
       }
-      status = active ? (stale ? 'Art-Net receiving · some universes stale' : 'Art-Net receiving')
-        : stale ? 'Art-Net stale' : 'Art-Net listening · awaiting first frame';
-    } else if (error) status = 'Art-Net stopped · receiver error';
-    else if (preview.source === 'desk') status = 'Art-Net off · start in DMX monitor';
+      status = active ? (stale ? `${protocol} receiving · some universes stale` : `${protocol} receiving`)
+        : stale ? `${protocol} stale` : `${protocol} listening · awaiting first frame`;
+    } else if (error) status = `${protocol} stopped · receiver error`;
+    else if (preview.source === 'desk') status = `${protocol} off · start in DMX monitor`;
     return `${preview.source}|${locked ? 1 : 0}|${status}`;
   }, [preview, store]);
   const [source, locked, status] = useSyncExternalStore(subscribe, read, read).split('|');

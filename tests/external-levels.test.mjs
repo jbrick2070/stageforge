@@ -78,6 +78,47 @@ test('P4 timestamps are pinned to the accepted Start and expire on the half-open
   assert.equal(input.read(3, 5200)?.data[0], 181);
 });
 
+test('P5 accepts an older merged fallback without refreshing its original deadline', () => {
+  const input = new ArtNetPreviewLevels();
+  input.begin(authority, [{ universe: 3, portAddress: 3 }], 100, 'sacn');
+  input.acceptAnchor(authority, 5000, 120);
+  const frame = (sequence, at, sent, data) =>
+    batch(sent, [row(3, sequence, at, sent, data, {
+      sender: undefined, portAddress: 3, slotSampleAtMs: new Float64Array(512).fill(at),
+    })]);
+  input.acceptBatch(frame(1, 5020, 5025, slots(255, 0)), 130);
+  assert.equal(input.read(3, 130)?.data[0], 255);
+  input.acceptBatch(frame(2, 5010, 5030, slots(0, 255)), 140);
+  assert.equal(input.read(3, 140)?.data[1], 255);
+  assert.equal(input.read(3, 2609)?.acceptedAtLower, 110);
+  assert.equal(input.read(3, 2610), null);
+  input.acceptBatch(frame(1, 5020, 5031, slots(255, 0)), 150);
+  assert.equal(input.latestSequence(3), 2, 'a late batch cannot replace the fallback');
+  input.acceptBatch(frame(3, 5010, 7510, slots(255, 255)), 2610);
+  assert.equal(input.read(3, 2610), null, 'IPC cannot revive an expired winner');
+});
+
+test('P5 each tied HTP level has independent repatch freshness and expiry', () => {
+  const input = new ArtNetPreviewLevels();
+  input.begin(authority, [{ universe: 3, portAddress: 3 }], 0, 'sacn');
+  input.acceptAnchor(authority, 0, 0);
+  const { bank, state, frame } = bankHarness([bind('left', 5), bind('right', 4), bind('sibling', 1)], input);
+  input.source = 'external';
+  bank.reconcile([bind('left', 3), bind('right', 2), bind('sibling', 1)], input, state, 500);
+  const slotSampleAtMs = new Float64Array(512);
+  slotSampleAtMs.set([100, 600, 100]);
+  input.acceptBatch(batch(600, [row(3, 1, 600, 600, slots(255, 255, 255), {
+    sender: undefined, portAddress: 3, slotSampleAtMs,
+  })]), 600);
+
+  frame(600, 0, { limited: false });
+  assert.deepEqual(['left', 'right', 'sibling'].map(id => bank.level(id)), [0, 1, 1]);
+  frame(2600, 0, { limited: false });
+  assert.deepEqual(['left', 'right', 'sibling'].map(id => bank.level(id)), [0, 1, 0]);
+  frame(3100, 0, { limited: false });
+  assert.equal(bank.level('right'), 0);
+});
+
 test('P4 invalid and exhausted timing fails dark, including the delayed Start boundary', () => {
   const delayed = incoming(authority, 10, 1100, 3010);
   assert.equal(delayed.timing, 'unavailable');

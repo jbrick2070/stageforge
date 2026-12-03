@@ -134,11 +134,12 @@ export class BlinderPreviewBank {
       let dark = blackout;
       if (unit.route === 'external') {
         const address = unit.address!;
+        const slot = address.start - 1;
         const sample = input.read(address.universe, now);
-        const newer = sample && sample.acceptedAtLower > unit.changedAt &&
+        const newer = sample && input.slotAcceptedAt(sample, slot, now) > unit.changedAt &&
           (unit.generation !== input.authority?.generation || sample.sequence > unit.seenSequence);
         dark ||= !newer;
-        target = newer ? sample.data[address.start - 1] / 255 * master : 0;
+        target = newer ? sample.data[slot] / 255 * master : 0;
       }
       const governed = stepFinalPreviewScalar(unit.governor, clock, t, target, dark);
       room = Math.max(room, governed.value);

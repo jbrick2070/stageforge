@@ -223,7 +223,7 @@ function encodeSacnPacket({
  * Decode and validate an ANSI E1.31-2018 Data Packet. Returns null if malformed.
  */
 function decodeSacnPacket(raw) {
-  if (!(raw instanceof Uint8Array) || raw.byteLength < 127 || raw.byteLength > 638) return null;
+  if (!(raw instanceof Uint8Array) || raw.byteLength < 126 || raw.byteLength > SACN_PACKET_LENGTH) return null;
   const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
   if (buf.readUInt16BE(0) !== 0x0010 || buf.readUInt16BE(2) !== 0x0000) return null;
   if (!buf.subarray(4, 16).equals(ACN_PACKET_ID)) return null;
@@ -241,7 +241,10 @@ function decodeSacnPacket(raw) {
   if (buf.readUInt16BE(119) !== 0x0000 || buf.readUInt16BE(121) !== 0x0001) return null;
 
   const propCount = buf.readUInt16BE(123);
-  if (propCount < 2 || propCount > 513 || 125 + propCount !== buf.length) return null;
+  if (propCount < 1 || propCount > 513 || 125 + propCount !== buf.length) return null;
+  const priority = buf[108];
+  const universe = buf.readUInt16BE(113);
+  if (priority > 200 || universe < 1 || universe > 63999) return null;
 
   const nameBuf = buf.subarray(44, 108);
   const nulIdx = nameBuf.indexOf(0);
@@ -250,11 +253,11 @@ function decodeSacnPacket(raw) {
   return {
     cid: new Uint8Array(buf.subarray(22, 38)),
     sourceName,
-    priority: buf[108],
+    priority,
     syncAddress: buf.readUInt16BE(109),
     sequence: buf[111],
     options: buf[112],
-    universe: buf.readUInt16BE(113),
+    universe,
     startCode: buf[125],
     slots: new Uint8Array(buf.subarray(126, 125 + propCount)),
   };

@@ -29,10 +29,11 @@ interface DmxAuthorityBridge {
 interface ArtNetInputMappingBridge {
   portAddress: number;
   universe: number;
-  sender: string;
+  sender?: string;
 }
 
 interface ArtNetInputConfigBridge {
+  protocol?: 'sacn';
   binding: 'loopback' | 'all' | 'interface';
   address: string;
   mappings: ArtNetInputMappingBridge[];
@@ -54,6 +55,8 @@ interface ArtNetInputRowBridge extends ArtNetInputMappingBridge {
   received: number;
   lost: number;
   data: Uint8Array;
+  slotSampleAtMs?: Float64Array;
+  merge?: { priority: number | null; preview: boolean; winners: number; sources: number } | null;
 }
 
 interface ArtNetInputBatchBridge {
@@ -61,7 +64,8 @@ interface ArtNetInputBatchBridge {
   batchId: number;
   sentAtMs: number;
   rows: ArtNetInputRowBridge[];
-  drops: { invalid: number; unselected: number; unmapped: number; sequence: number };
+  drops: { invalid: number; unselected: number; unmapped: number; sequence: number;
+    sync?: number; perAddressPriority?: number; startCode?: number; capacity?: number };
 }
 
 interface DmxStatusBridge {

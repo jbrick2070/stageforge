@@ -64,9 +64,10 @@ function resolveTestPorts() {
   const artnet = parseTestPort(process.env.STAGEFORGE_DMX_TEST_ARTNET_PORT || process.env.STAGEFORGE_DMX_TEST_PORT);
   const artnetDiscovery = parseTestPort(process.env.STAGEFORGE_DMX_TEST_DISCOVERY_PORT);
   const artnetRx = parseTestPort(process.env.STAGEFORGE_ARTNET_RX_TEST_PORT);
+  const sacnRx = parseTestPort(process.env.STAGEFORGE_SACN_RX_TEST_PORT);
   const artnetTcTx = parseTestPort(process.env.STAGEFORGE_ARTNET_TC_TX_TEST_PORT);
-  if (!sacn && !artnet && !artnetDiscovery && !artnetRx && !artnetTcTx) return null;
-  return { sacn, artnet, artnetDiscovery, artnetRx, artnetTcTx };
+  if (!sacn && !artnet && !artnetDiscovery && !artnetRx && !sacnRx && !artnetTcTx) return null;
+  return { sacn, artnet, artnetDiscovery, artnetRx, sacnRx, artnetTcTx };
 }
 
 let dmx = null;
@@ -424,6 +425,7 @@ if (!hasLock) {
       interlock: outputInterlock,
       listInterfaces: () => dmx.listInterfaces(),
       port: testPorts?.artnetRx,
+      sacnPort: testPorts?.sacnRx,
       isRestricted: (wcId) => viewerTracker.isViewerWindow(wcId),
       onDocumentChange: (wcId) => dmx.cancelDiscover(wcId),
     });

@@ -1,6 +1,7 @@
 import { isLogicalDmxUniverse } from '../data/dmxUniverses';
 
 export const ARTNET_PREVIEW_TIMEOUT_MS = 3000;
+export const SACN_PREVIEW_TIMEOUT_MS = 2500;
 export type PreviewLevelSource = 'desk' | 'external';
 type PreviewTiming = 'pending' | 'ready' | 'unavailable';
 
@@ -9,6 +10,7 @@ export interface ExternalLevelSample {
   acceptedAtLower: number;
   deadline: number;
   data: Uint8Array;
+  slotSampleAtMs?: Float64Array;
 }
 
 const equalAuthority = (a: DmxAuthorityBridge | null, b: DmxAuthorityBridge) =>
@@ -20,6 +22,7 @@ export class ArtNetPreviewLevels {
   timing: PreviewTiming = 'pending';
   documentEpoch = 0;
   authority: DmxAuthorityBridge | null = null;
+  private sacn = false;
   private requestedAt = 0;
   private anchorMs = 0;
   private offsetLower = 0;
@@ -29,9 +32,10 @@ export class ArtNetPreviewLevels {
   private readonly sampleTimes = new Float64Array(17);
   private readonly samples: (ExternalLevelSample | null)[] = Array(17).fill(null);
 
-  begin(authority: DmxAuthorityBridge, mappings: readonly ArtNetInputMappingBridge[], requestedAt: number): void {
+  begin(authority: DmxAuthorityBridge, mappings: readonly ArtNetInputMappingBridge[], requestedAt: number, protocol?: 'sacn'): void {
     this.end();
     this.authority = authority;
+    this.sacn = protocol === 'sacn';
     this.requestedAt = requestedAt;
     for (const mapping of mappings) this.mappings.set(mapping.universe, mapping);
   }
@@ -41,7 +45,7 @@ export class ArtNetPreviewLevels {
     const transit = now - this.requestedAt;
     const offset = this.requestedAt - anchorMs;
     if (!Number.isFinite(anchorMs) || anchorMs < 0 || !Number.isFinite(transit) || !Number.isFinite(offset) ||
-        transit < 0 || transit >= ARTNET_PREVIEW_TIMEOUT_MS) {
+        transit < 0 || transit >= this.timeoutMs) {
       this.timing = 'unavailable';
       return;
     }
@@ -84,18 +88,24 @@ export class ArtNetPreviewLevels {
       if (sequence === 0 || sequence === last) continue; // repeated rows never refresh a deadline
       this.seen[universe] = sequence;
       this.samples[universe] = null;
-      const { ageMs, sampleAtMs } = row;
+      // An sACN fallback retains its original timestamp.
+      const { ageMs, sampleAtMs, slotSampleAtMs } = row;
       if (ageMs === null || sampleAtMs === null || !Number.isFinite(ageMs) || ageMs < 0 ||
           !Number.isFinite(sampleAtMs) || sampleAtMs < this.anchorMs || sampleAtMs > sentAt ||
-          sampleAtMs < this.sampleTimes[universe] || ageMs !== Math.floor(sentAt - sampleAtMs) ||
-          row.data.byteLength !== 512) continue;
+          (!this.sacn && sampleAtMs < this.sampleTimes[universe]) || ageMs !== Math.floor(sentAt - sampleAtMs) ||
+          row.data.byteLength !== 512 || (this.sacn && slotSampleAtMs?.length !== 512)) continue;
       this.sampleTimes[universe] = sampleAtMs;
       const acceptedAtLower = sampleAtMs + this.offsetLower;
-      const deadline = Math.min(now - ageMs, acceptedAtLower) + ARTNET_PREVIEW_TIMEOUT_MS;
+      const deadline = Math.min(now - ageMs, acceptedAtLower) + this.timeoutMs;
       if (Number.isFinite(deadline) && now < deadline) {
-        this.samples[universe] = { sequence, acceptedAtLower, deadline, data: row.data };
+        this.samples[universe] = { sequence, acceptedAtLower, deadline, data: row.data,
+          slotSampleAtMs: this.sacn ? slotSampleAtMs : undefined };
       }
     }
+  }
+
+  private get timeoutMs(): number {
+    return this.sacn ? SACN_PREVIEW_TIMEOUT_MS : ARTNET_PREVIEW_TIMEOUT_MS;
   }
 
   latestSequence(universe: number): number { return this.seen[universe] ?? 0; }
@@ -103,6 +113,15 @@ export class ArtNetPreviewLevels {
   read(universe: number, now: number): ExternalLevelSample | null {
     const sample = this.samples[universe];
     return sample && Number.isFinite(now) && now < sample.deadline ? sample : null;
+  }
+
+  slotAcceptedAt(sample: ExternalLevelSample, slot: number, now: number): number {
+    if (!sample.slotSampleAtMs || sample.data[slot] === 0) return sample.acceptedAtLower;
+    // A newer source on another slot cannot refresh this level or clear its repatch guard.
+    const timestamp = sample.slotSampleAtMs[slot];
+    const acceptedAt = timestamp + this.offsetLower;
+    return Number.isFinite(timestamp) && timestamp >= this.anchorMs && acceptedAt <= sample.acceptedAtLower &&
+      now < acceptedAt + SACN_PREVIEW_TIMEOUT_MS ? acceptedAt : -Infinity;
   }
 
   end(): void {

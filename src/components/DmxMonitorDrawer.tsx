@@ -146,7 +146,7 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
             DMX512 LIVE MONITOR
           </h2>
           <p className="font-mono-tech text-[9px] text-zinc-400">
-            {showInput ? 'RECEIVED ART-NET · 0–255' : bufferMode === 'physical' ? 'PHYSICAL OUTPUT PREVIEW · 0–255' : 'SIMULATED CHANNEL LEVELS · 0–255'}
+            {showInput ? 'RECEIVED DMX · 0–255' : bufferMode === 'physical' ? 'PHYSICAL OUTPUT PREVIEW · 0–255' : 'SIMULATED CHANNEL LEVELS · 0–255'}
           </p>
         </div>
         <div className="flex items-center gap-1.5">

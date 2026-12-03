@@ -6,6 +6,7 @@ interface ArtNetInputSnapshot {
   phase: ArtNetInputStatusBridge['phase'];
   port: number | null;
   error: string | null;
+  errorProtocol?: ArtNetInputConfigBridge['protocol'];
   config: ArtNetInputConfigBridge | null;
   batch: ArtNetInputBatchBridge | null;
   batchAt: number;
@@ -39,7 +40,7 @@ export function useArtNetInput(enabled: boolean): ArtNetInputApi {
   const reset = useCallback((error: string | null = null) => {
     owner.current = null;
     preview.end();
-    store.set({ ...OFF, error });
+    store.set({ ...OFF, error, errorProtocol: error ? store.get().config?.protocol : undefined });
   }, [preview, store]);
 
   const receiveStatus = useCallback((status: ArtNetInputStatusBridge) => {
@@ -94,7 +95,7 @@ export function useArtNetInput(enabled: boolean): ArtNetInputApi {
     const attempt = { authority, stopping: false, lastBatch: 0 };
     owner.current = attempt;
     store.set({ ...OFF, config, phase: 'starting' });
-    preview.begin(authority, config.mappings, performance.now());
+    preview.begin(authority, config.mappings, performance.now(), config.protocol);
     void bridge.artNetInput({ type: 'start', authority, config }).then(receiveStatus, error => {
       if (owner.current === attempt && !attempt.stopping) reset(String(error?.message ?? error));
     });

@@ -4,31 +4,20 @@ import { readFileSync } from 'node:fs';
 const { bpm, firstDownbeatMs } = JSON.parse(readFileSync(new URL('../../public/demo/track.json', import.meta.url)));
 const averageHop = sample => sample.people.reduce((sum, person) => sum + person.hop, 0) / sample.people.length;
 
-async function seekPlaying(page, seconds) {
+async function samplePlaying(page, beat) {
+  const seconds = firstDownbeatMs / 1000 + beat * 60 / bpm;
   await page.evaluate(time => window.stageforgeProbe.seekTrack(time), seconds);
-  await expect.poll(() => page.evaluate(() => {
-    const probe = window.stageforgeProbe;
-    const time = probe.renderedPlaybackTime();
-    return time !== null && !probe.crowdDance().settling ? time : null;
-  }), { timeout: 15_000 }).toBeGreaterThanOrEqual(seconds + 4 * 60 / bpm);
-}
-
-async function samplePlaying(page, period, phase, tolerance) {
   let sample;
   await expect.poll(async () => {
-    sample = await page.evaluate(({ bpm, firstDownbeatMs }) => {
+    sample = await page.evaluate(() => {
       const probe = window.stageforgeProbe;
-      const time = probe.renderedPlaybackTime();
-      return time === null ? null : {
-        beat: (time * 1000 - firstDownbeatMs) * bpm / 60000,
-        dance: probe.crowdDance(),
-      };
-    }, { bpm, firstDownbeatMs });
-    if (!sample) return false;
-    const cycles = (sample.beat - phase) / period;
-    return Math.abs(cycles - Math.round(cycles)) * period <= tolerance;
-  }, { intervals: [16], timeout: 20_000 }).toBe(true);
-  const difference = (sample.beat - sample.dance.barBeat) / 4;
+      return { time: probe.renderedPlaybackTime(), dance: probe.crowdDance() };
+    });
+    return sample.time !== null && Math.abs(sample.time - seconds) < 0.001 &&
+      !sample.dance.settling && sample.dance.musicMix === 1;
+  }, { timeout: 15_000 }).toBe(true);
+  const renderedBeat = (sample.time * 1000 - firstDownbeatMs) * bpm / 60000;
+  const difference = (renderedBeat - sample.dance.barBeat) / 4;
   expect(Math.abs(difference - Math.round(difference)) * 4).toBeLessThan(0.02);
   return sample.dance;
 }
@@ -46,18 +35,29 @@ test('demo crowd follows the beat and sections with static instance matrices', a
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
   await expect(pause).toBeVisible();
 
-  await seekPlaying(page, 22);
-  const build = await samplePlaying(page, 4, 0, 0.13);
+  // Hold each real audio seek at its target so slow draws cannot miss a beat or reach the next section.
+  await page.evaluate(() => {
+    const nativeTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+    const heldTimes = new WeakMap();
+    Object.defineProperty(HTMLAudioElement.prototype, 'currentTime', {
+      configurable: true,
+      get() { return heldTimes.get(this) ?? nativeTime.get.call(this); },
+      set(seconds) {
+        nativeTime.set.call(this, seconds);
+        heldTimes.set(this, nativeTime.get.call(this));
+      },
+    });
+  });
+
+  const build = await samplePlaying(page, 52);
   expect(build.energy).toBeCloseTo(0.24);
-  await seekPlaying(page, 40);
-  const drop = await samplePlaying(page, 4, 0, 0.13);
+  const drop = await samplePlaying(page, 88);
   expect(drop.energy).toBeCloseTo(0.94);
   expect(averageHop(drop)).toBeGreaterThan(averageHop(build) + 0.10);
   expect(drop.beatsPerMs).toBeCloseTo(bpm / 60000, 8);
 
-  await seekPlaying(page, 72);
-  const peak = await samplePlaying(page, 1, 0, 0.10);
-  const middle = await samplePlaying(page, 1, 0.5, 0.10);
+  const peak = await samplePlaying(page, 152);
+  const middle = await samplePlaying(page, 152.5);
   expect(peak.people).toHaveLength(50);
   expect(new Set(peak.people.map(person => person.style)).size).toBeGreaterThanOrEqual(3);
   expect(peak.people.filter((person, index) =>

@@ -2,7 +2,8 @@
 
 const { isIPv4 } = require('node:net');
 const { performance } = require('node:perf_hooks');
-const { ARTNET_OPCODE_DMX, ARTNET_PORT, decodeArtDmxPacket } = require('./dmx-packets.cjs');
+const { ARTNET_OPCODE_DMX, ARTNET_PORT, SACN_PORT, decodeArtDmxPacket, decodeSacnPacket } = require('./dmx-packets.cjs');
+const { acquireSacnInput, createSacnUniverse } = require('./sacn-input.cjs');
 const { isAuthorizedDmxSender } = require('./dmx-ipc.cjs');
 const { isDmxAuthority, sameAuthority } = require('./output-interlock.cjs');
 
@@ -16,36 +17,41 @@ const pinIsIPv4 = (address) => typeof address === 'string' && isIPv4(address) &&
   Number(address.split('.', 1)[0]) > 0 && Number(address.split('.', 1)[0]) < 224;
 
 function validateInputConfig(config, interfaces) {
-  if (!exact(config, ['binding', 'address', 'mappings']) || typeof config.address !== 'string' ||
+  const sacn = config?.protocol === 'sacn';
+  const label = sacn ? 'sACN' : 'Art-Net';
+  const fields = ['binding', 'address', 'mappings'];
+  if (!exact(config, sacn ? [...fields, 'protocol'] : fields) || typeof config.address !== 'string' ||
       !Array.isArray(config.mappings) || config.mappings.length < 1 || config.mappings.length > 16) {
-    throw new Error('Invalid Art-Net input configuration.');
+    throw new Error(`Invalid ${label} input configuration.`);
   }
   const { binding, address } = config;
-  if ((binding === 'loopback' && address === '127.0.0.1') || (binding === 'all' && address === '0.0.0.0')) {
+  const keys = sacn ? ['portAddress', 'universe'] : ['portAddress', 'universe', 'sender'];
+  if ((binding === 'loopback' && address === '127.0.0.1') || (!sacn && binding === 'all' && address === '0.0.0.0')) {
     // All interfaces is intentional, never inferred from a missing address.
   } else if (binding !== 'interface' || !pinIsIPv4(address) || address.startsWith('127.') ||
       !interfaces.some((entry) => !entry.internal && entry.address === address)) {
-    throw new Error('Choose an available local Art-Net interface.');
+    throw new Error(`Choose an available local ${label} interface.`);
   }
   const wire = new Set();
   const universes = new Set();
   const mappings = [];
   for (const row of config.mappings) {
-    if (!exact(row, ['portAddress', 'universe', 'sender']) || !Number.isInteger(row.portAddress) ||
-        row.portAddress < 0 || row.portAddress > 32767 || !Number.isInteger(row.universe) ||
-        row.universe < 1 || row.universe > 16 || !pinIsIPv4(row.sender) ||
+    if (!exact(row, keys) || !Number.isInteger(row.portAddress) ||
+        row.portAddress < (sacn ? 1 : 0) || row.portAddress > (sacn ? 63999 : 32767) || !Number.isInteger(row.universe) ||
+        row.universe < 1 || row.universe > 16 || (!sacn && !pinIsIPv4(row.sender)) ||
         wire.has(row.portAddress) || universes.has(row.universe)) {
-      throw new Error('Choose unique Art-Net addresses and U1–U16 mappings with a pinned IPv4 sender.');
+      throw new Error(sacn ? 'Choose unique sACN universes and U1–U16 mappings.'
+        : 'Choose unique Art-Net addresses and U1–U16 mappings with a pinned IPv4 sender.');
     }
     wire.add(row.portAddress);
     universes.add(row.universe);
-    mappings.push({ portAddress: row.portAddress, universe: row.universe, sender: row.sender });
+    mappings.push({ portAddress: row.portAddress, universe: row.universe, ...(sacn ? {} : { sender: row.sender }) });
   }
-  return { binding, address, mappings };
+  return sacn ? { protocol: 'sacn', binding, address, mappings } : { binding, address, mappings };
 }
 
 function createArtNetInput({
-  mux, interlock, listInterfaces, port = ARTNET_PORT, isRestricted = () => false,
+  mux, interlock, listInterfaces, port = ARTNET_PORT, sacnPort = SACN_PORT, acquireSacn = acquireSacnInput, isRestricted = () => false,
   onDocumentChange = () => {}, now = () => performance.now(),
   schedule = setInterval, unschedule = clearInterval,
 }) {
@@ -70,8 +76,27 @@ function createArtNetInput({
     return { authority: session.authority, ...update };
   }
 
+  function advanceSample(row) {
+    if (row.sampleSeq !== null) row.sampleSeq = row.sampleSeq < Number.MAX_SAFE_INTEGER ? row.sampleSeq + 1 : null;
+  }
+
+  function refreshSacn(row) {
+    const { lastAt, ...merge } = row.arbitrator.render(row.data, row.slotSampleAtMs);
+    row.merge = merge;
+    row.stale = lastAt === null;
+    row.lastAt = lastAt ?? row.lastAt;
+    advanceSample(row);
+  }
+
   function expire(session, clock) {
     for (const row of session.rows.values()) {
+      if (row.arbitrator) {
+        if (row.arbitrator.expire(clock)) {
+          refreshSacn(row);
+          session.dirty = true;
+        }
+        continue;
+      }
       if (!row.stale && row.lastAt !== null && clock - row.lastAt >= INPUT_TIMEOUT_MS) {
         row.stale = true;
         row.data.fill(0);
@@ -81,11 +106,31 @@ function createArtNetInput({
     }
   }
 
+  function receiveSacn(session, raw, clock) {
+    const packet = decodeSacnPacket(raw);
+    if (!packet) {
+      session.drops.invalid = maxCounter(session.drops.invalid);
+      return;
+    }
+    const row = session.rows.get(packet.universe);
+    if (!row) {
+      session.drops.unmapped = maxCounter(session.drops.unmapped);
+      return;
+    }
+    expire(session, clock);
+    const result = row.arbitrator.receive(packet, clock);
+    if (result === 'changed') {
+      row.received = maxCounter(row.received);
+      refreshSacn(row);
+    } else if (result !== 'ignored') session.drops[result] = maxCounter(session.drops[result]);
+  }
+
   function receive(session, raw, rinfo) {
     if (current !== session || session.phase !== 'listening' || !authorized(session.event)) return;
     const clock = now();
-    const packet = (raw?.[15] & 0x80) === 0 ? decodeArtDmxPacket(raw) : null;
     session.dirty = true;
+    if (session.sacn) { receiveSacn(session, raw, clock); return; }
+    const packet = (raw?.[15] & 0x80) === 0 ? decodeArtDmxPacket(raw) : null;
     if (!packet) {
       session.drops.invalid = maxCounter(session.drops.invalid);
       return;
@@ -110,7 +155,7 @@ function createArtNetInput({
     }
     row.sequence = packet.sequence;
     row.lastAt = clock;
-    if (row.sampleSeq !== null) row.sampleSeq = row.sampleSeq < Number.MAX_SAFE_INTEGER ? row.sampleSeq + 1 : null;
+    advanceSample(row);
     row.stale = false;
     row.received = maxCounter(row.received);
     row.data.fill(0);
@@ -132,6 +177,7 @@ function createArtNetInput({
       ageMs: row.lastAt === null ? null : Math.max(0, Math.floor(clock - row.lastAt)),
       sampleAtMs: row.lastAt, sampleSeq: row.sampleSeq,
       received: row.received, lost: row.lost, data: new Uint8Array(row.data),
+      ...(session.sacn ? { merge: row.merge, slotSampleAtMs: new Float64Array(row.slotSampleAtMs) } : {}),
     }));
     publish(session, 'stageforge:artnet-input-batch', { batchId, sentAtMs: clock, rows, drops: { ...session.drops } });
   }
@@ -149,58 +195,78 @@ function createArtNetInput({
     return session.closePromise;
   }
 
-  function stopForWindow(wcId) {
+  function stopForWindow(wcId, error = null) {
     const session = current;
     if (!session || (wcId !== undefined && session.wcId !== wcId)) return Promise.resolve();
     if (session.stopPromise) return session.stopPromise;
     session.phase = 'stopping';
     if (session.timer !== null) unschedule(session.timer);
+    for (const row of session.rows.values()) row.arbitrator?.clear();
     session.rows.clear();
     session.inFlight = null;
     status(session, 'stopping');
-    session.stopPromise = session.ready.catch(() => {}).then(() => finish(session, null));
+    session.stopPromise = session.ready.catch(() => {}).then(() => finish(session, error));
     return session.stopPromise;
   }
 
   function start(event, authority, rawConfig) {
     const config = validateInputConfig(rawConfig, listInterfaces());
+    const sacn = config.protocol === 'sacn';
+    const label = sacn ? 'sACN' : 'Art-Net';
     const signature = JSON.stringify(config);
     const wcId = event.sender.id;
     if (current && current.wcId === wcId && sameAuthority(current.authority, authority) &&
         current.signature === signature && current.phase !== 'stopping') return current.ready;
     const prior = lastByWindow.get(wcId);
     if (prior && (prior.revision !== authority.revision || prior.generation >= authority.generation)) {
-      throw new Error('Stale Art-Net input request. Start again from the current show.');
+      throw new Error(`Stale ${label} input request. Start again from the current show.`);
     }
-    const lease = interlock.reservePreview(wcId);
+    const lease = interlock.reservePreview(wcId, label);
     const session = {
-      event, authority, signature, wcId, lease, anchorMs: now(), phase: 'starting', timer: null,
+      event, authority, signature, wcId, lease, sacn, anchorMs: now(), phase: 'starting', timer: null,
       handle: null, closePromise: null, stopPromise: null, ready: null,
       rows: new Map(config.mappings.map((row) => [row.portAddress, {
         ...row, lastAt: null, sampleSeq: 0, sequence: 0, stale: false, received: 0, lost: 0, data: new Uint8Array(512),
+        arbitrator: sacn ? createSacnUniverse() : null, merge: null, slotSampleAtMs: sacn ? new Float64Array(512) : null,
       }])),
-      drops: { invalid: 0, unmapped: 0, unselected: 0, sequence: 0 },
+      drops: { invalid: 0, unmapped: 0, unselected: 0, sequence: 0,
+        ...(sacn ? { sync: 0, perAddressPriority: 0, startCode: 0, capacity: 0 } : {}) },
       dirty: true, inFlight: null, batchId: 0,
     };
     current = session;
     lastByWindow.set(wcId, authority);
     session.ready = (async () => {
       try {
-        session.handle = await mux.acquire(ARTNET_OPCODE_DMX,
-          (raw, info) => receive(session, raw, info), { port, address: config.address });
-        if (current !== session || session.phase !== 'starting' || !authorized(event)) {
-          throw new Error('Art-Net input startup was cancelled.');
-        }
-        session.phase = 'listening';
-        session.timer = schedule(() => tick(session), INPUT_TICK_MS);
-        session.timer?.unref?.();
-        return status(session, 'listening');
+        const onPacket = (raw, info) => receive(session, raw, info);
+        session.handle = sacn
+          ? await acquireSacn(onPacket, {
+            port: sacnPort, address: config.address,
+            onError: () => {
+              if (current === session) void stopForWindow(wcId, 'sACN receive socket failed.');
+            },
+          })
+          : await mux.acquire(ARTNET_OPCODE_DMX, onPacket, { port, address: config.address });
       } catch (error) {
         const cancelled = session.phase === 'stopping';
         session.phase = 'stopping';
-        await finish(session, cancelled ? null : String(error?.message ?? error).slice(0, 240));
-        throw error;
+        if (cancelled) throw error;
+        session.rows.clear();
+        const failure = sacn ? new Error('Could not open the sACN receive socket on the selected interface.') : error;
+        await finish(session, String(failure?.message ?? failure).slice(0, 240));
+        throw failure;
       }
+      if (current !== session || session.phase !== 'starting' || !authorized(event)) {
+        if (current === session && session.phase === 'starting') {
+          session.phase = 'stopping';
+          session.rows.clear();
+          await finish(session, null);
+        }
+        throw new Error(`${label} input startup was cancelled.`);
+      }
+      session.phase = 'listening';
+      session.timer = schedule(() => tick(session), INPUT_TICK_MS);
+      session.timer?.unref?.();
+      return status(session, 'listening');
     })();
     status(session, 'starting');
     return session.ready;
