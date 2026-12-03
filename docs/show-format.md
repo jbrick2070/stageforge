@@ -30,7 +30,9 @@ Version 13 adds the original monochrome moth and ticket taker. It is selected wh
 
 Version 14 adds the built-in 1928 film cast. A show uses v14 when a zone weight or a deliberate placement references a new cast model ID. Earlier crowds continue to save at their minimum supported version. [Version 14 schema](../src/schemas/show-v14.schema.json)
 
-Version 15 adds logical DMX universes U3–U16 for Show JSON, Show Bundle and simulated playback. Add or change a universe in Rig Builder and inspect its simulated slots in DMX Monitor. A show uses v15 when its authored patch includes any U3–U16 group. Current physical transports still use logical U1–U2, and pre-flight blocks arming while the authored patch uses an extended universe. A StageForge MVR carries those logical addresses in its independent native payload v2. [Version 15 schema](../src/schemas/show-v15.schema.json)
+Version 15 adds logical DMX universes U3–U16 for Show JSON, Show Bundle and simulated playback. Add or change a universe in Rig Builder and inspect its simulated slots in DMX Monitor. An authored patch with any U3–U16 group requires at least v15. Current physical transports still use logical U1–U2, and pre-flight blocks arming while the authored patch uses an extended universe. A StageForge MVR carries those logical addresses in its independent native payload v2. [Version 15 schema](../src/schemas/show-v15.schema.json)
+
+Version 16 adds optional `crowd.settings` for the generated audience. Open **Design stage → Set crowd density and variety** to choose a total headcount, set phone and mascot shares, and adjust the relative weights of 16 detailed characters. Theatres also offer a seated share. **Worldwide mix** gives all characters equal weight. The thumbnails are renders of the shipped relaxed-pose GLBs. The crowd seed controls placement and selection. Deliberate placements keep their positions and can replace generated spectators to fit the headcount. Generated placement is capped by room layout, clearance and available seats. In theatres, generated standing spectators use the level floor in front of the rail and behind the stalls. Phones and mascot costumes occupy separate standing spots. Crowd settings save with the show, and the detailed-human Display switch stays on the device. Opens and saves without these settings keep their previous format rules. [Version 16 schema](../src/schemas/show-v16.schema.json)
 
 The local design keeps the current rig, stage layout, wall cues and authored crowd, with one previous design available in Show files. Opening a Show or example leaves that local design available until you edit or choose **Save as local design**. Use **Restore saved design** or **Restore previous design** to return to it and relink any named media. Save Show JSON or a Show Bundle for the complete desk and take. Standalone Rig JSON remains available for U1–U2 designs.
 
@@ -46,13 +48,14 @@ Choose **Files → Open Amber Walk-on example**, then **Show cues → Replay tak
 
 | Field | Meaning |
 | --- | --- |
-| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v15.schema.json`, matching the version. |
-| `format`, `version` | The string `"stageforge-show"` and an integer from `1` through `14`. |
-| `stage` | Required in v3, optional in v4–v15. Wall IDs connect the native stage geometry to its timed secondary-screen media events. Local media references contain filenames. |
-| `interchange` | Required in v4, optional in v5–v15. Stores persistent MVR object UUIDs (`mvr.uuids`), importer-synthesized position-bar IDs (`mvr.synthetic`), imported GDTF spec/mode references (`mvr.fixtureSpecs`) and bounded unrecognised MVR XML passthrough fragments (`mvr.passthrough`: `userData`, `auxData`, `sceneNodes`, `objectExtras`, capped at 8 MiB UTF-8 total with DTDs and processing instructions rejected). |
+| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v16.schema.json`, matching the version. |
+| `format`, `version` | The string `"stageforge-show"` and an integer from `1` through `16`. |
+| `stage` | Required in v3, optional in v4–v16. Wall IDs connect the native stage geometry to its timed secondary-screen media events. Local media references contain filenames. |
+| `interchange` | Required in v4, optional in v5–v16. Stores persistent MVR object UUIDs (`mvr.uuids`), importer-synthesized position-bar IDs (`mvr.synthetic`), imported GDTF spec/mode references (`mvr.fixtureSpecs`) and bounded unrecognised MVR XML passthrough fragments (`mvr.passthrough`: `userData`, `auxData`, `sceneNodes`, `objectExtras`, capped at 8 MiB UTF-8 total with DTDs and processing instructions rejected). |
 | `rig` | Stage dimensions and venue, optional platforms and scenic props, trusses with their fixtures, floor effects, sound system and LED wall (in v6: `catalogId`/`dmxMode`/`dmxChannels`, `cabinetId`; in v7: `trussProfileId`/`hoistId`/`hoistCount`, `circuitGroup`/`phase`, and `rig.power`). Positions and lengths use metres. |
 | `cues` | Array in playback order. Each cue has a unique `id`, a display `name`, `tag`, hex `accent` and a partial desk `state`. Optional `screen` sets the main-wall media. |
 | `look`, `activeCueId` | Complete current desk settings and the current cue ID, or `null`. Desk changes made after calling a cue belong in `look`. |
+| `crowd` | Optional authored zones, exclusions, placements and seed from v10 onward. In v16, `crowd.settings` supplies the headcount, share percentages and detailed character weights for the generated audience. |
 | `controls` | Optional named camera preset and music volume from zero to one. |
 | `media` | Optional current transport references for both music and the main LED wall. |
 | `timeline` | Optional recording with integer `durationMs`, an ordered `events` array, and (in v5) optional SMPTE `frameRate` (`24`, `25`, `29.97`, `30`) and `timecodeOffsetMs` (`0..86399999`). |

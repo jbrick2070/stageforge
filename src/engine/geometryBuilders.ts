@@ -14,7 +14,7 @@ import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
 import { stageSurfaceHeight } from '../data/stageDesign';
-import { AUDIENCE_FRONT_RAILS, clubStandingArea, VENUE_WALL_THICKNESS } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, clubStandingArea, THEATRE_STALLS, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
 import type { SpeakerHang } from '../data/studioGeometry';
 import { theatreSeatAnchors, type ResolvedCrowdLayout, type ResolvedCrowdPlacement, type TheatreSeatAnchor } from '../data/crowdPlacement';
@@ -1192,6 +1192,7 @@ export interface CrowdBaseTransform {
   rotY: number;
   placementId?: string;
   phone?: boolean;
+  detailedVariant?: string;
   modelId?: CrowdModelId;
   pose?: CrowdPose;
   pivot?: readonly [number, number, number];
@@ -1473,10 +1474,9 @@ function buildTheatreHouse(
   // Orchestra-pit rail, then a raked stalls split by two aisles into three banks.
   const rail = AUDIENCE_FRONT_RAILS.theatre;
   addBox(group, plaster, 0, rail.height / 2, front + rail.offset, houseW - 2, rail.height, rail.depth);
-  const rows = 14,
-    pitch = 0.95,
-    rise = 0.17,
-    firstZ = front + 3.2,
+  const { rows, pitch, firstRowOffset, rearFloorDepth } = THEATRE_STALLS;
+  const rise = 0.17,
+    firstZ = front + firstRowOffset,
     seatW = 0.52;
   const halfUsable = houseW / 2 - 1.3; // side aisles along the walls
   const aisleX = halfUsable * 0.38;
@@ -1498,7 +1498,7 @@ function buildTheatreHouse(
   }
 
   // House shell: side walls with sconces, rear wall with the control-booth window, ceiling.
-  const rearZ = firstZ + rows * pitch + 2.0;
+  const rearZ = firstZ + rows * pitch + rearFloorDepth;
   for (const s of [-1, 1]) {
     addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, VENUE_WALL_THICKNESS.theatre, houseCeiling, rearZ - prosZ);
     for (const z of detailPositions(prosZ + 3, rearZ - 1.5, 3.5, 12)) {
@@ -2034,6 +2034,7 @@ export function buildVenueArchitecture(
         const transform: CrowdBaseTransform = {
           x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
           placementId: person.id, modelId: person.modelId, pose: person.pose, phone: person.phone,
+          ...(person.detailedVariant ? { detailedVariant: person.detailedVariant } : {}),
           pivot: pose.pivot,
           generatorVersion: authoredGeneratorVersion,
           ...(supportedPeople.has(person) ? { supportedHumanSeat: true as const } : {}),

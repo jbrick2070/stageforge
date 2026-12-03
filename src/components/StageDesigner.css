@@ -694,3 +694,20 @@
   fill: none;
   stroke: #9fd7ea;
 }
+
+.sd-crowd-settings details > button {
+  margin-top: 0.5rem;
+}
+
+.sd-crowd-character {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+
+.sd-crowd-character img {
+  display: block;
+  border-radius: 4px;
+}

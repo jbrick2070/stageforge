@@ -1,5 +1,8 @@
 import type { RigConfig } from '../types/show';
-import { AUDIENCE_FRONT_RAILS, AUDIENCE_LANDING_RADIUS_M, audienceFloorLandings, clubStandingArea, computeVenueBounds } from './venueBounds';
+import { AUDIENCE_FRONT_RAILS, AUDIENCE_LANDING_RADIUS_M, THEATRE_STALLS, VENUE_WALL_THICKNESS, audienceFloorLandings, clubStandingArea, computeVenueBounds } from './venueBounds';
+import {
+  CROWD_COSTUME_MODELS, validateCrowdSettings, weightedCrowdCharacter, worldwideCrowdWeights, type CrowdSettings,
+} from './crowdSettings';
 import { STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS, STEAMBOAT_MODEL_IDS } from './crowdFilmCast';
 import {
   CROWD_MAX_AUTHORED_OCCUPANTS,
@@ -61,6 +64,7 @@ export type CrowdExplicitPlacement = {
 export interface CrowdLayout {
   generatorVersion: CrowdGeneratorVersion;
   seed: number;
+  settings?: CrowdSettings;
   zones: CrowdZone[];
   exclusions: CrowdExclusion[];
   placements: CrowdExplicitPlacement[];
@@ -92,6 +96,7 @@ export interface ResolvedCrowdPlacement {
   humanColors?: { skinToneIndex: number; clothingColorIndex: number };
   gesture: number;
   phone: boolean;
+  detailedVariant?: string;
 }
 
 export interface CrowdZoneResult {
@@ -148,7 +153,7 @@ function hashText(seed: number, text: string): number {
 }
 
 /** Public for tests: every random concern receives a distinct domain string. */
-export function crowdSelection(seed: number, domain: 'location-x' | 'location-z' | 'occupancy' | 'appearance' | 'phone' | 'palette' | 'motion' | 'scale' | 'skin' | 'clothing', id: string): number {
+export function crowdSelection(seed: number, domain: 'location-x' | 'location-z' | 'occupancy' | 'appearance' | 'phone' | 'palette' | 'motion' | 'scale' | 'skin' | 'clothing' | 'role' | 'costume' | 'character' | 'detailed-pose', id: string): number {
   return hashText(seed, `${domain}\0${id}`) / 0x1_0000_0000;
 }
 
@@ -164,10 +169,9 @@ export function theatreSeatAnchors(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
   const front = rig.stageDepth / 2;
   const openW = Math.max(8, rig.stageWidth - 1.2);
   const houseW = Math.max(18, openW + 8);
-  const rows = 14;
-  const pitch = 0.95;
+  const { rows, pitch, firstRowOffset } = THEATRE_STALLS;
   const rise = 0.17;
-  const firstZ = front + 3.2;
+  const firstZ = front + firstRowOffset;
   const seatW = 0.52;
   const halfUsable = houseW / 2 - 1.3;
   const aisleX = halfUsable * 0.38;
@@ -267,6 +271,7 @@ function resolved(
 }
 
 function validateHeader(layout: CrowdLayout) {
+  if (layout.settings) validateCrowdSettings(layout.settings);
   if (layout.generatorVersion !== CROWD_GENERATOR_VERSION_1 && layout.generatorVersion !== CROWD_GENERATOR_VERSION_2) {
     fail('crowd.generatorVersion', 'has an unsupported value');
   }
@@ -323,6 +328,102 @@ function validateHeader(layout: CrowdLayout) {
   }
 }
 
+type CrowdSlot = { id: string; x: number; y: number; z: number };
+type ConfiguredSlot = CrowdSlot & { zone: CrowdZone; result: CrowdZoneResult; rank: number };
+
+function configuredCrowdCapacity(rig: CrowdPlannerRig) {
+  return rig.venue === 'club' ? 300 : CROWD_MAX_AUTHORED_OCCUPANTS;
+}
+
+function addConfiguredCrowd(
+  rig: CrowdPlannerRig, layout: CrowdLayout, settings: CrowdSettings, slots: ConfiguredSlot[],
+  placements: ResolvedCrowdPlacement[],
+) {
+  const wanted = Math.max(0, Math.min(settings.totalCount, configuredCrowdCapacity(rig)) - placements.length);
+  const wantedSeats = rig.venue === 'theatre' ? Math.floor(wanted * settings.seatedPercent / 100) : 0;
+  if (!wanted) return;
+
+  const standing: ResolvedCrowdPlacement[] = [];
+  slots.sort((a, b) => a.rank - b.rank || a.zone.id.localeCompare(b.zone.id) || a.id.localeCompare(b.id));
+  const fill = (pose: CrowdPose, limit: number) => {
+    let count = 0;
+    for (const slot of slots) {
+      if (count >= limit) break;
+      if (slot.zone.kind !== pose) continue;
+      const { zone, id: candidateId, x, y, z } = slot;
+      const modelId = pose === 'seated' ? 'stageforge-human-v1' : 'stageforge-human-v2';
+      const footprint: CrowdFootprint = { x, z, pose, modelId };
+      if (placements.some(other => collides(layout, footprint, other))) {
+        slot.result.occupied++;
+        continue;
+      }
+      const person = resolved(layout, `zone:${zone.id}:${candidateId}`, 'generated', modelId, pose, x, y, z,
+        Math.atan2(-x, -z), zone.id, candidateId);
+      person.phone = false;
+      placements.push(person);
+      slot.result.placed++;
+      slot.result.requested++;
+      count++;
+      if (pose === 'standing') standing.push(person);
+    }
+    return count;
+  };
+  const seated = fill('seated', wantedSeats);
+  fill('standing', wanted - seated);
+
+  const generated = seated + standing.length;
+  const wantedPhones = Math.floor(generated * settings.phonePercent / 100);
+  const wantedCostumes = Math.floor(generated * settings.costumePercent / 100);
+  const wantedRoles = wantedPhones + wantedCostumes;
+  const roleCount = Math.min(standing.length, wantedRoles);
+  const phoneCount = roleCount < wantedRoles ? Math.round(roleCount * wantedPhones / wantedRoles) : wantedPhones;
+  standing.sort((a, b) => crowdSelection(layout.seed, 'role', a.id) - crowdSelection(layout.seed, 'role', b.id) ||
+    a.id.localeCompare(b.id));
+  for (const [index, person] of standing.entries()) {
+    if (index < phoneCount) {
+      person.modelId = 'stageforge-human-v1';
+      delete person.humanColors;
+      person.phone = true;
+    } else if (index < roleCount) {
+      const draw = crowdSelection(layout.seed, 'costume', person.id);
+      person.modelId = CROWD_COSTUME_MODELS[Math.floor(draw * CROWD_COSTUME_MODELS.length)];
+      delete person.humanColors;
+    }
+  }
+}
+
+function assignConfiguredCharacters(layout: CrowdLayout, settings: CrowdSettings, placements: ResolvedCrowdPlacement[]) {
+  for (const person of placements) {
+    if (person.pose !== 'standing' || person.phone || crowdModel(person.modelId).family !== 'human') continue;
+    const character = weightedCrowdCharacter(settings.characterWeights, crowdSelection(layout.seed, 'character', person.id));
+    const pose = crowdSelection(layout.seed, 'detailed-pose', person.id) < 0.5 ? 'relaxed' : 'attentive';
+    person.detailedVariant = `${character}-${pose}`;
+  }
+}
+
+function configuredStandingFloors(rig: CrowdPlannerRig, bounds: ReturnType<typeof computeVenueBounds>): CrowdRect[] {
+  const front = rig.stageDepth / 2;
+  if (rig.venue === 'club') return [clubStandingArea(bounds.halfWidth, front).floor];
+  const wallInset = VENUE_WALL_THICKNESS[rig.venue] / 2;
+  const floor = {
+    minX: bounds.audienceZone.minX + wallInset,
+    maxX: bounds.audienceZone.maxX - wallInset,
+    minZ: bounds.audienceZone.minZ,
+    maxZ: Math.min(bounds.audienceZone.maxZ, bounds.rearZ - wallInset),
+  };
+  if (rig.venue === 'theatre') {
+    const rail = AUDIENCE_FRONT_RAILS.theatre;
+    const { rows, pitch, firstRowOffset } = THEATRE_STALLS;
+    // Standing positions use the level strips in front of the rail and behind the last riser.
+    return [
+      { ...floor, maxZ: front + rail.offset - rail.depth / 2 },
+      { ...floor, minZ: front + firstRowOffset + (rows - 0.5) * pitch },
+    ];
+  }
+  const rail = AUDIENCE_FRONT_RAILS.concert;
+  return [{ ...floor, minZ: front + rail.offset + rail.depth / 2 }];
+}
+
 export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth'>, layout: CrowdLayout): ResolvedCrowdLayout {
   validateHeader(layout);
   const bounds = computeVenueBounds(rig);
@@ -332,6 +433,16 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
     maxX: bounds.audienceZone.maxX,
     maxZ: bounds.audienceZone.maxZ,
   };
+  const settings = layout.settings;
+  const standingFloors = settings ? configuredStandingFloors(rig, bounds) : [];
+  // V16 already uses generator 2 for configured crowds, including early saves with a v1 header.
+  const generatorVersion = settings ? CROWD_GENERATOR_VERSION_2 : layout.generatorVersion;
+  const geometry = generatorVersion === layout.generatorVersion ? layout : { ...layout, generatorVersion };
+  const club = settings && rig.venue === 'club' ? clubStandingArea(bounds.halfWidth, rig.stageDepth / 2) : null;
+  const columnRects = club?.columns.map(({ x, z }) => {
+    const half = club.columnSize / 2;
+    return { minX: x - half, maxX: x + half, minZ: z - half, maxZ: z + half };
+  }) ?? [];
   const seats = theatreSeatAnchors(rig);
   const seatById = new Map(seats.map((seat) => [seat.id, seat]));
   const exclusions = [...layout.exclusions].sort((a, b) => a.id.localeCompare(b.id));
@@ -358,26 +469,40 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
       finite(z, `crowd.placements.${placement.id}.position.z`);
       if (Math.abs(y) > 1e-6) fail(`crowd.placements.${placement.id}.position.y`, 'must be zero on the audience floor');
     }
-    const radius = placementRadius(layout, model.id, placement.pose);
+    const radius = placementRadius(geometry, model.id, placement.pose);
     if (!pointInRect(x, z, venueRect, radius)) fail(`crowd.placements.${placement.id}`, 'falls outside the venue audience bounds');
-    if (bounds.ceilingY !== null && y + placementHeight(layout, model.id, placement.pose) > bounds.ceilingY + 1e-6) fail(`crowd.placements.${placement.id}`, 'exceeds the venue height');
+    if (bounds.ceilingY !== null && y + placementHeight(geometry, model.id, placement.pose) > bounds.ceilingY + 1e-6) fail(`crowd.placements.${placement.id}`, 'exceeds the venue height');
     if (exclusions.some((item) => circleHitsRect(x, z, radius, item.rect))) fail(`crowd.placements.${placement.id}`, 'conflicts with an exclusion');
     const next = resolved(layout, `explicit:${placement.id}`, 'explicit', placement.modelId, placement.pose, x, y, z, placement.yaw * Math.PI / 180);
-    if (placements.some((other) => collides(layout, next, other))) fail(`crowd.placements.${placement.id}`, 'collides with another deliberate placement');
+    if (placements.some((other) => collides(geometry, next, other))) fail(`crowd.placements.${placement.id}`, 'collides with another deliberate placement');
     placements.push(next);
   }
 
   const ownedCandidates = new Set<string>();
   const zoneResults: CrowdZoneResult[] = [];
-  for (const zone of [...layout.zones].sort((a, b) => a.id.localeCompare(b.id))) {
+  const configuredSlots: ConfiguredSlot[] = [];
+  const zones = [...layout.zones].sort((a, b) => a.id.localeCompare(b.id));
+  const fallbackZones: CrowdZone[] = [];
+  if (settings && rig.venue === 'theatre') {
+    const usedIds = new Set([...zones, ...layout.placements, ...exclusions].map(item => item.id));
+    for (const kind of ['seated', 'standing'] as const) {
+      if (kind === 'seated' && zones.some(zone => zone.kind === kind)) continue;
+      fallbackZones.push({
+        id: availableCrowdId(kind === 'seated' ? 'stalls' : 'theatre-floor', usedIds),
+        kind, rect: venueRect, occupancy: 0, modelWeights: [{ modelId: 'stageforge-human-v1', weight: 1 }],
+      });
+    }
+  }
+  let hasStandingFloorSlots = false;
+  for (const zone of [...zones, ...fallbackZones]) {
+    if (zone.kind === 'standing' && hasStandingFloorSlots && fallbackZones.includes(zone)) continue;
     if (!pointInRect(zone.rect.minX, zone.rect.minZ, venueRect) || !pointInRect(zone.rect.maxX, zone.rect.maxZ, venueRect)) {
       fail(`crowd.zones.${zone.id}.rect`, 'must stay inside the venue audience bounds');
     }
     if (zone.kind === 'seated' && rig.venue !== 'theatre') fail(`crowd.zones.${zone.id}.kind`, 'requires a theatre venue');
-    type Candidate = { id: string; x: number; y: number; z: number };
-    const candidates: Candidate[] = [];
+    const candidates: CrowdSlot[] = [];
     if (zone.kind === 'seated') {
-      const radius = layout.generatorVersion === CROWD_GENERATOR_VERSION_2
+      const radius = generatorVersion === CROWD_GENERATOR_VERSION_2
         ? CROWD_PLACEMENT_ENVELOPE.seated.clearanceRadiusM
         : 0;
       for (const seat of seats) if (pointInRect(seat.x, seat.z, zone.rect, radius)) candidates.push(seat);
@@ -395,11 +520,11 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
         const rawZ = gz * pitch + (crowdSelection(layout.seed, 'location-z', id) * 2 - 1) * jitter;
         candidates.push({
           id,
-          x: layout.generatorVersion === CROWD_GENERATOR_VERSION_2
+          x: generatorVersion === CROWD_GENERATOR_VERSION_2
             ? Math.max(zone.rect.minX + radius, Math.min(rawX, zone.rect.maxX - radius))
             : rawX,
           y: 0,
-          z: layout.generatorVersion === CROWD_GENERATOR_VERSION_2
+          z: generatorVersion === CROWD_GENERATOR_VERSION_2
             ? Math.max(zone.rect.minZ + radius, Math.min(rawZ, zone.rect.maxZ - radius))
             : rawZ,
         });
@@ -407,16 +532,31 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
     }
     let excluded = 0;
     let occupied = 0;
-    const eligible: Candidate[] = [];
-    const radius = layout.generatorVersion === CROWD_GENERATOR_VERSION_2
+    const eligible: CrowdSlot[] = [];
+    const radius = generatorVersion === CROWD_GENERATOR_VERSION_2
       ? CROWD_PLACEMENT_ENVELOPE[zone.kind].clearanceRadiusM
       : crowdModel(zone.modelWeights[0].modelId).poses[zone.kind].clearanceRadiusM;
     for (const candidate of candidates) {
+      if (settings && (
+        !pointInRect(candidate.x, candidate.z, zone.rect, radius) ||
+        (zone.kind === 'standing' && (!standingFloors.some(floor => pointInRect(candidate.x, candidate.z, floor, radius)) ||
+          columnRects.some(rect => circleHitsRect(candidate.x, candidate.z, radius, rect)))) ||
+        (bounds.ceilingY !== null && candidate.y + CROWD_PLACEMENT_ENVELOPE[zone.kind].maxHeightM > bounds.ceilingY)
+      )) { excluded++; continue; }
+      if (settings && zone.kind === 'standing') hasStandingFloorSlots = true;
       const ownershipKey = zone.kind === 'seated' ? `seat:${candidate.id}` : candidate.id;
       if (ownedCandidates.has(ownershipKey)) { occupied++; continue; }
       ownedCandidates.add(ownershipKey);
       if (exclusions.some((item) => circleHitsRect(candidate.x, candidate.z, radius, item.rect))) { excluded++; continue; }
       eligible.push(candidate);
+    }
+    if (settings) {
+      const result = { id: zone.id, capacity: candidates.length, requested: 0, placed: 0, excluded, occupied };
+      zoneResults.push(result);
+      for (const slot of eligible) configuredSlots.push({
+        ...slot, zone, result, rank: crowdSelection(layout.seed, 'occupancy', `${zone.id}:${slot.id}`),
+      });
+      continue;
     }
     const requested = Math.floor(eligible.length * zone.occupancy + 1e-9);
     const ranked = requested === 0 ? [] : eligible.sort((a, b) => {
@@ -440,12 +580,16 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
     }
     zoneResults.push({ id: zone.id, capacity: candidates.length, requested, placed, excluded, occupied });
   }
+  if (settings) {
+    addConfiguredCrowd(rig, geometry, settings, configuredSlots, placements);
+    assignConfiguredCharacters(layout, settings, placements);
+  }
   placements.sort((a, b) => a.id.localeCompare(b.id));
   return {
-    generatorVersion: layout.generatorVersion,
+    generatorVersion,
     placements,
     zones: zoneResults,
-    attempted: zoneResults.reduce((sum, zone) => sum + zone.requested, layout.placements.length),
+    attempted: settings?.totalCount ?? zoneResults.reduce((sum, zone) => sum + zone.requested, layout.placements.length),
     placed: placements.length,
   };
 }
@@ -615,12 +759,15 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
       return placementBlocked('explicit-capacity', 'This edit needs ' + missing.length + ' deliberate slots. ' + freeExplicit + ' of ' + CROWD_MAX_EXPLICIT + ' are available.');
     }
 
-    const upgrade = layout.generatorVersion === CROWD_GENERATOR_VERSION_1 && missing.some(member => member.modelId !== STAGEFORGE_HUMAN_V1.id);
-    const working: CrowdLayout = upgrade ? { ...layout, generatorVersion: CROWD_GENERATOR_VERSION_2 } : layout;
+    const upgrade = before.generatorVersion === CROWD_GENERATOR_VERSION_1 && missing.some(member => member.modelId !== STAGEFORGE_HUMAN_V1.id);
+    const working = layout.generatorVersion === CROWD_GENERATOR_VERSION_1 && (layout.settings || upgrade)
+      ? { ...layout, generatorVersion: CROWD_GENERATOR_VERSION_2 }
+      : layout;
     const baseline = upgrade ? resolveCrowdLayout(rig, working) : before;
-    const freePeople = CROWD_MAX_AUTHORED_OCCUPANTS - baseline.placed;
+    const capacity = working.settings ? configuredCrowdCapacity(rig) : CROWD_MAX_AUTHORED_OCCUPANTS;
+    const freePeople = capacity - (working.settings ? working.placements.length : baseline.placed);
     if (missing.length > freePeople) {
-      return placementBlocked('total-capacity', 'This edit adds ' + missing.length + ' people. ' + freePeople + ' of ' + CROWD_MAX_AUTHORED_OCCUPANTS + ' places are available.');
+      return placementBlocked('total-capacity', 'This edit adds ' + missing.length + ' people. ' + freePeople + ' of ' + capacity + ' places are available.');
     }
 
     const bounds = computeVenueBounds(rig);
@@ -679,8 +826,10 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
     const next = { ...working, placements: [...working.placements, ...additions] };
     const final = resolveCrowdLayout(rig, next);
     const byId = new Map(final.placements.map(person => [person.id, person]));
-    if (final.placed !== baseline.placed + additions.length ||
-        baseline.placements.some(person => !personStayedInPlace(person, byId.get(person.id)))) {
+    // With a saved headcount, deliberate additions take priority over generated people.
+    if ((!working.settings && final.placed !== baseline.placed + additions.length) ||
+        baseline.placements.some(person => (person.source === 'explicit' || !working.settings) &&
+          !personStayedInPlace(person, byId.get(person.id)))) {
       return placementBlocked('would-displace', 'The edit would move or replace existing crowd members. Choose another location.');
     }
     if (!crowdResourceAdmission(final.placements, 'xr').admitted) {
@@ -786,21 +935,7 @@ export const DEFAULT_AUDIENCE_WEIGHTS: readonly CrowdModelWeight[] = [
 const DEFAULT_PIT_HALF_WIDTH_M = 16.5;
 const DEFAULT_PIT_DEPTH_M = 23.5;
 
-/**
- * The audience drawn for a stage that has no crowd layout of its own: the character mix, to the head count
- * the rig's crowd density has always meant. That is up to 300 in a club, up to 680 elsewhere, and a share of
- * the seats in a theatre. A density of zero is still an empty house.
- *
- * A standing crowd packs the pit in front of the stage, as the plain crowd did, instead of thinning out over
- * an arena floor or a festival field. A lower density thins the same pit. Only a room too small to hold the
- * count in its pit, such as the warehouse, fills the floor behind it as well.
- *
- * It is only ever drawn. It is not the show's crowd and is never stored, so a show with no crowd of its
- * own is saved exactly as before.
- */
-export function defaultAudienceCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>): CrowdLayout | undefined {
-  const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity));
-  if (!(density > 0)) return undefined;
+function defaultAudienceHouse(rig: CrowdPlannerRig): CrowdLayout {
   const house = baseCrowdLayout(rig);
   house.generatorVersion = CROWD_GENERATOR_VERSION_2;
   const zone = house.zones[0];
@@ -828,6 +963,28 @@ export function defaultAudienceCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth'
     exclude('xr-stage-front', front.x, front.z, AUDIENCE_LANDING_RADIUS_M);
     exclude('xr-floor', floor.x, floor.z, AUDIENCE_LANDING_RADIUS_M);
   }
+  zone.rect = whole;
+  return house;
+}
+
+/**
+ * The audience drawn for a stage that has no crowd layout of its own: the character mix, to the head count
+ * the rig's crowd density has always meant. That is up to 300 in a club, up to 680 elsewhere, and a share of
+ * the seats in a theatre. A density of zero is still an empty house.
+ *
+ * A standing crowd packs the pit in front of the stage, as the plain crowd did, instead of thinning out over
+ * an arena floor or a festival field. A lower density thins the same pit. Only a room too small to hold the
+ * count in its pit, such as the warehouse, fills the floor behind it as well.
+ *
+ * It is only ever drawn. It is not the show's crowd and is never stored, so a show with no crowd of its
+ * own is saved exactly as before.
+ */
+export function defaultAudienceCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>): CrowdLayout | undefined {
+  const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity));
+  if (!(density > 0)) return undefined;
+  const house = defaultAudienceHouse(rig);
+  const zone = house.zones[0];
+  const whole = zone.rect;
   if (whole.minX >= whole.maxX || whole.minZ >= whole.maxZ) return undefined;
 
   const capacityOf = (rect: CrowdRect) => {
@@ -853,6 +1010,35 @@ export function defaultAudienceCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth'
   if (!capacity) return undefined;
   zone.occupancy = Math.min(1, heads / capacity);
   return house;
+}
+
+export function enableCrowdSettings(
+  rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>, authored?: CrowdLayout,
+): CrowdLayout {
+  if (authored?.settings) return authored;
+  const previous = authored ?? defaultAudienceCrowd(rig);
+  const house = defaultAudienceHouse(rig);
+  const layout = authored ?? house;
+  const usedIds = new Set([...layout.placements, ...layout.exclusions].map(item => item.id));
+  const people = previous ? resolveCrowdLayout(rig, previous).placements : [];
+  const generated = people.filter(person => person.source === 'generated');
+  const share = (count: number) => Math.floor(100 * count / generated.length);
+  const configured: CrowdLayout = {
+    ...layout,
+    generatorVersion: CROWD_GENERATOR_VERSION_2,
+    zones: layout.zones.length ? layout.zones : house.zones.map(zone => ({
+      ...zone, id: availableCrowdId(zone.id, usedIds),
+    })),
+    settings: {
+      totalCount: people.length,
+      seatedPercent: generated.length ? share(generated.filter(person => person.pose === 'seated').length) : rig.venue === 'theatre' ? 100 : 0,
+      phonePercent: generated.length ? share(generated.filter(person => person.phone).length) : 0,
+      costumePercent: 0,
+      characterWeights: worldwideCrowdWeights(),
+    },
+  };
+  resolveCrowdLayout(rig, configured);
+  return configured;
 }
 
 function totalModelWeight(weights: readonly CrowdModelWeight[]): number {

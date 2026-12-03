@@ -3617,7 +3617,7 @@ export class StageEngine {
       return {
         id: person.placementId!, x: person.x, y: person.y, z: person.z, rotY: person.rotY,
         seated: pose === 'seated', standing: pose === 'standing', human: model.family === 'human', modelId: model.id,
-        phone: person.phone === true, proceduralRadius: model.poses[pose].clearanceRadiusM,
+        phone: person.phone === true, detailedVariant: person.detailedVariant, proceduralRadius: model.poses[pose].clearanceRadiusM,
       };
     });
     const wallInset = VENUE_WALL_THICKNESS[rig.venue] / 2;

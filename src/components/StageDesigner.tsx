@@ -39,6 +39,7 @@ import type { NativeStage } from '../data/showFile';
 import {
   CROWD_MODEL_PRESETS,
   crowdModelMix,
+  enableCrowdSettings,
   makeDefaultCrowd,
   pickCrowdTheatreSeat,
   planCrowdPlacement,
@@ -50,8 +51,9 @@ import {
   type CrowdPlacementRequest,
   type CrowdV1UpgradePreview,
 } from '../data/crowdPlacement';
+import { CROWD_CHARACTERS, CROWD_CHARACTER_IDS, worldwideCrowdWeights, type CrowdSettings } from '../data/crowdSettings';
 import { STEAMBOAT_MODEL_IDS } from '../data/crowdFilmCast';
-import { CROWD_MODEL_REGISTRY, crowdModel, type CrowdModelId, type CrowdPose } from '../data/crowdModels';
+import { CROWD_MAX_AUTHORED_OCCUPANTS, CROWD_MODEL_REGISTRY, crowdModel, type CrowdModelId, type CrowdPose } from '../data/crowdModels';
 import { GRID_HEIGHT } from '../data/stageEquipment';
 import { placeFixtures } from '../data/fixturePlacement';
 import { computeReachMap, computeVenueBounds, evaluateLaserZones } from '../data/measure';
@@ -366,6 +368,56 @@ function Arrow({ from, to, size }: { from: PlanPoint; to: PlanPoint; size: numbe
   );
 }
 
+const CROWD_SHARES = [
+  { key: 'seatedPercent', label: 'Seated share' },
+  { key: 'phonePercent', label: 'Phone holder share' },
+  { key: 'costumePercent', label: 'Mascot costume share' },
+] as const;
+
+function SavedCrowdControls({ settings, venue, placed, onChange }: {
+  settings: CrowdSettings;
+  venue: RigConfig['venue'];
+  placed: number;
+  onChange: (settings: CrowdSettings) => void;
+}) {
+  const [weightReset, setWeightReset] = useState(0);
+  const shares = venue === 'theatre' ? CROWD_SHARES : CROWD_SHARES.filter(({ key }) => key !== 'seatedPercent');
+  const shareTotal = settings.phonePercent + settings.costumePercent + (venue === 'theatre' ? settings.seatedPercent : 0);
+  const change = (next: CrowdSettings) => onChange(venue === 'theatre' ? next : { ...next, seatedPercent: 0 });
+  return (
+    <section aria-label="Saved crowd settings" className="sd-crowd-settings">
+      <Field label="Total crowd count" unit="people" integer min={0} max={CROWD_MAX_AUTHORED_OCCUPANTS}
+        value={settings.totalCount} onChange={totalCount => change({ ...settings, totalCount })} />
+      <p className="sd-note">{placed} of {settings.totalCount} requested people placed. Venue space and seats limit placement.
+        Deliberate placements take priority.</p>
+      {shares.map(({ key, label }) => (
+        <Field key={key} label={label} unit="%" integer min={0} max={100 - shareTotal + settings[key]}
+          value={settings[key]} onChange={value => change({ ...settings, [key]: value })} />
+      ))}
+      <p className="sd-note">Shares apply to generated people. Phone holders and mascot costumes use standing positions.
+        {venue === 'theatre' && ' Seated people use the stalls. Standing space is limited.'}</p>
+      <details>
+        <summary>Detailed character weights</summary>
+        <button onClick={() => {
+          setWeightReset(reset => reset + 1);
+          change({ ...settings, characterWeights: worldwideCrowdWeights() });
+        }}>Worldwide mix</button>
+        <p className="sd-note">Worldwide mix gives each character equal weight. Use zero to omit a character.</p>
+        {CROWD_CHARACTER_IDS.map(id => (
+          <div className="sd-crowd-character" key={id}>
+            <img src={`${import.meta.env.BASE_URL}models/crowd-thumbnails/${id}.webp`}
+              width="56" height="72" alt="" loading="lazy" />
+            <Field key={weightReset} label={CROWD_CHARACTERS[id]} unit="" integer
+              min={CROWD_CHARACTER_IDS.some(other => other !== id && settings.characterWeights[other] > 0) ? 0 : 1}
+              max={100} value={settings.characterWeights[id]}
+              onChange={value => change({ ...settings, characterWeights: { ...settings.characterWeights, [id]: value } })} />
+          </div>
+        ))}
+      </details>
+    </section>
+  );
+}
+
 export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChange, onClose }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
@@ -520,6 +572,13 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
   const commit = (next: RigConfig, replacing = false) => commitDraft({ ...history.now, rig: next }, replacing);
   const commitStage = (next: NativeStage | undefined) => commitDraft({ ...history.now, stage: next });
   const commitCrowd = (next: CrowdLayout | undefined) => commitDraft({ ...history.now, crowd: next });
+  const activateCrowdSettings = () => {
+    try {
+      commitCrowd(enableCrowdSettings(draft, crowdDraft));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Fix the crowd layout before enabling saved crowd settings.');
+    }
+  };
   const requestCrowdPlacement = (request: CrowdPlacementRequest) => {
     if (!crowdDraft) {
       setMessage('Enable the authored crowd before placing a character.');
@@ -1843,34 +1902,41 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                       />
                       <span>Authored crowd</span>
                     </label>
+                    {!crowdDraft?.settings && <button onClick={activateCrowdSettings}>Set crowd density and variety</button>}
                     {crowdDraft && (
                       <div data-testid="crowd-editor">
                         <Field label="Crowd generator seed" value={crowdDraft.seed} min={0} max={4294967295}
                           unit="" integer onChange={seed => commitCrowd({ ...crowdDraft, seed })} />
-                        <label className="sd-field">
-                          <span>Crowd model mix</span>
-                          <select
-                            aria-label="Crowd model mix"
-                            value={crowdModelMix(crowdDraft)}
-                            disabled={!crowdDraft.zones.length}
-                            onChange={(e) => {
-                              const mix = e.target.value as CrowdModelMix;
-                              if (Object.hasOwn(CROWD_MODEL_PRESETS, mix)) commitCrowd(withCrowdModelMix(crowdDraft, mix));
-                            }}
-                          >
-                            <option value="custom" disabled>Custom</option>
-                            {Object.entries(CROWD_MODEL_PRESETS).map(([id, preset]) => (
-                              <option key={id} value={id}>{preset.label}</option>
-                            ))}
-                          </select>
-                        </label>
-                        {crowdDraft.zones[0] && (
-                          <Field label="Crowd zone occupancy" unit="" exact min={0} max={1} value={crowdDraft.zones[0].occupancy}
-                            onChange={occupancy => commitCrowd({
-                              ...crowdDraft,
-                              zones: crowdDraft.zones.map((zone, index) => index === 0 ? { ...zone, occupancy } : zone),
-                            })} />
-                        )}
+                        {crowdDraft.settings ? (
+                          <SavedCrowdControls settings={crowdDraft.settings} venue={draft.venue}
+                            placed={crowdResult?.value?.placed ?? 0}
+                            onChange={settings => commitCrowd({ ...crowdDraft, settings })} />
+                        ) : <>
+                          <label className="sd-field">
+                            <span>Crowd model mix</span>
+                            <select
+                              aria-label="Crowd model mix"
+                              value={crowdModelMix(crowdDraft)}
+                              disabled={!crowdDraft.zones.length}
+                              onChange={(e) => {
+                                const mix = e.target.value as CrowdModelMix;
+                                if (Object.hasOwn(CROWD_MODEL_PRESETS, mix)) commitCrowd(withCrowdModelMix(crowdDraft, mix));
+                              }}
+                            >
+                              <option value="custom" disabled>Custom</option>
+                              {Object.entries(CROWD_MODEL_PRESETS).map(([id, preset]) => (
+                                <option key={id} value={id}>{preset.label}</option>
+                              ))}
+                            </select>
+                          </label>
+                          {crowdDraft.zones[0] && (
+                            <Field label="Crowd zone occupancy" unit="" exact min={0} max={1} value={crowdDraft.zones[0].occupancy}
+                              onChange={occupancy => commitCrowd({
+                                ...crowdDraft,
+                                zones: crowdDraft.zones.map((zone, index) => index === 0 ? { ...zone, occupancy } : zone),
+                              })} />
+                          )}
+                        </>}
                         <label className="sd-field">
                           <span>Crowd character</span>
                           <select aria-label="Crowd character" value={crowdCharacter}

@@ -152,7 +152,7 @@ test('a stage sprite reports that it cannot be represented in glTF', () => {
 
 test('stage GLB retains venue and booth hardware and is byte-identical across audience layouts and promotion', async () => {
   const { detailedHumanShow } = await import('./fixtures/detailed-human-show.mjs');
-  const { defaultAudienceCrowd, resolveCrowdLayout, theatreSeatAnchors } = await server.ssrLoadModule('/src/data/crowdPlacement.ts');
+  const { defaultAudienceCrowd, enableCrowdSettings, resolveCrowdLayout, theatreSeatAnchors } = await server.ssrLoadModule('/src/data/crowdPlacement.ts');
   const { rig: arena, crowd } = await detailedHumanShow();
   const shared = createSharedMaterials({ tier: 'low' });
   const dj = createDjBooth(shared).group;
@@ -167,8 +167,15 @@ test('stage GLB retains venue and booth hardware and is byte-identical across au
   await withFileReader(async () => {
     for (const [rig, audience] of [[arena, crowd], [theatre, seated]]) {
       const automatic = defaultAudienceCrowd({ ...rig, audioRig: { ...rig.audioRig, crowdDensity: 0.75 } });
+      const configured = enableCrowdSettings(rig, audience);
+      configured.settings.totalCount = 48;
+      if (rig.venue === 'arena') {
+        configured.settings.phonePercent = 10;
+        configured.settings.costumePercent = 25;
+      }
+      assert.equal(resolveCrowdLayout(rig, configured).placed, 48);
       const variants = [[0], [0.6], [0, automatic], [0, audience],
-        [0, { ...audience, placements: audience.placements.slice(0, 1) }]];
+        [0, { ...audience, placements: audience.placements.slice(0, 1) }], [0, configured]];
       const outputs = [];
       for (const [density, layout] of variants) {
         const venue = buildVenueArchitecture(rig.venue, density, shared, rig.stageWidth, rig.stageDepth,
