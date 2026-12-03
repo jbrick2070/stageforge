@@ -99,7 +99,7 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
       : null;
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="display-settings">
       <button
         ref={triggerRef}
         type="button"
@@ -121,15 +121,7 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
           role="dialog"
           aria-label="Display and safety settings"
           data-testid="display-settings-panel"
-          className="audio-popover"
-          style={{
-            right: 0,
-            left: 'auto',
-            minWidth: 'min(320px, calc(100vw - 24px))',
-            maxWidth: 'min(360px, calc(100vw - 24px))',
-            maxHeight: 'calc(100dvh - 84px)',
-            overflowY: 'auto',
-          }}
+          className="audio-popover display-settings-panel"
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5 mb-2">
             <strong className="text-xs font-mono-tech text-zinc-100">Display &amp; safety</strong>

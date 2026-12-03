@@ -14,7 +14,7 @@ import {
   Play,
   Square,
 } from 'lucide-react';
-import { CAMERAS } from './TopBar';
+import { CAMERAS, fitTransportPopovers } from './TopBar';
 import { DeskDialog } from './ShowFiles';
 import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './DisplaySettingsPopover';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
@@ -260,7 +260,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
     <>
       {fileInputs}
       {/* Minimal Pitch Viewer Top Bar */}
-      <header className="stage-transport pitch-viewer-bar" data-readonly={!capabilities.edit}>
+      <header ref={fitTransportPopovers} className="stage-transport pitch-viewer-bar" data-readonly={!capabilities.edit}>
         <div className="transport-brand min-w-0">
           <span className="viewer-badge" aria-label="Read-only viewer">VIEW ONLY</span>
           <div className="min-w-0">
@@ -277,6 +277,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
             type="button"
             className="transport-btn"
             disabled={opening}
+            aria-label="Open show…"
             onClick={() => openInputRef.current?.click()}
           >
             <FolderOpen /><span>Open show…</span>
@@ -383,7 +384,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
             <button
               type="button"
               onClick={() => setCollapsed((v) => !v)}
-              className="p-1 rounded bg-white/5 hover:bg-white/10 text-zinc-300 cursor-pointer"
+              className="desk-collapse p-1 rounded bg-white/5 hover:bg-white/10 text-zinc-300 cursor-pointer"
               aria-expanded={!collapsed}
               aria-label={collapsed ? 'Expand viewer controls' : 'Collapse viewer controls'}
               title={collapsed ? 'Expand viewer controls' : 'Collapse viewer controls'}

@@ -125,33 +125,37 @@ test('Paperwork tab supports 4-tab keyboard nav, 5 sub-sheets, CSV exports, and 
   expect(errors).toEqual([]);
 });
 
-test('phone 390x844 layout: Paperwork tab has zero horizontal overflow and >=44px touch targets', async ({ page }) => {
-  await page.setViewportSize(PHONE);
-  await page.goto('/?probe=1');
+test.describe('phone layout', () => {
+  test.use({ viewport: PHONE, isMobile: true, hasTouch: true });
 
-  const dialog = await openGearModal(page);
-  await dialog.getByRole('tab', { name: /Paperwork/ }).click();
-  const panel = dialog.getByRole('tabpanel', { name: /Paperwork/ });
-  await expect(panel).toBeVisible();
+  test('phone 390x844 layout: Paperwork tab has zero horizontal overflow and >=44px touch targets', async ({ page }) => {
+    await page.goto('/?probe=1');
+    await page.getByTitle('Show desk (H)', { exact: true }).tap();
 
-  const printBtnBox = await panel.getByRole('button', { name: 'Print sheet' }).boundingBox();
-  const bookBtnBox = await panel.getByRole('button', { name: 'Print full book' }).boundingBox();
-  const csvBtnBox = await panel.getByRole('button', { name: 'Export CSV' }).boundingBox();
-  expect(printBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-  expect(bookBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-  expect(csvBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    const dialog = await openGearModal(page);
+    await dialog.getByRole('tab', { name: /Paperwork/ }).click();
+    const panel = dialog.getByRole('tabpanel', { name: /Paperwork/ });
+    await expect(panel).toBeVisible();
 
-  const firstRadioLabel = panel.locator('.paperwork-radio-group label').first();
-  const radioBox = await firstRadioLabel.boundingBox();
-  expect(radioBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    const printBtnBox = await panel.getByRole('button', { name: 'Print sheet' }).boundingBox();
+    const bookBtnBox = await panel.getByRole('button', { name: 'Print full book' }).boundingBox();
+    const csvBtnBox = await panel.getByRole('button', { name: 'Export CSV' }).boundingBox();
+    expect(printBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(bookBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(csvBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
-  const overflow = await page.evaluate(() => {
-    const dlg = document.querySelector('.gear-modal');
-    return {
-      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
-      modalOverflow: dlg ? dlg.scrollWidth - dlg.clientWidth : 0,
-    };
+    const firstRadioLabel = panel.locator('.paperwork-radio-group label').first();
+    const radioBox = await firstRadioLabel.boundingBox();
+    expect(radioBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    const overflow = await page.evaluate(() => {
+      const dlg = document.querySelector('.gear-modal');
+      return {
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        modalOverflow: dlg ? dlg.scrollWidth - dlg.clientWidth : 0,
+      };
+    });
+    expect(overflow.docOverflow).toBeLessThanOrEqual(0);
+    expect(overflow.modalOverflow).toBeLessThanOrEqual(0);
   });
-  expect(overflow.docOverflow).toBeLessThanOrEqual(0);
-  expect(overflow.modalOverflow).toBeLessThanOrEqual(0);
 });
