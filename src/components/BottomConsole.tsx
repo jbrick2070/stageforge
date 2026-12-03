@@ -16,6 +16,7 @@ import {
   ChevronUp,
   Check,
   Ruler,
+  Ellipsis,
 } from 'lucide-react';
 import {
   AudioMapConfig,
@@ -66,6 +67,8 @@ import {
 type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx';
 
 interface BottomConsoleProps {
+  phone: boolean;
+  hidden: boolean;
   state: ShowState;
   bloomDisabledReason?: string;
   bump: BumpState;
@@ -229,7 +232,7 @@ function ScreenBadges({ glances }: { glances: ScreenGlance[] }) {
  * under the take scrubber. The rail sits below the range input so it never blocks a
  * drag; each marker seeks on click and the rail is one tab stop with arrow-key roving.
  */
-function TakeMarkers({ ticks, onSeek }: { ticks: TakeTick[]; onSeek: (ms: number) => void }) {
+function TakeMarkers({ ticks, onSeek, phone }: { ticks: TakeTick[]; onSeek: (ms: number) => void; phone: boolean }) {
   const rail = useRef<HTMLDivElement>(null);
   const [focusIndex, setFocusIndex] = useState(0);
   const active = Math.min(focusIndex, Math.max(0, ticks.length - 1));
@@ -244,6 +247,7 @@ function TakeMarkers({ ticks, onSeek }: { ticks: TakeTick[]; onSeek: (ms: number
     setFocusIndex(index);
     rail.current?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus();
   };
+  if (phone && !ticks.length) return null;
   return (
     <div
       ref={rail}
@@ -251,9 +255,9 @@ function TakeMarkers({ ticks, onSeek }: { ticks: TakeTick[]; onSeek: (ms: number
       aria-label={ticks.length ? 'Take markers' : undefined}
       aria-orientation={ticks.length ? 'horizontal' : undefined}
       onKeyDown={onKeyDown}
-      className="relative h-3.5 mt-1"
+      className={phone ? 'take-markers-phone' : 'relative h-3.5 mt-1'}
     >
-      <span aria-hidden="true" className="absolute left-[5px] right-[5px] top-1/2 h-px bg-white/10" />
+      {!phone && <span aria-hidden="true" className="absolute left-[5px] right-[5px] top-1/2 h-px bg-white/10" />}
       {ticks.map((tick, i) => {
         const merged = tick.count > 1;
         const mark = tick.kind === 'cue'
@@ -270,10 +274,11 @@ function TakeMarkers({ ticks, onSeek }: { ticks: TakeTick[]; onSeek: (ms: number
             data-at-ms={tick.atMs}
             onFocus={() => setFocusIndex(i)}
             onClick={() => onSeek(tick.atMs)}
-            className={`group absolute ${tick.kind === 'cue' ? 'top-0 items-start' : 'bottom-0 items-center'} h-[7px] w-2.5 -translate-x-1/2 flex justify-center cursor-pointer before:absolute before:content-[''] before:inset-y-0 before:-inset-x-[5px]`}
-            style={{ left: `calc(5px + (100% - 10px) * ${tick.position})` }}
+            className={phone ? 'take-marker-chip' : `group absolute ${tick.kind === 'cue' ? 'top-0 items-start' : 'bottom-0 items-center'} h-[7px] w-2.5 -translate-x-1/2 flex justify-center cursor-pointer before:absolute before:content-[''] before:inset-y-0 before:-inset-x-[5px]`}
+            style={phone ? undefined : { left: `calc(5px + (100% - 10px) * ${tick.position})` }}
           >
             <span aria-hidden="true" className={`block ${mark} group-hover:bg-white group-focus-visible:bg-white`} />
+            {phone && <span aria-hidden="true">{timecode(tick.atMs)}</span>}
           </button>
         );
       })}
@@ -291,6 +296,7 @@ function FollowCountdown({ deadline }: { deadline: number }) {
 }
 
 export const BottomConsole: React.FC<BottomConsoleProps> = ({
+  phone, hidden,
   state,
   bloomDisabledReason,
   bump,
@@ -378,6 +384,43 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   };
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-height: 500px)').matches);
   const [storeMode, setStoreMode] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const deskBody = useRef<HTMLDivElement>(null);
+  const selectTab = (next: ConsoleTab) => {
+    if (phone && next !== tab) {
+      deskBody.current?.scrollTo(0, 0);
+      setMoreOpen(false);
+    }
+    setTab(next);
+    setCollapsed(false);
+  };
+  useEffect(() => {
+    const row = tabs.current;
+    if (!phone || hidden || !row) return;
+    const updateOverflow = () => {
+      row.dataset.moreLeft = String(row.scrollLeft > 1);
+      row.dataset.moreRight = String(row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+    };
+    const followActive = () => {
+      row.querySelector('.desk-tab[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      updateOverflow();
+    };
+    const observer = new ResizeObserver(followActive);
+    observer.observe(row);
+    row.addEventListener('scroll', updateOverflow);
+    followActive();
+    return () => {
+      observer.disconnect();
+      row.removeEventListener('scroll', updateOverflow);
+    };
+  }, [phone, hidden, tab]);
+
+  const closeMore = () => {
+    setMoreOpen(false);
+    moreButton.current?.focus();
+  };
   const motorizedPods = resolvedRig.trussPods.filter(canMoveHoistHeight);
   const hasMotorizedPods = motorizedPods.length > 0;
   const hasLaser = laserSafety.projectorCount > 0;
@@ -405,38 +448,72 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   const nextIndex = currentIndex + 1 < cues.length ? currentIndex + 1 : 0;
   const cueLabel = (index: number) => cues[index] ? `${String(index + 1).padStart(2, '0')} ${cues[index].name}` : '—';
 
+  const cueOptions = (
+    <>
+      <button onClick={onResetCue} disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'}>Reset to cue 1</button>
+      <button onClick={onEditCues} disabled={take.mode !== 'idle'}>Edit cue list</button>
+      <button
+        disabled={take.mode === 'playing' || clockMode === 'chase'}
+        onClick={() => setStoreMode((s) => !s)}
+        className={`px-2 py-0.5 rounded text-[10px] font-mono-tech flex items-center gap-1 border cursor-pointer transition ${
+          storeMode
+            ? 'bg-rose-500/30 border-rose-400 text-rose-200 animate-pulse'
+            : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+        }`}
+        title="Click then choose a pad to store your current lighting, laser & motor look"
+      >
+        <Save className="w-3 h-3" />
+        {storeMode ? 'Choose a cue pad' : 'Store cue'}
+      </button>
+    </>
+  );
+  const takeButtons = take.mode === 'idle' ? (
+    <>
+      <button onClick={take.record}>{take.hasTake ? 'Record new take' : 'Record take'}</button>
+      <button onClick={take.play} disabled={!take.hasTake || clockMode !== 'master'} title={!take.hasTake ? 'Record a take first' : clockMode !== 'master' ? 'Replay requires the desk clock' : undefined}>Replay take</button>
+      {take.canResume && clockMode === 'master' && <button onClick={take.resume}>Resume take</button>}
+    </>
+  ) : (
+    <>
+      {take.mode === 'playing' && <button onClick={take.pause}>Pause replay</button>}
+      <button onClick={take.stop}>{take.mode === 'recording' ? 'Stop recording' : 'Stop replay'}</button>
+    </>
+  );
+  const measureButton = onToggleMeasure && (
+    <button
+      type="button"
+      data-testid="console-measure-toggle"
+      aria-pressed={measureEnabled}
+      onClick={onToggleMeasure}
+      title="Toggle live measurements & safety zones (key M)"
+      className={`desk-measure inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono-tech border cursor-pointer transition ${
+        measureEnabled
+          ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-200'
+          : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+      }`}
+    >
+      <Ruler className="w-3 h-3" aria-hidden="true" />
+      <span>Measure</span>
+    </button>
+  );
+
   return (
-    <section aria-label="Lighting desk" className="stage-dock">
+    <section aria-label="Lighting desk" className="stage-dock" hidden={hidden}>
       {/* Console Tab Header + Persistent Quick Status */}
       <div className="desk-tabs">
-        <div className="desk-tabs-scroll">
-          <TabBtn active={tab === 'show'} onClick={() => { setTab('show'); setCollapsed(false); }} icon={<Sparkles className="w-3.5 h-3.5" />} label="Show cues" accent="cyan" />
-          <TabBtn active={tab === 'dmx'} onClick={() => { setTab('dmx'); setCollapsed(false); }} icon={<Sliders className="w-3.5 h-3.5" />} label="Lighting" accent="purple" />
-          <TabBtn active={tab === 'laser'} onClick={() => { setTab('laser'); setCollapsed(false); }} icon={<Zap className="w-3.5 h-3.5" />} label="Lasers" accent="emerald" />
-          <TabBtn active={tab === 'motors_fx'} onClick={() => { setTab('motors_fx'); setCollapsed(false); }} icon={<Wind className="w-3.5 h-3.5" />} label="Motors & FX" accent="amber" />
+        <div className="desk-tabs-scroll" ref={tabs}>
+          <TabBtn active={tab === 'show'} onClick={() => selectTab('show')} icon={<Sparkles className="w-3.5 h-3.5" />} label="Show cues" shortLabel="Cues" phone={phone} accent="cyan" />
+          <TabBtn active={tab === 'dmx'} onClick={() => selectTab('dmx')} icon={<Sliders className="w-3.5 h-3.5" />} label="Lighting" shortLabel="Lights" phone={phone} accent="purple" />
+          <TabBtn active={tab === 'laser'} onClick={() => selectTab('laser')} icon={<Zap className="w-3.5 h-3.5" />} label="Lasers" shortLabel="Lasers" phone={phone} accent="emerald" />
+          <TabBtn active={tab === 'motors_fx'} onClick={() => selectTab('motors_fx')} icon={<Wind className="w-3.5 h-3.5" />} label="Motors & FX" shortLabel="Motors" phone={phone} accent="amber" />
+          {phone && measureButton}
         </div>
 
         <div className="flex items-center gap-2">
-          {onToggleMeasure && (
-            <button
-              type="button"
-              data-testid="console-measure-toggle"
-              aria-pressed={measureEnabled}
-              onClick={onToggleMeasure}
-              title="Toggle live measurements & safety zones (key M)"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono-tech border cursor-pointer transition ${
-                measureEnabled
-                  ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-200'
-                  : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
-              }`}
-            >
-              <Ruler className="w-3 h-3" aria-hidden="true" />
-              <span>Measure</span>
-            </button>
-          )}
+          {!phone && measureButton}
           <button
             onClick={() => setCollapsed((v) => !v)}
-            className="p-1 rounded bg-white/5 hover:bg-white/10 text-zinc-300 cursor-pointer"
+            className="desk-collapse p-1 rounded bg-white/5 hover:bg-white/10 text-zinc-300 cursor-pointer"
             aria-expanded={!collapsed}
             aria-label={collapsed ? 'Expand console' : 'Minimize console'}
             title={collapsed ? 'Expand Console' : 'Minimize Console'}
@@ -448,7 +525,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
 
       {/* Main Console Deck Body */}
       {!collapsed && (
-        <div className={`desk-body ${tab === 'motors_fx' ? 'desk-body--motors' : ''} grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_234px] gap-3`}>
+        <div ref={deskBody} className={`desk-body ${tab === 'motors_fx' ? 'desk-body--motors' : ''} grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_234px] gap-3`}>
           {/* LEFT WORKSPACE: Active Tab */}
           <div className="min-w-0">
             {tab === 'show' && (
@@ -468,34 +545,36 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     </div>}
                     {follow === 'held' && <span className="cue-countdown">Follow held · manual GO</span>}
                   </div>
-                  <div className="cue-actions">
+                  <div className="cue-actions cue-transport">
                     <button disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onBack}>Back</button>
                     <button className="cue-go" data-editor-blackout-space title="Enter to GO. Space toggles operator blackout." disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onGo}>GO</button>
-                    <button onClick={onResetCue} disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'}>Reset to cue 1</button>
-                    <button onClick={onEditCues} disabled={take.mode !== 'idle'}>Edit cue list</button>
-                    <button
-                      disabled={take.mode === 'playing' || clockMode === 'chase'}
-                      onClick={() => setStoreMode((s) => !s)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-mono-tech flex items-center gap-1 border cursor-pointer transition ${
-                        storeMode
-                          ? 'bg-rose-500/30 border-rose-400 text-rose-200 animate-pulse'
-                          : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
-                      }`}
-                      title="Click then choose a pad to store your current lighting, laser & motor look"
-                    >
-                      <Save className="w-3 h-3" />
-                      {storeMode ? 'Choose a cue pad' : 'Store cue'}
-                    </button>
+                    {phone ? (
+                      <button ref={moreButton} className="cue-more" type="button" aria-label="More"
+                        aria-expanded={moreOpen} aria-controls="phone-cue-options"
+                        onClick={() => setMoreOpen(open => !open)}
+                        onKeyDown={event => {
+                          if (event.key === 'Escape' && moreOpen) closeMore();
+                        }}>
+                        <Ellipsis aria-hidden="true" size={18} />
+                      </button>
+                    ) : cueOptions}
                   </div>
+                  {phone && (
+                    <div id="phone-cue-options" role="group" aria-label="Cue and take actions"
+                      className="cue-actions cue-options" hidden={!moreOpen}
+                      onClick={event => { if ((event.target as HTMLElement).closest('button:enabled')) closeMore(); }}
+                      onKeyDown={event => {
+                        if (event.key !== 'Escape') return;
+                        event.stopPropagation();
+                        closeMore();
+                      }}>
+                      {cueOptions}
+                      {takeButtons}
+                    </div>
+                  )}
+                  {phone && storeMode && <p className="cue-store-prompt" role="status">Choose a cue pad</p>}
                   <div className="cue-actions take-actions">
-                    {take.mode === 'idle' ? <>
-                      <button onClick={take.record}>{take.hasTake ? 'Record new take' : 'Record take'}</button>
-                      <button onClick={take.play} disabled={!take.hasTake || clockMode !== 'master'} title={!take.hasTake ? 'Record a take first' : clockMode !== 'master' ? 'Replay requires the desk clock' : undefined}>Replay take</button>
-                      {take.canResume && clockMode === 'master' && <button onClick={take.resume}>Resume take</button>}
-                    </> : <>
-                      {take.mode === 'playing' && <button onClick={take.pause}>Pause replay</button>}
-                      <button onClick={take.stop}>{take.mode === 'recording' ? 'Stop recording' : 'Stop replay'}</button>
-                    </>}
+                    {!phone && takeButtons}
                     {(take.mode !== 'idle' || take.hasTake) && (
                       <output>
                         {timecode(take.timeMs)}
@@ -517,7 +596,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                           onChange={e => scrub(e.currentTarget.valueAsNumber)}
                           className="console-slider w-full"
                         />
-                        <TakeMarkers ticks={ticks} onSeek={seekNow} />
+                        <TakeMarkers ticks={ticks} onSeek={seekNow} phone={phone} />
                       </div>
                       {take.cues.length > 0 && (
                         <div className="flex gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
@@ -954,8 +1033,9 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       <button
                         key={m.id}
                         disabled={!hasMotorizedPods}
+                        aria-pressed={hasMotorizedPods && motorMode === m.id}
                         onClick={() => onPatchMotors({ mode: m.id })}
-                        className={`py-0.5 px-1.5 rounded text-[10px] font-mono-tech border cursor-pointer disabled:cursor-default disabled:opacity-50 ${
+                        className={`motor-pattern py-0.5 px-1.5 rounded text-[10px] font-mono-tech border cursor-pointer disabled:cursor-default disabled:opacity-50 ${
                           hasMotorizedPods && motorMode === m.id
                             ? 'bg-amber-500/30 border-amber-400 text-amber-100'
                             : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white'
@@ -1236,8 +1316,10 @@ const TabBtn: React.FC<{
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
+  shortLabel: string;
+  phone: boolean;
   accent: 'cyan' | 'purple' | 'emerald' | 'amber';
-}> = ({ active, onClick, icon, label, accent }) => {
+}> = ({ active, onClick, icon, label, shortLabel, phone, accent }) => {
   const styles = {
     cyan: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60',
     purple: 'bg-purple-500/20 text-purple-200 border-purple-400/60',
@@ -1249,12 +1331,13 @@ const TabBtn: React.FC<{
     <button
       onClick={onClick}
       aria-pressed={active}
+      aria-label={label}
       className={`desk-tab px-2.5 py-1 rounded-md text-[11px] font-mono-tech font-semibold flex items-center gap-1.5 border transition cursor-pointer ${
         active ? styles : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-white/5'
       }`}
     >
       {icon}
-      <span>{label}</span>
+      <span>{phone ? shortLabel : label}</span>
     </button>
   );
 };
@@ -1270,7 +1353,7 @@ const InlineSlider: React.FC<{
   <div className="flex flex-col gap-0.5" title={disabledReason}>
     <div className="flex justify-between items-center font-mono-tech text-[9px]">
       <span className="text-zinc-400 uppercase">{label}</span>
-      <span style={{ color }}>{display ?? `${Math.round(value * 100)}%`}</span>
+      <span className="slider-readout" style={{ "--readout-color": color } as React.CSSProperties}>{display ?? `${Math.round(value * 100)}%`}</span>
     </div>
     <input
       type="range"

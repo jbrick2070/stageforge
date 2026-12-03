@@ -148,7 +148,7 @@ test.describe('on iPhone Chrome', () => {
       await testInfo.attach('iPhone controller guide during demo playback', { path, contentType: 'image/png' });
 
       if (width === 402) {
-        await test.step('demo progress stays behind the open APC40 desk', async () => {
+        await test.step('demo progress and open guide stay in the stage above the docked APC40 desk', async () => {
           await button(page, 'Show desk').click();
           const desk = page.locator('.apc-desk');
           await expect(desk).toBeVisible();
@@ -156,16 +156,10 @@ test.describe('on iPhone Chrome', () => {
           await expect(card(page)).toBeVisible();
           const deskBox = await desk.boundingBox();
           const progressBox = await progress.boundingBox();
-          const x = progressBox.x + progressBox.width / 2;
-          const y = progressBox.y + progressBox.height / 2;
-          expect(x).toBeGreaterThan(deskBox.x);
-          expect(x).toBeLessThan(deskBox.x + deskBox.width);
-          expect(y).toBeGreaterThan(deskBox.y);
-          expect(y).toBeLessThan(deskBox.y + deskBox.height);
-          // Include the non-interactive progress card in hit testing to check paint order.
-          await progress.evaluate(element => { element.style.pointerEvents = 'auto'; });
-          expect(await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('.apc-desk')),
-            { x, y })).toBe(true);
+          const openCardBox = await card(page).boundingBox();
+          expect(progressBox.y + progressBox.height).toBeLessThanOrEqual(deskBox.y + 1);
+          expect(openCardBox.y + openCardBox.height).toBeLessThanOrEqual(progressBox.y + 1);
+          expect(openCardBox.y + openCardBox.height).toBeLessThanOrEqual(deskBox.y + 1);
         });
       }
     });

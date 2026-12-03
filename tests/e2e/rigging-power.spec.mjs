@@ -85,39 +85,45 @@ test('rigging and power controls update live load pills, power balance, print sh
   expect(errors).toEqual([]);
 });
 
-test('phone 390x844 layout: Rigging & power tab and Rig Builder have zero horizontal overflow and >=44px touch targets', async ({ page }) => {
-  await page.setViewportSize(PHONE);
-  await page.goto('/?probe=1');
+test.describe('phone layout', () => {
+  test.use({ viewport: PHONE, isMobile: true, hasTouch: true });
 
-  // 1. Rig Builder selects have >= 44px height on phone.
-  const drawer = await openRigBuilder(page);
-  const trussSelect = drawer.locator('select[aria-label^="Truss profile for "]').first();
-  const trussBox = await trussSelect.boundingBox();
-  expect(trussBox).not.toBeNull();
-  expect(trussBox.height).toBeGreaterThanOrEqual(44);
-  await drawer.getByRole('button', { name: 'Close Rig Builder' }).click();
+  test('phone 390x844 layout: Rigging & power tab and Rig Builder have zero horizontal overflow and >=44px touch targets', async ({ page }) => {
+    await page.goto('/?probe=1');
+    await page.getByTitle('Show desk (H)', { exact: true }).tap();
 
-  // 2. Rigging & power tab fits 390px cleanly with zero horizontal overflow & >=44px controls.
-  const dialog = await openGearModal(page);
-  await dialog.getByRole('tab', { name: /Rigging & power/ }).click();
-  const panel = dialog.getByRole('tabpanel', { name: /Rigging & power/ });
-  await expect(panel).toBeVisible();
+    // 1. Rig Builder selects have >= 44px height on phone.
+    await page.getByRole('button', { name: 'Rig builder', exact: true }).tap();
+    const drawer = page.getByRole('dialog', { name: 'Rig Builder' });
+    await expect(drawer).toBeVisible();
+    const trussSelect = drawer.locator('select[aria-label^="Truss profile for "]').first();
+    const trussBox = await trussSelect.boundingBox();
+    expect(trussBox).not.toBeNull();
+    expect(trussBox.height).toBeGreaterThanOrEqual(44);
+    await drawer.getByRole('button', { name: 'Close Rig Builder' }).click();
 
-  const sysBox = await panel.getByLabel('Electrical system').boundingBox();
-  expect(sysBox).not.toBeNull();
-  expect(sysBox.height).toBeGreaterThanOrEqual(44);
+    // 2. Rigging & power tab fits 390px cleanly with zero horizontal overflow & >=44px controls.
+    const dialog = await openGearModal(page);
+    await dialog.getByRole('tab', { name: /Rigging & power/ }).click();
+    const panel = dialog.getByRole('tabpanel', { name: /Rigging & power/ });
+    await expect(panel).toBeVisible();
 
-  const exportBox = await panel.getByRole('button', { name: 'Export CSV' }).boundingBox();
-  expect(exportBox).not.toBeNull();
-  expect(exportBox.height).toBeGreaterThanOrEqual(44);
+    const sysBox = await panel.getByLabel('Electrical system').boundingBox();
+    expect(sysBox).not.toBeNull();
+    expect(sysBox.height).toBeGreaterThanOrEqual(44);
 
-  const overflow = await page.evaluate(() => {
-    const dlg = document.querySelector('.gear-modal');
-    return {
-      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
-      modalOverflow: dlg ? dlg.scrollWidth - dlg.clientWidth : 0,
-    };
+    const exportBox = await panel.getByRole('button', { name: 'Export CSV' }).boundingBox();
+    expect(exportBox).not.toBeNull();
+    expect(exportBox.height).toBeGreaterThanOrEqual(44);
+
+    const overflow = await page.evaluate(() => {
+      const dlg = document.querySelector('.gear-modal');
+      return {
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        modalOverflow: dlg ? dlg.scrollWidth - dlg.clientWidth : 0,
+      };
+    });
+    expect(overflow.docOverflow).toBeLessThanOrEqual(1);
+    expect(overflow.modalOverflow).toBeLessThanOrEqual(1);
   });
-  expect(overflow.docOverflow).toBeLessThanOrEqual(1);
-  expect(overflow.modalOverflow).toBeLessThanOrEqual(1);
 });

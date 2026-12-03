@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScenicBuilder } from './ScenicBuilder';
 import { LedCabinetEditor } from './LedCabinetEditor';
 import { FixtureOpticsEditor } from './FixtureOpticsEditor';
@@ -58,6 +58,8 @@ import { FIXTURE_CATALOG, FLOOR_FX_CATALOG, RIG_TEMPLATES } from '../data/preset
 
 interface RigBuilderDrawerProps {
   open: boolean;
+  phone: boolean;
+  phoneStatusRef: React.Ref<HTMLDivElement>;
   rig: RigConfig;
   stage?: NativeStage;
   shopStock?: ShopStockState;
@@ -223,6 +225,8 @@ function CircuitPhaseRow({
 
 export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   open,
+  phone,
+  phoneStatusRef,
   rig,
   stage,
   shopStock = DEFAULT_SHOP_STATE,
@@ -237,6 +241,15 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   onNotify,
   onModelChanged,
 }) => {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    closeRef.current?.focus();
+    return () => dialog.close();
+  }, [phone, open]);
   const importRef = useRef<HTMLInputElement>(null);
   const importRequest = useRef(0);
   const [patchError, setPatchError] = useState('');
@@ -476,10 +489,14 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
 
   const authoredHangs = stage?.layout?.hangs;
   const customMainWall = isCustomMainWall(stage?.walls.find(w => w.id === 'main-led'));
-  return (
-    <aside aria-label="Rig Builder" className="rig-builder-panel fixed top-16 bottom-[270px] right-2.5 w-[min(356px,calc(100vw-20px))] z-35 glass-panel rounded-xl shadow-2xl flex flex-col overflow-hidden">
+  const close = () => {
+    dialogRef.current?.close();
+    onClose();
+  };
+  const panel = (
+    <aside aria-label={phone ? undefined : 'Rig Builder'} className="rig-builder-panel fixed top-16 bottom-[270px] right-2.5 w-[min(356px,calc(100vw-20px))] z-35 glass-panel rounded-xl shadow-2xl flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2 bg-black/60 border-b border-white/10">
+      <div className="rig-builder-header flex items-center justify-between px-3 py-2 bg-black/60 border-b border-white/10">
         <div>
           <h2 className="font-display font-bold text-sm text-white tracking-wide flex items-center gap-1.5">
             <Layers className="w-4 h-4 text-cyan-400" />
@@ -517,7 +534,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
             <Upload className="w-3.5 h-3.5" />
           </button>
           <button
-            onClick={onClose}
+            ref={closeRef}
+            onClick={close}
             aria-label="Close Rig Builder"
             className="p-1.5 rounded bg-white/5 hover:bg-rose-500/30 text-zinc-300 cursor-pointer"
           >
@@ -561,7 +579,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       {rigExportIssue && <p className="px-3 py-1.5 text-xs text-zinc-300">{rigExportIssue}</p>}
       <p role="status" aria-live="polite" className="sr-only">{loadAnnouncement}</p>
       {/* Scrollable Builder Sections */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3.5 text-xs">
+      {phone && <div className="rig-builder-status" ref={phoneStatusRef} />}
+
+      <div className="rig-builder-body flex-1 overflow-y-auto p-3 space-y-3.5 text-xs">
         {importError && <p role="alert" className="text-rose-300">{importError}</p>}
         <div className="flex gap-2">
           <button className="transport-btn" onClick={onDesignStage}>Edit stage plan</button>
@@ -598,10 +618,11 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
           <div className="font-mono-tech text-[10px] text-zinc-400 tracking-widest flex items-center gap-1.5">
             <Tv className="w-3.5 h-3.5 text-fuchsia-400" /> VENUE, LED WALL & SOUND
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="rig-venues grid grid-cols-3 gap-1">
             {VENUE_TYPES.map((v) => (
               <button
                 key={v}
+                aria-pressed={rig.venue === v}
                 onClick={() => onChangeRig({ ...rig, venue: v })}
                 className={`py-1 rounded font-mono-tech text-[10px] uppercase border cursor-pointer ${
                   rig.venue === v
@@ -899,7 +920,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                 </div>
 
                 {/* Mounted Fixtures List */}
-                <div className="space-y-1">
+                <div className="rig-fixture-rows space-y-1">
                   {pod.fixtures.map((fg) => {
                     const drift = checkCatalogChannelDrift(fg);
                     return (
@@ -1018,7 +1039,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
               </button>
             ))}
           </div>
-          <div className="space-y-1">
+          <div className="rig-fixture-rows space-y-1">
             {rig.floorFx.map((fx) => {
               const drift = checkCatalogChannelDrift(fx);
               return (
@@ -1114,6 +1135,12 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       </div>
     </aside>
   );
+  return phone ? (
+    <dialog ref={dialogRef} className="rig-builder-sheet" aria-label="Rig Builder"
+      onCancel={event => { event.preventDefault(); close(); }}>
+      {panel}
+    </dialog>
+  ) : panel;
 };
 
 const ToggleChip: React.FC<{ label: string; active: boolean; disabled?: boolean; title?: string; onClick: () => void }> = ({

@@ -31,7 +31,7 @@ async function expectProgressClear(page, ...controls) {
 }
 
 test.describe('on a phone', () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test.use({ viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true });
 
   test('controller chips stay small until a controller connects, and the desk still offers Connect now', async ({ page }) => {
     await open(page);
@@ -50,10 +50,10 @@ test.describe('on a phone', () => {
     // While the demo plays, its progress card stays centred and clear of the icons.
     await button(page, 'Play demo').click();
     await expectProgressClear(page, toggle, guide);
-    await button(page, 'Pause').click();
-
     await toggle.click();
     const desk = page.locator('.apc-desk');
+    await expectProgressClear(page, button(desk, 'Hide desk'), guide);
+    await button(page, 'Pause').click();
     await expect(desk.getByRole('status', { name: 'Controller connection' })).toHaveText('No controller connected');
     await expect(button(desk, 'Connect now')).toBeVisible();
   });
@@ -88,6 +88,8 @@ test.describe('on a phone', () => {
     await button(page, 'Play demo').click();
     const midiChip = page.locator('.apc-bar .apc-link[data-link="controller"]');
     await expectProgressClear(page, toggle, midiChip, guide);
+    const connectedChip = await midiChip.boundingBox();
+    expect(connectedChip.x + connectedChip.width).toBeLessThanOrEqual((await guide.boundingBox()).x);
     await page.evaluate(() => window.unplugTestController());
     const status = page.getByRole('status', { name: 'Controller connection' });
     await expect(status).toBeVisible();
