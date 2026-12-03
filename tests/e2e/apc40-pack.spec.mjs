@@ -738,9 +738,9 @@ test('a controller preset is made, taught from the controller, kept on the devic
   const file = await download;
   expect(file.suggestedFilename()).toBe('club-grid.stageforge-controller.json');
   const exported = JSON.parse(await readFile(await file.path(), 'utf8'));
-  expect(exported).toEqual({ format: 'stageforge-controller-preset', version: 1, name: 'Club grid', bindings: {
+  expect(exported).toEqual({ format: 'stageforge-controller-preset', version: 2, name: 'Club grid', bindings: {
     'pad:0': { kind: 'note', number: 60, channel: 9 }, 'fader:beamIntensity': { kind: 'control', number: 21, channel: 3 },
-  } });
+  }, targets: {} });
 
   // Kept on this device: after a reload the preset is still there and still selected. It is not in the show file.
   await page.reload();
@@ -749,7 +749,7 @@ test('a controller preset is made, taught from the controller, kept on the devic
   await expect(presets).toHaveValue(/^preset-/);
   await expect(desk.getByRole('textbox', { name: 'Controller preset name' })).toHaveValue('Club grid');
   const picker = desk.getByLabel('Import controller preset');
-  const shared = { ...exported, bindings: { ...exported.bindings, blackout: { kind: 'note', number: 70, channel: null } } };
+  const shared = { ...exported, version: 1, bindings: { ...exported.bindings, blackout: { kind: 'note', number: 70, channel: null } } };
   await picker.setInputFiles({ name: 'shared.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(shared)) });
   await expect(desk.getByText('Imported “Club grid 2”.')).toBeVisible();
   await expect(presets.locator('option')).toHaveText(['Akai APC40 mkII (built in)', 'Club grid', 'Club grid 2']);
@@ -1396,4 +1396,206 @@ test('batched desk edits survive MIDI flashes and a document fence rejects queue
   expect((await look(page)).masterDimmer).toBe(0.42);
   expect((await look(page)).beamIntensity).toBe(Number(before));
   expect((await look(page)).bpm).toBe(140);
+});
+
+const resolumeTraffic = page => page.evaluate(() => window.apcTest.calls
+  .filter(([type, port]) => type === 'send' && port === 'out-video').map(([, , message]) => message));
+const resolumeSelect = desk => desk.getByRole('combobox', { name: 'Send to Resolume', exact: true });
+
+async function prepareResolumeDesk(page) {
+  await page.addInitScript(installApcMidiMock);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/?probe');
+  await openExample(page);
+  await page.evaluate(() => {
+    window.stageforgeProbe.setPreviewFramesPaused(true);
+    window.apcTest.documentedIntroduction = true;
+  });
+  await openPorts(page);
+  return panel(page);
+}
+
+async function openResolumeDesk(page) {
+  const desk = await prepareResolumeDesk(page);
+  await button(desk, 'Connect controller').click();
+  await expect(desk.getByText('APC40 mkII ready', { exact: true })).toBeVisible();
+  return desk;
+}
+
+test('Resolume bus becomes selectable again when a controller binding ends', async ({ page }) => {
+  const desk = await prepareResolumeDesk(page);
+  const port = resolumeSelect(desk);
+  const videoOption = port.locator('option[value="out-video"]');
+  const input = desk.getByRole('combobox', { name: 'Controller MIDI input' });
+  const output = desk.getByRole('combobox', { name: 'Controller MIDI output' });
+  const connect = button(desk, 'Connect controller');
+  await page.evaluate(() => window.apcTest.addVideoInput());
+
+  await output.selectOption('out-video');
+  await connect.click();
+  await expect(videoOption).toHaveCount(0);
+  await button(desk, 'Disconnect controller').click();
+  await expect(videoOption).toHaveCount(1);
+
+  await input.selectOption('in-video');
+  await output.selectOption('');
+  await connect.click();
+  await expect(videoOption).toHaveCount(0);
+  await button(page, 'Show files').evaluate(element => element.click());
+  await expect(port).toHaveCount(0);
+  await button(files(page), 'Close Show files').click();
+  await button(desk, 'Enable MIDI access').click();
+  await expect(videoOption).toHaveCount(1);
+
+  await input.selectOption('in-a');
+  await output.selectOption('out-video');
+  await connect.click();
+  await expect(videoOption).toHaveCount(0);
+  await page.evaluate(() => window.apcTest.unplug());
+  await expect(videoOption).toHaveCount(1);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('Connect now ignores the selected Resolume bus and finds the only physical controller', async ({ page }) => {
+  const desk = await prepareResolumeDesk(page);
+  const port = resolumeSelect(desk);
+  await page.evaluate(() => {
+    window.apcTest.addVideoInput();
+    window.apcTest.unplug();
+    window.apcTest.unplugOther();
+  });
+  await port.selectOption('out-video');
+  await button(desk, 'Connect now').click();
+  await expect(desk.getByText('No MIDI input is connected.', { exact: true })).toBeVisible();
+  await expect(port).toHaveValue('out-video');
+  expect(await resolumeTraffic(page)).toEqual([]);
+
+  await page.evaluate(() => window.apcTest.replugOther());
+  await button(desk, 'Connect now').click();
+  await expect(desk.getByRole('status', { name: 'Controller connection' })).toHaveText('Controller connected, no lights');
+  await expect(desk.getByRole('combobox', { name: 'Controller MIDI input' })).toHaveValue('in-other');
+  await expect(port).toHaveValue('out-video');
+  expect(await resolumeTraffic(page)).toEqual([]);
+  await button(desk, 'Video page').click();
+  await emit(page, [0xb0, 7, 96], 'in-other');
+  expect(await resolumeTraffic(page)).toEqual([[0xb0, 0, 96]]);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('Resolume preset targets forward by logical control after re-learning, with or without lighting', async ({ page }) => {
+  const desk = await openResolumeDesk(page);
+  const port = resolumeSelect(desk);
+  const red = button(desk, 'Lighting color Red');
+  await expect(port).toHaveValue('');
+  await expect(port.locator('option[value="out-a"]')).toHaveCount(0);
+  await button(desk, 'Duplicate preset').click();
+  await button(desk, 'Edit mapping').click();
+  await red.click();
+  const target = desk.getByRole('combobox', { name: 'Control target', exact: true });
+  await expect(target).toHaveValue('lights');
+  await target.selectOption('resolume');
+  await emit(page, [0x99, 60, 75]);
+  await expect(target).toHaveValue('lights'); // Learning advanced to the next pad.
+  await target.selectOption('both');
+  await red.click();
+  await expect(target).toHaveValue('resolume');
+  await button(desk, 'Blackout').click();
+  await expect(target).toBeDisabled();
+  await expect(target).toHaveValue('lights');
+  await button(desk, 'Done mapping').click();
+
+  const before = (await look(page)).primaryColor;
+  await emit(page, [0x99, 60, 75]);
+  await emit(page, [0x89, 60, 0]);
+  expect(await resolumeTraffic(page)).toEqual([]);
+  expect((await look(page)).primaryColor).toBe(before);
+
+  await port.selectOption('out-video');
+  await expect.poll(() => page.evaluate(() => window.apcTest.calls.some(([op, id]) => op === 'open' && id === 'out-video'))).toBe(true);
+  await emit(page, [0x90, 32, 127]); // The previous binding was replaced.
+  await emit(page, [0x99, 60, 75]);
+  await emit(page, [0x99, 60, 75]); // A repeat during the same press.
+  await emit(page, [0x89, 60, 0]);
+  expect(await resolumeTraffic(page)).toEqual([[0x90, 0, 127], [0x80, 0, 0]]);
+  expect((await look(page)).primaryColor).toBe(before);
+  await emit(page, [0x90, 33, 80]);
+  await emit(page, [0x90, 33, 0]);
+  await expect(button(desk, 'Lighting color Amber')).toHaveAttribute('aria-pressed', 'true');
+  expect(await resolumeTraffic(page)).toEqual([[0x90, 0, 127], [0x80, 0, 0], [0x90, 1, 127], [0x80, 1, 0]]);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('Resolume Video page sends grid, scene and track controls while lighting keeps master and both blackouts', async ({ page }) => {
+  const desk = await openResolumeDesk(page);
+  const port = resolumeSelect(desk);
+  const video = button(desk, 'Video page');
+  const red = button(desk, 'Lighting color Red');
+  const topLeftLed = () => page.evaluate(() => window.apcTest.calls.findLast(([op, port, data]) =>
+    op === 'send' && port === 'out-a' && data[0] === 0x90 && data[1] === 32)?.[2][2]);
+  await expect.poll(topLeftLed).toBeDefined();
+  const initialLed = await topLeftLed();
+  const before = await look(page);
+  const cueBefore = await page.evaluate(() => window.stageforgeProbe.activeCueId());
+
+  await video.click();
+  await expect(video).toHaveAttribute('aria-pressed', 'true');
+  await expect(desk.getByText(/Video page on/)).toBeVisible();
+  await expect.poll(topLeftLed).toBe(41);
+  await expect(red).toBeDisabled();
+  await emit(page, [0x90, 32, 127]);
+  await emit(page, [0x80, 32, 0]);
+  expect(await resolumeTraffic(page)).toEqual([]);
+  expect((await look(page)).primaryColor).toBe(before.primaryColor);
+
+  await port.selectOption('out-video');
+  await expect(red).toBeEnabled();
+  await red.click();
+  await emit(page, [0x90, 0x53, 127]);
+  await emit(page, [0x90, 0x53, 0]);
+  await emit(page, [0xb0, 7, 94]);
+  await expect.poll(async () => Number(await fader(page, 'Beam level').inputValue())).toBeCloseTo(94 / 127, 2);
+  expect(await resolumeTraffic(page)).toEqual([[0x90, 0, 127], [0x80, 0, 0], [0x90, 41, 127], [0x80, 41, 0], [0xb0, 0, 94]]);
+  expect(await page.evaluate(() => window.stageforgeProbe.activeCueId())).toBe(cueBefore);
+  expect((await look(page)).beamIntensity).toBe(before.beamIntensity);
+  expect((await look(page)).primaryColor).toBe(before.primaryColor);
+
+  const master = Math.round(before.masterDimmer * 127);
+  const changedMaster = master === 127 ? 64 : 127;
+  await emit(page, [0xb0, 14, master]);
+  await emit(page, [0xb0, 14, changedMaster]);
+  await expect.poll(async () => (await look(page)).masterDimmer).toBeCloseTo(changedMaster / 127);
+  await emit(page, [0x90, 0x51, 127]);
+  await emit(page, [0x80, 0x51, 0]);
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(true);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Space');
+  await expect.poll(async () => (await look(page)).operatorBlackout).toBe(false);
+  expect(await resolumeTraffic(page)).toHaveLength(5);
+
+  await emit(page, [0x90, 32, 127]); // Switching pages releases the old note at the old destination.
+  await video.click();
+  await expect(video).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(topLeftLed).toBe(initialLed);
+  await emit(page, [0x80, 32, 0]);
+  expect((await resolumeTraffic(page)).slice(5)).toEqual([[0x90, 0, 127], [0x80, 0, 0]]);
+  await emit(page, [0x90, 32, 127]);
+  await expect(red).toHaveAttribute('aria-pressed', 'true');
+  expect(await resolumeTraffic(page)).toHaveLength(7);
+
+  await video.click();
+  await expect(video).toHaveAttribute('aria-pressed', 'true');
+  const beforeClear = await look(page);
+  expect(beforeClear.operatorBlackout).toBe(false);
+  await emit(page, [0x90, 0x50, 127]); // The hardware Master button is Clear to dark.
+  await emit(page, [0x80, 0x50, 0]);
+  await expect.poll(() => look(page)).toMatchObject({
+    operatorBlackout: true,
+    beamIntensity: 0,
+    washIntensity: 0,
+    masterDimmer: beforeClear.masterDimmer,
+  });
+  expect(await resolumeTraffic(page)).toHaveLength(7);
+  await page.evaluate(() => { window.apcTest.unplugVideo(); window.apcTest.replugVideo(); });
+  await expect(port).toHaveValue('');
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });

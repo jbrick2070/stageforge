@@ -64,7 +64,7 @@ test('a preset taught from another controller plays the desk from that controlle
   assert.deepEqual([decode([0x89, 60, 0]).pressed, decode([0x89, 60, 0]).key], [false, press.key]);
   assert.equal(decode([0x90, 60, 101]), null, 'the same note on another channel is another control');
   assert.equal(decode([0x90, 32, 127]), null, 'APC40 mkII numbers mean nothing unless the preset has them');
-  assert.deepEqual(decode([0xb3, 21, 127]), { kind: 'continuous', fader: 'beamIntensity', value: 1 });
+  assert.deepEqual(decode([0xb3, 21, 127]), { id: 'fader:beamIntensity', destination: 'lights', kind: 'continuous', fader: 'beamIntensity', value: 1 });
   assert.deepEqual(decode([0xb0, 64, 127]).action, { kind: 'blackout' });
   assert.equal(decode([0xb0, 64, 0]).pressed, false);
   assert.notEqual(decode([0xb0, 64, 127]).key, decode([0x90, 64, 127])?.key);
@@ -89,7 +89,7 @@ test('an imported preset is checked field by field and refused with a reason', (
   const preset = taught();
   const text = serializeControllerPreset(preset);
   const good = JSON.parse(text);
-  assert.deepEqual(Object.keys(good), ['format', 'version', 'name', 'bindings'], 'an export carries no device id');
+  assert.deepEqual(Object.keys(good), ['format', 'version', 'name', 'bindings', 'targets'], 'an export carries no device id');
   assert.equal(serializeControllerPreset(parseControllerPreset(good, 'preset-b')), text);
   assert.deepEqual(parseControllerPreset(good, 'preset-b'), { ...preset, id: 'preset-b' });
   const refused = (edit, reason) => {
@@ -98,7 +98,7 @@ test('an imported preset is checked field by field and refused with a reason', (
     assert.throws(() => parseControllerPreset(copy, 'preset-x'), reason);
   };
   refused(copy => { copy.format = 'something-else'; }, /not a StageForge controller preset/);
-  refused(copy => { copy.version = 2; }, /newer StageForge/);
+  refused(copy => { copy.version = 3; }, /newer StageForge/);
   refused(copy => { copy.name = '   '; }, /no name/);
   refused(copy => { copy.bindings = []; }, /no control map/);
   refused(copy => { copy.bindings['pad:99'] = { kind: 'note', number: 1, channel: 0 }; }, /not a control on this desk/);
@@ -187,4 +187,58 @@ test('a taught absolute tempo knob stays latched through rounded desk echoes', a
     input.dispatchEvent(event);
   }
   assert.deepEqual(sent, [65 / 127, 95 / 127, 115 / 127]);
+});
+
+test('version 1 presets migrate to Lights and version 2 targets survive export, reload and re-learning', async () => {
+  const { assignDestination, controlDestination } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const legacy = { ...taught(), version: 1, targets: { [red.id]: 'resolume' } };
+  const before = parseControllerPreset(legacy, legacy.id);
+  assert.equal(before.version, 2);
+  assert.ok(CONTROLS.every(({ id }) => controlDestination(before, id) === 'lights'));
+
+  let routed = assignDestination(before, red.id, 'resolume');
+  routed = assignDestination(routed, beam.id, 'both');
+  const roundTrip = parseControllerPreset(JSON.parse(serializeControllerPreset(routed)), routed.id);
+  assert.deepEqual(roundTrip, routed);
+  const storage = { getItem: () => JSON.stringify({ presets: [legacy, { ...roundTrip, id: 'preset-routed' }], activeId: 'preset-routed' }) };
+  assert.deepEqual(loadControllerStore(storage).presets, [before, { ...routed, id: 'preset-routed' }]);
+
+  const remapped = assignBinding(clearBinding(roundTrip, red.id), red.id, { kind: 'control', number: 45, channel: 2 });
+  const decode = compilePreset(remapped);
+  assert.equal(decode([0x99, 60, 127]), null);
+  assert.deepEqual(decode([0xb2, 45, 32]), {
+    id: red.id, destination: 'resolume', kind: 'note', key: 0x800 | (2 << 7) | 45, pressed: true, action: red.action,
+  });
+  assert.equal(decode([0xb3, 21, 80]).destination, 'both');
+  for (const id of [BLACKOUT_CONTROL_ID, 'do:clear', 'fader:masterDimmer']) {
+    assert.equal(assignDestination(routed, id, 'resolume'), routed);
+    assert.equal(controlDestination(parseControllerPreset({ ...routed, targets: { [id]: 'resolume' } }, routed.id), id), 'lights');
+  }
+  assert.throws(() => parseControllerPreset({ ...routed, targets: { [red.id]: 'other' } }, routed.id), /target for .* is invalid/);
+  assert.throws(() => parseControllerPreset({ ...routed, targets: { 'pad:99': 'both' } }, routed.id), /not a control on this desk/);
+});
+
+test('Resolume has one fixed channel 1 address per routable desk control', async () => {
+  const { isVideoPageControl, resolumeMidiMessage } = await compiler.ssrLoadModule('/src/input/resolumeMidi.ts');
+  const { isLightsOnly } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const addresses = CONTROLS.filter(({ id }) => !isLightsOnly(id)).map(({ id }) => {
+    const address = resolumeMidiMessage(id, 1);
+    assert.ok(address, id);
+    return address;
+  });
+  assert.equal(addresses.length, CONTROLS.length - 3);
+  assert.equal(new Set(addresses.map(([status, number]) => `${status}:${number}`)).size, addresses.length);
+  assert.ok(addresses.every(([status, number, value]) => (status === 0x90 || status === 0xb0) && number <= 127 && value === 127));
+  assert.equal(CONTROLS.filter(({ id }) => isVideoPageControl(id)).length, 53);
+  const fixed = [
+    ['pad:0', [0x90, 0, 127]], ['pad:39', [0x90, 39, 127]], ['scene:4', [0x90, 44, 127]],
+    ['stop:beamIntensity', [0x90, 46, 127]], ['flash:beamIntensity', [0x90, 54, 127]],
+    ['do:firstCue', [0x90, 118, 127]], ['fader:beamIntensity', [0xb0, 0, 127]],
+    ['fader:beamZoom', [0xb0, 7, 127]], ['knob:beamSpread', [0xb0, 9, 127]], ['knob:tempoFine', [0xb0, 27, 127]],
+  ];
+  for (const [id, message] of fixed) assert.deepEqual(resolumeMidiMessage(id, 1), message, id);
+  for (const id of [BLACKOUT_CONTROL_ID, 'do:clear', 'fader:masterDimmer']) {
+    assert.equal(resolumeMidiMessage(id, 1), null);
+    assert.equal(isVideoPageControl(id), false);
+  }
 });

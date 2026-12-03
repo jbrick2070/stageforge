@@ -41,16 +41,25 @@ export function installApcMidiMock() {
   const unrelated = new Port('in-other', 'Unrelated controller');
   // A second device with an output that is not an APC40: it must never be sent pad lights or a mode message.
   const unrelatedOutput = new Port('out-other', 'Unrelated controller');
+  const virtualOutput = new Port('out-video', 'StageForge video bus');
+  const virtualInput = new Port('in-video', virtualOutput.name);
   unrelated.addEventListener('midimessage', () => { priorSync.events++; });
   const access = new EventTarget();
   Object.assign(access, { inputs: new Map([[first.id, first], [unrelated.id, unrelated]]),
-    outputs: new Map([[output.id, output], [unrelatedOutput.id, unrelatedOutput]]), sysexEnabled: true });
+    outputs: new Map([[output.id, output], [unrelatedOutput.id, unrelatedOutput], [virtualOutput.id, virtualOutput]]), sysexEnabled: true });
   const mock = {
     calls, priorSync, deferIdentity: false, deny: false, denySysex: false, documentedIntroduction: false,
     emit: (bytes, id = 'in-a') => access.inputs.get(id)?.emit(bytes),
     burst: messages => { for (const bytes of messages) first.emit(bytes); },
     identity: () => first.emit(identity()),
     addDuplicate: () => { access.inputs.set('in-b', new Port('in-b')); access.dispatchEvent(new Event('statechange')); },
+    addVideoInput: () => { access.inputs.set(virtualInput.id, virtualInput); access.dispatchEvent(new Event('statechange')); },
+    unplugOther: () => { unrelated.state = 'disconnected'; unrelatedOutput.state = 'disconnected'; access.dispatchEvent(new Event('statechange')); },
+    replugOther: () => { unrelated.state = 'connected'; unrelatedOutput.state = 'connected'; access.dispatchEvent(new Event('statechange')); },
+    unplugOther: () => { unrelated.state = 'disconnected'; access.dispatchEvent(new Event('statechange')); },
+    replugOther: () => { unrelated.state = 'connected'; access.dispatchEvent(new Event('statechange')); },
+    unplugVideo: () => { virtualOutput.state = 'disconnected'; access.dispatchEvent(new Event('statechange')); },
+    replugVideo: () => { virtualOutput.state = 'connected'; access.dispatchEvent(new Event('statechange')); },
     unplug: () => { first.state = 'disconnected'; access.dispatchEvent(new Event('statechange')); },
     replug: () => { first.state = 'connected'; access.dispatchEvent(new Event('statechange')); },
   };

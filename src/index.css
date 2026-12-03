@@ -218,6 +218,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .apc-link[data-link="apc"] > span::before, .apc-link[data-link="controller"] > span::before { background: #3fe08a; box-shadow: 0 0 6px #3fe08a; }
 .apc-link .transport-btn { min-height: 22px; padding: 0 8px; border-color: #ffb454; color: #ffe1b5; }
 .apc-desk-body { display: contents; }
+.apc-desk .apc-video-page[aria-pressed="true"] { border-color: #86c7ff; color: #c0e2ff; }
 .apc-desk .apc-layout-toggle, .apc-stop-hardware { display: none; }
 .apc-launch-bank { display: grid; min-width: 0; gap: 5px; }
 .apc-stop { justify-self: start; }
@@ -254,7 +255,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .apc-midi summary { cursor: pointer; }
 .apc-midi > div { display: flex; align-items: end; flex-wrap: wrap; gap: 5px; padding-top: 5px; }
 .apc-midi label { display: grid; gap: 2px; }
-.apc-midi select { color: #e8f6ff; background: #1b2838; padding: 3px; border: 1px solid #4d687b; border-radius: 4px; }
+:is(.apc-midi, .apc-mapping) select { color: #e8f6ff; background: #1b2838; padding: 3px; border: 1px solid #4d687b; border-radius: 4px; }
 .apc-midi-monitor { color: #9fb6c6; font-size: 11px; overflow-wrap: anywhere; }
 .apc-midi-monitor code { color: #e8f6ff; }
 .apc-midi input[type="text"] { width: 150px; color: #e8f6ff; background: #1b2838; padding: 3px; border: 1px solid #4d687b; border-radius: 4px; }
@@ -903,7 +904,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
       background: #111822;
     }
     .apc-desk > header {
-      flex: none; padding: 6px 8px; background: #19232e; border-bottom: 1px solid #384a58;
+      flex: none; flex-wrap: wrap; padding: 6px 8px; background: #19232e; border-bottom: 1px solid #384a58;
     }
     .apc-desk h2 { font-size: 13px; }
     .apc-desk header .apc-link {

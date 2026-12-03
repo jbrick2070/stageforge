@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { APC_READY, ApcMidiSession, isApcCandidate, selectMidiPair } from './apc40Midi';
 import type { ApcAction, ApcDial } from './apc40Pack';
 import {
-  APC40_PRESET, APC40_PRESET_ID, CONTROLS, MAX_PRESET_FILE_BYTES, MAX_USER_PRESETS, assignBinding, bindingFromMessage,
+  APC40_PRESET, APC40_PRESET_ID, CONTROLS, MAX_PRESET_FILE_BYTES, MAX_USER_PRESETS, assignBinding, assignDestination, bindingFromMessage,
   clearBinding, compilePreset, controlById, loadControllerStore, makePreset, newPresetId, parseControllerPreset, sameMessage,
   saveControllerStore, serializeControllerPreset, uniquePresetName,
-  type ControlId, type ControllerPreset, type ControllerStore, type MidiBinding,
+  type ControlDestination, type ControlId, type ControllerPreset, type ControllerStore, type MidiBinding,
 } from './controllerPresets';
+import { isControllerOutput } from './resolumeMidi';
 
 const CLOSED = 'MIDI disconnected';
 /** What the desk shows at a glance: binding, ready, disconnected, or no controller. */
@@ -55,6 +56,11 @@ export function useApc40(options: {
   /** The names of the ports last connected. Names survive a replug and a dropped binding; ids may not. */
   const lastPorts = useRef<{ input: string; output: string } | null>(null);
   const [lastMessage, setLastMessage] = useState('');
+  const [resolumeOutput, setResolumeOutput] = useState('');
+  const [resolumeReady, setResolumeReady] = useState(false);
+  const [resolumeNote, setResolumeNote] = useState('');
+  const [videoPage, setVideoPage] = useState(false);
+  const [videoLevels, setVideoLevels] = useState<Partial<Record<ControlId, number>>>({});
   // Controller presets live on this device only. They are never part of a show file.
   const [store, setStore] = useState<ControllerStore>(() => loadControllerStore());
   const storeRef = useRef(store);
@@ -76,9 +82,18 @@ export function useApc40(options: {
       setConnected(state === 'connecting' || state === 'ready');
       setLink(state === 'closed' ? 'off' : state === 'ready' ? (message === APC_READY ? 'apc' : 'controller') : state);
       if (state === 'connecting' || state === 'ready') return;
+      setBound(null);
       clearTimeout(monitor.current.timer);
       monitor.current = { text: '' };
       setLastMessage('');
+    },
+    videoLevel: (id, value) => setVideoLevels(previous => previous[id] === value ? previous : { ...previous, [id]: value }),
+    resolumeReady: () => setResolumeReady(true),
+    resolumeUnavailable: () => {
+      setResolumeReady(false);
+      setResolumeOutput('');
+      setVideoLevels({});
+      setResolumeNote('The Resolume MIDI output could not be used. Select it again to reconnect.');
     },
     // A fader sends a message for every step. Show the newest one a few times a second.
     monitor: (bytes, mapped) => {
@@ -88,20 +103,37 @@ export function useApc40(options: {
     },
   }));
 
+  const chooseResolume = useCallback((port: MIDIOutput | null) => {
+    if (session.resolumePort === port) return;
+    setResolumeReady(false);
+    session.setResolumeOutput(port);
+    setResolumeOutput(session.resolumePort?.id ?? '');
+    setVideoLevels({});
+    setResolumeNote('');
+  }, [session]);
+
   const revoke = useCallback(() => {
     request.current++;
     const bound = active.current;
     active.current = null;
     bound?.access.removeEventListener('statechange', bound.listener);
     session.disconnect();
+    session.setResolumeOutput(null);
+    session.setVideoPage(false);
     clearTimeout(monitor.current.timer);
     monitor.current = { text: '' };
   }, [session]);
   const invalidate = useCallback(() => {
     revoke();
     setPorts(null);
+    setResolumeReady(false);
+    setResolumeOutput('');
+    setResolumeNote('');
+    setVideoPage(false);
+    setVideoLevels({});
     setRequesting(false);
     setConnected(false);
+    setBound(null);
     setLink('off');
     setLastMessage('');
     setStatus(CLOSED);
@@ -111,9 +143,9 @@ export function useApc40(options: {
     if (!options.open || !options.eligible) invalidate();
   }, [options.open, options.eligible, invalidate]);
   useEffect(() => {
-    window.addEventListener('pagehide', revoke);
-    return () => { window.removeEventListener('pagehide', revoke); revoke(); };
-  }, [revoke]);
+    window.addEventListener('pagehide', invalidate);
+    return () => { window.removeEventListener('pagehide', invalidate); revoke(); };
+  }, [invalidate, revoke]);
   useEffect(() => { session.setFeedback(options.feedback); }, [options.feedback, session]);
   useEffect(() => { session.setRings(options.rings); }, [options.rings, session]);
 
@@ -163,14 +195,15 @@ export function useApc40(options: {
     return () => session.setLearn(null);
   }, [mapping, session, replace, aim]);
 
-  const addPreset = (bindings: ControllerPreset['bindings'], wanted: string, note: (name: string) => string) => {
+  const addPreset = (bindings: ControllerPreset['bindings'], wanted: string, note: (name: string) => string,
+    targets?: ControllerPreset['targets']) => {
     const current = storeRef.current;
     if (current.presets.length >= MAX_USER_PRESETS) {
       setPresetNote(`This device holds up to ${MAX_USER_PRESETS} controller presets. Delete one to make room.`);
       return;
     }
     const preset = makePreset(newPresetId(current.presets.map(item => item.id)),
-      uniquePresetName(wanted, [APC40_PRESET.name, ...current.presets.map(item => item.name)]), bindings);
+      uniquePresetName(wanted, [APC40_PRESET.name, ...current.presets.map(item => item.name)]), bindings, targets);
     commit({ presets: [...current.presets, preset], activeId: preset.id }, note(preset.name));
   };
   const presets = {
@@ -183,7 +216,7 @@ export function useApc40(options: {
     },
     /** A copy of the preset in use, ready to be re-taught. */
     duplicate: () => addPreset(activePreset.bindings, builtIn ? 'My controller' : activePreset.name + ' copy',
-      name => `Made “${name}” as a copy of ${activePreset.name}.`),
+      name => `Made “${name}” as a copy of ${activePreset.name}.`, activePreset.targets),
     /** A preset with nothing mapped, for a controller that shares nothing with the APC40 mkII. */
     createEmpty: () => addPreset({}, 'My controller', name => `Made “${name}” with nothing mapped yet.`),
     rename: (name: string) => {
@@ -206,13 +239,17 @@ export function useApc40(options: {
       try { parsed = JSON.parse(await file.text()); } catch { setPresetNote('That file is not a StageForge controller preset.'); return; }
       try {
         const preset = parseControllerPreset(parsed, 'incoming');
-        addPreset(preset.bindings, preset.name, name => `Imported “${name}”.`);
+        addPreset(preset.bindings, preset.name, name => `Imported “${name}”.`, preset.targets);
       } catch (error) {
         setPresetNote(error instanceof Error ? error.message : 'That file is not a StageForge controller preset.');
       }
     },
     setMapping: (on: boolean) => { aim(null); setMappingOn(on && canMap); },
     pick: (id: ControlId) => aim(id),
+    setDestination: (id: ControlId, destination: ControlDestination) => {
+      const preset = editable();
+      if (preset) replace(preset, assignDestination(preset, id, destination));
+    },
     clear: () => {
       const preset = editable();
       if (preset && target) replace(preset, clearBinding(preset, target));
@@ -237,6 +274,10 @@ export function useApc40(options: {
       const listener = () => {
         if (active.current?.access !== access) return;
         setPorts(ports(access));
+        if (session.resolumePort?.state === 'disconnected') {
+          chooseResolume(null);
+          setResolumeNote('The Resolume MIDI output disconnected. Select an output to forward again.');
+        }
         const pair = session.pair;
         // Another device arriving or leaving never unbinds a controller that is still plugged in.
         if (pair && (pair.input.state !== 'connected' || (pair.output && pair.output.state !== 'connected'))) session.lost();
@@ -265,6 +306,7 @@ export function useApc40(options: {
       session.disconnect('A selected MIDI port is no longer connected. Select the ports again.');
       return;
     }
+    if (session.resolumePort && isControllerOutput(session.resolumePort, pair.input, pair.output)) chooseResolume(null);
     lastPorts.current = { input: pair.input.name ?? '', output: pair.output?.name ?? '' };
     setBound({ input: pair.input.id, output: pair.output?.id ?? '' });
     session.connect(pair.input, pair.output, epoch, { sysex: access.sysexEnabled });
@@ -281,20 +323,40 @@ export function useApc40(options: {
     const granted = active.current;
     if (!granted) return;
     const available = ports(granted.access);
+    const video = session.resolumePort;
+    const inputs = available.inputs.filter(port => !video || !isControllerOutput(video, port, null));
     const last = lastPorts.current;
-    const input = (last && available.inputs.find(port => port.name === last.input)) ||
-      available.inputs.find(isApcCandidate) || (available.inputs.length === 1 ? available.inputs[0] : undefined);
+    const input = (last && inputs.find(port => port.name === last.input)) ||
+      inputs.find(isApcCandidate) || (inputs.length === 1 ? inputs[0] : undefined);
     if (!input) {
-      setStatus(available.inputs.length ? 'More than one MIDI controller is plugged in. Choose yours under MIDI controller connection.'
+      setStatus(inputs.length ? 'More than one MIDI controller is plugged in. Choose yours under MIDI controller connection.'
         : 'No MIDI input is connected.');
       return;
     }
-    const named = available.outputs.filter(port => port.name === (last?.input === input.name ? last.output : input.name));
+    const named = available.outputs.filter(port =>
+      port.id !== video?.id && port.name === (last?.input === input.name ? last.output : input.name));
     connect(input.id, named.length === 1 ? named[0].id : '');
   };
 
   return {
     status, ports: availablePorts, requesting, connected, link, bound, lastMessage, presets, enable, connect, quickConnect, invalidate,
+    resolumeOutput, resolumeReady, resolumeNote, videoPage, videoLevels,
+    selectResolume: (id: string) => {
+      const { epoch, current, open } = latest.current;
+      if (!open || !current(epoch)) return;
+      const port = active.current?.access.outputs.get(id);
+      chooseResolume(port?.state === 'connected' ? port : null);
+    },
+    toggleVideoPage: () => {
+      const { epoch, current, open } = latest.current;
+      if (!open || !current(epoch)) return;
+      session.setVideoPage(!videoPage);
+      setVideoPage(!videoPage);
+    },
+    playVideoControl: (id: ControlId, value?: number) => {
+      const { epoch, current, open } = latest.current;
+      if (open && current(epoch) && !mapping) session.playVideoControl(id, value);
+    },
     disconnect: () => session.disconnect(CLOSED), rearm: () => session.rearm(),
   };
 }

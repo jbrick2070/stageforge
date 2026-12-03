@@ -234,8 +234,8 @@ test('APC40 protocol checks exact model/format, reversed grid orientation, scene
   assert.deepEqual(apcLedMessage(0, 5), [0x90, 32, 5]);
   assert.deepEqual(apcLedMessage(32, 5), [0x90, 0, 5]);
   assert.deepEqual(apcLedMessage(40, 5), [0x90, 0x52, 5]);
-  assert.deepEqual(decodeApcMidi([0xb5, 7, 48]), { kind: 'continuous', fader: 'lift', value: 48 / 127 });
-  assert.deepEqual(decodeApcMidi([0xb0, 14, 127]), { kind: 'continuous', fader: 'masterDimmer', value: 1 });
+  assert.deepEqual(decodeApcMidi([0xb5, 7, 48]), { id: 'fader:lift', destination: 'lights', kind: 'continuous', fader: 'lift', value: 48 / 127 });
+  assert.deepEqual(decodeApcMidi([0xb0, 14, 127]), { id: 'fader:masterDimmer', destination: 'lights', kind: 'continuous', fader: 'masterDimmer', value: 1 });
   for (const invalid of [[0xb8, 7, 50], [0xf8], [0x90, 32, 128], [0xc0, 1, 127], [0x90, 32]]) assert.equal(decodeApcMidi(invalid), null);
 });
 
@@ -661,10 +661,10 @@ test('every other APC40 mkII button and knob has a job, a light where it has one
   assert.deepEqual(decodeApcMidi([0x90, 0x3b, 127]).action, { kind: 'hold', id: 'bump:strobe', down: true });
   assert.deepEqual(decodeApcMidi([0x97, 0x32, 127]).action, { kind: 'movement', mode: 'crowd_scan' });
   // Track knobs are controls 0x30 to 0x37, device knobs 0x10 to 0x17, and the crossfader 0x0F.
-  assert.deepEqual(decodeApcMidi([0xb0, 0x30, 127]), { kind: 'continuous', fader: 'beamSpread', value: 1 });
-  assert.deepEqual(decodeApcMidi([0xb0, 0x35, 0]), { kind: 'continuous', fader: 'liftTilt', value: 0 });
-  assert.deepEqual(decodeApcMidi([0xb0, 0x15, 0]), { kind: 'continuous', fader: 'trussSpeed', value: 0 });
-  assert.deepEqual(decodeApcMidi([0xb0, 0x0f, 127]), { kind: 'continuous', fader: 'glow', value: 1 });
+  assert.deepEqual(decodeApcMidi([0xb0, 0x30, 127]), { id: 'knob:beamSpread', destination: 'lights', kind: 'continuous', fader: 'beamSpread', value: 1 });
+  assert.deepEqual(decodeApcMidi([0xb0, 0x35, 0]), { id: 'knob:liftTilt', destination: 'lights', kind: 'continuous', fader: 'liftTilt', value: 0 });
+  assert.deepEqual(decodeApcMidi([0xb0, 0x15, 0]), { id: 'knob:trussSpeed', destination: 'lights', kind: 'continuous', fader: 'trussSpeed', value: 0 });
+  assert.deepEqual(decodeApcMidi([0xb0, 0x0f, 127]), { id: 'knob:glow', destination: 'lights', kind: 'continuous', fader: 'glow', value: 1 });
   // The Tempo and Cue Level knobs are endless: 1 to 63 is that many clicks up, 127 down to 64 is clicks down.
   const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, a + ' is not ' + b);
   const up = decodeApcMidi([0xb0, 0x0d, 2]);
@@ -1056,4 +1056,135 @@ test('relative Tempo keeps a reversal queued when an earlier write renders first
   desk.bpm = first;
   desk.emit(0x0d, 1);
   assert.equal(desk.pendingBpm, 126);
+});
+
+test('APC40 rings keep their encoder positions when lighting does not own the routed control', async t => {
+  const { APC40_PRESET, assignBinding, assignDestination, compilePreset } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const calls = [];
+  const input = fakePort('input', calls);
+  const feedback = fakePort('feedback', calls);
+  const video = Object.assign(fakePort('video', calls), { name: 'Virtual video bus' });
+  const actions = [];
+  let laser = null;
+  const session = new ApcMidiSession({
+    current: () => true, read: fader => fader === 'laserTilt' ? laser : 0.5, status: () => {},
+    send(action) { actions.push(action); return true; },
+  });
+  t.after(() => { session.disconnect(); session.setResolumeOutput(null); });
+  let preset = assignDestination(APC40_PRESET, 'knob:beamSpread', 'resolume');
+  // The preset can route a physical ringed knob to a different logical control.
+  preset = assignBinding(preset, 'knob:beamSpread', { kind: 'control', number: 0x31, channel: 0 });
+  preset = assignDestination(preset, 'knob:laserTilt', 'both');
+  session.setDecoder(compilePreset(preset));
+  session.setRings(Array(16).fill(64));
+  session.setResolumeOutput(video);
+  session.connect(input, feedback, 1);
+  await turn();
+  input.emit(identity);
+  input.emit(introduced);
+  await wait(45);
+
+  const rings = number => calls.filter(([op, port, bytes]) =>
+    op === 'send' && port === 'feedback' && bytes[0] === 0xb0 && bytes[1] === number).map(([, , bytes]) => bytes[2]);
+  assert.deepEqual(rings(0x31), []);
+  assert.deepEqual(rings(0x32), []);
+  input.emit([0xb0, 0x31, 120]);
+  input.emit([0xb0, 0x32, 100]);
+  session.setRings(Array(16).fill(50));
+  await wait(350);
+  assert.deepEqual(rings(0x31), [120]);
+  assert.deepEqual(rings(0x32), [100]);
+  assert.deepEqual(rings(0x33), [64, 50]);
+  assert.deepEqual(actions, []);
+  const forwarded = calls.filter(([op, port]) => op === 'send' && port === 'video').map(([, , bytes]) => bytes);
+  assert.deepEqual(forwarded, [[0xb0, 9, 120], [0xb0, 11, 100]]);
+
+  laser = 50 / 127;
+  session.setRings(Array(16).fill(50));
+  await wait(45);
+  assert.deepEqual(rings(0x31), [120]);
+  assert.deepEqual(rings(0x32), [100, 50]);
+  session.setDecoder(compilePreset(APC40_PRESET));
+  await wait(45);
+  assert.deepEqual(rings(0x31), [120, 50]);
+  assert.deepEqual(rings(0x32), [100, 50]);
+});
+
+test('Resolume routing keeps startup and learning quiet and releases notes when the page or port changes', async t => {
+  const { APC40_PRESET, assignBinding, assignDestination, compilePreset } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const calls = [];
+  const input = fakePort('input', calls);
+  const feedback = fakePort('feedback', calls);
+  const output = Object.assign(fakePort('video', calls), { name: 'Virtual video bus' });
+  const actions = [];
+  const session = new ApcMidiSession({
+    current: () => true, read: () => 0.5, status: () => {},
+    send(action) { actions.push(action); return true; },
+  });
+  t.after(() => { session.disconnect(); session.setResolumeOutput(null); });
+  const traffic = () => calls.filter(([op, port]) => op === 'send' && port === 'video').map(([, , bytes]) => bytes);
+  let preset = assignDestination(APC40_PRESET, 'pad:0', 'resolume');
+  preset = assignDestination(preset, 'pad:1', 'both');
+  preset = assignDestination(preset, 'knob:tempo', 'resolume');
+  preset = assignBinding(preset, 'pad:0', { kind: 'control', number: 41, channel: 3 });
+  session.setDecoder(compilePreset(preset));
+  session.connect(input, feedback, 1);
+  session.setResolumeOutput(feedback);
+  assert.equal(session.resolumePort, null);
+  session.setResolumeOutput(output);
+  session.setVideoPage(true);
+  await turn();
+  input.emit(identity);
+  input.emit([0xb0, 7, 64]); // Real APC40 introduction starts with a position report.
+  input.emit([0xb1, 7, 127]);
+  assert.deepEqual(traffic(), []);
+  assert.deepEqual(actions, []);
+
+  input.emit([0xb3, 41, 75]);
+  session.setVideoPage(false); // Release at the destination selected for the press.
+  input.emit([0xb3, 41, 0]);
+  input.emit([0x90, 33, 100]);
+  input.emit([0x80, 33, 0]);
+  input.emit([0xb0, 13, 55]);
+  input.emit([0xb0, 13, 127]);
+  assert.deepEqual(traffic(), [
+    [0x90, 0, 127], [0x80, 0, 0], [0x90, 1, 127], [0x80, 1, 0], [0xb0, 26, 64], [0xb0, 26, 62],
+  ]);
+  assert.deepEqual(actions, [APC_ROWS[0].pads[1].action]);
+  session.setLearn(() => {});
+  input.emit([0xb3, 41, 127]);
+  assert.equal(traffic().length, 6);
+  session.setLearn(null);
+  input.emit([0xb3, 41, 127]);
+  session.setResolumeOutput(null);
+  input.emit([0xb3, 41, 0]);
+  input.emit([0xb3, 41, 127]);
+  input.emit([0x90, 33, 127]); // Both still plays the lights while no port is selected.
+  assert.deepEqual(traffic().slice(6), [[0x90, 0, 127], [0x80, 0, 0]]);
+  assert.deepEqual(actions, [APC_ROWS[0].pads[1].action, APC_ROWS[0].pads[1].action]);
+  await turn();
+  assert.ok(calls.some(([op, id]) => op === 'close' && id === 'video'));
+});
+
+test('Resolume output switching closes a superseded open without sending to it', async t => {
+  const calls = [];
+  let finishOpen;
+  const opening = new Promise(resolve => { finishOpen = resolve; });
+  const old = fakePort('old', calls, { waitOpen: () => opening });
+  const next = fakePort('next', calls);
+  const desk = new ApcMidiSession({ current: () => true, read: () => null, status: () => {}, send: () => false });
+  t.after(() => desk.setResolumeOutput(null));
+  desk.setVideoPage(true);
+  desk.setResolumeOutput(old);
+  await turn();
+  desk.playVideoControl('pad:0');
+  desk.setResolumeOutput(next);
+  finishOpen();
+  await turn();
+  desk.playVideoControl('pad:0');
+  assert.deepEqual(calls.filter(([op]) => op === 'send'), [
+    ['send', 'next', [0x90, 0, 127]], ['send', 'next', [0x80, 0, 0]],
+  ]);
+  assert.equal(old.connection, 'closed');
+  assert.equal(next.connection, 'open');
 });

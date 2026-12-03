@@ -6,9 +6,10 @@ import {
   type ApcAction, type ApcButton, type ApcDeskState, type ApcDial, type ApcFader, type ApcRig,
 } from '../input/apc40Pack';
 import {
-  BLACKOUT_CONTROL_ID, MAX_PRESET_NAME, TEMPO_FINE_CONTROL_ID, controlById, describeBinding, faderControlId, knobControlId,
-  padControlId, sceneControlId, shortBinding, stopControlId, type ControlId,
+  BLACKOUT_CONTROL_ID, MAX_PRESET_NAME, TEMPO_FINE_CONTROL_ID, controlById, controlDestination, describeBinding, faderControlId, isLightsOnly, knobControlId,
+  padControlId, sceneControlId, shortBinding, stopControlId, type ControlDestination, type ControlId,
 } from '../input/controllerPresets';
+import { isControllerOutput, isVideoPageControl } from '../input/resolumeMidi';
 import type { useApc40 } from '../input/useApc40';
 import type { ShowCue, ShowState } from '../types/show';
 
@@ -120,15 +121,21 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
   const map = midi.presets;
   const mapping = map.mapping;
   const bound = (id: ControlId) => Object.hasOwn(map.active.bindings, id) ? map.active.bindings[id] : undefined;
-  const press = (id: ControlId, action: ApcAction) => () => { if (mapping) map.pick(id); else send(action); };
+  const onVideoPage = (id: ControlId) => !mapping && midi.videoPage && isVideoPageControl(id);
+  const press = (id: ControlId, action: ApcAction) => () => {
+    if (mapping) map.pick(id);
+    else if (onVideoPage(id)) midi.playVideoControl(id);
+    else send(action);
+  };
   const padName = (pad: (typeof APC_SCENES)[number]) => {
     if (!rig.showcase) return pad.name;
     if (pad.action.kind === 'cue') return apcCue(pad.action.id, rig, cues)?.name ?? 'Empty cue';
     if (pad.action.kind === 'wall' && pad.action.mode === 'tour_text') return 'Wall Signal Tower';
     return pad.name;
   };
-  const off = (action: ApcAction) => !mapping && !available(action);
-  const lit = (id: ControlId, state: boolean) => mapping ? map.target === id : state;
+  const off = (action: ApcAction, id?: ControlId) =>
+    id && onVideoPage(id) ? blocked || !midi.resolumeReady : !mapping && !available(action);
+  const lit = (id: ControlId, state: boolean) => mapping ? map.target === id : onVideoPage(id) ? false : state;
   const tag = (id: ControlId) => mapping ? <span className="apc-binding" aria-hidden="true">{shortBinding(bound(id))}</span> : null;
   const pick = (id: ControlId, label: string) => mapping && <button type="button" className="transport-btn apc-map-pick"
     aria-label={'Map ' + label} aria-pressed={map.target === id} onClick={() => map.pick(id)}>{shortBinding(bound(id))}</button>;
@@ -188,6 +195,8 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
         <header>
           <h2>{showName}</h2>
           {link}
+          <button type="button" className="transport-btn apc-video-page" aria-pressed={midi.videoPage}
+            disabled={blocked || mapping} onClick={midi.toggleVideoPage}>Video page</button>
           <button type="button" className="transport-btn apc-layout-toggle" aria-pressed={compact}
             onClick={() => setCompact(value => !value)}>Compact view</button>
           {phone && <button ref={closeRef} type="button" className="transport-btn apc-toggle apc-close"
@@ -196,11 +205,20 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
         <div className="apc-desk-body">
           {blocked && <p role="status">The controller needs a valid patch in the editor and physical output off.</p>}
           {suspended && <p role="status">Playback owns the desk. Blackout is available.</p>}
+          {midi.videoPage && <p role="status">Video page on{!midi.resolumeOutput
+            ? ' · Select a Send to Resolume port to play video controls.'
+            : !midi.resolumeReady && ' · Opening Resolume MIDI output…'}</p>}
           {mapping && <div className="apc-mapping" role="group" aria-label="Controller mapping">
             <p role="status">{target
               ? `${target.label}: ${describeBinding(bound(target.id))}. ${target.kind === 'fader'
                 ? 'Move a fader or knob on your controller.' : 'Press a pad or button on your controller.'}`
               : 'Select a pad, button or fader below, then use the control you want for it on your controller.'}</p>
+            {target && <label>Target<select aria-label="Control target" value={controlDestination(map.active, target.id)}
+              disabled={isLightsOnly(target.id)} onChange={event => map.setDestination(target.id, event.target.value as ControlDestination)}>
+              <option value="lights">Lights</option>
+              <option value="resolume">Resolume</option>
+              <option value="both">Both</option>
+            </select></label>}
             <button type="button" className="transport-btn" disabled={!target || !bound(target.id)} onClick={map.clear}>Clear this control</button>
             <button type="button" className="transport-btn" onClick={() => map.setMapping(false)}>Done mapping</button>
           </div>}
@@ -213,11 +231,11 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
                     const id = padControlId(rowIndex * 8 + column);
                     const selected = apcPadSelected(pad.action, look, cueId, desk.heads);
                     return <button type="button" key={pad.name} aria-label={row.name + ' ' + padName(pad)}
-                      aria-pressed={lit(id, selected)} disabled={off(pad.action)} onClick={press(id, pad.action)}
+                      aria-pressed={lit(id, selected)} disabled={off(pad.action, id)} onClick={press(id, pad.action)}
                       style={{ '--pad-primary': pad.hex, '--pad-accent': pad.accent ?? pad.hex } as CSSProperties}>
                       <span className="apc-color-strip" aria-hidden="true" />
                       <span>{padName(pad)}</span>
-                      {mapping ? tag(id) : selected && <span className="apc-selected" aria-hidden="true">✓</span>}
+                      {mapping ? tag(id) : !onVideoPage(id) && selected && <span className="apc-selected" aria-hidden="true">✓</span>}
                     </button>;
                   })}
                 </div>
@@ -227,7 +245,7 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
               {APC_SCENES.map((scene, index) => {
                 const id = sceneControlId(index);
                 return <button type="button" key={scene.name} aria-pressed={lit(id, apcPadSelected(scene.action, look, cueId))}
-                  disabled={off(scene.action)} onClick={press(id, scene.action)} className="transport-btn">
+                  disabled={off(scene.action, id)} onClick={press(id, scene.action)} className="transport-btn">
                   {padName(scene)}{tag(id)}
                 </button>;
               })}
@@ -252,14 +270,20 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
           </div>
           <div className="apc-faders" role="group" aria-label="Performance faders">
             {APC_FADERS.map(([fader, label]) => {
-              const value = apcFaderValue(look, fader, rig);
-              const allowed = available({ kind: 'fader', fader, value });
+              const id = faderControlId(fader);
+              const video = onVideoPage(id);
+              const value = video ? midi.videoLevels[id] ?? 0 : apcFaderValue(look, fader, rig);
+              const allowed = video ? !blocked && midi.resolumeReady : available({ kind: 'fader', fader, value });
               return <label key={fader}>
                 <span>{label}</span>
                 <input type="range" min="0" max="1" step="0.01" value={value} aria-label={label}
                   {...dragRange(fader, allowed)}
-                  onChange={event => send({ kind: 'fader', fader, value: Number(event.target.value) })} />
-                {pick(faderControlId(fader), label)}
+                  onChange={event => {
+                    const value = Number(event.target.value);
+                    if (video) midi.playVideoControl(id, value);
+                    else send({ kind: 'fader', fader, value });
+                  }} />
+                {pick(id, label)}
                 <span>{allowed ? Math.round(value * 100) + '%' : 'Unavailable'}</span>
               </label>;
             })}
@@ -325,9 +349,18 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
                 <option value="">No output (no pad lights)</option>
                 {midi.ports.outputs.map(port => <option key={port.id} value={port.id}>{port.name}</option>)}
               </select></label>
+              <label>Send to Resolume<select value={midi.resolumeOutput} disabled={blocked}
+                onChange={event => midi.selectResolume(event.target.value)}>
+                <option value="">No forwarding</option>
+                {midi.ports.outputs.filter(port => !isControllerOutput(port,
+                  midi.ports?.inputs.find(port => port.id === boundInput) ?? null,
+                  midi.ports?.outputs.find(port => port.id === boundOutput) ?? null))
+                  .map(port => <option key={port.id} value={port.id}>{port.name}</option>)}
+              </select></label>
               {midi.connected ? <button type="button" className="transport-btn" onClick={midi.disconnect}>Disconnect controller</button>
                 : <button type="button" className="transport-btn" disabled={blocked || !input} onClick={() => midi.connect(input, output)}>Connect controller</button>}
             </div>}
+            {midi.resolumeNote && <p role="status">{midi.resolumeNote}</p>}
             {midi.lastMessage && <p className="apc-midi-monitor">Last message: <code>{midi.lastMessage}</code></p>}
             <div className="apc-presets" role="group" aria-label="Controller presets">
               <label>Controller preset<select aria-label="Controller preset" value={map.active.id} disabled={blocked} onChange={event => {
