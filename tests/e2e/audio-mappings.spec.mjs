@@ -226,9 +226,9 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 test('live microphone FFT source drives audio mappings periodically from fake audio capture stream @serial-perf', async ({ baseURL }) => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-mic-e2e-'));
   const wavPath = path.join(tmpDir, 'mic-pulse-1hz.wav').replace(/\\/g, '/');
-  // Give the render loop time to sample both halves of each pulse under software rendering.
+  // Give the FFT, envelope and wash fall limiter time to settle between pulses.
   const periodSec = 1;
-  await writeFile(wavPath, buildPulsedTestWav(12, periodSec, 0.5));
+  await writeFile(wavPath, buildPulsedTestWav(12, periodSec, 0.25));
 
   const browser = await chromium.launch({
     channel: 'chrome',

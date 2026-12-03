@@ -206,21 +206,25 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
     const magCropOn = cropStats(magOn, 0.20, 0.54, 0.80, 0.90);
     const restoreMaxLsb = maxAbsLsb(fohOff, fohRestored);
 
-    // C. Frame a front-row spectator off the centre aisle from the stage side.
-    // The barricade and XR landing clearance can move the occupied rows out of a fixed crop.
+    // C. Frame the front row from the pit between the stage deck and the barricade.
+    // Keep the target at least 4 m away so orbit controls preserve the camera position.
     const standing = probe.crowd().transforms.filter(person => person.pose === 'standing');
     const firstRowZ = Math.min(...standing.map(person => person.z));
     const frontRow = standing.filter(person => person.z < firstRowZ + 0.1);
     const spectator = frontRow.reduce((nearest, person) =>
       Math.abs(person.x - 3) < Math.abs(nearest.x - 3) ? person : nearest);
-    probe.setCameraPose([spectator.x, 2.8, spectator.z - 4], [spectator.x, 1.8, spectator.z]);
+    const reverseCameraZ = spectator.z - 1.5;
+    probe.setCameraPose([spectator.x, 2.25, reverseCameraZ], [spectator.x, 0.12, reverseCameraZ + 4]);
     probe.setRenderSettings({ crowdLighting: false });
     const revUrlOff = probe.redrawAndCapture();
+    const revUrlHidden = probe.redrawAndCapture({ hideProceduralCrowd: true, hideDetailedHumans: true });
     probe.setRenderSettings({ crowdLighting: true });
     const revUrlOn = probe.redrawAndCapture();
-    const [revOff, revOn] = await Promise.all([decode(revUrlOff), decode(revUrlOn)]);
-    const revCropOff = cropStats(revOff, 0.22, 0.45, 0.78, 0.88);
-    const revCropOn = cropStats(revOn, 0.22, 0.45, 0.78, 0.88);
+    const [revOff, revOn, revHidden] = await Promise.all([decode(revUrlOff), decode(revUrlOn), decode(revUrlHidden)]);
+    const reverseCrop = (image) => cropStats(image, 0.22, 0.22, 0.78, 0.68);
+    const revCropOff = reverseCrop(revOff);
+    const revCropOn = reverseCrop(revOn);
+    const revCropHidden = reverseCrop(revHidden);
 
     // D. Close-up halo / strict brightness clamp check under maximum combined lights + full bloom:
     //    hideBeams isolates the crowd + phones from overlapping additive beam cones, and comparing
@@ -279,6 +283,7 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
       magCropOn,
       revCropOff,
       revCropOn,
+      revCropHidden,
       closeStatsBloomOn,
       closeStatsBloomOff,
       closeCrowdOffBloomDelta,
@@ -339,6 +344,7 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
   expect(magDeltaR).toBeGreaterThan(magDeltaG * 2.5);
 
   // Reverse front-lit orbit responds with bounded wrap fill without pushing any pixel above max(base, 0.56)
+  expect(arenaAnalysis.revCropOff, 'Reverse crop must include visible spectators').not.toEqual(arenaAnalysis.revCropHidden);
   expect(arenaAnalysis.revCropOn.mean).toBeGreaterThan(arenaAnalysis.revCropOff.mean);
   expect(arenaAnalysis.revCropOn.maxLin).toBeLessThanOrEqual(Math.max(arenaAnalysis.revCropOff.maxLin + 0.01, 0.58));
 

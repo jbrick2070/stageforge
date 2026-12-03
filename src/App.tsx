@@ -809,6 +809,8 @@ export const App: React.FC = () => {
   const measureOptionsRef = useRef(measureOptions);
   measureOptionsRef.current = measureOptions;
   const [preflightOpen, setPreflightOpen] = useState(false);
+  const preflightOpenRef = useRef(preflightOpen);
+  preflightOpenRef.current = preflightOpen;
   const [preflightAcks, setPreflightAcks] = useState<PreflightAcknowledgementState>(EMPTY_PREFLIGHT_ACKS);
   const [liveSafetyViolation, setLiveSafetyViolation] = useState<string | null>(null);
   const CostEstimatorModal = useMemo(() => createLazyCostEstimatorModal(), [costModalRetry]);
@@ -2358,6 +2360,7 @@ export const App: React.FC = () => {
     const probe = new URLSearchParams(window.location.search).has('probe');
     let framePlaybackTime: number | null = null;
     let renderedPlaybackTime: number | null = null;
+    let frameMusicBeat: number | null = null;
     let idleMetrics: AudioMetrics | undefined;
 
     let engine: StageEngine;
@@ -2367,8 +2370,10 @@ export const App: React.FC = () => {
         rig,
         showState,
         (dt) => {
+          const metrics = audio.getMetrics(dt);
           if (probe) framePlaybackTime = audio.isSeeking() ? null : audio.getPlaybackMs() / 1000;
-          return audio.getMetrics(dt);
+          if (probe) frameMusicBeat = metrics.musicClock?.beat ?? null;
+          return metrics;
         },
         (metrics, curFps) => {
           live.fps.set(curFps);
@@ -2428,6 +2433,12 @@ export const App: React.FC = () => {
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
           onFrameRendered: probe ? () => { renderedPlaybackTime = framePlaybackTime; } : undefined,
+          framePacingBypass: () => {
+            if (liveDmxRef.current.isLive) return 'physical-output';
+            if (timelineRef.current.isRecording()) return 'recording';
+            if (replaying.current || timelineRef.current.isPlaying()) return 'replay';
+            if (preflightOpenRef.current) return 'preflight';
+          },
           onContextLossChange: (lost) => {
             setWebglContextLost(lost);
             if (lost) {
@@ -2492,6 +2503,7 @@ export const App: React.FC = () => {
       beatGrid: () => audio.getBeatGrid(),
       audioPlaybackTime: () => (audioEngineRef.current?.getPlaybackMs() ?? 0) / 1000,
       renderedPlaybackTime: () => renderedPlaybackTime,
+      previewTiming: () => ({ controlTime: framePlaybackTime, renderedTime: renderedPlaybackTime, musicBeat: frameMusicBeat }),
       demoPosition: () => live.audio.get().demo ?? null,
       demoTrackAvailable: () => demoTrackProbeRef.current?.available?.map ?? null,
       seekTrack: (seconds: number) => handleSeekTrackRef.current(seconds),
