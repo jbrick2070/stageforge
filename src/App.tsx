@@ -2371,7 +2371,6 @@ export const App: React.FC = () => {
           return audio.getMetrics(dt);
         },
         (metrics, curFps) => {
-          if (probe) renderedPlaybackTime = framePlaybackTime;
           live.fps.set(curFps);
           if (metrics.playing || !idleMetrics || idleMetrics.source !== metrics.source ||
             idleMetrics.trackName !== metrics.trackName || idleMetrics.demo?.step !== metrics.demo?.step ||
@@ -2428,6 +2427,7 @@ export const App: React.FC = () => {
           onManualOrbit: () => { demoCameraManual.current = true; },
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
+          onFrameRendered: probe ? () => { renderedPlaybackTime = framePlaybackTime; } : undefined,
           onContextLossChange: (lost) => {
             setWebglContextLost(lost);
             if (lost) {

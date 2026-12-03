@@ -6,8 +6,11 @@ const averageHop = sample => sample.people.reduce((sum, person) => sum + person.
 
 async function seekPlaying(page, seconds) {
   await page.evaluate(time => window.stageforgeProbe.seekTrack(time), seconds);
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderedPlaybackTime()))
-    .toBeGreaterThanOrEqual(seconds + 4 * 60 / bpm);
+  await expect.poll(() => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const time = probe.renderedPlaybackTime();
+    return time !== null && !probe.crowdDance().settling ? time : null;
+  }), { timeout: 15_000 }).toBeGreaterThanOrEqual(seconds + 4 * 60 / bpm);
 }
 
 async function samplePlaying(page, period, phase, tolerance) {
@@ -24,7 +27,7 @@ async function samplePlaying(page, period, phase, tolerance) {
     if (!sample) return false;
     const cycles = (sample.beat - phase) / period;
     return Math.abs(cycles - Math.round(cycles)) * period <= tolerance;
-  }, { intervals: [16] }).toBe(true);
+  }, { intervals: [16], timeout: 20_000 }).toBe(true);
   const difference = (sample.beat - sample.dance.barBeat) / 4;
   expect(Math.abs(difference - Math.round(difference)) * 4).toBeLessThan(0.02);
   return sample.dance;

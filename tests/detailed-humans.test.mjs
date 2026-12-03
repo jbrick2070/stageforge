@@ -644,7 +644,7 @@ test('loader chooses resident atlases by crowd rank even when fetches finish in 
   for (const order of [entries, entries.slice().reverse()]) {
     controller.setVenue(group, placements, 0, clearance);
     controller.setPolicy(true, null);
-    await tick();
+    await waitUntil(() => controller.diagnostics().manifest === 'ready');
     controller.evaluate(-250, new THREE.Vector3(0, 1, 0));
     assert.equal(responses.size, 12);
     for (const entry of order) {
@@ -652,12 +652,12 @@ test('loader chooses resident atlases by crowd rank even when fetches finish in 
       await tick();
     }
     responses.clear();
-    for (let frame = 0; frame < 100; frame++) {
-      controller.evaluate(frame * 250, new THREE.Vector3(0, 1, 0));
-      if (controller.diagnostics().promoted === placements.length &&
-          !Object.values(controller.diagnostics().versions).includes('loading')) break;
-      await tick();
-    }
+    let frame = 0;
+    await waitUntil(() => {
+      controller.evaluate(frame++ * 250, new THREE.Vector3(0, 1, 0));
+      return controller.diagnostics().promoted === placements.length &&
+        !Object.values(controller.diagnostics().versions).includes('loading');
+    });
     const state = controller.diagnostics();
     assert.equal(state.promoted, 6);
     assert.equal(state.draws, 6);

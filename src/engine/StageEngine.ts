@@ -744,6 +744,7 @@ export class StageEngine {
   };
   private audioGetter: (dt: number) => AudioMetrics;
   private onFrameTelemetry?: (metrics: AudioMetrics, fps: number) => void;
+  private onFrameRendered?: () => void;
   private frameCounter = 0;
   private fpsAccum = 0;
   private currentFps = 60;
@@ -779,6 +780,7 @@ export class StageEngine {
       onContextLossChange?: (lost: boolean) => void;
       onScreenPlayingChange?: (playing: boolean) => void;
       onDetailedHumanDisplay?: (state: DetailedHumanDisplay) => void;
+      onFrameRendered?: () => void;
     },
   ) {
     this.container = container;
@@ -786,6 +788,7 @@ export class StageEngine {
     this.operatorBlackout = Boolean(options?.operatorBlackout);
     this.audioGetter = audioGetter;
     this.onFrameTelemetry = onFrameTelemetry;
+    this.onFrameRendered = options?.onFrameRendered;
     this.onContextLossChange = options?.onContextLossChange;
     this.onManualOrbit = options?.onManualOrbit;
     this.onPreviewRig = options?.onPreviewRig;
@@ -3448,6 +3451,7 @@ export class StageEngine {
     const stageFront = (this.currentRig?.stageDepth ?? 0) / 2;
     return {
       ...frame,
+      settling: this.crowdDanceTransport.settling,
       matrixVersions: [
         ...this.crowdBatches.map(batch => batch.mesh.instanceMatrix.version),
         ...this.detailedHumans.batches.map(batch => batch.mesh.instanceMatrix.version),
@@ -5123,6 +5127,7 @@ export class StageEngine {
           if (this.profilerUseGpu) this.gpuTimer?.clearPending();
         }
       }
+      this.onFrameRendered?.();
     }
 
     this.telemetryAccum += dt;

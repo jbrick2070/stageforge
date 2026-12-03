@@ -103,6 +103,10 @@ export class CrowdDanceTransport {
   private energyOffset = 0;
   private liveEnergy = 0;
 
+  get settling(): boolean {
+    return this.remaining > 0;
+  }
+
   update(clock: DanceClock | undefined, liveTarget: number, dt: number) {
     const frame = this.frame;
     frame.idleCycle = fract(frame.idleCycle + dt * DANCE.idleHz);
