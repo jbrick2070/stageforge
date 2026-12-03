@@ -174,7 +174,25 @@ test('real GLBs replace eligible slots, preserve export and phones, and release 
     probe.setRenderSettings({ reducedEffects: false });
   });
   await frames(page);
-  await expect.poll(async () => (await matrices(page)).detailed).not.toEqual(reduced);
+  expect((await matrices(page)).detailed).toEqual(reduced);
+  const renderedMotion = await page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const options = { hideProceduralCrowd: true };
+    probe.setPreviewFramesPaused(true);
+    try {
+      probe.setCrowdPoseFrozen(true);
+      const still = probe.redrawAndCapture(options);
+      const stillHidden = probe.redrawAndCapture({ ...options, hideDetailedHumans: true });
+      probe.setCrowdPoseFrozen(false);
+      const moving = probe.redrawAndCapture(options);
+      const movingHidden = probe.redrawAndCapture({ ...options, hideDetailedHumans: true });
+      return { detailedPoseChanged: moving !== still, backgroundStable: movingHidden === stillHidden };
+    } finally {
+      probe.setCrowdPoseFrozen(false);
+      probe.setPreviewFramesPaused(false);
+    }
+  });
+  expect(renderedMotion).toEqual({ detailedPoseChanged: true, backgroundStable: true });
   // Render both images in the same simulation frame so only detailed humans differ.
   const showsDetailedHumans = () => page.evaluate(() => {
     const probe = window.stageforgeProbe;

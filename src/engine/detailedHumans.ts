@@ -1,7 +1,9 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
+import { crowdDancer } from '../data/crowdDance';
+import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
 import {
-  DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, DETAILED_SWAY_M, MAX_DETAILED_TEXTURE_BYTES,
+  DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, MAX_DETAILED_TEXTURE_BYTES,
   MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_MANIFEST_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
   humanAssetIdentity, humanAssetUrl, humanMipBytes, detailedVariant, isCostumeVariant, parseHumanAsset, selectDetailedHumans,
   type HumanAsset, type HumanAssetState, type HumanCandidate, type HumanClearance, type HumanDiagnosticFallback, type HumanPromotion,
@@ -14,7 +16,6 @@ export interface DetailedHumanDisplay {
 }
 
 interface Person extends HumanCandidate {
-  phase: number;
   rotY: number;
 }
 
@@ -104,22 +105,24 @@ export class DetailedHumans {
   private promotion = new Map<string, HumanPromotion>();
   private members = new Map<string, Array<{ person: Person; promotion: HumanPromotion }>>();
   private summary: ReturnType<typeof selectDetailedHumans> | null = null;
-  private matricesFrozen = false;
+  private stageFront = 0;
   private readonly transform = new THREE.Object3D();
   private readonly point = new THREE.Vector3();
 
   constructor(private readonly onDisplay: (state: DetailedHumanDisplay) => void,
               private readonly unbindLighting: () => void,
               private readonly rebindLighting: () => void,
-              private readonly textureLimit = MAX_DETAILED_TEXTURE_BYTES) {}
+              private readonly textureLimit = MAX_DETAILED_TEXTURE_BYTES,
+              private readonly dance = new CrowdDanceUniforms()) {}
 
   public get batches() {
     return [...this.versions.values()].flatMap(version => version.mesh ? [{ mesh: version.mesh, phonesMesh: null }] : []);
   }
 
-  public setVenue(group: THREE.Group, people: readonly Person[], seed: number, clearance: HumanClearance) {
+  public setVenue(group: THREE.Group, people: readonly Person[], seed: number, clearance: HumanClearance, stageFront = 0) {
     this.resetAssets();
     this.group = group;
+    this.stageFront = stageFront;
     this.people = people;
     this.seed = seed;
     this.clearance = clearance;
@@ -385,7 +388,8 @@ export class DetailedHumans {
       const mesh = withExportRole(new THREE.InstancedMesh(source.geometry, source.material, capacity), 'audience');
       mesh.name = `Detailed human ${asset.id}`;
       mesh.matrixAutoUpdate = false;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.geometry.setAttribute('crowdDancer', crowdDanceAttribute(capacity));
+      this.dance.bind(source.material);
       mesh.count = 0;
       mesh.visible = false;
       this.group!.add(mesh);
@@ -475,8 +479,13 @@ export class DetailedHumans {
     this.loadRankedAtlases(camera);
     this.requestVersions(camera);
     this.summary = this.select(camera);
-    this.promotion = this.summary.promotions;
-    this.matricesFrozen = false;
+    const previous = this.promotion;
+    const next = this.summary.promotions;
+    if (previous.size === next.size && [...next].every(([id, item]) => {
+      const prior = previous.get(id);
+      return prior?.asset === item.asset && prior.scale === item.scale && prior.yaw === item.yaw;
+    })) return;
+    this.promotion = next;
     this.members.clear();
     for (const person of this.people) {
       const promotion = this.promotion.get(person.id);
@@ -495,15 +504,24 @@ export class DetailedHumans {
       if (!mesh.visible) continue;
       mesh.boundingBox ??= new THREE.Box3();
       mesh.boundingBox.makeEmpty();
-      for (const { person, promotion } of members) {
+      const attribute = mesh.geometry.getAttribute('crowdDancer') as THREE.InstancedBufferAttribute;
+      for (const [index, { person, promotion }] of members.entries()) {
+        this.transform.position.set(person.x, person.y, person.z);
+        this.transform.rotation.y = person.rotY + promotion.yaw;
+        this.transform.scale.setScalar(promotion.scale);
+        this.transform.updateMatrix();
+        mesh.setMatrixAt(index, this.transform.matrix);
+        writeCrowdDancer(attribute, index, crowdDancer(person.id, person.z, this.stageFront, person.seated));
         const margin = promotion.radius;
         mesh.boundingBox.expandByPoint(this.point.set(person.x - margin, person.y, person.z - margin));
         mesh.boundingBox.expandByPoint(this.point.set(
           person.x + margin, person.y + promotion.scale * promotion.asset.aabb.max[1], person.z + margin));
       }
-      mesh.boundingSphere ??= new THREE.Sphere();
-      mesh.boundingBox.getBoundingSphere(mesh.boundingSphere);
+      expandCrowdDanceBounds(mesh);
+      attribute.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
     }
+    return previous;
   }
 
   public hasPromotions() {
@@ -512,23 +530,6 @@ export class DetailedHumans {
 
   public isPromoted(id: string | undefined) {
     return id !== undefined && this.promotion.has(id);
-  }
-
-  public animate(time: number, freeze: boolean) {
-    if (freeze && this.matricesFrozen) return;
-    this.matricesFrozen = freeze;
-    for (const [id, members] of this.members) {
-      const mesh = this.versions.get(id)!.mesh!;
-      members.forEach(({ person, promotion }, index) => {
-        const shift = freeze ? 0 : Math.sin(time * 1.7 + person.phase) * DETAILED_SWAY_M;
-        this.transform.position.set(person.x + shift, person.y, person.z);
-        this.transform.rotation.y = person.rotY + promotion.yaw;
-        this.transform.scale.setScalar(promotion.scale);
-        this.transform.updateMatrix();
-        mesh.setMatrixAt(index, this.transform.matrix);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-    }
   }
 
   public matricesForTest() {

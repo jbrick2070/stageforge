@@ -87,9 +87,14 @@ export function retimeBeatGrid(grid: BeatGrid, nextBpm: number): BeatGrid {
   return { ...grid, bpm: nextBpm, offsetMs: nextOffset };
 }
 
+/** Continuous beat position, including beats before the grid's first downbeat. */
+export function beatGridPosition(bpm: number, offsetMs: number, playbackMs: number): number {
+  return ((playbackMs - offsetMs) * bpm) / 60000;
+}
+
 /** Compute continuous beat phase and integer beat index at `playbackMs`. */
 export function beatGridPhase(grid: BeatGrid, playbackMs: number): { beatIndex: number; phase: number; isDownbeat: boolean } {
-  const raw = ((playbackMs - grid.offsetMs) * grid.bpm) / 60000;
+  const raw = beatGridPosition(grid.bpm, grid.offsetMs, playbackMs);
   // Tiny epsilon avoids IEEE-754 floor-underflow (e.g. -1e-15 -> -1) at exact anchored downbeat boundaries.
   const beatIndex = Math.floor(raw + 1e-9);
   const phase = Math.max(0, Math.min(1 - 1e-9, raw - beatIndex));

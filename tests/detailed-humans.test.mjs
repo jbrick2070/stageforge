@@ -10,6 +10,7 @@ import {
   humanAssetUrl, humanMipBytes, humanRandom, humanSuppression, parseHumanAsset, readHumanRenderer, selectDetailedHumans,
 } from '../src/data/detailedCrowdModels.ts';
 import { humanSha256, inspectHumanGlb } from '../src/data/detailedHumanGlb.ts';
+import { crowdDancer } from '../src/data/crowdDance.ts';
 import { humanFixture } from './fixtures/detailed-human-glb.mjs';
 
 const compiler = await createServer({
@@ -340,12 +341,24 @@ test('loader rejects a digest mismatch, renders other versions, and owns their d
     }
     assert.deepEqual(controller.diagnostics().fallback, { 'pending-frame': 1 });
     controller.evaluate(1000, new THREE.Vector3(0, 1, 0));
-    controller.animate(0, true);
+
     assert.deepEqual(controller.diagnostics().versions, { [valid.id]: 'ready', [broken.id]: 'invalid' });
     assert.deepEqual(controller.diagnostics().promotions, [{ id: 'first', variant: valid.id, lod: 'far' }]);
     assert.equal(controller.diagnostics().textureBytes, humanMipBytes(256, 256));
     assert.equal(group.children.length, 1);
     const [mesh] = group.children;
+    const dancer = crowdDancer('first', 3, 0, false);
+    const danceAttribute = mesh.geometry.getAttribute('crowdDancer');
+    assert.deepEqual([...danceAttribute.array.slice(0, 4)],
+      [dancer.style, dancer.offsetMs, dancer.drive, dancer.variation].map(Math.fround));
+    const rest = controller.matricesForTest();
+    assert.deepEqual(rest[0].matrix.slice(12, 15), [0, 0, 3]);
+    const matrixVersion = mesh.instanceMatrix.version;
+    const danceVersion = danceAttribute.version;
+    controller.evaluate(2000, new THREE.Vector3(0, 1, 0));
+    assert.equal(mesh.instanceMatrix.version, matrixVersion);
+    assert.equal(danceAttribute.version, danceVersion);
+    assert.deepEqual(controller.matricesForTest(), rest);
     const resources = [mesh, mesh.geometry, mesh.material, mesh.material.map];
     const disposals = [0, 0, 0, 0];
     resources.forEach((resource, index) => resource.addEventListener('dispose', () => disposals[index]++));

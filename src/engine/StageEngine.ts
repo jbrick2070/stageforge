@@ -79,6 +79,9 @@ import {
 } from './previewSpotlight';
 import { AUDIENCE_FRONT_RAILS, VENUE_WALL_THICKNESS, castRayToScene, clubStandingArea, computeVenueBounds } from '../data/venueBounds';
 import { humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
+import { DANCE_STYLES, CrowdDanceTransport, crowdDancer, evaluateCrowdDance } from '../data/crowdDance';
+import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
+import { MAX_DETAILED_TEXTURE_BYTES } from '../data/detailedCrowdModels';
 import { DetailedHumans, type DetailedHumanDisplay } from './detailedHumans';
 import { headLook } from '../data/movingGroups';
 import { buildDmxPatch, fixtureScope, FLOOR_FIXTURE_SCOPE, writeDmxChannels, type DmxPatch } from '../data/dmxPatch';
@@ -517,6 +520,8 @@ export class StageEngine {
   private atmosphereDmx: (DmxOutput & { type: 'hazer' | 'smoke' | 'co2' })[] = [];
   private djStripMat: THREE.MeshBasicMaterial | null = null;
   private crowdMesh: THREE.InstancedMesh | null = null;
+  private readonly crowdDance = new CrowdDanceUniforms();
+  private readonly crowdDanceTransport = new CrowdDanceTransport();
   private crowdBatches: CrowdRenderBatch[] = [];
   private crowdBaseTransforms: CrowdRenderBatch['transforms'] = [];
   private crowdPlacementBindings: CrowdPlacementBinding[] = [];
@@ -813,6 +818,7 @@ export class StageEngine {
       options?.onDetailedHumanDisplay ?? (() => {}),
       () => this.restoreProceduralCrowd(),
       () => this.bindDetailedCrowdLighting(),
+      MAX_DETAILED_TEXTURE_BYTES, this.crowdDance,
     );
     this.syncDetailedHumanPolicy();
     this.renderer.setSize(width, height);
@@ -1078,6 +1084,7 @@ export class StageEngine {
     const next = parseRenderSettings({ ...this.renderSettings, ...partial });
     const prev = this.renderSettings;
     this.renderSettings = next;
+    if (prev.reducedEffects !== next.reducedEffects) this.syncCrowdDanceStrength();
     this.syncDetailedHumanPolicy();
     this.syncAtmospherePolicy();
     const w = Math.max(1, this.container.clientWidth);
@@ -1144,6 +1151,7 @@ export class StageEngine {
     const next = Boolean(enabled);
     if (next === this.prefersReducedMotion) return;
     this.prefersReducedMotion = next;
+    this.syncCrowdDanceStrength();
     this.syncAtmospherePolicy();
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
@@ -1975,7 +1983,7 @@ export class StageEngine {
   }
 
   /** Render the current scene state without advancing simulation time and capture the canvas PNG (probe only). */
-  public redrawAndCapture(options?: { hideBeams?: boolean; hidePools?: boolean; hideParticles?: boolean; hidePackedCrowd?: boolean; hideDetailedHumans?: boolean }): string {
+  public redrawAndCapture(options?: { hideBeams?: boolean; hidePools?: boolean; hideParticles?: boolean; hidePackedCrowd?: boolean; hideDetailedHumans?: boolean; hideProceduralCrowd?: boolean }): string {
     if (this.standby && !this.liveWallWokeViewport) throw new Error('redrawAndCapture called while StageEngine is in standby');
     const savedVisibility = options?.hideBeams
       ? this.movingFixtures.map((fx) => {
@@ -1992,9 +2000,12 @@ export class StageEngine {
     if (options?.hideParticles) {
       this.particles.group.visible = false;
     }
-    const hiddenCrowd = options?.hidePackedCrowd
-      ? this.crowdBatches.filter(batch => batch.packed).map(({ mesh }) => ({ mesh, visible: mesh.visible }))
-      : [];
+    const hiddenCrowd = this.crowdBatches.flatMap(({ mesh, phonesMesh, packed }) => {
+      if (!options?.hideProceduralCrowd && !(options?.hidePackedCrowd && packed)) return [];
+      const hidden = [{ mesh, visible: mesh.visible }];
+      if (options.hideProceduralCrowd && phonesMesh) hidden.push({ mesh: phonesMesh, visible: phonesMesh.visible });
+      return hidden;
+    });
     if (options?.hideDetailedHumans) {
       hiddenCrowd.push(...this.detailedHumans.batches.map(({ mesh }) => ({ mesh, visible: mesh.visible })));
     }
@@ -3423,6 +3434,31 @@ export class StageEngine {
   /** Read-only browser acceptance evidence; authored IDs remain in the pure resolver, not Three userData. */
   public setCrowdPoseFrozenForTest(frozen: boolean): void {
     this.crowdPoseFrozenForTest = frozen;
+    this.syncCrowdDanceStrength();
+  }
+
+  private syncCrowdDanceStrength() {
+    const frame = this.crowdDanceTransport.frame;
+    frame.strength = this.crowdPoseFrozenForTest || this.prefersReducedMotion || this.renderSettings.reducedEffects ? 0 : 1;
+    this.crowdDance.update(frame);
+  }
+
+  public crowdDanceForTest() {
+    const frame = this.crowdDanceTransport.frame;
+    const stageFront = (this.currentRig?.stageDepth ?? 0) / 2;
+    return {
+      ...frame,
+      matrixVersions: [
+        ...this.crowdBatches.map(batch => batch.mesh.instanceMatrix.version),
+        ...this.detailedHumans.batches.map(batch => batch.mesh.instanceMatrix.version),
+      ],
+      people: this.crowdBaseTransforms.slice(0, 50).map(person => {
+        const seated = person.pose === 'seated' || Boolean(person.supportedHumanSeat);
+        const dancer = crowdDancer(person.placementId!, person.z, stageFront, seated);
+        return { id: person.placementId, seated, style: DANCE_STYLES[dancer.style],
+          ...evaluateCrowdDance(dancer, frame) };
+      }),
+    };
   }
 
   public crowdDiagnostics() {
@@ -3486,6 +3522,28 @@ export class StageEngine {
       humanSuppression(this.renderTier, this.detailedRenderer, Boolean(this.webXrLease), this.detailedRendererOverride));
   }
 
+  private bindCrowdDance(stageFront: number) {
+    for (const { mesh, phonesMesh, transforms } of this.crowdBatches) {
+      const attribute = crowdDanceAttribute(transforms.length);
+      transforms.forEach((person, index) => {
+        writeCrowdDancer(attribute, index, crowdDancer(person.placementId!, person.z, stageFront, person.pose === 'seated' || Boolean(person.supportedHumanSeat)));
+      });
+      mesh.geometry.setAttribute('crowdDancer', attribute);
+      this.crowdDance.bind(mesh.material as THREE.Material);
+      expandCrowdDanceBounds(mesh);
+      if (phonesMesh) {
+        phonesMesh.geometry.setAttribute('crowdDancer', attribute);
+        this.crowdDance.bind(phonesMesh.material as THREE.Material);
+        expandCrowdDanceBounds(phonesMesh);
+      }
+    }
+  }
+
+  private updateCrowdDance(audio: AudioMetrics, dt: number) {
+    this.crowdDanceTransport.update(audio.playing ? audio.musicClock : undefined, audio.energy * 1.25 + audio.bass * 0.30, dt);
+    this.syncCrowdDanceStrength();
+  }
+
   private bindCrowdLighting() {
     this.crowdLighting.bindVenue({
       crowdMesh: this.crowdMesh,
@@ -3541,7 +3599,7 @@ export class StageEngine {
       const model = crowdModel(person.modelId ?? 'stageforge-human-v1');
       const pose = person.pose ?? (this.crowdSeated ? 'seated' : 'standing');
       return {
-        id: person.placementId!, x: person.x, y: person.y, z: person.z, phase: person.phase, rotY: person.rotY,
+        id: person.placementId!, x: person.x, y: person.y, z: person.z, rotY: person.rotY,
         seated: pose === 'seated', standing: pose === 'standing', human: model.family === 'human', modelId: model.id,
         phone: person.phone === true, proceduralRadius: model.poses[pose].clearanceRadiusM,
       };
@@ -3555,7 +3613,7 @@ export class StageEngine {
       minZ: zone.minZ,
       maxZ: Math.min(zone.maxZ, bounds.rearZ - rearInset),
       ceiling: bounds.ceilingY ?? Infinity, exclusions,
-    });
+    }, front);
   }
 
   private defaultAudience(rig: RigConfig) {
@@ -3654,6 +3712,7 @@ export class StageEngine {
     this.crowdPlacementBindings = venueBuild.placementBindings;
     this.crowdResourceAdmission = venueBuild.resourceAdmission;
     this.crowdSeated = venueBuild.seated;
+    this.bindCrowdDance(rig.stageDepth / 2);
     this.bindCrowdLighting();
     const detailedLayout = crowd ?? this.defaultAudienceCache?.layout;
     if (this.renderTier === 'high') this.bindDetailedVenue(venueBuild.group, rig, detailedLayout);
@@ -6128,32 +6187,27 @@ export class StageEngine {
     const prof = this.profiler;
     const crowdStart = prof ? performance.now() : 0;
     if (this.crowdBatches.length > 0) {
-      if (this.renderTier === 'high') this.detailedHumans.evaluate(performance.now(), this.camera.position);
-      const detailed = this.detailedHumans.hasPromotions();
-      const standingBounceAmp = this.crowdPoseFrozenForTest ? 0 :
-        (s.audioReactive && audio.playing ? 0.06 + audio.bass * 0.16 : 0.045) * (0.5 + previewMaster * 0.5);
-      const swayAmp = this.crowdPoseFrozenForTest ? 0 : 0.05;
-      const bounceFreq = (s.bpm / 60) * Math.PI * 2;
-      for (const batch of this.crowdBatches) {
-        for (let i = 0; i < batch.transforms.length; i++) {
-          const c = batch.transforms[i];
-          if (detailed && this.detailedHumans.isPromoted(c.placementId)) {
-            batch.mesh.setMatrixAt(i, this.suppressedCrowdMatrix);
-            continue;
+      this.updateCrowdDance(audio, audioDt);
+      if (this.renderTier === 'high') {
+        const previous = this.detailedHumans.evaluate(performance.now(), this.camera.position);
+        if (previous) {
+          for (const batch of this.crowdBatches) {
+            batch.transforms.forEach((person, index) => {
+              const promoted = this.detailedHumans.isPromoted(person.placementId);
+              if (promoted === previous.has(person.placementId!)) return;
+              if (promoted) {
+                batch.mesh.setMatrixAt(index, this.suppressedCrowdMatrix);
+              } else {
+                setCrowdObjectMatrix(this.crowdTransform, person);
+                batch.mesh.setMatrixAt(index, this.crowdTransform.matrix);
+              }
+              batch.mesh.instanceMatrix.needsUpdate = true;
+            });
           }
-          const seated = c.pose ? c.pose === 'seated' : this.crowdSeated;
-          const bounceAmp = standingBounceAmp * (seated ? 0.12 : 1);
-          const hop = Math.abs(Math.sin(t * bounceFreq * 0.5 + c.phase)) * bounceAmp;
-          const sway = Math.sin(t * 2.2 + c.phase) * swayAmp;
-          setCrowdObjectMatrix(this.crowdTransform, c, hop, sway);
-          batch.mesh.setMatrixAt(i, this.crowdTransform.matrix);
         }
-        batch.mesh.instanceMatrix.needsUpdate = true;
-        if (prof) prof.curUploadBytes += (batch.mesh.instanceMatrix.array as Float32Array).byteLength;
       }
     }
     if (this.detailedHumans.hasPromotions()) {
-      this.detailedHumans.animate(t, this.crowdPoseFrozenForTest || this.prefersReducedMotion || this.renderSettings.reducedEffects);
       this.detailedCrowdLighting.updateFromScene(this.movingFixtures, cf);
     }
     if (this.crowdLighting.isActive()) {

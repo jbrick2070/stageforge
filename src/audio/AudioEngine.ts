@@ -1,9 +1,11 @@
 import type { AudioMetrics, MusicRef } from '../types/show';
-import { DEMO_TOTAL_STEPS, getDemoPosition } from '../data/demoShow';
+import { demoDanceEnergy } from '../data/crowdDance';
+import { DEFAULT_DEMO_TIMELINE, DEMO_TOTAL_STEPS, getDemoPosition } from '../data/demoShow';
 import { demoTrackStepAtMs, getDemoTrackPosition, type DemoTrackMap } from '../data/demoTrack';
 import { DemoScore } from './demoScore';
 import {
   beatGridPhase,
+  beatGridPosition,
   createLiveBpmHandle,
   type BeatGrid,
   type LiveBpmHandle,
@@ -135,6 +137,12 @@ export class AudioEngine {
   private lastDemoBeat = -1;
   private pendingSuspend: Promise<void> | null = null;
   private bpm = 128;
+  private liveTempoAnchorSec = 0;
+  private liveTempoAligned = false;
+  private livePhaseCorrection = 0;
+  private livePhaseTime = 0;
+  private fileTempoOffsetMs = 0;
+  private musicClockRevision = 0;
 
   private source: 'none' | 'synth' | 'file' | 'mic' = 'none';
   private playing = false;
@@ -165,10 +173,11 @@ export class AudioEngine {
     const audibleStep = this.source === 'synth' ? this.currentDemoStep() : undefined;
     if (audibleStep === DEMO_TOTAL_STEPS && this.playing) this.finishDemo();
     const trackMap = this.source === 'file' ? this.activeFile?.demoTrack : undefined;
+    const playbackMs = this.getPlaybackMs();
     const demo = audibleStep !== undefined
       ? getDemoPosition(audibleStep)
       : trackMap && this.activeFile
-        ? getDemoTrackPosition(trackMap, this.activeFile.element.currentTime * 1000, this.activeFile.element.ended)
+        ? getDemoTrackPosition(trackMap, playbackMs, this.activeFile.element.ended)
         : undefined;
     const demoTrackTitle = trackMap?.title;
 
@@ -242,7 +251,6 @@ export class AudioEngine {
     } else if (this.source === 'file' && this.activeFile && this.beatGrid) {
       gridDrivenBeat = true;
       // Phase-locked beat pulse driven by the analyzed / nudged offline beat grid or authoritative track map.
-      const playbackMs = this.activeFile.element.currentTime * 1000;
       if (demo?.beforeDownbeat) {
         this.lastGridBeatIndex = null;
         beat = false;
@@ -271,8 +279,37 @@ export class AudioEngine {
       drop = bass > 0.72 && energy > 0.52;
     }
 
+    const grid = this.source === 'file' ? this.beatGrid : null;
+    const bpm = trackMap?.bpm ?? grid?.bpm ?? this.bpm;
+    const liveClock = this.ctx?.currentTime ?? 0;
+    if (this.source === 'mic') {
+      const elapsedBeats = Math.max(0, liveClock - this.livePhaseTime) * bpm / 60;
+      this.livePhaseTime = liveClock;
+      const correction = Math.sign(this.livePhaseCorrection) *
+        Math.min(Math.abs(this.livePhaseCorrection), elapsedBeats * 0.5);
+      this.liveTempoAnchorSec += correction * 60 / bpm;
+      this.livePhaseCorrection -= correction;
+      if (beat) {
+        if (this.liveTempoAligned) {
+          const predicted = (liveClock - this.liveTempoAnchorSec) * bpm / 60;
+          // Slew toward the nearest beat without resetting the bar count.
+          this.livePhaseCorrection = (predicted - Math.round(predicted)) * 0.75;
+        } else {
+          this.liveTempoAnchorSec = liveClock;
+          this.liveTempoAligned = true;
+          this.musicClockRevision++;
+        }
+      }
+    }
+    const beatPosition = audibleStep !== undefined ? audibleStep / 4
+      : this.source === 'mic' ? (liveClock - this.liveTempoAnchorSec) * bpm / 60
+      : beatGridPosition(bpm, trackMap?.firstDownbeatMs ?? grid?.offsetMs ?? this.fileTempoOffsetMs, playbackMs);
+    const timeline = trackMap?.timeline ?? DEFAULT_DEMO_TIMELINE;
+    const sectionEnergy = demo && demoDanceEnergy(demo, timeline);
+
     return {
       playing: this.playing,
+      musicClock: { beat: beatPosition, bpm, sectionEnergy, revision: this.musicClockRevision },
       demo,
       demoTrackTitle,
       source: this.source,
@@ -324,7 +361,16 @@ export class AudioEngine {
   }
 
   public setBpm(bpm: number) {
-    if (Number.isFinite(bpm)) this.bpm = Math.max(70, Math.min(180, bpm));
+    if (!Number.isFinite(bpm)) return;
+    const next = Math.max(70, Math.min(180, bpm));
+    if (this.source === 'mic' && this.ctx && next !== this.bpm) {
+      const now = this.ctx.currentTime;
+      this.liveTempoAnchorSec = now - (now - this.liveTempoAnchorSec) * this.bpm / next;
+    } else if (this.source === 'file' && this.activeFile && !this.activeFile.demoTrack && !this.beatGrid && next !== this.bpm) {
+      const now = this.getPlaybackMs();
+      this.fileTempoOffsetMs = now - (now - this.fileTempoOffsetMs) * this.bpm / next;
+    }
+    this.bpm = next;
   }
 
   public stopAll() {
@@ -353,6 +399,8 @@ export class AudioEngine {
     const wasLive = this.source === 'mic';
     this.detachLiveBpm();
     this.activeSourceGeneration = null;
+    this.musicClockRevision++;
+    this.fileTempoOffsetMs = 0;
     this.playing = false;
     this.source = 'none';
     this.trackName = 'No Audio Loaded';
@@ -626,7 +674,12 @@ export class AudioEngine {
   }
 
   public setBeatGrid(grid: BeatGrid | null) {
+    if (this.beatGrid && !grid) {
+      const now = this.getPlaybackMs();
+      this.fileTempoOffsetMs = now - (now - this.beatGrid.offsetMs) * this.beatGrid.bpm / this.bpm;
+    }
     this.beatGrid = grid;
+    this.musicClockRevision++;
     this.lastGridBeatIndex = null;
   }
 
@@ -710,6 +763,7 @@ export class AudioEngine {
   public seekTrack(seconds: number) {
     if (this.activeFile && Number.isFinite(seconds)) {
       this.activeFile.element.currentTime = Math.max(0, Math.min(seconds, this.trackDuration()));
+      this.musicClockRevision++;
       this.lastGridBeatIndex = null;
     }
   }
@@ -1003,7 +1057,10 @@ export class AudioEngine {
     this.liveInput = input;
     this.trackName = name;
     this.playing = true;
-    this.ensureContext();
+    this.liveTempoAnchorSec = this.ensureContext().currentTime;
+    this.liveTempoAligned = false;
+    this.livePhaseCorrection = 0;
+    this.livePhaseTime = this.liveTempoAnchorSec;
     this.onLiveInputChange?.({ source: this.source, playing: this.playing, trackName: name, liveInput: input });
     if (this.liveBpmEnabled) void this.attachLiveBpm();
     return generation;

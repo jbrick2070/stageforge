@@ -395,6 +395,7 @@ export interface ShowCue {
 export interface AudioMetrics {
   demo?: DemoPosition;
   demoTrackTitle?: string;
+  musicClock?: { beat: number; bpm: number; sectionEnergy?: number; revision: number };
   playing: boolean;
   source: 'none' | 'synth' | 'file' | 'mic';
   /** Which live input, when the source is 'mic': a microphone or line-in, or what the computer itself is playing. */
