@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
 import type { DetailedHumanDisplay } from '../engine/detailedHumans';
-import type { AaMode, BloomMode, RenderSettings } from '../engine/renderSettings';
+import type { AaMode, BloomMode, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
 
 export interface DisplaySettingsPopoverProps {
   settings: RenderSettings;
@@ -214,6 +214,18 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                     : ' by device preference.'}`
                 : 'Reduced effects inactive.'}
             </div>
+
+            <label className="flex items-center justify-between gap-2 min-h-[36px]">
+              <span className="text-zinc-300 font-mono-tech">Phone frame rate</span>
+              <select
+                value={settings.phoneFrameRate}
+                onChange={(e) => onChangeSettings({ phoneFrameRate: e.target.value as PhoneFrameRate })}
+                className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+              >
+                <option value="auto">Automatic</option>
+                <option value="full">Always full rate</option>
+              </select>
+            </label>
 
             <label className="flex items-center justify-between gap-2 min-h-[36px]">
               <span className="text-zinc-300 font-mono-tech">Bloom</span>

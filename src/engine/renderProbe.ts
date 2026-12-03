@@ -255,6 +255,7 @@ export interface FrameMeasureReport {
   warmupFrames: number;
   recordedFrames: number;
   frameIntervalMs: PercentileSummary;
+  /** CPU time for a draw and any paced control callbacks since the preceding draw. */
   cpuTotalMs: PercentileSummary;
   simMs: PercentileSummary;
   crowdMs: PercentileSummary;
@@ -351,6 +352,7 @@ export class FrameProfilerSession {
     calls: number,
     triangles: number,
     gpuTimer: GpuTimerRing | null,
+    cycleCpuMs?: number,
   ): boolean {
     const interval = this.lastRafMs > 0 ? Math.max(0, nowMs - this.lastRafMs) : 0;
     this.lastRafMs = nowMs;
@@ -362,7 +364,7 @@ export class FrameProfilerSession {
 
     if (this.recorded < this.targetFrames) {
       const i = this.recorded++;
-      const cpuTotal = Math.max(0, nowMs - this.frameStartMs);
+      const cpuTotal = cycleCpuMs ?? Math.max(0, nowMs - this.frameStartMs);
       this.frameIntervalMs[i] = interval;
       this.cpuTotalMs[i] = cpuTotal;
       this.simMs[i] = this.curSimMs;

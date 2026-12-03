@@ -2,6 +2,7 @@ import type { RenderTier } from './hardwareMaterials';
 
 export type BloomMode = 'auto' | 'full' | 'half' | 'off';
 export type AaMode = 'auto' | 'msaa' | 'fxaa' | 'none';
+export type PhoneFrameRate = 'auto' | 'full';
 
 /**
  * Device-local renderer preferences (Sprint 15).
@@ -12,6 +13,7 @@ export interface RenderSettings {
   detailedHumans: boolean;
   bloom: BloomMode;
   aa: AaMode;
+  phoneFrameRate: PhoneFrameRate;
   /** Sprint 23A development gate for the promoted colour/output foundation. */
   lookOutput: boolean;
   /** Sprint 23B development gate for one renderer-only neon architecture batch. */
@@ -50,6 +52,7 @@ export const DEFAULT_RENDER_SETTINGS: Readonly<RenderSettings> = Object.freeze({
   detailedHumans: true,
   bloom: 'auto',
   aa: 'auto',
+  phoneFrameRate: 'auto',
   // Promoted by Sprint 23A after localized visual, lifecycle and measured-budget evidence.
   lookOutput: true,
   // Promoted by Sprint 23B after localized visual, lifecycle and measured-budget evidence.
@@ -140,6 +143,7 @@ export function parseRenderSettings(raw: unknown): RenderSettings {
       ? obj.detailedHumans : DEFAULT_RENDER_SETTINGS.detailedHumans,
     bloom,
     aa,
+    phoneFrameRate: Object.hasOwn(obj, 'phoneFrameRate') && obj.phoneFrameRate === 'full' ? 'full' : 'auto',
     lookOutput,
     lookNeonFrame,
     lookWetDeck,
