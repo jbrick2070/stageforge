@@ -1,6 +1,7 @@
 import type { FixtureType, FloorFxType, FloorFxUnit, MountedFixtureGroup, RigConfig } from '../types/show';
 import { FIXTURE_CATALOG, FLOOR_FX_CATALOG } from './presets';
 import { isLogicalDmxUniverse, isPhysicalDmxUniverse, PHYSICAL_DMX_UNIVERSES, type LogicalDmxUniverse } from './dmxUniverses';
+import { MAX_RIG_COORDINATE } from './stageDesign';
 
 type Group = MountedFixtureGroup | FloorFxUnit;
 type Hardware = FixtureType | FloorFxType;
@@ -259,6 +260,26 @@ function firstFreePatch(claimed: DmxPatch['claimed'], preferred: Universe, neede
   }
 }
 
+function rebaseFloorRow(origin: number, target: number, unitOverrides: FloorFxUnit['unitOverrides']) {
+  let min = -MAX_RIG_COORDINATE;
+  let max = MAX_RIG_COORDINATE;
+  // Both the row origin and each authored offset must fit the saved coordinate range.
+  for (const { pose } of unitOverrides ?? []) {
+    if (!pose) continue;
+    const worldX = origin + pose.x;
+    min = Math.max(min, worldX - MAX_RIG_COORDINATE);
+    max = Math.min(max, worldX + MAX_RIG_COORDINATE);
+  }
+  const x = Math.max(min, Math.min(max, target));
+  if (x === origin) return { x, unitOverrides };
+  return {
+    x,
+    unitOverrides: unitOverrides?.map(unit =>
+      unit.pose ? { ...unit, pose: { ...unit.pose, x: (origin + unit.pose.x) - x } } : unit,
+    ),
+  };
+}
+
 export function addPatchedUnits<G extends Group>(
   rig: RigConfig,
   groups: G[],
@@ -288,7 +309,7 @@ export function addPatchedUnits<G extends Group>(
       if ('spread' in g && g.count === 1 && g.spread === 0) {
         // Leave the first emitter where the split placed it and grow to its right.
         const spread = Math.min(rig.stageWidth / 6, 2) * (count - 1);
-        return { ...g, count, spread, x: g.x + spread / 2 };
+        return { ...g, count, spread, ...rebaseFloorRow(g.x, g.x + spread / 2, g.unitOverrides) };
       }
       return { ...g, count };
     });
@@ -300,8 +321,12 @@ export function addPatchedUnits<G extends Group>(
     const left = compatibleExtend.x - compatibleExtend.spread / 2;
     const span = spacing * (compatibleExtend.count - 1);
     next.spread = spacing * (next.count - 1);
-    next.x = left + spacing * compatibleExtend.count + next.spread / 2;
-    return [...groups.map((g) => (g === compatibleExtend ? { ...g, x: left + span / 2, spread: span } : g)), next];
+    Object.assign(next, rebaseFloorRow(next.x, left + spacing * compatibleExtend.count + next.spread / 2, next.unitOverrides));
+    const remaining = {
+      ...compatibleExtend, spread: span,
+      ...rebaseFloorRow(compatibleExtend.x, left + span / 2, compatibleExtend.unitOverrides),
+    };
+    return [...groups.map(g => g === compatibleExtend ? remaining : g), next];
   }
   return [...groups, next];
 }

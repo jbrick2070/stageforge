@@ -16,6 +16,8 @@ const { RIG_TEMPLATES, INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadM
 const { cueLook, differsFromCue } = await compiler.ssrLoadModule('/src/data/cueLook.ts');
 const { frameDelta } = await compiler.ssrLoadModule('/src/input/useShowTimeline.ts');
 const { laserProjectors } = await compiler.ssrLoadModule('/src/data/laserProjectors.ts');
+const { makeDefaultCrowd, enableCrowdSettings } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
+const { placeFixtures } = await compiler.ssrLoadModule('/src/data/fixturePlacement.ts');
 const example = JSON.parse(await readFile(new URL('../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'));
 const parse = value => parseShowFile(JSON.stringify(value));
 const write = show => makeShowFile(show.rig, show.cues, show.look, show.activeCueId, show.controls, show.timeline, show.media, show.stage, show.interchange, show.crowd);
@@ -256,7 +258,7 @@ test('v14 round-trips new model IDs in zone weights and explicit-only crowds', a
   assert.throws(() => parse({ ...oldFile, version: 14, $schema: V14_SCHEMA_URL, crowd: unknown }), /modelId/i);
 });
 
-test('legacy fixtures load cleanly and published v1-v13 schema hashes stay pinned', async () => {
+test('legacy fixtures load cleanly and published v1-v17 schema hashes stay pinned', async () => {
   const v1 = parseShowFile(await readFile(new URL('./fixtures/legacy-v1.stageforge.show.json', import.meta.url), 'utf8'));
   const v2 = parseShowFile(await readFile(new URL('./fixtures/legacy-v2.stageforge.show.json', import.meta.url), 'utf8'));
   const v3 = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
@@ -286,6 +288,7 @@ test('legacy fixtures load cleanly and published v1-v13 schema hashes stay pinne
     14: 'b67cb840476bb9f7a52cc2107a6f15e9dd0a232c0be3e944c78abe59bf0fee95',
     15: '9f5e30bb1551a724d7d1939e2dec4a6796296d338d0d03e0081c3cc63f813c59',
     16: '2f75a5567b2f187767108e4f9f1c8e6136b9b9475a98ebf1f8a06c26e1e7de63',
+    17: '54a007560aeaa0ec41542405c58bbc9561574f2b368d2650f5ca2825ac1de4c5',
   };
   for (const [ver, hash] of Object.entries(expectedHashes)) {
     const raw = await readFile(new URL(`../src/schemas/show-v${ver}.schema.json`, import.meta.url));
@@ -295,6 +298,83 @@ test('legacy fixtures load cleanly and published v1-v13 schema hashes stay pinne
     const parsed = JSON.parse(raw.toString('utf8'));
     assert.equal(parsed.$id, `https://jbrick2070.github.io/stageforge/schemas/show-v${ver}.schema.json`);
   }
+});
+
+test('D1 preserves minimum writer versions and mixes prior fields with sparse floor and hung overrides', () => {
+  const draft = structuredClone(example);
+  const hung = draft.rig.trussPods[0].fixtures[0];
+  const floor = {
+    id: 'deck-spots', type: 'floor_beam', modelName: 'Deck spot', count: 2, x: 0, z: -1, spread: 4,
+    dmxUniverse: 2, dmxStartChannel: 101,
+  };
+  draft.rig.floorFx = [floor];
+  const expectVersion = (version) => {
+    const saved = write(draft);
+    assert.equal(saved.version, version);
+    assert.deepEqual(parse(saved), saved);
+    return saved;
+  };
+  expectVersion(1);
+  draft.cues[0].state.movingGroups = { wash: { primaryColor: '#ffb869' } };
+  expectVersion(2);
+  draft.stage = { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] };
+  expectVersion(3);
+  draft.interchange = { mvr: { synthetic: ['fixture'] } };
+  expectVersion(4);
+  draft.timeline.frameRate = 25;
+  expectVersion(5);
+  Object.assign(hung, { catalogId: 'claypaky-sharpy', dmxMode: 'Standard', dmxChannels: 16 });
+  expectVersion(6);
+  draft.rig.power = { system: 'eu_400_3p', feederA: 63 };
+  expectVersion(7);
+  draft.look.audioMap = { mappings: [{
+    id: 'wash-band', name: 'Wash band', enabled: true, source: 'band', bands: [0, 1],
+    target: { group: 'wash', param: 'dimmer' }, amount: 0.75, attackMs: 12, releaseMs: 140, threshold: 0.12, curve: 'linear',
+  }] };
+  expectVersion(8);
+  draft.cues[0].fadeSeconds = 0;
+  expectVersion(9);
+  draft.crowd = makeDefaultCrowd(draft.rig);
+  const modelIds = ['stageforge-human-v1', 'stageforge-alien-v1', 'stageforge-fox-v1',
+    'stageforge-moth-v1', 'stageforge-steamboat-1928-pete'];
+  for (const [i, modelId] of modelIds.entries()) {
+    draft.crowd.generatorVersion = i === 0 ? 1 : 2;
+    for (const zone of draft.crowd.zones) zone.modelWeights = [{ modelId, weight: 1 }];
+    expectVersion(10 + i);
+  }
+  hung.dmxUniverse = 3;
+  floor.dmxUniverse = 16;
+  expectVersion(15);
+  draft.crowd = enableCrowdSettings(draft.rig);
+  const prior = expectVersion(16);
+  const pose = { x: 0.3, y: 0.6, z: 0.23, yaw: -0.4 };
+  floor.unitOverrides = [{ index: 0, fixtureId: 'Deck-A', pose }];
+  hung.unitOverrides = [{ index: 0, fixtureId: 'Spot-7' }];
+  const saved = expectVersion(17);
+  const placed = placeFixtures(saved.rig).filter(unit => unit.floor);
+  assert.equal(placed[0].fixtureId, 'Deck-A');
+  assert.deepEqual(placed[0].position, { x: 0.3, y: 0.6, z: -0.77 });
+  assert.equal(placed[0].yaw, pose.yaw);
+  const priorFloor = placeFixtures(prior.rig).filter(unit => unit.floor);
+  assert.deepEqual(placed[1], { ...priorFloor[1], group: saved.rig.floorFx[0] });
+  delete saved.rig.trussPods[0].fixtures[0].unitOverrides;
+  delete saved.rig.floorFx[0].unitOverrides;
+  assert.deepEqual(write(saved), prior);
+});
+
+test('v17 schema requires override content and a nonblank fixture ID', () => {
+  const draft = structuredClone(example);
+  draft.rig.trussPods[0].fixtures[0].unitOverrides = [{ index: 0, fixtureId: 'Spot-7' }];
+  const saved = write(draft);
+  const unit = saved.rig.trussPods[0].fixtures[0].unitOverrides;
+  unit[0] = { index: 0 };
+  assert.throws(() => parse(saved), /unitOverrides\[0\] has an invalid number of fields/);
+  for (const fixtureId of ['   ', '\u2028\u00a0', 'Spot\n']) {
+    unit[0].fixtureId = fixtureId;
+    assert.throws(() => parse(saved), /unitOverrides\[0\]\.fixtureId has invalid text/);
+  }
+  unit[0].fixtureId = '\u2028Spot-7';
+  assert.deepEqual(parse(saved), saved);
 });
 
 test('show v4 interchange block is additive, round-trips with or without stage, and stays v1–v3 when empty', () => {

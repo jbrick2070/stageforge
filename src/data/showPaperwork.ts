@@ -38,7 +38,7 @@ const podKey = (podId: string) => `pod:${podId}`;
 const positionKey = (u: { floor: boolean; positionId: string }) => (u.floor ? FLOOR_KEY : podKey(u.positionId));
 
 export interface PaperworkUnit {
-  /** 1-based global index across `placeFixtures(resolvedRig)` — equals MVR FixtureID / FixtureIDNumeric / CustomId. */
+  /** 1-based global index across `placeFixtures(resolvedRig)`, also used for MVR FixtureIDNumeric and CustomId. */
   fixtureNumber: number;
   /** 1-based index within the fixture group — equals MVR UnitNumber. */
   unitNumber: number;

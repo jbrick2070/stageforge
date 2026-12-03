@@ -186,7 +186,7 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
   expect(existsSync(path.join(appDir, 'dmx-packets.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-sender.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-ipc.cjs'))).toBe(true);
-  for (const v of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
+  for (let v = 1; v <= 17; v++) {
     expect(existsSync(path.join(appDir, 'renderer', 'schemas', `show-v${v}.schema.json`))).toBe(true);
   }
   const demoMapPath = path.join(appDir, 'renderer', 'demo', 'track.json');
@@ -1515,9 +1515,10 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
       jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_schema', arguments: {} },
     }, sid);
     const packagedSchema = JSON.parse(schemaRes.json.result.content[0].text);
-    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v16.schema.json');
-    expect(packagedSchema.properties.version.const).toBe(16);
+    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v17.schema.json');
+    expect(packagedSchema.properties.version.const).toBe(17);
     expect(packagedSchema.$defs.crowdSettings.properties).toHaveProperty('characterWeights');
+    expect(packagedSchema.$defs.fixture.properties).toHaveProperty('unitOverrides');
 
     const stateBefore = await postMcp(aiPort, token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_state', arguments: {} } }, sid);
     const beforeObj = JSON.parse(stateBefore.json.result.content[0].text);
@@ -1659,4 +1660,63 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
     await aiApp?.close().catch(() => {});
     await rm(aiTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
+});
+
+test('File menu round-trips Show v17 and MVR v3 and rejects an older payload with overrides', async () => {
+  const show = structuredClone(fixture);
+  show.version = 17;
+  show.$schema = show.$schema.replace('v3', 'v17');
+  show.rig.name = 'Desktop fixture rehearsal';
+  const overrides = [{ index: 0, fixtureId: 'Spot-A17', pose: { x: -0.75, y: -0.28, z: 0.125, yaw: 0.4 } }];
+  show.rig.trussPods[0].fixtures[0].unitOverrides = overrides;
+  const source = path.join(tmp, 'fixture-poses.stageforge.show.json');
+  const savedPath = path.join(tmp, 'saved-fixture-poses.stageforge.show.json');
+  await writeFile(source, JSON.stringify(show));
+  await openThroughMenu(source);
+  await expect(page.getByText('Opened Desktop fixture rehearsal', { exact: false }).first()).toBeVisible();
+  await saveThroughMenu('Save show as', savedPath);
+  const readSavedShow = async () => JSON.parse(await readFile(savedPath, 'utf8'));
+  const saved = await readSavedShow();
+  expect(saved.version).toBe(17);
+  expect(saved.rig.trussPods[0].fixtures[0].unitOverrides).toEqual(overrides);
+  expect(saved.stage).toEqual(fixture.stage);
+
+  const mvrPath = path.join(tmp, 'fixture-poses.mvr');
+  await saveThroughMenu('MVR scene', mvrPath);
+  const archive = unzipSync(await readFile(mvrPath));
+  const payload = JSON.parse(strFromU8(archive['StageForge_show.json']));
+  expect(payload.version).toBe(3);
+  expect(strFromU8(archive['GeneralSceneDescription.xml'])).toContain('<FixtureID>Spot-A17</FixtureID>');
+
+  await openThroughMenu(examplePath);
+  await expect(page.getByText('Opened Amber Walk-on', { exact: false }).first()).toBeVisible();
+  await openThroughMenu(mvrPath);
+  await expect(page.getByText(/Opened Desktop fixture rehearsal from MVR/)).toBeVisible();
+  const reopenedPath = path.join(tmp, 'reopened-fixture-poses.stageforge.show.json');
+  await saveThroughMenu('Save show as', reopenedPath);
+  const reopened = JSON.parse(await readFile(reopenedPath, 'utf8'));
+  expect(reopened.version).toBe(17);
+  expect(reopened.rig.trussPods[0].fixtures[0].unitOverrides).toEqual(overrides);
+
+  const rejectedPath = path.join(tmp, 'rejected-fixture-poses.mvr');
+  payload.version = 2;
+  payload.rig.name = 'Rejected desktop rig';
+  archive['StageForge_show.json'] = strToU8(JSON.stringify(payload));
+  await writeFile(rejectedPath, zipSync(archive));
+  const alert = page.waitForEvent('dialog');
+  await openThroughMenu(rejectedPath);
+  const rejected = await alert;
+  expect(rejected.type()).toBe('alert');
+  expect(rejected.message()).toMatch(/unitOverrides requires a newer/);
+  const recorded = problems.indexOf('alert: ' + rejected.message());
+  expect(recorded).toBeGreaterThanOrEqual(0);
+  problems.splice(recorded, 1);
+
+  const afterRejection = path.join(tmp, 'after-rejection.stageforge.show.json');
+  await saveThroughMenu('Save show as', afterRejection);
+  expect(JSON.parse(await readFile(afterRejection, 'utf8'))).toEqual(reopened);
+  expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
+    enabled: false, state: 'idle',
+  });
+  expectNoProblems();
 });

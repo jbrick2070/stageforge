@@ -764,11 +764,11 @@ test('passthrough: import MVR with unknown nodes, move one fixture, re-export (i
   assert.ok(s1.files.has('vendor@hazer.gdtf'), 'original manufacturer hazer GDTF kept in-session');
 
   // 2) The foreign spot and hazer modes differ from the generic 16- and 3-byte footprints.
-  // Persist the 8- and 1-byte reservations in v6, even without the original GDTF archives.
+  // Keep the 8- and 1-byte reservations in the v17 show, even without the original GDTF archives.
   assert.ok(movedRig.trussPods.flatMap(pod => pod.fixtures).every(group => group.dmxChannels === 8));
   assert.ok(movedRig.floorFx.every(group => group.dmxChannels === 1));
   const savedShow = makeShowFile(movedRig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, imported.stage, imported.interchange);
-  assert.equal(savedShow.version, 6);
+  assert.equal(savedShow.version, 17);
   const reloadedShow = parseShowFile(JSON.stringify(savedShow));
   assert.deepEqual(reloadedShow.rig.trussPods.map(pod => pod.fixtures.map(group => group.dmxChannels)),
     movedRig.trussPods.map(pod => pod.fixtures.map(group => group.dmxChannels)));
@@ -776,7 +776,7 @@ test('passthrough: import MVR with unknown nodes, move one fixture, re-export (i
   const afterReload = exportMvrDocument(reloadedShow.rig, reloadedShow.stage, '1.4.0', reloadedShow.interchange);
   const s2 = scene(afterReload.bytes);
 
-  // A foreign mode matching the implicit reservation does not bump the version floor.
+  // A foreign mode matching the implicit reservation needs no explicit footprint.
   const matchedSources = [...readArchive(sourceBytes).values()].map(entry => (
     entry.name === 'Vendor@Spot.gdtf' ? { ...entry, data: profileArchive(profileFor('beam', 16)) }
       : entry.name === 'Vendor@Hazer.gdtf' ? { ...entry, data: profileArchive(profileFor('hazer', 3)) } : entry
@@ -784,7 +784,7 @@ test('passthrough: import MVR with unknown nodes, move one fixture, re-export (i
   const matched = importMvr(writeArchive(matchedSources));
   assert.ok(matched.rig.floorFx.every(group => group.dmxChannels === undefined));
   assert.ok(matched.rig.trussPods.flatMap(pod => pod.fixtures).every(group => group.dmxChannels === undefined));
-  assert.equal(makeShowFile(matched.rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, matched.stage, matched.interchange).version, 4);
+  assert.equal(makeShowFile(matched.rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, matched.stage, matched.interchange).version, 17);
 
   for (const [label, out] of [['in-session', s1], ['after Show JSON reload', s2]]) {
     const rawXml = utf8.decode(out.files.get('generalscenedescription.xml').data);
@@ -1023,7 +1023,7 @@ test('Sprint 7: StageForge -> MVR -> StageForge -> MVR and foreign -> SF -> MVR 
   const fExp2 = exportMvrDocument(fImp2.rig, fImp2.stage, '1.5.0', fImp2.interchange, fImp2.resources);
   const fm1 = mapFixtureIds(fExp1.bytes);
   const fm2 = mapFixtureIds(fExp2.bytes);
-  assert.deepEqual(fm1.map((x) => x.uuid), [F1, F2]);
+  assert.deepEqual(fm1.map(({ uuid, fixtureId }) => [uuid, fixtureId]), [[F1, '101'], [F2, '102']]);
   assert.deepEqual(fm2, fm1);
 });
 
@@ -1109,7 +1109,7 @@ test('Sprint 7: synthetic MVRs cover every finding code, transform-delta thresho
   assert.ok(nestedRes.rig.trussPods.some(pod => pod.fixtures.some(fixture => fixture.dmxUniverse === 3)), 'supported U3 patch is retained');
   assert.ok(codes.has('address-assigned'), 'unpatched fixture emits address-assigned');
   assert.ok(codes.has('break-dropped'), 'multi-break fixture emits break-dropped');
-  assert.ok(codes.has('fixture-number-lost'), 'custom FixtureID 101 / A7 emits fixture-number-lost');
+  assert.ok(codes.has('fixture-number-lost'), 'unsupported numeric console ID emits fixture-number-lost');
   assert.ok(codes.has('geometry-unsupported'), '.3ds and Symbol emit geometry-unsupported');
   assert.ok(codes.has('uuid-changed'), 'non-canonical UUID emits uuid-changed');
   assert.ok(codes.has('hierarchy-flattened'), 'nested GroupObjects emit hierarchy-flattened');
@@ -1146,8 +1146,8 @@ test('Sprint 7: synthetic MVRs cover every finding code, transform-delta thresho
   assert.equal(exactRes.report.findings.filter((f) => f.code === 'fixture-number-lost').length, 0);
   assert.equal(exactRes.report.findings.filter((f) => f.code === 'unit-suspect').length, 0);
 
-  // 3) Transform-delta threshold: 0.12 m move -> warn; > 0.5 m on > 10% of fixtures -> block!
-  const warnMoveXml = exactXml.replace('{52,0,-280}', '{172,0,-280}');
+  // 3) A scaled basis still falls back to rig placement. Check warning and blocking thresholds.
+  const warnMoveXml = exactXml.replace('{1,0,0}{0,1,0}{0,0,1}{52,0,-280}', '{2,0,0}{0,1,0}{0,0,1}{172,0,-280}');
   const warnMoveRes = importMvr(writeArchive([
     { name: 'GeneralSceneDescription.xml', data: utf8.encode(warnMoveXml) },
     { name: 'truss.glb', data: boxGlb(4, 0.3, 0.3) },
@@ -1157,7 +1157,7 @@ test('Sprint 7: synthetic MVRs cover every finding code, transform-delta thresho
   assert.ok(warnTransform && warnTransform.severity === 'warn');
   assert.match(warnTransform.message, /0\.12 m/);
 
-  const blockMoveXml = exactXml.replace('{52,0,-280}', '{1252,0,-280}');
+  const blockMoveXml = exactXml.replace('{1,0,0}{0,1,0}{0,0,1}{52,0,-280}', '{2,0,0}{0,1,0}{0,0,1}{1252,0,-280}');
   const blockMoveRes = importMvr(writeArchive([
     { name: 'GeneralSceneDescription.xml', data: utf8.encode(blockMoveXml) },
     { name: 'truss.glb', data: boxGlb(4, 0.3, 0.3) },
@@ -1312,4 +1312,188 @@ test('Sprint 7 QA regressions: drop escalation, restore tilt/delete/unpatch, out
   ]));
   const tiltedOnly = splitRes.report.findings.find((f) => f.code === 'transform-simplified' && /tilted truss/.test(f.message));
   assert.ok(tiltedOnly && tiltedOnly.count === 1 && tiltedOnly.fixtureIds[0].includes('Tilted Main'), 'L3: tilted truss finding is never truncated by >64 drifted fixtures');
+});
+
+test('D1 preserves asymmetric hung and floor fixture poses, patch, UUID and original FixtureID through a show reopen', async () => {
+  const { matrixRotationDeltaDeg } = await compiler.ssrLoadModule('/src/interchange/mvr/coords.ts');
+  const { buildShowPaperwork } = await compiler.ssrLoadModule('/src/data/showPaperwork.ts');
+  const { exportStageDxf } = await compiler.ssrLoadModule('/src/data/stageDxf.ts');
+  const { boxGlb } = await compiler.ssrLoadModule('/src/interchange/mvr/glb.ts');
+  const truss = poseMatrix({ x: 1, y: 6, z: -2 }, 30);
+  const hung = poseMatrix({ x: -0.89123, y: -0.35789, z: 0.19567 }, -18);
+  const standing = poseMatrix({ x: 2.77234, y: 0.35, z: 1.68391 }, 68, true);
+  const fixtures = [
+    { uuid: 'BBBBBBBB-1000-4000-8000-000000000001', id: 'Spot-A17', address: 45, matrix: compose(truss, hung) },
+    { uuid: 'BBBBBBBB-1000-4000-8000-000000000002', id: 'Floor-B02', address: 1081, matrix: standing },
+  ];
+  const fixtureXml = ({ uuid, id, address }, matrix) => `<Fixture uuid="${uuid}" name="Reference spot">
+    <Matrix>${matrixText(matrix)}</Matrix><GDTFSpec>spot.gdtf</GDTFSpec><GDTFMode>StageForge</GDTFMode>
+    <FixtureID>${id}</FixtureID><Addresses><Address break="0">${address}</Address></Addresses>
+  </Fixture>`;
+  const xml = `<GeneralSceneDescription verMajor="1" verMinor="6" provider="Fixture reference">
+    <Scene><Layers><Layer uuid="AAAAAAAA-1000-4000-8000-000000000001" name="Asymmetric rig">
+    <ChildList><Truss uuid="AAAAAAAA-1000-4000-8000-000000000002" name="Front position">
+      <Matrix>${matrixText(truss)}</Matrix><Geometries><Geometry3D fileName="truss.glb"/></Geometries>
+      <ChildList>${fixtureXml(fixtures[0], hung)}</ChildList>
+    </Truss>${fixtureXml(fixtures[1], standing)}</ChildList></Layer></Layers></Scene>
+  </GeneralSceneDescription>`;
+  const imported = importMvr(writeArchive([
+    { name: 'GeneralSceneDescription.xml', data: utf8.encode(xml) },
+    { name: 'truss.glb', data: boxGlb(6, 0.3, 0.3) },
+    { name: 'spot.gdtf', data: profileArchive(PROFILES.beam) },
+  ]));
+  assert.ok(!imported.report.findings.some(({ code }) => ['fixture-number-lost', 'transform-simplified'].includes(code)));
+  const show = makeShowFile(imported.rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, imported.stage, imported.interchange);
+  assert.equal(show.version, 17);
+  const reopened = parseShowFile(JSON.stringify(show));
+  reopened.rig.trussPods[0].fixtures[0].modelName = 'Renamed spot';
+  const placements = placeFixtures(reopened.rig);
+  assert.equal(placements.length, 2);
+  assert.deepEqual(placements.map(p => [p.floor, p.fixtureId, p.universe, p.address]), [
+    [false, fixtures[0].id, 1, 45], [true, fixtures[1].id, 3, 57],
+  ]);
+  const plot = buildShowPaperwork(reopened.rig, reopened.stage, []);
+  assert.deepEqual(plot.units.map(({ x, y, z, yaw }) => ({ x, y, z, yaw })),
+    placements.map(({ position, yaw }) => ({ ...position, yaw })));
+  assert.ok(exportStageDxf(reopened.rig, reopened.stage).includes('Renamed spot'));
+
+  const bytes = exportMvr(reopened.rig, reopened.stage, '1.5.0', reopened.interchange);
+  const exported = list(scene(bytes).childList, 'Fixture');
+  assert.equal(exported.length, 2);
+  fixtures.forEach((expected, i) => {
+    const node = exported.find(f => attr(f, 'uuid') === expected.uuid);
+    assert.ok(node, expected.uuid);
+    assert.equal(text(node, 'FixtureID'), expected.id);
+    assert.equal(text(list(child(node, 'Addresses'), 'Address')[0], '#text'), String(expected.address));
+    const matrix = parseMatrix(text(node, 'Matrix'));
+    assert.ok(Math.hypot(matrix.o.x - expected.matrix.o.x, matrix.o.y - expected.matrix.o.y, matrix.o.z - expected.matrix.o.z) <= 1);
+    assert.ok(matrixRotationDeltaDeg(matrix, expected.matrix).deg <= 0.05);
+    assert.equal(readPose(matrix).standing, i === 1);
+  });
+  assert.deepEqual(importMvr(bytes).report.findings, []);
+  const renumbered = importMvr(editScene(bytes, xml => xml.replace(
+    `<FixtureID>${fixtures[0].id}</FixtureID>`, '<FixtureID>Spot-99</FixtureID>',
+  )));
+  const finding = renumbered.report.findings.find(({ code }) => code === 'fixture-number-lost');
+  assert.match(finding?.message, /embedded StageForge rig takes precedence/);
+  assert.equal(placeFixtures(renumbered.rig)[0].fixtureId, fixtures[0].id);
+});
+
+test('D1 validates sparse overrides in shows, local recovery, and embedded MVR before use', async () => {
+  const { writeSavedDesign, readSavedDesign } = await compiler.ssrLoadModule('/src/data/savedDesign.ts');
+  const { removeLastFixtureUnit } = await compiler.ssrLoadModule('/src/data/fixturePlacement.ts');
+  const { standaloneRigExportIssue } = await compiler.ssrLoadModule('/src/data/rigImport.ts');
+  const rig = referenceRig();
+  const legacy = makeShowFile(rig, [], INITIAL_SHOW_STATE, null);
+  assert.equal(legacy.version, 1);
+  const oldPlacement = placeFixtures(parseShowFile(JSON.stringify(legacy)).rig);
+  const group = rig.trussPods[0].fixtures[0];
+  group.unitOverrides = [{ index: 1, pose: { x: 1.1234, y: -0.35, z: 0.05, yaw: 0.14 } }];
+  const show = makeShowFile(rig, [], INITIAL_SHOW_STATE, null);
+  assert.equal(show.version, 17);
+  const { createShowBundle, openShowBundle } = await compiler.ssrLoadModule('/src/data/showBundle.ts');
+  const bundle = await createShowBundle(show, new Map());
+  assert.deepEqual((await openShowBundle(new Uint8Array(await bundle.arrayBuffer()))).show, show);
+  const placed = placeFixtures(parseShowFile(JSON.stringify(show)).rig);
+  assert.deepEqual([placed[0], placed[2]].map(p => p.position), [oldPlacement[0], oldPlacement[2]].map(p => p.position));
+  assert.notDeepEqual(placed[1].position, oldPlacement[1].position);
+  assert.deepEqual(placed.map(p => p.address), oldPlacement.map(p => p.address));
+  const { evaluateRigLoads } = await compiler.ssrLoadModule('/src/data/rigLoads.ts');
+  const beforeLoad = evaluateRigLoads(legacy.rig).pods[0];
+  const afterLoad = evaluateRigLoads(rig).pods[0];
+  assert.equal(afterLoad.fixtureWeightKg, beforeLoad.fixtureWeightKg);
+  assert.notDeepEqual(afterLoad.points, beforeLoad.points);
+  const reduced = removeLastFixtureUnit(group);
+  assert.equal(reduced.unitOverrides, undefined);
+  const regrown = { ...rig, trussPods: [{ ...rig.trussPods[0], fixtures: [{ ...reduced, count: 2 }] }] };
+  assert.deepEqual(placeFixtures(regrown)[1].position, oldPlacement[1].position);
+  assert.match(standaloneRigExportIssue(rig), /Show JSON/);
+  assert.throws(() => parseRigJson(JSON.stringify(rig)), /unitOverrides/);
+
+  let local;
+  writeSavedDesign({ current: { rig }, previous: { rig: legacy.rig } }, { setItem: (_key, json) => { local = json; } });
+  assert.equal(JSON.parse(local).version, 2);
+  assert.deepEqual(readSavedDesign({ getItem: () => local }).record.current.rig.trussPods[0].fixtures[0].unitOverrides, group.unitOverrides);
+  const recovery = JSON.parse(local);
+  for (const record of [recovery, { ...recovery, current: recovery.previous, previous: recovery.current }]) {
+    assert.equal(readSavedDesign({ getItem: () => JSON.stringify({ ...record, version: 1 }) }).status, 'corrupt');
+  }
+
+  const bytes = exportMvr(rig, undefined, '1.5.0');
+  const entries = [...readArchive(bytes).values()];
+  const entry = entries.find(entry => entry.name === 'StageForge_show.json');
+  const payload = JSON.parse(utf8.decode(entry.data));
+  assert.equal(payload.version, 3);
+  for (const version of [1, 2]) {
+    entry.data = utf8.encode(JSON.stringify({ ...payload, version }));
+    assert.throws(() => importMvr(writeArchive(entries)), /unitOverrides requires a newer/);
+  }
+  const bad = [
+    [{ index: 2, fixtureId: 'A' }],
+    [{ index: 0, fixtureId: 'A' }, { index: 0, fixtureId: 'B' }],
+    [{ index: 0, pose: { x: 0, y: 0, z: 0, yaw: 4 } }],
+    [{ index: 0, fixtureId: 'A', focus: { x: 0, y: 0, z: 0 } }],
+    [{ index: 0 }],
+    [{ index: 0, fixtureId: '   ' }],
+  ];
+  for (const unitOverrides of bad) {
+    const corrupt = structuredClone(show);
+    corrupt.rig.trussPods[0].fixtures[0].unitOverrides = unitOverrides;
+    assert.throws(() => parseShowFile(JSON.stringify(corrupt)), /unitOverride/);
+    payload.rig.trussPods[0].fixtures[0].unitOverrides = unitOverrides;
+    entry.data = utf8.encode(JSON.stringify(payload));
+    assert.throws(() => importMvr(writeArchive(entries)), /unitOverride/);
+  }
+  entry.data = utf8.encode(JSON.stringify({ ...payload, rig: undefined }));
+  assert.throws(() => importMvr(writeArchive(entries)), /embedded StageForge MVR rig is missing/);
+  for (const version of [1, 16]) {
+    assert.throws(() => parseShowFile(JSON.stringify({
+      ...show, version, $schema: show.$schema.replace('v17', `v${version}`),
+    })), /unitOverrides/);
+  }
+});
+
+test('extending and splitting a floor patch preserves authored placement and the original fixture ID', async () => {
+  const { addPatchedUnits } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
+  for (const count of [1, 2]) {
+    const rig = referenceRig();
+    const group = rig.floorFx[0];
+    Object.assign(group, {
+      count, spread: count === 1 ? 0 : 4, x: 2.772, dmxChannels: 8,
+      unitOverrides: [{ index: count - 1, fixtureId: 'Floor-A', pose: { x: 0.00034, y: 0.35, z: 0.00091, yaw: 0.4 } }],
+    });
+    if (count === 2) {
+      rig.floorFx.push({
+        ...group, id: 'blocker', count: 1, dmxStartChannel: group.dmxStartChannel + count * 8, unitOverrides: undefined,
+      });
+    }
+    const before = placeFixtures(rig).find(unit => unit.fixtureId === 'Floor-A');
+    const addition = { ...group, id: 'additional-floor-unit', count: 1, unitOverrides: undefined };
+    const floorFx = addPatchedUnits(rig, rig.floorFx, addition, group);
+    assert.equal(floorFx.length, count === 1 ? 1 : 3);
+    if (count === 2) assert.equal(floorFx.at(-1).id, addition.id);
+    const afterRig = { ...rig, floorFx };
+    const placed = placeFixtures(afterRig);
+    const authored = placed.filter(unit => unit.fixtureId === 'Floor-A');
+    assert.equal(authored.length, 1);
+    assert.equal(authored[0].address, before.address);
+    assert.deepEqual(authored[0].position, before.position);
+    assert.equal(authored[0].yaw, before.yaw);
+    assert.equal(makeShowFile(afterRig, [], INITIAL_SHOW_STATE, null).version, 17);
+    assert.deepEqual(importMvr(exportMvr(afterRig)).report.findings, []);
+  }
+});
+
+test('floor patch growth keeps authored offsets within the persisted coordinate bounds', async () => {
+  const { addPatchedUnits } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
+  const rig = referenceRig();
+  const group = rig.floorFx[0];
+  group.x = 9999.5;
+  group.unitOverrides = [{ index: 0, pose: { x: -10000, y: 0.35, z: 0, yaw: 0 } }];
+  const original = placeFixtures(rig).find(unit => unit.floor);
+  rig.floorFx = addPatchedUnits(rig, rig.floorFx, { ...group, id: 'extra', unitOverrides: undefined }, group);
+  const saved = makeShowFile(rig, [], INITIAL_SHOW_STATE, null);
+  const floor = placeFixtures(saved.rig).filter(unit => unit.floor);
+  assert.equal(floor.length, 2);
+  assert.deepEqual(floor[0].position, original.position);
 });

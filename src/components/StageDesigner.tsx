@@ -983,7 +983,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
     let nextStage: NativeStage | undefined;
     let nextCrowd: CrowdLayout | undefined;
     try {
-      next = normalizeDesign(parseRigJson(JSON.stringify(draft), MAX_LOGICAL_DMX_UNIVERSE));
+      next = normalizeDesign(parseRigJson(JSON.stringify(draft), MAX_LOGICAL_DMX_UNIVERSE, true));
       nextStage = finalizeStage(next, stageDraft);
       nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
       if (nextCrowd) resolveCrowdLayout(next, nextCrowd);

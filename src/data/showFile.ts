@@ -15,8 +15,10 @@ import schemaV13 from '../schemas/show-v13.schema.json';
 import schemaV14 from '../schemas/show-v14.schema.json';
 import schemaV15 from '../schemas/show-v15.schema.json';
 import schemaV16 from '../schemas/show-v16.schema.json';
+import schemaV17 from '../schemas/show-v17.schema.json';
 import type { BumpState, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
 import type { CueFadeDescriptor } from './cueFade';
+import { hasFixtureUnitOverrides } from './fixturePlacement';
 import { parseRigJson } from './rigImport';
 import { hasExtendedDmx, MAX_LOGICAL_DMX_UNIVERSE } from './dmxUniverses';
 import { focusMarks } from '../engine/focusAim';
@@ -49,6 +51,7 @@ export const V13_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/s
 export const V14_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v14.schema.json';
 export const V15_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v15.schema.json';
 export const V16_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v16.schema.json';
+export const V17_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v17.schema.json';
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -130,9 +133,9 @@ export function referencedFiles(media: ShowMedia | undefined, cues: ShowCue[], t
 }
 
 export interface StageForgeShowFile {
-  $schema: typeof SHOW_SCHEMA_URL | typeof V2_SCHEMA_URL | typeof V3_SCHEMA_URL | typeof V4_SCHEMA_URL | typeof V5_SCHEMA_URL | typeof V6_SCHEMA_URL | typeof V7_SCHEMA_URL | typeof V8_SCHEMA_URL | typeof V9_SCHEMA_URL | typeof V10_SCHEMA_URL | typeof V11_SCHEMA_URL | typeof V12_SCHEMA_URL | typeof V13_SCHEMA_URL | typeof V14_SCHEMA_URL | typeof V15_SCHEMA_URL | typeof V16_SCHEMA_URL;
+  $schema: typeof SHOW_SCHEMA_URL | typeof V2_SCHEMA_URL | typeof V3_SCHEMA_URL | typeof V4_SCHEMA_URL | typeof V5_SCHEMA_URL | typeof V6_SCHEMA_URL | typeof V7_SCHEMA_URL | typeof V8_SCHEMA_URL | typeof V9_SCHEMA_URL | typeof V10_SCHEMA_URL | typeof V11_SCHEMA_URL | typeof V12_SCHEMA_URL | typeof V13_SCHEMA_URL | typeof V14_SCHEMA_URL | typeof V15_SCHEMA_URL | typeof V16_SCHEMA_URL | typeof V17_SCHEMA_URL;
   format: 'stageforge-show';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
   rig: RigConfig;
   cues: ShowCue[];
   look: ShowState;
@@ -189,6 +192,7 @@ const versions = {
   14: schemaV14 as ShowSchema,
   15: schemaV15 as ShowSchema,
   16: schemaV16 as ShowSchema,
+  17: schemaV17 as ShowSchema,
 };
 const compiledPatterns = new Map<string, RegExp>();
 
@@ -515,17 +519,17 @@ export interface DesignContent {
   crowd?: CrowdLayout;
 }
 
-export function parseDesignContent(value: unknown): DesignContent {
+export function parseDesignContent(value: unknown, allowUnitOverrides = false): DesignContent {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('rig' in value) ||
       Object.keys(value).some(key => !['rig', 'stage', 'crowd'].includes(key))) invalid('design', 'is invalid');
   const { rig: rawRig, ...layout } = value;
-  const schema = versions[16];
+  const schema = versions[17];
   const design = read(layout, {
     type: 'object', properties: {
       stage: { $ref: '#/$defs/nativeStage' }, crowd: { $ref: '#/$defs/crowd' },
     }, additionalProperties: false,
   }, 'design', false, schema) as Omit<DesignContent, 'rig'>;
-  const rig = parseRigJson(JSON.stringify(rawRig), MAX_LOGICAL_DMX_UNIVERSE);
+  const rig = parseRigJson(JSON.stringify(rawRig), MAX_LOGICAL_DMX_UNIVERSE, allowUnitOverrides);
   if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0);
   if (design.crowd) resolveCrowdLayout(rig, design.crowd);
   return { ...design, rig };
@@ -537,7 +541,7 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
   const schema = versions[version as StageForgeShowFile['version']];
   const show = read(value, schema, 'show', writing, schema) as StageForgeShowFile;
   // Share ID, geometry, patch count and motor-range checks with the legacy rig reader.
-  const rig = parseRigJson(JSON.stringify(show.rig), version >= 15 ? MAX_LOGICAL_DMX_UNIVERSE : 2);
+  const rig = parseRigJson(JSON.stringify(show.rig), version >= 15 ? MAX_LOGICAL_DMX_UNIVERSE : 2, version >= 17);
   show.rig = read(rig, schema.$defs.rig, 'show.rig', false, schema) as RigConfig;
   const refs = rigReferences(show.rig);
   const ids = new Set<string>();
@@ -579,6 +583,7 @@ function requiredShowVersions(features: {
   cueFade: boolean;
   crowd?: CrowdLayout;
   extendedPatch: boolean;
+  unitOverrides: boolean;
 }): StageForgeShowFile['version'][] {
   const required: StageForgeShowFile['version'][] = [2];
   if (features.stage) required.push(3);
@@ -591,6 +596,7 @@ function requiredShowVersions(features: {
   if (features.crowd) required.push(crowdShowVersion(features.crowd));
   if (features.extendedPatch) required.push(15);
   if (features.crowd?.settings) required.push(16);
+  if (features.unitOverrides) required.push(17);
   return required;
 }
 
@@ -652,7 +658,7 @@ export function makeShowFile(
   const version = Math.max(...requiredShowVersions({
     stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
-    crowd, extendedPatch: hasExtendedDmx(rig),
+    crowd, extendedPatch: hasExtendedDmx(rig), unitOverrides: hasFixtureUnitOverrides(rig),
   })) as StageForgeShowFile['version'];
   const $schema = versions[version].properties!.$schema.const as StageForgeShowFile['$schema'];
   const show = decode({
@@ -694,21 +700,21 @@ export function parseShowFile(source: string): StageForgeShowFile {
  * so unknown keys, out-of-range numbers, and invalid references are rejected rather than stripped.
  */
 export function validateLookFragmentForRig(value: unknown, rig: RigConfig, path = 'patch'): Partial<ShowState> {
-  const schema = versions[16];
+  const schema = versions[17];
   const parsed = read(value, schema.$defs.cueState, path, false, schema) as Partial<ShowState>;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
 }
 
 export function validateFullLookForRig(value: unknown, rig: RigConfig, path = 'look'): ShowState {
-  const schema = versions[16];
+  const schema = versions[17];
   const parsed = read(value, schema.$defs.look, path, false, schema) as ShowState;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
 }
 
 export function validateCueListForRig(value: unknown, rig: RigConfig, path = 'cues'): ShowCue[] {
-  const schema = versions[16];
+  const schema = versions[17];
   const parsed = read(value, { type: 'array', maxItems: 500, items: { $ref: '#/$defs/cue' } }, path, false, schema) as ShowCue[];
   const refs = rigReferences(rig);
   const ids = new Set<string>();
@@ -726,7 +732,7 @@ export function validateTimelineForRig(
   stage?: NativeStage,
   path = 'timeline',
 ): ShowTimeline {
-  const schema = versions[16];
+  const schema = versions[17];
   const parsed = read(value, schema.$defs.timeline, path, false, schema) as ShowTimeline;
   const refs = rigReferences(rig);
   let last = 0;
@@ -748,7 +754,7 @@ export function validateAudioMapForRig(
   rig: RigConfig,
   path = 'audioMap',
 ): NonNullable<ShowState['audioMap']> {
-  const schema = versions[16];
+  const schema = versions[17];
   const parsed = read(value, schema.$defs.audioMap, path, false, schema) as NonNullable<ShowState['audioMap']>;
   checkLook({ audioMap: parsed }, rigReferences(rig), path);
   return parsed;
@@ -759,7 +765,7 @@ export function validateSecondaryScreenEventForStage(
   stage: NativeStage | undefined,
   path = 'event',
 ) {
-  const schema = versions[16];
+  const schema = versions[17];
   const parsed = read(value, schema.$defs.secondaryScreenEvent, path, false, schema) as NativeStage['screenEvents'][number];
   const walls = new Set((stage?.walls ?? []).map((w) => w.id));
   if (!walls.has(parsed.target) || parsed.target === 'main-led') {

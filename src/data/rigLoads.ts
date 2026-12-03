@@ -1,6 +1,6 @@
 import type { FixtureType, MountedFixtureGroup, PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { getCatalogEntry, isFieldUnverified } from './equipmentCatalog';
-import { hungUnits, mountSlotIndex } from './fixturePlacement';
+import { fixtureUnitOverride, hungUnits, mountSlotIndex } from './fixturePlacement';
 import { hoistPoints } from './hoistPoints';
 import {
   getHoistProfile,
@@ -570,8 +570,8 @@ export function evaluateRigLoads(
     let hasEstimatedFixtureWeight = false;
     const mountedLoads: Array<{ x: number; z: number; payloadKg: number }> = [];
 
-    hung.forEach(({ group }, idx) => {
-      const slot = slots[mountSlotIndex(idx, hung.length, slots.length)];
+    hung.forEach(({ group, index }, idx) => {
+      const slot = fixtureUnitOverride(group, index)?.pose ?? slots[mountSlotIndex(idx, hung.length, slots.length)];
       if (!slot) return;
       const { kg, estimated } = fixtureUnitWeightKg(group);
       if (estimated) hasEstimatedFixtureWeight = true;

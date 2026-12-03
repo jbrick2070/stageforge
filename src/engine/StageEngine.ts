@@ -91,7 +91,7 @@ import {
   type PhysicalGroupClassification,
   type PhysicalUnitState,
 } from '../dmx/physicalDmx';
-import { floorUnitX, hungUnits, mountSlotIndex, resolvedPatchSnapshot } from '../data/fixturePlacement';
+import { fixtureUnitOverride, floorFixturePose, hungUnits, mountSlotIndex, resolvedPatchSnapshot } from '../data/fixturePlacement';
 import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { NativeStage } from '../data/showFile';
@@ -4043,10 +4043,13 @@ export class StageEngine {
         .map((group) => [group, resolveMovingFixtureOptics(group)] as const));
       const hung = hungUnits(pod.fixtures);
       const scope = fixtureScope(pod.id);
-      hung.forEach(({ group: fg, index: i }, position) => {
-        const slotIdx = mountSlotIndex(position, hung.length, built.mountSlots.length);
+      hung.forEach(({ group: fg, index: i }, ordinal) => {
+        const slotIdx = mountSlotIndex(ordinal, hung.length, built.mountSlots.length);
         const slot = built.mountSlots[slotIdx];
-        if (!slot) return;
+        const authored = fixtureUnitOverride(fg, i)?.pose;
+        const position = authored ?? slot?.pos;
+        if (!position) return;
+        const yaw = authored?.yaw ?? slot.rotY;
 
         const patchUnit = patch.unitFor(fg, i, scope)!;
         const { effectiveStart: start, width, universe, unitId, groupKey } = patchUnit;
@@ -4054,7 +4057,7 @@ export class StageEngine {
         const physBuffer = this.physicalDmxBuffer(universe);
         const physicalClass = classifyPhysicalGroup(fg);
         if (fg.type === 'beam' || fg.type === 'wash') {
-          const lateral = slot.pos.x * Math.cos(pod.rotationY) + slot.pos.z * Math.sin(pod.rotationY);
+          const lateral = position.x * Math.cos(pod.rotationY) + position.z * Math.sin(pod.rotationY);
           const inst = this.createMovingFixture(
             fg.type,
             fg.type,
@@ -4078,9 +4081,9 @@ export class StageEngine {
               modelName: fg.modelName,
             },
           );
-          inst.root.position.copy(slot.pos);
-          inst.root.rotation.y = slot.rotY;
-          inst.mountYaw = pod.rotationY + slot.rotY;
+          inst.root.position.copy(position);
+          inst.root.rotation.y = yaw;
+          inst.mountYaw = pod.rotationY + yaw;
           podGroup.add(nameFixtureUnit(inst.root, fg, i, start));
           this.movingFixtures.push(inst);
         } else if (fg.type === 'laser') {
@@ -4095,23 +4098,25 @@ export class StageEngine {
             fg.dmxMode
           );
           const drop = (laser.root.userData.mountOffsetY as number | undefined) ?? 0.22;
-          laser.root.position.copy(slot.pos).add(new THREE.Vector3(0, -drop, 0.12));
-          laser.root.rotation.y = pod.shape === 'circle' || pod.shape === 'path' ? -pod.rotationY : slot.rotY;
+          laser.root.position.set(position.x, position.y - drop, position.z);
+          laser.root.rotation.y = authored?.yaw ?? (pod.shape === 'circle' || pod.shape === 'path' ? -pod.rotationY : slot.rotY);
+          if (authored) laser.root.translateZ(0.12);
+          else laser.root.position.z += 0.12;
           podGroup.add(nameFixtureUnit(laser.root, fg, i, start));
           this.laserUnits.push(laser);
         } else if (fg.type === 'strobe') {
           const st = this.createStrobeBar(globalStrobeIndex++, fg.catalogId);
           const drop = (st.mesh.userData.mountOffsetY as number | undefined) ?? 0.20;
-          st.mesh.position.copy(slot.pos);
-          st.mesh.rotation.y = slot.rotY;
+          st.mesh.position.copy(position);
+          st.mesh.rotation.y = yaw;
           st.mesh.translateY(-drop).translateZ(0.24);
           podGroup.add(nameFixtureUnit(st.mesh, fg, i, start));
           this.strobes.push({ lensMat: st.lensMat, index: st.index, buffer, physBuffer, start, width, physicalClass });
         } else if (fg.type === 'blinder') {
           const bl = this.createBlinderBank(fg.catalogId);
           const drop = (bl.group.userData.mountOffsetY as number | undefined) ?? 0.28;
-          bl.group.position.copy(slot.pos);
-          bl.group.rotation.y = slot.rotY;
+          bl.group.position.copy(position);
+          bl.group.rotation.y = yaw;
           bl.group.translateY(-drop).translateZ(0.28);
           podGroup.add(nameFixtureUnit(bl.group, fg, i, start));
           this.blinders.push({ lensMat: bl.lensMat, lenses: bl.lenses, binding: resolveBlinderPreviewBinding(fg, patchUnit),
@@ -4137,9 +4142,7 @@ export class StageEngine {
     for (const fx of rig.floorFx) {
       const movingOptics = fx.type === 'floor_beam' ? resolveMovingFixtureOptics(fx) : undefined;
       for (let i = 0; i < fx.count; i++) {
-        const px = floorUnitX(fx, i);
-        const pz = fx.z;
-        const py = stageSurfaceHeight(rig, px, pz);
+        const { x: px, y: py, z: pz, yaw } = floorFixturePose(rig, fx, i);
 
         const { effectiveStart: start, width, universe, unitId, groupKey } = patch.unitFor(fx, i, FLOOR_FIXTURE_SCOPE)!;
         const physicalClass = classifyPhysicalGroup(fx);
@@ -4156,16 +4159,19 @@ export class StageEngine {
         if (fx.type === 'co2') {
           const jet = this.createCo2JetUnit(fx.catalogId);
           jet.position.set(px, py, pz);
+          jet.rotation.y = yaw;
           this.rigGroup.add(nameFixtureUnit(jet, fx, i, start));
           co2Emitters.push(new THREE.Vector3(px, py + 0.38, pz));
         } else if (fx.type === 'smoke') {
           const sm = this.createSmokeMachineUnit(fx.catalogId);
           sm.position.set(px, py, pz);
+          sm.rotation.y = yaw;
           this.rigGroup.add(nameFixtureUnit(sm, fx, i, start));
           smokeEmitters.push(new THREE.Vector3(px, py + 0.32, pz));
         } else if (fx.type === 'hazer') {
           const hz = this.createHazerUnit(fx.catalogId);
           hz.position.set(px, py, pz);
+          hz.rotation.y = yaw;
           this.rigGroup.add(nameFixtureUnit(hz, fx, i, start));
         } else if (fx.type === 'floor_laser') {
           const fl = this.createLaserProjector(
@@ -4180,6 +4186,7 @@ export class StageEngine {
           );
           const halfH = (fl.root.userData.bodyHeight as number | undefined ?? 0.28) / 2 + 0.02;
           fl.root.position.set(px, py + halfH, pz);
+          fl.root.rotation.y = yaw;
           this.rigGroup.add(nameFixtureUnit(fl.root, fx, i, start));
           this.laserUnits.push(fl);
         } else if (fx.type === 'floor_beam') {
@@ -4207,6 +4214,8 @@ export class StageEngine {
             },
           );
           fb.root.position.set(px, py, pz);
+          fb.root.rotation.y = yaw;
+          fb.mountYaw = yaw;
           this.rigGroup.add(nameFixtureUnit(fb.root, fx, i, start));
           this.movingFixtures.push(fb);
         }

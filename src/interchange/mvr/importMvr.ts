@@ -8,7 +8,7 @@ import {
   type ShowInterchange,
 } from '../../data/showFile';
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig, TrussPodConfig } from '../../types/show';
-import { createBlankDesign, normalizeDesign } from '../../data/stageDesign';
+import { createBlankDesign, normalizeDesign, podLocalPoint } from '../../data/stageDesign';
 import { parseRigJson } from '../../data/rigImport';
 import { isLogicalDmxUniverse, MAX_LOGICAL_DMX_UNIVERSE, type LogicalDmxUniverse } from '../../data/dmxUniverses';
 import { allocateDmx, groupFootprint } from '../../data/dmxPatch';
@@ -233,6 +233,15 @@ function sourceNumberDiffers(node: XmlNode, expected: ExportedFixtureNumbers): s
     return `Custom ${srcCustom} → ${expected.customId}`;
   }
   return undefined;
+}
+
+function supportedFixtureBasis(matrix: MvrMatrix, pose: ReturnType<typeof readPose>, floor: boolean): boolean {
+  const target = poseMatrix(pose.position, pose.yawDeg, floor);
+  // Allow MVR decimal rounding while detecting non-unit axes as well as tilt, shear and mirroring.
+  return (['u', 'v', 'w'] as const).every(axis => {
+    const a = matrix[axis], b = target[axis];
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= 0.0005;
+  });
 }
 
 /** Real scenes nest a few levels; deeper nesting is a malformed or hostile file. */
@@ -604,8 +613,8 @@ function restore(
   maxResourceBytes: number,
   unsupportedResources: string[],
 ): MvrImport {
-  const maxUniverse = payload.version === 2 ? MAX_LOGICAL_DMX_UNIVERSE : 2;
-  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse);
+  const maxUniverse = payload.version >= 2 ? MAX_LOGICAL_DMX_UNIVERSE : 2;
+  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse, payload.version === 3);
   const collector = createFindings();
   recordUnreadable(items, 'ignored', collector);
 
@@ -668,7 +677,7 @@ function restore(
       trussTransformIgnored,
     );
   }
-  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse);
+  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse, payload.version === 3);
   // The payload is untrusted too: a damaged stage overlay is left out rather than failing the open.
   let stage: NativeStage | undefined;
   let stageReadable = true;
@@ -803,7 +812,7 @@ function restore(
     collector.add(
       'warn',
       'fixture-number-lost',
-      `${plural(renumberedIds.length, 'fixture number change')} from the MVR file ${renumberedIds.length === 1 ? 'was' : 'were'} not applied; StageForge numbers fixtures sequentially.`,
+      `${plural(renumberedIds.length, 'fixture number change')} from the MVR file ${renumberedIds.length === 1 ? 'was' : 'were'} not applied. The embedded StageForge rig takes precedence over scene fixture numbers.`,
       renumberedIds.length,
       renumberedIds,
     );
@@ -954,7 +963,10 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
       payload = undefined;
     }
     if (payload?.format === 'stageforge-mvr') {
-      if (payload.version !== 1 && payload.version !== 2) throw new Error('Unsupported embedded StageForge MVR version.');
+      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3) {
+        throw new Error('Unsupported embedded StageForge MVR version.');
+      }
+      if (payload.version === 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');
       if (payload.rig) return restore(payload, root, sceneItems(root), provider, resources, droppedResources, maxResourceBytes, unsupportedResources);
     }
     payloadFallbackNote = 'The embedded StageForge payload was unreadable; the scene was imported as a generic MVR.';
@@ -1272,12 +1284,23 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     if (extras.length) recorder.objectExtras[fKey] = extras;
   };
 
-  const groupOf = (unit: Unit, index: number, podId: string | undefined, extra: Partial<FloorFxUnit> = {}) => {
+  const groupOf = (unit: Unit, index: number, pod: TrussPodConfig | undefined, extra: Partial<FloorFxUnit> = {}) => {
     const defaultWidth = groupFootprint({ type: unit.type });
-    const group = { id: `mvr-${index + 1}`, type: unit.type, modelName: unit.model, count: 1,
+    const group: Omit<MountedFixtureGroup, 'type'> & { type: Hardware } = {
+      id: `mvr-${index + 1}`, type: unit.type, modelName: unit.model, count: 1,
       dmxUniverse: 1 as LogicalDmxUniverse, dmxStartChannel: 513,
       ...(unit.width !== undefined && unit.width !== defaultWidth ? { dmxChannels: unit.width } : {}), ...extra };
-    const fKey = fixtureKey({ podId, group: group as MountedFixtureGroup | FloorFxUnit, index: 0 });
+    const sourcePose = readPose(unit.matrix);
+    const local = pod ? podLocalPoint(pod, sourcePose.position) : {
+      x: unit.x - (extra.x ?? 0), z: unit.z - (extra.z ?? 0),
+    };
+    const y = unit.y - (pod?.baseY ?? 0);
+    const yaw = wrapDeg(sourcePose.yawDeg - (pod?.rotationY ?? 0) / DEG_TO_RAD) * DEG_TO_RAD;
+    const pose = supportedFixtureBasis(unit.matrix, sourcePose, !pod) && inRange({ ...local, y })
+      ? { x: local.x, y, z: local.z, yaw } : undefined;
+    const fixtureId = name(text(unit.node, 'FixtureID') ?? '', 256) || undefined;
+    if (pose || fixtureId) group.unitOverrides = [{ index: 0, pose, fixtureId }];
+    const fKey = fixtureKey({ podId: pod?.id, group: group as MountedFixtureGroup | FloorFxUnit, index: 0 });
     sourceByKey.set(fKey, unit);
     if (unit.spec) fixtureSpecs[fKey] = { spec: unit.spec, mode: unit.mode ?? '' };
     captureFixtureExtras(fKey, unit.node);
@@ -1299,7 +1322,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   const along = (pod: TrussPodConfig, u: Unit) => (u.x - pod.x) * Math.cos(pod.rotationY) - (u.z - pod.z) * Math.sin(pod.rotationY);
   for (const pod of allPods) {
     const hung = (hungOn.get(pod) ?? []).sort((a, b) => along(pod, a) - along(pod, b));
-    pod.fixtures = hung.map((unit) => groupOf(unit, n++, pod.id) as MountedFixtureGroup);
+    pod.fixtures = hung.map((unit) => groupOf(unit, n++, pod) as MountedFixtureGroup);
   }
   rig.trussPods = allPods;
   rig.floorFx = floor.map((unit) => groupOf(unit, n++, undefined, { x: round3(unit.x), z: round3(unit.z), spread: 0 }) as FloorFxUnit);
@@ -1362,7 +1385,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     );
   }
 
-  const finalRig = parseRigJson(JSON.stringify(rig), MAX_LOGICAL_DMX_UNIVERSE);
+  const finalRig = parseRigJson(JSON.stringify(rig), MAX_LOGICAL_DMX_UNIVERSE, true);
   const normalizedRig = normalizeDesign(finalRig);
   const placedUnits = placeFixtures(normalizedRig);
   const exportedNumbers = fixtureNumbers(normalizedRig);
@@ -1390,7 +1413,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     );
   }
 
-  // Check console fixture numbers against StageForge's sequential export numbering.
+  // Check any console numbering fields the rig still regenerates.
   const lostNumberIds: string[] = [];
   for (const placed of placedUnits) {
     const key = fixtureKey(placed);
@@ -1404,7 +1427,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     collector.add(
       'warn',
       'fixture-number-lost',
-      `${plural(lostNumberIds.length, 'fixture')} will be renumbered sequentially (1–${placedUnits.length}); StageForge does not store custom console fixture numbers.`,
+      `${plural(lostNumberIds.length, 'fixture')} had console numbering fields that StageForge will regenerate on export.`,
       lostNumberIds.length,
       lostNumberIds,
     );
@@ -1431,6 +1454,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     const posDelta = Math.hypot(placed.position.x - srcPos.x, placed.position.y - srcPos.y, placed.position.z - srcPos.z);
     const targetMatrix = poseMatrix(placed.position, (placed.yaw * 180) / Math.PI, placed.floor);
     const rot = matrixRotationDeltaDeg(src.matrix, targetMatrix);
+    const unsupportedBasis = !supportedFixtureBasis(src.matrix, readPose(src.matrix), placed.floor);
     if (posDelta > worstPos) worstPos = posDelta;
     if (!rot.degenerate && rot.deg > worstDeg) worstDeg = rot.deg;
     if (rot.mirrored) anyMirrored = true;
@@ -1438,12 +1462,13 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
 
     const isMajor = posDelta > 0.5;
     if (isMajor) majorCount++;
-    if (posDelta > 0.05 || rot.deg > 2 || rot.degenerate || rot.mirrored) {
+    if (posDelta > 0.05 || rot.deg > 2 || unsupportedBasis) {
       const detailParts: string[] = [];
       if (posDelta > 0.05) detailParts.push(`${posDelta.toFixed(2)} m`);
       if (rot.degenerate) detailParts.push('degenerate matrix');
       else if (rot.mirrored) detailParts.push(`mirrored, ${rot.deg.toFixed(1)}°`);
       else if (rot.deg > 2) detailParts.push(`${rot.deg.toFixed(1)}°`);
+      else if (unsupportedBasis) detailParts.push('unsupported basis (tilt, scale or shear)');
       drifted.push({
         label: itemLabel(src.node, src.itemName, src.rawUuid, 'Fixture', detailParts.join(', ')),
         posDelta,
@@ -1458,7 +1483,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     const pct = Math.round((majorCount / Math.max(1, placedUnits.length)) * 100);
     const flags = [anyMirrored ? 'mirrored' : '', anyDegenerate ? 'degenerate' : ''].filter(Boolean);
     const flagSuffix = flags.length ? ` (${flags.join(', ')})` : '';
-    let msg = `${drifted.length} of ${placedUnits.length} ${placedUnits.length === 1 ? 'fixture' : 'fixtures'} will sit more than 0.05 m or 2° from the MVR file (worst ${worstPos.toFixed(2)} m, ${worstDeg.toFixed(1)}°)${flagSuffix}`;
+    let msg = `${drifted.length} of ${placedUnits.length} ${placedUnits.length === 1 ? 'fixture' : 'fixtures'} used simplified placement (worst ${worstPos.toFixed(2)} m, ${worstDeg.toFixed(1)}°)${flagSuffix}`;
     if (majorCount > 0) msg += `; ${majorCount} (${pct}%) move more than 0.5 m`;
     collector.add(
       isBlock ? 'block' : 'warn',
@@ -1559,7 +1584,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     collector.add(
       'info',
       'object-skipped',
-      `${plural(focusPointItems.length, 'focus point')} ${focusPointItems.length === 1 ? 'was' : 'were'} skipped; StageForge derives focus points from the decks.`,
+      `${plural(focusPointItems.length, 'focus point')} ${focusPointItems.length === 1 ? 'was' : 'were'} retained for MVR re-export. StageForge derives its preview focus points from the decks.`,
       focusPointItems.length,
     );
   }

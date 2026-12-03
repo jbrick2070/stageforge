@@ -24,6 +24,7 @@ export interface FixturePlacement {
   footprint: number;
   /** False when the unit's channels fall outside the universe or collide with another group. */
   patched: boolean;
+  fixtureId?: string;
   /** Scoped patch record from the same resolved rig. */
   patch: FixturePatchUnit;
 }
@@ -50,6 +51,29 @@ export function floorUnitX(group: Pick<FloorFxUnit, 'x' | 'spread' | 'count'>, i
   return group.x + (group.count <= 1 ? 0 : group.spread * (index / (group.count - 1) - 0.5));
 }
 
+export function fixtureUnitOverride(group: FixturePlacement['group'], index: number) {
+  return group.unitOverrides?.find((unit) => unit.index === index);
+}
+
+export function removeLastFixtureUnit<T extends FixturePlacement['group']>(group: T): T {
+  const count = group.count - 1;
+  if (!group.unitOverrides) return { ...group, count };
+  const unitOverrides = group.unitOverrides.filter((unit) => unit.index < count);
+  return { ...group, count, unitOverrides: unitOverrides.length ? unitOverrides : undefined };
+}
+
+export function hasFixtureUnitOverrides(rig: RigConfig): boolean {
+  return rig.floorFx.some((group) => group.unitOverrides?.length) ||
+    rig.trussPods.some((pod) => pod.fixtures.some((group) => group.unitOverrides?.length));
+}
+
+export function floorFixturePose(rig: RigConfig, group: FloorFxUnit, index: number) {
+  const authored = fixtureUnitOverride(group, index)?.pose;
+  if (authored) return { ...authored, x: group.x + authored.x, z: group.z + authored.z };
+  const x = floorUnitX(group, index);
+  return { x, y: stageSurfaceHeight(rig, x, group.z), z: group.z, yaw: 0 };
+}
+
 /**
  * Where every fixture unit of a rig sits, using the same mount distribution StageEngine and the
  * CAD export use: hung units interleave across a pod's mount slots in DMX order; floor units
@@ -65,6 +89,7 @@ export function placeFixtures(rig: RigConfig, patch = buildDmxPatch(rig)): Fixtu
       address: record.start,
       footprint: record.width,
       patched: record.effectiveStart !== 0,
+      fixtureId: fixtureUnitOverride(group, index)?.fixtureId,
       patch: record,
     };
   };
@@ -76,7 +101,9 @@ export function placeFixtures(rig: RigConfig, patch = buildDmxPatch(rig)): Fixtu
       : undefined;
     const slots = trussMounts(pod.shape, pod.width, pod.path, hung.length, mountY);
     hung.forEach(({ group, index }, n) => {
-      const mount = slots[mountSlotIndex(n, hung.length, slots.length)];
+      const authored = fixtureUnitOverride(group, index)?.pose;
+      const slot = slots[mountSlotIndex(n, hung.length, slots.length)];
+      const mount = authored ?? slot;
       if (!mount) return;
       const at = podWorldPoint(pod, mount);
       // Projectors on rings and paths face downstage regardless of truss bearing.
@@ -84,18 +111,18 @@ export function placeFixtures(rig: RigConfig, patch = buildDmxPatch(rig)): Fixtu
       out.push({
         group, index, podId: pod.id, floor: false,
         position: { x: at.x, y: pod.baseY + mount.y, z: at.z },
-        yaw: frontFacing ? 0 : pod.rotationY + mount.rotY,
+        yaw: authored ? pod.rotationY + authored.yaw : frontFacing ? 0 : pod.rotationY + slot.rotY,
         ...unit(group, index, scope),
       });
     });
   }
   for (const group of rig.floorFx) {
     for (let i = 0; i < group.count; i++) {
-      const x = floorUnitX(group, i);
+      const { x, y, z, yaw } = floorFixturePose(rig, group, i);
       out.push({
         group, index: i, floor: true,
-        position: { x, y: stageSurfaceHeight(rig, x, group.z), z: group.z },
-        yaw: 0,
+        position: { x, y, z },
+        yaw,
         ...unit(group, i, FLOOR_FIXTURE_SCOPE),
       });
     }

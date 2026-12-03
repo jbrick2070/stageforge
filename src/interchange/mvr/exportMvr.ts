@@ -9,7 +9,7 @@ import type { PlanPoint, RigConfig, TrussPodConfig } from '../../types/show';
 import { getPlatforms, stageSurfaceHeight } from '../../data/stageDesign';
 import { resolveStudioGeometry } from '../../data/studioGeometry';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
-import { placeFixtures, type FixturePlacement } from '../../data/fixturePlacement';
+import { hasFixtureUnitOverrides, placeFixtures, type FixturePlacement } from '../../data/fixturePlacement';
 import { absoluteDmxAddress, hasExtendedDmx } from '../../data/dmxUniverses';
 import { focusMarks } from '../../engine/focusAim';
 import { isRootName, MAX_ARCHIVE_BYTES, MAX_ENTRIES, writeArchive, utf8, type ArchiveEntry } from './archive';
@@ -30,7 +30,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -64,13 +64,13 @@ export interface ExportedFixtureNumbers {
   customId: string;
 }
 
-/** Sequential console fixture numbering written by MVR export, shared with import preflight. */
+/** Console fixture numbering written by MVR export, shared with import preflight. */
 export function fixtureNumbers(rig: RigConfig): Map<string, ExportedFixtureNumbers> {
   const out = new Map<string, ExportedFixtureNumbers>();
   placeFixtures(rig).forEach((unit, n) => {
     const id = String(n + 1);
     out.set(fixtureKey(unit), {
-      fixtureId: id,
+      fixtureId: unit.fixtureId ?? id,
       fixtureIdNumeric: n + 1,
       unitNumber: unit.index + 1,
       customId: id,
@@ -260,7 +260,7 @@ export function exportMvrDocument(
   interchange?: ShowInterchange,
   resources?: ReadonlyMap<string, Uint8Array>,
 ): MvrExportResult {
-  const payloadVersion = hasExtendedDmx(sourceRig) ? 2 : 1;
+  const payloadVersion = hasFixtureUnitOverrides(sourceRig) ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();

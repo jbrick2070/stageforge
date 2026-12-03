@@ -164,6 +164,14 @@ export interface RigPowerConfig {
   pins?: PowerPin[];
 }
 
+export interface FixtureUnitOverride {
+  index: number;
+  /** Mount origin in metres and yaw in radians. Hung poses are pod-local. Floor X/Z offset the row center. */
+  pose?: { x: number; y: number; z: number; yaw: number };
+  /** Original console FixtureID from MVR, independent of the model name. */
+  fixtureId?: string;
+}
+
 export interface MountedFixtureGroup {
   id: string;
   type: FixtureType;
@@ -173,6 +181,7 @@ export interface MountedFixtureGroup {
   dmxChannels?: number;
   optics?: FixtureOptics;
   count: number;
+  unitOverrides?: FixtureUnitOverride[];
   dmxUniverse: LogicalDmxUniverse;
   dmxStartChannel: number;
   /** Optional dimmer/relay/power circuit group label (Show v7, max 32 chars). */
@@ -212,6 +221,7 @@ export interface FloorFxUnit {
   dmxChannels?: number;
   optics?: FixtureOptics;
   count: number;
+  unitOverrides?: FixtureUnitOverride[];
   x: number;
   z: number;
   spread: number;

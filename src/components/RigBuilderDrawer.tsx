@@ -28,6 +28,7 @@ import {
   type ShopStockState,
 } from '../data/shopStock';
 import { downloadRig, MAX_RIG_JSON_BYTES, parseRigJson, standaloneRigExportIssue } from '../data/rigImport';
+import { removeLastFixtureUnit } from '../data/fixturePlacement';
 import { GRID_HEIGHT, ledPlacement } from '../data/stageEquipment';
 import { normalizeDesign } from '../data/stageDesign';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
@@ -424,7 +425,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
 
   const removeFixture = (pod: TrussPodConfig, groupId: string) => {
     setPatchError('');
-    updatePod(pod.id, { fixtures: pod.fixtures.map(f => f.id === groupId ? { ...f, count: f.count - 1 } : f).filter(f => f.count > 0) });
+    updatePod(pod.id, { fixtures: pod.fixtures.map(f => f.id === groupId ? removeLastFixtureUnit(f) : f).filter(f => f.count > 0) });
   };
 
   const addFloorFx = (type: FloorFxType, groupId?: string) => {
@@ -441,6 +442,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       id: crypto.randomUUID(),
       type,
       count,
+      unitOverrides: undefined,
     };
     const floorFx = addPatchedUnits(rig, rig.floorFx, group, existing);
     if (!floorFx) { setPatchError(`No free DMX block for ${count} × ${group.modelName}.`); return; }
@@ -1067,7 +1069,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                       onChangeRig({
                         ...rig,
                         floorFx: rig.floorFx
-                          .map((item) => (item.id === fx.id ? { ...item, count: item.count - 1 } : item))
+                          .map((item) => (item.id === fx.id ? removeLastFixtureUnit(item) : item))
                           .filter((item) => item.count > 0),
                       })
                     }

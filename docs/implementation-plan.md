@@ -186,6 +186,8 @@ Anchors: [powerReport.ts](../src/data/powerReport.ts) · [showPaperwork.ts](../s
 
 When a card names two slices (for example projector footprint vs camera timeline in `A2`, or label tokens vs templates in `D6`), dispatch one slice per round with its own gate. Scope each round to the first demonstrable vertical slice when work exceeds one reviewable change. Dependencies govern execution order; cards carry no speculative duration or staffing estimates.
 
+**D1 first slice.** Sprint 10 picked up at `f5b9a54` with P1's scoped patch resolver at `192d5f0`. The MVR import, Show JSON reopen and MVR re-export path preserves supported hung and floor poses and original `FixtureID` values, using the existing scoped MVR UUIDs and group patch. Sparse overrides require Show v17, native MVR payload v3 or local recovery v2. Files without overrides keep their previous minimum writer version. Fixtures are exercised by `tests/mvr-interchange.test.mjs` and `tests/e2e/mvr-exchange.spec.mjs`. Later D1 rounds own direct per-unit editing, independent patch, editable labels, authored focus and cue precedence, durable layout IDs, and retirement of laser settings with unit IDs.
+
 ## Implementation gate and handoff
 
 1. **At pickup**, record `HEAD`, upstream queue position, card ID, prerequisites, and existing test fixtures. For persisted formats, declare the first schema or bundle version that represents the field and the minimum writer version when the field is absent. Released schemas are frozen; coordinate additive fields cleanly and test legacy files, mixed old/new fields, and consumer feature detection. Update Electron `exportsBySuffix` and file-open filters in `desktop/main.cjs` for any new desktop export or import format while keeping Pitch Viewer read-only.
