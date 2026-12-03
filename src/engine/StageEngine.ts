@@ -182,6 +182,7 @@ import {
   resolveEffectiveLookOutput,
   type RenderSettings,
 } from './renderSettings';
+import { FramePacing, type FramePacingBypass } from './framePacing';
 import {
   computeFrameLuminanceGrid,
   FrameProfilerSession,
@@ -726,7 +727,11 @@ export class StageEngine {
   private controlLoopSeq = 0;
   private lastControlTickMs = 0;
   private lastRafTickMs = 0;
+  private framePacing = new FramePacing();
+  private framePacingBypass?: () => FramePacingBypass | undefined;
   private lastFrameTime = 0;
+  private deferredSceneTime = 0;
+  private pendingPreviewBeat: AudioMetrics | null = null;
   private elapsed = 0;
   private lightClockOffsetMs = 0;
   private lightingBeatPulse = 0;
@@ -781,6 +786,7 @@ export class StageEngine {
       onScreenPlayingChange?: (playing: boolean) => void;
       onDetailedHumanDisplay?: (state: DetailedHumanDisplay) => void;
       onFrameRendered?: () => void;
+      framePacingBypass?: () => FramePacingBypass | undefined;
     },
   ) {
     this.container = container;
@@ -789,6 +795,7 @@ export class StageEngine {
     this.audioGetter = audioGetter;
     this.onFrameTelemetry = onFrameTelemetry;
     this.onFrameRendered = options?.onFrameRendered;
+    this.framePacingBypass = options?.framePacingBypass;
     this.onContextLossChange = options?.onContextLossChange;
     this.onManualOrbit = options?.onManualOrbit;
     this.onPreviewRig = options?.onPreviewRig;
@@ -837,8 +844,7 @@ export class StageEngine {
     let lostDuringXr = false;
     this.handleContextLostBound = (event: Event) => {
       event.preventDefault();
-      this.contextLost = true;
-      this.clearPreviewSpotlight();
+      this.markContextLost();
       lostDuringXr = this.webXrLease !== null;
       this.releaseLostContextBindings();
       if (this.webXrLease) void this.exitWebXrSession('context-loss');
@@ -1087,6 +1093,7 @@ export class StageEngine {
     const next = parseRenderSettings({ ...this.renderSettings, ...partial });
     const prev = this.renderSettings;
     this.renderSettings = next;
+    if (next.phoneFrameRate === 'full') this.framePacing.forceFull(performance.now(), 'always-full-rate');
     if (prev.reducedEffects !== next.reducedEffects) this.syncCrowdDanceStrength();
     this.syncDetailedHumanPolicy();
     this.syncAtmospherePolicy();
@@ -1351,6 +1358,7 @@ export class StageEngine {
       restored: false,
     };
     this.webXrLease = lease;
+    this.framePacing.forceFull(performance.now(), 'inactive');
     this.syncDetailedHumanPolicy();
     this.webXrLastLayerTargetPreserved = false;
     this.webXrVisibility = session.visibilityState;
@@ -1391,7 +1399,7 @@ export class StageEngine {
       const xrCamera = this.renderer.xr.getCamera();
       lease.audience?.update(frame, time / 1000, xrCamera);
       const layerTarget = this.renderer.getRenderTarget();
-      this.runControlTick(time, true, 'xr');
+      this.runControlTick(time, 'draw', 'xr');
       this.webXrLastLayerTargetPreserved = layerTarget !== null && this.renderer.getRenderTarget() === layerTarget;
       this.webXrFrames++;
       this.webXrLastViews = xrCamera.cameras.length;
@@ -1828,6 +1836,7 @@ export class StageEngine {
       schemaVersion: 1 as const,
       backend: isWebGL2 ? 'webgl2' : 'webgl1',
       tier: this.renderTier,
+      ...this.framePacing.diagnostics,
       stats,
       submittedMeshes,
       cssSize: { width: cssW, height: cssH },
@@ -2450,7 +2459,10 @@ export class StageEngine {
   /** Enable continuous <=10 Hz measurement snapshots while live DMX is active, independent of overlay visibility. */
   public setLiveSafetyMonitor(enabled: boolean) {
     this.liveSafetyMonitorEnabled = enabled;
-    if (enabled) this.lastMeasureTickMs = -Infinity;
+    if (enabled) {
+      this.framePacing.forceFull(performance.now(), 'physical-output');
+      this.lastMeasureTickMs = -Infinity;
+    }
   }
 
   private getMeasureSurfaces(): SceneRaySurfaces | null {
@@ -4813,6 +4825,14 @@ export class StageEngine {
     };
   }
 
+  private markContextLost() {
+    this.contextLost = true;
+    this.framePacing.forceFull(performance.now(), 'inactive');
+    this.deferredSceneTime = 0;
+    this.pendingPreviewBeat = null;
+    this.clearPreviewSpotlight();
+  }
+
   /**
    * Test-only hook (`?probe`): deterministically simulate WebGL context loss/restore across SwiftShader
    * and headless Chromium without relying on driver-specific `WEBGL_lose_context` timing.
@@ -4820,8 +4840,7 @@ export class StageEngine {
   public simulateContextLossForTest(lost: boolean): void {
     if (lost) {
       if (this.contextLost) return;
-      this.contextLost = true;
-      this.clearPreviewSpotlight();
+      this.markContextLost();
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId);
         this.rafId = null;
@@ -4965,7 +4984,7 @@ export class StageEngine {
       const now = performance.now();
       // Step simulation & DMX emission without WebGL rendering whenever rAF is throttled/occluded (> 100 ms).
       if (now - this.lastRafTickMs > 100) {
-        this.runControlTick(now, false);
+        this.runControlTick(now, 'output-only');
       }
     }, 33);
   }
@@ -4994,6 +5013,7 @@ export class StageEngine {
     }
     if (listener) this.clearPreviewSpotlight();
     this.dmxFrameListener = listener;
+    if (listener) this.framePacing.forceFull(performance.now(), 'physical-output');
     this.dmxAccum = 0;
     if (!listener) {
       this.stopControlFallbackTimer();
@@ -5001,7 +5021,7 @@ export class StageEngine {
     }
     this.previewRig();
     if (!this.disposed && !this.isContextLost() && this.controlLoopSeq === 0) {
-      this.runControlTick(performance.now(), false);
+      this.runControlTick(performance.now(), 'output-only');
     }
     this.lastDmxU1.set(this.physicalDmxU1);
     this.lastDmxU2.set(this.physicalDmxU2);
@@ -5051,8 +5071,14 @@ export class StageEngine {
     );
   }
 
-  private runControlTick(now: number, allowRender: boolean, renderMode: 'composer' | 'xr' = 'composer') {
+  private runControlTick(
+    now: number,
+    mode: 'draw' | 'paced-skip' | 'output-only',
+    renderMode: 'composer' | 'xr' = 'composer',
+    pacingStartedAt?: number,
+  ) {
     if (this.disposed || this.isContextLost()) return;
+    const allowRender = mode === 'draw';
     const elapsed = this.lastFrameTime ? Math.max(0, (now - this.lastFrameTime) / 1000) : 1 / 60;
     this.lastFrameTime = now;
     const dt = Math.min(0.08, elapsed);
@@ -5060,9 +5086,13 @@ export class StageEngine {
     const audioDt = Math.min(0.5, Math.max(0, elapsed));
     this.elapsed += dt;
 
+    if (mode === 'output-only' || elapsed >= 0.5) {
+      this.fpsAccum = 0;
+      this.frameCounter = 0;
+    }
+    if (mode !== 'output-only') this.fpsAccum += elapsed >= 0.5 ? 1 / 60 : elapsed;
     if (allowRender) {
       this.frameCounter++;
-      this.fpsAccum += elapsed;
       if (this.fpsAccum >= 0.5) {
         this.currentFps = Math.round(this.frameCounter / this.fpsAccum);
         this.frameCounter = 0;
@@ -5080,14 +5110,27 @@ export class StageEngine {
     }
 
     const audio = this.audioGetter(audioDt);
-    if (allowRender) {
-      this.renderer.info.reset();
-    }
-    const simStart = prof ? performance.now() : 0;
-    const shouldRenderScene = this.updateScene(dt, audio, audioDt);
-    if (prof) {
-      // Subtract crowd and particle sub-phases so simMs does not double-count them.
-      prof.curSimMs = Math.max(0, performance.now() - simStart - prof.curCrowdMs - prof.curParticlesMs);
+    let shouldRenderScene = false;
+    if (mode === 'paced-skip') {
+      this.deferredSceneTime += elapsed;
+      if (audio.beat) this.pendingPreviewBeat = audio;
+    } else {
+      if (allowRender) this.renderer.info.reset();
+      const sceneElapsed = elapsed + this.deferredSceneTime;
+      const pending = this.pendingPreviewBeat;
+      // Consume a recent skipped beat once in the preview, before the flash governors.
+      const carryBeat = pacingStartedAt !== undefined && pending && sceneElapsed <= 0.08 &&
+        audio.playing && audio.source === pending.source && audio.trackName === pending.trackName &&
+        audio.musicClock?.revision === pending.musicClock?.revision;
+      this.pendingPreviewBeat = null;
+      this.deferredSceneTime = 0;
+      const sceneAudio = carryBeat && !audio.beat ? { ...audio, beat: true } : audio;
+      const simStart = prof ? performance.now() : 0;
+      shouldRenderScene = this.updateScene(Math.min(0.08, sceneElapsed), sceneAudio, Math.min(0.5, sceneElapsed));
+      if (prof) {
+        // Subtract crowd and particle sub-phases so simMs does not double-count them.
+        prof.curSimMs = Math.max(0, performance.now() - simStart - prof.curCrowdMs - prof.curParticlesMs);
+      }
     }
 
     // Control-loop liveness & DMX emission run independently of WebGL rendering and dark/blackout scenes.
@@ -5115,17 +5158,6 @@ export class StageEngine {
         // batchSyncMs ran inside Scene.onBeforeRender during composer.render(); subtract to avoid double-counting.
         prof.curRenderSubmitMs = Math.max(0, performance.now() - renderStart - prof.curBatchSyncMs);
         prof.curUploadBytes += this.particles.getStats().uploadBytes;
-        const done = prof.endFrame(
-          performance.now(),
-          this.renderer.info.render.calls,
-          this.renderer.info.render.triangles,
-          this.profilerUseGpu ? this.gpuTimer : null,
-        );
-        if (done) {
-          this.profiler = null;
-          this.batcher?.setSyncObserver(null);
-          if (this.profilerUseGpu) this.gpuTimer?.clearPending();
-        }
       }
       this.onFrameRendered?.();
     }
@@ -5134,6 +5166,23 @@ export class StageEngine {
     if (this.onFrameTelemetry && this.telemetryAccum >= 0.05) {
       this.telemetryAccum = 0;
       this.onFrameTelemetry(audio, this.currentFps);
+    }
+
+    if (prof || pacingStartedAt !== undefined) {
+      const finishedAt = performance.now();
+      const cycleCpuMs = pacingStartedAt === undefined
+        ? undefined : this.framePacing.endFrame(finishedAt - pacingStartedAt, allowRender);
+      if (prof?.endFrame(
+        finishedAt,
+        this.renderer.info.render.calls,
+        this.renderer.info.render.triangles,
+        this.profilerUseGpu ? this.gpuTimer : null,
+        cycleCpuMs,
+      )) {
+        this.profiler = null;
+        this.batcher?.setSyncObserver(null);
+        if (this.profilerUseGpu) this.gpuTimer?.clearPending();
+      }
     }
   }
 
@@ -5145,8 +5194,17 @@ export class StageEngine {
         return;
       }
       this.rafId = requestAnimationFrame(animate);
-      this.lastRafTickMs = performance.now();
-      this.runControlTick(now, true);
+      const startedAt = performance.now();
+      this.lastRafTickMs = startedAt;
+      if (this.renderTier !== 'low') {
+        this.runControlTick(now, 'draw');
+        return;
+      }
+      const bypass = this.dmxFrameListener || this.liveSafetyMonitorEnabled ? 'physical-output'
+        : this.renderSettings.phoneFrameRate === 'full' ? 'always-full-rate'
+        : this.framePacingBypass?.() ?? (this.isViewportInStandby() || document.hidden ? 'inactive' : undefined);
+      const draw = this.framePacing.beginFrame(now, this.renderTier, bypass);
+      this.runControlTick(now, draw ? 'draw' : 'paced-skip', 'composer', bypass ? undefined : startedAt);
     };
     this.rafId = requestAnimationFrame(animate);
   }
@@ -5175,11 +5233,15 @@ export class StageEngine {
     if (!this.webXrLease) this.controls.update();
   }
 
+  private isViewportInStandby() {
+    // A live feed wakes the viewport and leaves the authored wall visible after it stops.
+    return this.standby && !this.liveWallWokeViewport;
+  }
+
   private updateScene(dt: number, audio: AudioMetrics, audioDt = dt) {
     const spotlight = this.currentPreviewSpotlight();
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
-    // A live feed wakes the viewport and leaves the authored wall visible after it stops.
-    if (this.standby && !this.liveWallWokeViewport) return false;
+    if (this.isViewportInStandby()) return false;
     const demo = this.currentState.autoDirector ? audio.demo : undefined;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
     // Render opening fades on the audio clock, between the slower console readouts.
