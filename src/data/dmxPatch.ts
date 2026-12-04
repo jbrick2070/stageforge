@@ -33,6 +33,11 @@ export function fixtureUnitOverride(group: Group, index: number) {
   return group.unitOverrides?.find(unit => unit.index === index);
 }
 
+export function fixtureOverrideId(current: string | undefined, claimed: ReadonlySet<string>, legacyUuid?: string): string {
+  const legacy = legacyUuid?.toUpperCase();
+  return current ?? (legacy && FIXTURE_UUID_PATTERN.test(legacy) && !claimed.has(legacy) ? legacy : crypto.randomUUID());
+}
+
 function unitAddress(group: Group, width: number, ordinal: number) {
   const { dmxUniverse, dmxStartChannel } = fixtureUnitOverride(group, ordinal) ?? {};
   const start = dmxStartChannel ?? group.dmxStartChannel + ordinal * width;

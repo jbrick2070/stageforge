@@ -342,7 +342,9 @@ test.describe('phone header and details regressions', () => {
     await button(desk, 'Show desk').tap();
     await expectGaps(desk.locator('.apc-faders'), 'rowGap');
     await desk.getByText('Spotlight', { exact: true }).tap();
-    await expectGaps(desk.locator('.spotlight-actions'));
+    const spotlightActions = desk.locator('.spotlight-actions');
+    await expect(spotlightActions).toBeVisible();
+    await expectGaps(spotlightActions);
     await button(desk, 'Connect now').tap();
     await desk.getByText('MIDI controller connection', { exact: true }).tap();
     await expectGaps(desk.locator('.apc-midi > div, .apc-presets'));
@@ -372,15 +374,20 @@ test.describe('phone header and details regressions', () => {
     await page.goto('/?probe');
     await page.getByTitle('Show desk (H)', { exact: true }).tap();
     await button(page, 'Show files').tap();
-    await button(page, 'Open Steamboat Willie example').tap();
-    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().authored)).toBe(true);
+    const files = page.getByRole('dialog', { name: 'Show files' });
+    // Load the crowd fixture directly so this test can check venue feedback in the sheet.
+    await files.getByLabel('Open show file').setInputFiles('public/examples/steamboat-willie.stageforge.show.json');
+    await expect(files).toBeHidden();
     await button(page, 'Rig builder').tap();
     const sheet = page.getByRole('dialog', { name: 'Rig Builder' });
+    const arena = button(sheet, 'arena');
+    await expect(arena).toHaveAttribute('aria-pressed', 'true');
     await expect(sheet.getByTestId('live-dmx-stopped-badge')).toBeVisible();
     await sheet.getByTestId('live-dmx-stopped-dismiss').tap();
     const club = button(sheet, 'club');
     await club.tap();
     await expect(sheet.getByRole('status').filter({ hasText: /authored crowd does not fit/i })).toBeVisible();
+    await expect(arena).toHaveAttribute('aria-pressed', 'true');
     expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
   });
 
