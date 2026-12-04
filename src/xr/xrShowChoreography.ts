@@ -191,6 +191,47 @@ function aim(
   };
 }
 
+/**
+ * Synthesize a guaranteed-clear FOH viewpoint from the venue bounds whenever all standard
+ * audience landings are blocked (e.g., dense custom props/decks in small rooms).
+ */
+export function synthesizeFallbackFohViewpoint(
+  rig: RigConfig,
+  foh?: XrFohFrame,
+): XrShowViewpoint {
+  const bounds = computeVenueBounds(rig);
+  const stageFrontZ = rig.stageDepth / 2;
+  const preferredZ = foh?.position.z ?? Math.max(stageFrontZ + 4.5, bounds.backZ * 0.65);
+  const clampedZ = Math.min(bounds.backZ - 0.8, Math.max(stageFrontZ + 2.2, preferredZ));
+  const target = foh?.target ?? { x: 0, y: Math.max(2.6, rig.stageHeight + 2.2), z: 0 };
+  return aim(
+    'foh',
+    'FOH',
+    { x: 0, z: Number.isFinite(clampedZ) ? clampedZ : stageFrontZ + 6, floorY: 0, blocked: false, virtualTier: true },
+    target,
+  );
+}
+
+/**
+ * Guarantee at least one clear viewpoint for XR/Cinema entry by replacing the blocked
+ * FOH slot with a synthesized venue-bounds FOH viewpoint when every landing is obstructed.
+ */
+export function ensureClearXrViewpoints(
+  views: readonly XrShowViewpoint[],
+  rig: RigConfig,
+  foh?: XrFohFrame,
+): XrShowViewpoint[] {
+  if (views.some(v => !v.blocked)) return [...views];
+  const fallback = synthesizeFallbackFohViewpoint(rig, foh);
+  const fohIdx = views.findIndex(v => v.id === 'foh');
+  if (fohIdx >= 0) {
+    const next = [...views];
+    next[fohIdx] = fallback;
+    return next;
+  }
+  return [fallback, ...views];
+}
+
 export function deriveXrShowViewpoints(
   rig: RigConfig = SIGNAL_TOWER,
   foh?: XrFohFrame,

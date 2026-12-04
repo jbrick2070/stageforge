@@ -50,6 +50,7 @@ test('public splash and sprint board copy remain executive-grade and free of ove
   assert.match(splashSrc, /4-Step Interactive Guide/);
   assert.ok(SHIPPED_SPRINTS.some(s => s.id === 'V1'));
   assert.ok(SHIPPED_SPRINTS.some(s => s.id === 'V2'));
+  assert.ok(SHIPPED_SPRINTS.some(s => s.id === 'V3'));
   assert.ok(SHIPPED_SPRINTS.some(s => s.id === 'V4'));
-  assert.ok(UPCOMING_SPRINTS.some(s => s.id === 'V3'));
+  assert.ok(UPCOMING_SPRINTS.some(s => s.id === 'V2b'));
 });

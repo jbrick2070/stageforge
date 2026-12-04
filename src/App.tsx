@@ -4981,6 +4981,51 @@ export const App: React.FC = () => {
       finishApcDocumentRequest(request);
     }
   };
+  const walkInVrBusyRef = useRef(false);
+  const handleWalkInVr = useCallback(async () => {
+    if (walkInVrBusyRef.current) return;
+    const liveOutputActive =
+      liveDmxRef.current.hasOutputActivity()
+      || clockModeRef.current !== 'master'
+      || Boolean(aiBridgeRef.current?.enabled);
+    if (liveOutputActive) {
+      const ok = window.confirm(
+        'Opening Walk in VR will stop active DMX, Show Control, and AI Bridge output in this window. Continue?',
+      );
+      if (!ok) return;
+    }
+    walkInVrBusyRef.current = true;
+    try {
+      const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
+      const file = makeShowFile(
+        rig,
+        cues,
+        showState,
+        validActiveCue,
+        { camera: activeCamera, volume },
+        timeline.snapshot(),
+        { music: readMusic(), screen: readScreen() },
+        stageWithExportedIds(nativeStage.current),
+        interchangeRef.current,
+        crowdRef.current,
+      );
+      const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
+      const saved = await saveCustomStageForXrWalk({
+        showFile: file,
+        resolveModelBytes: digest => activeBundleAssets.current?.read('venue-prop-glb', digest),
+      });
+      if (!saved.ok || !saved.id) {
+        showToast(saved.reason ?? 'Could not prepare custom stage VR handoff.');
+        return;
+      }
+      window.location.assign(`${import.meta.env.BASE_URL}xr-show.html?walk=${encodeURIComponent(saved.id)}`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not open Walk in VR.');
+    } finally {
+      walkInVrBusyRef.current = false;
+    }
+  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast]);
+
   const saveDocument = async (action: FileAction) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
@@ -6836,6 +6881,7 @@ export const App: React.FC = () => {
             document.querySelector<HTMLElement>('.stage-dock .desk-tab')?.focus();
           });
         }}
+        onWalkInVr={() => { void handleWalkInVr(); }}
         displaySettings={{
           settings: renderSettings,
           detailedHumanDisplay,
@@ -6867,7 +6913,7 @@ export const App: React.FC = () => {
         onViewMvrReport={() => setViewingMvrReport(true)}
         onOpenMvrXchange={mvrXchange.available ? () => { setFilesOpen(false); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
         focusAction={showFilesFocusAction}
-        onOpen={openFile} onOpenInViewer={openViewerPayload} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => { setShowFilesFocusAction(undefined); setFilesOpen(false); }}/></ErrorBoundary>}
+        onOpen={openFile} onOpenInViewer={openViewerPayload} onWalkInVr={handleWalkInVr} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => { setShowFilesFocusAction(undefined); setFilesOpen(false); }}/></ErrorBoundary>}
       {mvrXchange.available && mvrXchangeOpen && !remoteMvr && <ErrorBoundary label="MVR-xchange" onReset={() => setMvrXchangeOpen(false)} {...recoveryExports}>
         <MvrXchangePanel exchange={mvrXchange} showId={mvrShowId} onOffer={offerRemoteMvr} onClose={() => setMvrXchangeOpen(false)} />
       </ErrorBoundary>}

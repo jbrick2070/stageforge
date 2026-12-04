@@ -16,6 +16,7 @@ export interface CachedAssetRecord {
 export interface XrHandoffRecord {
   id: string;
   showJson: string;
+  showSha256: string;
   assetDigests: string[];
   createdAt: number;
 }
@@ -159,6 +160,44 @@ export async function getXrHandoff(id: string): Promise<XrHandoffRecord | null> 
     return record ?? null;
   } catch {
     return null;
+  } finally {
+    db.close();
+  }
+}
+
+/** Delete a single XR handoff record (e.g., if corrupt on read). */
+export async function deleteXrHandoff(id: string): Promise<void> {
+  if (!id || id.length > 128) return;
+  const db = await openCacheDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(XR_HANDOFF_STORE, 'readwrite');
+    tx.objectStore(XR_HANDOFF_STORE).delete(id);
+    await transactionDone(tx);
+  } catch {
+    // Ignore cleanup failure.
+  } finally {
+    db.close();
+  }
+}
+
+/** Remove stale XR handoff records older than `maxAgeMs` so IndexedDB stays bounded. */
+export async function pruneXrHandoffs(maxAgeMs = 24 * 60 * 60 * 1000): Promise<void> {
+  const db = await openCacheDb();
+  if (!db) return;
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  try {
+    const tx = db.transaction(XR_HANDOFF_STORE, 'readwrite');
+    const store = tx.objectStore(XR_HANDOFF_STORE);
+    const all = await requestResult<XrHandoffRecord[]>(store.getAll());
+    for (const rec of all) {
+      if (!rec || typeof rec.createdAt !== 'number' || rec.createdAt < cutoff) {
+        if (rec?.id) store.delete(rec.id);
+      }
+    }
+    await transactionDone(tx);
+  } catch {
+    // Ignore pruning errors.
   } finally {
     db.close();
   }

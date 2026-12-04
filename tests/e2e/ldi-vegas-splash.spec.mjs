@@ -25,12 +25,12 @@ test('First visitor launch displays the LDI engineering sprint board, backdrop a
   await expect(upcoming.getByRole('heading')).toHaveText('NEXT UP · STAGEFORGE ROADMAP');
   await expect(shipped.locator('.ldi-card-id').nth(0)).toHaveText('V1');
   await expect(shipped.locator('.ldi-card-id').nth(1)).toHaveText('V2');
-  await expect(shipped.locator('.ldi-card-id').nth(2)).toHaveText('XR2');
+  await expect(shipped.locator('.ldi-card-id').nth(2)).toHaveText('V3');
   await expect(shipped.locator('.ldi-card-id').nth(3)).toHaveText('V4');
   await expect(shipped.getByRole('listitem').nth(1)).toContainText('Fast 2D→3D Stage & Truss Builder');
-  await expect(upcoming.locator('.ldi-card-id')).toHaveText(['V3', 'V2b', 'D4b', 'E1']);
+  await expect(upcoming.locator('.ldi-card-id')).toHaveText(['V2b', 'D4b', 'E1']);
   await expect(upcoming.locator('.ldi-card-status')).toHaveText([
-    'NEXT', 'PLANNED', 'PLANNED', 'PLANNED',
+    'NEXT', 'PLANNED', 'PLANNED',
   ]);
   for (const region of [shipped, upcoming]) {
     const cards = region.getByRole('listitem');

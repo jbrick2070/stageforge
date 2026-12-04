@@ -28,6 +28,8 @@ import {
 
 export interface XrShowHudStatus {
   sectionLabel: string;
+  lookLabel: string;
+  lookIndex: number;
   bar: number;
   totalBars: number;
   timeSeconds: number;
@@ -47,6 +49,8 @@ interface XrShowSceneConfig {
     getStatus: () => Readonly<XrShowHudStatus>;
     playPause: () => void;
     nextSection: () => void;
+    prevLook: () => void;
+    nextLook: () => void;
     restart: () => void;
     mute: () => void;
     retryAudio: () => void;
@@ -61,9 +65,9 @@ interface XrShowButton extends XrMenuRect {
 }
 
 const CANVAS_WIDTH = 1024;
-const CANVAS_HEIGHT = 608;
+const CANVAS_HEIGHT = 678;
 const HUD_WIDTH_M = 1.23;
-const HUD_HEIGHT_M = 0.73;
+const HUD_HEIGHT_M = 0.8146;
 const HUD_DISTANCE_M = 1.45;
 const HUD_OFFSET_Y_M = -0.22;
 // Beyond the stage camera's 0.18 m near plane, including the offset stereo eyes.
@@ -78,8 +82,8 @@ const controls: readonly XrShowButton[] = XR_SHOW_CONTROL_ROWS.flatMap((row, row
     ...control, x: margin + index * (width + gutter), y: 168 + rowIndex * 70, width, height: 56,
   }));
 });
-const retryControl: XrShowButton = { ...XR_SHOW_RETRY_CONTROL, x: 28, y: 528, width: 968, height: 56 };
-const showHudControl: XrShowButton = { ...XR_SHOW_SHOW_HUD_CONTROL, x: 400, y: 529, width: 224, height: 54 };
+const retryControl: XrShowButton = { ...XR_SHOW_RETRY_CONTROL, x: 28, y: 598, width: 968, height: 56 };
+const showHudControl: XrShowButton = { ...XR_SHOW_SHOW_HUD_CONTROL, x: 400, y: 599, width: 224, height: 54 };
 const hiddenControls = [showHudControl];
 const panelBounds = [{ id: 'hud-panel', x: 0, y: 0, width: CANVAS_WIDTH, height: CANVAS_HEIGHT }];
 
@@ -326,6 +330,8 @@ export class WebXrShowScene {
       case 'eye:standing': this.eyeMode = 'standing'; this.beginSnap(); break;
       case 'play-pause': actions.playPause(); break;
       case 'next-section': actions.nextSection(); break;
+      case 'prev-look': actions.prevLook(); break;
+      case 'next-look': actions.nextLook(); break;
       case 'restart': actions.restart(); break;
       case 'mute': actions.mute(); break;
       case 'retry-audio': actions.retryAudio(); break;
@@ -369,7 +375,10 @@ export class WebXrShowScene {
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = '#f1faff';
       ctx.font = 'bold 38px sans-serif';
-      ctx.fillText(status.sectionLabel, 28, 62, 625);
+      const headerTitle = status.lookIndex > 0 && status.lookLabel
+        ? status.lookLabel
+        : status.sectionLabel;
+      ctx.fillText(headerTitle, 28, 62, 625);
       ctx.textAlign = 'right';
       ctx.fillStyle = '#a3e7d1';
       ctx.font = 'bold 22px sans-serif';

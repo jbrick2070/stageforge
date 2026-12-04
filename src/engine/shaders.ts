@@ -130,12 +130,14 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
       profile = prismMix >= 0.999 ? prismProfile : mix(profile, prismProfile, clamp(prismMix, 0.0, 1.0));
     }
 
-    float endFade = 1.0 - smoothstep(0.69, 1.0, reach);
+    float endFade = 1.0 - smoothstep(0.62, 1.0, reach);
     float attenuation = endFade / (1.0 + reach * mix(4.2, 8.5, wash));
     float towardEye = max(0.0, dot(eye, vAxis));
-    float scatter = 0.85 + 0.62 * towardEye * towardEye;
+    float forward = towardEye * towardEye * towardEye;
+    float scatter = 0.82 + 0.45 * towardEye * towardEye + 0.28 * forward;
+    float edgeSoft = smoothstep(0.0, 0.22, chord);
     float density = airDensity(vWorld, uTime, uHaze);
-    float body = mix(0.40, 0.20, wash) * density * attenuation * profile * scatter;
+    float body = mix(0.40, 0.20, wash) * density * attenuation * profile * edgeSoft * scatter;
     float lens = 0.30 * exp(-35.0 * reach) * profile * (0.06 + uHaze);
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     // AdditiveBlending applies source alpha: supply straight linear RGB once per face.

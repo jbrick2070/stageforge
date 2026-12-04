@@ -111,7 +111,7 @@ export function LooseAssetRelink({ name, entries, onOpen, onCancel }: {
   </DeskDialog>;
 }
 
-export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, gdtf, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onOpenMvrXchange, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
+export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, gdtf, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onWalkInVr, onOpenMvrXchange, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
   name: string; media: ShowMedia; stage?: NativeStage; timeline?: ShowTimeline; missing: string[]; cueNames: Map<string, string>;
   bundleAssets?: { entries: readonly BundleAssetManifestEntry[]; availableDigests: readonly string[] };
   onReplaceAsset?: (entry: BundleAssetManifestEntry, file: File, relink: boolean) => Promise<void>;
@@ -125,7 +125,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
   onOpenMvrXchange?: () => void;
-  onOpen: (file: File) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onSave: (action: FileAction) => Promise<void>;
+  onOpen: (file: File) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onWalkInVr?: () => void | Promise<void>; onSave: (action: FileAction) => Promise<void>;
   onExample: (name: ShowExample) => Promise<void>;
   onRelink: (files: File[]) => string; onError?: (message: string) => void; onClose: () => void;
   rigExportIssue?: string;
@@ -194,6 +194,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
     <div className="file-actions">
       <button ref={openBtnRef} disabled={busy} onClick={() => picker.current?.click()}>Open show or rig…</button>
       {onOpenInViewer && <button disabled={busy} onClick={() => viewerPicker.current?.click()}>Open in viewer…</button>}
+      {onWalkInVr && <button disabled={busy} data-testid="show-files-walk-vr" onClick={() => void job(async () => { await onWalkInVr(); })}>Walk this stage in VR</button>}
       <button disabled={busy} onClick={() => void job(() => onSave('show'))}>Save show JSON</button>
       {bundleAssets && bundleAssets.entries.length > 0 && <button disabled={busy} onClick={() => void job(() => onSave('loose-show'))}>Save loose show + assets</button>}
       <button disabled={busy} onClick={() => void job(() => onSave('bundle'))}>Save show bundle</button>

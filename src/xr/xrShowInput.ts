@@ -4,7 +4,7 @@ export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony';
 export type XrShowInputTier = 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host';
 export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
   | 'eye:seated' | 'eye:standing' | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
-  | 'hide-hud' | 'show-hud' | 'exit';
+  | 'prev-look' | 'next-look' | 'hide-hud' | 'show-hud' | 'exit';
 export type XrShowActionId = XrShowControlId | 'viewpoint:previous' | 'viewpoint:next' | 'hud:toggle' | 'fullscreen';
 
 interface XrShowControl {
@@ -34,6 +34,10 @@ export const XR_SHOW_CONTROL_ROWS: readonly (readonly XrShowControl[])[] = [
     { id: 'next-section', label: 'NEXT SECTION' },
     { id: 'restart', label: 'RESTART' },
     { id: 'mute', label: 'MUTE' },
+  ],
+  [
+    { id: 'prev-look', label: 'PREV LOOK' },
+    { id: 'next-look', label: 'NEXT LOOK' },
   ],
   [
     { id: 'hide-hud', label: 'HIDE HUD' },
@@ -122,6 +126,8 @@ export function xrShowKeyboardAction(key: string): XrShowActionId | null {
     case '3': return 'seat:on-stage';
     case '4': return 'seat:balcony';
     case 'n': return 'next-section';
+    case '[': return 'prev-look';
+    case ']': return 'next-look';
     case 'm': return 'mute';
     case 'f': return 'fullscreen';
     case 'escape': return 'exit';

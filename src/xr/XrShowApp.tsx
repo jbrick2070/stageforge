@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { StageEngine } from '../engine/StageEngine';
 import { getDemoPosition } from '../data/demoShow';
-import { INITIAL_SHOW_STATE } from '../data/presets';
-import { SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { stageForgePwaStatus } from '../pwa/register';
 import { useLive } from '../state/liveTelemetry';
 import type { AudioMetrics } from '../types/show';
 import { defaultXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
+import { loadCustomStageForXrWalk } from './xrHandoff';
 import { prepareXrShowAudio, type XrShowAudio } from './xrShowAudio';
-import { applyXrShowChoreography, deriveXrShowViewpoints, type XrShowViewpoint } from './xrShowChoreography';
+import { deriveXrShowViewpoints, ensureClearXrViewpoints, type XrShowViewpoint } from './xrShowChoreography';
+import { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck, type XrLookDeckState } from './xrShowLooks';
 import {
   createXrShowGamepadState,
   pollXrShowGamepads,
@@ -55,6 +55,7 @@ export function XrShowApp() {
   const activate = useRef<ShowAction>(() => {});
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, notice: '',
+    isCustom: false, title: 'Signal Tower', lookLabel: 'Auto Show', lookIndex: 0, lookCount: 1,
     sectionLabel: OPENING.label, bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
     audioState: 'ready' as XrShowAudio['state'], audioRetryNeeded: false, muted: false,
     viewpoint: '', viewpointLabel: '', eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
@@ -71,6 +72,9 @@ export function XrShowApp() {
     let scene: WebXrShowScene | null = null;
     let viewpoints: XrShowViewpoint[] = [];
     let currentViewpoint: XrShowViewpoint | undefined;
+    let isCustom = false;
+    let title = 'Signal Tower';
+    let lookDeck: XrLookDeckState | null = null;
     let mode: ShowMode = 'landing';
     let phase: ShowPhase = 'loading';
     let immersive = false;
@@ -86,7 +90,7 @@ export function XrShowApp() {
     let updateQueued = false;
     let animationFrame = 0;
     const hudStatus = {
-      sectionLabel: OPENING.label, bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
+      sectionLabel: OPENING.label, lookLabel: 'Auto Show', lookIndex: 0, bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
       audioState: 'ready' as XrShowAudio['state'], audioRetryNeeded: false, playing: false, muted: false,
       orientationFadeProgress: 0, orientationFadeComplete: false,
     };
@@ -94,6 +98,8 @@ export function XrShowApp() {
     function status() {
       const position = audio?.position ?? OPENING;
       hudStatus.sectionLabel = position.label;
+      hudStatus.lookIndex = lookDeck?.index ?? 0;
+      hudStatus.lookLabel = lookDeck?.looks[lookDeck.index]?.label ?? 'Auto Show';
       hudStatus.bar = position.bar + 1;
       hudStatus.totalBars = position.totalBars;
       hudStatus.timeSeconds = audio?.playbackSeconds ?? 0;
@@ -111,7 +117,9 @@ export function XrShowApp() {
       if (abort.signal.aborted) return;
       if (phase === 'orienting' && audio?.orientationFadeComplete) phase = 'running';
       setView({
-        mode, phase, immersive, notice, ...status(),
+        mode, phase, immersive, notice, isCustom, title,
+        lookCount: lookDeck?.looks.length ?? 1,
+        ...status(),
         viewpoint: currentViewpoint?.id ?? '', viewpointLabel: currentViewpoint?.label ?? '',
         eyeMode, vignette, hudOpen,
       });
@@ -216,6 +224,8 @@ export function XrShowApp() {
                 getStatus: status,
                 playPause: () => audio?.togglePlayback(),
                 nextSection: () => audio?.nextSection(),
+                prevLook: () => { if (lookDeck) { stepXrLookDeck(lookDeck, -1, performance.now()); publish(); } },
+                nextLook: () => { if (lookDeck) { stepXrLookDeck(lookDeck, 1, performance.now()); publish(); } },
                 restart: () => audio?.restart(),
                 mute: () => audio?.toggleMute(),
                 retryAudio: () => audio?.retry(),
@@ -325,6 +335,8 @@ export function XrShowApp() {
         case 'vignette': vignette = !vignette; break;
         case 'play-pause': audio.togglePlayback(); break;
         case 'next-section': audio.nextSection(); break;
+        case 'prev-look': if (lookDeck) stepXrLookDeck(lookDeck, -1, performance.now()); break;
+        case 'next-look': if (lookDeck) stepXrLookDeck(lookDeck, 1, performance.now()); break;
         case 'restart': audio.restart(); break;
         case 'mute': audio.toggleMute(); break;
       }
@@ -388,23 +400,40 @@ export function XrShowApp() {
         else audio = prepared;
       }, () => {});
       try {
+        const walk = await loadCustomStageForXrWalk(location.search);
+        if (abort.signal.aborted) return;
+        isCustom = walk.isCustom;
+        title = walk.title;
+        if (walk.fallbackNotice) notice = walk.fallbackNotice;
+        lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues);
+        const activeDeck = lookDeck;
+
         let markRendered!: () => void;
         const rendered = new Promise<void>((resolve) => { markRendered = resolve; });
-        engine = new StageEngine(canvasHost, SIGNAL_TOWER, INITIAL_SHOW_STATE,
+        engine = new StageEngine(canvasHost, walk.rig, walk.showState,
           (dt) => audio?.getMetrics(dt) ?? SILENT, undefined, undefined, {
-            stage: SIGNAL_TOWER_STAGE,
+            stage: walk.stage,
+            crowd: walk.crowd,
             // Use the built-in crowd so every viewpoint works with the offline shell.
             renderSettings: { detailedHumans: false },
-            xrShowLighting: applyXrShowChoreography,
+            xrShowLighting: (state, pos, signalTower) => evaluateXrLookDeck(
+              activeDeck,
+              state,
+              pos,
+              signalTower ? true : walk.rig,
+              performance.now(),
+            ),
             prefersReducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
             onFrameRendered: () => { markRendered(); onFrame(); },
           });
+        if (walk.cachedModels.size > 0) {
+          engine.setUserModelBytesResolver(digest => walk.cachedModels.get(digest));
+        }
         engine.previewRig();
         const { foh, obstacles } = engine.getWebXrViewpointContext();
-        viewpoints = deriveXrShowViewpoints(SIGNAL_TOWER, foh, obstacles);
-        currentViewpoint = viewpoints.find((point) => point.id === 'foh' && !point.blocked);
-        if (!currentViewpoint) currentViewpoint = viewpoints.find((point) => !point.blocked);
-        if (!currentViewpoint) throw new Error('No clear viewpoints are available.');
+        viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(walk.rig, foh, obstacles), walk.rig, foh);
+        currentViewpoint = viewpoints.find((point) => point.id === 'foh' && !point.blocked)
+          ?? viewpoints.find((point) => !point.blocked);
         setCinemaPose();
         const [, supported] = await Promise.all([audioReady, vrReady, rendered]);
         if (abort.signal.aborted) return;
@@ -417,7 +446,7 @@ export function XrShowApp() {
         abort.abort();
         engine?.dispose();
         audio?.dispose();
-        setView((current) => ({ ...current, phase: 'unavailable', notice: 'Signal Tower could not load in this browser.' }));
+        setView((current) => ({ ...current, phase: 'unavailable', notice: `${title} could not load in this browser.` }));
       }
     }
 
@@ -427,7 +456,9 @@ export function XrShowApp() {
         const xr = engine?.webXrDiagnostics() ?? null;
         const hud = scene?.diagnostics();
         return {
-          ready, mode, phase, ...status(),
+          ready, mode, phase, isCustom, title, notice,
+          lookCount: lookDeck?.looks.length ?? 1,
+          ...status(),
           pwaStatus: stageForgePwaStatus.get(),
           sectionIndex: audio?.position.sectionIndex ?? 0,
           viewpoint: hud?.currentViewpoint ?? currentViewpoint?.id ?? null,
@@ -438,6 +469,8 @@ export function XrShowApp() {
           audioSource: audio?.source ?? null,
           trackBytes: audio?.trackBytes ?? 0,
           hudOpen: hud?.menuOpen ?? hudOpen,
+          renderStats: engine?.renderStats() ?? null,
+          userModels: engine?.userModelDiagnostics() ?? null,
           xr,
         };
       },
@@ -477,9 +510,13 @@ export function XrShowApp() {
       {!active && (
         <section className="xr-landing" aria-labelledby="xr-title">
           <div className="xr-panel">
-            <p className="xr-kicker">STAGEFORGE 3D · LDI HEADLINER</p>
-            <h1 id="xr-title">Signal<br />Tower</h1>
-            <p className="xr-description">A synchronized 360° lighting and laser simulation. Choose a viewpoint and experience the arena at your own pace.</p>
+            <p className="xr-kicker">{view.isCustom ? 'STAGEFORGE 3D · CUSTOM STAGE VR' : 'STAGEFORGE 3D · LDI HEADLINER'}</p>
+            <h1 id="xr-title">{view.isCustom ? view.title : <>Signal<br />Tower</>}</h1>
+            <p className="xr-description">
+              {view.isCustom
+                ? 'Walk your custom stage in 360° VR or fullscreen cinema. Switch viewpoints and cycle looks at your own pace.'
+                : 'A synchronized 360° lighting and laser simulation. Choose a viewpoint and experience the arena at your own pace.'}
+            </p>
             <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>
             {(pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
               <p className="xr-offline-ready" role="status">Offline Show Ready</p>
@@ -498,8 +535,9 @@ export function XrShowApp() {
                 )}
               </>
             )}
-            {view.phase === 'loading' && <p role="status" className="xr-device">Preparing Signal Tower…</p>}
+            {view.phase === 'loading' && <p role="status" className="xr-device">Preparing {view.title}…</p>}
             {view.notice && <p role="status" className="xr-notice">{view.notice}</p>}
+            <a className="xr-back-link" href={`${import.meta.env.BASE_URL}`}>← Back to StageForge Studio</a>
           </div>
         </section>
       )}
@@ -520,8 +558,11 @@ export function XrShowApp() {
             <section className="xr-hud" aria-label="Show controls">
               <header>
                 <div>
-                  <h2>{view.sectionLabel}</h2>
-                  <p>Bar {view.bar}/{view.totalBars} · {clock} · {view.viewpointLabel}</p>
+                  <h2>{view.lookIndex > 0 ? view.lookLabel : view.sectionLabel}</h2>
+                  <p>
+                    {view.lookIndex > 0 ? `Look ${view.lookIndex}/${view.lookCount - 1}` : `Bar ${view.bar}/${view.totalBars}`}
+                    {' · '}{clock}{' · '}{view.viewpointLabel}
+                  </p>
                 </div>
                 <div>
                   <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>

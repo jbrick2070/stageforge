@@ -81,6 +81,15 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
 .xr-primary:hover { background: #d3fcff; }
 .xr-secondary { margin-top: 8px; }
 .xr-secondary:hover, .xr-controls button:hover, .xr-show-tab:hover { background: #20415b; }
+.xr-back-link {
+  display: inline-block;
+  margin-top: 16px;
+  color: #9dd9e8;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.xr-back-link:hover { color: #d3fcff; text-decoration: underline; }
 
 .xr-entry-status {
   position: absolute;
