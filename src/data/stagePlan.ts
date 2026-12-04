@@ -203,13 +203,21 @@ export function convertLayoutTruss(rig: RigConfig, stage: NativeStage | undefine
   const ids = new Set(rig.trussPods.map(p => p.id));
   let n = rig.trussPods.length + 1, id = `truss-${n}`;
   while (ids.has(id)) id = `truss-${++n}`;
+  const organization = stage?.organization;
+  const spanKey = span.id ? 'span:' + span.id : undefined;
+  if (span.id && organization?.members.some(member => member.object === spanKey) && !ids.has(span.id)) id = span.id;
   const pod: TrussPodConfig = {
     id, name: `Converted truss ${n}`, shape: 'box', width: round3(width),
     x: round3((span.x + span.endX) / 2), z: round3((span.z + span.endZ) / 2), rotationY: -Math.atan2(dz, dx),
     baseY: span.height, motorized: false, motorMinY: span.height, motorMaxY: span.height, fixtures: [],
   };
   const trusses = stage!.layout!.trusses!.filter((_, i) => i !== index);
-  return { rig: { ...rig, trussPods: [...rig.trussPods, pod] }, stage: setLayoutTrusses(rig, stage, trusses) };
+  const nextStage = setLayoutTrusses(rig, stage, trusses);
+  if (organization && spanKey) nextStage.organization = {
+    ...organization,
+    members: organization.members.map(member => member.object === spanKey ? { ...member, object: 'truss:' + id } : member),
+  };
+  return { rig: { ...rig, trussPods: [...rig.trussPods, pod] }, stage: nextStage };
 }
 
 export type PlanItemKind = 'wall' | 'hang' | 'span' | 'prop';

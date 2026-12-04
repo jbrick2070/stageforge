@@ -63,7 +63,8 @@ test('a web save preserves native stage data and a replacement rig starts withou
 });
 
 test('open an authored show, run and edit its cues, reject an invalid file during playback, then reopen the download', async ({ page }, info) => {
-  await page.goto('/');
+  await page.goto('/?probe');
+  const playbackPosition = () => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime());
   const files = await openFiles(page);
   await files.getByLabel('Open show file').setInputFiles(examplePath);
   await expect(files).toBeHidden();
@@ -101,6 +102,7 @@ test('open an authored show, run and edit its cues, reject an invalid file durin
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   await openFiles(page);
   await expect(files.getByText('Rehearsal #2.wav', { exact: true })).toBeVisible();
+  await expect.poll(playbackPosition).toBeGreaterThan(0);
   const before = await saveShow(page, files, info.outputPath('before-invalid.stageforge.show.json'));
   expect(before.media.music.playing).toBe(true);
   const bad = { ...before, rig: { ...before.rig, name: 'Must not load' }, activeCueId: 'missing' };
@@ -110,6 +112,7 @@ test('open an authored show, run and edit its cues, reject an invalid file durin
   await expect(files.getByRole('status')).toContainText('activeCueId');
   await expect(files.getByText('Amber Walk-on', { exact: true })).toBeVisible();
   await expect(files.getByText('Rehearsal #2.wav', { exact: true })).toBeVisible();
+  await expect.poll(playbackPosition).toBeGreaterThan(before.media.music.offsetSeconds);
 
   const output = info.outputPath('amber-walk-on.stageforge.show.json');
   const saved = await saveShow(page, files, output);

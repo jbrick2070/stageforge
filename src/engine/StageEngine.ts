@@ -1,3 +1,4 @@
+import { EMPTY_LAYER_VIEW, organizationView, trussOrganizationKey, type LayerView } from '../data/stageOrganization';
 import { exportRoleOf, requiresExportRole, withExportRole } from './exportRole';
 import { LED_MODE_INDEX } from './ledModes';
 import { isSignalTower, SIGNAL_TOWER_STAGE } from '../data/signalTower';
@@ -416,11 +417,13 @@ interface GdtfTarget {
 const GDTF_RGB_MASK = GdtfAttributeMask.Red | GdtfAttributeMask.Green | GdtfAttributeMask.Blue;
 
 interface StrobeInstance extends DmxOutput {
+  root: THREE.Object3D;
   lensMat: THREE.MeshBasicMaterial;
   index: number;
 }
 
 interface BlinderInstance extends DmxOutput {
+  root: THREE.Object3D;
   lensMat: THREE.MeshBasicMaterial;
   lenses: THREE.Mesh[];
   binding: BlinderPreviewBinding;
@@ -528,6 +531,18 @@ export class StageEngine {
 
   // Dynamic rig root so rebuilding templates is clean & leak-free
   private rigGroup = new THREE.Group();
+  private layerView: LayerView = EMPTY_LAYER_VIEW;
+  private layerAccess = organizationView();
+  private organizationRoots = new Map<THREE.Object3D, string>();
+  private platformDeck?: THREE.Group;
+  private filteredDeckKey = '';
+  private particleEmitters: { type: 'smoke' | 'co2'; position: THREE.Vector3; key: string }[] = [];
+  private previewHasBeam = true;
+  private previewHasWash = true;
+  private previewHasStrobes = true;
+  private previewHasBlinders = true;
+  private previewHasMainWall = true;
+
   /** Instances repeated opaque rig parts so each part type costs one draw call. */
   private batcher?: RenderBatcher;
   private geometryLayout?: NativeStage['layout'];
@@ -1322,7 +1337,7 @@ export class StageEngine {
       this.beamPools.begin();
       const t = this.lastPoolTime;
       for (const fx of this.movingFixtures) {
-        if (fx.lastPoolIntensity <= 0.001) continue;
+        if (!fx.root.visible || fx.lastPoolIntensity <= 0.001) continue;
         const prismMix = fx.type === 'beam' ? Number(fx.beamMat.uniforms.uPrism.value) : 0;
         const phase = prismMix > 0.001 ? prismPhase(t, Number(fx.beamMat.uniforms.uSeed.value)) : 0;
         this.beamPools.add(
@@ -2731,8 +2746,12 @@ export class StageEngine {
     return unit.type === 'beam' && unit.motion === 'pan-tilt' && (this.signalTower || unit.dmxUniverse === 3) && unit.dmxStart > 0;
   }
 
+  private canPickOrganizationFixture(unit: MovingFixtureInstance) {
+    return unit.root.visible && (!this.layerAccess.locked.size || !this.layerAccess.locked.has('fixture:' + unit.unitId));
+  }
+
   public previewSpotlightFixtures() {
-    return this.movingFixtures.filter(unit => this.isSpotlightUnit(unit)).map(({ unitId, label }) => ({ unitId, label }));
+    return this.movingFixtures.filter(unit => this.isSpotlightUnit(unit) && this.canPickOrganizationFixture(unit)).map(({ unitId, label }) => ({ unitId, label }));
   }
 
   public previewSpotlightPickPoints(): SpotlightPickPoint[] {
@@ -2742,7 +2761,7 @@ export class StageEngine {
     const projected = this.measureProjScratch;
     const points: SpotlightPickPoint[] = [];
     for (const unit of this.movingFixtures) {
-      if (!this.isSpotlightUnit(unit)) continue;
+      if (!this.isSpotlightUnit(unit) || !this.canPickOrganizationFixture(unit)) continue;
       unit.head.updateWorldMatrix(true, false);
       projected.set(0, (unit.isFloor ? 1 : -1) * unit.lensOffsetY, 0)
         .applyMatrix4(unit.head.matrixWorld).applyMatrix4(this.camera.matrixWorldInverse);
@@ -2768,7 +2787,7 @@ export class StageEngine {
 
   public selectPreviewSpotlight(unitId: string, current: () => boolean, revoked: () => void, returned: () => void) {
     if (!current() || this.contextLost || this.disposed || this.webXrPhysicalOutputInterlock || this.dmxFrameListener) return null;
-    const unit = this.movingFixtures.find(candidate => candidate.unitId === unitId && this.isSpotlightUnit(candidate));
+    const unit = this.movingFixtures.find(candidate => candidate.unitId === unitId && this.isSpotlightUnit(candidate) && this.canPickOrganizationFixture(candidate));
     if (!unit) return null;
     if (this.currentPreviewSpotlight()?.unit === unit) return this.previewSpotlightState();
     this.clearPreviewSpotlight(false);
@@ -3108,6 +3127,11 @@ export class StageEngine {
 
   public lightingBeatForTest() {
     return { elapsedSeconds: this.elapsed, pulse: this.lightingBeatPulse };
+  }
+
+  public crowdLightSourcesForTest() {
+    const { hasLedWalls, strobeBarBright } = this.lastCrowdFrameInputs;
+    return { hasLedWalls, strobeBarBright };
   }
 
   public releaseDirector(crossfade: boolean) {
@@ -3661,7 +3685,6 @@ export class StageEngine {
   private setStageScreens(walls?: StageScreen[]) {
     if (this.screenLayout === walls) return;
     this.screenLayout = walls;
-    if (this.currentRig) this.neonFrame?.setLayout(this.currentRig, walls);
     const ids = new Set(walls?.filter(w => w.id !== 'main-led').map(w => w.id));
     for (const [id, player] of this.secondaryPlayers) {
       if (!ids.has(id)) { player.dispose(); this.secondaryPlayers.delete(id); }
@@ -3911,6 +3934,87 @@ export class StageEngine {
     return resolved;
   }
 
+  public setLayerView(view: LayerView) {
+    this.layerView = view;
+    this.applyOrganizationView();
+  }
+
+  private applyOrganizationView(rebuilding = false) {
+    const organization = this.lastRebuildStage?.organization;
+    if (!organization && !this.layerAccess?.members.size && !this.layerAccess?.hidden.size && !this.layerAccess?.locked.size) {
+      if (rebuilding && this.currentRig) this.applyParticleEmitters(this.currentRig);
+      this.previewHasBeam = this.previewHasWash = this.previewHasStrobes = this.previewHasBlinders = this.previewHasMainWall = true;
+      return;
+    }
+    const previousHidden = this.layerAccess?.hidden;
+    this.layerAccess = organizationView(organization, this.layerView);
+    const { hidden } = this.layerAccess;
+    for (const [root, key] of this.organizationRoots) root.visible = !hidden.has(key);
+    for (const [id, piece] of this.scenicPieces) piece.root.visible = !hidden.has('scenery:' + id);
+    if (this.spotlight && !this.canPickOrganizationFixture(this.spotlight.unit)) this.clearPreviewSpotlight();
+    const rig = this.currentRig;
+    const deck = this.platformDeck;
+    if (!rig) return;
+    const changed = (key: string) => previousHidden?.has(key) !== hidden.has(key);
+    if (rebuilding || this.particleEmitters.some(emitter => changed(emitter.key))) this.applyParticleEmitters(rig);
+    if (!rebuilding && [...(previousHidden ?? []), ...hidden].some(key =>
+      (key.startsWith('deck:') || key.startsWith('wall:')) && changed(key))) this.applyNeonLayout(rig);
+    this.previewHasBeam = !this.movingFixtures.some(fx => fx.type === 'beam') ||
+      this.movingFixtures.some(fx => fx.type === 'beam' && fx.root.visible);
+    this.previewHasWash = !this.movingFixtures.some(fx => fx.type === 'wash') ||
+      this.movingFixtures.some(fx => fx.type === 'wash' && fx.root.visible);
+    this.previewHasStrobes = !this.strobes.length || this.strobes.some(st => st.root.visible);
+    this.previewHasBlinders = !this.blinders.length || this.blinders.some(bl => bl.root.visible);
+    this.previewHasMainWall = !hidden.has('wall:main-led');
+    if (!rig.platforms || !deck) return;
+    const platforms = rig.platforms.filter(platform => !hidden.has('deck:' + platform.id));
+    const key = platforms.length === rig.platforms.length ? '' : JSON.stringify(platforms.map(platform => platform.id));
+    if (key === this.filteredDeckKey) return;
+    this.filteredDeckKey = key;
+    if (!rebuilding) this.batcher?.clear();
+    this.releaseGroup(deck);
+    const next = buildPlatformDeck({ ...rig, platforms }, this.mats);
+    next.name = deck.name;
+    next.userData = deck.userData;
+    freezeLocalTransforms(next);
+    const parent = deck.parent;
+    deck.removeFromParent();
+    parent?.add(next);
+    this.platformDeck = next;
+    if (!rebuilding) this.batcher?.rebuild(this.rigGroup);
+  }
+
+  private applyNeonLayout(rig: RigConfig) {
+    const hidden = this.layerAccess.hidden;
+    if (!hidden.size) {
+      this.neonFrame.setLayout(rig, this.screenLayout);
+      return;
+    }
+    const platforms = rig.platforms?.filter(platform => !hidden.has('deck:' + platform.id)) ??
+      (hidden.has('deck:main-deck') ? [] : undefined);
+    const ledWall = hidden.has('wall:main-led') ? { ...rig.ledWall, enabled: false } : rig.ledWall;
+    this.neonFrame.setLayout({ ...rig, platforms, ledWall },
+      this.screenLayout?.filter(screen => !hidden.has('wall:' + screen.id)));
+  }
+
+  private applyParticleEmitters(rig: RigConfig) {
+    const smoke: THREE.Vector3[] = [], co2: THREE.Vector3[] = [];
+    for (const { type, position, key } of this.particleEmitters) {
+      if (!this.layerAccess.hidden.has(key)) (type === 'smoke' ? smoke : co2).push(position);
+    }
+    this.particles.setEmitters(smoke, co2, rig.stageHeight);
+  }
+
+  public layerVisibilityForTest() {
+    const objects = new Map([...this.organizationRoots].map(([root, key]) => [key, root.visible]));
+    for (const [id, piece] of this.scenicPieces) objects.set('scenery:' + id, piece.root.visible);
+    for (const platform of this.currentRig?.platforms ?? []) {
+      const key = 'deck:' + platform.id;
+      objects.set(key, !this.layerAccess.hidden.has(key));
+    }
+    return Object.fromEntries(objects);
+  }
+
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
     // Validate authored crowds before recording rebuild state or changing Three resources.
     const authoredCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : undefined;
@@ -3939,7 +4043,10 @@ export class StageEngine {
     if (sameLayout && old && old.stageWidth === rig.stageWidth && old.stageHeight === rig.stageHeight &&
       old.platforms === rig.platforms && oldCrowd === crowd &&
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
-      old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) return;
+      old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) {
+      this.applyOrganizationView();
+      return;
+    }
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
     const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig);
     this.clearPreviewSpotlight();
@@ -3957,6 +4064,9 @@ export class StageEngine {
     this.restorePsnProp();
     this.stagePropMeshes.clear();
     this.releaseGroup(this.rigGroup);
+    this.organizationRoots.clear();
+    this.platformDeck = undefined;
+    this.filteredDeckKey = '';
     this.modelCache.beginRebuild();
     try {
     this.dmxUniverse1.fill(0);
@@ -4016,6 +4126,7 @@ export class StageEngine {
       platforms.name = 'Platforms';
       platforms.userData.kind = 'platforms';
       stageGroup.add(platforms);
+      this.platformDeck = platforms;
     } else {
       const deck = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth, rig.stageHeight, rig.stageDepth), this.mats.stageDeck), 'stage');
       deck.position.y = rig.stageHeight / 2;
@@ -4044,6 +4155,10 @@ export class StageEngine {
       }
     }
 
+    if (rig.platforms === undefined) {
+      for (const child of stageGroup.children) this.organizationRoots.set(child, 'deck:main-deck');
+    }
+
     // DJ / Live Console Booth
     if (rig.audioRig.djBooth) {
       const dj = createDjBooth(this.mats);
@@ -4060,6 +4175,7 @@ export class StageEngine {
         const array = createAuthoredLineArray(hang, this.mats, speakerProfile);
         array.name = `Speaker hang ${index + 1}`;
         stageGroup.add(array);
+        if (hang.id) this.organizationRoots.set(array, 'hang:' + hang.id);
       }
     } else if (rig.audioRig.lineArrays) {
       const hangY = Math.min(this.roofY - 1.65, 11.65);
@@ -4075,9 +4191,12 @@ export class StageEngine {
     geometry.props.forEach((prop, index) => {
       const root = createAuthoredProp(prop, index, rig, this.mats);
       stageGroup.add(root);
-      if (prop.id) this.stagePropMeshes.set(prop.id, {
-        root, position: root.position.clone(), rotation: root.rotation.clone(), quaternion: root.quaternion.clone(),
-      });
+      if (prop.id) {
+        this.stagePropMeshes.set(prop.id, {
+          root, position: root.position.clone(), rotation: root.rotation.clone(), quaternion: root.quaternion.clone(),
+        });
+        this.organizationRoots.set(root, 'prop:' + prop.id);
+      }
     });
 
     // Front-of-Stage Subwoofer Wall (SB28 twin-18" concert subs)
@@ -4138,6 +4257,7 @@ export class StageEngine {
       }
       freezeLocalTransforms(mount);
       this.rigGroup.add(mount);
+      this.organizationRoots.set(mount, 'wall:' + screen.id);
       if (primary) this.ledWallMats.push(material);
       else {
         material.uniforms.uMode.value = LED_MODE_INDEX.custom;
@@ -4153,6 +4273,7 @@ export class StageEngine {
     if (hasCustomMain && authoredMain) {
       buildAuthoredScreen(authoredMain, true);
     } else if (rig.ledWall.enabled && wall.height > 0) {
+      const firstWallChild = this.rigGroup.children.length;
       const { y: wallY, z: wallZ } = wall;
       const ledMat = this.createLedMaterial(wall, !!rig.ledWall.cabinets);
       const cabinetMetadata = (face: LedSurface) => rig.ledWall.cabinets ? {
@@ -4267,6 +4388,7 @@ export class StageEngine {
           this.rigGroup.add(wingGroup);
         }
       }
+      for (const child of this.rigGroup.children.slice(firstWallChild)) this.organizationRoots.set(child, 'wall:main-led');
     }
 
     if (this.liveScreenTexture) this.bindScreenTexture();
@@ -4296,6 +4418,8 @@ export class StageEngine {
       built.group.name = 'Truss structure';
       freezeLocalTransforms(built.group);
       podGroup.add(built.group);
+      const organizationKey = trussOrganizationKey(pod.id, stage?.layout, sourceRig);
+      this.organizationRoots.set(built.group, organizationKey);
 
       // Attach CM Lodestar / Kinesys Chain Hoist Motors at every anchor point
       const hoists: { anchorLocal: THREE.Vector3; chainMesh: THREE.Mesh; root: THREE.Group }[] = [];
@@ -4304,6 +4428,7 @@ export class StageEngine {
         hoist.root.name = `Chain hoist ${hoists.length + 1}`;
         hoist.root.position.copy(anchor);
         podGroup.add(hoist.root);
+        this.organizationRoots.set(hoist.root, organizationKey);
         hoists.push({ anchorLocal: anchor.clone(), chainMesh: hoist.chainMesh, root: hoist.root });
       }
 
@@ -4375,7 +4500,7 @@ export class StageEngine {
           st.mesh.rotation.y = yaw;
           st.mesh.translateY(-drop).translateZ(0.24);
           podGroup.add(nameFixtureUnit(st.mesh, fg, patchUnit));
-          const strobe = { lensMat: st.lensMat, index: st.index, buffer, physBuffer, start, width, physicalClass };
+          const strobe = { root: st.mesh, lensMat: st.lensMat, index: st.index, buffer, physBuffer, start, width, physicalClass };
           this.strobes.push(strobe);
           this.trackGdtfTarget(patchUnit, fg, strobe, true);
         } else if (fg.type === 'blinder') {
@@ -4385,7 +4510,7 @@ export class StageEngine {
           bl.group.rotation.y = yaw;
           bl.group.translateY(-drop).translateZ(0.28);
           podGroup.add(nameFixtureUnit(bl.group, fg, patchUnit));
-          const blinder = { lensMat: bl.lensMat, lenses: bl.lenses, binding: resolveBlinderPreviewBinding(fg, patchUnit),
+          const blinder = { root: bl.group, lensMat: bl.lensMat, lenses: bl.lenses, binding: resolveBlinderPreviewBinding(fg, patchUnit),
             buffer, physBuffer, start, width, physicalClass };
           this.blinders.push(blinder);
           this.trackGdtfTarget(patchUnit, fg, blinder, true);
@@ -4404,8 +4529,7 @@ export class StageEngine {
     });
 
     // 5. Floor FX Hardware (Smoke Machines, Hazers, CO2 Cannons, Floor Lasers & Floor Beams)
-    const smokeEmitters: THREE.Vector3[] = [];
-    const co2Emitters: THREE.Vector3[] = [];
+    this.particleEmitters = [];
 
     for (const fx of rig.floorFx) {
       const movingOptics = fx.type === 'floor_beam' ? resolveMovingFixtureOptics(fx) : undefined;
@@ -4432,13 +4556,13 @@ export class StageEngine {
           jet.position.set(px, py, pz);
           jet.rotation.y = yaw;
           this.rigGroup.add(nameFixtureUnit(jet, fx, patchUnit));
-          co2Emitters.push(new THREE.Vector3(px, py + 0.38, pz));
+          this.particleEmitters.push({ type: 'co2', position: new THREE.Vector3(px, py + 0.38, pz), key: 'fixture:' + unitId });
         } else if (fx.type === 'smoke') {
           const sm = this.createSmokeMachineUnit(fx.catalogId);
           sm.position.set(px, py, pz);
           sm.rotation.y = yaw;
           this.rigGroup.add(nameFixtureUnit(sm, fx, patchUnit));
-          smokeEmitters.push(new THREE.Vector3(px, py + 0.32, pz));
+          this.particleEmitters.push({ type: 'smoke', position: new THREE.Vector3(px, py + 0.32, pz), key: 'fixture:' + unitId });
         } else if (fx.type === 'hazer') {
           const hz = this.createHazerUnit(fx.catalogId);
           hz.position.set(px, py, pz);
@@ -4496,6 +4620,11 @@ export class StageEngine {
       }
     }
 
+    this.rigGroup.traverse(object => {
+      const unitId: unknown = object.userData.unitId;
+      if (typeof unitId === 'string') this.organizationRoots.set(object, 'fixture:' + unitId);
+    });
+    this.applyOrganizationView(true);
     this.initializeFixtureFocus();
     this.reconcileGdtfPreview();
     this.reconcileBlinderPreview();
@@ -4503,7 +4632,6 @@ export class StageEngine {
     this.laserSpeedPhaseOffsets = new Array(this.laserUnits.length).fill(0);
     this.laserRotPhaseOffsets = new Array(this.laserUnits.length).fill(0);
     if (this.activeIldaClip) this.attachIldaToLaserUnits();
-    this.particles.setEmitters(smokeEmitters, co2Emitters, rig.stageHeight);
     this.rebuildBeamPools(false);
     this.spillFluxGain = this.movingFixtures.reduce((total, fx) => total + fx.optics.fluxRatio, 0)
       / Math.max(1, this.movingFixtures.length);
@@ -4511,7 +4639,7 @@ export class StageEngine {
       this.setCameraPreset(this.activeView);
     }
     this.batcher?.rebuild(this.rigGroup);
-    this.neonFrame.setLayout(rig, this.screenLayout);
+    this.applyNeonLayout(rig);
     this.neonFrame.setPalette(this.currentState.primaryColor, this.currentState.accentColor);
     this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
     if (this.crowdLighting?.isActive()) {
@@ -6008,7 +6136,7 @@ export class StageEngine {
       fx.beamMesh.scale.set(zoomScale, 1, zoomScale);
       fx.beamMesh.visible = emitted > 0.001;
       // The pool shader already spreads incident power across the footprint.
-      const poolIntensity = previewFinalInt * fx.optics.fluxRatio;
+      const poolIntensity = fx.root.visible ? previewFinalInt * fx.optics.fluxRatio : 0;
       fx.lastPoolIntensity = poolIntensity;
       this.beamPools?.add(
         fx.beamMesh,
@@ -6022,7 +6150,7 @@ export class StageEngine {
         frustum,
         fx.prismTopology,
       );
-      fx.lastPreviewIntensity = previewFinalInt;
+      fx.lastPreviewIntensity = fx.root.visible ? previewFinalInt : 0;
       fx.lastPreviewR = previewTempCol.r;
       fx.lastPreviewG = previewTempCol.g;
       fx.lastPreviewB = previewTempCol.b;
@@ -6213,7 +6341,7 @@ export class StageEngine {
       );
       const previewUnitInt = governedLaser.intensity;
       const previewLaserVisible = previewUnitInt > 0.001;
-      if (previewUnitInt > maxPreviewLaserInt) maxPreviewLaserInt = previewUnitInt;
+      if (l.root.visible && previewUnitInt > maxPreviewLaserInt) maxPreviewLaserInt = previewUnitInt;
       this.previewFlashOut.activeLimiting =
         this.previewFlashOut.activeLimiting || governedLaser.limited;
       su.uColorMode.value = shaderColorMode;
@@ -6386,15 +6514,16 @@ export class StageEngine {
     if (blinderGovLimited) {
       mod.flashLimited = true;
     }
-    const deskPreviewBlinder = artNetPreview ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, performance.now(),
+    const governedPreviewBlinder = artNetPreview ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, performance.now(),
       previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited) : previewFlash.blinder;
+    const deskPreviewBlinder = this.previewHasBlinders ? governedPreviewBlinder : 0;
     if (artNetPreview && this.blinderPreview.limited) previewFlash.activeLimiting = true;
     const warmAmber = this.warmAmberColor;
     let gdtfBlinder = 0;
     for (const bl of this.blinders) {
       if (bl.gdtf?.active) {
         const level = this.gdtfLight(bl.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
-        gdtfBlinder = Math.max(gdtfBlinder, level);
+        if (bl.root.visible) gdtfBlinder = Math.max(gdtfBlinder, level);
         bl.lensMat.color.copy(previewTempCol).multiplyScalar(level * 4.2);
       } else {
         const level = artNetPreview ? this.blinderPreview.level(bl.binding.unitId) : deskPreviewBlinder;
@@ -6477,7 +6606,7 @@ export class StageEngine {
             : rawPreviewFlashOn);
       if (st.gdtf?.active) {
         const level = this.gdtfLight(st.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
-        gdtfStrobe = Math.max(gdtfStrobe, level);
+        if (st.root.visible) gdtfStrobe = Math.max(gdtfStrobe, level);
         st.lensMat.color.copy(previewTempCol).multiplyScalar(level * 3.8);
       } else {
         hasDeskStrobe = true;
@@ -6486,7 +6615,7 @@ export class StageEngine {
           .multiplyScalar(previewStrobeBarBright);
       }
     }
-    const deskStrobeLight = hasDeskStrobe && previewStrobeBarFlash
+    const deskStrobeLight = this.previewHasStrobes && hasDeskStrobe && previewStrobeBarFlash
       ? 65 * previewMaster * Math.min(1, previewStrobeBarBright / Math.max(0.01, 3.8 * previewMaster))
       : 0;
     this.strobeLight.intensity = Math.max(deskStrobeLight, gdtfStrobe * 65);
@@ -6534,8 +6663,8 @@ export class StageEngine {
 
     // 6. Stage Dynamic Spill Lights & DJ Booth Strip
     const rigHasLight = this.movingFixtures.length > 0;
-    const effBeamIntSpill = previewFlash.beamIntensity;
-    const effWashIntSpill = previewFlash.washIntensity;
+    const effBeamIntSpill = this.previewHasBeam ? previewFlash.beamIntensity : 0;
+    const effWashIntSpill = this.previewHasWash ? previewFlash.washIntensity : 0;
     const spillStrobeGate = previewLimited
       ? (!b.strobe && mod.active && (mod.strobeBar.strobe.mapped || mod.strobeBar.dimmerMapped || (mod.beam.strobe.mapped && mod.wash.strobe.mapped))
           ? (mod.strobeBar.strobe.mapped
@@ -6554,7 +6683,7 @@ export class StageEngine {
     this.stageAccentLight.color.copy(previewAccentColor);
     this.stageAccentLight.intensity = activeLightPower * (20 + previewFlash.beatPulse * 12);
     this.ledSpillLight.color.copy(previewPrimaryColor).lerp(previewAccentColor, 0.5);
-    this.ledSpillLight.intensity = this.ledWallMats.length ? previewLedBright * (16 + previewFlash.beatPulse * 10) : 0;
+    this.ledSpillLight.intensity = this.previewHasMainWall && this.ledWallMats.length ? previewLedBright * (16 + previewFlash.beatPulse * 10) : 0;
     this.scenicKey.intensity = activeLightPower * 168 + previewBlinder * 80;
     for (const light of this.sideFills) light.intensity = activeLightPower * 113 + previewBlinder * 70;
     this.deckTrim?.color.copy(previewAccentColor).multiplyScalar(previewMaster * roomGain * 0.42);
@@ -6578,9 +6707,9 @@ export class StageEngine {
     cf.master = previewMaster;
     cf.roomGain = roomGain;
     cf.blinder = previewBlinder;
-    cf.strobeBarBright = Math.max(hasDeskStrobe ? previewStrobeBarBright : 0, gdtfStrobe * 3.8);
+    cf.strobeBarBright = Math.max(this.previewHasStrobes && hasDeskStrobe ? previewStrobeBarBright : 0, gdtfStrobe * 3.8);
     cf.ledBright = previewLedBright;
-    cf.hasLedWalls = this.ledWallMats.length > 0;
+    cf.hasLedWalls = this.previewHasMainWall && this.ledWallMats.length > 0;
     cf.laserInt = laserInt;
     cf.hasLasers = this.laserUnits.length > 0;
     cf.primaryR = previewPrimaryColor.r;

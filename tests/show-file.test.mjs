@@ -258,7 +258,7 @@ test('v14 round-trips new model IDs in zone weights and explicit-only crowds', a
   assert.throws(() => parse({ ...oldFile, version: 14, $schema: V14_SCHEMA_URL, crowd: unknown }), /modelId/i);
 });
 
-test('legacy fixtures load cleanly and published v1-v19 schema hashes stay pinned', async () => {
+test('legacy fixtures load cleanly and published v1-v20 schema hashes stay pinned', async () => {
   const v1 = parseShowFile(await readFile(new URL('./fixtures/legacy-v1.stageforge.show.json', import.meta.url), 'utf8'));
   const v2 = parseShowFile(await readFile(new URL('./fixtures/legacy-v2.stageforge.show.json', import.meta.url), 'utf8'));
   const v3 = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
@@ -291,6 +291,7 @@ test('legacy fixtures load cleanly and published v1-v19 schema hashes stay pinne
     17: '54a007560aeaa0ec41542405c58bbc9561574f2b368d2650f5ca2825ac1de4c5',
     18: '0701e37524bc3c3c932646e7fee7f1073f44977de634e8373b74dd7689a3ec80',
     19: '4fcc130741d93212eaed00ec9d272df0be3a8937d8d3c3b86ec911a17ff8edb7',
+    20: '0bf05a8c5f1cbe4f545875d4a70119453b39a8821f6869defa48045d26261903',
   };
   for (const [ver, hash] of Object.entries(expectedHashes)) {
     const raw = await readFile(new URL(`../src/schemas/show-v${ver}.schema.json`, import.meta.url));

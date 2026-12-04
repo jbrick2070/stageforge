@@ -12,18 +12,17 @@ export interface LdiVegasSplashProps {
 }
 
 const SHIPPED_SPRINTS = [
-  { id: 'P1–P5', title: '16 DMX Universes · Art-Net 4 & sACN Console RX' },
+  { id: 'P1–P6', title: '16 DMX Universes · Art-Net 4 / sACN RX · Imported GDTF Playback' },
   { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
+  { id: 'D4a', title: 'NEW · Durable Layers, Classes & Local Visibility/Lock (Show v20)', hot: true },
   { id: 'A6', title: '3D/2D Rigging Center-of-Gravity & Point Loads CSV' },
-  { id: 'V2', title: 'NEW · Portable Digest-Verified Asset Bundles (Offline v2)' },
-  { id: 'P6', title: 'Imported GDTF Personality Playback' },
-  { id: 'E3', title: 'NEW · PosiStageNet (PSN) Live 3D Stage Tracking Preview' },
-  { id: 'E2', title: 'NEW · MVR-xchange TCP Live Revision Receive & Review', hot: true },
+  { id: 'V2', title: 'Portable Digest-Verified Asset Bundles (Offline v2)' },
+  { id: 'E2–E3', title: 'MVR-xchange TCP Review & PosiStageNet Live 3D Stage Tracking' },
   { id: 'UX', title: '4-Step ? Help Guide · Live UI Resolution · APC40 / VR' },
 ];
 
 const UPCOMING_SPRINTS = [
-  { id: 'D4', title: 'Layers, Classes & Color Overlays', status: 'IN GATE' },
+  { id: 'D4b', title: 'Custom Fields, DXF/MVR Layers & Color Overlays', status: 'BUILDING' },
   { id: 'E1', title: 'Declarative Equipment Packs', status: 'NEXT UP' },
   { id: 'A1', title: 'Pitched LED Walls & 3D Pose Propagation', status: 'QUEUED' },
   { id: 'V4', title: 'Venue Shell & Occupied Seating Surfaces', status: 'QUEUED' },

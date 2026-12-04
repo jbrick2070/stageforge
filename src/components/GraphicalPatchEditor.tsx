@@ -4,15 +4,18 @@ import { buildDmxPatch, formatDmxLabel } from '../data/dmxPatch';
 import { isLogicalDmxUniverse, LOGICAL_DMX_UNIVERSES, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { commitPatchDraft, firstFitPatch, patchDraftIssues, patchUnitKey, proposePatchAddress,
   type PatchAddress, type PatchDraft } from '../data/graphicalPatch';
+import { organizationView, type LayerView, type StageOrganization } from '../data/stageOrganization';
 import './graphicalPatchEditor.css';
 
 interface Props {
   rig: RigConfig;
   legacyUuids?: Readonly<Record<string, string>>;
+  organization?: StageOrganization;
+  layerView: LayerView;
   outputLive?: boolean;
   outputArmed?: boolean;
   onStopOutput?: () => void;
-  onApply: (base: RigConfig, next: RigConfig) => boolean;
+  onApply: (base: RigConfig, next: RigConfig) => string | undefined;
   onClose: () => void;
 }
 
@@ -20,15 +23,28 @@ const slots = Array.from({ length: 512 }, (_, i) => i + 1);
 const columns = 16;
 const scrollEdge = 40;
 const maxScrollPixelsPerMs = 0.96;
+const staleMessage = 'The active rig changed. Reopen the patch editor to continue.';
+const protectedMessage = 'Show and unlock the affected fixtures before editing their patch.';
 const rangeLabel = (universe: LogicalDmxUniverse, start: number, width: number) =>
   formatDmxLabel(universe, start) + (width > 1 ? '–' + String(start + width - 1).padStart(3, '0') : '');
 
-export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, outputArmed = false, onStopOutput, onApply, onClose }: Props) {
+export function GraphicalPatchEditor({ rig, legacyUuids, organization, layerView, outputLive = false, outputArmed = false, onStopOutput, onApply, onClose }: Props) {
   const [base] = useState(rig);
   const patch = useMemo(() => buildDmxPatch(base), [base]);
-  const fixtures = useMemo(() => patch.rows.flatMap(row => row.units.map(unit => ({
-    unit, key: patchUnitKey(unit), name: `${row.location} · ${unit.label ?? row.group.modelName} #${unit.ordinal + 1}`,
-  }))), [patch]);
+  // Protected fixtures still occupy their authored slots.
+  const fixtures = useMemo(() => {
+    const { hidden, locked } = organizationView(organization, layerView);
+    return patch.rows.flatMap(row => row.units.map(unit => {
+      const object = 'fixture:' + unit.unitId;
+      const name = `${row.location} · ${unit.label ?? row.group.modelName} #${unit.ordinal + 1}`;
+      return {
+        unit, key: patchUnitKey(unit),
+        name: hidden.has(object) ? 'Hidden fixture' : locked.has(object) ? name + ' (locked)' : name,
+        editable: !hidden.has(object) && !locked.has(object),
+      };
+    }));
+  }, [patch, organization, layerView]);
+  const editableFixtures = useMemo(() => fixtures.filter(fixture => fixture.editable), [fixtures]);
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -58,13 +74,15 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
     pointer: number; key: string; from: PatchAddress; universe: LogicalDmxUniverse; moved: boolean;
     position?: { x: number; y: number };
   } | null>(null);
-  const active = fixtures.find(fixture => fixture.key === selected);
+  const active = editableFixtures.find(fixture => fixture.key === selected);
   const address = active && (draft.get(active.key) ?? active.unit);
   const targetStart = placementStart ? Number(placementStart) : undefined;
   const error = useMemo(() => active && targetStart !== undefined
     ? proposePatchAddress(patch, draft, active.unit, { universe, start: targetStart }).reason
     : undefined, [active, targetStart, universe, patch, draft]);
   const stale = rig !== base;
+  const protectedDraft = fixtures.some(fixture => !fixture.editable && draft.has(fixture.key));
+  const allocationKeys = new Set(editableFixtures.filter(fixture => batch.has(fixture.key)).map(fixture => fixture.key));
 
   const occupancy = useMemo(() => {
     const occupied: (typeof fixtures)[] = Array.from({ length: 513 }, () => []);
@@ -96,7 +114,7 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
   }
 
   function stage(key: string, address: PatchAddress) {
-    const fixture = fixtures.find(item => item.key === key);
+    const fixture = editableFixtures.find(item => item.key === key);
     if (!fixture) return;
     const result = proposePatchAddress(patch, draft, fixture.unit, address);
     setMessage(result.reason ?? '');
@@ -120,7 +138,7 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
       grid.current?.querySelector<HTMLButtonElement>(`[data-slot="${start}"]`)?.focus();
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      if (!active && occupancy[slot].length === 1) choose(occupancy[slot][0]);
+      if (!active && occupancy[slot].length === 1 && occupancy[slot][0].editable) choose(occupancy[slot][0]);
       else if (active) stage(active.key, { universe, start: slot });
     }
   }
@@ -129,7 +147,7 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
     if (!event.isPrimary || event.button !== 0) return;
     const owners = occupancy[start];
     const fixture = owners.length === 1 ? owners[0] : owners.find(item => item.key === selected);
-    if (!fixture) {
+    if (!fixture?.editable) {
       point({ universe, start });
       if (owners.length > 1 && !active) setMessage('Choose one of the overlapping fixtures from the fixture list.');
       return;
@@ -235,11 +253,11 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
   }
 
   function allocate() {
-    const result = firstFitPatch(patch, draft, batch, allowed);
+    const result = firstFitPatch(patch, draft, allocationKeys, allowed);
     setPlacementStart(undefined);
     if ('reason' in result) { setMessage(result.reason); return; }
     setDraft(result.draft);
-    const fixture = fixtures.find(item => batch.has(item.key));
+    const fixture = editableFixtures.find(item => allocationKeys.has(item.key));
     if (fixture) {
       const address = result.draft.get(fixture.key) ?? fixture.unit;
       setSelected(fixture.key);
@@ -250,10 +268,11 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
   }
 
   function apply() {
-    if (stale || !draft.size) return;
+    if (stale || protectedDraft || !draft.size) return;
     try {
-      if (onApply(base, commitPatchDraft(patch, draft, legacyUuids))) onClose();
-      else setMessage('The active rig changed. Reopen the patch editor to continue.');
+      const rejection = onApply(base, commitPatchDraft(patch, draft, legacyUuids));
+      if (rejection) setMessage(rejection);
+      else onClose();
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : 'Could not apply the patch.');
     }
@@ -314,7 +333,7 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
         <section aria-label="Fixture placement">
           <p>{issueCount ? `${issueCount} fixtures with patch issues. Select a fixture to repair it.` : 'No patch issues in the staged layout.'}</p>
           <div className="patch-fixtures" role="group" aria-label="Fixtures">
-            {fixtures.map(fixture => {
+            {editableFixtures.map(fixture => {
               const { unit, key, name } = fixture;
               const moved = draft.get(key);
               const here = moved ?? unit;
@@ -335,6 +354,7 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
               </div>;
             })}
             {!fixtures.length && <p>No fixtures are patched.</p>}
+            {fixtures.length > 0 && !editableFixtures.length && <p>All fixtures are hidden or locked.</p>}
           </div>
           {active && address && (
             <div className="patch-placement">
@@ -365,14 +385,14 @@ export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, out
               }} /> U{u}</label>
             ))}
           </fieldset>
-          <button type="button" disabled={!batch.size} onClick={allocate}>First-fit selected fixtures</button>
+          <button type="button" disabled={!allocationKeys.size} onClick={allocate}>First-fit selected fixtures</button>
         </section>
       </div>
       <footer ref={footer}>
-        <p role="status">{stale ? 'The active rig changed. Reopen the patch editor to continue.'
+        <p role="status">{stale ? staleMessage : protectedDraft ? protectedMessage
           : error ?? (message || `${draft.size} fixture address changes staged.`)}</p>
         <button type="button" onClick={onClose}>Cancel</button>
-        <button type="button" disabled={stale || !draft.size} onClick={apply}>Apply patch</button>
+        <button type="button" disabled={stale || protectedDraft || !draft.size} onClick={apply}>Apply patch</button>
       </footer>
     </dialog>
   );

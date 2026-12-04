@@ -693,9 +693,12 @@ function restore(
   if (payload.version < 5 && [layout?.trusses, layout?.hangs, layout?.props].some(
     items => Array.isArray(items) && items.some(item => item && typeof item === 'object' && Object.hasOwn(item, 'id')),
   )) throw new Error('Native layout IDs require embedded StageForge MVR version 5.');
+  if (payload.version < 6 && payload.stage && Object.hasOwn(payload.stage, 'organization')) {
+    throw new Error('Stage organization requires embedded StageForge MVR version 6.');
+  }
   try {
     const candidate = payload.stage !== undefined
-      ? parseDesignContent({ rig, stage: payload.stage }, overrideLevel, payload.version >= 5).stage
+      ? parseDesignContent({ rig, stage: payload.stage }, overrideLevel, payload.version >= 5, payload.version >= 6).stage
       : undefined;
     stage = candidate ? finalizeStage(rig, candidate) : undefined;
   } catch (error) {
@@ -986,6 +989,9 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
 
   const marker = list(child(root, 'UserData'), 'Data').find(d => attr(d, 'provider') === PAYLOAD_PROVIDER);
   const payloadFile = files.get(PAYLOAD_FILE.toLowerCase());
+  if (!payloadFile && marker && Number(attr(marker, 'ver')) >= 6) {
+    throw new Error('The embedded StageForge MVR payload is missing.');
+  }
   let payloadFallbackNote: string | undefined;
   if (marker && payloadFile) {
     let payload: MvrPayload | undefined;
@@ -995,7 +1001,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
       payload = undefined;
     }
     if (payload?.format === 'stageforge-mvr') {
-      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5) {
+      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5 && payload.version !== 6) {
         throw new Error('Unsupported embedded StageForge MVR version.');
       }
       if (payload.version >= 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');

@@ -76,6 +76,53 @@ async function checkPreflight(page, eligible) {
   expect(await output(page)).toEqual([false, false]);
 }
 
+test('hidden and locked fixtures cannot be picked or allocated, and keep their occupied slots', async ({ page }) => {
+  const show = rehearsal([{ ...wash('Wash row', 1, 1, 3, 3),
+    unitOverrides: ids.map((unitId, index) => ({ unitId, index })) }], 'Protected patch rehearsal');
+  const hidden = '00000000-0000-4000-8000-000000000004';
+  const locked = '00000000-0000-4000-8000-000000000005';
+  show.version = 20;
+  show.$schema = schema(20);
+  show.stage = {
+    format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [],
+    organization: {
+      layers: [], classes: [{ id: hidden, name: 'Out of view' }, { id: locked, name: 'Fixed patch' }],
+      members: [{ object: 'fixture:' + ids[0], classIds: [hidden] }, { object: 'fixture:' + ids[1], classIds: [locked] }],
+    },
+  };
+  await page.addInitScript(({ hidden, locked }) => {
+    localStorage.setItem('stageforge.layer-view.v1', JSON.stringify({ [hidden]: { hidden: true }, [locked]: { locked: true } }));
+  }, { hidden, locked });
+  await page.goto('/?probe');
+  await openShow(page, show);
+  const before = await units(page);
+  const editor = await openEditor(page);
+  await expect(fixture(editor, 'Wash row #1')).toHaveCount(0);
+  await expect(fixture(editor, 'Wash row #2')).toHaveCount(0);
+  await expect(editor.getByRole('checkbox', { name: /Wash row #[12]/ })).toHaveCount(0);
+  for (const start of [1, 4]) {
+    const origin = slot(editor, start);
+    await expect(origin).toHaveAttribute('data-state', 'occupied');
+    await origin.press('Enter');
+    await origin.dragTo(slot(editor, 17));
+    await expect(editor.getByLabel('Start slot')).toHaveCount(0);
+    await expect(button(editor, 'Apply patch')).toBeDisabled();
+  }
+  await editor.getByRole('checkbox', { name: /Allocate .*Wash row #3/ }).check();
+  await button(editor, 'First-fit selected fixtures').click();
+  await expect(fixture(editor, 'Wash row #3')).toContainText('U1.007–009');
+  await fixture(editor, 'Wash row #3').click();
+  await editor.getByLabel('Start slot').fill('1');
+  await expect(editor.locator('footer').getByRole('status')).toContainText('U1.001 is occupied');
+  await editor.getByLabel('Start slot').fill('17');
+  await button(editor, 'Stage placement').click();
+  await button(editor, 'Apply patch').click();
+  await expect(editor).toBeHidden();
+  await expect.poll(async () => (await units(page)).slice(0, 2)).toEqual(before.slice(0, 2));
+  await expect.poll(async () => (await units(page))[2].start).toBe(17);
+  expect(await output(page)).toEqual([false, false]);
+});
+
 test('keyboard Cancel and cross-universe drag Apply preserve neighbors, and Undo and Redo update output eligibility', async ({ page }) => {
   const show = rehearsal([{ ...wash('Wash row', 1, 1, 3, 3), catalogId: 'etc-colorsource-par', dmxMode: 'RGB (3-Ch)',
     unitOverrides: ids.map((unitId, index) => ({ unitId, index })) }],

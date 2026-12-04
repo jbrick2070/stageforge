@@ -6,7 +6,7 @@ import { fixtureUnitOverrideLevel } from './fixturePlacement';
 
 export const SAVED_DESIGN_KEY = 'stageforge.design.v1';
 const FORMAT = 'stageforge-local-design';
-const VERSION = 4;
+const VERSION = 5;
 const MAX_STORAGE_LENGTH = 64 * 1024 * 1024;
 
 export interface SavedDesignRecord {
@@ -33,12 +33,12 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
       return { status: 'ready', record: { current: { rig: parseRigJson(raw) } } };
     }
     if (Number.isSafeInteger(value.version) && value.version > VERSION) return { status: 'newer' };
-    if ((![1, 2, 3, VERSION].includes(value.version)) ||
+    if ((![1, 2, 3, 4, VERSION].includes(value.version)) ||
         Object.keys(value).some(key => !['format', 'version', 'current', 'previous'].includes(key))) {
       return { status: 'corrupt' };
     }
-    const current = parseDesignContent(value.current, Math.min(value.version - 1, 2), value.version >= 4);
-    const previous = value.previous === undefined ? undefined : parseDesignContent(value.previous, Math.min(value.version - 1, 2), value.version >= 4);
+    const current = parseDesignContent(value.current, Math.min(value.version - 1, 2), value.version >= 4, value.version >= 5);
+    const previous = value.previous === undefined ? undefined : parseDesignContent(value.previous, Math.min(value.version - 1, 2), value.version >= 4, value.version >= 5);
     return { status: 'ready', record: { current, previous } };
   } catch {
     return { status: 'corrupt' };
@@ -47,7 +47,7 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
 
 export function writeSavedDesign(record: SavedDesignRecord, storage?: Pick<Storage, 'setItem'>) {
   const versionFor = (design: DesignContent) =>
-    layoutObjects(design.stage?.layout).some(item => item.id !== undefined) ? 4 : 1 + fixtureUnitOverrideLevel(design.rig);
+    design.stage?.organization ? 5 : layoutObjects(design.stage?.layout).some(item => item.id !== undefined) ? 4 : 1 + fixtureUnitOverrideLevel(design.rig);
   const version = Math.max(versionFor(record.current), record.previous ? versionFor(record.previous) : 1);
   const json = JSON.stringify({ format: FORMAT, version, ...record });
   if (json.length > MAX_STORAGE_LENGTH) throw new Error('The local design is too large. Save Show JSON or a Show Bundle.');

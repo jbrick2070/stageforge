@@ -12,7 +12,7 @@ test('First visitor launch displays the Las Vegas LDI Vibe-Coding Virtual Sprint
   await expect(splash).toContainText('WELCOME TO FABULOUS LDI LAS VEGAS');
   await expect(splash).toContainText('LDI VIBE-CODING CONTEST · VIRTUAL SPRINT BOARD');
   await expect(splash).toContainText('512-Slot Graphical DMX Patch Editor');
-  await expect(splash).toContainText('Layers, Classes & Color Overlays');
+  await expect(splash).toContainText('Durable Layers, Classes');
 
   // Verify Las Vegas backdrop WebP artwork actually loaded cleanly (poll to avoid image decode race)
   await expect.poll(() => splash.locator('.ldi-splash-bg').evaluate((img) => ({

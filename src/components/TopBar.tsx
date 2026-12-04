@@ -76,6 +76,7 @@ interface TopBarProps {
   onJumpDemoSection?: (delta: -1 | 1) => void;
   onUndo?: () => void;
   onRedo?: () => void;
+  layerMenu?: React.ReactNode;
   onDesignStage: () => void;
   onShowFiles: () => void;
   onUploadAudio: (file: File) => void;
@@ -119,7 +120,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
-  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
+  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
 }) => {
@@ -231,6 +232,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button type="button" className="transport-btn" aria-label="Show files" title="Show files" onClick={onShowFiles}>
           <FolderOpen/><span className="transport-extra-label">Files</span>
         </button>
+        {layerMenu}
         <div ref={audioPanelRef}>
           <button ref={audioButtonRef} type="button" className="transport-btn" aria-label="Audio settings"
             title="Audio settings" aria-controls="sound-settings" aria-expanded={audioOpen}

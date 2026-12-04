@@ -44,6 +44,10 @@ Use **Edit fixture units** in Rig Builder or Stage Designer to set world positio
 
 **D1 COMPLETE.** Version 19 adds optional uppercase UUIDs as `id` on `stage.layout.trusses[*]`, `stage.layout.hangs[*]` and `stage.layout.props[*]`. Stage Designer and the authored speaker editor assign IDs when editing layout objects. MVR export assigns IDs to legacy layout objects it references and writes those IDs into the scene XML. Moving or reordering an object keeps its ID. Deleting an object retires the ID, so a new object at the same position gets a new ID. Native MVR payload v5 and local design recovery v4 preserve these layout IDs. [Version 19 schema](../src/schemas/show-v19.schema.json)
 
+**D4 Slice A.** Version 20 adds optional `stage.organization`. The object contains `layers`, `classes` and `members`. Layers and classes have unique uppercase UUIDs and display names of up to 80 characters. Layers can name a parent layer UUID. Parent links are acyclic and carry no coordinate transform. Each object has at most one membership record with an optional primary `layerId`, up to 16 distinct ordered `classIds`, and up to 16 optional `fields`. The reader checks all references. Object keys use the existing durable ID with the prefix `deck:`, `truss:`, `scenery:`, `span:`, `prop:`, `hang:`, `wall:` or `fixture:`. Fixture membership requires an authored unit UUID. Legacy stock hangs become eligible after authoring them.
+
+The block permits up to 128 layers, 128 classes, 4,096 members and 512 KiB of UTF-8 JSON. Custom field keys start with an ASCII letter and contain up to 32 ASCII letters, digits, periods, underscores or hyphens. Values are strings of at most 256 characters without control characters, booleans or finite numbers in the range −1,000,000,000 through 1,000,000,000. Local visibility and lock flags live on the device. Native MVR payload v6 and local recovery v5 carry the block. Show and bundle saves use the existing minimum writer when the block is absent. [Version 20 schema](../src/schemas/show-v20.schema.json)
+
 Per-projector settings and audio mappings use `unit:<UUID>` when a laser fixture has a durable `unitId`. Older files can still use the scoped ordinal key `[podId, groupId, oneBasedUnit]`, with `null` as the floor scope. Saving promotes matching ordinal references to UUIDs where available. Removing a projector retires its settings and audio targets from the desk, cues and recorded take. A replacement starts with the all-projector defaults. Show JSON and bundles choose v19 when they contain a layout ID or UUID projector reference. Files using only earlier fields retain their previous minimum writer versions.
 
 ## Opening the examples
@@ -58,7 +62,7 @@ Choose **Files → Open Amber Walk-on example**, then **Show cues → Replay tak
 
 | Field | Meaning |
 | --- | --- |
-| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v19.schema.json`, matching the version. |
+| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v20.schema.json`, matching the version. |
 | `format`, `version` | The string `"stageforge-show"` and an integer from `1` through `19`. |
 | `stage` | Required in v3, optional in v4–v19. Wall IDs connect the native stage geometry to its timed secondary-screen media events. Local media references contain filenames. |
 | `interchange` | Required in v4, optional in v5–v19. Stores persistent MVR object UUIDs (`mvr.uuids`), importer-synthesized position-bar IDs (`mvr.synthetic`), imported GDTF spec/mode references (`mvr.fixtureSpecs`) and bounded unrecognised MVR XML passthrough fragments (`mvr.passthrough`: `userData`, `auxData`, `sceneNodes`, `objectExtras`, capped at 8 MiB UTF-8 total with DTDs and processing instructions rejected). |
