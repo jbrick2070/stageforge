@@ -19,6 +19,14 @@ const wash = (id, dmxUniverse, dmxStartChannel, dmxChannels, count = 1) => ({
 const fixture = (editor, name) => editor.getByRole('button', { name: new RegExp('^Main truss · ' + name + '\\b') });
 const slot = (editor, n) => editor.locator(`[data-slot="${n}"]`);
 
+async function centerOf(locator) {
+  const { x, y, width, height } = await locator.boundingBox();
+  return { x: x + width / 2, y: y + height / 2 };
+}
+
+const slotAt = (page, point) => page.evaluate(({ x, y }) =>
+  Number(document.elementFromPoint(x, y)?.closest('[data-slot]')?.dataset.slot), point);
+
 function rehearsal(fixtures, name) {
   const show = p2Rehearsal();
   show.version = 18;
@@ -103,25 +111,25 @@ test('keyboard Cancel and cross-universe drag Apply preserve neighbors, and Undo
   const origin = slot(editor, 4);
   const destination = slot(editor, 76);
   await origin.scrollIntoViewIfNeeded();
-  const start = await origin.boundingBox();
-  const tab = await button(editor, 'U3').boundingBox();
-  const end = await destination.boundingBox();
+  const start = await centerOf(origin);
+  const tab = await centerOf(button(editor, 'U3'));
+  const end = await centerOf(destination);
   await origin.evaluate(node => {
     node.addEventListener('pointerdown', event => { node.dataset.testPointer = event.pointerId; }, { once: true });
   });
-  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.move(start.x, start.y);
   await page.mouse.down();
-  // Deliver both moves in one task so React has no render between the tab and slot events.
+  // Verify that crossing a tab and slot in one task works before React renders the new universe.
   await origin.evaluate((node, positions) => {
-    for (const { x, y, width, height } of positions) {
+    for (const { x, y } of positions) {
       node.dispatchEvent(new PointerEvent('pointermove', {
-        bubbles: true, pointerId: Number(node.dataset.testPointer),
-        clientX: x + width / 2, clientY: y + height / 2, buttons: 1,
+        bubbles: true, pointerId: Number(node.dataset.testPointer), clientX: x, clientY: y, buttons: 1,
       }));
     }
   }, [tab, end]);
   await expect(button(editor, 'U3')).toHaveAttribute('aria-pressed', 'true');
   await expect(destination).toHaveAttribute('data-state', 'preview');
+  await page.mouse.move(end.x, end.y);
   await page.mouse.up();
   await expect(fixture(editor, 'Wash row #2')).toContainText('U3.076–078');
   expect(await units(page)).toEqual(before);
@@ -165,6 +173,86 @@ test('keyboard Cancel and cross-universe drag Apply preserve neighbors, and Undo
   await expect.poll(async () => (await preflight(page)).overallStatus).toBe('not_checked');
   await expect(redo(page)).toBeDisabled();
   await checkPreflight(page, false);
+});
+
+test('dropping after wheel scrolling stages the slot under the stationary mouse', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 620 });
+  await page.goto('/?probe');
+  await openShow(page, rehearsal([wash('Wheel wash', 1, 181, 1)], 'Wheel drop rehearsal'));
+  const editor = await openEditor(page);
+  await slot(editor, 200).evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const origin = await centerOf(slot(editor, 181));
+  const hover = await centerOf(slot(editor, 200));
+  await page.mouse.move(origin.x, origin.y);
+  await page.mouse.down();
+  await page.mouse.move(hover.x, hover.y);
+  await expect(slot(editor, 200)).toHaveAttribute('data-state', 'preview');
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => slotAt(page, hover)).toBeGreaterThan(200);
+  const releaseSlot = await slotAt(page, hover);
+  await page.mouse.up();
+  await expect(fixture(editor, 'Wheel wash #1')).toContainText(`U1.${releaseSlot}`);
+  await expect(button(editor, 'Apply patch')).toBeEnabled();
+  expect(await output(page)).toEqual([false, false]);
+});
+
+test.describe('touch patch editor', () => {
+  test.use({ viewport: { width: 390, height: 600 }, isMobile: true, hasTouch: true });
+
+  test('a staged move survives switching between the phone sheet and desktop drawer', async ({ page }) => {
+    await page.setViewportSize({ width: 650, height: 900 });
+    await page.goto('/?probe');
+    await page.getByTitle('Show desk (H)', { exact: true }).tap();
+    await openShow(page, rehearsal([wash('Tablet wash', 1, 10, 1)], 'Tablet rotate rehearsal'));
+    const editor = await openEditor(page);
+    await fixture(editor, 'Tablet wash #1').tap();
+    await button(editor, 'U3').tap();
+    await button(editor, 'Stage placement').tap();
+    await expect(button(editor, 'Apply patch')).toBeEnabled();
+
+    for (const viewport of [{ width: 900, height: 650 }, { width: 650, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      await expect(page.locator('main')).toHaveAttribute('data-phone', String(viewport.width < 700));
+      await expect(editor).toBeVisible();
+      await expect(fixture(editor, 'Tablet wash #1')).toContainText('U3.010');
+      await expect(button(editor, 'Apply patch')).toBeEnabled();
+    }
+
+    await button(editor, 'Apply patch').tap();
+    await expect(editor).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Rig Builder' })).toBeVisible();
+    await expect.poll(async () => (await units(page)).map(({ universe, start }) => [universe, start])).toEqual([[3, 10]]);
+    expect(await output(page)).toEqual([false, false]);
+  });
+
+  test('a held touch drag scrolls from slot 500 to the universe controls and back down to slot 501', async ({ page }) => {
+    await page.goto('/?probe');
+    await page.getByTitle('Show desk (H)', { exact: true }).tap();
+    await openShow(page, rehearsal([wash('Phone wash', 1, 500, 1)], 'Phone drag rehearsal'));
+    const editor = await openEditor(page);
+    await slot(editor, 500).evaluate(node => node.scrollIntoView({ block: 'center' }));
+    const start = await centerOf(slot(editor, 500));
+    expect(await slotAt(page, start)).toBe(500);
+    expect(await editor.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+    const bounds = await editor.boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+    const move = point => cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+    await move({ x: start.x, y: bounds.y + 10 });
+    await expect.poll(() => editor.evaluate(node => node.scrollTop)).toBe(0);
+    await move(await centerOf(button(editor, 'U3')));
+    await expect(button(editor, 'U3')).toHaveAttribute('aria-pressed', 'true');
+    await move({ x: start.x, y: bounds.y + bounds.height - 10 });
+    await expect.poll(() => editor.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2);
+    const end = await centerOf(slot(editor, 501));
+    expect(await slotAt(page, end)).toBe(501);
+    await move(end);
+    await expect(slot(editor, 501)).toHaveAttribute('data-state', 'preview');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(fixture(editor, 'Phone wash #1')).toContainText('U3.501');
+    await expect(button(editor, 'Apply patch')).toBeEnabled();
+    expect(await output(page)).toEqual([false, false]);
+  });
 });
 
 test('imported conflicts remain inspectable, and mixed footprints first-fit past a full universe', async ({ page }) => {
@@ -277,4 +365,164 @@ test('the patch editor blocks APC40 MIDI and gamepad commands while its draft is
   await tapCinema();
   await expect(page.locator('main')).toHaveAttribute('data-cinema', 'true');
   expect(await output(page)).toEqual([false, false]);
+});
+
+test('live DMX blackout stays keyboard-reachable inside the patch editor, preserves the staged draft, and Apply/Undo/Redo each disarm an armed session', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => {
+    let status = {
+      enabled: false, state: 'idle', protocol: 'sacn', iface: '127.0.0.1', rateHz: 40,
+      measuredHz: 40, packetsSent: 0, degraded: false, lastError: null, universes: [1, 2], nodes: [],
+    };
+    window.__dmxDisableCalls = 0;
+    window.stageforgeDesktop = {
+      onRigCommand: () => () => {},
+      onDmxStatus: () => () => {},
+      dmxControl: async ({ type, authority }) => {
+        if (type === 'listInterfaces') {
+          return [{ name: 'Loopback', address: '127.0.0.1', netmask: '255.0.0.0', broadcast: null, internal: true }];
+        }
+        if (type === 'enable') status = { ...status, authority, enabled: true, state: 'running' };
+        if (type === 'disable') {
+          window.__dmxDisableCalls += 1;
+          status = { ...status, enabled: false, state: 'idle' };
+        }
+        return status;
+      },
+      outputClaim: async () => ({ ok: true, reason: null }),
+      sendDmxFrame: () => true,
+      sendDmxHeartbeat: () => true,
+    };
+  });
+
+  const armOutput = async () => {
+    if (!(await page.getByTestId('dmx-advanced-details').isVisible())) {
+      await button(page, 'DMX monitor').click();
+    }
+    if (await page.getByTestId('dmx-advanced-details').getAttribute('open') === null) {
+      await page.getByTestId('dmx-advanced-summary').click();
+    }
+    await expect(page.getByTestId('dmx-output-arm')).toBeVisible();
+    if (await page.getByTestId('dmx-output-arm').isDisabled()) {
+      await page.getByTestId('dmx-open-preflight').click();
+      const panel = page.getByTestId('preflight-panel');
+      await panel.getByTestId('preflight-run-check').click();
+      for (const box of await panel.locator('input[data-testid^="preflight-ack-"], input[data-testid^="preflight-laser-inhibit-"]').all()) {
+        await box.check();
+      }
+      await expect(panel.getByTestId('preflight-eligibility')).toContainText('Eligible to arm');
+      await button(panel, 'Done').click();
+    }
+    await expect(page.getByTestId('dmx-output-arm')).toBeEnabled();
+    await page.getByTestId('dmx-output-arm').click();
+    await expect.poll(() => output(page)).toEqual([true, false]);
+  };
+
+  await page.goto('/?probe');
+  await openShow(page, rehearsal([
+    {
+      id: 'strike-row',
+      modelName: 'CHAUVET Professional STRIKE 4',
+      catalogId: 'chauvet-strike-4',
+      dmxMode: '4-Ch',
+      type: 'blinder',
+      count: 2,
+      dmxUniverse: 1,
+      dmxStartChannel: 1,
+      dmxChannels: 4,
+    },
+  ], 'Physical DMX patch rehearsal'));
+  await armOutput();
+  await page.getByTestId('dmx-output-go-live').click();
+  await expect.poll(() => output(page)).toEqual([false, true]);
+
+  // Open patch editor while physical DMX is live and stage a physically eligible U2 move
+  const editor = await openEditor(page);
+  const firstFixture = editor.getByRole('group', { name: 'Fixtures', exact: true }).getByRole('button').first();
+  await firstFixture.click();
+  await button(editor, 'U2').click();
+  await editor.getByLabel('Start slot').fill('450');
+  await button(editor, 'Stage placement').click();
+  await expect(button(editor, 'Apply patch')).toBeEnabled();
+
+  // Keyboard Tab inside the modal reaches Blackout & stop, stops live output, and preserves the staged draft
+  const stopInEditor = button(editor, 'Blackout & stop');
+  await expect(stopInEditor).toBeVisible();
+  let focusedStop = false;
+  for (let i = 0; i < 40; i += 1) {
+    if (await stopInEditor.evaluate(el => document.activeElement === el)) {
+      focusedStop = true;
+      break;
+    }
+    await page.keyboard.press('Tab');
+  }
+  expect(focusedStop).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => output(page)).toEqual([false, false]);
+  await expect.poll(() => page.evaluate(() => window.__dmxDisableCalls)).toBeGreaterThanOrEqual(1);
+  await expect(stopInEditor).toBeHidden();
+  await expect(button(editor, 'Apply patch')).toBeEnabled();
+  await expect(firstFixture).toContainText('U2.450');
+
+  // Close editor, arm output, reopen and Apply — Apply must disarm the armed session
+  await button(editor, 'Cancel').click();
+  await expect(editor).toBeHidden();
+  await armOutput();
+  if (!(await button(page, 'Open patch editor').isVisible())) {
+    await button(page, 'Rig builder').click();
+  }
+  const editorArmed = await reopenEditor(page);
+  await expect(button(editorArmed, 'Disarm output')).toBeVisible();
+  await editorArmed.getByRole('group', { name: 'Fixtures', exact: true }).getByRole('button').first().click();
+  await button(editorArmed, 'U2').click();
+  await editorArmed.getByLabel('Start slot').fill('450');
+  await button(editorArmed, 'Stage placement').click();
+  await button(editorArmed, 'Apply patch').click();
+  await expect(editorArmed).toBeHidden();
+  await expect.poll(() => output(page)).toEqual([false, false]);
+
+  // Re-arm before Undo -> Undo must disarm
+  await armOutput();
+  await undo(page).click();
+  await expect.poll(() => output(page)).toEqual([false, false]);
+
+  // Re-arm before Redo -> Redo must disarm
+  await armOutput();
+  await redo(page).click();
+  await expect.poll(() => output(page)).toEqual([false, false]);
+});
+
+test('Help refuses tool launchers while a patch draft is open, preserves the draft, and succeeds after closing the editor', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe');
+  const editor = await openEditor(page);
+  const firstFixture = editor.getByRole('group', { name: 'Fixtures', exact: true }).getByRole('button').first();
+  await firstFixture.click();
+  await button(editor, 'U16').click();
+  await button(editor, 'Stage placement').click();
+  await expect(button(editor, 'Apply patch')).toBeEnabled();
+
+  // Mount Help while the patch draft is active and verify its launch guard refuses switching tools
+  await page.evaluate(() => document.querySelector('[data-help-trigger]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  const helpDialog = page.locator('.help-modal');
+  await expect(helpDialog).toBeAttached();
+  const stageLauncher = helpDialog.locator('.help-journey-card', { hasText: 'Build your rig' })
+    .getByRole('button', { name: 'Open Stage Designer' });
+  await expect(stageLauncher).toBeDisabled();
+  await expect(stageLauncher).toHaveAttribute('title', 'Close the Graphical Patch Editor before jumping to another tool.');
+
+  // Draft stays intact while Help is dismissed and editor closed
+  await page.evaluate(() => document.querySelector('.help-close-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await expect(helpDialog).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(button(editor, 'Apply patch')).toBeEnabled();
+  await button(editor, 'Cancel').click();
+  await expect(editor).toBeHidden();
+
+  // After closing the patch editor, Help launches Stage Designer cleanly
+  await page.locator('.transport-tools').getByRole('button', { name: 'Help and tutorial' }).click();
+  await expect(helpDialog).toBeVisible();
+  await stageLauncher.click();
+  await expect(helpDialog).toBeHidden({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({ timeout: 15_000 });
 });

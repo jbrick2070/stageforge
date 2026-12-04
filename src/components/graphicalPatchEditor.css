@@ -19,6 +19,26 @@
 
 .patch-editor::backdrop { background: #06080dbb; }
 .patch-editor header, .patch-editor footer { padding: .75rem 1rem; background: #1c222e; }
+.patch-editor header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  border-bottom: 1px solid #303a4c;
+}
+.patch-editor button.patch-stop-dmx {
+  background: #be123c;
+  border-color: #fb7185;
+  color: #ffffff;
+  font-weight: 800;
+  min-height: 36px;
+  cursor: pointer;
+}
+.patch-editor button.patch-stop-dmx:hover { background: #e11d48; }
 .patch-editor h2 { font-size: 1.125rem; font-weight: 700; }
 .patch-editor-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, .65fr); gap: 1rem; padding: .75rem 1rem; }
 .patch-editor section { min-width: 0; }

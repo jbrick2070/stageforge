@@ -75,6 +75,9 @@ interface RigBuilderDrawerProps {
   onChangeStage: (next?: NativeStage) => void;
   onDesignStage: () => void;
   patchEditorOpen: boolean;
+  outputLive?: boolean;
+  outputArmed?: boolean;
+  onStopOutput?: () => void;
   onOpenPatchEditor: () => void;
   onClosePatchEditor: () => void;
   onApplyPatch: (base: RigConfig, next: RigConfig) => boolean;
@@ -258,6 +261,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   onChangeStage,
   onDesignStage,
   patchEditorOpen,
+  outputLive,
+  outputArmed,
+  onStopOutput,
   onOpenPatchEditor,
   onClosePatchEditor,
   onApplyPatch,
@@ -268,11 +274,12 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   const closeRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    // The patch dialog owns the modal layer even if the builder switches to its phone sheet.
+    if (!dialog || patchEditorOpen) return;
     dialog.showModal();
     closeRef.current?.focus();
     return () => dialog.close();
-  }, [phone, open]);
+  }, [phone, open, patchEditorOpen]);
   const importRef = useRef<HTMLInputElement>(null);
   const importRequest = useRef(0);
   const gesture = useRef<{ input: HTMLInputElement; id: symbol; pointerId?: number } | null>(null);
@@ -1183,16 +1190,21 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
           </div>
         </div>
       </div>
-      {patchEditorOpen && <GraphicalPatchEditor rig={rig} legacyUuids={legacyFixtureUuids}
-        onApply={onApplyPatch} onClose={onClosePatchEditor} />}
     </aside>
   );
-  return phone ? (
-    <dialog ref={dialogRef} className="rig-builder-sheet" aria-label="Rig Builder"
-      onCancel={event => { event.preventDefault(); close(); }}>
-      {panel}
-    </dialog>
-  ) : panel;
+  return (
+    <>
+      {phone ? (
+        <dialog ref={dialogRef} className="rig-builder-sheet" aria-label="Rig Builder"
+          onCancel={event => { event.preventDefault(); close(); }}>
+          {panel}
+        </dialog>
+      ) : panel}
+      {patchEditorOpen && <GraphicalPatchEditor rig={rig} legacyUuids={legacyFixtureUuids}
+        outputLive={outputLive} outputArmed={outputArmed} onStopOutput={onStopOutput}
+        onApply={onApplyPatch} onClose={onClosePatchEditor} />}
+    </>
+  );
 };
 
 const ToggleChip: React.FC<{ label: string; active: boolean; disabled?: boolean; title?: string; onClick: () => void }> = ({

@@ -167,6 +167,27 @@ const ShowControlDrawer = deferredComponent(() => import('./components/ShowContr
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
+const LdiVegasSplash = deferredComponent(() => import('./components/LdiVegasSplash').then((m) => m.LdiVegasSplash));
+const LDI_SPLASH_DISMISSED_KEY = 'stageforge.ldiSplashDismissed.v1';
+
+function shouldOpenLdiSplashOnBoot(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('ldi')) return !isViewerUrlSearch(window.location.search);
+  if (
+    params.has('probe')
+    || isViewerUrlSearch(window.location.search)
+    || Boolean(window.stageforgeDesktop)
+    || Boolean(typeof navigator !== 'undefined' && navigator.webdriver)
+  ) {
+    return false;
+  }
+  try {
+    return window.sessionStorage.getItem(LDI_SPLASH_DISMISSED_KEY) !== '1';
+  } catch {
+    return true;
+  }
+}
 import { createLiveStore } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
@@ -852,6 +873,7 @@ export const App: React.FC = () => {
   const [costModalRetry, setCostModalRetry] = useState(0);
   const [showFilesFocusAction, setShowFilesFocusAction] = useState<'open' | undefined>(undefined);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [ldiSplashOpen, setLdiSplashOpen] = useState<boolean>(shouldOpenLdiSplashOnBoot);
   const helpOpenRef = useRef(false);
   helpOpenRef.current = helpOpen;
   const helpTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -4024,6 +4046,7 @@ export const App: React.FC = () => {
       setShowFilesFocusAction(undefined);
       helpLaunchEpochRef.current += 1;
       setHelpOpen(false);
+      setLdiSplashOpen(false);
       setPreflightOpen(false);
       setMeasureOptions(DEFAULT_MEASURE_OVERLAY_OPTIONS);
       setFilesOpen(false);
@@ -4876,7 +4899,7 @@ export const App: React.FC = () => {
   useEffect(() => { apcRearm.current(); }, [activeCueId, showControl.clockMode, timeline.mode]);
 
   const controller = useShowGamepad({
-    enabled: capabilities.controllers && !apcModalRef.current && !helpOpen && timeline.mode !== 'playing',
+    enabled: capabilities.controllers && !apcModalRef.current && !helpOpen && !ldiSplashOpen && timeline.mode !== 'playing',
     command: action => {
       if (!capabilitiesRef.current.controllers) return;
       switch (action) {
@@ -4933,8 +4956,8 @@ export const App: React.FC = () => {
 
   const demoOpeningBlack = showState.autoDirector && audioDiscrete.openingBlack;
   useEffect(() => {
-    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen)) clearAllBumps();
-  }, [cinemaMode, designerRig, costModalOpen, helpOpen, viewerMode, clearAllBumps]);
+    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen || ldiSplashOpen)) clearAllBumps();
+  }, [cinemaMode, designerRig, costModalOpen, helpOpen, ldiSplashOpen, viewerMode, clearAllBumps]);
   // Every cue the take fires; the console draws them all as scrubber markers.
   const takeCues = useMemo(() => (timeline.timeline?.events ?? [])
     .filter((e): e is TimelineEvent & { cueId: string } => typeof e.cueId === 'string')
@@ -5510,6 +5533,24 @@ export const App: React.FC = () => {
     phone,
   };
 
+  const stopOrDisarmPhysicalOutput = () => {
+    clearAllBumps();
+    if (liveDmxRef.current.isLive) {
+      void liveDmxRef.current.disable();
+    } else {
+      liveDmxRef.current.disarm();
+    }
+  };
+
+  const dismissLdiSplash = () => {
+    setLdiSplashOpen(false);
+    try {
+      window.sessionStorage.setItem(LDI_SPLASH_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  };
+
   const dismissHelp = () => {
     helpLaunchEpochRef.current += 1;
     setHelpOpen(false);
@@ -5530,6 +5571,7 @@ export const App: React.FC = () => {
     }
     helpTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : null);
     helpLaunchEpochRef.current += 1;
+    setLdiSplashOpen(false);
     setHelpOpen(true);
   };
 
@@ -5560,6 +5602,7 @@ export const App: React.FC = () => {
     if (target === 'playDemo') {
       helpLaunchEpochRef.current += 1;
       setHelpOpen(false);
+      setLdiSplashOpen(false);
       void startDemoTrack(false, true);
       requestAnimationFrame(() => {
         document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
@@ -5598,6 +5641,7 @@ export const App: React.FC = () => {
 
       helpLaunchEpochRef.current += 1;
       setHelpOpen(false);
+      setLdiSplashOpen(false);
 
       if (target === 'enterCinema') {
         setCinemaMode(true);
@@ -5720,6 +5764,7 @@ export const App: React.FC = () => {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
         }
+        setLdiSplashOpen(false);
         if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
         setPreflightOpen(true);
@@ -5735,6 +5780,7 @@ export const App: React.FC = () => {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
         }
+        setLdiSplashOpen(false);
         if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
         setDmxDrawerOpen(true);
@@ -6175,6 +6221,9 @@ export const App: React.FC = () => {
             } : undefined}
             onNotify={showToast}
             patchEditorOpen={patchEditorOpen}
+            outputLive={liveDmx.isLive || Boolean(liveDmx.desktopStatus?.enabled)}
+            outputArmed={liveDmx.armed}
+            onStopOutput={stopOrDisarmPhysicalOutput}
             onOpenPatchEditor={() => setRigDrawer('patch')}
             onClosePatchEditor={() => setRigDrawer('rig')}
             onApplyPatch={(base, next) => {
@@ -6345,15 +6394,46 @@ export const App: React.FC = () => {
           <HelpTutorialModal
             context={helpContext}
             onLaunch={handleHelpLaunch}
-            onStopOutput={() => {
-              clearAllBumps();
-              if (liveDmxRef.current.isLive) {
-                void liveDmxRef.current.disable();
-              } else {
-                liveDmxRef.current.disarm();
-              }
+            onStopOutput={stopOrDisarmPhysicalOutput}
+            onOpenVegasBoard={() => {
+              helpLaunchEpochRef.current += 1;
+              setHelpOpen(false);
+              setLdiSplashOpen(true);
             }}
             onDismiss={dismissHelp}
+          />
+        </ErrorBoundary>
+      )}
+      {ldiSplashOpen && !helpOpen && !helpOutputActive && !viewerMode && (
+        <ErrorBoundary
+          label="LDI Vegas Sprint Board"
+          onReset={dismissLdiSplash}
+          {...recoveryExports}
+        >
+          <LdiVegasSplash
+            fixtureCount={counts.fixtures}
+            laserCount={counts.lasers}
+            canPlayDemo={helpDemoEligible}
+            onPlayDemo={() => {
+              dismissLdiSplash();
+              if (helpDemoEligible) {
+                void startDemoTrack(false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onOpenHelp={() => {
+              dismissLdiSplash();
+              helpLaunchEpochRef.current += 1;
+              setHelpOpen(true);
+            }}
+            onEnterStage={() => {
+              dismissLdiSplash();
+              requestAnimationFrame(() => {
+                document.querySelector<HTMLElement>('[data-help-play="true"], [data-help-trigger]')?.focus();
+              });
+            }}
           />
         </ErrorBoundary>
       )}

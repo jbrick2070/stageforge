@@ -508,6 +508,10 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .transport-brand h1 { font: 700 19px/1.08 'Space Grotesk', system-ui, sans-serif; color: #f6f7f8; letter-spacing: -.9px; }
 .transport-brand h1 span { font-size: 12px; vertical-align: top; color: var(--mint); letter-spacing: -.3px; }
 .transport-brand p { margin-top: 3px; color: var(--muted); font: 500 9px/1.2 'JetBrains Mono', monospace; white-space: nowrap; }
+.transport-res-indicator { color: #8ecae6; }
+@media (max-width: 1020px) {
+  .transport-res-indicator { display: none; }
+}
 .transport-brand i { font-style: normal; color: #676e77; }
 .transport-playback, .transport-tools, .cinema-tools { gap: 5px; }
 .transport-btn, .camera-select {
@@ -1224,7 +1228,8 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .plot-page .plot-svg {
     display: block;
   }
-  .help-modal-backdrop {
+  .help-modal-backdrop,
+  .ldi-splash-backdrop {
     display: none !important;
   }
 }
@@ -1928,5 +1933,452 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   }
   .help-footer-progress {
     font-size: 11px;
+  }
+}
+
+/* Help Header Actions & LDI Vegas Reopen Pill */
+.help-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.help-vegas-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  background: linear-gradient(180deg, rgba(66, 38, 12, 0.92), rgba(40, 20, 10, 0.92));
+  color: #fef3c7;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.help-vegas-btn:hover {
+  border-color: #fde68a;
+  background: linear-gradient(180deg, rgba(92, 52, 16, 0.96), rgba(56, 28, 12, 0.96));
+  color: #ffffff;
+}
+@media (max-width: 759px) {
+  .help-vegas-btn {
+    min-height: 44px;
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 480px) {
+  .help-modal-header {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .help-modal-header-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* Las Vegas LDI Vibe-Coding Contest · Virtual Sprint Board Splash */
+.ldi-splash-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 47; /* Below Help (48) and live DMX Blackout & Stop badge (50) */
+  display: grid;
+  place-items: center;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: rgba(4, 6, 12, 0.86);
+  backdrop-filter: blur(8px);
+}
+.ldi-splash-modal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(1160px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(251, 191, 36, 0.68);
+  background: #070b14;
+  color: #f8fafc;
+  box-shadow:
+    0 28px 80px rgba(0, 0, 0, 0.8),
+    0 0 48px rgba(251, 191, 36, 0.22),
+    inset 0 0 0 1px rgba(56, 189, 248, 0.28);
+  font-family: Inter, system-ui, sans-serif;
+}
+.ldi-splash-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 44%;
+  opacity: 0.94;
+  filter: saturate(1.18) brightness(1.06);
+  pointer-events: none;
+}
+.ldi-splash-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 64% 62% at 50% 48%, rgba(5, 10, 20, 0.72) 0%, rgba(5, 9, 18, 0.34) 68%, rgba(4, 7, 14, 0.56) 100%),
+    linear-gradient(180deg, rgba(6, 9, 18, 0.42) 0%, rgba(6, 11, 22, 0.16) 44%, rgba(5, 8, 16, 0.78) 100%);
+  pointer-events: none;
+}
+.ldi-splash-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 40px 20px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.ldi-splash-content > * {
+  flex: none;
+}
+.ldi-splash-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ldi-vegas-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ldi-vegas-sign {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.8);
+  background: linear-gradient(90deg, rgba(120, 53, 15, 0.88), rgba(157, 23, 77, 0.82));
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 10px rgba(251, 191, 36, 0.65);
+}
+.ldi-live-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  background: rgba(6, 42, 34, 0.88);
+  color: #a7f3d0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+.ldi-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 10px #34d399;
+  animation: ldiLivePulse 1.8s ease-in-out infinite;
+}
+.ldi-skip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(15, 23, 38, 0.86);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ldi-skip-btn:hover {
+  border-color: #94a3b8;
+  background: rgba(30, 41, 59, 0.94);
+  color: #ffffff;
+}
+
+.ldi-bigscreen-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 15px 18px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(6, 11, 22, 0.76);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), inset 0 0 32px rgba(56, 189, 248, 0.12);
+}
+.ldi-marquee-head {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.ldi-kicker {
+  margin: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #7dd3fc;
+}
+.ldi-marquee-head h2 {
+  margin: 0;
+  font-family: 'Space Grotesk', Inter, system-ui, sans-serif;
+  font-size: clamp(24px, 3.6vw, 36px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1.05;
+  color: #ffffff;
+  text-shadow: 0 0 24px rgba(56, 189, 248, 0.45);
+}
+.ldi-marquee-head h2 span {
+  color: #99edd8;
+}
+.ldi-manifesto {
+  margin: 4px 0 0;
+  max-width: 760px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: #dbeafe;
+}
+.ldi-manifesto em {
+  color: #fde68a;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.ldi-board-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ldi-board-col {
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(11, 18, 32, 0.88);
+}
+.ldi-board-col.is-shipped {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.ldi-board-col.is-next {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+.ldi-board-col h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+.ldi-board-col.is-shipped h3 { color: #6ee7b7; }
+.ldi-board-col.is-next h3 { color: #fcd34d; }
+.ldi-board-col ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ldi-board-col li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #e2e8f0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.ldi-board-col li.is-hot {
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #ecfdf5;
+}
+.ldi-card-id {
+  flex: none;
+  min-width: 44px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #133c32;
+  border: 1px solid #34d399;
+  color: #a7f3d0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 800;
+}
+.ldi-card-id.is-next {
+  background: #3a260b;
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+.ldi-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ldi-card-status {
+  flex: none;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.ldi-telemetry-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+.ldi-telemetry-strip strong {
+  color: #e0f2fe;
+}
+
+.ldi-splash-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ldi-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 9px 18px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 120ms ease, background 140ms ease, border-color 140ms ease;
+}
+.ldi-btn.is-vegas-primary {
+  background: linear-gradient(180deg, #a7f3d0 0%, #6ee7b7 100%);
+  border-color: #a7f3d0;
+  color: #05231b;
+  box-shadow: 0 0 24px rgba(110, 231, 183, 0.35);
+}
+.ldi-btn.is-vegas-primary:hover {
+  background: linear-gradient(180deg, #d1fae5 0%, #99edd8 100%);
+  transform: translateY(-1px);
+}
+.ldi-btn.is-secondary {
+  background: rgba(15, 25, 42, 0.9);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+}
+.ldi-btn.is-secondary:hover {
+  background: rgba(34, 46, 68, 0.95);
+  border-color: #fde68a;
+  color: #ffffff;
+}
+.ldi-btn.is-guide {
+  background: rgba(14, 34, 48, 0.9);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+}
+.ldi-btn.is-guide:hover {
+  background: rgba(20, 48, 68, 0.95);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+.ldi-splash-modal :focus-visible {
+  outline: 2px solid #fde68a;
+  outline-offset: 2px;
+}
+
+@keyframes ldiLivePulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ldi-live-dot,
+  .ldi-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (max-width: 759px) {
+  .ldi-splash-backdrop {
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  }
+  .ldi-splash-modal {
+    width: calc(100vw - 12px);
+    max-height: calc(100dvh - 12px);
+  }
+  .ldi-splash-content {
+    padding: 10px 10px 12px;
+    gap: 8px;
+  }
+  .ldi-vegas-sign {
+    font-size: 9.5px;
+    padding: 3px 9px;
+  }
+  .ldi-skip-btn {
+    min-height: 44px;
+  }
+  .ldi-bigscreen-frame {
+    padding: 12px;
+    gap: 10px;
+  }
+  .ldi-manifesto {
+    font-size: 12px;
+  }
+  .ldi-board-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .ldi-splash-actions {
+    position: sticky;
+    bottom: -12px;
+    margin: 0 -10px -12px;
+    padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, rgba(7, 11, 20, 0.86), rgba(7, 11, 20, 0.98));
+    border-top: 1px solid rgba(56, 189, 248, 0.3);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .ldi-btn {
+    width: 100%;
+    min-height: 40px;
+    padding: 7px 14px;
+    font-size: 12.5px;
   }
 }

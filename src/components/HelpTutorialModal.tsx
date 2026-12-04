@@ -50,6 +50,7 @@ export interface HelpTutorialModalProps {
   context: HelpLiveContext;
   onLaunch: (target: HelpLaunchTarget) => Promise<HelpLaunchResult> | HelpLaunchResult;
   onStopOutput?: () => void;
+  onOpenVegasBoard?: () => void;
   onDismiss: () => void;
 }
 
@@ -813,7 +814,7 @@ const REFERENCE_WORKFLOW_JUMPS: Array<{ id: HelpChapterId; label: string }> = [
   { id: 'play', label: '4. Play!' },
 ];
 
-export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ context, onLaunch, onStopOutput, onDismiss }) => {
+export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ context, onLaunch, onStopOutput, onOpenVegasBoard, onDismiss }) => {
   const [chapterId, setChapterId] = useState<HelpChapterId>('start');
   const [motionPaused, setMotionPaused] = useState(false);
   const [launchingTarget, setLaunchingTarget] = useState<HelpLaunchTarget | null>(null);
@@ -954,16 +955,28 @@ export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ context, o
               </p>
             </div>
           </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className="help-close-btn"
-            aria-label="Close help"
-            onClick={onDismiss}
-          >
-            <X size={16} aria-hidden="true" />
-            <span>Close</span>
-          </button>
+          <div className="help-modal-header-actions">
+            {onOpenVegasBoard && !context.outputActive && (
+              <button
+                type="button"
+                className="help-vegas-btn"
+                onClick={onOpenVegasBoard}
+              >
+                <Sparkles size={14} aria-hidden="true" />
+                <span>LDI Vegas Board</span>
+              </button>
+            )}
+            <button
+              ref={closeBtnRef}
+              type="button"
+              className="help-close-btn"
+              aria-label="Close help"
+              onClick={onDismiss}
+            >
+              <X size={16} aria-hidden="true" />
+              <span>Close</span>
+            </button>
+          </div>
         </header>
 
         <div className="help-modal-layout">

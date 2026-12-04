@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
 import type { DetailedHumanDisplay } from '../engine/detailedHumans';
 import type { AaMode, BloomMode, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
+import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 
 export interface DisplaySettingsPopoverProps {
   settings: RenderSettings;
@@ -38,6 +39,7 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const viewportRes = useViewportResolution();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const fullRateCheckboxRef = useRef<HTMLInputElement>(null);
@@ -126,6 +128,16 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5 mb-2">
             <strong className="text-xs font-mono-tech text-zinc-100">Display &amp; safety</strong>
             <span className="text-[10px] font-mono-tech text-zinc-400">Device only</span>
+          </div>
+
+          <div
+            data-testid="display-resolution-readout"
+            className="mb-2 flex items-center justify-between gap-2 rounded border border-white/10 bg-black/40 px-2 py-1 font-mono-tech text-[10px] text-zinc-300"
+          >
+            <span className="text-zinc-400">UI resolution</span>
+            <span className="text-cyan-200">
+              {viewportRes.width}×{viewportRes.height} · {viewportRes.renderWidth}×{viewportRes.renderHeight} ({formatDprLabel(viewportRes.dpr)})
+            </span>
           </div>
 
           <div className="space-y-2 text-[11px]">

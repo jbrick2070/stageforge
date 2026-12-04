@@ -8,6 +8,7 @@ import { useLive, type LiveStore } from '../state/liveTelemetry';
 import type { BeatGridStatus, LiveBpmStatus } from '../audio/tempoEngine';
 import type { ClockMode } from '../showControl/clockOwner';
 import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './DisplaySettingsPopover';
+import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 
 // Popovers share the toolbar's bottom edge, even when its buttons wrap.
 export function fitTransportPopovers(header: HTMLElement | null) {
@@ -122,6 +123,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
+  const viewportRes = useViewportResolution();
   const linkedMusic = getLinkedMusic();
   const trackDuration = getTrackDuration();
   const safeTrackDuration = Number.isFinite(trackDuration) && trackDuration > 0 ? trackDuration : 0;
@@ -216,7 +218,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div>
           <h1>Stageforge <span>3D</span></h1>
           <p>{blackout ? 'Master blackout' : openingNotice ??
-            <>{fixtureCount} fixtures <i>·</i> {laserCount} lasers <i>·</i> {fps} fps</>}</p>
+            <>{fixtureCount} fixtures <i>·</i> {laserCount} lasers <i>·</i> {fps} fps<span className="transport-res-indicator" data-testid="ui-resolution-indicator" title={`UI viewport ${viewportRes.width}×${viewportRes.height} CSS px (${viewportRes.renderWidth}×${viewportRes.renderHeight} physical px @ ${formatDprLabel(viewportRes.dpr)})`}> <i>·</i> {viewportRes.width}×{viewportRes.height}{viewportRes.dpr !== 1 ? ` @${formatDprLabel(viewportRes.dpr)}` : ''}</span></>}</p>
         </div>
       </div>
       <div className="transport-playback">

@@ -9,16 +9,21 @@ import './graphicalPatchEditor.css';
 interface Props {
   rig: RigConfig;
   legacyUuids?: Readonly<Record<string, string>>;
+  outputLive?: boolean;
+  outputArmed?: boolean;
+  onStopOutput?: () => void;
   onApply: (base: RigConfig, next: RigConfig) => boolean;
   onClose: () => void;
 }
 
 const slots = Array.from({ length: 512 }, (_, i) => i + 1);
 const columns = 16;
+const scrollEdge = 40;
+const maxScrollPixelsPerMs = 0.96;
 const rangeLabel = (universe: LogicalDmxUniverse, start: number, width: number) =>
   formatDmxLabel(universe, start) + (width > 1 ? '–' + String(start + width - 1).padStart(3, '0') : '');
 
-export function GraphicalPatchEditor({ rig, legacyUuids, onApply, onClose }: Props) {
+export function GraphicalPatchEditor({ rig, legacyUuids, outputLive = false, outputArmed = false, onStopOutput, onApply, onClose }: Props) {
   const [base] = useState(rig);
   const patch = useMemo(() => buildDmxPatch(base), [base]);
   const fixtures = useMemo(() => patch.rows.flatMap(row => row.units.map(unit => ({
@@ -27,10 +32,18 @@ export function GraphicalPatchEditor({ rig, legacyUuids, onApply, onClose }: Pro
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLElement>(null);
+  const footer = useRef<HTMLElement>(null);
+  const scrollFrame = useRef<number | undefined>(undefined);
+  const scrollCarry = useRef(0);
   useLayoutEffect(() => {
     const node = dialog.current;
     node?.showModal();
-    return () => node?.close();
+    return () => {
+      if (scrollFrame.current !== undefined) cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = undefined;
+      node?.close();
+    };
   }, []);
 
   const [universe, setUniverse] = useState<LogicalDmxUniverse>(1);
@@ -42,7 +55,8 @@ export function GraphicalPatchEditor({ rig, legacyUuids, onApply, onClose }: Pro
   const [placementStart, setPlacementStart] = useState<string>();
   const [message, setMessage] = useState('');
   const drag = useRef<{
-    pointer: number; key: string; from: PatchAddress; universe: LogicalDmxUniverse; hover?: PatchAddress; moved: boolean;
+    pointer: number; key: string; from: PatchAddress; universe: LogicalDmxUniverse; moved: boolean;
+    position?: { x: number; y: number };
   } | null>(null);
   const active = fixtures.find(fixture => fixture.key === selected);
   const address = active && (draft.get(active.key) ?? active.unit);
@@ -125,35 +139,99 @@ export function GraphicalPatchEditor({ rig, legacyUuids, onApply, onClose }: Pro
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
+  function slotUnder(element: Element | null) {
+    const slot = element?.closest<HTMLElement>('[data-slot]');
+    return slot && grid.current?.contains(slot) ? Number(slot.dataset.slot) : undefined;
+  }
+
+  function previewDragSlot(current: NonNullable<typeof drag.current>, element: Element | null) {
+    const start = slotUnder(element);
+    current.moved ||= start !== undefined && (start !== current.from.start || current.universe !== current.from.universe);
+    if (start !== undefined && current.moved) point({ universe: current.universe, start });
+    else setPlacementStart(undefined);
+  }
+
+  function refreshDragPreview() {
+    const current = drag.current;
+    if (current?.position) {
+      previewDragSlot(current, document.elementFromPoint(current.position.x, current.position.y));
+    }
+  }
+
+  function scrollDuringDrag(now: number, previousFrame?: number) {
+    scrollFrame.current = undefined;
+    const node = dialog.current;
+    const position = drag.current?.position;
+    if (!node || !position) {
+      scrollCarry.current = 0;
+      return;
+    }
+    const bounds = node.getBoundingClientRect();
+    const top = Math.max(bounds.top, header.current?.getBoundingClientRect().bottom ?? bounds.top);
+    const bottom = Math.min(bounds.bottom, footer.current?.getBoundingClientRect().top ?? bounds.bottom);
+    const { x, y } = position;
+    if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) {
+      scrollCarry.current = 0;
+      return;
+    }
+    const pressure = Math.max(0, y - (bottom - scrollEdge)) - Math.max(0, top + scrollEdge - y);
+    if (!pressure) {
+      scrollCarry.current = 0;
+      return;
+    }
+    const dir = Math.sign(pressure);
+    if (scrollCarry.current !== 0 && Math.sign(scrollCarry.current) !== dir) scrollCarry.current = 0;
+    const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+    if ((dir < 0 && node.scrollTop <= 0) || (dir > 0 && node.scrollTop >= maxScroll)) {
+      scrollCarry.current = 0;
+      return;
+    }
+    // Keep scroll speed frame-rate-independent when preview frames are slow or high-refresh. Cap after a long stall.
+    const elapsed = previousFrame === undefined ? 1000 / 60 : Math.min(now - previousFrame, 100);
+    const speed = maxScrollPixelsPerMs * Math.min(1, Math.abs(pressure) / scrollEdge);
+    const delta = dir * elapsed * speed + scrollCarry.current;
+    const step = Math.trunc(delta);
+    scrollCarry.current = delta - step;
+    if (step !== 0) node.scrollTop += step;
+    if ((dir < 0 && node.scrollTop > 0) || (dir > 0 && node.scrollTop < maxScroll)) {
+      scrollFrame.current = requestAnimationFrame(nextFrame => scrollDuringDrag(nextFrame, now));
+    }
+  }
+
   function moveDrag(event: PointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (!current || current.pointer !== event.pointerId) return;
+    current.position = { x: event.clientX, y: event.clientY };
     const element = document.elementFromPoint(event.clientX, event.clientY);
     const tab = Number(element?.closest<HTMLElement>('[data-patch-universe]')?.dataset.patchUniverse);
-    const start = Number(element?.closest<HTMLElement>('[data-slot]')?.dataset.slot);
-    if (isLogicalDmxUniverse(tab)) {
+    if (isLogicalDmxUniverse(tab) && dialog.current?.contains(element)) {
       current.universe = tab;
       setUniverse(tab);
       setPlacementStart(undefined);
-      current.hover = undefined;
       current.moved ||= tab !== current.from.universe;
-    } else if (start) {
-      current.moved ||= start !== current.from.start || current.universe !== current.from.universe;
-      if (current.moved) {
-        current.hover = { universe: current.universe, start };
-        point(current.hover);
-      }
-    } else {
-      current.hover = undefined;
-      setPlacementStart(undefined);
+    } else previewDragSlot(current, element);
+    if (scrollFrame.current === undefined) {
+      scrollFrame.current = requestAnimationFrame(now => scrollDuringDrag(now));
     }
+  }
+
+  function cancelDrag(pointer: number) {
+    if (drag.current?.pointer !== pointer) return;
+    drag.current = null;
+    if (scrollFrame.current !== undefined) cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = undefined;
+    scrollCarry.current = 0;
+    setPlacementStart(undefined);
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (!current || current.pointer !== event.pointerId) return;
-    drag.current = null;
-    if (current.hover) stage(current.key, current.hover);
+    const start = slotUnder(document.elementFromPoint(event.clientX, event.clientY));
+    cancelDrag(event.pointerId);
+    if (start !== undefined && (current.moved || start !== current.from.start || current.universe !== current.from.universe)) {
+      stage(current.key, { universe: current.universe, start });
+    }
   }
 
   function allocate() {
@@ -185,9 +263,16 @@ export function GraphicalPatchEditor({ rig, legacyUuids, onApply, onClose }: Pro
   const issueCount = [...issues.values()].filter(item => item.conflict || item.overflow || item.unsupportedUniverse).length;
 
   return (
-    <dialog ref={dialog} className="patch-editor" aria-labelledby={titleId}
+    <dialog ref={dialog} className="patch-editor" aria-labelledby={titleId} onScroll={refreshDragPreview}
       onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
-      <header><h2 id={titleId}>Graphical patch editor</h2></header>
+      <header ref={header}>
+        <h2 id={titleId}>Graphical patch editor</h2>
+        {(outputLive || outputArmed) && onStopOutput && (
+          <button type="button" className="patch-stop-dmx" onClick={onStopOutput}>
+            {outputLive ? 'Blackout & stop' : 'Disarm output'}
+          </button>
+        )}
+      </header>
       <div className="patch-editor-body">
         <section aria-label="Universe occupancy">
           <div className="patch-universes" role="group" aria-label="View universe">
@@ -199,11 +284,11 @@ export function GraphicalPatchEditor({ rig, legacyUuids, onApply, onClose }: Pro
               }}>U{u}</button>
             ))}
           </div>
-          <p id={titleId + '-instructions'}>Drag a fixture to a start slot. Hover over a universe button while dragging to switch. Use arrows to preview a slot and Enter to stage it.</p>
+          <p id={titleId + '-instructions'}>Drag a fixture to a start slot. Hold near the top or bottom edge to scroll, or over a universe button to switch. Use arrows to preview a slot and Enter to stage it.</p>
           <div className="patch-grid" ref={grid} role="group" aria-label={`U${universe} slots`}
             aria-describedby={titleId + '-instructions'} onPointerMove={moveDrag} onPointerUp={endDrag}
-            onPointerCancel={() => { drag.current = null; setPlacementStart(undefined); }}
-            onLostPointerCapture={() => { if (drag.current) { drag.current = null; setPlacementStart(undefined); } }}>
+            onPointerCancel={event => cancelDrag(event.pointerId)}
+            onLostPointerCapture={event => cancelDrag(event.pointerId)}>
             {slots.map(slot => {
               const owners = occupancy[slot];
               const preview = active && targetStart !== undefined && slot >= targetStart && slot < targetStart + active.unit.width;
@@ -283,7 +368,7 @@ export function GraphicalPatchEditor({ rig, legacyUuids, onApply, onClose }: Pro
           <button type="button" disabled={!batch.size} onClick={allocate}>First-fit selected fixtures</button>
         </section>
       </div>
-      <footer>
+      <footer ref={footer}>
         <p role="status">{stale ? 'The active rig changed. Reopen the patch editor to continue.'
           : error ?? (message || `${draft.size} fixture address changes staged.`)}</p>
         <button type="button" onClick={onClose}>Cancel</button>
