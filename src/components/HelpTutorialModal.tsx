@@ -1,25 +1,87 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowRight, BookOpen, ChevronLeft, ChevronRight, CircleHelp, Compass,
-  FileSpreadsheet, Gamepad2, Keyboard, Music2, Pause, Play, Radio, Sparkles, Wrench, X,
+  ArrowRight, BookOpen, ChevronLeft, ChevronRight, Compass,
+  FileSpreadsheet, FolderOpen, Gamepad2, Keyboard, Loader2, Music2,
+  Pause, Play, Radio, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, X,
 } from 'lucide-react';
+
+export type HelpChapterId = 'start' | 'rig' | 'show' | 'controls' | 'play' | 'reference';
+
+export type HelpLaunchTarget =
+  | 'stageDesigner'
+  | 'rigBuilder'
+  | 'showFiles'
+  | 'importMvr'
+  | 'audioSettings'
+  | 'cueList'
+  | 'openDesk'
+  | 'apcDesk'
+  | 'showControl'
+  | 'dmxMonitor'
+  | 'playDemo'
+  | 'enterCinema'
+  | 'preflight'
+  | 'paperwork';
+
+export interface HelpLaunchResult {
+  ok: boolean;
+  reason?: string;
+}
+
+export interface HelpLiveContext {
+  rigName: string;
+  fixtureCount: number;
+  laserCount: number;
+  cueCount: number;
+  audioPlaying: boolean;
+  cinemaMode: boolean;
+  apcAvailable: boolean;
+  desktopDmxAvailable: boolean;
+  demoEligible: boolean;
+  cueListAvailable: boolean;
+  outputActive: boolean;
+  outputLive: boolean;
+  outputArmed: boolean;
+  dmxMonitorVisible: boolean;
+  draftBlockingReason: string | null;
+}
+
+export interface HelpTutorialModalProps {
+  context: HelpLiveContext;
+  onLaunch: (target: HelpLaunchTarget) => Promise<HelpLaunchResult> | HelpLaunchResult;
+  onStopOutput?: () => void;
+  onDismiss: () => void;
+}
 
 interface TutorialStep {
   title: string;
   detail: string;
 }
 
+interface LauncherSpec {
+  target: HelpLaunchTarget;
+  label: string;
+  primary?: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+  icon: React.ReactNode;
+}
+
 interface TutorialChapter {
-  id: string;
+  id: HelpChapterId;
   shortTitle: string;
   title: string;
   tagline: string;
   icon: React.ReactNode;
   illustrationLabel: string;
+  getLaunchers?: (ctx: HelpLiveContext) => LauncherSpec[];
   renderIllustration: (opts: {
-    onJumpChapter: (index: number) => void;
+    context: HelpLiveContext;
     motionPaused: boolean;
     onToggleMotion: () => void;
+    onJumpChapter: (id: HelpChapterId) => void;
+    onTriggerLaunch: (target: HelpLaunchTarget) => void;
+    launchingTarget: HelpLaunchTarget | null;
   }) => React.ReactNode;
   steps: TutorialStep[];
   proTip: string;
@@ -34,715 +96,764 @@ function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
   );
 }
 
-interface OverviewNode {
-  label: string;
-  meta: string;
-  chapterIndex: number;
-  tone: 'cyan' | 'mint' | 'amber' | 'slate';
+function isLaunchBlocked(target: HelpLaunchTarget, ctx: HelpLiveContext): string | null {
+  if (ctx.outputActive) {
+    if (target === 'dmxMonitor' && ctx.dmxMonitorVisible) return null;
+    return 'Physical DMX output is active or arming — stop output above before switching tools.';
+  }
+  if (ctx.draftBlockingReason) {
+    return ctx.draftBlockingReason;
+  }
+  if (target === 'cueList' && !ctx.cueListAvailable) {
+    return 'Stop or pause take playback/recording before editing the cue list.';
+  }
+  if (target === 'apcDesk' && !ctx.apcAvailable) {
+    return 'The APC40 performance desk is available on recognized concert rigs.';
+  }
+  if (target === 'playDemo' && !ctx.demoEligible) {
+    return 'Play demo starts on an untouched idle Signal Tower session.';
+  }
+  return null;
 }
 
-const OVERVIEW_INPUTS: OverviewNode[] = [
-  { label: 'Audio & Beat Grid', meta: 'Demo · MP3 · Mic · Computer audio', chapterIndex: 3, tone: 'cyan' },
-  { label: 'APC40 · MIDI · Gamepad', meta: 'Resolume Video + stick orbit', chapterIndex: 4, tone: 'mint' },
-  { label: 'Art-Net & sACN RX', meta: 'Desktop UDP · Pinned / CID+HTP', chapterIndex: 5, tone: 'amber' },
-  { label: 'MVR · ILDA · Media', meta: 'Show JSON · .zip · .ild import', chapterIndex: 6, tone: 'slate' },
-];
+/* ---------- Animated 4-Step Workflow Hero (Chapter 1: Start Here) ---------- */
 
-const OVERVIEW_CORE: OverviewNode[] = [
-  { label: 'Cue Stack · Takes · Auto-LD', meta: 'GO · Store cue · Fades · Lasers · Motors', chapterIndex: 1, tone: 'cyan' },
-  { label: 'Stage Designer & Per-Unit', meta: 'Pose · Patch · Focus · Durable IDs', chapterIndex: 2, tone: 'mint' },
-  { label: 'Undo/Redo & Safety Barriers', meta: '≤3/s Flash Limiter · Output Interlock', chapterIndex: 1, tone: 'amber' },
-];
-
-const OVERVIEW_OUTPUTS: OverviewNode[] = [
-  { label: '3D Stage & LED Walls', meta: 'Volumetric beams · Lasers · Crowd', chapterIndex: 3, tone: 'mint' },
-  { label: 'MVR · DXF · Stage GLB', meta: 'Round-trip CAD & 3D export', chapterIndex: 6, tone: 'cyan' },
-  { label: 'Paperwork & Pre-Flight', meta: 'Plot · Loads · Power · CSV Book', chapterIndex: 6, tone: 'amber' },
-  { label: 'WebXR & Pitch Viewer', meta: 'VR walk-in · Open in viewer…', chapterIndex: 7, tone: 'slate' },
-];
-
-const SystemOverviewDiagram: React.FC<{
-  onJumpChapter: (index: number) => void;
+const WorkflowJourneyHero: React.FC<{
+  context: HelpLiveContext;
   motionPaused: boolean;
   onToggleMotion: () => void;
-}> = ({ onJumpChapter, motionPaused, onToggleMotion }) => (
-  <div className={`help-overview-diagram ${motionPaused ? 'is-paused' : ''}`}>
-    <div className="help-overview-bar">
-      <span className="help-overview-hint">
-        Interactive architecture map — select any capability card to jump to its chapter
-      </span>
-      <button
-        type="button"
-        className="help-motion-btn"
-        aria-pressed={motionPaused}
-        onClick={onToggleMotion}
-      >
-        {motionPaused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
-        <span>{motionPaused ? 'Play animation' : 'Pause animation'}</span>
-      </button>
-    </div>
+  onJumpChapter: (id: HelpChapterId) => void;
+  onTriggerLaunch: (target: HelpLaunchTarget) => void;
+  launchingTarget: HelpLaunchTarget | null;
+}> = ({ context, motionPaused, onToggleMotion, onJumpChapter, onTriggerLaunch, launchingTarget }) => {
+  const step2Target: HelpLaunchTarget = context.cueListAvailable ? 'cueList' : 'audioSettings';
+  const step2Label = context.cueListAvailable ? 'Open Cue List' : 'Open Audio';
 
-    <div className="help-overview-stage">
-      {/* Decorative animated signal-flow SVG layer behind the 3-column grid on desktop */}
-      <svg className="help-overview-wires" viewBox="0 0 640 272" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M196 48 C216 48, 214 78, 228 78" className="help-flow-line flow-cyan" />
-        <path d="M196 108 C214 108, 214 118, 228 118" className="help-flow-line flow-mint" />
-        <path d="M196 168 C214 168, 214 164, 228 164" className="help-flow-line flow-amber" />
-        <path d="M196 228 C216 228, 214 202, 228 202" className="help-flow-line flow-cyan" />
+  const step3Target: HelpLaunchTarget = context.apcAvailable
+    ? 'apcDesk'
+    : context.dmxMonitorVisible && context.outputActive
+      ? 'dmxMonitor'
+      : 'showControl';
+  const step3Label = context.apcAvailable
+    ? 'Open APC40 Desk'
+    : context.dmxMonitorVisible && context.outputActive
+      ? 'Focus DMX Monitor'
+      : 'Open Show Control';
 
-        <path d="M412 78 C426 78, 424 48, 444 48" className="help-flow-line flow-mint" />
-        <path d="M412 118 C426 118, 426 108, 444 108" className="help-flow-line flow-cyan" />
-        <path d="M412 164 C426 164, 426 168, 444 168" className="help-flow-line flow-amber" />
-        <path d="M412 202 C426 202, 424 228, 444 228" className="help-flow-line flow-mint" />
-      </svg>
+  const step4Target: HelpLaunchTarget = context.demoEligible
+    ? 'playDemo'
+    : context.cinemaMode
+      ? 'openDesk'
+      : 'enterCinema';
+  const step4Label = context.demoEligible
+    ? 'Play demo now'
+    : context.cinemaMode
+      ? 'Show Desk'
+      : 'Enter Cinema';
 
-      <div className="help-overview-grid">
-        {/* Column 1: Inputs */}
-        <section className="help-overview-col" aria-label="Inputs and live interfaces">
-          <div className="help-col-title is-cyan">Inputs &amp; Interfaces</div>
-          <div className="help-node-stack">
-            {OVERVIEW_INPUTS.map((node) => (
-              <button
-                key={node.label}
-                type="button"
-                className={`help-node-card tone-${node.tone}`}
-                onClick={() => onJumpChapter(node.chapterIndex)}
-              >
-                <span className={`help-node-dot dot-${node.tone}`} aria-hidden="true" />
-                <span className="help-node-text">
-                  <strong>{node.label}</strong>
-                  <small>{node.meta}</small>
-                </span>
-                <ArrowRight size={14} className="help-node-arrow" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </section>
+  const cards: Array<{
+    num: string;
+    chapterId: HelpChapterId;
+    title: string;
+    summary: string;
+    target: HelpLaunchTarget;
+    actionLabel: string;
+    tone: 'cyan' | 'violet' | 'amber' | 'mint';
+    scene: React.ReactNode;
+  }> = [
+    {
+      num: '1',
+      chapterId: 'rig',
+      title: 'Build your rig',
+      summary: 'Choose a venue or truss preset, hang moving heads, lasers & LED walls, and patch or focus individual units.',
+      target: 'stageDesigner',
+      actionLabel: 'Open Stage Designer',
+      tone: 'cyan',
+      scene: (
+        <svg viewBox="0 0 260 94" className="help-mini-svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="wj-rig-bg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#0b1829" />
+              <stop offset="100%" stopColor="#070d16" />
+            </linearGradient>
+          </defs>
+          <rect width="260" height="94" rx="8" fill="url(#wj-rig-bg)" />
+          {/* Blueprint floor grid */}
+          <path d="M18 82 L60 66 L200 66 L242 82 Z" fill="#0d2236" stroke="#1e4466" strokeWidth="1" />
+          <line x1="88" y1="66" x2="72" y2="82" stroke="#183652" strokeWidth="0.9" />
+          <line x1="130" y1="66" x2="130" y2="82" stroke="#183652" strokeWidth="0.9" />
+          <line x1="172" y1="66" x2="188" y2="82" stroke="#183652" strokeWidth="0.9" />
+          {/* Overhead truss animating cleanly into place */}
+          <g className="help-rig-truss">
+            <rect x="34" y="16" width="192" height="8" rx="2" fill="#16324d" stroke="#38bdf8" strokeWidth="1.2" />
+            <path d="M40 16 L48 24 M56 16 L64 24 M72 16 L80 24 M88 16 L96 24 M104 16 L112 24 M120 16 L128 24 M136 16 L144 24 M152 16 L160 24 M168 16 L176 24 M184 16 L192 24 M200 16 L208 24 M216 16 L224 24" stroke="#38bdf8" strokeWidth="0.7" opacity="0.55" />
+            {/* Hanging moving heads */}
+            <rect x="58" y="24" width="14" height="10" rx="2" fill="#0f2940" stroke="#7dd3fc" strokeWidth="1.1" />
+            <rect x="102" y="24" width="14" height="10" rx="2" fill="#0f2940" stroke="#7dd3fc" strokeWidth="1.1" />
+            <rect x="144" y="24" width="14" height="10" rx="2" fill="#0f2940" stroke="#99edd8" strokeWidth="1.3" />
+            <rect x="188" y="24" width="14" height="10" rx="2" fill="#0f2940" stroke="#7dd3fc" strokeWidth="1.1" />
+          </g>
+          {/* Focus reticle on selected unit */}
+          <line x1="151" y1="34" x2="130" y2="73" stroke="#99edd8" strokeWidth="1.3" strokeDasharray="3 3" className="help-flow-line" />
+          <g className="help-pulse-node">
+            <circle cx="130" cy="73" r="6" fill="rgba(153,237,216,0.16)" stroke="#99edd8" strokeWidth="1.2" />
+            <circle cx="130" cy="73" r="2" fill="#99edd8" />
+          </g>
+          {/* Patch badge */}
+          <rect x="168" y="42" width="66" height="16" rx="4" fill="#0c1c2e" stroke="#38bdf8" strokeWidth="0.9" />
+          <text x="201" y="53" fill="#bae6fd" fontSize="8" fontWeight="700" textAnchor="middle" fontFamily="monospace">U1.001 · MVR</text>
+        </svg>
+      ),
+    },
+    {
+      num: '2',
+      chapterId: 'show',
+      title: 'Build your show',
+      summary: 'Load music or live audio, paint lighting, laser & LED wall looks, store cues with fades & follows, or record takes.',
+      target: step2Target,
+      actionLabel: step2Label,
+      tone: 'violet',
+      scene: (
+        <svg viewBox="0 0 260 94" className="help-mini-svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="wj-show-bg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#120d26" />
+              <stop offset="100%" stopColor="#080b14" />
+            </linearGradient>
+            <linearGradient id="wj-beam-c" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.58" />
+              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="wj-beam-p" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#c084fc" stopOpacity="0.55" />
+              <stop offset="100%" stopColor="#c084fc" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <rect width="260" height="94" rx="8" fill="url(#wj-show-bg)" />
+          {/* LED backdrop */}
+          <rect x="66" y="14" width="128" height="44" rx="5" fill="#181234" stroke="#6366f1" strokeWidth="1" />
+          {/* Swaying rehearsal beams */}
+          <g className="help-beam-a">
+            <polygon points="82,14 38,68 72,68" fill="url(#wj-beam-c)" />
+            <polygon points="130,14 114,68 148,68" fill="url(#wj-beam-p)" />
+          </g>
+          <g className="help-beam-b">
+            <polygon points="178,14 188,68 224,68" fill="url(#wj-beam-c)" />
+          </g>
+          {/* Audio beat bars */}
+          <g transform="translate(86, 26)">
+            <rect x="0" y="12" width="7" height="14" rx="2" fill="#38bdf8" className="help-eq-1" />
+            <rect x="11" y="6" width="7" height="20" rx="2" fill="#818cf8" className="help-eq-2" />
+            <rect x="22" y="2" width="7" height="24" rx="2" fill="#c084fc" className="help-eq-3" />
+            <rect x="33" y="9" width="7" height="17" rx="2" fill="#f472b6" className="help-eq-1" />
+            <rect x="44" y="4" width="7" height="22" rx="2" fill="#38bdf8" className="help-eq-2" />
+            <rect x="55" y="10" width="7" height="16" rx="2" fill="#99edd8" className="help-eq-3" />
+            <rect x="66" y="7" width="7" height="19" rx="2" fill="#c084fc" className="help-eq-1" />
+            <rect x="77" y="13" width="7" height="13" rx="2" fill="#38bdf8" className="help-eq-2" />
+          </g>
+          {/* Cue strip + scanning playhead */}
+          <rect x="16" y="70" width="228" height="16" rx="4" fill="#0f1526" stroke="#334155" strokeWidth="0.9" />
+          <rect x="20" y="73" width="48" height="10" rx="2" fill="#1e3a5f" />
+          <text x="44" y="80.5" fill="#bae6fd" fontSize="7" fontWeight="700" textAnchor="middle" fontFamily="monospace">C1 OPEN</text>
+          <rect x="73" y="73" width="56" height="10" rx="2" fill="#3b1f5e" />
+          <text x="101" y="80.5" fill="#e9d5ff" fontSize="7" fontWeight="700" textAnchor="middle" fontFamily="monospace">C2 BUILD</text>
+          <rect x="134" y="73" width="52" height="10" rx="2" fill="#17453b" />
+          <text x="160" y="80.5" fill="#99edd8" fontSize="7" fontWeight="700" textAnchor="middle" fontFamily="monospace">C3 DROP</text>
+          <rect x="191" y="73" width="49" height="10" rx="2" fill="#422a13" />
+          <text x="215" y="80.5" fill="#fde68a" fontSize="7" fontWeight="700" textAnchor="middle" fontFamily="monospace">C4 FINALE</text>
+          <rect x="20" y="69" width="2.5" height="18" rx="1" fill="#f8fafc" className="help-playhead" />
+        </svg>
+      ),
+    },
+    {
+      num: '3',
+      chapterId: 'controls',
+      title: 'Configure your controls',
+      summary: 'Bind an APC40 mkII / Web MIDI (with Resolume Video), orbit with a gamepad, set Show Control sync, or preview Art-Net & sACN.',
+      target: step3Target,
+      actionLabel: step3Label,
+      tone: 'amber',
+      scene: (
+        <svg viewBox="0 0 260 94" className="help-mini-svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="wj-ctrl-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#1b1409" />
+              <stop offset="100%" stopColor="#090d16" />
+            </linearGradient>
+          </defs>
+          <rect width="260" height="94" rx="8" fill="url(#wj-ctrl-bg)" />
+          {/* Left: APC40 pad matrix + faders */}
+          <rect x="14" y="14" width="96" height="66" rx="6" fill="#111722" stroke="#f59e0b" strokeWidth="1" strokeOpacity="0.65" />
+          <g transform="translate(21, 21)">
+            <rect x="0" y="0" width="13" height="10" rx="2" fill="#38bdf8" />
+            <rect x="16" y="0" width="13" height="10" rx="2" fill="#99edd8" className="help-pulse-node" />
+            <rect x="32" y="0" width="13" height="10" rx="2" fill="#fbbf24" />
+            <rect x="48" y="0" width="13" height="10" rx="2" fill="#c084fc" />
+            <rect x="0" y="13" width="13" height="10" rx="2" fill="#1e293b" />
+            <rect x="16" y="13" width="13" height="10" rx="2" fill="#f43f5e" />
+            <rect x="32" y="13" width="13" height="10" rx="2" fill="#1e293b" />
+            <rect x="48" y="13" width="13" height="10" rx="2" fill="#38bdf8" />
+            {/* Faders */}
+            <rect x="4" y="30" width="3" height="22" rx="1.5" fill="#334155" />
+            <rect x="2" y="36" width="7" height="4" rx="1" fill="#99edd8" />
+            <rect x="20" y="30" width="3" height="22" rx="1.5" fill="#334155" />
+            <rect x="18" y="32" width="7" height="4" rx="1" fill="#38bdf8" />
+            <rect x="36" y="30" width="3" height="22" rx="1.5" fill="#334155" />
+            <rect x="34" y="40" width="7" height="4" rx="1" fill="#fbbf24" />
+            <rect x="52" y="30" width="3" height="22" rx="1.5" fill="#334155" />
+            <rect x="50" y="34" width="7" height="4" rx="1" fill="#c084fc" />
+            <text x="69" y="10" fill="#fde68a" fontSize="7" fontWeight="700" fontFamily="monospace">MIDI</text>
+            <text x="69" y="24" fill="#99edd8" fontSize="6.5" fontFamily="monospace">VID</text>
+            <text x="69" y="38" fill="#cbd5e1" fontSize="6.5" fontFamily="monospace">PAD</text>
+          </g>
+          {/* Animated routing cables */}
+          <path d="M110 30 C132 30, 132 30, 152 30" fill="none" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="5 4" className="help-flow-line" />
+          <path d="M110 48 C132 48, 132 48, 152 48" fill="none" stroke="#99edd8" strokeWidth="1.5" strokeDasharray="5 4" className="help-flow-line" />
+          <path d="M110 66 C132 66, 132 66, 152 66" fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="5 4" className="help-flow-line" />
+          {/* Right: Sync / Console / Resolume pills */}
+          <rect x="152" y="16" width="94" height="19" rx="5" fill="#181b26" stroke="#fbbf24" strokeWidth="0.9" />
+          <text x="199" y="28.5" fill="#fde68a" fontSize="8" fontWeight="700" textAnchor="middle" fontFamily="monospace">ART-NET / sACN</text>
+          <rect x="152" y="39" width="94" height="19" rx="5" fill="#122126" stroke="#99edd8" strokeWidth="0.9" />
+          <text x="199" y="51.5" fill="#a7f3d0" fontSize="8" fontWeight="700" textAnchor="middle" fontFamily="monospace">RESOLUME · MIDI</text>
+          <rect x="152" y="62" width="94" height="19" rx="5" fill="#111d2e" stroke="#38bdf8" strokeWidth="0.9" />
+          <text x="199" y="74.5" fill="#bae6fd" fontSize="8" fontWeight="700" textAnchor="middle" fontFamily="monospace">OSC · MTC · PAD</text>
+        </svg>
+      ),
+    },
+    {
+      num: '4',
+      chapterId: 'play',
+      title: 'Play!',
+      summary: 'Run live in Cinema mode or VR, run Pre-Flight safety checks, share Pitch Viewer, and export MVR, DXF, GLB & paperwork.',
+      target: step4Target,
+      actionLabel: step4Label,
+      tone: 'mint',
+      scene: (
+        <svg viewBox="0 0 260 94" className="help-mini-svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="wj-play-bg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#081f1c" />
+              <stop offset="100%" stopColor="#060910" />
+            </linearGradient>
+            <linearGradient id="wj-live-m" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#99edd8" stopOpacity="0.62" />
+              <stop offset="100%" stopColor="#99edd8" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="wj-live-a" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.52" />
+              <stop offset="100%" stopColor="#fbbf24" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <rect width="260" height="94" rx="8" fill="url(#wj-play-bg)" />
+          {/* Full show beams & laser fan */}
+          <g className="help-beam-a">
+            <polygon points="48,12 14,76 58,76" fill="url(#wj-live-m)" />
+            <polygon points="130,12 96,76 164,76" fill="url(#wj-live-a)" />
+          </g>
+          <g className="help-beam-b">
+            <polygon points="212,12 202,76 246,76" fill="url(#wj-live-m)" />
+          </g>
+          {/* Laser fan */}
+          <line x1="130" y1="22" x2="42" y2="66" stroke="#34d399" strokeWidth="1.2" opacity="0.85" />
+          <line x1="130" y1="22" x2="86" y2="68" stroke="#34d399" strokeWidth="1.2" opacity="0.85" />
+          <line x1="130" y1="22" x2="174" y2="68" stroke="#34d399" strokeWidth="1.2" opacity="0.85" />
+          <line x1="130" y1="22" x2="218" y2="66" stroke="#34d399" strokeWidth="1.2" opacity="0.85" />
+          {/* Crowd silhouette */}
+          <path d="M10 88 Q24 72 38 82 Q52 70 68 82 Q84 71 100 82 Q116 69 132 81 Q148 70 164 82 Q180 71 196 82 Q212 70 228 82 Q242 74 252 88 Z" fill="#091119" stroke="#1e3a34" strokeWidth="0.9" />
+          {/* Deliverable pills */}
+          <rect x="14" y="10" width="46" height="15" rx="7.5" fill="#133d33" stroke="#99edd8" strokeWidth="0.9" />
+          <circle cx="23" cy="17.5" r="2.5" fill="#34d399" className="help-pulse-node" />
+          <text x="41" y="20.5" fill="#d1fae5" fontSize="7.5" fontWeight="700" textAnchor="middle" fontFamily="monospace">LIVE</text>
+          <rect x="150" y="10" width="96" height="15" rx="7.5" fill="#0e1b29" stroke="#38bdf8" strokeWidth="0.8" />
+          <text x="198" y="20.5" fill="#bae6fd" fontSize="7" fontWeight="700" textAnchor="middle" fontFamily="monospace">MVR · PLOT · VR</text>
+        </svg>
+      ),
+    },
+  ];
 
-        {/* Column 2: StageForge 3D Core */}
-        <section className="help-overview-col help-overview-core" aria-label="StageForge 3D core engine">
-          <div className="help-core-header">
-            <svg className="help-core-beams" viewBox="0 0 200 44" aria-hidden="true">
-              <defs>
-                <linearGradient id="ov-core-beam" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.48" />
-                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.02" />
-                </linearGradient>
-              </defs>
-              <polygon points="55,2 25,44 85,44" fill="url(#ov-core-beam)" className="help-beam-sway" />
-              <polygon points="145,2 115,44 175,44" fill="url(#ov-core-beam)" className="help-beam-sway-alt" />
-            </svg>
-            <div className="help-col-title is-mint">StageForge 3D Core</div>
-            <div className="help-core-sub">16 Logical Universes · Zero Install</div>
-          </div>
-          <div className="help-node-stack">
-            {OVERVIEW_CORE.map((node) => (
-              <button
-                key={node.label}
-                type="button"
-                className={`help-node-card tone-${node.tone}`}
-                onClick={() => onJumpChapter(node.chapterIndex)}
-              >
-                <span className="help-node-text">
-                  <strong>{node.label}</strong>
-                  <small>{node.meta}</small>
-                </span>
-                <ArrowRight size={14} className="help-node-arrow" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-          {/* Clearly non-interactive animated status strip */}
-          <div className="help-core-clock" aria-hidden="true">
-            <span>TIMELINE · SYNC CLOCK</span>
-            <div className="help-clock-track">
-              <i className="help-clock-pulse" />
-            </div>
-          </div>
-        </section>
+  return (
+    <div className={`help-journey ${motionPaused ? 'is-paused' : ''}`}>
+      <div className="help-overview-bar">
+        <span className="help-overview-hint">
+          4 steps from empty truss to showtime — launch any tool right from a card or read its guide
+        </span>
+        <button
+          type="button"
+          className="help-motion-btn"
+          aria-pressed={motionPaused}
+          onClick={onToggleMotion}
+        >
+          {motionPaused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+          <span>{motionPaused ? 'Play animation' : 'Pause animation'}</span>
+        </button>
+      </div>
 
-        {/* Column 3: Outputs */}
-        <section className="help-overview-col" aria-label="3D visuals and production outputs">
-          <div className="help-col-title is-amber">3D Stage &amp; Outputs</div>
-          <div className="help-node-stack">
-            {OVERVIEW_OUTPUTS.map((node) => (
-              <button
-                key={node.label}
-                type="button"
-                className={`help-node-card tone-${node.tone}`}
-                onClick={() => onJumpChapter(node.chapterIndex)}
-              >
-                <span className="help-node-text">
-                  <strong>{node.label}</strong>
-                  <small>{node.meta}</small>
-                </span>
-                <ArrowRight size={14} className="help-node-arrow" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </section>
+      <div className="help-journey-grid">
+        {cards.map((card, idx) => {
+          const blockedReason = isLaunchBlocked(card.target, context);
+          const isBusy = launchingTarget === card.target;
+          const isOtherBusy = launchingTarget !== null && !isBusy;
+          return (
+            <article key={card.chapterId} className={`help-journey-card tone-${card.tone} step-seq-${idx + 1}`}>
+              <div className="help-journey-thumb">{card.scene}</div>
+              <div className="help-journey-head">
+                <span className={`help-journey-badge tone-${card.tone}`} aria-hidden="true">{card.num}</span>
+                <h4>{card.title}</h4>
+              </div>
+              <p className="help-journey-desc">{card.summary}</p>
+              <div className="help-journey-actions">
+                <button
+                  type="button"
+                  className={`help-launch-btn is-primary tone-${card.tone}`}
+                  disabled={Boolean(blockedReason) || isOtherBusy}
+                  aria-busy={isBusy || undefined}
+                  title={blockedReason ?? undefined}
+                  onClick={() => onTriggerLaunch(card.target)}
+                >
+                  {isBusy ? <Loader2 size={14} className="help-spin" aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+                  <span>{isBusy ? 'Opening…' : card.actionLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  className="help-guide-link"
+                  onClick={() => onJumpChapter(card.chapterId)}
+                >
+                  <span>Read guide</span>
+                  <ArrowRight size={13} aria-hidden="true" />
+                </button>
+              </div>
+            </article>
+          );
+        })}
       </div>
     </div>
-  </div>
-);
+  );
+};
 
-const SvgDeskCues = () => (
-  <svg viewBox="0 0 640 230" className="help-svg" role="img" aria-label="Cue stack crossfade, live desk controls, and flash limiter diagram">
-    <rect x="6" y="6" width="628" height="218" rx="12" fill="#0b1019" stroke="#2c3a4c" strokeWidth="1.5" />
-    <rect x="22" y="22" width="186" height="186" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="36" y="44" fill="#99edd8" fontSize="11.5" fontWeight="700" fontFamily="system-ui, sans-serif">1. CUE STACK &amp; FADES</text>
-    {['Q1 · Opening Wash (2.0s)', 'Q2 · Verse Cyan (1.5s)', 'Q3 · Chorus Strobe (0.4s)', 'Q4 · Solo Spot (1.2s)'].map((q, i) => (
-      <g key={q} transform={`translate(34, ${58 + i * 33})`}>
-        <rect width="162" height="25" rx="5" fill={i === 1 ? '#233933' : '#1e293b'} stroke={i === 1 ? '#99edd8' : '#334155'} />
-        <text x="10" y="16" fill={i === 1 ? '#99edd8' : '#e2e8f0'} fontSize="10" fontWeight={i === 1 ? '700' : '500'} fontFamily="system-ui, sans-serif">{q}</text>
-      </g>
-    ))}
-    <rect x="34" y="191" width="162" height="10" rx="5" fill="#1e293b" />
-    <rect x="34" y="191" width="96" height="10" rx="5" fill="#38bdf8" />
+/* ---------- Chapter Illustrations (Steps 1–4 + Shortcuts Reference) ---------- */
 
-    <rect x="226" y="22" width="188" height="186" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="240" y="44" fill="#38bdf8" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">2. LIGHTS · LASERS · MOTORS</text>
-    {[72, 110, 56, 94].map((val, idx) => (
-      <g key={idx} transform={`translate(${244 + idx * 42}, 62)`}>
-        <rect x="8" y="0" width="8" height="96" rx="4" fill="#0f172a" stroke="#334155" />
-        <rect x="8" y={96 - val} width="8" height={val} rx="4" fill={idx === 2 ? '#ffb454' : '#38bdf8'} />
-        <rect x="2" y={90 - val} width="20" height="12" rx="3" fill="#e2e8f0" />
-        <text x="12" y="114" textAnchor="middle" fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">{['DIM', 'COL', 'LSR', 'MTR'][idx]}</text>
-      </g>
-    ))}
-    <text x="240" y="196" fill="#cbd5e1" fontSize="9.5" fontFamily="system-ui, sans-serif">Optics · Prism · Focus · ILDA .ild</text>
-
-    <rect x="432" y="22" width="186" height="186" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="446" y="44" fill="#ffb454" fontSize="11.5" fontWeight="700" fontFamily="system-ui, sans-serif">3. LIMITERS &amp; UNDO</text>
-    <rect x="446" y="60" width="158" height="42" rx="6" fill="#3f1720" stroke="#f87171" />
-    <text x="458" y="78" fill="#fecaca" fontSize="10.5" fontWeight="700" fontFamily="system-ui, sans-serif">Master Blackout</text>
-    <text x="458" y="93" fill="#fca5a5" fontSize="9" fontFamily="system-ui, sans-serif">Overrides cues, bumps &amp; preview</text>
-
-    <rect x="446" y="112" width="158" height="38" rx="6" fill="#1e293b" stroke="#38bdf8" strokeOpacity="0.6" />
-    <text x="458" y="129" fill="#bae6fd" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">≤3/s Flash Limiter</text>
-    <text x="458" y="143" fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">Default ceiling · session override</text>
-
-    <rect x="446" y="160" width="158" height="36" rx="6" fill="#233933" stroke="#99edd8" strokeOpacity="0.7" />
-    <text x="458" y="176" fill="#99edd8" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">Transactional Undo / Redo</text>
-    <text x="458" y="190" fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">Ctrl/⌘+Z · Never arms hardware</text>
+const RigIllustration = () => (
+  <svg viewBox="0 0 640 190" className="help-svg" aria-hidden="true">
+    <rect width="640" height="190" rx="12" fill="#0b111c" />
+    <rect x="20" y="18" width="388" height="154" rx="10" fill="#0f1726" stroke="#22324c" strokeWidth="1.4" />
+    <line x1="40" y1="62" x2="388" y2="62" stroke="#1e2f4a" strokeWidth="1" />
+    <line x1="40" y1="106" x2="388" y2="106" stroke="#1e2f4a" strokeWidth="1" />
+    <line x1="40" y1="146" x2="388" y2="146" stroke="#1e2f4a" strokeWidth="1" />
+    <rect x="76" y="42" width="276" height="12" rx="3" fill="#233754" stroke="#60a5fa" strokeWidth="1.4" />
+    <rect x="98" y="54" width="22" height="14" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.4" />
+    <rect x="164" y="54" width="22" height="14" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.4" />
+    <rect x="234" y="54" width="22" height="14" rx="3" fill="#133d33" stroke="#99edd8" strokeWidth="2" />
+    <rect x="304" y="54" width="22" height="14" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.4" />
+    <line x1="245" y1="68" x2="210" y2="132" stroke="#99edd8" strokeWidth="1.8" strokeDasharray="4 4" />
+    <circle cx="210" cy="132" r="9" fill="rgba(153,237,216,0.16)" stroke="#99edd8" strokeWidth="1.8" />
+    <circle cx="210" cy="132" r="2.8" fill="#99edd8" />
+    <text x="210" y="156" fill="#99edd8" fontSize="10" textAnchor="middle" fontFamily="monospace">UNIT FOCUS TARGET · CENTER STAGE</text>
+    <rect x="424" y="18" width="196" height="154" rx="10" fill="#121926" stroke="#334155" strokeWidth="1.4" />
+    <text x="440" y="40" fill="#99edd8" fontSize="11" fontWeight="700" fontFamily="monospace">UNIT INSPECTOR</text>
+    <text x="440" y="60" fill="#e2e8f0" fontSize="10.5" fontFamily="monospace">Sharpy #3 · FOH-SR</text>
+    <rect x="440" y="72" width="164" height="22" rx="5" fill="#0b111b" stroke="#334155" />
+    <text x="450" y="87" fill="#7dd3fc" fontSize="10" fontFamily="monospace">Patch: U1 · Ch 041</text>
+    <rect x="440" y="102" width="164" height="22" rx="5" fill="#0b111b" stroke="#334155" />
+    <text x="450" y="117" fill="#fcd34d" fontSize="10" fontFamily="monospace">Focus: Cue &gt; Unit &gt; Desk</text>
+    <rect x="440" y="132" width="164" height="24" rx="5" fill="#133d33" stroke="#568e80" />
+    <text x="522" y="148" fill="#a7f3d0" fontSize="10" fontWeight="700" textAnchor="middle" fontFamily="monospace">Durable MVR UUID</text>
   </svg>
 );
 
-const SvgStageUnits = () => (
-  <svg viewBox="0 0 640 230" className="help-svg" role="img" aria-label="Per-unit pose, independent patch, durable ID, and focus precedence hierarchy">
-    <rect x="6" y="6" width="628" height="218" rx="12" fill="#0b1019" stroke="#2c3a4c" strokeWidth="1.5" />
-    <rect x="22" y="22" width="328" height="186" rx="8" fill="#111827" stroke="#334155" />
-    <text x="36" y="44" fill="#99edd8" fontSize="11.5" fontWeight="700" fontFamily="system-ui, sans-serif">PER-UNIT OVERRIDES (HUNG &amp; FLOOR)</text>
-    <rect x="44" y="64" width="284" height="12" rx="3" fill="#334155" stroke="#64748b" />
-    <circle cx="96" cy="92" r="13" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
-    <text x="96" y="96" textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">#1</text>
-    <text x="96" y="118" textAnchor="middle" fill="#94a3b8" fontSize="9" fontFamily="monospace">U1.001</text>
-    <line x1="184" y1="76" x2="212" y2="104" stroke="#38bdf8" strokeDasharray="4 3" strokeWidth="1.5" />
-    <circle cx="218" cy="110" r="16" fill="#0f2942" stroke="#38bdf8" strokeWidth="2" />
-    <text x="218" y="114" textAnchor="middle" fill="#7dd3fc" fontSize="10.5" fontWeight="800" fontFamily="system-ui, sans-serif">#2</text>
-    <rect x="172" y="132" width="156" height="62" rx="6" fill="#0c1929" stroke="#38bdf8" />
-    <text x="182" y="149" fill="#7dd3fc" fontSize="9.5" fontWeight="700" fontFamily="monospace">Label: &quot;Key SR&quot;</text>
-    <text x="182" y="164" fill="#e2e8f0" fontSize="9" fontFamily="monospace">Patch: U3.001 (indep.)</text>
-    <text x="182" y="178" fill="#94a3b8" fontSize="8.5" fontFamily="monospace">UUID &amp; MVR ID preserved</text>
-    <circle cx="288" cy="92" r="13" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
-    <text x="288" y="96" textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">#3</text>
-    <text x="288" y="118" textAnchor="middle" fill="#94a3b8" fontSize="9" fontFamily="monospace">U1.033</text>
+const ShowIllustration = () => (
+  <svg viewBox="0 0 640 190" className="help-svg" aria-hidden="true">
+    <rect width="640" height="190" rx="12" fill="#0b101d" />
+    <rect x="20" y="18" width="290" height="104" rx="10" fill="#111829" stroke="#2c3e5f" strokeWidth="1.4" />
+    <text x="34" y="38" fill="#7dd3fc" fontSize="11" fontWeight="700" fontFamily="monospace">AUDIO · BEAT GRID · AUTO-LD</text>
+    <g transform="translate(34, 54)">
+      <rect x="0" y="28" width="14" height="26" rx="3" fill="#38bdf8" />
+      <rect x="20" y="14" width="14" height="40" rx="3" fill="#60a5fa" />
+      <rect x="40" y="4" width="14" height="50" rx="3" fill="#818cf8" />
+      <rect x="60" y="18" width="14" height="36" rx="3" fill="#a78bfa" />
+      <rect x="80" y="8" width="14" height="46" rx="3" fill="#c084fc" />
+      <rect x="100" y="22" width="14" height="32" rx="3" fill="#f472b6" />
+      <rect x="120" y="12" width="14" height="42" rx="3" fill="#99edd8" />
+      <rect x="140" y="24" width="14" height="30" rx="3" fill="#38bdf8" />
+      <rect x="160" y="10" width="14" height="44" rx="3" fill="#60a5fa" />
+      <rect x="180" y="20" width="14" height="34" rx="3" fill="#a78bfa" />
+      <rect x="200" y="6" width="14" height="48" rx="3" fill="#99edd8" />
+      <rect x="220" y="16" width="14" height="38" rx="3" fill="#38bdf8" />
+    </g>
+    <rect x="330" y="18" width="290" height="104" rx="10" fill="#121426" stroke="#4c3368" strokeWidth="1.4" />
+    <text x="346" y="38" fill="#e9d5ff" fontSize="11" fontWeight="700" fontFamily="monospace">LED WALL · LASERS · MOTORS</text>
+    <rect x="346" y="48" width="132" height="58" rx="7" fill="#1e1b4b" stroke="#818cf8" />
+    <text x="412" y="75" fill="#e0e7ff" fontSize="11" fontWeight="700" textAnchor="middle" fontFamily="sans-serif">MP4 · Live Cam</text>
+    <text x="412" y="92" fill="#a5b4fc" fontSize="9.5" textAnchor="middle" fontFamily="monospace">Multi-wall cues</text>
+    <rect x="490" y="48" width="114" height="58" rx="7" fill="#112822" stroke="#34d399" />
+    <text x="547" y="75" fill="#a7f3d0" fontSize="11" fontWeight="700" textAnchor="middle" fontFamily="sans-serif">ILDA + Motors</text>
+    <text x="547" y="92" fill="#6ee7b7" fontSize="9.5" textAnchor="middle" fontFamily="monospace">Beams · Truss FX</text>
+    <rect x="20" y="134" width="600" height="38" rx="8" fill="#111927" stroke="#334155" strokeWidth="1.3" />
+    <rect x="32" y="142" width="102" height="22" rx="5" fill="#1a3b34" stroke="#99edd8" />
+    <text x="83" y="157" fill="#a7f3d0" fontSize="10" fontWeight="700" textAnchor="middle" fontFamily="monospace">1 · INTRO</text>
+    <rect x="144" y="142" width="102" height="22" rx="5" fill="#192840" stroke="#38bdf8" />
+    <text x="195" y="157" fill="#bae6fd" fontSize="10" fontWeight="700" textAnchor="middle" fontFamily="monospace">2 · BUILD 3s</text>
+    <rect x="256" y="142" width="102" height="22" rx="5" fill="#2c1d45" stroke="#c084fc" />
+    <text x="307" y="157" fill="#e9d5ff" fontSize="10" fontWeight="700" textAnchor="middle" fontFamily="monospace">3 · DROP</text>
+    <rect x="368" y="142" width="118" height="22" rx="5" fill="#3a2812" stroke="#fbbf24" />
+    <text x="427" y="157" fill="#fde68a" fontSize="10" fontWeight="700" textAnchor="middle" fontFamily="monospace">TAKE TIMELINE</text>
+    <rect x="498" y="142" width="110" height="22" rx="5" fill="#99edd8" />
+    <text x="553" y="157" fill="#07211b" fontSize="10.5" fontWeight="800" textAnchor="middle" fontFamily="monospace">GO / STORE</text>
+  </svg>
+);
 
-    <rect x="366" y="22" width="252" height="186" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="380" y="44" fill="#ffb454" fontSize="11.5" fontWeight="700" fontFamily="system-ui, sans-serif">FOCUS PRECEDENCE</text>
+const ControlsIllustration = () => (
+  <svg viewBox="0 0 640 190" className="help-svg" aria-hidden="true">
+    <rect width="640" height="190" rx="12" fill="#0b1019" />
+    {/* APC40 */}
+    <rect x="20" y="18" width="210" height="154" rx="10" fill="#131924" stroke="#3b4d6b" strokeWidth="1.4" />
+    <text x="34" y="39" fill="#99edd8" fontSize="11" fontWeight="700" fontFamily="monospace">APC40 mkII · WEB MIDI</text>
+    <g transform="translate(34, 49)">
+      <rect x="0" y="0" width="26" height="18" rx="3" fill="#38bdf8" />
+      <rect x="32" y="0" width="26" height="18" rx="3" fill="#99edd8" />
+      <rect x="64" y="0" width="26" height="18" rx="3" fill="#fbbf24" />
+      <rect x="96" y="0" width="26" height="18" rx="3" fill="#c084fc" />
+      <rect x="128" y="0" width="26" height="18" rx="3" fill="#f43f5e" />
+      <rect x="0" y="24" width="26" height="18" rx="3" fill="#1e293b" />
+      <rect x="32" y="24" width="26" height="18" rx="3" fill="#38bdf8" />
+      <rect x="64" y="24" width="26" height="18" rx="3" fill="#1e293b" />
+      <rect x="96" y="24" width="26" height="18" rx="3" fill="#34d399" />
+      <rect x="128" y="24" width="26" height="18" rx="3" fill="#fbbf24" />
+      <rect x="0" y="52" width="182" height="22" rx="5" fill="#1b2638" stroke="#64748b" />
+      <text x="91" y="67" fill="#e2e8f0" fontSize="9.5" fontWeight="700" textAnchor="middle" fontFamily="monospace">Video Page → Resolume</text>
+      <text x="91" y="96" fill="#94a3b8" fontSize="9.5" textAnchor="middle" fontFamily="monospace">Faders · Learn · Spotlight</text>
+    </g>
+    {/* Gamepad & Show Control */}
+    <rect x="246" y="18" width="174" height="154" rx="10" fill="#121824" stroke="#334155" strokeWidth="1.4" />
+    <text x="260" y="39" fill="#7dd3fc" fontSize="11" fontWeight="700" fontFamily="monospace">GAMEPAD &amp; SYNC</text>
+    <rect x="260" y="50" width="146" height="48" rx="7" fill="#0d1420" stroke="#38bdf8" strokeOpacity="0.45" />
+    <text x="333" y="70" fill="#e2e8f0" fontSize="10.5" fontWeight="700" textAnchor="middle" fontFamily="sans-serif">Xbox · PS · Switch</text>
+    <text x="333" y="87" fill="#94a3b8" fontSize="9" textAnchor="middle" fontFamily="monospace">Orbit · Play · Cue · FX</text>
+    <rect x="260" y="108" width="146" height="48" rx="7" fill="#0d1420" stroke="#a78bfa" strokeOpacity="0.45" />
+    <text x="333" y="128" fill="#e9d5ff" fontSize="10.5" fontWeight="700" textAnchor="middle" fontFamily="sans-serif">Show Control Clock</text>
+    <text x="333" y="145" fill="#94a3b8" fontSize="9" textAnchor="middle" fontFamily="monospace">Master · Chase · Caller</text>
+    {/* DMX / Art-Net / sACN */}
+    <rect x="436" y="18" width="184" height="154" rx="10" fill="#16141f" stroke="#7c5621" strokeWidth="1.4" />
+    <text x="450" y="39" fill="#fbbf24" fontSize="11" fontWeight="700" fontFamily="monospace">DMX · ART-NET · sACN</text>
+    <rect x="450" y="50" width="156" height="48" rx="7" fill="#0e121b" stroke="#fbbf24" strokeOpacity="0.55" />
+    <text x="528" y="70" fill="#fef3c7" fontSize="10.5" fontWeight="700" textAnchor="middle" fontFamily="sans-serif">512-Ch Live Monitor</text>
+    <text x="528" y="87" fill="#fcd34d" fontSize="9" textAnchor="middle" fontFamily="monospace">16 logical universes</text>
+    <rect x="450" y="108" width="156" height="48" rx="7" fill="#0e121b" stroke="#38bdf8" strokeOpacity="0.5" />
+    <text x="528" y="128" fill="#bae6fd" fontSize="10.5" fontWeight="700" textAnchor="middle" fontFamily="sans-serif">Desktop Console RX</text>
+    <text x="528" y="145" fill="#94a3b8" fontSize="9" textAnchor="middle" fontFamily="monospace">Art-Net 4 · sACN HTP</text>
+  </svg>
+);
+
+const PlayDeliverIllustration = () => (
+  <svg viewBox="0 0 640 190" className="help-svg" aria-hidden="true">
+    <rect width="640" height="190" rx="12" fill="#091318" />
+    {/* Live Cinema + VR */}
+    <rect x="20" y="18" width="194" height="154" rx="10" fill="#0f2320" stroke="#34d399" strokeWidth="1.3" />
+    <text x="34" y="40" fill="#99edd8" fontSize="11" fontWeight="700" fontFamily="monospace">PERFORM LIVE</text>
+    <text x="34" y="64" fill="#f8fafc" fontSize="12" fontWeight="700" fontFamily="sans-serif">Cinema Mode &amp; VR</text>
+    <text x="34" y="84" fill="#a7f3d0" fontSize="10" fontFamily="sans-serif">• Clean stage view (H)</text>
+    <text x="34" y="102" fill="#a7f3d0" fontSize="10" fontFamily="sans-serif">• Live desk &amp; APC40</text>
+    <text x="34" y="120" fill="#a7f3d0" fontSize="10" fontFamily="sans-serif">• Enable WebXR → Enter VR</text>
+    <text x="34" y="148" fill="#6ee7b7" fontSize="9.5" fontFamily="monospace">Blackout &amp; stop stays on top</text>
+    {/* Pre-Flight & Pitch Viewer */}
+    <rect x="228" y="18" width="194" height="154" rx="10" fill="#131926" stroke="#fbbf24" strokeWidth="1.3" />
+    <text x="242" y="40" fill="#fde68a" fontSize="11" fontWeight="700" fontFamily="monospace">VERIFY &amp; SHARE</text>
+    <text x="242" y="64" fill="#f8fafc" fontSize="12" fontWeight="700" fontFamily="sans-serif">Pre-Flight &amp; Viewer</text>
+    <text x="242" y="84" fill="#e2e8f0" fontSize="10" fontFamily="sans-serif">• Load, power &amp; laser gate</text>
+    <text x="242" y="102" fill="#e2e8f0" fontSize="10" fontFamily="sans-serif">• Read-only Pitch Viewer</text>
+    <text x="242" y="120" fill="#e2e8f0" fontSize="10" fontFamily="sans-serif">• Offline .stageforge.zip</text>
+    <text x="242" y="148" fill="#fcd34d" fontSize="9.5" fontFamily="monospace">Show files → Open in viewer…</text>
+    {/* CAD & Paperwork */}
+    <rect x="436" y="18" width="184" height="154" rx="10" fill="#101a28" stroke="#38bdf8" strokeWidth="1.3" />
+    <text x="450" y="40" fill="#7dd3fc" fontSize="11" fontWeight="700" fontFamily="monospace">EXPORT PACKAGE</text>
+    <text x="450" y="64" fill="#f8fafc" fontSize="12" fontWeight="700" fontFamily="sans-serif">CAD &amp; Paperwork</text>
+    <text x="450" y="84" fill="#cbd5e1" fontSize="10" fontFamily="sans-serif">• MVR 1.6 (.mvr)</text>
+    <text x="450" y="102" fill="#cbd5e1" fontSize="10" fontFamily="sans-serif">• Vector DXF + Stage GLB</text>
+    <text x="450" y="120" fill="#cbd5e1" fontSize="10" fontFamily="sans-serif">• Lighting Plot + CSV Book</text>
+    <text x="450" y="148" fill="#7dd3fc" fontSize="9.5" fontFamily="monospace">Patch · Schedule · Power</text>
+  </svg>
+);
+
+const ReferenceIllustration = () => (
+  <svg viewBox="0 0 640 190" className="help-svg" aria-hidden="true">
+    <rect width="640" height="190" rx="12" fill="#0b1019" />
+    <text x="26" y="34" fill="#99edd8" fontSize="11" fontWeight="700" fontFamily="monospace">DESK HOTKEYS</text>
     {[
-      { n: '1', t: 'Explicit Cue Aim', c: '#99edd8', bg: '#1e352f' },
-      { n: '2', t: 'Per-Unit Default Mark', c: '#38bdf8', bg: '#122a40' },
-      { n: '3', t: 'Desk Movement Fallback', c: '#cbd5e1', bg: '#1e293b' },
-    ].map((row, idx) => (
-      <g key={row.n} transform={`translate(380, ${58 + idx * 36})`}>
-        <rect width="224" height="28" rx="6" fill={row.bg} stroke={row.c} strokeOpacity="0.65" />
-        <text x="12" y="18" fill={row.c} fontSize="10.5" fontWeight="700" fontFamily="system-ui, sans-serif">{row.n}. {row.t}</text>
-      </g>
-    ))}
-    <rect x="380" y="168" width="224" height="28" rx="6" fill="#1e293b" stroke="#ffb454" strokeOpacity="0.65" />
-    <text x="392" y="186" fill="#ffe1b5" fontSize="9.5" fontWeight="600" fontFamily="system-ui, sans-serif">Stage Designer: Cancel safe · Apply = 1 undo</text>
-  </svg>
-);
-
-const SvgAudioVideo = () => (
-  <svg viewBox="0 0 640 230" className="help-svg" role="img" aria-label="Audio beat sync and LED video wall pipeline diagram">
-    <rect x="6" y="6" width="628" height="218" rx="12" fill="#0b1019" stroke="#2c3a4c" strokeWidth="1.5" />
-    <rect x="22" y="26" width="166" height="178" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="36" y="48" fill="#99edd8" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">AUDIO SOURCES</text>
-    {['Signal Tower Track (locked)', 'Synth Demo (free BPM)', 'MP3 / WAV Upload', 'Mic or Computer Audio'].map((s, i) => (
-      <g key={s} transform={`translate(34, ${62 + i * 33})`}>
-        <rect width="142" height="24" rx="5" fill="#1e293b" stroke="#38bdf8" strokeOpacity="0.45" />
-        <text x="8" y="15.5" fill="#e2e8f0" fontSize="9" fontFamily="system-ui, sans-serif">{s}</text>
-      </g>
-    ))}
-    <path d="M194 115 L224 115 M218 109 L225 115 L218 121" stroke="#99edd8" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-
-    <rect x="232" y="42" width="156" height="146" rx="8" fill="#142230" stroke="#38bdf8" strokeWidth="1.5" />
-    <text x="310" y="66" textAnchor="middle" fill="#7dd3fc" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">TEMPO &amp; BEAT GRID</text>
-    {[22, 40, 56, 32, 62, 46, 28, 52, 36].map((h, i) => (
-      <rect key={i} x={252 + i * 13} y={136 - h} width="8" height={h} rx="2" fill={i % 2 === 0 ? '#38bdf8' : '#99edd8'} />
-    ))}
-    <text x="310" y="158" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontFamily="monospace">Tap (T) · ½× / 2×</text>
-    <text x="310" y="174" textAnchor="middle" fill="#94a3b8" fontSize="8.8" fontFamily="system-ui, sans-serif">Active on synth / file / live</text>
-
-    <path d="M394 115 L424 115 M418 109 L425 115 L418 121" stroke="#38bdf8" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-
-    <rect x="432" y="26" width="186" height="178" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="446" y="48" fill="#ffb454" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">DRIVES LIVE STAGE</text>
-    <rect x="446" y="62" width="158" height="38" rx="6" fill="#1e293b" stroke="#38bdf8" strokeOpacity="0.55" />
-    <text x="456" y="79" fill="#bae6fd" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">Audio-Reactive Beams</text>
-    <text x="456" y="93" fill="#cbd5e1" fontSize="8.8" fontFamily="system-ui, sans-serif">Bass / mid / high fixtures</text>
-
-    <rect x="446" y="108" width="158" height="38" rx="6" fill="#1e293b" stroke="#99edd8" strokeOpacity="0.55" />
-    <text x="456" y="125" fill="#99edd8" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">Dancing Crowd Settings</text>
-    <text x="456" y="139" fill="#cbd5e1" fontSize="8.8" fontFamily="system-ui, sans-serif">Density &amp; character variety</text>
-
-    <rect x="446" y="154" width="158" height="38" rx="6" fill="#1e293b" stroke="#ffb454" strokeOpacity="0.55" />
-    <text x="456" y="171" fill="#ffe1b5" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">Main &amp; Side LED Walls</text>
-    <text x="456" y="185" fill="#cbd5e1" fontSize="8.8" fontFamily="system-ui, sans-serif">Video · Image · Live screen</text>
-  </svg>
-);
-
-const SvgControllers = () => (
-  <svg viewBox="0 0 640 230" className="help-svg" role="img" aria-label="APC40 mkII lights and Resolume video routing plus gamepad orbit control diagram">
-    <rect x="6" y="6" width="628" height="218" rx="12" fill="#0b1019" stroke="#2c3a4c" strokeWidth="1.5" />
-    <rect x="22" y="22" width="236" height="186" rx="8" fill="#141c28" stroke="#475569" strokeWidth="1.5" />
-    <text x="36" y="44" fill="#f8fafc" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">APC40 mkII / WEB MIDI</text>
-    {Array.from({ length: 15 }, (_, idx) => {
-      const r = Math.floor(idx / 5);
-      const c = idx % 5;
-      const isBlue = r === 0 && c === 4;
-      return (
-        <rect
-          key={idx}
-          x={36 + c * 30}
-          y={56 + r * 22}
-          width="24"
-          height="16"
-          rx="3"
-          fill={isBlue ? '#0ea5e9' : (r === 1 ? '#233933' : '#1e293b')}
-          stroke={isBlue ? '#7dd3fc' : '#475569'}
-        />
-      );
-    })}
-    <text x="192" y="68" fill="#7dd3fc" fontSize="8.5" fontWeight="700" fontFamily="system-ui, sans-serif">Video</text>
-    <text x="192" y="80" fill="#7dd3fc" fontSize="8.5" fontWeight="700" fontFamily="system-ui, sans-serif">Page</text>
-    {Array.from({ length: 8 }, (_, i) => (
-      <g key={i} transform={`translate(${36 + i * 22}, 130)`}>
-        <rect x="4" y="0" width="4" height="44" rx="2" fill="#0f172a" />
-        <rect x="0" y={12 + (i % 3) * 8} width="12" height="7" rx="2" fill={i === 7 ? '#f87171' : '#99edd8'} />
-      </g>
-    ))}
-    <text x="36" y="194" fill="#94a3b8" fontSize="9" fontFamily="system-ui, sans-serif">HTTPS Web MIDI · Ring LED feedback</text>
-
-    <path d="M266 78 L322 60" stroke="#38bdf8" strokeWidth="2.5" fill="none" />
-    <path d="M266 116 L322 116" stroke="#99edd8" strokeWidth="2.5" fill="none" />
-    <path d="M266 156 L322 174" stroke="#f87171" strokeWidth="2.5" fill="none" />
-
-    <rect x="330" y="24" width="288" height="54" rx="8" fill="#0c2438" stroke="#38bdf8" />
-    <text x="344" y="45" fill="#7dd3fc" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">VIDEO PAGE → RESOLUME MIDI</text>
-    <text x="344" y="63" fill="#cbd5e1" fontSize="9.5" fontFamily="system-ui, sans-serif">Clips, scenes &amp; 8 faders via loopMIDI / IAC (twin guard)</text>
-
-    <rect x="330" y="88" width="288" height="54" rx="8" fill="#162e29" stroke="#99edd8" />
-    <text x="344" y="109" fill="#99edd8" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">LIGHTS PAGE + GAMEPAD (XBOX / PS)</text>
-    <text x="344" y="127" fill="#cbd5e1" fontSize="9.5" fontFamily="system-ui, sans-serif">Cues, color bumps, dimmers &amp; analog camera orbit</text>
-
-    <rect x="330" y="152" width="288" height="54" rx="8" fill="#35151d" stroke="#f87171" />
-    <text x="344" y="173" fill="#fecaca" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">MASTER / CLEAR / BLACKOUT = LIGHTS ONLY</text>
-    <text x="344" y="191" fill="#fca5a5" fontSize="9.5" fontFamily="system-ui, sans-serif">Video page never redirects lighting kill authority</text>
-  </svg>
-);
-
-const SvgDmxProtocols = () => (
-  <svg viewBox="0 0 640 230" className="help-svg" role="img" aria-label="Desktop Art-Net and sACN receive preview architecture with output interlock">
-    <rect x="6" y="6" width="628" height="218" rx="12" fill="#0b1019" stroke="#2c3a4c" strokeWidth="1.5" />
-    <rect x="22" y="34" width="154" height="162" rx="8" fill="#141c28" stroke="#475569" />
-    <text x="99" y="58" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">DESKTOP RX</text>
-    <rect x="36" y="74" width="126" height="44" rx="6" fill="#1e293b" stroke="#38bdf8" />
-    <text x="99" y="93" textAnchor="middle" fill="#7dd3fc" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">Art-Net 4 (UDP 6454)</text>
-    <text x="99" y="108" textAnchor="middle" fill="#cbd5e1" fontSize="8.8" fontFamily="system-ui, sans-serif">Pinned IPv4 · 3.0s timeout</text>
-    <rect x="36" y="130" width="126" height="50" rx="6" fill="#1e293b" stroke="#99edd8" />
-    <text x="99" y="149" textAnchor="middle" fill="#99edd8" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">sACN E1.31 (UDP 5568)</text>
-    <text x="99" y="164" textAnchor="middle" fill="#cbd5e1" fontSize="8.3" fontFamily="system-ui, sans-serif">Top Priority · HTP Ties · 2.5s</text>
-
-    <path d="M182 115 L218 115 M212 109 L219 115 L212 121" stroke="#99edd8" strokeWidth="2.5" fill="none" />
-
-    <rect x="226" y="34" width="184" height="162" rx="8" fill="#1f1a12" stroke="#ffb454" strokeWidth="1.5" />
-    <text x="318" y="58" textAnchor="middle" fill="#ffb454" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">OUTPUT INTERLOCK</text>
-    <text x="318" y="80" textAnchor="middle" fill="#fde68a" fontSize="9.5" fontFamily="system-ui, sans-serif">Mutually Exclusive Leases:</text>
-    <rect x="242" y="92" width="152" height="24" rx="4" fill="#233933" stroke="#99edd8" />
-    <text x="318" y="108" textAnchor="middle" fill="#99edd8" fontSize="9.5" fontWeight="700" fontFamily="system-ui, sans-serif">External RX Preview (0 TX)</text>
-    <rect x="242" y="124" width="152" height="24" rx="4" fill="#262a33" stroke="#64748b" />
-    <text x="318" y="140" textAnchor="middle" fill="#cbd5e1" fontSize="9.5" fontFamily="system-ui, sans-serif">Physical DMX TX (Stopped)</text>
-    <rect x="242" y="156" width="152" height="24" rx="4" fill="#262a33" stroke="#64748b" />
-    <text x="318" y="172" textAnchor="middle" fill="#cbd5e1" fontSize="9.5" fontFamily="system-ui, sans-serif">Desktop AI Bridge (Off)</text>
-
-    <path d="M416 115 L452 115 M446 109 L453 115 L446 121" stroke="#38bdf8" strokeWidth="2.5" fill="none" />
-
-    <rect x="460" y="34" width="158" height="162" rx="8" fill="#141c28" stroke="#38bdf8" />
-    <text x="539" y="58" textAnchor="middle" fill="#7dd3fc" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">3D SCENE &amp; MONITOR</text>
-    <text x="539" y="84" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontFamily="system-ui, sans-serif">16 Logical Universes</text>
-    <text x="539" y="104" textAnchor="middle" fill="#99edd8" fontSize="9.5" fontFamily="monospace">Desk vs External Levels</text>
-    <text x="539" y="128" textAnchor="middle" fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">Supported dimmer subset</text>
-    <text x="539" y="146" textAnchor="middle" fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">Ephemeral — never alters</text>
-    <text x="539" y="162" textAnchor="middle" fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">saved cues or patch</text>
-  </svg>
-);
-
-const SvgInterchange = () => (
-  <svg viewBox="0 0 640 230" className="help-svg" role="img" aria-label="Show file, MVR, DXF, GLB, paperwork, and preflight interchange diagram">
-    <rect x="6" y="6" width="628" height="218" rx="12" fill="#0b1019" stroke="#2c3a4c" strokeWidth="1.5" />
-    <rect x="220" y="68" width="200" height="94" rx="12" fill="#142230" stroke="#99edd8" strokeWidth="2" />
-    <text x="320" y="98" textAnchor="middle" fill="#f8fafc" fontSize="13" fontWeight="800" fontFamily="system-ui, sans-serif">SHOW DOCUMENT</text>
-    <text x="320" y="118" textAnchor="middle" fill="#99edd8" fontSize="10" fontFamily="monospace">.stageforge.show.json</text>
-    <text x="320" y="136" textAnchor="middle" fill="#7dd3fc" fontSize="10" fontFamily="monospace">.stageforge.zip (Bundle)</text>
-    <text x="320" y="152" textAnchor="middle" fill="#94a3b8" fontSize="8.8" fontFamily="system-ui, sans-serif">Show files → Open in viewer…</text>
-
-    {[
-      { y: 26, t: 'MVR Round-Trip', s: 'Preflight · Pose · UUIDs' },
-      { y: 92, t: 'DXF CAD Plan', s: '2D Truss · Fixtures · Walls' },
-      { y: 158, t: '3D Stage GLB', s: 'Clean stage-only export' },
+      { x: 24, y: 46, w: 94, k: 'SPACE', label: 'Blackout toggle' },
+      { x: 126, y: 46, w: 68, k: 'B', label: 'Blinder' },
+      { x: 202, y: 46, w: 74, k: '1 – 7', label: 'Cameras' },
+      { x: 284, y: 46, w: 68, k: 'H', label: 'Cinema' },
+      { x: 360, y: 46, w: 68, k: 'T', label: 'Tap BPM' },
+      { x: 436, y: 46, w: 180, k: 'Ctrl/⌘+Z · Shift+Z / Y', label: 'Undo & Redo' },
     ].map((item) => (
-      <g key={item.t}>
-        <rect x="22" y={item.y} width="166" height="48" rx="7" fill="#141c28" stroke="#38bdf8" strokeOpacity="0.65" />
-        <text x="34" y={item.y + 20} fill="#7dd3fc" fontSize="10.5" fontWeight="700" fontFamily="system-ui, sans-serif">{item.t}</text>
-        <text x="34" y={item.y + 36} fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">{item.s}</text>
-        <line x1="188" y1={item.y + 24} x2="220" y2="115" stroke="#38bdf8" strokeOpacity="0.6" strokeWidth="1.5" />
+      <g key={item.k}>
+        <rect x={item.x} y={item.y} width={item.w} height="34" rx="7" fill="#182235" stroke="#475569" strokeWidth="1.2" />
+        <text x={item.x + item.w / 2} y={item.y + 21} fill="#f8fafc" fontSize="10.5" fontWeight="700" textAnchor="middle" fontFamily="monospace">{item.k}</text>
+        <text x={item.x + item.w / 2} y={item.y + 49} fill="#94a3b8" fontSize="9.5" textAnchor="middle" fontFamily="sans-serif">{item.label}</text>
       </g>
     ))}
-
-    {[
-      { y: 26, t: 'Paperwork & CSV', s: 'Patch · Plot · Print Book' },
-      { y: 92, t: 'Rigging & Power', s: 'Load & Circuit Guidance' },
-      { y: 158, t: 'Measure & Pre-Flight', s: 'Clearances & Safety Gate' },
-    ].map((item) => (
-      <g key={item.t}>
-        <rect x="452" y={item.y} width="166" height="48" rx="7" fill="#141c28" stroke="#ffb454" strokeOpacity="0.65" />
-        <text x="464" y={item.y + 20} fill="#ffe1b5" fontSize="10.5" fontWeight="700" fontFamily="system-ui, sans-serif">{item.t}</text>
-        <text x="464" y={item.y + 36} fill="#cbd5e1" fontSize="9" fontFamily="system-ui, sans-serif">{item.s}</text>
-        <line x1="420" y1="115" x2="452" y2={item.y + 24} stroke="#ffb454" strokeOpacity="0.6" strokeWidth="1.5" />
-      </g>
-    ))}
-  </svg>
-);
-
-const SvgShortcutsDevices = () => (
-  <svg viewBox="0 0 640 230" className="help-svg" role="img" aria-label="Keyboard shortcuts, warm phone pacing, and WebXR audience mode diagram">
-    <rect x="6" y="6" width="628" height="218" rx="12" fill="#0b1019" stroke="#2c3a4c" strokeWidth="1.5" />
-    <rect x="22" y="22" width="356" height="186" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="36" y="44" fill="#99edd8" fontSize="11.5" fontWeight="700" fontFamily="system-ui, sans-serif">ESSENTIAL KEYBOARD SHORTCUTS</text>
-    {[
-      { k: 'H', d: 'Cinema / Desk' },
-      { k: '1–7', d: 'Camera Views' },
-      { k: 'M', d: 'Measure HUD' },
-      { k: 'T', d: 'Tap Tempo' },
-      { k: 'Ctrl/⌘+Z', d: 'Undo Edit' },
-      { k: 'Ctrl/⌘+⇧Z / Y', d: 'Redo Edit' },
-    ].map((item, i) => {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const x = 36 + col * 168;
-      const y = 60 + row * 46;
-      return (
-        <g key={item.k} transform={`translate(${x}, ${y})`}>
-          <rect width="84" height="32" rx="6" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
-          <text x="42" y="20" textAnchor="middle" fill="#f8fafc" fontSize="9.5" fontWeight="800" fontFamily="monospace">{item.k}</text>
-          <text x="92" y="20" fill="#cbd5e1" fontSize="9.5" fontFamily="system-ui, sans-serif">{item.d}</text>
-        </g>
-      );
-    })}
-
-    <rect x="394" y="22" width="224" height="186" rx="8" fill="#141c28" stroke="#334155" />
-    <text x="408" y="44" fill="#38bdf8" fontSize="11.5" fontWeight="700" fontFamily="system-ui, sans-serif">DISPLAY &amp; DEVICES</text>
-    <rect x="408" y="58" width="196" height="44" rx="6" fill="#1e293b" stroke="#99edd8" strokeOpacity="0.6" />
-    <text x="418" y="76" fill="#99edd8" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">Warm-Phone Frame Pacing</text>
-    <text x="418" y="91" fill="#cbd5e1" fontSize="8.8" fontFamily="system-ui, sans-serif">Adaptive steady 30fps · Exact audio</text>
-
-    <rect x="408" y="110" width="196" height="42" rx="6" fill="#1e293b" stroke="#38bdf8" strokeOpacity="0.6" />
-    <text x="418" y="128" fill="#7dd3fc" fontSize="10" fontWeight="700" fontFamily="system-ui, sans-serif">WebXR Audience View</text>
-    <text x="418" y="142" fill="#cbd5e1" fontSize="8.8" fontFamily="system-ui, sans-serif">Opt-in headset walk-in · Near fade</text>
-
-    <rect x="408" y="160" width="196" height="36" rx="6" fill="#1e293b" stroke="#ffb454" strokeOpacity="0.6" />
-    <text x="418" y="176" fill="#ffe1b5" fontSize="9.2" fontWeight="700" fontFamily="system-ui, sans-serif">Display &amp; Safety Settings</text>
-    <text x="418" y="189" fill="#cbd5e1" fontSize="8.5" fontFamily="system-ui, sans-serif">Reduced effects · Flash ceiling</text>
+    <rect x="24" y="114" width="592" height="58" rx="9" fill="#111a28" stroke="#2c3d59" strokeWidth="1.2" />
+    <text x="40" y="135" fill="#7dd3fc" fontSize="10.5" fontWeight="700" fontFamily="monospace">PITCH VIEWER HOTKEYS</text>
+    <text x="40" y="156" fill="#e2e8f0" fontSize="10.5" fontFamily="monospace">Space: Play / Pause   ·   → / Page Down: Next cue   ·   ← / Page Up: Previous cue</text>
   </svg>
 );
 
 const TUTORIAL_CHAPTERS: TutorialChapter[] = [
   {
-    id: 'overview',
-    shortTitle: '1. Full Overview',
-    title: 'Full Capabilities & Signal Flow Overview',
-    tagline: 'See how live inputs, the 3D engine, timelines, and production exports connect — select any card below to jump straight to its chapter.',
+    id: 'start',
+    shortTitle: 'Start Here',
+    title: 'How to Build & Run a Show in 4 Steps',
+    tagline: 'Jump straight into any step below — every launcher opens the real tool on your live stage.',
     icon: <Compass size={16} aria-hidden="true" />,
-    illustrationLabel: 'Interactive animated overview of StageForge 3D components and interfaces',
-    renderIllustration: ({ onJumpChapter, motionPaused, onToggleMotion }) => (
-      <SystemOverviewDiagram
-        onJumpChapter={onJumpChapter}
+    illustrationLabel: 'Interactive 4-step workflow: Build your rig, Build your show, Configure your controls, and Play',
+    renderIllustration: ({ context, motionPaused, onToggleMotion, onJumpChapter, onTriggerLaunch, launchingTarget }) => (
+      <WorkflowJourneyHero
+        context={context}
         motionPaused={motionPaused}
         onToggleMotion={onToggleMotion}
+        onJumpChapter={onJumpChapter}
+        onTriggerLaunch={onTriggerLaunch}
+        launchingTarget={launchingTarget}
       />
     ),
     steps: [
       {
-        title: 'Launch straight into Signal Tower',
-        detail: 'Desktop opens on the full workstation desk (press H to toggle Cinema mode); phones open in clean Cinema mode (tap Show desk or press H). Hit Play demo to launch the built-in show track, volumetric beams, lasers, LED walls, and beat-synced crowd.',
+        title: '1. Build your rig',
+        detail: 'Start from Signal Tower or any preset in Rig Builder, customize truss, walls, and individual fixtures in Stage Designer, or import an MVR file.',
       },
       {
-        title: 'Live Inputs & Console Interfaces',
-        detail: 'Drive the stage with uploaded MP3/WAV audio, mic or computer audio, APC40 mkII / Web MIDI (with Resolume Video forwarding), standard gamepads, or desktop Art-Net 4 and IPv4 unicast sACN receive preview.',
+        title: '2. Build your show',
+        detail: 'Load music (MP3/WAV, live mic, or computer audio), shape looks across Lighting, Lasers, LED Walls, and Motors & FX, then store cues or record a take.',
       },
       {
-        title: 'Authoring, Cues & Safety Core',
-        detail: 'Design venues in Stage Designer, edit individual fixture poses, patches, labels, and focus marks across 16 universes, program cues and takes, and rely on transactional Undo/Redo, the ≤3 flashes/s preview limiter, and output interlocks.',
+        title: '3. Configure your controls',
+        detail: 'Perform on the on-screen APC40 desk or plug in hardware MIDI (with Resolume Video forwarding), grab a gamepad, set Show Control sync, or preview Art-Net 4 / sACN.',
       },
       {
-        title: 'CAD, Interchange & Production Outputs',
-        detail: 'Export Show JSON, portable bundles, MVR round-trips, 2D DXF plans, stage-only 3D GLBs, multi-sheet printable paperwork, rigging/power load guidance, read-only Pitch Viewer (Show files → Open in viewer…), and WebXR audience walkthroughs.',
+        title: '4. Play! Live, share & export',
+        detail: 'Run your show in Cinema mode or WebXR, verify Pre-Flight safety checks, hand off a read-only Pitch Viewer, or export MVR, DXF, Stage GLB, and full paperwork.',
       },
     ],
-    proTip: 'Select any capability card in the architecture map above to jump straight to its chapter, or press Next to walk through StageForge step by step.',
+    proTip: 'Every Edit, Rig, and Cue change flows through unified Undo (Ctrl/⌘+Z) and Redo (Ctrl/⌘+Shift+Z or Ctrl/⌘+Y) — explore freely.',
   },
   {
-    id: 'desk-cues',
-    shortTitle: '2. Desk & Cues',
-    title: 'Lighting Desk, Cues & Live Effects',
-    tagline: 'Program cues with fades, shape moving heads and lasers, and keep kill switches ready.',
-    icon: <Sparkles size={16} aria-hidden="true" />,
-    illustrationLabel: 'Cue stack and live desk diagram',
-    renderIllustration: () => <SvgDeskCues />,
-    steps: [
-      {
-        title: 'Cues tab & Edit cue list',
-        detail: 'Fire cues with GO, capture your current look with Store cue, or open Edit cue list to adjust cue order, names, blackout flags, fade/follow timing, and video start time.',
-      },
-      {
-        title: 'Lights, Lasers & Motors & FX tabs',
-        detail: 'Adjust dimmers, beam colors, optics/prism/gobos, and focus targets under Lights; tune procedural or imported ILDA (.ild) projectors under Lasers; animate kinetic chain trusses and haze under Motors & FX.',
-      },
-      {
-        title: 'Master Blackout & preview flash limiter',
-        detail: 'Master Blackout darkens the stage immediately and overrides cues, bumps, and external previews. The preview flash limiter defaults to ≤3 flashes/s (and can be overridden for the session in Display and safety settings).',
-      },
-      {
-        title: 'Transactional Undo & Redo',
-        detail: 'Every rig, stage, patch, cue, take, and structural import edit shares one per-show history (Ctrl/⌘+Z to Undo, Ctrl/⌘+Shift+Z or Ctrl/⌘+Y to Redo). Restoring history updates dependent wall cues and durable IDs atomically and never arms hardware.',
-      },
-    ],
-    proTip: 'Typing inside any text box automatically routes Ctrl/⌘+Z and Redo shortcuts to native text editing instead of rolling back your show document.',
-  },
-  {
-    id: 'stage-units',
-    shortTitle: '3. Stage & Units',
-    title: 'Stage Designer & Per-Unit Rig Authoring',
-    tagline: 'Author custom venues, move or repatch individual fixtures, and preserve durable IDs.',
+    id: 'rig',
+    shortTitle: '1. Build your rig',
+    title: '1. Build your rig',
+    tagline: 'Lay out truss, stages, LED walls, moving heads, lasers, and per-unit DMX patch & focus.',
     icon: <Wrench size={16} aria-hidden="true" />,
-    illustrationLabel: 'Per-unit override and focus precedence diagram',
-    renderIllustration: () => <SvgStageUnits />,
+    illustrationLabel: 'Stage Designer overhead truss with per-unit patch, focus target, and durable MVR UUID',
+    getLaunchers: (ctx) => [
+      { target: 'stageDesigner', label: 'Open Stage Designer', primary: true, icon: <Wrench size={14} aria-hidden="true" /> },
+      { target: 'rigBuilder', label: 'Open Rig Builder', icon: <Sparkles size={14} aria-hidden="true" /> },
+      { target: 'importMvr', label: 'Import MVR / Show', icon: <FolderOpen size={14} aria-hidden="true" />, disabled: Boolean(isLaunchBlocked('importMvr', ctx)) },
+    ],
+    renderIllustration: () => <RigIllustration />,
     steps: [
       {
-        title: 'Design stage (draft-safe workspace)',
-        detail: 'Open Design stage to lay out decks, truss pods, speaker hangs, scenic props, and secondary LED screens. Stage Designer keeps its own draft undo stack: Cancel leaves your show untouched, while Apply commits a single document edit.',
+        title: 'Pick a venue or preset fast',
+        detail: 'Open Rig Builder for instant club, arena, and Signal Tower templates, or click Design stage for full 3D layout editing.',
       },
       {
-        title: 'Rig builder & Venue presets',
-        detail: 'Switch between Arena, Theatre, Club, Warehouse, Festival, and Signal Tower rigs, adjust LED wall cabinet arrays, configure crowd density/variety, and add or remove hung and floor fixture groups.',
+        title: 'Arrange truss, LED walls & floor FX',
+        detail: 'Place hangs, main and secondary LED walls, floor movers, lasers, and scenic elements with live spatial dimensions.',
       },
       {
-        title: 'Edit individual fixture units',
-        detail: 'Expand Edit fixture units in Rig Builder or Stage Designer to move (X/Y/Z), rotate (yaw), assign an independent DMX universe/address, set a custom label, or pick a default focus mark per unit.',
+        title: 'Patch, label & focus any single unit',
+        detail: 'Select an individual fixture in Stage Designer to set its position, orientation, label, DMX address, and default focus (Cue > Unit default > Desk).',
       },
       {
-        title: 'Durable IDs & focus precedence',
-        detail: 'Renaming a unit keeps its immutable UUID and original MVR FixtureID intact. Moving heads aim by strict priority: explicit Cue focus first, then Per-Unit default focus, then Desk fallback.',
+        title: 'Import MVR rigs with pre-flight review',
+        detail: 'Use Show files → Open show or rig… to inspect an incoming .mvr file before committing it, preserving durable UUIDs across round-trips.',
       },
     ],
-    proTip: 'Deleting and recreating a fixture or laser projector always mints a fresh durable ID and retires the old one, so retired laser settings never leak onto replacement gear.',
+    proTip: 'Toggle the Measure overlay in the top bar anytime to inspect truss trim heights, beam throw distances, and laser clearances.',
   },
   {
-    id: 'audio-video',
-    shortTitle: '4. Audio & LED',
-    title: 'Live Audio, Beat Sync & LED Video Walls',
-    tagline: 'Lock lighting and the crowd to any track, mic, or computer audio and drive live LED walls.',
+    id: 'show',
+    shortTitle: '2. Build your show',
+    title: '2. Build your show',
+    tagline: 'Sync audio, dial in looks across every department, and sequence cues or recorded takes.',
     icon: <Music2 size={16} aria-hidden="true" />,
-    illustrationLabel: 'Audio tempo and LED wall pipeline diagram',
-    renderIllustration: () => <SvgAudioVideo />,
+    illustrationLabel: 'Audio beat grid, LED wall media, ILDA lasers, cue stack, and take timeline',
+    getLaunchers: (ctx) => [
+      { target: 'audioSettings', label: 'Open Audio Settings', primary: true, icon: <SlidersHorizontal size={14} aria-hidden="true" /> },
+      { target: 'cueList', label: 'Open Cue List', icon: <BookOpen size={14} aria-hidden="true" />, disabled: !ctx.cueListAvailable },
+      ...(ctx.cinemaMode ? [{ target: 'openDesk' as const, label: 'Show Desk', icon: <Sparkles size={14} aria-hidden="true" /> }] : []),
+    ],
+    renderIllustration: () => <ShowIllustration />,
     steps: [
       {
-        title: 'Choose your audio source',
-        detail: 'Open Audio settings in the Top Bar to play the Signal Tower demo track, run the built-in synth demo, upload a local MP3/WAV, listen to your microphone, or follow Computer audio (never recorded).',
+        title: 'Load music or live sound',
+        detail: 'Open Audio settings to load an MP3/WAV file (with automatic beat-grid detection), turn on Mic or Computer audio, or run the built-in Signal Tower track.',
       },
       {
-        title: 'Lock the tempo & beat grid',
-        detail: 'On the synth demo, uploaded tracks, or live audio, use Tap tempo (key T), ½× / 2× scaling, Live BPM tracking, or beat-grid nudge (±10/50 ms) and Downbeat. (These stay locked on the Signal Tower demo track, which follows its authored beat map.)',
+        title: 'Dial in Lighting, Lasers, LED & Motors',
+        detail: 'Use the bottom desk tabs to shape beam/wash color, zoom, movement, ILDA laser patterns, custom LED wall video/cameras, haze, and Motors & FX.',
       },
       {
-        title: 'Drop media onto LED walls & secondary screens',
-        detail: 'Load images, videos, or live window/screen shares onto the main LED wall, wings, or secondary screens, and trigger screen media changes directly from show cues and timeline takes.',
+        title: 'Store & sequence cues',
+        detail: 'Click Store cue on the desk to save the current look, then open Edit cue list to reorder cues, rename looks, mark blackouts, and set fade/follow times or video start times.',
       },
       {
-        title: 'Customize the saved crowd',
-        detail: 'Adjust crowd density, zone shares, and character variety in Rig Builder; your crowd preferences save right inside the show file and react to the beat when music plays.',
+        title: 'Record takes or let Auto-LD drive',
+        detail: 'Use GO and Back to step live cues, hit Record take to capture real-time transitions, or turn on Auto-LD for beat-reactive looks.',
       },
     ],
-    proTip: 'On the built-in Signal Tower demo track, jump directly between song sections using Prev section / Next section in Audio settings.',
+    proTip: 'When the built-in Signal Tower demo track is active, tempo controls lock to its authored beat map; load your own track or synth demo to tap or nudge BPM freely.',
   },
   {
-    id: 'controllers',
-    shortTitle: '5. MIDI & Resolume',
-    title: 'APC40 mkII, Web MIDI, Resolume & Gamepads',
-    tagline: 'Run shows hands-on with hardware faders, forward video clips to Resolume, or orbit cameras with a gamepad.',
+    id: 'controls',
+    shortTitle: '3. Configure your controls',
+    title: '3. Configure your controls',
+    tagline: 'Hook up hardware MIDI, Resolume video triggers, gamepads, Show Control sync, and console DMX preview.',
     icon: <Gamepad2 size={16} aria-hidden="true" />,
-    illustrationLabel: 'APC40 lights vs Resolume video routing diagram',
-    renderIllustration: () => <SvgControllers />,
-    steps: [
+    illustrationLabel: 'Akai APC40 mkII, Resolume video page, gamepads, Show Control clock, and DMX/Art-Net/sACN monitor',
+    getLaunchers: (ctx) => [
+      ...(ctx.apcAvailable ? [{ target: 'apcDesk' as const, label: 'Open APC40 Desk', primary: true, icon: <Gamepad2 size={14} aria-hidden="true" /> }] : []),
+      { target: 'showControl', label: 'Open Show Control', primary: !ctx.apcAvailable, icon: <Radio size={14} aria-hidden="true" /> },
       {
-        title: 'Connect an APC40 mkII or Web MIDI controller',
-        detail: 'Open the APC40 performance bar in Chrome or Edge over HTTPS (or the desktop app) to link your USB MIDI surface with bidirectional ring LED and pad feedback.',
-      },
-      {
-        title: 'Forward to Resolume with the Video page toggle',
-        detail: 'Select a virtual MIDI output (loopMIDI on Windows / IAC Driver on macOS) to forward the clip grid, scenes, and 8 faders to Resolume using the fixed virtual map. A loopback twin guard prevents port self-loops.',
-      },
-      {
-        title: 'Lights-only Master, Clear & Blackout',
-        detail: 'Even when the blue Video page is active for Resolume, Master dimmer, Clear, and Blackout remain routed strictly to Lights-only so the Video page never hijacks lighting kill controls.',
-      },
-      {
-        title: 'Plug in any Xbox, PlayStation, or generic gamepad',
-        detail: 'Standard browser gamepads work out of the box for smooth analog camera orbit, cue stepping, master dimmer, and momentary effects—open the Controller guide pill in the corner for your live button map.',
+        target: 'dmxMonitor',
+        label: ctx.outputActive && ctx.dmxMonitorVisible ? 'Focus DMX Monitor' : 'Open DMX Monitor',
+        icon: <Radio size={14} aria-hidden="true" />,
       },
     ],
-    proTip: 'Inside Controller Presets you can also target individual controls to Lights, Resolume, or Both for hybrid LD + VJ shows.',
-  },
-  {
-    id: 'dmx-protocols',
-    shortTitle: '6. DMX & sACN',
-    title: 'DMX Patch, Art-Net & sACN Console Preview',
-    tagline: 'Inspect 16 logical universes and preview incoming desktop Art-Net or sACN dimmers safely.',
-    icon: <Radio size={16} aria-hidden="true" />,
-    illustrationLabel: 'Desktop Art-Net and sACN receive preview diagram',
-    renderIllustration: () => <SvgDmxProtocols />,
+    renderIllustration: () => <ControlsIllustration />,
     steps: [
       {
-        title: 'Inspect all 16 logical universes (U1–U16)',
-        detail: 'Open DMX monitor from the Top Bar to view per-unit occupancy, live 0–255 channel readouts, conflicts, and overflow diagnostics across universes 1 through 16.',
+        title: 'Use the APC40 mkII desk (hardware or screen)',
+        detail: 'Open the APC40 Performance panel for 40 color/look/palette pads, 9 faders, and 1-click MIDI Learn — or plug in a USB MIDI controller in Chrome/Edge.',
       },
       {
-        title: 'Desktop Art-Net vs IPv4 unicast sACN receive',
-        detail: 'In the Electron desktop app, preview supported dimmer channels via Art-Net 4 (UDP 6454, pinned single IPv4 sender, 3.0s stale timeout) or IPv4 unicast sACN E1.31 (UDP 5568, highest universe priority 0–200, per-slot HTP merge on ties, 2.5s expiry).',
+        title: 'Forward Video page triggers to Resolume',
+        detail: 'Switch the APC40 desk to Video page and choose a Resolume MIDI output port to fire VJ clips while keeping lighting blackouts and faders on StageForge.',
       },
       {
-        title: 'Separate Level Source & Clock Owner',
-        detail: 'Switch between Desk and External Levels independently of Clock Owner (Master / Chase / Caller). Incoming console bytes stay strictly ephemeral and never overwrite saved cues, undo history, or patch.',
+        title: 'Perform & orbit with a gamepad',
+        detail: 'Connect an Xbox, PlayStation, or Switch controller to orbit the 3D camera, fire cues, play/pause, and trigger momentary FX.',
       },
       {
-        title: 'Strict zero-TX safety interlock',
-        detail: 'External preview, desktop AI bridge, and physical lighting output are mutually exclusive across all windows. Real physical lighting output stays disarmed until you pass pre-flight and explicitly arm.',
+        title: 'Sync clocks & preview Art-Net 4 / sACN',
+        detail: 'Open Show Control for Master, Chase TC (MTC/Art-Net TC), or Cue Caller (OSC/MSC). Open DMX Monitor to inspect 512-channel levels — and in the desktop app, preview live Art-Net 4 (pinned sender) or IPv4 unicast sACN (priority + HTP dimmer merge).',
       },
     ],
-    proTip: 'The web demo at github.io is a browser sandbox (no UDP sockets). Use the desktop Electron app whenever you want local Art-Net or sACN receive preview.',
+    proTip: 'While live or armed physical DMX is active, Help stays in safe browse mode and the live Blackout & stop button always stays clickable above this window.',
   },
   {
-    id: 'files-paperwork',
-    shortTitle: '7. MVR & Paperwork',
-    title: 'Show Files, MVR, DXF, Paperwork & Pre-Flight',
-    tagline: 'Move rigs between tools, check loads and clearances, and print production books.',
-    icon: <FileSpreadsheet size={16} aria-hidden="true" />,
-    illustrationLabel: 'Show file and interchange hub diagram',
-    renderIllustration: () => <SvgInterchange />,
+    id: 'play',
+    shortTitle: '4. Play!',
+    title: '4. Play!',
+    tagline: 'Take the stage in Cinema mode or VR, pass Pre-Flight, share Pitch Viewer, and deliver crew paperwork.',
+    icon: <Play size={16} aria-hidden="true" />,
+    illustrationLabel: 'Live Cinema and WebXR performance, Pre-Flight checks, Pitch Viewer, and MVR/DXF/GLB/Paperwork exports',
+    getLaunchers: (ctx) => [
+      ctx.demoEligible
+        ? { target: 'playDemo', label: 'Play demo now', primary: true, icon: <Play size={14} aria-hidden="true" /> }
+        : ctx.cinemaMode
+          ? { target: 'openDesk', label: 'Show Desk', primary: true, icon: <Sparkles size={14} aria-hidden="true" /> }
+          : { target: 'enterCinema', label: 'Enter Cinema', primary: true, icon: <Play size={14} aria-hidden="true" /> },
+      { target: 'preflight', label: 'Open Pre-Flight', icon: <ShieldCheck size={14} aria-hidden="true" /> },
+      { target: 'paperwork', label: 'Open Paperwork', icon: <FileSpreadsheet size={14} aria-hidden="true" /> },
+      { target: 'showFiles', label: 'Show Files & Exports', icon: <FolderOpen size={14} aria-hidden="true" /> },
+    ],
+    renderIllustration: () => <PlayDeliverIllustration />,
     steps: [
       {
-        title: 'Save Show JSON or Portable Bundles',
-        detail: 'Open Show files to save lightweight Show JSON (.stageforge.show.json) or self-contained Show Bundles (.stageforge.zip) with linked audio and wall media hashes.',
+        title: 'Perform in clean Cinema mode or full Desk',
+        detail: 'Press H (or click Enter Cinema) for distraction-free playback with Play, Show desk, and Help. On phones, StageForge launches straight into Cinema mode.',
       },
       {
-        title: 'MVR, DXF CAD & 3D Stage GLB',
-        detail: 'Import MVR files through the interactive Pre-Flight review dialog (preserving fixture UUIDs, poses, and foreign FocusPoint nodes), export 2D DXF plans for CAD, or export clean stage-only 3D GLBs (excluding audience preview meshes).',
+        title: 'Run Pre-Flight before load-in',
+        detail: 'Open Pre-Flight to check truss load margins, 3-phase power balance, DMX patch conflicts, and explicit laser safety acknowledgements.',
       },
       {
-        title: 'Gear, Rigging, Paperwork & Cost',
-        detail: 'Open Gear & cost in the Top Bar for four production tabs: Equipment Inventory, Rigging & Power load guidance, Multi-Sheet Paperwork (patch, 2D plot plan, print book & CSV), and Cost/Crew estimates.',
+        title: 'Export CAD & crew paperwork',
+        detail: 'From Show files export MVR 1.6 (.mvr), Vector DXF, Stage GLB, and self-contained .stageforge.zip bundles; from Gear & cost open Paperwork for printable plots and CSV schedules.',
       },
       {
-        title: 'Measure overlay (M), Pre-Flight & Pitch Viewer',
-        detail: 'Press M to toggle real-time throw, illuminance, and safety-clearance readouts, click the Pre-flight badge to inspect warnings, or use Show files → Open in viewer… for read-only client walkthroughs.',
+        title: 'Share Pitch Viewer or walk onstage in VR',
+        detail: 'Hand clients a read-only walkthrough via Show files → Open in viewer… (or ?view). On a WebXR headset, enable Immersive VR audience preview (experimental) in Display and safety settings, select Enter VR on stage, and confirm the first-entry safety acknowledgement.',
       },
     ],
-    proTip: 'Rigging load, truss reaction, and electrical numbers are planning guidance only—always have real-world rigging and power verified by qualified professionals.',
+    proTip: 'Use Save show bundle (.stageforge.zip) when sending a show to another machine — it packs your rig, cues, audio, and LED media into one offline file.',
   },
   {
-    id: 'shortcuts-devices',
-    shortTitle: '8. Keys & XR',
-    title: 'Keyboard Shortcuts, Display Settings & WebXR',
-    tagline: 'Work faster with hotkeys, tune graphics for any device, or step onto the floor in VR.',
+    id: 'reference',
+    shortTitle: 'Shortcuts & Info',
+    title: 'Shortcuts & Quick Reference',
+    tagline: 'Verified hotkeys for Desk and Pitch Viewer, plus focus precedence and preview safety controls.',
     icon: <Keyboard size={16} aria-hidden="true" />,
-    illustrationLabel: 'Keyboard shortcuts and device settings diagram',
-    renderIllustration: () => <SvgShortcutsDevices />,
+    illustrationLabel: 'Desk and Pitch Viewer keyboard shortcut cheatsheet',
+    renderIllustration: () => <ReferenceIllustration />,
     steps: [
       {
-        title: 'Core hotkeys at a glance',
-        detail: 'H toggles Cinema mode and the full Desk · 1–7 select Camera presets · M toggles Measure overlay · T taps tempo (when unlocked) · Ctrl/⌘+Z undoes · Ctrl/⌘+Shift+Z or Ctrl/⌘+Y redoes · Esc closes open dialogs.',
+        title: 'Desk hotkeys',
+        detail: 'Space toggles operator blackout, B holds momentary blinder, keys 1–7 jump between camera presets, H toggles Cinema mode, and T taps tempo.',
       },
       {
-        title: 'Display and safety settings',
-        detail: 'Click Display and safety settings in the Top Bar to adjust render quality, detailed human crowd rendering, reduced effects, session flash-limiter opt-in, and Phone frame rate pacing (Auto vs Always full rate).',
+        title: 'Pitch Viewer hotkeys',
+        detail: 'In read-only Pitch Viewer, Space plays or pauses the show/take, → or Page Down steps to the next cue, and ← or Page Up steps back.',
       },
       {
-        title: 'Step into the audience with WebXR',
-        detail: 'In supported VR headset browsers, enable WebXR in Display and safety settings to stand on the venue floor with per-eye near-eye beam fade—strictly browser-local and never saved into show files.',
+        title: 'Undo, Redo & focus precedence',
+        detail: 'Use Ctrl/⌘+Z to Undo and Ctrl/⌘+Shift+Z or Ctrl/⌘+Y to Redo structural/rig/cue changes. Fixture aim resolves as Cue focus > Unit default focus > Desk target.',
       },
       {
-        title: 'Open source (MIT) & offline-friendly',
-        detail: 'StageForge runs entirely locally in your browser or desktop app with zero account walls, zero cloud lock-in, and zero telemetry.',
+        title: 'Display & safety settings',
+        detail: 'Adjust bloom, quality tier, True colour, WebXR, and the default ≤3 flashes/s preview strobe limiter in Display and safety settings.',
       },
     ],
-    proTip: 'You can reopen this illustrated guide anytime from the ? Help button in Cinema mode or at the right end of the Top Bar.',
+    proTip: 'Press Escape anytime to close this guide and jump right back to the button you opened it from.',
   },
 ];
 
-export interface HelpTutorialModalProps {
-  onClose: () => void;
-}
+const REFERENCE_WORKFLOW_JUMPS: Array<{ id: HelpChapterId; label: string }> = [
+  { id: 'rig', label: '1. Build your rig' },
+  { id: 'show', label: '2. Build your show' },
+  { id: 'controls', label: '3. Configure your controls' },
+  { id: 'play', label: '4. Play!' },
+];
 
-export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ onClose }) => {
-  const [activeIndex, setActiveIndex] = useState(0);
+export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ context, onLaunch, onStopOutput, onDismiss }) => {
+  const [chapterId, setChapterId] = useState<HelpChapterId>('start');
   const [motionPaused, setMotionPaused] = useState(false);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const [launchingTarget, setLaunchingTarget] = useState<HelpLaunchTarget | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const chapter = TUTORIAL_CHAPTERS[activeIndex];
-  const isFirst = activeIndex === 0;
-  const isLast = activeIndex === TUTORIAL_CHAPTERS.length - 1;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const chapterHeadingRef = useRef<HTMLHeadingElement>(null);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const mountedRef = useRef(true);
+
+  const chapterIndex = Math.max(0, TUTORIAL_CHAPTERS.findIndex((c) => c.id === chapterId));
+  const chapter = TUTORIAL_CHAPTERS[chapterIndex] ?? TUTORIAL_CHAPTERS[0];
+  const isFirst = chapterIndex === 0;
+  const isLast = chapterIndex === TUTORIAL_CHAPTERS.length - 1;
 
   useEffect(() => {
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeButtonRef.current?.focus();
+    mountedRef.current = true;
+    closeBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onCloseRef.current();
+        onDismissRef.current();
         return;
       }
       if (e.key === 'Tab' && dialogRef.current) {
         const focusables = getVisibleFocusables(dialogRef.current);
-        if (!focusables.length) return;
+        if (focusables.length === 0) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
-        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        if (!active || !dialogRef.current.contains(active)) {
-          e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-        } else if (e.shiftKey && active === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !dialogRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !dialogRef.current.contains(active)) {
           e.preventDefault();
           first.focus();
         }
@@ -750,49 +861,105 @@ export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ onClose })
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
+      mountedRef.current = false;
       window.removeEventListener('keydown', onKeyDown, true);
-      previousFocusRef.current?.focus();
     };
   }, []);
 
-  const selectChapter = (nextIndex: number, focusHeading = false) => {
-    const clamped = Math.max(0, Math.min(TUTORIAL_CHAPTERS.length - 1, nextIndex));
-    setActiveIndex(clamped);
-    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+  }, [chapterId]);
+
+  const jumpToChapter = (id: HelpChapterId, focusHeading = false) => {
+    setChapterId(id);
+    setStatusMessage(null);
     if (focusHeading) {
-      requestAnimationFrame(() => headingRef.current?.focus());
+      requestAnimationFrame(() => {
+        chapterHeadingRef.current?.focus();
+      });
     }
   };
+
+  const handleTriggerLaunch = (target: HelpLaunchTarget) => {
+    if (launchingTarget !== null) return;
+    const blocked = isLaunchBlocked(target, context);
+    if (blocked) {
+      setStatusMessage(blocked);
+      return;
+    }
+    setStatusMessage(null);
+    setLaunchingTarget(target);
+    let result: Promise<HelpLaunchResult> | HelpLaunchResult;
+    try {
+      result = onLaunch(target);
+    } catch (err) {
+      if (mountedRef.current) {
+        setLaunchingTarget(null);
+        setStatusMessage(err instanceof Error ? err.message : 'Could not open that tool.');
+      }
+      return;
+    }
+    if (result && typeof (result as Promise<HelpLaunchResult>).then === 'function') {
+      void (result as Promise<HelpLaunchResult>).then(
+        (res) => {
+          if (!mountedRef.current) return;
+          setLaunchingTarget(null);
+          if (!res.ok && res.reason) setStatusMessage(res.reason);
+        },
+        (err: unknown) => {
+          if (!mountedRef.current) return;
+          setLaunchingTarget(null);
+          setStatusMessage(err instanceof Error ? err.message : 'Could not open that tool.');
+        },
+      );
+    } else {
+      const syncRes = result as HelpLaunchResult;
+      if (mountedRef.current) {
+        setLaunchingTarget(null);
+        if (!syncRes.ok && syncRes.reason) setStatusMessage(syncRes.reason);
+      }
+    }
+  };
+
+  const fixtureSummary = context.laserCount > 0
+    ? `${context.fixtureCount} fixtures (incl. ${context.laserCount} ${context.laserCount === 1 ? 'laser' : 'lasers'})`
+    : `${context.fixtureCount} fixtures`;
+  const cueSummary = `${context.cueCount} ${context.cueCount === 1 ? 'cue' : 'cues'}`;
+
+  const launchers = chapter.getLaunchers ? chapter.getLaunchers(context) : [];
 
   return (
     <div
       className="help-modal-backdrop"
       role="presentation"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onDismiss();
       }}
     >
       <div
         ref={dialogRef}
-        className="help-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="help-tutorial-title"
+        className="help-modal"
       >
         <header className="help-modal-header">
-          <div className="help-modal-brand">
-            <BookOpen size={18} aria-hidden="true" />
+          <div className="help-modal-title-group">
+            <BookOpen size={20} className="help-modal-icon" aria-hidden="true" />
             <div>
-              <h2 id="help-tutorial-title">StageForge 3D · Illustrated Guide</h2>
-              <p>Complete walkthrough of lighting, staging, audio, MIDI, DMX &amp; interchange</p>
+              <h2 id="help-tutorial-title">StageForge 3D · Interactive Guide</h2>
+              <p className="help-modal-subtitle">
+                Current show: <strong>{context.rigName}</strong> · {fixtureSummary} · {cueSummary}
+                {context.audioPlaying ? ' · Audio playing' : ''}
+              </p>
             </div>
           </div>
           <button
-            ref={closeButtonRef}
+            ref={closeBtnRef}
             type="button"
             className="help-close-btn"
             aria-label="Close help"
-            onClick={onClose}
+            onClick={onDismiss}
           >
             <X size={16} aria-hidden="true" />
             <span>Close</span>
@@ -801,15 +968,15 @@ export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ onClose })
 
         <div className="help-modal-layout">
           <nav className="help-chapter-nav" aria-label="Tutorial chapters">
-            {TUTORIAL_CHAPTERS.map((item, idx) => {
-              const active = idx === activeIndex;
+            {TUTORIAL_CHAPTERS.map((item) => {
+              const active = item.id === chapter.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  className={`help-chapter-btn ${active ? 'is-active' : ''}`}
+                  className={`help-chapter-tab ${active ? 'is-active' : ''}`}
                   aria-current={active ? 'step' : undefined}
-                  onClick={() => selectChapter(idx)}
+                  onClick={() => jumpToChapter(item.id, false)}
                 >
                   {item.icon}
                   <span>{item.shortTitle}</span>
@@ -818,25 +985,103 @@ export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ onClose })
             })}
           </nav>
 
-          <article ref={bodyRef} className="help-chapter-body" aria-live="polite">
+          <div ref={bodyRef} className="help-chapter-body">
+            {context.outputActive && (
+              <div role="status" className="help-live-banner is-warn">
+                <div className="help-live-banner-row">
+                  <span>
+                    Physical DMX output is {context.outputLive ? 'live' : context.outputArmed ? 'armed' : 'active'} — Help is in browse-only mode so live output is never interrupted.
+                  </span>
+                  {onStopOutput && (context.outputLive || context.outputArmed) && (
+                    <button
+                      type="button"
+                      className="help-stop-dmx-btn"
+                      onClick={onStopOutput}
+                    >
+                      {context.outputLive ? 'Blackout & stop' : 'Disarm output'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {statusMessage && (
+              <div role="status" aria-live="polite" className="help-live-banner is-info">
+                {statusMessage}
+              </div>
+            )}
+
             <div className="help-chapter-heading">
-              <span className="help-step-pill">Chapter {activeIndex + 1} of {TUTORIAL_CHAPTERS.length}</span>
-              <h3 ref={headingRef} tabIndex={-1}>{chapter.title}</h3>
+              <span className="help-chapter-pill">
+                {chapter.id === 'start'
+                  ? '4-STEP SHOW WORKFLOW'
+                  : `CHAPTER ${chapterIndex + 1} OF ${TUTORIAL_CHAPTERS.length}`}
+              </span>
+              <h3 ref={chapterHeadingRef} tabIndex={-1}>{chapter.title}</h3>
               <p>{chapter.tagline}</p>
             </div>
 
-            <figure className="help-figure" aria-label={chapter.illustrationLabel}>
+            {launchers.length > 0 && (
+              <div className="help-action-strip" role="group" aria-label={`Try ${chapter.shortTitle} now`}>
+                <span className="help-action-strip-label">Try it now:</span>
+                {launchers.map((action) => {
+                  const blockedReason = isLaunchBlocked(action.target, context);
+                  const isBusy = launchingTarget === action.target;
+                  const isOtherBusy = launchingTarget !== null && !isBusy;
+                  return (
+                    <button
+                      key={action.target}
+                      type="button"
+                      className={`help-launch-btn ${action.primary ? 'is-primary' : 'is-secondary'}`}
+                      disabled={Boolean(blockedReason) || Boolean(action.disabled) || isOtherBusy}
+                      aria-busy={isBusy || undefined}
+                      title={blockedReason ?? action.disabledReason ?? undefined}
+                      onClick={() => handleTriggerLaunch(action.target)}
+                    >
+                      {isBusy ? <Loader2 size={14} className="help-spin" aria-hidden="true" /> : action.icon}
+                      <span>{isBusy ? 'Opening…' : action.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {chapter.id === 'reference' && (
+              <div className="help-action-strip" role="group" aria-label="Jump to workflow step">
+                <span className="help-action-strip-label">Jump to step:</span>
+                {REFERENCE_WORKFLOW_JUMPS.map((jump) => (
+                  <button
+                    key={jump.id}
+                    type="button"
+                    className="help-guide-link"
+                    onClick={() => jumpToChapter(jump.id, true)}
+                  >
+                    <span>{jump.label}</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <figure
+              className="help-illustration-frame"
+              role={chapter.id === 'start' ? undefined : 'img'}
+              aria-label={chapter.id === 'start' ? undefined : chapter.illustrationLabel}
+            >
               {chapter.renderIllustration({
-                onJumpChapter: (idx) => selectChapter(idx, true),
+                context,
                 motionPaused,
-                onToggleMotion: () => setMotionPaused((v) => !v),
+                onToggleMotion: () => setMotionPaused((prev) => !prev),
+                onJumpChapter: (id) => jumpToChapter(id, true),
+                onTriggerLaunch: handleTriggerLaunch,
+                launchingTarget,
               })}
             </figure>
 
             <ol className="help-steps">
-              {chapter.steps.map((step, idx) => (
+              {chapter.steps.map((step, i) => (
                 <li key={step.title} className="help-step-card">
-                  <span className="help-step-num" aria-hidden="true">{idx + 1}</span>
+                  <span className="help-step-num" aria-hidden="true">{i + 1}</span>
                   <div>
                     <h4>{step.title}</h4>
                     <p>{step.detail}</p>
@@ -846,10 +1091,9 @@ export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ onClose })
             </ol>
 
             <aside className="help-pro-tip">
-              <CircleHelp size={16} aria-hidden="true" />
-              <p><strong>Tip:</strong> {chapter.proTip}</p>
+              <strong>Pro Tip:</strong> {chapter.proTip}
             </aside>
-          </article>
+          </div>
         </div>
 
         <footer className="help-modal-footer">
@@ -857,24 +1101,34 @@ export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ onClose })
             type="button"
             className="help-nav-btn"
             disabled={isFirst}
-            onClick={() => selectChapter(activeIndex - 1)}
+            onClick={() => {
+              if (!isFirst) jumpToChapter(TUTORIAL_CHAPTERS[chapterIndex - 1].id, false);
+            }}
           >
-            <ChevronLeft size={16} aria-hidden="true" /> Previous
+            <ChevronLeft size={15} aria-hidden="true" />
+            <span>Previous</span>
           </button>
+
           <span className="help-footer-progress">
-            {activeIndex + 1} / {TUTORIAL_CHAPTERS.length} · {chapter.shortTitle}
+            {chapterIndex + 1} / {TUTORIAL_CHAPTERS.length} · {chapter.shortTitle}
           </span>
+
           {isLast ? (
-            <button type="button" className="help-nav-btn is-primary" onClick={onClose}>
-              Done
+            <button
+              type="button"
+              className="help-nav-btn is-primary"
+              onClick={onDismiss}
+            >
+              <span>Done</span>
             </button>
           ) : (
             <button
               type="button"
               className="help-nav-btn is-primary"
-              onClick={() => selectChapter(activeIndex + 1)}
+              onClick={() => jumpToChapter(TUTORIAL_CHAPTERS[chapterIndex + 1].id, false)}
             >
-              Next <ChevronRight size={16} aria-hidden="true" />
+              <span>Next</span>
+              <ChevronRight size={15} aria-hidden="true" />
             </button>
           )}
         </footer>

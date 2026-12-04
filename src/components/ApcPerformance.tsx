@@ -67,7 +67,7 @@ function HoldButton({ active, disabled, onDown, onUp, children }: {
     onBlur={release}>{children}</button>;
 }
 
-export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, available, send, midi, stopped, desk, blackout, spotlight, showName }: {
+export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, available, send, midi, stopped, desk, blackout, spotlight, showName, focusRequest }: {
   showName: string;
   open: boolean;
   phone: boolean;
@@ -86,6 +86,7 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
   /** Whether the operator blackout is on. */
   blackout: boolean;
   spotlight?: ReactNode;
+  focusRequest?: number;
 }) {
   const [dragging, setDragging] = useState<ApcDial | null>(null);
   useEffect(() => { if (!open) setDragging(null); }, [open]);
@@ -177,6 +178,12 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
     moveFocus.current = false;
     (open ? closeRef : toggleRef).current?.focus();
   }, [open]);
+
+  useEffect(() => {
+    if (open && focusRequest) {
+      (phone ? closeRef : toggleRef).current?.focus();
+    }
+  }, [open, phone, focusRequest]);
 
   const togglePhoneDesk = () => {
     moveFocus.current = phone;

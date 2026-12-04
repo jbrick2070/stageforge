@@ -560,6 +560,7 @@ export class AudioEngine {
     demoTrack: DemoTrackMap,
     prepared?: PreparedPlaybackElement,
     signal?: AbortSignal,
+    beforeCommit?: () => boolean,
   ): Promise<DemoTrackLoadResult> {
     prepared?.cleanup();
     const result = await this.openAudioFile(file, true, undefined, {
@@ -567,6 +568,7 @@ export class AudioEngine {
       element: prepared?.element,
       allowAutoplayFallback: true,
       signal,
+      beforeCommit,
     });
     return { ...result, autoplayBlocked: !result.playing };
   }
@@ -583,7 +585,13 @@ export class AudioEngine {
     file: File,
     playing: boolean,
     position?: () => number,
-    options?: { demoTrack?: DemoTrackMap; element?: HTMLAudioElement; allowAutoplayFallback?: boolean; signal?: AbortSignal },
+    options?: {
+      demoTrack?: DemoTrackMap;
+      element?: HTMLAudioElement;
+      allowAutoplayFallback?: boolean;
+      signal?: AbortSignal;
+      beforeCommit?: () => boolean;
+    },
   ): Promise<AudioFileLoadResult> {
     const signal = options?.signal;
     if (signal?.aborted) throw new DOMException('Source changed', 'AbortError');
@@ -647,6 +655,7 @@ export class AudioEngine {
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
       if (position) seekLoop(element, position());
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
+      if (options?.beforeCommit && !options.beforeCommit()) throw new DOMException('Source changed', 'AbortError');
       node.connect(this.masterGain!);
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
     } catch (error) {

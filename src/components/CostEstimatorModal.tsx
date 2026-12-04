@@ -29,7 +29,7 @@ import {
 import { RiggingPowerPanel } from './RiggingPowerPanel';
 import { RiggingPowerPrintSheet } from './RiggingPowerPrintSheet';
 
-type GearTab = 'inventory' | 'rigging' | 'paperwork' | 'cost';
+export type GearTab = 'inventory' | 'rigging' | 'paperwork' | 'cost';
 const TAB_ORDER: readonly GearTab[] = ['inventory', 'rigging', 'paperwork', 'cost'];
 
 const GEAR_TAB_STORAGE_KEY = 'stageforge.gearTab.v1';
@@ -68,6 +68,7 @@ export interface CostEstimatorModalProps {
   preflight?: PreflightReport;
   preflightAcks?: PreflightAcknowledgementState;
   shopStock?: ShopStockState;
+  initialTab?: GearTab;
   onChangeShopStock?: (next: ShopStockState) => void;
   onChangeRig?: (next: RigConfig) => void;
   onClose: () => void;
@@ -86,13 +87,14 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
   preflight: passedPreflight,
   preflightAcks = EMPTY_PREFLIGHT_ACKS,
   shopStock = DEFAULT_SHOP_STATE,
+  initialTab,
   onChangeShopStock,
   onChangeRig,
   onClose,
   onDeployRig,
   onNotify,
 }) => {
-  const [activeTab, setActiveTab] = useState<GearTab>(readInitialTab);
+  const [activeTab, setActiveTab] = useState<GearTab>(() => initialTab ?? readInitialTab());
   const [applyD8Derate, setApplyD8Derate] = useState(true);
   const [paperworkSheet, setPaperworkSheet] = useState<PaperworkViewId>('patch');
   const paperworkSheetRef = useRef<PaperworkViewId>('patch');
@@ -110,11 +112,16 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
     const dialog = dialogRef.current!;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.showModal();
+    if (initialTab === 'paperwork') paperworkTabRef.current?.focus();
     return () => {
       dialog.close();
-      opener?.focus();
+      if (opener && opener.isConnected) {
+        opener.focus();
+      } else {
+        document.querySelector<HTMLElement>('[aria-label="Gear, cost and crew"]')?.focus();
+      }
     };
-  }, []);
+  }, [initialTab]);
 
   const est = useMemo(() => calculateProductionEstimate(rig, stage), [rig, stage]);
   const inventory = useMemo(() => computeInventory(rig, stage, shopStock), [rig, stage, shopStock]);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Clock, Plug, Radio, RefreshCw, Trash2, Unplug, X } from 'lucide-react';
 import { useLive } from '../state/liveTelemetry';
 import type { ClockMode } from '../showControl/clockOwner';
@@ -11,6 +11,7 @@ interface ShowControlDrawerProps {
   open: boolean;
   control: ShowControlApi;
   aiBridge?: AiBridgeApi;
+  focusRequest?: number;
   onClose: () => void;
 }
 
@@ -20,7 +21,11 @@ const CLOCK_MODES: Array<{ id: ClockMode; label: string; desc: string }> = [
   { id: 'caller', label: 'Cue Caller', desc: 'External OSC or MIDI MSC calls cues. Follows & Auto-LD suppressed.' },
 ];
 
-export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, control, aiBridge, onClose }) => {
+export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, control, aiBridge, focusRequest, onClose }) => {
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (open && focusRequest) closeBtnRef.current?.focus();
+  }, [open, focusRequest]);
   const tc = useLive(control.tcStore);
   const [offsetDraft, setOffsetDraft] = useState(() =>
     formatSmpte(msToSmpte(control.settings.timecodeOffsetMs, control.settings.frameRate)),
@@ -135,6 +140,7 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
           </p>
         </div>
         <button
+          ref={closeBtnRef}
           type="button"
           onClick={onClose}
           aria-label="Close show control"

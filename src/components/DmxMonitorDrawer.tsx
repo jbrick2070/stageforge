@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Radio } from 'lucide-react';
 import { buildDmxPatch, DMX_CHANNELS, formatDmxLabel, unitPatchRanges } from '../data/dmxPatch';
 import { isLogicalDmxUniverse, isPhysicalDmxUniverse, LOGICAL_DMX_UNIVERSES, type LogicalDmxUniverse } from '../data/dmxUniverses';
@@ -33,6 +33,7 @@ interface DmxMonitorDrawerProps {
   aiBridgeBlocking?: boolean;
   webXrBlocking?: boolean;
   onOpenPreflight?: () => void;
+  focusRequest?: number;
   onClose: () => void;
 }
 
@@ -73,8 +74,13 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
   aiBridgeBlocking,
   webXrBlocking,
   onOpenPreflight,
+  focusRequest,
   onClose,
 }) => {
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (open && focusRequest) closeBtnRef.current?.focus();
+  }, [open, focusRequest]);
   const [universe, setUniverse] = useState<LogicalDmxUniverse>(1);
   const showInput = artNetInput.available && inputView;
   const [view, setView] = useState<'grid' | 'patch'>('grid');
@@ -151,6 +157,7 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
             Art-Net input
           </button>}
           <button
+            ref={closeBtnRef}
             onClick={onClose}
             aria-label="Close DMX monitor"
             className="p-1.5 rounded bg-white/5 hover:bg-rose-500/30 text-zinc-300 cursor-pointer"

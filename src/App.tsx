@@ -147,7 +147,10 @@ type PendingLocalDesign = QueuedLocalDesign | {
   restore: StoredLocalDesign | { source?: never; record: SavedDesignRecord };
 };
 
+import type { HelpLaunchResult, HelpLaunchTarget, HelpLiveContext } from './components/HelpTutorialModal';
+import type { GearTab } from './components/CostEstimatorModal';
 const loadCostEstimatorModal = () => import('./components/CostEstimatorModal');
+const preloadCostEstimatorModal = () => loadCostEstimatorModal().catch(() => loadCostEstimatorModal());
 const createLazyCostEstimatorModal = () => lazy(loadCostEstimatorModal);
 // Panels and drawers load on demand when opened (deferredComponent), keeping them out of the
 // initial startup download and parse path. Their ErrorBoundaries catch any chunk load failure.
@@ -843,8 +846,19 @@ export const App: React.FC = () => {
   const [dmxInputView, setDmxInputView] = useState(false);
   const [showControlOpen, setShowControlOpen] = useState(false);
   const [costModalOpen, setCostModalOpen] = useState(false);
+  const [costInitialTab, setCostInitialTab] = useState<GearTab | undefined>(undefined);
   const [costModalRetry, setCostModalRetry] = useState(0);
+  const [showFilesFocusAction, setShowFilesFocusAction] = useState<'open' | undefined>(undefined);
   const [helpOpen, setHelpOpen] = useState(false);
+  const helpOpenRef = useRef(false);
+  helpOpenRef.current = helpOpen;
+  const helpTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const helpLaunchEpochRef = useRef(0);
+  const [audioOpenRequest, setAudioOpenRequest] = useState(0);
+  const [apcFocusRequest, setApcFocusRequest] = useState(0);
+  const [dmxFocusRequest, setDmxFocusRequest] = useState(0);
+  const [showControlFocusRequest, setShowControlFocusRequest] = useState(0);
+  const [preflightFocusRequest, setPreflightFocusRequest] = useState(0);
   const [measureOptions, setMeasureOptions] = useState<MeasureOverlayOptions>(DEFAULT_MEASURE_OVERLAY_OPTIONS);
   const measureOptionsRef = useRef(measureOptions);
   measureOptionsRef.current = measureOptions;
@@ -2872,7 +2886,7 @@ export const App: React.FC = () => {
     setToast(null);
   };
 
-  const startDemoTrack = async (primary: boolean) => {
+  const startDemoTrack = async (primary: boolean, requireSafeDemo = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit || demoPlayRef.current) return;
     const epoch = sessionEpochRef.current;
@@ -2903,8 +2917,11 @@ export const App: React.FC = () => {
         }
       });
       if (!isCurrent()) return;
-      const loadResult = await ae.loadDemoTrack(file, available.map, intent.prepared, abort.signal);
-      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation)) {
+      const canCommitDemo = () => !requireSafeDemo
+        || (!liveDmxRef.current.hasOutputActivity() && allows(clockModeRef.current, 'autoLD', 'auto_ld'));
+      if (!canCommitDemo()) return;
+      const loadResult = await ae.loadDemoTrack(file, available.map, intent.prepared, abort.signal, () => isCurrent() && canCommitDemo());
+      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation) || !canCommitDemo()) {
         ae.stopSourceGeneration(loadResult.generation);
         return;
       }
@@ -4001,6 +4018,9 @@ export const App: React.FC = () => {
       setDmxDrawerOpen(false);
       setShowControlOpen(false);
       setCostModalOpen(false);
+      setCostInitialTab(undefined);
+      setShowFilesFocusAction(undefined);
+      helpLaunchEpochRef.current += 1;
       setHelpOpen(false);
       setPreflightOpen(false);
       setMeasureOptions(DEFAULT_MEASURE_OVERLAY_OPTIONS);
@@ -5416,6 +5436,272 @@ export const App: React.FC = () => {
   const showApc = capabilities.controllers && !cinemaMode && apcRig.recognized;
   const apcDeskOpen = showApc && apcOpen && apcPanel;
 
+  const helpOutputActive = liveDmx.armed || liveDmx.isLive || liveDmx.busy || liveDmx.hasOutputActivity();
+  const helpApcAvailable = capabilities.controllers && apcRig.recognized;
+  const helpDraftBlockingReason = designerRig
+    ? 'Close Stage Designer before jumping to another tool.'
+    : cueEditor
+      ? 'Close Cue List Editor before jumping to another tool.'
+      : pendingMvr
+        ? 'Finish or cancel the pending MVR import before switching tools.'
+        : viewingMvrReport
+          ? 'Close the MVR import report before switching tools.'
+          : costModalOpen
+            ? 'Close Gear & Production before opening another tool.'
+            : filesOpen
+              ? 'Close Show files before opening another tool.'
+              : preflightOpen
+                ? 'Close Pre-Flight before opening another tool.'
+                : null;
+  const helpDemoEligible = Boolean(
+    capabilities.edit
+    && availableDemoTrack
+    && isSignalTower(rig)
+    && !hasPreviewedRig
+    && timeline.mode === 'idle'
+    && allows(showControl.clockMode, 'autoLD', 'auto_ld')
+    && audioDiscrete.source === 'none'
+    && expectedMusic.current.kind === 'none'
+    && !demoTrackLoading
+    && !demoPlayRef.current
+    && !effectiveBlackout
+    && !helpOutputActive
+    && webXrPhase !== 'active'
+    && !helpDraftBlockingReason,
+  );
+  const helpDmxMonitorVisible = !cinemaMode && dmxDrawerOpen;
+  const helpContext: HelpLiveContext = {
+    rigName: rig.name,
+    fixtureCount: counts.fixtures,
+    laserCount: counts.lasers,
+    cueCount: cues.length,
+    audioPlaying: audioDiscrete.playing,
+    cinemaMode,
+    apcAvailable: helpApcAvailable,
+    desktopDmxAvailable: artNetInput.available,
+    demoEligible: helpDemoEligible,
+    cueListAvailable: capabilities.edit && timeline.mode === 'idle',
+    outputActive: helpOutputActive,
+    outputLive: liveDmx.isLive,
+    outputArmed: liveDmx.armed,
+    dmxMonitorVisible: helpDmxMonitorVisible,
+    draftBlockingReason: helpDraftBlockingReason,
+  };
+  const helpLiveRef = useRef({
+    draftBlockingReason: helpDraftBlockingReason,
+    dmxMonitorVisible: helpDmxMonitorVisible,
+    apcAvailable: helpApcAvailable,
+    demoEligible: helpDemoEligible,
+    cueListAvailable: capabilities.edit && timeline.mode === 'idle',
+    apcPanel,
+    phone,
+  });
+  helpLiveRef.current = {
+    draftBlockingReason: helpDraftBlockingReason,
+    dmxMonitorVisible: helpDmxMonitorVisible,
+    apcAvailable: helpApcAvailable,
+    demoEligible: helpDemoEligible,
+    cueListAvailable: capabilities.edit && timeline.mode === 'idle',
+    apcPanel,
+    phone,
+  };
+
+  const dismissHelp = () => {
+    helpLaunchEpochRef.current += 1;
+    setHelpOpen(false);
+    requestAnimationFrame(() => {
+      const trigger = helpTriggerRef.current;
+      if (trigger && trigger.isConnected && trigger.getClientRects().length > 0) {
+        trigger.focus();
+        return;
+      }
+      document.querySelector<HTMLElement>('[data-help-trigger]')?.focus();
+    });
+  };
+
+  const toggleHelp = (trigger?: HTMLButtonElement | null) => {
+    if (helpOpenRef.current) {
+      dismissHelp();
+      return;
+    }
+    helpTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : null);
+    helpLaunchEpochRef.current += 1;
+    setHelpOpen(true);
+  };
+
+  const evaluateHelpLaunchBlock = (target: HelpLaunchTarget): string | null => {
+    const liveState = helpLiveRef.current;
+    if (liveDmxRef.current.hasOutputActivity()) {
+      if (target === 'dmxMonitor' && liveState.dmxMonitorVisible) return null;
+      return 'Physical DMX output is active or arming — stop output above before switching tools.';
+    }
+    if (liveState.draftBlockingReason) return liveState.draftBlockingReason;
+    if (target === 'cueList' && !liveState.cueListAvailable) {
+      return 'Stop or pause take playback/recording before editing the cue list.';
+    }
+    if (target === 'apcDesk' && !liveState.apcAvailable) {
+      return 'The APC40 performance desk is available on recognized concert rigs.';
+    }
+    if (target === 'playDemo' && !liveState.demoEligible) {
+      return 'Play demo starts on an untouched idle Signal Tower session.';
+    }
+    return null;
+  };
+
+  const handleHelpLaunch = (target: HelpLaunchTarget): Promise<HelpLaunchResult> | HelpLaunchResult => {
+    const initialBlock = evaluateHelpLaunchBlock(target);
+    if (initialBlock) return { ok: false, reason: initialBlock };
+
+    // Demo launch must invoke startDemoTrack synchronously in the user click gesture for audio playback.
+    if (target === 'playDemo') {
+      helpLaunchEpochRef.current += 1;
+      setHelpOpen(false);
+      void startDemoTrack(false, true);
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+      });
+      return { ok: true };
+    }
+
+    const preloader: (() => Promise<unknown>) | null =
+      target === 'stageDesigner' ? StageDesigner.preload
+        : target === 'rigBuilder' ? RigBuilderDrawer.preload
+          : target === 'showFiles' || target === 'importMvr' ? ShowFiles.preload
+            : target === 'cueList' ? CueListEditor.preload
+              : target === 'dmxMonitor' ? DmxMonitorDrawer.preload
+                : target === 'showControl' ? ShowControlDrawer.preload
+                  : target === 'preflight' ? PreflightPanel.preload
+                    : target === 'paperwork' ? preloadCostEstimatorModal
+                      : null;
+
+    const commitLaunch = (): HelpLaunchResult => {
+      const recheckBlock = evaluateHelpLaunchBlock(target);
+      if (recheckBlock) return { ok: false, reason: recheckBlock };
+
+      const liveState = helpLiveRef.current;
+      const outputActiveNow = liveDmxRef.current.hasOutputActivity();
+      const narrow = liveState.phone || window.matchMedia('(max-width: 779px)').matches;
+      const clearPhoneCompetitors = (keep?: 'rig' | 'dmx' | 'showControl' | 'apc') => {
+        if (outputActiveNow || !narrow) return;
+        if (keep !== 'rig') setRigDrawerOpen(false);
+        if (keep !== 'dmx') setDmxDrawerOpen(false);
+        if (keep !== 'showControl') setShowControlOpen(false);
+        if (keep !== 'apc' && liveState.apcPanel) {
+          spotlightRevoke.current();
+          setApcPanel(false);
+        }
+      };
+
+      helpLaunchEpochRef.current += 1;
+      setHelpOpen(false);
+
+      if (target === 'enterCinema') {
+        setCinemaMode(true);
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLElement>('[data-help-cinema-desk="true"]')?.focus();
+        });
+        return { ok: true };
+      }
+
+      if (target === 'openDesk') {
+        setCinemaMode(false);
+        requestAnimationFrame(() => {
+          if (liveState.phone && liveState.apcPanel && liveState.apcAvailable) {
+            document.querySelector<HTMLElement>('.apc-performance button')?.focus();
+            return;
+          }
+          document.querySelector<HTMLElement>('.stage-dock .desk-tab')?.focus();
+        });
+        return { ok: true };
+      }
+
+      // Focus an already-mounted DMX monitor in place without disturbing output state.
+      if (target === 'dmxMonitor' && outputActiveNow && liveState.dmxMonitorVisible) {
+        setDmxFocusRequest((n) => n + 1);
+        return { ok: true };
+      }
+
+      setCinemaMode(false);
+
+      switch (target) {
+        case 'stageDesigner':
+          clearPhoneCompetitors();
+          setDesignerRig(rigRef.current);
+          return { ok: true };
+        case 'rigBuilder':
+          clearPhoneCompetitors('rig');
+          setRigDrawerOpen(true);
+          return { ok: true };
+        case 'showFiles':
+        case 'importMvr':
+          clearPhoneCompetitors();
+          setShowFilesFocusAction('open');
+          setFilesOpen(true);
+          return { ok: true };
+        case 'audioSettings':
+          clearPhoneCompetitors();
+          setAudioOpenRequest((n) => n + 1);
+          return { ok: true };
+        case 'cueList':
+          clearPhoneCompetitors();
+          setCueEditor(true);
+          return { ok: true };
+        case 'apcDesk':
+          clearPhoneCompetitors('apc');
+          apcOpenRef.current = true;
+          setApcOpen(true);
+          setApcPanel(true);
+          setApcFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'showControl':
+          setDmxDrawerOpen(false);
+          clearPhoneCompetitors('showControl');
+          setShowControlOpen(true);
+          setShowControlFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'dmxMonitor':
+          setShowControlOpen(false);
+          clearPhoneCompetitors('dmx');
+          setDmxDrawerOpen(true);
+          setDmxFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'preflight':
+          clearPhoneCompetitors();
+          setPreflightOpen(true);
+          setPreflightFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'paperwork':
+          clearPhoneCompetitors();
+          setCostInitialTab('paperwork');
+          setCostModalOpen(true);
+          return { ok: true };
+      }
+    };
+
+    if (!preloader) return commitLaunch();
+
+    const launchToken = ++helpLaunchEpochRef.current;
+    const startSession = sessionEpochRef.current;
+    const startDocEpoch = apcDocumentEpoch.current;
+    return preloader().then(
+      () => {
+        if (launchToken !== helpLaunchEpochRef.current
+          || startSession !== sessionEpochRef.current
+          || startDocEpoch !== apcDocumentEpoch.current
+          || !helpOpenRef.current) {
+          return { ok: false };
+        }
+        return commitLaunch();
+      },
+      () => {
+        if (launchToken !== helpLaunchEpochRef.current || !helpOpenRef.current) {
+          return { ok: false };
+        }
+        return { ok: false, reason: 'Could not load that panel right now. Try again.' };
+      },
+    );
+  };
+
   const outputBadge = (
     <LiveDmxBadge
       banner={liveDmx.banner}
@@ -5426,9 +5712,14 @@ export const App: React.FC = () => {
       preflightStatus={preflightReport?.overallStatus}
       liveViolationMessage={liveSafetyViolation}
       onOpenPreflight={() => {
+        if (helpOpenRef.current) {
+          helpLaunchEpochRef.current += 1;
+          setHelpOpen(false);
+        }
         if (rigSheetStatus) setRigDrawerOpen(false);
         setCinemaMode(false);
         setPreflightOpen(true);
+        setPreflightFocusRequest((n) => n + 1);
       }}
       onStop={() => {
         clearAllBumps();
@@ -5436,9 +5727,14 @@ export const App: React.FC = () => {
       }}
       onDismissNotice={liveDmx.dismissStoppedNotice}
       onOpenOutput={() => {
+        if (helpOpenRef.current) {
+          helpLaunchEpochRef.current += 1;
+          setHelpOpen(false);
+        }
         if (rigSheetStatus) setRigDrawerOpen(false);
         setCinemaMode(false);
         setDmxDrawerOpen(true);
+        setDmxFocusRequest((n) => n + 1);
       }}
     />
   );
@@ -5461,6 +5757,7 @@ export const App: React.FC = () => {
         showName={isSignalTower(rig) ? 'Signal Tower' : 'Deep House'}
         look={showState} rig={apcRig} cues={cues} cueId={apcCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
         blackout={operatorBlackout}
+        focusRequest={apcFocusRequest}
         spotlight={<PreviewSpotlight engineRef={engineRef} stageRef={viewportRef} revokeRef={spotlightRevoke}
           rig={rig} allowed={apcEligible && !webglContextLost} current={() => apcScope(apcRenderEpoch)} />}
         available={action => apcEligible && apcAvailable(action)}
@@ -5573,7 +5870,7 @@ export const App: React.FC = () => {
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
         onDesignStage={() => setDesignerRig(rig)}
-        onShowFiles={() => setFilesOpen(true)}
+        onShowFiles={() => { setShowFilesFocusAction(undefined); setFilesOpen(true); }}
         onUploadAudio={handleUploadAudio}
         onToggleMic={handleToggleMic}
         onToggleSystemAudio={() => { void handleToggleSystemAudio(); }}
@@ -5610,12 +5907,13 @@ export const App: React.FC = () => {
           }
           setShowControlOpen((v) => !v);
         }}
-        onToggleCostModal={() => setCostModalOpen((v) => !v)}
+        onToggleCostModal={() => { setCostInitialTab(undefined); setCostModalOpen((v) => !v); }}
         onToggleCinemaMode={() => setCinemaMode((v) => !v)}
         onToggleMeasure={toggleMeasureOverlay}
         onOpenPreflight={() => setPreflightOpen(true)}
         helpOpen={helpOpen}
-        onToggleHelp={() => setHelpOpen((v) => !v)}
+        onToggleHelp={toggleHelp}
+        audioOpenRequest={audioOpenRequest}
         displaySettings={{
           settings: renderSettings,
           detailedHumanDisplay,
@@ -5642,7 +5940,8 @@ export const App: React.FC = () => {
           blocks: lastMvrReport.report.findings.filter(f => f.severity === 'block').length,
         } : undefined}
         onViewMvrReport={() => setViewingMvrReport(true)}
-        onOpen={openFile} onOpenInViewer={openViewerPayload} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => setFilesOpen(false)}/></ErrorBoundary>}
+        focusAction={showFilesFocusAction}
+        onOpen={openFile} onOpenInViewer={openViewerPayload} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => { setShowFilesFocusAction(undefined); setFilesOpen(false); }}/></ErrorBoundary>}
       {pendingMvr && !filesOpen && <ErrorBoundary label="MVR import preflight" onReset={() => setPendingMvr(null)} {...recoveryExports}><MvrImportReportDialog
         key={pendingMvr.request}
         mode="preflight"
@@ -5836,6 +6135,7 @@ export const App: React.FC = () => {
             onToggleRowAck={handleToggleRowAck}
             onToggleLaserAck={handleToggleLaserAck}
             onToggleLaserInhibit={handleToggleLaserInhibit}
+            focusRequest={preflightFocusRequest}
             onClose={() => setPreflightOpen(false)}
           />
         </ErrorBoundary>
@@ -5943,6 +6243,7 @@ export const App: React.FC = () => {
             aiBridgeBlocking={aiBridgeBlocking}
             webXrBlocking={webXrOutputBlocked}
             onOpenPreflight={() => setPreflightOpen(true)}
+            focusRequest={dmxFocusRequest}
             onClose={() => setDmxDrawerOpen(false)}
           />
         </ErrorBoundary>
@@ -5955,6 +6256,7 @@ export const App: React.FC = () => {
             open={showControlOpen}
             control={showControl}
             aiBridge={aiBridge}
+            focusRequest={showControlFocusRequest}
             onClose={() => setShowControlOpen(false)}
           />
         </ErrorBoundary>
@@ -6006,6 +6308,7 @@ export const App: React.FC = () => {
               preflight={readPreflightReport()}
               preflightAcks={preflightAcks}
               shopStock={shopStock}
+              initialTab={costInitialTab}
               onChangeShopStock={updateShopStock}
               onChangeRig={(next) => {
                 if (!capabilitiesRef.current.edit) return;
@@ -6014,7 +6317,7 @@ export const App: React.FC = () => {
                   applyRig(next);
                 });
               }}
-              onClose={() => setCostModalOpen(false)}
+              onClose={() => { setCostInitialTab(undefined); setCostModalOpen(false); }}
               onDeployRig={() => showToast('Virtual Crew Load-In Approved ($0.00) — Show Live!')}
               onNotify={showToast}
             />
@@ -6024,10 +6327,22 @@ export const App: React.FC = () => {
       {helpOpen && (
         <ErrorBoundary
           label="Help and tutorial"
-          onReset={() => setHelpOpen(false)}
+          onReset={dismissHelp}
           {...recoveryExports}
         >
-          <HelpTutorialModal onClose={() => setHelpOpen(false)} />
+          <HelpTutorialModal
+            context={helpContext}
+            onLaunch={handleHelpLaunch}
+            onStopOutput={() => {
+              clearAllBumps();
+              if (liveDmxRef.current.isLive) {
+                void liveDmxRef.current.disable();
+              } else {
+                liveDmxRef.current.disarm();
+              }
+            }}
+            onDismiss={dismissHelp}
+          />
         </ErrorBoundary>
       )}
 

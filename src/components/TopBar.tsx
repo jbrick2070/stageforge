@@ -92,7 +92,8 @@ interface TopBarProps {
   onToggleMeasure?: () => void;
   onOpenPreflight?: () => void;
   helpOpen?: boolean;
-  onToggleHelp?: () => void;
+  onToggleHelp?: (trigger?: HTMLButtonElement | null) => void;
+  audioOpenRequest?: number;
   displaySettings?: DisplaySettingsPopoverProps;
 }
 
@@ -117,7 +118,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
-  onToggleDmxDrawer, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, displaySettings,
+  onToggleDmxDrawer, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
@@ -128,6 +129,17 @@ export const TopBar: React.FC<TopBarProps> = ({
   const audioPanelRef = useRef<HTMLDivElement>(null);
   const audioButtonRef = useRef<HTMLButtonElement>(null);
   const [audioOpen, setAudioOpen] = useState(false);
+  const lastAudioRequestRef = useRef(0);
+  useEffect(() => {
+    if (!audioOpenRequest || audioOpenRequest === lastAudioRequestRef.current || cinemaMode) return;
+    lastAudioRequestRef.current = audioOpenRequest;
+    setAudioOpen(true);
+    const frame = requestAnimationFrame(() => {
+      const target = audioPanelRef.current?.querySelector<HTMLElement>('#sound-settings button, #sound-settings input');
+      target?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [audioOpenRequest, cinemaMode]);
   useEffect(() => {
     if (!audioOpen) return;
     const closeOutside = (e: PointerEvent) => {
@@ -159,7 +171,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     audio.source === 'file' || linkedMusic.kind === 'file' ? 'Play track' : linkedMusic.kind === 'live' ? 'Live input' : 'Play demo';
   const loadingLabel = demoTrackProgress != null ? `Loading ${Math.round(demoTrackProgress * 100)}%` : 'Loading…';
   const playButton = (
-    <button type="button" className={`transport-btn play-btn ${playLabel === 'Play demo' ? 'play-demo-primary' : ''}`} onClick={onTogglePlay}
+    <button type="button" data-help-play="true" className={`transport-btn play-btn ${playLabel === 'Play demo' ? 'play-demo-primary' : ''}`} onClick={onTogglePlay}
       title={showcase && playLabel === 'Play demo' ? 'Start the Signal Tower show and its dark opening' : undefined}
       aria-busy={demoTrackLoading || undefined} aria-disabled={demoTrackLoading || undefined}
       aria-label={demoTrackLoading ? `${loadingLabel} demo track` : undefined}>
@@ -171,19 +183,20 @@ export const TopBar: React.FC<TopBarProps> = ({
     return (
       <div className="cinema-tools">
         {playButton}
-        <button onClick={onToggleCinemaMode} className="transport-btn" title="Show desk (H)">
+        <button data-help-cinema-desk="true" onClick={onToggleCinemaMode} className="transport-btn" title="Show desk (H)">
           <Eye /> Show desk
         </button>
         {onToggleHelp && (
           <button
             type="button"
             className="transport-btn help-btn"
+            data-help-trigger="cinema"
             aria-label="Help and tutorial"
             aria-expanded={helpOpen}
-            title="Help & illustrated tutorial"
-            onClick={onToggleHelp}
+            title="Help & interactive workflow guide"
+            onClick={(e) => onToggleHelp(e.currentTarget)}
           >
-            <CircleHelp /><span className="help-label">Help</span>
+            <CircleHelp aria-hidden="true" /><span className="help-label">Help</span>
           </button>
         )}
       </div>
@@ -393,12 +406,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             className="transport-btn help-btn"
+            data-help-trigger="desk"
             aria-label="Help and tutorial"
             aria-expanded={helpOpen}
-            title="Help & illustrated tutorial"
-            onClick={onToggleHelp}
+            title="Help & interactive workflow guide"
+            onClick={(e) => onToggleHelp(e.currentTarget)}
           >
-            <CircleHelp />
+            <CircleHelp aria-hidden="true" /><span className="help-label">Help</span>
           </button>
         )}
       </nav>

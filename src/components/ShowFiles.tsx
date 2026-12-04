@@ -58,7 +58,7 @@ export function DeskDialog({ title, onClose, className, children }: {title: stri
 
 export type ShowExample = 'amber-walk-on' | 'split-rig' | 'steamboat-willie' | 'deep-house';
 
-export function ShowFiles({ name, media, stage, timeline, missing, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign }: {
+export function ShowFiles({ name, media, stage, timeline, missing, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
   name: string; media: ShowMedia; stage?: NativeStage; timeline?: ShowTimeline; missing: string[]; cueNames: Map<string, string>;
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
@@ -66,6 +66,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, cueNames, las
   onExample: (name: ShowExample) => Promise<void>;
   onRelink: (files: File[]) => string; onError?: (message: string) => void; onClose: () => void;
   rigExportIssue?: string;
+  focusAction?: 'open';
   localDesign?: {
     notice?: string; restore?: () => boolean; previous?: () => boolean; adopt?: () => void; retry?: () => void;
     recoveryDownload?: { name: string; download: () => void };
@@ -80,8 +81,12 @@ export function ShowFiles({ name, media, stage, timeline, missing, cueNames, las
     return () => { mounted.current = false; };
   }, []);
   const picker = useRef<HTMLInputElement>(null);
+  const openBtnRef = useRef<HTMLButtonElement>(null);
   const viewerPicker = useRef<HTMLInputElement>(null);
   const relink = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusAction === 'open') openBtnRef.current?.focus();
+  }, [focusAction]);
   const job = async (fn: () => Promise<void>) => {
     setBusy(true); setNote('');
     try { await fn(); } catch (e) {
@@ -100,7 +105,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, cueNames, las
   return <DeskDialog title="Show files" onClose={onClose}>
     <p className="file-show-name">{name}</p>
     <div className="file-actions">
-      <button disabled={busy} onClick={() => picker.current?.click()}>Open show or rig…</button>
+      <button ref={openBtnRef} disabled={busy} onClick={() => picker.current?.click()}>Open show or rig…</button>
       {onOpenInViewer && <button disabled={busy} onClick={() => viewerPicker.current?.click()}>Open in viewer…</button>}
       <button disabled={busy} onClick={() => void job(() => onSave('show'))}>Save show JSON</button>
       <button disabled={busy} onClick={() => void job(() => onSave('bundle'))}>Save show bundle</button>
