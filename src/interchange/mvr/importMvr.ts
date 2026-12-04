@@ -71,6 +71,7 @@ export type MvrFindingCode =
   | 'fixture-dropped'
   | 'object-dropped'
   | 'object-skipped'
+  | 'organization-change'
   | 'resource-dropped'
   | 'passthrough-truncated'
   | 'payload-damaged';
@@ -698,7 +699,10 @@ function restore(
   }
   try {
     const candidate = payload.stage !== undefined
-      ? parseDesignContent({ rig, stage: payload.stage }, overrideLevel, payload.version >= 5, payload.version >= 6).stage
+      ? parseDesignContent({ rig, stage: payload.stage }, {
+        schemaVersion: payload.version >= 6 ? 20 : payload.version >= 5 ? 19 : 18,
+        unitOverrideLevel: overrideLevel,
+      }).stage
       : undefined;
     stage = candidate ? finalizeStage(rig, candidate) : undefined;
   } catch (error) {

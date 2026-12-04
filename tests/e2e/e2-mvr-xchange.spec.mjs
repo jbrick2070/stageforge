@@ -3,12 +3,14 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { createServer } from 'vite';
+import { edgeCrowd, localOrganization } from '../support/e2-mvr-xchange-fixture.mjs';
 
 const fixture = new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url);
 const local = JSON.parse(await readFile(fixture, 'utf8'));
 const loopback = '127.0.0.1';
 const peerSessionId = 'a289d9da-61f1-48f3-829b-48ce2a39a6e0';
 const commitUuid = '8d89f708-6027-438d-b670-197f9ba8cee2';
+const organization = localOrganization(local.rig.trussPods[0].id);
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const review = page => page.getByRole('dialog', { name: 'MVR-xchange Review', exact: true });
 const panel = page => page.getByRole('region', { name: 'MVR-xchange', exact: true });
@@ -76,14 +78,19 @@ function mockDesktop() {
   });
 }
 
-async function makeRevision({ removeWall = false } = {}) {
+async function makeRevision({ removeWall = false, organization, stageWidth } = {}) {
   const compiler = await createServer({ configFile: false, appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true } });
   try {
     const { exportMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
     const rig = structuredClone(local.rig);
     rig.trussPods[0].x += 0.75;
+    if (stageWidth !== undefined) {
+      rig.stageWidth = stageWidth;
+      rig.platforms.find(deck => deck.id === 'main-deck').width = stageWidth;
+    }
     const stage = { ...structuredClone(local.stage), screenEvents: [] };
+    if (organization) stage.organization = organization;
     if (removeWall) {
       stage.walls = stage.walls.filter(wall => wall.id !== 'side-led');
       stage.walls.push({ id: 'backup-led', label: 'Backup wall', x: -4, y: 2, z: -2, width: 1.5, height: 2 });
@@ -100,7 +107,10 @@ async function showFiles(page) {
   return page.getByRole('dialog', { name: 'Show files', exact: true });
 }
 
-async function openShow(page, source = { name: 'local.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(local)) }) {
+const upload = show => ({ name: 'local.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)) });
+const showV20 = overrides => upload({ ...local, version: 20, $schema: local.$schema.replace('show-v3', 'show-v20'), ...overrides });
+
+async function openShow(page, source = upload(local)) {
   const files = await showFiles(page);
   await files.getByLabel('Open show file').setInputFiles(source);
   await expect(files).toBeHidden();
@@ -126,6 +136,16 @@ const deliver = (page, revision, attempt) => page.evaluate(({ bytes, digest, att
   ...revision, attempt,
 });
 
+async function reviewRevision(page, revision) {
+  await start(page);
+  await announce(page, revision);
+  await button(panel(page), 'Request transfer').click();
+  await deliver(page, revision);
+  const dialog = review(page);
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 async function armLiveDmx(page) {
   await button(page, 'DMX monitor').click();
   await page.getByTestId('dmx-advanced-summary').click();
@@ -145,7 +165,7 @@ async function armLiveDmx(page) {
   await button(page, 'Close DMX monitor').click();
 }
 
-test('offers are request-only, cancel and retry are scoped, and a clean revision goes stale after a local cue edit', async ({ page }) => {
+test('offers are request-only, cancel and retry are scoped, and a clean revision goes stale after a local cue edit @safety', async ({ page }) => {
   const revision = await makeRevision();
   await page.addInitScript(mockDesktop);
   await page.goto('/?probe');
@@ -209,7 +229,7 @@ test('offers are request-only, cancel and retry are scoped, and a clean revision
   expect(await desk(page)).toEqual(edited);
 });
 
-test('an explicit wall remap commits through the output barrier and persists after undo, redo and reopen', async ({ page }, info) => {
+test('an explicit wall remap commits through the output barrier and persists after undo, redo and reopen @safety', async ({ page }, info) => {
   const revision = await makeRevision({ removeWall: true });
   await page.addInitScript(mockDesktop);
   await page.goto('/?probe');
@@ -258,7 +278,83 @@ test('an explicit wall remap commits through the output barrier and persists aft
   expect((await desk(page)).rig.trussPods[0].x).toBe(revision.x);
 });
 
-test('Pitch Viewer exposes no exchange UI and never subscribes to remote transfer events', async ({ page }) => {
+test('a layered native offer accepts with local organization intact and Undo restores the original desk @safety', async ({ page }) => {
+  const revision = await makeRevision({ organization });
+  const payload = JSON.parse(strFromU8(unzipSync(Uint8Array.from(revision.bytes))['StageForge_show.json']));
+  expect(payload.version).toBe(6);
+  await page.addInitScript(mockDesktop);
+  await page.goto('/?probe');
+  await openShow(page, showV20({ stage: { ...local.stage, organization } }));
+  const before = await desk(page);
+  expect(before.stage.organization).toEqual(organization);
+  const dialog = await reviewRevision(page, revision);
+  await expect(dialog).toContainText('No warnings or losses detected');
+  await expect(button(dialog, 'Accept')).toBeEnabled();
+  expect(await desk(page)).toEqual(before);
+  await button(dialog, 'Accept').click();
+  await expect(dialog).toHaveCount(0);
+  const accepted = await desk(page);
+  expect(accepted.rig.trussPods[0].x).toBe(revision.x);
+  expect(accepted.stage.organization).toEqual(organization);
+  await button(page, 'Undo document edit').click();
+  expect(await desk(page)).toEqual(before);
+  await expect(button(page, 'Undo document edit')).toBeDisabled();
+});
+
+test('remote organization changes are visible in preflight and cannot replace local assignments @safety', async ({ page }) => {
+  const remoteOrganization = structuredClone(organization);
+  remoteOrganization.members[0].fields.department = 'Staging';
+  const revision = await makeRevision({ organization: remoteOrganization });
+  await page.addInitScript(mockDesktop);
+  await page.goto('/?probe');
+  await openShow(page, showV20({ stage: { ...local.stage, organization } }));
+  const before = await desk(page);
+  const dialog = await reviewRevision(page, revision);
+  await expect(dialog.getByRole('region', { name: 'Blocking issues' })).toContainText('conflicts with the local layers');
+  await expect(button(dialog, 'Accept')).toBeDisabled();
+  await expect(button(page, 'Undo document edit')).toBeDisabled();
+  expect(await desk(page)).toEqual(before);
+});
+
+test('Accept refuses a locked object before changing the document or history @safety', async ({ page }) => {
+  const revision = await makeRevision();
+  await page.addInitScript(mockDesktop);
+  await page.addInitScript(layerId => {
+    localStorage.setItem('stageforge.layer-view.v1', JSON.stringify({ [layerId]: { locked: true } }));
+  }, organization.layers[0].id);
+  await page.goto('/?probe');
+  await openShow(page, showV20({ stage: { ...local.stage, organization } }));
+  const before = await desk(page);
+  const dialog = await reviewRevision(page, revision);
+  const beforeRevision = (await diagnostics(page)).localDocumentRevision;
+  await button(dialog, 'Accept').click();
+  await expect(dialog.getByRole('alert')).toContainText('Show and unlock the affected objects');
+  expect((await diagnostics(page)).localDocumentRevision).toBe(beforeRevision);
+  expect(await desk(page)).toEqual(before);
+  await expect(button(page, 'Undo document edit')).toBeDisabled();
+});
+
+test('a smaller remote stage cannot invalidate the local crowd or change the desk @safety', async ({ page }) => {
+  const revision = await makeRevision({ stageWidth: 6 });
+  await page.addInitScript(mockDesktop);
+  await page.goto('/?probe');
+  await openShow(page, showV20({ crowd: edgeCrowd }));
+  const before = await desk(page);
+  const dialog = await reviewRevision(page, revision);
+  await expect(dialog).toContainText('The authored crowd does not fit this venue or stage size');
+  await expect(button(dialog, 'Accept')).toBeDisabled();
+  await expect(button(page, 'Undo document edit')).toBeDisabled();
+  expect(await desk(page)).toEqual(before);
+  await button(dialog, 'Reject').click();
+  await button(panel(page), 'Close MVR-xchange').click();
+  const files = await showFiles(page);
+  const download = page.waitForEvent('download');
+  await button(files, 'Save show JSON').click();
+  const saved = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  expect(saved.crowd).toEqual(edgeCrowd);
+});
+
+test('Pitch Viewer exposes no exchange UI and never subscribes to remote transfer events @safety', async ({ page }) => {
   await page.addInitScript(mockDesktop);
   await page.goto('/?view&probe');
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.viewerMode())).toBe(true);

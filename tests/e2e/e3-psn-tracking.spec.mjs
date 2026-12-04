@@ -45,7 +45,7 @@ function readGlbJson(bytes) {
   return JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
 }
 
-test('PSN preview replays calibrated scenic motion, expires stale input, and keeps exports authored', async ({ page }) => {
+test('PSN preview replays calibrated scenic motion, expires stale input, and keeps exports authored @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const show = await psnShow();
   const files = page.getByRole('dialog', { name: 'Show files' });

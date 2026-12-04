@@ -611,11 +611,14 @@ export interface DesignContent {
   crowd?: CrowdLayout;
 }
 
-export function parseDesignContent(value: unknown, unitOverrideLevel = 0, allowLayoutIds = false, allowOrganization = false): DesignContent {
+export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
+  schemaVersion: 18 | 19 | 20;
+  unitOverrideLevel: number;
+}): DesignContent {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('rig' in value) ||
       Object.keys(value).some(key => !['rig', 'stage', 'crowd'].includes(key))) invalid('design', 'is invalid');
   const { rig: rawRig, ...layout } = value;
-  const schema = versions[allowOrganization ? 20 : allowLayoutIds ? 19 : 18];
+  const schema = versions[schemaVersion];
   const design = read(layout, {
     type: 'object', properties: {
       stage: { $ref: '#/$defs/nativeStage' }, crowd: { $ref: '#/$defs/crowd' },

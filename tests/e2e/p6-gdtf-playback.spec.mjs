@@ -181,8 +181,14 @@ async function openBundle(page, payload) {
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe(rigName);
 }
 
+async function installPausedClock(page) {
+  const start = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time: start });
+  // Pause before navigation so setup delays cannot overtake the pause timestamp.
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+}
+
 async function startExternal(page) {
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
   await button(page, 'DMX monitor').press('Enter');
   await listen(page);
   await page.clock.runFor(25);
@@ -239,10 +245,10 @@ const midRead = { dimmer: 0.6, panDeg: 270 - 540 * 32777 / 65535, tiltDeg: -30 +
   r: 32 / 255, g: 128 / 255, b: 64 / 255 };
 const maxRead = { dimmer: 1, panDeg: -270, tiltDeg: 60, r: 1, g: 64 / 255, b: 128 / 255 };
 
-test('P6 external playback decodes both bytes and survives an offline bundle reopen', async ({ page, browser }) => {
+test('P6 external playback decodes both bytes and survives an offline bundle reopen @safety', async ({ page, browser }) => {
   test.setTimeout(120_000);
   await mockArtNet(page);
-  await page.clock.install();
+  await installPausedClock(page);
   await page.goto('/?probe');
   await importMvr(page);
   const initial = await diagnostics(page);
@@ -289,7 +295,7 @@ test('P6 external playback decodes both bytes and survives an offline bundle reo
     await fresh.route(/^https?:\/\//, route => new URL(route.request().url()).origin === appOrigin ? route.continue() : route.abort());
     const reopened = await fresh.newPage();
     await mockArtNet(reopened);
-    await reopened.clock.install();
+    await installPausedClock(reopened);
     await reopened.goto('/?probe');
     await expect.poll(() => diagnostics(reopened)).toMatchObject({ units: [] });
     // Load the app controls before taking this clean profile fully offline.
@@ -311,7 +317,7 @@ test('P6 external playback decodes both bytes and survives an offline bundle reo
   }
 });
 
-test('P6 profile relink, attachment, Viewer and document history retain the selected digest', async ({ page }) => {
+test('P6 profile relink, attachment, Viewer and document history retain the selected digest @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await mockArtNet(page);
   await page.goto('/?probe');

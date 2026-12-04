@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('First visitor launch displays the Las Vegas LDI Vibe-Coding Virtual Sprint Board splash, backdrop artwork, and live UI resolution indicator', async ({ page }) => {
+test('First visitor launch displays the LDI engineering sprint board, backdrop artwork, and live UI resolution', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false });
   });
@@ -10,27 +10,37 @@ test('First visitor launch displays the Las Vegas LDI Vibe-Coding Virtual Sprint
   const splash = page.getByRole('dialog', { name: 'STAGEFORGE 3D', exact: true });
   await expect(splash).toBeVisible({ timeout: 15_000 });
   await expect(splash).toContainText('WELCOME TO FABULOUS LDI LAS VEGAS');
-  await expect(splash).toContainText('LDI LAS VEGAS · LIVE ENGINEERING SPRINT BOARD');
-  await expect(splash).not.toContainText(/boring|day job|healthcare/i);
-  await expect(splash).toContainText('512-Slot Graphical DMX Patch Editor');
-  await expect(splash).toContainText('Durable Layers, Classes');
+  await expect(splash).toContainText('LDI LAS VEGAS · XR / VR HEADLINER PREVIEW');
+  await expect(splash).toContainText(/deep QA/i);
+  await expect(splash).toContainText(/production-grade open-source 3D lighting/i);
+  await expect(splash).not.toContainText(/boring day job|healthcare|amateurs|vibe-coded|\$50k|all week/i);
 
-  // Verify Las Vegas backdrop WebP artwork actually loaded cleanly (poll to avoid image decode race)
-  await expect.poll(() => splash.locator('.ldi-splash-bg').evaluate((img) => ({
-    complete: img.complete,
-    naturalWidth: img.naturalWidth,
-    naturalHeight: img.naturalHeight,
-  }))).toEqual(expect.objectContaining({
-    complete: true,
-    naturalWidth: expect.any(Number),
-    naturalHeight: expect.any(Number),
-  }));
-  const imgStats = await splash.locator('.ldi-splash-bg').evaluate((img) => ({
-    naturalWidth: img.naturalWidth,
-    naturalHeight: img.naturalHeight,
-  }));
-  expect(imgStats.naturalWidth).toBeGreaterThan(800);
-  expect(imgStats.naturalHeight).toBeGreaterThan(400);
+  const headliner = splash.getByRole('region', { name: 'LDI XR headliner preview' });
+  await expect(headliner).toBeVisible();
+  await expect(headliner).toContainText('LDI HEADLINER');
+  await expect(headliner).toContainText('Universal WebXR 360° Custom VR Show');
+
+  const shipped = splash.getByRole('region', { name: 'Shipped capabilities live now' });
+  const upcoming = splash.getByRole('region', { name: 'Upcoming engineering roadmap' });
+  await expect(upcoming.getByRole('heading')).toHaveText('HEADLINER RUNWAY & POST-XR BONUS ROUNDS');
+  await expect(upcoming).toContainText('BONUS');
+  for (const region of [shipped, upcoming]) {
+    const cards = region.getByRole('listitem');
+    await expect(cards.first()).toBeVisible();
+    for (const card of await cards.all()) {
+      await expect(card.locator('.ldi-card-id')).toHaveText(/\S/);
+      await expect(card.locator('.ldi-card-title')).toHaveText(/\S/);
+    }
+  }
+  for (const card of await upcoming.getByRole('listitem').all()) {
+    await expect(card.locator('.ldi-card-status')).toHaveText(/\S/);
+  }
+
+  const backdrop = splash.locator('.ldi-splash-bg');
+  await expect.poll(() => backdrop.evaluate((img) => (
+    img.complete && img.naturalWidth > 800 && img.naturalHeight > 400
+    && new URL(img.currentSrc).pathname.endsWith('.webp')
+  ))).toBe(true);
 
   // Verify live UI resolution indicator inside Splash updates on resize
   const splashRes = splash.getByTestId('splash-resolution-indicator');

@@ -52,7 +52,7 @@ async function preflight(page) {
   return report;
 }
 
-test('authors durable layer and class IDs, restores history and reopens with the same local view in the desk and Viewer', async ({ page }) => {
+test('authors durable layer and class IDs, restores history and reopens with the same local view in the desk and Viewer @safety', async ({ page }) => {
   await page.goto('/?probe');
   await expect(await openJson(page, source)).toBeHidden();
   const designer = await openDesigner(page);
@@ -145,7 +145,7 @@ test('authors durable layer and class IDs, restores history and reopens with the
   expect(await persistedView()).toBe(deskView);
 });
 
-test('hidden fixture remains in DMX, preflight, loads and full exchange and invalid organization leaves the desk intact', async ({ page }) => {
+test('hidden fixture remains in DMX, preflight, loads and full exchange and invalid organization leaves the desk intact @safety', async ({ page }) => {
   const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
   const show = structuredClone(source);
   show.version = 20;
@@ -207,12 +207,13 @@ test('hidden fixture remains in DMX, preflight, loads and full exchange and inva
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('hidden main wall and strobe bars stop contributing to crowd lighting', async ({ page }) => {
+test('hidden main wall and strobe bars stop contributing to crowd lighting @safety', async ({ page }) => {
   const layer = '00000000-0000-4000-8000-000000000010';
   const bar = '00000000-0000-4000-8000-000000000011';
   const show = structuredClone(source);
   show.version = 20;
   show.$schema = show.$schema.replace('v3', 'v20');
+  show.look.strobeRate = 0;
   show.rig.trussPods[0].fixtures.push({
     id: 'crowd-strobe', type: 'strobe', modelName: 'Strobe bar', count: 1,
     dmxUniverse: 1, dmxStartChannel: 401, dmxChannels: 2, unitOverrides: [{ index: 0, unitId: bar }],
@@ -226,32 +227,30 @@ test('hidden main wall and strobe bars stop contributing to crowd lighting', asy
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
     probe.setRenderSettings({ bloom: 'off', crowdLighting: true, detailedHumans: false });
-    probe.patchShowState({ autoDirector: false, blackout: false, strobeRate: 0.92, led: { enabled: true, brightness: 0.5 } });
     probe.setPreviewFramesPaused(true);
+    probe.patchShowState({ autoDirector: false, blackout: false, strobeRate: 0.08, led: { enabled: true, brightness: 0.5 } });
   });
   const samplePulse = () => page.evaluate(() => {
     const probe = window.stageforgeProbe;
-    let maxStrobe = 0;
+    let strobePulse = false;
     let dmxPulse = false;
     let hasLedWalls;
-    // A 40 ms step is close to one oscillator cycle at this rate and can miss every flash.
+    // At this oscillator rate, a 25 ms step samples inside each raw pulse window.
     for (let frame = 0; frame < 48; frame++) {
       probe.stepAndReadLuminance(25);
       const sources = probe.crowdLightSources();
       hasLedWalls = sources.hasLedWalls;
-      maxStrobe = Math.max(maxStrobe, sources.strobeBarBright);
+      strobePulse ||= sources.strobeBarBright > 0;
       dmxPulse ||= probe.dmxSnapshot().u1[400] > 0;
-      if (maxStrobe > 0 && dmxPulse) break;
+      if (strobePulse && dmxPulse) break;
     }
-    return { maxStrobe, hasLedWalls, dmxPulse, dmxLive: probe.dmxLive() };
+    return { strobePulse, hasLedWalls, dmxPulse, dmxLive: probe.dmxLive() };
   });
-  const before = await samplePulse();
-  expect(before.hasLedWalls).toBe(true);
-  expect(before.maxStrobe).toBeGreaterThan(0);
-  expect(before.dmxPulse).toBe(true);
-  expect(before.dmxLive).toBe(false);
+  await expect.poll(samplePulse, { timeout: 10_000 }).toEqual({
+    hasLedWalls: true, strobePulse: true, dmxPulse: true, dmxLive: false,
+  });
   await viewMenu(page).click();
   await page.getByRole('checkbox', { name: 'Hide layer 1: Crowd sources' }).check();
   await expect.poll(async () => (await view(page))['fixture:' + bar]).toBe(false);
-  expect(await samplePulse()).toEqual({ hasLedWalls: false, maxStrobe: 0, dmxPulse: true, dmxLive: false });
+  expect(await samplePulse()).toEqual({ hasLedWalls: false, strobePulse: false, dmxPulse: true, dmxLive: false });
 });

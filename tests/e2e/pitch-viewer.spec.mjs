@@ -108,7 +108,7 @@ async function installLeakSpies(page, seededDesignJson) {
   }, seededDesignJson);
 }
 
-test('?view opens v3 fixture read-only: playback/scrub/cues/relink work, edits/hotkeys/drag/storage/transports stay blocked, Exit restores desk', async ({ page }) => {
+test('?view opens v3 fixture read-only: playback/scrub/cues/relink work, edits/hotkeys/drag/storage/transports stay blocked, Exit restores desk @safety', async ({ page }) => {
   // Build distinct saved desk, DMX and show-control storage payloads to verify viewer never overwrites any of them.
   const seededDesign = JSON.parse(await readFile(fixturePath, 'utf8')).rig;
   seededDesign.schemaVersion = 1;
@@ -120,6 +120,7 @@ test('?view opens v3 fixture read-only: playback/scrub/cues/relink work, edits/h
   await installLeakSpies(page, { design: seededJson, dmx: seededDmx, showControl: seededSc });
   await page.goto('/?view&probe');
 
+  await page.getByRole('navigation', { name: 'Pitch viewer actions' }).waitFor({ state: 'visible' });
   await expect(page.getByText('VIEW ONLY', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Exit viewer' })).toBeVisible();
 
@@ -257,7 +258,7 @@ test('?view opens v3 fixture read-only: playback/scrub/cues/relink work, edits/h
   expect(auditAfterExit.storageWrites).toEqual([]);
 });
 
-test('QA M3 regression: Play / Space on a cue-only show with no music never starts demo score or Auto-Director', async ({ page }, info) => {
+test('QA M3 regression: Play / Space on a cue-only show with no music never starts demo score or Auto-Director @safety', async ({ page }, info) => {
   const cueOnlyShow = JSON.parse(await readFile(fixturePath, 'utf8'));
   delete cueOnlyShow.timeline;
   delete cueOnlyShow.media;
@@ -281,7 +282,7 @@ test('QA M3 regression: Play / Space on a cue-only show with no music never star
   expect(await page.locator('.demo-progress').count()).toBe(0);
 });
 
-test('?view loads a verified .stageforge.zip bundle with bundled media, rejects corrupt/MVR files, and fits a 390px phone screen', async ({ page }, info) => {
+test('?view loads a verified .stageforge.zip bundle with bundled media, rejects corrupt/MVR files, and fits a 390px phone screen @safety', async ({ page }, info) => {
   const bundlePath = await buildV3Bundle(info.outputPath('pitch-show.stageforge.zip'));
   const badMvrPath = info.outputPath('not-for-viewer.mvr');
   await writeFile(badMvrPath, zipSync({ 'GeneralSceneDescription.xml': strToU8('<GeneralSceneDescription/>') }));
@@ -325,7 +326,7 @@ test('?view loads a verified .stageforge.zip bundle with bundled media, rejects 
   expect(audit.serialRequests).toBe(0);
 });
 
-test('entering viewer via Show files -> Open in viewer… preserves and restores the active desk session exactly on Exit', async ({ page }) => {
+test('entering viewer via Show files -> Open in viewer… preserves and restores the active desk session exactly on Exit @safety', async ({ page }) => {
   await page.goto('/?probe');
 
   // Make a live desk cue selection and change camera so we prove Exit restores the exact in-memory desk session.

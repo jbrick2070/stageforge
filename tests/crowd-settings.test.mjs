@@ -37,7 +37,7 @@ test('v16 crowd settings and a U3 patch round-trip through show, bundle and loca
   assert.deepEqual(parse(show), show);
   const bytes = await (await createShowBundle(show, new Map())).arrayBuffer();
   assert.deepEqual((await openShowBundle(new Uint8Array(bytes))).show, show);
-  assert.deepEqual(parseDesignContent({ rig: show.rig, crowd: show.crowd }).crowd, crowd);
+  assert.deepEqual(parseDesignContent({ rig: show.rig, crowd: show.crowd }, { schemaVersion: 18, unitOverrideLevel: 0 }).crowd, crowd);
   assert.throws(() => parse({ ...show, $schema: schema(15), version: 15 }), /settings/);
   const u1 = structuredClone(rehearsal);
   for (const group of [...u1.rig.trussPods.flatMap(pod => pod.fixtures), ...u1.rig.floorFx]) group.dmxUniverse = 1;

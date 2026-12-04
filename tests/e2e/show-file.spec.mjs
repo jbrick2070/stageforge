@@ -32,7 +32,7 @@ function rehearsalTrack() {
   return { name: 'Rehearsal #2.wav', mimeType: 'audio/wav', buffer: wav };
 }
 
-test('a web save preserves native stage data and a replacement rig starts without it', async ({ page }, info) => {
+test('a web save preserves native stage data and a replacement rig starts without it @safety', async ({ page }, info) => {
   const nativeFile = fileURLToPath(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url));
   const { stage } = JSON.parse(await readFile(nativeFile, 'utf8'));
   await page.goto('/');
@@ -62,7 +62,7 @@ test('a web save preserves native stage data and a replacement rig starts withou
   expect(replacing.version).toBeLessThan(3);
 });
 
-test('open an authored show, run and edit its cues, reject an invalid file during playback, then reopen the download', async ({ page }, info) => {
+test('open an authored show, run and edit its cues, reject an invalid file during playback, then reopen the download @safety', async ({ page }, info) => {
   await page.goto('/?probe');
   const playbackPosition = () => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime());
   const files = await openFiles(page);
@@ -142,26 +142,47 @@ test('open an authored show, run and edit its cues, reject an invalid file durin
   await expect(files.getByText(/4 events/)).toBeVisible();
 });
 
-test('Resume demo continues the saved score position under the authored manual look', async ({ page }, info) => {
+test('Resume demo continues the saved score position under the authored manual look @safety', async ({ page }, info) => {
   const saved = structuredClone(example);
   saved.activeCueId = 'reveal';
   saved.look.masterDimmer = 0.51;
   saved.look.primaryColor = '#b28a41';
   saved.media.music = { kind: 'demo', name: 'Arena Anthem', playing: false, demoStep: 96.5 };
+  await page.addInitScript(() => {
+    const NativeAudioContext = window.AudioContext;
+    window.AudioContext = class extends NativeAudioContext {
+      constructor(...args) {
+        super(...args);
+        window.resumeDemoAudioContext = this;
+      }
+    };
+  });
   await page.goto('/');
   const files = await openFiles(page);
   await files.getByLabel('Open show file').setInputFiles({
     name: 'resume.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)),
   });
   await expect(files).toBeHidden();
-  await page.getByRole('button', { name: 'Resume demo', exact: true }).click();
+  const resume = page.getByRole('button', { name: 'Resume demo', exact: true });
+  await resume.evaluate(button => button.addEventListener('click', () => {
+    window.resumeDemoStartedAt = window.resumeDemoAudioContext?.currentTime ?? 0;
+  }, { once: true }));
+  await resume.click();
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Auto-LD' })).toHaveAttribute('aria-pressed', 'false');
   await openFiles(page);
+  await files.getByRole('button', { name: 'Save show JSON' }).evaluate(button => button.addEventListener('click', () => {
+    window.resumeDemoSavedAt = window.resumeDemoAudioContext.currentTime;
+  }, { once: true }));
   const playing = await saveShow(page, files, info.outputPath('resumed.stageforge.show.json'));
   expect(playing.activeCueId).toBe('reveal');
   expect(playing.look).toEqual(saved.look);
   expect(playing.media.music).toMatchObject({ kind: 'demo', playing: true });
-  expect(playing.media.music.demoStep).toBeGreaterThanOrEqual(96.5);
-  expect(playing.media.music.demoStep).toBeLessThan(192);
+  // The audio clock can advance while other tests keep the browser busy. Account for
+  // that elapsed time while allowing up to a second for audio scheduling and output latency.
+  const elapsedSeconds = await page.evaluate(() => window.resumeDemoSavedAt - window.resumeDemoStartedAt);
+  const stepsPerSecond = saved.look.bpm / 15;
+  const expectedStep = saved.media.music.demoStep + elapsedSeconds * stepsPerSecond;
+  expect(playing.media.music.demoStep).toBeGreaterThanOrEqual(saved.media.music.demoStep);
+  expect(Math.abs(playing.media.music.demoStep - expectedStep)).toBeLessThan(stepsPerSecond);
 });

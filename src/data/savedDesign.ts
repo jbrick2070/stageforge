@@ -37,8 +37,10 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
         Object.keys(value).some(key => !['format', 'version', 'current', 'previous'].includes(key))) {
       return { status: 'corrupt' };
     }
-    const current = parseDesignContent(value.current, Math.min(value.version - 1, 2), value.version >= 4, value.version >= 5);
-    const previous = value.previous === undefined ? undefined : parseDesignContent(value.previous, Math.min(value.version - 1, 2), value.version >= 4, value.version >= 5);
+    const schemaVersion = value.version >= 5 ? 20 : value.version >= 4 ? 19 : 18;
+    const compatibility = { schemaVersion, unitOverrideLevel: Math.min(value.version - 1, 2) } as const;
+    const current = parseDesignContent(value.current, compatibility);
+    const previous = value.previous === undefined ? undefined : parseDesignContent(value.previous, compatibility);
     return { status: 'ready', record: { current, previous } };
   } catch {
     return { status: 'corrupt' };

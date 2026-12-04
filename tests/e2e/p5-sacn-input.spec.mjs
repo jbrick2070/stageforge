@@ -55,7 +55,7 @@ async function mockInput(page) {
   });
 }
 
-test('P5 sACN visual preview applies priority, HTP and an older fallback to two independent dimmers', async ({ page }) => {
+test('P5 sACN visual preview applies priority, HTP and an older fallback to two independent dimmers @safety', async ({ page }) => {
   await mockInput(page);
   await page.clock.install();
   await page.goto('/?probe');
@@ -142,7 +142,7 @@ test('P5 sACN visual preview applies priority, HTP and an older fallback to two 
   expect(saved).not.toHaveProperty('sacnInput');
 });
 
-test('P5 monitor shows received sACN levels when preview timing is unavailable and labels receiver failures', async ({ page }) => {
+test('P5 monitor shows received sACN levels when preview timing is unavailable and labels receiver failures @safety', async ({ page }) => {
   await mockInput(page);
   await page.clock.install();
   await page.goto('/?probe');

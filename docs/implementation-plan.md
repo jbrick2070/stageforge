@@ -2,9 +2,9 @@
 
 > Written by Codex on 2026-11-25 against `a0d399d`; source line links are as of that commit. What is queued to be built is set in [HANDOFF.md](../HANDOFF.md#after-realism-7-console-preview-milestone-p1-to-p4-planned-by-codex-2026-11-25). Review notes: [reviews/codex-implementation-plan-2026-11-25.md](reviews/codex-implementation-plan-2026-11-25.md).
 
-**Decision.** Deliver a console-driven lighting preview first. An operator can open a show, see two fixtures respond independently to a loopback console, stop the source, and return to the desk. The acceptance test observes the rendered result and the absence of physical transmission. This is the first proposed milestone after the existing queue.
+**First milestone.** Console-driven lighting preview shipped in P1–P4. An operator can open a show, see two fixtures respond independently to a loopback console, stop the source, and return to the desk. The acceptance test observes the rendered result and the absence of physical transmission.
 
-**Scheduling.** Baseline `a0d399d25d2e`, app 1.3.0, show formats v1–v8, November 25, 2026. Sprint 15 is logged. At this revision, the Overnight log contains no Sprint 24 completion entry. The release condition is a whole-repository `NO BLOCKERS` verdict, a green full gate, and the actual `HARDENING COMPLETE` log entry. Instructions that merely mention the words do not release the hold. After release, the handoff orders graphics Sprints 16–21, 23, 22, then Realism 6–7 (Realism 8 was absorbed by earlier graphics tickets). Reconcile the parked `wip/sprint-16-partial` branch when Sprint 16 is reached. DXF import and MVR-xchange are on-demand items in existing Sprint 4. Candidate card IDs below are local to this document. Re-read the current Overnight log and `HEAD` at pickup, skip already-shipped work, and record any owner-directed reprioritization in the handoff. [Queue and hold](../HANDOFF.md#overnight-run-unattended-full-turbo) · [Queue detail](../HANDOFF.md#after-sprint-5) · [Sprint 24 release condition](../HANDOFF.md#sprint-24-hardening-find-and-fix-everything-before-any-new-sprint-owners-order-2026-11-25)
+**Scheduling as of 2026-12-04.** Wave 0 starts at `61688ed`, with app 1.3.0 and Show JSON v1–v20. The Overnight log records Sprint 24 hardening complete. Wave 0 hardens E2 and Sprint 22, followed by XR2 and a separately gated offline PWA release. Re-read the handoff and `HEAD` at pickup, skip completed cards, and record any owner-directed reprioritization. [Current handoff](../HANDOFF.md#where-things-stand-2026-12-04) · [Show format](show-format.md)
 
 ### First rehearsal
 
@@ -12,9 +12,9 @@ Load the rehearsal fixture with one generic blinder group, count 2, no catalogue
 
 The first seven cards cover console preview and its independent extensions. The five tables that follow cover authoring and lighting CAD, venues and portable assets, video/audio/rigging, cables and racks, and equipment libraries and extensions. Each row specifies its entry condition, implementation boundary, and observable acceptance result.
 
-## Codebase baselines and architectural constraints
+## Original codebase baseline and architectural constraints
 
-| Subject | Current checkout baseline | Implementation rule |
+| Subject | November 25 baseline | Implementation rule |
 |---|---|---|
 | Universe support | `dmxPatch` allocates two occupancy arrays (`1`, `2`). Rig validation (`rigImport.ts`) enforces `dmxUniverse: integer(1, 2)` and a 1,024-unit aggregate limit. `StageEngine` maintains separate simulation (`dmxUniverse1/2`), verified network (`physicalDmxU1/U2`), and restricted serial (`serialPhysicalDmxU1/U2`) buffers. `equipmentInventory.ts`, `showPaperwork.ts`, and `preflight.ts` iterate hardcoded universe arrays. | Expand document schemas, patch occupancy, and simulation first. Audit every `=== 1 ? ... : ...` fallback and hardcoded `[1, 2]` loop. Keep the 1,024-unit aggregate fixture limit; extra logical universes expand addressing space rather than unit count. |
 | Incoming frames | `encode/decodeSacnPacket` and `encode/decodeArtDmxPacket` exist in `desktop/dmx-packets.cjs`. Shared Art-Net RX (`desktop/artnet-rx.cjs`) handles opcode subscriptions on UDP 6454, defaulting to `0.0.0.0` without tracking bound/opening interface addresses. `clockOwner` arbitrates transport commands. `dmx-ipc.cjs` `discover` is not yet gated by `outputInterlock`. | Reuse and harden existing codecs. Track bound and opening `(port, address)` on `artnet-rx.cjs`. Add explicit source selection, bounded coalesced frame delivery, interlock coverage over discovery and output, and preview ownership separate from `clockOwner`. Test clock and timecode continuity independently. |
@@ -31,7 +31,7 @@ Each card is one reviewable increment. **P1 → P2 → P3 → P4** is the first 
 
 ### P1 · Resolve and display patch occupancy
 
-**Document model and patching · Entry: when the existing queue reaches this plan.**
+**COMPLETE at `192d5f0` · Document model and patching.**
 
 Preserve the current edit UI. Introduce one resolved per-unit patch record for hung and floor fixtures carrying parent-scoped identity, universe, start, footprint, and conflict/overflow status, and feed it to the patch list and diagnostic probe. Keep existing group spacing, defaults, and wire behavior unchanged. Identify duplicate group IDs by parent scope using collision-free structured keys (never bare `group.id` or unescaped `:` concatenation, which collide across pods or when a pod ID is `"floor"`), fixing parent scoping across `dmxPatch.ts` (`sameGroupSignature`), `StageEngine.ts` (`unitId`), `preflight.ts` (`placeKey`, `aimReachByGroup`, `liveByGroup`), `showPaperwork.ts`, and `powerReport.ts` while preserving existing serialized ordinal key formats for laser settings, audio mappings, and MVR interchange (`v1–v8` compatible). P1 derives a read-only key from parent, group, and ordinal with no serialized IDs added. D1 owns persistent IDs when overrides or external references require them; D2 owns Undo restoration.
 
@@ -41,13 +41,13 @@ Capture a legacy U1/U2 show containing one hung group, one floor group, a duplic
 
 ### P2 · Save, reopen and preview a U3 show
 
-**Persistence and simulation · Entry requires P1.**
+**COMPLETE at `f8f2d04` · Persistence and simulation · Requires P1.**
 
-1. Land the additive show schema (next version, currently `v15` after the Crowd System 6B schemas), reader, minimum-version writer, and test fixtures first; keep the new universe selector hidden until all consumers represent the result.
+1. Land the additive Show v15 schema, reader, minimum-version writer, and test fixtures first. Keep the new universe selector hidden until all consumers represent the result.
 2. Route patch allocation, simulation buffers, MVR import/export, equipment inventory, preflight, paperwork, CSV, and DMX monitor through the same resolved patch. Load the U3 fixture before exposing authoring controls.
 3. Wire editor universe selection, local design recovery, transport eligibility, and packaged schemas, then exercise edit → save → cold reopen in the editor and read-only playback in Pitch Viewer.
 
-Select the next additive version only when extended universes (`U3–U16`) are present so U1/U2 shows retain their existing writer version. Crowd System 6B uses v10 for generator-v1 human crowds, v11 for the original generator-v2 models, v12 for the expanded model library, v13 for the original monochrome crowds and v14 for the 1928 film cast. P2 reserves v15 if it still requires a format change at pickup and no earlier feature has taken that version. A show using both the new crowd IDs and P2 data writes the highest required version. Update every schema registry and consumer in lockstep: `showFile.ts` (`decode`, `makeShowFile`, and strict AI validators `versions[next]`), `vite.config.ts` (`SHOW_SCHEMAS`), `desktop/prepare.mjs`, `desktop/ai-bridge-service.cjs`, and `desktop/ai-bridge-tools.cjs`. Pass version-appropriate structural bounds into the shared rig validator so the selected P2 schema opens with `U1–U16` while legacy show files and standalone `.stageforge.json` rig files preserve their `U1–U2` contract. Extend `MvrPayload` (`StageForge_show.json`) handling in `exportMvr.ts` and `importMvr.ts` (`restore()`) with version-appropriate universe bounds so U3–U16 StageForge MVR files round-trip cleanly without widening standalone `.stageforge.json` parsing.
+Extended universes (`U3–U16`) require at least Show v15. U1/U2 shows retain their existing writer version unless another field requires a newer version. The shared rig validator uses version-appropriate universe bounds. Legacy show schemas and standalone `.stageforge.json` rig files preserve their `U1–U2` contract. StageForge MVR round-trips extended universes through native payload v2 and later, using that format's own version admission.
 
 Route every rig-only export path — Electron File menu (`Export rig…`), Rig Builder export button, Show Files, and `ErrorBoundary` recovery — through one capability check: when a rig contains `U3–U16`, disable `.stageforge.json` export with a readable reason and direct the operator to Show JSON or Bundle (extending `ErrorBoundary` with a crash-safe Show JSON recovery export). For `stageforge.design.v1` autosave, store extended rigs in a local versioned envelope while continuing to read legacy raw rig entries, preserving the last valid save if storage is full or a newer format is unreadable. Audit every `=== 1 ? ... : ...` fallback and hardcoded `[1, 2]` loop across `StageEngine.ts`, `dmxPatch.ts`, `physicalDmx.ts`, `DmxMonitorDrawer.tsx`, `equipmentInventory.ts`, `showPaperwork.ts`, and `preflight.ts`. Keep `StageEngine.dmxUniverse1/2` aliases intact for legacy `?probe` and monitor compatibility. Define logical-to-protocol universe mapping once and distinguish occupied slot, slot conflict, and unsupported hardware transport.
 
@@ -57,7 +57,7 @@ Route every rig-only export path — Electron File menu (`Export rig…`), Rig B
 
 ### P3 · Desktop Art-Net input and monitor
 
-**Desktop IPC and transport · Entry requires P2.**
+**COMPLETE at `c0ab7f7` · Desktop IPC and transport · Requires P2.**
 
 Add explicit Start/Stop for Art-Net DMX input in the desktop editor, defaulting to loopback (`127.0.0.1`) and displaying selected interface, protocol, pinned sender address, mapped universe, frame age, and loss state. Reuse `decodeArtDmxPacket` and `desktop/artnet-rx.cjs`. Extend `artnet-rx.cjs` to track both bound `(port, address)` and in-flight opening `(port, address)` so incompatible interface/port requests (such as loopback DMX preview vs wildcard `0.0.0.0` Art-Net Timecode RX) are refused cleanly and a loopback socket is never widened silently. Retain existing Art-Net Timecode subscriptions when DMX RX stops.
 
@@ -71,7 +71,7 @@ A loopback producer updates `U3.001` in the monitor; an active Art-Net Timecode 
 
 ### P4 · Two independently dimmed fixtures in the scene
 
-**Engine and editor integration · Entry requires P3.**
+**COMPLETE at `fd2e983` · Engine and editor integration · Requires P3.**
 
 Build a bounded preview-state input driving two instances of the StageForge generic single-channel blinder profile (`dmxChannels = 1`, no catalogue ID). Carry the resolved P1 unit key onto each rendered blinder instance and give each unit its own preview flash governor bound to the shared `previewFlashState.budgetClock` so alternating anti-phase external DMX inputs cannot interleave above the 3 flashes/s preview ceiling. Apply each fixture’s governed brightness to its own lens material and the maximum governed brightness across active blinders to the shared `blinderLight`, `scenicKey`, and `sideFills`. Keep incoming external console levels in a dedicated preview/monitor input buffer separate from desk-synthesized simulation buffers (`dmxUniverse1/2`) and physical buffers (`physicalDmxU1/U2`, `serialPhysicalDmxU1/U2`) so desk synthesis never overwrites received console bytes and external RX never enters physical synthesis.
 
@@ -83,7 +83,7 @@ Two blinder fixtures in one group (`U3.001` / `U3.002`) follow opposite incoming
 
 ### P5 · sACN source arbitration
 
-**Protocol and desktop · Entry requires P4.**
+**UNICAST SLICE COMPLETE at `609cb29` · Protocol and desktop · Requires P4.**
 
 Harden and extend `decodeSacnPacket` at the existing receiver boundary for the E1.31-2018 IPv4 level-data subset: enforce `priority` in `0..200`, `universe` in `1..63999`, and accept 0-slot data packets (`Property Value Count === 1`, 126 bytes, used by 0-slot `Stream_Terminated` frames). Key active streams by `CID + universe`. Accept start-code `0x00` level data, select the highest universe priority, and HTP-merge ties per slot. Scope the first rendered demonstration to independent dimmer channels and report HTP merge behavior explicitly for non-dimmer attributes. Accept `Preview_Data`-flagged streams in visual-only preview and mark them clearly. Skip synchronization-dependent streams (`syncAddress !== 0` or `Force_Synchronization`), per-address priority (`0xdd`), and unsupported start codes with fixed-size diagnostic counters without mutating active output. Enforce E1.31-2018 §6.7.2 sequence ordering (discard packets when signed 8-bit `receivedSeq - lastSeq` is in `[-19, 0]`; accept `> 0` or `<= -20` across wrap).
 
@@ -146,8 +146,8 @@ Anchors: [stageDxf.ts](../src/data/stageDxf.ts#L17) · [studioGeometry.ts](../sr
 **V2 test evidence**
 
 - Unit tests passed for byte-identical legacy saves, real MVR GDTF and GLB round trips, digest deduplication, distinct same-name files, strict archive and loose-file validation, and pre-allocation limits. History and AI snapshot tests confirm byte-exact undo and redo and eviction to zero. [V2 unit suite](../tests/v2-asset-bundle.test.mjs)
-- TypeScript and the production build passed. The Windows session blocked the standard unit runner's subprocesses. The in-process run passed 692 tests, with three existing procedural asset tests blocked by their own subprocess calls.
-- Playwright listed four browser scenarios for offline save and cold reopen, corrupt and missing asset rejection, loose relink and cancel, and a same-name replacement across Pitch Viewer with undo, redo, and byte and handle eviction. The managed Windows session returned `spawn EPERM` before executing the browser scenarios. [V2 browser spec](../tests/e2e/v2-asset-bundle.spec.mjs)
+- Local TypeScript and production build checks passed. The Windows in-process run passed 692 tests. Subprocess restrictions blocked three existing procedural asset tests in that session. The Pages workflow at `99043f6` passed the standard `npm test`, production build, and deploy. [V2 Pages CI](https://github.com/jbrick2070/stageforge/actions/runs/47354201154)
+- Four browser scenarios cover offline save and cold reopen, corrupt and missing asset rejection, loose relink and cancel, and a same-name replacement across Pitch Viewer with undo, redo, and byte and handle eviction. The original local browser attempt ended before execution with `spawn EPERM`. [V2 browser spec](../tests/e2e/v2-asset-bundle.spec.mjs)
 
 ## Video, audio and rigging
 
@@ -168,8 +168,8 @@ The A6 plot, 3D preview, and paperwork show the authored suspended CoG. The repo
 **A6 test evidence**
 
 - Ten A6 unit cases cover hand-calculated centroids and reactions, translated and rotated pods, all four truss shapes, incomplete mass, flown PA and LED positions, rendered SVG and paperwork parity, 3D batch disposal, and CSV values and escaping. [A6 unit tests](../tests/a6-center-of-gravity.test.mjs)
-- The A6 Playwright spec checks 3D, 2D, interactive paperwork, printed paperwork, and downloaded CSV coordinates within 0.01 m. It also checks the incomplete-mass warning and off-by-default draw-call parity. The production hardware run remains pending because this Windows sandbox denied the worker process pipes (`spawn EPERM`). [A6 browser spec](../tests/e2e/a6-center-of-gravity.spec.mjs)
-- TypeScript and the production build passed, as did all 54 focused unit and regression cases. The full in-process run passed 681 of 684 cases. Three existing detailed-human tests require child-process pipes and were blocked by the same sandbox restriction.
+- The A6 Playwright spec checks 3D, 2D, interactive paperwork, printed paperwork, and downloaded CSV coordinates within 0.01 m. It also checks the incomplete-mass warning and off-by-default draw-call parity. The original local hardware attempt ended before execution with `spawn EPERM`. [A6 browser spec](../tests/e2e/a6-center-of-gravity.spec.mjs)
+- Local TypeScript, production build, and all 54 focused unit and regression checks passed. The in-process run passed 681 cases, with three existing detailed-human subprocess tests blocked in that session. The Pages workflow at `02e1618` passed the standard `npm test`, production build, and deploy. [A6 Pages CI](https://github.com/jbrick2070/stageforge/actions/runs/47348779216)
 
 ## Cable, power, signal flow and racks
 
@@ -198,7 +198,7 @@ E3 orders each bound tracker's samples by packet timestamp, then by the modular 
 
 | User outcome | Earliest useful sequence | Dispatch boundary |
 |---|---|---|
-| Console rehearsal | `P1 → P2 → P3 → P4` | Milestone completes with two independently rendered fixtures, visible loss/timeout behavior, and clean return to the desk. `P5` and `P6` can follow independently (`P6` portable user profiles require `V2`). |
+| Console rehearsal | `P1 → P2 → P3 → P4` | Complete. The milestone demonstrated two independently rendered fixtures, visible loss/timeout behavior, and clean return to the desk. P5 unicast and P6 playback followed. |
 | Patch and move one real fixture | `D1 → D2 → D3` (with `P2` for extended universes) | Follow with `D4` and `D5` for layered linked selection, then `D6` and `D7` for plot reporting and lux sampling. |
 | Bring a venue to rehearsal | `V1` on demand; `D2 → V2 → V3` for portable assets/GLB; `V4 → V5` for occupied geometry | A manually authored `V4` shell can ship before `V1`. Prioritize `D1`/`D2` ahead of any card storing durable object references. |
 | Design a multi-discipline show | `A1 → A2 / A3`; `A1 + P2 → A4`; `V4 → A5` listening planes; `D1 → A6 → A7` | Video, audio planning, and rigging advance independently once shared pose, coordinate, and asset contracts stabilize. |
@@ -232,11 +232,9 @@ Show v20, native MVR payload v6 and local recovery v5 carry organization. Docume
 
 1. **At pickup**, record `HEAD`, upstream queue position, card ID, prerequisites, and existing test fixtures. For persisted formats, declare the first schema or bundle version that represents the field and the minimum writer version when the field is absent. Released schemas are frozen; coordinate additive fields cleanly and test legacy files, mixed old/new fields, and consumer feature detection. Update Electron `exportsBySuffix` and file-open filters in `desktop/main.cjs` for any new desktop export or import format while keeping Pitch Viewer read-only.
 2. **Before merging**, exercise fixture, editor, Pitch Viewer, and Electron checks through normal user entry points. Untrusted imports must validate and fail before mutating live state, leaving the prior show intact. Structural document mutations must execute the synchronous live-output stop barrier (`stopLiveOutputBeforeStructuralChange`), invalidate pre-flight acknowledgments, and require explicit re-arm. Optional rendering features must record before/after Arena Rock probe measurements (same scene, camera, tier, feature-off cost, p50/p95/p99, GPU/resource counts, and an explicit cap or fallback).
-3. **Run the full project gate** at the candidate commit: `npx tsc --noEmit -p .`, `npm test`, `npm run build`, `npm run desktop:win`, `npm run test:desktop`, `npx playwright test --workers=1` (or `mac-gate.ps1` in parallel per `HANDOFF.md`), and `git status --short`. Run `codex-qa.ps1`, fix all verified findings with regression tests, and repeat QA + full gate on final code until `VERDICT: NO BLOCKERS`. The owner’s external pusher handles deployment; never run `git push`. Physical hardware and third-party console/tool witnesses qualify product claims separately from a green software sprint gate. Keep per-card evidence (input, expected, observed, commit, reviewer verdict) and use loopback for network automation.
+3. **Run the project gates** for the candidate and release scope in the handoff. Include the full final diff and mandatory Sonnet review with the test evidence. Record the input, expected and observed results, candidate revision, and reviewer verdict. Use loopback for network automation. Physical hardware and third-party console or tool witnesses qualify product claims separately from the software gate. The owner's external pusher handles deployment. [Project gates](../HANDOFF.md#the-gate-all-must-pass)
 4. **On failure**, keep the accepted reader and prior document usable, disable the incomplete optional surface, and hold the card. Never silently downgrade a newer-format file or serialize a partial model over it. Log remaining findings with a minimal reproducer.
 
 **Desktop lifecycle for P3, E2, and E3.** Register an owner window (`webContents.id`), document revision, and session generation synchronously before opening sockets. On cancel, Pitch Viewer entry, show switch, navigation, `render-process-gone`, `unresponsive`, window `destroyed`/`closed`, OS `suspend`/`shutdown`/`session-end`, and `before-quit`, invalidate pending async work, stop advertisements, leave multicast groups, release socket listeners, and clean up staged files. Drop late callbacks and await full cleanup before admitting a new owner on the same endpoint. Test closing during a pending bind/join, transferring while entering Pitch Viewer, and restarting after cancellation. Bound a stalled renderer to one in-flight IPC batch plus one replaceable latest snapshot per selected universe, verifying bounded memory under stalled acknowledgments.
 
-**First future assignment.** When the existing handoff queue releases and reaches this plan, assign **P1** to one implementer. Its demo is the existing patch and fixture views resolving independently identifiable per-unit records on a legacy rig with duplicate cross-pod group IDs, backed by before/after parity results and Arena Rock baseline metrics. **P2** is the first increment that expands what users can persist.
-
-[Full project gate](../HANDOFF.md#the-gate-all-must-pass) · [Codex QA](../HANDOFF.md#codex-qa-gate-chatgpt-terra-after-coding-every-sprint-fix-before-the-next) · [Current show format](show-format.md) · [Non-negotiables](../HANDOFF.md#non-negotiables)
+[Full project gate](../HANDOFF.md#the-gate-all-must-pass) · [Mandatory quality gates](../HANDOFF.md#mandatory-quality-gates) · [Current show format](show-format.md) · [Non-negotiables](../HANDOFF.md#non-negotiables)

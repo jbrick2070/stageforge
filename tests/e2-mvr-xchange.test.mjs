@@ -8,6 +8,7 @@ import { strToU8, zipSync } from 'fflate';
 import { createServer } from 'vite';
 import service from '../desktop/mvr-xchange.cjs';
 import * as wire from '../src/interchange/mvr/mvrXchangeProtocol.ts';
+import { edgeCrowd, localOrganization } from './support/e2-mvr-xchange-fixture.mjs';
 
 const compiler = await createServer({ configFile: false, appType: 'custom',
   server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true } });
@@ -18,6 +19,7 @@ const { createMvrXchangeProposal, isProposalStale, mvrXchangeProposalBlock, reso
 const { exportMvr, stageforgeUuid } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
 const { readMvrXchangeArchive } = await compiler.ssrLoadModule('/src/interchange/mvr/archive.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const { protectedOrganizationObjectChanged } = await compiler.ssrLoadModule('/src/data/stageOrganization.ts');
 const show = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
 
 const protocol = { ...wire, validateMvrXchangeArchive };
@@ -248,6 +250,94 @@ test('a clean StageForge commit always produces an unapplied review and saves wi
   assert.deepEqual(reopened.cues, saved.cues);
   assert.deepEqual(reopened.timeline, saved.timeline);
   assert.deepEqual(reopened.media, local.media);
+});
+
+test('Show v20 native and legacy offers preserve the local layers, classes, and memberships', async () => {
+  const local = freshShow();
+  local.stage.organization = localOrganization(local.rig.trussPods[0].id);
+  const before = structuredClone(local);
+  const remote = structuredClone(local);
+  remote.rig.trussPods[0].x += 1;
+  remote.stage.screenEvents = [];
+  for (const organization of [remote.stage.organization, undefined]) {
+    const stage = { ...remote.stage, organization };
+    const bytes = exportMvr(remote.rig, stage, '1');
+    const proposal = await createMvrXchangeProposal(bytes, sourceFor(bytes), local);
+    assert.equal(proposal.report.source, 'stageforge');
+    assert.equal(mvrXchangeProposalBlock(proposal, {}), undefined);
+    const next = accept(proposal);
+    assert.equal(next.rig.trussPods[0].x, remote.rig.trussPods[0].x);
+    assert.deepEqual(next.stage.organization, local.stage.organization);
+    const saved = makeShowFile(next.rig, next.cues, next.look, local.activeCueId, local.controls,
+      next.timeline, local.media, next.stage, next.interchange);
+    assert.equal(saved.version, 20);
+    assert.deepEqual(parseShowFile(JSON.stringify(saved)).stage.organization, before.stage.organization);
+  }
+  assert.deepEqual(local, before);
+});
+
+test('E2 carries a local membership across a durable rename and blocks changed organization or lost identity', async () => {
+  const local = freshShow();
+  local.stage.organization = localOrganization(local.rig.trussPods[0].id);
+  const secondaryClassId = stageforgeUuid('Secondary MVR class');
+  local.stage.organization.classes.push({ id: secondaryClassId, name: 'Secondary class' });
+  local.stage.organization.members[0].classIds.push(secondaryClassId);
+  const before = structuredClone(local);
+  const remote = freshShow();
+  remote.stage.screenEvents = [];
+  remote.stage.walls.find(wall => wall.id === 'side-led').id = 'side-renamed';
+  const renamed = exportMvr(remote.rig, remote.stage, '1', { mvr: { uuids: { 'wall:side-renamed': stageforgeUuid('wall:side-led') } } });
+  const proposal = await createMvrXchangeProposal(renamed, sourceFor(renamed), local);
+  assert.deepEqual(accept(proposal).stage.organization.members[1], { ...before.stage.organization.members[1], object: 'wall:side-renamed' });
+  const lost = exportMvr(remote.rig, remote.stage, '1');
+  const changedStage = { ...local.stage, screenEvents: [], organization: structuredClone(local.stage.organization) };
+  changedStage.organization.layers[0].name = 'Remote production rig';
+  const changed = exportMvr(remote.rig, changedStage, '1');
+  const reorderedStage = { ...changedStage, organization: structuredClone(local.stage.organization) };
+  reorderedStage.organization.members[0].classIds.reverse();
+  const reordered = exportMvr(remote.rig, reorderedStage, '1');
+  for (const [bytes, message] of [
+    [lost, /cannot uniquely match a locally organized object/],
+    [changed, /conflicts with the local layers/],
+    [reordered, /conflicts with the local layers/],
+  ]) {
+    const blocked = await createMvrXchangeProposal(bytes, sourceFor(bytes), local);
+    const finding = blocked.report.findings.find(item => item.code === 'organization-change');
+    assert.equal(finding.severity, 'block');
+    assert.match(finding.message, message);
+    assert.throws(() => accept(blocked), /blocking MVR preflight/);
+  }
+  assert.deepEqual(local, before);
+});
+
+test('the E2 candidate exposes moved protected objects to the organization guard', async () => {
+  const local = freshShow();
+  local.stage.organization = localOrganization(local.rig.trussPods[0].id);
+  const remote = freshShow();
+  remote.rig.trussPods[0].x += 1;
+  remote.stage.screenEvents = [];
+  const bytes = exportMvr(remote.rig, remote.stage, '1');
+  const candidate = accept(await createMvrXchangeProposal(bytes, sourceFor(bytes), local));
+  const layer = local.stage.organization.layers[0].id;
+  const changed = view => protectedOrganizationObjectChanged(local.rig, local.stage, candidate.rig, candidate.stage, view);
+  assert.equal(changed({ [layer]: { locked: true } }), true);
+  assert.equal(changed({ [layer]: { hidden: true } }), true);
+  assert.equal(changed({}), false);
+});
+
+test('a smaller remote stage blocks the review and resolver when it would put the local crowd out of bounds', async () => {
+  const local = { ...freshShow(), crowd: structuredClone(edgeCrowd) };
+  const before = structuredClone(local);
+  const remote = freshShow();
+  remote.rig.stageWidth = 6;
+  remote.rig.platforms.find(deck => deck.id === 'main-deck').width = 6;
+  remote.stage.screenEvents = [];
+  const bytes = exportMvr(remote.rig, remote.stage, '1');
+  const proposal = await createMvrXchangeProposal(bytes, sourceFor(bytes), local);
+  assert.equal(proposal.candidate.rig.stageWidth, 6);
+  assert.match(mvrXchangeProposalBlock(proposal, {}), /authored crowd does not fit/);
+  assert.throws(() => accept(proposal), /authored crowd does not fit/);
+  assert.deepEqual(local, before);
 });
 
 test('deleted wall, projector and focus references require explicit compatible remaps', async () => {

@@ -71,7 +71,7 @@ import {
   type LayerViewAction,
 } from './data/stageOrganization';
 import { makeShowFile, MAX_SHOW_JSON_BYTES, normalizeInterchange, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
-import { resolveCrowdLayout, type CrowdLayout } from './data/crowdPlacement';
+import { crowdLayoutResizeError, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
 import { summarizePhysicalDrive } from './dmx/physicalDmx';
@@ -181,7 +181,7 @@ const LooseAssetRelink = deferredComponent(() => import('./components/ShowFiles'
 const PitchViewer = deferredComponent(() => import('./components/PitchViewer').then((m) => m.PitchViewer));
 const MvrImportReportDialog = deferredComponent(() => import('./components/MvrImportReport').then((m) => m.MvrImportReport));
 const MvrXchangePanel = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangePanel));
-const MvrXchangeReview = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangeReview));
+const MvrXchangeReviewHost = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangeReviewHost));
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
 const StageDesigner = deferredComponent(() => import('./components/StageDesigner').then((m) => m.StageDesigner));
 const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
@@ -192,27 +192,6 @@ const ShowControlDrawer = deferredComponent(() => import('./components/ShowContr
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
-const LdiVegasSplash = deferredComponent(() => import('./components/LdiVegasSplash').then((m) => m.LdiVegasSplash));
-const LDI_SPLASH_DISMISSED_KEY = 'stageforge.ldiSplashDismissed.v1';
-
-function shouldOpenLdiSplashOnBoot(): boolean {
-  if (typeof window === 'undefined') return false;
-  const params = new URLSearchParams(window.location.search);
-  if (params.has('ldi')) return !isViewerUrlSearch(window.location.search);
-  if (
-    params.has('probe')
-    || isViewerUrlSearch(window.location.search)
-    || Boolean(window.stageforgeDesktop)
-    || Boolean(typeof navigator !== 'undefined' && navigator.webdriver)
-  ) {
-    return false;
-  }
-  try {
-    return window.sessionStorage.getItem(LDI_SPLASH_DISMISSED_KEY) !== '1';
-  } catch {
-    return true;
-  }
-}
 import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
@@ -240,6 +219,28 @@ import {
   ShowCue,
   ShowState,
 } from './types/show';
+
+const LdiVegasSplash = deferredComponent(() => import('./components/LdiVegasSplash').then((m) => m.LdiVegasSplash));
+const LDI_SPLASH_DISMISSED_KEY = 'stageforge.ldiSplashDismissed.v1';
+
+function shouldOpenLdiSplashOnBoot(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('ldi')) return !isViewerUrlSearch(window.location.search);
+  if (
+    params.has('probe')
+    || isViewerUrlSearch(window.location.search)
+    || Boolean(window.stageforgeDesktop)
+    || Boolean(typeof navigator !== 'undefined' && navigator.webdriver)
+  ) {
+    return false;
+  }
+  try {
+    return window.sessionStorage.getItem(LDI_SPLASH_DISMISSED_KEY) !== '1';
+  } catch {
+    return true;
+  }
+}
 
 const EMPTY_AUDIO: AudioMetrics = {
   playing: false,
@@ -301,11 +302,27 @@ function releaseWebXrPageLatch(token: number, session?: XRSession): boolean {
 
 function bindWebXrPageLatchSession(token: number, session: XRSession) {
   const latch = webXrPageLatch;
-  if (!latch || latch.token !== token) return;
-  const onEnd = () => releaseWebXrPageLatch(token, session);
-  latch.session = session;
-  latch.sessionEndListener = onEnd;
-  session.addEventListener('end', onEnd);
+  let endingBeforeAttach = false;
+  let ended = false;
+  const onEnd = () => {
+    ended = true;
+    if (!endingBeforeAttach) releaseWebXrPageLatch(token, session);
+  };
+  if (latch?.token === token) {
+    latch.session = session;
+    latch.sessionEndListener = onEnd;
+    session.addEventListener('end', onEnd);
+  }
+  return async () => {
+    endingBeforeAttach = true;
+    try {
+      await session.end();
+      ended = true;
+    } finally {
+      endingBeforeAttach = false;
+      if (ended) releaseWebXrPageLatch(token, session);
+    }
+  };
 }
 
 function subscribeWebXrPageLatch(subscriber: (active: boolean) => void): () => void {
@@ -491,7 +508,6 @@ export const App: React.FC = () => {
   const prepareRemoteMvr = useRef<RemoteMvrDelivery>(async () => {});
   const deliverRemoteMvr = useCallback<RemoteMvrDelivery>((...args) => prepareRemoteMvr.current(...args), []);
   const mvrXchange = useMvrXchange(!viewerMode, editorInputAllowed, deliverRemoteMvr, clearRemoteMvr);
-  const mvrSession = useLive(mvrXchange.store);
   const resetMvrDocument = () => {
     mvrXchange.invalidateDocument();
     mvrShowIdRef.current = nextMvrShowId();
@@ -1336,45 +1352,63 @@ export const App: React.FC = () => {
     requestOwner.setWebXrPhysicalOutputInterlock(true);
     setWebXrPageInterlocked(true);
     const generation = ++webXrRequestGenerationRef.current;
-    let sessionObtained = false;
     webXrWarningAcknowledgedRef.current = true;
     webXrPhaseRef.current = 'requesting';
     setWebXrPhase('requesting');
     setFullRateStrobeOptIn(false);
     engineRef.current?.setFullRateStrobePreview(false);
 
+    const restoreIdle = () => {
+      if (requestOwner.isDisposed()) return;
+      if (generation !== webXrRequestGenerationRef.current && webXrPhaseRef.current !== 'exiting') return;
+      const next: WebXrPhase =
+        renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
+          ? 'ready'
+          : 'disabled';
+      webXrPhaseRef.current = next;
+      setWebXrPhase(next);
+    };
+    const markExiting = () => {
+      if (requestOwner.isDisposed()) return;
+      webXrPhaseRef.current = 'exiting';
+      setWebXrPhase('exiting');
+    };
+    const reportUnconfirmedEnd = () => {
+      if (!requestOwner.isDisposed()) {
+        showToast('VR could not confirm that the session ended. Physical output remains blocked; reload after leaving VR.');
+      }
+    };
+    const endUnattachedSession = async (endSession: () => Promise<void>): Promise<boolean> => {
+      markExiting();
+      try {
+        await endSession();
+      } catch {
+        if (webXrPageLatch?.token === pageLatchToken) {
+          reportUnconfirmedEnd();
+          subscribeWebXrPageLatch(restoreIdle);
+          return false;
+        }
+      }
+      return true;
+    };
+
+    let endSessionBeforeAttach: (() => Promise<void>) | undefined;
+    let rendererOwnsSession = false;
     void sessionPromise.then(async (session) => {
-      sessionObtained = true;
-      bindWebXrPageLatchSession(pageLatchToken, session);
+      endSessionBeforeAttach = bindWebXrPageLatchSession(pageLatchToken, session);
       if (
         generation !== webXrRequestGenerationRef.current ||
         requestOwner.isDisposed() ||
         liveDmxRef.current.armed || liveDmxRef.current.isLive ||
         !renderSettingsRef.current.webxrAudience
       ) {
-        try {
-          await session.end();
-        } catch {
-          if (!requestOwner.isDisposed()) {
-            showToast('VR could not confirm that the session ended. Physical output remains blocked; reload after leaving VR.');
-          }
-          return;
-        }
-        releaseWebXrPageLatch(pageLatchToken, session);
-        if (!requestOwner.isDisposed() && generation !== webXrRequestGenerationRef.current && webXrPhaseRef.current === 'exiting') {
-          const next: WebXrPhase =
-            renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
-              ? 'ready'
-              : 'disabled';
-          webXrPhaseRef.current = next;
-          setWebXrPhase(next);
-        }
+        if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
         return;
       }
       const quality = webXrQualityProfileRef.current ?? mod.loadXrQualityProfile();
       webXrQualityProfileRef.current = quality;
       const qualitySettings = mod.xrSessionQuality(quality);
-      await requestOwner.enterWebXrSession(session, {
+      const entering = requestOwner.enterWebXrSession(session, {
         referenceSpaceType: mod.WEBXR_REFERENCE_SPACE,
         framebufferScale: qualitySettings.framebufferScale,
         foveation: qualitySettings.foveation,
@@ -1387,49 +1421,35 @@ export const App: React.FC = () => {
           if (reason !== 'dispose') releaseWebXrPageLatch(pageLatchToken, session);
           webXrLimiterOverrideRef.current = false;
           requestOwner.setFullRateStrobePreview(false);
+          restoreIdle();
           if (generation !== webXrRequestGenerationRef.current) return;
           setFullRateStrobeOptIn(false);
-          const next: WebXrPhase =
-            renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
-              ? 'ready'
-              : 'disabled';
-          webXrPhaseRef.current = next;
-          setWebXrPhase(next);
           if (reason === 'system-exit') showToast('VR session ended by the headset.');
         },
       });
+      // StageEngine acquires the lease synchronously before setting up the XR renderer.
+      rendererOwnsSession = requestOwner.isWebXrSessionActive();
+      await entering;
       if (generation !== webXrRequestGenerationRef.current) {
         await requestOwner.exitWebXrSession();
         return;
       }
       webXrPhaseRef.current = 'active';
       setWebXrPhase('active');
-    }).catch((error) => {
-      if (sessionObtained && requestOwner.isWebXrPhysicalOutputInterlocked()) {
-        if (!requestOwner.isDisposed()) {
-          webXrPhaseRef.current = 'exiting';
-          setWebXrPhase('exiting');
-          showToast('VR could not confirm that the session ended. Physical output remains blocked; reload after leaving VR.');
-        }
+    }).catch(async (error) => {
+      if (!endSessionBeforeAttach) {
+        releaseWebXrPageLatch(pageLatchToken);
+      } else if (!rendererOwnsSession) {
+        if (!await endUnattachedSession(endSessionBeforeAttach)) return;
+      } else if (webXrPageLatch?.token === pageLatchToken) {
+        markExiting();
+        reportUnconfirmedEnd();
         return;
       }
-      if (!sessionObtained) releaseWebXrPageLatch(pageLatchToken);
-      if (generation !== webXrRequestGenerationRef.current) {
-        if (!requestOwner.isDisposed() && webXrPhaseRef.current === 'exiting') {
-          const next: WebXrPhase =
-            renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
-              ? 'ready'
-              : 'disabled';
-          webXrPhaseRef.current = next;
-          setWebXrPhase(next);
-        }
-        return;
+      restoreIdle();
+      if (!requestOwner.isDisposed() && generation === webXrRequestGenerationRef.current) {
+        showToast(mod.webXrErrorMessage(error));
       }
-      if (requestOwner.isDisposed()) return;
-      const next: WebXrPhase = renderSettingsRef.current.webxrAudience ? 'ready' : 'disabled';
-      webXrPhaseRef.current = next;
-      setWebXrPhase(next);
-      showToast(mod.webXrErrorMessage(error));
     });
   }, [showToast]);
 
@@ -4627,6 +4647,7 @@ export const App: React.FC = () => {
     const source = { ...offer, showId: mvrShowIdRef.current, localDocumentRevision: mvrRevision.current, digestSha256 };
     const local: MvrXchangeDesk = {
       rig: rigRef.current, stage: stageForExchange(nativeStage.current), interchange: interchangeRef.current,
+      crowd: crowdRef.current,
       cues: cuesRef.current, timeline: timelineRef.current.read(), look: showStateRef.current, screen: screenRef.current,
       resourceNames: activeBundleAssets.current?.entries.filter(entry => entry.role === 'mvr-resource' || isGdtfBundleAsset(entry)).map(entry => entry.name),
     };
@@ -4651,6 +4672,9 @@ export const App: React.FC = () => {
     const currentLook = showStateRef.current;
     const currentScreen = screenRef.current;
     const next = resolve(proposal, mvrShowIdRef.current, mvrRevision.current, { ...remaps }, { look: currentLook, screen: currentScreen });
+    if (protectedOrganizationObjectChanged(rigRef.current, nativeStage.current, next.rig, next.stage, currentLayerView.current)) {
+      throw new Error('Show and unlock the affected objects before accepting this revision.');
+    }
     const lookChanged = next.look !== currentLook && JSON.stringify(next.look) !== JSON.stringify(currentLook);
     const screenChanged = next.screen !== currentScreen && JSON.stringify(next.screen) !== JSON.stringify(currentScreen);
     const report = { fileName: proposal.fileName, rigName: next.rig.name, report: proposal.report, importedAt: new Date().toISOString() };
@@ -6592,11 +6616,9 @@ export const App: React.FC = () => {
         <MvrXchangePanel exchange={mvrXchange} showId={mvrShowId} onOffer={offerRemoteMvr} onClose={() => setMvrXchangeOpen(false)} />
       </ErrorBoundary>}
       {mvrXchange.available && remoteMvr && <ErrorBoundary label="MVR-xchange Review" onReset={clearRemoteMvr} {...recoveryExports}>
-        <MvrXchangeReview key={remoteMvr.proposal.proposalId} proposal={remoteMvr.proposal}
+        <MvrXchangeReviewHost key={remoteMvr.proposal.proposalId} proposal={remoteMvr.proposal} exchange={mvrXchange}
           stale={remoteMvr.proposal.showId !== mvrShowId || remoteMvr.proposal.localDocumentRevision !== mvrRevision.current}
           busy={timeline.mode !== 'idle'}
-          canRefresh={mvrSession.phase === 'listening' && mvrSession.peers.some(peer => peer.peerSessionId === remoteMvr.proposal.peerSessionId) &&
-            !mvrSession.offers.some(offer => offer.phase === 'receiving' || offer.phase === 'reviewing')}
           onAccept={acceptRemoteMvr} onReject={() => { clearRemoteMvr(); setMvrXchangeOpen(true); }}
           onStop={() => { mvrXchange.stop(); setMvrXchangeOpen(true); }}
           onRefresh={async () => {
@@ -6859,16 +6881,10 @@ export const App: React.FC = () => {
               if (!capabilitiesRef.current.edit) return;
               const current = rigRef.current;
               if (!replacing && !checkLayerEdit(next, nativeStage.current)) return;
-              const crowd = crowdRef.current;
-              if (!replacing && crowd && (
-                next.venue !== current.venue || next.stageWidth !== current.stageWidth || next.stageDepth !== current.stageDepth
-              )) {
-                try {
-                  resolveCrowdLayout(next, crowd);
-                } catch {
-                  showToast('The authored crowd does not fit this venue or stage size. Edit crowd placements and zones in the stage plan before trying again.');
-                  return;
-                }
+              const crowdError = !replacing && crowdLayoutResizeError(current, next, crowdRef.current);
+              if (crowdError) {
+                showToast(crowdError);
+                return;
               }
               if (replacing && !confirmDiscardStage()) return;
               applyDocumentEdit('Rig or patch changed', () => {

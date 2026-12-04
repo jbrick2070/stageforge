@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('the web desk keeps SIM and WIRE controls and has no desktop Art-Net receive surface', async ({ page }) => {
+test('the web desk keeps SIM and WIRE controls and has no desktop Art-Net receive surface @safety', async ({ page }) => {
   await page.goto('/');
   const trigger = page.getByRole('button', { name: 'DMX monitor', exact: true });
   await trigger.click();

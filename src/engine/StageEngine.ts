@@ -1463,56 +1463,55 @@ export class StageEngine {
       restored: false,
     };
     this.webXrLease = lease;
-    this.framePacing.forceFull(performance.now(), 'inactive');
-    this.syncDetailedHumanPolicy();
-    this.webXrLastLayerTargetPreserved = false;
-    this.webXrVisibility = session.visibilityState;
-    session.addEventListener('end', lease.endListener);
-    session.addEventListener('visibilitychange', lease.visibilityListener);
-
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-    this.stopControlFallbackTimer();
-    this.controls.enabled = false;
-    this.cameraLerpActive = false;
-    this.orbitAuto = false;
-    this.fitFohOnResize = false;
-    this.effectiveFullRateStrobe = false;
-    this.camera.position.set(0, 0, 18);
-    this.camera.quaternion.identity();
-    this.camera.scale.set(1, 1, 1);
-    this.camera.up.set(0, 1, 0);
-    this.camera.updateMatrixWorld(true);
-    this.applyWebXrVisualSuppression();
-    if (this.wetDeckEnvironmentStats.composition === 'wet-neutral') this.restoreStageEnvironment(false);
-
-    this.renderer.xr.enabled = true;
-    this.renderer.xr.setReferenceSpaceType(config.referenceSpaceType);
-    this.renderer.xr.setFramebufferScaleFactor(config.framebufferScale);
-    this.renderer.xr.setFoveation(config.foveation);
-    this.lastFrameTime = performance.now();
-    this.renderer.setAnimationLoop((time: number, frame?: XRFrame) => {
-      if (this.disposed || this.contextLost || this.webXrLease !== lease) return;
-      this.lastRafTickMs = performance.now();
-      if (this.webXrVisibility !== 'visible') {
-        // Do not spend simulation or optional-effect work while the headset is hidden/system-blurred.
-        this.lastFrameTime = time;
-        return;
-      }
-      const xrCamera = this.renderer.xr.getCamera();
-      lease.audience?.update(frame, time / 1000, xrCamera);
-      const layerTarget = this.renderer.getRenderTarget();
-      this.runControlTick(time, 'draw', 'xr');
-      this.webXrLastLayerTargetPreserved = layerTarget !== null && this.renderer.getRenderTarget() === layerTarget;
-      this.webXrFrames++;
-      this.webXrLastViews = xrCamera.cameras.length;
-      this.webXrLastCalls = this.renderer.info.render.calls;
-      this.webXrLastTriangles = this.renderer.info.render.triangles;
-    });
-
     try {
+      session.addEventListener('end', lease.endListener);
+      session.addEventListener('visibilitychange', lease.visibilityListener);
+      this.framePacing.forceFull(performance.now(), 'inactive');
+      this.syncDetailedHumanPolicy();
+      this.webXrLastLayerTargetPreserved = false;
+      this.webXrVisibility = session.visibilityState;
+
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      this.stopControlFallbackTimer();
+      this.controls.enabled = false;
+      this.cameraLerpActive = false;
+      this.orbitAuto = false;
+      this.fitFohOnResize = false;
+      this.effectiveFullRateStrobe = false;
+      this.camera.position.set(0, 0, 18);
+      this.camera.quaternion.identity();
+      this.camera.scale.set(1, 1, 1);
+      this.camera.up.set(0, 1, 0);
+      this.camera.updateMatrixWorld(true);
+      this.applyWebXrVisualSuppression();
+      if (this.wetDeckEnvironmentStats.composition === 'wet-neutral') this.restoreStageEnvironment(false);
+
+      this.renderer.xr.enabled = true;
+      this.renderer.xr.setReferenceSpaceType(config.referenceSpaceType);
+      this.renderer.xr.setFramebufferScaleFactor(config.framebufferScale);
+      this.renderer.xr.setFoveation(config.foveation);
+      this.lastFrameTime = performance.now();
+      this.renderer.setAnimationLoop((time: number, frame?: XRFrame) => {
+        if (this.disposed || this.contextLost || this.webXrLease !== lease) return;
+        this.lastRafTickMs = performance.now();
+        if (this.webXrVisibility !== 'visible') {
+          // Do not spend simulation or optional-effect work while the headset is hidden/system-blurred.
+          this.lastFrameTime = time;
+          return;
+        }
+        const xrCamera = this.renderer.xr.getCamera();
+        lease.audience?.update(frame, time / 1000, xrCamera);
+        const layerTarget = this.renderer.getRenderTarget();
+        this.runControlTick(time, 'draw', 'xr');
+        this.webXrLastLayerTargetPreserved = layerTarget !== null && this.renderer.getRenderTarget() === layerTarget;
+        this.webXrFrames++;
+        this.webXrLastViews = xrCamera.cameras.length;
+        this.webXrLastCalls = this.renderer.info.render.calls;
+        this.webXrLastTriangles = this.renderer.info.render.triangles;
+      });
       await this.renderer.xr.setSession(session);
       if (this.webXrLease !== lease || lease.restored) throw new Error('VR session ended during startup.');
       // Three has now attached its listeners/render target and acquired its own reference space.

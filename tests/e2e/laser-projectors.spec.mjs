@@ -7,7 +7,7 @@ const floor = { id: 'floor-lasers', type: 'floor_laser', modelName: 'Test RGB pr
 const first = JSON.stringify([null, floor.id, 1]);
 const second = JSON.stringify([null, floor.id, 2]);
 
-test('preset rig swaps publish the new desk look as they retire projector settings', async ({ page }) => {
+test('preset rig swaps publish the new desk look as they retire projector settings @safety', async ({ page }) => {
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name)).toBe('Signal Tower Broadcast Rig');
   await page.evaluate(() => {
@@ -34,7 +34,7 @@ test('preset rig swaps publish the new desk look as they retire projector settin
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('per-projector beams, pattern resolution and two independent colors survive a saved cue', async ({ page }) => {
+test('per-projector beams, pattern resolution and two independent colors survive a saved cue @safety', async ({ page }) => {
   const show = structuredClone(source);
   show.rig.floorFx = [floor];
   await page.goto('/');
@@ -86,7 +86,7 @@ test('per-projector beams, pattern resolution and two independent colors survive
   await expect(resolution).toHaveValue('48');
 });
 
-test('projector settings drive individual WebGL surfaces, color uniforms and simulated DMX counts', async ({ page }) => {
+test('projector settings drive individual WebGL surfaces, color uniforms and simulated DMX counts @safety', async ({ page }) => {
   await page.route('**/laser-check', route => route.fulfill({ contentType: 'text/html',
     body: '<div id="stage" style="width:240px;height:150px"></div>' }));
   await page.goto('/laser-check');
@@ -136,7 +136,7 @@ test('projector settings drive individual WebGL surfaces, color uniforms and sim
   expect(result.visible).toBe(false);
 });
 
-test('deleting and regrowing a projector retires legacy and UUID settings in the desk, cues and take', async ({ page }) => {
+test('deleting and regrowing a projector retires legacy and UUID settings in the desk, cues and take @safety', async ({ page }) => {
   const retiredId = 'ABCD0000-0000-4000-8000-000000000001';
   const durable = 'unit:' + retiredId;
   const show = structuredClone(source);

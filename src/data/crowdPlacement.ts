@@ -595,6 +595,16 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
 }
 
 type CrowdPlannerRig = Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth'>;
+
+export function crowdLayoutResizeError(current: CrowdPlannerRig, next: CrowdPlannerRig, crowd?: CrowdLayout): string | undefined {
+  if (!crowd || (next.venue === current.venue && next.stageWidth === current.stageWidth && next.stageDepth === current.stageDepth)) return;
+  try {
+    resolveCrowdLayout(next, crowd);
+  } catch {
+    return 'The authored crowd does not fit this venue or stage size. Edit crowd placements and zones in the stage plan before trying again.';
+  }
+}
+
 type CrowdPlanPoint = { x: number; z: number };
 type CrowdFootprint = Pick<ResolvedCrowdPlacement, 'x' | 'z' | 'modelId' | 'pose'>;
 type CrowdPlacementTarget = ({ pose: 'standing' } & CrowdPlanPoint) | { pose: 'seated'; seatId: string };

@@ -40,7 +40,7 @@ async function runPreflight(page) {
   await page.getByRole('button', { name: 'Close pre-flight check' }).click();
 }
 
-test('undo and redo a standalone rig import preserve a later master level adjustment', async ({ page }) => {
+test('undo and redo a standalone rig import preserve a later master level adjustment @safety', async ({ page }) => {
   const { rig } = JSON.parse(await readFile(new URL('../fixtures/legacy-v1.stageforge.show.json', import.meta.url), 'utf8'));
   const look = () => page.evaluate(() => window.stageforgeProbe.showStateSummary());
   const rigName = () => page.evaluate(() => window.stageforgeProbe.rig().name);
@@ -69,7 +69,7 @@ test('undo and redo a standalone rig import preserve a later master level adjust
 });
 
 
-test('one drag makes one draft edit, Apply makes one document edit, and Cancel preserves redo', async ({ page }) => {
+test('one drag makes one draft edit, Apply makes one document edit, and Cancel preserves redo @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openShow(page);
   const before = await documentState(page);
@@ -108,7 +108,7 @@ test('one drag makes one draft edit, Apply makes one document edit, and Cancel p
   await expect.poll(() => documentState(page)).toEqual(applied);
 });
 
-test('undo and redo restore wall cues and durable layout IDs together while the camera stays put and DMX stays off', async ({ page }) => {
+test('undo and redo restore wall cues and durable layout IDs together while the camera stays put and DMX stays off @safety', async ({ page }) => {
   const show = structuredClone(authoredShow);
   show.version = 19;
   show.$schema = show.$schema.replace(/v3(\.schema\.json)$/, 'v19$1');
@@ -151,7 +151,7 @@ async function renameFirstCue(page, name) {
   await expect(editor).toBeHidden();
 }
 
-test('native text undo leaves active document history alone and branching drops redo', async ({ page }) => {
+test('native text undo leaves active document history alone and branching drops redo @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openShow(page);
   const original = (await documentState(page)).cues[0].name;
@@ -194,7 +194,7 @@ test('native text undo leaves active document history alone and branching drops 
   await expect.poll(async () => (await documentState(page)).cues[0].name).toBe(original);
 });
 
-test('undo a rig removal with its unit patch and projector references in the desk, cues and take', async ({ page }) => {
+test('undo a rig removal with its unit patch and projector references in the desk, cues and take @safety', async ({ page }) => {
   const show = structuredClone(authoredShow);
   show.version = 19;
   show.$schema = show.$schema.replace('v3.schema', 'v19.schema');
@@ -240,7 +240,7 @@ test('undo a rig removal with its unit patch and projector references in the des
   await expect.poll(state).toEqual(removed);
 });
 
-test('reviewed MVR imports undo as one edit and Pitch Viewer preserves the desk history', async ({ page }) => {
+test('reviewed MVR imports undo as one edit and Pitch Viewer preserves the desk history @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openShow(page);
   const before = await documentState(page);
@@ -283,7 +283,7 @@ test('reviewed MVR imports undo as one edit and Pitch Viewer preserves the desk 
   await expect.poll(() => documentState(page)).toEqual(imported);
 });
 
-test('one Rig Builder slider drag undoes in one step and keeps the preceding cue edit', async ({ page }) => {
+test('one Rig Builder slider drag undoes in one step and keeps the preceding cue edit @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openShow(page);
   const width = () => page.evaluate(() => window.stageforgeProbe.rig().trussPods[0].width);
@@ -307,7 +307,7 @@ test('one Rig Builder slider drag undoes in one step and keeps the preceding cue
   await expect(undo(page)).toBeDisabled();
 });
 
-test('undoing a secondary cue keeps the same-named clip uploaded to the main wall', async ({ page }) => {
+test('undoing a secondary cue keeps the same-named clip uploaded to the main wall @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openShow(page);
   await page.getByRole('button', { name: 'Motors & FX', exact: true }).click();
@@ -329,7 +329,7 @@ test('undoing a secondary cue keeps the same-named clip uploaded to the main wal
   await expect.poll(mainPlaying).toBe(true);
 });
 
-test('exporting MVR preserves redo and the current pre-flight', async ({ page }) => {
+test('exporting MVR preserves redo and the current pre-flight @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openShow(page);
   await renameFirstCue(page, 'Keep redo after export');
@@ -357,7 +357,7 @@ test('exporting MVR preserves redo and the current pre-flight', async ({ page })
   await expect.poll(async () => (await documentState(page)).cues[0].name).toBe('Keep redo after export');
 });
 
-test('the desk keeps pending timecode with no take and commits recording and existing take metadata through history', async ({ page }) => {
+test('the desk keeps pending timecode with no take and commits recording and existing take metadata through history @safety', async ({ page }) => {
   const show = structuredClone(authoredShow);
   delete show.timeline;
   show.stage.screenEvents = [];
@@ -396,7 +396,7 @@ test('the desk keeps pending timecode with no take and commits recording and exi
   await expect.poll(timeline).toMatchObject({ timecodeOffsetMs: 2000 });
 });
 
-test('undo and redo restore the show look and main wall after a Rig Builder preset replacement', async ({ page }) => {
+test('undo and redo restore the show look and main wall after a Rig Builder preset replacement @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openShow(page);
   await page.getByRole('button', { name: 'Motors & FX', exact: true }).click();
@@ -420,7 +420,7 @@ test('undo and redo restore the show look and main wall after a Rig Builder pres
   await expect.poll(mainPlaying).toBe(false);
 });
 
-test('receive preview changes stay outside document undo and redo', async ({ page }) => {
+test('receive preview changes stay outside document undo and redo @safety', async ({ page }) => {
   await page.addInitScript(() => {
     window.stageforgeDesktop = {
       onRigCommand: () => () => {},

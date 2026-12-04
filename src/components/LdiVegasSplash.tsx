@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { BookOpen, CheckCircle2, Play, Sparkles, X, Zap } from 'lucide-react';
+import { BookOpen, CheckCircle2, Glasses, Play, Sparkles, X, Zap } from 'lucide-react';
+import { SHIPPED_SPRINTS, UPCOMING_SPRINTS, XR_HEADLINER_TEASER } from '../data/sprintBoard';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 
 export interface LdiVegasSplashProps {
@@ -10,24 +11,6 @@ export interface LdiVegasSplashProps {
   onOpenHelp: () => void;
   onEnterStage: () => void;
 }
-
-const SHIPPED_SPRINTS = [
-  { id: 'P1–P6', title: '16 DMX Universes · Art-Net 4 / sACN RX · Imported GDTF Playback' },
-  { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
-  { id: 'D4a', title: 'Durable Layers, Classes & Local Visibility/Lock (Show v20)' },
-  { id: 'D5', title: 'NEW · Linked 2D/3D Plan, Top/Front/Side Ortho & Section Clip Views', hot: true },
-  { id: 'A6', title: '3D/2D Rigging Center-of-Gravity & Point Loads CSV' },
-  { id: 'V2', title: 'Portable Digest-Verified Asset Bundles (Offline v2)' },
-  { id: 'E2–E3', title: 'MVR-xchange TCP Review & PosiStageNet Live 3D Stage Tracking' },
-  { id: 'UX', title: '4-Step ? Help Guide · Live UI Resolution · APC40 / VR' },
-];
-
-const UPCOMING_SPRINTS = [
-  { id: 'D4b', title: 'Custom Fields, DXF/MVR Layers & Color Overlays', status: 'BUILDING' },
-  { id: 'E1', title: 'Declarative Equipment Packs', status: 'NEXT UP' },
-  { id: 'A1', title: 'Pitched LED Walls & 3D Pose Propagation', status: 'QUEUED' },
-  { id: 'V4', title: 'Venue Shell & Occupied Seating Surfaces', status: 'QUEUED' },
-];
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
@@ -110,7 +93,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               <span className="ldi-vegas-sign">✦ WELCOME TO FABULOUS LDI LAS VEGAS ✦</span>
               <span className="ldi-live-chip">
                 <span className="ldi-live-dot" aria-hidden="true" />
-                LIVE CONTINUOUS DELIVERY
+                DEEP QA UNDERWAY · XR HEADLINER NEXT
               </span>
             </div>
             <button
@@ -127,22 +110,34 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
           {/* Center Big-Screen Virtual Sprint Board */}
           <div className="ldi-bigscreen-frame">
             <header className="ldi-marquee-head">
-              <p className="ldi-kicker">LDI LAS VEGAS · LIVE ENGINEERING SPRINT BOARD</p>
+              <p className="ldi-kicker">LDI LAS VEGAS · XR / VR HEADLINER PREVIEW</p>
               <h2 id="ldi-splash-title">
                 STAGEFORGE <span>3D</span>
               </h2>
               <p className="ldi-manifesto">
                 Production-grade open-source 3D lighting, rigging, and real-time spatial simulation —
-                engineered with verified safety interlocks, deterministic load solvers, and standards-based
-                MVR, GDTF, and DMX interoperability for touring teams, educators, and independent designers.
+                currently finalizing <em>deep QA across our verified DMX, GDTF, MVR, and rigging foundation</em>{' '}
+                ahead of our LDI headliner: a one-tap universal WebXR 360° live concert experience.
               </p>
             </header>
+
+            <section className="ldi-xr-headliner" aria-label="LDI XR headliner preview">
+              <div className="ldi-xr-headliner-badges">
+                <span className="ldi-xr-badge">
+                  <Glasses size={13} aria-hidden="true" />
+                  <span>{XR_HEADLINER_TEASER.badge}</span>
+                </span>
+                <span className="ldi-xr-pill">{XR_HEADLINER_TEASER.pill}</span>
+              </div>
+              <h3 className="ldi-xr-headliner-title">{XR_HEADLINER_TEASER.title}</h3>
+              <p className="ldi-xr-headliner-copy">{XR_HEADLINER_TEASER.summary}</p>
+            </section>
 
             <div className="ldi-board-grid">
               <section className="ldi-board-col is-shipped" aria-label="Shipped capabilities live now">
                 <h3>
                   <CheckCircle2 size={14} aria-hidden="true" />
-                  <span>LIVE RIGHT NOW ON THIS BUILD</span>
+                  <span>LIVE RIGHT NOW · VERIFIED FOUNDATION</span>
                 </h3>
                 <ul>
                   {SHIPPED_SPRINTS.map((item) => (
@@ -154,19 +149,22 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
                 </ul>
               </section>
 
-              <section className="ldi-board-col is-next" aria-label="Upcoming sprints shipping during LDI">
+              <section className="ldi-board-col is-next" aria-label="Upcoming engineering roadmap">
                 <h3>
                   <Zap size={14} aria-hidden="true" />
-                  <span>SHIPPING LIVE ALL WEEK · REFRESH FOR MORE</span>
+                  <span>HEADLINER RUNWAY &amp; POST-XR BONUS ROUNDS</span>
                 </h3>
                 <ul>
-                  {UPCOMING_SPRINTS.map((item) => (
-                    <li key={item.id}>
-                      <span className="ldi-card-id is-next">{item.id}</span>
-                      <span className="ldi-card-title">{item.title}</span>
-                      <span className="ldi-card-status">{item.status}</span>
-                    </li>
-                  ))}
+                  {UPCOMING_SPRINTS.map((item) => {
+                    const tierClass = item.tier ? `is-${item.tier}` : undefined;
+                    return (
+                      <li key={item.id} className={tierClass}>
+                        <span className={`ldi-card-id is-next${tierClass ? ` ${tierClass}` : ''}`}>{item.id}</span>
+                        <span className="ldi-card-title">{item.title}</span>
+                        <span className={`ldi-card-status${tierClass ? ` ${tierClass}` : ''}`}>{item.status}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             </div>
@@ -178,7 +176,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
                 UI: <strong>{res.width}×{res.height}</strong> ({res.renderWidth}×{res.renderHeight} @ {formatDprLabel(res.dpr)})
               </span>
               <span aria-hidden="true">·</span>
-              <span>Automated Multi-Platform QA · <strong>MIT Open Source</strong></span>
+              <span>Deep QA + Multi-Platform Verification · <strong>MIT Open Source</strong></span>
             </div>
           </div>
 

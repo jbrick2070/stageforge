@@ -7,7 +7,7 @@ import { installFakeWebXr } from '../support/fake-webxr.mjs';
 async function boot(page, options = {}) {
   await installFakeWebXr(page, options);
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.webXr)).toBe('function');
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.webXr === 'function', undefined, { timeout: 20_000 });
 }
 
 async function xrState(page) {
@@ -96,7 +96,7 @@ test('native Demo controller defers the opening clear to the dedicated XR frameb
   expect(await page.evaluate(() => window.__fakeWebXr.layerIsLive(window.__fakeWebXr.state.sessions.at(-1)))).toBe(false);
 });
 
-test('unsupported immersive-vr stays hidden even when the device-local renderer flag is on', async ({ page }) => {
+test('unsupported immersive-vr stays hidden even when the device-local renderer flag is on @safety', async ({ page }) => {
   await boot(page, { supported: false });
   await expect(page.getByTestId('webxr-enter')).toHaveCount(0);
   await expect.poll(async () => (await xrState(page)).phase).toBe('disabled');
@@ -104,12 +104,14 @@ test('unsupported immersive-vr stays hidden even when the device-local renderer 
   expect(fake.requests).toHaveLength(0);
 });
 
-test('warning-gated stereo entry restores one loop owner and every renderer lease across denial, cancel, error, system exit, and ten cycles', async ({ page }) => {
+test('warning-gated stereo entry restores one loop owner and every renderer lease across denial, cancel, error, system exit, and ten cycles @safety', async ({ page }) => {
   const xrChunkRequests = [];
   page.on('request', (request) => {
     if (/webXrAudience/i.test(request.url())) xrChunkRequests.push(request.url());
   });
   await boot(page);
+  // XR pauses detailed-human loading. Keep the crowd representation fixed for the lease memory checks.
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -258,7 +260,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(fake.rafCounts.every((count) => count === 0)).toBe(true);
 });
 
-test('a canceled chooser whose late session cannot end keeps physical output latched', async ({ page }) => {
+test('a canceled chooser whose late session cannot end keeps physical output latched @safety', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => window.__fakeWebXr.deferNext());
   await page.getByTestId('webxr-enter').click();
@@ -290,9 +292,74 @@ test('a canceled chooser whose late session cannot end keeps physical output lat
   if (!(await advanced.evaluate((element) => element.parentElement?.hasAttribute('open')))) await advanced.click();
   await expect(page.locator('[data-testid="dmx-webxr-blocked"]:visible')).toBeVisible();
   await expect(page.locator('[data-testid="dmx-output-arm"]:visible')).toBeDisabled();
+
+  await page.evaluate(() => window.__fakeWebXr.systemExit());
+  await expect.poll(async () => (await xrState(page)).phase).toBe('ready');
+  await expect.poll(async () => (await xrState(page)).physicalOutputInterlocked).toBe(false);
 });
 
-test('reference-space failure after Three attaches the session stays closed until authoritative end', async ({ page }) => {
+test('WebGL loss during a pending chooser ends the late session before releasing physical output @safety', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => window.__fakeWebXr.deferNext());
+  await page.getByTestId('webxr-enter').click();
+  await expect(page.getByTestId('webxr-warning')).toBeVisible();
+  await page.getByTestId('webxr-warning-confirm').click();
+  await expect.poll(async () => (await xrState(page)).phase).toBe('requesting');
+
+  await page.evaluate(() => window.stageforgeProbe.simulateContextLoss(true));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().contextLost)).toBe(true);
+  await page.evaluate(() => {
+    window.__fakeWebXr.deferEndNext();
+    window.__fakeWebXr.resolvePending();
+  });
+
+  await expect.poll(() => page.evaluate(() => window.__fakeWebXr.snapshot().pendingEnds)).toBe(1);
+  expect(await xrState(page)).toMatchObject({
+    phase: 'exiting',
+    active: false,
+    entries: 0,
+    loopOwner: 'none',
+    physicalOutputInterlocked: true,
+    physicalOutputListenerAttached: false,
+  });
+  expect(await page.evaluate(() => window.stageforgeReactProbe.webXrPageLatch())).toMatchObject({
+    interlocked: true,
+    sessionBound: true,
+  });
+
+  // An end notification and graphics recovery can precede settlement of the end() promise.
+  await page.evaluate(() => {
+    window.__fakeWebXr.state.activeSession.dispatchEvent(new Event('end'));
+    window.stageforgeProbe.simulateContextLoss(false);
+  });
+  expect(await page.evaluate(() => window.stageforgeReactProbe.webXrPageLatch().interlocked)).toBe(true);
+  const restored = await page.evaluate(() => window.stageforgeProbe.attemptWebXrDmxListener());
+  expect(restored.physicalOutputInterlocked).toBe(true);
+  expect(restored.physicalOutputListenerAttached).toBe(false);
+  await expect(page.getByTestId('webxr-exiting')).toBeVisible();
+
+  await page.evaluate(() => window.__fakeWebXr.resolvePendingEnd());
+  await expect.poll(() => xrState(page)).toMatchObject({
+    phase: 'ready',
+    active: false,
+    entries: 0,
+    loopOwner: 'window-requestAnimationFrame',
+    physicalOutputInterlocked: false,
+    physicalOutputListenerAttached: false,
+  });
+  await expect(page.getByTestId('webxr-exiting')).toHaveCount(0);
+  await expect(page.getByTestId('webxr-enter')).toBeVisible();
+  expect(await page.evaluate(() => window.stageforgeReactProbe.webXrPageLatch().interlocked)).toBe(false);
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot())).toMatchObject({
+    active: false,
+    listenerBalances: [0],
+    pendingEnds: 0,
+    rafCounts: [0],
+    sessions: 1,
+  });
+});
+
+test('reference-space failure after Three attaches the session stays closed until authoritative end @safety', async ({ page }) => {
   await boot(page);
   const baseline = await xrState(page);
   await page.evaluate(() => {
@@ -334,7 +401,7 @@ test('reference-space failure after Three attaches the session stays closed unti
   expect(ended.rafCounts.every((count) => count === 0)).toBe(true);
 });
 
-test('React unmount during a pending chooser retains page authority through rejected termination', async ({ page }) => {
+test('React unmount during a pending chooser retains page authority through rejected termination @safety', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => window.__fakeWebXr.deferNext());
   await page.getByTestId('webxr-enter').click();
@@ -373,7 +440,7 @@ test('React unmount during a pending chooser retains page authority through reje
   expect(ended.rafCounts.every((count) => count === 0)).toBe(true);
 });
 
-test('dispose stays fail-closed when the headset session rejects termination', async ({ page }) => {
+test('dispose stays fail-closed when the headset session rejects termination @safety', async ({ page }) => {
   await boot(page);
   await enter(page, true);
   await page.evaluate(() => {

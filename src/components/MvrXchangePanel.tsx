@@ -89,7 +89,7 @@ export function MvrXchangePanel({ exchange, showId, onOffer, onClose }: {
   </section>;
 }
 
-export function MvrXchangeReview({ proposal, stale, busy, canRefresh, onAccept, onRefresh, onReject, onStop }: {
+interface MvrXchangeReviewProps {
   proposal: MvrXchangeProposal;
   stale: boolean;
   busy: boolean;
@@ -98,7 +98,16 @@ export function MvrXchangeReview({ proposal, stale, busy, canRefresh, onAccept, 
   onRefresh: () => Promise<void>;
   onReject: () => void;
   onStop: () => void;
-}) {
+}
+
+export function MvrXchangeReviewHost({ exchange, ...props }: Omit<MvrXchangeReviewProps, 'canRefresh'> & { exchange: MvrXchangeApi }) {
+  const { phase, peers, offers } = useLive(exchange.store);
+  const canRefresh = phase === 'listening' && peers.some(peer => peer.peerSessionId === props.proposal.peerSessionId) &&
+    !offers.some(offer => offer.phase === 'receiving' || offer.phase === 'reviewing');
+  return <MvrXchangeReview {...props} canRefresh={canRefresh} />;
+}
+
+function MvrXchangeReview({ proposal, stale, busy, canRefresh, onAccept, onRefresh, onReject, onStop }: MvrXchangeReviewProps) {
   const [remaps, setRemaps] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const block = useMemo(() => mvrXchangeProposalBlock(proposal, remaps), [proposal, remaps]);

@@ -100,7 +100,7 @@ function withScreenImage(entries) {
   return { ...result, [path]: screenImage, 'manifest.json': strToU8(JSON.stringify(manifest)) };
 }
 
-test('a real MVR resource saves and reopens offline in a fresh profile', async ({ page, browser }) => {
+test('a real MVR resource saves and reopens offline in a fresh profile @safety', async ({ page, browser }) => {
   await page.goto('/?probe');
   await importMvr(page, firstMesh, 'Offline tour');
   const panel = await files(page);
@@ -139,7 +139,7 @@ test('a real MVR resource saves and reopens offline in a fresh profile', async (
   }
 });
 
-test('corrupt and missing required V2 assets leave the active desk unchanged', async ({ page }) => {
+test('corrupt and missing required V2 assets leave the active desk unchanged @safety', async ({ page }) => {
   await page.goto('/?probe');
   await importMvr(page, firstMesh, 'Protected tour');
   const panel = await files(page);
@@ -165,7 +165,7 @@ test('corrupt and missing required V2 assets leave the active desk unchanged', a
   await assertOutputsOff(page);
 });
 
-test('loose relink validates required assets, keeps the desk on Cancel and shows optional placeholders', async ({ page }) => {
+test('loose relink validates required assets, keeps the desk on Cancel and shows optional placeholders @safety', async ({ page }) => {
   await page.goto('/?probe');
   await importMvr(page, firstMesh, 'Loose tour');
   let panel = await files(page);
@@ -226,7 +226,7 @@ test('loose relink validates required assets, keeps the desk on Cancel and shows
   await assertOutputsOff(page);
 });
 
-test('same-named MVR replacements survive Viewer, undo and redo before all asset handles are evicted', async ({ page }) => {
+test('same-named MVR replacements survive Viewer, undo and redo before all asset handles are evicted @safety', async ({ page }) => {
   await page.goto('/?probe');
   await expect.poll(() => diagnostics(page)).toMatchObject(baseline);
   await importMvr(page, firstMesh, 'Tour asset revisions');

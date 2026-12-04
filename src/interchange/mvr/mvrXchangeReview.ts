@@ -1,7 +1,9 @@
 import { gdtfSpecKey, sha256 } from '../../data/bundleAssets';
+import { crowdLayoutResizeError, type CrowdLayout } from '../../data/crowdPlacement';
 import { laserProjectors } from '../../data/laserProjectors';
 import { normalizeInterchange, parseDesignContent, parseInterchange, type MvrFixtureSpec, type NativeStage, type ShowInterchange, type ShowTimeline } from '../../data/showFile';
 import { getPlatforms, normalizeDesign } from '../../data/stageDesign';
+import { orderedOrganizationEntries, organizationObjects, type StageOrganization } from '../../data/stageOrganization';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { placeFixtures } from '../../data/fixturePlacement';
 import { resolveStudioGeometry } from '../../data/studioGeometry';
@@ -26,6 +28,7 @@ export interface MvrXchangeProposalSource {
 export interface MvrXchangeDesk {
   rig: RigConfig;
   stage?: NativeStage;
+  crowd?: CrowdLayout;
   interchange?: ShowInterchange;
   cues: ShowCue[];
   timeline?: ShowTimeline;
@@ -62,7 +65,61 @@ export interface MvrXchangeProposal extends Omit<MvrXchangeProposalSource, 'dige
 
 type SceneDesk = Pick<MvrXchangeDesk, 'rig' | 'stage' | 'interchange'>;
 
-function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk {
+function organizationIdentity(key: string, interchange?: ShowInterchange): string {
+  const separator = key.indexOf(':');
+  if (separator < 0) return key;
+  const kind = key.slice(0, separator);
+  const id = key.slice(separator + 1);
+  const uuid = /^(fixture|prop|hang|span)$/.test(kind) ? id : resolveUuid(key, interchange);
+  return `${kind}:${uuid}`;
+}
+
+function organizationSignature(organization: StageOrganization) {
+  return JSON.stringify({
+    layers: orderedOrganizationEntries(organization.layers).map(({ id, name, parentId }) => [id, name, parentId]),
+    classes: orderedOrganizationEntries(organization.classes).map(({ id, name }) => [id, name]),
+    members: [...organization.members].sort((a, b) => a.object.localeCompare(b.object)).map(({ object, layerId, classIds, fields }) =>
+      [object, layerId, classIds ?? [], Object.entries(fields ?? {}).sort(([a], [b]) => a.localeCompare(b))]),
+  });
+}
+
+function reconcileOrganization(local: SceneDesk, remote: SceneDesk): { organization?: StageOrganization; organizationFinding?: MvrFinding } {
+  const authored = local.stage?.organization;
+  const received = remote.stage?.organization;
+  if (!authored) {
+    return { organization: received, ...(received && { organizationFinding: {
+      severity: 'info', code: 'organization-change', count: 1,
+      message: 'This revision adds the remote stage organization to the local show.',
+    } }) };
+  }
+  const block = (message: string) => ({ organization: authored, organizationFinding: {
+    severity: 'block', code: 'organization-change', count: 1, message,
+  } } as const);
+  const members: StageOrganization['members'] = [];
+  if (authored.members.length) {
+    const keys = new Map<string, string | null>();
+    for (const { key } of organizationObjects(remote.rig, remote.stage)) {
+      const identity = organizationIdentity(key, remote.interchange);
+      keys.set(identity, keys.has(identity) ? null : key);
+    }
+    const claimed = new Set<string>();
+    for (const member of authored.members) {
+      const object = keys.get(organizationIdentity(member.object, local.interchange));
+      if (!object || claimed.has(object)) {
+        return block('This revision cannot uniquely match a locally organized object. Keep its durable identity or remove its assignment before requesting the revision again.');
+      }
+      claimed.add(object);
+      members.push(object === member.object ? member : { ...member, object });
+    }
+  }
+  const organization = { ...authored, members };
+  if (received && organizationSignature(received) !== organizationSignature(organization)) {
+    return block('This revision conflicts with the local layers, classes or assignments. Reconcile the stage organization before requesting the revision again.');
+  }
+  return { organization };
+}
+
+function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { organizationFinding?: MvrFinding } {
   const uuids = { ...result.interchange?.mvr?.uuids };
   const native = result.report.source === 'stageforge';
   const source = native ? result.rig : {
@@ -123,7 +180,12 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk {
     }
     if (matchedMain) uuids['wall:main-led'] = mainUuid;
   }
-  return { rig, stage, interchange: normalizeInterchange({ mvr: { ...result.interchange?.mvr, uuids } }) };
+  const interchange = normalizeInterchange({ mvr: { ...result.interchange?.mvr, uuids } });
+  const { organization, organizationFinding } = reconcileOrganization(local, { rig, stage, interchange });
+  if (organization) {
+    stage = { ...stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }, organization };
+  }
+  return { rig, stage, interchange, organizationFinding };
 }
 
 function sceneItems({ rig, stage, interchange }: SceneDesk) {
@@ -363,7 +425,7 @@ export async function createMvrXchangeProposal(
   if (source.digestSha256 !== undefined && source.digestSha256.toLowerCase() !== digestSha256) {
     throw new Error('MVR-xchange transfer SHA-256 does not match.');
   }
-  const scene = candidateScene(result, local);
+  const { organizationFinding, ...scene } = candidateScene(result, local);
   const before = sceneItems(local);
   const after = sceneItems(scene);
   const localNames = new Set(local.resourceNames?.map(name => name.toLowerCase()));
@@ -405,6 +467,7 @@ export async function createMvrXchangeProposal(
     return id;
   });
   const findings: MvrFinding[] = result.report.findings.map(finding => blockingCodes.has(finding.code) ? { ...finding, severity: 'block' } : finding);
+  if (organizationFinding) findings.push(organizationFinding);
   const skipped = (result.resources?.size ?? 0) - resources.size;
   if (skipped || skippedSpecs) findings.push({
     severity: 'warn', code: 'resource-dropped', count: skipped + skippedSpecs,
@@ -425,6 +488,8 @@ export function resolveMvrXchangeProposal(
 ): MvrXchangeDesk {
   if (isProposalStale(proposal, currentShowId, currentDocRevision)) throw new Error('This MVR-xchange proposal is stale.');
   if (proposal.report.findings.some(({ severity }) => severity === 'block')) throw new Error('Resolve the blocking MVR preflight issues before accepting.');
+  const crowdError = crowdLayoutResizeError(proposal.local.rig, proposal.candidate.rig, proposal.local.crowd);
+  if (crowdError) throw new Error(crowdError);
   const candidate = { ...proposal.candidate, ...current };
   const resolved = mapReferences(candidate, proposal.local.stage, referenceResolver(proposal.local, candidate, conflict => {
     const target = Object.hasOwn(remaps, conflict.id) ? remaps[conflict.id] : undefined;
@@ -446,7 +511,9 @@ export function resolveMvrXchangeProposal(
   if (resolved.rig.trussPods.some(pod => pod.motorized && (pod.baseY < pod.motorMinY || pod.baseY > pod.motorMaxY))) {
     throw new Error('A remote truss placement exceeds the local motor travel limits.');
   }
-  parseDesignContent(resolved.stage ? { rig: resolved.rig, stage: resolved.stage } : { rig: resolved.rig }, 2, true);
+  parseDesignContent(resolved.stage ? { rig: resolved.rig, stage: resolved.stage } : { rig: resolved.rig }, {
+    schemaVersion: 20, unitOverrideLevel: 2,
+  });
   if (resolved.interchange) parseInterchange(resolved.interchange);
   return resolved;
 }
