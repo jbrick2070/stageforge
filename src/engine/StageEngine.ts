@@ -108,7 +108,7 @@ import type { IldaClip } from '../data/ilda';
 import { getCatalogEntry, getCatalogMode, type CatalogDmxMode, type CatalogLaserSpec } from '../data/equipmentCatalog';
 import { encodeLaserDmxChannels, ildaScanTangents, LASER_ILDA_ROLL_SCALE, LASER_SHEET_ROLL_SCALE, laserPitch, laserPowerPresence } from '../data/laserAim';
 import { flickerIntensityMultiplier, laserRefreshHz } from '../data/laserScan';
-import { DEFAULT_LASER_COLORS, DEFAULT_LASER_RESOLUTION, laserProjectorKey } from '../data/laserProjectors';
+import { DEFAULT_LASER_COLORS, DEFAULT_LASER_RESOLUTION, laserProjectorKeys, projectorValue } from '../data/laserProjectors';
 import { BeamPools, type BeamPoolsStats } from './beamPools';
 import { applyPreviewDimmerCurve, usesSquareLawPreviewDimmer } from './fixtureDimmer';
 import { prismPhase, resolvePrismTopology, type PrismTopology } from './prismPattern';
@@ -290,6 +290,7 @@ interface SpotlightLease {
 
 interface LaserUnitInstance {
   key: string;
+  ordinalKey: string;
   index: number;
   isFloor: boolean;
   root: THREE.Group;
@@ -490,6 +491,7 @@ export class StageEngine {
   private trussPods: TrussPodRuntime[] = [];
   private movingFixtures: MovingFixtureInstance[] = [];
   private laserUnits: LaserUnitInstance[] = [];
+  private readonly laserProjectorAliases = new Map<string, string>();
   private laserShapes = new Map<LaserResolution, ReturnType<typeof laserGeometry>>();
   private laserShapeGeometries = new Set<THREE.BufferGeometry>();
   private activeIldaClip: IldaClip | null = null;
@@ -3703,6 +3705,7 @@ export class StageEngine {
     this.trussPods = [];
     this.movingFixtures = [];
     this.laserUnits = [];
+    this.laserProjectorAliases.clear();
     this.strobes = [];
     this.blinders = [];
     this.atmosphereDmx = [];
@@ -4080,7 +4083,7 @@ export class StageEngine {
           this.movingFixtures.push(inst);
         } else if (fg.type === 'laser') {
           const laser = this.createLaserProjector(
-            laserProjectorKey(pod.id, fg.id, i + 1), globalLaserIndex++,
+            laserProjectorKeys(pod.id, fg, i), globalLaserIndex++,
             false,
             universe,
             start,
@@ -4168,7 +4171,7 @@ export class StageEngine {
           this.rigGroup.add(nameFixtureUnit(hz, fx, patchUnit));
         } else if (fx.type === 'floor_laser') {
           const fl = this.createLaserProjector(
-            laserProjectorKey(null, fx.id, i + 1), globalLaserIndex++,
+            laserProjectorKeys(null, fx, i), globalLaserIndex++,
             true,
             universe,
             start,
@@ -4560,7 +4563,7 @@ export class StageEngine {
   }
 
   private createLaserProjector(
-    key: string,
+    { key, ordinalKey }: ReturnType<typeof laserProjectorKeys>,
     index: number,
     isFloor: boolean,
     dmxUniverse: LogicalDmxUniverse,
@@ -4570,6 +4573,7 @@ export class StageEngine {
     catalogId?: string,
     dmxMode?: string
   ): LaserUnitInstance {
+    if (key !== ordinalKey) this.laserProjectorAliases.set(ordinalKey, key);
     const entry = getCatalogEntry(catalogId);
     const laserSpec = entry?.laser;
     const singleColor = laserSpec?.colorType === 'single'
@@ -4677,7 +4681,7 @@ export class StageEngine {
     root.add(innerConeMesh);
 
     return {
-      key,
+      key, ordinalKey,
       index,
       isFloor,
       root,
@@ -5301,7 +5305,7 @@ export class StageEngine {
     for (const lamp of this.houseColors) lamp.color.copy(lamp.full).multiplyScalar(roomGain);
 
     // Evaluate per-mapping audio modulation once per frame BEFORE rendering and DMX output.
-    const mod = evaluateAudioModulation(s, audio, this.audioModState, audioDt, this.audioModFrame);
+    const mod = evaluateAudioModulation(s, audio, this.audioModState, audioDt, this.audioModFrame, this.laserProjectorAliases);
     // Keep accumulated phase offsets intact across disables/cue switches so animations never jump;
     // when never mapped they remain 0 (exact + 0.0 parity).
     // Suppress legacy global boost whenever explicit audio mappings are active so targets don't double-react
@@ -5836,9 +5840,10 @@ export class StageEngine {
 
     for (let ui = 0; ui < this.laserUnits.length; ui++) {
       const l = this.laserUnits[ui];
-      const override = s.laser.projectors?.[l.key];
+      const override = projectorValue(s.laser.projectors, l);
       const count = override?.beamCount ?? s.laser.beamCount;
-      const lMod = mod.active ? (mod.laser.projectors[l.key] ?? mod.laser) : null;
+      const projectorMod = mod.active ? mod.laser.projectors[l.key] : undefined;
+      const lMod = projectorMod ?? (mod.active ? mod.laser : null);
       const unitStrobeGate = lMod?.strobe.mapped && !b.laser ? (lMod.strobe.gateOn ? 1 : 0) : 1;
       const unitEffIntBase = lMod?.intensityMapped ? lMod.intensity : s.laser.intensity;
       const unitBaseLaserInt = laserEnabled
@@ -5871,7 +5876,7 @@ export class StageEngine {
       const speedPhaseOff = this.laserSpeedPhaseOffsets[ui] ?? 0;
       const rotPhaseOff = this.laserRotPhaseOffsets[ui] ?? 0;
 
-      if (mod.active && mod.laser.projectors[l.key]) {
+      if (projectorMod) {
         appliedLaserProjectors[l.key] = {
           intensity: Math.min(1, unitBaseLaserInt),
           speed: effSpeed,

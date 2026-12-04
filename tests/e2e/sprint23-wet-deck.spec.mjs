@@ -127,6 +127,7 @@ async function actualExports(page) {
     dxf: await get(/CAD plan/),
     glb: await get(/3D scene/),
     paperwork: await get(/Patch sheet \(per unit\)/),
+    show: await get('Save show JSON'),
   };
   await dialog.getByRole('button', { name: 'Close Show files' }).click();
   return result;
@@ -195,6 +196,8 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety', async ({ pa
   await files.getByLabel('Open show file').setInputFiles(authoredShow);
   await expect(files).toBeHidden();
   const offExports = await actualExports(page);
+  const offShow = JSON.parse(offExports.show.toString('utf8'));
+  expect(offShow.version).toBe(19);
 
   await loadMode(page, true);
   probe = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
@@ -238,9 +241,13 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety', async ({ pa
   // Compare every authored exchange path at the same high tier, then return to the fixed Arena state.
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   files = page.getByRole('dialog', { name: 'Show files' });
-  await files.getByLabel('Open show file').setInputFiles(authoredShow);
+  // Reopen the show with the layout IDs assigned by the first MVR export.
+  await files.getByLabel('Open show file').setInputFiles({
+    name: 'authored.stageforge.show.json', mimeType: 'application/json', buffer: offExports.show,
+  });
   await expect(files).toBeHidden();
   const onExports = await actualExports(page);
+  expect(JSON.parse(onExports.show.toString('utf8')).stage.layout).toEqual(offShow.stage.layout);
   expect(glbFingerprint(onExports.glb)).toEqual(glbFingerprint(offExports.glb));
   expect(sha256(onExports.dxf)).toBe(sha256(offExports.dxf));
   expect(mvrFingerprint(onExports.mvr)).toEqual(mvrFingerprint(offExports.mvr));

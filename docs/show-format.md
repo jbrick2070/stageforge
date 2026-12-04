@@ -42,7 +42,9 @@ Version 18 adds `unitId`, `label`, `dmxUniverse`, `dmxStartChannel` and `focusMa
 
 Use **Edit fixture units** in Rig Builder or Stage Designer to set world position, yaw, patch, label and default focus. The editor saves hung poses relative to the truss and floor poses relative to the row in X/Z. Explicit cue aim takes precedence over a valid unit default, followed by desk movement. Clearing a default or deleting its deck restores the fallback when no explicit target resolves. StageForge writes valid defaults for beam, wash and floor-beam units as MVR fixture focus links. The editor lets you clear an unsupported mark in an existing v18 show. Imported foreign `FocusPoint` nodes and their fixture references travel as passthrough, with an import diagnostic. Authoring a default retires that fixture’s foreign focus reference and preserves the foreign scene node.
 
-D1 Part 2 completes fixture unit editing and identity. Durable `NativeStage` layout IDs and retirement of laser settings on unit removal are scheduled for `13b-plan-d1-part3`.
+**D1 COMPLETE.** Version 19 adds optional uppercase UUIDs as `id` on `stage.layout.trusses[*]`, `stage.layout.hangs[*]` and `stage.layout.props[*]`. Stage Designer and the authored speaker editor assign IDs when editing layout objects. MVR export assigns IDs to legacy layout objects it references and writes those IDs into the scene XML. Moving or reordering an object keeps its ID. Deleting an object retires the ID, so a new object at the same position gets a new ID. Native MVR payload v5 and local design recovery v4 preserve these layout IDs. [Version 19 schema](../src/schemas/show-v19.schema.json)
+
+Per-projector settings and audio mappings use `unit:<UUID>` when a laser fixture has a durable `unitId`. Older files can still use the scoped ordinal key `[podId, groupId, oneBasedUnit]`, with `null` as the floor scope. Saving promotes matching ordinal references to UUIDs where available. Removing a projector retires its settings and audio targets from the desk, cues and recorded take. A replacement starts with the all-projector defaults. Show JSON and bundles choose v19 when they contain a layout ID or UUID projector reference. Files using only earlier fields retain their previous minimum writer versions.
 
 ## Opening the examples
 
@@ -56,10 +58,10 @@ Choose **Files → Open Amber Walk-on example**, then **Show cues → Replay tak
 
 | Field | Meaning |
 | --- | --- |
-| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v18.schema.json`, matching the version. |
-| `format`, `version` | The string `"stageforge-show"` and an integer from `1` through `18`. |
-| `stage` | Required in v3, optional in v4–v18. Wall IDs connect the native stage geometry to its timed secondary-screen media events. Local media references contain filenames. |
-| `interchange` | Required in v4, optional in v5–v18. Stores persistent MVR object UUIDs (`mvr.uuids`), importer-synthesized position-bar IDs (`mvr.synthetic`), imported GDTF spec/mode references (`mvr.fixtureSpecs`) and bounded unrecognised MVR XML passthrough fragments (`mvr.passthrough`: `userData`, `auxData`, `sceneNodes`, `objectExtras`, capped at 8 MiB UTF-8 total with DTDs and processing instructions rejected). |
+| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v19.schema.json`, matching the version. |
+| `format`, `version` | The string `"stageforge-show"` and an integer from `1` through `19`. |
+| `stage` | Required in v3, optional in v4–v19. Wall IDs connect the native stage geometry to its timed secondary-screen media events. Local media references contain filenames. |
+| `interchange` | Required in v4, optional in v5–v19. Stores persistent MVR object UUIDs (`mvr.uuids`), importer-synthesized position-bar IDs (`mvr.synthetic`), imported GDTF spec/mode references (`mvr.fixtureSpecs`) and bounded unrecognised MVR XML passthrough fragments (`mvr.passthrough`: `userData`, `auxData`, `sceneNodes`, `objectExtras`, capped at 8 MiB UTF-8 total with DTDs and processing instructions rejected). |
 | `rig` | Stage dimensions and venue, optional platforms and scenic props, trusses with their fixtures, floor effects, sound system and LED wall (in v6: `catalogId`/`dmxMode`/`dmxChannels`, `cabinetId`; in v7: `trussProfileId`/`hoistId`/`hoistCount`, `circuitGroup`/`phase`, and `rig.power`). Positions and lengths use metres. |
 | `cues` | Array in playback order. Each cue has a unique `id`, a display `name`, `tag`, hex `accent` and a partial desk `state`. Optional `screen` sets the main-wall media. |
 | `look`, `activeCueId` | Complete current desk settings and the current cue ID, or `null`. Desk changes made after calling a cue belong in `look`. |

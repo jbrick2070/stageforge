@@ -615,7 +615,8 @@ function restore(
   unsupportedResources: string[],
 ): MvrImport {
   const maxUniverse = payload.version >= 2 ? MAX_LOGICAL_DMX_UNIVERSE : 2;
-  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse, payload.version >= 3 ? payload.version - 2 : 0);
+  const overrideLevel = Math.min(2, Math.max(0, payload.version - 2));
+  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse, overrideLevel);
   const collector = createFindings();
   recordUnreadable(items, 'ignored', collector);
 
@@ -679,13 +680,18 @@ function restore(
       trussTransformIgnored,
     );
   }
-  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse, payload.version >= 3 ? payload.version - 2 : 0);
-  // The payload is untrusted too: a damaged stage overlay is left out rather than failing the open.
+  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse, overrideLevel);
+  // Legacy payloads can recover from a damaged overlay, but newer fields must not be downgraded.
   let stage: NativeStage | undefined;
   let stageReadable = true;
+  const layout = payload.stage?.layout;
+  if (payload.version < 5 && [layout?.trusses, layout?.hangs, layout?.props].some(
+    items => Array.isArray(items) && items.some(item => item && typeof item === 'object' && Object.hasOwn(item, 'id')),
+  )) throw new Error('Native layout IDs require embedded StageForge MVR version 5.');
   try {
-    const candidate = payload.version >= 4 && payload.stage !== undefined
-      ? parseDesignContent({ rig, stage: payload.stage }, 2).stage : payload.stage;
+    const candidate = payload.stage !== undefined
+      ? parseDesignContent({ rig, stage: payload.stage }, overrideLevel, payload.version >= 5).stage
+      : undefined;
     stage = candidate ? finalizeStage(rig, candidate) : undefined;
   } catch (error) {
     if (payload.version >= 4) throw error;
@@ -973,7 +979,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
       payload = undefined;
     }
     if (payload?.format === 'stageforge-mvr') {
-      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4) {
+      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5) {
         throw new Error('Unsupported embedded StageForge MVR version.');
       }
       if (payload.version >= 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');
@@ -1049,6 +1055,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     }
     seenUuids.add(u);
     uuids[key] = u;
+    return u;
   };
 
   const unsupportedGeometryIds: string[] = [];
@@ -1560,12 +1567,12 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     }
   }
   const objects = usable.filter((i) => i.kind === 'SceneObject');
-  const props: LayoutProp[] = objects.slice(0, MAX_LAYOUT_ITEMS).map((item, i) => {
+  const props: LayoutProp[] = objects.slice(0, MAX_LAYOUT_ITEMS).map(item => {
     const pose = readPose(item.matrix);
     const geo = geometryBounds(item.node, files, bounds);
     if (geo.unsupported) unsupportedGeometryIds.push(itemLabel(item.node, item.name, item.uuid, 'SceneObject'));
-    trackObjectUuid(`prop:${i}`, item);
-    return { x: pose.position.x, z: pose.position.z, type: 'scenic', height: Math.max(0.1, geo.bounds?.height ?? 2) };
+    const id = trackObjectUuid(`prop:${item.uuid}`, item) ?? crypto.randomUUID().toUpperCase();
+    return { id, x: pose.position.x, z: pose.position.z, type: 'scenic', height: Math.max(0.1, geo.bounds?.height ?? 2) };
   });
   if (props.length) stage = setLayoutProps(finalRig, stage, props);
   if (objects.length > MAX_LAYOUT_ITEMS) {

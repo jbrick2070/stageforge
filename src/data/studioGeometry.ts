@@ -6,7 +6,68 @@ type StageLayout = NonNullable<NativeStage['layout']>;
 export type SpeakerHang = NonNullable<StageLayout['hangs']>[number];
 export type LayoutProp = NonNullable<StageLayout['props']>[number];
 export type StageWall = NativeStage['walls'][number];
+export function layoutObjects(layout?: StageLayout) {
+  return [...(layout?.trusses ?? []), ...(layout?.hangs ?? []), ...(layout?.props ?? [])];
+}
+
 export type SecondaryScreenEvent = NativeStage['screenEvents'][number];
+
+function claimLayoutTrussPodId(ids: Set<string>, identity: string | number) {
+  let id = `layout-truss-${identity}`;
+  while (ids.has(id)) id += '-';
+  ids.add(id);
+  return id;
+}
+
+function layoutIdAllocator(
+  rig: RigConfig,
+  objects: { id?: string }[],
+  legacyUuids?: Readonly<Record<string, string>>,
+) {
+  const ids = new Set(objects.flatMap(item => item.id ? [item.id] : []));
+  for (const group of [...rig.floorFx, ...rig.trussPods.flatMap(pod => pod.fixtures)]) {
+    for (const unit of group.unitOverrides ?? []) if (unit.unitId) ids.add(unit.unitId.toUpperCase());
+  }
+  const uuidCounts = new Map<string, number>();
+  for (const uuid of Object.values(legacyUuids ?? {})) uuidCounts.set(uuid, (uuidCounts.get(uuid) ?? 0) + 1);
+  return (previous?: string) => {
+    if (previous && uuidCounts.get(previous) === 1 && !ids.has(previous)) {
+      ids.add(previous);
+      return previous;
+    }
+    let id: string;
+    do {
+      id = crypto.randomUUID().toUpperCase();
+    } while (ids.has(id) || uuidCounts.has(id));
+    ids.add(id);
+    return id;
+  };
+}
+
+export function identifyStageLayout(
+  stage: NativeStage | undefined,
+  rig: RigConfig,
+  legacyUuids?: Readonly<Record<string, string>>,
+): NativeStage | undefined {
+  const layout = stage?.layout;
+  const objects = layoutObjects(layout);
+  if (!layout || !objects.some(item => item.id === undefined)) return stage;
+
+  const claimId = layoutIdAllocator(rig, objects, legacyUuids);
+  const identify = <T extends { id?: string }>(item: T, key: string): T =>
+    item.id !== undefined ? item : { ...item, id: claimId(legacyUuids?.[key]) };
+  const podIds = new Set(layout.replace ? [] : rig.trussPods.map(pod => pod.id));
+  const trusses = layout.trusses?.map((span, index) => {
+    if (span.x === span.endX && span.z === span.endZ) return identify(span, '');
+    const key = claimLayoutTrussPodId(podIds, span.id ?? index + 1);
+    return identify(span, `truss:${key}`);
+  });
+  return { ...stage, layout: { ...layout,
+    ...(trusses && { trusses }),
+    ...(layout.hangs && { hangs: layout.hangs.map((hang, index) => identify(hang, `hang:${index}`)) }),
+    ...(layout.props && { props: layout.props.map((prop, index) => identify(prop, `prop:${index}`)) }),
+  } };
+}
 
 export const MAX_STAGE_WALLS = 8;
 export const MAX_STAGE_HANGS = 128;
@@ -108,11 +169,16 @@ export function pruneNativeStage(stage?: NativeStage): NativeStage | undefined {
   return stage;
 }
 
-export function setAuthoredHangs(rig: RigConfig, stage: NativeStage | undefined, hangs: SpeakerHang[] | undefined): NativeStage | undefined {
+export function setAuthoredHangs(
+  rig: RigConfig, stage: NativeStage | undefined, hangs: SpeakerHang[] | undefined,
+  legacyUuids?: Readonly<Record<string, string>>,
+): NativeStage | undefined {
   const next = ensureNativeStage(rig, stage);
   const layout: StageLayout = { ...next.layout };
+  let claimId: ReturnType<typeof layoutIdAllocator> | undefined;
   if (hangs === undefined) delete layout.hangs;
   else layout.hangs = hangs.slice(0, MAX_STAGE_HANGS).map(h => ({
+    id: h.id ?? (claimId ??= layoutIdAllocator(rig, [...layoutObjects(next.layout), ...hangs], legacyUuids))(),
     x: round3(clamp(h.x, -10000, 10000)),
     y: round3(clamp(h.y, -10000, 10000)),
     z: round3(clamp(h.z, -10000, 10000)),
@@ -217,9 +283,7 @@ export function resolveStudioGeometry(source: RigConfig, layout?: StageLayout) {
       const dx = span.endX - span.x, dz = span.endZ - span.z;
       const width = Math.hypot(dx, dz);
       if (width === 0) return [];
-      let id = `layout-truss-${index + 1}`;
-      while (ids.has(id)) id += '-';
-      ids.add(id);
+      const id = claimLayoutTrussPodId(ids, span.id ?? index + 1);
       return [{ id, name: `Authored truss ${index + 1}`, shape: 'box', width,
         x: (span.x + span.endX) / 2, z: (span.z + span.endZ) / 2, rotationY: -Math.atan2(dz, dx),
         baseY: span.height, motorized: false, motorMinY: span.height, motorMaxY: span.height, fixtures: [] }];

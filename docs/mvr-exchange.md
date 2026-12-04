@@ -20,7 +20,7 @@ The codec lives in `src/interchange/mvr/` and runs in the browser, the sandboxed
 
 The generic GDTF profiles follow the channel order StageForge's simulated desk writes: moving heads are Pan, Tilt, Dimmer, Red, Green, Blue, Zoom, Shutter/Strobe; strobes are Dimmer, Strobe; blinders and atmospheric effects are a single output channel; lasers are Dimmer, Pattern, Size X/Y, Speed, Rotation, Beam count, Strobe. Addresses are absolute: `(universe − 1) × 512 + channel`. StageForge's simulated patch reserves a fixed footprint per fixture type (from the fixture catalog), which can be wider than the generic profile's mode, so units keep StageForge's addresses and the spare channels between them stay unused.
 
-Each object's UUID is derived from its StageForge ID (UUID version 5) on first export, or captured from an imported MVR file, and persisted in the show v4 `interchange` block so re-exports keep every object's UUID stable across saves and round trips.
+StageForge exports durable fixture and native layout UUIDs directly. Objects without a durable ID use an imported UUID retained in `interchange` or a UUID derived from their StageForge key. Authored layout trusses, hangs and props carry their IDs in native MVR payload v5, independent of object order. See the [show format](show-format.md) for the matching Show JSON versions.
 
 The scene validates against the official MVR 1.6 and GDTF 1.2 XSDs.
 
@@ -30,7 +30,7 @@ StageForge is right-handed with Y up, in metres, with +Z toward the audience. MV
 
 ## Persistent identity and XML passthrough (Show v4)
 
-When you import an MVR file from another tool—or export a StageForge show to MVR for the first time—StageForge records an additive `interchange` block (saved as show format v4; shows that never touch MVR continue to save as v1–v3):
+When you import an MVR file from another tool—or export a StageForge show to MVR for the first time—StageForge records an additive `interchange` block (which requires at least Show v4):
 
 - **Persisted UUIDs (`interchange.mvr.uuids`):** Maps each StageForge object key (`layer:stageforge`, `truss:<id>`, `fixture:<key>`, `wall:<id>`, `prop:<index>`, `deck:<id>`, `scenery:<id>`, `hang:<index>`, `focus:<id>`) to its canonical uppercase MVR UUID.
 - **Synthetic position bars (`interchange.mvr.synthetic`):** When a foreign MVR has free-floating hung fixtures with no parent or nearby truss, StageForge creates temporary position bars (`mvr-position-N`) to display them and marks their IDs synthetic so re-export omits those invented `<Truss>` nodes while still exporting the fixtures.

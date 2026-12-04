@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, RotateCcw, Speaker, Trash2 } from 'lucide-react';
 import type { RigConfig } from '../types/show';
 import type { NativeStage } from '../data/showFile';
-import { defaultSpeakerHangs, MAX_STAGE_HANGS, setAuthoredHangs, type SpeakerHang } from '../data/studioGeometry';
+import { defaultSpeakerHangs, identifyStageLayout, MAX_STAGE_HANGS, setAuthoredHangs, type SpeakerHang } from '../data/studioGeometry';
 import { GRID_HEIGHT } from '../data/stageEquipment';
 
 function HangField({
@@ -56,14 +56,21 @@ function HangField({
 export function SpeakerHangsEditor({
   rig,
   stage,
+  legacyFixtureUuids,
   onChangeStage,
 }: {
   rig: RigConfig;
   stage?: NativeStage;
+  legacyFixtureUuids?: Readonly<Record<string, string>>;
   onChangeStage: (next?: NativeStage) => void;
 }) {
   const authored = stage?.layout?.hangs;
   const [index, setIndex] = useState(0);
+  const editHangs = (edit: (hangs: SpeakerHang[]) => SpeakerHang[]) => {
+    const identified = identifyStageLayout(stage, rig, legacyFixtureUuids);
+    const hangs = edit(identified?.layout?.hangs ?? []);
+    onChangeStage(setAuthoredHangs(rig, identified, hangs, legacyFixtureUuids));
+  };
 
   if (authored === undefined) {
     return (
@@ -75,7 +82,7 @@ export function SpeakerHangsEditor({
           const initial: SpeakerHang[] = seed.length
             ? seed
             : [{ x: -(rig.stageWidth / 2 + 1.35), y: Math.min(GRID_HEIGHT[rig.venue] - 1.1, 4.1), z: 1, yaw: 0, tilt: 0, count: 4, splay: 4 }];
-          onChangeStage(setAuthoredHangs(rig, stage, initial));
+          editHangs(() => initial);
           setIndex(0);
         }}
       >
@@ -88,9 +95,7 @@ export function SpeakerHangsEditor({
   const safeIndex = Math.min(index, Math.max(0, authored.length - 1));
   const selected = authored[safeIndex];
   const updateSelected = (patch: Partial<SpeakerHang>) => {
-    if (!selected) return;
-    const next = authored.map((hang, i) => (i === safeIndex ? { ...hang, ...patch } : hang));
-    onChangeStage(setAuthoredHangs(rig, stage, next));
+    editHangs(hangs => hangs.map((hang, i) => i === safeIndex ? { ...hang, ...patch } : hang));
   };
 
   const addHang = () => {
@@ -105,13 +110,12 @@ export function SpeakerHangsEditor({
       count: Math.max(1, Math.min(16, rig.audioRig.boxesPerSide ?? 4)),
       splay: 4,
     };
-    onChangeStage(setAuthoredHangs(rig, stage, [...authored, created]));
+    editHangs(hangs => [...hangs, created]);
     setIndex(authored.length);
   };
 
   const removeSelected = () => {
-    const next = authored.filter((_, i) => i !== safeIndex);
-    onChangeStage(setAuthoredHangs(rig, stage, next));
+    editHangs(hangs => hangs.filter((_, i) => i !== safeIndex));
     setIndex(Math.max(0, safeIndex - 1));
   };
 

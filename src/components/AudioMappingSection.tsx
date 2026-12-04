@@ -627,7 +627,7 @@ export const AudioMappingSection: React.FC<AudioMappingSectionProps> = ({
                       {m.target.group === 'laser' && projectors.length > 0 && (
                         <select
                           aria-label={`Laser projector for ${m.name}`}
-                          value={m.target.projectorKey ?? ''}
+                          value={projectors.find(unit => unit.ordinalKey === m.target.projectorKey)?.key ?? m.target.projectorKey ?? ''}
                           onChange={(e) => {
                             const key = e.target.value;
                             updateMapping(m.id, (cur) => ({

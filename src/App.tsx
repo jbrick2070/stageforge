@@ -59,7 +59,7 @@ import {
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, readSavedDesign, SAVED_DESIGN_KEY, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
-import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { resolveCrowdLayout, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -68,7 +68,8 @@ import { DEMO_ILDA_PRESETS, generateDemoIlda, ILDA_MAX_BYTES, parseIlda, type De
 import type { IldaRenderMode } from './engine/ildaRenderer';
 import type { MusicRef, ScreenRef, TimelineEvent } from './data/showFile';
 import type { BundleAsset } from './data/showBundle';
-import { isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
+import { laserReferenceTransition, remapLaserReferences } from './data/laserProjectors';
+import { identifyStageLayout, isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
 import type { FileAction, ShowExample } from './components/ShowFiles';
 import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
@@ -590,6 +591,8 @@ export const App: React.FC = () => {
     const nextGeo = JSON.stringify({ walls: stage?.walls ?? null, layout: stage?.layout ?? null });
     if (prevGeo !== nextGeo) {
       stopLiveOutputSyncRef.current('Stage layout changed while live output was active — re-run pre-flight.');
+      setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
+      interchangeRef.current = pruneRemovedLayoutInterchange(interchangeRef.current, nextRig, stage, nativeStage.current);
     }
     if (!hasMainWall(nextRig, stage)) stopLiveWallRef.current();
     setStageDirect(stage);
@@ -2583,6 +2586,7 @@ export const App: React.FC = () => {
       activeCueId: () => activeCueIdRef.current,
       camera: () => activeCameraRef.current,
       audioMap: () => structuredClone(showStateRef.current.audioMap),
+      laserProjectorSettings: () => structuredClone(showStateRef.current.laser.projectors),
       showStateSummary: () => ({
         blackout: showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current),
         authoredBlackout: showStateRef.current.blackout,
@@ -3465,7 +3469,7 @@ export const App: React.FC = () => {
   };
   takeDeskRef.current = takeDesk;
   const applyRig = useCallback((
-    next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit',
+    next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit', retainUnits = mode === 'edit',
   ) => {
     if (!capabilitiesRef.current.edit) return;
     apcResetRig.current(mode !== 'edit', mode === 'document' || mode === 'transient' ||
@@ -3475,7 +3479,30 @@ export const App: React.FC = () => {
     if (replacing) advanceArtNetDocument();
     cancelDemoTrackLoad();
     stopLiveOutputBeforeStructuralChange('Rig or patch changed while live output was active — re-run pre-flight.');
-    if (mode === 'edit') {
+    if (mode !== 'document' && mode !== 'transient') {
+      const keys = retainUnits ? laserReferenceTransition(rigRef.current, next) : new Map<string, string>();
+      setPreflightAcks(prev => ({
+        ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {},
+        inhibitedLasers: keys ? Object.fromEntries(Object.entries(prev.inhibitedLasers).flatMap(([key, revision]) => {
+          const retained = keys.get(key);
+          return retained ? [[retained, revision]] : [];
+        })) : prev.inhibitedLasers,
+      }));
+      if (keys) {
+        const remap = <T extends Partial<ShowState>>(look: T) => remapLaserReferences(look, keys);
+        showStateRef.current = remap(showStateRef.current);
+        setShowStateRaw(remap);
+        replayLook.current = remap(replayLook.current);
+        const remapCues = (list: ShowCue[]) => list.map(cue => {
+          const state = remap(cue.state);
+          return state === cue.state ? cue : { ...cue, state };
+        });
+        cuesRef.current = remapCues(cuesRef.current);
+        setCues(remapCues);
+        timelineRef.current.remapLooks(remap);
+      }
+    }
+    if (retainUnits) {
       const retained = pruneRemovedFixtureInterchange(interchangeRef.current, next);
       interchangeRef.current = retireSupersededFixtureFocus(retained, rigRef.current, next);
     }
@@ -3865,11 +3892,14 @@ export const App: React.FC = () => {
   };
 
   const updatePresetCues = (current: RigConfig, next: RigConfig) => {
-    if (JSON.stringify(cuesRef.current) === JSON.stringify(presetCues(current))) setCues(presetCues(next));
+    if (JSON.stringify(cuesRef.current) !== JSON.stringify(presetCues(current))) return;
+    const nextCues = presetCues(next);
+    cuesRef.current = nextCues;
+    setCues(nextCues);
   };
 
   const clearShowcaseLookDefaults = () => {
-    setShowState(state => ({
+    editDeskLook(state => ({
       ...state,
       laser: { ...state.laser, tilt: INITIAL_SHOW_STATE.laser.tilt },
       led: { ...state.led, tourText: INITIAL_SHOW_STATE.led.tourText },
@@ -4119,8 +4149,14 @@ export const App: React.FC = () => {
       downloadStageFile(rig.name, 'glb', await engineRef.current.exportCurrentStageGlb());
     } else if (action === 'mvr') {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
+      if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
       const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
-      const exported = exportMvrDocument(rig, nativeStage.current, version, prev, mvrResourcesRef.current);
+      const stage = identifyStageLayout(nativeStage.current, rig, prev?.mvr?.uuids);
+      const exported = exportMvrDocument(rig, stage, version, prev, mvrResourcesRef.current);
+      if (stage !== nativeStage.current) {
+        installStage(stage, rig);
+        if (localDesignMode.current === 'attached') queueDesign(rig);
+      }
       // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
       interchangeRef.current = prev?.mvr?.passthrough
         ? { mvr: { ...exported.interchange.mvr, passthrough: prev.mvr.passthrough } }
@@ -5610,7 +5646,7 @@ export const App: React.FC = () => {
                   setFollow(null);
                   const look = presetLook(next);
                   look.bpm = audioEngineRef.current?.getActiveDemoTrackMap()?.bpm ?? look.bpm;
-                  setShowState(look);
+                  editDeskLook(() => look);
                   setScreen(NO_SCREEN);
                 } else if (stock && isSignalTower(current)) {
                   clearShowcaseLookDefaults();
@@ -5687,7 +5723,7 @@ export const App: React.FC = () => {
             installCrowd(crowd);
             const nextEvents = stage?.screenEvents ?? [];
             if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-            applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit');
+            applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit', !replacingDesign);
             previewRig();
             closeDesigner();
           }} />

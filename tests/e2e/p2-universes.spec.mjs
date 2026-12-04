@@ -150,16 +150,21 @@ test('P2 applies Stage Designer edits from a v15 show and a saved design without
   const checkExport = async screenLabel => {
     await button(page, 'Show files').press('Enter');
     const exported = await exportOpenShow(page);
-    expect(exported.version).toBe(15);
+    // Opening Stage Designer assigns IDs to the legacy layout, which requires v19.
+    expect(exported.version).toBe(19);
     expect(exported.rig.name).toBe(show.rig.name);
     expect(assignments(exported.rig)).toEqual(patch);
     expect(exported.stage.walls.find(wall => wall.id === 'side-led')?.label).toBe(screenLabel);
     await button(files(page), 'Close Show files').press('Enter');
+    return exported.stage.layout;
   };
 
   await button(page, 'Design stage').click();
   await applyScreenLabel('Stage right', 'Deck relay');
-  await checkExport('Deck relay');
+  const layout = await checkExport('Deck relay');
+  const ids = [...layout.trusses, ...layout.hangs, ...layout.props].map(item => item.id);
+  for (const id of ids) expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
+  expect(new Set(ids).size).toBe(4);
   const saved = await savedRaw(page);
   expect(JSON.parse(saved).current.stage.walls.find(wall => wall.id === 'side-led')?.label).toBe('Deck relay');
 
@@ -170,7 +175,7 @@ test('P2 applies Stage Designer edits from a v15 show and a saved design without
   await button(builder, 'Open saved design').press('Enter');
   await applyScreenLabel('Deck relay', 'Recalled relay');
   await button(builder, 'Close Rig Builder').press('Enter');
-  await checkExport('Recalled relay');
+  expect(await checkExport('Recalled relay')).toEqual(layout);
 });
 
 test('P2 adopts fixture edits after a protected Show open and atomically recovers a local draft after a failed pagehide save', async ({ page }) => {

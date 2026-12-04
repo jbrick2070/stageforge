@@ -170,6 +170,7 @@ export function setLayoutTrusses(rig: RigConfig, stage: NativeStage | undefined,
   return withLayout(rig, stage, layout => ({
     ...layout,
     trusses: trusses.slice(0, MAX_LAYOUT_ITEMS).map(t => ({
+      id: t.id ?? crypto.randomUUID().toUpperCase(),
       x: coord(t.x), z: coord(t.z), endX: coord(t.endX), endZ: coord(t.endZ), height: dimension(t.height),
     })),
   }));
@@ -179,6 +180,7 @@ export function setLayoutProps(rig: RigConfig, stage: NativeStage | undefined, p
   return withLayout(rig, stage, layout => ({
     ...layout,
     props: props.slice(0, MAX_LAYOUT_ITEMS).map(p => ({
+      id: p.id ?? crypto.randomUUID().toUpperCase(),
       x: coord(p.x), z: coord(p.z), type: p.type === 'scenic' ? 'scenic' : 'inflatable', height: dimension(p.height),
     })),
   }));

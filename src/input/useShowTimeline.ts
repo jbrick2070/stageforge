@@ -352,12 +352,27 @@ export function useShowTimeline(sample: () => DeskFrame, apply: (event: Timeline
       if (run?.mode === 'playing') run.durationMs = target;
     }
   };
+  const remapLooks = (remap: <T extends Partial<ShowState>>(look: T) => T) => {
+    const remapEvents = (events: TimelineEvent[]) => events.map(event => {
+      const look = event.look && remap(event.look);
+      return look === event.look ? event : { ...event, look };
+    });
+    const run = session.current;
+    if (run) {
+      run.events = remapEvents(run.events);
+      if (run.previous) run.previous = { ...run.previous, look: remap(run.previous.look) };
+    }
+    if (baseline.current) baseline.current = { ...baseline.current, look: remap(baseline.current.look) };
+    const remapTake = (take?: ShowTimeline) => take && { ...take, events: remapEvents(take.events) };
+    timelineRef.current = remapTake(timelineRef.current);
+    setTimeline(remapTake);
+  };
   // React commits can occur between animation frames, including short button holds.
   useEffect(() => { sampleChange(); });
   useEffect(() => () => { cancelAnimationFrame(raf.current); clearInterval(timer.current); }, []);
   const snapshot = () => {
     const run = session.current;
-    if (!run || run.mode !== 'recording') return timeline;
+    if (!run || run.mode !== 'recording') return timelineRef.current;
     sampleChange();
     return {
       durationMs: run.sampledMs,
@@ -366,7 +381,7 @@ export function useShowTimeline(sample: () => DeskFrame, apply: (event: Timeline
       ...(run.timecodeOffsetMs !== undefined ? { timecodeOffsetMs: run.timecodeOffsetMs } : {}),
     };
   };
-  return { timeline, mode, timeMs, canResume, record, play, pause, seek, playhead, stop, replace, syncWallDuration, snapshot, chaseSeek, chaseAdvance, resolveFrameAt, resetChase, setMetadata, publishCueTransition, publishCueFadeInterruption,
+  return { timeline, mode, timeMs, canResume, record, play, pause, seek, playhead, stop, replace, syncWallDuration, snapshot, remapLooks, chaseSeek, chaseAdvance, resolveFrameAt, resetChase, setMetadata, publishCueTransition, publishCueFadeInterruption,
     isPlaying: () => session.current?.mode === 'playing',
     isRecording: () => session.current?.mode === 'recording' };
 }

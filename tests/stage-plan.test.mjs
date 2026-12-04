@@ -85,7 +85,7 @@ test('editing a stock flown array materialises authored hangs; removing all keep
   const aimed = plan.moveStageItem(rig, undefined, { kind: 'hang', id: '1', node: 0 }, stock.hangs[1], { x: stock.hangs[1].x - 2, z: stock.hangs[1].z + 2 }, 5);
   assert.equal(aimed.layout.hangs.length, 2);
   assert.equal(aimed.layout.hangs[1].yaw, -45);
-  assert.deepEqual(aimed.layout.hangs[0], stock.hangs[0]);
+  assert.deepEqual(aimed.layout.hangs[0], { ...stock.hangs[0], id: aimed.layout.hangs[0].id });
   const none = plan.removeStageItem(rig, plan.removeStageItem(rig, aimed, { kind: 'hang', id: '0' }), { kind: 'hang', id: '0' });
   assert.deepEqual(none.layout.hangs, [], 'an empty list explicitly removes the rig arrays');
   assert.equal(plan.setHangs(rig, none, undefined).layout, undefined, 'reverting drops the override');
@@ -96,7 +96,7 @@ test('layout trusses move by either end, refuse short spans, and convert to the 
   const rig = arena();
   const stage = plan.setLayoutTrusses(rig, undefined, [{ x: -2, z: -1, endX: 2, endZ: 1, height: 6 }]);
   const end = plan.moveStageItem(rig, stage, { kind: 'span', id: '0', node: 1 }, { x: 2, z: 1 }, { x: 3, z: 3 });
-  assert.deepEqual(end.layout.trusses[0], { x: -2, z: -1, endX: 3, endZ: 3, height: 6 });
+  assert.deepEqual(end.layout.trusses[0], { id: stage.layout.trusses[0].id, x: -2, z: -1, endX: 3, endZ: 3, height: 6 });
   assert.equal(plan.moveStageItem(rig, stage, { kind: 'span', id: '0', node: 1 }, { x: 2, z: 1 }, { x: -1.8, z: -1 }), stage);
 
   const rendered = resolveStudioGeometry(rig, stage.layout).rig.trussPods.at(-1);
@@ -111,15 +111,15 @@ test('layout trusses move by either end, refuse short spans, and convert to the 
 test('layout props move, change type and keep schema-valid numbers', () => {
   const rig = arena();
   const stage = plan.setLayoutProps(rig, undefined, [{ x: 1.23456, z: -2, type: 'inflatable', height: 2 }]);
-  assert.deepEqual(stage.layout.props, [{ x: 1.235, z: -2, type: 'inflatable', height: 2 }]);
+  assert.deepEqual(stage.layout.props, [{ id: stage.layout.props[0].id, x: 1.235, z: -2, type: 'inflatable', height: 2 }]);
   const moved = plan.moveStageItem(rig, stage, { kind: 'prop', id: '0' }, { x: 1, z: -2 }, { x: 4, z: 0 });
-  assert.deepEqual(moved.layout.props[0], { x: 4.235, z: 0, type: 'inflatable', height: 2 });
+  assert.deepEqual(moved.layout.props[0], { id: stage.layout.props[0].id, x: 4.235, z: 0, type: 'inflatable', height: 2 });
   const scenic = plan.setLayoutProps(rig, moved, [{ ...moved.layout.props[0], type: 'scenic', height: 0 }]);
   assert.equal(scenic.layout.props[0].type, 'scenic');
   assert.ok(scenic.layout.props[0].height > 0, 'height stays inside the schema dimension (> 0)');
 });
 
-test('removing a screen drops its wall cues; the stage still validates and round-trips through a v3 show', () => {
+test('removing a screen drops its wall cues; the stage still validates and round-trips through a v19 show', () => {
   const rig = arena();
   let stage = stageWith({
     walls: [{ id: 'main-led' }, { id: 'side-led', label: 'Stage right', x: 9, z: 2, yaw: -18 }, { id: 'wall-2', x: -9, z: 2, yaw: 18 }],
@@ -134,7 +134,7 @@ test('removing a screen drops its wall cues; the stage still validates and round
   const finished = plan.finalizeStage(rig, stage);
   const show = parseShowFile(JSON.stringify(makeShowFile(rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, finished)));
   assert.deepEqual(show.stage, finished);
-  assert.equal(show.version, 3);
+  assert.equal(show.version, 19);
 
   const without = plan.removeStageItem(rig, stage, { kind: 'wall', id: 'wall-2' });
   assert.deepEqual(without.walls.map(w => w.id), ['main-led', 'side-led']);

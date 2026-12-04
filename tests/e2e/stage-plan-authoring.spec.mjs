@@ -123,7 +123,7 @@ test('drag, aim and resize screens and hangs on the plan, edit the layout, and k
   await expect.poll(async () => (await page.evaluate(() => window.stageforgeProbe.screens())).find(s => s.id === 'side-led'))
     .toMatchObject({ name: 'guest-surface.mp4' });
 
-  // The saved show is v3 and carries every plan edit plus the original wall cues.
+  // The saved show is v19 and carries every plan edit plus the original wall cues.
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
   const transfer = page.waitForEvent('download');
@@ -132,13 +132,13 @@ test('drag, aim and resize screens and hangs on the plan, edit the layout, and k
   const path = info.outputPath(download.suggestedFilename());
   await download.saveAs(path);
   const show = JSON.parse(await readFile(path, 'utf8'));
-  expect(show.version).toBe(3);
+  expect(show.version).toBe(19);
   const side = show.stage.walls.find(w => w.id === 'side-led');
   expect(side).toMatchObject({ x: movedX, z: movedZ, yaw, width: 2.5, label: 'Stage right' });
   expect(show.stage.walls.map(w => w.id)).toEqual(['main-led', 'side-led', 'wall-2']);
   expect(show.stage.layout.hangs[1]).toMatchObject({ count: 9, yaw: hangAim, tilt: -8, splay: 5.5 });
-  expect(show.stage.layout.trusses[0]).toEqual({ x: -2, z: -1, endX: 3, endZ: 2, height: 4 });
-  expect(show.stage.layout.props[0]).toEqual({ x: 2, z: 2, type: 'scenic', height: 2 });
+  expect(show.stage.layout.trusses[0]).toMatchObject({ x: -2, z: -1, endX: 3, endZ: 2, height: 4 });
+  expect(show.stage.layout.props[0]).toMatchObject({ x: 2, z: 2, type: 'scenic', height: 2 });
   expect(show.stage.screenEvents).toHaveLength(5);
 });
 
@@ -357,4 +357,117 @@ test('individual film characters and the complete cast stay editable and reopen 
   } finally {
     await page.context().setOffline(false);
   }
+});
+
+test('native layout IDs survive reopening and every recreated object gets a fresh ID', async ({ page }) => {
+  await openShow(page);
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  const showFiles = page.getByRole('button', { name: 'Show files', exact: true });
+  const apply = async designer => {
+    await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+    await expect(designer).toBeHidden();
+  };
+  const save = async () => {
+    await showFiles.click();
+    const pending = page.waitForEvent('download');
+    await files.getByRole('button', { name: 'Save show JSON' }).click();
+    const show = JSON.parse(await readFile(await (await pending).path(), 'utf8'));
+    await files.getByRole('button', { name: 'Close Show files' }).click();
+    return show;
+  };
+  const upload = show => files.getByLabel('Open show file').setInputFiles({
+    name: 'layout-identity.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+  });
+
+  const before = await save();
+  expect(before.version).toBe(3);
+  await apply(await openDesigner(page));
+  const original = await save();
+  expect(original.version).toBe(19);
+  const { trusses, hangs, props } = original.stage.layout;
+  const ids = [...trusses, ...hangs, ...props].map(item => item.id);
+  expect(new Set(ids).size).toBe(4);
+  for (const id of ids) expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
+
+  await showFiles.click();
+  await upload(original);
+  await expect(files).toBeHidden();
+  const designer = await openDesigner(page);
+  const objects = designer.getByLabel('Plan objects');
+  for (const [option, label] of [['s:0', 'Delete layout truss'], ['h:0', 'Remove hang'], ['o:0', 'Delete prop']]) {
+    await objects.selectOption(option);
+    await designer.getByRole('button', { name: label, exact: true }).click();
+  }
+  const plan = designer.getByRole('application', { name: 'Stage plan in metres' });
+  for (const [tool, xs] of [['Layout truss', [0.26, 0.59]], ['Speaker hang', [0.30]], ['Layout prop', [0.58]]]) {
+    await designer.getByRole('button', { name: tool, exact: true }).click();
+    const box = await plan.boundingBox();
+    for (const x of xs) await plan.click({ position: { x: box.width * x, y: box.height * 0.45 } });
+  }
+  await apply(designer);
+
+  const next = await save();
+  expect(next.stage.layout.trusses).toHaveLength(1);
+  expect(next.stage.layout.hangs).toHaveLength(2);
+  expect(next.stage.layout.props).toHaveLength(1);
+  expect(next.stage.layout.hangs[0].id).toBe(hangs[1].id);
+  for (const item of [next.stage.layout.trusses[0], next.stage.layout.hangs[1], next.stage.layout.props[0]]) {
+    expect(ids).not.toContain(item.id);
+  }
+
+  const damaged = structuredClone(next);
+  damaged.stage.layout.props[0].id = damaged.stage.layout.trusses[0].id;
+  await showFiles.click();
+  await upload(damaged);
+  await expect(files.getByText(/duplicate object ID/)).toBeVisible();
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  expect((await save()).stage).toEqual(next.stage);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('Rig Builder preserves legacy MVR hang UUIDs on first edit and retires them on reset', async ({ page }) => {
+  const legacy = JSON.parse(await readFile(showFile, 'utf8'));
+  const ids = ['ABCD0000-0000-4000-8000-000000000001', 'ABCD0000-0000-4000-8000-000000000002'];
+  legacy.version = 4;
+  legacy.$schema = legacy.$schema.replace('show-v3', 'show-v4');
+  legacy.interchange = { mvr: { uuids: { 'hang:0': ids[0], 'hang:1': ids[1] } } };
+  const button = name => page.getByRole('button', { name, exact: true });
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  const open = async () => {
+    await button('Show files').click();
+    await files.getByLabel('Open show file').setInputFiles({
+      name: 'legacy-layout.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacy)),
+    });
+    await expect(files).toBeHidden();
+    await button('Rig builder').click();
+  };
+  const save = async () => {
+    await button('Close Rig Builder').click();
+    await button('Show files').click();
+    const pending = page.waitForEvent('download');
+    await files.getByRole('button', { name: 'Save show JSON' }).click();
+    const saved = JSON.parse(await readFile(await (await pending).path(), 'utf8'));
+    await files.getByRole('button', { name: 'Close Show files' }).click();
+    return saved;
+  };
+
+  await page.goto('/?probe');
+  await open();
+  const tilt = page.getByLabel('Hang tilt (°)', { exact: true });
+  await tilt.fill('12');
+  await tilt.press('Enter');
+  const edited = await save();
+  expect(edited.stage.layout.hangs.map(hang => hang.id)).toEqual(ids);
+  expect(edited.stage.layout.hangs[0].tilt).toBe(12);
+  expect(edited.interchange?.mvr.uuids?.['hang:0']).toBeUndefined();
+  expect(edited.interchange?.mvr.uuids?.['hang:1']).toBeUndefined();
+
+  await open();
+  page.once('dialog', dialog => dialog.accept());
+  await button('Reset L/R').click();
+  const reset = await save();
+  expect(reset.stage.layout.hangs).toBeUndefined();
+  expect(reset.interchange?.mvr.uuids?.['hang:0']).toBeUndefined();
+  expect(reset.interchange?.mvr.uuids?.['hang:1']).toBeUndefined();
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });

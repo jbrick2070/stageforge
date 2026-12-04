@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { getCatalogEntry } from '../data/equipmentCatalog';
-import { DEFAULT_LASER_COLORS, DEFAULT_LASER_RESOLUTION, LASER_RESOLUTIONS, laserProjectors } from '../data/laserProjectors';
+import { DEFAULT_LASER_COLORS, DEFAULT_LASER_RESOLUTION, LASER_RESOLUTIONS, laserProjectors, projectorValue } from '../data/laserProjectors';
 import type { LaserAppearance, LaserColorMode, LaserResolution, RigConfig, ShowState } from '../types/show';
 
 const colorModes: [LaserColorMode, string][] = [
@@ -15,9 +15,9 @@ export function LaserProjectorControls({ rig, laser, onPatch }: {
 }) {
   const units = useMemo(() => laserProjectors(rig), [rig]);
   const [selection, setSelection] = useState('');
-  const selectedUnit = units.find(unit => unit.key === selection);
+  const selectedUnit = units.find(unit => unit.key === selection || unit.ordinalKey === selection);
   const key = selectedUnit ? selectedUnit.key : '';
-  const local = laser.projectors?.[key];
+  const local = selectedUnit && projectorValue(laser.projectors, selectedUnit);
   const mode = local?.colorMode ?? laser.colorMode;
   const count = local?.beamCount ?? laser.beamCount;
   const segments = local?.patternSegments ?? laser.patternSegments ?? DEFAULT_LASER_RESOLUTION;
@@ -35,12 +35,16 @@ export function LaserProjectorControls({ rig, laser, onPatch }: {
     : undefined;
 
   const apply = (patch: Partial<LaserAppearance>) => {
-    if (!key) onPatch(patch);
-    else onPatch({ projectors: { ...laser.projectors, [key]: { ...local, ...patch } } });
+    if (!selectedUnit) return onPatch(patch);
+    const projectors = { ...laser.projectors };
+    delete projectors[selectedUnit.ordinalKey];
+    projectors[selectedUnit.key] = { ...local, ...patch };
+    onPatch({ projectors });
   };
   const reset = () => {
     const projectors = { ...laser.projectors };
     delete projectors[key];
+    if (selectedUnit) delete projectors[selectedUnit.ordinalKey];
     onPatch({ projectors: Object.keys(projectors).length ? projectors : undefined });
   };
 
@@ -49,7 +53,7 @@ export function LaserProjectorControls({ rig, laser, onPatch }: {
     <label className="col-span-2">Projector
       <select aria-label="Laser projector" className={selectStyle} value={key} onChange={e => setSelection(e.target.value)}>
         <option value="">All projectors · defaults</option>
-        {units.map(unit => <option key={unit.key} value={unit.key}>{unit.label}{laser.projectors?.[unit.key] ? ' · edited' : ''}</option>)}
+        {units.map(unit => <option key={unit.key} value={unit.key}>{unit.label}{projectorValue(laser.projectors, unit) ? ' · edited' : ''}</option>)}
       </select>
     </label>
     {selectedLaserSpec && (

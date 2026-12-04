@@ -196,7 +196,7 @@ test('a foreign MVR becomes trusses, typed fixtures, screens and props with its 
   const wall = stage.walls.find((w) => w.label === 'IMAG L');
   assert.ok(wall && Math.abs(wall.yaw - 25) < 0.05 && Math.abs(wall.width - 3) < 0.001 && Math.abs(wall.height - 2) < 0.001);
   assert.ok(Math.abs(wall.y - 4) < 0.001 && Math.abs(wall.x + 6) < 0.001);
-  assert.deepEqual(stage.layout.props, [{ x: 0, z: 0, type: 'scenic', height: 0.6 }]);
+  assert.deepEqual(stage.layout.props, [{ id: 'DDDDDDDD-0000-4000-8000-000000000001', x: 0, z: 0, type: 'scenic', height: 0.6 }]);
 });
 
 test('GDTF reading follows Offset, not document order, and classification uses attributes and beam type', () => {
@@ -764,11 +764,11 @@ test('passthrough: import MVR with unknown nodes, move one fixture, re-export (i
   assert.ok(s1.files.has('vendor@hazer.gdtf'), 'original manufacturer hazer GDTF kept in-session');
 
   // 2) The foreign spot and hazer modes differ from the generic 16- and 3-byte footprints.
-  // Keep the 8- and 1-byte reservations in the v18 show, even without the original GDTF archives.
+  // Keep the 8- and 1-byte reservations in the v19 show, even without the original GDTF archives.
   assert.ok(movedRig.trussPods.flatMap(pod => pod.fixtures).every(group => group.dmxChannels === 8));
   assert.ok(movedRig.floorFx.every(group => group.dmxChannels === 1));
   const savedShow = makeShowFile(movedRig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, imported.stage, imported.interchange);
-  assert.equal(savedShow.version, 18);
+  assert.equal(savedShow.version, 19);
   const reloadedShow = parseShowFile(JSON.stringify(savedShow));
   assert.deepEqual(reloadedShow.rig.trussPods.map(pod => pod.fixtures.map(group => group.dmxChannels)),
     movedRig.trussPods.map(pod => pod.fixtures.map(group => group.dmxChannels)));
@@ -784,7 +784,7 @@ test('passthrough: import MVR with unknown nodes, move one fixture, re-export (i
   const matched = importMvr(writeArchive(matchedSources));
   assert.ok(matched.rig.floorFx.every(group => group.dmxChannels === undefined));
   assert.ok(matched.rig.trussPods.flatMap(pod => pod.fixtures).every(group => group.dmxChannels === undefined));
-  assert.equal(makeShowFile(matched.rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, matched.stage, matched.interchange).version, 18);
+  assert.equal(makeShowFile(matched.rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, matched.stage, matched.interchange).version, 19);
 
   for (const [label, out] of [['in-session', s1], ['after Show JSON reload', s2]]) {
     const rawXml = utf8.decode(out.files.get('generalscenedescription.xml').data);

@@ -8,7 +8,7 @@ import {
 } from '../../data/showFile';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../../types/show';
 import { getPlatforms, stageSurfaceHeight } from '../../data/stageDesign';
-import { resolveStudioGeometry } from '../../data/studioGeometry';
+import { layoutObjects, resolveStudioGeometry } from '../../data/studioGeometry';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { fixtureUnitOverrideLevel, placeFixtures, supportsFixtureFocus, type FixturePlacement } from '../../data/fixturePlacement';
 import { absoluteDmxAddress, hasExtendedDmx } from '../../data/dmxUniverses';
@@ -31,7 +31,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2 | 3 | 4;
+  version: 1 | 2 | 3 | 4 | 5;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -49,9 +49,9 @@ export const UUID_CANONICAL = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-
 export const stageforgeUuid = (name: string) => uuidV5(name).toUpperCase();
 
 /** Resolve an object's persisted MVR UUID from interchange metadata, falling back to deterministic v5. */
-export function resolveUuid(key: string, interchange?: ShowInterchange): string {
+export function resolveUuid(key: string, interchange?: ShowInterchange, seed = key): string {
   const stored = interchange?.mvr?.uuids?.[key];
-  return stored && UUID_CANONICAL.test(stored) ? stored : stageforgeUuid(key);
+  return stored && UUID_CANONICAL.test(stored) ? stored : stageforgeUuid(seed);
 }
 
 /** UUID key of a fixture unit; JSON keeps IDs containing ':' from colliding. */
@@ -279,7 +279,8 @@ export function exportMvrDocument(
   resources?: ReadonlyMap<string, Uint8Array>,
 ): MvrExportResult {
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
-  const payloadVersion = overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
+  const layoutIds = new Set(layoutObjects(stage?.layout).flatMap(item => item.id ? [item.id] : []));
+  const payloadVersion = layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();
@@ -332,15 +333,16 @@ export function exportMvrDocument(
   const usedUuids = new Set<string>();
   const fixtures = placeFixtures(rig);
   const reservedIds = new Set(fixtures.filter(unit => UUID_CANONICAL.test(unit.unitId)).map(unit => unit.unitId));
+  for (const id of layoutIds) reservedIds.add(id);
   const foreignNodes = (interchange?.mvr?.passthrough?.sceneNodes ?? []).map(xml => ({ xml, parsed: parseSingleFragment(xml) }));
   for (const { parsed } of foreignNodes) {
     if (parsed) collectForeignFocusIds({ [parsed.tag]: parsed.value }, reservedIds);
   }
-  const claimUuid = (key: string, id?: string): string => {
-    let candidate = id ?? resolveUuid(key, interchange);
+  const claimUuid = (key: string, id?: string, seed = key): string => {
+    let candidate = id ?? resolveUuid(key, interchange, seed);
     let suffix = 0;
     while (usedUuids.has(candidate) || (!id && reservedIds.has(candidate))) {
-      candidate = stageforgeUuid(`${key}#${++suffix}`);
+      candidate = stageforgeUuid(`${seed}#${++suffix}`);
     }
     usedUuids.add(candidate);
     emittedUuids[key] = candidate;
@@ -386,22 +388,27 @@ export function exportMvrDocument(
   layoutProps.forEach((prop, i) => {
     const file = `prop-${prop.type}-${mm(prop.height)}.glb`;
     const y = stageSurfaceHeight(rig, prop.x, prop.z);
-    children.SceneObject.push(placed(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`, claimUuid(`prop:${i}`),
+    children.SceneObject.push(placed(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`, claimUuid(`prop:${prop.id ?? i}`, prop.id),
       poseMatrix({ x: prop.x, y, z: prop.z }, 0), 'Scenery',
       glb(file, () => boxGlb(1, prop.height, 1, { base: true, color: [0.76, 0.6, 0.92] }))));
   });
 
-  for (const [i, hang] of effectiveHangs(sourceRig, stage).hangs.entries()) {
+  const { hangs, authored: authoredHangs } = effectiveHangs(sourceRig, stage);
+  for (const [i, hang] of hangs.entries()) {
     const height = hang.count * 0.42;
     const file = `pa-hang-${hang.count}.glb`;
     // The array hangs from its pick point; tilt and splay travel in the StageForge payload.
-    children.SceneObject.push(placed(`PA hang ${i + 1} (${hang.count} boxes)`, claimUuid(`hang:${i}`),
+    const key = `hang:${hang.id ?? i}`;
+    // Stock arrays share legacy lookup keys but must never regenerate an authored ordinal UUID.
+    const uuid = claimUuid(key, hang.id, authoredHangs ? key : `hang:rig:${i}`);
+    children.SceneObject.push(placed(`PA hang ${i + 1} (${hang.count} boxes)`, uuid,
       poseMatrix({ x: hang.x, y: hang.y - height / 2, z: hang.z }, hang.yaw), 'Audio',
       glb(file, () => boxGlb(1.34, height, 0.7, { color: [0.12, 0.12, 0.13] }))));
   }
 
   for (const pod of rig.trussPods) {
-    if (syntheticPods.has(pod.id)) {
+    const authored = !sourceRig.trussPods.includes(pod);
+    if (syntheticPods.has(pod.id) && !authored) {
       keptSynthetic.push(pod.id);
       continue;
     }
@@ -413,7 +420,9 @@ export function exportMvrDocument(
       if (!filesLower.has(file.toLowerCase())) addFile(file, boxGlb(length, 0.3, 0.3, { color: [0.75, 0.77, 0.8] }));
       return { '@_fileName': filesLower.get(file.toLowerCase())!, Matrix: matrixText(local) };
     });
-    children.Truss.push(placed(pod.name, claimUuid(`truss:${pod.id}`), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
+    const layoutId = pod.id.startsWith('layout-truss-') ? pod.id.slice('layout-truss-'.length, 'layout-truss-'.length + 36) : '';
+    const authoredId = authored && layoutIds.has(layoutId) ? layoutId : undefined;
+    children.Truss.push(placed(pod.name, claimUuid(`truss:${pod.id}`, authoredId), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
       'Rigging', { Geometry3D: pieces }));
   }
 

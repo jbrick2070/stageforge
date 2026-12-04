@@ -791,7 +791,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
               />
             </div>
           </div>
-          <SpeakerHangsEditor rig={rig} stage={stage} onChangeStage={onChangeStage} />
+          <SpeakerHangsEditor rig={rig} stage={stage} legacyFixtureUuids={legacyFixtureUuids} onChangeStage={onChangeStage} />
         </div>
 
         {/* 3. Overhead Truss Pods + Chain Motors + Fixtures */}

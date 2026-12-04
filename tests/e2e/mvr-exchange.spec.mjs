@@ -32,7 +32,16 @@ test('export the rig as MVR and reopen it in a fresh desk with no warnings and t
   const path = info.outputPath(download.suggestedFilename());
   await download.saveAs(path);
   const archive = unzipSync(new Uint8Array(await readFile(path)));
-  expect(strFromU8(archive['GeneralSceneDescription.xml'])).toMatch(/<GeneralSceneDescription verMajor="1" verMinor="6" provider="StageForge"/);
+  const xml = strFromU8(archive['GeneralSceneDescription.xml']);
+  expect(xml).toMatch(/<GeneralSceneDescription verMajor="1" verMinor="6" provider="StageForge"/);
+  const payload = JSON.parse(strFromU8(archive['StageForge_show.json']));
+  expect(payload.version).toBe(5);
+  for (const objects of [payload.stage.layout.trusses, payload.stage.layout.hangs, payload.stage.layout.props]) {
+    for (const { id } of objects) {
+      expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
+      expect(xml).toContain(`uuid="${id}"`);
+    }
+  }
 
   const fresh = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   try {

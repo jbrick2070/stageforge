@@ -66,6 +66,7 @@ import {
   MAX_WALL_HEIGHT,
   MAX_WALL_WIDTH,
   upsertStageWall,
+  identifyStageLayout,
   type LayoutProp,
   type SpeakerHang,
   type StageWall,
@@ -424,7 +425,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
     // The designer edits private copies; Cancel discards them without touching the live rig or stage.
-    now: { rig: structuredClone(rig), stage: stage && structuredClone(stage), crowd: crowd && structuredClone(crowd) } as Draft,
+    now: { rig: structuredClone(rig), stage: identifyStageLayout(stage && structuredClone(stage), rig, legacyFixtureUuids), crowd: crowd && structuredClone(crowd) } as Draft,
     future: [] as Draft[],
   }));
   const draft = history.now.rig;

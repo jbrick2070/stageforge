@@ -1,11 +1,12 @@
 import { parseRigJson } from './rigImport';
 import { makeShowFile, parseDesignContent, type DesignContent } from './showFile';
 import { INITIAL_SHOW_STATE } from './presets';
+import { layoutObjects } from './studioGeometry';
 import { fixtureUnitOverrideLevel } from './fixturePlacement';
 
 export const SAVED_DESIGN_KEY = 'stageforge.design.v1';
 const FORMAT = 'stageforge-local-design';
-const VERSION = 3;
+const VERSION = 4;
 const MAX_STORAGE_LENGTH = 64 * 1024 * 1024;
 
 export interface SavedDesignRecord {
@@ -32,12 +33,12 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
       return { status: 'ready', record: { current: { rig: parseRigJson(raw) } } };
     }
     if (Number.isSafeInteger(value.version) && value.version > VERSION) return { status: 'newer' };
-    if ((![1, 2, VERSION].includes(value.version)) ||
+    if ((![1, 2, 3, VERSION].includes(value.version)) ||
         Object.keys(value).some(key => !['format', 'version', 'current', 'previous'].includes(key))) {
       return { status: 'corrupt' };
     }
-    const current = parseDesignContent(value.current, value.version - 1);
-    const previous = value.previous === undefined ? undefined : parseDesignContent(value.previous, value.version - 1);
+    const current = parseDesignContent(value.current, Math.min(value.version - 1, 2), value.version >= 4);
+    const previous = value.previous === undefined ? undefined : parseDesignContent(value.previous, Math.min(value.version - 1, 2), value.version >= 4);
     return { status: 'ready', record: { current, previous } };
   } catch {
     return { status: 'corrupt' };
@@ -45,8 +46,9 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
 }
 
 export function writeSavedDesign(record: SavedDesignRecord, storage?: Pick<Storage, 'setItem'>) {
-  const version = 1 + Math.max(fixtureUnitOverrideLevel(record.current.rig),
-    record.previous ? fixtureUnitOverrideLevel(record.previous.rig) : 0);
+  const versionFor = (design: DesignContent) =>
+    layoutObjects(design.stage?.layout).some(item => item.id !== undefined) ? 4 : 1 + fixtureUnitOverrideLevel(design.rig);
+  const version = Math.max(versionFor(record.current), record.previous ? versionFor(record.previous) : 1);
   const json = JSON.stringify({ format: FORMAT, version, ...record });
   if (json.length > MAX_STORAGE_LENGTH) throw new Error('The local design is too large. Save Show JSON or a Show Bundle.');
   if (readSavedDesign({ getItem: () => json }).status !== 'ready') throw new Error('The local design is not valid for recovery.');

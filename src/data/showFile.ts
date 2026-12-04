@@ -18,13 +18,15 @@ import schemaV15 from '../schemas/show-v15.schema.json';
 import schemaV16 from '../schemas/show-v16.schema.json';
 import schemaV17 from '../schemas/show-v17.schema.json';
 import schemaV18 from '../schemas/show-v18.schema.json';
+import schemaV19 from '../schemas/show-v19.schema.json';
 import type { BumpState, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
 import type { CueFadeDescriptor } from './cueFade';
 import { fixtureUnitOverrideLevel } from './fixturePlacement';
 import { parseRigJson } from './rigImport';
 import { hasExtendedDmx, MAX_LOGICAL_DMX_UNIVERSE } from './dmxUniverses';
 import { focusMarks } from '../engine/focusAim';
-import { laserProjectors } from './laserProjectors';
+import { laserProjectors, remapLaserReferences } from './laserProjectors';
+import { defaultSpeakerHangs, layoutObjects, resolveStudioGeometry } from './studioGeometry';
 import {
   allowsNegativeAmount,
   HAZE_MIN_ATTACK_MS,
@@ -55,6 +57,8 @@ export const V15_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/s
 export const V16_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v16.schema.json';
 export const V17_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v17.schema.json';
 export const V18_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v18.schema.json';
+
+export const V19_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v19.schema.json';
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -88,9 +92,9 @@ export interface NativeStage {
   screenEvents: Array<Omit<ScreenRef, 'target'> & { target: string; atMs: number }>;
   layout?: {
     replace?: boolean;
-    trusses?: Array<{ x: number; z: number; endX: number; endZ: number; height: number }>;
-    hangs?: Array<{ x: number; y: number; z: number; yaw: number; tilt: number; count: number; splay: number }>;
-    props?: Array<{ x: number; z: number; type: 'inflatable' | 'scenic'; height: number }>;
+    trusses?: Array<{ id?: string; x: number; z: number; endX: number; endZ: number; height: number }>;
+    hangs?: Array<{ id?: string; x: number; y: number; z: number; yaw: number; tilt: number; count: number; splay: number }>;
+    props?: Array<{ id?: string; x: number; z: number; type: 'inflatable' | 'scenic'; height: number }>;
   };
 }
 
@@ -136,9 +140,9 @@ export function referencedFiles(media: ShowMedia | undefined, cues: ShowCue[], t
 }
 
 export interface StageForgeShowFile {
-  $schema: typeof SHOW_SCHEMA_URL | typeof V2_SCHEMA_URL | typeof V3_SCHEMA_URL | typeof V4_SCHEMA_URL | typeof V5_SCHEMA_URL | typeof V6_SCHEMA_URL | typeof V7_SCHEMA_URL | typeof V8_SCHEMA_URL | typeof V9_SCHEMA_URL | typeof V10_SCHEMA_URL | typeof V11_SCHEMA_URL | typeof V12_SCHEMA_URL | typeof V13_SCHEMA_URL | typeof V14_SCHEMA_URL | typeof V15_SCHEMA_URL | typeof V16_SCHEMA_URL | typeof V17_SCHEMA_URL | typeof V18_SCHEMA_URL;
+  $schema: typeof SHOW_SCHEMA_URL | typeof V2_SCHEMA_URL | typeof V3_SCHEMA_URL | typeof V4_SCHEMA_URL | typeof V5_SCHEMA_URL | typeof V6_SCHEMA_URL | typeof V7_SCHEMA_URL | typeof V8_SCHEMA_URL | typeof V9_SCHEMA_URL | typeof V10_SCHEMA_URL | typeof V11_SCHEMA_URL | typeof V12_SCHEMA_URL | typeof V13_SCHEMA_URL | typeof V14_SCHEMA_URL | typeof V15_SCHEMA_URL | typeof V16_SCHEMA_URL | typeof V17_SCHEMA_URL | typeof V18_SCHEMA_URL | typeof V19_SCHEMA_URL;
   format: 'stageforge-show';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
   rig: RigConfig;
   cues: ShowCue[];
   look: ShowState;
@@ -197,6 +201,7 @@ const versions = {
   16: schemaV16 as ShowSchema,
   17: schemaV17 as ShowSchema,
   18: schemaV18 as ShowSchema,
+  19: schemaV19 as ShowSchema,
 };
 const compiledPatterns = new Map<string, RegExp>();
 
@@ -279,17 +284,14 @@ function rigReferences(rig: RigConfig) {
   return {
     pods: new Set(rig.trussPods.map(pod => pod.id)),
     marks: new Set(focusMarks(rig).map(mark => mark.id)),
-    lasers: new Set(laserProjectors(rig).map(unit => unit.key)),
+    lasers: new Map(laserProjectors(rig).flatMap(({ key, ordinalKey }) => [[key, key], [ordinalKey, key]])),
   };
 }
 type RigReferences = ReturnType<typeof rigReferences>;
 
 function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences, preserveEmptyAudioMap = false): T {
+  look = remapLaserReferences(look, refs.lasers);
   const result = { ...look };
-  if (look.laser?.projectors) {
-    const projectors = Object.fromEntries(Object.entries(look.laser.projectors).filter(([key]) => refs.lasers.has(key)));
-    result.laser = { ...look.laser, projectors: Object.keys(projectors).length ? projectors : undefined };
-  }
   if (look.led) result.led = {
     ...look.led, customMediaUrl: null, customMediaType: null,
     visualMode: look.led.customMediaUrl === LIVE_WALL_URL && look.led.visualMode === 'custom' ? 'tunnel' : look.led.visualMode,
@@ -552,7 +554,37 @@ export function pruneRemovedFixtureInterchange(interchange: ShowInterchange | un
   });
 }
 
-function checkNativeStage(stage: NativeStage, durationMs: number) {
+/** Remove MVR entries owned by layout objects that no longer exist. */
+export function pruneRemovedLayoutInterchange(
+  interchange: ShowInterchange | undefined, rig: RigConfig, stage?: NativeStage, previousStage?: NativeStage,
+) {
+  const mvr = interchange?.mvr;
+  if (!mvr?.uuids) return interchange;
+  const layout = stage?.layout;
+  const retained = new Set(rig.trussPods.map(pod => `truss:${pod.id}`));
+  if (layout?.trusses?.length) {
+    for (const pod of resolveStudioGeometry(rig, layout).rig.trussPods) retained.add(`truss:${pod.id}`);
+  }
+  layout?.props?.forEach((prop, index) => retained.add(`prop:${prop.id ?? index}`));
+  // The old hang keys are shared with stock arrays. Resetting authored hangs retires those keys.
+  const hangs = layout?.hangs ?? (previousStage?.layout?.hangs === undefined ? defaultSpeakerHangs(rig) : []);
+  hangs.forEach((hang, index) => retained.add(`hang:${hang.id ?? index}`));
+
+  const layoutKey = /^(?:prop:|hang:|truss:layout-truss-)(?:\d+|[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})-*$/;
+  const entries = Object.entries(mvr.uuids);
+  const uuids = entries.filter(([key]) => !layoutKey.test(key) || retained.has(key));
+  if (uuids.length === entries.length) return interchange;
+  return normalizeInterchange({ ...interchange, mvr: { ...mvr, uuids: Object.fromEntries(uuids) } });
+}
+
+function checkNativeStage(stage: NativeStage, durationMs: number, rig: RigConfig) {
+  const ids = new Set([...rig.floorFx, ...rig.trussPods.flatMap(pod => pod.fixtures)]
+    .flatMap(group => (group.unitOverrides ?? []).flatMap(unit => unit.unitId ? [unit.unitId.toUpperCase()] : [])));
+  for (const item of layoutObjects(stage.layout)) {
+    if (item.id === undefined) continue;
+    if (ids.has(item.id)) invalid('show.stage.layout', 'contains a duplicate object ID');
+    ids.add(item.id);
+  }
   const walls = new Set<string>();
   for (const wall of stage.walls) {
     if (walls.has(wall.id)) invalid('show.stage.walls', 'contains a duplicate wall ID');
@@ -573,18 +605,18 @@ export interface DesignContent {
   crowd?: CrowdLayout;
 }
 
-export function parseDesignContent(value: unknown, unitOverrideLevel = 0): DesignContent {
+export function parseDesignContent(value: unknown, unitOverrideLevel = 0, allowLayoutIds = false): DesignContent {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('rig' in value) ||
       Object.keys(value).some(key => !['rig', 'stage', 'crowd'].includes(key))) invalid('design', 'is invalid');
   const { rig: rawRig, ...layout } = value;
-  const schema = versions[18];
+  const schema = versions[allowLayoutIds ? 19 : 18];
   const design = read(layout, {
     type: 'object', properties: {
       stage: { $ref: '#/$defs/nativeStage' }, crowd: { $ref: '#/$defs/crowd' },
     }, additionalProperties: false,
   }, 'design', false, schema) as Omit<DesignContent, 'rig'>;
   const rig = parseRigJson(JSON.stringify(rawRig), MAX_LOGICAL_DMX_UNIVERSE, unitOverrideLevel);
-  if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0);
+  if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0, rig);
   if (design.crowd) resolveCrowdLayout(rig, design.crowd);
   return { ...design, rig };
 }
@@ -615,7 +647,7 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
       last = event.atMs;
     }
   }
-  if (show.stage) checkNativeStage(show.stage, show.timeline?.durationMs ?? 0);
+  if (show.stage) checkNativeStage(show.stage, show.timeline?.durationMs ?? 0, rig);
   if (show.interchange) checkInterchange(show.interchange, 'show.interchange');
   if (show.crowd) {
     try {
@@ -638,6 +670,7 @@ function requiredShowVersions(features: {
   crowd?: CrowdLayout;
   extendedPatch: boolean;
   unitOverrideLevel: number;
+  durableReferences: boolean;
 }): StageForgeShowFile['version'][] {
   const required: StageForgeShowFile['version'][] = [2];
   if (features.stage) required.push(3);
@@ -651,6 +684,7 @@ function requiredShowVersions(features: {
   if (features.extendedPatch) required.push(15);
   if (features.crowd?.settings) required.push(16);
   if (features.unitOverrideLevel) required.push(features.unitOverrideLevel === 2 ? 18 : 17);
+  if (features.durableReferences) required.push(19);
   return required;
 }
 
@@ -661,7 +695,7 @@ export function makeShowFile(
   crowd?: CrowdLayout,
 ): StageForgeShowFile {
   const refs = rigReferences(rig);
-  const cleanInterchange = normalizeInterchange(interchange);
+  const cleanInterchange = normalizeInterchange(pruneRemovedLayoutInterchange(interchange, rig, stage));
   // A browser take may end before a secondary wall's last native event.
   // Both tracks share the file's duration when either one is edited.
   const stageEnd = stage?.screenEvents.at(-1)?.atMs ?? 0;
@@ -709,10 +743,16 @@ export function makeShowFile(
     rig.floorFx.some((f) => f.catalogId !== undefined || f.dmxMode !== undefined || f.dmxChannels !== undefined) ||
     rig.ledWall.cabinets?.cabinetId !== undefined;
   const hasV5Timeline = cleanTimeline?.frameRate !== undefined || cleanTimeline?.timecodeOffsetMs !== undefined;
+  const hasDurableLaser = (state?: Partial<ShowState>) =>
+    Object.keys(state?.laser?.projectors ?? {}).some(key => key.startsWith('unit:')) ||
+    state?.audioMap?.mappings.some(({ target }) => target.projectorKey?.startsWith('unit:'));
+  const durableReferences = layoutObjects(stage?.layout).some(item => item.id !== undefined) ||
+    hasDurableLaser(cleanLook) || cleanCues.some(cue => hasDurableLaser(cue.state)) ||
+    (cleanTimeline?.events.some(event => hasDurableLaser(event.look)) ?? false);
   const version = Math.max(...requiredShowVersions({
     stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
-    crowd, extendedPatch: hasExtendedDmx(rig), unitOverrideLevel: fixtureUnitOverrideLevel(rig),
+    crowd, extendedPatch: hasExtendedDmx(rig), unitOverrideLevel: fixtureUnitOverrideLevel(rig), durableReferences,
   })) as StageForgeShowFile['version'];
   const $schema = versions[version].properties!.$schema.const as StageForgeShowFile['$schema'];
   const show = decode({
@@ -754,21 +794,21 @@ export function parseShowFile(source: string): StageForgeShowFile {
  * so unknown keys, out-of-range numbers, and invalid references are rejected rather than stripped.
  */
 export function validateLookFragmentForRig(value: unknown, rig: RigConfig, path = 'patch'): Partial<ShowState> {
-  const schema = versions[18];
+  const schema = versions[19];
   const parsed = read(value, schema.$defs.cueState, path, false, schema) as Partial<ShowState>;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
 }
 
 export function validateFullLookForRig(value: unknown, rig: RigConfig, path = 'look'): ShowState {
-  const schema = versions[18];
+  const schema = versions[19];
   const parsed = read(value, schema.$defs.look, path, false, schema) as ShowState;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
 }
 
 export function validateCueListForRig(value: unknown, rig: RigConfig, path = 'cues'): ShowCue[] {
-  const schema = versions[18];
+  const schema = versions[19];
   const parsed = read(value, { type: 'array', maxItems: 500, items: { $ref: '#/$defs/cue' } }, path, false, schema) as ShowCue[];
   const refs = rigReferences(rig);
   const ids = new Set<string>();
@@ -786,7 +826,7 @@ export function validateTimelineForRig(
   stage?: NativeStage,
   path = 'timeline',
 ): ShowTimeline {
-  const schema = versions[18];
+  const schema = versions[19];
   const parsed = read(value, schema.$defs.timeline, path, false, schema) as ShowTimeline;
   const refs = rigReferences(rig);
   let last = 0;
@@ -808,7 +848,7 @@ export function validateAudioMapForRig(
   rig: RigConfig,
   path = 'audioMap',
 ): NonNullable<ShowState['audioMap']> {
-  const schema = versions[18];
+  const schema = versions[19];
   const parsed = read(value, schema.$defs.audioMap, path, false, schema) as NonNullable<ShowState['audioMap']>;
   checkLook({ audioMap: parsed }, rigReferences(rig), path);
   return parsed;
@@ -819,7 +859,7 @@ export function validateSecondaryScreenEventForStage(
   stage: NativeStage | undefined,
   path = 'event',
 ) {
-  const schema = versions[18];
+  const schema = versions[19];
   const parsed = read(value, schema.$defs.secondaryScreenEvent, path, false, schema) as NativeStage['screenEvents'][number];
   const walls = new Set((stage?.walls ?? []).map((w) => w.id));
   if (!walls.has(parsed.target) || parsed.target === 'main-led') {

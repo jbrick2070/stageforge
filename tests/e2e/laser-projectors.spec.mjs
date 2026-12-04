@@ -7,6 +7,33 @@ const floor = { id: 'floor-lasers', type: 'floor_laser', modelName: 'Test RGB pr
 const first = JSON.stringify([null, floor.id, 1]);
 const second = JSON.stringify([null, floor.id, 2]);
 
+test('preset rig swaps publish the new desk look as they retire projector settings', async ({ page }) => {
+  await page.goto('/?probe');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name)).toBe('Signal Tower Broadcast Rig');
+  await page.evaluate(() => {
+    window.stageforgeProbe.patchShowState({
+      laser: { projectors: { '[null,"fx-flaser",1]': { beamCount: 13 } } },
+    });
+  });
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  const switchPreset = name => page.getByRole('button', { name }).evaluate(button => {
+    button.click();
+    return {
+      tourText: window.stageforgeProbe.showStateSummary().tourText,
+      projectors: window.stageforgeProbe.laserProjectorSettings(),
+    };
+  });
+  // Read in the click's task, before React commits, as a desk input can do.
+  expect(await switchPreset(/Arena World Tour Rig/)).toEqual({
+    tourText: 'STAGEFORGE // WORLD TOUR', projectors: undefined,
+  });
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Arena World Tour Rig');
+  expect(await switchPreset(/Signal Tower Broadcast Rig/)).toEqual({
+    tourText: 'SIGNAL TOWER // LIVE FEED', projectors: undefined,
+  });
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
 test('per-projector beams, pattern resolution and two independent colors survive a saved cue', async ({ page }) => {
   const show = structuredClone(source);
   show.rig.floorFx = [floor];
@@ -107,4 +134,93 @@ test('projector settings drive individual WebGL surfaces, color uniforms and sim
   expect(result.quarter.map(l => l.intensity)).toEqual([0.25, 0.25]);
   expect(result.blackout.map(l => l.intensity)).toEqual([0, 0]);
   expect(result.visible).toBe(false);
+});
+
+test('deleting and regrowing a projector retires legacy and UUID settings in the desk, cues and take', async ({ page }) => {
+  const retiredId = 'ABCD0000-0000-4000-8000-000000000001';
+  const durable = 'unit:' + retiredId;
+  const show = structuredClone(source);
+  show.version = 18;
+  show.$schema = show.$schema.replace(/v\d+\.schema/, 'v18.schema');
+  show.rig.trussPods = [];
+  show.rig.floorFx = [{ ...floor, unitOverrides: [{ index: 1, unitId: retiredId, label: 'Retiring projector' }] }];
+  show.rig.audioRig.crowdDensity = 0;
+  show.look.motors.podTargets = {};
+  show.look.laser = { ...show.look.laser, enabled: false, beamCount: 10,
+    projectors: { [first]: { beamCount: 4 }, [second]: { beamCount: 7 } } };
+  show.cues = [{ id: 'projectors', name: 'Projector cue', tag: 'USER', accent: '#ffffff', state: { laser: show.look.laser } }];
+  show.activeCueId = null;
+  show.timeline = { durationMs: 1000, events: [{
+    atMs: 0, look: show.look, cueId: null, camera: 'foh', volume: 0.5,
+    bump: { strobe: false, blinder: false, co2: false, smoke: false, laser: false, motorDrop: false },
+    music: { kind: 'none', name: '', playing: false }, screen: { target: 'main-led', kind: 'none', name: '', playing: false },
+  }] };
+
+  await page.goto('/?probe');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  const upload = data => files.getByLabel('Open show file').setInputFiles({
+    name: 'laser-identity.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
+  });
+  const save = async () => {
+    await button('Show files').click();
+    const pending = page.waitForEvent('download');
+    await files.getByRole('button', { name: 'Save show JSON' }).click();
+    const saved = JSON.parse(await readFile(await (await pending).path(), 'utf8'));
+    await files.getByRole('button', { name: 'Close Show files' }).click();
+    return saved;
+  };
+  await button('Show files').click();
+  await upload(show);
+  await expect(files).toBeHidden();
+  await button('Lasers').click();
+  const picker = page.getByLabel('Laser projector', { exact: true });
+  const beams = page.getByLabel('Beams per projector', { exact: true });
+  await picker.selectOption(durable);
+  await expect(beams).toHaveValue('7');
+  await beams.fill('12');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.laserProjectorSettings()))
+    .toEqual({ [first]: { beamCount: 4 }, [durable]: { beamCount: 12 } });
+
+  const before = await save();
+  expect(before.version).toBe(19);
+  expect(before.look.laser.projectors).toEqual({ [first]: { beamCount: 4 }, [durable]: { beamCount: 12 } });
+  for (const state of [before.cues[0].state, before.timeline.events[0].look]) {
+    expect(state.laser.projectors).toEqual({ [first]: { beamCount: 4 }, [durable]: { beamCount: 7 } });
+  }
+  await button('Show files').click();
+  await upload(before);
+  await expect(files).toBeHidden();
+  await button('Rig builder').click();
+  await button('Remove one Test RGB projector').click();
+  await button('Add one Test RGB projector').click();
+  const replacementKey = 'fixture:["floor","floor-lasers",1]';
+  const editor = page.locator('details:has(> summary:text-is("Edit fixture units"))')
+    .filter({ has: page.locator(`option[value='${replacementKey}']`) });
+  await editor.getByText('Edit fixture units', { exact: true }).click();
+  await editor.getByLabel('Fixture unit', { exact: true }).selectOption(replacementKey);
+  await editor.getByLabel('Fixture label', { exact: true }).fill('Replacement projector');
+  await editor.getByRole('button', { name: 'Save fixture unit', exact: true }).click();
+  await button('Close Rig Builder').click();
+
+  const after = await save();
+  const replacementId = after.rig.floorFx[0].unitOverrides[0].unitId;
+  expect(replacementId).toMatch(/^[0-9a-f-]{36}$/i);
+  expect(replacementId.toUpperCase()).not.toBe(retiredId);
+  for (const state of [after.look, after.cues[0].state, after.timeline.events[0].look]) {
+    expect(state.laser.projectors).toEqual({ [first]: { beamCount: 4 } });
+  }
+
+  const damaged = structuredClone(after);
+  damaged.version = 19;
+  damaged.$schema = damaged.$schema.replace(/v\d+\.schema/, 'v19.schema');
+  damaged.look.laser.projectors[durable] = { beamCount: 31 };
+  await button('Show files').click();
+  await upload(damaged);
+  await expect(files.getByText(/unknown laser projector/)).toBeVisible();
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  if (!await picker.isVisible()) await button('Lasers').click();
+  await picker.selectOption('unit:' + replacementId.toUpperCase());
+  await expect(beams).toHaveValue('10');
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });

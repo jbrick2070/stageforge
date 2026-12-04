@@ -71,7 +71,7 @@ test('showClock resolves forward play, held pauses, tempo shifts and backward ju
   assert.ok(Math.abs(walls14000['side-led'].offsetSeconds - 3.25) < 1e-6);
 });
 
-test('Studio speaker hangs and secondary screen authoring round-trip cleanly through v3 schema', () => {
+test('Studio speaker hangs and secondary screen authoring round-trip cleanly through v19 schema', () => {
   const rig = structuredClone(RIG_TEMPLATES.arena_mainstage);
   const seedHangs = defaultSpeakerHangs(rig);
   assert.equal(seedHangs.length, 2);
@@ -92,7 +92,7 @@ test('Studio speaker hangs and secondary screen authoring round-trip cleanly thr
   assert.equal(stage.screenEvents[1].name, 'side-loop.mp4');
 
   const show = makeShowFile(rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id, undefined, undefined, undefined, stage);
-  assert.equal(show.version, 3);
+  assert.equal(show.version, 19);
   assert.equal(show.timeline.durationMs, 3000);
   const parsed = parseShowFile(JSON.stringify(show));
   assert.deepEqual(parsed.stage, stage);

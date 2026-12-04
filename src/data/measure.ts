@@ -17,7 +17,7 @@ import {
   laserFanHalfAngles,
   laserPitchEnvelope,
 } from './laserAim';
-import { laserProjectorKey } from './laserProjectors';
+import { laserProjectorKeys } from './laserProjectors';
 import {
   evaluateLaserSafety,
   LASER_SAFETY_DISCLAIMER,
@@ -783,7 +783,7 @@ export function evaluateLaserZones(
 
   const zones: LaserHazardZone[] = [];
   for (const [globalIdx, unit] of placements.entries()) {
-    const key = laserProjectorKey(unit.podId ?? null, unit.group.id, unit.index + 1);
+    const { key } = laserProjectorKeys(unit.podId ?? null, unit.group, unit.index);
     const safety = safetyByKey.get(key);
     if (!safety) continue;
 
