@@ -93,7 +93,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               <span className="ldi-vegas-sign">✦ WELCOME TO FABULOUS LDI LAS VEGAS ✦</span>
               <span className="ldi-live-chip">
                 <span className="ldi-live-dot" aria-hidden="true" />
-                DEEP QA UNDERWAY · XR HEADLINER LIVE
+                2D→3D BUILDER · XR WALKTHROUGH LIVE
               </span>
             </div>
             <button
@@ -110,14 +110,14 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
           {/* Center Big-Screen Virtual Sprint Board */}
           <div className="ldi-bigscreen-frame">
             <header className="ldi-marquee-head">
-              <p className="ldi-kicker">LDI LAS VEGAS · XR / VR HEADLINER PREVIEW</p>
+              <p className="ldi-kicker">FAST 2D→3D STAGE BUILDER · REAL-TIME LIGHTING &amp; VR</p>
               <h2 id="ldi-splash-title">
                 STAGEFORGE <span>3D</span>
               </h2>
               <p className="ldi-manifesto">
-                Production-grade open-source 3D lighting, rigging, and real-time spatial simulation —
-                with <em>ongoing deep QA across DMX, GDTF, MVR, and rigging</em>. Launch the LDI headliner
-                to experience Signal Tower in a one-tap WebXR or fullscreen cinema show.
+                Sketch stages, truss paths, fixtures, and custom 3D scenery in seconds — then{' '}
+                <em>light the room and walk your stage in one-tap 360° VR</em>. Full DMX, MVR/DXF,
+                and rigging tools stay cleanly tucked under Pro Tools &amp; I/O.
               </p>
             </header>
 
@@ -141,7 +141,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               <section className="ldi-board-col is-shipped" aria-label="Shipped capabilities live now">
                 <h3>
                   <CheckCircle2 size={14} aria-hidden="true" />
-                  <span>LIVE RIGHT NOW · VERIFIED FOUNDATION</span>
+                  <span>LIVE RIGHT NOW · BUILD · LIGHT · VR</span>
                 </h3>
                 <ul>
                   {SHIPPED_SPRINTS.map((item) => (
@@ -156,7 +156,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               <section className="ldi-board-col is-next" aria-label="Upcoming engineering roadmap">
                 <h3>
                   <Zap size={14} aria-hidden="true" />
-                  <span>ENGINEERING GATES &amp; POST-XR BONUS ROUNDS</span>
+                  <span>NEXT UP · STAGEFORGE ROADMAP</span>
                 </h3>
                 <ul>
                   {UPCOMING_SPRINTS.map((item) => {
@@ -180,7 +180,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
                 UI: <strong>{res.width}×{res.height}</strong> ({res.renderWidth}×{res.renderHeight} @ {formatDprLabel(res.dpr)})
               </span>
               <span aria-hidden="true">·</span>
-              <span>Deep QA + Multi-Platform Verification · <strong>MIT Open Source</strong></span>
+              <span>Fast 2D→3D Stage Pre-Viz &amp; WebXR · <strong>MIT Open Source</strong></span>
             </div>
           </div>
 

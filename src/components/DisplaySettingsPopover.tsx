@@ -3,6 +3,7 @@ import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
 import type { DetailedHumanDisplay } from '../engine/detailedHumans';
 import type { AaMode, BloomMode, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
+import type { UiDensity } from '../data/uiDensity';
 
 export interface DisplaySettingsPopoverProps {
   settings: RenderSettings;
@@ -16,6 +17,8 @@ export interface DisplaySettingsPopoverProps {
   effectiveReducedEffects: boolean;
   reducedEffectsReason: 'preference' | 'low-tier' | 'reduced-motion' | null;
   onSetFullRateOptIn: (enabled: boolean) => void;
+  uiDensity?: UiDensity;
+  onChangeUiDensity?: (density: UiDensity) => void;
 }
 
 /**
@@ -36,6 +39,8 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
   effectiveReducedEffects,
   reducedEffectsReason,
   onSetFullRateOptIn,
+  uiDensity,
+  onChangeUiDensity,
 }) => {
   const [open, setOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -226,6 +231,22 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                     : ' by device preference.'}`
                 : 'Reduced effects inactive.'}
             </div>
+
+            {!viewerMode && uiDensity && onChangeUiDensity && (
+              <label className="flex items-center justify-between gap-2 min-h-[36px]">
+                <span className="text-zinc-300 font-mono-tech">Studio toolbar</span>
+                <select
+                  aria-label="Studio toolbar density"
+                  data-testid="ui-density-select"
+                  value={uiDensity}
+                  onChange={(e) => onChangeUiDensity(e.target.value as UiDensity)}
+                  className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+                >
+                  <option value="focused">Focused (Build · Light · VR)</option>
+                  <option value="full">Full studio bar</option>
+                </select>
+              </label>
+            )}
 
             <label className="flex items-center justify-between gap-2 min-h-[36px]">
               <span className="text-zinc-300 font-mono-tech">Phone frame rate</span>

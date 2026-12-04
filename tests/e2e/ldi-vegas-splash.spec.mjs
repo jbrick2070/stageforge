@@ -10,26 +10,27 @@ test('First visitor launch displays the LDI engineering sprint board, backdrop a
   const splash = page.getByRole('dialog', { name: 'STAGEFORGE 3D', exact: true });
   await expect(splash).toBeVisible({ timeout: 15_000 });
   await expect(splash).toContainText('WELCOME TO FABULOUS LDI LAS VEGAS');
-  await expect(splash).toContainText('LDI LAS VEGAS · XR / VR HEADLINER PREVIEW');
-  await expect(splash).toContainText(/deep QA/i);
-  await expect(splash).toContainText(/production-grade open-source 3D lighting/i);
+  await expect(splash).toContainText('FAST 2D→3D STAGE BUILDER · REAL-TIME LIGHTING & VR');
+  await expect(splash).toContainText(/sketch stages, truss paths, fixtures, and custom 3D scenery/i);
+  await expect(splash).not.toContainText(/deep QA across DMX, GDTF, MVR/i);
   await expect(splash).not.toContainText(/boring day job|healthcare|amateurs|vibe-coded|\$50k|all week/i);
 
   const headliner = splash.getByRole('region', { name: 'LDI XR headliner preview' });
   await expect(headliner).toBeVisible();
   await expect(headliner).toContainText('LDI HEADLINER');
-  await expect(headliner).toContainText('Universal WebXR 360° Custom VR Show');
+  await expect(headliner).toContainText('Universal WebXR 360° VR Stage Walkthrough');
 
   const shipped = splash.getByRole('region', { name: 'Shipped capabilities live now' });
   const upcoming = splash.getByRole('region', { name: 'Upcoming engineering roadmap' });
-  await expect(upcoming.getByRole('heading')).toHaveText('ENGINEERING GATES & POST-XR BONUS ROUNDS');
-  await expect(shipped.locator('.ldi-card-id').nth(0)).toHaveText('XR2');
-  await expect(shipped.locator('.ldi-card-id').nth(1)).toHaveText('XR2-PWA');
-  await expect(shipped.locator('.ldi-card-id').nth(2)).toHaveText('D7');
-  await expect(shipped.getByRole('listitem').nth(2)).toContainText('Bonus Round #1 LIVE · Photometric Lux & Beam-Throw Overlay');
-  await expect(upcoming.locator('.ldi-card-id')).toHaveText(['QA', 'D4b', 'E1', 'A1', 'V4']);
+  await expect(upcoming.getByRole('heading')).toHaveText('NEXT UP · STAGEFORGE ROADMAP');
+  await expect(shipped.locator('.ldi-card-id').nth(0)).toHaveText('V1');
+  await expect(shipped.locator('.ldi-card-id').nth(1)).toHaveText('V2');
+  await expect(shipped.locator('.ldi-card-id').nth(2)).toHaveText('XR2');
+  await expect(shipped.locator('.ldi-card-id').nth(3)).toHaveText('V4');
+  await expect(shipped.getByRole('listitem').nth(1)).toContainText('Fast 2D→3D Stage & Truss Builder');
+  await expect(upcoming.locator('.ldi-card-id')).toHaveText(['V3', 'V2b', 'D4b', 'E1']);
   await expect(upcoming.locator('.ldi-card-status')).toHaveText([
-    'UNDERWAY', 'IN GATE', 'BONUS', 'BONUS', 'BONUS',
+    'NEXT', 'PLANNED', 'PLANNED', 'PLANNED',
   ]);
   for (const region of [shipped, upcoming]) {
     const cards = region.getByRole('listitem');

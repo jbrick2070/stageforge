@@ -217,6 +217,12 @@ import {
   type LiveCamera, type LiveWallSource,
 } from './data/liveWall';
 import {
+  readStoredUiDensity,
+  resolveInitialUiDensity,
+  writeStoredUiDensity,
+  type UiDensity,
+} from './data/uiDensity';
+import {
   AudioMapConfig,
   AudioMetrics,
   AudioTargetGroup,
@@ -1015,6 +1021,17 @@ export const App: React.FC = () => {
   const [showFilesFocusAction, setShowFilesFocusAction] = useState<'open' | undefined>(undefined);
   const [helpOpen, setHelpOpen] = useState(false);
   const [ldiSplashOpen, setLdiSplashOpen] = useState<boolean>(shouldOpenLdiSplashOnBoot);
+  const [uiDensity, setUiDensity] = useState<UiDensity>(() => resolveInitialUiDensity(
+    typeof window !== 'undefined' ? window.location.search : '',
+    {
+      webdriver: typeof navigator !== 'undefined' && Boolean(navigator.webdriver),
+      stored: readStoredUiDensity(),
+    },
+  ));
+  const handleChangeUiDensity = useCallback((next: UiDensity) => {
+    setUiDensity(next);
+    writeStoredUiDensity(next);
+  }, []);
   const helpOpenRef = useRef(false);
   helpOpenRef.current = helpOpen;
   const helpTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -6804,6 +6821,21 @@ export const App: React.FC = () => {
         helpOpen={helpOpen}
         onToggleHelp={toggleHelp}
         audioOpenRequest={audioOpenRequest}
+        uiDensity={uiDensity}
+        onChangeUiDensity={handleChangeUiDensity}
+        studioMode={designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
+        onSelectLightMode={() => {
+          setDesignerRig(null);
+          setCinemaMode(false);
+          if (phone || window.matchMedia('(max-width: 779px)').matches) {
+            setRigDrawer('closed');
+            setDmxDrawerOpen(false);
+            setShowControlOpen(false);
+          }
+          requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>('.stage-dock .desk-tab')?.focus();
+          });
+        }}
         displaySettings={{
           settings: renderSettings,
           detailedHumanDisplay,
@@ -6816,6 +6848,8 @@ export const App: React.FC = () => {
           effectiveReducedEffects: effectiveLookOutput.reducedEffects,
           reducedEffectsReason: effectiveLookOutput.reducedReason,
           onSetFullRateOptIn: setFullRateStrobeOptIn,
+          uiDensity,
+          onChangeUiDensity: handleChangeUiDensity,
         }}
       />
 

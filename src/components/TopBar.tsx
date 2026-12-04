@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Layers, Mic, Monitor, Music2, Pause,
+  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Glasses, Layers, Mic, Monitor, Music2, Pause,
   Play, Radio, Redo2, RotateCcw, Undo2, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen, LocateFixed,
 } from 'lucide-react';
 import { AudioMetrics, CameraPreset, MusicRef } from '../types/show';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
 import type { BeatGridStatus, LiveBpmStatus } from '../audio/tempoEngine';
 import type { ClockMode } from '../showControl/clockOwner';
+import type { UiDensity } from '../data/uiDensity';
 import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './DisplaySettingsPopover';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 
@@ -100,6 +101,11 @@ interface TopBarProps {
   onToggleHelp?: (trigger?: HTMLButtonElement | null) => void;
   audioOpenRequest?: number;
   displaySettings?: DisplaySettingsPopoverProps;
+  uiDensity?: UiDensity;
+  onChangeUiDensity?: (density: UiDensity) => void;
+  studioMode?: 'build' | 'light';
+  onSelectLightMode?: () => void;
+  onWalkInVr?: () => void;
 }
 
 export const CAMERAS: { id: CameraPreset; label: string }[] = [
@@ -124,6 +130,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
+  uiDensity = 'full', onChangeUiDensity, studioMode = 'light', onSelectLightMode, onWalkInVr,
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
@@ -135,6 +142,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   const audioPanelRef = useRef<HTMLDivElement>(null);
   const audioButtonRef = useRef<HTMLButtonElement>(null);
   const [audioOpen, setAudioOpen] = useState(false);
+  const proMenuRef = useRef<HTMLDivElement>(null);
+  const proButtonRef = useRef<HTMLButtonElement>(null);
+  const [proMenuOpen, setProMenuOpen] = useState(false);
+  const focused = uiDensity === 'focused';
   const lastAudioRequestRef = useRef(0);
   useEffect(() => {
     if (!audioOpenRequest || audioOpenRequest === lastAudioRequestRef.current || cinemaMode) return;
@@ -164,6 +175,29 @@ export const TopBar: React.FC<TopBarProps> = ({
       window.removeEventListener('keydown', closeOnEscape);
     };
   }, [audioOpen]);
+
+  useEffect(() => {
+    if (!proMenuOpen) return;
+    const closeOutside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !proMenuRef.current?.contains(e.target)) setProMenuOpen(false);
+    };
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        setProMenuOpen(false);
+        proButtonRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', closeOutside);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [proMenuOpen]);
+
+  useEffect(() => {
+    if (!focused && proMenuOpen) setProMenuOpen(false);
+  }, [focused, proMenuOpen]);
 
   const demoTrackActive = Boolean(audio.demoTrackTitle);
   const tempoLocked = demoTrackActive;
@@ -215,8 +249,25 @@ export const TopBar: React.FC<TopBarProps> = ({
       ? `Opening blackout · Bar ${openingBar} of ${openingTotalBars ?? 2}`
       : null;
 
+  const anyProActive = rigDrawerOpen || dmxDrawerOpen || Boolean(psnPanelOpen) || showControlOpen || costModalOpen || measureEnabled;
+  const xrHref = `${import.meta.env.BASE_URL}xr-show.html`;
+
+  const helpButton = onToggleHelp ? (
+    <button
+      type="button"
+      className="transport-btn help-btn"
+      data-help-trigger="desk"
+      aria-label="Help and tutorial"
+      aria-expanded={helpOpen}
+      title="Help & interactive workflow guide"
+      onClick={(e) => onToggleHelp(e.currentTarget)}
+    >
+      <CircleHelp aria-hidden="true" /><span className="help-label">Help</span>
+    </button>
+  ) : null;
+
   return (
-    <header ref={fitTransportPopovers} className="stage-transport">
+    <header ref={fitTransportPopovers} className="stage-transport" data-ui-density={uiDensity}>
       <div className="transport-brand">
         <Layers aria-hidden="true" />
         <div>
@@ -225,11 +276,54 @@ export const TopBar: React.FC<TopBarProps> = ({
             <>{fixtureCount} fixtures <i>·</i> {laserCount} lasers <i>·</i> {fps} fps<span className="transport-res-indicator" data-testid="ui-resolution-indicator" title={`UI viewport ${viewportRes.width}×${viewportRes.height} CSS px (${viewportRes.renderWidth}×${viewportRes.renderHeight} physical px @ ${formatDprLabel(viewportRes.dpr)})`}> <i>·</i> {viewportRes.width}×{viewportRes.height}{viewportRes.dpr !== 1 ? ` @${formatDprLabel(viewportRes.dpr)}` : ''}</span></>}</p>
         </div>
       </div>
+      {focused && (
+        <div className="studio-mode-rail" role="group" aria-label="Studio modes" data-testid="studio-mode-rail">
+          <button
+            type="button"
+            className="studio-mode-pill"
+            data-testid="mode-rail-build"
+            aria-pressed={studioMode === 'build'}
+            title="Build stages, trusses, fixtures & custom 3D models"
+            onClick={onDesignStage}
+          >
+            <DraftingCompass aria-hidden="true" />
+            <span>Build</span>
+          </button>
+          <button
+            type="button"
+            className="studio-mode-pill"
+            data-testid="mode-rail-light"
+            aria-pressed={studioMode === 'light'}
+            title="Lighting desk, looks & cues"
+            onClick={() => onSelectLightMode?.()}
+          >
+            <Sparkles aria-hidden="true" />
+            <span>Light</span>
+          </button>
+          <a
+            href={xrHref}
+            className="studio-mode-pill is-vr"
+            data-testid="mode-rail-vr"
+            title="Walk this stage in 360° VR or fullscreen cinema"
+            onClick={(e) => {
+              if (onWalkInVr) {
+                e.preventDefault();
+                onWalkInVr();
+              }
+            }}
+          >
+            <Glasses aria-hidden="true" />
+            <span>Walk in VR</span>
+          </a>
+        </div>
+      )}
       <div className="transport-playback">
         {playButton}
-        <button type="button" className="transport-btn" aria-label="Design stage" title="Design stage" onClick={onDesignStage}>
-          <DraftingCompass /><span className="transport-extra-label">Design stage</span>
-        </button>
+        {!focused && (
+          <button type="button" className="transport-btn" aria-label="Design stage" title="Design stage" onClick={onDesignStage}>
+            <DraftingCompass /><span className="transport-extra-label">Design stage</span>
+          </button>
+        )}
         <button type="button" className="transport-btn" aria-label="Show files" title="Show files" onClick={onShowFiles}>
           <FolderOpen/><span className="transport-extra-label">Files</span>
         </button>
@@ -360,8 +454,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
         <input ref={fileRef} type="file" accept="audio/*" className="hidden" aria-label="Load audio file"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadAudio(f); e.target.value = ''; }} />
-        <button className="transport-btn" aria-label="Auto-LD" title="Auto-LD runs show cues automatically"
-          aria-pressed={autoDirector} onClick={onToggleAutoDirector}><Sparkles /><span>Auto-LD</span></button>
+        {!focused && (
+          <button className="transport-btn" aria-label="Auto-LD" title="Auto-LD runs show cues automatically"
+            aria-pressed={autoDirector} onClick={onToggleAutoDirector}><Sparkles /><span>Auto-LD</span></button>
+        )}
       </div>
       <nav className="transport-tools" aria-label="View and production tools">
         <button type="button" className="transport-btn" aria-label="Undo document edit"
@@ -376,54 +472,218 @@ export const TopBar: React.FC<TopBarProps> = ({
           <ChevronDown />
         </label>
         {linkedViews}
-        <button className="transport-btn" aria-label="Rig builder" aria-expanded={rigDrawerOpen} onClick={onToggleRigDrawer}><Wrench /><span>Rig<span className="tool-name-detail"> builder</span></span></button>
-        <button className="transport-btn" aria-label="DMX monitor" aria-expanded={dmxDrawerOpen} onClick={onToggleDmxDrawer}><Radio /><span>DMX</span></button>
-        {onTogglePsnPanel && <button type="button" className="transport-btn" aria-label="PosiStageNet tracking" aria-expanded={psnPanelOpen}
-          onClick={onTogglePsnPanel}><LocateFixed /><span>PSN</span></button>}
-        {onToggleMeasure && (
-          <button
-            type="button"
-            className="transport-btn"
-            data-testid="topbar-measure-toggle"
-            aria-label="Measure overlay"
-            aria-pressed={measureEnabled}
-            title="Live measurements & safety zones (key M)"
-            onClick={onToggleMeasure}
-          >
-            <Ruler /><span className="tool-name-detail">Measure</span>
-          </button>
-        )}
-        {onOpenPreflight && preflightLabel && (
-          <button
-            type="button"
-            className="transport-btn preflight-status-btn"
-            data-testid="topbar-preflight-badge"
-            data-preflight-status={preflightStatus}
-            aria-label={`Pre-flight status: ${preflightLabel}`}
-            title={`Pre-flight gate: ${preflightLabel} · Hardware calibration deferred: simulated aim may not match real fixture aim.`}
-            onClick={onOpenPreflight}
-          >
-            <ShieldCheck />
-            <span className="preflight-status-dot" aria-hidden="true" />
-            <span className="tool-name-detail">{preflightLabel}</span>
-          </button>
-        )}
-        <button className="transport-btn" aria-label="Gear, cost and crew" aria-expanded={costModalOpen} title={`Gear, inventory & cost · ${oneNightCostLabel}`} onClick={onToggleCostModal}><DollarSign /><span>Gear<span className="tool-name-detail"> &amp; cost</span></span></button>
-        <button className="transport-btn" aria-label="Show control" aria-expanded={showControlOpen} title={`Show control · ${clockMode}`} onClick={onToggleShowControl}><Clock /><span>Sync</span></button>
-        {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
-        <button className="transport-btn" aria-label="Cinema mode" title="Cinema mode (H)" onClick={onToggleCinemaMode}><EyeOff /></button>
-        {onToggleHelp && (
-          <button
-            type="button"
-            className="transport-btn help-btn"
-            data-help-trigger="desk"
-            aria-label="Help and tutorial"
-            aria-expanded={helpOpen}
-            title="Help & interactive workflow guide"
-            onClick={(e) => onToggleHelp(e.currentTarget)}
-          >
-            <CircleHelp aria-hidden="true" /><span className="help-label">Help</span>
-          </button>
+        {focused ? (
+          <>
+            <div ref={proMenuRef} className="pro-tools-wrap">
+              <button
+                ref={proButtonRef}
+                type="button"
+                className={`transport-btn pro-tools-btn${anyProActive ? ' is-pro-active' : ''}`}
+                data-testid="pro-tools-toggle"
+                aria-label="Pro tools and I/O"
+                aria-controls="pro-tools-menu"
+                aria-expanded={proMenuOpen}
+                title="Pro tools & I/O: Rig builder, DMX, PSN, Show control, Gear & cost, Pre-flight, Measure"
+                onClick={() => setProMenuOpen(v => !v)}
+              >
+                <Wrench aria-hidden="true" />
+                <span>Pro<span className="tool-name-detail"> Tools &amp; I/O</span></span>
+                {preflightLabel && (
+                  <span
+                    className="preflight-status-dot"
+                    data-preflight-status={preflightStatus}
+                    aria-hidden="true"
+                  />
+                )}
+                <ChevronDown aria-hidden="true" className="pro-tools-caret" />
+              </button>
+              {proMenuOpen && (
+                <section
+                  id="pro-tools-menu"
+                  role="dialog"
+                  aria-label="Pro tools and I/O"
+                  data-testid="pro-tools-menu"
+                  className="audio-popover pro-tools-popover"
+                >
+                  <div className="pro-tools-header">
+                    <strong>Pro Tools &amp; I/O</strong>
+                    <span>Stage planning &amp; live console bridges</span>
+                  </div>
+                  <div className="pro-tools-section">
+                    <span className="pro-tools-section-label">Stage &amp; Rigging</span>
+                    <div className="pro-tools-grid">
+                      <button
+                        type="button"
+                        className="transport-btn"
+                        aria-label="Design stage"
+                        onClick={() => { setProMenuOpen(false); onDesignStage(); }}
+                      >
+                        <DraftingCompass aria-hidden="true" /><span>Design stage</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="transport-btn"
+                        aria-label="Rig builder"
+                        aria-expanded={rigDrawerOpen}
+                        onClick={() => { setProMenuOpen(false); onToggleRigDrawer(); }}
+                      >
+                        <Wrench aria-hidden="true" /><span>Rig builder</span>
+                      </button>
+                      {onToggleMeasure && (
+                        <button
+                          type="button"
+                          className="transport-btn"
+                          data-testid="topbar-measure-toggle"
+                          aria-label="Measure overlay"
+                          aria-pressed={measureEnabled}
+                          title="Live measurements & safety zones (key M)"
+                          onClick={() => { setProMenuOpen(false); onToggleMeasure(); }}
+                        >
+                          <Ruler aria-hidden="true" /><span>Measure</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="transport-btn"
+                        aria-label="Auto-LD"
+                        aria-pressed={autoDirector}
+                        title="Auto-LD runs show cues automatically"
+                        onClick={onToggleAutoDirector}
+                      >
+                        <Sparkles aria-hidden="true" /><span>Auto-LD {autoDirector ? 'On' : 'Off'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="pro-tools-section">
+                    <span className="pro-tools-section-label">Lighting I/O &amp; Production</span>
+                    <div className="pro-tools-grid">
+                      <button
+                        type="button"
+                        className="transport-btn"
+                        aria-label="DMX monitor"
+                        aria-expanded={dmxDrawerOpen}
+                        onClick={() => { setProMenuOpen(false); onToggleDmxDrawer(); }}
+                      >
+                        <Radio aria-hidden="true" /><span>DMX monitor</span>
+                      </button>
+                      {onTogglePsnPanel && (
+                        <button
+                          type="button"
+                          className="transport-btn"
+                          aria-label="PosiStageNet tracking"
+                          aria-expanded={psnPanelOpen}
+                          onClick={() => { setProMenuOpen(false); onTogglePsnPanel(); }}
+                        >
+                          <LocateFixed aria-hidden="true" /><span>PSN tracking</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="transport-btn"
+                        aria-label="Show control"
+                        aria-expanded={showControlOpen}
+                        title={`Show control · ${clockMode}`}
+                        onClick={() => { setProMenuOpen(false); onToggleShowControl(); }}
+                      >
+                        <Clock aria-hidden="true" /><span>Show control</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="transport-btn"
+                        aria-label="Gear, cost and crew"
+                        aria-expanded={costModalOpen}
+                        title={`Gear, inventory & cost · ${oneNightCostLabel}`}
+                        onClick={() => { setProMenuOpen(false); onToggleCostModal(); }}
+                      >
+                        <DollarSign aria-hidden="true" /><span>Gear &amp; cost</span>
+                      </button>
+                      {onOpenPreflight && preflightLabel && (
+                        <button
+                          type="button"
+                          className="transport-btn preflight-status-btn pro-tools-wide"
+                          data-testid="topbar-preflight-badge"
+                          data-preflight-status={preflightStatus}
+                          aria-label={`Pre-flight status: ${preflightLabel}`}
+                          title={`Pre-flight gate: ${preflightLabel} · Hardware calibration deferred: simulated aim may not match real fixture aim.`}
+                          onClick={() => { setProMenuOpen(false); onOpenPreflight(); }}
+                        >
+                          <ShieldCheck aria-hidden="true" />
+                          <span className="preflight-status-dot" aria-hidden="true" />
+                          <span>Pre-flight · {preflightLabel}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="pro-tools-section">
+                    <span className="pro-tools-section-label">Viewport &amp; Toolbar</span>
+                    <div className="pro-tools-grid">
+                      <button
+                        type="button"
+                        className="transport-btn"
+                        aria-label="Cinema mode"
+                        title="Cinema mode (H)"
+                        onClick={() => { setProMenuOpen(false); onToggleCinemaMode(); }}
+                      >
+                        <EyeOff aria-hidden="true" /><span>Cinema mode</span>
+                      </button>
+                      {onChangeUiDensity && (
+                        <button
+                          type="button"
+                          className="transport-btn"
+                          data-testid="switch-full-toolbar"
+                          onClick={() => { setProMenuOpen(false); onChangeUiDensity('full'); }}
+                        >
+                          <SlidersHorizontal aria-hidden="true" /><span>Full toolbar</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
+            </div>
+            {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
+            {helpButton}
+          </>
+        ) : (
+          <>
+            <button className="transport-btn" aria-label="Rig builder" aria-expanded={rigDrawerOpen} onClick={onToggleRigDrawer}><Wrench /><span>Rig<span className="tool-name-detail"> builder</span></span></button>
+            <button className="transport-btn" aria-label="DMX monitor" aria-expanded={dmxDrawerOpen} onClick={onToggleDmxDrawer}><Radio /><span>DMX</span></button>
+            {onTogglePsnPanel && <button type="button" className="transport-btn" aria-label="PosiStageNet tracking" aria-expanded={psnPanelOpen}
+              onClick={onTogglePsnPanel}><LocateFixed /><span>PSN</span></button>}
+            {onToggleMeasure && (
+              <button
+                type="button"
+                className="transport-btn"
+                data-testid="topbar-measure-toggle"
+                aria-label="Measure overlay"
+                aria-pressed={measureEnabled}
+                title="Live measurements & safety zones (key M)"
+                onClick={onToggleMeasure}
+              >
+                <Ruler /><span className="tool-name-detail">Measure</span>
+              </button>
+            )}
+            {onOpenPreflight && preflightLabel && (
+              <button
+                type="button"
+                className="transport-btn preflight-status-btn"
+                data-testid="topbar-preflight-badge"
+                data-preflight-status={preflightStatus}
+                aria-label={`Pre-flight status: ${preflightLabel}`}
+                title={`Pre-flight gate: ${preflightLabel} · Hardware calibration deferred: simulated aim may not match real fixture aim.`}
+                onClick={onOpenPreflight}
+              >
+                <ShieldCheck />
+                <span className="preflight-status-dot" aria-hidden="true" />
+                <span className="tool-name-detail">{preflightLabel}</span>
+              </button>
+            )}
+            <button className="transport-btn" aria-label="Gear, cost and crew" aria-expanded={costModalOpen} title={`Gear, inventory & cost · ${oneNightCostLabel}`} onClick={onToggleCostModal}><DollarSign /><span>Gear<span className="tool-name-detail"> &amp; cost</span></span></button>
+            <button className="transport-btn" aria-label="Show control" aria-expanded={showControlOpen} title={`Show control · ${clockMode}`} onClick={onToggleShowControl}><Clock /><span>Sync</span></button>
+            {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
+            <button className="transport-btn" aria-label="Cinema mode" title="Cinema mode (H)" onClick={onToggleCinemaMode}><EyeOff /></button>
+            {helpButton}
+          </>
         )}
       </nav>
     </header>

@@ -13,54 +13,45 @@ export interface UpcomingSprintItem {
 
 export const XR_HEADLINER_TEASER = {
   badge: 'LDI HEADLINER · LIVE NOW',
-  pill: 'ONE TAP · NO CONTROLLERS REQUIRED',
-  title: 'Universal WebXR 360° Custom VR Show',
+  pill: 'ONE TAP · QUEST · VISION PRO · PHONE',
+  title: 'Universal WebXR 360° VR Stage Walkthrough',
   summary:
-    'Explore four manual viewpoints in a synchronized 360° lighting and laser simulation with physical DMX output locked off. Install Signal Tower for offline playback in supported browsers.',
+    'Step onto the stage from four viewpoints in a synchronized 360° lighting and laser preview with physical DMX output locked off. Works on Quest, Vision Pro, phones, and OLED display glasses — online or offline.',
 } as const;
 
 export const SHIPPED_SPRINTS: ShippedSprintItem[] = [
-  { id: 'XR2', title: 'HEADLINER LIVE · Universal WebXR One-Tap 360° Custom VR Show', hot: true },
-  { id: 'XR2-PWA', title: 'Offline Installable WebXR Festival Mode · 3s Stalled-Wi-Fi Fallback', hot: true },
-  { id: 'D7', title: 'Bonus Round #1 LIVE · Photometric Lux & Beam-Throw Overlay', hot: true },
-  { id: 'P1–P6', title: '16 DMX Universes · Art-Net 4 / sACN RX · Imported GDTF Playback' },
-  { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
-  { id: 'D4a', title: 'Durable Layers, Classes & Local Visibility/Lock (Show v20)' },
-  { id: 'D5', title: 'NEW · Linked 2D/3D Plan, Top/Front/Side Ortho & Section Clip Views', hot: true },
-  { id: 'A6', title: '3D/2D Rigging Center-of-Gravity & Point Loads CSV' },
-  { id: 'V2', title: 'Portable Digest-Verified Asset Bundles (Offline v2)' },
-  { id: 'E2–E3', title: 'MVR-xchange TCP Review & PosiStageNet Live 3D Stage Tracking' },
-  { id: 'UX', title: '4-Step ? Help Guide · Live UI Resolution · APC40 / VR Preview' },
+  { id: 'V1', title: 'Concert-Grade Demo Show · Smooth Moving-Head Motion & Real-LD Looks', hot: true },
+  { id: 'V2', title: 'Fast 2D→3D Stage & Truss Builder · Direct Drag, Auto-Place & Custom GLB', hot: true },
+  { id: 'XR2', title: 'One-Tap 360° WebXR & Cinema Walkthrough · Offline Festival PWA', hot: true },
+  { id: 'V4', title: 'Focused Build · Light · Walk in VR Studio with Collapsible Pro Tools & I/O', hot: true },
+  { id: 'D5', title: 'Linked 2D/3D Plan, Top/Front/Side Ortho, Section Clip & Lux Overlay' },
+  { id: 'P1–P6', title: 'Pro Tools & I/O · 16-Universe DMX/Art-Net/sACN, MVR/DXF & Rigging CoG' },
+  { id: 'UX', title: '4-Step ? Help Guide · Live UI Resolution · APC40 Performance Desk' },
 ];
 
 export const UPCOMING_SPRINTS: UpcomingSprintItem[] = [
   {
-    id: 'QA',
-    title: 'Deep QA & Cross-Card Hardening · Automated Multi-Tier Safety Verification',
-    status: 'UNDERWAY',
-    tier: 'qa',
+    id: 'V3',
+    title: 'Walk Your Custom Stage in VR · One-Tap Handoff & Headset Look Switcher',
+    status: 'NEXT',
+    tier: 'headliner',
+  },
+  {
+    id: 'V2b',
+    title: '3D Viewport Transform Gizmo & Snap-to-Truss Handles',
+    status: 'PLANNED',
+    tier: 'bonus',
   },
   {
     id: 'D4b',
     title: 'Custom Fields, DXF/MVR Layers & Color Overlays',
-    status: 'IN GATE',
+    status: 'PLANNED',
+    tier: 'bonus',
   },
   {
     id: 'E1',
-    title: 'Bonus Round · Declarative Equipment Packs',
-    status: 'BONUS',
-    tier: 'bonus',
-  },
-  {
-    id: 'A1',
-    title: 'Bonus Round · Pitched LED Walls & 3D Pose Propagation',
-    status: 'BONUS',
-    tier: 'bonus',
-  },
-  {
-    id: 'V4',
-    title: 'Bonus Round · Venue Shell & Occupied Seating Surfaces',
-    status: 'BONUS',
+    title: 'Declarative Equipment & Venue Packs',
+    status: 'PLANNED',
     tier: 'bonus',
   },
 ];
