@@ -1,0 +1,16 @@
+{
+  "id": "./xr-show.html",
+  "start_url": "./xr-show.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#080c16",
+  "theme_color": "#080c16",
+  "name": "StageForge 3D · XR Show",
+  "short_name": "StageForge XR",
+  "description": "Universal WebXR one-tap 360° concert lighting and laser simulation.",
+  "icons": [
+    { "src": "./icons/stageforge-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/stageforge-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icons/stageforge.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

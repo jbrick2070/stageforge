@@ -16,11 +16,12 @@ export const XR_HEADLINER_TEASER = {
   pill: 'ONE TAP · NO CONTROLLERS REQUIRED',
   title: 'Universal WebXR 360° Custom VR Show',
   summary:
-    'Enter a synchronized 360° lighting and laser simulation in WebXR or fullscreen cinema. Four manual viewpoints put you inside the Signal Tower rig with physical DMX output locked off.',
+    'Explore four manual viewpoints in a synchronized 360° lighting and laser simulation with physical DMX output locked off. Install Signal Tower for offline playback in supported browsers.',
 } as const;
 
 export const SHIPPED_SPRINTS: ShippedSprintItem[] = [
   { id: 'XR2', title: 'HEADLINER LIVE · Universal WebXR One-Tap 360° Custom VR Show', hot: true },
+  { id: 'XR2-PWA', title: 'Offline Installable WebXR Festival Mode · 3s Stalled-Wi-Fi Fallback', hot: true },
   { id: 'P1–P6', title: '16 DMX Universes · Art-Net 4 / sACN RX · Imported GDTF Playback' },
   { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
   { id: 'D4a', title: 'Durable Layers, Classes & Local Visibility/Lock (Show v20)' },
@@ -37,12 +38,6 @@ export const UPCOMING_SPRINTS: UpcomingSprintItem[] = [
     title: 'Deep QA & Cross-Card Hardening · Automated Multi-Tier Safety Verification',
     status: 'UNDERWAY',
     tier: 'qa',
-  },
-  {
-    id: 'XR2-PWA',
-    title: 'Offline Installable WebXR Festival Mode',
-    status: 'NEXT UP',
-    tier: 'headliner',
   },
   {
     id: 'D4b',

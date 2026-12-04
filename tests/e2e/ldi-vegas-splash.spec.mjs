@@ -22,8 +22,13 @@ test('First visitor launch displays the LDI engineering sprint board, backdrop a
 
   const shipped = splash.getByRole('region', { name: 'Shipped capabilities live now' });
   const upcoming = splash.getByRole('region', { name: 'Upcoming engineering roadmap' });
-  await expect(upcoming.getByRole('heading')).toHaveText('HEADLINER RUNWAY & POST-XR BONUS ROUNDS');
-  await expect(upcoming).toContainText('BONUS');
+  await expect(upcoming.getByRole('heading')).toHaveText('ENGINEERING GATES & POST-XR BONUS ROUNDS');
+  await expect(shipped.locator('.ldi-card-id').nth(0)).toHaveText('XR2');
+  await expect(shipped.locator('.ldi-card-id').nth(1)).toHaveText('XR2-PWA');
+  await expect(upcoming.locator('.ldi-card-id')).toHaveText(['QA', 'D4b', 'D7', 'E1', 'A1', 'V4']);
+  await expect(upcoming.locator('.ldi-card-status')).toHaveText([
+    'UNDERWAY', 'IN GATE', 'BONUS', 'BONUS', 'BONUS', 'BONUS',
+  ]);
   for (const region of [shipped, upcoming]) {
     const cards = region.getByRole('listitem');
     await expect(cards.first()).toBeVisible();
@@ -101,8 +106,10 @@ test('LDI Vegas splash stays hidden in automated runs, ?probe, and ?view, and fi
   await page.goto('/?ldi');
   const splash = page.getByRole('dialog', { name: 'STAGEFORGE 3D', exact: true });
   await expect(splash).toBeVisible({ timeout: 15_000 });
-  const overflow = await splash.evaluate((el) => el.scrollWidth - el.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
+  await expect.poll(() => splash.evaluate((el) => Math.max(
+    ...[document.documentElement, el, el.querySelector('.ldi-splash-content')]
+      .map((node) => node.scrollWidth - node.clientWidth),
+  ))).toBe(0);
   await page.keyboard.press('Escape');
   await expect(splash).toBeHidden();
 });

@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App, { webXrPageLatchDiagnostics } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { registerStageForgePwa } from './pwa/register';
 import './index.css';
 
 const rootElement = document.getElementById('root')!;
@@ -19,6 +20,7 @@ function appTree() {
 }
 
 root.render(appTree());
+void registerStageForgePwa();
 
 if (new URLSearchParams(window.location.search).has('probe')) {
   window.stageforgeReactProbe = {

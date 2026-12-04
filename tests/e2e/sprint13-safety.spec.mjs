@@ -144,7 +144,7 @@ test('Sprint 10 amendment: failed demo track audio load falls back to built-in s
     await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Server error' });
   });
 
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   const demoTrackBtn = page.getByRole('button', { name: 'Play demo', exact: true });
   await expect(demoTrackBtn).toBeVisible({ timeout: 10_000 });
   await demoTrackBtn.click();

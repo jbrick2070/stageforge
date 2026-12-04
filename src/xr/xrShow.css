@@ -50,6 +50,17 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   color: #8af0ee;
 }
 .xr-description { max-width: 36ch; color: #c8d4e4; line-height: 1.55; }
+.xr-offline-ready {
+  width: fit-content;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid #385e56;
+  border-radius: 5px;
+  background: #132c2a;
+  color: #b3efdc;
+  font-size: 0.75rem;
+  font-weight: 650;
+}
 .xr-device { margin: 26px 0 12px; color: #eef6ff; font-weight: 650; }
 .xr-device small { display: block; margin-top: 4px; color: #bbc8da; font-weight: 400; }
 .xr-notice { color: #ffd6a6; line-height: 1.45; }

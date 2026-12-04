@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { stageForgePwa } from './scripts/xr2-pwa.mjs';
+import { htmlAssetReferences } from './src/pwa/swLogic.ts';
 
 const SHOW_SCHEMAS = ['show-v1.schema.json', 'show-v2.schema.json', 'show-v3.schema.json', 'show-v4.schema.json', 'show-v5.schema.json', 'show-v6.schema.json', 'show-v7.schema.json', 'show-v8.schema.json', 'show-v9.schema.json', 'show-v10.schema.json', 'show-v11.schema.json', 'show-v12.schema.json', 'show-v13.schema.json', 'show-v14.schema.json', 'show-v15.schema.json', 'show-v16.schema.json', 'show-v17.schema.json', 'show-v18.schema.json', 'show-v19.schema.json', 'show-v20.schema.json'] as const;
 const schemaDir = new URL('./src/schemas/', import.meta.url);
@@ -38,7 +40,7 @@ function showSchemas(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), showSchemas()],
+  plugins: [react(), tailwindcss(), showSchemas(), stageForgePwa(htmlAssetReferences)],
   server: {
     port: 5173,
     host: '127.0.0.1',

@@ -2,7 +2,8 @@ import { statSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
-const showUrl = '/xr-show.html?probe';
+// Keep the XR gesture and network-mocking cases independent of the PWA lifecycle spec.
+const showUrl = '/xr-show.html?probe&no-sw';
 const trackBytes = statSync(new URL('../../public/demo/track.mp3', import.meta.url)).size;
 const pollOptions = { timeout: 12_000 };
 

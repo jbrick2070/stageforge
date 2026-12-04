@@ -156,7 +156,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               <section className="ldi-board-col is-next" aria-label="Upcoming engineering roadmap">
                 <h3>
                   <Zap size={14} aria-hidden="true" />
-                  <span>HEADLINER RUNWAY &amp; POST-XR BONUS ROUNDS</span>
+                  <span>ENGINEERING GATES &amp; POST-XR BONUS ROUNDS</span>
                 </h3>
                 <ul>
                   {UPCOMING_SPRINTS.map((item) => {

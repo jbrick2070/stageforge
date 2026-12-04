@@ -304,6 +304,7 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
 
 test('the packaged XR show opens from the splash with no native bridge or file commands', async () => {
   const fileMenuEnabled = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('file-menu').enabled);
+  const runningServiceWorkers = () => app.evaluate(({ session }) => session.defaultSession.serviceWorkers.getAllRunning());
   try {
     await page.goto('stageforge://app/?ldi');
     await page.getByRole('link', { name: 'Launch One-Tap XR Show' }).click();
@@ -311,11 +312,13 @@ test('the packaged XR show opens from the splash with no native bridge or file c
     await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Enter (XR|360° Cinema) Show/ })).toBeEnabled({ timeout: 20_000 });
     expect(await page.evaluate(() => typeof window.stageforgeDesktop)).toBe('undefined');
+    expect(await runningServiceWorkers()).toEqual({});
     expect(await fileMenuEnabled()).toBe(false);
   } finally {
     await page.goto('stageforge://app/');
   }
   await expect(page.getByRole('button', { name: 'Show files', exact: true })).toBeVisible();
+  expect(await runningServiceWorkers()).toEqual({});
   expect(await page.evaluate(() => typeof window.stageforgeDesktop?.dmxControl)).toBe('function');
   expect(await fileMenuEnabled()).toBe(true);
   expectNoProblems();

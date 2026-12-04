@@ -3,6 +3,8 @@ import { StageEngine } from '../engine/StageEngine';
 import { getDemoPosition } from '../data/demoShow';
 import { INITIAL_SHOW_STATE } from '../data/presets';
 import { SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
+import { stageForgePwaStatus } from '../pwa/register';
+import { useLive } from '../state/liveTelemetry';
 import type { AudioMetrics } from '../types/show';
 import { defaultXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
@@ -45,6 +47,7 @@ async function supportsImmersiveVr(): Promise<boolean> {
 }
 
 export function XrShowApp() {
+  const pwaStatus = useLive(stageForgePwaStatus);
   const shell = useRef<HTMLElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const fade = useRef<HTMLDivElement>(null);
@@ -390,6 +393,8 @@ export function XrShowApp() {
         engine = new StageEngine(canvasHost, SIGNAL_TOWER, INITIAL_SHOW_STATE,
           (dt) => audio?.getMetrics(dt) ?? SILENT, undefined, undefined, {
             stage: SIGNAL_TOWER_STAGE,
+            // Use the built-in crowd so every viewpoint works with the offline shell.
+            renderSettings: { detailedHumans: false },
             xrShowLighting: applyXrShowChoreography,
             prefersReducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
             onFrameRendered: () => { markRendered(); onFrame(); },
@@ -417,11 +422,13 @@ export function XrShowApp() {
     }
 
     const probe = Object.freeze({
+      get pwaStatus() { return stageForgePwaStatus.get(); },
       read: () => {
         const xr = engine?.webXrDiagnostics() ?? null;
         const hud = scene?.diagnostics();
         return {
           ready, mode, phase, ...status(),
+          pwaStatus: stageForgePwaStatus.get(),
           sectionIndex: audio?.position.sectionIndex ?? 0,
           viewpoint: hud?.currentViewpoint ?? currentViewpoint?.id ?? null,
           safetyLimiterLocked: engine?.getFullRateStrobePreview() === false,
@@ -474,6 +481,9 @@ export function XrShowApp() {
             <h1 id="xr-title">Signal<br />Tower</h1>
             <p className="xr-description">A synchronized 360° lighting and laser simulation. Choose a viewpoint and experience the arena at your own pace.</p>
             <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>
+            {(pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
+              <p className="xr-offline-ready" role="status">Offline Show Ready</p>
+            )}
             {view.phase === 'ready' && (
               <>
                 <p className="xr-device">
