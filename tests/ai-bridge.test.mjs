@@ -987,11 +987,11 @@ test('Codex review-03 R2 & R4 regressions: AI revert preserves MVR resources and
   interchangeWithSpec.mvr.fixtureSpecs = { [firstFixtureKey]: { spec: customSpec, mode: MODE_NAME } };
   const resources = new Map([[customSpec, customMarker]]);
 
-  // Capture desk snapshot via production helper and verify mvrResources is preserved even if source map is later cleared
+  // Capture the published resource map by identity so history can account for it once.
   const deskWithResources = { ...desk, interchange: interchangeWithSpec, mvrResources: resources };
   const revertSnap = protocol.createAiRevertSnapshot(deskWithResources);
-  resources.clear();
-  assert.ok(revertSnap.mvrResources instanceof Map);
+  deskWithResources.mvrResources = new Map();
+  assert.equal(revertSnap.mvrResources, resources);
   assert.deepEqual(revertSnap.mvrResources.get(customSpec), customMarker);
 
   // Without resources (the old bug), exportMvr substitutes a generic profile instead of bundling customSpec

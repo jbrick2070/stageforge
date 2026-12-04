@@ -84,3 +84,45 @@ export function remapLaserReferences<T extends Partial<ShowState>>(look: T, keys
   }
   return result;
 }
+
+type LaserReferences = {
+  projectors?: ShowState['laser']['projectors'];
+  audioMap?: ShowState['audioMap'];
+};
+
+/** Replay only the reference changes made by a rig edit, preserving subsequent desk edits. */
+export function restoreLaserReferences<T extends Partial<ShowState>>(look: T, from: LaserReferences, to: LaserReferences): T {
+  const restoreEntries = <V>(current: [string, V][], old: [string, V][], next: [string, V][],
+    remap?: (live: V, previous: V, saved: V) => V) => {
+    if (JSON.stringify(current) === JSON.stringify(old)) return new Map(next);
+    const previous = new Map(old);
+    const target = new Map(next);
+    const result = new Map(current);
+    for (const key of new Set([...previous.keys(), ...target.keys()])) {
+      const before = previous.get(key);
+      const after = target.get(key);
+      if (JSON.stringify(before) === JSON.stringify(after)) continue;
+      const live = result.get(key);
+      if (after === undefined) result.delete(key);
+      else if (remap && before !== undefined) {
+        if (live !== undefined) result.set(key, remap(live, before, after));
+      } else result.set(key, after);
+    }
+    return result;
+  };
+
+  let result = look;
+  if ('projectors' in to && look.laser) {
+    const entries = restoreEntries(Object.entries(look.laser.projectors ?? {}),
+      Object.entries(from.projectors ?? {}), Object.entries(to.projectors ?? {}));
+    result = { ...result, laser: { ...look.laser, projectors: entries.size ? Object.fromEntries(entries) : undefined } };
+  }
+  if ('audioMap' in to) {
+    const entries = (map: ShowState['audioMap']) => (map?.mappings ?? []).map(mapping => [mapping.id, mapping] as [string, typeof mapping]);
+    const mappings = [...restoreEntries(entries(look.audioMap), entries(from.audioMap), entries(to.audioMap),
+      (live, previous, saved) => live.target.projectorKey === previous.target.projectorKey
+        ? { ...live, target: { ...live.target, projectorKey: saved.target.projectorKey } } : live).values()];
+    result = { ...result, audioMap: mappings.length || to.audioMap ? { mappings } : undefined };
+  }
+  return result;
+}

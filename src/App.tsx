@@ -68,11 +68,12 @@ import { DEMO_ILDA_PRESETS, generateDemoIlda, ILDA_MAX_BYTES, parseIlda, type De
 import type { IldaRenderMode } from './engine/ildaRenderer';
 import type { MusicRef, ScreenRef, TimelineEvent } from './data/showFile';
 import type { BundleAsset } from './data/showBundle';
-import { laserReferenceTransition, remapLaserReferences } from './data/laserProjectors';
+import { laserReferenceTransition, remapLaserReferences, restoreLaserReferences } from './data/laserProjectors';
 import { identifyStageLayout, isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
 import type { FileAction, ShowExample } from './components/ShowFiles';
 import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
+import { DocumentHistory, documentHistoryShortcut, HistoryAssets } from './data/documentHistory';
 import { useShowTimeline } from './input/useShowTimeline';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
@@ -326,12 +327,34 @@ const INITIAL_DISCRETE_AUDIO = {
   openingBeforeDownbeat: false,
 };
 
+type WallMediaSlot = { kind: 'image' | 'video'; name: string };
+type ShowcaseLookDefaults = { tilt: ShowState['laser']['tilt']; tourText: string };
+
+type AuthoredDocument = {
+  rig: RigConfig;
+  stage?: NativeStage;
+  crowd?: CrowdLayout;
+  interchange?: ShowInterchange;
+  mvrResourceId?: number;
+  wallMedia?: WallMediaSlot & { fileId?: number };
+  mvrReport: MvrReportRecord | null;
+  cues: ShowCue[];
+  timeline?: ShowTimeline;
+  look?: ShowState;
+  screen?: ScreenRef;
+  expectedMusic?: MusicRef;
+  activeCueId?: string | null;
+  showcaseLookDefaults?: ShowcaseLookDefaults;
+  projectors?: ShowState['laser']['projectors'];
+  audioMap?: ShowState['audioMap'];
+};
+
 interface DeskSessionSnapshot {
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResources?: Map<string, Uint8Array>;
+  mvrResources?: ReadonlyMap<string, Uint8Array>;
   cues: ShowCue[];
   activeCueId: string | null;
   cueModified: boolean;
@@ -571,12 +594,25 @@ export const App: React.FC = () => {
   const initialDesign = !viewerMode && savedDesign.status === 'ready' ? savedDesign.record.current : undefined;
   const localDesignMode = useRef<'attached' | 'document' | 'preset'>(initialDesign ? 'attached' : 'preset');
   const [designSaveFailed, setDesignSaveFailed] = useState(false);
-  const stopLiveOutputSyncRef = useRef<(reason: string) => void>(() => {});
   const [initialStage] = useState(() => initialDesign ? initialDesign.stage : structuredClone(SIGNAL_TOWER_STAGE));
   const nativeStage = useRef<NativeStage | undefined>(initialStage);
   const crowdRef = useRef<CrowdLayout | undefined>(initialDesign?.crowd);
   const interchangeRef = useRef<ShowInterchange | undefined>(undefined);
-  const mvrResourcesRef = useRef<Map<string, Uint8Array> | undefined>(undefined);
+  const mvrResourcesRef = useRef<ReadonlyMap<string, Uint8Array> | undefined>(undefined);
+  const exportedLayouts = useRef(new WeakMap<NonNullable<NativeStage['layout']>, NonNullable<NativeStage['layout']>>());
+  const stageWithExportedIds = (stage?: NativeStage) => {
+    const layout = stage?.layout && exportedLayouts.current.get(stage.layout);
+    return stage && layout && layout !== stage.layout ? { ...stage, layout } : stage;
+  };
+  const [documentHistory] = useState(() => new DocumentHistory<AuthoredDocument>());
+  const [, refreshHistoryControls] = useState(0);
+  const [historyMvr] = useState(() => new HistoryAssets<ReadonlyMap<string, Uint8Array>>(resources => {
+    let bytes = 0;
+    for (const data of resources.values()) bytes += data.byteLength;
+    return bytes;
+  }));
+  const [historyMedia] = useState(() => new HistoryAssets<File>(file => file.size));
+  const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
   const [studioStage, setStudioStage] = useState(nativeStage.current);
   const [studioCrowd, setStudioCrowd] = useState<CrowdLayout | undefined>(initialDesign?.crowd);
   const setStageDirect = (stage?: NativeStage) => {
@@ -587,11 +623,10 @@ export const App: React.FC = () => {
     next.ledWall.enabled || isCustomMainWall(stage?.walls.find(wall => wall.id === 'main-led'));
   const installStage = (stage?: NativeStage, nextRig = rigRef.current) => {
     if (!capabilitiesRef.current.edit) return;
+    stage = stageWithExportedIds(stage);
     const prevGeo = JSON.stringify({ walls: nativeStage.current?.walls ?? null, layout: nativeStage.current?.layout ?? null });
     const nextGeo = JSON.stringify({ walls: stage?.walls ?? null, layout: stage?.layout ?? null });
     if (prevGeo !== nextGeo) {
-      stopLiveOutputSyncRef.current('Stage layout changed while live output was active — re-run pre-flight.');
-      setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
       interchangeRef.current = pruneRemovedLayoutInterchange(interchangeRef.current, nextRig, stage, nativeStage.current);
     }
     if (!hasMainWall(nextRig, stage)) stopLiveWallRef.current();
@@ -605,7 +640,7 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     setCrowdDirect(crowd);
   };
-  const installInterchange = (interchange?: ShowInterchange, resources?: Map<string, Uint8Array>) => {
+  const installInterchange = (interchange?: ShowInterchange, resources?: ReadonlyMap<string, Uint8Array>) => {
     interchangeRef.current = interchange;
     mvrResourcesRef.current = resources;
   };
@@ -931,10 +966,16 @@ export const App: React.FC = () => {
     fileName: string;
   } | null>(null);
   const [lastMvrReport, setLastMvrReport] = useState<MvrReportRecord | null>(null);
+  const lastMvrReportRef = useRef(lastMvrReport);
   const [viewingMvrReport, setViewingMvrReport] = useState(false);
   const [cueEditor, setCueEditor] = useState(false);
   const [follow, setFollow] = useState<number | 'held' | null>(null);
-  const [screen, setScreen] = useState<ScreenRef>(NO_SCREEN);
+  const [screen, setScreenState] = useState<ScreenRef>(NO_SCREEN);
+  const screenRef = useRef(screen);
+  const setScreen = (next: ScreenRef) => {
+    screenRef.current = next;
+    setScreenState(next);
+  };
   const [screenPlaying, setScreenPlaying] = useState(false);
   // A live picture on the LED wall: a shared window or a camera. Only this session holds it; a show never does.
   const [liveWall, setLiveWall] = useState<LiveWallSource | null>(null);
@@ -1230,9 +1271,10 @@ export const App: React.FC = () => {
 
   // Synchronous fail-closed barrier (Codex qa-04 R1): detach StageEngine's DMX frame listener and initiate
   // emergency blackout/shutdown BEFORE any document/rig/stage/MVR/ILDA/cue/ack mutation touches StageEngine.
+  // Saving a take keeps APC40 connected for operator blackout during replay when physical output is inactive.
   const stopLiveOutputBeforeStructuralChange = useCallback(
-    (reason: string) => {
-      fenceApc();
+    (reason: string, takeOnly = false) => {
+      if (!takeOnly || liveDmxRef.current.hasOutputActivity()) fenceApc();
       const dmx = liveDmxRef.current;
       if (dmx.isLive || dmx.busy) {
         setLiveSafetyViolation(reason);
@@ -1245,7 +1287,6 @@ export const App: React.FC = () => {
     },
     [clearAllBumps, fenceApc],
   );
-  stopLiveOutputSyncRef.current = stopLiveOutputBeforeStructuralChange;
 
   // Memoize heavy static rigging/power reports on rig + stage layout only so console faders never recompute them.
   const preflightLoads = useMemo(() => evaluateRigLoads(rig, studioStage, { applyD8Derate: true }), [rig, studioStage]);
@@ -1554,8 +1595,8 @@ export const App: React.FC = () => {
     assets.current.set(key, asset);
     if (previous?.url) {
       // Keep the main LED wall on the replacement file instead of a soon-revoked URL.
-      if (kind !== 'file' && screen.kind === kind && screen.name === file.name)
-        setShowState(s => s.led.customMediaUrl === previous.url ? { ...s, led: { ...s.led, customMediaUrl: url! } } : s);
+      if (kind !== 'file' && screenRef.current.kind === kind && screenRef.current.name === file.name)
+        editDeskLook(s => s.led.customMediaUrl === previous.url ? { ...s, led: { ...s.led, customMediaUrl: url! } } : s);
       releaseUrl(previous.url);
     }
     setLinkedVersion(v => v + 1);
@@ -2157,8 +2198,7 @@ export const App: React.FC = () => {
       autoDirRef.current = false;
       setShowState(s => (s.autoDirector ? { ...s, autoDirector: false } : s));
     }
-    // Call timeline.stop() unconditionally (not gated on React `mode` state which can lag a render; QA M4).
-    timelineRef.current.stop();
+    stopTakeTransport();
     replaying.current = false;
     wallClock.set(timelineRef.current.playhead(), false);
     audioEngineRef.current?.stopAll();
@@ -2179,7 +2219,7 @@ export const App: React.FC = () => {
       setFollow(null);
       clearAllBumps();
       // Unconditionally clear chase/replay state & freeze wallClock when switching modes (H3).
-      if (timeline.mode === 'playing') {
+      if (timeline.isPlaying()) {
         timeline.stop();
       }
       timeline.resetChase();
@@ -2299,8 +2339,15 @@ export const App: React.FC = () => {
     onChaseStop: chaseTransportHandlers.onChaseStop,
     onUpdateTakeMeta: (meta) => {
       if (!capabilitiesRef.current.edit) return;
-      takeMetaExplicitRef.current = true;
-      timeline.setMetadata(meta);
+      const update = () => {
+        takeMetaExplicitRef.current = true;
+        timeline.setMetadata(meta);
+      };
+      const take = timeline.read();
+      if (timeline.isRecording() || !take) update();
+      else if (take.frameRate !== meta.frameRate || take.timecodeOffsetMs !== meta.timecodeOffsetMs) {
+        applyDocumentEdit('Take timecode changed', update, { takeOnly: true });
+      }
     },
     onToast: showToast,
   }, capabilities.showControl, aiBridgeSuspendOutbound);
@@ -2608,6 +2655,11 @@ export const App: React.FC = () => {
         return { mode: tl.mode, timeMs: tl.playhead(), durationMs };
       },
       dmxLive: () => liveDmxRef.current.isLive,
+      dmxArmed: () => liveDmxRef.current.armed,
+      authoredDocument: () => structuredClone({
+        stage: nativeStage.current, cues: cuesRef.current, timeline: timelineRef.current.read(),
+        interchange: interchangeRef.current,
+      }),
       showControlActive: () => {
         const sc = showControlRef.current;
         return (
@@ -2706,6 +2758,11 @@ export const App: React.FC = () => {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping(e.target) || document.querySelector('dialog[open],[aria-modal=true]')) return;
+      const historyAction = documentHistoryShortcut(e);
+      if (historyAction && historyActionRef.current(historyAction)) {
+        e.preventDefault();
+        return;
+      }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('select,[role=listbox],[role=combobox]')) return;
@@ -3373,21 +3430,12 @@ export const App: React.FC = () => {
 
   const handleSaveCue = (cueId: string) => {
     if (!capabilitiesRef.current.edit) return;
-    stopLiveOutputBeforeStructuralChange('Cue list changed while live output was active — re-run pre-flight.');
-    previewRig();
-    setCues((prev) =>
-      prev.map((c) =>
-        c.id === cueId
-          ? {
-              ...c,
-              tag: 'USER',
-              accent: showState.primaryColor,
-              state: structuredClone(showState),
-              screen: cueScreen(),
-            }
-          : c
-      )
-    );
+    applyDocumentEdit('Cue list changed', () => {
+      previewRig();
+      installCues(cuesRef.current.map(c => c.id === cueId ? {
+        ...c, tag: 'USER', accent: showState.primaryColor, state: structuredClone(showState), screen: cueScreen(),
+      } : c));
+    });
     setActiveCueId(cueId);
     setCueModified(false);
     if (cueId !== activeCueId) setFollow(null);
@@ -3468,6 +3516,185 @@ export const App: React.FC = () => {
     editDeskLook(s => manualDirectorLook(s, opening));
   };
   takeDeskRef.current = takeDesk;
+  const installCues = (next: ShowCue[]) => {
+    cuesRef.current = next;
+    setCues(next);
+  };
+  const readAuthoredDocument = (media?: WallMediaSlot, replaceLook = false, resetShowcaseLook = false): AuthoredDocument => ({
+    rig: rigRef.current,
+    stage: stageWithExportedIds(nativeStage.current),
+    crowd: crowdRef.current,
+    interchange: interchangeRef.current,
+    mvrResourceId: historyMvr.track(mvrResourcesRef.current),
+    wallMedia: media && {
+      ...media,
+      fileId: historyMedia.track(assets.current.get(media.kind + ':' + media.name)?.file),
+    },
+    mvrReport: lastMvrReportRef.current,
+    cues: cuesRef.current,
+    timeline: timelineRef.current.read(),
+    ...(resetShowcaseLook ? { showcaseLookDefaults: {
+      tilt: showStateRef.current.laser.tilt,
+      tourText: showStateRef.current.led.tourText,
+    } } : {}),
+    ...(replaceLook ? {
+      look: { ...showStateRef.current, led: { ...stripLegacyLiveWall(showStateRef.current).led, customMediaUrl: null } },
+      screen: screenRef.current,
+      expectedMusic: expectedMusic.current,
+      activeCueId: activeCueIdRef.current,
+    } : {
+      projectors: showStateRef.current.laser.projectors,
+      audioMap: showStateRef.current.audioMap,
+    }),
+  });
+  const updateHistoryControls = () => {
+    const retainedMvr = new Set([historyMvr.track(mvrResourcesRef.current)]);
+    const retainedMedia = new Set<number | undefined>();
+    documentHistory.forEachState(state => {
+      retainedMvr.add(state.mvrResourceId);
+      retainedMedia.add(state.wallMedia?.fileId);
+    });
+    historyMvr.retain(retainedMvr);
+    historyMedia.retain(retainedMedia);
+    refreshHistoryControls(count => count + 1);
+  };
+  const applyDocumentEdit = (
+    reason: string, apply: () => void,
+    { mode = 'edit', wallMedia, replaceLook, resetShowcaseLook, gesture, takeOnly }: {
+      mode?: 'edit' | 'switch' | 'restore'; wallMedia?: WallMediaSlot; replaceLook?: boolean; gesture?: symbol;
+      resetShowcaseLook?: boolean; takeOnly?: boolean;
+    } = {},
+  ) => {
+    if (!capabilitiesRef.current.edit) return;
+    const before = mode === 'edit' ? readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook) : undefined;
+    stopLiveOutputBeforeStructuralChange(`${reason} — re-run pre-flight.`, takeOnly);
+    setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
+    apply();
+    if (mode === 'switch') documentHistory.clear();
+    if (before) {
+      documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), state => {
+        const entries = new Map<string, number>();
+        if (state.mvrResourceId !== undefined) entries.set('mvr:' + state.mvrResourceId, historyMvr.bytes(state.mvrResourceId));
+        const fileId = state.wallMedia?.fileId;
+        if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
+        return entries;
+      }, gesture);
+    }
+    if (mode !== 'restore') updateHistoryControls();
+  };
+  const restoreWallMedia = ({ kind, name, fileId }: NonNullable<AuthoredDocument['wallMedia']>, fromId?: number) => {
+    const key = kind + ':' + name;
+    const current = assets.current.get(key);
+    // An unrelated upload may have replaced this name since the history entry.
+    if (current?.file !== historyMedia.get(fromId)) return;
+    const file = historyMedia.get(fileId);
+    if (file) {
+      registerAsset(kind, file);
+      return;
+    }
+    const referenced = referencedFiles({ music: expectedMusic.current, screen: screenRef.current },
+      cuesRef.current, timelineRef.current.read(), nativeStage.current);
+    if (referenced.has(key) || !current) return;
+    assets.current.delete(key);
+    if (current.url) releaseUrl(current.url);
+    setLinkedVersion(v => v + 1);
+  };
+  const remapRigInhibits = useCallback((keys?: ReadonlyMap<string, string>) => {
+    if (!keys) return;
+    setPreflightAcks(prev => ({
+      ...prev,
+      inhibitedLasers: Object.fromEntries(Object.entries(prev.inhibitedLasers).flatMap(([key, revision]) => {
+        const retained = keys.get(key);
+        return retained ? [[retained, revision]] : [];
+      })),
+    }));
+  }, []);
+  const stepDocumentHistory = (direction: 'undo' | 'redo') => {
+    if (!capabilitiesRef.current.edit || designerOpenRef.current || timelineRef.current.isRecording() ||
+        document.querySelector('dialog[open],[aria-modal=true]')) return false;
+    const stepped = documentHistory.step(direction, (change, from) => applyDocumentEdit(
+      direction === 'undo' ? 'Document edit undone' : 'Document edit redone', () => {
+        const designChanged = 'rig' in change || 'stage' in change || 'crowd' in change;
+        if (change.rig) {
+          remapRigInhibits(laserReferenceTransition(rigRef.current, change.rig));
+          rigRef.current = change.rig;
+          setRig(change.rig);
+          apcResetRig.current(false, false);
+        }
+        if ('stage' in change) setStageDirect(change.stage);
+        if ('crowd' in change) setCrowdDirect(change.crowd);
+        if ('interchange' in change) interchangeRef.current = change.interchange;
+        if ('mvrResourceId' in change) {
+          mvrResourcesRef.current = historyMvr.get(change.mvrResourceId);
+        }
+        if ('mvrReport' in change) installMvrReport(change.mvrReport ?? null);
+        if (change.cues) {
+          installCues(change.cues);
+          if (!change.cues.some(cue => cue.id === activeCueIdRef.current)) {
+            activeCueIdRef.current = null;
+            setActiveCueId(null);
+            setCueModified(false);
+          }
+          setFollow(null);
+        }
+        if ('timeline' in change) {
+          timelineRef.current.replace(change.timeline);
+          takeMetaExplicitRef.current = change.timeline?.frameRate !== undefined || change.timeline?.timecodeOffsetMs !== undefined;
+          showControlRef.current.syncFromShowTimeline(change.timeline);
+        }
+        if (change.wallMedia) restoreWallMedia(change.wallMedia, from.wallMedia?.fileId);
+        if (change.expectedMusic) {
+          audioEngineRef.current?.stopAll();
+          expectedMusic.current = change.expectedMusic;
+        }
+        if (change.screen) setScreen(change.screen);
+        if (change.look || change.screen) {
+          stopLiveWallRef.current();
+          const look = wallLook(change.look ?? showStateRef.current, screenRef.current);
+          editDeskLook(() => look);
+          replayLook.current = look;
+          autoDirRef.current = look.autoDirector;
+          engineRef.current?.releaseDirector(false);
+          audioEngineRef.current?.setBpm(look.bpm);
+        }
+        if ('activeCueId' in change) {
+          activeCueIdRef.current = change.activeCueId ?? null;
+          setActiveCueId(activeCueIdRef.current);
+        }
+        if (change.look || change.screen || 'activeCueId' in change) {
+          setCueModified(differsFromCue(showStateRef.current,
+            cuesRef.current.find(cue => cue.id === activeCueIdRef.current), screenRef.current));
+        }
+        if ('projectors' in change || 'audioMap' in change) {
+          const restoreReferences = <T extends Partial<ShowState>>(look: T) => restoreLaserReferences(look, from, change);
+          showStateRef.current = restoreReferences(showStateRef.current);
+          setShowStateRaw(restoreReferences);
+          replayLook.current = restoreReferences(replayLook.current);
+        }
+        if (change.showcaseLookDefaults) applyShowcaseLookDefaults(change.showcaseLookDefaults);
+        if (!hasMainWall(rigRef.current, nativeStage.current)) stopLiveWallRef.current();
+        if ('timeline' in change) {
+          const lastWallMs = nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0;
+          wallClock.set(0, false, Math.max(change.timeline?.durationMs ?? 0, lastWallMs));
+        } else if ('stage' in change) wallClock.refresh();
+        if (designChanged) {
+          if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
+          previewRig();
+        }
+      }, { mode: 'restore' },
+    ));
+    if (stepped) {
+      aiBridgeRef.current?.notifyDocumentChanged();
+      updateHistoryControls();
+    }
+    return stepped;
+  };
+  historyActionRef.current = stepDocumentHistory;
+  const installMvrReport = (report: MvrReportRecord | null) => {
+    lastMvrReportRef.current = report;
+    setLastMvrReport(report);
+  };
+
   const applyRig = useCallback((
     next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit', retainUnits = mode === 'edit',
   ) => {
@@ -3478,16 +3705,9 @@ export const App: React.FC = () => {
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
     if (replacing) advanceArtNetDocument();
     cancelDemoTrackLoad();
-    stopLiveOutputBeforeStructuralChange('Rig or patch changed while live output was active — re-run pre-flight.');
     if (mode !== 'document' && mode !== 'transient') {
       const keys = retainUnits ? laserReferenceTransition(rigRef.current, next) : new Map<string, string>();
-      setPreflightAcks(prev => ({
-        ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {},
-        inhibitedLasers: keys ? Object.fromEntries(Object.entries(prev.inhibitedLasers).flatMap(([key, revision]) => {
-          const retained = keys.get(key);
-          return retained ? [[retained, revision]] : [];
-        })) : prev.inhibitedLasers,
-      }));
+      remapRigInhibits(keys);
       if (keys) {
         const remap = <T extends Partial<ShowState>>(look: T) => remapLaserReferences(look, keys);
         showStateRef.current = remap(showStateRef.current);
@@ -3497,8 +3717,7 @@ export const App: React.FC = () => {
           const state = remap(cue.state);
           return state === cue.state ? cue : { ...cue, state };
         });
-        cuesRef.current = remapCues(cuesRef.current);
-        setCues(remapCues);
+        installCues(remapCues(cuesRef.current));
         timelineRef.current.remapLooks(remap);
       }
     }
@@ -3515,7 +3734,7 @@ export const App: React.FC = () => {
     }
     rigRef.current = next;
     setRig(next);
-  }, [flushDesign, queueDesign, cancelDemoTrackLoad, stopLiveOutputBeforeStructuralChange, advanceArtNetDocument]);
+  }, [flushDesign, queueDesign, cancelDemoTrackLoad, advanceArtNetDocument, remapRigInhibits]);
 
   // Always-fresh ref mirror for snapshot fields so async viewer entry never captures stale render-closure state (H1).
   const deskLiveStateRef = useRef({
@@ -3548,7 +3767,7 @@ export const App: React.FC = () => {
       stage: nativeStage.current ? structuredClone(nativeStage.current) : undefined,
       crowd: crowdRef.current ? structuredClone(crowdRef.current) : undefined,
       interchange: interchangeRef.current ? structuredClone(interchangeRef.current) : undefined,
-      mvrResources: mvrResourcesRef.current ? new Map(mvrResourcesRef.current) : undefined,
+      mvrResources: mvrResourcesRef.current,
       cues: structuredClone(cuesRef.current),
       activeCueId: activeCueIdRef.current,
       cueModified: liveDesk.cueModified,
@@ -3611,7 +3830,7 @@ export const App: React.FC = () => {
     setIldaClip(snap.ildaClip);
     setIldaMode(snap.ildaMode);
     setIldaFps(snap.ildaFps);
-    setLastMvrReport(snap.lastMvrReport);
+    installMvrReport(snap.lastMvrReport);
     setCinemaMode(snap.cinemaMode);
     audioEngineRef.current?.setBpm(snap.showState.bpm);
     audioEngineRef.current?.setVolume(snap.volume);
@@ -3760,8 +3979,8 @@ export const App: React.FC = () => {
       setAvailableDemoTrack(null);
       // Flush any pending legitimate desk edit before viewer disables autosave.
       flushDesign();
-      const deskTimeline = timelineRef.current.snapshot();
-      timelineRef.current.stop();
+      stopTakeTransport();
+      const deskTimeline = timelineRef.current.read();
       audioEngineRef.current?.stopAll();
       beatGridAbortRef.current?.abort();
       beatGridAbortRef.current = null;
@@ -3894,17 +4113,23 @@ export const App: React.FC = () => {
   const updatePresetCues = (current: RigConfig, next: RigConfig) => {
     if (JSON.stringify(cuesRef.current) !== JSON.stringify(presetCues(current))) return;
     const nextCues = presetCues(next);
-    cuesRef.current = nextCues;
-    setCues(nextCues);
+    installCues(nextCues);
   };
 
-  const clearShowcaseLookDefaults = () => {
-    editDeskLook(state => ({
+  const applyShowcaseLookDefaults = ({ tilt, tourText }: ShowcaseLookDefaults) => {
+    const update = (state: ShowState): ShowState => ({
       ...state,
-      laser: { ...state.laser, tilt: INITIAL_SHOW_STATE.laser.tilt },
-      led: { ...state.led, tourText: INITIAL_SHOW_STATE.led.tourText },
-    }));
+      laser: { ...state.laser, tilt },
+      led: { ...state.led, tourText },
+    });
+    editDeskLook(update);
+    replayLook.current = update(replayLook.current);
+    engineRef.current?.setShowState(showStateRef.current);
   };
+  const clearShowcaseLookDefaults = () => applyShowcaseLookDefaults({
+    tilt: INITIAL_SHOW_STATE.laser.tilt,
+    tourText: INITIAL_SHOW_STATE.led.tourText,
+  });
 
   const openDocument = (rawJson: string, bundledMedia: BundleAsset[] = []) => {
     if (!capabilitiesRef.current.edit) return;
@@ -3916,23 +4141,26 @@ export const App: React.FC = () => {
     try { object = JSON.parse(json); } catch { throw new Error('Choose a valid StageForge JSON file.'); }
     if (!object || typeof object !== 'object' || !('format' in object)) {
       const next = normalizeDesign(parseRigJson(json));
-      cancelDemoLoads();
-      stopLiveWallRef.current();
-      stopLiveOutputBeforeStructuralChange('Opened a new rig while live output was active — re-run pre-flight.');
-      setPendingMvr(null);
-      aiBridgeRef.current?.notifyDocumentChanged();
-      installStage();
-      installCrowd();
-      installInterchange();
-      wallClock.set(0, false);
-      timeline.stop();
-      timeline.syncWallDuration(0, false, true);
       const current = rigRef.current;
-      if (isSignalTower(current) && !isSignalTower(next)) {
-        updatePresetCues(current, next);
-        clearShowcaseLookDefaults();
-      }
-      applyRig(next, true, 'replace'); previewRig(); showToast(`Opened ${next.name}.`); return;
+      const resetShowcaseLook = isSignalTower(current) && !isSignalTower(next);
+      applyDocumentEdit('Imported a rig', () => {
+        cancelDemoLoads();
+        stopLiveWallRef.current();
+        setPendingMvr(null);
+        installMvrReport(null);
+        aiBridgeRef.current?.notifyDocumentChanged();
+        installStage();
+        installCrowd();
+        installInterchange();
+        wallClock.set(0, false);
+        timeline.stop();
+        timeline.syncWallDuration(0, false, true);
+        if (resetShowcaseLook) updatePresetCues(current, next);
+        applyRig(next, true, 'replace');
+        if (resetShowcaseLook) clearShowcaseLookDefaults();
+        previewRig(); showToast(`Opened ${next.name}.`);
+      }, { resetShowcaseLook });
+      return;
     }
     // Parse and normalize everything fallible before mutating any live desk state or assets.
     const file = parseShowFile(json);
@@ -3940,45 +4168,47 @@ export const App: React.FC = () => {
     const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
     const wall = file.media?.screen ?? NO_SCREEN;
 
-    cancelDemoLoads();
-    stopLiveWallRef.current();
-    stopLiveOutputBeforeStructuralChange('Opened a show file while live output was active — re-run pre-flight.');
-    setPendingMvr(null);
-    aiBridgeRef.current?.notifyDocumentChanged();
-    pruneAssets(referenced);
-    for (const { kind, file: medium } of bundledMedia) registerAsset(kind, medium);
-    const look = wallLook(file.look, wall);
-    timeline.replace(file.timeline, {
-      look: file.look, cueId: file.activeCueId, camera: file.controls?.camera ?? 'foh',
-      volume: file.controls?.volume ?? 0.72, bump: EMPTY_BUMP,
-      screen: wall, music: file.media?.music ?? NO_MUSIC,
-    });
-    installStage(file.stage);
-    installCrowd(file.crowd);
-    installInterchange(file.interchange);
-    takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
-    showControl.syncFromShowTimeline(file.timeline);
-    beatGridAbortRef.current?.abort();
-    setBeatGridStatus({ state: 'idle' });
-    wallClock.set(0, false);
-    setFollow(null); directorArmed.current = false;
-    audioEngineRef.current?.stopAll();
-    live.audio.set(EMPTY_AUDIO);
-    setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
-    clearAllBumps();
-    expectedMusic.current = file.media?.music ?? NO_MUSIC;
-    applyRig(nextRig, false, 'document');
-    setCues(file.cues); setActiveCueId(file.activeCueId);
-    setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
-    setShowState(look); autoDirRef.current = look.autoDirector;
-    setScreen(wall); setCaptureVideoPosition(false); setVolume(file.controls?.volume ?? 0.72); setActiveCamera(file.controls?.camera ?? 'foh');
-    audioEngineRef.current?.setBpm(look.bpm); audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
-    engineRef.current?.releaseDirector(false); engineRef.current?.setShowState(look); previewRig();
-    if (wall.kind === 'video') engineRef.current?.restoreScreenTransport(wall.playing, wall.offsetSeconds);
-    engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
-    const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
-    const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
-    showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.`);
+    applyDocumentEdit('Opened a show file', () => {
+      cancelDemoLoads();
+      stopLiveWallRef.current();
+      setPendingMvr(null);
+      installMvrReport(null);
+      aiBridgeRef.current?.notifyDocumentChanged();
+      pruneAssets(referenced);
+      for (const { kind, file: medium } of bundledMedia) registerAsset(kind, medium);
+      const look = wallLook(file.look, wall);
+      timeline.replace(file.timeline, {
+        look: file.look, cueId: file.activeCueId, camera: file.controls?.camera ?? 'foh',
+        volume: file.controls?.volume ?? 0.72, bump: EMPTY_BUMP,
+        screen: wall, music: file.media?.music ?? NO_MUSIC,
+      });
+      installStage(file.stage);
+      installCrowd(file.crowd);
+      installInterchange(file.interchange);
+      takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
+      showControl.syncFromShowTimeline(file.timeline);
+      beatGridAbortRef.current?.abort();
+      setBeatGridStatus({ state: 'idle' });
+      wallClock.set(0, false);
+      setFollow(null); directorArmed.current = false;
+      audioEngineRef.current?.stopAll();
+      live.audio.set(EMPTY_AUDIO);
+      setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
+      clearAllBumps();
+      expectedMusic.current = file.media?.music ?? NO_MUSIC;
+      applyRig(nextRig, false, 'document');
+      installCues(file.cues); setActiveCueId(file.activeCueId);
+      setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
+      setShowState(look); autoDirRef.current = look.autoDirector;
+      setScreen(wall); setCaptureVideoPosition(false); setVolume(file.controls?.volume ?? 0.72); setActiveCamera(file.controls?.camera ?? 'foh');
+      audioEngineRef.current?.setBpm(look.bpm); audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
+      engineRef.current?.releaseDirector(false); engineRef.current?.setShowState(look); previewRig();
+      if (wall.kind === 'video') engineRef.current?.restoreScreenTransport(wall.playing, wall.offsetSeconds);
+      engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
+      const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
+      const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
+      showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.`);
+    }, { mode: 'switch' });
   };
   const openBundleBytes = async (bytes: Uint8Array, request?: number) => {
     if (!capabilitiesRef.current.edit) return;
@@ -4055,24 +4285,25 @@ export const App: React.FC = () => {
       return;
     }
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    cancelDemoLoads();
-    stopLiveOutputBeforeStructuralChange('Imported an MVR scene while live output was active — re-run pre-flight.');
-    setPendingMvr(null);
-    aiBridgeRef.current?.notifyDocumentChanged();
     const { rig: next, stage, interchange, resources, report } = pending.result;
-    installStage(stage);
-    installCrowd();
-    installInterchange(interchange, resources);
-    wallClock.set(0, false);
-    timeline.stop();
-    const lastWallMs = stage?.screenEvents.at(-1)?.atMs ?? 0;
-    timeline.syncWallDuration(lastWallMs, (stage?.screenEvents.length ?? 0) > 0, true);
-    applyRig(pending.normalized, true, 'replace'); previewRig();
-    setLastMvrReport({
-      fileName: pending.fileName,
-      rigName: next.name,
-      report,
-      importedAt: new Date().toISOString(),
+    applyDocumentEdit('Imported an MVR scene', () => {
+      cancelDemoLoads();
+      setPendingMvr(null);
+      aiBridgeRef.current?.notifyDocumentChanged();
+      installStage(stage);
+      installCrowd();
+      installInterchange(interchange, resources);
+      wallClock.set(0, false);
+      timeline.stop();
+      const lastWallMs = stage?.screenEvents.at(-1)?.atMs ?? 0;
+      timeline.syncWallDuration(lastWallMs, (stage?.screenEvents.length ?? 0) > 0, true);
+      applyRig(pending.normalized, true, 'replace'); previewRig();
+      installMvrReport({
+        fileName: pending.fileName,
+        rigName: next.name,
+        report,
+        importedAt: new Date().toISOString(),
+      });
     });
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     // Keep the toast readable: a hostile or huge file can produce long names and many notes.
@@ -4137,7 +4368,7 @@ export const App: React.FC = () => {
     if (action === 'show' || action === 'bundle') {
       const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
       const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
-        { music: readMusic(), screen: readScreen() }, nativeStage.current, interchangeRef.current, crowdRef.current);
+        { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current);
       if (action === 'bundle') {
         const { createShowBundle } = await import('./data/showBundle');
         downloadStageFile(rig.name, 'stageforge.zip', await createShowBundle(file, assets.current));
@@ -4151,16 +4382,16 @@ export const App: React.FC = () => {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
       if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
       const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
-      const stage = identifyStageLayout(nativeStage.current, rig, prev?.mvr?.uuids);
+      const stage = identifyStageLayout(stageWithExportedIds(nativeStage.current), rig, prev?.mvr?.uuids);
       const exported = exportMvrDocument(rig, stage, version, prev, mvrResourcesRef.current);
-      if (stage !== nativeStage.current) {
-        installStage(stage, rig);
-        if (localDesignMode.current === 'attached') queueDesign(rig);
-      }
       // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
-      interchangeRef.current = prev?.mvr?.passthrough
+      const nextInterchange = prev?.mvr?.passthrough
         ? { mvr: { ...exported.interchange.mvr, passthrough: prev.mvr.passthrough } }
         : exported.interchange;
+      // Reuse exported IDs on later saves without replacing the live, pre-flighted layout.
+      const liveLayout = nativeStage.current?.layout;
+      if (liveLayout && stage?.layout) exportedLayouts.current.set(liveLayout, stage.layout);
+      interchangeRef.current = nextInterchange;
       downloadStageFile(rig.name, 'mvr', new Blob([exported.bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
       if (exported.notes.length) showToast(`Exported MVR · ${exported.notes.join(' ')}`);
     } else if (action === 'dxf') {
@@ -4739,10 +4970,16 @@ export const App: React.FC = () => {
     timeline.seek(clamped);
     wallClock.set(clamped, keepPlaying, endMs);
   };
+  const stopTakeTransport = () => {
+    const take = timelineRef.current;
+    if (take.isRecording() && capabilitiesRef.current.edit) {
+      applyDocumentEdit('Take recorded', () => take.stop(), { takeOnly: true });
+    } else take.stop();
+  };
   const stopTake = () => {
     if (timeline.mode !== 'idle') cancelDemoLoads();
     cancelCuePreview(false);
-    timeline.stop();
+    stopTakeTransport();
     replaying.current = false;
     wallClock.set(timeline.playhead(), false);
   };
@@ -4784,61 +5021,63 @@ export const App: React.FC = () => {
     if (candidate.kind === 'propose_show' && candidate.show) {
       const file = candidate.show;
       const nextRig = normalizeDesign(file.rig);
-      stopLiveWallRef.current();
-      cancelDemoLoads();
-      const wall = file.media?.screen ?? NO_SCREEN;
-      // Preserve existing asset blob URLs so Revert AI changes can restore media intact.
-      const look = wallLook(file.look, wall);
-      timelineRef.current.replace(file.timeline, {
-        look: file.look,
-        cueId: file.activeCueId,
-        camera: file.controls?.camera ?? 'foh',
-        volume: file.controls?.volume ?? 0.72,
-        bump: EMPTY_BUMP,
-        screen: wall,
-        music: file.media?.music ?? NO_MUSIC,
-      });
-      installStage(file.stage);
-      installCrowd(file.crowd);
-      installInterchange(file.interchange);
-      takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
-      showControlRef.current.syncFromShowTimeline(file.timeline);
-      wallClock.set(0, false);
-      setFollow(null);
-      followInitiatedByAiRef.current = false;
-      directorArmed.current = false;
-      replaying.current = false;
-      audioEngineRef.current?.stopAll();
-      clearAllBumps();
-      expectedMusic.current = file.media?.music ?? NO_MUSIC;
-      applyRig(nextRig, false, 'transient');
-      cuesRef.current = file.cues;
-      activeCueIdRef.current = file.activeCueId;
-      setCues(file.cues);
-      setActiveCueId(file.activeCueId);
-      setCueModified(differsFromCue(look, file.cues.find((c) => c.id === file.activeCueId), wall));
-      setShowState(look);
-      autoDirRef.current = look.autoDirector;
-      setScreen(wall);
-      setVolume(file.controls?.volume ?? 0.72);
-      setActiveCamera(file.controls?.camera ?? 'foh');
-      audioEngineRef.current?.setBpm(look.bpm);
-      audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
-      engineRef.current?.releaseDirector(false);
-      engineRef.current?.setShowState(look);
-      engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
-      previewRig();
-      aiDeskRefs.current = {
-        ...aiDeskRefs.current,
-        rig: nextRig,
-        studioStage: file.stage,
-        cues: file.cues,
-        showState: look,
-        activeCueId: file.activeCueId,
-        activeCamera: file.controls?.camera ?? 'foh',
-        volume: file.controls?.volume ?? 0.72,
-      };
-      advanceArtNetDocument();
+      applyDocumentEdit('Applied an AI show', () => {
+        stopLiveWallRef.current();
+        cancelDemoLoads();
+        const wall = file.media?.screen ?? NO_SCREEN;
+        // Preserve existing asset blob URLs so Revert AI changes can restore media intact.
+        const look = wallLook(file.look, wall);
+        timelineRef.current.replace(file.timeline, {
+          look: file.look,
+          cueId: file.activeCueId,
+          camera: file.controls?.camera ?? 'foh',
+          volume: file.controls?.volume ?? 0.72,
+          bump: EMPTY_BUMP,
+          screen: wall,
+          music: file.media?.music ?? NO_MUSIC,
+        });
+        installStage(file.stage);
+        installCrowd(file.crowd);
+        installInterchange(file.interchange);
+        takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
+        showControlRef.current.syncFromShowTimeline(file.timeline);
+        wallClock.set(0, false);
+        setFollow(null);
+        followInitiatedByAiRef.current = false;
+        directorArmed.current = false;
+        replaying.current = false;
+        audioEngineRef.current?.stopAll();
+        clearAllBumps();
+        expectedMusic.current = file.media?.music ?? NO_MUSIC;
+        applyRig(nextRig, false, 'transient');
+        activeCueIdRef.current = file.activeCueId;
+        installCues(file.cues);
+        setActiveCueId(file.activeCueId);
+        setCueModified(differsFromCue(look, file.cues.find((c) => c.id === file.activeCueId), wall));
+        showStateRef.current = look;
+        setShowState(look);
+        autoDirRef.current = look.autoDirector;
+        setScreen(wall);
+        setVolume(file.controls?.volume ?? 0.72);
+        setActiveCamera(file.controls?.camera ?? 'foh');
+        audioEngineRef.current?.setBpm(look.bpm);
+        audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
+        engineRef.current?.releaseDirector(false);
+        engineRef.current?.setShowState(look);
+        engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
+        previewRig();
+        aiDeskRefs.current = {
+          ...aiDeskRefs.current,
+          rig: nextRig,
+          studioStage: file.stage,
+          cues: file.cues,
+          showState: look,
+          activeCueId: file.activeCueId,
+          activeCamera: file.controls?.camera ?? 'foh',
+          volume: file.controls?.volume ?? 0.72,
+        };
+        advanceArtNetDocument();
+      }, { mode: 'switch' });
       return true;
     }
     if ((candidate.kind === 'propose_look' || candidate.kind === 'propose_audio_mapping') && candidate.look) {
@@ -4856,48 +5095,31 @@ export const App: React.FC = () => {
     }
     if (candidate.kind === 'propose_cue' && candidate.cues) {
       const nextCues = structuredClone(candidate.cues);
-      const prevOrder = cuesRef.current.map((c) => c.id).join('\0');
-      const nextOrder = nextCues.map((c) => c.id).join('\0');
-      const nextActiveId = resolveAcceptedCueActiveId(activeCueIdRef.current, nextCues);
-      if (nextActiveId !== activeCueIdRef.current || prevOrder !== nextOrder) {
-        setFollow(null);
-        followInitiatedByAiRef.current = false;
-      }
-      cuesRef.current = nextCues;
-      setCues(nextCues);
-      activeCueIdRef.current = nextActiveId;
-      setActiveCueId(nextActiveId);
-      aiDeskRefs.current = {
-        ...aiDeskRefs.current,
-        cues: nextCues,
-        activeCueId: nextActiveId,
-      };
+      applyDocumentEdit('Cue list changed', () => {
+        const prevOrder = cuesRef.current.map((c) => c.id).join('\0');
+        const nextOrder = nextCues.map((c) => c.id).join('\0');
+        const nextActiveId = resolveAcceptedCueActiveId(activeCueIdRef.current, nextCues);
+        if (nextActiveId !== activeCueIdRef.current || prevOrder !== nextOrder) {
+          setFollow(null);
+          followInitiatedByAiRef.current = false;
+        }
+        installCues(nextCues);
+        activeCueIdRef.current = nextActiveId;
+        setActiveCueId(nextActiveId);
+        aiDeskRefs.current = {
+          ...aiDeskRefs.current,
+          cues: nextCues,
+          activeCueId: nextActiveId,
+        };
+      });
       return true;
     }
     if (candidate.kind === 'propose_take' && candidate.timeline) {
-      cancelDemoLoads();
-      const nextTake = structuredClone(candidate.timeline);
-      const cur = aiDeskRefs.current;
-      timelineRef.current.replace(nextTake, {
-        look: cur.showState,
-        cueId: cur.activeCueId,
-        camera: cur.activeCamera,
-        volume: cur.volume,
-        bump: EMPTY_BUMP,
-        screen: readScreen(),
-        music: readMusic(),
-      });
-      showControlRef.current.syncFromShowTimeline(nextTake);
-      return true;
-    }
-    if (candidate.kind === 'propose_wall_cue' && candidate.stage) {
-      const nextStage = structuredClone(candidate.stage);
-      installStage(nextStage);
-      const nextEvents = nextStage.screenEvents ?? [];
-      if (candidate.timeline) {
+      applyDocumentEdit('Take changed', () => {
         cancelDemoLoads();
+        const nextTake = structuredClone(candidate.timeline);
         const cur = aiDeskRefs.current;
-        timelineRef.current.replace(structuredClone(candidate.timeline), {
+        timelineRef.current.replace(nextTake, {
           look: cur.showState,
           cueId: cur.activeCueId,
           camera: cur.activeCamera,
@@ -4906,17 +5128,39 @@ export const App: React.FC = () => {
           screen: readScreen(),
           music: readMusic(),
         });
-      } else {
-        timelineRef.current.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-      }
-      aiDeskRefs.current = { ...aiDeskRefs.current, studioStage: nextStage };
-      previewRig();
+        showControlRef.current.syncFromShowTimeline(nextTake);
+      });
+      return true;
+    }
+    if (candidate.kind === 'propose_wall_cue' && candidate.stage) {
+      const nextStage = structuredClone(candidate.stage);
+      applyDocumentEdit('Wall cues changed', () => {
+        installStage(nextStage);
+        const nextEvents = nextStage.screenEvents ?? [];
+        if (candidate.timeline) {
+          cancelDemoLoads();
+          const cur = aiDeskRefs.current;
+          timelineRef.current.replace(structuredClone(candidate.timeline), {
+            look: cur.showState,
+            cueId: cur.activeCueId,
+            camera: cur.activeCamera,
+            volume: cur.volume,
+            bump: EMPTY_BUMP,
+            screen: readScreen(),
+            music: readMusic(),
+          });
+        } else {
+          timelineRef.current.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+        }
+        aiDeskRefs.current = { ...aiDeskRefs.current, studioStage: nextStage };
+        previewRig();
+      });
       return true;
     }
     return false;
-  }, [advanceArtNetDocument, applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, takeDesk, wallClock]);
+  }, [advanceArtNetDocument, applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, takeDesk, wallClock, applyDocumentEdit]);
 
-  const restoreAiRevertSnapshot = useCallback((snap: AiRevertSnapshot) => {
+  const restoreAiRevertSnapshot = useCallback((snap: AiRevertSnapshot, reason: 'revert' | 'rollback' = 'revert') => {
     if (!capabilitiesRef.current.edit) return;
     const nextRig = normalizeDesign(snap.rig);
     cancelDemoLoads();
@@ -4931,58 +5175,61 @@ export const App: React.FC = () => {
         ? { ...event, look: stripLegacyLiveWall(event.look) }
         : event),
     };
-    stopLiveWallRef.current();
-    timelineRef.current.stop();
-    replaying.current = false;
-    setFollow(null);
-    followInitiatedByAiRef.current = false;
-    wallClock.set(0, false);
-    audioEngineRef.current?.stopAll();
-    engineRef.current?.restoreScreenTransport(false);
-    clearAllBumps();
-    installStage(snap.stage);
-    installCrowd(snap.crowd);
-    installInterchange(snap.interchange, snap.mvrResources ? new Map(snap.mvrResources) : undefined);
-    takeMetaExplicitRef.current = Boolean(snap.takeMetaExplicit);
-    expectedMusic.current = nextExpectedMusic;
-    timelineRef.current.replace(nextTimeline, {
-      look: nextLook,
-      cueId: snap.activeCueId,
-      camera: snap.camera,
-      volume: snap.volume,
-      bump: EMPTY_BUMP,
-      screen: { ...nextScreen, playing: false },
-      music: { ...nextMusic, playing: false },
-    });
-    showControlRef.current.syncFromShowTimeline(nextTimeline);
-    applyRig(nextRig, false, 'transient');
-    cuesRef.current = nextCues;
-    activeCueIdRef.current = snap.activeCueId;
-    setCues(nextCues);
-    setActiveCueId(snap.activeCueId);
-    setCueModified(false);
-    setShowState(nextLook);
-    autoDirRef.current = nextLook.autoDirector;
-    setScreen({ ...nextScreen, playing: false });
-    setActiveCamera(snap.camera);
-    setVolume(snap.volume);
-    audioEngineRef.current?.setBpm(nextLook.bpm);
-    audioEngineRef.current?.setVolume(snap.volume);
-    engineRef.current?.releaseDirector(false);
-    engineRef.current?.setShowState(nextLook);
-    engineRef.current?.setCameraPreset(snap.camera);
-    previewRig();
-    aiDeskRefs.current = {
-      ...aiDeskRefs.current,
-      rig: nextRig,
-      studioStage: snap.stage,
-      cues: nextCues,
-      showState: nextLook,
-      activeCueId: snap.activeCueId,
-      activeCamera: snap.camera,
-      volume: snap.volume,
-    };
-  }, [applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, wallClock]);
+    applyDocumentEdit('Reverted AI changes', () => {
+      stopLiveWallRef.current();
+      timelineRef.current.stop();
+      replaying.current = false;
+      setFollow(null);
+      followInitiatedByAiRef.current = false;
+      wallClock.set(0, false);
+      audioEngineRef.current?.stopAll();
+      engineRef.current?.restoreScreenTransport(false);
+      clearAllBumps();
+      installStage(snap.stage);
+      installCrowd(snap.crowd);
+      installInterchange(snap.interchange, snap.mvrResources);
+      takeMetaExplicitRef.current = Boolean(snap.takeMetaExplicit);
+      expectedMusic.current = nextExpectedMusic;
+      timelineRef.current.replace(nextTimeline, {
+        look: nextLook,
+        cueId: snap.activeCueId,
+        camera: snap.camera,
+        volume: snap.volume,
+        bump: EMPTY_BUMP,
+        screen: { ...nextScreen, playing: false },
+        music: { ...nextMusic, playing: false },
+      });
+      showControlRef.current.syncFromShowTimeline(nextTimeline);
+      applyRig(nextRig, false, 'transient');
+      cuesRef.current = nextCues;
+      activeCueIdRef.current = snap.activeCueId;
+      setCues(nextCues);
+      setActiveCueId(snap.activeCueId);
+      setCueModified(false);
+      showStateRef.current = nextLook;
+      setShowState(nextLook);
+      autoDirRef.current = nextLook.autoDirector;
+      setScreen({ ...nextScreen, playing: false });
+      setActiveCamera(snap.camera);
+      setVolume(snap.volume);
+      audioEngineRef.current?.setBpm(nextLook.bpm);
+      audioEngineRef.current?.setVolume(snap.volume);
+      engineRef.current?.releaseDirector(false);
+      engineRef.current?.setShowState(nextLook);
+      engineRef.current?.setCameraPreset(snap.camera);
+      previewRig();
+      aiDeskRefs.current = {
+        ...aiDeskRefs.current,
+        rig: nextRig,
+        studioStage: snap.stage,
+        cues: nextCues,
+        showState: nextLook,
+        activeCueId: snap.activeCueId,
+        activeCamera: snap.camera,
+        volume: snap.volume,
+      };
+    }, { mode: reason === 'rollback' ? 'restore' : 'edit', replaceLook: true });
+  }, [applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, wallClock, applyDocumentEdit]);
 
   const getAiDeskSnapshot = () => {
     const cur = aiDeskRefs.current;
@@ -5284,6 +5531,8 @@ export const App: React.FC = () => {
       <>
       {/* Top Transport, Audio, Cameras & Tools Bar */}
       <TopBar
+        onUndo={timeline.mode !== 'recording' && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined}
+        onRedo={timeline.mode !== 'recording' && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined}
         fpsStore={live.fps}
         fixtureCount={counts.fixtures}
         laserCount={counts.lasers}
@@ -5408,11 +5657,12 @@ export const App: React.FC = () => {
         tag: 'USER', accent: showState.primaryColor, state: structuredClone(showState), screen: cueScreen() })}
         onApply={next => {
           if (!capabilitiesRef.current.edit) return;
-          stopLiveOutputBeforeStructuralChange('Cue list changed while live output was active — re-run pre-flight.');
-          const index = next.findIndex(c => c.id === activeCueId);
-          if (index < 0) { setActiveCueId(null); setCueModified(false); }
-          if (index < 0 || !next[index + 1] || next[index].followSeconds !== cues[currentIndex]?.followSeconds) setFollow(null);
-          setCues(next);
+          applyDocumentEdit('Cue list changed', () => {
+            const index = next.findIndex(c => c.id === activeCueId);
+            if (index < 0) { setActiveCueId(null); setCueModified(false); }
+            if (index < 0 || !next[index + 1] || next[index].followSeconds !== cues[currentIndex]?.followSeconds) setFollow(null);
+            installCues(next);
+          });
         }}
         onClose={() => setCueEditor(false)}/></ErrorBoundary>}
       {/* Always-visible safety badge whenever live DMX output is enabled or stopped on heartbeat loss (including cinema mode) */}
@@ -5594,7 +5844,7 @@ export const App: React.FC = () => {
             phone={phone}
             phoneStatusRef={setRigSheetStatus}
             rig={rig}
-            stage={studioStage}
+            stage={stageWithExportedIds(studioStage)}
             legacyFixtureUuids={interchangeRef.current?.mvr?.uuids}
             shopStock={shopStock}
             onChangeShopStock={updateShopStock}
@@ -5615,11 +5865,7 @@ export const App: React.FC = () => {
               setDesignerRig(draft.rig);
             } : undefined}
             onNotify={showToast}
-            onModelChanged={(podId, groupId) => {
-              if (!capabilitiesRef.current.edit) return;
-              interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, podId, groupId);
-            }}
-            onChangeRig={(next, replacing) => {
+            onChangeRig={(next, replacing, modelChange, gesture) => {
               if (!capabilitiesRef.current.edit) return;
               const current = rigRef.current;
               const crowd = crowdRef.current;
@@ -5634,36 +5880,43 @@ export const App: React.FC = () => {
                 }
               }
               if (replacing && !confirmDiscardStage()) return;
-              if (replacing) {
-                updatePresetCues(current, next);
-                const stock = isPristinePreset(next);
-                const showcase = stock && isSignalTower(next);
-                installStage(showcase ? structuredClone(SIGNAL_TOWER_STAGE) : undefined, next);
-                if (showcase) {
-                  takeDesk();
-                  activeCueIdRef.current = null;
-                  setActiveCueId(null);
-                  setFollow(null);
-                  const look = presetLook(next);
-                  look.bpm = audioEngineRef.current?.getActiveDemoTrackMap()?.bpm ?? look.bpm;
-                  editDeskLook(() => look);
-                  setScreen(NO_SCREEN);
-                } else if (stock && isSignalTower(current)) {
-                  clearShowcaseLookDefaults();
+              applyDocumentEdit('Rig or patch changed', () => {
+                if (modelChange) {
+                  interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
                 }
-                installCrowd();
-                installInterchange();
-              }
-              applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
+                if (replacing) {
+                  updatePresetCues(current, next);
+                  const stock = isPristinePreset(next);
+                  const showcase = stock && isSignalTower(next);
+                  installStage(showcase ? structuredClone(SIGNAL_TOWER_STAGE) : undefined, next);
+                  if (showcase) {
+                    takeDesk();
+                    activeCueIdRef.current = null;
+                    setActiveCueId(null);
+                    setFollow(null);
+                    const look = presetLook(next);
+                    look.bpm = audioEngineRef.current?.getActiveDemoTrackMap()?.bpm ?? look.bpm;
+                    editDeskLook(() => look);
+                    setScreen(NO_SCREEN);
+                  } else if (stock && isSignalTower(current)) {
+                    clearShowcaseLookDefaults();
+                  }
+                  installCrowd();
+                  installInterchange();
+                }
+                applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
+              }, { replaceLook: replacing, gesture });
             }}
             onChangeStage={(next) => {
               if (!capabilitiesRef.current.edit) return;
-              const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
-              installStage(next);
-              queueDesign(rigRef.current);
-              const nextEvents = next?.screenEvents ?? [];
-              if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-              previewRig();
+              applyDocumentEdit('Stage layout changed', () => {
+                const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
+                installStage(next);
+                queueDesign(rigRef.current);
+                const nextEvents = next?.screenEvents ?? [];
+                if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+                previewRig();
+              });
             }}
           />
         </ErrorBoundary>
@@ -5708,7 +5961,7 @@ export const App: React.FC = () => {
       {/* Real-World Production Cost & Crew Labor Estimator Modal */}
       {designerRig && (
         <ErrorBoundary label="Stage Designer" onReset={closeDesigner} {...recoveryExports}>
-          <StageDesigner rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : studioStage}
+          <StageDesigner rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
             legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing) => {
             if (!capabilitiesRef.current.edit) return;
@@ -5716,16 +5969,17 @@ export const App: React.FC = () => {
             // drew new screens or hangs; ask first, and keep the designer open if they decline.
             const replacingDesign = replacing || Boolean(designerSavedDraft);
             if (replacingDesign && !confirmDiscardStage()) return false;
-            if (replacingDesign) installInterchange();
-            // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
-            const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
-            installStage(stage, next);
-            installCrowd(crowd);
-            const nextEvents = stage?.screenEvents ?? [];
-            if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-            applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit', !replacingDesign);
-            previewRig();
-            closeDesigner();
+            applyDocumentEdit('Stage layout changed', () => {
+              if (replacingDesign) installInterchange();
+              // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
+              const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
+              installStage(stage, next);
+              installCrowd(crowd);
+              const nextEvents = stage?.screenEvents ?? [];
+              if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+              applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit', !replacingDesign);
+              previewRig();
+            });
           }} />
         </ErrorBoundary>
       )}
@@ -5750,8 +6004,10 @@ export const App: React.FC = () => {
               onChangeShopStock={updateShopStock}
               onChangeRig={(next) => {
                 if (!capabilitiesRef.current.edit) return;
-                previewRig();
-                applyRig(next);
+                applyDocumentEdit('Rig or patch changed', () => {
+                  previewRig();
+                  applyRig(next);
+                });
               }}
               onClose={() => setCostModalOpen(false)}
               onDeployRig={() => showToast('Virtual Crew Load-In Approved ($0.00) — Show Live!')}
@@ -5887,26 +6143,30 @@ export const App: React.FC = () => {
             const nextStage = upsertSecondaryScreenEvent(rig, nativeStage.current, event);
             // upsert rejects unknown walls and unnamed media; leave the desk untouched then.
             if (!nextStage.screenEvents.some(e => e.target === event.target && e.atMs === clampedAtMs)) return;
-            if (file && event.kind !== 'none') registerAsset(event.kind, file);
-            installStage(nextStage);
-            queueDesign(rigRef.current);
-            const lastWallMs = nextStage.screenEvents.at(-1)?.atMs ?? 0;
-            timeline.syncWallDuration(lastWallMs, nextStage.screenEvents.length > 0);
-            previewRig();
-            const endMs = Math.max(timeline.timeline?.durationMs ?? 0, lastWallMs);
-            // While a take records or replays, keep the walls on the shared clock;
-            // when idle, preview the edited cue at its own time.
-            if (timeline.mode === 'idle') wallClock.set(clampedAtMs, false, endMs);
-            else wallClock.set(wallClock.position(), true, timeline.mode === 'recording' ? Infinity : endMs);
+            applyDocumentEdit('Wall cues changed', () => {
+              if (file && event.kind !== 'none') registerAsset(event.kind, file);
+              installStage(nextStage);
+              queueDesign(rigRef.current);
+              const lastWallMs = nextStage.screenEvents.at(-1)?.atMs ?? 0;
+              timeline.syncWallDuration(lastWallMs, nextStage.screenEvents.length > 0);
+              previewRig();
+              const endMs = Math.max(timeline.timeline?.durationMs ?? 0, lastWallMs);
+              // While a take records or replays, keep the walls on the shared clock;
+              // when idle, preview the edited cue at its own time.
+              if (timeline.mode === 'idle') wallClock.set(clampedAtMs, false, endMs);
+              else wallClock.set(wallClock.position(), true, timeline.mode === 'recording' ? Infinity : endMs);
+            }, { wallMedia: file && event.kind !== 'none' ? { kind: event.kind, name: file.name } : undefined });
           }}
           onRemoveWallCue={(target, atMs) => {
             if (!capabilitiesRef.current.edit) return;
             const nextStage = removeSecondaryScreenEvent(rig, nativeStage.current, target, atMs);
-            installStage(nextStage);
-            queueDesign(rigRef.current);
-            const nextEvents = nextStage?.screenEvents ?? [];
-            timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-            wallClock.refresh();
+            applyDocumentEdit('Wall cues changed', () => {
+              installStage(nextStage);
+              queueDesign(rigRef.current);
+              const nextEvents = nextStage?.screenEvents ?? [];
+              timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+              wallClock.refresh();
+            });
           }}
           take={{
             mode: timeline.mode,

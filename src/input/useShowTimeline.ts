@@ -68,7 +68,7 @@ export function useShowTimeline(sample: () => DeskFrame, apply: (event: Timeline
   minDurationMs: () => number = () => 0) {
   const live = useRef({ sample, apply, endReplay, minDurationMs });
   live.current = { sample, apply, endReplay, minDurationMs };
-  const [timeline, setTimeline] = useState<ShowTimeline>();
+  const [timeline, setTimelineState] = useState<ShowTimeline>();
   const [mode, setMode] = useState<Mode>('idle');
   const [timeMs, setTimeMs] = useState(0);
   const [canResume, setCanResume] = useState(false);
@@ -78,7 +78,10 @@ export function useShowTimeline(sample: () => DeskFrame, apply: (event: Timeline
   const chaseNeedsSeek = useRef(true);
   const chaseLastUiMs = useRef(0);
   const timelineRef = useRef(timeline);
-  timelineRef.current = timeline;
+  const setTimeline = (next?: ShowTimeline) => {
+    timelineRef.current = next;
+    setTimelineState(next);
+  };
   const session = useRef<{ mode: 'recording' | 'playing'; started: number; events: TimelineEvent[]; durationMs: number; previous?: DeskFrame; sampledMs: number; index: number; frameRate?: SmpteFrameRate; timecodeOffsetMs?: number } | null>(null);
   const timer = useRef(0);
   const raf = useRef(0);
@@ -302,21 +305,22 @@ export function useShowTimeline(sample: () => DeskFrame, apply: (event: Timeline
     if (run?.mode === 'recording') {
       if ('frameRate' in meta) run.frameRate = meta.frameRate;
       if ('timecodeOffsetMs' in meta) run.timecodeOffsetMs = meta.timecodeOffsetMs;
+      return;
     }
-    setTimeline(prev => {
-      if (!prev) return prev;
+    const prev = timelineRef.current;
+    if (prev) {
       const next: ShowTimeline = { durationMs: prev.durationMs, events: prev.events };
       const fr = 'frameRate' in meta ? meta.frameRate : prev.frameRate;
       const off = 'timecodeOffsetMs' in meta ? meta.timecodeOffsetMs : prev.timecodeOffsetMs;
       if (fr !== undefined) next.frameRate = fr;
       if (off !== undefined) next.timecodeOffsetMs = off;
-      return next;
-    });
+      setTimeline(next);
+    }
   };
   // Wall cues may start, extend or clean up a wall-only take; a recorded lighting take is never shortened.
   const syncWallDuration = (ms: number, hasWallEvents: boolean, allowShrink = false) => {
     const target = Math.max(0, Math.round(ms));
-    const current = timeline;
+    const current = timelineRef.current;
     if (!current || current.events.length === 0) {
       if (!hasWallEvents) {
         if (allowShrink) {
@@ -364,8 +368,7 @@ export function useShowTimeline(sample: () => DeskFrame, apply: (event: Timeline
     }
     if (baseline.current) baseline.current = { ...baseline.current, look: remap(baseline.current.look) };
     const remapTake = (take?: ShowTimeline) => take && { ...take, events: remapEvents(take.events) };
-    timelineRef.current = remapTake(timelineRef.current);
-    setTimeline(remapTake);
+    setTimeline(remapTake(timelineRef.current));
   };
   // React commits can occur between animation frames, including short button holds.
   useEffect(() => { sampleChange(); });
@@ -382,6 +385,7 @@ export function useShowTimeline(sample: () => DeskFrame, apply: (event: Timeline
     };
   };
   return { timeline, mode, timeMs, canResume, record, play, pause, seek, playhead, stop, replace, syncWallDuration, snapshot, remapLooks, chaseSeek, chaseAdvance, resolveFrameAt, resetChase, setMetadata, publishCueTransition, publishCueFadeInterruption,
+    read: () => timelineRef.current,
     isPlaying: () => session.current?.mode === 'playing',
     isRecording: () => session.current?.mode === 'recording' };
 }

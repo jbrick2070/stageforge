@@ -81,7 +81,7 @@ export interface AiDeskSnapshot {
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResources?: Map<string, Uint8Array>;
+  mvrResources?: ReadonlyMap<string, Uint8Array>;
   cues: ShowCue[];
   look: ShowState;
   /** Runtime status for get_state. Authored looks and revert snapshots exclude the hold. */
@@ -109,7 +109,7 @@ export interface AiRevertSnapshot {
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResources?: Map<string, Uint8Array>;
+  mvrResources?: ReadonlyMap<string, Uint8Array>;
   cues: ShowCue[];
   look: ShowState;
   activeCueId: string | null;
@@ -130,7 +130,8 @@ export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.n
     stage: desk.stage ? structuredClone(desk.stage) : undefined,
     crowd: desk.crowd ? structuredClone(desk.crowd) : undefined,
     interchange: desk.interchange ? structuredClone(desk.interchange) : undefined,
-    mvrResources: desk.mvrResources ? new Map(desk.mvrResources) : undefined,
+    // Imported resource maps and their bytes are published once and shared by identity.
+    mvrResources: desk.mvrResources,
     cues: structuredClone(desk.cues),
     look: structuredClone(desk.look),
     activeCueId: desk.activeCueId,

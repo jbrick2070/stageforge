@@ -70,12 +70,11 @@ interface RigBuilderDrawerProps {
   onOpenInventory?: () => void;
   onOpen?: () => void;
   onClose: () => void;
-  onChangeRig: (next: RigConfig, replacing?: boolean) => void;
+  onChangeRig: (next: RigConfig, replacing?: boolean, modelChange?: { podId?: string; groupId: string }, gesture?: symbol) => void;
   onChangeStage: (next?: NativeStage) => void;
   onDesignStage: () => void;
   onOpenSavedDesign?: () => void;
   onNotify?: (message: string) => void;
-  onModelChanged?: (podId: string | undefined, groupId: string) => void;
 }
 
 function FixtureGroupPatch({ group, location, units, onChange }: {
@@ -250,12 +249,11 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   onOpenInventory,
   onOpen,
   onClose,
-  onChangeRig,
+  onChangeRig: applyRigEdit,
   onChangeStage,
   onDesignStage,
   onOpenSavedDesign,
   onNotify,
-  onModelChanged,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -268,6 +266,26 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   }, [phone, open]);
   const importRef = useRef<HTMLInputElement>(null);
   const importRequest = useRef(0);
+  const gesture = useRef<{ input: HTMLInputElement; id: symbol; pointerId?: number } | null>(null);
+  useEffect(() => {
+    const endPointer = (event: PointerEvent) => {
+      if (gesture.current?.pointerId === event.pointerId) gesture.current = null;
+    };
+    const endColor = (event: Event) => {
+      if (gesture.current?.input === event.target && gesture.current.input.type === 'color') gesture.current = null;
+    };
+    window.addEventListener('pointerup', endPointer);
+    window.addEventListener('pointercancel', endPointer);
+    window.addEventListener('change', endColor);
+    return () => {
+      window.removeEventListener('pointerup', endPointer);
+      window.removeEventListener('pointercancel', endPointer);
+      window.removeEventListener('change', endColor);
+    };
+  }, []);
+  const onChangeRig: RigBuilderDrawerProps['onChangeRig'] = (next, replacing, modelChange) => {
+    applyRigEdit(next, replacing, modelChange, gesture.current?.id);
+  };
   const [patchError, setPatchError] = useState('');
   const [importError, setImportError] = useState('');
   const [loadAnnouncement, setLoadAnnouncement] = useState('');
@@ -321,7 +339,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
     apply(result.group);
   };
 
-  const commitRigEdit = (next: RigConfig): string | undefined => {
+  const commitRigEdit = (next: RigConfig, modelChange?: { podId?: string; groupId: string }): string | undefined => {
     if (countRigFixtureUnits(next) > MAX_RIG_FIXTURE_UNITS) {
       const message = 'This rig exceeds the 1,024 fixture limit.';
       setPatchError(message);
@@ -334,7 +352,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       return message;
     }
     setPatchError('');
-    onChangeRig(next);
+    onChangeRig(next, false, modelChange);
     return undefined;
   };
 
@@ -426,15 +444,10 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
           : p,
       ),
     };
-    const stockErr = commitRigEdit(nextRig);
+    const modelChanged = update.catalogId !== group.catalogId ||
+      update.dmxMode !== group.dmxMode || update.dmxChannels !== group.dmxChannels;
+    const stockErr = commitRigEdit(nextRig, modelChanged ? { podId, groupId } : undefined);
     if (stockErr) return stockErr;
-    if (
-      update.catalogId !== group.catalogId ||
-      update.dmxMode !== group.dmxMode ||
-      update.dmxChannels !== group.dmxChannels
-    ) {
-      onModelChanged?.(podId, groupId);
-    }
     if (res.moved) {
       onNotify?.(`Moved to U${res.group.dmxUniverse}.${String(res.group.dmxStartChannel).padStart(3, '0')} (${res.width} ch × ${res.group.count})`);
     }
@@ -476,15 +489,10 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       ...rig,
       floorFx: rig.floorFx.map((item) => (item.id === groupId ? res.group : item)),
     };
-    const stockErr = commitRigEdit(nextRig);
+    const modelChanged = update.catalogId !== group.catalogId ||
+      update.dmxMode !== group.dmxMode || update.dmxChannels !== group.dmxChannels;
+    const stockErr = commitRigEdit(nextRig, modelChanged ? { groupId } : undefined);
     if (stockErr) return stockErr;
-    if (
-      update.catalogId !== group.catalogId ||
-      update.dmxMode !== group.dmxMode ||
-      update.dmxChannels !== group.dmxChannels
-    ) {
-      onModelChanged?.(undefined, groupId);
-    }
     if (res.moved) {
       onNotify?.(`Moved to U${res.group.dmxUniverse}.${String(res.group.dmxStartChannel).padStart(3, '0')} (${res.width} ch × ${res.group.count})`);
     }
@@ -514,7 +522,19 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
     onClose();
   };
   const panel = (
-    <aside aria-label={phone ? undefined : 'Rig Builder'} className="rig-builder-panel fixed top-16 bottom-[270px] right-2.5 w-[min(356px,calc(100vw-20px))] z-35 glass-panel rounded-xl shadow-2xl flex flex-col overflow-hidden">
+    <aside aria-label={phone ? undefined : 'Rig Builder'} className="rig-builder-panel fixed top-16 bottom-[270px] right-2.5 w-[min(356px,calc(100vw-20px))] z-35 glass-panel rounded-xl shadow-2xl flex flex-col overflow-hidden"
+      onPointerDownCapture={event => {
+        const input = event.target;
+        gesture.current = event.button === 0 && input instanceof HTMLInputElement && input.type === 'range'
+          ? { input, id: Symbol(), pointerId: event.pointerId } : null;
+      }}
+      onClickCapture={event => {
+        const input = event.target;
+        if (input instanceof HTMLInputElement && input.type === 'color') gesture.current = { input, id: Symbol() };
+      }}
+      onBlurCapture={event => {
+        if (gesture.current?.input === event.target) gesture.current = null;
+      }}>
       {/* Header */}
       <div className="rig-builder-header flex items-center justify-between px-3 py-2 bg-black/60 border-b border-white/10">
         <div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Layers, Mic, Monitor, Music2, Pause,
-  Play, Radio, RotateCcw, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen,
+  Play, Radio, Redo2, RotateCcw, Undo2, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen,
 } from 'lucide-react';
 import { AudioMetrics, CameraPreset, MusicRef } from '../types/show';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
@@ -72,6 +72,8 @@ interface TopBarProps {
   onStartDemo: () => void;
   onStartDemoTrack?: () => void;
   onJumpDemoSection?: (delta: -1 | 1) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onDesignStage: () => void;
   onShowFiles: () => void;
   onUploadAudio: (file: File) => void;
@@ -111,7 +113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
-  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
+  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, displaySettings,
 }) => {
@@ -328,6 +330,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           aria-pressed={autoDirector} onClick={onToggleAutoDirector}><Sparkles /><span>Auto-LD</span></button>
       </div>
       <nav className="transport-tools" aria-label="View and production tools">
+        <button type="button" className="transport-btn" aria-label="Undo document edit"
+          title="Undo document edit (Ctrl/⌘+Z)" disabled={!onUndo} onClick={onUndo}><Undo2 /></button>
+        <button type="button" className="transport-btn" aria-label="Redo document edit"
+          title="Redo document edit (Ctrl/⌘+Shift+Z)" disabled={!onRedo} onClick={onRedo}><Redo2 /></button>
         <label className="camera-select" title="Camera view (keys 1–7)">
           <Camera />
           <select aria-label="Camera view" value={activeCamera} onChange={(e) => onSelectCamera(e.target.value as CameraPreset)}>

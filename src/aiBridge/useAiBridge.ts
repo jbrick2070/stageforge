@@ -44,7 +44,7 @@ export interface AiBridgeCallbacks {
   getAudioLevels: () => AudioMetrics;
   captureFrame: (maxWidth?: number) => Promise<{ base64: string; width: number; height: number; byteLength: number }>;
   applyCandidate: (candidate: AiProposalCandidate) => boolean;
-  restoreSnapshot: (snapshot: AiRevertSnapshot) => void;
+  restoreSnapshot: (snapshot: AiRevertSnapshot, reason: 'revert' | 'rollback') => void;
   prepareLocalDesignChange: () => boolean;
   captureLocalDesignUndo: () => AiLocalDesignUndo;
   // Run-tool callbacks (all checked through `allows(clockMode, 'ai', action)` first)
@@ -268,7 +268,7 @@ export function useAiBridge(
       }
     } catch (err) {
       try {
-        cbRef.current.restoreSnapshot(structuredClone(preApplySnapshot));
+        cbRef.current.restoreSnapshot(preApplySnapshot, 'rollback');
       } catch {
         // Best-effort rollback.
       }
@@ -304,10 +304,9 @@ export function useAiBridge(
     const snap = revertSnapshotRef.current;
     if (!snap) return;
     clearPendingAndAutoAccept();
-    const toRestore = structuredClone(snap.snapshot);
     revertSnapshotRef.current = null;
     setRevertCapturedAt(null);
-    cbRef.current.restoreSnapshot(toRestore);
+    cbRef.current.restoreSnapshot(snap.snapshot, 'revert');
     snap.localDesign.restore();
     cbRef.current.onToast('Reverted desk to snapshot taken before first AI change.');
   }, [clearPendingAndAutoAccept]);
