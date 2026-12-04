@@ -80,6 +80,9 @@
 .stage-workstation[data-phone="true"] .linked-views-trigger { min-height: 44px; }
 .stage-workstation[data-phone="true"] .linked-views-panel :is(.transport-btn, select),
 .stage-workstation[data-phone="true"] .linked-section label:has(> input[type="checkbox"]) { min-height: 36px; }
+@media (pointer: coarse), (max-width: 700px), (max-height: 500px) {
+  .stage-workstation .linked-views-panel .transport-btn.lux-overlay-toggle { min-width: 44px; min-height: 44px; }
+}
 @media (max-width: 560px) {
   .linked-views-trigger > span { display: none; }
 }

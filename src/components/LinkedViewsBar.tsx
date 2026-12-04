@@ -15,13 +15,17 @@ interface LinkedViewsBarProps {
   section: SectionClipState;
   sectionRange: { min: number; max: number };
   linked: boolean;
+  luxEnabled: boolean;
   onMode: (mode: LinkedViewMode) => void;
   onSection: (section: SectionClipState) => void;
   onToggleLinked: () => void;
+  onToggleLux: () => void;
   onFrame: () => void;
 }
 
-export function LinkedViewsBar({ mode, section, sectionRange, linked, onMode, onSection, onToggleLinked, onFrame }: LinkedViewsBarProps) {
+export function LinkedViewsBar({
+  mode, section, sectionRange, linked, luxEnabled, onMode, onSection, onToggleLinked, onToggleLux, onFrame,
+}: LinkedViewsBarProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -59,7 +63,14 @@ export function LinkedViewsBar({ mode, section, sectionRange, linked, onMode, on
             ))}
             <button type="button" className="transport-btn" onClick={onFrame}>Frame</button>
           </div>
-          <button type="button" className="transport-btn" aria-pressed={linked} onClick={onToggleLinked}>Linked 2D Plan</button>
+          <div className="linked-views-modes" role="group" aria-label="Viewport overlays">
+            <button type="button" className="transport-btn" aria-pressed={linked} onClick={onToggleLinked}>Linked 2D Plan</button>
+            <button type="button" className="transport-btn lux-overlay-toggle" aria-pressed={luxEnabled} onClick={() => {
+              onToggleLux();
+              setOpen(false);
+              trigger.current?.focus();
+            }}>Lux</button>
+          </div>
           <div className="linked-section">
             <label><input type="checkbox" checked={section.enabled} onChange={event => onSection({ ...section, enabled: event.target.checked })} /> Section clip</label>
             {section.enabled && (

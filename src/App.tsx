@@ -2,6 +2,7 @@ import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/sign
 import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
+import type { LuxOverlaySummary } from './engine/luxOverlayView';
 import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
 import type { DetailedHumanDisplay } from './engine/detailedHumans';
 import type { SecondaryScreenState } from './engine/StageScreens';
@@ -190,6 +191,7 @@ const RigBuilderDrawer = deferredComponent(() => import('./components/RigBuilder
 const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitorDrawer').then((m) => m.DmxMonitorDrawer));
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
+const LuxOverlayLegend = deferredComponent(() => import('./components/LuxOverlayLegend').then((m) => m.LuxOverlayLegend));
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
 import { createLiveStore, useLive } from './state/liveTelemetry';
@@ -945,6 +947,7 @@ export const App: React.FC = () => {
     audioMod: createLiveStore<AudioModulationTelemetry>(EMPTY_AUDIO_MOD_TELEMETRY),
     dmx: createLiveStore<DmxSnapshot>(EMPTY_DMX),
     measure: createLiveStore<MeasureSnapshot | null>(null),
+    lux: createLiveStore<LuxOverlaySummary | null>(null),
   }), []);
   const takeDeskRef = useRef<() => void>(() => {});
   const setSourceBump = useCallback((sourceId: string, sourceClass: BumpSourceClass, key: keyof BumpState, active: boolean) => {
@@ -1198,14 +1201,18 @@ export const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<LinkedViewMode>('perspective');
   const [sections, setSections] = useState<Partial<Record<LinkedViewMode, SectionClipState>>>({});
   const [linkedEnabled, setLinkedEnabled] = useState(false);
+  const [luxEnabled, setLuxEnabled] = useState(false);
+  const [luxCell, setLuxCell] = useState<ReturnType<StageEngine['pickLuxCell']>>(null);
   const [narrowPane, setNarrowPane] = useState<LinkedPane>('stage');
-  const { width: linkedViewportWidth } = useViewportResolution();
+  const { width: linkedViewportWidth, height: linkedViewportHeight } = useViewportResolution();
   const [linkedTarget, setLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
-  const linkedPress = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const viewportPress = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const section = sections[viewMode] ?? DEFAULT_SECTION_CLIP_STATE;
   const linkedDesk = !viewerMode && !cinemaMode && !webXrOutputBlocked;
   const linkedWorkspaceActive = linkedDesk && linkedEnabled;
   const workspaceLayout = linkedWorkspaceLayout(linkedViewportWidth, linkedWorkspaceActive, narrowPane);
+  const luxActive = luxEnabled && linkedDesk && workspaceLayout !== 'plan' && !webglContextLost;
+  const luxPhone = phone || linkedViewportWidth <= 700 || linkedViewportHeight <= 500;
   const splitOpen = workspaceLayout === 'split';
   const splitOpenRef = useRef(splitOpen);
   splitOpenRef.current = splitOpen;
@@ -2795,6 +2802,8 @@ export const App: React.FC = () => {
       blinderPreviewPixels: () => engine.blinderPreviewPixelsForTest(true),
       poolFrusta: () => engine.poolFrustaForTest(),
       measureSnapshot: () => engine.getMeasureSnapshot(false),
+      luxOverlay: () => engine.getLuxOverlaySummary(),
+      sampleLuxAtWorldPoint: (point: { x: number; y: number; z: number }) => engine.sampleLuxAtWorldPoint(point),
       centerOfGravity: () => engine.centerOfGravity(),
       preflightReport: () => preflightRef.current?.(),
       preflightEvaluationCount: () => preflightEvaluationCount.current,
@@ -3020,6 +3029,14 @@ export const App: React.FC = () => {
     engineRef.current?.setMeasureOverlay(measureOptions, preflightLoads);
     if (!isMeasureOverlayActive(measureOptions)) live.measure.set(null);
   }, [measureOptions, preflightLoads, live.measure]);
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setLuxOverlayListener(luxActive ? live.lux.set : undefined);
+    engine.setLuxOverlayEnabled(luxActive, { phone: luxPhone });
+    live.lux.set(luxActive ? engine.getLuxOverlaySummary() : null);
+    setLuxCell(null);
+  }, [luxActive, luxPhone, live.lux]);
   useEffect(() => { engineRef.current?.setLayerView(layerView); }, [layerView]);
   useEffect(() => {
     const engine = engineRef.current;
@@ -6366,21 +6383,28 @@ export const App: React.FC = () => {
         <div className="linked-workspace-views">
           <div ref={viewportRef} hidden={workspaceLayout === 'plan'} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing"
             onPointerDownCapture={event => {
-              linkedPress.current = linkedWorkspaceActive && event.isPrimary && event.button === 0
+              viewportPress.current = (linkedWorkspaceActive || luxActive) && event.isPrimary && event.button === 0
                 ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null;
             }}
             onPointerMoveCapture={event => {
-              const press = linkedPress.current;
-              if (press?.pointerId === event.pointerId && Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) linkedPress.current = null;
+              const press = viewportPress.current;
+              if (press?.pointerId === event.pointerId && Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) viewportPress.current = null;
             }}
-            onPointerCancelCapture={() => { linkedPress.current = null; }}
+            onPointerCancelCapture={() => { viewportPress.current = null; }}
             onPointerUpCapture={event => {
-              const press = linkedPress.current;
-              linkedPress.current = null;
-              if (linkedWorkspaceActive && press?.pointerId === event.pointerId && Math.hypot(press.x - event.clientX, press.y - event.clientY) <= 5) {
-                setLinkedTarget(engineRef.current?.pickLinkedSelection(event.clientX, event.clientY) ?? null);
-              }
-            }} />
+              const press = viewportPress.current;
+              viewportPress.current = null;
+              if (press?.pointerId !== event.pointerId || Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) return;
+              const engine = engineRef.current;
+              if (linkedWorkspaceActive) setLinkedTarget(engine?.pickLinkedSelection(event.clientX, event.clientY) ?? null);
+              if (luxActive) setLuxCell(engine?.pickLuxCell(event.clientX, event.clientY) ?? null);
+            }}>
+            {luxActive && (
+              <ErrorBoundary label="Lux overlay" onReset={() => setLuxEnabled(false)} {...recoveryExports}>
+                <LuxOverlayLegend store={live.lux} phone={luxPhone} cell={luxCell} />
+              </ErrorBoundary>
+            )}
+          </div>
           {workspaceLayout !== 'stage' && <div className="linked-workspace-plan">
             <LinkedPlanPane objects={linkedObjects} selected={linkedSelection?.target ?? null} onSelect={setLinkedTarget} />
           </div>}
@@ -6392,7 +6416,7 @@ export const App: React.FC = () => {
           }} />
         </div>}
       </div>
-      {!hasPreviewedRig && linkedDesk && !linkedEnabled && viewMode === 'perspective' && !section.enabled && isSignalTower(rig) &&
+      {!hasPreviewedRig && linkedDesk && !linkedEnabled && !luxActive && viewMode === 'perspective' && !section.enabled && isSignalTower(rig) &&
         audioDiscrete.source === 'none' && expectedMusic.current.kind === 'none' && !demoTrackLoading && (
           <p className="showcase-ready">Signal Tower is ready. Select <strong>Play demo</strong> to start.</p>
         )}
@@ -6516,13 +6540,18 @@ export const App: React.FC = () => {
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
         layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} />}
-        linkedViews={linkedDesk && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled}
+        linkedViews={linkedDesk && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled} luxEnabled={luxEnabled}
           onMode={mode => { setViewMode(mode); setNarrowPane('stage'); }}
           onSection={next => setSections(value => ({ ...value, [viewMode]: next }))}
           onToggleLinked={() => {
             if (linkedEnabled) setLinkedTarget(null);
             setLinkedEnabled(!linkedEnabled);
             setNarrowPane('stage');
+          }}
+          onToggleLux={() => {
+            if (luxEnabled) engineRef.current?.setLuxOverlayEnabled(false);
+            else setNarrowPane('stage');
+            setLuxEnabled(!luxEnabled);
           }}
           onFrame={frameLinkedView} />}
         onDesignStage={() => setDesignerRig(rig)}

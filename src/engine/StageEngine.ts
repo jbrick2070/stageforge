@@ -83,7 +83,7 @@ import {
   aimSpotlightAxis, createSpotlightPose, pickSpotlightPoint, returnSpotlightToCue, stepSpotlightPose, sweepSpotlight,
   type SpotlightPickPoint, type SpotlightPose,
 } from './previewSpotlight';
-import { AUDIENCE_FRONT_RAILS, VENUE_WALL_THICKNESS, castRayToScene, clubStandingArea, computeVenueBounds } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, VENUE_WALL_THICKNESS, castRayToScene, clubStandingArea, computeVenueBounds, type Vec3Tuple } from '../data/venueBounds';
 import { humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
 import { DANCE_STYLES, CrowdDanceTransport, crowdDancer, evaluateCrowdDance } from '../data/crowdDance';
 import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
@@ -100,7 +100,7 @@ import {
 } from '../dmx/physicalDmx';
 import { floorFixturePose, hungFixtureMounts, resolvedPatchSnapshot } from '../data/fixturePlacement';
 import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
-import { stageSurfaceHeight } from '../data/stageDesign';
+import { getPlatforms, stageSurfaceHeight } from '../data/stageDesign';
 import type { RigLoadsReport } from '../data/rigLoads';
 import type { MvrInterchange, NativeStage } from '../data/showFile';
 import type { PsnPreviewController, PsnResolvedPose } from '../tracking/psnPreview';
@@ -122,7 +122,7 @@ import { BeamPools, type BeamPoolsStats } from './beamPools';
 import { applyPreviewDimmerCurve, usesSquareLawPreviewDimmer } from './fixtureDimmer';
 import { prismPhase, resolvePrismTopology, type PrismTopology } from './prismPattern';
 import {
-  aerialGain, beamZoomScale, createCalibratedFrustum, evaluateCalibratedZoom, resolveMovingFixtureOptics,
+  aerialGain, beamZoomScale, createCalibratedFrustum, effectiveBeamAngleDeg, evaluateCalibratedZoom, resolveMovingFixtureOptics,
   type CalibratedFrustum,
 } from '../data/fixtureOptics';
 import {
@@ -141,6 +141,8 @@ import {
   MeasureOverlay3D,
   type MeasureOverlayOptions,
 } from './measureOverlay';
+import { buildLuxOccluders, buildLuxReceiverGrid, type LuxFixture, type LuxOccluder } from '../data/luxOverlay';
+import { emptyLuxOverlaySummary, LuxOverlayView, type LuxOverlaySummary } from './luxOverlayView';
 import { fitAuthoredFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
 import type { XrPose } from '../xr/audienceExperience';
@@ -795,6 +797,16 @@ export class StageEngine {
   private measureDirScratch = new THREE.Vector3();
   private measureMountScratch = new THREE.Vector3();
   private measureProjScratch = new THREE.Vector3();
+  private luxOverlay: {
+    phone: boolean;
+    view: LuxOverlayView | null;
+    receiverKey: string;
+    sceneDirty: boolean;
+    occluders: readonly LuxOccluder[];
+    lastTickMs: number;
+  } | null = null;
+  private luxSampleCount = 0;
+  private luxListener?: (summary: LuxOverlaySummary) => void;
   private appliedLaserProjectorKeys: string[] = [];
   private appliedLaserProjectorCount = 0;
   private appliedParams = {
@@ -1511,6 +1523,7 @@ export class StageEngine {
       restored: false,
     };
     this.webXrLease = lease;
+    this.setLuxOverlayEnabled(false);
     try {
       session.addEventListener('end', lease.endListener);
       session.addEventListener('visibilitychange', lease.visibilityListener);
@@ -2914,6 +2927,7 @@ export class StageEngine {
     prop.root.rotation.copy(prop.rotation);
     prop.root.updateMatrix();
     this.activePsnProp = null;
+    if (this.luxOverlay && prop.root.userData.kind === 'scenic') this.luxOverlay.sceneDirty = true;
   }
 
   private updatePsnProp(dt: number): void {
@@ -2944,6 +2958,7 @@ export class StageEngine {
     }
     // Authored stage groups use frozen local matrices. Update only this moving root.
     root.updateMatrix();
+    if (this.luxOverlay && root.userData.kind === 'scenic') this.luxOverlay.sceneDirty = true;
   }
 
   public psnPropTransforms(propId: string | null) {
@@ -3203,6 +3218,107 @@ export class StageEngine {
     this.measureListener = listener;
     if (listener) {
       this.lastMeasureTickMs = -Infinity;
+    }
+  }
+
+  public setLuxOverlayEnabled(enabled: boolean, { phone = false }: { phone?: boolean } = {}) {
+    const active = enabled && !this.disposed && !this.webXrLease && !this.xrShowLighting;
+    if (active && this.luxOverlay?.phone === phone) return;
+    this.luxOverlay?.view?.dispose();
+    this.luxOverlay = active ? {
+      phone, view: null, receiverKey: '', sceneDirty: true, occluders: [], lastTickMs: -Infinity,
+    } : null;
+  }
+
+  public setLuxOverlayListener(listener?: (summary: LuxOverlaySummary) => void) {
+    this.luxListener = listener;
+  }
+
+  public getLuxOverlaySummary(): LuxOverlaySummary {
+    const overlay = this.luxOverlay;
+    return overlay?.view?.summary(overlay.phone, this.luxSampleCount) ??
+      emptyLuxOverlaySummary(Boolean(overlay), overlay?.phone ?? false, this.luxSampleCount);
+  }
+
+  public sampleLuxAtWorldPoint(point: Vec3Tuple) {
+    return this.luxOverlay?.view?.sampleAt(point) ?? null;
+  }
+
+  public pickLuxCell(clientX: number, clientY: number) {
+    const view = this.luxOverlay?.view;
+    if (!view) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height || clientX < rect.left || clientX > rect.right ||
+      clientY < rect.top || clientY > rect.bottom) return null;
+    const camera = this.viewportCamera;
+    camera.updateMatrixWorld();
+    this.linkedPointer.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height);
+    this.linkedRay.layers.mask = camera.layers.mask;
+    this.linkedRay.setFromCamera(this.linkedPointer, camera);
+    return view.pick(this.linkedRay, this.sectionPlane);
+  }
+
+  private invalidateLuxScene() {
+    if (!this.luxOverlay) return;
+    this.luxOverlay.sceneDirty = true;
+    this.luxOverlay.lastTickMs = -Infinity;
+  }
+
+  private buildLuxSceneOccluders(rig: RigConfig): LuxOccluder[] {
+    const occluders = buildLuxOccluders(this.lastRebuildSource ?? rig, this.lastRebuildStage, { hidden: this.layerAccess.hidden });
+    const box = new THREE.Box3();
+    const addScenicBoxes = (root: THREE.Object3D) => root.traverseVisible(object => {
+      if (!(object instanceof THREE.Mesh) || !(object.geometry instanceof THREE.BoxGeometry)) return;
+      const geometry = object.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      if (!geometry.boundingBox) return;
+      object.updateWorldMatrix(true, false);
+      box.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld);
+      occluders.push({ minX: box.min.x, maxX: box.max.x, minY: box.min.y, maxY: box.max.y, minZ: box.min.z, maxZ: box.max.z });
+    });
+    for (const { root } of this.stagePropMeshes.values()) {
+      if (root.userData.kind === 'scenic') addScenicBoxes(root);
+    }
+    for (const [root, key] of this.linkedLegacyRoots) {
+      if (key.startsWith('prop:') && root.userData.kind === 'scenic') addScenicBoxes(root);
+    }
+    for (const piece of this.scenicPieces.values()) {
+      if (piece.kind === 'riser' || piece.kind === 'marquee') addScenicBoxes(piece.root);
+    }
+    return occluders;
+  }
+
+  private refreshLuxOverlay(nowMs: number) {
+    const overlay = this.luxOverlay;
+    const rig = this.currentRig;
+    if (!overlay || !rig || nowMs - overlay.lastTickMs < (overlay.phone ? 200 : 125)) return;
+    overlay.lastTickMs = nowMs;
+
+    if (overlay.sceneDirty) {
+      const platforms = getPlatforms(rig).filter(platform => !this.layerAccess.hidden.has('deck:' + platform.id));
+      const receiverKey = JSON.stringify(platforms.map(({ id, x, z, width, depth, height }) => [id, x, z, width, depth, height]));
+      if (!overlay.view || receiverKey !== overlay.receiverKey) {
+        overlay.view?.dispose();
+        overlay.view = new LuxOverlayView(buildLuxReceiverGrid({ ...rig, platforms }, { phone: overlay.phone }), this.scene);
+        overlay.receiverKey = receiverKey;
+      }
+      overlay.occluders = this.buildLuxSceneOccluders(rig);
+      overlay.sceneDirty = false;
+    }
+
+    const fixtures: LuxFixture[] = [];
+    const samples = this.sampleMeasureHeads(false);
+    for (const [index, head] of samples.entries()) {
+      if (!this.movingFixtures[index].root.visible || !head.emittedVisible || head.appliedDimmer <= 0) continue;
+      fixtures.push({
+        lensOrigin: head.lensOrigin, direction: head.direction,
+        beamAngleDeg: head.frustum?.beamAngleDeg ?? effectiveBeamAngleDeg(head.optics, head.zoomScale),
+        dimmer: head.appliedDimmer, lumens: head.configuredLumens, visible: true, maxThrowM: head.frustum?.length,
+      });
+    }
+    if (overlay.view?.update(fixtures, overlay.occluders)) {
+      this.luxSampleCount++;
+      this.luxListener?.(overlay.view.summary(overlay.phone, this.luxSampleCount));
     }
   }
 
@@ -4428,6 +4544,7 @@ export class StageEngine {
   public setLayerView(view: LayerView) {
     this.layerView = view;
     this.applyOrganizationView();
+    this.invalidateLuxScene();
     this.invalidateLinkedGeometry();
     this.setLinkedSelection(this.linkedSelection);
   }
@@ -4534,6 +4651,7 @@ export class StageEngine {
     this.currentCrowd = crowd;
     this.syncScreenPlayback();
     this.syncScenery(rig);
+    this.invalidateLuxScene();
     if (sameLayout && old && old.stageWidth === rig.stageWidth && old.stageHeight === rig.stageHeight &&
       old.platforms === rig.platforms && oldCrowd === crowd &&
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
@@ -6201,7 +6319,7 @@ export class StageEngine {
   }
 
   private isLinkedViewportDrawing() {
-    return !this.webXrLease && (this.linkedViewportActive || this.linkedFrameAwake ||
+    return !this.webXrLease && (this.linkedViewportActive || this.linkedFrameAwake || Boolean(this.luxOverlay) ||
       (!!this.linkedView && this.linkedView.viewMode !== 'perspective') || !!this.sectionPlane);
   }
 
@@ -7392,12 +7510,15 @@ export class StageEngine {
     ap.atmo.co2 = effCo2;
 
     this.refreshMeasureOverlayAndSnapshot(performance.now());
+    if (this.luxOverlay) this.refreshLuxOverlay(performance.now());
     return previewMaster > 0 || Boolean(this.xrShowLighting && this.webXrLease?.audience) || this.isLinkedViewportDrawing();
   }
 
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.setLuxOverlayEnabled(false);
+    this.luxListener = undefined;
     this.restorePsnProp();
     this.psnPreview = null;
     this.stagePropMeshes?.clear();

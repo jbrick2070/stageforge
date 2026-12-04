@@ -1,0 +1,56 @@
+.lux-overlay-legend {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 13;
+  display: grid;
+  gap: 3px;
+  width: min(310px, calc(100% - 16px));
+  padding: 6px 8px;
+  border: 1px solid #536271;
+  border-radius: 6px;
+  color: #edf4fb;
+  background: #111821f2;
+  box-shadow: 0 4px 14px #0007;
+  font: 500 10px/1.25 Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  cursor: default;
+}
+.stage-workstation:has(.controller-guide summary) .lux-overlay-legend {
+  bottom: 44px;
+}
+
+.stage-workstation[data-phone="true"]:has(.controller-guide summary) .lux-overlay-legend { bottom: 58px; }
+.lux-legend-heading, .lux-legend-metrics, .lux-legend-states {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+.lux-legend-heading { justify-content: space-between; }
+.lux-legend-heading h2 { font-size: 12px; font-weight: 700; }
+.lux-legend-heading h2 span, .lux-legend-scale, .lux-legend-assumptions { color: #c3cfdb; }
+.lux-legend-cap { color: #ffe2a3; }
+.lux-legend-ramp { height: 5px; border-radius: 2px; }
+.lux-legend-scale { display: flex; justify-content: space-between; margin-top: 1px; }
+.lux-legend-states span { display: inline-flex; align-items: center; gap: 4px; }
+.lux-legend-states i { width: 13px; height: 8px; border: 1px solid #8995a3; border-radius: 2px; }
+.lux-legend-cell { color: #c6e9fa; }
+
+@media (max-width: 700px) {
+  .stage-workstation:has(.lux-overlay-legend) {
+    --lux-hud-clearance: 185px;
+  }
+  .stage-workstation:has(.lux-overlay-legend [data-testid="lux-overlay-cell"]) { --lux-hud-clearance: 208px; }
+  .stage-workstation:has(.lux-overlay-legend) .stage-dock .desk-body { max-height: 18dvh; }
+  .stage-workstation:has(.controller-guide summary:not([data-connected="true"])) .lux-overlay-legend {
+    right: 56px;
+    bottom: 8px;
+    width: min(310px, calc(100% - 114px));
+  }
+  .stage-workstation:has(.lux-overlay-legend) > .stage-measure-overlay { clip-path: inset(0 0 var(--lux-hud-clearance)); }
+  .stage-workstation:has(.lux-overlay-legend) .stage-measure-overlay [data-testid="measure-panel"] {
+    max-height: calc(100% - var(--lux-hud-clearance) - 10px);
+  }
+}

@@ -22,6 +22,7 @@ export const XR_HEADLINER_TEASER = {
 export const SHIPPED_SPRINTS: ShippedSprintItem[] = [
   { id: 'XR2', title: 'HEADLINER LIVE · Universal WebXR One-Tap 360° Custom VR Show', hot: true },
   { id: 'XR2-PWA', title: 'Offline Installable WebXR Festival Mode · 3s Stalled-Wi-Fi Fallback', hot: true },
+  { id: 'D7', title: 'Bonus Round #1 LIVE · Photometric Lux & Beam-Throw Overlay', hot: true },
   { id: 'P1–P6', title: '16 DMX Universes · Art-Net 4 / sACN RX · Imported GDTF Playback' },
   { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
   { id: 'D4a', title: 'Durable Layers, Classes & Local Visibility/Lock (Show v20)' },
@@ -43,12 +44,6 @@ export const UPCOMING_SPRINTS: UpcomingSprintItem[] = [
     id: 'D4b',
     title: 'Custom Fields, DXF/MVR Layers & Color Overlays',
     status: 'IN GATE',
-  },
-  {
-    id: 'D7',
-    title: 'Bonus Round · Photometric Lux & Beam-Throw Analysis',
-    status: 'BONUS',
-    tier: 'bonus',
   },
   {
     id: 'E1',

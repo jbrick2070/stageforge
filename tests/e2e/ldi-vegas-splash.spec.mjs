@@ -25,9 +25,11 @@ test('First visitor launch displays the LDI engineering sprint board, backdrop a
   await expect(upcoming.getByRole('heading')).toHaveText('ENGINEERING GATES & POST-XR BONUS ROUNDS');
   await expect(shipped.locator('.ldi-card-id').nth(0)).toHaveText('XR2');
   await expect(shipped.locator('.ldi-card-id').nth(1)).toHaveText('XR2-PWA');
-  await expect(upcoming.locator('.ldi-card-id')).toHaveText(['QA', 'D4b', 'D7', 'E1', 'A1', 'V4']);
+  await expect(shipped.locator('.ldi-card-id').nth(2)).toHaveText('D7');
+  await expect(shipped.getByRole('listitem').nth(2)).toContainText('Bonus Round #1 LIVE · Photometric Lux & Beam-Throw Overlay');
+  await expect(upcoming.locator('.ldi-card-id')).toHaveText(['QA', 'D4b', 'E1', 'A1', 'V4']);
   await expect(upcoming.locator('.ldi-card-status')).toHaveText([
-    'UNDERWAY', 'IN GATE', 'BONUS', 'BONUS', 'BONUS', 'BONUS',
+    'UNDERWAY', 'IN GATE', 'BONUS', 'BONUS', 'BONUS',
   ]);
   for (const region of [shipped, upcoming]) {
     const cards = region.getByRole('listitem');
