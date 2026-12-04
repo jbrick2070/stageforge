@@ -883,9 +883,8 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   await expect(desk.getByText('APC40 mkII ready', { exact: true })).toBeVisible();
   await expect.poll(async () => (await sends(page)).length).toBe(await connectTraffic(page));
   await desk.getByText('More controls', { exact: true }).click();
-  const last = async () => (await sends(page)).at(-1)[2];
-  const lastLamp = async (status, note) => (await sends(page))
-    .filter(([, , data]) => data[0] === status && data[1] === note).at(-1)?.[2][2];
+  const lastFeedback = async (status, control, since = 0) => (await sends(page)).slice(since)
+    .findLast(([, port, data]) => port === 'out-a' && data[0] === status && data[1] === control)?.[2][2];
   const value = name => fader(page, name).inputValue();
 
   // Track Select 4 flashes the wall for as long as it is held, and its light follows.
@@ -894,10 +893,10 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   await emit(page, [0x93, 0x33, 127]);
   await expect(fader(page, 'LED wall brightness')).toHaveValue('1');
   await expect(button(desk, 'Flash wall')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(last).toEqual([0x93, 0x33, 1]);
+  await expect.poll(() => lastFeedback(0x93, 0x33)).toBe(1);
   await emit(page, [0x83, 0x33, 0]);
   await expect(fader(page, 'LED wall brightness')).toHaveValue(wallBefore);
-  await expect.poll(last).toEqual([0x93, 0x33, 0]);
+  await expect.poll(() => lastFeedback(0x93, 0x33)).toBe(0);
 
   // Solo 3 leaves only the laser while it is held.
   const beamBefore = await value('Beam level');
@@ -912,10 +911,12 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   const washSpread = await value('Wash spread');
   const spreadNow = Math.round(Number(await value('Beam spread')) * 127);
   await emit(page, [0xb0, 0x30, spreadNow]);
+  const beforeSpreadTurn = (await sends(page)).length;
   await emit(page, [0xb0, 0x30, 12]);
   await expect(fader(page, 'Beam spread')).toHaveValue('0.09');
   expect(await value('Wash spread')).toBe(washSpread);
-  await expect.poll(last).toEqual([0xb0, 0x30, 12]);
+  // A queued button light can arrive after the knob ring update.
+  await expect.poll(() => lastFeedback(0xb0, 0x30, beforeSpreadTurn)).toBe(12);
   // Right-hand knob 1 is the same column's speed, live at the same time.
   const speedNow = Math.round(Number(await value('Beam speed')) * 127);
   await emit(page, [0xb0, 0x10, speedNow]);
@@ -937,12 +938,12 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   await emit(page, [0x82, 0x32, 0]);
   await expect(button(desk, 'Move Circle')).toHaveAttribute('aria-pressed', 'true');
   await expect(button(desk, 'Wall and movement Movement Circle')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => lastLamp(0x92, 0x32)).toBe(1);
+  await expect.poll(() => lastFeedback(0x92, 0x32)).toBe(1);
   // A/B 6 sets the truss to High roof, and lights orange.
   await emit(page, [0x95, 0x42, 127]);
   await emit(page, [0x85, 0x42, 0]);
   await expect(button(desk, 'Truss High roof')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => lastLamp(0x95, 0x42)).toBe(2);
+  await expect.poll(() => lastFeedback(0x95, 0x42)).toBe(2);
   await expect(fader(page, 'Simulated lift height')).toBeDisabled();
   await emit(page, [0x94, 0x42, 127]);
   await emit(page, [0x84, 0x42, 0]);

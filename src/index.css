@@ -809,7 +809,8 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .cinema-tools .play-demo-primary { padding-inline: 11px; }
   .cinema-tools .help-btn { min-width: 44px; justify-content: center; }
   .display-settings { position: static; }
-  .stage-transport :is(#sound-settings, .display-settings-panel) {
+  .stage-transport .layer-viewport-menu { position: static; }
+  .stage-transport :is(#sound-settings, .display-settings-panel, .layer-viewport-panel) {
     top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 0px) - 8px);
   }
   .transport-tools .camera-select select { width: 133px; height: 44px; margin: 0; padding: 0 19px 0 25px; }
@@ -838,11 +839,12 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   :is(.stage-transport, .cinema-tools) > .transport-btn,
   :is(.transport-playback, .transport-tools) > .transport-btn,
   .transport-playback > div > .transport-btn, .display-settings > .transport-btn,
+  .stage-transport .layer-viewport-menu > summary,
   .pitch-viewer-dock .desk-tabs button,
   :is(.transport-playback, .transport-tools) .camera-select,
   .apc-bar > .apc-toggle, .apc-desk > header .apc-close,
   .controller-guide > summary, .rig-builder-header button { min-height: 44px; }
-  .rig-builder-header button, .controller-guide > summary { min-width: 44px; }
+  .rig-builder-header button, .controller-guide > summary, .stage-transport .layer-viewport-menu > summary { min-width: 44px; }
   .rig-builder-header button { display: grid; place-items: center; }
 
   .stage-dock[hidden], .cue-options[hidden] { display: none; }

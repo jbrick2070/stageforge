@@ -11,7 +11,8 @@ const { editFixtureUnit, placeFixtures } = await load('data/fixturePlacement');
 const { makeShowFile, parseShowFile, referencedFiles, V19_SCHEMA_URL } = await load('data/showFile');
 const { createShowBundle, openShowBundle } = await load('data/showBundle');
 const { readSavedDesign, writeSavedDesign } = await load('data/savedDesign');
-const { identifyStageLayout } = await load('data/studioGeometry');
+const { identifyStageLayout, withIdentifiedStageLayout } = await load('data/studioGeometry');
+const { convertLayoutTruss, removeStageItem } = await load('data/stagePlan');
 const { organizationObjects, organizationView, changeLayerView, readLayerView, exchangeOrganizationName, pruneOrganization, protectedOrganizationObjectChanged } =
   await load('data/stageOrganization');
 const { exportStageDxf } = await load('data/stageDxf');
@@ -46,6 +47,8 @@ function setup() {
 test('D4 chooses the minimum writer and preserves organization across native readers and device recovery', async () => {
   const { rig, stage, organization, write, show } = setup();
   assert.equal(write(stage).version, 19);
+  const plainMvr = readArchive(exportMvrDocument(rig, stage).bytes);
+  assert.equal(JSON.parse(utf8.decode(plainMvr.get(PAYLOAD_FILE.toLowerCase()).data)).version, 5);
   assert.equal(show.version, 20);
   assert.deepEqual(parse(show).stage.organization, organization);
   assert.deepEqual(parseViewerJson(JSON.stringify(show)).file.stage.organization, organization);
@@ -158,6 +161,88 @@ test('D4 protects hidden and locked geometry while leaving authored reports and 
   assert.deepEqual(report.rows, evaluatePreflight({ rig, stage: plain, cues: show.cues, showState: show.look }).rows);
 });
 
+test('D4 pruning the last fields-only membership restores minimum writer versions', () => {
+  const { rig, stage, look } = fixture;
+  const withoutWall = { ...stage, screenEvents: [], walls: stage.walls.filter(wall => wall.id !== 'side-led') };
+  const withOrphan = { ...withoutWall, organization: {
+    layers: [], classes: [], members: [{ object: 'wall:side-led', fields: { crew: 'Video' } }],
+  } };
+  const pruned = pruneOrganization(rig, withOrphan);
+  assert.equal(pruned.organization, undefined);
+  const show = makeShowFile(rig, [], look, null, undefined, undefined, undefined, pruned);
+  assert.equal(show.version, 3);
+  const mvr = readArchive(exportMvrDocument(rig, pruned).bytes);
+  assert.equal(JSON.parse(utf8.decode(mvr.get(PAYLOAD_FILE.toLowerCase()).data)).version, 1);
+  let saved;
+  writeSavedDesign({ current: { rig, stage: pruned } }, { setItem: (_, value) => { saved = value; } });
+  assert.equal(JSON.parse(saved).version, 1);
+});
+
+test('D4 treats layout truss renumbering as a label change and still detects protected geometry edits', () => {
+  const { rig } = fixture;
+  const stage = structuredClone(fixture.stage);
+  const [first] = stage.layout.trusses;
+  const protectedSpan = { ...first, height: 5.12345 };
+  stage.layout.trusses = [first, protectedSpan];
+  stage.organization = {
+    layers: [{ id: id(2), name: 'Protected' }], classes: [],
+    members: [{ object: 'truss:layout-truss-2', layerId: id(2), fields: { crew: 'Rigging' } }],
+  };
+  const identified = identifyStageLayout(stage, rig, undefined, { kind: 'trusses', index: 1 });
+  const deleted = removeStageItem(rig, identified, { kind: 'span', id: '0' });
+  const converted = convertLayoutTruss(rig, identified, 0);
+  for (const next of [{ rig, stage: deleted }, converted]) {
+    assert.deepEqual(next.stage.layout.trusses, [identified.layout.trusses[1]]);
+    assert.deepEqual(next.stage.organization, identified.organization);
+    for (const flag of ['hidden', 'locked']) {
+      const view = { [id(2)]: { [flag]: true } };
+      assert.equal(protectedOrganizationObjectChanged(rig, identified, next.rig, next.stage, view), false);
+      const moved = structuredClone(next.stage);
+      moved.layout.trusses[0].height += 1;
+      assert.equal(protectedOrganizationObjectChanged(rig, identified, next.rig, moved, view), true);
+    }
+  }
+});
+
+test('D4 duplicate overlay labels use definition positions even with unused definitions and reversed UUID order', async () => {
+  const { buildStageOverlay } = await load('data/stageOverlay');
+  const decks = organizationObjects(fixture.rig, fixture.stage).filter(object => object.key.startsWith('deck:'));
+  const objects = [decks[0].key, 'wall:side-led'];
+  const definitions = [4, 3, 2, 1].map((n, index) => ({ id: id(n), name: index === 2 ? 'Spare' : 'Tour' }));
+  for (const mode of ['layer', 'class']) {
+    const stage = { ...fixture.stage, organization: {
+      layers: mode === 'layer' ? definitions : [],
+      classes: mode === 'class' ? definitions : [],
+      members: objects.map((object, index) => {
+        const definition = definitions[index === 0 ? 1 : 3].id;
+        return mode === 'layer' ? { object, layerId: definition } : { object, classIds: [definition] };
+      }),
+    } };
+    const { legend, markers } = buildStageOverlay(fixture.rig, stage, {}, { mode });
+    for (const [object, label] of [[objects[0], 'Tour (2)'], [objects[1], 'Tour (4)']]) {
+      const { color } = markers.find(marker => marker.object === object);
+      assert.equal(legend.find(entry => entry.color === color)?.label, label);
+    }
+  }
+});
+
+test('D4 protects descendants when an ancestor is removed or the child layer is reparented', () => {
+  const { rig, show, organization } = setup();
+  const child = organization.layers[1];
+  const members = [organization.members[0]];
+  const stage = { ...show.stage, organization: { ...organization, members } };
+  const withLayers = layers => ({ ...stage, organization: { ...stage.organization, layers } });
+  const detached = { ...child, parentId: undefined };
+  for (const flag of ['hidden', 'locked']) {
+    const view = { [id(2)]: { [flag]: true } };
+    assert.equal(protectedOrganizationObjectChanged(rig, stage, rig, withLayers([detached]), view), true);
+    assert.equal(protectedOrganizationObjectChanged(rig, stage, rig, withLayers([organization.layers[0], detached]), view), true);
+    assert.equal(protectedOrganizationObjectChanged(rig, stage, rig,
+      withLayers([{ ...organization.layers[0], name: 'Renamed' }, child]), view), false);
+  }
+  assert.equal(protectedOrganizationObjectChanged(rig, stage, rig, withLayers([detached]), {}), false);
+});
+
 test('D4 exports coincident display names as distinct DXF layers/classes and MVR UUIDs', () => {
   const { rig, show, organization } = setup();
   const dxf = exportStageDxf(rig, show.stage);
@@ -266,4 +351,167 @@ test('D4 stage-only rebuilds preserve the filtered neon layout', async () => {
   assert.ok(!before.decks.includes('main-deck') && !before.walls.includes('side-led'));
   engine.rebuildRig(rig, structuredClone(stage));
   assert.deepEqual(filtered(), before);
+});
+
+test('D4 validates authored custom fields and exports spreadsheet and XML text safely', async () => {
+  const { checkCustomFields, stageExportScope } = await load('data/stageOrganization');
+  const { exportStageFieldsCsv, exportStageSvg } = await load('data/stageDrawing');
+  const { rig, show } = setup();
+  const fields = { note: '  =1+2,"<script>&\'x\'</script>"', negative: -42, enabled: false, blank: '' };
+  const member = show.stage.organization.members[0];
+  member.fields = fields;
+  assert.doesNotThrow(() => checkCustomFields(fields));
+  for (const invalid of [[], null, { prototype: 1 }, { key: {} }, { key: Infinity }, { key: NaN },
+    { key: '\ud800' }, { key: '\u0000' }, { key: '😀'.repeat(257) },
+    Object.fromEntries(Array.from({ length: 17 }, (_, i) => ['key' + i, i]))]) {
+    assert.throws(() => checkCustomFields(invalid), /custom field|Custom field/);
+  }
+
+  const csv = exportStageFieldsCsv(rig, show.stage);
+  assert.match(csv, /,enabled,boolean,false\r\n/);
+  assert.match(csv, /,negative,number,-42\r\n/);
+  assert.match(csv, /,note,string,"'  =1\+2,""/);
+  assert.equal(exportStageFieldsCsv(rig, { ...show.stage, organization: { ...show.stage.organization,
+    members: [{ ...member, fields: Object.fromEntries(Object.entries(fields).reverse()) }],
+  } }), csv);
+
+  const svg = exportStageSvg(rig, show.stage);
+  assert.ok(svg.includes('&lt;script&gt;&amp;&apos;x&apos;&lt;/script&gt;'));
+  assert.ok(!svg.includes('<script>'));
+  const scope = stageExportScope(show.stage.organization, { [id(3)]: { hidden: true } });
+  const header = 'Scope,Object ID,Object,Layer ID,Layer,Field,Type,Value\r\n';
+  assert.equal(exportStageFieldsCsv(rig, show.stage, scope),
+    header + '"Visible objects only (local layer and class visibility, 1 hidden object omitted)",,,,,,,\r\n');
+  assert.equal(exportStageFieldsCsv(fixture.rig, fixture.stage), header + 'Full show,,,,,,,\r\n');
+  assert.ok(!exportStageSvg(rig, show.stage, scope).includes(member.object));
+  assert.ok(exportStageSvg(rig, show.stage, scope).includes('wall:side-led'));
+  const legacy = exportStageSvg(fixture.rig, fixture.stage);
+  assert.match(legacy, /data-object="legacy-hang:0"/);
+  assert.match(legacy, /data-object="legacy-prop:0"/);
+
+  const bad = structuredClone(show);
+  bad.stage.organization.members[0].fields.note = '\ud800';
+  assert.throws(() => parse(bad), /Custom field values/);
+  const full = readArchive(exportMvrDocument(rig, show.stage).bytes);
+  const payload = JSON.parse(utf8.decode(full.get(PAYLOAD_FILE.toLowerCase()).data));
+  payload.stage.organization.members[0].fields = { bad: [1] };
+  assert.throws(() => importMvr(writeArchive([...full.values()].map(entry => entry.name === PAYLOAD_FILE
+    ? { ...entry, data: utf8.encode(JSON.stringify(payload)) } : entry))), /fields\.bad/);
+});
+
+test('D4 filtered DXF and MVR omit inherited hidden geometry and keep visible layer identities, positions and patch', async () => {
+  const { stageExportScope } = await load('data/stageOrganization');
+  const { rig, show, organization } = setup();
+  // Hide a fixture through its parent layer. The screen is visible and locally locked.
+  organization.members[1].layerId = undefined;
+  show.stage.organization = organization;
+  const viewport = { [id(2)]: { hidden: true }, [id(5)]: { locked: true } };
+  const scope = stageExportScope(organization, viewport);
+  const allDxf = exportStageDxf(rig, show.stage);
+  const filteredDxf = exportStageDxf(rig, show.stage, scope);
+  const hiddenUnit = placeFixtures(rig)[0];
+  const patch = `U${hiddenUnit.universe}.${String(hiddenUnit.address).padStart(3, '0')}`;
+  assert.ok(allDxf.includes(patch));
+  assert.ok(!filteredDxf.includes(patch));
+  assert.ok(filteredDxf.includes('1 hidden object omitted'));
+  assert.ok(filteredDxf.includes('DXF layers are flat'));
+  const stageXml = scope => {
+    const files = readArchive(exportMvrDocument(rig, show.stage, '1', undefined, undefined, scope).bytes);
+    return { files, xml: utf8.decode(files.get('generalscenedescription.xml').data) };
+  };
+  const full = stageXml();
+  const filtered = stageXml(scope);
+  assert.ok(full.xml.includes(`uuid="${id(1)}"`));
+  assert.ok(!filtered.xml.includes(`uuid="${id(1)}"`));
+  assert.match(filtered.xml, /<!-- Visible objects only \(local layer and class visibility, 1 hidden object omitted\) -->/);
+  assert.ok(!filtered.files.has(PAYLOAD_FILE.toLowerCase()));
+  assert.equal(child(child(parseXml(filtered.xml), 'GeneralSceneDescription'), 'UserData'), undefined);
+  const layersOf = xml => list(child(child(child(parseXml(xml), 'GeneralSceneDescription'), 'Scene'), 'Layers'), 'Layer');
+  const fullLayers = layersOf(full.xml);
+  const visibleLayers = layersOf(filtered.xml);
+  assert.deepEqual(visibleLayers.map(layer => attr(layer, 'uuid')), fullLayers.map(layer => attr(layer, 'uuid')));
+  assert.deepEqual(
+    list(child(visibleLayers[0], 'ChildList'), 'VideoScreen'), list(child(fullLayers[0], 'ChildList'), 'VideoScreen'),
+  );
+  assert.deepEqual(
+    list(child(visibleLayers[0], 'ChildList'), 'Fixture'), list(child(fullLayers[0], 'ChildList'), 'Fixture'),
+  );
+  assert.ok(!placeFixtures(importMvr(exportMvrDocument(rig, show.stage, '1', undefined, undefined, scope).bytes).rig)
+    .some(unit => unit.universe === hiddenUnit.universe && unit.address === hiddenUnit.address));
+});
+
+test('D4 overlay palettes preserve object colors across visibility changes and leave scene materials and DMX buffers intact', async () => {
+  const { buildStageOverlay } = await load('data/stageOverlay');
+  const { StageEngine } = await load('engine/StageEngine');
+  const { exportRoleOf, withExportRole } = await load('engine/exportRole');
+  const { Scene, Mesh, MeshBasicMaterial } = await import('three');
+  const { rig, show, organization } = setup();
+  const key = organization.members[0].object;
+  for (const mode of ['layer', 'class', 'universe', 'field', 'model', 'phase', 'weight', 'patch']) {
+    const overlay = { mode, field: 'spare' };
+    const result = buildStageOverlay(rig, show.stage, {}, overlay);
+    assert.ok(result.legend.some(entry => entry.label === 'Unknown / unassigned'));
+    assert.ok(result.markers.some(marker => marker.object === key));
+    const hidden = buildStageOverlay(rig, show.stage, { [id(3)]: { hidden: true } }, overlay);
+    assert.ok(!hidden.markers.some(marker => marker.object === key));
+    assert.deepEqual(hidden.legend, result.legend);
+  }
+  assert.ok(buildStageOverlay(rig, show.stage, {}, { mode: 'field', field: 'spare' }).legend.some(entry => entry.label === 'false'));
+
+  const scene = new Scene();
+  const mesh = withExportRole(new Mesh(undefined, new MeshBasicMaterial({ color: '#aa2288' })), 'stage');
+  scene.add(mesh);
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    scene, lastRebuildSource: rig, lastRebuildStage: show.stage, layerView: {},
+    dmxUniverse1: new Uint8Array([98, 32, 128]), physicalDmxU1: new Uint8Array([2, 35, 182]),
+    serialPhysicalDmxU1: new Uint8Array([56, 72, 19]),
+  });
+  const keys = ['dmxUniverse1', 'physicalDmxU1', 'serialPhysicalDmxU1'];
+  const bytes = () => keys.map(key => Array.from(engine[key]));
+  const before = bytes();
+  engine.setDisplayOverlay({ mode: 'field', field: 'spare' });
+  assert.ok(engine.displayColorsForTest()[key]);
+  assert.equal(scene.children[1].isPoints, true);
+  assert.equal(exportRoleOf(scene.children[1]), 'preview');
+  assert.deepEqual(engine.missingExportRolesForTest(), []);
+  assert.ok(scene.children[1].geometry.getAttribute('color').count > 0);
+  assert.equal(mesh.material.color.getHexString(), 'aa2288');
+  assert.deepEqual(bytes(), before);
+  let disposed = 0;
+  scene.children[1].geometry.addEventListener('dispose', () => disposed++);
+  scene.children[1].material.addEventListener('dispose', () => disposed++);
+  engine.setDisplayOverlay({ mode: 'off' });
+  assert.equal(disposed, 2);
+  assert.deepEqual(scene.children, [mesh]);
+  assert.deepEqual(engine.displayColorsForTest(), {});
+  assert.deepEqual(bytes(), before);
+});
+
+
+test('D4 keeps fields and visibility when MVR export promotes a legacy layout span to a durable ID', async () => {
+  const { stageExportScope } = await load('data/stageOrganization');
+  const stage = structuredClone(fixture.stage);
+  const legacy = organizationObjects(fixture.rig, stage).find(object => object.key.startsWith('truss:layout-truss-'));
+  assert.ok(legacy);
+  stage.organization = {
+    layers: [{ id: id(2), name: 'Spans' }], classes: [],
+    members: [{ object: legacy.key, layerId: id(2), fields: { crew: 'Rigging' } }],
+  };
+  const propOnly = identifyStageLayout(stage, fixture.rig, undefined, { kind: 'props', index: 0 });
+  assert.match(propOnly.layout.props[0].id, /^[0-9A-F-]{36}$/);
+  assert.equal(propOnly.layout.trusses[0].id, undefined);
+  assert.deepEqual(propOnly.organization, stage.organization);
+  const identified = identifyStageLayout(stage, fixture.rig);
+  const span = 'span:' + identified.layout.trusses[0].id;
+  assert.equal(identified.organization.members[0].object, span);
+  const afterExport = { ...stage, organization: { ...stage.organization,
+    members: [{ ...stage.organization.members[0], fields: { crew: 'Lighting' } }],
+  } };
+  assert.deepEqual(withIdentifiedStageLayout(afterExport, fixture.rig, identified.layout).organization.members,
+    [{ object: span, layerId: id(2), fields: { crew: 'Lighting' } }]);
+  const full = importMvr(exportMvrDocument(fixture.rig, identified).bytes);
+  assert.deepEqual(full.stage.organization, identified.organization);
+  const scope = stageExportScope(identified.organization, { [id(2)]: { hidden: true } });
+  const filtered = readArchive(exportMvrDocument(fixture.rig, identified, '1', undefined, undefined, scope).bytes);
+  assert.ok(!utf8.decode(filtered.get('generalscenedescription.xml').data).includes(identified.layout.trusses[0].id));
 });

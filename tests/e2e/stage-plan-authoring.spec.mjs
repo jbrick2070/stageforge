@@ -304,6 +304,36 @@ test('authored crowd drafts cancel, apply, save offline, and stay isolated throu
 });
 
 
+test('Show Files loads Pitch Viewer controls while reading the show', async ({ page }) => {
+  await page.addInitScript(() => {
+    const read = File.prototype.text;
+    const gate = Promise.withResolvers();
+    window.releaseStageforgeShowRead = gate.resolve;
+    File.prototype.text = async function () {
+      if (this.name === 'await-viewer.stageforge.show.json') await gate.promise;
+      return read.call(this);
+    };
+  });
+  await page.goto('/?probe');
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  const viewerModule = page.waitForResponse(/\/PitchViewer(?:\.tsx|-[^/]+\.js)(?:\?|$)/);
+  try {
+    await files.getByLabel('Open show in viewer').setInputFiles({
+      name: 'await-viewer.stageforge.show.json',
+      mimeType: 'application/json',
+      buffer: await readFile(showFile),
+    });
+    expect((await viewerModule).ok()).toBe(true);
+    await expect(files.getByRole('status')).toHaveText('Preparing file…');
+    await expect(page.getByText('VIEW ONLY', { exact: true })).toHaveCount(0);
+  } finally {
+    await page.evaluate(() => window.releaseStageforgeShowRead());
+  }
+  await expect(page.getByText('VIEW ONLY', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
 test('individual film characters and the complete cast stay editable and reopen offline', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.goto('/?probe');
@@ -382,17 +412,42 @@ test('native layout IDs survive reopening and every recreated object gets a fres
   const before = await save();
   expect(before.version).toBe(3);
   await apply(await openDesigner(page));
+  const untouched = await save();
+  expect(untouched.version).toBe(3);
+  expect(untouched.stage.layout).toEqual(before.stage.layout);
+
+  let designer = await openDesigner(page);
+  const edit = async (option, label, value) => {
+    await designer.getByLabel('Plan objects').selectOption(option);
+    const input = field(designer, label);
+    await input.fill(value);
+    await input.press('Enter');
+  };
+  await edit('h:1', 'Tilt', '12');
+  await apply(designer);
+  const hangOnly = await save();
+  expect(hangOnly.stage.layout.hangs[1].id).toMatch(/^[0-9A-F-]{36}$/);
+  expect(hangOnly.stage.layout.hangs[0]).toEqual(before.stage.layout.hangs[0]);
+  expect(hangOnly.stage.layout.trusses).toEqual(before.stage.layout.trusses);
+  expect(hangOnly.stage.layout.props).toEqual(before.stage.layout.props);
+
+  designer = await openDesigner(page);
+  await edit('s:0', 'Truss height', '7');
+  await edit('h:0', 'Tilt', '15');
+  await edit('o:0', 'Prop height', '3');
+  await apply(designer);
   const original = await save();
   expect(original.version).toBe(19);
   const { trusses, hangs, props } = original.stage.layout;
   const ids = [...trusses, ...hangs, ...props].map(item => item.id);
   expect(new Set(ids).size).toBe(4);
+  expect(hangs[1].id).toBe(hangOnly.stage.layout.hangs[1].id);
   for (const id of ids) expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
 
   await showFiles.click();
   await upload(original);
   await expect(files).toBeHidden();
-  const designer = await openDesigner(page);
+  designer = await openDesigner(page);
   const objects = designer.getByLabel('Plan objects');
   for (const [option, label] of [['s:0', 'Delete layout truss'], ['h:0', 'Remove hang'], ['o:0', 'Delete prop']]) {
     await objects.selectOption(option);

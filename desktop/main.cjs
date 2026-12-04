@@ -29,6 +29,8 @@ const exportsBySuffix = [
   ['.mvr', 'Export MVR scene', [{ name: 'MVR scene (DIN SPEC 15801)', extensions: ['mvr'] }]],
   ['.stageforge.show.json', 'Save show', showFilters],
   ['.stageforge.json', 'Export rig', rigFilters],
+  ['.svg', 'Export stage drawing', [{ name: 'SVG drawing', extensions: ['svg'] }]],
+  ['.fields.csv', 'Export custom fields', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.dxf', 'Export CAD plan', [{ name: 'DXF drawing', extensions: ['dxf'] }]],
   ['.glb', 'Export 3D scene', [{ name: 'glTF binary', extensions: ['glb'] }]],
   ['.patch-sheet.csv', 'Export patch sheet', [{ name: 'CSV table', extensions: ['csv'] }]],

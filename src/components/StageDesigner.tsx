@@ -62,11 +62,13 @@ import { INITIAL_SHOW_STATE } from '../data/presets';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
 import {
   createSecondaryWall,
+  identifyStageLayout,
+  layoutTrussPodIds,
   MAX_STAGE_WALLS,
   MAX_WALL_HEIGHT,
   MAX_WALL_WIDTH,
   upsertStageWall,
-  identifyStageLayout,
+  type LayoutObjectLocation,
   type LayoutProp,
   type SpeakerHang,
   type StageWall,
@@ -102,11 +104,12 @@ import {
   type PlanItemKind,
   type PlanWall,
 } from '../data/stagePlan';
-import { StageLayers } from './StageLayers';
+import { StageLayers, StageOverlayControls } from './StageLayers';
 import {
   organizationView, protectedOrganizationObjectChanged, pruneOrganization,
   type LayerView, type LayerViewAction,
 } from '../data/stageOrganization';
+import { buildStageOverlay, type StageOverlay } from '../data/stageOverlay';
 import './StageDesigner.css';
 
 type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'pan' | 'crowd';
@@ -124,6 +127,8 @@ type EditorProps = {
   laserState?: ShowState['laser'];
   ildaClip?: IldaClip | null;
   layerView: LayerView;
+  overlay: StageOverlay;
+  onOverlay: (overlay: StageOverlay) => void;
   onLayerView: LayerViewAction;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (rig: RigConfig, stage: NativeStage | undefined, crowd: CrowdLayout | undefined, replacing: boolean) => boolean | void;
@@ -140,6 +145,7 @@ const guides = [
   { id: 'pan', name: 'Pan', Icon: Hand },
 ] as const;
 const PREFIX: Record<Kind, string> = { platform: 'p', truss: 't', wall: 'w', hang: 'h', span: 's', prop: 'o' };
+const LAYOUT_KIND = { span: 'trusses', hang: 'hangs', prop: 'props' } as const;
 const KIND_BY_PREFIX = Object.fromEntries(Object.entries(PREFIX).map(([kind, prefix]) => [prefix, kind])) as Record<string, Kind>;
 const rounded = (n: number) => Number(n.toFixed(3));
 const distance = (a: PlanPoint, b: PlanPoint) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -259,7 +265,7 @@ function moveRigItem(rig: RigConfig, selection: Selection, from: PlanPoint, at: 
 }
 function moveItem(draft: Draft, selection: Selection, from: PlanPoint, at: PlanPoint, angleStep: number): Draft {
   if (isStageKind(selection.kind)) {
-    return { ...draft, stage: moveStageItem(draft.rig, draft.stage, selection as PlanItem, from, at, angleStep) };
+    return { ...draft, stage: moveStageItem(draft.rig, draft.stage, selection as PlanItem, from, at, angleStep, false) };
   }
   return { ...draft, rig: moveRigItem(draft.rig, selection, from, at) };
 }
@@ -428,11 +434,11 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
   );
 }
 
-export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, onChange, onClose }: EditorProps) {
+export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, overlay, onOverlay, onChange, onClose }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
     // The designer edits private copies; Cancel discards them without touching the live rig or stage.
-    now: { rig: structuredClone(rig), stage: identifyStageLayout(stage && structuredClone(stage), rig, legacyFixtureUuids), crowd: crowd && structuredClone(crowd) } as Draft,
+    now: { rig: structuredClone(rig), stage: stage && structuredClone(stage), crowd: crowd && structuredClone(crowd) } as Draft,
     future: [] as Draft[],
   }));
   const draft = history.now.rig;
@@ -516,6 +522,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const shownRig = showing.rig,
     shownStage = showing.stage,
     shownCrowd = showing.crowd;
+  const displayOverlay = useMemo(() => overlay.mode === 'off' ? undefined :
+    buildStageOverlay(shownRig, shownStage, layerView, overlay), [shownRig, shownStage, layerView, overlay]);
   const platforms = getPlatforms(shownRig);
   const walls = planWalls(shownRig, shownStage);
   const hangInfo = effectiveHangs(shownRig, shownStage);
@@ -555,10 +563,12 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     }
   }, [shownRig, shownCrowd]);
   const access = useMemo(() => organizationView(stageDraft?.organization, layerView), [stageDraft?.organization, layerView]);
+  const spanPodIds = useMemo(() => layoutTrussPodIds(draft, stageDraft?.layout), [draft, stageDraft?.layout]);
+  const spanKey = (index: number) => spans[index]?.id ? 'span:' + spans[index].id : 'truss:' + spanPodIds[index];
   const keyForSelection = ({ kind, id }: Selection) => {
     if (kind === 'platform') return 'deck:' + id;
     if (kind === 'hang') return 'hang:' + hangInfo.hangs[Number(id)]?.id;
-    if (kind === 'span') return 'span:' + spans[Number(id)]?.id;
+    if (kind === 'span') return spanKey(Number(id));
     if (kind === 'prop') return 'prop:' + layoutProps[Number(id)]?.id;
     return kind + ':' + id;
   };
@@ -595,8 +605,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
             : [];
   const vertex = selected?.node !== undefined && (platform || truss) ? vertices[selected.node] : undefined;
   const newDesignDrafts = useRef(new WeakSet<RigConfig>());
-  const commitDraft = (next: Draft, replacing = false) => {
-    if (!replacing && protectedOrganizationObjectChanged(draft, stageDraft, next.rig, next.stage, layerView)) {
+  const commitDraft = (next: Draft, replacing = false, beforeStage = stageDraft) => {
+    if (!replacing && protectedOrganizationObjectChanged(draft, beforeStage, next.rig, next.stage, layerView)) {
       setMessage('Show and unlock the affected objects before editing them.');
       return false;
     }
@@ -608,6 +618,32 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   };
   const commit = (next: RigConfig, replacing = false) => commitDraft({ ...history.now, rig: next }, replacing);
   const commitStage = (next: NativeStage | undefined) => commitDraft({ ...history.now, stage: next });
+  const layoutUuids = newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids;
+  const identifyLayoutItem = (next: NativeStage | undefined, kind: LayoutObjectLocation['kind'], index: number) =>
+    identifyStageLayout(next, draft, layoutUuids, { kind, index });
+  const commitMove = (target: Selection, from: PlanPoint, at: PlanPoint) => {
+    const next = moveItem(history.now, target, from, at, angleStep);
+    if (target.kind in LAYOUT_KIND && next.stage !== stageDraft) {
+      next.stage = identifyLayoutItem(next.stage, LAYOUT_KIND[target.kind as keyof typeof LAYOUT_KIND], Number(target.id));
+    }
+    commitDraft(next);
+  };
+  // Retain references to surviving legacy objects when a deletion shifts their list indices.
+  const stageBeforeRemoval = (kind: LayoutObjectLocation['kind'], index: number, converting = false) => {
+    const items = stageDraft?.layout?.[kind] ?? [];
+    const keyAt = (i: number) => kind === 'trusses' ? 'truss:' + spanPodIds[i] : (kind === 'hangs' ? 'hang:' : 'prop:') + i;
+    const hasLegacyMembership = (i: number) => kind === 'trusses' && access.members.has(keyAt(i));
+    const hasOrdinalUuids = items.slice(index).some((item, offset) => !item.id && layoutUuids?.[keyAt(index + offset)]);
+    let next = stageDraft;
+    for (let i = converting ? index : index + 1; i < items.length; i++) {
+      if (!items[i].id && (hasOrdinalUuids || hasLegacyMembership(i))) next = identifyLayoutItem(next, kind, i);
+    }
+    if (!converting && next?.organization && !items[index]?.id && hasLegacyMembership(index)) {
+      const organization = next.organization;
+      next = { ...next, organization: { ...organization, members: organization.members.filter(member => member.object !== keyAt(index)) } };
+    }
+    return next;
+  };
   const commitCrowd = (next: CrowdLayout | undefined) => commitDraft({ ...history.now, crowd: next });
   const activateCrowdSettings = () => {
     try {
@@ -707,7 +743,10 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   };
   const editHang = (patch: Partial<SpeakerHang>) => {
     const { hangs } = effectiveHangs(draft, stageDraft);
-    if (hangs[index]) commitStage(setHangs(draft, stageDraft, hangs.map((h, i) => (i === index ? { ...h, ...patch } : h))));
+    if (hangs[index]) {
+      const next = setHangs(draft, stageDraft, hangs.map((h, i) => (i === index ? { ...h, ...patch } : h)), false);
+      commitStage(identifyLayoutItem(next, 'hangs', index));
+    }
   };
   const editSpan = (patch: Partial<LayoutTruss>) => {
     const list = stageDraft?.layout?.trusses ?? [];
@@ -718,11 +757,15 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       setMessage(`Keep the truss ends at least ${MIN_LAYOUT_SPAN} m apart.`);
       return;
     }
-    commitStage(setLayoutTrusses(draft, stageDraft, list.map((t, i) => (i === index ? next : t))));
+    const updated = setLayoutTrusses(draft, stageDraft, list.map((t, i) => (i === index ? next : t)), false);
+    commitStage(identifyLayoutItem(updated, 'trusses', index));
   };
   const editProp = (patch: Partial<LayoutProp>) => {
     const list = stageDraft?.layout?.props ?? [];
-    if (list[index]) commitStage(setLayoutProps(draft, stageDraft, list.map((p, i) => (i === index ? { ...p, ...patch } : p))));
+    if (list[index]) {
+      const next = setLayoutProps(draft, stageDraft, list.map((p, i) => (i === index ? { ...p, ...patch } : p)), false);
+      commitStage(identifyLayoutItem(next, 'props', index));
+    }
   };
   const remove = () => {
     if (platform)
@@ -739,7 +782,9 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       return;
     } else if (selected && isStageKind(selected.kind) && (wall || hang || span || prop)) {
       const cues = selected.kind === 'wall' ? stageDraft?.screenEvents.filter((e) => e.target === selected.id).length ?? 0 : 0;
-      commitStage(removeStageItem(draft, stageDraft, selected as PlanItem));
+      const source = selected.kind === 'wall' ? stageDraft : stageBeforeRemoval(LAYOUT_KIND[selected.kind], index);
+      // Compare against the source after surviving ordinal references have been promoted.
+      if (!commitDraft({ ...history.now, stage: removeStageItem(draft, source, selected as PlanItem) }, false, source)) return;
       if (selected.kind === 'wall' && selected.id === 'main-led') {
         setMessage('Main screen returned to the rig LED wall.');
         return;
@@ -787,7 +832,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       return;
     }
     const { hangs } = effectiveHangs(draft, stageDraft);
-    commitStage(setHangs(draft, stageDraft, [...hangs, newHang(draft, at)]));
+    const next = setHangs(draft, stageDraft, [...hangs, newHang(draft, at)], false);
+    commitStage(identifyStageLayout(next, draft, undefined, { kind: 'hangs', index: hangs.length }));
     choose('select');
     setSelected({ kind: 'hang', id: String(hangs.length) });
   };
@@ -802,7 +848,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       return false;
     }
     const height = rounded(Math.max(0.5, Math.min(elevation, gridHeight - 0.3)));
-    commitStage(setLayoutTrusses(draft, stageDraft, [...list, { x: a.x, z: a.z, endX: b.x, endZ: b.z, height }]));
+    const next = setLayoutTrusses(draft, stageDraft, [...list, { x: a.x, z: a.z, endX: b.x, endZ: b.z, height }], false);
+    commitStage(identifyStageLayout(next, draft, undefined, { kind: 'trusses', index: list.length }));
     choose('select');
     setSelected({ kind: 'span', id: String(list.length) });
     return true;
@@ -813,7 +860,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       setMessage(`A layout can carry up to ${MAX_LAYOUT_ITEMS} props.`);
       return;
     }
-    commitStage(setLayoutProps(draft, stageDraft, [...list, { x: at.x, z: at.z, type: propType, height: 2 }]));
+    const next = setLayoutProps(draft, stageDraft, [...list, { x: at.x, z: at.z, type: propType, height: 2 }], false);
+    commitStage(identifyStageLayout(next, draft, undefined, { kind: 'props', index: list.length }));
     choose('select');
     setSelected({ kind: 'prop', id: String(list.length) });
   };
@@ -840,9 +888,11 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     setSelected({ kind: 'truss', id: p.id });
   };
   const convertSpan = () => {
-    const converted = convertLayoutTruss(draft, stageDraft, index);
+    if (!span) return;
+    const source = stageBeforeRemoval('trusses', index, true);
+    const converted = convertLayoutTruss(draft, source, index);
     if (!converted) return;
-    if (!commitDraft({ ...history.now, ...converted })) return;
+    if (!commitDraft({ ...history.now, ...converted }, false, source)) return;
     const pod = converted.rig.trussPods[converted.rig.trussPods.length - 1];
     setSelected({ kind: 'truss', id: pod.id });
     setMessage(`${pod.name} is now a rig truss. Hang fixtures on it in the Rig builder.`);
@@ -932,7 +982,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     if (drag.pan) return;
     if (drag.selection) {
-      if (distance(at, drag.origin) > 0.001) commitDraft(moveItem(history.now, drag.selection, drag.origin, at, angleStep));
+      if (distance(at, drag.origin) > 0.001) commitMove(drag.selection, drag.origin, at);
     } else if (tool === 'platform') addPlatform(drag.origin, at);
   };
   const anchor = (): PlanPoint | undefined =>
@@ -994,7 +1044,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     const from = anchor();
     // Arrow keys move the whole object; for platform and rig-truss handles they move the selected vertex.
     const target = isStageKind(selected.kind) ? { ...selected, node: undefined } : selected;
-    if (from) commitDraft(moveItem(history.now, target, from, { x: from.x + delta.x, z: from.z + delta.z }, angleStep));
+    if (from) commitMove(target, from, { x: from.x + delta.x, z: from.z + delta.z });
   };
   const height = view.width / aspect,
     left = view.x - view.width / 2,
@@ -1532,7 +1582,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                 </g>
               )}
               {spans.map((t, i) => (
-                <g key={'s' + i} data-item="span" {...planVisibility('span:' + t.id)} data-id={i} aria-label={`Layout truss ${i + 1}`}
+                <g key={'s' + i} data-item="span" {...planVisibility(spanKey(i))} data-id={i} aria-label={`Layout truss ${i + 1}`}
                   className={objectClass('span', selected?.kind === 'span' && index === i)}>
                   <line className="sd-hit" x1={t.x} y1={t.z} x2={t.endX} y2={t.endZ} />
                   <line x1={t.x} y1={t.z} x2={t.endX} y2={t.endZ} />
@@ -1640,6 +1690,11 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                   ))}
                 </g>
               )}
+              {displayOverlay && <g pointerEvents="none" aria-hidden="true" data-testid="plan-display-colors">
+                {displayOverlay.markers.filter(marker => showFixtures || !marker.object.startsWith('fixture:')).map(marker =>
+                  <circle key={marker.object} data-object={marker.object} cx={marker.position.x} cy={marker.position.z}
+                    r={5 * units} fill={marker.color} stroke="#172437" strokeWidth={units} />)}
+              </g>}
             </svg>
             <span className="sd-orientation">↑ Upstage</span>
             <span className="sd-scale">1 m grid · Audience ↓</span>
@@ -1737,6 +1792,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
               </>
             ) : (
               <>
+                <StageOverlayControls organization={stageDraft?.organization} overlay={overlay} onOverlay={onOverlay}
+                  legend={displayOverlay?.legend} />
                 <StageLayers rig={draft} stage={stageDraft} view={layerView} onView={onLayerView}
                   onCommit={(rig, stage) => commitDraft({ ...history.now, rig, stage })}
                   legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} onError={setMessage} />
@@ -1786,7 +1843,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                     </optgroup>
                     <optgroup label="Layout trusses">
                       {spans.map((t, i) => (
-                        <option key={i} value={`s:${i}`} disabled={!canEdit('span:' + t.id)}>
+                        <option key={i} value={`s:${i}`} disabled={!canEdit(spanKey(i))}>
                           Layout truss {i + 1} · {rounded(spanLength(t))} m
                         </option>
                       ))}
