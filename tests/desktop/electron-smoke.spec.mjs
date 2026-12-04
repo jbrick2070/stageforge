@@ -12,6 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import {
+  LATEST_SHOW_SCHEMA_VERSION, SHOW_SCHEMA_VERSION_RANGE, SHOW_SCHEMA_VERSIONS, showSchemaFile, showSchemaUrl,
+} from '../../src/schemas/registry.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const appDir = path.join(root, 'desktop', 'build', 'app');
@@ -186,9 +189,11 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
   expect(existsSync(path.join(appDir, 'dmx-packets.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-sender.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-ipc.cjs'))).toBe(true);
-  for (let v = 1; v <= 17; v++) {
-    expect(existsSync(path.join(appDir, 'renderer', 'schemas', `show-v${v}.schema.json`))).toBe(true);
-  }
+  const bundledSchemas = await page.evaluate(async files => Promise.all(files.map(async file => {
+    const res = await fetch(`stageforge://app/schemas/${file}`);
+    return { status: res.status, id: res.ok ? (await res.json()).$id : null };
+  })), SHOW_SCHEMA_VERSIONS.map(showSchemaFile));
+  expect(bundledSchemas).toEqual(SHOW_SCHEMA_VERSIONS.map(version => ({ status: 200, id: showSchemaUrl(version) })));
   const demoMapPath = path.join(appDir, 'renderer', 'demo', 'track.json');
   const demoMp3Path = path.join(appDir, 'renderer', 'demo', 'track.mp3');
   expect(existsSync(demoMapPath)).toBe(true);
@@ -399,7 +404,7 @@ test('File → Save show as… writes the show JSON through the desktop download
   const download = await saveThroughMenu('Save show as', savedPath);
   expect(download.filename).toBe('split-rig-rehearsal.stageforge.show.json');
   expect(download.options).toMatchObject({
-    title: 'Save show', filters: [{ name: 'StageForge show JSON (v1–v20)', extensions: ['json'] }],
+    title: 'Save show', filters: [{ name: `StageForge show JSON (${SHOW_SCHEMA_VERSION_RANGE})`, extensions: ['json'] }],
   });
   const show = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(show).toMatchObject({ format: 'stageforge-show', version: 3, activeCueId: fixture.activeCueId });
@@ -774,7 +779,7 @@ test('live DMX output stays off by default, streams on enable, stays visible in 
 
       const hotShow = JSON.parse(await readFile(path.join(root, 'tests/fixtures/legacy-v1.stageforge.show.json'), 'utf8'));
       hotShow.version = 9;
-      hotShow.$schema = 'https://jbrick2070.github.io/stageforge/schemas/show-v9.schema.json';
+      hotShow.$schema = showSchemaUrl(hotShow.version);
       hotShow.rig.trussPods[0].fixtures.push({
         id: 'hot-strike', type: 'blinder', modelName: 'CHAUVET Professional STRIKE 4', count: 1,
         catalogId: 'chauvet-strike-4', dmxMode: '4-Ch', dmxChannels: 4, dmxUniverse: 1, dmxStartChannel: 129,
@@ -1543,8 +1548,8 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
       jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_schema', arguments: {} },
     }, sid);
     const packagedSchema = JSON.parse(schemaRes.json.result.content[0].text);
-    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v20.schema.json');
-    expect(packagedSchema.properties.version.const).toBe(20);
+    expect(packagedSchema.$id).toBe(showSchemaUrl(LATEST_SHOW_SCHEMA_VERSION));
+    expect(packagedSchema.properties.version.const).toBe(LATEST_SHOW_SCHEMA_VERSION);
     expect(packagedSchema.$defs.nativeStage.properties.organization.$ref).toBe('#/$defs/stageOrganization');
     expect(packagedSchema.$defs.nativeHang.properties.id.$ref).toBe('#/$defs/uuid');
     expect(packagedSchema.$defs.crowdSettings.properties).toHaveProperty('characterWeights');
@@ -1696,7 +1701,7 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
 test('File menu keeps the v18 minimum, adds layout IDs in MVR v5, and reopens Show v19', async () => {
   const show = structuredClone(fixture);
   show.version = 18;
-  show.$schema = show.$schema.replace('v3', 'v18');
+  show.$schema = showSchemaUrl(show.version);
   show.rig.name = 'Desktop fixture rehearsal';
   const unitId = 'ABCD0000-0000-4000-8000-000000000001';
   const overrides = [{ index: 0, fixtureId: 'Spot-A17', unitId, label: 'Trim accent', focusMarkId: 'audience',
@@ -1764,7 +1769,7 @@ test('File menu keeps the v18 minimum, adds layout IDs in MVR v5, and reopens Sh
 test('File menu opens and saves Show v20 organization without local view settings', async () => {
   const show = structuredClone(fixture);
   show.version = 20;
-  show.$schema = show.$schema.replace('v3', 'v20');
+  show.$schema = showSchemaUrl(show.version);
   show.rig.name = 'Desktop layers rehearsal';
   const layerId = '00000000-0000-4000-8000-000000000001';
   const organization = {

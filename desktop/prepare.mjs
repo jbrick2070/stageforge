@@ -2,6 +2,12 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as viteBuild } from 'vite';
+import {
+  SHOW_SCHEMA_VERSIONS,
+  LATEST_SHOW_SCHEMA_VERSION,
+  SHOW_SCHEMA_FILES,
+  SHOW_SCHEMA_BASE_URL,
+} from '../src/schemas/registry.ts';
 
 const ALLOWED_LICENSES = new Set(['MIT', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'Apache-2.0']);
 
@@ -135,6 +141,7 @@ const source = path.dirname(fileURLToPath(import.meta.url));
 
 export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
   const root = path.resolve(source, '..');
+  const schemaDir = path.join(root, 'src', 'schemas');
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const { version, license } = pkg;
   const manifest = {
@@ -168,19 +175,8 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
     copyFile(path.join(source, 'ai-bridge-tools.cjs'), path.join(app, 'ai-bridge-tools.cjs')),
     copyFile(path.join(source, 'ai-bridge-service.cjs'), path.join(app, 'ai-bridge-service.cjs')),
     copyFile(path.join(source, 'ai-bridge-ipc.cjs'), path.join(app, 'ai-bridge-ipc.cjs')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v8.schema.json'), path.join(app, 'show-v8.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v9.schema.json'), path.join(app, 'show-v9.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v10.schema.json'), path.join(app, 'show-v10.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v11.schema.json'), path.join(app, 'show-v11.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v12.schema.json'), path.join(app, 'show-v12.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v13.schema.json'), path.join(app, 'show-v13.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v14.schema.json'), path.join(app, 'show-v14.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v15.schema.json'), path.join(app, 'show-v15.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v16.schema.json'), path.join(app, 'show-v16.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v17.schema.json'), path.join(app, 'show-v17.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v18.schema.json'), path.join(app, 'show-v18.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v19.schema.json'), path.join(app, 'show-v19.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v20.schema.json'), path.join(app, 'show-v20.schema.json')),
+    copyFile(path.join(source, 'schema-registry.cjs'), path.join(app, 'schema-registry.cjs')),
+    ...SHOW_SCHEMA_FILES.map((file) => copyFile(path.join(schemaDir, file), path.join(app, file))),
     copyFile(path.join(source, 'preload.cjs'), path.join(app, 'preload.cjs')),
     copyFile(path.join(source, 'resources', 'icon.png'), path.join(app, 'icon.png')),
     copyFile(path.join(root, 'LICENSE'), path.join(app, 'LICENSE')),
@@ -212,6 +208,13 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
       },
     },
   });
+  const schemaRegistry = {
+    versions: SHOW_SCHEMA_VERSIONS,
+    latestVersion: LATEST_SHOW_SCHEMA_VERSION,
+    baseUrl: SHOW_SCHEMA_BASE_URL,
+    files: SHOW_SCHEMA_FILES,
+  };
+  await writeFile(path.join(app, 'schema-registry.json'), JSON.stringify(schemaRegistry, null, 2) + '\n');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

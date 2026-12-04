@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
+import { LATEST_SHOW_SCHEMA_VERSION, showSchemaFile, showSchemaUrl } from '../src/schemas/registry.ts';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -164,7 +165,7 @@ function makeFakeDesk() {
 // ---------------------------------------------------------------------------
 test('AI bridge tool documentation identifies the active show schema', async () => {
   const docs = await fs.readFile(path.join(root, 'docs', 'ai-bridge.md'), 'utf8');
-  const version = showFileMod.V20_SCHEMA_URL.match(/show-(v\d+)\.schema\.json$/)[1];
+  const version = `v${LATEST_SHOW_SCHEMA_VERSION}`;
   for (const tool of ['get_schema', 'propose_look']) {
     const line = docs.split('\n').find(line => line.startsWith(`- \`${tool}\` —`));
     assert.deepEqual(line?.match(/\bv\d+\b/g), [version]);
@@ -327,16 +328,17 @@ test('AI bridge HTTP server enforces Origin, Host, Bearer token, body cap (incl.
       assert.ok(badCall.json.error, `tools/call "${forbidden}" must return JSON-RPC error`);
     }
 
-    // Canonical show-v20.schema.json parity for get_schema AND stageforge://schema/show
-    const diskSchema = await fs.readFile(path.join(root, 'src', 'schemas', 'show-v20.schema.json'), 'utf8');
+    const schemaFile = showSchemaFile(LATEST_SHOW_SCHEMA_VERSION);
+    const diskSchema = await fs.readFile(path.join(root, 'src', 'schemas', schemaFile), 'utf8');
     const diskHash = crypto.createHash('sha256').update(diskSchema.replace(/\r\n/g, '\n')).digest('hex');
 
     const schemaTool = await session.call('tools/call', { name: 'get_schema', arguments: {} }, 20);
     const schemaToolText = schemaTool.json.result.content[0].text;
+    assert.equal(JSON.parse(schemaToolText).$id, showSchemaUrl(LATEST_SHOW_SCHEMA_VERSION));
     assert.equal(
       crypto.createHash('sha256').update(schemaToolText.replace(/\r\n/g, '\n')).digest('hex'),
       diskHash,
-      'get_schema must match src/schemas/show-v20.schema.json byte-for-byte',
+      `get_schema must match src/schemas/${schemaFile} byte-for-byte`,
     );
 
     const resList = await session.call('resources/list', {}, 21);
@@ -345,7 +347,7 @@ test('AI bridge HTTP server enforces Origin, Host, Bearer token, body cap (incl.
     assert.equal(
       crypto.createHash('sha256').update(resRead.json.result.contents[0].text.replace(/\r\n/g, '\n')).digest('hex'),
       diskHash,
-      'stageforge://schema/show must match src/schemas/show-v20.schema.json byte-for-byte',
+      `stageforge://schema/show must match src/schemas/${schemaFile} byte-for-byte`,
     );
 
     // 9. Deep audienceScan rejection, prototype pollution, and oversized strings rejected BEFORE IPC

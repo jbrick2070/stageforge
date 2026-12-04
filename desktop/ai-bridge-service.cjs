@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { LATEST_SHOW_SCHEMA_VERSION, showSchemaFile } = require('./schema-registry.cjs');
 const {
   AI_BRIDGE_RESOURCES,
   AI_BRIDGE_TOOL_MAP,
@@ -60,11 +61,12 @@ function loadMcpSdk(options = {}) {
 }
 
 function loadCanonicalShowSchema() {
-  const preparedPath = path.join(__dirname, 'show-v20.schema.json');
+  const filename = showSchemaFile(LATEST_SHOW_SCHEMA_VERSION);
+  const preparedPath = path.join(__dirname, filename);
   if (fs.existsSync(preparedPath)) {
     return fs.readFileSync(preparedPath, 'utf8');
   }
-  const sourcePath = path.resolve(__dirname, '..', 'src', 'schemas', 'show-v20.schema.json');
+  const sourcePath = path.resolve(__dirname, '..', 'src', 'schemas', filename);
   return fs.readFileSync(sourcePath, 'utf8');
 }
 
