@@ -97,6 +97,7 @@ import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUnive
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { RigLoadsReport } from '../data/rigLoads';
 import type { MvrInterchange, NativeStage } from '../data/showFile';
+import type { PsnPreviewController, PsnResolvedPose } from '../tracking/psnPreview';
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
@@ -229,6 +230,13 @@ export function freezeLocalTransforms(root: THREE.Object3D) {
     node.updateMatrix();
     node.matrixAutoUpdate = false;
   });
+}
+
+interface StagePropTransform {
+  root: THREE.Object3D;
+  position: THREE.Vector3;
+  rotation: THREE.Euler;
+  quaternion: THREE.Quaternion;
 }
 
 interface MovingFixtureInstance {
@@ -445,6 +453,7 @@ const BROADCAST_WALL_ORDER = new Map(SIGNAL_TOWER_STAGE.walls.slice(1).map((wall
 export class StageEngine {
   private standby = true;
   private liveWallWokeViewport = false;
+  private psnWokeViewport = false;
   private directedStep?: number;
   private manualFadeStart?: number;
   private houseAmbient = withExportRole(new THREE.HemisphereLight(0x929faf, 0x302723, 0.36), 'preview');
@@ -505,6 +514,13 @@ export class StageEngine {
   private lastPoolTime = 0;
   private spillFluxGain = 1;
   private scenicPieces = new Map<string, ScenicPiece & { kind: string; phase: number; tier: RenderTier }>();
+  private readonly stagePropMeshes = new Map<string, StagePropTransform>();
+  private psnPreview: PsnPreviewController | null = null;
+  private activePsnProp: StagePropTransform | null = null;
+  private readonly psnPose: PsnResolvedPose = { position: { x: 0, y: 0, z: 0 }, rotationDeg: null };
+  private readonly psnTargetPosition = new THREE.Vector3();
+  private readonly psnTargetRotation = new THREE.Euler();
+  private readonly psnTargetQuaternion = new THREE.Quaternion();
   private deckTrim: THREE.MeshBasicMaterial | null = null;
   private scenicKey: THREE.SpotLight;
   private sideFills: THREE.SpotLight[] = [];
@@ -2039,7 +2055,7 @@ export class StageEngine {
 
   /** Render the current scene state without advancing simulation time and capture the canvas PNG (probe only). */
   public redrawAndCapture(options?: { hideBeams?: boolean; hidePools?: boolean; hideParticles?: boolean; hidePackedCrowd?: boolean; hideDetailedHumans?: boolean; hideProceduralCrowd?: boolean }): string {
-    if (this.standby && !this.liveWallWokeViewport) throw new Error('redrawAndCapture called while StageEngine is in standby');
+    if (this.isViewportInStandby()) throw new Error('redrawAndCapture called while StageEngine is in standby');
     const savedVisibility = options?.hideBeams
       ? this.movingFixtures.map((fx) => {
         const prev = fx.beamMesh.visible;
@@ -2138,7 +2154,7 @@ export class StageEngine {
     height: number;
     byteLength: number;
   }> {
-    if (this.standby && !this.liveWallWokeViewport) {
+    if (this.isViewportInStandby()) {
       throw new Error('Viewport is paused (window hidden or minimised).');
     }
     const gl = this.renderer.getContext();
@@ -2387,6 +2403,75 @@ export class StageEngine {
   public setArtNetPreview(preview: ArtNetPreviewLevels): void {
     this.artNetPreview = preview;
     this.reconcileBlinderPreview();
+  }
+
+  public setPsnPreview(preview: PsnPreviewController | null): void {
+    if (this.psnPreview !== preview) this.restorePsnProp();
+    this.psnPreview = preview;
+    this.updatePsnProp(0);
+  }
+
+  private restorePsnProp(): void {
+    const prop = this.activePsnProp;
+    if (!prop) return;
+    prop.root.position.copy(prop.position);
+    prop.root.rotation.copy(prop.rotation);
+    prop.root.updateMatrix();
+    this.activePsnProp = null;
+  }
+
+  private updatePsnProp(dt: number): void {
+    const preview = this.psnPreview;
+    const id = preview?.propId;
+    const prop = id ? this.stagePropMeshes.get(id) : undefined;
+    if (this.activePsnProp !== prop) this.restorePsnProp();
+    if (!preview || !id || !prop || !preview.samplePropPose(id, performance.now(), this.psnPose)) {
+      this.restorePsnProp();
+      return;
+    }
+    if (dt <= 0) return;
+    this.activePsnProp = prop;
+    this.psnWokeViewport = true;
+    const { position, rotationDeg } = this.psnPose;
+    const target = this.psnTargetPosition.set(position.x, position.y, position.z);
+    const alpha = -Math.expm1(-dt / 0.035);
+    const root = prop.root;
+    root.position.lerp(target, root.position.distanceToSquared(target) < 2.5e-9 ? 1 : alpha);
+    if (rotationDeg) {
+      const toRadians = THREE.MathUtils.degToRad;
+      this.psnTargetRotation.set(toRadians(rotationDeg.x), toRadians(rotationDeg.y), toRadians(rotationDeg.z));
+      this.psnTargetQuaternion.setFromEuler(this.psnTargetRotation);
+      const angle = root.quaternion.angleTo(this.psnTargetQuaternion);
+      root.quaternion.slerp(this.psnTargetQuaternion, angle < 0.00008 ? 1 : alpha);
+    } else if (!root.rotation.equals(prop.rotation)) {
+      root.rotation.copy(prop.rotation);
+    }
+    // Authored stage groups use frozen local matrices. Update only this moving root.
+    root.updateMatrix();
+  }
+
+  public psnPropTransforms(propId: string | null) {
+    const prop = propId ? this.stagePropMeshes.get(propId) : undefined;
+    if (!prop) return { visualPosition: null, visualRotation: null, authoredPosition: null, authoredRotation: null };
+    const { root } = prop;
+    const authoredPosition = prop.position.clone();
+    const authoredQuaternion = prop.quaternion.clone();
+    if (root.parent) {
+      root.parent.localToWorld(authoredPosition);
+      authoredQuaternion.premultiply(root.parent.getWorldQuaternion(new THREE.Quaternion()));
+    }
+    const asDegrees = (q: THREE.Quaternion) => {
+      const { x, y, z } = new THREE.Euler().setFromQuaternion(q);
+      const toDegrees = THREE.MathUtils.radToDeg;
+      return { x: toDegrees(x), y: toDegrees(y), z: toDegrees(z) };
+    };
+    const asPoint = ({ x, y, z }: THREE.Vector3) => ({ x, y, z });
+    return {
+      visualPosition: asPoint(root.getWorldPosition(new THREE.Vector3())),
+      visualRotation: asDegrees(root.getWorldQuaternion(new THREE.Quaternion())),
+      authoredPosition: asPoint(authoredPosition),
+      authoredRotation: asDegrees(authoredQuaternion),
+    };
   }
 
   public setGdtfPersonalities(bindings: ReadonlyMap<string, GdtfPersonalityBinding>,
@@ -3558,14 +3643,15 @@ export class StageEngine {
     if (!this.currentRig) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
     const selected = this.spotlight?.unit;
-    if (!selected) return exportStageGlb(this.currentRig, roots, this.mats);
+    const authoredProp = this.activePsnProp ?? undefined;
+    if (!selected) return exportStageGlb(this.currentRig, roots, this.mats, authoredProp);
     const pan = selected.yoke.rotation.y;
     const tilt = selected.head.rotation.x;
     selected.yoke.rotation.y = selected.currentPan;
     selected.head.rotation.x = selected.currentTilt;
     try {
       // exportStageGlb copies the stage synchronously before its first await.
-      return exportStageGlb(this.currentRig, roots, this.mats);
+      return exportStageGlb(this.currentRig, roots, this.mats, authoredProp);
     } finally {
       selected.yoke.rotation.y = pan;
       selected.head.rotation.x = tilt;
@@ -3868,6 +3954,8 @@ export class StageEngine {
     this.batcher?.clear();
     this.detailedHumans.clearVenue();
     this.crowdLighting?.unbindVenue();
+    this.restorePsnProp();
+    this.stagePropMeshes.clear();
     this.releaseGroup(this.rigGroup);
     this.modelCache.beginRebuild();
     try {
@@ -3984,7 +4072,13 @@ export class StageEngine {
       }
     }
 
-    geometry.props.forEach((prop, index) => stageGroup.add(createAuthoredProp(prop, index, rig, this.mats)));
+    geometry.props.forEach((prop, index) => {
+      const root = createAuthoredProp(prop, index, rig, this.mats);
+      stageGroup.add(root);
+      if (prop.id) this.stagePropMeshes.set(prop.id, {
+        root, position: root.position.clone(), rotation: root.rotation.clone(), quaternion: root.quaternion.clone(),
+      });
+    });
 
     // Front-of-Stage Subwoofer Wall (SB28 twin-18" concert subs)
     if (rig.audioRig.subWall) {
@@ -5451,11 +5545,12 @@ export class StageEngine {
   }
 
   private isViewportInStandby() {
-    // A live feed wakes the viewport and leaves the authored wall visible after it stops.
-    return this.standby && !this.liveWallWokeViewport;
+    // A live feed wakes the viewport and leaves the authored scene visible after it stops.
+    return this.standby && !this.liveWallWokeViewport && !this.psnWokeViewport;
   }
 
   private updateScene(dt: number, audio: AudioMetrics, audioDt = dt) {
+    if (this.psnPreview?.propId || this.activePsnProp) this.updatePsnProp(dt);
     const spotlight = this.currentPreviewSpotlight();
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
     if (this.isViewportInStandby()) return false;
@@ -6627,6 +6722,9 @@ export class StageEngine {
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.restorePsnProp();
+    this.psnPreview = null;
+    this.stagePropMeshes?.clear();
     this.clearPreviewSpotlight();
     if (this.webXrLease) {
       const lease = this.webXrLease;

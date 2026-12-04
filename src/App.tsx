@@ -120,6 +120,8 @@ import { evaluateRigLoads } from './data/rigLoads';
 import { loadShopStockState, saveShopStockState, type ShopStockState } from './data/shopStock';
 import { useLiveDmxOutput } from './dmx/useLiveDmxOutput';
 import { useArtNetInput } from './dmx/useArtNetInput';
+import { usePsnInput } from './tracking/usePsnInput';
+import type { PsnPreviewController } from './tracking/psnPreview';
 import {
   CapabilitiesProvider,
   capabilitiesForMode,
@@ -442,6 +444,12 @@ export const App: React.FC = () => {
   const { invalidateDocument: invalidateArtNetDocument, stop: stopArtNetInput } = artNetInput;
   const viewerModeRef = useRef(viewerMode);
   viewerModeRef.current = viewerMode;
+  const pendingViewerEntriesRef = useRef(0);
+  const syncPsnPreview = useCallback((preview: PsnPreviewController) => engineRef.current?.setPsnPreview(preview), []);
+  const canStartPsn = useCallback(() => !viewerModeRef.current && pendingViewerEntriesRef.current === 0 &&
+    !isViewerUrlSearch(window.location.search), []);
+  const psnInput = usePsnInput(!viewerMode, syncPsnPreview, canStartPsn);
+  const { invalidateDocument: invalidatePsnDocument } = psnInput;
 
   // Device-local renderer preferences (Sprint 15: never serialized into show files)
   const [detailedHumanDisplay, setDetailedHumanDisplay] = useState<DetailedHumanDisplay>({ suppression: 'tier', warning: false });
@@ -623,7 +631,6 @@ export const App: React.FC = () => {
     apcDocumentRequest.current = null;
     setApcDocumentPending(false);
   };
-  const pendingViewerEntriesRef = useRef(0);
   const deskSnapshotRef = useRef<DeskSessionSnapshot | null>(null);
 
   const [savedDesign, setSavedDesign] = useState(readSavedDesign);
@@ -654,8 +661,16 @@ export const App: React.FC = () => {
   const [historyMedia] = useState(() => new HistoryAssets<File>(file => file.size));
   const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
   const [studioStage, setStudioStage] = useState(nativeStage.current);
+  const psnScenicProps = useMemo(() => (studioStage?.layout?.props ?? []).filter(
+    (prop): prop is typeof prop & { id: string } => prop.type === 'scenic' && Boolean(prop.id),
+  ), [studioStage]);
+  const readPsnTransforms = useCallback((propId: string | null) => engineRef.current?.psnPropTransforms(propId), []);
   const [studioCrowd, setStudioCrowd] = useState<CrowdLayout | undefined>(initialDesign?.crowd);
   const setStageDirect = (stage?: NativeStage) => {
+    const trackedId = psnInput.preview.propId;
+    if (trackedId && !stage?.layout?.props?.some(prop => prop.type === 'scenic' && prop.id === trackedId)) {
+      psnInput.selectProp(null);
+    }
     nativeStage.current = stage;
     setStudioStage(stage);
   };
@@ -892,7 +907,7 @@ export const App: React.FC = () => {
   const patchEditorOpen = rigDrawer === 'patch';
   const [rigSheetStatus, setRigSheetStatus] = useState<HTMLDivElement | null>(null);
   const [dmxDrawerOpen, setDmxDrawerOpen] = useState(false);
-  const [dmxInputView, setDmxInputView] = useState(false);
+  const [dmxPane, setDmxPane] = useState<'dmx' | 'artnet' | 'psn'>('dmx');
   const [showControlOpen, setShowControlOpen] = useState(false);
   const [costModalOpen, setCostModalOpen] = useState(false);
   const [costInitialTab, setCostInitialTab] = useState<GearTab | undefined>(undefined);
@@ -1089,7 +1104,7 @@ export const App: React.FC = () => {
   }, []);
   const [cinemaMode, setCinemaMode] = useState(phone);
   useEffect(() => {
-    if (!dmxDrawerOpen || cinemaMode) setDmxInputView(false);
+    if (!dmxDrawerOpen || cinemaMode) setDmxPane('dmx');
   }, [dmxDrawerOpen, cinemaMode]);
   const [toast, setToast] = useState<{ message: string } | null>(null);
 
@@ -1182,10 +1197,11 @@ export const App: React.FC = () => {
   const liveDmxRef = useRef(liveDmx);
   liveDmxRef.current = liveDmx;
   const { clearDiscovery } = liveDmx;
-  const advanceArtNetDocument = useCallback(() => {
+  const advanceInputDocument = useCallback(() => {
     invalidateArtNetDocument();
+    invalidatePsnDocument();
     clearDiscovery();
-  }, [invalidateArtNetDocument, clearDiscovery]);
+  }, [invalidateArtNetDocument, invalidatePsnDocument, clearDiscovery]);
 
   const beginWebXrRequest = useCallback((mod: WebXrModule) => {
     const dmx = liveDmxRef.current;
@@ -2589,6 +2605,7 @@ export const App: React.FC = () => {
     engineRef.current = engine;
     engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
+    engine.setPsnPreview(psnInput.preview);
     engine.setBumpState(liveBumpRef.current);
     if (isWebXrPageInterlocked()) engine.setWebXrPhysicalOutputInterlock(true);
     // Apply initial safety and overlay bindings immediately after engine construction.
@@ -2597,6 +2614,10 @@ export const App: React.FC = () => {
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
+      psnTrackingDiagnostics: () => {
+        const diagnostics = psnInput.preview.diagnostics(performance.now());
+        return { ...diagnostics, ...engine.psnPropTransforms(diagnostics.propId) };
+      },
       beamAxes: () => engine.beamAxes(),
       motorizedPodHeights: () => engine.motorizedPodHeightsForTest(),
       beamFrusta: () => engine.beamFrustaForTest(),
@@ -3821,7 +3842,7 @@ export const App: React.FC = () => {
       (mode === 'preset' && isSignalTower(next)));
     const replacing = mode === 'document' || mode === 'preset' || mode === 'replace';
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
-    if (replacing) advanceArtNetDocument();
+    if (replacing) advanceInputDocument();
     cancelDemoTrackLoad();
     if (mode !== 'document' && mode !== 'transient') {
       const keys = retainUnits ? laserReferenceTransition(rigRef.current, next) : new Map<string, string>();
@@ -3852,7 +3873,7 @@ export const App: React.FC = () => {
     }
     rigRef.current = next;
     setRig(next);
-  }, [flushDesign, queueDesign, cancelDemoTrackLoad, advanceArtNetDocument, remapRigInhibits]);
+  }, [flushDesign, queueDesign, cancelDemoTrackLoad, advanceInputDocument, remapRigInhibits]);
 
   // Always-fresh ref mirror for snapshot fields so async viewer entry never captures stale render-closure state (H1).
   const deskLiveStateRef = useRef({
@@ -4075,6 +4096,7 @@ export const App: React.FC = () => {
   const enterVerifiedViewer = async (parsed: ParsedViewerDocument, request: number, startEpoch: number, reference?: AssetBundleReference) => {
     if (!viewerModeRef.current) {
       stopArtNetInput();
+      invalidatePsnDocument();
       clearDiscovery();
       // Stop any live/armed physical DMX output synchronously BEFORE locking menus or applying viewer state (qa-07 R1).
       stopLiveOutputBeforeStructuralChange('Entered Pitch Viewer while live output was active.');
@@ -5349,7 +5371,7 @@ export const App: React.FC = () => {
           activeCamera: file.controls?.camera ?? 'foh',
           volume: file.controls?.volume ?? 0.72,
         };
-        advanceArtNetDocument();
+        advanceInputDocument();
       }, { mode: 'switch' });
       return true;
     }
@@ -5431,7 +5453,7 @@ export const App: React.FC = () => {
       return true;
     }
     return false;
-  }, [advanceArtNetDocument, applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, takeDesk, wallClock, applyDocumentEdit]);
+  }, [advanceInputDocument, applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, takeDesk, wallClock, applyDocumentEdit]);
 
   const restoreAiRevertSnapshot = useCallback((snap: AiRevertSnapshot, reason: 'revert' | 'rollback' = 'revert') => {
     if (!capabilitiesRef.current.edit) return;
@@ -6018,6 +6040,7 @@ export const App: React.FC = () => {
         setLdiSplashOpen(false);
         if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
+        setDmxPane('dmx');
         setDmxDrawerOpen(true);
         setDmxFocusRequest((n) => n + 1);
       }}
@@ -6138,6 +6161,7 @@ export const App: React.FC = () => {
         activeCamera={activeCamera}
         rigDrawerOpen={rigDrawerOpen}
         dmxDrawerOpen={dmxDrawerOpen}
+        psnPanelOpen={dmxDrawerOpen && dmxPane === 'psn'}
         showControlOpen={showControlOpen}
         clockMode={showControl.clockMode}
         costModalOpen={costModalOpen}
@@ -6183,8 +6207,20 @@ export const App: React.FC = () => {
           if (phone || window.matchMedia('(max-width: 779px)').matches) {
             setRigDrawer('closed');
           }
-          setDmxDrawerOpen((v) => !v);
+          setDmxPane('dmx');
+          setDmxDrawerOpen(dmxPane === 'psn' || !dmxDrawerOpen);
         }}
+        onTogglePsnPanel={psnInput.available ? () => {
+          if (dmxDrawerOpen && dmxPane === 'psn') {
+            setDmxDrawerOpen(false);
+            return;
+          }
+          setShowControlOpen(false);
+          if (phone || window.matchMedia('(max-width: 779px)').matches) setRigDrawer('closed');
+          setCinemaMode(false);
+          setDmxPane('psn');
+          setDmxDrawerOpen(true);
+        } : undefined}
         onToggleShowControl={() => {
           setDmxDrawerOpen(false);
           if (phone || window.matchMedia('(max-width: 779px)').matches) {
@@ -6269,7 +6305,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {artNetInput.available && (cinemaMode || !dmxDrawerOpen || !dmxInputView) &&
+        {artNetInput.available && (cinemaMode || !dmxDrawerOpen || dmxPane !== 'artnet') &&
           <LevelSourceControl input={artNetInput} />}
 
         {webXrPhase === 'ready' && (
@@ -6543,8 +6579,13 @@ export const App: React.FC = () => {
             dmxStore={live.dmx}
             liveOutput={liveDmx}
             artNetInput={artNetInput}
-            inputView={dmxInputView}
-            onToggleInputView={() => setDmxInputView(value => !value)}
+            inputView={dmxPane === 'artnet'}
+            onToggleInputView={() => setDmxPane(value => value === 'artnet' ? 'dmx' : 'artnet')}
+            psnInput={psnInput}
+            psnView={dmxPane === 'psn'}
+            onTogglePsnView={() => setDmxPane(value => value === 'psn' ? 'dmx' : 'psn')}
+            scenicProps={psnScenicProps}
+            readPsnTransforms={readPsnTransforms}
             preflight={readPreflightReport()}
             liveViolationMessage={liveSafetyViolation}
             aiBridgeBlocking={aiBridgeBlocking}

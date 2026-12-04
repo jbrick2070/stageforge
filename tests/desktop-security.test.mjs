@@ -156,6 +156,10 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     'onArtNetInputStatus',
     'onArtNetInputBatch',
     'ackArtNetInput',
+    'psnInput',
+    'onPsnInputStatus',
+    'onPsnInputBatch',
+    'ackPsnInput',
     'showControl',
     'onShowControlEvent',
     'onShowControlStatus',
@@ -259,6 +263,24 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   assert.deepEqual(sentMessages.at(-1), ['stageforge:artnet-input-ack', { authority, batchId: 1 }]);
   offInput();
 
+  await assert.rejects(() => exposedApi.psnInput({ type: 'send' }), TypeError);
+  await exposedApi.psnInput({ type: 'listInterfaces' });
+  assert.equal(invokedMessages.at(-1)[0], 'stageforge:psn-input-control');
+  const receivedPsn = [];
+  const offPsn = exposedApi.onPsnInputBatch(batch => receivedPsn.push(batch));
+  const firePsn = ipcHandlers.get('stageforge:psn-input-batch');
+  const packet = { data: Uint8Array.of(1), receivedAtMs: 1 };
+  const batch = { authority, batchId: 1, sentAtMs: 2, packets: [packet], droppedInvalid: 0, droppedCapacity: 0 };
+  firePsn({}, { ...batch, packets: [{ ...packet, data: new Uint8Array(1501) }] });
+  firePsn({}, { ...batch, packets: Array(33).fill(packet) });
+  firePsn({}, { ...batch, sentAtMs: Infinity });
+  firePsn({}, batch);
+  assert.deepEqual(receivedPsn, [batch]);
+  assert.equal(exposedApi.ackPsnInput({ authority, batchId: 0 }), false);
+  assert.equal(exposedApi.ackPsnInput({ authority, batchId: 1 }), true);
+  assert.deepEqual(sentMessages.at(-1), ['stageforge:psn-input-ack', { authority, batchId: 1 }]);
+  offPsn();
+
   // DMX status replay & listener isolation
   fireStatus({}, { enabled: false, state: 'idle' });
   const seenStatuses = [];
@@ -340,7 +362,7 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   assert.throws(() => exposedApi.onAiBridgeRequest('nope'), TypeError);
 });
 
-test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare.mjs copies every local main.cjs require', async () => {
+test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare.mjs stages every local main.cjs require', async () => {
   assert.equal(parseUsbId('1027'), 0x0403);
   assert.equal(parseUsbId('0x0403'), 0x0403);
   assert.equal(parseUsbId('0403'), 0x0403);
@@ -362,8 +384,9 @@ test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare
   assert.equal(visible.length, 8);
   assert.equal(visible[0].portId, 'p9', 'FTDI DMX interface must be listed first');
 
-  // Guard: every local require('./...') reachable from desktop/main.cjs must be copied by desktop/prepare.mjs.
+  // Guard: every local require('./...') reachable from desktop/main.cjs must be staged by desktop/prepare.mjs.
   const prepareSource = await readFile(path.join(root, 'desktop', 'prepare.mjs'), 'utf8');
+  const generatedEntries = { 'psn-protocol.cjs': "'psn-protocol': path.join(root, 'src', 'tracking', 'psnProtocol.ts')" };
   const queue = ['main.cjs'];
   const visited = new Set(queue);
   const localRequires = [];
@@ -375,7 +398,7 @@ test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare
       if (!visited.has(mod)) {
         visited.add(mod);
         localRequires.push(mod);
-        queue.push(mod);
+        if (!Object.hasOwn(generatedEntries, mod)) queue.push(mod);
       }
     }
   }
@@ -385,6 +408,8 @@ test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare
   assert.ok(localRequires.includes('osc-packets.cjs'));
   assert.ok(localRequires.includes('artnet-rx.cjs'));
   assert.ok(localRequires.includes('artnet-input.cjs'));
+  assert.ok(localRequires.includes('psn-input.cjs'));
+  assert.ok(localRequires.includes('psn-protocol.cjs'));
   assert.ok(localRequires.includes('quit-drain.cjs'));
   assert.ok(localRequires.includes('show-control-service.cjs'));
   assert.ok(localRequires.includes('show-control-ipc.cjs'));
@@ -395,8 +420,8 @@ test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare
   assert.ok(localRequires.includes('ai-bridge-ipc.cjs'));
   for (const mod of localRequires) {
     assert.ok(
-      prepareSource.includes(`'${mod}'`),
-      `desktop/prepare.mjs must copy ${mod} reachable from desktop/main.cjs`,
+      prepareSource.includes(generatedEntries[mod] ?? `'${mod}'`),
+      `desktop/prepare.mjs must stage ${mod} reachable from desktop/main.cjs`,
     );
   }
 });

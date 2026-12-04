@@ -16,7 +16,8 @@ const SHIPPED_SPRINTS = [
   { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
   { id: 'A6', title: '3D/2D Rigging Center-of-Gravity & Point Loads CSV' },
   { id: 'V2', title: 'NEW · Portable Digest-Verified Asset Bundles (Offline v2)' },
-  { id: 'P6', title: 'Imported GDTF Personality Playback', hot: true },
+  { id: 'P6', title: 'Imported GDTF Personality Playback' },
+  { id: 'E3', title: 'NEW · PosiStageNet (PSN) Live 3D Stage Tracking Preview', hot: true },
   { id: 'UX', title: '4-Step ? Help Guide · Live UI Resolution · APC40 / VR' },
 ];
 

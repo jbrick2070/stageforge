@@ -8,11 +8,14 @@ import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
 import type { MvrInterchange } from '../data/showFile';
 import type { LiveDmxControllerApi } from '../dmx/useLiveDmxOutput';
 import type { ArtNetInputApi } from '../dmx/useArtNetInput';
+import type { LayoutProp } from '../data/studioGeometry';
+import type { PsnInputApi } from '../tracking/usePsnInput';
 import type { PreflightReport } from '../data/preflight';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
 import { RigConfig } from '../types/show';
 import { DmxOutputSection } from './DmxOutputSection';
 import { ArtNetInputSection } from './ArtNetInputSection';
+import { PsnTrackingPanel, type PsnPropTransforms } from './PsnTrackingPanel';
 
 export interface DmxSnapshot {
   u1: Uint8Array;
@@ -33,6 +36,11 @@ interface DmxMonitorDrawerProps {
   artNetInput: ArtNetInputApi;
   inputView: boolean;
   onToggleInputView: () => void;
+  psnInput: PsnInputApi;
+  psnView: boolean;
+  onTogglePsnView: () => void;
+  scenicProps: readonly (LayoutProp & { id: string })[];
+  readPsnTransforms: (propId: string | null) => PsnPropTransforms | undefined;
   preflight?: PreflightReport;
   liveViolationMessage?: string | null;
   aiBridgeBlocking?: boolean;
@@ -77,6 +85,11 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
   artNetInput,
   inputView,
   onToggleInputView,
+  psnInput,
+  psnView,
+  onTogglePsnView,
+  scenicProps,
+  readPsnTransforms,
   preflight,
   liveViolationMessage,
   aiBridgeBlocking,
@@ -90,7 +103,8 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
     if (open && focusRequest) closeBtnRef.current?.focus();
   }, [open, focusRequest]);
   const [universe, setUniverse] = useState<LogicalDmxUniverse>(1);
-  const showInput = artNetInput.available && inputView;
+  const showPsn = psnInput.available && psnView;
+  const showInput = !showPsn && artNetInput.available && inputView;
   const [view, setView] = useState<'grid' | 'patch'>('grid');
   const [bufferMode, setBufferMode] = useState<'simulated' | 'physical'>('simulated');
   const [bank, setBank] = useState(0);
@@ -163,13 +177,17 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
             DMX512 LIVE MONITOR
           </h2>
           <p className="font-mono-tech text-[9px] text-zinc-400">
-            {showInput ? 'RECEIVED DMX · 0–255' : bufferMode === 'physical' ? 'PHYSICAL OUTPUT PREVIEW · 0–255' : 'SIMULATED CHANNEL LEVELS · 0–255'}
+            {showPsn ? 'SCENIC TRACKING PREVIEW' : showInput ? 'RECEIVED DMX · 0–255' : bufferMode === 'physical' ? 'PHYSICAL OUTPUT PREVIEW · 0–255' : 'SIMULATED CHANNEL LEVELS · 0–255'}
           </p>
         </div>
         <div className="flex items-center gap-1.5">
           {artNetInput.available && <button type="button" aria-pressed={showInput} onClick={onToggleInputView}
             className="rounded border border-white/15 px-1.5 py-1 text-[10px] text-zinc-100 cursor-pointer">
             Art-Net input
+          </button>}
+          {psnInput.available && <button type="button" aria-pressed={showPsn} onClick={onTogglePsnView}
+            className="rounded border border-white/15 px-1.5 py-1 text-[10px] text-zinc-100 cursor-pointer">
+            PosiStageNet (PSN)
           </button>}
           <button
             ref={closeBtnRef}
@@ -184,7 +202,7 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
 
       <DmxOutputSection
         output={liveOutput}
-        hidden={showInput && !liveOutput.isLive}
+        hidden={!liveOutput.isLive && (showInput || (showPsn && !liveOutput.armed))}
         rig={rig}
         fixtureSpecs={fixtureSpecs}
         hasCatalogFixtures={catalogPatched}
@@ -206,7 +224,8 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
         {relinkCount > 0 && onOpenShowFiles && <button type="button" onClick={onOpenShowFiles}>Relink profiles in Show files</button>}
       </details>}
 
-      {showInput ? <ArtNetInputSection input={artNetInput} /> : <>
+      {showPsn ? <PsnTrackingPanel input={psnInput} props={scenicProps} readTransforms={readPsnTransforms} /> :
+        showInput ? <ArtNetInputSection input={artNetInput} /> : <>
       <div className="flex items-center justify-between px-3 py-1.5 bg-black/40 border-b border-white/10">
         <div className="flex gap-1">
           <button

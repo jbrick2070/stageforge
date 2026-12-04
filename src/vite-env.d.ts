@@ -68,6 +68,29 @@ interface ArtNetInputBatchBridge {
     sync?: number; perAddressPriority?: number; startCode?: number; capacity?: number };
 }
 
+interface PsnInputConfigBridge {
+  address: string;
+  port: number;
+  multicast: boolean;
+}
+
+interface PsnInputStatusBridge {
+  authority: DmxAuthorityBridge;
+  phase: 'starting' | 'listening' | 'stopping' | 'off';
+  port: number | null;
+  error: string | null;
+  anchorMs: number;
+}
+
+interface PsnInputBatchBridge {
+  authority: DmxAuthorityBridge;
+  batchId: number;
+  sentAtMs: number;
+  packets: { data: Uint8Array; receivedAtMs: number }[];
+  droppedInvalid: number;
+  droppedCapacity: number;
+}
+
 interface DmxStatusBridge {
   enabled: boolean;
   authority?: DmxAuthorityBridge;
@@ -253,6 +276,12 @@ interface Window {
     onArtNetInputStatus(listener: (status: ArtNetInputStatusBridge) => void): () => void;
     onArtNetInputBatch(listener: (batch: ArtNetInputBatchBridge) => void): () => void;
     ackArtNetInput(ack: Pick<ArtNetInputBatchBridge, 'authority' | 'batchId'>): boolean;
+    psnInput(command: { type: 'listInterfaces' }): Promise<Pick<DmxNetworkInterfaceBridge, 'name' | 'address'>[]>;
+    psnInput(command: { type: 'start'; authority: DmxAuthorityBridge; config: PsnInputConfigBridge }): Promise<PsnInputStatusBridge>;
+    psnInput(command: { type: 'stop' | 'document'; authority: DmxAuthorityBridge }): Promise<boolean>;
+    onPsnInputStatus(listener: (status: PsnInputStatusBridge) => void): () => void;
+    onPsnInputBatch(listener: (batch: PsnInputBatchBridge) => void): () => void;
+    ackPsnInput(ack: Pick<PsnInputBatchBridge, 'authority' | 'batchId'>): boolean;
     showControl(command: { type: 'getStatus' }): Promise<ShowControlStatusBridge>;
     showControl(command: { type: 'stop' }): Promise<ShowControlStatusBridge>;
     showControl(command: { type: 'configure'; config: ShowControlConfigBridge }): Promise<ShowControlStatusBridge>;

@@ -12,6 +12,12 @@ import type { FixturePatchUnit } from '../data/dmxPatch';
 export const MAX_GLB_CABINET_BACK_INSTANCES = 2000;
 let warnedMissingExportRole = false;
 
+interface AuthoredPropTransform {
+  root: THREE.Object3D;
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+}
+
 export function nameFixtureUnit(
   object: THREE.Object3D, group: FloorFxUnit | MountedFixtureGroup, unit: FixturePatchUnit,
 ) {
@@ -29,7 +35,7 @@ export function nameFixtureUnit(
 }
 
 /** Capture geometry, materials and local poses synchronously, before the show advances. */
-export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials) {
+export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials, authoredProp?: AuthoredPropTransform) {
   const scene = new THREE.Scene();
   scene.name = rig.name;
   scene.userData = { application: 'StageForge', units: 'metres', venue: rig.venue };
@@ -145,10 +151,16 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
     // Strip runtime-only scenery LOD metadata so low-tier and high-tier exports produce identical glTF extras.
     const { exportRole: _exportRole, scenicProp: _scenicProp, scenicTier: _scenicTier, ...cleanUserData } = source.userData;
     node.userData = cleanUserData;
-    node.position.copy(source.position);
-    node.quaternion.copy(source.quaternion);
     node.scale.copy(source.scale);
-    if (!source.matrixAutoUpdate) source.matrix.decompose(node.position, node.quaternion, node.scale);
+    if (authoredProp?.root === source) {
+      node.position.copy(authoredProp.position);
+      node.quaternion.copy(authoredProp.quaternion);
+    } else if (source.matrixAutoUpdate) {
+      node.position.copy(source.position);
+      node.quaternion.copy(source.quaternion);
+    } else {
+      source.matrix.decompose(node.position, node.quaternion, node.scale);
+    }
     children.forEach((child, i) => {
       const copy = copyNode(child, i);
       if (copy) node.add(copy);
@@ -164,8 +176,9 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
   return scene;
 }
 
-export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials): Promise<Blob> {
-  const scene = stageSnapshot(rig, roots, mats);
+export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
+  authoredProp?: AuthoredPropTransform): Promise<Blob> {
+  const scene = stageSnapshot(rig, roots, mats, authoredProp);
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
   const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });
   if (!(binary instanceof ArrayBuffer)) throw new Error('The stage could not be encoded as a binary glTF.');

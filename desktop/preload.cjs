@@ -9,6 +9,8 @@ const aiBridgeRequestListeners = new Set();
 const dmxRevocationListeners = new Set();
 const artNetInputStatusListeners = new Set();
 const artNetInputBatchListeners = new Set();
+const psnInputStatusListeners = new Set();
+const psnInputBatchListeners = new Set();
 let pending;
 let latestDmxStatus;
 let latestShowControlStatus;
@@ -20,8 +22,8 @@ const isBuffer = value => Object.prototype.toString.call(value) === '[object Arr
 const isUniverse = value => value === 1 || value === 2;
 const isAuthority = value => value && typeof value.revision === 'string' && Number.isSafeInteger(value.generation);
 const DMX_CONTROL_TYPES = new Set(['listInterfaces', 'getStatus', 'enable', 'disable', 'discover']);
-const ARTNET_INPUT_TYPES = new Set(['listInterfaces', 'start', 'stop', 'document']);
-const ARTNET_INPUT_PHASES = new Set(['starting', 'listening', 'stopping', 'off']);
+const INPUT_TYPES = new Set(['listInterfaces', 'start', 'stop', 'document']);
+const INPUT_PHASES = new Set(['starting', 'listening', 'stopping', 'off']);
 const SHOW_CONTROL_TYPES = new Set(['getStatus', 'configure', 'stop', 'send']);
 const AI_BRIDGE_CONTROL_TYPES = new Set(['getStatus', 'enable', 'disable', 'quiesced']);
 const OUTPUT_CLAIM_TYPES = new Set(['claim', 'release']);
@@ -63,7 +65,7 @@ ipcRenderer.on('stageforge:dmx-authority-revoked', (_event, authority, reason) =
 });
 
 ipcRenderer.on('stageforge:artnet-input-status', (_event, status) => {
-  if (!isAuthority(status?.authority) || !ARTNET_INPUT_PHASES.has(status.phase)) return;
+  if (!isAuthority(status?.authority) || !INPUT_PHASES.has(status.phase)) return;
   for (const listener of [...artNetInputStatusListeners]) deliver(listener, [status]);
 });
 
@@ -71,6 +73,19 @@ ipcRenderer.on('stageforge:artnet-input-batch', (_event, batch) => {
   if (!isAuthority(batch?.authority) || !Number.isSafeInteger(batch.batchId) || batch.batchId < 1 ||
       !Array.isArray(batch.rows) || batch.rows.length > 16 || batch.rows.some(row => !isBytes(row?.data) || row.data.byteLength !== 512)) return;
   for (const listener of [...artNetInputBatchListeners]) deliver(listener, [batch]);
+});
+
+ipcRenderer.on('stageforge:psn-input-status', (_event, status) => {
+  if (!isAuthority(status?.authority) || !INPUT_PHASES.has(status.phase) || !Number.isFinite(status.anchorMs)) return;
+  for (const listener of [...psnInputStatusListeners]) deliver(listener, [status]);
+});
+
+ipcRenderer.on('stageforge:psn-input-batch', (_event, batch) => {
+  if (!isAuthority(batch?.authority) || !Number.isSafeInteger(batch.batchId) || batch.batchId < 1 ||
+      !Number.isFinite(batch.sentAtMs) || !Array.isArray(batch.packets) || batch.packets.length > 32 ||
+      batch.packets.some(packet => !isBytes(packet?.data) || packet.data.byteLength > 1500 ||
+        !Number.isFinite(packet.receivedAtMs))) return;
+  for (const listener of [...psnInputBatchListeners]) deliver(listener, [batch]);
 });
 
 ipcRenderer.on('stageforge:show-control-event', (_event, payload) => {
@@ -142,7 +157,7 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
     return () => dmxStatusListeners.delete(listener);
   },
   artNetInput(command) {
-    if (!command || typeof command !== 'object' || Array.isArray(command) || !ARTNET_INPUT_TYPES.has(command.type)) {
+    if (!command || typeof command !== 'object' || Array.isArray(command) || !INPUT_TYPES.has(command.type)) {
       return Promise.reject(new TypeError('Expected a valid Art-Net input command'));
     }
     return ipcRenderer.invoke('stageforge:artnet-input-control', command);
@@ -160,6 +175,27 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
   ackArtNetInput(ack) {
     if (!isAuthority(ack?.authority) || !Number.isSafeInteger(ack.batchId) || ack.batchId < 1) return false;
     ipcRenderer.send('stageforge:artnet-input-ack', ack);
+    return true;
+  },
+  psnInput(command) {
+    if (!command || typeof command !== 'object' || Array.isArray(command) || !INPUT_TYPES.has(command.type)) {
+      return Promise.reject(new TypeError('Expected a valid PSN input command'));
+    }
+    return ipcRenderer.invoke('stageforge:psn-input-control', command);
+  },
+  onPsnInputStatus(listener) {
+    if (typeof listener !== 'function') throw new TypeError('Expected a PSN input status listener');
+    psnInputStatusListeners.add(listener);
+    return () => psnInputStatusListeners.delete(listener);
+  },
+  onPsnInputBatch(listener) {
+    if (typeof listener !== 'function') throw new TypeError('Expected a PSN input batch listener');
+    psnInputBatchListeners.add(listener);
+    return () => psnInputBatchListeners.delete(listener);
+  },
+  ackPsnInput(ack) {
+    if (!isAuthority(ack?.authority) || !Number.isSafeInteger(ack.batchId) || ack.batchId < 1) return false;
+    ipcRenderer.send('stageforge:psn-input-ack', ack);
     return true;
   },
   showControl(command) {
