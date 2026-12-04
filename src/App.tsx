@@ -59,7 +59,7 @@ import {
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, readSavedDesign, SAVED_DESIGN_KEY, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
-import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { makeShowFile, MAX_SHOW_JSON_BYTES, normalizeInterchange, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { resolveCrowdLayout, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -75,13 +75,15 @@ import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
 import { DocumentHistory, documentHistoryShortcut, HistoryAssets } from './data/documentHistory';
 import {
-  BundleAssetStore, bundleMvrResources, createBundleAsset, hasBundleAssetData, mvrBundleAssets,
+  BundleAssetStore, bundleMvrResources, createBundleAsset, gdtfSpecKey, hasBundleAssetData, isGdtfBundleAsset, mvrBundleAssets, portableBundleName,
   type AssetBundleReference, type BundleAssetInput, type BundleAssetManifestEntry,
 } from './data/bundleAssets';
 import { useShowTimeline } from './input/useShowTimeline';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
-import { buildDmxPatch } from './data/dmxPatch';
+import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
+import { GdtfPlayback, type GdtfAttachment, type GdtfProfileRead } from './dmx/gdtfPlayback';
+import { BUNDLED_GDTF_PROFILES } from './dmx/gdtfPersonality';
 import { BottomConsole } from './components/BottomConsole';
 import { EMPTY_AUDIO_MOD_TELEMETRY, type AudioModulationTelemetry } from './components/AudioMappingSection';
 import { allowsNegativeAmount } from './engine/audioModulation';
@@ -360,8 +362,11 @@ const INITIAL_DISCRETE_AUDIO = {
 
 type WallMediaSlot = { kind: 'image' | 'video'; name: string };
 type ShowcaseLookDefaults = { tilt: ShowState['laser']['tilt']; tourText: string };
-type BundleAssetSelection = Pick<AssetBundleReference, 'entries' | 'availableDigests'>;
-type PendingMvr = { result: Omit<MvrImport, 'resources'>; bundleAssets?: AssetBundleReference; normalized: RigConfig; request: number; fileName: string };
+type BundleAssetSelection = Pick<AssetBundleReference, 'entries' | 'availableDigests' | 'corruptDigests'>;
+type PendingMvr = {
+  result: Omit<MvrImport, 'resources'>; bundleAssets?: AssetBundleReference; normalized: RigConfig; request: number; fileName: string;
+  gdtf?: { reads: ReadonlyMap<string, GdtfProfileRead>; budget: { remaining: number; opsRemaining: number }; parseCount: number };
+};
 
 type AuthoredDocument = {
   rig: RigConfig;
@@ -631,6 +636,7 @@ export const App: React.FC = () => {
   const crowdRef = useRef<CrowdLayout | undefined>(initialDesign?.crowd);
   const interchangeRef = useRef<ShowInterchange | undefined>(undefined);
   const [bundleAssetStore] = useState(() => new BundleAssetStore());
+  const [gdtfPlayback] = useState(() => new GdtfPlayback());
   const activeBundleAssets = useRef<AssetBundleReference | undefined>(undefined);
   const activeBundleSelection = useRef<BundleAssetSelection | undefined>(undefined);
   const capturedAiProbe = useRef<{ capturedAt: number; reference: AssetBundleReference } | undefined>(undefined);
@@ -641,7 +647,7 @@ export const App: React.FC = () => {
   };
   const [documentHistory] = useState(() => new DocumentHistory<AuthoredDocument>(undefined, ({ bundleAssets }) => {
     if (!bundleAssets) return;
-    const reference = bundleAssetStore.retainEntries(bundleAssets.entries, bundleAssets.availableDigests);
+    const reference = bundleAssetStore.retainEntries(bundleAssets.entries, bundleAssets.availableDigests, bundleAssets.corruptDigests);
     return () => reference.release();
   }));
   const [, refreshHistoryControls] = useState(0);
@@ -678,7 +684,9 @@ export const App: React.FC = () => {
     const next = reference?.retain();
     activeBundleAssets.current?.release();
     activeBundleAssets.current = next;
-    activeBundleSelection.current = next && { entries: next.entries, availableDigests: next.availableDigests };
+    activeBundleSelection.current = next && {
+      entries: next.entries, availableDigests: next.availableDigests, corruptDigests: next.corruptDigests,
+    };
   };
   const installInterchange = (interchange?: ShowInterchange, reference?: AssetBundleReference) => {
     installBundleAssets(reference);
@@ -705,6 +713,9 @@ export const App: React.FC = () => {
   );
   const rigRef = useRef(rig);
   rigRef.current = rig;
+  const fixtureSpecs = interchangeRef.current?.mvr?.fixtureSpecs;
+  const gdtfBundle = activeBundleAssets.current;
+  const gdtfBindings = useMemo(() => gdtfPlayback.reconcile(fixtureSpecs, gdtfBundle), [gdtfPlayback, fixtureSpecs, gdtfBundle]);
   const cancelCuePreviewRef = useRef<(record?: boolean) => void>(() => {});
   const [showState, setShowStateRaw] = useState<ShowState>(() => presetLook(rig));
   const showStateRef = useRef(showState);
@@ -1388,6 +1399,7 @@ export const App: React.FC = () => {
       if (!report) {
         report = evaluatePreflight({
           rig,
+          fixtureSpecs,
           stage: studioStage,
           cues,
           showState: preflightShowSnapshot,
@@ -1401,7 +1413,7 @@ export const App: React.FC = () => {
       }
       return report;
     };
-  }, [rig, studioStage, cues, preflightShowSnapshot, ildaClip, liveDmx.settings, preflightLoads, preflightPower, preflightAcks]);
+  }, [rig, fixtureSpecs, studioStage, cues, preflightShowSnapshot, ildaClip, liveDmx.settings, preflightLoads, preflightPower, preflightAcks]);
   const preflightReport = !cinemaMode || preflightOpen || costModalOpen || liveDmx.armed || liveDmx.isLive || liveDmx.busy
     ? readPreflightReport()
     : null;
@@ -2575,6 +2587,7 @@ export const App: React.FC = () => {
       throw error;
     }
     engineRef.current = engine;
+    engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
     engine.setBumpState(liveBumpRef.current);
     if (isWebXrPageInterlocked()) engine.setWebXrPhysicalOutputInterlock(true);
@@ -2616,6 +2629,10 @@ export const App: React.FC = () => {
         Object.entries(engine.copyExtendedSimDmx()).map(([universe, bytes]) => [universe, Array.from(bytes)]),
       ) }),
       physicalDmxSnapshot: () => ({ u1: Array.from(engine.physicalDmxU1), u2: Array.from(engine.physicalDmxU2) }),
+      gdtfPersonalityDiagnostics: () => ({
+        parseCount: gdtfPlayback.parseCount,
+        units: engine.gdtfPersonalityDiagnostics().units.map(unit => ({ ...unit, digest: unit.digest ?? gdtfPlayback.digest(unit.spec) })),
+      }),
       ...(import.meta.env.DEV && { serialDmxSnapshot: () => ({ u1: Array.from(engine.serialPhysicalDmxU1), u2: Array.from(engine.serialPhysicalDmxU2) }) }),
       cuePreview: () => engine.getCuePreviewLevels(),
       lightClockOffsetMs: () => engine.getLightClockOffsetMs(),
@@ -2804,6 +2821,9 @@ export const App: React.FC = () => {
   }, [screen, showState.led.customMediaUrl]);
 
   // Rebuild 3D rig whenever user edits stage/trusses/fixtures/templates
+  useLayoutEffect(() => {
+    engineRef.current?.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
+  }, [fixtureSpecs, gdtfBindings]);
   const firstRigMount = useRef(true);
   useEffect(() => {
     if (firstRigMount.current) {
@@ -3721,7 +3741,7 @@ export const App: React.FC = () => {
         if ('interchange' in change) interchangeRef.current = change.interchange;
         if ('bundleAssets' in change) {
           const selection = change.bundleAssets;
-          const reference = selection && bundleAssetStore.retainEntries(selection.entries, selection.availableDigests);
+          const reference = selection && bundleAssetStore.retainEntries(selection.entries, selection.availableDigests, selection.corruptDigests);
           try { installBundleAssets(reference); }
           finally { reference?.release(); }
         }
@@ -4433,6 +4453,10 @@ export const App: React.FC = () => {
         installStage(stage);
         installCrowd();
         installInterchange(interchange, reference);
+        if (pending.gdtf) {
+          const { reads, budget, parseCount } = pending.gdtf;
+          gdtfPlayback.seed(activeBundleAssets.current, reads, budget, parseCount);
+        }
         wallClock.set(0, false);
         timeline.stop();
         const lastWallMs = stage?.screenEvents.at(-1)?.atMs ?? 0;
@@ -4459,7 +4483,10 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const epoch = sessionEpochRef.current;
     const { importMvr } = await import('./interchange/mvr/importMvr');
-    const { resources, ...result } = importMvr(bytes);
+    let gdtf: PendingMvr['gdtf'];
+    const { resources, ...result } = importMvr(bytes, {
+      onGdtfProfiles: (reads, budget, parseCount) => { gdtf = { reads, budget, parseCount }; },
+    });
     const normalized = normalizeDesign(result.rig);
     const assets = await mvrBundleAssets(resources, fileName, undefined, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     const req = request ?? openRequestRef.current;
@@ -4467,7 +4494,7 @@ export const App: React.FC = () => {
     if (request !== undefined && request !== openRequestRef.current) return;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     const bundleAssets = assets.length ? bundleAssetStore.retain(assets) : undefined;
-    const pending = { result, bundleAssets, normalized, request: req, fileName };
+    const pending = { result, bundleAssets, normalized, request: req, fileName, gdtf };
     if (result.report.source === 'stageforge' && result.report.findings.length === 0) {
       try { commitMvr(pending); }
       finally { bundleAssets?.release(); }
@@ -4643,6 +4670,7 @@ export const App: React.FC = () => {
     if (!current?.entries.some(asset => asset.role === entry.role && asset.id === entry.id)) return;
     const epoch = sessionEpochRef.current;
     let replacement: BundleAssetInput;
+    let gdtf: GdtfAttachment['summary'] | undefined;
     if (relink) {
       const { relinkBundleAssets } = await import('./data/showBundle');
       const linked = await relinkBundleAssets([entry], [new File([file], entry.name, { type: file.type })], {
@@ -4652,16 +4680,75 @@ export const App: React.FC = () => {
       if (!hasBundleAssetData(replacement)) throw new Error(`Could not relink ${entry.name}. Choose the original file.`);
     } else {
       bundleAssetStore.checkPotentialCapacity(file.size);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (isGdtfBundleAsset(entry)) gdtf = gdtfPlayback.readAttachment(bytes);
       replacement = await createBundleAsset({
         id: entry.id, role: entry.role, name: entry.name, mime: file.type || entry.mime, required: entry.required,
         provenance: { source: 'replaced', importedAt: new Date().toISOString(), originalName: file.name },
-      }, new Uint8Array(await file.arrayBuffer()), { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+      }, bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     }
     if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || activeBundleAssets.current !== current) return;
     const reference = bundleAssetStore.retain(current.readAll().map(asset =>
       asset.entry.role === entry.role && asset.entry.id === entry.id ? replacement : asset));
-    try { applyDocumentEdit(relink ? 'Relinked an attached asset' : 'Replaced an attached asset', () => installBundleAssets(reference)); }
+    try {
+      applyDocumentEdit(relink ? 'Relinked an attached asset' : 'Replaced an attached asset', () => {
+        installBundleAssets(reference);
+        if (gdtf) gdtfPlayback.rememberAttachment(activeBundleAssets.current, replacement.entry.sha256, gdtf);
+      });
+    }
     finally { reference.release(); }
+  };
+  const prepareGdtfAttachment = async (file: File): Promise<GdtfAttachment> => {
+    const bundle = activeBundleAssets.current;
+    const epoch = sessionEpochRef.current;
+    if (!portableBundleName(file.name) || !/\.gdtf$/iu.test(file.name) || file.name.length > 255) {
+      throw new Error('Choose a .gdtf file with a portable filename.');
+    }
+    const occupied = new Set(bundle?.entries.filter(isGdtfBundleAsset).map(entry => gdtfSpecKey(entry.name)));
+    for (const profile of BUNDLED_GDTF_PROFILES) occupied.add(gdtfSpecKey(profile.spec));
+    let name = file.name;
+    const stem = name.slice(0, -5);
+    for (let index = 2; occupied.has(gdtfSpecKey(name)); index++) name = `${stem.slice(0, 244)}-${index}.gdtf`;
+    bundleAssetStore.checkPotentialCapacity(file.size);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const summary = gdtfPlayback.readAttachment(bytes);
+    if (!summary.modes.some(mode => mode.name && mode.name.length <= 512)) throw new Error('This GDTF profile has no selectable DMX modes.');
+    const asset = await createBundleAsset({
+      id: name, role: 'gdtf-profile', name, mime: 'application/zip', required: false,
+      provenance: { source: 'attached', importedAt: new Date().toISOString(), originalName: file.name },
+    }, bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    if (epoch !== sessionEpochRef.current || bundle !== activeBundleAssets.current || !capabilitiesRef.current.edit) {
+      throw new Error('The show changed while reading the GDTF profile. Choose the file again.');
+    }
+    return { asset, summary, bundle, epoch };
+  };
+  const gdtfModes = (spec: string) => gdtfPlayback.modes(activeBundleAssets.current, spec);
+  const applyGdtfPersonality = (key: string, spec: string, mode: string, attachment?: GdtfAttachment) => {
+    if (!capabilitiesRef.current.edit) return;
+    const current = activeBundleAssets.current;
+    if (!buildDmxPatch(rigRef.current).units.some(unit => fixtureInterchangeKey(unit.scope, unit.groupId, unit.ordinal) === key)) {
+      throw new Error('The selected fixture is no longer in the patch.');
+    }
+    if (attachment && (attachment.bundle !== current || attachment.epoch !== sessionEpochRef.current)) {
+      throw new Error('The show changed while selecting the GDTF profile. Choose the file again.');
+    }
+    const modes = attachment ? attachment.summary.modes.map(candidate => candidate.name) : gdtfModes(spec);
+    if (!mode || mode.length > 512 || !modes.includes(mode)) throw new Error('Select a DMX mode defined in the GDTF profile.');
+    if (attachment) spec = attachment.asset.entry.name;
+    const existing = interchangeRef.current;
+    const priorSpecs = existing?.mvr?.fixtureSpecs ?? {};
+    if (!Object.hasOwn(priorSpecs, key) && Object.keys(priorSpecs).length >= 4096) throw new Error('This show has reached its GDTF fixture binding limit.');
+    const next = normalizeInterchange({ ...existing, mvr: { ...existing?.mvr, fixtureSpecs: { ...priorSpecs, [key]: { spec, mode } } } });
+    const reference = attachment && bundleAssetStore.retain([...(current?.readAll() ?? []), attachment.asset]);
+    try {
+      applyDocumentEdit('GDTF personality changed', () => {
+        interchangeRef.current = next;
+        if (attachment && reference) {
+          installBundleAssets(reference);
+          gdtfPlayback.rememberAttachment(activeBundleAssets.current, attachment.asset.entry.sha256, attachment.summary);
+        }
+      });
+    } finally { reference?.release(); }
   };
   const fileCommand = React.useEffectEvent(async (command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'export' | FileAction, source?: string | Uint8Array) => {
     if (command === 'openViewer') {
@@ -5903,7 +5990,7 @@ export const App: React.FC = () => {
       banner={liveDmx.banner}
       busy={liveDmx.busy}
       hasCatalogFixtures={hasCatalogFixtures(rig)}
-      hasSimulationOnly={summarizePhysicalDrive(rig).hasSimulationOnly}
+      hasSimulationOnly={summarizePhysicalDrive(rig, fixtureSpecs).hasSimulationOnly}
       preflightLabel={preflightReport?.badgeLabel}
       preflightStatus={preflightReport?.overallStatus}
       liveViolationMessage={liveSafetyViolation}
@@ -6132,6 +6219,7 @@ export const App: React.FC = () => {
         {missing.length} missing media {missing.length === 1 ? 'file' : 'files'} · Relink
       </button>}
       {filesOpen && <ErrorBoundary label="Show files" onReset={() => setFilesOpen(false)} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} bundleAssets={activeBundleAssets.current} onReplaceAsset={replaceAttachedAsset} cueNames={new Map(cues.map(c => [c.id, c.name]))}
+        gdtf={{ rig, bindings: gdtfBindings, modes: gdtfModes, prepare: prepareGdtfAttachment, apply: applyGdtfPersonality }}
         lastMvrSummary={lastMvrReport ? {
           fileName: lastMvrReport.fileName,
           warnings: lastMvrReport.report.findings.filter(f => f.severity === 'warn').length,
@@ -6449,6 +6537,9 @@ export const App: React.FC = () => {
           <DmxMonitorDrawer
             open={dmxDrawerOpen}
             rig={rig}
+            fixtureSpecs={fixtureSpecs}
+            gdtfBindings={gdtfBindings}
+            onOpenShowFiles={() => { setDmxDrawerOpen(false); setFilesOpen(true); }}
             dmxStore={live.dmx}
             liveOutput={liveDmx}
             artNetInput={artNetInput}

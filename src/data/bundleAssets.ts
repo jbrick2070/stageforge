@@ -27,11 +27,13 @@ export type BundleAssetInput = Readonly<{
   entry: BundleAssetManifestEntry;
   /** A caller-owned copy. An optional placeholder has no data. */
   data?: Uint8Array<ArrayBuffer>;
+  corrupt?: true;
 }>;
 
 export interface AssetBundleReference {
   readonly entries: readonly BundleAssetManifestEntry[];
   readonly availableDigests: readonly string[];
+  readonly corruptDigests: readonly string[];
   retain(): AssetBundleReference;
   release(): void;
   read(role: BundleAssetRole, id: string): Uint8Array<ArrayBuffer> | undefined;
@@ -58,6 +60,9 @@ export const portableBundleName = (name: string) => !!name.trim() && name !== '.
 export const isBundleDigest = (value: unknown): value is string => typeof value === 'string' && value.length === 64 && DIGEST.test(value);
 export const bundleAssetKey = (role: BundleAssetRole, id: string) => `${role}:${id}`;
 export const bundleAssetPath = (digest: string) => `assets/${digest}`;
+export const gdtfSpecKey = (spec: string) => spec.trim().split(/[\\/]/u).at(-1)!.toLowerCase().replace(/\.gdtf$/u, '');
+export const isGdtfBundleAsset = (entry: BundleAssetManifestEntry) =>
+  (entry.role === 'gdtf-profile' || entry.role === 'mvr-resource') && /\.gdtf$/iu.test(entry.name);
 const assetLabel = (entry: BundleAssetManifestEntry) => `"${entry.name}" (${bundleAssetKey(entry.role, entry.id)})`;
 export const requiredBundleAssetError = (entry: BundleAssetManifestEntry) => new Error(`Missing required bundle asset ${assetLabel(entry)}.`);
 export const corruptBundleAssetError = (entry: BundleAssetManifestEntry) => new Error(`Bundle asset integrity check failed for ${assetLabel(entry)} (size or SHA-256 mismatch).`);
@@ -109,12 +114,12 @@ export function checkBundleAssetBudget(entries: readonly BundleAssetManifestEntr
   }
 }
 
-function verifiedInput(entry: BundleAssetManifestEntry, data?: Uint8Array<ArrayBuffer>): BundleAssetInput {
-  return verifiedView(entry, () => data);
+function verifiedInput(entry: BundleAssetManifestEntry, data?: Uint8Array<ArrayBuffer>, corrupt = false): BundleAssetInput {
+  return verifiedView(entry, () => data, corrupt);
 }
 
-function verifiedView(entry: BundleAssetManifestEntry, read: () => Uint8Array<ArrayBuffer> | undefined): BundleAssetInput {
-  const input = Object.freeze({ entry, get data() { return read()?.slice(); } });
+function verifiedView(entry: BundleAssetManifestEntry, read: () => Uint8Array<ArrayBuffer> | undefined, corrupt = false): BundleAssetInput {
+  const input = Object.freeze({ entry, get data() { return read()?.slice(); }, ...(corrupt ? { corrupt: true as const } : {}) });
   verified.set(input, read);
   return input;
 }
@@ -145,21 +150,32 @@ export async function createBundleAsset(metadata: AssetMetadata, bytes: Uint8Arr
 export async function verifyBundleAssetInputs(
   entries: readonly BundleAssetManifestEntry[],
   read: (entry: BundleAssetManifestEntry) => Uint8Array | undefined,
+  recoverableDigests?: ReadonlySet<string>,
 ): Promise<readonly BundleAssetInput[]> {
   const snapshot = parseBundleAssetEntries(entries);
   const content = new Map<string, Uint8Array<ArrayBuffer> | undefined>();
+  const corrupt = new Set<string>();
   const assets: BundleAssetInput[] = [];
   for (const entry of snapshot) {
     if (!content.has(entry.sha256)) {
-      const source = read(entry);
-      if (source && source.byteLength !== entry.bytes) throw corruptBundleAssetError(entry);
-      const owned = source && new Uint8Array(source);
-      if (owned && await sha256(owned) !== entry.sha256) throw corruptBundleAssetError(entry);
+      let source: Uint8Array | undefined;
+      try { source = read(entry); }
+      catch (error) {
+        if (!recoverableDigests?.has(entry.sha256)) throw error;
+        corrupt.add(entry.sha256);
+      }
+      let owned = source && new Uint8Array(source);
+      if (owned && (owned.byteLength !== entry.bytes || await sha256(owned) !== entry.sha256)) {
+        if (!recoverableDigests?.has(entry.sha256)) throw corruptBundleAssetError(entry);
+        corrupt.add(entry.sha256);
+        owned = undefined;
+      }
       content.set(entry.sha256, owned);
     }
     const data = content.get(entry.sha256);
-    if (!data && entry.required) throw requiredBundleAssetError(entry);
-    assets.push(verifiedInput(entry, data));
+    if (!data && entry.required && !recoverableDigests?.has(entry.sha256)) throw requiredBundleAssetError(entry);
+    const retained = !data && entry.required ? Object.freeze({ ...entry, required: false }) : entry;
+    assets.push(verifiedInput(retained, data, corrupt.has(entry.sha256)));
   }
   return Object.freeze(assets);
 }
@@ -201,9 +217,11 @@ export class BundleAssetStore {
   retain(inputs: readonly BundleAssetInput[]): AssetBundleReference {
     const entries = parseBundleAssetEntries(inputs.map(input => input.entry));
     const available = new Map<string, Uint8Array<ArrayBuffer>>();
+    const corrupt = new Set<string>();
     inputs.forEach((input, index) => {
       const data = verifiedBytes(input);
       if (data) available.set(entries[index].sha256, data);
+      else if (input.corrupt) corrupt.add(entries[index].sha256);
     });
     this.checkCapacity(entries.filter(entry => available.has(entry.sha256)));
     for (const entry of entries) if (entry.required && !available.has(entry.sha256)) throw requiredBundleAssetError(entry);
@@ -212,10 +230,10 @@ export class BundleAssetStore {
       this.content.set(digest, { data, refs: 0 });
       this.retainedBytes += data.byteLength;
     }
-    return this.lease(entries, Object.freeze([...available.keys()]));
+    return this.lease(entries, Object.freeze([...available.keys()]), Object.freeze([...corrupt].filter(digest => !available.has(digest))));
   }
 
-  retainEntries(entries: readonly BundleAssetManifestEntry[], availableDigests: readonly string[]): AssetBundleReference {
+  retainEntries(entries: readonly BundleAssetManifestEntry[], availableDigests: readonly string[], corruptDigests: readonly string[] = []): AssetBundleReference {
     const snapshot = parseBundleAssetEntries(entries);
     const available = new Set(availableDigests);
     const indexed = new Set(snapshot.map(entry => entry.sha256));
@@ -226,25 +244,27 @@ export class BundleAssetStore {
       if (entry.required && !available.has(entry.sha256)) throw requiredBundleAssetError(entry);
       if (available.has(entry.sha256) && this.content.get(entry.sha256)!.data.byteLength !== entry.bytes) throw corruptBundleAssetError(entry);
     }
-    return this.lease(snapshot, Object.freeze([...available]));
+    return this.lease(snapshot, Object.freeze([...available]), Object.freeze([...new Set(corruptDigests)].filter(digest => indexed.has(digest) && !available.has(digest))));
   }
 
-  private lease(entries: readonly BundleAssetManifestEntry[], availableDigests: readonly string[],
+  private lease(entries: readonly BundleAssetManifestEntry[], availableDigests: readonly string[], corruptDigests: readonly string[],
     lookup: AssetLookup = { available: new Set(availableDigests) },
   ): AssetBundleReference {
     this.references++;
     for (const digest of availableDigests) this.content.get(digest)!.refs++;
     let released = false;
     const read = (entry: BundleAssetManifestEntry) => lookup.available.has(entry.sha256) ? this.content.get(entry.sha256)?.data : undefined;
+    const corrupt = new Set(corruptDigests);
     const checkLease = () => {
       if (released) throw new Error('This bundle asset reference was released.');
     };
     return Object.freeze({
       entries,
       availableDigests,
+      corruptDigests,
       retain: () => {
         checkLease();
-        return this.lease(entries, availableDigests, lookup);
+        return this.lease(entries, availableDigests, corruptDigests, lookup);
       },
       release: () => {
         if (released) return;
@@ -268,7 +288,7 @@ export class BundleAssetStore {
         return Object.freeze(entries.map(entry => verifiedView(entry, () => {
           checkLease();
           return read(entry);
-        })));
+        }, corrupt.has(entry.sha256))));
       },
     });
   }
@@ -358,7 +378,7 @@ export function bundleMvrResources(bundle?: AssetBundleReference): ReadonlyMap<s
   const resources = new Map<string, Uint8Array>();
   const byDigest = new Map<string, Uint8Array | undefined>();
   for (const entry of bundle.entries) {
-    if (entry.role !== 'mvr-resource') continue;
+    if (entry.role !== 'mvr-resource' && !isGdtfBundleAsset(entry)) continue;
     if (!byDigest.has(entry.sha256)) byDigest.set(entry.sha256, bundle.read(entry.role, entry.id));
     const data = byDigest.get(entry.sha256);
     if (data) resources.set(entry.name, data);

@@ -17,6 +17,8 @@ interface Channel {
   /** Name of the first channel function (defaults to `<attribute> 1`). */
   name?: string;
   geometry: string;
+  /** Defaults to the channel's position in the generated profile. */
+  offsets?: readonly number[];
   default: number;
   from?: number;
   to?: number;
@@ -110,6 +112,23 @@ function fx(name: string, description: string): Profile {
 
 export const MODE_NAME = 'StageForge';
 
+/** StageForge-owned playback modes. The MVR export profiles above retain their original slot maps. */
+function movingPlaybackProfile(type: 'beam' | 'wash'): Profile {
+  const profile = PROFILES[type];
+  return {
+    ...profile,
+    file: profile.file.replace(/\.gdtf$/, '_16bit.gdtf'),
+    name: `${profile.name} 16-bit`,
+    description: `StageForge ${profile.name.toLowerCase()} with 16-bit pan and tilt, dimmer, and additive RGB`,
+    channels: [
+      { ...PAN_TILT[0], offsets: [1, 7], default: 32768 },
+      { ...PAN_TILT[1], offsets: [2, 8], default: 32768 },
+      DIMMER('Beam'), ...RGB('Beam'),
+    ],
+  };
+}
+export const PLAYBACK_PROFILES = { beam: movingPlaybackProfile('beam'), wash: movingPlaybackProfile('wash') };
+
 const FEATURES: Record<string, { feature: string; activation?: string; unit?: string; main?: string; pretty: string }> = {
   Pan: { feature: 'Position.PanTilt', activation: 'PanTilt', unit: 'Angle', pretty: 'P' },
   Tilt: { feature: 'Position.PanTilt', activation: 'PanTilt', unit: 'Angle', pretty: 'T' },
@@ -128,7 +147,7 @@ const FEATURES: Record<string, { feature: string; activation?: string; unit?: st
   Effects1Pos: { feature: 'Beam.Beam', unit: 'Angle', pretty: 'Rotation' },
 };
 
-const dmx = (value: number) => `${Math.round(value)}/1`;
+const dmx = (value: number, bytes = 1) => `${Math.round(value)}/${bytes}`;
 const upper = (id: string) => id.toUpperCase();
 const ident = '{1,0,0,0}{0,1,0,0}{0,0,1,0}{0,0,0,1}';
 const offsetZ = (z: number) => `{1,0,0,0}{0,1,0,0}{0,0,1,${z}}{0,0,0,1}`;
@@ -191,14 +210,16 @@ export function profileDescription(profile: Profile): string {
     ...(beam ? [{ '@_Name': 'Beam', '@_Length': '0.1', '@_Width': '0.1', '@_Height': '0.01', '@_PrimitiveType': 'Cylinder' }] : []),
   ];
   const channels = profile.channels.map((c, i) => {
+    const offsets = c.offsets ?? [i + 1];
+    const bytes = offsets.length;
     const firstName = c.name ?? `${c.attribute} 1`;
-    const first = { '@_Name': firstName, '@_Attribute': c.attribute, '@_DMXFrom': '0/1', '@_Default': dmx(c.default),
+    const first = { '@_Name': firstName, '@_Attribute': c.attribute, '@_DMXFrom': '0/1', '@_Default': dmx(c.default, bytes),
       '@_PhysicalFrom': String(c.from ?? 0), '@_PhysicalTo': String(c.to ?? 1) };
-    const extra = (c.functions ?? []).map((f) => ({ '@_Name': f.name, '@_Attribute': f.attribute, '@_DMXFrom': dmx(f.dmxFrom),
-      '@_Default': dmx(f.dmxFrom), '@_PhysicalFrom': String(f.from), '@_PhysicalTo': String(f.to) }));
+    const extra = (c.functions ?? []).map((f) => ({ '@_Name': f.name, '@_Attribute': f.attribute, '@_DMXFrom': dmx(f.dmxFrom, bytes),
+      '@_Default': dmx(f.dmxFrom, bytes), '@_PhysicalFrom': String(f.from), '@_PhysicalTo': String(f.to) }));
     const initial = c.functions?.find((f) => f.dmxFrom === c.default)?.name ?? firstName;
     return {
-      '@_DMXBreak': '1', '@_Offset': String(i + 1), ...(c.highlight !== undefined ? { '@_Highlight': dmx(c.highlight) } : {}),
+      '@_DMXBreak': '1', '@_Offset': offsets.join(','), ...(c.highlight !== undefined ? { '@_Highlight': dmx(c.highlight, bytes) } : {}),
       '@_Geometry': c.geometry, '@_InitialFunction': `${c.geometry}_${c.attribute}.${c.attribute}.${initial}`,
       LogicalChannel: [{ '@_Attribute': c.attribute, ...(c.attribute === 'Dimmer' ? { '@_Master': 'Grand' } : {}),
         ChannelFunction: [first, ...extra] }],
@@ -253,6 +274,29 @@ export interface GdtfChannelFunction {
   physicalTo: number;
 }
 
+export interface GdtfModeChannelFunction extends GdtfChannelFunction {
+  default?: number;
+  physicalUnit: string;
+  /** Constructs this playback evaluator cannot apply to this range. */
+  issues: readonly string[];
+}
+
+export interface GdtfModeChannel {
+  /** Original break value before GeometryReference resolution. */
+  dmxBreak: number | 'Overwrite' | undefined;
+  /** Original channel offsets ordered most to least significant. */
+  offsets: readonly number[];
+  geometry: string;
+  defaultValue?: number;
+  initialFunction?: string;
+  logicalAttributes: readonly string[];
+  functions: readonly GdtfModeChannelFunction[];
+  /** Remapped slots for a direct channel or a single GeometryReference instance. */
+  effectiveOffsets: readonly number[];
+  effectiveBreak?: number;
+  issues: readonly string[];
+}
+
 export interface GdtfModeBreak {
   /** 1-based GDTF DMXBreak (maps to MVR 0-based break = dmxBreak - 1). */
   dmxBreak: number;
@@ -292,6 +336,16 @@ export interface GdtfSummary {
   emitters?: GdtfEmitterColor[];
 }
 
+export interface GdtfPlaybackModeSummary extends GdtfModeSummary {
+  channels: readonly GdtfModeChannel[];
+  /** Dependencies applying to the complete mode. */
+  issues: readonly string[];
+}
+
+export interface GdtfPlaybackSummary extends GdtfSummary {
+  modes: GdtfPlaybackModeSummary[];
+}
+
 /** A single supported break is required to reserve or export one physical address span. */
 export function singleBreakGdtfMode(summary: GdtfSummary, modeName?: string): GdtfModeSummary | undefined {
   const mode = modeName ? summary.modes.find(candidate => candidate.name === modeName) : summary.modes[0];
@@ -306,6 +360,8 @@ export interface GdtfReadBudget {
   remaining: number;
   /** Shared GeometryReference expansion/template work budget across modes and files. */
   opsRemaining?: number;
+  /** Optional instrumentation for callers sharing parsed descriptions across modes. */
+  xmlParseCount?: number;
 }
 
 /**
@@ -324,6 +380,105 @@ export function parseGdtfDmxValue(raw: string | undefined, targetBytes = 1): num
   if (bytes === dst) return value;
   if (bytes < dst) return value * Math.pow(256, dst - bytes);
   return Math.floor(value / Math.pow(256, bytes - dst));
+}
+
+/** GDTF playback uses byte mirroring by default, or shifting with the explicit `s` suffix. */
+function playbackDmxValue(raw: string | undefined, targetBytes: number): number | undefined {
+  if (raw === undefined) return;
+  const match = /^(\d+)\s*\/\s*([1-4])(s)?$/.exec(raw.trim());
+  if (!match) return;
+  const value = Number(match[1]);
+  const bytes = Number(match[2]);
+  if (!Number.isSafeInteger(value) || value >= 256 ** bytes) return;
+  if (targetBytes <= bytes || match[3]) return Math.floor(value * 256 ** (targetBytes - bytes));
+  let mirrored = value;
+  for (let dst = bytes; dst < targetBytes; dst++) {
+    const src = dst % bytes;
+    const byte = Math.floor(value / 256 ** (bytes - 1 - src)) & 255;
+    mirrored = mirrored * 256 + byte;
+  }
+  return mirrored;
+}
+
+function physicalValue(raw: string | undefined, fallback: number): number {
+  if (raw === undefined) return fallback;
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim())) return NaN;
+  return Number(raw);
+}
+
+function hasFunctionLink(fn: XmlNode, key: string): boolean {
+  const value = attr(fn, key)?.trim();
+  return !!value && value.toLowerCase() !== 'none';
+}
+
+function readChannelFunctions(
+  channel: XmlNode, bytes: number, units: ReadonlyMap<string, string>, legacy: GdtfChannelFunction[],
+  playback: boolean,
+) {
+  const attributes: string[] = [];
+  const functions: GdtfModeChannelFunction[] = [];
+  const maxDmx = 256 ** bytes - 1;
+  const geometry = attr(channel, 'Geometry') ?? '';
+  let initialFunction = attr(channel, 'InitialFunction');
+  let defaultValue = playbackDmxValue(attr(channel, 'Default'), bytes);
+  for (const logical of list(channel, 'LogicalChannel')) {
+    const attribute = attr(logical, 'Attribute');
+    if (attribute) attributes.push(attribute);
+    const legacyStart = legacy.length;
+    const legacyFunctions: GdtfChannelFunction[] = [];
+    for (const fn of list(logical, 'ChannelFunction')) {
+      const functionAttribute = attr(fn, 'Attribute');
+      const functionName = attr(fn, 'Name');
+      const legacyAttribute = functionAttribute ?? attribute ?? '';
+      const rawDmxFrom = attr(fn, 'DMXFrom');
+      const rawPhysicalFrom = attr(fn, 'PhysicalFrom');
+      const rawPhysicalTo = attr(fn, 'PhysicalTo');
+      if (playback) {
+        const fnAttr = functionAttribute || 'NoFeature';
+        const name = functionName || `${fnAttr} ${legacyFunctions.length + 1}`;
+        const dmxFrom = playbackDmxValue(rawDmxFrom ?? '0/1', bytes);
+        const physicalFrom = physicalValue(rawPhysicalFrom, 0);
+        const physicalTo = physicalValue(rawPhysicalTo, 1);
+        const fnDefault = playbackDmxValue(attr(fn, 'Default'), bytes);
+        const physicalUnit = attr(fn, 'PhysicalUnit') ?? units.get(fnAttr) ?? FEATURES[fnAttr]?.unit ?? 'None';
+        const issues: string[] = [];
+        if (dmxFrom === undefined) issues.push('InvalidDMXFrom');
+        if (!Number.isFinite(physicalFrom) || !Number.isFinite(physicalTo)) issues.push('InvalidPhysicalRange');
+        for (const dep of ['ModeMaster', 'DMXProfile', 'Wheel', 'Filter', 'ColorSpace', 'Gamut']) {
+          if (hasFunctionLink(fn, dep)) issues.push(dep);
+        }
+        if (list(fn, 'ChannelSet').some(set => attr(set, 'PhysicalFrom') !== undefined || attr(set, 'PhysicalTo') !== undefined)) {
+          issues.push('ChannelSet');
+        }
+        if (list(fn, 'SubChannelSet').length) issues.push('SubChannelSet');
+        const path = `${geometry}_${attributes[0] ?? fnAttr}.${attribute ?? fnAttr}.${name}`;
+        if (!initialFunction) initialFunction = path;
+        if (defaultValue === undefined && (initialFunction === path || initialFunction === name)) defaultValue = fnDefault ?? dmxFrom;
+        functions.push({
+          name, attribute: fnAttr, dmxFrom: dmxFrom ?? 0, dmxTo: maxDmx, bytes,
+          physicalFrom, physicalTo, default: fnDefault, physicalUnit, issues,
+        });
+      }
+
+      // Retain the existing importer summary's legacy per-LogicalChannel ranges and scaling.
+      const legacyFrom = Number(rawPhysicalFrom);
+      const legacyTo = Number(rawPhysicalTo);
+      legacyFunctions.push({
+        name: functionName ?? legacyAttribute, attribute: legacyAttribute,
+        dmxFrom: parseGdtfDmxValue(rawDmxFrom, bytes) ?? 0, dmxTo: maxDmx, bytes,
+        physicalFrom: Number.isFinite(legacyFrom) ? legacyFrom : 0,
+        physicalTo: Number.isFinite(legacyTo) ? legacyTo : 1,
+      });
+    }
+    legacyFunctions.sort((a, b) => a.dmxFrom - b.dmxFrom);
+    for (const functionRange of legacyFunctions) legacy.push(functionRange);
+    for (let i = legacyStart; i + 1 < legacy.length; i++) {
+      legacy[i].dmxTo = Math.max(legacy[i].dmxFrom, legacy[i + 1].dmxFrom - 1);
+    }
+  }
+  functions.sort((a, b) => a.dmxFrom - b.dmxFrom);
+  for (let i = 0; i + 1 < functions.length; i++) functions[i].dmxTo = functions[i + 1].dmxFrom - 1;
+  return { attributes, functions, defaultValue, initialFunction };
 }
 
 /**
@@ -452,6 +607,17 @@ function collectGeometryRefs(
 
 /** Read the fixture type, modes (with per-break and multi-instance GeometryReference footprints) and optics of a GDTF archive. */
 export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummary {
+  return readGdtfArchive(bytes, budget, false);
+}
+
+/** Read the same bounded archive with complete ordered channel metadata for DMX playback. */
+export function readGdtfPlayback(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfPlaybackSummary {
+  return readGdtfArchive(bytes, budget, true);
+}
+
+function readGdtfArchive(bytes: Uint8Array, budget: GdtfReadBudget | undefined, playback: true): GdtfPlaybackSummary;
+function readGdtfArchive(bytes: Uint8Array, budget: GdtfReadBudget | undefined, playback: false): GdtfSummary;
+function readGdtfArchive(bytes: Uint8Array, budget: GdtfReadBudget | undefined, playback: boolean): GdtfSummary {
   const maxInflated = budget ? Math.min(MAX_XML_BYTES, Math.max(0, budget.remaining)) : MAX_XML_BYTES;
   const files = readArchive(bytes, 'GDTF', {
     only: (baseNameLower) => baseNameLower === 'description.xml',
@@ -460,9 +626,19 @@ export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummar
   const description = files.get('description.xml');
   if (!description) throw new Error('The GDTF archive needs a root description.xml.');
   if (budget) budget.remaining = Math.max(0, budget.remaining - description.data.byteLength);
+  if (budget?.xmlParseCount !== undefined) budget.xmlParseCount++;
   const doc = parseXml(utf8.decode(description.data));
   const fixture = child(child(doc, 'GDTF'), 'FixtureType');
   if (!fixture) throw new Error('Invalid GDTF fixture description.');
+
+  const units = new Map<string, string>();
+  if (playback) {
+    for (const definition of list(child(child(fixture, 'AttributeDefinitions'), 'Attributes'), 'Attribute')) {
+      const name = attr(definition, 'Name');
+      const unit = attr(definition, 'PhysicalUnit');
+      if (name && unit) units.set(name, unit);
+    }
+  }
 
   // Index top-level geometries under <Geometries> by @Name so GeometryReference targets resolve cleanly.
   const topGeos = new Map<string, XmlNode>();
@@ -534,9 +710,12 @@ export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummar
     const perBreak = new Map<number, number>();
     const attributes: string[] = [];
     const functions: GdtfChannelFunction[] = [];
+    const channels: GdtfModeChannel[] = [];
     const { refsByTarget, templateOwner } = rootResolved;
 
     for (const channel of list(child(mode, 'DMXChannels'), 'DMXChannel')) {
+      const issues = playback ? [] as string[] : undefined;
+      if (issues && hasFunctionLink(channel, 'ModeMaster')) issues.push('ModeMaster');
       // Slots come from Offset ("1" or "1,2" for 16-bit), never from document order.
       // Empty or "None" denotes a virtual channel (attributes only, no DMX slots).
       const rawOffsetAttr = (attr(channel, 'Offset') ?? '').trim();
@@ -547,66 +726,52 @@ export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummar
           const n = Number(rawOffsets[i].trim());
           if (Number.isInteger(n) && n > 0 && n <= 512) offsets.push(n);
         }
+        if (issues && (offsets.length !== rawOffsets.length || !rawOffsets.every(offset => /^\s*\d+\s*$/.test(offset)))) {
+          issues.push('slotOutOfRange');
+        }
+        if (issues && offsets.length > 1 && new Set(offsets).size !== offsets.length) issues.push('DuplicateOffset');
+      } else {
+        issues?.push('Virtual');
       }
 
-      const rawBreakAttr = (attr(channel, 'DMXBreak') ?? '').trim();
+      const rawBreakAttr = attr(channel, 'DMXBreak')?.trim();
       let channelBreak: number | 'Overwrite' | undefined;
       if (!rawBreakAttr) {
         channelBreak = 1;
+        if (rawBreakAttr !== undefined) issues?.push('missingBreak');
       } else if (rawBreakAttr === 'Overwrite') {
         channelBreak = 'Overwrite';
       } else {
         const parsedBreak = Number(rawBreakAttr);
         if (Number.isInteger(parsedBreak) && parsedBreak >= 1 && parsedBreak <= MAX_DMX_BREAK) {
           channelBreak = parsedBreak;
+          if (!/^\d+$/.test(rawBreakAttr)) issues?.push('invalidBreak');
         } else {
           flags.add('invalidBreak');
         }
       }
 
       const channelBytes = Math.max(1, Math.min(4, offsets.length || 1));
-      const maxDmx = Math.pow(256, channelBytes) - 1;
-      for (const logical of list(channel, 'LogicalChannel')) {
-        const attrName = attr(logical, 'Attribute');
-        if (attrName) attributes.push(attrName);
-        const rawFns = list(logical, 'ChannelFunction');
-        if (rawFns.length) {
-          const parsedFns: GdtfChannelFunction[] = [];
-          for (const fn of rawFns) {
-            const fnAttr = attr(fn, 'Attribute') ?? attrName ?? '';
-            const dmxFrom = parseGdtfDmxValue(attr(fn, 'DMXFrom'), channelBytes) ?? 0;
-            const rawFrom = Number(attr(fn, 'PhysicalFrom'));
-            const rawTo = Number(attr(fn, 'PhysicalTo'));
-            parsedFns.push({
-              name: attr(fn, 'Name') ?? fnAttr,
-              attribute: fnAttr,
-              dmxFrom,
-              dmxTo: maxDmx,
-              bytes: channelBytes,
-              physicalFrom: Number.isFinite(rawFrom) ? rawFrom : 0,
-              physicalTo: Number.isFinite(rawTo) ? rawTo : 1,
-            });
-          }
-          parsedFns.sort((a, b) => a.dmxFrom - b.dmxFrom);
-          for (let i = 0; i < parsedFns.length; i++) {
-            if (i + 1 < parsedFns.length) {
-              parsedFns[i].dmxTo = Math.max(parsedFns[i].dmxFrom, parsedFns[i + 1].dmxFrom - 1);
-            } else {
-              parsedFns[i].dmxTo = maxDmx;
-            }
-          }
-          functions.push(...parsedFns);
-        }
-      }
+      const channelFunctions = readChannelFunctions(channel, channelBytes, units, functions, playback);
+      for (const attribute of channelFunctions.attributes) attributes.push(attribute);
+      const geoName = attr(channel, 'Geometry') ?? '';
+      const playbackChannel: GdtfModeChannel | undefined = issues && {
+        dmxBreak: channelBreak, offsets, geometry: geoName,
+        defaultValue: channelFunctions.defaultValue, initialFunction: channelFunctions.initialFunction,
+        logicalAttributes: channelFunctions.attributes, functions: channelFunctions.functions,
+        effectiveOffsets: [], issues,
+      };
+      if (playbackChannel) channels.push(playbackChannel);
 
       if (!offsets.length || channelBreak === undefined) continue;
 
-      const geoName = attr(channel, 'Geometry') ?? '';
       const owners = geoName ? templateOwner.get(geoName) : undefined;
       if (owners?.length) {
         // Dedupe & sort offsets once per channel so each GeometryReference instance is O(1) (or O(log k) on overflow).
         const sortedOffsets = [...new Set(offsets)].sort((a, b) => a - b);
         const maxOff = sortedOffsets[sortedOffsets.length - 1];
+        let instanceCount = 0;
+        let address: RefBreak | undefined;
         for (const target of owners) {
           const instances = refsByTarget.get(target) ?? [];
           for (const instance of instances) {
@@ -614,6 +779,7 @@ export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummar
               flags.add('refLimitExceeded');
               break;
             }
+            instanceCount++;
             const brk = channelBreak === 'Overwrite'
               ? instance.breaks[0]
               : instance.breaks.find((b) => b.dmxBreak === channelBreak);
@@ -623,6 +789,7 @@ export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummar
             }
             const maxSlot = maxOff + brk.dmxOffset - 1;
             if (maxSlot <= 512) {
+              address = brk;
               const prev = perBreak.get(brk.dmxBreak) ?? 0;
               if (maxSlot > prev) perBreak.set(brk.dmxBreak, maxSlot);
             } else {
@@ -643,10 +810,19 @@ export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummar
             }
           }
         }
+        if (instanceCount > 1) issues?.push('MultiInstance');
+        if (playbackChannel && instanceCount === 1 && address) {
+          playbackChannel.effectiveBreak = address.dmxBreak;
+          playbackChannel.effectiveOffsets = offsets.map(offset => offset + address.dmxOffset - 1);
+        }
       } else {
         if (channelBreak === 'Overwrite') {
           flags.add('invalidBreak');
           continue;
+        }
+        if (playbackChannel) {
+          playbackChannel.effectiveBreak = channelBreak;
+          playbackChannel.effectiveOffsets = offsets;
         }
         let maxOff = 0;
         for (const off of offsets) if (off > maxOff) maxOff = off;
@@ -667,6 +843,7 @@ export function readGdtf(bytes: Uint8Array, budget?: GdtfReadBudget): GdtfSummar
       breaks,
       totalSlots,
       attributes,
+      ...(playback ? { channels, issues: list(child(mode, 'Relations'), 'Relation').length ? ['Relations'] : [] } : {}),
       ...(functions.length ? { functions } : {}),
       ...(flags.size ? { flags: [...flags].sort() } : {}),
     };

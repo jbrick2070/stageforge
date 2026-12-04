@@ -5,6 +5,7 @@ import { formatArtNetAddress, parseTargetList, type DmxOutputMode } from '../dmx
 import { summarizePhysicalDrive } from '../dmx/physicalDmx';
 import { formatDmxLabel } from '../data/dmxPatch';
 import type { PreflightReport } from '../data/preflight';
+import type { MvrInterchange } from '../data/showFile';
 import type { RigConfig } from '../types/show';
 
 export const DMX_ADVANCED_OPEN_STORAGE_KEY = 'stageforge.dmxAdvancedOpen.v1';
@@ -29,6 +30,7 @@ interface DmxOutputSectionProps {
   output: LiveDmxControllerApi;
   hidden?: boolean;
   rig?: RigConfig;
+  fixtureSpecs?: MvrInterchange['fixtureSpecs'];
   hasCatalogFixtures?: boolean;
   preflight?: PreflightReport;
   liveViolationMessage?: string | null;
@@ -41,6 +43,7 @@ export const DmxOutputSection: React.FC<DmxOutputSectionProps> = ({
   output,
   hidden,
   rig,
+  fixtureSpecs,
   hasCatalogFixtures,
   preflight,
   liveViolationMessage,
@@ -49,7 +52,7 @@ export const DmxOutputSection: React.FC<DmxOutputSectionProps> = ({
   onOpenPreflight,
 }) => {
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(readAdvancedOpen);
-  const physicalSummary = useMemo(() => (rig ? summarizePhysicalDrive(rig) : null), [rig]);
+  const physicalSummary = useMemo(() => (rig ? summarizePhysicalDrive(rig, fixtureSpecs) : null), [rig, fixtureSpecs]);
   const simulationOnlyGroups = new Set(physicalSummary?.simulationOnly.map(item => item.groupKey)).size;
   const implementedGroups = new Map(physicalSummary?.implemented.map(item => [item.groupKey, item]));
 

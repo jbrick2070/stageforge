@@ -1,6 +1,6 @@
 import { inflateSync, strFromU8, strToU8, zipSync } from 'fflate';
 import {
-  checkBundleAssetBudget, corruptBundleAssetError, hasBundleAssetData, isBundleDigest, MAX_BUNDLE_ENTRIES,
+  checkBundleAssetBudget, corruptBundleAssetError, gdtfSpecKey, hasBundleAssetData, isBundleDigest, isGdtfBundleAsset, MAX_BUNDLE_ENTRIES,
   optionalBundleAssetWarning, parseBundleAssetEntries, portableBundleName, requiredBundleAssetError, sha256,
   verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetBudgetOptions, type BundleAssetInput, type BundleAssetManifestEntry,
 } from './bundleAssets';
@@ -269,31 +269,46 @@ export async function openShowBundle(archive: Uint8Array, options?: BundleAssetB
     checkEntry(entry.path, entry, entry.name);
     expected.add(entry.path);
   }
+  const showBytes = new Uint8Array(extract('show.json')!);
+  if (await sha256(showBytes) !== manifest.show.sha256) throw integrityError('show.json');
+  const show = parseShowFile(strFromU8(showBytes));
+  const selectedProfiles = new Set(Object.values(show.interchange?.mvr?.fixtureSpecs ?? {}).map(({ spec }) => gdtfSpecKey(spec)));
+  const recoverable = new Set<string>();
+  const strict = new Set<string>();
+  for (const entry of typed) {
+    (isGdtfBundleAsset(entry) && selectedProfiles.has(gdtfSpecKey(entry.name)) ? recoverable : strict).add(entry.sha256);
+  }
+  for (const digest of strict) recoverable.delete(digest);
   const present: BundleAssetManifestEntry[] = [];
-  const warnings: string[] = [];
   for (const entry of typed) {
     const asset = entries.get(entry.path);
     if (!asset) {
-      if (entry.required) throw requiredBundleAssetError(entry);
-      warnings.push(optionalBundleAssetWarning(entry));
+      if (entry.required && !recoverable.has(entry.sha256)) throw requiredBundleAssetError(entry);
       continue;
     }
-    if (asset.bytes !== entry.bytes) throw corruptBundleAssetError(entry);
     expected.add(entry.path);
+    if (asset.bytes !== entry.bytes) {
+      if (!recoverable.has(entry.sha256)) throw corruptBundleAssetError(entry);
+      continue;
+    }
     present.push(entry);
   }
   if (entries.size !== expected.size) throw new Error('The bundle contains files not referenced by its manifest.');
   checkBundleAssetBudget(present);
   options?.checkAssetBudget?.(present);
-  const showBytes = new Uint8Array(extract('show.json')!);
-  if (await sha256(showBytes) !== manifest.show.sha256) throw integrityError('show.json');
-  const show = parseShowFile(strFromU8(showBytes));
   const needed = referencedFiles(show.media, show.cues, show.timeline, show.stage);
   for (const entry of manifest.media) {
     if (!needed.delete(entry.kind + ':' + entry.name)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
   }
   if (needed.size) throw new Error('The bundle does not match all media referenced by its show.');
-  const assets = await verifyBundleAssetInputs(typed, entry => extract(entry.path));
+  const assets = await verifyBundleAssetInputs(typed, entry => {
+    const asset = entries.get(entry.path);
+    if (asset && asset.bytes !== entry.bytes) throw corruptBundleAssetError(entry);
+    return extract(entry.path);
+  }, recoverable);
+  const warnings = assets.flatMap(asset => asset.corrupt
+    ? [`${corruptBundleAssetError(asset.entry).message} Relink the GDTF profile to resume preview.`]
+    : hasBundleAssetData(asset) ? [] : [optionalBundleAssetWarning(asset.entry)]);
   const files: BundleAsset[] = [];
   for (const entry of manifest.media) {
     const bytes = new Uint8Array(extract(entry.path)!);

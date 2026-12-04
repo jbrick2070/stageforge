@@ -1,7 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { NativeStage, ShowMedia, ShowTimeline, TimelineEvent } from '../data/showFile';
-import { bundleAssetKey, type BundleAssetManifestEntry } from '../data/bundleAssets';
+import { bundleAssetKey, gdtfSpecKey, isGdtfBundleAsset, type BundleAssetManifestEntry } from '../data/bundleAssets';
+import { buildDmxPatch, fixtureInterchangeKey, formatDmxLabel } from '../data/dmxPatch';
+import { BUNDLED_GDTF_PROFILES } from '../dmx/gdtfPersonality';
+import type { GdtfAttachment, GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
+import type { RigConfig } from '../types/show';
 import { timecode } from '../data/transportGlance';
 
 export type FileAction =
@@ -107,10 +111,17 @@ export function LooseAssetRelink({ name, entries, onOpen, onCancel }: {
   </DeskDialog>;
 }
 
-export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
+export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, gdtf, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
   name: string; media: ShowMedia; stage?: NativeStage; timeline?: ShowTimeline; missing: string[]; cueNames: Map<string, string>;
   bundleAssets?: { entries: readonly BundleAssetManifestEntry[]; availableDigests: readonly string[] };
   onReplaceAsset?: (entry: BundleAssetManifestEntry, file: File, relink: boolean) => Promise<void>;
+  gdtf?: {
+    rig: RigConfig;
+    bindings: ReadonlyMap<string, GdtfPersonalityBinding>;
+    modes: (spec: string) => readonly string[];
+    prepare: (file: File) => Promise<GdtfAttachment>;
+    apply: (key: string, spec: string, mode: string, attachment?: GdtfAttachment) => void;
+  };
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
   onOpen: (file: File) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onSave: (action: FileAction) => Promise<void>;
@@ -136,7 +147,12 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   const viewerPicker = useRef<HTMLInputElement>(null);
   const relink = useRef<HTMLInputElement>(null);
   const assetPicker = useRef<HTMLInputElement>(null);
+  const gdtfPicker = useRef<HTMLInputElement>(null);
   const chosenAsset = useRef<{ entry: BundleAssetManifestEntry; relink: boolean } | null>(null);
+  const [fixtureKey, setFixtureKey] = useState('');
+  const [profileSpec, setProfileSpec] = useState('');
+  const [profileMode, setProfileMode] = useState('');
+  const [attachment, setAttachment] = useState<GdtfAttachment>();
   useEffect(() => {
     if (focusAction === 'open') openBtnRef.current?.focus();
   }, [focusAction]);
@@ -155,6 +171,23 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
     ...(stage?.screenEvents ?? []).map(e => ({ atMs: e.atMs, text: describeWallEvent(e, wallNames) })),
   ].sort((a, b) => a.atMs - b.atMs);
   const takeDuration = Math.max(timeline?.durationMs ?? 0, stage?.screenEvents.at(-1)?.atMs ?? 0);
+  const fixtureOptions = useMemo(() => gdtf ? buildDmxPatch(gdtf.rig).rows.flatMap(row => row.units.map(unit => ({
+    key: fixtureInterchangeKey(unit.scope, unit.groupId, unit.ordinal),
+    label: `${unit.label ?? `${row.group.modelName} #${unit.ordinal + 1}`} · ${formatDmxLabel(unit.universe, unit.start)}`,
+  }))) : [], [gdtf?.rig]);
+  const selectedFixture = fixtureOptions.find(option => option.key === fixtureKey) ?? fixtureOptions[0];
+  const binding = selectedFixture && gdtf?.bindings.get(selectedFixture.key);
+  const spec = attachment?.asset.entry.name || profileSpec || binding?.spec || '';
+  const profileOptions = new Map(BUNDLED_GDTF_PROFILES.map(profile => [profile.spec, profile.label]));
+  for (const entry of bundleAssets?.entries ?? []) if (isGdtfBundleAsset(entry)) {
+    profileOptions.set(entry.name, entry.name);
+  }
+  if (spec && !profileOptions.has(spec)) profileOptions.set(spec, spec);
+  const modes = attachment ? attachment.summary.modes.map(mode => mode.name) : spec ? gdtf?.modes(spec) ?? [] : [];
+  const selectableModes = [...new Set(modes.filter(mode => mode && mode.length <= 512))];
+  const mode = profileMode || (spec === binding?.spec && binding.mode ? binding.mode : selectableModes[0] ?? '');
+  const repairEntry = binding && bundleAssets?.entries.find(entry =>
+    isGdtfBundleAsset(entry) && gdtfSpecKey(entry.name) === gdtfSpecKey(binding.spec));
   return <DeskDialog title="Show files" onClose={onClose}>
     <p className="file-show-name">{name}</p>
     <div className="file-actions">
@@ -223,6 +256,51 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
         chosenAsset.current = null;
         if (file && choice && onReplaceAsset) void job(() => onReplaceAsset(choice.entry, file, choice.relink));
       }}/>
+    </>}
+    {gdtf && selectedFixture && <>
+      <h3>GDTF personalities</h3>
+      <label>GDTF fixture <select aria-label="GDTF fixture" value={selectedFixture.key} disabled={busy}
+        onChange={event => { setFixtureKey(event.target.value); setProfileSpec(''); setProfileMode(''); setAttachment(undefined); }}>
+        {fixtureOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+      </select></label>
+      {binding && <p role="status">
+        {binding.spec} · {binding.mode || 'Default mode'} · {binding.status}
+        {binding.reason && ` · ${binding.reason}`}
+        {binding.omittedFeatures.length > 0 && ` Omits ${binding.omittedFeatures.join(', ')}.`}
+        {(binding.status === 'missing' || binding.status === 'corrupt') && ' Relink the profile to restore preview.'}
+      </p>}
+      <div className="file-actions">
+        <label>GDTF profile <select aria-label="GDTF profile" value={spec} disabled={busy}
+          onChange={event => { setProfileSpec(event.target.value); setProfileMode(''); setAttachment(undefined); }}>
+          <option value="" disabled>Select a profile</option>
+          {[...profileOptions].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label>GDTF mode <select aria-label="GDTF mode" value={mode} disabled={busy || !selectableModes.length}
+          onChange={event => setProfileMode(event.target.value)}>
+          <option value="" disabled>Select a mode</option>
+          {mode && !selectableModes.includes(mode) && <option value={mode}>{mode}</option>}
+          {selectableModes.map(value => <option key={value} value={value}>{value}</option>)}
+        </select></label>
+        <button disabled={busy} onClick={() => gdtfPicker.current?.click()}>
+          {binding?.status === 'missing' && !repairEntry ? 'Relink GDTF profile…' : 'Choose GDTF profile…'}
+        </button>
+        <input type="file" hidden ref={gdtfPicker} aria-label="Choose GDTF profile" accept=".gdtf" onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void job(async () => {
+            const prepared = await gdtf.prepare(file);
+            setAttachment(prepared);
+            setProfileMode('');
+          });
+        }}/>
+        <button disabled={busy || !selectableModes.includes(mode) || (!attachment && spec === binding?.spec && mode === binding.mode)}
+          onClick={() => void job(async () => {
+            gdtf.apply(selectedFixture.key, spec, mode, attachment);
+            setAttachment(undefined);
+            setProfileSpec('');
+            setProfileMode('');
+          })}>Apply GDTF personality</button>
+      </div>
     </>}
     {(timeline || actions.length > 0) && <details className="take-list"><summary>Recorded actions · {timecode(takeDuration)} · {actions.length} events</summary>
       <ol>{actions.slice(page * 30, (page + 1) * 30).map((e, i) =>

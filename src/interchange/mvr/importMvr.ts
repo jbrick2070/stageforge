@@ -29,7 +29,8 @@ import {
   readPose,
   type MvrMatrix,
 } from './coords';
-import { classifyGdtf, readGdtf, singleBreakGdtfMode, type GdtfSummary, type Hardware } from './gdtf';
+import { classifyGdtf, readGdtf, readGdtfPlayback, singleBreakGdtfMode, type GdtfSummary, type Hardware } from './gdtf';
+import type { GdtfProfileRead } from '../../dmx/gdtfPlayback';
 import { glbBounds } from './glb';
 import { attr, buildXmlFragment, child, list, parseXml, text, type XmlNode } from './xml';
 import {
@@ -109,6 +110,8 @@ export interface MvrImport {
 export interface ImportMvrOptions {
   /** Optional lower cap on in-session binary resource retention (clamped to <= 128 MiB). */
   maxKeptResourceBytes?: number;
+  /** Share the import-discovered metadata and remaining budget with playback after assets are verified. */
+  onGdtfProfiles?: (reads: ReadonlyMap<string, GdtfProfileRead>, budget: { remaining: number; opsRemaining: number }, parseCount: number) => void;
 }
 
 export interface MvrAddress {
@@ -1097,7 +1100,8 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   }
 
   const gdtfCache = new Map<string, GdtfCacheEntry>();
-  const gdtfBudget = { remaining: MAX_NESTED_INFLATED_BYTES, opsRemaining: MAX_GDTF_TOTAL_OPS };
+  const profileReads = options?.onGdtfProfiles && new Map<string, GdtfProfileRead>();
+  const gdtfBudget = { remaining: MAX_NESTED_INFLATED_BYTES, opsRemaining: MAX_GDTF_TOTAL_OPS, xmlParseCount: 0 };
   let gdtfReads = 0;
   const units: Unit[] = [];
   const allUsableFixtures = usable.filter((i) => i.kind === 'Fixture');
@@ -1127,26 +1131,35 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     const spec = (text(item.node, 'GDTFSpec') ?? '').trim().split(/[\\/]/).pop()!;
     const modeName = text(item.node, 'GDTFMode')?.trim();
     const key = spec.toLowerCase();
+    const file = files.get(key) ?? files.get(key + '.gdtf');
+    const cacheKey = file?.name.toLowerCase() ?? key;
     let entry: GdtfCacheEntry;
     if (!spec) {
       entry = { status: 'missing' };
-    } else if (gdtfCache.has(key)) {
-      entry = gdtfCache.get(key)!;
+    } else if (gdtfCache.has(cacheKey)) {
+      entry = gdtfCache.get(cacheKey)!;
     } else {
-      const file = files.get(key) ?? files.get(key + '.gdtf');
       if (!file) {
         entry = { status: 'missing' };
       } else if (gdtfReads >= MAX_GDTF_FILES || gdtfBudget.remaining <= 0) {
         entry = { status: 'capped' };
+        profileReads?.set(cacheKey, entry);
       } else {
         gdtfReads++;
         try {
-          entry = { status: 'ok', summary: readGdtf(file.data, gdtfBudget) };
+          if (profileReads) {
+            const summary = readGdtfPlayback(file.data, gdtfBudget);
+            entry = { status: 'ok', summary };
+            profileReads.set(cacheKey, { status: 'ok', summary });
+          } else {
+            entry = { status: 'ok', summary: readGdtf(file.data, gdtfBudget) };
+          }
         } catch {
           entry = { status: 'unparsed' };
+          profileReads?.set(cacheKey, { status: 'corrupt' });
         }
       }
-      gdtfCache.set(key, entry);
+      gdtfCache.set(cacheKey, entry);
     }
 
     const summary = entry.status === 'ok' ? entry.summary : undefined;
@@ -1683,6 +1696,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     },
   });
 
+  if (profileReads) options?.onGdtfProfiles?.(profileReads, gdtfBudget, gdtfBudget.xmlParseCount);
   return {
     rig: finalRig,
     stage: finalizeStage(finalRig, stage),

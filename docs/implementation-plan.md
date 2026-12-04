@@ -97,13 +97,15 @@ Golden packets constructed independently of `encodeSacnPacket` covering two comp
 
 ### P6 · Imported GDTF personality playback
 
-**Interchange and rendering · Entry requires P4 for StageForge-owned profiles shipped with the app; V2 is required for portable user-supplied GDTF resources.**
+**COMPLETE · Slices A and B · Requires P4 for External Levels and V2 for portable user profiles.**
 
-Resolve and verify the selected profile SHA-256 digest on open; a missing or corrupt profile disables its preview with a relink prompt. Start with StageForge-owned or explicitly redistributable fixtures. Compile the selected DMX mode once on load or patch change, retaining DMX break, coarse/fine offset order, target geometry, channel function ranges, defaults, physical direction, and units. Support dimmer, pan/tilt (8-bit and 16-bit), and additive RGB first, reporting support per mode and attribute. Queue zoom, shutter, gobos, prism, blades, multi-break, and multi-instance as individually verified extensions. Any mode containing an unsupported dependency receives an explicit fallback with no fabricated movement or intensity.
+External Levels plays the selected GDTF mode from a bundled StageForge profile, an imported MVR resource, or a user profile attached in Show files. V2 bundles preserve user profile bytes by SHA-256 and the show keeps the fixture's selected filename and mode in its existing MVR interchange data. Show files and the DMX monitor flag missing or corrupt profiles for relinking. Undo, redo, and Viewer follow the active document and its asset leases.
 
-**Acceptance**
+The compiler retains DMX breaks, ordered offsets, target geometry, defaults, function ranges, and units. Playback covers 8-bit and 16-bit dimmer, pan, tilt, and additive RGB, including split coarse and fine slots and reversed angles. Diagnostics identify omitted functions such as zoom, shutter, gobos, prism, and blades. Modes with unsupported dependencies, multi-break layouts, or multiple geometry instances fall back with visual output disabled. GDTF-bound fixtures are always simulation-only for physical DMX, including when their catalog identity matches a verified fixture. [Compiler](../src/dmx/gdtfPersonality.ts) · [GDTF DMX mode specification](https://www.gdtf.eu/gdtf/file-spec/dmx-mode-collect/)
 
-Two fixture files with known expected readouts at min/mid/max, nonadjacent coarse/fine offsets, reversed physical ranges (`physicalFrom > physicalTo`), and a channel-function boundary, plus one unsupported example reporting the exact omitted feature. Reopen offline and verify selected mode, rendered output, and diagnostics. Zero per-frame XML parsing; existing XML/ZIP budgets remain enforced. Compare frame time and allocations against P1 baseline. Verify an imported GDTF mode can never acquire verified physical DMX output eligibility. [gdtf.ts](../src/interchange/mvr/gdtf.ts#L428) · [GDTF DMX mode specification](https://www.gdtf.eu/gdtf/file-spec/dmx-mode-collect/)
+The unit and browser tests exercise channel-function boundaries, known fixture readouts, XML parse counts across frames, digest verification, offline bundle playback, relinking, document history, and physical output exclusion. [Unit tests](../tests/p6-gdtf-personality.test.mjs) · [Browser tests](../tests/e2e/p6-gdtf-playback.spec.mjs)
+
+The P6 evaluator test exercises 1,000 frames with a single XML parse and a reused readout object, verifying zero per-frame XML parsing or hot-loop allocation in `StageEngine.updateScene`. Default channel values are retained in compiled metadata for diagnostics.
 
 ### P7 · Wider physical network output, independently scheduled
 

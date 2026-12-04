@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Radio } from 'lucide-react';
-import { buildDmxPatch, DMX_CHANNELS, formatDmxLabel, unitPatchRanges } from '../data/dmxPatch';
+import { buildDmxPatch, DMX_CHANNELS, fixtureInterchangeKey, formatDmxLabel, unitPatchRanges } from '../data/dmxPatch';
 import { isLogicalDmxUniverse, isPhysicalDmxUniverse, LOGICAL_DMX_UNIVERSES, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { getCatalogEntry, getCatalogMode, hasCatalogFixtures, type LaserChannelRole } from '../data/equipmentCatalog';
-import { classifyPhysicalGroup } from '../dmx/physicalDmx';
+import { classifyPhysicalPatchUnit } from '../dmx/physicalDmx';
+import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
+import type { MvrInterchange } from '../data/showFile';
 import type { LiveDmxControllerApi } from '../dmx/useLiveDmxOutput';
 import type { ArtNetInputApi } from '../dmx/useArtNetInput';
 import type { PreflightReport } from '../data/preflight';
@@ -23,6 +25,9 @@ export interface DmxSnapshot {
 interface DmxMonitorDrawerProps {
   open: boolean;
   rig: RigConfig;
+  fixtureSpecs?: MvrInterchange['fixtureSpecs'];
+  gdtfBindings?: ReadonlyMap<string, GdtfPersonalityBinding>;
+  onOpenShowFiles?: () => void;
   dmxStore: LiveStore<DmxSnapshot>;
   liveOutput: LiveDmxControllerApi;
   artNetInput: ArtNetInputApi;
@@ -64,6 +69,9 @@ const LASER_ROLE_LABELS: Record<LaserChannelRole, string> = {
 export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
   open,
   rig,
+  fixtureSpecs,
+  gdtfBindings,
+  onOpenShowFiles,
   dmxStore,
   liveOutput,
   artNetInput,
@@ -89,6 +97,10 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
   const dmx = useLive(dmxStore);
 
   const patch = useMemo(() => (open ? buildDmxPatch(rig) : null), [open, rig.trussPods, rig.floorFx]);
+  const gdtfUnits = useMemo(() => (patch?.rows ?? []).flatMap(row => row.units.flatMap(unit => {
+    const binding = gdtfBindings?.get(fixtureInterchangeKey(unit.scope, unit.groupId, unit.ordinal));
+    return binding ? [{ binding, unit, label: unit.label ?? `${row.group.modelName} #${unit.ordinal + 1}` }] : [];
+  })), [patch, gdtfBindings]);
   const rows = useMemo(() => (patch?.rows ?? []).flatMap(row => {
     const units = row.units.filter(unit => unit.universe === universe);
     if (!units.length) return [];
@@ -106,34 +118,37 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
       const resolvedMode = entry ? getCatalogMode(entry, row.group.dmxMode) : undefined;
       const modeLayout = resolvedMode?.layout;
       const isUnmappedLaser = Boolean(entry?.laser && resolvedMode && !resolvedMode.legacy && !modeLayout?.length);
-      const phys = classifyPhysicalGroup({ ...row.group, dmxUniverse: universe });
-      for (const unit of row.units) for (let address = Math.max(1, unit.start); address <= Math.min(unit.end, 512); address++) {
-        const offset = address - unit.start;
-        let channel: string;
-        if (bufferMode === 'physical') {
-          if (phys.status === 'simulation-only') {
-            channel = 'Not driven (simulation only · 0)';
-          } else if (phys.status === 'implemented' && phys.personality) {
-            channel = phys.personality.channelNames[offset] ?? 'Reserved';
+      for (const unit of row.units) {
+        const phys = classifyPhysicalPatchUnit(row.group, unit, fixtureSpecs);
+        for (let address = Math.max(1, unit.start); address <= Math.min(unit.end, 512); address++) {
+          const offset = address - unit.start;
+          let channel: string;
+          if (bufferMode === 'physical') {
+            if (phys.status === 'simulation-only') {
+              channel = 'Not driven (simulation only · 0)';
+            } else if (phys.personality) {
+              channel = phys.personality.channelNames[offset] ?? 'Reserved';
+            } else {
+              channel = DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
+            }
           } else {
-            channel = DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
+            channel = modeLayout && offset < modeLayout.length
+              ? LASER_ROLE_LABELS[modeLayout[offset]]
+              : isUnmappedLaser
+                ? 'Unmapped (safe 0)'
+                : DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
           }
-        } else {
-          channel = modeLayout && offset < modeLayout.length
-            ? LASER_ROLE_LABELS[modeLayout[offset]]
-            : isUnmappedLaser
-              ? 'Unmapped (safe 0)'
-              : DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
+          const disabled = unit.effectiveStart ? '' : ' · output disabled';
+          names[address - 1].push(`${unit.label ?? `${row.group.modelName} #${unit.ordinal + 1}`} · ${channel}${disabled}`);
         }
-        const disabled = unit?.effectiveStart ? '' : ' · output disabled';
-        names[address - 1].push(`${unit.label ?? `${row.group.modelName} #${unit.ordinal + 1}`} · ${channel}${disabled}`);
       }
     }
     return names.map(parts => parts.join(' / ') || 'Unpatched');
-  }, [bufferMode, patch, rows]);
+  }, [bufferMode, fixtureSpecs, patch, rows]);
   if (!open) return null;
   const invalid = rows.some(row => row.conflicts.length > 0 || row.units.some(unit => unit.overflow));
   const catalogPatched = hasCatalogFixtures(rig);
+  const relinkCount = gdtfUnits.filter(({ binding }) => binding.status === 'missing' || binding.status === 'corrupt').length;
 
   const data = bufferMode === 'physical'
     ? (universe === 1 ? dmx.physU1 : universe === 2 ? dmx.physU2 : undefined) ?? EMPTY_UNIVERSE
@@ -171,6 +186,7 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
         output={liveOutput}
         hidden={showInput && !liveOutput.isLive}
         rig={rig}
+        fixtureSpecs={fixtureSpecs}
         hasCatalogFixtures={catalogPatched}
         preflight={preflight}
         liveViolationMessage={liveViolationMessage}
@@ -178,6 +194,17 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
         webXrBlocking={webXrBlocking}
         onOpenPreflight={onOpenPreflight}
       />
+      {gdtfUnits.length > 0 && <details className="max-h-40 shrink-0 overflow-auto border-b border-white/10 px-3 py-1.5 text-xs text-zinc-200">
+        <summary className="cursor-pointer">GDTF personalities{relinkCount > 0 && ` · ${relinkCount} need relinking`}</summary>
+        <ul aria-label="GDTF personality diagnostics">
+          {gdtfUnits.map(({ binding, unit, label }) => <li key={unit.unitId} className="py-1">
+            {label} · {binding.spec} · {binding.mode || 'Default mode'} · {binding.status}
+            {binding.reason && ` · ${binding.reason}`}
+            {binding.omittedFeatures.length > 0 && ` Omits ${binding.omittedFeatures.join(', ')}.`}
+          </li>)}
+        </ul>
+        {relinkCount > 0 && onOpenShowFiles && <button type="button" onClick={onOpenShowFiles}>Relink profiles in Show files</button>}
+      </details>}
 
       {showInput ? <ArtNetInputSection input={artNetInput} /> : <>
       <div className="flex items-center justify-between px-3 py-1.5 bg-black/40 border-b border-white/10">
@@ -335,14 +362,17 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
                     ` · ${DMX_CHANNELS[group.type].length + 1}${width > DMX_CHANNELS[group.type].length + 1 ? `–${width}` : ''} Reserved`}
                 </p>
                 {(() => {
-                  const phys = classifyPhysicalGroup({ ...group, dmxUniverse: universe });
-                  if (phys.status === 'implemented') {
+                  const physicalClasses = units.map(unit => classifyPhysicalPatchUnit(group, unit, fixtureSpecs));
+                  const phys = physicalClasses.find(item => item.status === 'implemented');
+                  const simulationOnly = physicalClasses.some(item => item.status === 'simulation-only');
+                  if (phys && !simulationOnly) {
                     return (
                       <p className="pt-1 text-[9px] text-emerald-300/90">
                         Physical DMX: implemented personality ({phys.reason}).
                       </p>
                     );
                   }
+                  if (phys) return <p className="pt-1 text-[9px] text-amber-300/90">Physical DMX: simulation-only fixtures output neutral zeros.</p>;
                   return (
                     <p className="pt-1 text-[9px] text-amber-300/90">
                       Physical DMX: not driven (simulation only) — outputs neutral zeros.

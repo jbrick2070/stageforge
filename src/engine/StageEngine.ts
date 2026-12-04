@@ -84,10 +84,11 @@ import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeC
 import { MAX_DETAILED_TEXTURE_BYTES } from '../data/detailedCrowdModels';
 import { DetailedHumans, type DetailedHumanDisplay } from './detailedHumans';
 import { headLook } from '../data/movingGroups';
-import { buildDmxPatch, fixtureScope, FLOOR_FIXTURE_SCOPE, writeDmxChannels, type DmxPatch } from '../data/dmxPatch';
+import { buildDmxPatch, fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE, writeDmxChannels, type DmxPatch, type FixturePatchUnit } from '../data/dmxPatch';
 import {
   classifyPhysicalGroup,
   writePhysicalUnitBytes,
+  type PhysicalGroup,
   type PhysicalGroupClassification,
   type PhysicalUnitState,
 } from '../dmx/physicalDmx';
@@ -95,7 +96,7 @@ import { floorFixturePose, hungFixtureMounts, resolvedPatchSnapshot } from '../d
 import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { RigLoadsReport } from '../data/rigLoads';
-import type { NativeStage } from '../data/showFile';
+import type { MvrInterchange, NativeStage } from '../data/showFile';
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
@@ -173,6 +174,9 @@ import {
 } from './previewFlash';
 import { BlinderPreviewBank, resolveBlinderPreviewBinding, type BlinderPreviewBinding } from './blinderPreview';
 import type { ArtNetPreviewLevels } from '../dmx/artNetPreviewLevels';
+import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
+import { createGdtfReadout, evaluateCompiledGdtfChannels, GdtfAttributeMask, type GdtfReadout } from '../dmx/gdtfPersonality';
+import { createScalarGovernorState, stepFinalPreviewScalar, type ScalarGovernorState } from './flashGovernor';
 import {
   DEFAULT_RENDER_SETTINGS,
   estimateRenderTargetBytes,
@@ -277,6 +281,7 @@ interface MovingFixtureInstance {
   dmxStart: number;
   dmxWidth: number;
   physicalClass: PhysicalGroupClassification;
+  gdtf?: GdtfPreviewUnit;
   previewRgbGov: RgbGovernorState;
   physRgbGov: RgbGovernorState;
 }
@@ -323,6 +328,7 @@ interface LaserUnitInstance {
   dmxStart: number;
   dmxWidth: number;
   physicalClass: PhysicalGroupClassification;
+  gdtf?: GdtfPreviewUnit;
   previewLaserGov: PreviewLaserGovernorEntry;
   physRgbGov: RgbGovernorState;
 }
@@ -370,7 +376,36 @@ interface DmxOutput {
   start: number;
   width?: number;
   physicalClass: PhysicalGroupClassification;
+  gdtf?: GdtfPreviewUnit;
 }
+
+interface GdtfPreviewUnit {
+  binding: GdtfPersonalityBinding;
+  patch: FixturePatchUnit;
+  label: string;
+  readout: GdtfReadout;
+  rendered: { intensity: number; panRad: number; tiltRad: number; r: number; g: number; b: number };
+  changedAt: number;
+  priorAuthority: DmxAuthorityBridge | null;
+  priorSequence: number;
+  ready: boolean;
+  reason?: string;
+  declaresDimmer: boolean;
+  declaresColor: boolean;
+  levelGovernor: ScalarGovernorState;
+  rgbGovernor: RgbGovernorState;
+  active: boolean;
+}
+
+interface GdtfTarget {
+  patch: FixturePatchUnit;
+  key: string;
+  group: PhysicalGroup;
+  target: Pick<DmxOutput, 'physicalClass' | 'gdtf'>;
+  optical: boolean;
+}
+
+const GDTF_RGB_MASK = GdtfAttributeMask.Red | GdtfAttributeMask.Green | GdtfAttributeMask.Blue;
 
 interface StrobeInstance extends DmxOutput {
   lensMat: THREE.MeshBasicMaterial;
@@ -521,6 +556,10 @@ export class StageEngine {
   private strobes: StrobeInstance[] = [];
   private blinders: BlinderInstance[] = [];
   private artNetPreview: ArtNetPreviewLevels | null = null;
+  private gdtfTargets: GdtfTarget[] = [];
+  private gdtfBindings: ReadonlyMap<string, GdtfPersonalityBinding> = new Map();
+  private gdtfSpecs: MvrInterchange['fixtureSpecs'];
+  private gdtfUnits: GdtfPreviewUnit[] = [];
   private blinderPreview = new BlinderPreviewBank();
   private atmosphereDmx: (DmxOutput & { type: 'hazer' | 'smoke' | 'co2' })[] = [];
   private djStripMat: THREE.MeshBasicMaterial | null = null;
@@ -2069,7 +2108,8 @@ export class StageEngine {
     const lenses = this.blinders.map(blinder => ({
       unitId: blinder.binding.unitId,
       address: blinder.binding.address,
-      deliveredLevel: this.artNetPreview ? this.blinderPreview.level(blinder.binding.unitId) : spillLevel,
+      deliveredLevel: blinder.gdtf?.active ? blinder.gdtf.rendered.intensity
+        : this.artNetPreview ? this.blinderPreview.level(blinder.binding.unitId) : spillLevel,
       lenses: blinder.lenses.flatMap(lens => {
         lens.getWorldPosition(projected).project(this.camera);
         return samplePixel(1);
@@ -2349,8 +2389,121 @@ export class StageEngine {
     this.reconcileBlinderPreview();
   }
 
+  public setGdtfPersonalities(bindings: ReadonlyMap<string, GdtfPersonalityBinding>,
+    fixtureSpecs?: MvrInterchange['fixtureSpecs']): void {
+    if (this.gdtfBindings === bindings && this.gdtfSpecs === fixtureSpecs) return;
+    this.gdtfBindings = bindings;
+    this.gdtfSpecs = fixtureSpecs;
+    // A route can change between control ticks. Clear any previously verified bytes immediately.
+    this.clearPhysicalDmxBuffers();
+    this.reconcileGdtfPreview();
+    this.reconcileBlinderPreview();
+  }
+
+  private trackGdtfTarget(patch: FixturePatchUnit, group: PhysicalGroup, target: GdtfTarget['target'], optical: boolean): void {
+    const key = fixtureInterchangeKey(patch.scope, patch.groupId, patch.ordinal);
+    this.gdtfTargets.push({ patch, key, group, target, optical });
+  }
+
+  private reconcileGdtfPreview(): void {
+    const previous = new Map(this.gdtfUnits.map(unit => [unit.patch.unitId, unit]));
+    const next: GdtfPreviewUnit[] = [];
+    const input = this.artNetPreview;
+    const now = performance.now();
+    for (const { patch, key, group, target, optical } of this.gdtfTargets) {
+      const spec = this.gdtfSpecs && Object.hasOwn(this.gdtfSpecs, key) ? this.gdtfSpecs[key] : undefined;
+      const binding = this.gdtfBindings.get(key) ?? (spec && {
+        ...spec, status: 'missing' as const, supportedAttributes: [], omittedFeatures: [],
+        reason: 'The profile is unavailable. Relink the GDTF file in Show files.',
+      });
+      target.physicalClass = classifyPhysicalGroup({ ...group, dmxUniverse: patch.universe, importedPersonality: !!binding });
+      target.gdtf = undefined;
+      if (!binding) continue;
+      const old = previous.get(patch.unitId);
+      const sameBinding = old && old.binding.spec === binding.spec && old.binding.mode === binding.mode &&
+        old.binding.digest === binding.digest && old.binding.status === binding.status && old.binding.compiled === binding.compiled;
+      const samePatch = old && old.patch.universe === patch.universe && old.patch.effectiveStart === patch.effectiveStart &&
+        old.patch.width === patch.width;
+      let reason: string | undefined;
+      const compiled = binding.compiled;
+      const playable = binding.status === 'supported' || binding.status === 'partial';
+      if (compiled && playable) {
+        if (!optical) reason = 'This fixture type has no GDTF optical preview.';
+        else if (!patch.effectiveStart || compiled.footprint > patch.width) {
+          reason = 'The resolved DMX patch cannot fit the selected GDTF mode.';
+        }
+      }
+      const runtime: GdtfPreviewUnit = {
+        binding, patch, label: patch.label ?? group.modelName, reason, ready: !!compiled && playable && !reason,
+        readout: createGdtfReadout(),
+        rendered: { intensity: 0, panRad: 0, tiltRad: 0, r: 0, g: 0, b: 0 },
+        changedAt: sameBinding && samePatch ? old.changedAt : now,
+        priorAuthority: sameBinding && samePatch ? old.priorAuthority : input?.authority ?? null,
+        priorSequence: sameBinding && samePatch ? old.priorSequence : input?.latestSequence(patch.universe) ?? 0,
+        declaresDimmer: compiled?.declaresDimmer ?? false,
+        declaresColor: compiled?.declaresColor ?? false,
+        levelGovernor: old?.levelGovernor ?? createScalarGovernorState(),
+        rgbGovernor: old?.rgbGovernor ?? getOrCreatePreviewFixtureGov(this.previewFlashState, patch.unitId),
+        active: false,
+      };
+      runtime.readout.status = reason ? 'fallback' : binding.status;
+      target.gdtf = runtime;
+      next.push(runtime);
+    }
+    this.gdtfUnits = next;
+  }
+
+  private evaluateGdtfPreview(input: ArtNetPreviewLevels | null, now: number): void {
+    for (let i = 0; i < this.gdtfUnits.length; i++) {
+      const unit = this.gdtfUnits[i];
+      const wasExternal = unit.active;
+      unit.active = input?.source === 'external';
+      const compiled = unit.binding.compiled;
+      if (compiled && unit.ready && (unit.active || wasExternal)) {
+        const { patch } = unit;
+        const base = patch.effectiveStart - 1;
+        const frame = unit.active ? input!.fixtureFrame(patch.universe, base, compiled.footprint, now,
+          unit.changedAt, unit.priorAuthority, unit.priorSequence) : null;
+        evaluateCompiledGdtfChannels(compiled, frame, base, unit.readout);
+      }
+    }
+  }
+
+  private gdtfLight(unit: GdtfPreviewUnit, color: THREE.Color, master: number, blackout: boolean): number {
+    const read = unit.readout;
+    const dimmer = (read.activeMask & GdtfAttributeMask.Dimmer) ? read.dimmer
+      : (!unit.declaresDimmer && (read.activeMask & GDTF_RGB_MASK)) ? 1 : 0;
+    const dark = blackout || !dimmer || !master ||
+      (unit.declaresColor && (!(read.activeMask & GDTF_RGB_MASK) || Math.max(read.r, read.g, read.b) === 0));
+    if (unit.declaresColor) color.setRGB(read.r, read.g, read.b);
+    else color.copy(this.whiteColor);
+    const state = this.previewFlashState;
+    const governed = stepFinalPreviewScalar(unit.levelGovernor, state.budgetClock, state.clockMs, dimmer * master, dark);
+    if (governed.limited) this.previewFlashOut.activeLimiting = true;
+    const intensity = stepPreviewFixtureUnit(state, unit.rgbGovernor, true, dark, governed.value, color, color);
+    const rendered = unit.rendered;
+    rendered.intensity = intensity;
+    rendered.r = color.r;
+    rendered.g = color.g;
+    rendered.b = color.b;
+    return intensity;
+  }
+
+  public gdtfPersonalityDiagnostics() {
+    return {
+      units: this.gdtfUnits.map(({ binding, patch, label, readout, rendered, reason, active }) => ({
+        unitId: patch.unitId, groupKey: patch.groupKey, label, universe: patch.universe, start: patch.effectiveStart,
+        spec: binding.spec, mode: binding.mode, digest: binding.digest,
+        status: readout.status, supportedAttributes: binding.supportedAttributes, omittedFeatures: binding.omittedFeatures,
+        reason: reason ?? readout.reason ?? binding.reason, physicalDmxEligible: false as const,
+        active, readout: { ...readout }, rendered: active ? { ...rendered } : null,
+      })),
+    };
+  }
+
   private reconcileBlinderPreview(): void {
-    if (this.artNetPreview) this.blinderPreview.reconcile(this.blinders.map(unit => unit.binding),
+    if (this.artNetPreview) this.blinderPreview.reconcile(this.blinders.map(unit => unit.gdtf
+      ? { ...unit.binding, address: null, externalOwner: true } : unit.binding),
       this.artNetPreview, this.previewFlashState, performance.now());
   }
 
@@ -3728,6 +3881,7 @@ export class StageEngine {
     this.strobes = [];
     this.blinders = [];
     this.atmosphereDmx = [];
+    this.gdtfTargets = [];
     const patch = this.resolvedDmxPatch = buildDmxPatch(rig);
     this.clearExtendedSimDmx();
     this.extendedSimDmx.clear();
@@ -4100,6 +4254,7 @@ export class StageEngine {
           inst.mountYaw = pod.rotationY + yaw;
           podGroup.add(nameFixtureUnit(inst.root, fg, patchUnit));
           this.movingFixtures.push(inst);
+          this.trackGdtfTarget(patchUnit, fg, inst, true);
         } else if (fg.type === 'laser') {
           const laser = this.createLaserProjector(
             laserProjectorKeys(pod.id, fg, i), globalLaserIndex++,
@@ -4118,6 +4273,7 @@ export class StageEngine {
           else laser.root.position.z += 0.12;
           podGroup.add(nameFixtureUnit(laser.root, fg, patchUnit));
           this.laserUnits.push(laser);
+          this.trackGdtfTarget(patchUnit, fg, laser, false);
         } else if (fg.type === 'strobe') {
           const st = this.createStrobeBar(globalStrobeIndex++, fg.catalogId);
           const drop = (st.mesh.userData.mountOffsetY as number | undefined) ?? 0.20;
@@ -4125,7 +4281,9 @@ export class StageEngine {
           st.mesh.rotation.y = yaw;
           st.mesh.translateY(-drop).translateZ(0.24);
           podGroup.add(nameFixtureUnit(st.mesh, fg, patchUnit));
-          this.strobes.push({ lensMat: st.lensMat, index: st.index, buffer, physBuffer, start, width, physicalClass });
+          const strobe = { lensMat: st.lensMat, index: st.index, buffer, physBuffer, start, width, physicalClass };
+          this.strobes.push(strobe);
+          this.trackGdtfTarget(patchUnit, fg, strobe, true);
         } else if (fg.type === 'blinder') {
           const bl = this.createBlinderBank(fg.catalogId);
           const drop = (bl.group.userData.mountOffsetY as number | undefined) ?? 0.28;
@@ -4133,8 +4291,10 @@ export class StageEngine {
           bl.group.rotation.y = yaw;
           bl.group.translateY(-drop).translateZ(0.28);
           podGroup.add(nameFixtureUnit(bl.group, fg, patchUnit));
-          this.blinders.push({ lensMat: bl.lensMat, lenses: bl.lenses, binding: resolveBlinderPreviewBinding(fg, patchUnit),
-            buffer, physBuffer, start, width, physicalClass });
+          const blinder = { lensMat: bl.lensMat, lenses: bl.lenses, binding: resolveBlinderPreviewBinding(fg, patchUnit),
+            buffer, physBuffer, start, width, physicalClass };
+          this.blinders.push(blinder);
+          this.trackGdtfTarget(patchUnit, fg, blinder, true);
         }
       });
 
@@ -4161,15 +4321,17 @@ export class StageEngine {
         const patchUnit = patch.unitFor(fx, i, FLOOR_FIXTURE_SCOPE)!;
         const { effectiveStart: start, width, universe, unitId, groupKey } = patchUnit;
         const physicalClass = classifyPhysicalGroup({ ...fx, dmxUniverse: universe });
-        if (start && (fx.type === 'co2' || fx.type === 'smoke' || fx.type === 'hazer')) {
-          this.atmosphereDmx.push({
+        if (fx.type === 'co2' || fx.type === 'smoke' || fx.type === 'hazer') {
+          const atmosphere = {
             type: fx.type,
             start,
             width,
             buffer: this.simulatedDmxBuffer(universe),
             physBuffer: this.physicalDmxBuffer(universe),
             physicalClass,
-          });
+          };
+          if (start) this.atmosphereDmx.push(atmosphere);
+          this.trackGdtfTarget(patchUnit, fx, atmosphere, false);
         }
         if (fx.type === 'co2') {
           const jet = this.createCo2JetUnit(fx.catalogId);
@@ -4204,6 +4366,7 @@ export class StageEngine {
           fl.root.rotation.y = yaw;
           this.rigGroup.add(nameFixtureUnit(fl.root, fx, patchUnit));
           this.laserUnits.push(fl);
+          this.trackGdtfTarget(patchUnit, fx, fl, false);
         } else if (fx.type === 'floor_beam') {
           const fb = this.createMovingFixture(
             'beam',
@@ -4234,11 +4397,13 @@ export class StageEngine {
           fb.mountYaw = yaw;
           this.rigGroup.add(nameFixtureUnit(fb.root, fx, patchUnit));
           this.movingFixtures.push(fb);
+          this.trackGdtfTarget(patchUnit, fx, fb, true);
         }
       }
     }
 
     this.initializeFixtureFocus();
+    this.reconcileGdtfPreview();
     this.reconcileBlinderPreview();
     this.assignOpeningGroups(rig.stageWidth);
     this.laserSpeedPhaseOffsets = new Array(this.laserUnits.length).fill(0);
@@ -5384,6 +5549,7 @@ export class StageEngine {
     const rawLedMid = s.audioReactive && audio.playing ? audio.mid : 0.35 + 0.2 * Math.cos(t * 2.4);
     const rawLedHigh = s.audioReactive && audio.playing ? audio.high : 0.28 + 0.2 * Math.sin(t * 4.5);
     const artNetPreview = this.artNetPreview;
+    if (this.gdtfUnits.length) this.evaluateGdtfPreview(artNetPreview, performance.now());
     const deskBlinderVisible = artNetPreview ? this.blinderPreview.prepare(artNetPreview, this.previewFlashState,
       this.previewFlashState.clockMs + audioDt * 1000, previewLimited) : true;
     const previewFlash = evaluatePreviewFlash(
@@ -5555,6 +5721,8 @@ export class StageEngine {
     const groups = { beam: opticsLook('beam'), wash: opticsLook('wash') };
     this.lastPoolTime = t;
     this.beamPools?.begin();
+    let gdtfSpill = 0;
+    let gdtfFlux = 0;
     for (const fx of this.movingFixtures) {
       const {
         look, focus: explicitFocus, moveSpd, phaseOffset, spread, effZoom, colorMix, previewColorMix, tiltOffset,
@@ -5565,6 +5733,7 @@ export class StageEngine {
       const count = Math.max(1, this.movingFixtures.length);
       const norm = i / count;
       const movePhase = t * moveSpd + phaseOffset;
+      const gdtf = fx.gdtf?.active ? fx.gdtf : undefined;
 
       let targetPan = 0;
       let targetTilt = 0.28;
@@ -5647,7 +5816,13 @@ export class StageEngine {
       if (!Number.isFinite(fx.currentTilt)) fx.currentTilt = 0;
       if (Number.isFinite(targetPan)) fx.currentPan = THREE.MathUtils.lerp(fx.currentPan, reachablePan(targetPan, fx.currentPan), moveFraction);
       if (Number.isFinite(targetTilt)) fx.currentTilt = THREE.MathUtils.lerp(fx.currentTilt, targetTilt, moveFraction);
-      if (spotlight?.unit === fx) {
+      if (gdtf) {
+        const read = gdtf.readout;
+        if (read.activeMask & GdtfAttributeMask.Pan) fx.yoke.rotation.y = THREE.MathUtils.degToRad(read.panDeg);
+        if (read.activeMask & GdtfAttributeMask.Tilt) fx.head.rotation.x = THREE.MathUtils.degToRad(read.tiltDeg);
+        gdtf.rendered.panRad = fx.yoke.rotation.y;
+        gdtf.rendered.tiltRad = fx.head.rotation.x;
+      } else if (spotlight?.unit === fx) {
         this.resolvePreviewSpotlightPoint(spotlight);
         const returning = spotlight.pose.mode === 'returning';
         stepSpotlightPose(spotlight.pose, fx.currentPan, fx.currentTilt, dt);
@@ -5694,13 +5869,15 @@ export class StageEngine {
       if (demo) fx.directedDimmer = groupGain * baseInt;
       const dimmer = manualMix < 1 ? THREE.MathUtils.lerp(fx.directedDimmer, baseInt, manualMix) : baseInt;
       const previewDimmer = manualMix < 1 ? THREE.MathUtils.lerp(fx.directedDimmer, previewBaseInt, manualMix) : previewBaseInt;
-      this.atmosphereLook.addFixture(tempCol.r, tempCol.g, tempCol.b, dimmer, master);
+      if (!gdtf) this.atmosphereLook.addFixture(tempCol.r, tempCol.g, tempCol.b, dimmer, master);
       const finalInt = Math.min(1.6, dimmer * master * groupStrobeGate * (1.0 + audioBoost * 0.48)) * composedBrightScale;
       const previewLevel = applyPreviewDimmerCurve(previewDimmer * previewMaster, fx.squareLawPreviewDimmer);
       const rawPreviewFinalInt =
         Math.min(1.6, previewLevel * previewGroupStrobeGate * (1.0 + audioBoost * 0.48)) *
         (previewLimited ? composedBrightScale : 1);
-      const previewFinalInt = stepPreviewFixtureUnit(
+      const previewFinalInt = gdtf
+        ? this.gdtfLight(gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening)
+        : stepPreviewFixtureUnit(
         this.previewFlashState,
         fx.previewRgbGov,
         previewLimited,
@@ -5709,17 +5886,22 @@ export class StageEngine {
         previewTempCol,
         previewTempCol,
       );
+      if (gdtf) {
+        gdtfFlux += fx.optics.fluxRatio;
+        gdtfSpill += previewFinalInt * fx.optics.fluxRatio * (fx.type === 'beam' ? 0.55 : 0.72);
+      }
 
       fx.beamMat.uniforms.uColor.value.copy(previewTempCol);
       const { calibration } = fx.opticalSetup;
       const frustum = fx.frustum;
-      if (calibration && frustum) evaluateCalibratedZoom(calibration, fx.optics, effZoom, frustum);
-      const zoomScale = frustum ? 1 : beamZoomScale(fx.type, effZoom);
+      const visualZoom = gdtf ? 0.5 : effZoom;
+      if (calibration && frustum) evaluateCalibratedZoom(calibration, fx.optics, visualZoom, frustum);
+      const zoomScale = frustum ? 1 : beamZoomScale(fx.type, visualZoom);
       fx.lastZoomScale = zoomScale;
       const clampedFinalInt = THREE.MathUtils.clamp(finalInt, 0, 1);
       fx.appliedDimmer = clampedFinalInt;
       const emitted = previewFinalInt * (frustum?.gain ?? aerialGain(fx.optics, zoomScale));
-      const previewPrismMix = fx.type === 'beam' ? previewFlash.prismMix : 0;
+      const previewPrismMix = !gdtf && fx.type === 'beam' ? previewFlash.prismMix : 0;
       const fxSeed = Number(fx.beamMat.uniforms.uSeed.value);
       fx.beamMat.uniforms.uIntensity.value = emitted;
       fx.beamMat.uniforms.uHaze.value = effHaze;
@@ -5859,6 +6041,7 @@ export class StageEngine {
 
     for (let ui = 0; ui < this.laserUnits.length; ui++) {
       const l = this.laserUnits[ui];
+      const gdtfExternal = l.gdtf?.active === true;
       const override = projectorValue(s.laser.projectors, l);
       const count = override?.beamCount ?? s.laser.beamCount;
       const projectorMod = mod.active ? mod.laser.projectors[l.key] : undefined;
@@ -5908,7 +6091,7 @@ export class StageEngine {
       }
 
       // Single source of truth for laser pitch (shared with laserSafety.ts; always uses base s.laser).
-      l.root.rotation.x = laserPitch(l.isFloor, s.laser, t, l.index);
+      if (!gdtfExternal) l.root.rotation.x = laserPitch(l.isFloor, s.laser, t, l.index);
 
       // Single-color diode constraints + preview flash governor enforced with zero per-frame allocations.
       const su = l.sheetMat.uniforms;
@@ -5926,8 +6109,8 @@ export class StageEngine {
         this.previewFlashState,
         l.previewLaserGov,
         previewLimited,
-        blackoutActive || darkOpening,
-        rawPreviewUnitInt,
+        blackoutActive || darkOpening || gdtfExternal,
+        gdtfExternal ? 0 : rawPreviewUnitInt,
         this.governedLaserColorA,
         this.governedLaserColorB,
         su.uColorA.value,
@@ -6108,13 +6291,20 @@ export class StageEngine {
     if (blinderGovLimited) {
       mod.flashLimited = true;
     }
-    const previewBlinder = artNetPreview ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, performance.now(),
+    const deskPreviewBlinder = artNetPreview ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, performance.now(),
       previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited) : previewFlash.blinder;
     if (artNetPreview && this.blinderPreview.limited) previewFlash.activeLimiting = true;
     const warmAmber = this.warmAmberColor;
+    let gdtfBlinder = 0;
     for (const bl of this.blinders) {
-      const lensLevel = artNetPreview ? this.blinderPreview.level(bl.binding.unitId) : previewBlinder;
-      bl.lensMat.color.copy(warmAmber).multiplyScalar(lensLevel * 4.2);
+      if (bl.gdtf?.active) {
+        const level = this.gdtfLight(bl.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
+        gdtfBlinder = Math.max(gdtfBlinder, level);
+        bl.lensMat.color.copy(previewTempCol).multiplyScalar(level * 4.2);
+      } else {
+        const level = artNetPreview ? this.blinderPreview.level(bl.binding.unitId) : deskPreviewBlinder;
+        bl.lensMat.color.copy(warmAmber).multiplyScalar(level * 4.2);
+      }
       if (bl.start) {
         bl.buffer[bl.start - 1] = Math.round(THREE.MathUtils.clamp(effBlinder, 0, 1) * 255);
         const ps = this.physicalUnitScratch;
@@ -6123,6 +6313,7 @@ export class StageEngine {
         if (!this.standby) writePhysicalUnitBytes(bl.physBuffer, bl.buffer, bl.start, bl.width ?? 1, bl.physicalClass, ps, this.physicalDmxScratch);
       }
     }
+    const previewBlinder = Math.max(deskPreviewBlinder, gdtfBlinder);
     this.blinderLight.intensity = previewBlinder * 75;
 
     const strobeBarAudioMapped = mod.active && (mod.strobeBar.strobe.mapped || mod.strobeBar.dimmerMapped);
@@ -6169,6 +6360,8 @@ export class StageEngine {
       : (effectiveStrobe > 0.03
           ? (rawPreviewFlashOn ? 3.8 * previewMaster : 0)
           : strobeBarBright);
+    let hasDeskStrobe = this.strobes.length === 0;
+    let gdtfStrobe = 0;
     for (const st of this.strobes) {
       if (st.start) {
         const w = st.width ?? 2;
@@ -6187,13 +6380,21 @@ export class StageEngine {
         : (strobeBarAudioMapped
             ? (b.strobe && rawPreviewFlashOn) || (mod.strobeBar.strobe.mapped && mod.strobeBar.strobe.gateOn)
             : rawPreviewFlashOn);
-      st.lensMat.color
-        .copy(strobeLensWhite ? this.whiteColor : previewPrimaryColor)
-        .multiplyScalar(previewStrobeBarBright);
+      if (st.gdtf?.active) {
+        const level = this.gdtfLight(st.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
+        gdtfStrobe = Math.max(gdtfStrobe, level);
+        st.lensMat.color.copy(previewTempCol).multiplyScalar(level * 3.8);
+      } else {
+        hasDeskStrobe = true;
+        st.lensMat.color
+          .copy(strobeLensWhite ? this.whiteColor : previewPrimaryColor)
+          .multiplyScalar(previewStrobeBarBright);
+      }
     }
-    this.strobeLight.intensity = previewStrobeBarFlash
+    const deskStrobeLight = hasDeskStrobe && previewStrobeBarFlash
       ? 65 * previewMaster * Math.min(1, previewStrobeBarBright / Math.max(0.01, 3.8 * previewMaster))
       : 0;
+    this.strobeLight.intensity = Math.max(deskStrobeLight, gdtfStrobe * 65);
 
     // 5. Update Concert LED Video Wall Shaders
     const ledBright = rawLedBright;
@@ -6249,8 +6450,10 @@ export class StageEngine {
                   : 1.0))
           : Math.max(groups.beam.previewGroupStrobeGate, groups.wash.previewGroupStrobeGate))
       : Math.max(groups.beam.previewGroupStrobeGate, groups.wash.previewGroupStrobeGate);
-    const activeLightPower = ((rigHasLight ? (effBeamIntSpill * 0.55 + effWashIntSpill * 0.72) * this.spillFluxGain : 0) +
-      (this.laserUnits.length ? laserInt * 0.09 : 0)) * previewMaster * spillStrobeGate * roomGain;
+    const lightCount = Math.max(1, this.movingFixtures.length);
+    const deskFlux = Math.max(0, this.spillFluxGain - gdtfFlux / lightCount);
+    const activeLightPower = (((rigHasLight ? (effBeamIntSpill * 0.55 + effWashIntSpill * 0.72) * deskFlux : 0) +
+      (this.laserUnits.length ? laserInt * 0.09 : 0)) * previewMaster * spillStrobeGate + gdtfSpill / lightCount) * roomGain;
     this.stagePrimaryLight.color.copy(previewPrimaryColor);
     this.stagePrimaryLight.intensity = activeLightPower * (24 + previewFlash.beatPulse * 14);
     this.stageAccentLight.color.copy(previewAccentColor);
@@ -6280,7 +6483,7 @@ export class StageEngine {
     cf.master = previewMaster;
     cf.roomGain = roomGain;
     cf.blinder = previewBlinder;
-    cf.strobeBarBright = previewStrobeBarBright;
+    cf.strobeBarBright = Math.max(hasDeskStrobe ? previewStrobeBarBright : 0, gdtfStrobe * 3.8);
     cf.ledBright = previewLedBright;
     cf.hasLedWalls = this.ledWallMats.length > 0;
     cf.laserInt = laserInt;

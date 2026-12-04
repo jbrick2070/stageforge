@@ -17,6 +17,7 @@ interface BlinderInputAddress { universe: LogicalDmxUniverse; start: number }
 export interface BlinderPreviewBinding {
   unitId: string;
   address: BlinderInputAddress | null;
+  externalOwner?: boolean;
 }
 
 export function resolveBlinderPreviewBinding(
@@ -31,7 +32,7 @@ export function resolveBlinderPreviewBinding(
 
 interface BlinderPreviewUnit extends BlinderPreviewBinding {
   governor: ScalarGovernorState;
-  route: 'desk' | 'external' | 'returning' | 'joiningDesk';
+  route: 'desk' | 'external' | 'personality' | 'returning' | 'joiningDesk';
   changedAt: number;
   generation: number | null;
   seenSequence: number;
@@ -57,7 +58,7 @@ export class BlinderPreviewBank {
     const mixedDelivery = input.source === 'external' || hadHandoff;
     for (const binding of bindings) {
       const old = previous.get(binding.unitId);
-      if (old && sameAddress(old.address, binding.address)) {
+      if (old && old.externalOwner === binding.externalOwner && sameAddress(old.address, binding.address)) {
         next.set(binding.unitId, old);
         continue;
       }
@@ -87,8 +88,11 @@ export class BlinderPreviewBank {
     this.hasDeskLens = this.units.size === 0 && !this.emptyHandoff;
     for (const unit of this.units.values()) {
       if (newDocument && unit.route !== 'desk') this.darken(unit.governor, state);
-      if (input.source === 'external' && unit.address) unit.route = 'external';
-      else if (unit.route === 'external') unit.route = 'returning';
+      if (input.source === 'external' && unit.externalOwner) {
+        if (unit.route !== 'personality') this.darken(unit.governor, state);
+        unit.route = 'personality';
+      } else if (input.source === 'external' && unit.address) unit.route = 'external';
+      else if (unit.route === 'external' || unit.route === 'personality') unit.route = 'returning';
       else if (unit.route === 'joiningDesk' && input.source === 'external' && !deskLimited) unit.route = 'desk';
       if (unit.route === 'desk') this.hasDeskLens = true;
     }
@@ -129,7 +133,7 @@ export class BlinderPreviewBank {
     let canReturn = true;
     const deskTarget = this.hasDeskLens ? desk : rawDesk;
     for (const unit of this.units.values()) {
-      if (unit.route === 'desk') continue;
+      if (unit.route === 'desk' || unit.route === 'personality') continue;
       let target = deskTarget;
       let dark = blackout;
       if (unit.route === 'external') {

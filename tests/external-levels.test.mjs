@@ -119,6 +119,26 @@ test('P5 each tied HTP level has independent repatch freshness and expiry', () =
   assert.equal(bank.level('right'), 0);
 });
 
+test('P6 multi-byte fixture frames require fresh input across the fixture span, including zeros', () => {
+  const input = new ArtNetPreviewLevels();
+  input.begin(authority, [{ universe: 3, portAddress: 3 }], 0, 'sacn');
+  input.acceptAnchor(authority, 0, 0);
+  const data = slots(108, 0, 0, 28);
+  const feedPosition = (at, sequence, times) => {
+    const slotSampleAtMs = new Float64Array(512).fill(-1);
+    slotSampleAtMs.set(times);
+    input.acceptBatch(batch(at, [row(3, sequence, at, at, data, {
+      sender: undefined, portAddress: 3, slotSampleAtMs,
+    })]), at);
+  };
+  feedPosition(600, 4, [600, 100, 600, 600]);
+  assert.equal(input.fixtureFrame(3, 0, 4, 600, 500, authority, 3), null, 'a stale zero cannot become an axis endpoint');
+  feedPosition(700, 5, [600, 700, 700, 700]);
+  assert.equal(input.fixtureFrame(3, 0, 4, 700, 500, authority, 5), null, 'repatch must observe a new sample sequence');
+  assert.equal(input.fixtureFrame(3, 0, 4, 700, 500, authority, 4), data);
+  assert.equal(input.fixtureFrame(3, 0, 4, 3100, 500, authority, 4), null, 'one expired byte invalidates the position');
+});
+
 test('P4 invalid and exhausted timing fails dark, including the delayed Start boundary', () => {
   const delayed = incoming(authority, 10, 1100, 3010);
   assert.equal(delayed.timing, 'unavailable');

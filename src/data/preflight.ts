@@ -1,13 +1,13 @@
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
 import type { IldaClip } from './ilda';
-import type { NativeStage } from './showFile';
+import type { MvrInterchange, NativeStage } from './showFile';
 import { formatCsv, type CsvValue } from './csv';
 import { buildDmxPatch, unitPatchRanges, formatDmxLabel, fixtureGroupKey, fixtureScope } from './dmxPatch';
 import { isPhysicalDmxUniverse } from './dmxUniverses';
 import { getCatalogEntry } from './equipmentCatalog';
 import { cueLook } from './cueLook';
 import {
-  classifyPhysicalGroup,
+  classifyPhysicalPatchUnit,
   isSerialBlockedFixtureGroup,
   SIMULATION_ONLY_LABEL,
 } from '../dmx/physicalDmx';
@@ -15,6 +15,7 @@ import { computePowerReport, type PowerReport } from './powerReport';
 import { evaluateRigLoads, RIGGING_DISCLAIMER, type RigLoadsReport } from './rigLoads';
 import { resolveStudioGeometry } from './studioGeometry';
 import { placeFixtures } from './fixturePlacement';
+import { laserProjectorKeys } from './laserProjectors';
 import {
   CROWD_SCAN_WARNING,
   formatClearanceM,
@@ -187,6 +188,7 @@ export function hashIldaClipContent(clip: IldaClip | null | undefined): string {
 export interface PreflightInput {
   readonly rig: RigConfig;
   readonly stage?: NativeStage;
+  readonly fixtureSpecs?: MvrInterchange['fixtureSpecs'];
   readonly cues: readonly ShowCue[];
   readonly showState: ShowState;
   readonly ildaClip?: IldaClip | null;
@@ -216,7 +218,7 @@ export interface PreflightInput {
  */
 export function computePreflightRevision(input: Pick<
   PreflightInput,
-  'rig' | 'stage' | 'cues' | 'ildaClip' | 'dmxSettings' | 'applyD8Derate'
+  'rig' | 'stage' | 'fixtureSpecs' | 'cues' | 'ildaClip' | 'dmxSettings' | 'applyD8Derate'
 > & { readonly showState?: ShowState }): string {
   const payload = stableStringify({
     v: PREFLIGHT_EVALUATOR_VERSION,
@@ -240,6 +242,7 @@ export function computePreflightRevision(input: Pick<
       floorFx: input.rig.floorFx,
     },
     stage: input.stage ? { walls: input.stage.walls, layout: input.stage.layout ?? null } : null,
+    fixtureSpecs: input.fixtureSpecs,
     cues: input.cues.map((c) => ({
       id: c.id,
       state: c.state,
@@ -591,7 +594,7 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
 
     // Physical DMX personality status (Sprint 13 H1 & Sprint 24 SF-H1)
     const simulationOnly = row.units.filter(unit =>
-      classifyPhysicalGroup({ ...row.group, dmxUniverse: unit.universe }).status === 'simulation-only');
+      classifyPhysicalPatchUnit(row.group, unit, input.fixtureSpecs).status === 'simulation-only');
     if (simulationOnly.length > 0) {
       const coverage = simulationOnly.length === row.units.length
         ? describe(simulationOnly)
@@ -793,8 +796,10 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
 
     // Physical DMX status for this laser group
     const groupRow = patch.rows.find((r) => (r.scope[1] ?? null) === zone.podId && r.group.id === zone.groupId);
-    if (groupRow) {
-      const phys = classifyPhysicalGroup({ ...groupRow.group, dmxUniverse: zone.dmxUniverse });
+    const laserUnit = groupRow?.units.find(unit =>
+      laserProjectorKeys(zone.podId, groupRow.group, unit.ordinal).key === zone.projectorKey);
+    if (groupRow && laserUnit) {
+      const phys = classifyPhysicalPatchUnit(groupRow.group, laserUnit, input.fixtureSpecs);
       if (phys.status === 'simulation-only') {
         findings.push({
           code: 'laser_physical_sim_only',

@@ -118,10 +118,29 @@ export class ArtNetPreviewLevels {
   slotAcceptedAt(sample: ExternalLevelSample, slot: number, now: number): number {
     if (!sample.slotSampleAtMs || sample.data[slot] === 0) return sample.acceptedAtLower;
     // A newer source on another slot cannot refresh this level or clear its repatch guard.
-    const timestamp = sample.slotSampleAtMs[slot];
+    return this.sacnSlotAcceptedAt(sample, slot, now);
+  }
+
+  private sacnSlotAcceptedAt(sample: ExternalLevelSample, slot: number, now: number): number {
+    const timestamp = sample.slotSampleAtMs![slot];
     const acceptedAt = timestamp + this.offsetLower;
     return Number.isFinite(timestamp) && timestamp >= this.anchorMs && acceptedAt <= sample.acceptedAtLower &&
       now < acceptedAt + SACN_PREVIEW_TIMEOUT_MS ? acceptedAt : -Infinity;
+  }
+
+  /** Admit a fixture's entire span, including zero-valued position/fine slots. */
+  fixtureFrame(universe: number, baseSlot: number, width: number, now: number, changedAt: number,
+    priorAuthority: DmxAuthorityBridge | null, priorSequence: number): Uint8Array | null {
+    const sample = this.read(universe, now);
+    if (!sample || baseSlot < 0 || width < 1 || baseSlot + width > sample.data.length ||
+        sample.acceptedAtLower <= changedAt ||
+        (this.authority && equalAuthority(priorAuthority, this.authority) && sample.sequence <= priorSequence)) return null;
+    if (sample.slotSampleAtMs) {
+      for (let slot = baseSlot; slot < baseSlot + width; slot++) {
+        if (this.sacnSlotAcceptedAt(sample, slot, now) <= changedAt) return null;
+      }
+    }
+    return sample.data;
   }
 
   end(): void {
