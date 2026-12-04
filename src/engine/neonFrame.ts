@@ -200,6 +200,7 @@ export function buildNeonFrameSegments(
 }
 
 const NEON_FRAME_VERTEX = /* glsl */`
+  #include <clipping_planes_pars_vertex>
   varying vec3 vColor;
   varying float vFade;
   uniform float uViewportHeight;
@@ -211,16 +212,19 @@ const NEON_FRAME_VERTEX = /* glsl */`
     vFade = smoothstep(0.40, 1.35, eyeDistance) * smoothstep(0.55, 1.35, pixelDiameter);
     vColor = instanceColor;
     gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 const NEON_FRAME_FRAGMENT = /* glsl */`
   precision highp float;
+  #include <clipping_planes_pars_fragment>
   varying vec3 vColor;
   varying float vFade;
   uniform float uOpacity;
   uniform float uRadiance;
   void main() {
+    #include <clipping_planes_fragment>
     float alpha = uOpacity * vFade;
     if (alpha < 0.003) discard;
     vec3 linearColor = min(vColor * uRadiance, vec3(1.0));
@@ -344,6 +348,7 @@ export class NeonFrameController {
     const capacity = NEON_FRAME_CAPACITY[this.tier];
     const geometry = new THREE.CylinderGeometry(1, 1, 1, 8, 1, false);
     const material = new THREE.ShaderMaterial({
+      clipping: true,
       vertexShader: NEON_FRAME_VERTEX,
       fragmentShader: NEON_FRAME_FRAGMENT,
       uniforms: {

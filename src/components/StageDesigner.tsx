@@ -108,6 +108,7 @@ import {
   type LayerView, type LayerViewAction,
 } from '../data/stageOrganization';
 import './StageDesigner.css';
+import { linkedLayoutIds, type LinkedSelectionTarget } from '../data/linkedSelection';
 
 type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'pan' | 'crowd';
 type Kind = 'platform' | 'truss' | PlanItemKind;
@@ -125,6 +126,9 @@ type EditorProps = {
   ildaClip?: IldaClip | null;
   layerView: LayerView;
   onLayerView: LayerViewAction;
+  initialLinkedTarget?: LinkedSelectionTarget | null;
+  /** Live layout before the designer uses any IDs previously assigned by export. */
+  linkedSourceStage?: NativeStage;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (rig: RigConfig, stage: NativeStage | undefined, crowd: CrowdLayout | undefined, replacing: boolean) => boolean | void;
   onClose: () => void;
@@ -148,6 +152,21 @@ const pointString = (points: PlanPoint[]) => points.map((p) => `${p.x},${p.z}`).
 const isStageKind = (kind: Kind): kind is PlanItemKind => kind === 'wall' || kind === 'hang' || kind === 'span' || kind === 'prop';
 /** Handles that aim an object: they follow the pointer freely and snap the angle instead of the grid. */
 const isAimHandle = (s?: Selection) => !!s && ((s.kind === 'wall' && s.node === 1) || (s.kind === 'hang' && s.node === 0));
+
+function designerSelection(target: LinkedSelectionTarget | null | undefined, stage?: NativeStage): Selection | undefined {
+  if (!target || target.kind === 'fixture') return undefined;
+  const { kind, id } = target;
+  if (kind === 'deck') return { kind: 'platform', id };
+  if (kind === 'wall') return { kind, id };
+  if (kind === 'truss' && target.organizationKind !== 'span') return { kind, id };
+  if (kind === 'prop' && target.organizationKind === 'scenery') return undefined;
+  const layout = stage?.layout;
+  const ids = kind === 'truss' ? linkedLayoutIds(layout?.trusses)
+    : kind === 'prop' ? linkedLayoutIds(layout?.props) : linkedLayoutIds(layout?.hangs);
+  const index = ids.indexOf(id);
+  if (index >= 0) return { kind: kind === 'truss' ? 'span' : kind, id: String(index) };
+  return undefined;
+}
 
 function corners(p: StagePlatform): PlanPoint[] {
   return [
@@ -428,7 +447,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
   );
 }
 
-export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, onChange, onClose }: EditorProps) {
+export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, initialLinkedTarget, linkedSourceStage, onChange, onClose }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
     // The designer edits private copies; Cancel discards them without touching the live rig or stage.
@@ -464,7 +483,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const placementFilm = crowdModel(crowdCharacter).filmReference;
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
-  const [selection, setSelected] = useState<Selection>();
+  const [selection, setSelected] = useState<Selection | undefined>(() => designerSelection(initialLinkedTarget, linkedSourceStage ?? stage));
   const [points, setPoints] = useState<PlanPoint[]>([]);
   const [drag, setDrag] = useState<Drag>();
   const [nextPoint, setNextPoint] = useState<PlanPoint>({ x: 0, z: 0 });
@@ -1741,6 +1760,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                   onCommit={(rig, stage) => commitDraft({ ...history.now, rig, stage })}
                   legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} onError={setMessage} />
                 <FixtureUnitEditor rig={draft} units={draftFixtures.filter(unit => canEdit('fixture:' + unit.unitId))} onChange={commit}
+                  initialUnitId={initialLinkedTarget?.kind === 'fixture' ? initialLinkedTarget.id : undefined}
                   legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} />
                 <label className="sd-field">
                   <span>Plan objects</span>

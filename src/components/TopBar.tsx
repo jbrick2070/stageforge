@@ -77,6 +77,7 @@ interface TopBarProps {
   onUndo?: () => void;
   onRedo?: () => void;
   layerMenu?: React.ReactNode;
+  linkedViews?: React.ReactNode;
   onDesignStage: () => void;
   onShowFiles: () => void;
   onUploadAudio: (file: File) => void;
@@ -120,7 +121,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
-  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
+  onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
 }) => {
@@ -374,6 +375,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </select>
           <ChevronDown />
         </label>
+        {linkedViews}
         <button className="transport-btn" aria-label="Rig builder" aria-expanded={rigDrawerOpen} onClick={onToggleRigDrawer}><Wrench /><span>Rig<span className="tool-name-detail"> builder</span></span></button>
         <button className="transport-btn" aria-label="DMX monitor" aria-expanded={dmxDrawerOpen} onClick={onToggleDmxDrawer}><Radio /><span>DMX</span></button>
         {onTogglePsnPanel && <button type="button" className="transport-btn" aria-label="PosiStageNet tracking" aria-expanded={psnPanelOpen}

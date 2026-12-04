@@ -68,6 +68,7 @@ export function canAdmitLitPuffsBuffers(smokeCapacity: number, cryoCapacity: num
  * Unchanged base particle vertex shader (`litPuffs === false`) for exact default parity.
  */
 export const VAPOR_VERT_BASE = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   attribute vec3 center, shape;
   uniform float aspect;
   varying vec2 texUv;
@@ -77,9 +78,10 @@ export const VAPOR_VERT_BASE = /* glsl */ `
     density = shape.z;
     vec2 offset = position.xy * vec2(aspect, 1.0) * shape.x;
     float c = cos(shape.y), s = sin(shape.y);
-    vec4 eye = modelViewMatrix * vec4(center, 1.0);
-    eye.xy += mat2(c, s, -s, c) * offset;
-    gl_Position = projectionMatrix * eye;
+    vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
+    mvPosition.xy += mat2(c, s, -s, c) * offset;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
@@ -87,11 +89,13 @@ export const VAPOR_VERT_BASE = /* glsl */ `
  * Unchanged base particle fragment shader (`litPuffs === false`) for exact default parity.
  */
 export const VAPOR_FRAG_BASE = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform sampler2D vapor;
   uniform vec3 tint;
   varying vec2 texUv;
   varying float density;
   void main() {
+    #include <clipping_planes_fragment>
     vec4 cloud = texture2D(vapor, texUv);
     float alpha = density * cloud.a;
     if (alpha < 0.001) discard;
@@ -106,6 +110,7 @@ export const VAPOR_FRAG_BASE = /* glsl */ `
  * offset maps accurately into rotated quad UV coordinates without shader loops.
  */
 export const VAPOR_VERT_LIT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   attribute vec3 center, shape;
   attribute vec3 broadLight, lobeLight;
   attribute vec4 lobeOffset;
@@ -121,8 +126,8 @@ export const VAPOR_VERT_LIT = /* glsl */ `
     vec2 quadScale = vec2(aspect, 1.0) * safeDiam;
     vec2 offset = position.xy * quadScale;
     float c = cos(shape.y), s = sin(shape.y);
-    vec4 eye = modelViewMatrix * vec4(center, 1.0);
-    float nearFade = smoothstep(${glslFloat(LIT_PUFFS_NEAR_FADE_NEAR_M)}, ${glslFloat(LIT_PUFFS_NEAR_FADE_FAR_M)}, -eye.z);
+    vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
+    float nearFade = smoothstep(${glslFloat(LIT_PUFFS_NEAR_FADE_NEAR_M)}, ${glslFloat(LIT_PUFFS_NEAR_FADE_FAR_M)}, -mvPosition.z);
     density = shape.z * nearFade;
     vBroadLight = broadLight;
     vLobeLight = lobeLight;
@@ -130,8 +135,9 @@ export const VAPOR_VERT_LIT = /* glsl */ `
     vec2 unrot = mat2(c, -s, s, c) * lobeEye;
     vec2 lobeUv = clamp(unrot / quadScale, vec2(-0.65), vec2(0.65));
     vLobeUvAndConc = vec3(lobeUv, max(0.0, lobeOffset.w));
-    eye.xy += mat2(c, s, -s, c) * offset;
-    gl_Position = projectionMatrix * eye;
+    mvPosition.xy += mat2(c, s, -s, c) * offset;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
@@ -141,6 +147,7 @@ export const VAPOR_VERT_LIT = /* glsl */ `
  * followed by a hue-preserving max-channel soft knee (`<= 0.62` added radiance).
  */
 export const VAPOR_FRAG_LIT = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform sampler2D vapor;
   uniform vec3 tint;
   varying vec2 texUv;
@@ -149,6 +156,7 @@ export const VAPOR_FRAG_LIT = /* glsl */ `
   varying vec3 vLobeLight;
   varying vec3 vLobeUvAndConc;
   void main() {
+    #include <clipping_planes_fragment>
     vec4 cloud = texture2D(vapor, texUv);
     float alpha = density * cloud.a;
     if (alpha < 0.001) discard;

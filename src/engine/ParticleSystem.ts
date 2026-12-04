@@ -277,6 +277,7 @@ class VaporBatch {
     geometry.instanceCount = 0;
 
     const material = new THREE.ShaderMaterial({
+      clipping: true,
       uniforms: { vapor: { value: this.texture }, tint: { value: this.color }, aspect: { value: this.aspect } },
       vertexShader: lit ? VAPOR_VERT_LIT : VAPOR_VERT_BASE,
       fragmentShader: lit ? VAPOR_FRAG_LIT : VAPOR_FRAG_BASE,

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { RigConfig } from '../types/show';
 import { fixtureInterchangeKey, fixtureUnitOverride } from '../data/dmxPatch';
 import { isLogicalDmxUniverse, LOGICAL_DMX_UNIVERSES } from '../data/dmxUniverses';
@@ -15,21 +15,31 @@ interface EditorProps {
   rig: RigConfig;
   units: readonly FixturePlacement[];
   legacyFixtureUuids?: Readonly<Record<string, string>>;
+  initialUnitId?: string;
   onChange: (rig: RigConfig) => void;
 }
 
-export function FixtureUnitEditor({ rig, units, legacyFixtureUuids, onChange }: EditorProps) {
+export function FixtureUnitEditor({ rig, units, legacyFixtureUuids, initialUnitId, onChange }: EditorProps) {
   const selectId = useId();
-  const [selected, setSelected] = useState('');
+  const select = useRef<HTMLSelectElement>(null);
+  const [initialKey] = useState(() => {
+    const initial = initialUnitId ? units.find(unit => unit.unitId === initialUnitId) : undefined;
+    return initial ? keyFor(initial) : '';
+  });
+  const [selected, setSelected] = useState(initialKey);
   const unit = units.find(item => keyFor(item) === selected);
+  useEffect(() => {
+    if (!initialKey) return;
+    select.current?.focus();
+  }, [initialKey]);
   if (!units.length) return null;
   const names = new Map(rig.trussPods.map(pod => [pod.id, pod.name]));
   return (
-    <details className="rounded bg-white/5 px-2 py-1 text-xs">
+    <details open={initialKey ? true : undefined} className="rounded bg-white/5 px-2 py-1 text-xs">
       <summary className="cursor-pointer">Edit fixture units</summary>
       <div className="py-1">
         <label htmlFor={selectId}>Fixture unit</label>
-        <select id={selectId} className={control} value={unit ? selected : ''} onChange={event => setSelected(event.target.value)}>
+        <select ref={select} id={selectId} className={control} value={unit ? selected : ''} onChange={event => setSelected(event.target.value)}>
           <option value="">Choose a fixture unit</option>
           {units.map(item => (
             <option key={keyFor(item)} value={keyFor(item)}>

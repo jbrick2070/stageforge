@@ -14,7 +14,8 @@ export interface LdiVegasSplashProps {
 const SHIPPED_SPRINTS = [
   { id: 'P1–P6', title: '16 DMX Universes · Art-Net 4 / sACN RX · Imported GDTF Playback' },
   { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
-  { id: 'D4a', title: 'NEW · Durable Layers, Classes & Local Visibility/Lock (Show v20)', hot: true },
+  { id: 'D4a', title: 'Durable Layers, Classes & Local Visibility/Lock (Show v20)' },
+  { id: 'D5', title: 'NEW · Linked 2D/3D Plan, Top/Front/Side Ortho & Section Clip Views', hot: true },
   { id: 'A6', title: '3D/2D Rigging Center-of-Gravity & Point Loads CSV' },
   { id: 'V2', title: 'Portable Digest-Verified Asset Bundles (Offline v2)' },
   { id: 'E2–E3', title: 'MVR-xchange TCP Review & PosiStageNet Live 3D Stage Tracking' },

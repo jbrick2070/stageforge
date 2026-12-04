@@ -59,6 +59,7 @@ export interface IldaRibbonStats extends IldaRibbonUpdate {
 }
 
 export const ILDA_SCAN_ENERGY_VERT = /* glsl */`
+#include <clipping_planes_pars_vertex>
 attribute vec3 other;
 attribute vec3 ribbonColor;
 attribute float edge;
@@ -117,11 +118,14 @@ void main() {
   vNearFade = radialFade * planeFade * validSegment;
   vRibbonColor = ribbonColor;
   vAcross = sideSign;
-  gl_Position = projectionMatrix * vec4(viewPosition, 1.0);
+  vec4 mvPosition = vec4(viewPosition, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <clipping_planes_vertex>
 }
 `;
 
 export const ILDA_SCAN_ENERGY_FRAG = /* glsl */`
+#include <clipping_planes_pars_fragment>
 uniform float uGain;
 uniform float uHaze;
 uniform float uMonochrome;
@@ -131,6 +135,7 @@ varying float vAcross;
 varying float vNearFade;
 
 void main() {
+  #include <clipping_planes_fragment>
   float across = abs(vAcross);
   float core = 1.0 - smoothstep(0.0, 0.22, across);
   float halo = 1.0 - smoothstep(0.18, 1.0, across);
@@ -203,6 +208,7 @@ export class IldaScanEnergyProjector {
     this.geometry.setDrawRange(0, 0);
 
     this.material = new THREE.ShaderMaterial({
+      clipping: true,
       vertexShader: ILDA_SCAN_ENERGY_VERT,
       fragmentShader: ILDA_SCAN_ENERGY_FRAG,
       uniforms: {

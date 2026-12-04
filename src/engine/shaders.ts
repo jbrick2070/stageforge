@@ -38,6 +38,7 @@ const AIR_GLSL = /* glsl */ `
 `;
 
 export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   uniform float uLensOffset;
 #ifdef INSTANCED_BEAM
   attribute vec3 instColor;
@@ -77,11 +78,14 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
     vec2 basis = vec2(dot(across, normalize(m[0].xyz)), dot(across, normalize(m[2].xyz)));
     float azimuth = dot(basis, basis) > 0.0001 ? atan(basis.y, basis.x) : 0.0;
     vCrossAndAzimuth = vec4(across, azimuth);
-    gl_Position = projectionMatrix * viewMatrix * world;
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
 #ifdef INSTANCED_BEAM
   flat varying vec3 vInstColor;
   flat varying vec4 vInstParams;
@@ -103,6 +107,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   ${PRISM_AERIAL_GLSL}
 
   void main() {
+    #include <clipping_planes_fragment>
     if (uIntensity < 0.001) discard;
     float reach = clamp(1.0 - vUv.y, 0.0, 1.0);
     vec3 eye = normalize(cameraPosition - vWorld);
@@ -180,6 +185,7 @@ const LASER_GLSL = /* glsl */ `
 `;
 
 export const LASER_SHEET_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   uniform float uTime, uPhaseOffset, uPattern, uSpeed, uSpreadX, uSpreadY, uAudioPulse, uSeed;
   varying vec2 vUv;
   varying vec3 vWorld;
@@ -214,11 +220,14 @@ export const LASER_SHEET_VERT = /* glsl */ `
     }
     vec4 world = modelMatrix * vec4(pos, 1.0);
     vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 export const LASER_SHEET_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform float uPattern, uPhaseOffset;
   ${LASER_GLSL}
 
@@ -250,11 +259,13 @@ export const LASER_SHEET_FRAG = /* glsl */ `
     float glow = 0.20 * exp(-48.0 * reach);
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     float alpha = (signal + glow) * density * uIntensity * (1.0 + 0.15 * uAudioPulse) * nearEyeFade;
+    #include <clipping_planes_fragment>
     gl_FragColor = vec4(laserColor(x, t), clamp(alpha, 0.0, 1.0));
   }
 `;
 
 export const LASER_CONE_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   uniform float uTime, uPhaseOffset, uSpeed, uSpreadX, uSpreadY, uAudioPulse, uSeed;
   varying vec2 vUv;
   varying vec3 vWorld;
@@ -270,11 +281,14 @@ export const LASER_CONE_VERT = /* glsl */ `
     pos.xy *= vec2(${glslFloat(LASER_CONE_SPREAD_BASE)} + uSpreadX * ${glslFloat(LASER_CONE_SPREAD_SCALE)}, ${glslFloat(LASER_CONE_SPREAD_BASE)} + uSpreadY * ${glslFloat(LASER_CONE_SPREAD_SCALE)}) * morph;
     vec4 world = modelMatrix * vec4(pos, 1.0);
     vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 export const LASER_CONE_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform float uRotation, uPhaseOffset, uRotOffset;
   ${LASER_GLSL}
 
@@ -285,6 +299,7 @@ export const LASER_CONE_FRAG = /* glsl */ `
     float around = vUv.x + (uTime * uRotation + uRotOffset) * 0.09 + uSeed;
     float rays = rayMask(around * max(1.0, uBeamCount), 0.10);
     vec3 rawNormal = cross(dFdx(vWorld), dFdy(vWorld));
+    #include <clipping_planes_fragment>
     vec3 surfaceNormal = dot(rawNormal, rawNormal) > 1e-10 ? normalize(rawNormal) : vec3(0.0, 1.0, 0.0);
     vec3 toCam = cameraPosition - vWorld;
     vec3 viewDir = dot(toCam, toCam) > 1e-10 ? normalize(toCam) : vec3(0.0, 0.0, 1.0);
@@ -299,6 +314,7 @@ export const LASER_CONE_FRAG = /* glsl */ `
 `;
 
 export const LED_WALL_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   varying vec2 vUv;
 #ifdef LED_ANGULAR_RESPONSE
   varying vec3 vViewNormal;
@@ -306,8 +322,9 @@ export const LED_WALL_VERT = /* glsl */ `
 #endif
   void main() {
     vUv = uv;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
 #ifdef LED_ANGULAR_RESPONSE
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vec4 mvPos = mvPosition;
     vec3 transformedNormal = normalMatrix * normal;
   #ifdef FLIP_SIDED
     transformedNormal = -transformedNormal;
@@ -318,10 +335,12 @@ export const LED_WALL_VERT = /* glsl */ `
 #else
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 #endif
+    #include <clipping_planes_vertex>
   }
 `;
 
 export const LED_WALL_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform float uTime;
   uniform float uPhaseOffset;
   uniform float uMode; // 0=tunnel, 1=cybergrid, 2=spectrum, 3=plasma, 4=strobe_bars, 5=mandala, 6=tour_text, 7=custom
@@ -376,6 +395,7 @@ export const LED_WALL_FRAG = /* glsl */ `
 
   void main() {
     if (uBrightness <= 0.0) {
+      #include <clipping_planes_fragment>
       gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
       return;
     }
@@ -519,6 +539,7 @@ export const LED_WALL_FRAG = /* glsl */ `
 #ifdef LED_ANGULAR_RESPONSE
     outRgb *= evaluateLedAngularGainFromView(vViewNormal, vViewDir, gl_FrontFacing);
 #endif
+    #include <clipping_planes_fragment>
     gl_FragColor = vec4(outRgb, 1.0);
   }
 `;

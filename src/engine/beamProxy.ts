@@ -37,6 +37,7 @@ export const volumetricBeamProxy: ShaderProxy = {
   createMaterial(source) {
     const src = source as THREE.ShaderMaterial;
     return new THREE.ShaderMaterial({
+      clipping: src.clipping,
       vertexShader: VOLUMETRIC_BEAM_VERT,
       fragmentShader: VOLUMETRIC_BEAM_FRAG,
       defines: { ...(src.defines ?? {}), INSTANCED_BEAM: '' },

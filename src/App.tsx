@@ -2,6 +2,7 @@ import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/sign
 import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
+import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
 import type { DetailedHumanDisplay } from './engine/detailedHumans';
 import type { SecondaryScreenState } from './engine/StageScreens';
 import {
@@ -30,6 +31,11 @@ import {
   type LiveBpmStatus,
 } from './audio/tempoEngine';
 import { CAMERAS, TopBar, type TempoControlProps } from './components/TopBar';
+import { LinkedViewsBar } from './components/LinkedViewsBar';
+import { LinkedPlanPane, LinkedSelectionInspector } from './components/LinkedPlanPane';
+import { linkedSelectionKey, linkedSelectionObjects, type LinkedSelectionTarget } from './data/linkedSelection';
+import { LINKED_SPLIT_MIN_WIDTH, linkedWorkspaceLayout, type LinkedPane } from './data/linkedWorkspace';
+import { useViewportResolution } from './hooks/useViewportResolution';
 import { ShowOverlay } from './components/ShowOverlay';
 import { ClockBadge } from './components/ClockBadge';
 import { allows, createChaseTransportHandlers, type ClockMode } from './showControl/clockOwner';
@@ -1104,7 +1110,8 @@ export const App: React.FC = () => {
   const clockModeRef = useRef<ClockMode>('master');
   const [designerRig, setDesignerRig] = useState<RigConfig | null>(null);
   const [designerSavedDraft, setDesignerSavedDraft] = useState<SavedDesignRecord['current'] | null>(null);
-  const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); };
+  const [designerLinkedTarget, setDesignerLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
+  const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); setDesignerLinkedTarget(null); };
   const designerOpenRef = useRef(false);
   designerOpenRef.current = !!designerRig;
   const openRequestRef = useRef(0);
@@ -1172,6 +1179,43 @@ export const App: React.FC = () => {
     return () => query.removeEventListener('change', updatePhone);
   }, []);
   const [cinemaMode, setCinemaMode] = useState(phone);
+  const [viewMode, setViewMode] = useState<LinkedViewMode>('perspective');
+  const [sections, setSections] = useState<Partial<Record<LinkedViewMode, SectionClipState>>>({});
+  const [linkedEnabled, setLinkedEnabled] = useState(false);
+  const [narrowPane, setNarrowPane] = useState<LinkedPane>('stage');
+  const { width: linkedViewportWidth } = useViewportResolution();
+  const [linkedTarget, setLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
+  const linkedPress = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const section = sections[viewMode] ?? DEFAULT_SECTION_CLIP_STATE;
+  const linkedDesk = !viewerMode && !cinemaMode && !webXrOutputBlocked;
+  const linkedWorkspaceActive = linkedDesk && linkedEnabled;
+  const workspaceLayout = linkedWorkspaceLayout(linkedViewportWidth, linkedWorkspaceActive, narrowPane);
+  const splitOpen = workspaceLayout === 'split';
+  const splitOpenRef = useRef(splitOpen);
+  splitOpenRef.current = splitOpen;
+  const linkedObjects = useMemo(
+    () => linkedDesk && (linkedEnabled || section.enabled) ? linkedSelectionObjects(rig, studioStage, layerView) : [],
+    [linkedDesk, linkedEnabled, section.enabled, rig, studioStage, layerView],
+  );
+  const linkedKey = linkedTarget ? linkedSelectionKey(linkedTarget) : null;
+  const linkedSelection = linkedKey ? linkedObjects.find(object => linkedSelectionKey(object.target) === linkedKey) ?? null : null;
+  const sectionRange = useMemo(() => {
+    const axis = section.axis;
+    const extent = Math.max(10, axis === 'x' ? rig.stageWidth : axis === 'z' ? rig.stageDepth : 0);
+    let min = Math.min(-extent, section.positionM), max = Math.max(extent, section.positionM);
+    for (const object of linkedObjects) {
+      min = Math.min(min, object.position[axis]);
+      max = Math.max(max, object.position[axis]);
+      if (axis !== 'y') for (const point of object.outline) {
+        min = Math.min(min, point[axis]);
+        max = Math.max(max, point[axis]);
+      }
+    }
+    return { min: Math.floor(min), max: Math.ceil(max) };
+  }, [linkedObjects, rig.stageWidth, rig.stageDepth, section.axis, section.positionM]);
+  useEffect(() => {
+    if (linkedWorkspaceActive && linkedTarget && !linkedSelection) setLinkedTarget(null);
+  }, [linkedWorkspaceActive, linkedTarget, linkedSelection]);
   useEffect(() => {
     if (!dmxDrawerOpen || cinemaMode) setDmxPane('dmx');
   }, [dmxDrawerOpen, cinemaMode]);
@@ -2696,6 +2740,7 @@ export const App: React.FC = () => {
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
+      linkedViewDiagnostics: () => engine.linkedViewDiagnostics(splitOpenRef.current),
       mvrXchangeDiagnostics: () => {
         const { proposal } = remoteMvrRef.current ?? {};
         const { phase, port, offers } = mvrXchange.store.get();
@@ -2956,6 +3001,15 @@ export const App: React.FC = () => {
     if (!isMeasureOverlayActive(measureOptions)) live.measure.set(null);
   }, [measureOptions, preflightLoads, live.measure]);
   useEffect(() => { engineRef.current?.setLayerView(layerView); }, [layerView]);
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const mode = linkedDesk ? viewMode : 'perspective';
+    engine.setLinkedWorkspaceActive(linkedWorkspaceActive && workspaceLayout !== 'plan');
+    engine.setSectionClip(mode, linkedDesk ? section : DEFAULT_SECTION_CLIP_STATE);
+    engine.setViewMode(mode);
+    engine.setLinkedSelection(linkedWorkspaceActive ? linkedSelection?.target ?? null : null);
+  }, [linkedDesk, linkedWorkspaceActive, workspaceLayout, linkedSelection, section, viewMode]);
   useEffect(() => { wallClock.refresh(); }, [linkedVersion, wallClock.refresh]);
 
   // Global keyboard live show hotkeys (when not typing in a text box)
@@ -3052,10 +3106,13 @@ export const App: React.FC = () => {
   }, [applyOperatorBlackout, clearAllBumps, handleTapTempo, setSourceBump, toggleMeasureOverlay]);
 
   const handleCamera = (cam: CameraPreset) => {
+    setViewMode('perspective');
     demoCameraManual.current = true;
     previewRig();
     setActiveCamera(cam);
-    engineRef.current?.setCameraPreset(cam);
+    const engine = engineRef.current;
+    engine?.setViewMode('perspective');
+    engine?.setCameraPreset(cam);
   };
 
   const startDemo = () => {
@@ -4112,6 +4169,11 @@ export const App: React.FC = () => {
     live.audio.set(EMPTY_AUDIO);
     setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
     revokeSessionMedia();
+    const engine = engineRef.current;
+    engine?.setLinkedWorkspaceActive(false);
+    engine?.setLinkedSelection(null);
+    engine?.setSectionClip('perspective', DEFAULT_SECTION_CLIP_STATE);
+    engine?.setViewMode('perspective');
 
     if (doc.kind === 'rig') {
       setStageDirect(undefined);
@@ -6262,12 +6324,51 @@ export const App: React.FC = () => {
       {toast.message}
     </div>
   );
+  const frameLinkedView = () => {
+    if (workspaceLayout === 'plan') flushSync(() => setNarrowPane('stage'));
+    const engine = engineRef.current;
+    if (engine && !engine.frameSelection()) engine.frameStage();
+  };
   return (
     <CapabilitiesProvider value={capabilities}>
     <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
-      {/* Full-Viewport HQ 3D WebGL2 Canvas */}
-      <div ref={viewportRef} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing" />
-      {!hasPreviewedRig && !viewerMode && !cinemaMode && isSignalTower(rig) &&
+      <div className="linked-workspace" data-layout={workspaceLayout}>
+        {linkedWorkspaceActive && linkedViewportWidth < LINKED_SPLIT_MIN_WIDTH && (
+          <div className="linked-pane-switch" role="group" aria-label="Linked workspace pane">
+            <button type="button" className="transport-btn" aria-pressed={narrowPane === 'stage'} onClick={() => setNarrowPane('stage')}>3D Stage</button>
+            <button type="button" className="transport-btn" aria-pressed={narrowPane === 'plan'} onClick={() => setNarrowPane('plan')}>2D Plan</button>
+          </div>
+        )}
+        <div className="linked-workspace-views">
+          <div ref={viewportRef} hidden={workspaceLayout === 'plan'} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing"
+            onPointerDownCapture={event => {
+              linkedPress.current = linkedWorkspaceActive && event.isPrimary && event.button === 0
+                ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null;
+            }}
+            onPointerMoveCapture={event => {
+              const press = linkedPress.current;
+              if (press?.pointerId === event.pointerId && Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) linkedPress.current = null;
+            }}
+            onPointerCancelCapture={() => { linkedPress.current = null; }}
+            onPointerUpCapture={event => {
+              const press = linkedPress.current;
+              linkedPress.current = null;
+              if (linkedWorkspaceActive && press?.pointerId === event.pointerId && Math.hypot(press.x - event.clientX, press.y - event.clientY) <= 5) {
+                setLinkedTarget(engineRef.current?.pickLinkedSelection(event.clientX, event.clientY) ?? null);
+              }
+            }} />
+          {workspaceLayout !== 'stage' && <div className="linked-workspace-plan">
+            <LinkedPlanPane objects={linkedObjects} selected={linkedSelection?.target ?? null} onSelect={setLinkedTarget} />
+          </div>}
+        </div>
+        {linkedWorkspaceActive && <div className="linked-workspace-inspector">
+          <LinkedSelectionInspector selection={linkedSelection} onEdit={target => {
+            setDesignerLinkedTarget(target);
+            setDesignerRig(rig);
+          }} />
+        </div>}
+      </div>
+      {!hasPreviewedRig && linkedDesk && !linkedEnabled && viewMode === 'perspective' && !section.enabled && isSignalTower(rig) &&
         audioDiscrete.source === 'none' && expectedMusic.current.kind === 'none' && !demoTrackLoading && (
           <p className="showcase-ready">Signal Tower is ready. Select <strong>Play demo</strong> to start.</p>
         )}
@@ -6391,6 +6492,15 @@ export const App: React.FC = () => {
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
         layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} />}
+        linkedViews={linkedDesk && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled}
+          onMode={mode => { setViewMode(mode); setNarrowPane('stage'); }}
+          onSection={next => setSections(value => ({ ...value, [viewMode]: next }))}
+          onToggleLinked={() => {
+            if (linkedEnabled) setLinkedTarget(null);
+            setLinkedEnabled(!linkedEnabled);
+            setNarrowPane('stage');
+          }}
+          onFrame={frameLinkedView} />}
         onDesignStage={() => setDesignerRig(rig)}
         onShowFiles={() => { setShowFilesFocusAction(undefined); setFilesOpen(true); }}
         onUploadAudio={handleUploadAudio}
@@ -6854,6 +6964,7 @@ export const App: React.FC = () => {
       {designerRig && (
         <ErrorBoundary label="Stage Designer" onReset={closeDesigner} {...recoveryExports}>
           <StageDesigner layerView={layerView} onLayerView={setLocalLayerView} rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
+            initialLinkedTarget={designerLinkedTarget} linkedSourceStage={studioStage}
             legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing) => {
             if (!capabilitiesRef.current.edit) return;

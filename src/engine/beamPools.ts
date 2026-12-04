@@ -18,6 +18,7 @@ import {
  * Original beam-pool vertex shader (unchanged when `prism` is off for exact default parity).
  */
 export const POOL_VERTEX_BASE = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   attribute vec4 bounds;    // min XZ, max XZ on this receiver
   attribute vec3 lens, axis, tint;
   attribute vec4 optics;    // near radius, radial slope, throw, wash softness
@@ -31,7 +32,9 @@ export const POOL_VERTEX_BASE = /* glsl */ `
     vAxis = axis;
     vOptics = optics;
     vTint = tint;
-    gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+    vec4 mvPosition = viewMatrix * vec4(vWorld, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
@@ -39,6 +42,7 @@ export const POOL_VERTEX_BASE = /* glsl */ `
  * Original beam-pool fragment shader (unchanged when `prism` is off for exact default parity).
  */
 export const POOL_FRAGMENT_BASE = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   #if MAX_BLOCKERS > 0
     uniform int blockerCount;
     uniform vec4 blockerRects[MAX_BLOCKERS]; // center XZ, half width and depth
@@ -57,6 +61,7 @@ export const POOL_FRAGMENT_BASE = /* glsl */ `
   }
 
   void main() {
+    #include <clipping_planes_fragment>
     vec3 delta = vWorld - vLens;
     float throwDist = dot(delta, vAxis);
     if (throwDist <= 0.0 || throwDist >= vOptics.z) discard;
@@ -89,6 +94,7 @@ export const POOL_FRAGMENT_BASE = /* glsl */ `
  * so the fragment shader runs zero trigonometry.
  */
 export const POOL_VERTEX_PRISM = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   attribute vec4 bounds;    // min XZ, max XZ on this receiver
   attribute vec3 lens, axis, tint;
   attribute vec4 optics;    // near radius, radial slope, throw, wash softness
@@ -109,7 +115,9 @@ export const POOL_VERTEX_PRISM = /* glsl */ `
     vPrismU = prismU.xyz;
     vPrismV = prismV.xyz;
     vPrismDirAndMix = vec3(sin(prismU.w), -cos(prismU.w), prismV.w);
-    gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+    vec4 mvPosition = viewMatrix * vec4(vWorld, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
@@ -120,6 +128,7 @@ export const POOL_VERTEX_PRISM = /* glsl */ `
  * the shared derivative-filtered prism pattern.
  */
 export const POOL_FRAGMENT_PRISM = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   #if MAX_BLOCKERS > 0
     uniform int blockerCount;
     uniform vec4 blockerRects[MAX_BLOCKERS]; // center XZ, half width and depth
@@ -146,6 +155,7 @@ export const POOL_FRAGMENT_PRISM = /* glsl */ `
     // Compute screen-space derivatives BEFORE any early discard so helper lanes stay defined.
     vec3 dWx = dFdx(vWorld);
     vec3 dWy = dFdy(vWorld);
+    #include <clipping_planes_fragment>
 
     vec3 delta = vWorld - vLens;
     float throwDist = dot(delta, vAxis);
@@ -368,6 +378,7 @@ class Receiver {
       uniforms.uPrismSuppressed = this.prismSuppressedUniform;
     }
     const mat = new THREE.ShaderMaterial({
+      clipping: true,
       vertexShader: prismAllocated ? POOL_VERTEX_PRISM : POOL_VERTEX_BASE,
       fragmentShader: prismAllocated ? POOL_FRAGMENT_PRISM : POOL_FRAGMENT_BASE,
       defines: prismAllocated ? { MAX_BLOCKERS: maxBlockers, PRISM_POOLS: 1 } : { MAX_BLOCKERS: maxBlockers },

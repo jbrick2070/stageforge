@@ -789,6 +789,10 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 }
 @media (max-width: 560px) {
   .transport-tools .tool-name-detail { display: none; }
+  .display-settings { position: static; }
+  .stage-transport :is(#sound-settings, .display-settings-panel) {
+    top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 0px) - 8px);
+  }
 }
 
 .slider-readout { color: var(--readout-color); }

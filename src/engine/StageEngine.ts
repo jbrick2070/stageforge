@@ -1,10 +1,15 @@
 import { EMPTY_LAYER_VIEW, organizationView, trussOrganizationKey, type LayerView } from '../data/stageOrganization';
+import { linkedLayoutIds, linkedSelectionKey, linkedSelectionObjects, resolveLinkedSelection, type LinkedSelectionTarget } from '../data/linkedSelection';
 import { exportRoleOf, requiresExportRole, withExportRole } from './exportRole';
 import { LED_MODE_INDEX } from './ledModes';
 import { isSignalTower, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  LinkedViewState, sectionClipPlane,
+  type LinkedViewMode, type OrthoViewMode, type PerspectiveCameraPose, type SectionClipState,
+} from './linkedViewState';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -142,7 +147,7 @@ import { buildScenicPiece, ScenicPiece } from './scenicProps';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { PROP_CATALOG } from '../data/stageProps';
 import { exportStageGlb, nameFixtureUnit } from './stageGlb';
-import { RenderBatcher } from './renderBatcher';
+import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
 import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
@@ -439,6 +444,12 @@ interface TrussPodRuntime {
 }
 
 const CAMERA_FOV = 42;
+const ORTHO_DIRECTION: Record<OrthoViewMode, THREE.Vector3> = {
+  'ortho-top': new THREE.Vector3(0, 1, 0),
+  'ortho-front': new THREE.Vector3(0, 0, 1),
+  'ortho-side': new THREE.Vector3(1, 0, 0),
+};
+type LinkedObject = ReturnType<typeof linkedSelectionObjects>[number];
 
 const PATTERN_INDEX: Record<LaserPattern, number> = {
   liquid_sky: 0,
@@ -470,6 +481,25 @@ export class StageEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
+  private readonly linkedView = new LinkedViewState();
+  private readonly orthoViews = new Map<OrthoViewMode, { camera: THREE.OrthographicCamera; controls: OrbitControls }>();
+  private readonly viewportClip = new THREE.Plane();
+  private readonly viewportClippingPlanes = [this.viewportClip];
+  private sectionPlane: THREE.Plane | null = null;
+  private linkedViewportActive = false;
+  private linkedFrameAwake = false;
+  private linkedAudioPlaying = false;
+  private venueRoot?: THREE.Group;
+  private linkedSelection: LinkedSelectionTarget | null = null;
+  private linkedHighlight?: THREE.Box3Helper;
+  private linkedObjects?: Map<string, LinkedObject>;
+  private readonly linkedLegacyRoots = new Map<THREE.Object3D, string>();
+  private linkedMeshes?: { keys: Map<THREE.Mesh, string>; objects: Map<string, THREE.Mesh[]> };
+  private readonly linkedBounds = new THREE.Box3();
+  private readonly linkedMeshBounds = new THREE.Box3();
+  private readonly linkedRay = new THREE.Raycaster();
+  private readonly linkedPointer = new THREE.Vector2();
+  private readonly linkedHitView = new THREE.Vector3();
   private composer: EffectComposer;
   private renderPass: RenderPass;
   private bloomPass: ScaledBloomPass | null = null;
@@ -1270,16 +1300,17 @@ export class StageEngine {
   }
 
   private buildParticleLightingUpdate(): ParticleLightingUpdate {
-    this.camera.updateMatrixWorld();
-    this.camera.getWorldDirection(this.cameraFwdScratch);
+    const camera = this.viewportCamera;
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(this.cameraFwdScratch);
     const pl = this.particleLightingScratch;
     pl.beams = this.movingFixtures;
     pl.blackout = this.lastCrowdFrameInputs.blackout;
     pl.master = this.lastCrowdFrameInputs.master;
     pl.roomGain = this.lastCrowdFrameInputs.roomGain;
-    pl.camPosX = this.camera.position.x;
-    pl.camPosY = this.camera.position.y;
-    pl.camPosZ = this.camera.position.z;
+    pl.camPosX = camera.position.x;
+    pl.camPosY = camera.position.y;
+    pl.camPosZ = camera.position.z;
     pl.camFwdX = this.cameraFwdScratch.x;
     pl.camFwdY = this.cameraFwdScratch.y;
     pl.camFwdZ = this.cameraFwdScratch.z;
@@ -1700,14 +1731,419 @@ export class StageEngine {
     return this.effectiveFullRateStrobe;
   }
 
+  public setLinkedWorkspaceActive(active: boolean) {
+    this.linkedViewportActive = active;
+    if (!active) this.linkedFrameAwake = false;
+  }
+
+  private perspectivePose(): PerspectiveCameraPose {
+    return {
+      position: this.camera.position.toArray(),
+      target: this.controls.target.toArray(),
+      zoom: this.camera.zoom,
+    };
+  }
+
+  private get orthoView() {
+    const viewMode = this.linkedView?.viewMode;
+    return !viewMode || viewMode === 'perspective' ? undefined : this.orthoViews.get(viewMode);
+  }
+
+  private get viewportCamera() {
+    return this.webXrLease ? this.camera : this.orthoView?.camera ?? this.camera;
+  }
+
+  public setViewMode(mode: LinkedViewMode) {
+    if (this.linkedView.viewMode === mode || this.disposed || this.webXrLease) return;
+    const previousOrtho = this.orthoView;
+    const restore = this.linkedView.setViewMode(mode, this.perspectivePose());
+    (previousOrtho?.controls ?? this.controls).disconnect();
+    if (!previousOrtho) {
+      // Settle pending damping while preserving the saved pose for the return to Perspective.
+      this.controls.enableDamping = false;
+      this.controls.update();
+      this.controls.enableDamping = true;
+      this.cameraLerpActive = false;
+      this.orbitAuto = false;
+      this.fitFohOnResize = false;
+    }
+    if (mode === 'perspective') {
+      if (restore) {
+        this.camera.position.fromArray(restore.position);
+        this.controls.target.fromArray(restore.target);
+        this.cameraTargetPos.copy(this.camera.position);
+        this.cameraTargetLook.copy(this.controls.target);
+        this.camera.zoom = restore.zoom;
+        this.camera.lookAt(this.controls.target);
+        this.camera.updateProjectionMatrix();
+        this.camera.updateMatrixWorld();
+      }
+      this.cameraLerpActive = false;
+      this.orbitAuto = false;
+      this.fitFohOnResize = false;
+      this.controls.connect(this.renderer.domElement);
+    } else {
+      let ortho = this.orthoViews.get(mode);
+      if (!ortho) {
+        const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.01, 220);
+        if (mode === 'ortho-top') camera.up.set(0, 0, -1);
+        camera.position.copy(ORTHO_DIRECTION[mode]).multiplyScalar(20);
+        const controls = new OrbitControls(camera);
+        controls.enableRotate = false;
+        controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+        controls.touches.ONE = THREE.TOUCH.PAN;
+        controls.minZoom = 0.08;
+        controls.maxZoom = 60;
+        ortho = { camera, controls };
+        this.orthoViews.set(mode, ortho);
+        this.frameStage();
+      }
+      ortho.controls.connect(this.renderer.domElement);
+    }
+    this.renderPass.camera = this.viewportCamera;
+    this.syncViewportClip();
+  }
+
+  public setSectionClip(mode: LinkedViewMode, clip: SectionClipState) {
+    this.linkedView.setSectionClip(mode, clip);
+    if (mode === this.linkedView.viewMode) this.syncViewportClip();
+  }
+
+  private syncViewportClip() {
+    const clip = sectionClipPlane(this.linkedView.sectionClip());
+    this.sectionPlane = clip ? this.viewportClip.set(this.viewportClip.normal.fromArray(clip.normal), clip.constant) : null;
+  }
+
+  private renderViewport(deltaTime?: number) {
+    this.refreshLinkedHighlight();
+    const ortho = this.orthoView;
+    const idle = this.isLinkedViewportDrawing() && this.lastCrowdFrameInputs.master < 0.05 &&
+      !this.operatorBlackout && !this.currentState.blackout && !this.linkedAudioPlaying && !this.dmxFrameListener;
+    const playback = idle ? this.framePacingBypass?.() : undefined;
+    const workLight = idle && playback !== 'replay' && playback !== 'recording';
+    if (!ortho && !this.sectionPlane && !workLight) {
+      this.composer.render(deltaTime);
+      return;
+    }
+    const previousPlanes = this.renderer.clippingPlanes;
+    const venue = ortho && this.venueRoot;
+    const previousFog = this.scene.fog;
+    const ambientIntensity = this.houseAmbient.intensity;
+    const scenicIntensity = this.scenicKey.intensity;
+    const venueWasVisible = venue?.visible;
+    if (venue) venue.visible = false;
+    if (ortho) this.scene.fog = null;
+    if (workLight) {
+      this.houseAmbient.intensity = Math.max(ambientIntensity, 1.4);
+      this.scenicKey.intensity = Math.max(scenicIntensity, 320);
+    }
+    if (this.sectionPlane) this.renderer.clippingPlanes = this.viewportClippingPlanes;
+    try {
+      this.composer.render(deltaTime);
+    } finally {
+      this.renderer.clippingPlanes = previousPlanes;
+      this.scene.fog = previousFog;
+      this.houseAmbient.intensity = ambientIntensity;
+      this.scenicKey.intensity = scenicIntensity;
+      if (venue) venue.visible = venueWasVisible!;
+    }
+  }
+
+  private getLinkedObjects() {
+    if (!this.linkedObjects) {
+      const source = this.lastRebuildSource;
+      const objects = source ? linkedSelectionObjects(source, this.lastRebuildStage, this.layerView) : [];
+      this.linkedObjects = new Map(objects.map(object => [object.organizationKey, object]));
+    }
+    return this.linkedObjects;
+  }
+
+  private getLinkedMeshes() {
+    if (!this.linkedMeshes) {
+      const keys = new Map<THREE.Mesh, string>();
+      const objects = this.getLinkedObjects();
+      const collect = (root: THREE.Object3D, key: string) => {
+        root.traverseVisible(node => {
+          const mesh = node as THREE.Mesh;
+          if (mesh.isMesh && exportRoleOf(mesh) === 'stage') keys.set(mesh, key);
+        });
+      };
+      for (const [root, key] of this.organizationRoots) {
+        if (!this.linkedLegacyRoots.has(root) && objects.has(key)) collect(root, key);
+      }
+      for (const [root, key] of this.linkedLegacyRoots) {
+        if (objects.has(key)) collect(root, key);
+      }
+      for (const [id, piece] of this.scenicPieces) {
+        if (objects.has('scenery:' + id)) collect(piece.root, 'scenery:' + id);
+      }
+      // The live platform mesh merges neighbouring surfaces. Picking resolves its hit point to a module.
+      if (this.platformDeck) collect(this.platformDeck, 'platforms');
+      const byObject = new Map<string, THREE.Mesh[]>();
+      for (const [mesh, key] of keys) {
+        const meshes = byObject.get(key);
+        if (meshes) meshes.push(mesh);
+        else byObject.set(key, [mesh]);
+      }
+      this.linkedMeshes = { keys, objects: byObject };
+    }
+    return this.linkedMeshes;
+  }
+
+  private linkedObjectFor(target: LinkedSelectionTarget) {
+    const objects = this.getLinkedObjects();
+    if ((target.kind !== 'truss' && target.kind !== 'prop') || target.organizationKind) {
+      return objects.get(linkedSelectionKey(target));
+    }
+    const source = this.lastRebuildSource;
+    return source ? resolveLinkedSelection(target, source, this.lastRebuildStage, this.layerView) : null;
+  }
+
+  public setLinkedSelection(selection: LinkedSelectionTarget | null) {
+    const object = selection && this.linkedObjectFor(selection);
+    this.linkedSelection = object ? object.target : null;
+    if (!object) this.disposeLinkedHighlight();
+    else if (!this.linkedHighlight) {
+      const highlight = withExportRole(new THREE.Box3Helper(new THREE.Box3(), 0x67e8f9), 'preview');
+      highlight.name = 'Linked view selection';
+      const material = highlight.material as THREE.LineBasicMaterial;
+      material.depthTest = false;
+      material.depthWrite = false;
+      material.transparent = true;
+      material.opacity = 0.85;
+      highlight.renderOrder = 90;
+      this.scene.add(highlight);
+      this.linkedHighlight = highlight;
+    }
+    this.refreshLinkedHighlight();
+  }
+
+  private invalidateLinkedGeometry() {
+    this.linkedMeshes = undefined;
+    this.linkedObjects = undefined;
+  }
+
+  private disposeLinkedHighlight() {
+    this.linkedHighlight?.removeFromParent();
+    this.linkedHighlight?.dispose();
+    this.linkedHighlight = undefined;
+  }
+
+  private refreshLinkedHighlight() {
+    const highlight = this.linkedHighlight;
+    if (!highlight || !this.linkedSelection) return;
+    const object = this.linkedObjectFor(this.linkedSelection);
+    if (!object) {
+      this.linkedSelection = null;
+      this.disposeLinkedHighlight();
+      return;
+    }
+    this.getLinkedBounds(object, highlight.box).expandByScalar(0.075);
+  }
+
+  private platformAt(point: THREE.Vector3, normal?: THREE.Vector3) {
+    const tolerance = 1e-5;
+    const objects = this.getLinkedObjects();
+    let owner: LinkedObject | undefined;
+    let ownerHeight = -Infinity;
+    for (const deck of this.currentRig?.platforms ?? []) {
+      const object = objects.get('deck:' + deck.id);
+      if (!object || deck.height <= ownerHeight || Math.abs(deck.x - point.x) > deck.width / 2 + tolerance ||
+        Math.abs(deck.z - point.z) > deck.depth / 2 + tolerance || point.y > deck.height + tolerance) continue;
+      // Match the exposed top or fascia, even where several footprints overlap.
+      const surfaceDistance = !normal || Math.abs(normal.y) > 0.5 ? Math.abs(deck.height - point.y)
+        : Math.abs(normal.x) > 0.5 ? Math.abs(deck.x + normal.x * deck.width / 2 - point.x)
+        : Math.abs(deck.z + normal.z * deck.depth / 2 - point.z);
+      if (surfaceDistance <= tolerance) {
+        owner = object;
+        ownerHeight = deck.height;
+      }
+    }
+    return owner;
+  }
+
+  public pickLinkedSelection(clientX: number, clientY: number): LinkedSelectionTarget | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (this.webXrLease || !rect.width || !rect.height || clientX < rect.left || clientX > rect.right ||
+      clientY < rect.top || clientY > rect.bottom) return null;
+    this.linkedPointer.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height);
+    const object = this.linkedObjectAt(this.linkedPointer);
+    return object?.locked ? this.linkedSelection : object?.target ?? null;
+  }
+
+  private linkedObjectAt(pointer: THREE.Vector2) {
+    const camera = this.viewportCamera;
+    camera.updateMatrixWorld();
+    const ray = this.linkedRay;
+    ray.layers.mask = camera.layers.mask;
+    ray.layers.enable(BATCH_HIDDEN_LAYER);
+    ray.setFromCamera(pointer, camera);
+    const { keys } = this.getLinkedMeshes();
+    const objects = this.getLinkedObjects();
+    this.rigGroup.updateMatrixWorld();
+    for (const piece of this.scenicPieces.values()) piece.root.updateMatrixWorld();
+    for (const hit of ray.intersectObjects([...keys.keys()], false)) {
+      if (this.sectionPlane && this.sectionPlane.distanceToPoint(hit.point) < 0) continue;
+      const depth = -this.linkedHitView.copy(hit.point).applyMatrix4(camera.matrixWorldInverse).z;
+      if (depth < camera.near || depth > camera.far) continue;
+      const mesh = hit.object as THREE.Mesh;
+      const material = Array.isArray(mesh.material) ? mesh.material[hit.face?.materialIndex ?? 0] : mesh.material;
+      if (!material?.visible) continue;
+      const key = keys.get(mesh)!;
+      const object = key === 'platforms' ? this.platformAt(hit.point, hit.face?.normal) : objects.get(key);
+      if (object) return object;
+    }
+    return null;
+  }
+
+  private getLinkedBounds(object: LinkedObject | undefined, box = this.linkedBounds) {
+    box.makeEmpty();
+    const platformId = object?.target.kind === 'deck' ? object.target.id : undefined;
+    const deck = platformId && this.currentRig?.platforms?.find(platform => platform.id === platformId);
+    if (deck) {
+      box.min.set(deck.x - deck.width / 2, 0, deck.z - deck.depth / 2);
+      box.max.set(deck.x + deck.width / 2, deck.height, deck.z + deck.depth / 2);
+      return box;
+    }
+    const meshes = this.getLinkedMeshes();
+    for (const mesh of object ? meshes.objects.get(object.organizationKey) ?? [] : meshes.keys.keys()) {
+      const shape = mesh instanceof THREE.InstancedMesh ? mesh : mesh.geometry;
+      if (!shape.boundingBox) shape.computeBoundingBox();
+      if (!shape.boundingBox) continue;
+      mesh.updateWorldMatrix(true, false);
+      box.union(this.linkedMeshBounds.copy(shape.boundingBox).applyMatrix4(mesh.matrixWorld));
+    }
+    if (box.isEmpty()) {
+      const { x, y, z } = object?.position ?? { x: 0, y: 0, z: 0 };
+      box.min.set(x - 0.2, y - 0.2, z - 0.2);
+      box.max.set(x + 0.2, y + 0.2, z + 0.2);
+    }
+    return box;
+  }
+
+  public frameSelection() {
+    if (!this.linkedSelection || this.webXrLease) return false;
+    const object = this.linkedObjectFor(this.linkedSelection);
+    if (!object) return false;
+    this.frameLinkedBounds(this.getLinkedBounds(object));
+    return true;
+  }
+
+  public frameStage() {
+    if (!this.webXrLease) this.frameLinkedBounds(this.getLinkedBounds(undefined));
+  }
+
+  private frameLinkedBounds(box: THREE.Box3) {
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const mode = this.linkedView.viewMode;
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    const aspect = width && height ? width / height : this.camera.aspect;
+    if (mode !== 'perspective') {
+      const ortho = this.orthoView;
+      if (!ortho) return;
+      const { camera, controls } = ortho;
+      const width = mode === 'ortho-side' ? size.z : size.x;
+      const height = mode === 'ortho-top' ? size.z : size.y;
+      const depth = mode === 'ortho-top' ? size.y : mode === 'ortho-side' ? size.x : size.z;
+      const halfHeight = Math.max(0.45, 0.60 * Math.max(height, width / aspect));
+      camera.top = halfHeight;
+      camera.bottom = -halfHeight;
+      camera.left = -halfHeight * aspect;
+      camera.right = halfHeight * aspect;
+      camera.far = Math.max(220, depth + 10);
+      camera.zoom = 1;
+      camera.position.copy(center).addScaledVector(ORTHO_DIRECTION[mode], depth / 2 + 8);
+      controls.target.copy(center);
+      camera.updateProjectionMatrix();
+      controls.update();
+      camera.updateMatrixWorld();
+      return;
+    }
+    const camera = this.camera;
+    const controls = this.controls;
+    camera.aspect = aspect;
+    this.linkedFrameAwake = true;
+    const direction = new THREE.Vector3().subVectors(camera.position, controls.target).normalize();
+    if (!direction.lengthSq()) direction.set(0, 0, 1);
+    const tangent = Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2) * Math.min(1, aspect);
+    const radius = size.length() / 2;
+    const distance = Math.max(controls.minDistance, 1.12 * radius / Math.sin(Math.atan(tangent)));
+    controls.maxDistance = Math.max(controls.maxDistance, distance);
+    this.cameraLerpActive = false;
+    this.orbitAuto = false;
+    this.fitFohOnResize = false;
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = true;
+    controls.target.copy(center);
+    camera.position.copy(center).addScaledVector(direction, distance);
+    camera.far = Math.max(camera.far, distance + radius + 1);
+    camera.updateProjectionMatrix();
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+  }
+
+  private selectedScreenPoint(object: LinkedObject) {
+    const camera = this.viewportCamera;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    camera.updateMatrixWorld();
+    const projectHit = (point: THREE.Vector3) => {
+      point.project(camera);
+      if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) return null;
+      this.linkedPointer.set(point.x, point.y);
+      if (this.linkedObjectAt(this.linkedPointer)?.organizationKey !== object.organizationKey) return null;
+      return { x: rect.left + (point.x + 1) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2 };
+    };
+    const point = this.getLinkedBounds(object).getCenter(new THREE.Vector3());
+    const centerHit = projectHit(point);
+    if (centerHit) return centerHit;
+    // The center of an assembly can be empty, such as the gap inside a moving-head yoke.
+    const meshes = this.getLinkedMeshes().objects.get(object.organizationKey) ?? [];
+    for (const mesh of meshes.slice(0, 16)) {
+      const bounds = (mesh instanceof THREE.InstancedMesh ? mesh : mesh.geometry).boundingBox;
+      if (!bounds) continue;
+      const hit = projectHit(bounds.getCenter(point).applyMatrix4(mesh.matrixWorld));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  public linkedViewDiagnostics(splitOpen: boolean) {
+    const selected = this.linkedSelection;
+    const visible = selected && this.linkedObjectFor(selected);
+    const { geometries, textures } = this.renderer.info.memory;
+    return {
+      viewMode: this.linkedView.viewMode,
+      splitOpen,
+      perspectiveCamera: this.linkedView.perspectiveCamera(this.perspectivePose()),
+      activeCameraType: this.viewportCamera.type,
+      sectionClip: this.linkedView.sectionClip(),
+      sectionPlane: this.sectionPlane ? { normal: this.sectionPlane.normal.toArray(), constant: this.sectionPlane.constant } : null,
+      selected: selected ? { ...selected } : null,
+      visibleSelected: visible ? { ...visible.target } : null,
+      selectedScreenPoint: visible ? this.selectedScreenPoint(visible) : null,
+      rendererMemory: { geometries, textures, programs: this.renderer.info.programs?.length ?? 0 },
+    };
+  }
+
   private handleResize() {
     if (this.webXrLease) return;
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    if (!w || !h) return;
     const aspectChanged = Math.abs(this.camera.aspect - w / h) > 0.01;
     this.camera.aspect = w / h;
-    if (aspectChanged && this.activeView === 'foh' && this.fitFohOnResize) this.setCameraPreset('foh');
+    if (aspectChanged && this.activeView === 'foh' && this.fitFohOnResize && !this.orthoView &&
+      !this.linkedViewportActive) this.setCameraPreset('foh');
     this.camera.updateProjectionMatrix();
+    for (const { camera } of this.orthoViews?.values() ?? []) {
+      camera.left = -camera.top * w / h;
+      camera.right = -camera.left;
+      camera.updateProjectionMatrix();
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, maxPixelRatioForTier(this.renderTier));
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
@@ -1725,7 +2161,7 @@ export class StageEngine {
    */
   public renderStats() {
     let objects = 0, meshes = 0, visibleMeshes = 0, autoUpdating = 0;
-    const camLayers = this.camera.layers;
+    const camLayers = this.viewportCamera.layers;
     const walk = (node: THREE.Object3D, ancestorVisible: boolean) => {
       objects++;
       if (node.matrixAutoUpdate) autoUpdating++;
@@ -2039,7 +2475,7 @@ export class StageEngine {
     this.elapsed += dt;
     const audio = audioFrame ?? this.audioGetter(dt);
     this.renderer.info.reset();
-    if (this.updateScene(dt, audio, dt)) this.composer.render(0);
+    if (this.updateScene(dt, audio, dt)) this.renderViewport(0);
     else this.clearStage();
     this.controlLoopSeq++;
     this.lastControlTickMs = performance.now();
@@ -2098,7 +2534,7 @@ export class StageEngine {
     hiddenCrowd.forEach(({ mesh }) => { mesh.visible = false; });
     try {
       this.renderer.info.reset();
-      this.composer.render(0);
+      this.renderViewport(0);
       return this.renderer.domElement.toDataURL('image/png');
     } finally {
       hiddenCrowd.forEach(({ mesh, visible }) => { mesh.visible = visible; });
@@ -2119,7 +2555,7 @@ export class StageEngine {
   /** Probe only. Sample the installed lamps and optional deck spill on the presented framebuffer. */
   public blinderPreviewPixelsForTest(includeRoom = false) {
     if (this.standby) throw new Error('Blinder pixels are unavailable in standby.');
-    this.composer.render(0);
+    this.renderViewport(0);
     const gl = this.renderer.getContext();
     const { width, height } = this.renderer.domElement;
     const spillLevel = this.blinderLight.intensity / 75;
@@ -2206,11 +2642,18 @@ export class StageEngine {
         this.bindScreenTexture(false);
         primary.uniforms.uMode.value = LED_MODE_INDEX[this.currentState.led.visualMode];
       }
+      const viewportCamera = this.renderPass.camera;
+      const highlight = this.linkedHighlight;
+      const highlightVisible = highlight?.visible;
+      this.renderPass.camera = this.camera;
+      if (highlight) highlight.visible = false;
       try {
         this.renderer.info.reset();
         this.composer.render(0);
         ctx.drawImage(srcCanvas, 0, 0, srcW, srcH, 0, 0, outW, outH);
       } finally {
+        this.renderPass.camera = viewportCamera;
+        if (highlight) highlight.visible = highlightVisible!;
         if (excludeLive) {
           this.bindScreenTexture();
           primary.uniforms.uMode.value = mode;
@@ -2757,16 +3200,19 @@ export class StageEngine {
   public previewSpotlightPickPoints(): SpotlightPickPoint[] {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return [];
-    this.camera.updateMatrixWorld();
+    const camera = this.viewportCamera;
+    camera.updateMatrixWorld();
     const projected = this.measureProjScratch;
     const points: SpotlightPickPoint[] = [];
     for (const unit of this.movingFixtures) {
       if (!this.isSpotlightUnit(unit) || !this.canPickOrganizationFixture(unit)) continue;
       unit.head.updateWorldMatrix(true, false);
       projected.set(0, (unit.isFloor ? 1 : -1) * unit.lensOffsetY, 0)
-        .applyMatrix4(unit.head.matrixWorld).applyMatrix4(this.camera.matrixWorldInverse);
+        .applyMatrix4(unit.head.matrixWorld);
+      if (this.sectionPlane && this.sectionPlane.distanceToPoint(projected) < 0) continue;
+      projected.applyMatrix4(camera.matrixWorldInverse);
       if (projected.z >= 0) continue;
-      projected.applyMatrix4(this.camera.projectionMatrix);
+      projected.applyMatrix4(camera.projectionMatrix);
       if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) continue;
       points.push({ unitId: unit.unitId, x: rect.left + (projected.x + 1) * rect.width / 2,
         y: rect.top + (1 - projected.y) * rect.height / 2, depth: projected.z });
@@ -2780,8 +3226,9 @@ export class StageEngine {
 
   public projectPreviewSpotlightPoint(x: number, y: number, z: number) {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    this.camera.updateMatrixWorld();
-    const projected = this.measureProjScratch.set(x, y, z).project(this.camera);
+    const camera = this.viewportCamera;
+    camera.updateMatrixWorld();
+    const projected = this.measureProjScratch.set(x, y, z).project(camera);
     return { x: rect.left + (projected.x + 1) * rect.width / 2, y: rect.top + (1 - projected.y) * rect.height / 2 };
   }
 
@@ -2850,9 +3297,10 @@ export class StageEngine {
     const ray = this.spotlightRay ??= new THREE.Raycaster();
     const pointer = this.spotlightPointer ??= new THREE.Vector2();
     pointer.set((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
-    this.camera.updateMatrixWorld();
-    ray.setFromCamera(pointer, this.camera);
-    const { point } = castRayToScene(ray.ray.origin, ray.ray.direction, surfaces, this.camera.far, true);
+    const camera = this.viewportCamera;
+    camera.updateMatrixWorld();
+    ray.setFromCamera(pointer, camera);
+    const { point } = castRayToScene(ray.ray.origin, ray.ray.direction, surfaces, camera.far, true);
     if (!point) return null;
     const previous = lease.pose.point;
     lease.pose.point = point;
@@ -2883,6 +3331,7 @@ export class StageEngine {
     const dir = this.measureDirScratch;
     const mount = this.measureMountScratch;
     const proj = this.measureProjScratch;
+    const camera = this.viewportCamera;
     for (let i = 0; i < this.movingFixtures.length; i++) {
       const fx = this.movingFixtures[i];
       const sign = fx.isFloor ? 1 : -1;
@@ -2896,7 +3345,7 @@ export class StageEngine {
       let screenY: number | null = null;
       let inView = false;
       if (projectToScreen) {
-        proj.copy(origin).project(this.camera);
+        proj.copy(origin).project(camera);
         inView = proj.z >= -1 && proj.z <= 1 && Math.abs(proj.x) <= 1.05 && Math.abs(proj.y) <= 1.05;
         screenX = (proj.x + 1) * 0.5;
         screenY = (1 - proj.y) * 0.5;
@@ -2945,9 +3394,10 @@ export class StageEngine {
     if (!projectHitPoints) return snap;
 
     const proj = this.measureProjScratch;
+    const camera = this.viewportCamera;
     const withScreen = snap.units.map((u) => {
       const target = u.hitPoint ?? u.lensOrigin;
-      proj.set(target.x, target.y, target.z).project(this.camera);
+      proj.set(target.x, target.y, target.z).project(camera);
       const inView = proj.z >= -1 && proj.z <= 1 && Math.abs(proj.x) <= 1.0 && Math.abs(proj.y) <= 1.0;
       return {
         ...u,
@@ -3145,13 +3595,14 @@ export class StageEngine {
 
   private beginManualOrbit() {
     this.onManualOrbit?.();
-    this.previewRig();
+    if (!this.linkedViewportActive) this.previewRig();
     this.fitFohOnResize = false;
     this.cameraLerpActive = false;
     this.orbitAuto = false;
   }
 
   public orbitBy(horizontal: number, vertical: number) {
+    if (this.orthoView) return;
     this.beginManualOrbit();
     this.orbitOffset.subVectors(this.camera.position, this.controls.target);
     this.orbitAngles.setFromVector3(this.orbitOffset);
@@ -3184,6 +3635,8 @@ export class StageEngine {
   }
 
   public setCameraPreset(preset: CameraPreset) {
+    // Demo and document updates must leave the resting Perspective camera untouched during an ortho edit.
+    if (this.orthoView && !this.webXrLease) return;
     this.detailedHumans?.invalidate();
     if (!this.webXrLease && this.controls?.enableDamping) {
       // Clear pending orbit and pan deltas without moving the start of the preset transition.
@@ -3937,6 +4390,8 @@ export class StageEngine {
   public setLayerView(view: LayerView) {
     this.layerView = view;
     this.applyOrganizationView();
+    this.invalidateLinkedGeometry();
+    this.setLinkedSelection(this.linkedSelection);
   }
 
   private applyOrganizationView(rebuilding = false) {
@@ -4022,6 +4477,7 @@ export class StageEngine {
     this.lastRebuildSource = sourceRig;
     this.lastRebuildStage = stage;
     this.lastRebuildCrowd = crowd;
+    this.invalidateLinkedGeometry();
     // Screen-event edits clone the stage; compare the physical layout by value so
     // they do not rebuild the rig, and reuse the resolved rig so identity checks hold.
     const layoutKey = JSON.stringify([stage?.layout ?? null, this.screenLayout ?? null]);
@@ -4045,6 +4501,7 @@ export class StageEngine {
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
       old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) {
       this.applyOrganizationView();
+      this.setLinkedSelection(this.linkedSelection);
       return;
     }
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
@@ -4063,8 +4520,10 @@ export class StageEngine {
     this.crowdLighting?.unbindVenue();
     this.restorePsnProp();
     this.stagePropMeshes.clear();
+    this.disposeLinkedHighlight();
     this.releaseGroup(this.rigGroup);
     this.organizationRoots.clear();
+    this.linkedLegacyRoots.clear();
     this.platformDeck = undefined;
     this.filteredDeckKey = '';
     this.modelCache.beginRebuild();
@@ -4095,6 +4554,7 @@ export class StageEngine {
     const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier);
     venueBuild.group.name = 'Venue';
+    this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
     this.houseColors = venueBuild.practicals.map(material => ({ color: material.color, full: material.color.clone() }));
     this.crowdMesh = venueBuild.crowdMesh;
@@ -4171,11 +4631,13 @@ export class StageEngine {
     // Hanging L-Acoustics Style Curved Line Arrays
     const speakerProfile = rig.audioRig.speakerProfile ?? 'touring';
     if (geometry.hangs) {
+      const linkedHangIds = linkedLayoutIds(geometry.hangs);
       for (const [index, hang] of geometry.hangs.entries()) {
         const array = createAuthoredLineArray(hang, this.mats, speakerProfile);
         array.name = `Speaker hang ${index + 1}`;
         stageGroup.add(array);
         if (hang.id) this.organizationRoots.set(array, 'hang:' + hang.id);
+        else this.linkedLegacyRoots.set(array, 'hang:' + linkedHangIds[index]);
       }
     } else if (rig.audioRig.lineArrays) {
       const hangY = Math.min(this.roofY - 1.65, 11.65);
@@ -4188,6 +4650,7 @@ export class StageEngine {
       }
     }
 
+    const linkedPropIds = linkedLayoutIds(geometry.props);
     geometry.props.forEach((prop, index) => {
       const root = createAuthoredProp(prop, index, rig, this.mats);
       stageGroup.add(root);
@@ -4196,7 +4659,7 @@ export class StageEngine {
           root, position: root.position.clone(), rotation: root.rotation.clone(), quaternion: root.quaternion.clone(),
         });
         this.organizationRoots.set(root, 'prop:' + prop.id);
-      }
+      } else this.linkedLegacyRoots.set(root, 'prop:' + linkedPropIds[index]);
     });
 
     // Front-of-Stage Subwoofer Wall (SB28 twin-18" concert subs)
@@ -4398,6 +4861,15 @@ export class StageEngine {
     let globalLaserIndex = 0;
     let globalStrobeIndex = 0;
 
+    const spans = stage?.layout?.trusses ?? [];
+    const linkedSpanIds = linkedLayoutIds(spans);
+    const legacySpanKeys = new Map<string, string>();
+    let spanPodIndex = stage?.layout?.replace ? 0 : sourceRig.trussPods.length;
+    for (const [index, span] of spans.entries()) {
+      if (span.x === span.endX && span.z === span.endZ) continue;
+      const pod = rig.trussPods[spanPodIndex++];
+      if (!span.id) legacySpanKeys.set(pod.id, 'span:' + linkedSpanIds[index]);
+    }
     rig.trussPods.forEach((pod) => {
       const podGroup = new THREE.Group();
       podGroup.name = pod.name;
@@ -4419,7 +4891,9 @@ export class StageEngine {
       freezeLocalTransforms(built.group);
       podGroup.add(built.group);
       const organizationKey = trussOrganizationKey(pod.id, stage?.layout, sourceRig);
+      const legacySpanKey = legacySpanKeys.get(pod.id);
       this.organizationRoots.set(built.group, organizationKey);
+      if (legacySpanKey) this.linkedLegacyRoots.set(built.group, legacySpanKey);
 
       // Attach CM Lodestar / Kinesys Chain Hoist Motors at every anchor point
       const hoists: { anchorLocal: THREE.Vector3; chainMesh: THREE.Mesh; root: THREE.Group }[] = [];
@@ -4429,6 +4903,7 @@ export class StageEngine {
         hoist.root.position.copy(anchor);
         podGroup.add(hoist.root);
         this.organizationRoots.set(hoist.root, organizationKey);
+        if (legacySpanKey) this.linkedLegacyRoots.set(hoist.root, legacySpanKey);
         hoists.push({ anchorLocal: anchor.clone(), chainMesh: hoist.chainMesh, root: hoist.root });
       }
 
@@ -4639,6 +5114,7 @@ export class StageEngine {
       this.setCameraPreset(this.activeView);
     }
     this.batcher?.rebuild(this.rigGroup);
+    this.setLinkedSelection(this.linkedSelection);
     this.applyNeonLayout(rig);
     this.neonFrame.setPalette(this.currentState.primaryColor, this.currentState.accentColor);
     this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
@@ -4704,6 +5180,7 @@ export class StageEngine {
   private createLedMaterial(surface: LedSurface, useCabinets: boolean): THREE.ShaderMaterial {
     const material = new THREE.ShaderMaterial({
       name: LED_DISPLAY_MATERIAL_NAME,
+      clipping: true,
       defines: this.renderSettings.ledAngularResponse ? { [LED_ANGULAR_DEFINE]: 1 } : {},
       vertexShader: LED_WALL_VERT,
       fragmentShader: LED_WALL_FRAG,
@@ -4871,6 +5348,7 @@ export class StageEngine {
 
     const prismTopology = resolvePrismTopology(hardwareType, catalogId);
     const beamMat = new THREE.ShaderMaterial({
+      clipping: true,
       vertexShader: VOLUMETRIC_BEAM_VERT,
       fragmentShader: VOLUMETRIC_BEAM_FRAG,
       transparent: true,
@@ -5017,6 +5495,7 @@ export class StageEngine {
 
     const { sheet: sheetGeo, cone: coneGeo } = this.laserShape(DEFAULT_LASER_RESOLUTION);
     const sheetMat = new THREE.ShaderMaterial({
+      clipping: true,
       vertexShader: LASER_SHEET_VERT,
       fragmentShader: LASER_SHEET_FRAG,
       transparent: true,
@@ -5047,6 +5526,7 @@ export class StageEngine {
 
     const makeConeMat = (seedOffset: number) =>
       new THREE.ShaderMaterial({
+        clipping: true,
         vertexShader: LASER_CONE_VERT,
         fragmentShader: LASER_CONE_FRAG,
         transparent: true,
@@ -5585,7 +6065,7 @@ export class StageEngine {
       try {
         if (shouldRenderScene) {
           if (renderMode === 'xr') this.renderer.render(this.scene, this.camera);
-          else this.composer.render();
+          else this.renderViewport();
         } else {
           // Three binds the XR layer before this callback. Keep it bound for the clear-only frame.
           this.clearStage(renderMode === 'xr');
@@ -5649,6 +6129,10 @@ export class StageEngine {
   }
 
   private advancePreviewCamera(dt: number, time: number, presetDt: number) {
+    if (!this.webXrLease && this.orthoView) {
+      this.orthoView.controls.update();
+      return;
+    }
     if (!this.webXrLease && this.orbitAuto) {
       // Small rooms orbit inside their walls and under the ceiling.
       const room = this.room;
@@ -5674,10 +6158,16 @@ export class StageEngine {
 
   private isViewportInStandby() {
     // A live feed wakes the viewport and leaves the authored scene visible after it stops.
-    return this.standby && !this.liveWallWokeViewport && !this.psnWokeViewport;
+    return this.standby && !this.liveWallWokeViewport && !this.psnWokeViewport && !this.isLinkedViewportDrawing();
+  }
+
+  private isLinkedViewportDrawing() {
+    return !this.webXrLease && (this.linkedViewportActive || this.linkedFrameAwake ||
+      (!!this.linkedView && this.linkedView.viewMode !== 'perspective') || !!this.sectionPlane);
   }
 
   private updateScene(dt: number, audio: AudioMetrics, audioDt = dt) {
+    this.linkedAudioPlaying = audio.playing;
     if (this.psnPreview?.propId || this.activePsnProp) this.updatePsnProp(dt);
     const spotlight = this.currentPreviewSpotlight();
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
@@ -6845,7 +7335,7 @@ export class StageEngine {
     ap.atmo.co2 = effCo2;
 
     this.refreshMeasureOverlayAndSnapshot(performance.now());
-    return previewMaster > 0;
+    return previewMaster > 0 || this.isLinkedViewportDrawing();
   }
 
   public dispose() {
@@ -6892,7 +7382,12 @@ export class StageEngine {
     }
     this.readPixelsBuf = null;
     this.resizeObserver?.disconnect();
+    for (const ortho of this.orthoViews?.values() ?? []) ortho.controls.dispose();
+    this.orthoViews?.clear();
     this.controls?.dispose();
+    this.disposeLinkedHighlight();
+    this.invalidateLinkedGeometry();
+    this.linkedLegacyRoots?.clear();
     if (this.measureOverlay) {
       this.scene.remove(this.measureOverlay.group);
       this.measureOverlay.dispose();

@@ -3,6 +3,7 @@ import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ShaderChunk } from 'three';
 
 const waitFrames = (page, count = 3) =>
   page.evaluate((n) => new Promise((resolve) => {
@@ -521,8 +522,8 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
     };
   });
 
-  // Verify real WebGL1 context compiles & links VAPOR_VERT_LIT + VAPOR_FRAG_LIT cleanly on the GPU driver
-  const webgl1Compile = await page.evaluate(async () => {
+  // Compile and link the live lit-puff shaders in a real WebGL1 context with the section clip off and on.
+  const webgl1Compile = await page.evaluate((chunks) => {
     const c = document.createElement('canvas');
     c.width = 16;
     c.height = 16;
@@ -533,6 +534,7 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
       uniform mat4 modelViewMatrix;
       uniform mat4 projectionMatrix;
       attribute vec3 position;
+      #include <clipping_planes_pars_vertex>
       attribute vec3 center, shape;
       attribute vec3 broadLight, lobeLight;
       attribute vec4 lobeOffset;
@@ -548,8 +550,8 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
         vec2 quadScale = vec2(aspect, 1.0) * safeDiam;
         vec2 offset = position.xy * quadScale;
         float c = cos(shape.y), s = sin(shape.y);
-        vec4 eye = modelViewMatrix * vec4(center, 1.0);
-        float nearFade = smoothstep(0.35, 2.05, -eye.z);
+        vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
+        float nearFade = smoothstep(0.35, 2.05, -mvPosition.z);
         density = shape.z * nearFade;
         vBroadLight = broadLight;
         vLobeLight = lobeLight;
@@ -557,12 +559,14 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
         vec2 unrot = mat2(c, -s, s, c) * lobeEye;
         vec2 lobeUv = clamp(unrot / quadScale, vec2(-0.65), vec2(0.65));
         vLobeUvAndConc = vec3(lobeUv, max(0.0, lobeOffset.w));
-        eye.xy += mat2(c, s, -s, c) * offset;
-        gl_Position = projectionMatrix * eye;
+        mvPosition.xy += mat2(c, s, -s, c) * offset;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <clipping_planes_vertex>
       }
     `;
     const fragSrc = `
       precision highp float;
+      #include <clipping_planes_pars_fragment>
       uniform sampler2D vapor;
       uniform vec3 tint;
       varying vec2 texUv;
@@ -571,6 +575,7 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
       varying vec3 vLobeLight;
       varying vec3 vLobeUvAndConc;
       void main() {
+        #include <clipping_planes_fragment>
         vec4 cloud = texture2D(vapor, texUv);
         float alpha = density * cloud.a;
         if (alpha < 0.001) discard;
@@ -593,19 +598,31 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
       gl1.compileShader(sh);
       return { sh, ok: Boolean(gl1.getShaderParameter(sh, gl1.COMPILE_STATUS)), log: gl1.getShaderInfoLog(sh) || '' };
     };
-    const vs = compile(gl1.VERTEX_SHADER, vertSrc);
-    const fs = compile(gl1.FRAGMENT_SHADER, fragSrc);
-    const prog = gl1.createProgram();
-    gl1.attachShader(prog, vs.sh);
-    gl1.attachShader(prog, fs.sh);
-    gl1.linkProgram(prog);
-    const linked = Boolean(vs.ok && fs.ok && gl1.getProgramParameter(prog, gl1.LINK_STATUS));
-    const log = `${vs.log}${fs.log}${gl1.getProgramInfoLog(prog) || ''}`;
-    gl1.deleteProgram(prog);
-    gl1.deleteShader(vs.sh);
-    gl1.deleteShader(fs.sh);
+    const expand = (source, planes) => source.replace(/#include <(\w+)>/g, (_, name) => chunks[name])
+      .replaceAll('NUM_CLIPPING_PLANES', String(planes))
+      .replaceAll('UNION_CLIPPING_PLANES', String(planes))
+      .replace(/#pragma unroll_loop_(?:start|end)/g, '');
+    const passes = [0, 1].map(planes => {
+      const vs = compile(gl1.VERTEX_SHADER, expand(vertSrc, planes));
+      const fs = compile(gl1.FRAGMENT_SHADER, expand(fragSrc, planes));
+      const prog = gl1.createProgram();
+      gl1.attachShader(prog, vs.sh);
+      gl1.attachShader(prog, fs.sh);
+      gl1.linkProgram(prog);
+      const linked = Boolean(vs.ok && fs.ok && gl1.getProgramParameter(prog, gl1.LINK_STATUS));
+      const log = `${vs.log}${fs.log}${gl1.getProgramInfoLog(prog) || ''}`;
+      gl1.deleteProgram(prog);
+      gl1.deleteShader(vs.sh);
+      gl1.deleteShader(fs.sh);
+      return { linked, log };
+    });
     gl1.getExtension('WEBGL_lose_context')?.loseContext();
-    return { supported: true, linked, log };
+    return { supported: true, linked: passes.every(pass => pass.linked), log: passes.map(pass => pass.log).join('') };
+  }, {
+    clipping_planes_pars_vertex: ShaderChunk.clipping_planes_pars_vertex,
+    clipping_planes_vertex: ShaderChunk.clipping_planes_vertex,
+    clipping_planes_pars_fragment: ShaderChunk.clipping_planes_pars_fragment,
+    clipping_planes_fragment: ShaderChunk.clipping_planes_fragment,
   });
   expect(webgl1Compile.linked).toBe(true);
   expect(webgl1Compile.log).toBe('');
