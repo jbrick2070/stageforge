@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ScenicBuilder } from './ScenicBuilder';
 import { LedCabinetEditor } from './LedCabinetEditor';
 import { FixtureUnitEditor } from './FixtureUnitEditor';
+import { deferredComponent } from './deferred';
 import { FixtureOpticsEditor } from './FixtureOpticsEditor';
 import { EquipmentPicker } from './EquipmentPicker';
 import { SpeakerHangsEditor } from './SpeakerHangsEditor';
@@ -58,6 +59,8 @@ import {
 } from '../types/show';
 import { FIXTURE_CATALOG, FLOOR_FX_CATALOG, RIG_TEMPLATES } from '../data/presets';
 
+const GraphicalPatchEditor = deferredComponent(() => import('./GraphicalPatchEditor').then(module => module.GraphicalPatchEditor));
+
 interface RigBuilderDrawerProps {
   open: boolean;
   phone: boolean;
@@ -68,11 +71,14 @@ interface RigBuilderDrawerProps {
   shopStock?: ShopStockState;
   onChangeShopStock?: (next: ShopStockState) => void;
   onOpenInventory?: () => void;
-  onOpen?: () => void;
   onClose: () => void;
   onChangeRig: (next: RigConfig, replacing?: boolean, modelChange?: { podId?: string; groupId: string }, gesture?: symbol) => void;
   onChangeStage: (next?: NativeStage) => void;
   onDesignStage: () => void;
+  patchEditorOpen: boolean;
+  onOpenPatchEditor: () => void;
+  onClosePatchEditor: () => void;
+  onApplyPatch: (base: RigConfig, next: RigConfig) => boolean;
   onOpenSavedDesign?: () => void;
   onNotify?: (message: string) => void;
 }
@@ -247,11 +253,14 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   shopStock = DEFAULT_SHOP_STATE,
   onChangeShopStock,
   onOpenInventory,
-  onOpen,
   onClose,
   onChangeRig: applyRigEdit,
   onChangeStage,
   onDesignStage,
+  patchEditorOpen,
+  onOpenPatchEditor,
+  onClosePatchEditor,
+  onApplyPatch,
   onOpenSavedDesign,
   onNotify,
 }) => {
@@ -259,11 +268,12 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   const closeRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    // The patch dialog owns the modal layer even if the builder switches to its phone sheet.
+    if (!dialog || patchEditorOpen) return;
     dialog.showModal();
     closeRef.current?.focus();
     return () => dialog.close();
-  }, [phone, open]);
+  }, [phone, open, patchEditorOpen]);
   const importRef = useRef<HTMLInputElement>(null);
   const importRequest = useRef(0);
   const gesture = useRef<{ input: HTMLInputElement; id: symbol; pointerId?: number } | null>(null);
@@ -289,11 +299,6 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   const [patchError, setPatchError] = useState('');
   const [importError, setImportError] = useState('');
   const [loadAnnouncement, setLoadAnnouncement] = useState('');
-
-  // Keep the stage in standby while the deferred drawer chunk is still loading.
-  useEffect(() => {
-    if (open) onOpen?.();
-  }, [open, onOpen]);
 
   const rigLoads = useMemo(
     () => (open ? evaluateRigLoads(rig, stage) : null),
@@ -623,8 +628,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
 
       <div className="rig-builder-body flex-1 overflow-y-auto p-3 space-y-3.5 text-xs">
         {importError && <p role="alert" className="text-rose-300">{importError}</p>}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button className="transport-btn" onClick={onDesignStage}>Edit stage plan</button>
+          <button className="transport-btn" onClick={onOpenPatchEditor}>Open patch editor</button>
           {onOpenSavedDesign && <button className="transport-btn" onClick={onOpenSavedDesign}>Open saved design</button>}
         </div>
         <ScenicBuilder rig={rig} onChange={onChangeRig} />
@@ -1175,12 +1181,18 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       </div>
     </aside>
   );
-  return phone ? (
-    <dialog ref={dialogRef} className="rig-builder-sheet" aria-label="Rig Builder"
-      onCancel={event => { event.preventDefault(); close(); }}>
-      {panel}
-    </dialog>
-  ) : panel;
+  return (
+    <>
+      {phone ? (
+        <dialog ref={dialogRef} className="rig-builder-sheet" aria-label="Rig Builder"
+          onCancel={event => { event.preventDefault(); close(); }}>
+          {panel}
+        </dialog>
+      ) : panel}
+      {patchEditorOpen && <GraphicalPatchEditor rig={rig} legacyUuids={legacyFixtureUuids}
+        onApply={onApplyPatch} onClose={onClosePatchEditor} />}
+    </>
+  );
 };
 
 const ToggleChip: React.FC<{ label: string; active: boolean; disabled?: boolean; title?: string; onClick: () => void }> = ({
