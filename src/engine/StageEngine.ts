@@ -154,6 +154,20 @@ import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
 import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
+import { demoFixtureGain } from '../data/demoDirector';
+import {
+  computeDemoHeadTarget,
+  createGroupPhaseState,
+  createHeadMotionState,
+  resetGroupPhaseState,
+  stepGroupPhase,
+  stepHeadMotion,
+  stepManualHeadMotion,
+  syncHeadMotionPose,
+  type DemoHeadTarget,
+  type GroupPhaseState,
+  type HeadMotionState,
+} from './headMotion';
 import {
   createAudioModulationFrame,
   createAudioModulationState,
@@ -294,6 +308,7 @@ interface MovingFixtureInstance {
   mountYaw: number;
   currentPan: number;
   currentTilt: number;
+  headMotion: HeadMotionState;
   dmxUniverse: LogicalDmxUniverse;
   dmxStart: number;
   dmxWidth: number;
@@ -775,6 +790,12 @@ export class StageEngine {
   };
   private beamPhaseOffset = 0;
   private washPhaseOffset = 0;
+  private beamPhaseState: GroupPhaseState = createGroupPhaseState();
+  private washPhaseState: GroupPhaseState = createGroupPhaseState();
+  private motorPhaseOffset = 0;
+  private demoHeadTargetScratch: DemoHeadTarget = { pan: 0, tilt: 0 };
+  private lastDemoPrimary = '';
+  private lastDemoAccent = '';
   private ledPhaseOffset = 0;
   private laserSpeedPhaseOffsets: number[] = [];
   private laserRotPhaseOffsets: number[] = [];
@@ -2859,6 +2880,13 @@ export class StageEngine {
     this.previewRig();
     this.manualFadeStart = undefined;
     this.directedStep = initialOpeningStep;
+    resetGroupPhaseState(this.beamPhaseState);
+    resetGroupPhaseState(this.washPhaseState);
+    this.beamPhaseOffset = 0;
+    this.washPhaseOffset = 0;
+    this.motorPhaseOffset = 0;
+    this.lastDemoPrimary = '';
+    this.lastDemoAccent = '';
     this.setShowState(opening);
     // The XR frame clears the layer once Three binds its target for that frame.
     if (!this.webXrLease) this.clearStage();
@@ -2872,6 +2900,10 @@ export class StageEngine {
 
   public setShowState(state: ShowState) {
     if (state.autoDirector && !this.currentState.autoDirector) this.manualFadeStart = undefined;
+    if (!state.autoDirector) {
+      this.lastDemoPrimary = '';
+      this.lastDemoAccent = '';
+    }
     if (state.blackout && !this.currentState.blackout) this.clearPhysicalDmxBuffers();
     this.currentState = state;
     this.neonFrame?.setPalette(state.primaryColor, state.accentColor);
@@ -5302,6 +5334,7 @@ export class StageEngine {
       const { pan, tilt } = this.fixtureFocusAngles(fixture, focus);
       fixture.yoke.rotation.y = fixture.currentPan = reachablePan(pan, fixture.currentPan);
       fixture.head.rotation.x = fixture.currentTilt = tilt;
+      if (fixture.headMotion) syncHeadMotionPose(fixture.headMotion, fixture.currentPan, fixture.currentTilt);
     }
   }
 
@@ -5582,6 +5615,7 @@ export class StageEngine {
       mountYaw: 0,
       currentPan: 0,
       currentTilt: 0,
+      headMotion: createHeadMotionState(0, 0),
       dmxUniverse,
       dmxStart,
       dmxWidth,
@@ -6331,13 +6365,18 @@ export class StageEngine {
     if (this.isViewportInStandby()) return false;
     const demo = this.currentState.autoDirector || this.xrShowLighting ? audio.demo : undefined;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
-    // Render opening fades on the audio clock, between the slower console readouts.
+    // Evaluate demo and XR choreography every frame on the audio clock (no 4 Hz stepping).
     const s = demo && this.xrShowLighting
-      ? this.xrShowLighting(this.currentState, demo)
-      : demo && (demo.beforeDownbeat || demoOpeningStep! < 224)
+      ? this.xrShowLighting(this.currentState, demo, this.signalTower)
+      : demo
         ? applyDemoLighting(this.currentState, demo, this.signalTower)
         : this.currentState;
-    if (this.xrShowLighting && s.led.tourText !== this.lastTourText) this.updateTourTextTexture(s.led.tourText);
+    if (demo && s.led.tourText !== this.lastTourText) this.updateTourTextTexture(s.led.tourText);
+    if (demo && (s.primaryColor !== this.lastDemoPrimary || s.accentColor !== this.lastDemoAccent)) {
+      this.lastDemoPrimary = s.primaryColor;
+      this.lastDemoAccent = s.accentColor;
+      this.neonFrame?.setPalette(s.primaryColor, s.accentColor);
+    }
     const b = this.currentBump;
     const t = this.elapsed;
     if (demo) this.directedStep = demoOpeningStep;
@@ -6468,6 +6507,9 @@ export class StageEngine {
     const previewStrobeGate = !previewLimited && effectiveStrobe > 0.03 ? (rawPreviewFlashOn ? 1.35 : 0.06) : strobeGate;
 
     // 1. Update Kinetic Chain Hoist Motors & Truss Positions
+    const mSpeed = 0.45 + s.motors.speed * 2.2;
+    this.motorPhaseOffset = (this.motorPhaseOffset + dt * mSpeed) % (Math.PI * 2 * 1000);
+    const motorPhase = this.motorPhaseOffset;
     this.trussPods.forEach((pod, idx) => {
       const cfg = pod.config;
       let targetY = cfg.baseY;
@@ -6476,7 +6518,6 @@ export class StageEngine {
 
       if (cfg.motorized) {
         const motorMode = b.motorDrop ? 'drop' : s.motors.mode;
-        const mSpeed = 0.45 + s.motors.speed * 2.2;
         const spanY = cfg.motorMaxY - cfg.motorMinY;
 
         if (motorMode === 'manual') {
@@ -6493,14 +6534,14 @@ export class StageEngine {
           targetTiltZ = (idx % 2 === 0 ? 1 : -1) * 0.16;
         } else if (motorMode === 'v_tilt') {
           targetY = cfg.motorMinY + spanY * (0.45 + (idx % 2) * 0.25);
-          targetTiltZ = cfg.x < -1 ? 0.26 : cfg.x > 1 ? -0.26 : Math.sin(t * mSpeed) * 0.12;
+          targetTiltZ = cfg.x < -1 ? 0.26 : cfg.x > 1 ? -0.26 : Math.sin(motorPhase) * 0.12;
         } else if (motorMode === 'wave') {
-          const w = 0.5 + 0.5 * Math.sin(t * mSpeed + idx * 1.15);
+          const w = 0.5 + 0.5 * Math.sin(motorPhase + idx * 1.15);
           targetY = cfg.motorMinY + spanY * (0.18 + w * 0.72);
-          targetTiltZ = Math.cos(t * mSpeed * 0.8 + idx) * 0.14;
-          targetTiltX = Math.sin(t * mSpeed * 0.6 + idx) * 0.08;
+          targetTiltZ = Math.cos(motorPhase * 0.8 + idx) * 0.14;
+          targetTiltX = Math.sin(motorPhase * 0.6 + idx) * 0.08;
         } else if (motorMode === 'breathe') {
-          const w = 0.5 + 0.5 * Math.sin(t * mSpeed * 0.55);
+          const w = 0.5 + 0.5 * Math.sin(motorPhase * 0.55);
           targetY = cfg.motorMinY + spanY * (0.35 + w * 0.45);
         }
       }
@@ -6524,18 +6565,20 @@ export class StageEngine {
     });
 
     // 2. Update Moving Head Beams & Washes (Articulated Pan/Tilt + Volumetric Shaders)
+    const demoMode = Boolean(demo);
     const opticsLook = (kind: 'beam' | 'wash') => {
       const look = headLook(s, kind);
       const focus = look.focusMarkId ? lookFocusPoint(this.getFocusMarks(), look) : null;
       const gMod = mod.active ? (kind === 'beam' ? mod.beam : mod.wash) : null;
-      const baseMoveSpd = 0.35 + look.movementSpeed * 3.1;
       const effSpeedNorm = gMod?.speedMapped ? gMod.speed : look.movementSpeed;
-      const effMoveSpd = 0.35 + effSpeedNorm * 3.1;
-      if (gMod?.speedMapped) {
-        if (kind === 'beam') this.beamPhaseOffset += dt * (effMoveSpd - baseMoveSpd);
-        else this.washPhaseOffset += dt * (effMoveSpd - baseMoveSpd);
-      }
-      const phaseOffset = kind === 'beam' ? this.beamPhaseOffset : this.washPhaseOffset;
+      const phaseState = kind === 'beam' ? this.beamPhaseState : this.washPhaseState;
+      const movePhase = stepGroupPhase(phaseState, dt, effSpeedNorm, {
+        demoMode,
+        musicClock: audio.musicClock,
+        playing: audio.playing,
+      });
+      if (kind === 'beam') this.beamPhaseOffset = movePhase;
+      else this.washPhaseOffset = movePhase;
       const effZoom = gMod?.zoomMapped ? gMod.zoom : s.beamZoom;
       const colorMix = gMod?.colorMixMapped ? gMod.colorMix : 0;
       const tiltOffset = gMod?.tiltMapped ? gMod.tiltOffset : 0;
@@ -6589,7 +6632,7 @@ export class StageEngine {
       const previewGroupAccent = kind === 'beam' ? previewFlash.beamAccentColor : previewFlash.washAccentColor;
       const previewColorMix = kind === 'beam' ? previewFlash.beamColorMix : previewFlash.washColorMix;
       return {
-        look, focus, moveSpd: baseMoveSpd, phaseOffset, effSpeedNorm, spread: 0.25 + look.movementSpread * 1.15,
+        look, focus, movePhase, effSpeedNorm, spread: 0.25 + look.movementSpread * 1.15,
         effZoom, colorMix, previewColorMix, tiltOffset, gMod, strobeMapped, groupStrobeGate, composedBrightScale, previewGroupStrobeGate, groupDmxStrobe,
         primary: groupPrimary,
         accent: groupAccent,
@@ -6598,20 +6641,22 @@ export class StageEngine {
       };
     };
     const groups = { beam: opticsLook('beam'), wash: opticsLook('wash') };
+    const counterRotateDemo = demoMode &&
+      groups.beam.look.movementMode === 'circle' &&
+      groups.wash.look.movementMode === 'circle';
     this.lastPoolTime = t;
     this.beamPools?.begin();
     let gdtfSpill = 0;
     let gdtfFlux = 0;
     for (const fx of this.movingFixtures) {
       const {
-        look, focus: explicitFocus, moveSpd, phaseOffset, spread, effZoom, colorMix, previewColorMix, tiltOffset,
+        look, focus: explicitFocus, movePhase, effSpeedNorm, spread, effZoom, colorMix, previewColorMix, tiltOffset,
         gMod, groupStrobeGate, composedBrightScale, previewGroupStrobeGate, groupDmxStrobe, primary, accent, previewPrimary, previewAccent,
       } = groups[fx.type];
       const focus = explicitFocus ?? fx.defaultFocus;
       const i = fx.index;
       const count = Math.max(1, this.movingFixtures.length);
       const norm = i / count;
-      const movePhase = t * moveSpd + phaseOffset;
       const gdtf = fx.gdtf?.active ? fx.gdtf : undefined;
 
       let targetPan = 0;
@@ -6629,55 +6674,63 @@ export class StageEngine {
           targetTilt = 0;
         }
       } else {
-      switch (look.movementMode) {
-        case 'manual':
-          targetPan = look.manualPan * 1.45;
-          targetTilt = look.manualTilt * 1.15;
-          break;
-        case 'fan':
-          // Fan each bar symmetrically using its physical mounting position.
-          targetPan = Math.PI * 0.5;
-          targetTilt = -fx.fanPosition * (0.48 + Math.sin(movePhase * 0.55) * 0.24) * spread;
-          break;
-        case 'sweep':
-          targetPan = Math.sin(movePhase + i * 0.22) * 1.1 * spread;
-          targetTilt = 0.42 + Math.cos(movePhase * 0.5) * 0.35 * spread;
-          break;
-        case 'circle': {
-          const counterRotate = this.xrShowLighting && s.movingGroups?.beam?.movementMode === 'circle' &&
-            s.movingGroups?.wash?.movementMode === 'circle';
-          if (counterRotate) {
-            const angle = (fx.type === 'wash' ? -movePhase : movePhase) * 0.2 + i * 0.35;
-            targetPan = Math.atan2(Math.sin(angle), Math.cos(angle));
-            targetTilt = 0.61 + Math.cos(angle) * 0.13 * spread;
-          } else {
+      if (demoMode) {
+        const target = computeDemoHeadTarget(
+          look.movementMode,
+          movePhase,
+          spread,
+          effSpeedNorm,
+          fx.fanPosition,
+          fx.type,
+          counterRotateDemo,
+          look.manualPan,
+          look.manualTilt,
+          this.demoHeadTargetScratch,
+        );
+        targetPan = target.pan;
+        targetTilt = target.tilt;
+      } else {
+        switch (look.movementMode) {
+          case 'manual':
+            targetPan = look.manualPan * 1.45;
+            targetTilt = look.manualTilt * 1.15;
+            break;
+          case 'fan':
+            // Fan each bar symmetrically using its physical mounting position.
+            targetPan = Math.PI * 0.5;
+            targetTilt = -fx.fanPosition * (0.48 + Math.sin(movePhase * 0.55) * 0.24) * spread;
+            break;
+          case 'sweep':
+            targetPan = Math.sin(movePhase + i * 0.22) * 1.1 * spread;
+            targetTilt = 0.42 + Math.cos(movePhase * 0.5) * 0.35 * spread;
+            break;
+          case 'circle':
             targetPan = Math.sin(movePhase + i * 0.35) * 0.95 * spread;
             targetTilt = 0.45 + Math.cos(movePhase + i * 0.35) * 0.48 * spread;
+            break;
+          case 'figure8':
+            targetPan = Math.sin(movePhase + i * 0.25) * 1.15 * spread;
+            targetTilt = 0.4 + Math.sin(movePhase * 2.0 + i * 0.25) * 0.42 * spread;
+            break;
+          case 'flyout': {
+            targetPan = ((i % 2 === 0 ? -1 : 1) * 0.4 + (norm - 0.5)) * spread;
+            const rawFly = (movePhase * 0.55 + (i % 4) * 0.25) % 1.0;
+            targetTilt = 0.1 + (rawFly < 0 ? rawFly + 1.0 : rawFly) * 1.15;
+            break;
           }
-          break;
+          case 'wave':
+            targetPan = (norm - 0.5) * 1.4 * spread;
+            targetTilt = 0.42 + Math.sin(movePhase * 1.4 - norm * 5.2) * 0.58 * spread;
+            break;
+          case 'ballyhoo':
+            targetPan = Math.sin(movePhase * 1.3 + i * 1.7) * 1.35 * spread;
+            targetTilt = 0.35 + Math.cos(movePhase * 1.7 + i * 2.3) * 0.65 * spread;
+            break;
+          case 'crowd_scan':
+            targetPan = Math.sin(movePhase * 0.9 + i * 0.4) * 0.85 * spread;
+            targetTilt = 0.72 + Math.sin(movePhase * 1.8 + i * 0.3) * 0.26 * spread;
+            break;
         }
-        case 'figure8':
-          targetPan = Math.sin(movePhase + i * 0.25) * 1.15 * spread;
-          targetTilt = 0.4 + Math.sin(movePhase * 2.0 + i * 0.25) * 0.42 * spread;
-          break;
-        case 'flyout': {
-          targetPan = ((i % 2 === 0 ? -1 : 1) * 0.4 + (norm - 0.5)) * spread;
-          const rawFly = (movePhase * 0.55 + (i % 4) * 0.25) % 1.0;
-          targetTilt = 0.1 + (rawFly < 0 ? rawFly + 1.0 : rawFly) * 1.15;
-          break;
-        }
-        case 'wave':
-          targetPan = (norm - 0.5) * 1.4 * spread;
-          targetTilt = 0.42 + Math.sin(movePhase * 1.4 - norm * 5.2) * 0.58 * spread;
-          break;
-        case 'ballyhoo':
-          targetPan = Math.sin(movePhase * 1.3 + i * 1.7) * 1.35 * spread;
-          targetTilt = 0.35 + Math.cos(movePhase * 1.7 + i * 2.3) * 0.65 * spread;
-          break;
-        case 'crowd_scan':
-          targetPan = Math.sin(movePhase * 0.9 + i * 0.4) * 0.85 * spread;
-          targetTilt = 0.72 + Math.sin(movePhase * 1.8 + i * 0.3) * 0.26 * spread;
-          break;
       }
 
       // Pan is relative to the audience (+Z), even on a radial or rotated mount.
@@ -6699,11 +6752,26 @@ export class StageEngine {
         targetTilt = THREE.MathUtils.clamp(targetTilt + tiltOffset, -TILT_LIMIT, TILT_LIMIT);
       }
 
-      const moveFraction = Math.min(1, dt * 8);
-      if (!Number.isFinite(fx.currentPan)) fx.currentPan = 0;
-      if (!Number.isFinite(fx.currentTilt)) fx.currentTilt = 0;
-      if (Number.isFinite(targetPan)) fx.currentPan = THREE.MathUtils.lerp(fx.currentPan, reachablePan(targetPan, fx.currentPan), moveFraction);
-      if (Number.isFinite(targetTilt)) fx.currentTilt = THREE.MathUtils.lerp(fx.currentTilt, targetTilt, moveFraction);
+      const firstPair = fx.openingStep === DEMO_BLACKOUT_STEPS;
+      const groupGain = demo && !firstPair ? demoFade(demoOpeningStep!, fx.openingStep, fx.openingStep + 12) : 1;
+      const negSpaceGain = demo ? demoFixtureGain(demo, fx) : 1;
+      let baseInt = gMod?.dimmerMapped
+        ? gMod.dimmer
+        : (fx.type === 'beam' ? s.beamIntensity : s.washIntensity);
+      let previewBaseInt = fx.type === 'beam' ? previewFlash.beamIntensity : previewFlash.washIntensity;
+      if (demo && firstPair && fx.type === 'wash' && demoOpeningStep! < 128) {
+        baseInt = THREE.MathUtils.lerp(s.beamIntensity, baseInt, demoFade(demoOpeningStep!, 96, 128));
+        previewBaseInt = THREE.MathUtils.lerp(previewFlash.beamIntensity, previewBaseInt, demoFade(demoOpeningStep!, 96, 128));
+      }
+
+      if (demoMode) {
+        const currentlyDark = blackoutActive || darkOpening || (groupGain * negSpaceGain * baseInt <= 0.01);
+        stepHeadMotion(fx.headMotion, targetPan, targetTilt, dt, { currentlyDark });
+      } else {
+        stepManualHeadMotion(fx.headMotion, targetPan, targetTilt, dt);
+      }
+      fx.currentPan = fx.headMotion.pan;
+      fx.currentTilt = fx.headMotion.tilt;
       if (gdtf) {
         const read = gdtf.readout;
         if (read.activeMask & GdtfAttributeMask.Pan) fx.yoke.rotation.y = THREE.MathUtils.degToRad(read.panDeg);
@@ -6743,20 +6811,16 @@ export class StageEngine {
         previewTempCol.lerp(previewAccent, previewColorMix);
       }
 
-      const firstPair = fx.openingStep === DEMO_BLACKOUT_STEPS;
-      const groupGain = demo && !firstPair ? demoFade(demoOpeningStep!, fx.openingStep, fx.openingStep + 12) : 1;
-      let baseInt = gMod?.dimmerMapped
-        ? gMod.dimmer
-        : (fx.type === 'beam' ? s.beamIntensity : s.washIntensity);
-      let previewBaseInt = fx.type === 'beam' ? previewFlash.beamIntensity : previewFlash.washIntensity;
-      if (demo && firstPair && fx.type === 'wash' && demoOpeningStep! < 128) {
-        baseInt = THREE.MathUtils.lerp(s.beamIntensity, baseInt, demoFade(demoOpeningStep!, 96, 128));
-        previewBaseInt = THREE.MathUtils.lerp(previewFlash.beamIntensity, previewBaseInt, demoFade(demoOpeningStep!, 96, 128));
-      }
-      // Release each lantern from its last rendered level, including fixtures still out.
-      if (demo) fx.directedDimmer = groupGain * baseInt;
-      const dimmer = manualMix < 1 ? THREE.MathUtils.lerp(fx.directedDimmer, baseInt, manualMix) : baseInt;
-      const previewDimmer = manualMix < 1 ? THREE.MathUtils.lerp(fx.directedDimmer, previewBaseInt, manualMix) : previewBaseInt;
+      // Release each lantern from its last rendered level, including fixtures dimmed by negative space or MIB.
+      const mibGain = demoMode ? fx.headMotion.mibGain : 1;
+      const fixtureGain = demo ? groupGain * negSpaceGain * mibGain : 1;
+      if (demo) fx.directedDimmer = fixtureGain * baseInt;
+      const dimmer = demo
+        ? fx.directedDimmer
+        : (manualMix < 1 ? THREE.MathUtils.lerp(fx.directedDimmer, baseInt, manualMix) : baseInt);
+      const previewDimmer = demo
+        ? fixtureGain * previewBaseInt
+        : (manualMix < 1 ? THREE.MathUtils.lerp(fx.directedDimmer, previewBaseInt, manualMix) : previewBaseInt);
       if (!gdtf) this.atmosphereLook.addFixture(tempCol.r, tempCol.g, tempCol.b, dimmer, master);
       const finalInt = Math.min(1.6, dimmer * master * groupStrobeGate * (1.0 + audioBoost * 0.48)) * composedBrightScale;
       const previewLevel = applyPreviewDimmerCurve(previewDimmer * previewMaster, fx.squareLawPreviewDimmer);

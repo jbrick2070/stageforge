@@ -163,29 +163,54 @@ test('Signal Tower has six loaded motors, four types of truss and a conflict-fre
   assert.deepEqual(parseShowFile(JSON.stringify(saved)).stage, stage);
 });
 
-test('the recorded opening is unchanged and the first drop adds a governed strobe and cryo accent', () => {
+test('V1 real-LD Signal Tower choreography enforces zero strobe, drop-only lasers, canopy arcs and full laser safety', () => {
+  // Opening blackout & reveal stay clean, dark, and laser-free across bars 0..15.
   for (let bar = 0; bar < 16; bar += 0.25) {
-    const { laser, ...unchanged } = look(bar);
-    const { laser: previousLaser, ...previous } = applyDemoLighting(INITIAL_SHOW_STATE, position(bar));
-    assert.deepEqual(unchanged, previous);
-    assert.equal(laser.enabled, previousLaser.enabled);
-    assert.equal(laser.intensity, previousLaser.intensity);
+    const pos = position(bar);
+    const st = look(bar);
+    const generic = applyDemoLighting(INITIAL_SHOW_STATE, pos);
+    assert.equal(st.beamIntensity, generic.beamIntensity);
+    assert.equal(st.washIntensity, generic.washIntensity);
+    assert.equal(st.laser.enabled, false, `bar ${bar} must keep lasers off before drop`);
+    assert.equal(st.strobeRate, 0, `bar ${bar} must keep strobe off`);
   }
   assert.equal(look(16).motors.mode, 'v_tilt');
   assert.equal(look(16).atmo.co2Active, true);
   assert.equal(look(17).atmo.co2Active, false);
-  assert.ok(look(18).strobeRate > 0);
+  assert.equal(look(18).strobeRate, 0);
   assert.equal(look(20).led.visualMode, 'tour_text');
   assert.equal(look(24).motors.mode, 'wave');
-  assert.equal(look(40).goboPrism, true);
-  assert.equal(look(40).movingGroups.beam.movementMode, 'circle');
-  assert.equal(look(40).movingGroups.wash.movementMode, 'sweep');
-  assert.equal(look(72).motors.mode, 'drop');
+  // Groove (Broadcast Grid, bars 32..63): lasers off, calm breathe motors, held fan -> slow counter-rotating circle.
+  assert.equal(look(36).laser.enabled, false);
+  assert.equal(look(36).movingGroups.beam.movementMode, 'fan');
+  assert.equal(look(36).motors.mode, 'breathe');
+  assert.equal(look(50).goboPrism, true);
+  assert.equal(look(50).movingGroups.beam.movementMode, 'circle');
+  assert.equal(look(50).movingGroups.wash.movementMode, 'circle');
+  // Main drop (bar 72): lasers on, no flyout/wave/ballyhoo, zero strobe.
+  assert.equal(look(72).laser.enabled, true);
+  assert.equal(look(72).motors.mode, 'v_tilt');
+  assert.equal(look(72).movingGroups.beam.movementMode, 'sweep');
+  // Breakdown lowers Signal Tower canopy; rebuild smoothly raises it.
   assert.equal(look(108).motors.podTargets['pod-halo'].height, 0);
   assert.ok(look(124).motors.podTargets['pod-halo'].height > 0.65);
+
+  const palettes = new Set();
   for (let bar = 0; bar < timeline.totalBars; bar += 0.25) {
-    assert.equal(look(bar).laser.audienceScan, false);
+    const pos = position(bar);
+    const st = look(bar);
+    assert.equal(st.strobeRate, 0, `bar ${bar}: strobe must be 0`);
+    assert.equal(st.laser.strobe, 0, `bar ${bar}: laser strobe must be 0`);
+    assert.equal(st.laser.audienceScan, false, `bar ${bar}: audienceScan must be false`);
+    assert.ok(st.blinderLevel >= 0 && st.blinderLevel <= 0.55, `bar ${bar}: blinder cap`);
+    assert.ok(!['flyout', 'ballyhoo', 'wave', 'crowd_scan'].includes(st.movementMode), `bar ${bar}: forbidden mode ${st.movementMode}`);
+    if (pos.sectionId !== 'drop' && pos.sectionId !== 'finale') {
+      assert.equal(st.laser.enabled, false, `bar ${bar}: lasers only in drops & finale`);
+    }
+    palettes.add(`${st.primaryColor}|${st.accentColor}`);
   }
+  assert.ok(palettes.size <= 3, `expected <= 3 disciplined palettes, got ${palettes.size}`);
+
   const lowTrim = { ...rig, trussPods: rig.trussPods.map(pod => ({ ...pod, baseY: pod.motorMinY })) };
   const check = (laser, label) => {
     for (const checkedRig of [rig, lowTrim]) {

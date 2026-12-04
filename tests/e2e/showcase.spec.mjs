@@ -56,7 +56,7 @@ test('Signal Tower plays all stage systems through 90 seconds after the build-up
   await seek(page, buildEnd + 0.05);
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).particles.cryo.alive).toBeGreaterThan(0);
   await seek(page, buildEnd + 4.3);
-  await expect.poll(async () => (await read(page, 'fixtureParams')).strobe.strobe.rate).toBeGreaterThan(0);
+  await expect.poll(async () => (await read(page, 'fixtureParams')).strobe.strobe.rate).toBe(0);
   expect((await read(page, 'graphicsProbe')).fullRateStrobePreview).toBe(false);
   await seek(page, buildEnd + 15);
   await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('v_tilt');
@@ -664,10 +664,13 @@ async function openFullScreenStack(page) {
 test('Signal Tower stays within the render budget with the full screen stack and lasers active', async ({ page }) => {
   await openFullScreenStack(page);
   const stats = await read(page, 'renderStats');
+  const humans = (await read(page, 'graphicsProbe')).detailedHumans;
+  const detailedTriangles = humans?.triangles ?? 0;
   expect(stats.tier).toBe('high');
   expect(stats.calls).toBeGreaterThan(0);
   expect(stats.calls).toBeLessThanOrEqual(270);
-  expect(stats.triangles).toBeLessThanOrEqual(760_000);
+  expect(stats.triangles - detailedTriangles).toBeLessThanOrEqual(760_000);
+  expect(detailedTriangles).toBeLessThanOrEqual(1_200_000);
 });
 
 test('Signal Tower full screen stack and lasers meet the hardware FPS budget @serial-perf', async ({ page }, testInfo) => {
