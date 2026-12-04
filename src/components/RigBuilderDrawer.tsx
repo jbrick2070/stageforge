@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ScenicBuilder } from './ScenicBuilder';
 import { LedCabinetEditor } from './LedCabinetEditor';
 import { FixtureUnitEditor } from './FixtureUnitEditor';
+import { GraphicalPatchEditor } from './GraphicalPatchEditor';
 import { FixtureOpticsEditor } from './FixtureOpticsEditor';
 import { EquipmentPicker } from './EquipmentPicker';
 import { SpeakerHangsEditor } from './SpeakerHangsEditor';
@@ -73,6 +74,10 @@ interface RigBuilderDrawerProps {
   onChangeRig: (next: RigConfig, replacing?: boolean, modelChange?: { podId?: string; groupId: string }, gesture?: symbol) => void;
   onChangeStage: (next?: NativeStage) => void;
   onDesignStage: () => void;
+  patchEditorOpen: boolean;
+  onOpenPatchEditor: () => void;
+  onClosePatchEditor: () => void;
+  onApplyPatch: (base: RigConfig, next: RigConfig) => boolean;
   onOpenSavedDesign?: () => void;
   onNotify?: (message: string) => void;
 }
@@ -252,6 +257,10 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   onChangeRig: applyRigEdit,
   onChangeStage,
   onDesignStage,
+  patchEditorOpen,
+  onOpenPatchEditor,
+  onClosePatchEditor,
+  onApplyPatch,
   onOpenSavedDesign,
   onNotify,
 }) => {
@@ -623,8 +632,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
 
       <div className="rig-builder-body flex-1 overflow-y-auto p-3 space-y-3.5 text-xs">
         {importError && <p role="alert" className="text-rose-300">{importError}</p>}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button className="transport-btn" onClick={onDesignStage}>Edit stage plan</button>
+          <button className="transport-btn" onClick={onOpenPatchEditor}>Open patch editor</button>
           {onOpenSavedDesign && <button className="transport-btn" onClick={onOpenSavedDesign}>Open saved design</button>}
         </div>
         <ScenicBuilder rig={rig} onChange={onChangeRig} />
@@ -1173,6 +1183,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
           </div>
         </div>
       </div>
+      {patchEditorOpen && <GraphicalPatchEditor rig={rig} legacyUuids={legacyFixtureUuids}
+        onApply={onApplyPatch} onClose={onClosePatchEditor} />}
     </aside>
   );
   return phone ? (

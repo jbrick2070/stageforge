@@ -840,7 +840,9 @@ export const App: React.FC = () => {
     engine?.setCameraPreset(camera);
   };
   activeCameraRef.current = activeCamera;
-  const [rigDrawerOpen, setRigDrawerOpen] = useState(false);
+  const [rigDrawer, setRigDrawer] = useState<'closed' | 'rig' | 'patch'>('closed');
+  const rigDrawerOpen = rigDrawer !== 'closed';
+  const patchEditorOpen = rigDrawer === 'patch';
   const [rigSheetStatus, setRigSheetStatus] = useState<HTMLDivElement | null>(null);
   const [dmxDrawerOpen, setDmxDrawerOpen] = useState(false);
   const [dmxInputView, setDmxInputView] = useState(false);
@@ -4014,7 +4016,7 @@ export const App: React.FC = () => {
       assets.current = new Map();
       mediaUrls.current = new Set();
       // Close every editor drawer/modal and clear momentary bumps.
-      setRigDrawerOpen(false);
+      setRigDrawer('closed');
       setDmxDrawerOpen(false);
       setShowControlOpen(false);
       setCostModalOpen(false);
@@ -4550,7 +4552,7 @@ export const App: React.FC = () => {
   const apcSessionEpoch = sessionEpochRef.current;
   const apcLookEpoch = apcDocumentEpoch.current;
   // Dialogs that can change the show pause the desk. Read-only Help and Cinema mode keep kill authority live.
-  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
+  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen || patchEditorOpen;
   const apcScope = (epoch: number) => epoch === apcEpoch.current && apcLookEpoch === apcDocumentEpoch.current &&
     apcSessionEpoch === sessionEpochRef.current &&
     apcOpenRef.current && capabilitiesRef.current.edit && capabilitiesRef.current.controllers && !viewerModeRef.current &&
@@ -4874,7 +4876,7 @@ export const App: React.FC = () => {
   useEffect(() => { apcRearm.current(); }, [activeCueId, showControl.clockMode, timeline.mode]);
 
   const controller = useShowGamepad({
-    enabled: capabilities.controllers && !costModalOpen && !helpOpen && !designerRig && !filesOpen && !pendingMvr && !viewingMvrReport && !cueEditor && timeline.mode !== 'playing',
+    enabled: capabilities.controllers && !apcModalRef.current && !helpOpen && timeline.mode !== 'playing',
     command: action => {
       if (!capabilitiesRef.current.controllers) return;
       switch (action) {
@@ -5440,7 +5442,9 @@ export const App: React.FC = () => {
   const helpApcAvailable = capabilities.controllers && apcRig.recognized;
   const helpDraftBlockingReason = designerRig
     ? 'Close Stage Designer before jumping to another tool.'
-    : cueEditor
+    : patchEditorOpen
+      ? 'Close the Graphical Patch Editor before jumping to another tool.'
+      : cueEditor
       ? 'Close Cue List Editor before jumping to another tool.'
       : pendingMvr
         ? 'Finish or cancel the pending MVR import before switching tools.'
@@ -5583,7 +5587,7 @@ export const App: React.FC = () => {
       const narrow = liveState.phone || window.matchMedia('(max-width: 779px)').matches;
       const clearPhoneCompetitors = (keep?: 'rig' | 'dmx' | 'showControl' | 'apc') => {
         if (outputActiveNow || !narrow) return;
-        if (keep !== 'rig') setRigDrawerOpen(false);
+        if (keep !== 'rig') setRigDrawer('closed');
         if (keep !== 'dmx') setDmxDrawerOpen(false);
         if (keep !== 'showControl') setShowControlOpen(false);
         if (keep !== 'apc' && liveState.apcPanel) {
@@ -5630,7 +5634,7 @@ export const App: React.FC = () => {
           return { ok: true };
         case 'rigBuilder':
           clearPhoneCompetitors('rig');
-          setRigDrawerOpen(true);
+          setRigDrawer('rig');
           return { ok: true };
         case 'showFiles':
         case 'importMvr':
@@ -5716,7 +5720,7 @@ export const App: React.FC = () => {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
         }
-        if (rigSheetStatus) setRigDrawerOpen(false);
+        if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
         setPreflightOpen(true);
         setPreflightFocusRequest((n) => n + 1);
@@ -5731,7 +5735,7 @@ export const App: React.FC = () => {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
         }
-        if (rigSheetStatus) setRigDrawerOpen(false);
+        if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
         setDmxDrawerOpen(true);
         setDmxFocusRequest((n) => n + 1);
@@ -5891,19 +5895,19 @@ export const App: React.FC = () => {
             setDmxDrawerOpen(false);
             setShowControlOpen(false);
           }
-          setRigDrawerOpen((v) => !v);
+          setRigDrawer(current => current === 'closed' ? 'rig' : 'closed');
         }}
         onToggleDmxDrawer={() => {
           setShowControlOpen(false);
           if (phone || window.matchMedia('(max-width: 779px)').matches) {
-            setRigDrawerOpen(false);
+            setRigDrawer('closed');
           }
           setDmxDrawerOpen((v) => !v);
         }}
         onToggleShowControl={() => {
           setDmxDrawerOpen(false);
           if (phone || window.matchMedia('(max-width: 779px)').matches) {
-            setRigDrawerOpen(false);
+            setRigDrawer('closed');
           }
           setShowControlOpen((v) => !v);
         }}
@@ -6143,7 +6147,7 @@ export const App: React.FC = () => {
 
       {/* Slide-Over Rig Builder */}
       {!cinemaMode && rigDrawerOpen && (
-        <ErrorBoundary label="Rig Builder" onReset={() => setRigDrawerOpen(false)} {...recoveryExports}>
+        <ErrorBoundary label="Rig Builder" onReset={() => setRigDrawer('closed')} {...recoveryExports}>
           <RigBuilderDrawer
             open={rigDrawerOpen}
             phone={phone}
@@ -6154,22 +6158,30 @@ export const App: React.FC = () => {
             shopStock={shopStock}
             onChangeShopStock={updateShopStock}
             onOpenInventory={() => {
-              if (phone) setRigDrawerOpen(false);
+              if (phone) setRigDrawer('closed');
               setCostModalOpen(true);
             }}
             onOpen={previewRig}
-            onClose={() => setRigDrawerOpen(false)}
+            onClose={() => setRigDrawer('closed')}
             onDesignStage={() => {
-              if (phone) setRigDrawerOpen(false);
+              if (phone) setRigDrawer('closed');
               setDesignerRig(rig);
             }}
             onOpenSavedDesign={savedDesign.status === 'ready' ? () => {
-              if (phone) setRigDrawerOpen(false);
+              if (phone) setRigDrawer('closed');
               const draft = savedDesign.record.current;
               setDesignerSavedDraft(draft);
               setDesignerRig(draft.rig);
             } : undefined}
             onNotify={showToast}
+            patchEditorOpen={patchEditorOpen}
+            onOpenPatchEditor={() => setRigDrawer('patch')}
+            onClosePatchEditor={() => setRigDrawer('rig')}
+            onApplyPatch={(base, next) => {
+              if (!capabilitiesRef.current.edit || rigRef.current !== base) return false;
+              applyDocumentEdit('Fixture patch changed', () => applyRig(next));
+              return true;
+            }}
             onChangeRig={(next, replacing, modelChange, gesture) => {
               if (!capabilitiesRef.current.edit) return;
               const current = rigRef.current;

@@ -1,6 +1,6 @@
 import type { LogicalDmxUniverse } from './dmxUniverses';
 import type { FixtureUnitOverride, FloorFxUnit, MountedFixtureGroup, RigConfig, TrussPodConfig } from '../types/show';
-import { buildDmxPatch, FIXTURE_UUID_PATTERN, fixtureScope, fixtureUnitOverride, FLOOR_FIXTURE_SCOPE, type DmxPatch, type FixturePatchUnit, type FixtureScope } from './dmxPatch';
+import { buildDmxPatch, fixtureOverrideId, fixtureScope, fixtureUnitOverride, FLOOR_FIXTURE_SCOPE, type DmxPatch, type FixturePatchUnit, type FixtureScope } from './dmxPatch';
 import { getTrussProfile, trussMountY } from './rigCatalog';
 import { MAX_RIG_COORDINATE, podLocalPoint, podWorldPoint, stageSurfaceHeight } from './stageDesign';
 import { trussMounts } from './trussMounts';
@@ -173,9 +173,7 @@ export function editFixtureUnit(rig: RigConfig, unit: FixturePlacement, changes:
   const previous = fixtureUnitOverride(unit.group, unit.index);
   const oldPatch = buildDmxPatch(rig);
   const claimedIds = new Set(oldPatch.units.map(record => record.unitId));
-  const legacy = legacyUuid?.toUpperCase();
-  const unitId = previous?.unitId ?? (legacy && FIXTURE_UUID_PATTERN.test(legacy) && !claimedIds.has(legacy)
-    ? legacy : crypto.randomUUID());
+  const unitId = fixtureOverrideId(previous?.unitId, claimedIds, legacyUuid);
   const override = { ...previous, ...changes, index: unit.index, unitId };
   const replace = <T extends FixturePlacement['group']>(group: T): T => group !== unit.group ? group : {
     ...group,
