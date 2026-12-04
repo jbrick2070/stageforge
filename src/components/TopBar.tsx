@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Layers, Mic, Monitor, Music2, Pause,
+  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Layers, Mic, Monitor, Music2, Pause,
   Play, Radio, Redo2, RotateCcw, Undo2, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen,
 } from 'lucide-react';
 import { AudioMetrics, CameraPreset, MusicRef } from '../types/show';
@@ -91,6 +91,8 @@ interface TopBarProps {
   onToggleCinemaMode: () => void;
   onToggleMeasure?: () => void;
   onOpenPreflight?: () => void;
+  helpOpen?: boolean;
+  onToggleHelp?: () => void;
   displaySettings?: DisplaySettingsPopoverProps;
 }
 
@@ -115,7 +117,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
-  onToggleDmxDrawer, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, displaySettings,
+  onToggleDmxDrawer, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, displaySettings,
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
@@ -172,6 +174,18 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button onClick={onToggleCinemaMode} className="transport-btn" title="Show desk (H)">
           <Eye /> Show desk
         </button>
+        {onToggleHelp && (
+          <button
+            type="button"
+            className="transport-btn help-btn"
+            aria-label="Help and tutorial"
+            aria-expanded={helpOpen}
+            title="Help & illustrated tutorial"
+            onClick={onToggleHelp}
+          >
+            <CircleHelp /><span className="help-label">Help</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -375,6 +389,18 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button className="transport-btn" aria-label="Show control" aria-expanded={showControlOpen} title={`Show control · ${clockMode}`} onClick={onToggleShowControl}><Clock /><span>Sync</span></button>
         {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
         <button className="transport-btn" aria-label="Cinema mode" title="Cinema mode (H)" onClick={onToggleCinemaMode}><EyeOff /></button>
+        {onToggleHelp && (
+          <button
+            type="button"
+            className="transport-btn help-btn"
+            aria-label="Help and tutorial"
+            aria-expanded={helpOpen}
+            title="Help & illustrated tutorial"
+            onClick={onToggleHelp}
+          >
+            <CircleHelp />
+          </button>
+        )}
       </nav>
     </header>
   );

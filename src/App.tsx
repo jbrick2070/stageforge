@@ -163,6 +163,7 @@ const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitor
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
+const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
 import { createLiveStore } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
@@ -843,6 +844,7 @@ export const App: React.FC = () => {
   const [showControlOpen, setShowControlOpen] = useState(false);
   const [costModalOpen, setCostModalOpen] = useState(false);
   const [costModalRetry, setCostModalRetry] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [measureOptions, setMeasureOptions] = useState<MeasureOverlayOptions>(DEFAULT_MEASURE_OVERLAY_OPTIONS);
   const measureOptionsRef = useRef(measureOptions);
   measureOptionsRef.current = measureOptions;
@@ -3999,6 +4001,7 @@ export const App: React.FC = () => {
       setDmxDrawerOpen(false);
       setShowControlOpen(false);
       setCostModalOpen(false);
+      setHelpOpen(false);
       setPreflightOpen(false);
       setMeasureOptions(DEFAULT_MEASURE_OVERLAY_OPTIONS);
       setFilesOpen(false);
@@ -4526,7 +4529,7 @@ export const App: React.FC = () => {
   const apcRig = useMemo(() => resolveApcRig(resolveStudioGeometry(rig, studioStage?.layout).rig), [rig, studioStage?.layout]);
   const apcSessionEpoch = sessionEpochRef.current;
   const apcLookEpoch = apcDocumentEpoch.current;
-  // Dialogs that can change the show pause the desk. Cinema mode does not: it is how a show is watched while it is played.
+  // Dialogs that can change the show pause the desk. Read-only Help and Cinema mode keep kill authority live.
   apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
   const apcScope = (epoch: number) => epoch === apcEpoch.current && apcLookEpoch === apcDocumentEpoch.current &&
     apcSessionEpoch === sessionEpochRef.current &&
@@ -4851,7 +4854,7 @@ export const App: React.FC = () => {
   useEffect(() => { apcRearm.current(); }, [activeCueId, showControl.clockMode, timeline.mode]);
 
   const controller = useShowGamepad({
-    enabled: capabilities.controllers && !costModalOpen && !designerRig && !filesOpen && !pendingMvr && !viewingMvrReport && !cueEditor && timeline.mode !== 'playing',
+    enabled: capabilities.controllers && !costModalOpen && !helpOpen && !designerRig && !filesOpen && !pendingMvr && !viewingMvrReport && !cueEditor && timeline.mode !== 'playing',
     command: action => {
       if (!capabilitiesRef.current.controllers) return;
       switch (action) {
@@ -4908,8 +4911,8 @@ export const App: React.FC = () => {
 
   const demoOpeningBlack = showState.autoDirector && audioDiscrete.openingBlack;
   useEffect(() => {
-    if (!viewerMode && (cinemaMode || designerRig || costModalOpen)) clearAllBumps();
-  }, [cinemaMode, designerRig, costModalOpen, viewerMode, clearAllBumps]);
+    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen)) clearAllBumps();
+  }, [cinemaMode, designerRig, costModalOpen, helpOpen, viewerMode, clearAllBumps]);
   // Every cue the take fires; the console draws them all as scrubber markers.
   const takeCues = useMemo(() => (timeline.timeline?.events ?? [])
     .filter((e): e is TimelineEvent & { cueId: string } => typeof e.cueId === 'string')
@@ -5611,6 +5614,8 @@ export const App: React.FC = () => {
         onToggleCinemaMode={() => setCinemaMode((v) => !v)}
         onToggleMeasure={toggleMeasureOverlay}
         onOpenPreflight={() => setPreflightOpen(true)}
+        helpOpen={helpOpen}
+        onToggleHelp={() => setHelpOpen((v) => !v)}
         displaySettings={{
           settings: renderSettings,
           detailedHumanDisplay,
@@ -6014,6 +6019,15 @@ export const App: React.FC = () => {
               onNotify={showToast}
             />
           </Suspense>
+        </ErrorBoundary>
+      )}
+      {helpOpen && (
+        <ErrorBoundary
+          label="Help and tutorial"
+          onReset={() => setHelpOpen(false)}
+          {...recoveryExports}
+        >
+          <HelpTutorialModal onClose={() => setHelpOpen(false)} />
         </ErrorBoundary>
       )}
 

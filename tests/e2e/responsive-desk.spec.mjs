@@ -20,6 +20,7 @@ function deskControls(page) {
     button(header, 'Show control'),
     button(header, 'Display and safety settings'),
     button(header, 'Cinema mode'),
+    button(header, 'Help and tutorial'),
   ];
 }
 

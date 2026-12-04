@@ -268,6 +268,7 @@ for (const viewport of sizes) {
 
 
 async function expectGaps(groups, axis = 'columnGap') {
+  await expect(groups.first()).toBeVisible();
   const gaps = await groups.evaluateAll((nodes, property) =>
     nodes.map(node => Number.parseFloat(getComputedStyle(node)[property])), axis);
   expect(gaps.length).toBeGreaterThan(0);
