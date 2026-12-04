@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+const layersToggle = scope => scope.locator('summary').filter({ hasText: /^Layers$/ });
 
 function deskControls(page) {
   const header = page.locator('header.stage-transport');
@@ -9,6 +10,7 @@ function deskControls(page) {
     header.locator('.play-btn'),
     button(header, 'Design stage'),
     button(header, 'Show files'),
+    layersToggle(header),
     button(header, 'Audio settings'),
     button(header, 'Auto-LD'),
     header.getByRole('combobox', { name: 'Camera view', exact: true }),
@@ -86,6 +88,14 @@ test('desk tools stay visible, focusable and reachable on laptops and phones', a
   }
   for (const [width, height] of [[1280, 800], [1366, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
+    const layers = layersToggle(page.locator('header.stage-transport'));
+    await layers.press('Enter');
+    const layerPanel = page.getByRole('region', { name: 'Stage layers', exact: true });
+    await assertContained(layerPanel, width, height);
+    await expect(layerPanel.getByLabel('Display colors', { exact: true })).toBeVisible();
+    await layers.press('Enter');
+    await expect(layerPanel).toBeHidden();
+
     const audio = button(page, 'Audio settings');
     await audio.press('Enter');
     await assertContained(page.getByRole('region', { name: 'Audio settings', exact: true }), width, height);

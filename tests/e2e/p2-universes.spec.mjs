@@ -150,8 +150,8 @@ test('P2 applies Stage Designer edits from a v15 show and a saved design without
   const checkExport = async screenLabel => {
     await button(page, 'Show files').press('Enter');
     const exported = await exportOpenShow(page);
-    // Opening Stage Designer assigns IDs to the legacy layout, which requires v19.
-    expect(exported.version).toBe(19);
+    // A screen-label edit leaves legacy layout objects untouched and keeps the minimum writer version.
+    expect(exported.version).toBe(15);
     expect(exported.rig.name).toBe(show.rig.name);
     expect(assignments(exported.rig)).toEqual(patch);
     expect(exported.stage.walls.find(wall => wall.id === 'side-led')?.label).toBe(screenLabel);
@@ -162,9 +162,7 @@ test('P2 applies Stage Designer edits from a v15 show and a saved design without
   await button(page, 'Design stage').click();
   await applyScreenLabel('Stage right', 'Deck relay');
   const layout = await checkExport('Deck relay');
-  const ids = [...layout.trusses, ...layout.hangs, ...layout.props].map(item => item.id);
-  for (const id of ids) expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
-  expect(new Set(ids).size).toBe(4);
+  expect(layout).toEqual(show.stage.layout);
   const saved = await savedRaw(page);
   expect(JSON.parse(saved).current.stage.walls.find(wall => wall.id === 'side-led')?.label).toBe('Deck relay');
 

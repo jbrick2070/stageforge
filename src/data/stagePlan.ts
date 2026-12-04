@@ -156,8 +156,8 @@ export function setLayoutReplace(rig: RigConfig, stage: NativeStage | undefined,
   return withLayout(rig, stage, layout => ({ ...layout, replace: replace || undefined }));
 }
 
-export function setHangs(rig: RigConfig, stage: NativeStage | undefined, hangs: SpeakerHang[] | undefined): NativeStage {
-  return setAuthoredHangs(rig, stage, hangs) ?? ensureNativeStage(rig);
+export function setHangs(rig: RigConfig, stage: NativeStage | undefined, hangs: SpeakerHang[] | undefined, identify = true): NativeStage {
+  return setAuthoredHangs(rig, stage, hangs, undefined, identify) ?? ensureNativeStage(rig);
 }
 
 export function newHang(rig: RigConfig, at: PlanPoint): SpeakerHang {
@@ -166,21 +166,21 @@ export function newHang(rig: RigConfig, at: PlanPoint): SpeakerHang {
   return { x: coord(at.x), y, z: coord(at.z), yaw: 0, tilt: 0, count, splay: 4 };
 }
 
-export function setLayoutTrusses(rig: RigConfig, stage: NativeStage | undefined, trusses: LayoutTruss[]): NativeStage {
+export function setLayoutTrusses(rig: RigConfig, stage: NativeStage | undefined, trusses: LayoutTruss[], identify = true): NativeStage {
   return withLayout(rig, stage, layout => ({
     ...layout,
     trusses: trusses.slice(0, MAX_LAYOUT_ITEMS).map(t => ({
-      id: t.id ?? crypto.randomUUID().toUpperCase(),
+      id: t.id ?? (identify ? crypto.randomUUID().toUpperCase() : undefined),
       x: coord(t.x), z: coord(t.z), endX: coord(t.endX), endZ: coord(t.endZ), height: dimension(t.height),
     })),
   }));
 }
 
-export function setLayoutProps(rig: RigConfig, stage: NativeStage | undefined, props: LayoutProp[]): NativeStage {
+export function setLayoutProps(rig: RigConfig, stage: NativeStage | undefined, props: LayoutProp[], identify = true): NativeStage {
   return withLayout(rig, stage, layout => ({
     ...layout,
     props: props.slice(0, MAX_LAYOUT_ITEMS).map(p => ({
-      id: p.id ?? crypto.randomUUID().toUpperCase(),
+      id: p.id ?? (identify ? crypto.randomUUID().toUpperCase() : undefined),
       x: coord(p.x), z: coord(p.z), type: p.type === 'scenic' ? 'scenic' : 'inflatable', height: dimension(p.height),
     })),
   }));
@@ -212,7 +212,7 @@ export function convertLayoutTruss(rig: RigConfig, stage: NativeStage | undefine
     baseY: span.height, motorized: false, motorMinY: span.height, motorMaxY: span.height, fixtures: [],
   };
   const trusses = stage!.layout!.trusses!.filter((_, i) => i !== index);
-  const nextStage = setLayoutTrusses(rig, stage, trusses);
+  const nextStage = setLayoutTrusses(rig, stage, trusses, false);
   if (organization && spanKey) nextStage.organization = {
     ...organization,
     members: organization.members.map(member => member.object === spanKey ? { ...member, object: 'truss:' + id } : member),
@@ -229,7 +229,7 @@ export interface PlanItem { kind: PlanItemKind; id: string; node?: number }
  * Hangs: node 0 aims the array. Layout trusses: nodes 0/1 move the start/end.
  */
 export function moveStageItem(
-  rig: RigConfig, stage: NativeStage | undefined, item: PlanItem, from: PlanPoint, at: PlanPoint, angleStep = 0,
+  rig: RigConfig, stage: NativeStage | undefined, item: PlanItem, from: PlanPoint, at: PlanPoint, angleStep = 0, identify = true,
 ): NativeStage | undefined {
   const dx = at.x - from.x, dz = at.z - from.z;
   if (item.kind === 'wall') {
@@ -256,7 +256,7 @@ export function moveStageItem(
     const moved = item.node === 0
       ? { ...hang, yaw: yawToward(hang, at, angleStep) }
       : { ...hang, x: hang.x + dx, z: hang.z + dz };
-    return setHangs(rig, stage, hangs.map((h, i) => (i === index ? moved : h)));
+    return setHangs(rig, stage, hangs.map((h, i) => (i === index ? moved : h)), identify);
   }
   if (item.kind === 'span') {
     const trusses = stage?.layout?.trusses ?? [];
@@ -266,12 +266,12 @@ export function moveStageItem(
       : item.node === 1 ? { ...span, endX: at.x, endZ: at.z }
       : { ...span, x: span.x + dx, z: span.z + dz, endX: span.endX + dx, endZ: span.endZ + dz };
     if (spanLength(moved) < MIN_LAYOUT_SPAN) return stage;
-    return setLayoutTrusses(rig, stage, trusses.map((t, i) => (i === index ? moved : t)));
+    return setLayoutTrusses(rig, stage, trusses.map((t, i) => (i === index ? moved : t)), identify);
   }
   const props = stage?.layout?.props ?? [];
   const prop = props[index];
   if (!prop) return stage;
-  return setLayoutProps(rig, stage, props.map((p, i) => (i === index ? { ...p, x: p.x + dx, z: p.z + dz } : p)));
+  return setLayoutProps(rig, stage, props.map((p, i) => (i === index ? { ...p, x: p.x + dx, z: p.z + dz } : p)), identify);
 }
 
 /** Remove a stage overlay item. Removing a wall also drops its screen events; main-led only resets. */
@@ -282,9 +282,9 @@ export function removeStageItem(rig: RigConfig, stage: NativeStage | undefined, 
     return upsertStageWall(rig, stage, { id: 'main-led', ...(label ? { label } : {}) });
   }
   const index = Number(item.id);
-  if (item.kind === 'hang') return setHangs(rig, stage, effectiveHangs(rig, stage).hangs.filter((_, i) => i !== index));
-  if (item.kind === 'span') return setLayoutTrusses(rig, stage, (stage?.layout?.trusses ?? []).filter((_, i) => i !== index));
-  return setLayoutProps(rig, stage, (stage?.layout?.props ?? []).filter((_, i) => i !== index));
+  if (item.kind === 'hang') return setHangs(rig, stage, effectiveHangs(rig, stage).hangs.filter((_, i) => i !== index), false);
+  if (item.kind === 'span') return setLayoutTrusses(rig, stage, (stage?.layout?.trusses ?? []).filter((_, i) => i !== index), false);
+  return setLayoutProps(rig, stage, (stage?.layout?.props ?? []).filter((_, i) => i !== index), false);
 }
 
 /**

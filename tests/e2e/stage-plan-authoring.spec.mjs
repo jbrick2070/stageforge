@@ -382,17 +382,42 @@ test('native layout IDs survive reopening and every recreated object gets a fres
   const before = await save();
   expect(before.version).toBe(3);
   await apply(await openDesigner(page));
+  const untouched = await save();
+  expect(untouched.version).toBe(3);
+  expect(untouched.stage.layout).toEqual(before.stage.layout);
+
+  let designer = await openDesigner(page);
+  const edit = async (option, label, value) => {
+    await designer.getByLabel('Plan objects').selectOption(option);
+    const input = field(designer, label);
+    await input.fill(value);
+    await input.press('Enter');
+  };
+  await edit('h:1', 'Tilt', '12');
+  await apply(designer);
+  const hangOnly = await save();
+  expect(hangOnly.stage.layout.hangs[1].id).toMatch(/^[0-9A-F-]{36}$/);
+  expect(hangOnly.stage.layout.hangs[0]).toEqual(before.stage.layout.hangs[0]);
+  expect(hangOnly.stage.layout.trusses).toEqual(before.stage.layout.trusses);
+  expect(hangOnly.stage.layout.props).toEqual(before.stage.layout.props);
+
+  designer = await openDesigner(page);
+  await edit('s:0', 'Truss height', '7');
+  await edit('h:0', 'Tilt', '15');
+  await edit('o:0', 'Prop height', '3');
+  await apply(designer);
   const original = await save();
   expect(original.version).toBe(19);
   const { trusses, hangs, props } = original.stage.layout;
   const ids = [...trusses, ...hangs, ...props].map(item => item.id);
   expect(new Set(ids).size).toBe(4);
+  expect(hangs[1].id).toBe(hangOnly.stage.layout.hangs[1].id);
   for (const id of ids) expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
 
   await showFiles.click();
   await upload(original);
   await expect(files).toBeHidden();
-  const designer = await openDesigner(page);
+  designer = await openDesigner(page);
   const objects = designer.getByLabel('Plan objects');
   for (const [option, label] of [['s:0', 'Delete layout truss'], ['h:0', 'Remove hang'], ['o:0', 'Delete prop']]) {
     await objects.selectOption(option);
