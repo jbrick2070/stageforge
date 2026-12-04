@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScenicBuilder } from './ScenicBuilder';
 import { LedCabinetEditor } from './LedCabinetEditor';
+import { organizationView, type LayerView } from '../data/stageOrganization';
 import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { GraphicalPatchEditor } from './GraphicalPatchEditor';
 import { FixtureOpticsEditor } from './FixtureOpticsEditor';
@@ -65,6 +66,7 @@ interface RigBuilderDrawerProps {
   phoneStatusRef: React.Ref<HTMLDivElement>;
   rig: RigConfig;
   stage?: NativeStage;
+  layerView: LayerView;
   legacyFixtureUuids?: Readonly<Record<string, string>>;
   shopStock?: ShopStockState;
   onChangeShopStock?: (next: ShopStockState) => void;
@@ -80,7 +82,7 @@ interface RigBuilderDrawerProps {
   onStopOutput?: () => void;
   onOpenPatchEditor: () => void;
   onClosePatchEditor: () => void;
-  onApplyPatch: (base: RigConfig, next: RigConfig) => boolean;
+  onApplyPatch: (base: RigConfig, next: RigConfig) => string | undefined;
   onOpenSavedDesign?: () => void;
   onNotify?: (message: string) => void;
 }
@@ -251,6 +253,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   phoneStatusRef,
   rig,
   stage,
+  layerView,
   legacyFixtureUuids,
   shopStock = DEFAULT_SHOP_STATE,
   onChangeShopStock,
@@ -337,6 +340,13 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
 
   const patch = useMemo(() => buildDmxPatch(rig), [rig]);
   const fixtureUnits = useMemo(() => stage?.layout?.replace ? [] : placeFixtures(rig, patch), [rig, patch, stage?.layout?.replace]);
+  const editableFixtureUnits = useMemo(() => {
+    const { hidden, locked } = organizationView(stage?.organization, layerView);
+    return fixtureUnits.filter(unit => {
+      const key = 'fixture:' + unit.unitId;
+      return !hidden.has(key) && !locked.has(key);
+    });
+  }, [fixtureUnits, stage?.organization, layerView]);
   const patchByGroup = useMemo(() => new Map(patch.rows.map(row => [row.groupKey, row.units])), [patch]);
   if (!open) return null;
   const profileId = rig.audioRig.speakerProfile ?? 'touring';
@@ -1054,7 +1064,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                       </div>
                     )}
                     <FixtureUnitEditor rig={rig} legacyFixtureUuids={legacyFixtureUuids}
-                      units={fixtureUnits.filter(unit => unit.podId === pod.id && unit.group === fg)} onChange={onChangeRig} />
+                      units={editableFixtureUnits.filter(unit => unit.podId === pod.id && unit.group === fg)} onChange={onChangeRig} />
                     {(fg.type === 'beam' || fg.type === 'wash') && <FixtureOpticsEditor kind={fg.type} catalogId={fg.catalogId} settings={fg.optics}
                       onChange={optics => updatePod(pod.id, { fixtures: pod.fixtures.map(item => item.id === fg.id ? { ...item, optics } : item) })}/>}
                     </React.Fragment>
@@ -1181,7 +1191,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                 </div>
               )}
               <FixtureUnitEditor rig={rig} legacyFixtureUuids={legacyFixtureUuids}
-                units={fixtureUnits.filter(unit => unit.floor && unit.group === fx)} onChange={onChangeRig} />
+                units={editableFixtureUnits.filter(unit => unit.floor && unit.group === fx)} onChange={onChangeRig} />
               {fx.type === 'floor_beam' && <FixtureOpticsEditor kind="beam" catalogId={fx.catalogId} settings={fx.optics}
                 onChange={optics => onChangeRig({ ...rig, floorFx: rig.floorFx.map(item => item.id === fx.id ? { ...item, optics } : item) })}/>}
               </React.Fragment>
@@ -1201,6 +1211,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
         </dialog>
       ) : panel}
       {patchEditorOpen && <GraphicalPatchEditor rig={rig} legacyUuids={legacyFixtureUuids}
+        organization={stage?.organization} layerView={layerView}
         outputLive={outputLive} outputArmed={outputArmed} onStopOutput={onStopOutput}
         onApply={onApplyPatch} onClose={onClosePatchEditor} />}
     </>

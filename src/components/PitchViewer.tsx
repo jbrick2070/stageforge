@@ -71,6 +71,7 @@ export interface PitchViewerProps {
   onOpenShow: (file: File) => Promise<void>;
   onRelinkMedia: (files: File[]) => string;
   onError: (msg: string) => void;
+  layerMenu?: React.ReactNode;
   onExitViewer: () => void;
   displaySettings?: DisplaySettingsPopoverProps;
 }
@@ -109,6 +110,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
   onOpenShow,
   onRelinkMedia,
   onError,
+  layerMenu,
   onExitViewer,
   displaySettings,
 }) => {
@@ -295,6 +297,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
             </select>
             <ChevronDown />
           </label>
+          {layerMenu}
           {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
           <button
             type="button"

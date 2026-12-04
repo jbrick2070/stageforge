@@ -165,7 +165,7 @@ export function pruneNativeStage(stage?: NativeStage): NativeStage | undefined {
     !!layout.trusses?.length ||
     !!layout.props?.length
   );
-  if (!hasSecondaryWalls && !hasCustomMain && !stage.screenEvents.length && !hasLayout) return undefined;
+  if (!hasSecondaryWalls && !hasCustomMain && !stage.screenEvents.length && !hasLayout && !stage.organization) return undefined;
   return stage;
 }
 

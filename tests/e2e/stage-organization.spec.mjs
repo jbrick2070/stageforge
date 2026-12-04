@@ -1,0 +1,257 @@
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
+
+test.describe.configure({ mode: 'parallel' });
+
+const source = JSON.parse(await readFile(
+  new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8',
+));
+source.look = { ...source.look, blackout: false, beamIntensity: 0.65, masterDimmer: 0.8, audioReactive: false };
+const uuid = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/;
+const nameWithId = (kind, name, id) => `SF_${kind}_${name}_${id}`;
+
+async function filesDialog(page) {
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  return page.getByRole('dialog', { name: 'Show files' });
+}
+
+async function openJson(page, json, viewer = false) {
+  const files = await filesDialog(page);
+  await files.getByLabel(viewer ? 'Open show in viewer' : 'Open show file').setInputFiles({
+    name: 'layers.stageforge.show.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(json)),
+  });
+  return files;
+}
+
+async function downloadText(page, dialog, name) {
+  const pending = page.waitForEvent('download');
+  await dialog.getByRole('button', { name }).click();
+  return readFile(await (await pending).path(), 'utf8');
+}
+
+async function openDesigner(page) {
+  await page.getByRole('button', { name: 'Design stage', exact: true }).first().click();
+  return page.getByRole('dialog', { name: 'Stage designer' });
+}
+
+const state = page => page.evaluate(() => window.stageforgeProbe.authoredDocument());
+const view = page => page.evaluate(() => window.stageforgeProbe.layerVisibility());
+const viewMenu = page => page.locator('summary').filter({ hasText: /^Layers$/ });
+const undo = page => page.getByRole('button', { name: 'Undo document edit', exact: true });
+const redo = page => page.getByRole('button', { name: 'Redo document edit', exact: true });
+
+async function preflight(page) {
+  await page.getByRole('button', { name: /^Pre-flight status:/ }).click();
+  await page.getByTestId('preflight-run-check').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.preflightReport().checked)).toBe(true);
+  const report = await page.evaluate(() => window.stageforgeProbe.preflightReport());
+  await page.getByRole('button', { name: 'Close pre-flight check' }).click();
+  return report;
+}
+
+test('authors durable layer and class IDs, restores history and reopens with the same local view in the desk and Viewer', async ({ page }) => {
+  await page.goto('/?probe');
+  await expect(await openJson(page, source)).toBeHidden();
+  const designer = await openDesigner(page);
+  await designer.getByText('Layers and classes', { exact: true }).click();
+  for (let i = 0; i < 2; i++) {
+    await designer.getByLabel('Layer name', { exact: true }).fill('Tour rig');
+    await designer.getByRole('button', { name: 'Add layer', exact: true }).click();
+    await designer.getByLabel('Class name', { exact: true }).fill('Front');
+    await designer.getByRole('button', { name: 'Add class', exact: true }).click();
+  }
+  const definitions = designer.getByLabel('Manage layer or class', { exact: true });
+  const firstLayerId = await definitions.locator('optgroup[label="Layers"] option').first().getAttribute('value');
+  await definitions.selectOption(firstLayerId);
+  await designer.getByLabel('Display name', { exact: true }).fill('Travel rig');
+  await designer.getByRole('button', { name: 'Rename', exact: true }).click();
+  await expect(definitions).toHaveValue(firstLayerId);
+  await designer.getByLabel('Display name', { exact: true }).fill('Tour rig');
+  await designer.getByRole('button', { name: 'Rename', exact: true }).click();
+
+  const objects = designer.getByLabel('Organization object', { exact: true });
+  const fixture = objects.locator('option').filter({ hasText: 'Rogue R1 BeamWash #1' });
+  await objects.selectOption(await fixture.getAttribute('value'));
+  await designer.getByLabel('Primary layer', { exact: true }).selectOption({ label: 'Tour rig (1)' });
+  await designer.getByRole('checkbox', { name: 'Assign class 1: Front' }).check();
+  await objects.selectOption('wall:side-led');
+  await designer.getByLabel('Primary layer', { exact: true }).selectOption({ label: 'Tour rig (2)' });
+  await designer.getByRole('checkbox', { name: 'Assign class 2: Front' }).check();
+
+  await designer.getByLabel('Plan objects', { exact: true }).selectOption('w:side-led');
+  const screen = designer.locator('.sd-object[data-item="wall"][data-id="side-led"]');
+  await expect(screen).toHaveClass(/sd-selected/);
+  await designer.getByText('Local layer visibility and locks', { exact: true }).click();
+  const lock = designer.getByRole('checkbox', { name: 'Lock layer 2: Tour rig' });
+  await lock.check();
+  await expect(screen).toBeVisible();
+  await expect(screen).not.toHaveClass(/sd-selected/);
+  await expect(designer.getByLabel('Plan objects', { exact: true }).locator('option[value="w:side-led"]')).toBeDisabled();
+  const hide = designer.getByRole('checkbox', { name: 'Hide layer 2: Tour rig' });
+  await hide.check();
+  await expect(screen).toBeHidden();
+  await designer.getByLabel('Display name', { exact: true }).fill('');
+  await designer.getByRole('button', { name: 'Apply design' }).click();
+  await expect(designer).toBeHidden();
+
+  const organization = (await state(page)).stage.organization;
+  expect(organization.layers.map(layer => layer.name)).toEqual(['Tour rig', 'Tour rig']);
+  expect(organization.layers[0].id).toBe(firstLayerId);
+  expect(organization.classes.map(entry => entry.name)).toEqual(['Front', 'Front']);
+  const ids = [...organization.layers, ...organization.classes].map(entry => entry.id);
+  expect(new Set(ids).size).toBe(4);
+  for (const id of ids) expect(id).toMatch(uuid);
+  expect(organization.members[0].object.slice('fixture:'.length)).toMatch(uuid);
+  await expect.poll(async () => (await view(page))['wall:side-led']).toBe(false);
+
+  await undo(page).click();
+  await expect.poll(async () => (await state(page)).stage.organization).toBeUndefined();
+  await expect.poll(async () => (await view(page))['wall:side-led']).toBe(true);
+  await redo(page).click();
+  await expect.poll(async () => (await state(page)).stage.organization).toEqual(organization);
+  await expect.poll(async () => (await view(page))['wall:side-led']).toBe(false);
+
+  let files = await filesDialog(page);
+  const saved = JSON.parse(await downloadText(page, files, 'Save show JSON'));
+  expect(saved.version).toBe(20);
+  expect(saved.stage.organization).toEqual(organization);
+  expect(JSON.stringify(saved.stage.organization)).not.toMatch(/"hidden"|"locked"/);
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  await page.reload();
+  await expect(await openJson(page, saved)).toBeHidden();
+  await expect(undo(page)).toBeDisabled();
+  await expect.poll(async () => (await view(page))['wall:side-led']).toBe(false);
+  await viewMenu(page).click();
+  await expect(page.getByRole('checkbox', { name: 'Lock layer 2: Tour rig' })).toBeChecked();
+  const persistedView = () => page.evaluate(() => localStorage.getItem('stageforge.layer-view.v1'));
+  const deskView = await persistedView();
+
+  await openJson(page, saved, true);
+  await expect(page.getByRole('button', { name: 'Exit viewer' })).toBeVisible();
+  await expect.poll(async () => (await state(page)).stage.organization).toEqual(organization);
+  await expect.poll(async () => (await view(page))['wall:side-led']).toBe(false);
+  await expect(page.getByRole('button', { name: 'Design stage', exact: true })).toHaveCount(0);
+  await viewMenu(page).click();
+  await expect(page.getByRole('checkbox', { name: 'Lock layer 2: Tour rig' })).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'Hide layer 2: Tour rig' }).uncheck();
+  await expect.poll(async () => (await view(page))['wall:side-led']).toBe(true);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+  expect(await persistedView()).toBe(deskView);
+  await page.getByRole('button', { name: 'Exit viewer' }).click();
+  await expect.poll(async () => (await view(page))['wall:side-led']).toBe(false);
+  expect(await persistedView()).toBe(deskView);
+});
+
+test('hidden fixture remains in DMX, preflight, loads and full exchange and invalid organization leaves the desk intact', async ({ page }) => {
+  const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const show = structuredClone(source);
+  show.version = 20;
+  show.$schema = show.$schema.replace('v3', 'v20');
+  show.rig.trussPods[0].fixtures[0].unitOverrides = [{ index: 0, unitId: id(1) }];
+  const fixture = 'fixture:' + id(1);
+  show.stage.organization = {
+    layers: [{ id: id(2), name: 'Rig' }, { id: id(3), name: 'Rig' }],
+    classes: [{ id: id(4), name: 'Front' }, { id: id(5), name: 'Front' }],
+    members: [{ object: fixture, layerId: id(2), classIds: [id(4)] },
+      { object: 'wall:side-led', layerId: id(3), classIds: [id(5)] }],
+  };
+  await page.goto('/?probe');
+  await expect(await openJson(page, show)).toBeHidden();
+  await expect.poll(async () => (await view(page))[fixture]).toBe(true);
+  const before = await preflight(page);
+  expect(before.rows.some(row => row.kind === 'rigging')).toBe(true);
+  expect(before.rows.some(row => row.kind === 'power')).toBe(true);
+  let files = await filesDialog(page);
+  const reports = await downloadText(page, files, /Rigging & power report/);
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+
+  const dimmer = () => page.evaluate(() => window.stageforgeProbe.dmxSnapshot().u1[2]);
+  await expect.poll(dimmer).toBeGreaterThan(0);
+  const beforeDimmer = await dimmer();
+  await viewMenu(page).click();
+  await page.getByRole('checkbox', { name: 'Lock class 1: Front' }).check();
+  await expect.poll(async () => (await view(page))[fixture]).toBe(true);
+  await page.getByRole('checkbox', { name: 'Hide class 1: Front' }).check();
+  await expect.poll(async () => (await view(page))[fixture]).toBe(false);
+  await expect.poll(dimmer).toBe(beforeDimmer);
+  await viewMenu(page).click();
+  const after = await preflight(page);
+  expect(after.rows).toEqual(before.rows);
+  expect(after.configRevision).toBe(before.configRevision);
+  files = await filesDialog(page);
+  expect(await downloadText(page, files, /Rigging & power report/)).toBe(reports);
+  const dxf = await downloadText(page, files, /CAD plan/);
+  for (const layer of show.stage.organization.layers) expect(dxf).toContain(nameWithId('LAYER', 'Rig', layer.id));
+  for (const entry of show.stage.organization.classes) expect(dxf).toContain(nameWithId('CLASS', 'Front', entry.id));
+  const transfer = page.waitForEvent('download');
+  await files.getByRole('button', { name: /Rig for consoles and visualizers/ }).click();
+  const archive = unzipSync(new Uint8Array(await readFile(await (await transfer).path())));
+  const xml = strFromU8(archive['GeneralSceneDescription.xml']);
+  for (const layer of show.stage.organization.layers) expect(xml).toContain(nameWithId('LAYER', 'Rig', layer.id));
+  expect(xml).toContain(`uuid="${id(1)}"`);
+  const native = JSON.parse(strFromU8(archive['StageForge_show.json']));
+  expect(native.stage.organization).toEqual(show.stage.organization);
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+
+  const intact = await state(page);
+  const invalid = structuredClone(show);
+  invalid.stage.organization.members[0].layerId = id(9);
+  files = await openJson(page, invalid);
+  await expect(page.getByText(/stage.organization contains a missing or repeated layer/)).toBeVisible();
+  await expect(files).toBeVisible();
+  expect(await state(page)).toEqual(intact);
+  await expect.poll(async () => (await view(page))[fixture]).toBe(false);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('hidden main wall and strobe bars stop contributing to crowd lighting', async ({ page }) => {
+  const layer = '00000000-0000-4000-8000-000000000010';
+  const bar = '00000000-0000-4000-8000-000000000011';
+  const show = structuredClone(source);
+  show.version = 20;
+  show.$schema = show.$schema.replace('v3', 'v20');
+  show.rig.trussPods[0].fixtures.push({
+    id: 'crowd-strobe', type: 'strobe', modelName: 'Strobe bar', count: 1,
+    dmxUniverse: 1, dmxStartChannel: 401, dmxChannels: 2, unitOverrides: [{ index: 0, unitId: bar }],
+  });
+  show.stage.organization = {
+    layers: [{ id: layer, name: 'Crowd sources' }], classes: [],
+    members: [{ object: 'wall:main-led', layerId: layer }, { object: 'fixture:' + bar, layerId: layer }],
+  };
+  await page.goto('/?probe');
+  await expect(await openJson(page, show)).toBeHidden();
+  await page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    probe.setRenderSettings({ bloom: 'off', crowdLighting: true, detailedHumans: false });
+    probe.patchShowState({ autoDirector: false, blackout: false, strobeRate: 0.92, led: { enabled: true, brightness: 0.5 } });
+    probe.setPreviewFramesPaused(true);
+  });
+  const samplePulse = () => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    let maxStrobe = 0;
+    let dmxPulse = false;
+    let hasLedWalls;
+    // A 40 ms step is close to one oscillator cycle at this rate and can miss every flash.
+    for (let frame = 0; frame < 48; frame++) {
+      probe.stepAndReadLuminance(25);
+      const sources = probe.crowdLightSources();
+      hasLedWalls = sources.hasLedWalls;
+      maxStrobe = Math.max(maxStrobe, sources.strobeBarBright);
+      dmxPulse ||= probe.dmxSnapshot().u1[400] > 0;
+      if (maxStrobe > 0 && dmxPulse) break;
+    }
+    return { maxStrobe, hasLedWalls, dmxPulse, dmxLive: probe.dmxLive() };
+  });
+  const before = await samplePulse();
+  expect(before.hasLedWalls).toBe(true);
+  expect(before.maxStrobe).toBeGreaterThan(0);
+  expect(before.dmxPulse).toBe(true);
+  expect(before.dmxLive).toBe(false);
+  await viewMenu(page).click();
+  await page.getByRole('checkbox', { name: 'Hide layer 1: Crowd sources' }).check();
+  await expect.poll(async () => (await view(page))['fixture:' + bar]).toBe(false);
+  expect(await samplePulse()).toEqual({ hasLedWalls: false, maxStrobe: 0, dmxPulse: true, dmxLive: false });
+});

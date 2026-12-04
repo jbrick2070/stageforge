@@ -59,6 +59,11 @@ import {
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, readSavedDesign, SAVED_DESIGN_KEY, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
+import { LayerViewportMenu } from './components/StageLayers';
+import {
+  changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
+  type LayerViewAction,
+} from './data/stageOrganization';
 import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { resolveCrowdLayout, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
@@ -638,6 +643,26 @@ export const App: React.FC = () => {
   }));
   const [historyMedia] = useState(() => new HistoryAssets<File>(file => file.size));
   const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
+  const [deskLayerView, setDeskLayerView] = useState(readLayerView);
+  const [viewerLayerView, setViewerLayerView] = useState<typeof deskLayerView>();
+  const layerView = viewerMode ? viewerLayerView ?? deskLayerView : deskLayerView;
+  const currentLayerView = useRef(layerView);
+  currentLayerView.current = layerView;
+  const setLocalLayerView: LayerViewAction = (id, flag, value) => {
+    const next = changeLayerView(currentLayerView.current, id, flag, value);
+    currentLayerView.current = next;
+    if (viewerModeRef.current) {
+      setViewerLayerView(next);
+      return;
+    }
+    setDeskLayerView(next);
+    try { localStorage.setItem(LAYER_VIEW_KEY, JSON.stringify(next)); } catch { /* The current session still works. */ }
+  };
+  const checkLayerEdit = (nextRig: RigConfig, nextStage: NativeStage | undefined) => {
+    if (!protectedOrganizationObjectChanged(rigRef.current, nativeStage.current, nextRig, nextStage, currentLayerView.current)) return true;
+    showToast('Show and unlock the affected objects before editing them.');
+    return false;
+  };
   const [studioStage, setStudioStage] = useState(nativeStage.current);
   const [studioCrowd, setStudioCrowd] = useState<CrowdLayout | undefined>(initialDesign?.crowd);
   const setStageDirect = (stage?: NativeStage) => {
@@ -2550,12 +2575,15 @@ export const App: React.FC = () => {
     engine.setBumpState(liveBumpRef.current);
     if (isWebXrPageInterlocked()) engine.setWebXrPhysicalOutputInterlock(true);
     // Apply initial safety & overlay bindings immediately after engine construction (effects above run before mount).
+    engine.setLayerView(currentLayerView.current);
     engine.setInhibitedLasers(effectiveInhibitedLasersRef.current);
     engine.setMeasureOverlay(measureOptionsRef.current);
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
       beamAxes: () => engine.beamAxes(),
+      layerVisibility: () => engine.layerVisibilityForTest(),
+      crowdLightSources: () => engine.crowdLightSourcesForTest(),
       motorizedPodHeights: () => engine.motorizedPodHeightsForTest(),
       beamFrusta: () => engine.beamFrustaForTest(),
       beamPrisms: () => engine.beamPrismsForTest(),
@@ -2775,6 +2803,7 @@ export const App: React.FC = () => {
     engineRef.current?.rebuildRig(rig, studioStage, studioCrowd);
     wallClock.refresh();
   }, [rig, studioStage, studioCrowd, wallClock.refresh]);
+  useEffect(() => { engineRef.current?.setLayerView(layerView); }, [layerView]);
   useEffect(() => { wallClock.refresh(); }, [linkedVersion, wallClock.refresh]);
 
   // Global keyboard live show hotkeys (when not typing in a text box)
@@ -3773,7 +3802,11 @@ export const App: React.FC = () => {
       localDesignMode.current = mode;
     } else {
       if (next.schemaVersion !== 1 && !isPristinePreset(next)) next = { ...next, schemaVersion: 1 };
-      if (mode !== 'transient') queueDesign(next, saveNow, mode === 'replace');
+      if (mode !== 'transient') {
+        const stage = pruneOrganization(next, nativeStage.current);
+        if (stage !== nativeStage.current) setStageDirect(stage);
+        queueDesign(next, saveNow, mode === 'replace');
+      }
     }
     rigRef.current = next;
     setRig(next);
@@ -4103,6 +4136,7 @@ export const App: React.FC = () => {
     engineRef.current?.setOperatorBlackout(operatorBlackoutRef.current);
     viewerModeRef.current = false;
     capabilitiesRef.current = EDITOR_CAPABILITIES;
+    setViewerLayerView(undefined);
     setViewerMode(false);
 
     const snap = deskSnapshotRef.current;
@@ -5833,6 +5867,7 @@ export const App: React.FC = () => {
           activeCueId={activeCueId}
           follow={follow}
           stage={studioStage}
+          layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} readOnly />}
           mainScreen={media.screen}
           missingMedia={missing}
           take={{
@@ -5919,6 +5954,7 @@ export const App: React.FC = () => {
         onStartDemo={startDemo}
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
+        layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} />}
         onDesignStage={() => setDesignerRig(rig)}
         onShowFiles={() => { setShowFilesFocusAction(undefined); setFilesOpen(true); }}
         onUploadAudio={handleUploadAudio}
@@ -6195,6 +6231,7 @@ export const App: React.FC = () => {
       {!cinemaMode && rigDrawerOpen && (
         <ErrorBoundary label="Rig Builder" onReset={() => setRigDrawer('closed')} {...recoveryExports}>
           <RigBuilderDrawer
+            layerView={layerView}
             open={rigDrawerOpen}
             phone={phone}
             phoneStatusRef={setRigSheetStatus}
@@ -6227,13 +6264,17 @@ export const App: React.FC = () => {
             onOpenPatchEditor={() => setRigDrawer('patch')}
             onClosePatchEditor={() => setRigDrawer('rig')}
             onApplyPatch={(base, next) => {
-              if (!capabilitiesRef.current.edit || rigRef.current !== base) return false;
+              if (!capabilitiesRef.current.edit) return 'The current show is read-only.';
+              if (rigRef.current !== base) return 'The active rig changed. Reopen the patch editor to continue.';
+              if (protectedOrganizationObjectChanged(base, nativeStage.current, next, nativeStage.current, currentLayerView.current)) {
+                return 'Show and unlock the affected fixtures before editing their patch.';
+              }
               applyDocumentEdit('Fixture patch changed', () => applyRig(next));
-              return true;
             }}
             onChangeRig={(next, replacing, modelChange, gesture) => {
               if (!capabilitiesRef.current.edit) return;
               const current = rigRef.current;
+              if (!replacing && !checkLayerEdit(next, nativeStage.current)) return;
               const crowd = crowdRef.current;
               if (!replacing && crowd && (
                 next.venue !== current.venue || next.stageWidth !== current.stageWidth || next.stageDepth !== current.stageDepth
@@ -6274,7 +6315,8 @@ export const App: React.FC = () => {
               }, { replaceLook: replacing, gesture });
             }}
             onChangeStage={(next) => {
-              if (!capabilitiesRef.current.edit) return;
+              if (!capabilitiesRef.current.edit || !checkLayerEdit(rigRef.current, next)) return;
+              next = pruneOrganization(rigRef.current, next);
               applyDocumentEdit('Stage layout changed', () => {
                 const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
                 installStage(next);
@@ -6329,7 +6371,7 @@ export const App: React.FC = () => {
       {/* Real-World Production Cost & Crew Labor Estimator Modal */}
       {designerRig && (
         <ErrorBoundary label="Stage Designer" onReset={closeDesigner} {...recoveryExports}>
-          <StageDesigner rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
+          <StageDesigner layerView={layerView} onLayerView={setLocalLayerView} rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
             legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing) => {
             if (!capabilitiesRef.current.edit) return;
@@ -6372,7 +6414,7 @@ export const App: React.FC = () => {
               initialTab={costInitialTab}
               onChangeShopStock={updateShopStock}
               onChangeRig={(next) => {
-                if (!capabilitiesRef.current.edit) return;
+                if (!capabilitiesRef.current.edit || !checkLayerEdit(next, nativeStage.current)) return;
                 applyDocumentEdit('Rig or patch changed', () => {
                   previewRig();
                   applyRig(next);

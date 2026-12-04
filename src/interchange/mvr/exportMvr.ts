@@ -1,3 +1,4 @@
+import { exchangeOrganizationName, orderedOrganizationEntries, trussOrganizationKey } from '../../data/stageOrganization';
 import { fixtureInterchangeKey, fixtureScope } from '../../data/dmxPatch';
 import {
   normalizeInterchange,
@@ -31,7 +32,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2 | 3 | 4 | 5;
+  version: 1 | 2 | 3 | 4 | 5 | 6;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -280,7 +281,8 @@ export function exportMvrDocument(
 ): MvrExportResult {
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
   const layoutIds = new Set(layoutObjects(stage?.layout).flatMap(item => item.id ? [item.id] : []));
-  const payloadVersion = layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
+  const organization = stage?.organization;
+  const payloadVersion = organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();
@@ -338,18 +340,30 @@ export function exportMvrDocument(
   for (const { parsed } of foreignNodes) {
     if (parsed) collectForeignFocusIds({ [parsed.tag]: parsed.value }, reservedIds);
   }
-  const claimUuid = (key: string, id?: string, seed = key): string => {
+  const claimUuid = (key: string, id?: string, seed = key, remember = true): string => {
     let candidate = id ?? resolveUuid(key, interchange, seed);
     let suffix = 0;
     while (usedUuids.has(candidate) || (!id && reservedIds.has(candidate))) {
       candidate = stageforgeUuid(`${seed}#${++suffix}`);
     }
     usedUuids.add(candidate);
-    emittedUuids[key] = candidate;
+    if (remember) emittedUuids[key] = candidate;
     return candidate;
   };
 
   const layerUuid = claimUuid('layer:stageforge');
+  const authoredLayers = orderedOrganizationEntries(organization?.layers ?? []);
+  const authoredClasses = orderedOrganizationEntries(organization?.classes ?? []);
+  const claimOrganizationUuid = (key: string) => claimUuid(key, undefined, key, false);
+  const authoredLayerIds = new Map(authoredLayers.map(layer => [layer.id, claimOrganizationUuid('layer:authored:' + layer.id)]));
+  const authoredClassIds = new Map(authoredClasses.map(entry => [entry.id, claimOrganizationUuid('class:authored:' + entry.id)]));
+  const objectMembership = new Map(organization?.members.map(member => [member.object, member]));
+  const membershipByUuid = new Map<string, NonNullable<NativeStage['organization']>['members'][number]>();
+  const organizedUuid = (object: string, uuid: string) => {
+    const membership = objectMembership.get(object);
+    if (membership) membershipByUuid.set(uuid, membership);
+    return uuid;
+  };
   const syntheticPods = new Set(interchange?.mvr?.synthetic ?? []);
   const keptSynthetic: string[] = [];
   const keptSpecs: Record<string, MvrFixtureSpec> = {};
@@ -374,7 +388,7 @@ export function exportMvrDocument(
 
   for (const deck of getPlatforms(rig)) {
     const file = `deck-${mm(deck.width)}x${mm(deck.depth)}x${mm(deck.height)}.glb`;
-    children.SceneObject.push(placed(deck.name, claimUuid(`deck:${deck.id}`), poseMatrix({ x: deck.x, y: 0, z: deck.z }, 0), 'Staging',
+    children.SceneObject.push(placed(deck.name, organizedUuid(`deck:${deck.id}`, claimUuid(`deck:${deck.id}`)), poseMatrix({ x: deck.x, y: 0, z: deck.z }, 0), 'Staging',
       glb(file, () => boxGlb(deck.width, deck.height, deck.depth, { base: true, color: [0.17, 0.32, 0.3] }))));
   }
 
@@ -382,13 +396,13 @@ export function exportMvrDocument(
     const size = 1.5 * prop.scale, tall = 2.2 * prop.scale;
     const file = `scenery-${prop.kind}-${mm(size)}.glb`;
     const y = stageSurfaceHeight(rig, prop.x, prop.z);
-    children.SceneObject.push(placed(`Scenery ${prop.kind}`, claimUuid(`scenery:${prop.id}`), poseMatrix({ x: prop.x, y, z: prop.z }, prop.rotation), 'Scenery',
+    children.SceneObject.push(placed(`Scenery ${prop.kind}`, organizedUuid(`scenery:${prop.id}`, claimUuid(`scenery:${prop.id}`)), poseMatrix({ x: prop.x, y, z: prop.z }, prop.rotation), 'Scenery',
       glb(file, () => boxGlb(size, tall, size, { base: true, color: [0.6, 0.5, 0.75] }))));
   }
   layoutProps.forEach((prop, i) => {
     const file = `prop-${prop.type}-${mm(prop.height)}.glb`;
     const y = stageSurfaceHeight(rig, prop.x, prop.z);
-    children.SceneObject.push(placed(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`, claimUuid(`prop:${prop.id ?? i}`, prop.id),
+    children.SceneObject.push(placed(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`, organizedUuid(`prop:${prop.id}`, claimUuid(`prop:${prop.id ?? i}`, prop.id)),
       poseMatrix({ x: prop.x, y, z: prop.z }, 0), 'Scenery',
       glb(file, () => boxGlb(1, prop.height, 1, { base: true, color: [0.76, 0.6, 0.92] }))));
   });
@@ -400,7 +414,7 @@ export function exportMvrDocument(
     // The array hangs from its pick point; tilt and splay travel in the StageForge payload.
     const key = `hang:${hang.id ?? i}`;
     // Stock arrays share legacy lookup keys but must never regenerate an authored ordinal UUID.
-    const uuid = claimUuid(key, hang.id, authoredHangs ? key : `hang:rig:${i}`);
+    const uuid = organizedUuid(key, claimUuid(key, hang.id, authoredHangs ? key : `hang:rig:${i}`));
     children.SceneObject.push(placed(`PA hang ${i + 1} (${hang.count} boxes)`, uuid,
       poseMatrix({ x: hang.x, y: hang.y - height / 2, z: hang.z }, hang.yaw), 'Audio',
       glb(file, () => boxGlb(1.34, height, 0.7, { color: [0.12, 0.12, 0.13] }))));
@@ -408,7 +422,7 @@ export function exportMvrDocument(
 
   for (const pod of rig.trussPods) {
     const authored = !sourceRig.trussPods.includes(pod);
-    if (syntheticPods.has(pod.id) && !authored) {
+    if (syntheticPods.has(pod.id) && !authored && !objectMembership.has(`truss:${pod.id}`)) {
       keptSynthetic.push(pod.id);
       continue;
     }
@@ -422,13 +436,13 @@ export function exportMvrDocument(
     });
     const layoutId = pod.id.startsWith('layout-truss-') ? pod.id.slice('layout-truss-'.length, 'layout-truss-'.length + 36) : '';
     const authoredId = authored && layoutIds.has(layoutId) ? layoutId : undefined;
-    children.Truss.push(placed(pod.name, claimUuid(`truss:${pod.id}`, authoredId), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
+    children.Truss.push(placed(pod.name, organizedUuid(trussOrganizationKey(pod.id, stage?.layout, sourceRig), claimUuid(`truss:${pod.id}`, authoredId)), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
       'Rigging', { Geometry3D: pieces }));
   }
 
   for (const { wall, frame, primary } of planWalls(rig, stage)) {
     const file = `screen-${mm(frame.width)}x${mm(frame.height)}.glb`;
-    children.VideoScreen.push(placed(wall.label ?? (primary ? 'Main LED wall' : wall.id), claimUuid(`wall:${wall.id}`),
+    children.VideoScreen.push(placed(wall.label ?? (primary ? 'Main LED wall' : wall.id), organizedUuid(`wall:${wall.id}`, claimUuid(`wall:${wall.id}`)),
       poseMatrix({ x: frame.x, y: frame.y, z: frame.z }, frame.yaw), 'Video',
       glb(file, () => boxGlb(frame.width, frame.height, 0.12, { color: [0.05, 0.08, 0.12] }))));
   }
@@ -465,7 +479,7 @@ export function exportMvrDocument(
   const exportedNumbers = fixtureNumbers(rig);
   fixtures.forEach((unit, n) => {
     const key = fixtureKey(unit);
-    const fixtureUuid = claimUuid(key, UUID_CANONICAL.test(unit.unitId) ? unit.unitId : undefined);
+    const fixtureUuid = organizedUuid(`fixture:${unit.unitId}`, claimUuid(key, UUID_CANONICAL.test(unit.unitId) ? unit.unitId : undefined));
     const focusUuid = unit.focusMarkId && supportsFixtureFocus(unit.group.type) ? focusUuids.get(unit.focusMarkId) : undefined;
     const numbers = exportedNumbers.get(key) ?? {
       fixtureId: String(n + 1),
@@ -556,9 +570,12 @@ export function exportMvrDocument(
     keptUserData.push(fragment);
   }
 
-  const usedClassUuids = new Set<string>(CLASSES.map(classUuid));
+  const usedClassUuids = new Set<string>([...CLASSES.map(classUuid), ...authoredClassIds.values()]);
   const auxData: Record<string, XmlNode[]> = {
-    Class: CLASSES.map((name) => ({ '@_uuid': classUuid(name), '@_name': name })),
+    Class: [
+      ...CLASSES.map(name => ({ '@_uuid': classUuid(name), '@_name': name })),
+      ...authoredClasses.map(entry => ({ '@_uuid': authoredClassIds.get(entry.id)!, '@_name': exchangeOrganizationName('SF_CLASS', entry) })),
+    ],
   };
   const keptAuxData: string[] = [];
   for (const fragment of interchange?.mvr?.passthrough?.auxData ?? []) {
@@ -633,6 +650,25 @@ export function exportMvrDocument(
     ...(stage ? { stage } : {}),
     interchange: nextInterchange,
   };
+  const layerChildren = new Map(authoredLayers.map(layer => [layer.id, {} as Partial<typeof children>]));
+  for (const bucket of Object.keys(children) as SceneBucket[]) {
+    children[bucket] = children[bucket].filter(node => {
+      const member = membershipByUuid.get(String(node['@_uuid']));
+      if (!member) return true;
+      const classId = member.classIds?.[0];
+      if (classId) node.Classing = authoredClassIds.get(classId)!;
+      const target = member.layerId && layerChildren.get(member.layerId);
+      if (!target) return true;
+      (target[bucket] ??= []).push(node);
+      return false;
+    });
+  }
+  if (authoredLayers.some(layer => layer.parentId)) {
+    notes.push('MVR layers are flat. The StageForge payload retains layer parents and world positions are preserved.');
+  }
+  if (organization?.members.some(member => (member.classIds?.length ?? 0) > 1)) {
+    notes.push('MVR scene objects store the first class. The StageForge payload retains additional classes.');
+  }
   const xml = buildXml({
     GeneralSceneDescription: {
       '@_verMajor': '1', '@_verMinor': '6', '@_provider': 'StageForge', '@_providerVersion': providerVersion,
@@ -640,7 +676,10 @@ export function exportMvrDocument(
       Scene: {
         AUXData: auxData,
         Layers: { Layer: [{ '@_uuid': layerUuid, '@_name': sourceRig.name || 'StageForge',
-          Matrix: matrixText(IDENTITY), ChildList: children }] },
+          Matrix: matrixText(IDENTITY), ChildList: children },
+          ...authoredLayers.map(layer => ({ '@_uuid': authoredLayerIds.get(layer.id)!, '@_name': exchangeOrganizationName('SF_LAYER', layer),
+            Matrix: matrixText(IDENTITY), ChildList: layerChildren.get(layer.id)! })),
+        ] },
       },
     },
   });

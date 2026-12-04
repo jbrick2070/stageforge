@@ -102,6 +102,11 @@ import {
   type PlanItemKind,
   type PlanWall,
 } from '../data/stagePlan';
+import { StageLayers } from './StageLayers';
+import {
+  organizationView, protectedOrganizationObjectChanged, pruneOrganization,
+  type LayerView, type LayerViewAction,
+} from '../data/stageOrganization';
 import './StageDesigner.css';
 
 type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'pan' | 'crowd';
@@ -118,6 +123,8 @@ type EditorProps = {
   legacyFixtureUuids?: Readonly<Record<string, string>>;
   laserState?: ShowState['laser'];
   ildaClip?: IldaClip | null;
+  layerView: LayerView;
+  onLayerView: LayerViewAction;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (rig: RigConfig, stage: NativeStage | undefined, crowd: CrowdLayout | undefined, replacing: boolean) => boolean | void;
   onClose: () => void;
@@ -421,7 +428,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
   );
 }
 
-export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, onChange, onClose }: EditorProps) {
+export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, onChange, onClose }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
     // The designer edits private copies; Cancel discards them without touching the live rig or stage.
@@ -457,7 +464,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const placementFilm = crowdModel(crowdCharacter).filmReference;
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
-  const [selected, setSelected] = useState<Selection>();
+  const [selection, setSelected] = useState<Selection>();
   const [points, setPoints] = useState<PlanPoint[]>([]);
   const [drag, setDrag] = useState<Drag>();
   const [nextPoint, setNextPoint] = useState<PlanPoint>({ x: 0, z: 0 });
@@ -547,6 +554,26 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       return { value: null, error: error instanceof Error ? error.message : 'Invalid crowd layout.' };
     }
   }, [shownRig, shownCrowd]);
+  const access = useMemo(() => organizationView(stageDraft?.organization, layerView), [stageDraft?.organization, layerView]);
+  const keyForSelection = ({ kind, id }: Selection) => {
+    if (kind === 'platform') return 'deck:' + id;
+    if (kind === 'hang') return 'hang:' + hangInfo.hangs[Number(id)]?.id;
+    if (kind === 'span') return 'span:' + spans[Number(id)]?.id;
+    if (kind === 'prop') return 'prop:' + layoutProps[Number(id)]?.id;
+    return kind + ':' + id;
+  };
+  const canEdit = (key: string) => !access.hidden.has(key) && !access.locked.has(key);
+  const selected = selection && canEdit(keyForSelection(selection)) ? selection : undefined;
+  useEffect(() => {
+    if (selection && !selected) {
+      setSelected(undefined);
+      setDrag(undefined);
+    }
+  }, [selection, selected]);
+  const planVisibility = (key: string) => ({
+    style: access.hidden.has(key) ? { display: 'none' } : undefined,
+    'data-local-lock': access.locked.has(key) ? '' : undefined,
+  });
   const index = selected && !['platform', 'truss', 'wall'].includes(selected.kind) ? Number(selected.id) : -1;
   const platform = selected?.kind === 'platform' ? platforms.find((p) => p.id === selected.id) : undefined;
   const truss = selected?.kind === 'truss' ? shownRig.trussPods.find((p) => p.id === selected.id) : undefined;
@@ -569,9 +596,15 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const vertex = selected?.node !== undefined && (platform || truss) ? vertices[selected.node] : undefined;
   const newDesignDrafts = useRef(new WeakSet<RigConfig>());
   const commitDraft = (next: Draft, replacing = false) => {
+    if (!replacing && protectedOrganizationObjectChanged(draft, stageDraft, next.rig, next.stage, layerView)) {
+      setMessage('Show and unlock the affected objects before editing them.');
+      return false;
+    }
+    next = { ...next, stage: pruneOrganization(next.rig, next.stage) };
     if (replacing || newDesignDrafts.current.has(draft)) newDesignDrafts.current.add(next.rig);
     setHistory((h) => ({ past: [...h.past.slice(-79), h.now], now: next, future: [] }));
     setMessage('');
+    return true;
   };
   const commit = (next: RigConfig, replacing = false) => commitDraft({ ...history.now, rig: next }, replacing);
   const commitStage = (next: NativeStage | undefined) => commitDraft({ ...history.now, stage: next });
@@ -809,7 +842,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const convertSpan = () => {
     const converted = convertLayoutTruss(draft, stageDraft, index);
     if (!converted) return;
-    commitDraft({ ...history.now, ...converted });
+    if (!commitDraft({ ...history.now, ...converted })) return;
     const pod = converted.rig.trussPods[converted.rig.trussPods.length - 1];
     setSelected({ kind: 'truss', id: pod.id });
     setMessage(`${pod.name} is now a rig truss. Hang fixtures on it in the Rig builder.`);
@@ -871,6 +904,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       id: hit.dataset.id!,
       node: hit.dataset.node === undefined ? undefined : Number(hit.dataset.node),
     };
+    if (!canEdit(keyForSelection(selection))) return;
     setSelected(selection);
     const entry = selection.kind === 'wall' ? walls.find((w) => w.wall.id === selection.id) : undefined;
     if (entry && !canAuthorWall(entry, stageDraft)) {
@@ -1317,6 +1351,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                 <g
                   key={p.id}
                   data-item="platform"
+                  {...planVisibility('deck:' + p.id)}
                   data-id={p.id}
                   aria-label={p.name}
                   className={objectClass('platform', p.id === platform?.id, replaced ? 'sd-replaced' : '')}
@@ -1334,6 +1369,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                   <g
                     key={p.id}
                     data-item="truss"
+                    {...planVisibility('truss:' + p.id)}
                     data-id={p.id}
                     aria-label={p.name}
                     className={objectClass('truss', p.id === truss?.id, replaced ? 'sd-replaced' : '')}
@@ -1359,7 +1395,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                   pointerEvents="none"
                   aria-hidden="true"
                 >
-                  {planFixtures.map((unit) => {
+                  {planFixtures.filter(unit => !access.hidden.has('fixture:' + unit.unitId)).map((unit) => {
                     const symbol = symbolForHardware(unit.group.type, unit.group.catalogId);
                     const deg = (-unit.yaw * 180) / Math.PI;
                     return (
@@ -1496,7 +1532,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                 </g>
               )}
               {spans.map((t, i) => (
-                <g key={'s' + i} data-item="span" data-id={i} aria-label={`Layout truss ${i + 1}`}
+                <g key={'s' + i} data-item="span" {...planVisibility('span:' + t.id)} data-id={i} aria-label={`Layout truss ${i + 1}`}
                   className={objectClass('span', selected?.kind === 'span' && index === i)}>
                   <line className="sd-hit" x1={t.x} y1={t.z} x2={t.endX} y2={t.endZ} />
                   <line x1={t.x} y1={t.z} x2={t.endX} y2={t.endZ} />
@@ -1508,7 +1544,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                 </g>
               ))}
               {layoutProps.map((p, i) => (
-                <g key={'o' + i} data-item="prop" data-id={i} aria-label={`${p.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`}
+                <g key={'o' + i} data-item="prop" {...planVisibility('prop:' + p.id)} data-id={i} aria-label={`${p.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`}
                   className={objectClass('prop', selected?.kind === 'prop' && index === i)}>
                   {p.type === 'inflatable'
                     ? <circle cx={p.x} cy={p.z} r={0.55} />
@@ -1528,7 +1564,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                 const reach = Math.max(0.9, f.width * 0.25);
                 const name = w.label ?? (primary ? 'Main LED wall' : w.id);
                 return (
-                  <g key={w.id} data-item="wall" data-id={w.id}
+                  <g key={w.id} data-item="wall" {...planVisibility('wall:' + w.id)} data-id={w.id}
                     aria-label={`${name} screen, facing ${Math.round(f.yaw)}°`}
                     className={objectClass('wall', wall?.wall.id === w.id, `${primary ? 'sd-main' : ''} ${stock ? 'sd-stock' : ''}`)}>
                     <polygon className="sd-hit" points={pointString(quad)} />
@@ -1548,7 +1584,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                   x: h.x + side.x * s + front.x * d, z: h.z + side.z * s + front.z * d,
                 }));
                 return (
-                  <g key={'h' + i} data-item="hang" data-id={i}
+                  <g key={'h' + i} data-item="hang" {...planVisibility('hang:' + h.id)} data-id={i}
                     aria-label={`Speaker hang ${i + 1}, ${h.count} boxes, aim ${Math.round(h.yaw)}°`}
                     className={objectClass('hang', selected?.kind === 'hang' && index === i, hangInfo.authored ? '' : 'sd-stock')}>
                     <path className="sd-coverage" d={coverage(h, 4)} />
@@ -1701,7 +1737,10 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
               </>
             ) : (
               <>
-                <FixtureUnitEditor rig={draft} units={draftFixtures} onChange={commit}
+                <StageLayers rig={draft} stage={stageDraft} view={layerView} onView={onLayerView}
+                  onCommit={(rig, stage) => commitDraft({ ...history.now, rig, stage })}
+                  legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} onError={setMessage} />
+                <FixtureUnitEditor rig={draft} units={draftFixtures.filter(unit => canEdit('fixture:' + unit.unitId))} onChange={commit}
                   legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} />
                 <label className="sd-field">
                   <span>Plan objects</span>
@@ -1711,49 +1750,50 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                     onChange={(e) => {
                       const value = e.target.value;
                       const kind = KIND_BY_PREFIX[value.split(':')[0]];
-                      setSelected(value && kind ? { kind, id: value.slice(2) } : undefined);
+                      const next = value && kind ? { kind, id: value.slice(2) } : undefined;
+                      setSelected(next && canEdit(keyForSelection(next)) ? next : undefined);
                       setTool('select');
                     }}
                   >
                     <option value="">Select an object</option>
                     <optgroup label="Platforms">
                       {platforms.map((p) => (
-                        <option key={p.id} value={`p:${p.id}`}>
+                        <option key={p.id} value={`p:${p.id}`} disabled={!canEdit('deck:' + p.id)}>
                           {p.name}
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Trusses">
                       {draft.trussPods.map((p) => (
-                        <option key={p.id} value={`t:${p.id}`}>
+                        <option key={p.id} value={`t:${p.id}`} disabled={!canEdit('truss:' + p.id)}>
                           {p.name}
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Screens">
                       {walls.map(({ wall: w, primary }) => (
-                        <option key={w.id} value={`w:${w.id}`}>
+                        <option key={w.id} value={`w:${w.id}`} disabled={!canEdit('wall:' + w.id)}>
                           {w.label ?? (primary ? 'Main LED wall' : w.id)}
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Speaker hangs">
                       {hangInfo.hangs.map((h, i) => (
-                        <option key={i} value={`h:${i}`}>
+                        <option key={i} value={`h:${i}`} disabled={!canEdit('hang:' + h.id)}>
                           Array {i + 1} · {h.count} boxes
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Layout trusses">
                       {spans.map((t, i) => (
-                        <option key={i} value={`s:${i}`}>
+                        <option key={i} value={`s:${i}`} disabled={!canEdit('span:' + t.id)}>
                           Layout truss {i + 1} · {rounded(spanLength(t))} m
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Layout props">
                       {layoutProps.map((p, i) => (
-                        <option key={i} value={`o:${i}`}>
+                        <option key={i} value={`o:${i}`} disabled={!canEdit('prop:' + p.id)}>
                           {p.type === 'inflatable' ? 'Inflatable' : 'Scenery'} {i + 1}
                         </option>
                       ))}

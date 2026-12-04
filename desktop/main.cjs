@@ -20,10 +20,10 @@ const isMac = process.platform === 'darwin';
 const MAX_TEXT_BYTES = 32 * 1024 * 1024;
 const MAX_BINARY_BYTES = 512 * 1024 * 1024;
 const rigFilters = [{ name: 'StageForge rig', extensions: ['json'] }];
-const showFilters = [{ name: 'StageForge show JSON', extensions: ['json'] }];
+const showFilters = [{ name: 'StageForge show JSON (v1–v20)', extensions: ['json'] }];
 const bundleFilters = [{ name: 'StageForge show bundle', extensions: ['zip'] }];
-const openFilters = [{ name: 'StageForge shows, bundles, rigs and MVR scenes', extensions: ['json', 'zip', 'mvr'] }];
-const viewerOpenFilters = [{ name: 'StageForge shows and bundles', extensions: ['json', 'zip'] }];
+const openFilters = [{ name: 'StageForge shows (v1–v20), bundles, rigs and MVR scenes', extensions: ['json', 'zip', 'mvr'] }];
+const viewerOpenFilters = [{ name: 'StageForge shows (v1–v20) and bundles', extensions: ['json', 'zip'] }];
 const exportsBySuffix = [
   ['.stageforge.zip', 'Save show bundle', bundleFilters],
   ['.mvr', 'Export MVR scene', [{ name: 'MVR scene (DIN SPEC 15801)', extensions: ['mvr'] }]],

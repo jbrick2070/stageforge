@@ -9,7 +9,7 @@ export type ParsedViewerDocument =
   | { kind: 'rig'; rig: RigConfig };
 
 /**
- * Pure parser for StageForge show JSON (v1–v7) or rig-only JSON opened in pitch viewer mode.
+ * Pure parser for versioned StageForge show JSON or rig-only JSON opened in pitch viewer mode.
  * Never mutates desk state or localStorage.
  */
 export function parseViewerJson(rawJson: string, bundledMedia: BundleAsset[] = []): ParsedViewerDocument {

@@ -711,3 +711,5 @@
   display: block;
   border-radius: 4px;
 }
+
+.sd-object[data-local-lock], .sd-object[data-local-lock] * { pointer-events: none; }

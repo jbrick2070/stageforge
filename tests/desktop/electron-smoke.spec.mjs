@@ -371,7 +371,7 @@ test('File → Save show as… writes the show JSON through the desktop download
   const download = await saveThroughMenu('Save show as', savedPath);
   expect(download.filename).toBe('split-rig-rehearsal.stageforge.show.json');
   expect(download.options).toMatchObject({
-    title: 'Save show', filters: [{ name: 'StageForge show JSON', extensions: ['json'] }],
+    title: 'Save show', filters: [{ name: 'StageForge show JSON (v1–v20)', extensions: ['json'] }],
   });
   const show = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(show).toMatchObject({ format: 'stageforge-show', version: 3, activeCueId: fixture.activeCueId });
@@ -1515,8 +1515,9 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
       jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_schema', arguments: {} },
     }, sid);
     const packagedSchema = JSON.parse(schemaRes.json.result.content[0].text);
-    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v19.schema.json');
-    expect(packagedSchema.properties.version.const).toBe(19);
+    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v20.schema.json');
+    expect(packagedSchema.properties.version.const).toBe(20);
+    expect(packagedSchema.$defs.nativeStage.properties.organization.$ref).toBe('#/$defs/stageOrganization');
     expect(packagedSchema.$defs.nativeHang.properties.id.$ref).toBe('#/$defs/uuid');
     expect(packagedSchema.$defs.crowdSettings.properties).toHaveProperty('characterWeights');
     expect(packagedSchema.$defs.fixture.properties).toHaveProperty('unitOverrides');
@@ -1726,6 +1727,34 @@ test('File menu keeps the v18 minimum, adds layout IDs in MVR v5, and reopens Sh
   const afterRejection = path.join(tmp, 'after-rejection.stageforge.show.json');
   await saveThroughMenu('Save show as', afterRejection);
   expect(JSON.parse(await readFile(afterRejection, 'utf8'))).toEqual(reopened);
+  expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
+    enabled: false, state: 'idle',
+  });
+  expectNoProblems();
+});
+
+test('File menu opens and saves Show v20 organization without local view settings', async () => {
+  const show = structuredClone(fixture);
+  show.version = 20;
+  show.$schema = show.$schema.replace('v3', 'v20');
+  show.rig.name = 'Desktop layers rehearsal';
+  const layerId = '00000000-0000-4000-8000-000000000001';
+  const organization = {
+    layers: [{ id: layerId, name: 'Screens' }], classes: [],
+    members: [{ object: 'wall:side-led', layerId }],
+  };
+  show.stage.organization = organization;
+  const sourcePath = path.join(tmp, 'layers.stageforge.show.json');
+  const savedPath = path.join(tmp, 'saved-layers.stageforge.show.json');
+  await writeFile(sourcePath, JSON.stringify(show));
+  await openThroughMenu(sourcePath);
+  await expect(page.getByText('Opened Desktop layers rehearsal', { exact: false }).first()).toBeVisible();
+  await page.locator('summary').filter({ hasText: /^Layers$/ }).click();
+  await page.getByRole('checkbox', { name: 'Hide layer 1: Screens' }).check();
+  await saveThroughMenu('Save show as', savedPath);
+  const saved = JSON.parse(await readFile(savedPath, 'utf8'));
+  expect(saved.version).toBe(20);
+  expect(saved.stage.organization).toEqual(organization);
   expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
     enabled: false, state: 'idle',
   });
