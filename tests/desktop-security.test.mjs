@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const {
   CSP,
   isAppPage,
+  isEditorPage,
   createRendererHandler,
   parseUsbId,
   isFtdiSerialPort,
@@ -30,6 +31,14 @@ test('isAppPage enforces scheme, exact host, no port and no credentials', () => 
   assert.equal(isAppPage('https://app/'), false);
   assert.equal(isAppPage('not a url'), false);
   assert.equal(isAppPage(null), false);
+});
+
+test('only the editor document can use native StageForge capabilities', () => {
+  assert.equal(isEditorPage('stageforge://app/?probe'), true);
+  assert.equal(isEditorPage('stageforge://app/INDEX.HTML?view'), true);
+  assert.equal(isEditorPage('stageforge://app/xr-show.html?probe'), false);
+  assert.equal(isEditorPage('stageforge://app/assets/main.js'), false);
+  assert.equal(isEditorPage('https://app/index.html'), false);
 });
 
 test('serveRenderer blocks hostile paths/methods and attaches CSP + nosniff to every response including case variants', async () => {
@@ -131,16 +140,30 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     },
   };
   const preloadPath = path.join(root, 'desktop', 'preload.cjs');
-  delete require.cache[preloadPath];
   const origLoad = Module._load;
+  const hadLocation = Object.prototype.hasOwnProperty.call(globalThis, 'location');
+  const origLocation = globalThis.location;
   Module._load = function (request, parent, isMain) {
     if (request === 'electron') return fakeElectron;
     return origLoad.call(this, request, parent, isMain);
   };
   try {
+    // Fail-closed: missing location or non-editor page (xr-show.html) must never expose the privileged bridge.
+    for (const blockedLocation of [undefined, { pathname: '/xr-show.html' }]) {
+      exposedApi = undefined;
+      delete require.cache[preloadPath];
+      if (blockedLocation === undefined) delete globalThis.location;
+      else globalThis.location = blockedLocation;
+      require(preloadPath);
+      assert.equal(exposedApi, undefined);
+    }
+    delete require.cache[preloadPath];
+    globalThis.location = { pathname: '/' };
     require(preloadPath);
   } finally {
     Module._load = origLoad;
+    if (hadLocation) globalThis.location = origLocation;
+    else delete globalThis.location;
   }
   assert.ok(exposedApi && typeof exposedApi.onRigCommand === 'function');
   assert.deepEqual(Object.keys(exposedApi), [

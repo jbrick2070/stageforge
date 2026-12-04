@@ -1,7 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, protocol, session, shell, systemPreferences, webContents } = require('electron');
 const { open: openFileHandle } = require('node:fs/promises');
 const path = require('node:path');
-const { isAppPage, createRendererHandler, serialDeviceKey, selectVisibleSerialPorts } = require('./protocol.cjs');
+const { isAppPage, isEditorPage, createRendererHandler, serialDeviceKey, selectVisibleSerialPorts } = require('./protocol.cjs');
 const { createArtNetRxMux } = require('./artnet-rx.cjs');
 const { createArtNetInput } = require('./artnet-input.cjs');
 const { createPsnInput } = require('./psn-input.cjs');
@@ -92,6 +92,7 @@ const psnBlockedWindows = new Set();
 const mvrBlockedWindows = new Set();
 
 const isViewerUrl = (url) => URL.canParse(url) && new URL(url).searchParams.has('view');
+const isSimulationPage = (url) => isAppPage(url) && !isEditorPage(url);
 
 function isMvrRestricted(wcId) {
   if (mvrBlockedWindows.has(wcId) || viewerTracker.isViewerWindow(wcId)) return true;
@@ -126,13 +127,15 @@ function syncMenuForWindow(win) {
   const target = win && !win.isDestroyed()
     ? win
     : (BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null);
-  const restricted = Boolean(
-    target && !target.isDestroyed() && viewerTracker.isViewerWindow(target.webContents.id)
-  );
+  const contents = target && !target.isDestroyed() ? target.webContents : null;
+  const activeContents = contents && !contents.isDestroyed() ? contents : null;
+  const restricted = Boolean(activeContents && viewerTracker.isViewerWindow(activeContents.id));
   viewerTracker.applyMenuRestrictions(menu, restricted);
+  const fileMenu = menu.getMenuItemById('file-menu');
+  if (fileMenu) fileMenu.enabled = !isSimulationPage(activeContents?.getURL());
   const rigExport = menu.getMenuItemById('file-export-rig');
   if (rigExport) {
-    const extended = Boolean(target && !target.isDestroyed() && extendedPatchWindows.has(target.webContents.id));
+    const extended = Boolean(activeContents && extendedPatchWindows.has(activeContents.id));
     rigExport.enabled = !restricted && !extended;
     rigExport.label = extended ? 'Export rig… (use Show JSON or Bundle)' : 'Export rig…';
   }
@@ -185,6 +188,7 @@ function createWindow() {
     if (isMainFrame && isViewerUrl(url)) void mvrXchange?.stopForWindow();
   });
   wc.on('did-finish-load', () => {
+    syncMenuForWindow(win);
     if (!replacingRenderer) return;
     replacingRenderer = false;
     psnBlockedWindows.delete(wcId);
@@ -287,7 +291,7 @@ async function readBoundedFile(filename, binary) {
 
 async function runRigCommand(command) {
   const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || createWindow();
-  if (win.isDestroyed()) return;
+  if (win.isDestroyed() || isSimulationPage(win.webContents.getURL())) return;
   const wcId = win.webContents.id;
   // Never dispatch mutating/export commands to a window currently in read-only pitch viewer mode.
   if (command !== 'openViewer' && viewerTracker.isViewerWindow(wcId)) return;
@@ -325,7 +329,7 @@ async function runRigCommand(command) {
   if (win.isDestroyed()) return;
   const contents = win.webContents;
   const send = () => {
-    if (contents.isDestroyed() || !isAppPage(contents.getURL())) return;
+    if (contents.isDestroyed() || !isEditorPage(contents.getURL())) return;
     if (command !== 'openViewer' && viewerTracker.isViewerWindow(contents.id)) return;
     contents.send('stageforge:rig-command', command, source);
   };
@@ -334,7 +338,11 @@ async function runRigCommand(command) {
 }
 
 function registerDmxIpc() {
-  const isRestricted = (wcId) => viewerTracker.isViewerWindow(wcId);
+  const isRestricted = (wcId) => {
+    const contents = webContents.fromId(wcId);
+    return viewerTracker.isViewerWindow(wcId) ||
+      Boolean(contents && !contents.isDestroyed() && isSimulationPage(contents.getURL()));
+  };
   const { onFrame, onHeartbeat, onControl, onEligibility } = createDmxIpcHandlers(() => dmx, {
     isRestricted,
     interlock: outputInterlock,
@@ -533,7 +541,7 @@ if (!hasLock) {
     const ses = session.defaultSession;
     ses.on('will-download', (_event, item, contents) => {
       const choice = exportsBySuffix.find(([suffix]) => item.getFilename().endsWith(suffix));
-      if (!contents || !isAppPage(contents.getURL()) || viewerTracker.isViewerWindow(contents.id) || !choice) {
+      if (!contents || !isEditorPage(contents.getURL()) || viewerTracker.isViewerWindow(contents.id) || !choice) {
         item.cancel();
         return;
       }
@@ -553,7 +561,7 @@ if (!hasLock) {
     });
 
     ses.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
-      if (!isAppPage(requestingOrigin) || (contents && !isAppPage(contents.getURL()))) return false;
+      if (!isAppPage(requestingOrigin) || (contents && !isEditorPage(contents.getURL()))) return false;
       if (details && details.isMainFrame === false) return false;
       if (contents && viewerTracker.isViewerWindow(contents.id)) return false;
       if (permission === 'media') {
@@ -584,7 +592,7 @@ if (!hasLock) {
       if (
         !contents ||
         contents.isDestroyed() ||
-        !isAppPage(contents.getURL()) ||
+        !isEditorPage(contents.getURL()) ||
         viewerTracker.isViewerWindow(contents.id) ||
         !authority || (outputInterlock && outputInterlock.isBridgeHoldingAuthority())
       ) {
@@ -615,7 +623,7 @@ if (!hasLock) {
         // Re-check viewer mode, window liveness, and AI bridge interlock after async chooser resolves.
         if (
           contents.isDestroyed() ||
-          !isAppPage(contents.getURL()) ||
+          !isEditorPage(contents.getURL()) ||
           viewerTracker.isViewerWindow(contents.id) ||
           !sameAuthority(authority, outputInterlock?.currentSerialAuthority(contents.id)) ||
           (outputInterlock && outputInterlock.isBridgeHoldingAuthority())
@@ -637,7 +645,7 @@ if (!hasLock) {
     });
 
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-      if (!isAppPage(contents.getURL())) return callback(false);
+      if (!isEditorPage(contents.getURL())) return callback(false);
       if (details && details.isMainFrame === false) return callback(false);
       if (details?.requestingUrl && !isAppPage(details.requestingUrl)) return callback(false);
       if (viewerTracker.isViewerWindow(contents.id)) return callback(false);
@@ -654,7 +662,7 @@ if (!hasLock) {
     const run = (cmd) => { void runRigCommand(cmd).catch(() => {}); };
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(isMac ? [{ role: 'appMenu' }] : []),
-      { label: 'File', submenu: [
+      { id: 'file-menu', label: 'File', submenu: [
         { id: 'file-open', label: 'Open show or rig…', accelerator: 'CmdOrCtrl+O', click: () => run('open') },
         { id: 'file-open-viewer', label: 'Open in viewer…', accelerator: 'CmdOrCtrl+Shift+O', click: () => run('openViewer') },
         { type: 'separator' },

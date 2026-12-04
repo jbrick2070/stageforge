@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -44,6 +45,10 @@ export default defineConfig({
   },
   build: {
     rolldownOptions: {
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        'xr-show': fileURLToPath(new URL('./xr-show.html', import.meta.url)),
+      },
       output: {
         // three.js core and React change far less often than the app, so they get their own long-lived
         // chunks that stay cached across deploys. three's examples (GLB exporter…) keep loading on demand.

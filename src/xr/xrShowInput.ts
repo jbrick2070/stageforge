@@ -1,0 +1,161 @@
+import type { XrPoint3, XrQuaternion } from './audienceExperience';
+
+export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony';
+export type XrShowInputTier = 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host';
+export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
+  | 'eye:seated' | 'eye:standing' | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
+  | 'hide-hud' | 'show-hud' | 'exit';
+export type XrShowActionId = XrShowControlId | 'viewpoint:previous' | 'viewpoint:next' | 'hud:toggle' | 'fullscreen';
+
+interface XrShowControl {
+  id: XrShowControlId;
+  label: string;
+}
+
+export const XR_SHOW_CONTROL_ROWS: readonly (readonly XrShowControl[])[] = [
+  [
+    { id: 'seat:front-row', label: 'FRONT ROW' },
+    { id: 'seat:foh', label: 'FOH' },
+    { id: 'seat:on-stage', label: 'ON-STAGE' },
+    { id: 'seat:balcony', label: 'BALCONY' },
+  ],
+  [
+    { id: 'snap:left', label: 'SNAP -30°' },
+    { id: 'reset', label: 'RESET VIEW' },
+    { id: 'snap:right', label: 'SNAP +30°' },
+    { id: 'vignette', label: 'VIGNETTE' },
+  ],
+  [
+    { id: 'eye:seated', label: 'SEATED 1.2 m' },
+    { id: 'eye:standing', label: 'STANDING 1.6 m' },
+  ],
+  [
+    { id: 'play-pause', label: 'PLAY / PAUSE' },
+    { id: 'next-section', label: 'NEXT SECTION' },
+    { id: 'restart', label: 'RESTART' },
+    { id: 'mute', label: 'MUTE' },
+  ],
+  [
+    { id: 'hide-hud', label: 'HIDE HUD' },
+    { id: 'exit', label: 'EXIT SHOW' },
+  ],
+];
+export const XR_SHOW_RETRY_CONTROL: XrShowControl = { id: 'retry-audio', label: 'TAP TO UNMUTE / RETRY AUDIO' };
+export const XR_SHOW_SHOW_HUD_CONTROL: XrShowControl = { id: 'show-hud', label: 'SHOW HUD' };
+export const XR_SHOW_SAFETY_LABEL = 'SAFETY LIMIT ≤3/s ACTIVE';
+
+export const XR_SHOW_DWELL_MS = 1200;
+// A complete fade-out and fade-in spans at least one flash governor interval.
+export const XR_SHOW_SNAP_FADE_MS = 175;
+const DWELL_COOLDOWN_MS = 350;
+
+export interface GazeDwellState {
+  target: string | null;
+  startedAt: number;
+  progress: number;
+  fired: boolean;
+  nextAllowedAt: number;
+}
+
+export function createGazeDwellState(): GazeDwellState {
+  return { target: null, startedAt: 0, progress: 0, fired: false, nextAllowedAt: -Infinity };
+}
+
+export function stepGazeDwell(
+  state: GazeDwellState,
+  target: string | null,
+  nowMs: number,
+  trackedPointerAiming = false,
+): string | null {
+  const available = trackedPointerAiming || !Number.isFinite(nowMs) ? null : target;
+  if (state.target !== available || nowMs < state.startedAt) {
+    state.target = available;
+    state.startedAt = nowMs;
+    state.progress = 0;
+    state.fired = false;
+  }
+  if (!available || state.fired) return null;
+  state.progress = Math.min(1, (nowMs - state.startedAt) / XR_SHOW_DWELL_MS);
+  if (state.progress < 1 || nowMs < state.nextAllowedAt) return null;
+  finishGazeDwell(state, available, nowMs);
+  return available;
+}
+
+/** A pinch or trigger can consume the current dwell without activating twice. */
+export function finishGazeDwell(state: GazeDwellState, target: string, nowMs: number) {
+  state.target = target;
+  state.startedAt = nowMs;
+  state.progress = 1;
+  state.fired = true;
+  state.nextAllowedAt = nowMs + DWELL_COOLDOWN_MS;
+}
+
+export function xrRayForward(orientation: XrQuaternion, out: XrPoint3): XrPoint3 {
+  const { x, y, z, w } = orientation;
+  out.x = -2 * (x * z + w * y);
+  out.y = -2 * (y * z - w * x);
+  out.z = 2 * (x * x + y * y) - 1;
+  return out;
+}
+
+/** Event frames expose a target ray pose even when the input source is absent from the session's inputSources. */
+export function hitTestXrShowPointer<T>(
+  frame: Pick<XRFrame, 'getPose'>,
+  source: Pick<XRInputSource, 'targetRayMode' | 'targetRaySpace'>,
+  referenceSpace: XRReferenceSpace,
+  hitTest: (origin: XrPoint3, direction: XrPoint3) => T | null,
+  direction: XrPoint3,
+): T | null {
+  if (source.targetRayMode !== 'transient-pointer' && source.targetRayMode !== 'gaze' && source.targetRayMode !== 'tracked-pointer') {
+    return null;
+  }
+  const pose = frame.getPose(source.targetRaySpace, referenceSpace);
+  if (!pose) return null;
+  return hitTest(pose.transform.position, xrRayForward(pose.transform.orientation, direction));
+}
+
+export function xrShowKeyboardAction(key: string): XrShowActionId | null {
+  switch (key.toLowerCase()) {
+    case ' ': return 'play-pause';
+    case '1': return 'seat:front-row';
+    case '2': return 'seat:foh';
+    case '3': return 'seat:on-stage';
+    case '4': return 'seat:balcony';
+    case 'n': return 'next-section';
+    case 'm': return 'mute';
+    case 'f': return 'fullscreen';
+    case 'escape': return 'exit';
+    default: return null;
+  }
+}
+
+interface XrShowGamepadState {
+  buttonsDown: number;
+}
+
+const gamepadButtons = [0, 4, 5, 2, 1] as const;
+const gamepadActions: readonly XrShowActionId[] = ['play-pause', 'viewpoint:previous', 'viewpoint:next', 'next-section', 'hud:toggle'];
+
+export function createXrShowGamepadState(): XrShowGamepadState {
+  return { buttonsDown: 0 };
+}
+
+export function pollXrShowGamepads(
+  state: XrShowGamepadState,
+  gamepads: ArrayLike<Pick<Gamepad, 'connected' | 'mapping' | 'buttons'> | null>,
+  activate: (action: XrShowActionId) => void,
+) {
+  let buttonsDown = 0;
+  for (let index = 0; index < gamepads.length; index++) {
+    const pad = gamepads[index];
+    if (!pad?.connected || pad.mapping !== 'standard') continue;
+    for (let button = 0; button < gamepadButtons.length; button++) {
+      if (pad.buttons[gamepadButtons[button]]?.pressed) buttonsDown |= 1 << button;
+    }
+  }
+  const pressed = buttonsDown & ~state.buttonsDown;
+  state.buttonsDown = buttonsDown;
+  for (let index = 0; index < gamepadActions.length; index++) {
+    if (pressed & (1 << index)) activate(gamepadActions[index]);
+  }
+}

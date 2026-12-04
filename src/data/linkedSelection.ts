@@ -4,9 +4,8 @@ import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import type { NativeStage } from './showFile';
 import { getPlatforms, podWorldPoint, stageSurfaceHeight, trussCenterLine } from './stageDesign';
 import { organizationView, trussOrganizationKey, type LayerView } from './stageOrganization';
-import { planWalls, widthAxis } from './stagePlan';
 import { PROP_CATALOG } from './stageProps';
-import { resolveStudioGeometry } from './studioGeometry';
+import { planWalls, resolveStudioGeometry, widthAxis } from './studioGeometry';
 
 export interface LinkedFixtureTarget {
   kind: 'fixture';

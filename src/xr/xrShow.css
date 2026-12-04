@@ -1,0 +1,135 @@
+:root {
+  color-scheme: dark;
+  font-family: "Inter", system-ui, sans-serif;
+  background: #080c16;
+  color: #eef6ff;
+  font-synthesis: none;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
+
+.xr-show {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #080c16;
+}
+
+.xr-viewport, .xr-vignette, .xr-fade, .xr-landing, .xr-cinema {
+  position: absolute;
+  inset: 0;
+}
+.xr-viewport canvas { display: block; width: 100%; height: 100%; }
+.xr-vignette { background: radial-gradient(ellipse, transparent 36%, #000d 100%); pointer-events: none; }
+.xr-fade { background: #000; opacity: 0; pointer-events: none; }
+
+.xr-landing {
+  display: grid;
+  align-items: center;
+  padding: clamp(20px, 6vw, 96px);
+  overflow: auto;
+  background:
+    linear-gradient(96deg, #080c16 6%, #080c16ef 38%, #080c1699 77%, #080c1670),
+    url('/ldi-vegas-backdrop.webp') center / cover;
+}
+
+.xr-panel { width: min(100%, 480px); }
+.xr-panel h1 {
+  margin: 12px 0 18px;
+  font: 750 clamp(3.6rem, 12vw, 8rem) / 0.87 "Inter", system-ui, sans-serif;
+  letter-spacing: -0.075em;
+}
+.xr-kicker, .xr-safety {
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+  color: #8af0ee;
+}
+.xr-description { max-width: 36ch; color: #c8d4e4; line-height: 1.55; }
+.xr-device { margin: 26px 0 12px; color: #eef6ff; font-weight: 650; }
+.xr-device small { display: block; margin-top: 4px; color: #bbc8da; font-weight: 400; }
+.xr-notice { color: #ffd6a6; line-height: 1.45; }
+.xr-primary, .xr-secondary, .xr-retry, .xr-show-tab, .xr-controls button {
+  min-height: 38px;
+  border: 1px solid #445c75;
+  border-radius: 6px;
+  background: #132439;
+  color: #f2f7ff;
+}
+.xr-primary, .xr-secondary {
+  display: block;
+  min-height: 46px;
+  padding: 10px 18px;
+  text-align: left;
+}
+.xr-primary { border-color: #a7f6ff; background: #a7f6ff; color: #07121b; font-weight: 800; }
+.xr-primary:hover { background: #d3fcff; }
+.xr-secondary { margin-top: 8px; }
+.xr-secondary:hover, .xr-controls button:hover, .xr-show-tab:hover { background: #20415b; }
+
+.xr-entry-status {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: #0b1628;
+}
+.xr-cinema {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+.xr-cinema button { pointer-events: auto; }
+.xr-hud {
+  width: min(100%, 520px);
+  max-height: 100%;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid #4c6b80;
+  border-radius: 8px;
+  background: #091626ed;
+  pointer-events: auto;
+}
+.xr-hud header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 6px 12px;
+}
+.xr-hud h2 { margin: 0; font-size: 1.05rem; }
+.xr-hud p { margin: 4px 0; font-size: 0.7rem; }
+.xr-hud progress { display: block; width: 100%; height: 5px; margin: 5px 0 8px; accent-color: #8af0ee; }
+.xr-controls {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 4px;
+}
+.xr-controls button {
+  min-width: 0;
+  padding: 4px;
+  overflow-wrap: anywhere;
+  font-size: 0.67rem;
+  font-weight: 700;
+}
+.xr-controls button[aria-pressed="true"] { border-color: #80dbed; background: #1b445b; }
+.xr-retry, .xr-show-tab { padding: 6px 12px; font-size: 0.75rem; font-weight: 800; }
+.xr-retry { border-color: #ffd6a6; background: #38271f; color: #ffdfb7; }
+
+@media (max-height: 520px) {
+  .xr-landing { padding-block: 16px; }
+  .xr-panel h1 { font-size: clamp(3rem, 12vh, 5rem); }
+  .xr-controls button { min-height: 28px; }
+}

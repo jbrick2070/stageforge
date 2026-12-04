@@ -1,3 +1,6 @@
+// Only the editor document gets the privileged bridge. The XR show is a simulation page.
+if (!/^\/(?:index\.html)?$/i.test(globalThis.location?.pathname ?? '')) return;
+
 const { contextBridge, ipcRenderer } = require('electron');
 
 const listeners = new Set();

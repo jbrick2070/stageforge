@@ -1,5 +1,5 @@
 import type { NativeStage } from './showFile';
-import type { RigConfig, TrussPodConfig } from '../types/show';
+import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { GRID_HEIGHT, ledPlacement, type LedSurface } from './stageEquipment';
 
 type StageLayout = NonNullable<NativeStage['layout']>;
@@ -90,6 +90,18 @@ export function isCustomMainWall(wall?: StageWall): boolean {
 
 export interface WallFrame { id: string; label?: string; x: number; y: number; z: number; width: number; height: number; yaw: number }
 
+const toRad = (degrees: number) => (degrees * Math.PI) / 180;
+
+/** Unit vector a yawed front faces on the plan. */
+export function facing(yawDeg: number): PlanPoint {
+  return { x: Math.sin(toRad(yawDeg)), z: Math.cos(toRad(yawDeg)) };
+}
+
+/** Unit vector of a yawed object's local +X (a wall's width) on the plan. */
+export function widthAxis(yawDeg: number): PlanPoint {
+  return { x: Math.cos(toRad(yawDeg)), z: -Math.sin(toRad(yawDeg)) };
+}
+
 /**
  * Resolve the physical frame of an authored wall. Secondary walls use the
  * v3 format defaults (0, 2, -2, 3 × 2 m). A partially specified main-led
@@ -110,6 +122,28 @@ export function resolveWallFrame(rig: RigConfig, wall: StageWall): WallFrame {
     height: clamp(wall.height ?? (sized ? stock!.height : 2), 0.2, MAX_WALL_HEIGHT),
     yaw: wall.yaw ?? 0,
   };
+}
+
+export interface PlanWall {
+  wall: StageWall;
+  frame: WallFrame;
+  primary: boolean;
+  /** main-led drawn from the rig's stock placement (no authored position or size). */
+  stock: boolean;
+}
+
+/** Walls drawn on the plan: the rig's main LED wall (stock or custom) plus every secondary wall. */
+export function planWalls(rig: RigConfig, stage?: NativeStage): PlanWall[] {
+  const walls = stage?.walls ?? [];
+  const main = walls.find(w => w.id === 'main-led') ?? { id: 'main-led' };
+  const out: PlanWall[] = [];
+  if (rig.ledWall.enabled || isCustomMainWall(main)) {
+    out.push({ wall: main, frame: resolveWallFrame(rig, main), primary: true, stock: !isCustomMainWall(main) });
+  }
+  for (const wall of walls) {
+    if (wall.id !== 'main-led') out.push({ wall, frame: resolveWallFrame(rig, wall), primary: false, stock: false });
+  }
+  return out;
 }
 
 /**

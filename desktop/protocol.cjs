@@ -9,6 +9,10 @@ function isAppPage(rawUrl) {
   return url.protocol === 'stageforge:' && url.host === 'app' && !url.port && !url.username && !url.password;
 }
 
+function isEditorPage(rawUrl) {
+  return isAppPage(rawUrl) && /^\/(?:index\.html)?$/i.test(new URL(rawUrl).pathname);
+}
+
 /**
  * Create the stageforge:// protocol handler. Sets CSP and X-Content-Type-Options on every
  * response so case-insensitive filesystems (Windows/macOS) can never serve index.html without CSP.
@@ -129,6 +133,7 @@ module.exports = {
   CSP,
   FTDI_VENDOR_ID,
   isAppPage,
+  isEditorPage,
   createRendererHandler,
   parseUsbId,
   isFtdiSerialPort,

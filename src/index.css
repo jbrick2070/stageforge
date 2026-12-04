@@ -2227,6 +2227,29 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   color: #dbeafe;
 }
 
+.ldi-xr-launch {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #60ddeb;
+  border-radius: 7px;
+  background: #163c4c;
+  color: #effcff;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.ldi-xr-launch:hover {
+  background: #1a5064;
+}
+.ldi-xr-launch:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
 .ldi-board-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

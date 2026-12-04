@@ -6,20 +6,24 @@ import { INITIAL_SHOW_STATE } from './presets';
 import {
   defaultSpeakerHangs,
   ensureNativeStage,
-  isCustomMainWall,
+  facing,
   MAX_STAGE_HANGS,
   MAX_STAGE_WALLS,
   MAX_WALL_WIDTH,
+  planWalls,
   pruneNativeStage,
   removeStageWall,
-  resolveWallFrame,
   setAuthoredHangs,
   upsertStageWall,
+  widthAxis,
   type LayoutProp,
+  type PlanWall,
   type SpeakerHang,
   type StageWall,
   type WallFrame,
 } from './studioGeometry';
+
+export { facing, planWalls, widthAxis, type PlanWall } from './studioGeometry';
 
 /**
  * 2D plan authoring for the show's stage overlay (v3 `stage`: walls, speaker hangs, layout trusses and props).
@@ -41,7 +45,6 @@ export const MIN_LAYOUT_SPAN = 0.5;
 const round3 = (n: number) => Number(n.toFixed(3));
 const coord = (n: number) => round3(Math.max(-10000, Math.min(10000, n)));
 const dimension = (n: number, min = 0.01, max = 1000) => round3(Math.max(min, Math.min(max, n)));
-const toRad = (deg: number) => (deg * Math.PI) / 180;
 
 /** Normalise an angle in degrees to −180 … 180. */
 export function wrapDegrees(deg: number): number {
@@ -49,42 +52,10 @@ export function wrapDegrees(deg: number): number {
   return round3(wrapped === -180 && deg > 0 ? 180 : wrapped);
 }
 
-/** Unit vector a yawed front faces on the plan. */
-export function facing(yawDeg: number): PlanPoint {
-  return { x: Math.sin(toRad(yawDeg)), z: Math.cos(toRad(yawDeg)) };
-}
-
-/** Unit vector of a yawed object's local +X (a wall's width) on the plan. */
-export function widthAxis(yawDeg: number): PlanPoint {
-  return { x: Math.cos(toRad(yawDeg)), z: -Math.sin(toRad(yawDeg)) };
-}
-
 /** Yaw that turns an object at `from` to face `at`, optionally snapped to `stepDeg`. */
 export function yawToward(from: PlanPoint, at: PlanPoint, stepDeg = 0): number {
   const deg = (Math.atan2(at.x - from.x, at.z - from.z) * 180) / Math.PI;
   return wrapDegrees(stepDeg > 0 ? Math.round(deg / stepDeg) * stepDeg : deg);
-}
-
-export interface PlanWall {
-  wall: StageWall;
-  frame: WallFrame;
-  primary: boolean;
-  /** main-led drawn from the rig's stock placement (no authored position or size). */
-  stock: boolean;
-}
-
-/** Walls drawn on the plan: the rig's main LED wall (stock or custom) plus every secondary wall. */
-export function planWalls(rig: RigConfig, stage?: NativeStage): PlanWall[] {
-  const walls = stage?.walls ?? [];
-  const main = walls.find(w => w.id === 'main-led') ?? { id: 'main-led' };
-  const out: PlanWall[] = [];
-  if (rig.ledWall.enabled || isCustomMainWall(main)) {
-    out.push({ wall: main, frame: resolveWallFrame(rig, main), primary: true, stock: !isCustomMainWall(main) });
-  }
-  for (const wall of walls) {
-    if (wall.id !== 'main-led') out.push({ wall, frame: resolveWallFrame(rig, wall), primary: false, stock: false });
-  }
-  return out;
 }
 
 /**

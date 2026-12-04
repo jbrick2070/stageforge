@@ -143,6 +143,7 @@ import {
 } from './measureOverlay';
 import { fitAuthoredFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
+import type { XrPose } from '../xr/audienceExperience';
 import { buildScenicPiece, ScenicPiece } from './scenicProps';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { PROP_CATALOG } from '../data/stageProps';
@@ -347,13 +348,27 @@ interface LaserUnitInstance {
   physRgbGov: RgbGovernorState;
 }
 
-export interface WebXrSessionConfig {
+type WebXrPreviewScene = Pick<WebXrAudienceScene, 'setVisible' | 'update' | 'activateForTest' | 'dispose'> & {
+  diagnostics(): object;
+};
+
+export type WebXrSessionConfig = {
   referenceSpaceType: XRReferenceSpaceType;
   framebufferScale: number;
   foveation: number;
-  audience: Omit<XrAudienceSceneConfig, 'viewpoints'>;
   onEnded?: (reason: 'system-exit' | 'requested-exit' | 'error' | 'context-loss' | 'dispose') => void;
-}
+} & ({
+  audience: Omit<XrAudienceSceneConfig, 'viewpoints'>;
+  createScene?: never;
+} | {
+  audience?: never;
+  createScene: (
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    session: XRSession,
+    referenceSpace: XRReferenceSpace,
+  ) => WebXrPreviewScene;
+});
 
 interface WebXrLease {
   session: XRSession;
@@ -379,7 +394,7 @@ interface WebXrLease {
   fitFohOnResize: boolean;
   litPuffs: boolean;
   xrEnabled: boolean;
-  audience: WebXrAudienceScene | null;
+  audience: WebXrPreviewScene | null;
   baseReferenceSpace: XRReferenceSpace | null;
   restored: boolean;
 }
@@ -860,6 +875,8 @@ export class StageEngine {
   private telemetryAccum = 0;
   private resizeObserver: ResizeObserver;
   private webXrLease: WebXrLease | null = null;
+  /** Installing a festival lighting director permanently selects simulation-only XR show mode. */
+  private readonly xrShowLighting?: typeof applyDemoLighting;
   private webXrPhysicalOutputInterlock = false;
   private webXrVisibility: XRVisibilityState = 'visible';
   private webXrEntries = 0;
@@ -880,6 +897,7 @@ export class StageEngine {
     options?: {
       renderSettings?: Partial<RenderSettings>;
       fullRateStrobePreview?: boolean;
+      xrShowLighting?: typeof applyDemoLighting;
       prefersReducedMotion?: boolean;
       operatorBlackout?: boolean;
       stage?: NativeStage;
@@ -905,7 +923,9 @@ export class StageEngine {
     this.onPreviewRig = options?.onPreviewRig;
     this.onScreenPlayingChange = options?.onScreenPlayingChange;
     this.renderSettings = parseRenderSettings(options?.renderSettings);
-    this.effectiveFullRateStrobe = Boolean(options?.fullRateStrobePreview);
+    this.xrShowLighting = options?.xrShowLighting;
+    this.webXrPhysicalOutputInterlock = Boolean(this.xrShowLighting);
+    this.setFullRateStrobePreview(Boolean(options?.fullRateStrobePreview));
     this.prefersReducedMotion = Boolean(options?.prefersReducedMotion);
 
     const width = Math.max(1, container.clientWidth);
@@ -1423,6 +1443,34 @@ export class StageEngine {
     };
   }
 
+  public getWebXrViewpointContext() {
+    const obstacles = this.crowdBaseTransforms.map((person) => {
+      const pose = crowdModel(person.modelId ?? 'stageforge-human-v1')
+        .poses[person.pose ?? (this.crowdSeated ? 'seated' : 'standing')];
+      const envelopeSafe = person.generatorVersion === 2;
+      return {
+        x: person.x, y: person.y, z: person.z,
+        // Older motion applies hop and roll without the per-pose envelope clamp.
+        radius: envelopeSafe ? pose.clearanceRadiusM : Math.max(pose.clearanceRadiusM, pose.submittedRadiusM) + 0.16,
+        height: envelopeSafe ? pose.maxHeightM : Math.max(pose.maxHeightM, pose.submittedHeightM * person.scaleY) + 0.32,
+      };
+    });
+    return { foh: this.buildWebXrFohFrame(), obstacles };
+  }
+
+  public setXrShowCinemaView(pose: XrPose, pitchRad: number) {
+    if (!this.xrShowLighting || this.webXrLease || this.disposed) return;
+    this.controls.enabled = false;
+    this.cameraLerpActive = false;
+    this.orbitAuto = false;
+    this.fitFohOnResize = false;
+    const { position, orientation } = pose;
+    this.camera.position.set(position.x, position.y, position.z);
+    this.camera.quaternion.set(orientation.x, orientation.y, orientation.z, orientation.w);
+    this.camera.rotateX(pitchRad);
+    this.camera.updateMatrixWorld(true);
+  }
+
   /** Acquire the renderer's single animation-loop lease for an already-requested immersive session. */
   public async enterWebXrSession(session: XRSession, config: WebXrSessionConfig): Promise<void> {
     if (this.disposed || this.contextLost) throw new Error('The 3D renderer is unavailable.');
@@ -1503,6 +1551,10 @@ export class StageEngine {
           return;
         }
         const xrCamera = this.renderer.xr.getCamera();
+        if (this.xrShowLighting && !lease.audience) {
+          this.clearStage(true);
+          return;
+        }
         lease.audience?.update(frame, time / 1000, xrCamera);
         const layerTarget = this.renderer.getRenderTarget();
         this.runControlTick(time, 'draw', 'xr');
@@ -1518,37 +1570,24 @@ export class StageEngine {
       // Keep the audience origin explicit, and make failures exercise the real attached-session teardown.
       lease.baseReferenceSpace = await session.requestReferenceSpace(config.referenceSpaceType);
       if (this.webXrLease !== lease || lease.restored) throw new Error('VR session ended during reference-space setup.');
-      const [{ WebXrAudienceScene }, { deriveAudienceViewpoints }] = await Promise.all([
-        import('../xr/audienceScene'),
-        import('../xr/audienceExperience'),
-      ]);
-      if (this.webXrLease !== lease || lease.restored) throw new Error('VR session ended during audience setup.');
-      const foh = this.buildWebXrFohFrame();
-      const obstacles = this.crowdBaseTransforms.map((person) => {
-        const pose = crowdModel(person.modelId ?? 'stageforge-human-v1')
-          .poses[person.pose ?? (this.crowdSeated ? 'seated' : 'standing')];
-        const envelopeSafe = person.generatorVersion === 2;
-        return {
-          x: person.x, y: person.y, z: person.z,
-          // Older motion applies hop and roll without the per-pose envelope clamp.
-          radius: envelopeSafe ? pose.clearanceRadiusM : Math.max(pose.clearanceRadiusM, pose.submittedRadiusM) + 0.16,
-          height: envelopeSafe ? pose.maxHeightM : Math.max(pose.maxHeightM, pose.submittedHeightM * person.scaleY) + 0.32,
-        };
-      });
-      lease.audience = new WebXrAudienceScene(
-        this.renderer,
-        this.scene,
-        session,
-        lease.baseReferenceSpace,
-        {
+      if (config.createScene) {
+        lease.audience = config.createScene(this.renderer, this.scene, session, lease.baseReferenceSpace);
+      } else {
+        const [{ WebXrAudienceScene }, { deriveAudienceViewpoints }] = await Promise.all([
+          import('../xr/audienceScene'),
+          import('../xr/audienceExperience'),
+        ]);
+        if (this.webXrLease !== lease || lease.restored) throw new Error('VR session ended during audience setup.');
+        const { foh, obstacles } = this.getWebXrViewpointContext();
+        lease.audience = new WebXrAudienceScene(this.renderer, this.scene, session, lease.baseReferenceSpace, {
           ...config.audience,
           viewpoints: deriveAudienceViewpoints(this.currentRig ?? {
             venue: 'arena',
             stageWidth: 22,
             stageDepth: 11,
           }, foh, obstacles),
-        },
-      );
+        });
+      }
       lease.audience.setVisible(this.webXrVisibility === 'visible');
       this.webXrEntries++;
     } catch (error) {
@@ -1586,7 +1625,7 @@ export class StageEngine {
     if (!lease || lease.restored) return;
     lease.restored = true;
     this.webXrLease = null;
-    this.webXrPhysicalOutputInterlock = this.disposed;
+    this.webXrPhysicalOutputInterlock = this.disposed || Boolean(this.xrShowLighting);
     lease.session.removeEventListener('end', lease.endListener);
     lease.session.removeEventListener('visibilitychange', lease.visibilityListener);
     if (lease.baseReferenceSpace) this.renderer.xr.setReferenceSpace(lease.baseReferenceSpace);
@@ -1709,7 +1748,7 @@ export class StageEngine {
   }
 
   public setWebXrPhysicalOutputInterlock(active: boolean) {
-    if (!active && (this.webXrLease || this.disposed)) return;
+    if (!active && (this.xrShowLighting || this.webXrLease || this.disposed)) return;
     this.webXrPhysicalOutputInterlock = active;
     if (active) {
       this.clearPreviewSpotlight();
@@ -1723,7 +1762,7 @@ export class StageEngine {
    * Never affects physical DMX output buffers or AudioModulationState.
    */
   public setFullRateStrobePreview(enabled: boolean) {
-    this.effectiveFullRateStrobe = Boolean(enabled);
+    this.effectiveFullRateStrobe = !this.xrShowLighting && enabled;
   }
 
   public getFullRateStrobePreview(): boolean {
@@ -5956,7 +5995,7 @@ export class StageEngine {
 
   private pushDmxFrame(dt: number) {
     const listener = this.dmxFrameListener;
-    if (!listener) return;
+    if (!listener || this.webXrPhysicalOutputInterlock) return;
     const period = 1 / 44;
     this.dmxAccum = Math.min(period * 2, this.dmxAccum + dt);
     if (this.dmxAccum < period) return;
@@ -6128,6 +6167,7 @@ export class StageEngine {
   }
 
   private advancePreviewCamera(dt: number, time: number, presetDt: number) {
+    if (this.xrShowLighting) return;
     if (!this.webXrLease && this.orthoView) {
       this.orthoView.controls.update();
       return;
@@ -6171,10 +6211,15 @@ export class StageEngine {
     const spotlight = this.currentPreviewSpotlight();
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
     if (this.isViewportInStandby()) return false;
-    const demo = this.currentState.autoDirector ? audio.demo : undefined;
+    const demo = this.currentState.autoDirector || this.xrShowLighting ? audio.demo : undefined;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
     // Render opening fades on the audio clock, between the slower console readouts.
-    const s = demo && (demo.beforeDownbeat || demoOpeningStep! < 224) ? applyDemoLighting(this.currentState, demo, this.signalTower) : this.currentState;
+    const s = demo && this.xrShowLighting
+      ? this.xrShowLighting(this.currentState, demo)
+      : demo && (demo.beforeDownbeat || demoOpeningStep! < 224)
+        ? applyDemoLighting(this.currentState, demo, this.signalTower)
+        : this.currentState;
+    if (this.xrShowLighting && s.led.tourText !== this.lastTourText) this.updateTourTextTexture(s.led.tourText);
     const b = this.currentBump;
     const t = this.elapsed;
     if (demo) this.directedStep = demoOpeningStep;
@@ -6187,13 +6232,17 @@ export class StageEngine {
 
     // Effective master blackout / dimmer
     const blackoutActive = this.operatorBlackout || Boolean(s.blackout);
-    const darkOpening = isDemoOpeningBlack(demo);
+    const darkOpening = !this.xrShowLighting && isDemoOpeningBlack(demo);
     const master = blackoutActive || darkOpening ? 0 : s.masterDimmer;
+    const encodePhysical = !this.standby && !this.xrShowLighting;
     this.neonFrame.setBlackout(blackoutActive || darkOpening);
     this.neonFrame.setMasterDimmer(master);
     // Clear physical buffers before encoding so repatched, generic, or simulation-only ranges always stay neutral 0.
     this.clearPhysicalDmxBuffers();
-    const roomGain = openingStep === undefined ? 1 : THREE.MathUtils.lerp(demoFade(openingStep, 96, 208), 1, manualMix);
+    const orientationLight = this.xrShowLighting ? 0.26 : 0;
+    const roomGain = openingStep === undefined ? 1 : THREE.MathUtils.lerp(
+      Math.max(orientationLight, demoFade(openingStep, 96, 208)), 1, manualMix,
+    );
     this.houseAmbient.intensity = 0.36 * roomGain;
     this.scene.environmentIntensity = 0.55 * roomGain;
     (this.scene.background as THREE.Color).copy(this.backgroundColor).multiplyScalar(roomGain);
@@ -6476,10 +6525,19 @@ export class StageEngine {
           targetPan = Math.sin(movePhase + i * 0.22) * 1.1 * spread;
           targetTilt = 0.42 + Math.cos(movePhase * 0.5) * 0.35 * spread;
           break;
-        case 'circle':
-          targetPan = Math.sin(movePhase + i * 0.35) * 0.95 * spread;
-          targetTilt = 0.45 + Math.cos(movePhase + i * 0.35) * 0.48 * spread;
+        case 'circle': {
+          const counterRotate = this.xrShowLighting && s.movingGroups?.beam?.movementMode === 'circle' &&
+            s.movingGroups?.wash?.movementMode === 'circle';
+          if (counterRotate) {
+            const angle = (fx.type === 'wash' ? -movePhase : movePhase) * 0.2 + i * 0.35;
+            targetPan = Math.atan2(Math.sin(angle), Math.cos(angle));
+            targetTilt = 0.61 + Math.cos(angle) * 0.13 * spread;
+          } else {
+            targetPan = Math.sin(movePhase + i * 0.35) * 0.95 * spread;
+            targetTilt = 0.45 + Math.cos(movePhase + i * 0.35) * 0.48 * spread;
+          }
           break;
+        }
         case 'figure8':
           targetPan = Math.sin(movePhase + i * 0.25) * 1.15 * spread;
           targetTilt = 0.4 + Math.sin(movePhase * 2.0 + i * 0.25) * 0.42 * spread;
@@ -6681,7 +6739,7 @@ export class StageEngine {
         bytes[6] = Math.round(effZoom * 255);
         bytes[7] = groupDmxStrobe;
         writeDmxChannels(uBuf, fx.dmxStart, fx.dmxWidth, bytes);
-        if (!this.standby && fx.physicalClass.status === 'implemented') {
+        if (encodePhysical && fx.physicalClass.status === 'implemented') {
           const unitRgb = stepDeliveredUnitRgb(
             this.audioModState,
             fx.physRgbGov,
@@ -6882,7 +6940,7 @@ export class StageEngine {
           else if (!ribbonFrame.fallback) selectedPath = 'none';
         }
         // The legacy GL line has no per-eye near fade. Keep only the audited ribbon path in XR.
-        if (this.webXrLease && selectedPath === 'line') selectedPath = 'none';
+        if ((this.webXrLease || this.xrShowLighting) && selectedPath === 'line') selectedPath = 'none';
         this.selectIldaPath(l, selectedPath);
         l.apertureMat.color.copy(su.uColorA.value).multiplyScalar(previewUnitInt * flicker * 2.6);
       } else {
@@ -6985,7 +7043,7 @@ export class StageEngine {
           const ch = l.dmxStart - 1;
           const clampedW = Math.min(l.dmxWidth, physBuf.length - ch);
           if (ch >= 0 && clampedW > 0) physBuf.fill(0, ch, ch + clampedW);
-        } else if (!this.standby) {
+        } else if (encodePhysical) {
           writePhysicalUnitBytes(physBuf, uBuf, l.dmxStart, l.dmxWidth, l.physicalClass, ps, this.physicalDmxScratch);
         }
       }
@@ -7023,7 +7081,7 @@ export class StageEngine {
         const ps = this.physicalUnitScratch;
         ps.blackout = blackoutActive;
         ps.blinder = THREE.MathUtils.clamp(effBlinder, 0, 1);
-        if (!this.standby) writePhysicalUnitBytes(bl.physBuffer, bl.buffer, bl.start, bl.width ?? 1, bl.physicalClass, ps, this.physicalDmxScratch);
+        if (encodePhysical) writePhysicalUnitBytes(bl.physBuffer, bl.buffer, bl.start, bl.width ?? 1, bl.physicalClass, ps, this.physicalDmxScratch);
       }
     }
     const previewBlinder = Math.max(deskPreviewBlinder, gdtfBlinder);
@@ -7084,7 +7142,7 @@ export class StageEngine {
         writeDmxChannels(st.buffer, st.start, w, bytes);
         const ps = this.physicalUnitScratch;
         ps.blackout = blackoutActive;
-        if (!this.standby) writePhysicalUnitBytes(st.physBuffer, st.buffer, st.start, w, st.physicalClass, ps, this.physicalDmxScratch);
+        if (encodePhysical) writePhysicalUnitBytes(st.physBuffer, st.buffer, st.start, w, st.physicalClass, ps, this.physicalDmxScratch);
       }
       const strobeLensWhite = previewLimited
         ? (strobeBarAudioMapped
@@ -7254,7 +7312,7 @@ export class StageEngine {
       const ps = this.physicalUnitScratch;
       ps.blackout = blackoutActive;
       ps.smoke = effSmoke;
-      if (!this.standby) writePhysicalUnitBytes(fx.physBuffer, fx.buffer, fx.start, fx.width ?? 1, fx.physicalClass, ps, this.physicalDmxScratch);
+      if (encodePhysical) writePhysicalUnitBytes(fx.physBuffer, fx.buffer, fx.start, fx.width ?? 1, fx.physicalClass, ps, this.physicalDmxScratch);
     }
     const particlesStart = prof ? performance.now() : 0;
     const stageTint = this.stageTintScratch.copy(previewPrimaryColor).lerp(previewAccentColor, 0.35);
@@ -7334,7 +7392,7 @@ export class StageEngine {
     ap.atmo.co2 = effCo2;
 
     this.refreshMeasureOverlayAndSnapshot(performance.now());
-    return previewMaster > 0 || this.isLinkedViewportDrawing();
+    return previewMaster > 0 || Boolean(this.xrShowLighting && this.webXrLease?.audience) || this.isLinkedViewportDrawing();
   }
 
   public dispose() {

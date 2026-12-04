@@ -93,7 +93,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               <span className="ldi-vegas-sign">✦ WELCOME TO FABULOUS LDI LAS VEGAS ✦</span>
               <span className="ldi-live-chip">
                 <span className="ldi-live-dot" aria-hidden="true" />
-                DEEP QA UNDERWAY · XR HEADLINER NEXT
+                DEEP QA UNDERWAY · XR HEADLINER LIVE
               </span>
             </div>
             <button
@@ -116,8 +116,8 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               </h2>
               <p className="ldi-manifesto">
                 Production-grade open-source 3D lighting, rigging, and real-time spatial simulation —
-                currently finalizing <em>deep QA across our verified DMX, GDTF, MVR, and rigging foundation</em>{' '}
-                ahead of our LDI headliner: a one-tap universal WebXR 360° live concert experience.
+                with <em>ongoing deep QA across DMX, GDTF, MVR, and rigging</em>. Launch the LDI headliner
+                to experience Signal Tower in a one-tap WebXR or fullscreen cinema show.
               </p>
             </header>
 
@@ -131,6 +131,10 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               </div>
               <h3 className="ldi-xr-headliner-title">{XR_HEADLINER_TEASER.title}</h3>
               <p className="ldi-xr-headliner-copy">{XR_HEADLINER_TEASER.summary}</p>
+              <a className="ldi-xr-launch" href={`${import.meta.env.BASE_URL}xr-show.html`}>
+                <Play size={14} aria-hidden="true" />
+                Launch One-Tap XR Show
+              </a>
             </section>
 
             <div className="ldi-board-grid">

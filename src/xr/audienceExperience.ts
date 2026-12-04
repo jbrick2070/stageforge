@@ -83,7 +83,7 @@ export interface XrAudienceObstacle {
 
 const LANDING_HEIGHT_M = XR_STANDING_EYE_HEIGHT_M + 0.25;
 
-function landingClear(landing: Landing, obstacles: readonly XrAudienceObstacle[]): boolean {
+export function landingClear(landing: Landing, obstacles: readonly XrAudienceObstacle[]): boolean {
   return obstacles.every(obstacle => {
     if (obstacle.y + obstacle.height <= landing.floorY || obstacle.y >= landing.floorY + LANDING_HEIGHT_M) return true;
     const separation = obstacle.radius + LANDING_RADIUS_M;
@@ -248,7 +248,7 @@ export function deriveAudienceViewpoints(
   return viewpoints;
 }
 
-export function viewpointHeadPose(viewpoint: XrViewpoint, mode: XrEyeMode, yawOffsetRad = 0): XrPose {
+export function viewpointHeadPose(viewpoint: Pick<XrViewpoint, 'x' | 'z' | 'floorY' | 'yawRad'>, mode: XrEyeMode, yawOffsetRad = 0): XrPose {
   const yaw = normalizeYaw(viewpoint.yawRad + yawOffsetRad);
   // Menu yaw is positive to the viewer's right. With Three's -Z forward, that is a negative Y rotation.
   const half = -yaw / 2;
@@ -325,15 +325,18 @@ export function menuHitTest(
   if (x < -0.5 || x >= 0.5 || y <= -0.5 || y > 0.5) return null;
   const pixelX = (x + 0.5) * canvasWidth;
   const pixelY = (0.5 - y) * canvasHeight;
-  const rect = rects.find((item) =>
-    pixelX >= item.x && pixelX < item.x + item.width && pixelY >= item.y && pixelY < item.y + item.height);
-  if (!rect) return null;
-  const hit = out ?? { id: rect.id, pixelX, pixelY, distance };
-  hit.id = rect.id;
-  hit.pixelX = pixelX;
-  hit.pixelY = pixelY;
-  hit.distance = distance;
-  return hit;
+  for (let index = 0; index < rects.length; index++) {
+    const rect = rects[index];
+    const inside = pixelX >= rect.x && pixelX < rect.x + rect.width && pixelY >= rect.y && pixelY < rect.y + rect.height;
+    if (!inside) continue;
+    const hit = out ?? { id: rect.id, pixelX, pixelY, distance };
+    hit.id = rect.id;
+    hit.pixelX = pixelX;
+    hit.pixelY = pixelY;
+    hit.distance = distance;
+    return hit;
+  }
+  return null;
 }
 
 export function createInputEdgeState(): XrInputEdgeState {

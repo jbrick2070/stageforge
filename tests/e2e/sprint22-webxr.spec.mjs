@@ -820,7 +820,8 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
 
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
-    probe.setRenderSettings({ crowdLighting: true });
+    // This capture compares the packed mesh with itself hidden. Detailed substitutions would stay visible in both frames.
+    probe.setRenderSettings({ crowdLighting: true, detailedHumans: false });
     probe.patchShowState({ autoDirector: false, blackout: false, masterDimmer: 1, washIntensity: 1, blinderLevel: 0.6, primaryColor: '#ffffff', accentColor: '#ffffff' });
   });
   const captureCrowd = (ids) => page.evaluate(async (ids) => {
