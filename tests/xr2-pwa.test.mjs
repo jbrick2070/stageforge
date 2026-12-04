@@ -11,6 +11,7 @@ const loader = await createServer({
   configFile: false,
   server: { middlewareMode: true, hmr: false, ws: false },
   appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
 });
 const {
   NETWORK_NAVIGATION_TIMEOUT_MS, PWA_CACHE_PREFIX, htmlAssetReferences,

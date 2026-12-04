@@ -5,7 +5,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from 'vite';
 
-const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+const vite = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
 const demoShowMod = await vite.ssrLoadModule('/src/data/demoShow.ts');
 const demoLightingMod = await vite.ssrLoadModule('/src/data/demoLighting.ts');
 const demoLooksMod = await vite.ssrLoadModule('/src/data/demoLooks.ts');

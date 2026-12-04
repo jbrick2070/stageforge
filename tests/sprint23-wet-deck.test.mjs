@@ -9,7 +9,12 @@ let wet;
 let settings;
 
 before(async () => {
-  server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  server = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+    optimizeDeps: { noDiscovery: true },
+  });
   wet = await server.ssrLoadModule('/src/engine/wetDeck.ts');
   settings = await server.ssrLoadModule('/src/engine/renderSettings.ts');
 });

@@ -4,7 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createServer } from 'vite';
 
-const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+const vite = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
 const mod = await vite.ssrLoadModule('/src/viewer/capabilities.ts');
 const parseMod = await vite.ssrLoadModule('/src/viewer/parseViewer.ts');
 const showFileMod = await vite.ssrLoadModule('/src/data/showFile.ts');
