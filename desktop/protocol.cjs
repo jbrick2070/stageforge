@@ -17,7 +17,13 @@ function createRendererHandler({ fetchFile, rendererRoot, csp = CSP }) {
   const root = path.resolve(rendererRoot);
   return async function serveRenderer(request) {
     if (request.method !== 'GET' || !isAppPage(request.url)) {
-      return new Response(null, { status: 404 });
+      return new Response(null, {
+        status: 404,
+        headers: {
+          'Content-Security-Policy': csp,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     }
     let pathname = '';
     try {
@@ -26,7 +32,13 @@ function createRendererHandler({ fetchFile, rendererRoot, csp = CSP }) {
       const file = path.resolve(root, pathname === '/' ? 'index.html' : '.' + pathname);
       const relative = path.relative(root, file);
       if (!relative || relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) {
-        return new Response(null, { status: 404 });
+        return new Response(null, {
+        status: 404,
+        headers: {
+          'Content-Security-Policy': csp,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
       }
       const result = await fetchFile(pathToFileURL(file).href);
       const headers = new Headers(result.headers);
@@ -44,7 +56,13 @@ function createRendererHandler({ fetchFile, rendererRoot, csp = CSP }) {
           },
         });
       }
-      return new Response(null, { status: 404 });
+      return new Response(null, {
+        status: 404,
+        headers: {
+          'Content-Security-Policy': csp,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     }
   };
 }

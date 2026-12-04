@@ -798,11 +798,11 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .transport-brand h1, .transport-brand p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .transport-brand > svg, .transport-extra-label, .transport-playback button[aria-label="Auto-LD"] span,
   .transport-tools > button span:not(.preflight-status-dot), .display-settings > button span { display: none; }
-  .transport-playback, .transport-tools, .cinema-tools { gap: 6px; }
+  .transport-playback, .cinema-tools { gap: 6px; }
+  .transport-tools { gap: 4px; flex-wrap: wrap; justify-content: flex-start; }
   .transport-playback .transport-btn { min-width: 32px; justify-content: center; padding-inline: 7px; }
-  .transport-tools { flex-wrap: wrap; justify-content: flex-start; }
   .transport-tools .transport-btn { min-width: 44px; justify-content: center; }
-  .transport-tools > button.help-btn { padding-inline: 10px; gap: 5px; }
+  .transport-tools > button.help-btn { padding-inline: 7px; gap: 3px; font-size: 11px; }
   .transport-tools > button.help-btn span.help-label { display: inline; }
   .cinema-tools { right: 8px; top: 8px; max-width: calc(100vw - 16px); gap: 5px; }
   .cinema-tools .transport-btn { padding-inline: 10px; gap: 5px; }
