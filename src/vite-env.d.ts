@@ -282,6 +282,10 @@ interface Window {
     onPsnInputStatus(listener: (status: PsnInputStatusBridge) => void): () => void;
     onPsnInputBatch(listener: (batch: PsnInputBatchBridge) => void): () => void;
     ackPsnInput(ack: Pick<PsnInputBatchBridge, 'authority' | 'batchId'>): boolean;
+    mvrXchange(command: { type: 'listInterfaces' }): Promise<import('./interchange/mvr/useMvrXchange').MvrXchangeInterface[]>;
+    mvrXchange(command: { type: 'start'; authority: DmxAuthorityBridge; config: import('./interchange/mvr/useMvrXchange').MvrXchangeConfig }): Promise<import('./interchange/mvr/useMvrXchange').MvrXchangeStatus>;
+    mvrXchange(command: import('./interchange/mvr/useMvrXchange').MvrXchangeCommand): Promise<unknown>;
+    onMvrXchangeEvent(listener: (event: import('./interchange/mvr/useMvrXchange').MvrXchangeEvent) => void): () => void;
     showControl(command: { type: 'getStatus' }): Promise<ShowControlStatusBridge>;
     showControl(command: { type: 'stop' }): Promise<ShowControlStatusBridge>;
     showControl(command: { type: 'configure'; config: ShowControlConfigBridge }): Promise<ShowControlStatusBridge>;

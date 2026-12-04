@@ -160,6 +160,8 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     'onPsnInputStatus',
     'onPsnInputBatch',
     'ackPsnInput',
+    'mvrXchange',
+    'onMvrXchangeEvent',
     'showControl',
     'onShowControlEvent',
     'onShowControlStatus',
@@ -281,6 +283,27 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   assert.deepEqual(sentMessages.at(-1), ['stageforge:psn-input-ack', { authority, batchId: 1 }]);
   offPsn();
 
+  await assert.rejects(() => exposedApi.mvrXchange({ type: 'send', authority }), TypeError);
+  await assert.rejects(() => exposedApi.mvrXchange({ type: 'listInterfaces', authority }), TypeError);
+  await assert.rejects(() => exposedApi.mvrXchange({ type: 'start', authority, config: { address: '127.0.0.1', port: 65536 } }), TypeError);
+  await assert.rejects(() => exposedApi.mvrXchange({ type: 'offer', authority, fileName: 'test.mvr', comment: '', bytes: new Uint8Array(32 * 1024 * 1024 + 1) }), TypeError);
+  await exposedApi.mvrXchange({ type: 'listInterfaces' });
+  assert.deepEqual(invokedMessages.at(-1), ['stageforge:mvr-xchange-control', { type: 'listInterfaces' }]);
+  assert.throws(() => exposedApi.onMvrXchangeEvent(null), TypeError);
+  const receivedMvr = [];
+  const offMvr = exposedApi.onMvrXchangeEvent(event => receivedMvr.push(event));
+  const fireMvr = ipcHandlers.get('stageforge:mvr-xchange-event');
+  const transferred = { type: 'transfer', authority, phase: 'received', error: null,
+    peerSessionId: '118e6250-ef08-42f7-9d3a-49e8da21c617', commitUuid: 'fd628c02-a888-4205-ac7f-7cc5933547f1',
+    transferId: '07ef5053-1e90-4e41-87be-61b4c88eaf45', bytes: Uint8Array.of(1), digestSha256: 'a'.repeat(64) };
+  fireMvr({}, { ...transferred, phase: 'receiving' });
+  fireMvr({}, { ...transferred, digestSha256: 'invalid' });
+  fireMvr({}, { ...transferred, bytes: new Int8Array(1) });
+  fireMvr({}, transferred);
+  offMvr();
+  fireMvr({}, transferred);
+  assert.deepEqual(receivedMvr, [transferred]);
+
   // DMX status replay & listener isolation
   fireStatus({}, { enabled: false, state: 'idle' });
   const seenStatuses = [];
@@ -386,7 +409,10 @@ test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare
 
   // Guard: every local require('./...') reachable from desktop/main.cjs must be staged by desktop/prepare.mjs.
   const prepareSource = await readFile(path.join(root, 'desktop', 'prepare.mjs'), 'utf8');
-  const generatedEntries = { 'psn-protocol.cjs': "'psn-protocol': path.join(root, 'src', 'tracking', 'psnProtocol.ts')" };
+  const generatedEntries = {
+    'psn-protocol.cjs': "'psn-protocol': path.join(root, 'src', 'tracking', 'psnProtocol.ts')",
+    'mvr-xchange-protocol.cjs': "'mvr-xchange-protocol': path.join(source, 'mvr-xchange-protocol-entry.mjs')",
+  };
   const queue = ['main.cjs'];
   const visited = new Set(queue);
   const localRequires = [];
@@ -410,6 +436,8 @@ test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare
   assert.ok(localRequires.includes('artnet-input.cjs'));
   assert.ok(localRequires.includes('psn-input.cjs'));
   assert.ok(localRequires.includes('psn-protocol.cjs'));
+  assert.ok(localRequires.includes('mvr-xchange.cjs'));
+  assert.ok(localRequires.includes('mvr-xchange-protocol.cjs'));
   assert.ok(localRequires.includes('quit-drain.cjs'));
   assert.ok(localRequires.includes('show-control-service.cjs'));
   assert.ok(localRequires.includes('show-control-ipc.cjs'));

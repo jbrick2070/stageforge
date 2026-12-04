@@ -272,6 +272,8 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'onPsnInputStatus',
       'onPsnInputBatch',
       'ackPsnInput',
+      'mvrXchange',
+      'onMvrXchangeEvent',
       'showControl',
       'onShowControlEvent',
       'onShowControlStatus',

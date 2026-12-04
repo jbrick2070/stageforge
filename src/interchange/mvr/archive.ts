@@ -1,4 +1,5 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { inflateSync, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { validateMvrXchangeArchive } from './mvrXchangeArchive';
 
 /**
  * MVR / GDTF archives (DIN SPEC 15801 "File Format Definition"): a PKZIP file with every entry
@@ -94,6 +95,36 @@ export function readArchive(bytes: Uint8Array, kind = 'MVR', options: ReadArchiv
     out.set(key, { name, data });
   }
   return out;
+}
+
+const crc32Table = Uint32Array.from({ length: 256 }, (_, index) => {
+  let crc = index;
+  for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  return crc;
+});
+
+/** Validate the complete directory, then verify actual lengths and ZIP CRCs within its allocation budget. */
+export function readMvrXchangeArchive(bytes: Uint8Array): Map<string, ArchiveEntry> {
+  const index = validateMvrXchangeArchive(bytes);
+  const files = new Map<string, ArchiveEntry>();
+  for (const [key, entry] of index) {
+    const compressed = bytes.subarray(entry.start, entry.end);
+    let data: Uint8Array;
+    try {
+      // One extra byte detects a DEFLATE stream clipped at a forged size.
+      data = entry.method === 0 ? compressed : inflateSync(compressed, { out: new Uint8Array(entry.size + 1) });
+    } catch {
+      throw new Error(`Cannot decompress MVR-xchange archive entry "${entry.name}".`);
+    }
+    if (data.byteLength !== entry.size) throw new Error(`MVR-xchange archive entry "${entry.name}" has a corrupt size.`);
+    let crc = 0xffffffff;
+    for (let offset = 0; offset < data.byteLength; offset++) crc = (crc >>> 8) ^ crc32Table[(crc ^ data[offset]) & 0xff];
+    if (((crc ^ 0xffffffff) >>> 0) !== entry.crc) {
+      throw new Error(`MVR-xchange archive entry "${entry.name}" has a corrupt size or checksum.`);
+    }
+    files.set(key, { name: entry.name, data });
+  }
+  return files;
 }
 
 export const utf8 = { encode: strToU8, decode: (data: Uint8Array) => strFromU8(data) };

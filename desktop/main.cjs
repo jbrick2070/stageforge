@@ -6,6 +6,8 @@ const { createArtNetRxMux } = require('./artnet-rx.cjs');
 const { createArtNetInput } = require('./artnet-input.cjs');
 const { createPsnInput } = require('./psn-input.cjs');
 const { decodePsnPacket, PSN_MAX_PACKET_BYTES } = require('./psn-protocol.cjs');
+const { createMvrXchange } = require('./mvr-xchange.cjs');
+const mvrXchangeProtocol = require('./mvr-xchange-protocol.cjs');
 const { createQuitDrain } = require('./quit-drain.cjs');
 const { createDmxController } = require('./dmx-sender.cjs');
 const { createDmxIpcHandlers, isAuthorizedDmxSender } = require('./dmx-ipc.cjs');
@@ -78,6 +80,7 @@ let dmx = null;
 let artnetRx = null;
 let artnetInput = null;
 let psnInput = null;
+let mvrXchange = null;
 let showControl = null;
 let outputInterlock = null;
 let aiBridge = null;
@@ -86,6 +89,15 @@ const viewerTracker = createViewerModeTracker();
 const grantedSerialDevices = new Map();
 const extendedPatchWindows = new Set();
 const psnBlockedWindows = new Set();
+const mvrBlockedWindows = new Set();
+
+const isViewerUrl = (url) => URL.canParse(url) && new URL(url).searchParams.has('view');
+
+function isMvrRestricted(wcId) {
+  if (mvrBlockedWindows.has(wcId) || viewerTracker.isViewerWindow(wcId)) return true;
+  const contents = webContents.fromId(wcId);
+  return !contents || contents.isDestroyed() || isViewerUrl(contents.getURL());
+}
 
 function notifyDmxAuthorityRevoked(wcId, authority, reason) {
   const contents = webContents.fromId(wcId);
@@ -103,6 +115,7 @@ function stopDesktopInputs(wcId, forget = false) {
   return Promise.allSettled([
     forget ? artnetInput?.forgetWindow(wcId) : artnetInput?.stopForWindow(wcId),
     forget ? psnInput?.forgetWindow(wcId) : psnInput?.stopForWindow(wcId),
+    forget ? mvrXchange?.forgetWindow(wcId) : mvrXchange?.stopForWindow(wcId),
     dmx?.cancelDiscover(wcId),
   ]);
 }
@@ -149,10 +162,12 @@ function createWindow() {
     if (!isAppPage(url)) event.preventDefault();
   });
   wc.on('did-start-navigation', (details) => {
+    if (details?.isMainFrame && isViewerUrl(details.url)) void mvrXchange?.stopForWindow();
     if (details?.isMainFrame && details.isSameDocument && URL.canParse(details.url) &&
         new URL(details.url).searchParams.has('view')) void psnInput?.stopForWindow(wcId);
     if (details && details.isMainFrame && !details.isSameDocument) {
       replacingRenderer = true;
+      mvrBlockedWindows.add(wcId);
       extendedPatchWindows.delete(wcId);
       viewerTracker.clearWindow(wcId);
       syncMenuForWindow();
@@ -166,14 +181,19 @@ function createWindow() {
       if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('navigation', { skipQuiesceWait: true });
     }
   });
+  wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (isMainFrame && isViewerUrl(url)) void mvrXchange?.stopForWindow();
+  });
   wc.on('did-finish-load', () => {
     if (!replacingRenderer) return;
     replacingRenderer = false;
     psnBlockedWindows.delete(wcId);
+    mvrBlockedWindows.delete(wcId);
     outputInterlock?.clearWindowClaims(wcId);
   });
   wc.on('render-process-gone', () => {
     psnBlockedWindows.add(wcId);
+    mvrBlockedWindows.add(wcId);
     extendedPatchWindows.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
@@ -191,6 +211,7 @@ function createWindow() {
   });
   wc.on('destroyed', () => {
     psnBlockedWindows.delete(wcId);
+    mvrBlockedWindows.delete(wcId);
     extendedPatchWindows.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
@@ -201,6 +222,7 @@ function createWindow() {
     if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('window-destroyed', { skipQuiesceWait: true });
   });
   win.on('close', () => {
+    mvrBlockedWindows.add(wcId);
     void stopDesktopInputs(wcId);
     psnBlockedWindows.add(wcId);
   });
@@ -215,6 +237,7 @@ function createWindow() {
   });
   win.on('session-end', () => {
     psnInput?.closeAdmissions();
+    mvrXchange?.closeAdmissions();
     revokeDesktopInputsForLifecycle('desktop session ended');
     if (dmx && dmx.active) void dmx.shutdown('session-end');
     if (showControl && showControl.active) void showControl.shutdown();
@@ -325,6 +348,7 @@ function registerDmxIpc() {
   ipcMain.on('stageforge:artnet-input-ack', artnetInput.onAck);
   ipcMain.handle('stageforge:psn-input-control', psnInput.onControl);
   ipcMain.on('stageforge:psn-input-ack', psnInput.onAck);
+  ipcMain.handle('stageforge:mvr-xchange-control', mvrXchange.onControl);
   ipcMain.on('stageforge:rig-export-state', (event, hasExtendedPatch) => {
     if (!isAuthorizedDmxSender(event) || typeof hasExtendedPatch !== 'boolean') return;
     if (hasExtendedPatch) extendedPatchWindows.add(event.sender.id);
@@ -352,6 +376,7 @@ function registerDmxIpc() {
       outputInterlock?.revokeWindowDmxEligibility(wcId,
         (owner, authority) => notifyDmxAuthorityRevoked(owner, authority, 'entered Pitch Viewer'));
       const shutdowns = [];
+      shutdowns.push(mvrXchange?.stopForWindow());
       shutdowns.push(stopDesktopInputs(wcId));
       if (dmx && dmx.ownerId === wcId) shutdowns.push(dmx.shutdown('viewer-mode'));
       if (showControl && showControl.ownerId === wcId) shutdowns.push(showControl.shutdown());
@@ -381,8 +406,10 @@ if (!hasLock) {
     closeAdmissions: () => {
       outputInterlock?.closeAdmissions();
       psnInput?.closeAdmissions();
+      mvrXchange?.closeAdmissions();
     },
-    hasWork: () => Boolean(artnetInput?.active || psnInput?.active || dmx?.discovering || dmx?.active || showControl?.active || aiBridge?.active),
+    hasWork: () => Boolean(artnetInput?.active || psnInput?.active || mvrXchange?.active ||
+      dmx?.discovering || dmx?.active || showControl?.active || aiBridge?.active),
     drain: () => Promise.allSettled([
       stopDesktopInputs(),
       dmx?.active ? dmx.shutdown('quit') : undefined,
@@ -457,6 +484,11 @@ if (!hasLock) {
       listInterfaces: () => dmx.listInterfaces(),
       isRestricted: (wcId) => psnBlockedWindows.has(wcId) || viewerTracker.isViewerWindow(wcId),
     });
+    mvrXchange = createMvrXchange({
+      protocol: mvrXchangeProtocol,
+      listInterfaces: () => dmx.listInterfaces(),
+      isRestricted: isMvrRestricted,
+    });
     aiBridge = createAiBridgeService({
       isPackaged: app.isPackaged,
       allowZeroPort: !app.isPackaged,
@@ -491,6 +523,7 @@ if (!hasLock) {
     });
     powerMonitor.on('shutdown', () => {
       psnInput?.closeAdmissions();
+      mvrXchange?.closeAdmissions();
       revokeDesktopInputsForLifecycle('the computer is shutting down');
       if (dmx && dmx.active) void dmx.shutdown('os-shutdown');
       if (showControl && showControl.active) void showControl.shutdown();

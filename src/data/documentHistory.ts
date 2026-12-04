@@ -15,6 +15,22 @@ type Edit<T> = {
 
 const encoder = new TextEncoder();
 
+function changedValues<T extends object>(before: Partial<T>, after: Partial<T>) {
+  const oldValues: Partial<T> = {};
+  const newValues: Partial<T> = {};
+  let bytes = 0;
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof T>) {
+    if (Object.is(before[key], after[key])) continue;
+    const oldJson = JSON.stringify(before[key]) ?? '';
+    const newJson = JSON.stringify(after[key]) ?? '';
+    if (oldJson === newJson) continue;
+    oldValues[key] = before[key];
+    newValues[key] = after[key];
+    bytes += encoder.encode(oldJson).byteLength + encoder.encode(newJson).byteLength;
+  }
+  return { oldValues, newValues, bytes };
+}
+
 /** The caller supplies immutable authored values. Only changed fields are copied into each edit. */
 export class DocumentHistory<T extends object> {
   private edits: Edit<T>[] = [];
@@ -28,6 +44,10 @@ export class DocumentHistory<T extends object> {
 
   get undoCount() { return this.cursor; }
   get redoCount() { return this.edits.length - this.cursor; }
+
+  canRecord(before: Partial<T>, after: Partial<T>) {
+    return changedValues(before, after).bytes <= this.limits.bytes;
+  }
 
   clear() {
     for (const edit of this.edits) this.release(edit);
@@ -47,18 +67,7 @@ export class DocumentHistory<T extends object> {
       before = { ...before, ...previous.before };
       after = { ...previous.after, ...after };
     }
-    const oldValues: Partial<T> = {};
-    const newValues: Partial<T> = {};
-    let bytes = 0;
-    for (const key of new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof T>) {
-      if (Object.is(before[key], after[key])) continue;
-      const oldJson = JSON.stringify(before[key]) ?? '';
-      const newJson = JSON.stringify(after[key]) ?? '';
-      if (oldJson === newJson) continue;
-      oldValues[key] = before[key];
-      newValues[key] = after[key];
-      bytes += encoder.encode(oldJson).byteLength + encoder.encode(newJson).byteLength;
-    }
+    const { oldValues, newValues, bytes } = changedValues(before, after);
     const removePrevious = () => {
       if (!previous) return;
       this.release(this.edits.pop()!);

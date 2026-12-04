@@ -73,6 +73,8 @@ import { identifyStageLayout, isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStag
 import type { FileAction, ShowExample } from './components/ShowFiles';
 import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
+import type { MvrXchangeDesk, MvrXchangeProposal } from './interchange/mvr/mvrXchangeReview';
+import { useMvrXchange, type MvrXchangeOffer } from './interchange/mvr/useMvrXchange';
 import { DocumentHistory, documentHistoryShortcut, HistoryAssets } from './data/documentHistory';
 import {
   BundleAssetStore, bundleMvrResources, createBundleAsset, gdtfSpecKey, hasBundleAssetData, isGdtfBundleAsset, mvrBundleAssets, portableBundleName,
@@ -167,6 +169,8 @@ const ShowFiles = deferredComponent(() => Promise.all([import('./components/Show
 const LooseAssetRelink = deferredComponent(() => import('./components/ShowFiles').then((m) => m.LooseAssetRelink));
 const PitchViewer = deferredComponent(() => import('./components/PitchViewer').then((m) => m.PitchViewer));
 const MvrImportReportDialog = deferredComponent(() => import('./components/MvrImportReport').then((m) => m.MvrImportReport));
+const MvrXchangePanel = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangePanel));
+const MvrXchangeReview = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangeReview));
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
 const StageDesigner = deferredComponent(() => import('./components/StageDesigner').then((m) => m.StageDesigner));
 const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
@@ -198,7 +202,7 @@ function shouldOpenLdiSplashOnBoot(): boolean {
     return true;
   }
 }
-import { createLiveStore } from './state/liveTelemetry';
+import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
 import { calculateProductionEstimate, formatUSD } from './data/productionEstimator';
@@ -415,6 +419,8 @@ interface DeskSessionSnapshot {
 }
 
 let viewerModeIpcQueue: Promise<unknown> = Promise.resolve();
+let mvrShowSequence = 0;
+const nextMvrShowId = () => `mvr-show-${++mvrShowSequence}`;
 
 function syncDesktopViewerMode(active: boolean): Promise<boolean> {
   const bridge = window.stageforgeDesktop;
@@ -446,10 +452,41 @@ export const App: React.FC = () => {
   viewerModeRef.current = viewerMode;
   const pendingViewerEntriesRef = useRef(0);
   const syncPsnPreview = useCallback((preview: PsnPreviewController) => engineRef.current?.setPsnPreview(preview), []);
-  const canStartPsn = useCallback(() => !viewerModeRef.current && pendingViewerEntriesRef.current === 0 &&
+  const editorInputAllowed = useCallback(() => !viewerModeRef.current && pendingViewerEntriesRef.current === 0 &&
     !isViewerUrlSearch(window.location.search), []);
-  const psnInput = usePsnInput(!viewerMode, syncPsnPreview, canStartPsn);
+  const psnInput = usePsnInput(!viewerMode, syncPsnPreview, editorInputAllowed);
   const { invalidateDocument: invalidatePsnDocument } = psnInput;
+  const [mvrXchangeOpen, setMvrXchangeOpen] = useState(false);
+  const [remoteMvr, setRemoteMvr] = useState<{
+    proposal: MvrXchangeProposal;
+    resolve: typeof import('./interchange/mvr/mvrXchangeReview').resolveMvrXchangeProposal;
+    assets: Awaited<ReturnType<typeof mvrBundleAssets>>;
+  } | null>(null);
+  const remoteMvrRef = useRef(remoteMvr);
+  const installRemoteMvr = useCallback((next: typeof remoteMvr) => {
+    remoteMvrRef.current = next;
+    setRemoteMvr(next);
+  }, []);
+  const clearRemoteMvr = useCallback(() => installRemoteMvr(null), [installRemoteMvr]);
+  const [mvrShowId, setMvrShowId] = useState(nextMvrShowId);
+  const mvrShowIdRef = useRef(mvrShowId);
+  const mvrRevision = useRef(0);
+  const [, refreshMvrReview] = useState(0);
+  const markMvrEdit = useCallback(() => {
+    mvrRevision.current++;
+    if (remoteMvrRef.current) refreshMvrReview(mvrRevision.current);
+  }, []);
+  type RemoteMvrDelivery = (offer: MvrXchangeOffer, bytes: Uint8Array, digest: string, isCurrent: () => boolean) => Promise<void>;
+  const prepareRemoteMvr = useRef<RemoteMvrDelivery>(async () => {});
+  const deliverRemoteMvr = useCallback<RemoteMvrDelivery>((...args) => prepareRemoteMvr.current(...args), []);
+  const mvrXchange = useMvrXchange(!viewerMode, editorInputAllowed, deliverRemoteMvr, clearRemoteMvr);
+  const mvrSession = useLive(mvrXchange.store);
+  const resetMvrDocument = () => {
+    mvrXchange.invalidateDocument();
+    mvrShowIdRef.current = nextMvrShowId();
+    setMvrShowId(mvrShowIdRef.current);
+    setMvrXchangeOpen(false);
+  };
 
   // Device-local renderer preferences (Sprint 15: never serialized into show files)
   const [detailedHumanDisplay, setDetailedHumanDisplay] = useState<DetailedHumanDisplay>({ suppression: 'tier', warning: false });
@@ -648,9 +685,15 @@ export const App: React.FC = () => {
   const activeBundleSelection = useRef<BundleAssetSelection | undefined>(undefined);
   const capturedAiProbe = useRef<{ capturedAt: number; reference: AssetBundleReference } | undefined>(undefined);
   const exportedLayouts = useRef(new WeakMap<NonNullable<NativeStage['layout']>, NonNullable<NativeStage['layout']>>());
+  const mvrOfferedLayouts = useRef(new WeakMap<NonNullable<NativeStage['layout']>, NonNullable<NativeStage['layout']>>());
   const stageWithExportedIds = (stage?: NativeStage) => {
     const layout = stage?.layout && exportedLayouts.current.get(stage.layout);
     return stage && layout && layout !== stage.layout ? { ...stage, layout } : stage;
+  };
+  const stageForExchange = (stage?: NativeStage) => {
+    const withSavedIds = stageWithExportedIds(stage);
+    const offeredLayout = stage?.layout && mvrOfferedLayouts.current.get(stage.layout);
+    return offeredLayout && stage && withSavedIds === stage ? { ...stage, layout: offeredLayout } : withSavedIds;
   };
   const [documentHistory] = useState(() => new DocumentHistory<AuthoredDocument>(undefined, ({ bundleAssets }) => {
     if (!bundleAssets) return;
@@ -742,8 +785,9 @@ export const App: React.FC = () => {
   // Cue fire and deterministic take replay use setShowStateRaw directly, then install their one evaluator.
   const setShowState = useCallback<React.Dispatch<React.SetStateAction<ShowState>>>((action) => {
     cancelCuePreviewRef.current(true);
+    markMvrEdit();
     setShowStateRaw(action);
-  }, []);
+  }, [markMvrEdit]);
   type CuePreviewRuntime =
     | { kind: 'running'; descriptor: CueFadeDescriptor; startedAt: number }
     | { kind: 'held'; levels: CueFadeLevels };
@@ -2454,6 +2498,18 @@ export const App: React.FC = () => {
 
   const timelineRef = useRef(timeline);
   timelineRef.current = timeline;
+  // Some local authoring paths (media, mixer and desk focus) do not create D2 history entries.
+  // Observe committed values as well so a nonmodal remote review fences those edits too.
+  const mvrEditInputs = useRef<readonly unknown[] | undefined>(undefined);
+  useLayoutEffect(() => {
+    const inputs = [rig, studioStage, studioCrowd, cues, timeline.timeline, interchangeRef.current,
+      activeBundleSelection.current, showState, screen, expectedMusic.current, linkedVersion, ildaClip,
+      captureVideoPosition, volume, activeCamera, activeCueId];
+    if (!viewerMode && mvrEditInputs.current && inputs.some((value, index) => value !== mvrEditInputs.current?.[index])) {
+      markMvrEdit();
+    }
+    mvrEditInputs.current = inputs;
+  });
 
   // Send optional OSC state feedback whenever active cue, BPM, or clock mode changes.
   useEffect(() => {
@@ -2614,6 +2670,18 @@ export const App: React.FC = () => {
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
+      mvrXchangeDiagnostics: () => {
+        const { proposal } = remoteMvrRef.current ?? {};
+        const { phase, port, offers } = mvrXchange.store.get();
+        const showId = mvrShowIdRef.current;
+        const localDocumentRevision = mvrRevision.current;
+        return structuredClone({ phase, port, offers, showId, localDocumentRevision, proposal: proposal && {
+          proposalId: proposal.proposalId, showId: proposal.showId, localDocumentRevision: proposal.localDocumentRevision,
+          peerSessionId: proposal.peerSessionId, commitUuid: proposal.commitUuid, fileName: proposal.fileName,
+          comment: proposal.comment, fileSize: proposal.fileSize, digestSha256: proposal.digestSha256,
+          stale: proposal.showId !== showId || proposal.localDocumentRevision !== localDocumentRevision,
+        } });
+      },
       psnTrackingDiagnostics: () => {
         const diagnostics = psnInput.preview.diagnostics(performance.now());
         return { ...diagnostics, ...engine.psnPropTransforms(diagnostics.propId) };
@@ -3696,7 +3764,9 @@ export const App: React.FC = () => {
       stopLiveOutputBeforeStructuralChange(`${reason} — re-run pre-flight.`, takeOnly);
       setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
       apply();
+      markMvrEdit();
       if (mode === 'switch') {
+        resetMvrDocument();
         documentHistory.clear();
         capturedAiProbe.current?.reference.release();
         capturedAiProbe.current = undefined;
@@ -4097,6 +4167,7 @@ export const App: React.FC = () => {
     if (!viewerModeRef.current) {
       stopArtNetInput();
       invalidatePsnDocument();
+      resetMvrDocument();
       clearDiscovery();
       // Stop any live/armed physical DMX output synchronously BEFORE locking menus or applying viewer state (qa-07 R1).
       stopLiveOutputBeforeStructuralChange('Entered Pitch Viewer while live output was active.');
@@ -4293,6 +4364,7 @@ export const App: React.FC = () => {
       const current = rigRef.current;
       const resetShowcaseLook = isSignalTower(current) && !isSignalTower(next);
       applyDocumentEdit('Imported a rig', () => {
+        resetMvrDocument();
         cancelDemoLoads();
         stopLiveWallRef.current();
         setPendingMvr(null);
@@ -4454,6 +4526,110 @@ export const App: React.FC = () => {
     retry: designSaveFailed ? () => flushDesign('retry') : undefined,
     recoveryDownload: pendingLocalEdit && { name: pendingLocalEdit.current.rig.name, download: () => downloadDesignRecovery(pendingLocalEdit.current) },
   };
+  prepareRemoteMvr.current = async (offer, bytes, digestSha256, isCurrent) => {
+    if (remoteMvrRef.current) throw new Error('Finish reviewing the current revision first.');
+    const source = { ...offer, showId: mvrShowIdRef.current, localDocumentRevision: mvrRevision.current, digestSha256 };
+    const local: MvrXchangeDesk = {
+      rig: rigRef.current, stage: stageForExchange(nativeStage.current), interchange: interchangeRef.current,
+      cues: cuesRef.current, timeline: timelineRef.current.read(), look: showStateRef.current, screen: screenRef.current,
+      resourceNames: activeBundleAssets.current?.entries.filter(entry => entry.role === 'mvr-resource' || isGdtfBundleAsset(entry)).map(entry => entry.name),
+    };
+    const { createMvrXchangeProposal, resolveMvrXchangeProposal } = await import('./interchange/mvr/mvrXchangeReview');
+    if (!isCurrent()) return;
+    const proposal = await createMvrXchangeProposal(bytes, source, local);
+    if (!isCurrent()) return;
+    const remoteAssets = await mvrBundleAssets(proposal.resources, offer.fileName, undefined, {
+      checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries),
+    });
+    if (!isCurrent()) return;
+    installRemoteMvr({ proposal: { ...proposal, resources: undefined }, resolve: resolveMvrXchangeProposal, assets: remoteAssets });
+    setMvrXchangeOpen(false);
+  };
+  const acceptRemoteMvr = (remaps: Readonly<Record<string, string>>) => {
+    const pending = remoteMvrRef.current;
+    if (!pending || !capabilitiesRef.current.edit || !editorInputAllowed()) return;
+    if (designerOpenRef.current || timelineRef.current.isRecording() || timeline.mode === 'playing') {
+      throw new Error('Close the stage plan and stop take recording or playback before accepting.');
+    }
+    const { proposal, resolve, assets: remoteAssets } = pending;
+    const currentLook = showStateRef.current;
+    const currentScreen = screenRef.current;
+    const next = resolve(proposal, mvrShowIdRef.current, mvrRevision.current, { ...remaps }, { look: currentLook, screen: currentScreen });
+    const lookChanged = next.look !== currentLook && JSON.stringify(next.look) !== JSON.stringify(currentLook);
+    const screenChanged = next.screen !== currentScreen && JSON.stringify(next.screen) !== JSON.stringify(currentScreen);
+    const report = { fileName: proposal.fileName, rigName: next.rig.name, report: proposal.report, importedAt: new Date().toISOString() };
+    const imported = remoteAssets.length ? bundleAssetStore.retain(remoteAssets) : undefined;
+    let combined: AssetBundleReference | undefined;
+    try {
+      if (imported) {
+        const local = activeBundleSelection.current;
+        combined = bundleAssetStore.retainEntries(
+          [...local?.entries ?? [], ...imported.entries],
+          [...new Set([...local?.availableDigests ?? [], ...imported.availableDigests])],
+          local?.corruptDigests,
+        );
+      }
+      const replaceLook = lookChanged || screenChanged;
+      const before = readAuthoredDocument(undefined, replaceLook);
+      const after = { ...before, rig: next.rig, stage: next.stage, interchange: next.interchange, mvrReport: report,
+        cues: next.cues, timeline: next.timeline,
+        ...(combined && { bundleAssets: { entries: combined.entries, availableDigests: combined.availableDigests, corruptDigests: combined.corruptDigests } }),
+        ...(lookChanged && next.look && { look: { ...next.look, led: { ...stripLegacyLiveWall(next.look).led, customMediaUrl: null } } }),
+        ...(screenChanged && { screen: next.screen }),
+      };
+      if (!documentHistory.canRecord(before, after)) throw new Error('This revision exceeds the undo history limit.');
+
+      applyDocumentEdit('Accepted an MVR-xchange revision', () => {
+        const previousRig = rigRef.current;
+        remapRigInhibits(laserReferenceTransition(previousRig, next.rig));
+        rigRef.current = next.rig;
+        setRig(next.rig);
+        apcResetRig.current(false, false);
+        setStageDirect(next.stage);
+        interchangeRef.current = next.interchange;
+        if (combined) installBundleAssets(combined);
+        if (next.cues !== before.cues) installCues(next.cues);
+        if (JSON.stringify(next.timeline) !== JSON.stringify(before.timeline)) {
+          timelineRef.current.replace(next.timeline);
+          showControlRef.current.syncFromShowTimeline(next.timeline);
+        }
+        if (screenChanged && next.screen) setScreen(next.screen);
+        if (lookChanged && next.look) {
+          // Apply only the resolver's reference changes using the desk's current look.
+          const look = next.look;
+          showStateRef.current = look;
+          setShowStateRaw(look);
+          replayLook.current = look;
+          engineRef.current?.setShowState(look);
+        }
+        if (!hasMainWall(next.rig, next.stage)) stopLiveWallRef.current();
+        wallClock.refresh();
+        if (localDesignMode.current === 'attached') queueDesign(next.rig);
+        previewRig();
+        installMvrReport(report);
+        aiBridgeRef.current?.notifyDocumentChanged();
+        clearRemoteMvr();
+      }, { replaceLook });
+    } finally {
+      combined?.release();
+      imported?.release();
+    }
+    showToast(`Accepted ${proposal.fileName} · local cues, takes, and media preserved.`);
+  };
+  const offerRemoteMvr = async (comment: string) => {
+    const currentRig = rigRef.current;
+    const interchange = interchangeRef.current;
+    const authoredStage = nativeStage.current;
+    const resources = bundleMvrResources(activeBundleAssets.current);
+    await mvrXchange.offer(async () => {
+      const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
+      const stage = identifyStageLayout(stageForExchange(authoredStage), currentRig, interchange?.mvr?.uuids);
+      if (authoredStage?.layout && stage?.layout) mvrOfferedLayouts.current.set(authoredStage.layout, stage.layout);
+      const { bytes } = exportMvrDocument(currentRig, stage && { ...stage, screenEvents: [] }, version, interchange, resources);
+      const fileName = (currentRig.name.replace(/[^\p{L}\p{N} ._-]/gu, '-').trim().slice(0, 96) || 'StageForge') + '.mvr';
+      return { fileName, comment, bytes };
+    });
+  };
   // MVR (DIN SPEC 15801) rigs from StageForge or other tools. Parse purely first; clean
   // StageForge round trips commit directly, while foreign MVRs or StageForge MVRs with
   // merge/loss findings open the preflight dialog so nothing changes silently.
@@ -4469,6 +4645,7 @@ export const App: React.FC = () => {
     const reference = pending.bundleAssets?.retain();
     try {
       applyDocumentEdit('Imported an MVR scene', () => {
+        resetMvrDocument();
         cancelDemoLoads();
         setPendingMvr(null);
         aiBridgeRef.current?.notifyDocumentChanged();
@@ -6262,8 +6439,26 @@ export const App: React.FC = () => {
           blocks: lastMvrReport.report.findings.filter(f => f.severity === 'block').length,
         } : undefined}
         onViewMvrReport={() => setViewingMvrReport(true)}
+        onOpenMvrXchange={mvrXchange.available ? () => { setFilesOpen(false); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
         focusAction={showFilesFocusAction}
         onOpen={openFile} onOpenInViewer={openViewerPayload} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => { setShowFilesFocusAction(undefined); setFilesOpen(false); }}/></ErrorBoundary>}
+      {mvrXchange.available && mvrXchangeOpen && !remoteMvr && <ErrorBoundary label="MVR-xchange" onReset={() => setMvrXchangeOpen(false)} {...recoveryExports}>
+        <MvrXchangePanel exchange={mvrXchange} showId={mvrShowId} onOffer={offerRemoteMvr} onClose={() => setMvrXchangeOpen(false)} />
+      </ErrorBoundary>}
+      {mvrXchange.available && remoteMvr && <ErrorBoundary label="MVR-xchange Review" onReset={clearRemoteMvr} {...recoveryExports}>
+        <MvrXchangeReview key={remoteMvr.proposal.proposalId} proposal={remoteMvr.proposal}
+          stale={remoteMvr.proposal.showId !== mvrShowId || remoteMvr.proposal.localDocumentRevision !== mvrRevision.current}
+          busy={timeline.mode !== 'idle'}
+          canRefresh={mvrSession.phase === 'listening' && mvrSession.peers.some(peer => peer.peerSessionId === remoteMvr.proposal.peerSessionId) &&
+            !mvrSession.offers.some(offer => offer.phase === 'receiving' || offer.phase === 'reviewing')}
+          onAccept={acceptRemoteMvr} onReject={() => { clearRemoteMvr(); setMvrXchangeOpen(true); }}
+          onStop={() => { mvrXchange.stop(); setMvrXchangeOpen(true); }}
+          onRefresh={async () => {
+            clearRemoteMvr();
+            setMvrXchangeOpen(true);
+            await mvrXchange.request(remoteMvr.proposal);
+          }} />
+      </ErrorBoundary>}
       {pendingMvr && !filesOpen && <ErrorBoundary label="MVR import preflight" onReset={() => setPendingMvr(null)} {...recoveryExports}><MvrImportReportDialog
         key={pendingMvr.request}
         mode="preflight"

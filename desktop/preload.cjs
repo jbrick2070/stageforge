@@ -11,6 +11,7 @@ const artNetInputStatusListeners = new Set();
 const artNetInputBatchListeners = new Set();
 const psnInputStatusListeners = new Set();
 const psnInputBatchListeners = new Set();
+const mvrXchangeListeners = new Set();
 let pending;
 let latestDmxStatus;
 let latestShowControlStatus;
@@ -24,6 +25,9 @@ const isAuthority = value => value && typeof value.revision === 'string' && Numb
 const DMX_CONTROL_TYPES = new Set(['listInterfaces', 'getStatus', 'enable', 'disable', 'discover']);
 const INPUT_TYPES = new Set(['listInterfaces', 'start', 'stop', 'document']);
 const INPUT_PHASES = new Set(['starting', 'listening', 'stopping', 'off']);
+// The sandboxed preload cannot import the shared protocol. Keep the IPC byte limit in sync with MAX_MVR_BYTES.
+const MAX_MVR_IPC_BYTES = 32 * 1024 * 1024;
+const MVR_TRANSFER_PHASES = new Set(['receiving', 'cancelled', 'failed', 'received']);
 const SHOW_CONTROL_TYPES = new Set(['getStatus', 'configure', 'stop', 'send']);
 const AI_BRIDGE_CONTROL_TYPES = new Set(['getStatus', 'enable', 'disable', 'quiesced']);
 const OUTPUT_CLAIM_TYPES = new Set(['claim', 'release']);
@@ -35,6 +39,73 @@ function deliver(listener, args) {
   } catch {
     // Isolate throwing listeners so remaining subscribers still receive the command.
   }
+}
+
+const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const textWithin = (value, max) => typeof value === 'string' && value.length <= max;
+const mvrUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+const tcpPort = value => Number.isInteger(value) && value >= 0 && value <= 65535;
+const mvrBytes = value => isBytes(value) && value.byteLength > 0 && value.buffer.byteLength <= MAX_MVR_IPC_BYTES;
+const mvrAuthority = value => exact(value, ['revision', 'generation']) && isAuthority(value) &&
+  value.revision.length > 0 && value.revision.length <= 128 && value.generation >= 0;
+
+function isMvrXchangeCommand(command) {
+  if (command?.type === 'listInterfaces') return exact(command, ['type']);
+  if (!mvrAuthority(command?.authority)) return false;
+  switch (command.type) {
+    case 'start':
+      return exact(command, ['type', 'authority', 'config']) && exact(command.config, ['address', 'port']) &&
+        textWithin(command.config.address, 45) && tcpPort(command.config.port);
+    case 'stop':
+    case 'document':
+      return exact(command, ['type', 'authority']);
+    case 'connect':
+      return exact(command, ['type', 'authority', 'host', 'port']) && textWithin(command.host, 253) &&
+        tcpPort(command.port) && command.port > 0;
+    case 'offer':
+      return exact(command, ['type', 'authority', 'fileName', 'comment', 'bytes']) &&
+        textWithin(command.fileName, 255) && textWithin(command.comment, 1024) && mvrBytes(command.bytes);
+    case 'request':
+    case 'cancel':
+    case 'ack':
+      return exact(command, ['type', 'authority', 'peerSessionId', 'commitUuid', 'transferId']) &&
+        mvrUuid(command.peerSessionId) && mvrUuid(command.commitUuid) && mvrUuid(command.transferId);
+    default:
+      return false;
+  }
+}
+
+function isMvrXchangeEvent(event) {
+  if (!mvrAuthority(event?.authority)) return false;
+  const base = ['type', 'authority'];
+  if (event.type === 'status') {
+    return exact(event, [...base, 'phase', 'port', 'error']) && INPUT_PHASES.has(event.phase) &&
+      (event.port === null || tcpPort(event.port)) && (event.error === null || textWithin(event.error, 1024));
+  }
+  if (!mvrUuid(event.peerSessionId)) return false;
+  const peer = [...base, 'peerSessionId'];
+  if (event.type === 'peer') {
+    return exact(event, [...peer, 'stationName', 'connected']) && textWithin(event.stationName, 128) &&
+      typeof event.connected === 'boolean';
+  }
+  if (!mvrUuid(event.commitUuid)) return false;
+  const commit = [...peer, 'commitUuid'];
+  if (event.type === 'offer') {
+    return exact(event, [...commit, 'stationName', 'fileName', 'comment', 'fileSize']) &&
+      textWithin(event.stationName, 128) && textWithin(event.fileName, 255) && textWithin(event.comment, 1024) &&
+      Number.isInteger(event.fileSize) && event.fileSize > 0 && event.fileSize <= MAX_MVR_IPC_BYTES;
+  }
+  if (event.type !== 'transfer' || !mvrUuid(event.transferId) || !MVR_TRANSFER_PHASES.has(event.phase) ||
+      !(event.error === null || textWithin(event.error, 1024))) return false;
+  const transfer = [...commit, 'transferId', 'phase', 'error'];
+  if (event.phase === 'receiving' && Object.hasOwn(event, 'receivedBytes')) {
+    return exact(event, [...transfer, 'receivedBytes']) && Number.isInteger(event.receivedBytes) &&
+      event.receivedBytes > 0 && event.receivedBytes < MAX_MVR_IPC_BYTES;
+  }
+  if (event.phase !== 'received') return exact(event, transfer);
+  return exact(event, [...transfer, 'bytes', 'digestSha256']) && mvrBytes(event.bytes) &&
+    typeof event.digestSha256 === 'string' && /^[0-9a-f]{64}$/.test(event.digestSha256);
 }
 
 ipcRenderer.on('stageforge:rig-command', (_event, command, rawSource) => {
@@ -86,6 +157,11 @@ ipcRenderer.on('stageforge:psn-input-batch', (_event, batch) => {
       batch.packets.some(packet => !isBytes(packet?.data) || packet.data.byteLength > 1500 ||
         !Number.isFinite(packet.receivedAtMs))) return;
   for (const listener of [...psnInputBatchListeners]) deliver(listener, [batch]);
+});
+
+ipcRenderer.on('stageforge:mvr-xchange-event', (_event, payload) => {
+  if (new URLSearchParams(globalThis.location?.search).has('view') || !isMvrXchangeEvent(payload)) return;
+  for (const listener of [...mvrXchangeListeners]) deliver(listener, [payload]);
 });
 
 ipcRenderer.on('stageforge:show-control-event', (_event, payload) => {
@@ -197,6 +273,15 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
     if (!isAuthority(ack?.authority) || !Number.isSafeInteger(ack.batchId) || ack.batchId < 1) return false;
     ipcRenderer.send('stageforge:psn-input-ack', ack);
     return true;
+  },
+  mvrXchange(command) {
+    if (!isMvrXchangeCommand(command)) return Promise.reject(new TypeError('Expected a valid MVR-xchange command'));
+    return ipcRenderer.invoke('stageforge:mvr-xchange-control', command);
+  },
+  onMvrXchangeEvent(listener) {
+    if (typeof listener !== 'function') throw new TypeError('Expected an MVR-xchange event listener');
+    mvrXchangeListeners.add(listener);
+    return () => mvrXchangeListeners.delete(listener);
   },
   showControl(command) {
     if (!command || typeof command !== 'object' || Array.isArray(command) || !SHOW_CONTROL_TYPES.has(command.type)) {

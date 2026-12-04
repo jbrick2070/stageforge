@@ -159,6 +159,7 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
     copyFile(path.join(source, 'artnet-input.cjs'), path.join(app, 'artnet-input.cjs')),
     copyFile(path.join(source, 'sacn-input.cjs'), path.join(app, 'sacn-input.cjs')),
     copyFile(path.join(source, 'psn-input.cjs'), path.join(app, 'psn-input.cjs')),
+    copyFile(path.join(source, 'mvr-xchange.cjs'), path.join(app, 'mvr-xchange.cjs')),
     copyFile(path.join(source, 'quit-drain.cjs'), path.join(app, 'quit-drain.cjs')),
     copyFile(path.join(source, 'show-control-service.cjs'), path.join(app, 'show-control-service.cjs')),
     copyFile(path.join(source, 'show-control-ipc.cjs'), path.join(app, 'show-control-ipc.cjs')),
@@ -201,6 +202,7 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
         input: {
           'mcp-sdk': path.join(source, 'mcp-sdk-entry.mjs'),
           'psn-protocol': path.join(root, 'src', 'tracking', 'psnProtocol.ts'),
+          'mvr-xchange-protocol': path.join(source, 'mvr-xchange-protocol-entry.mjs'),
         },
         output: {
           format: 'cjs',

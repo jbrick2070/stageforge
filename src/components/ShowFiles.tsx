@@ -111,7 +111,7 @@ export function LooseAssetRelink({ name, entries, onOpen, onCancel }: {
   </DeskDialog>;
 }
 
-export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, gdtf, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
+export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, gdtf, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onOpenMvrXchange, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
   name: string; media: ShowMedia; stage?: NativeStage; timeline?: ShowTimeline; missing: string[]; cueNames: Map<string, string>;
   bundleAssets?: { entries: readonly BundleAssetManifestEntry[]; availableDigests: readonly string[] };
   onReplaceAsset?: (entry: BundleAssetManifestEntry, file: File, relink: boolean) => Promise<void>;
@@ -124,6 +124,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   };
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
+  onOpenMvrXchange?: () => void;
   onOpen: (file: File) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onSave: (action: FileAction) => Promise<void>;
   onExample: (name: ShowExample) => Promise<void>;
   onRelink: (files: File[]) => string; onError?: (message: string) => void; onClose: () => void;
@@ -196,6 +197,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       <button disabled={busy} onClick={() => void job(() => onSave('show'))}>Save show JSON</button>
       {bundleAssets && bundleAssets.entries.length > 0 && <button disabled={busy} onClick={() => void job(() => onSave('loose-show'))}>Save loose show + assets</button>}
       <button disabled={busy} onClick={() => void job(() => onSave('bundle'))}>Save show bundle</button>
+      {onOpenMvrXchange && <button disabled={busy} onClick={onOpenMvrXchange}>MVR-xchange</button>}
       <input type="file" hidden ref={picker} accept=".json,.zip,.mvr,application/json,application/zip" aria-label="Open show file"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpen(f); onClose(); }); }}/>
       {onOpenInViewer && <input type="file" hidden ref={viewerPicker} accept=".json,.zip,application/json,application/zip" aria-label="Open show in viewer"

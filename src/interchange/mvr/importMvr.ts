@@ -16,7 +16,7 @@ import { allocateDmx, groupFootprint } from '../../data/dmxPatch';
 import { finalizeStage, MAX_LAYOUT_ITEMS, setLayoutProps } from '../../data/stagePlan';
 import { MAX_STAGE_WALLS, resolveStudioGeometry, upsertStageWall, type LayoutProp } from '../../data/studioGeometry';
 import { placeFixtures } from '../../data/fixturePlacement';
-import { readArchive, utf8, type ArchiveEntry } from './archive';
+import { readArchive, readMvrXchangeArchive, utf8, type ArchiveEntry } from './archive';
 import {
   compose,
   fromMvrPoint,
@@ -108,6 +108,8 @@ export interface MvrImport {
 }
 
 export interface ImportMvrOptions {
+  /** Apply the stricter receive-session archive and scene identity rules. */
+  strictRemote?: boolean;
   /** Optional lower cap on in-session binary resource retention (clamped to <= 128 MiB). */
   maxKeptResourceBytes?: number;
   /** Share the import-discovered metadata and remaining budget with playback after assets are verified. */
@@ -928,16 +930,27 @@ type GdtfCacheEntry =
 
 /** Read an .mvr archive into a StageForge rig, stage overlay and interchange metadata. Pure: mutates no app state or input bytes. */
 export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImport {
-  const files = readArchive(bytes);
+  const strict = options?.strictRemote === true;
+  const files = strict ? readMvrXchangeArchive(bytes) : readArchive(bytes);
+  const decode = strict ? (data: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(data) : utf8.decode;
   const scene = files.get('generalscenedescription.xml');
   if (!scene) throw new Error('This MVR file has no GeneralSceneDescription.xml.');
-  const doc = parseXml(utf8.decode(scene.data));
+  const doc = parseXml(decode(scene.data), strict ? { maxDepth: 32, maxElements: 50_000 } : undefined);
   const root = child(doc, 'GeneralSceneDescription');
   if (!root) throw new Error('This MVR file has no GeneralSceneDescription.');
   const verMajor = attr(root, 'verMajor');
   const verMinor = attr(root, 'verMinor');
   if (!verMajor || Number(verMajor) !== 1) {
     throw new Error(verMajor ? `MVR version ${verMajor}.${verMinor ?? '0'} is not supported.` : 'MVR version is missing or unsupported.');
+  }
+  if (strict) {
+    if (!child(child(root, 'Scene'), 'Layers')) throw new Error('The MVR-xchange archive has no scene layers.');
+    const ids = new Set<string>();
+    for (const item of sceneItems(root)) {
+      const uuid = canonicalUuid(item.uuid);
+      if (!uuid || ids.has(uuid)) throw new Error('MVR-xchange scene objects must carry unique UUIDs.');
+      ids.add(uuid);
+    }
   }
   const provider = name(attr(root, 'provider') ?? 'unknown', 64) || 'unknown';
 
@@ -977,7 +990,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   if (marker && payloadFile) {
     let payload: MvrPayload | undefined;
     try {
-      payload = JSON.parse(utf8.decode(payloadFile.data));
+      payload = JSON.parse(decode(payloadFile.data));
     } catch {
       payload = undefined;
     }
@@ -988,10 +1001,10 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
       if (payload.version >= 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');
       if (payload.rig) return restore(payload, root, sceneItems(root), provider, resources, droppedResources, maxResourceBytes, unsupportedResources);
     }
-    if (Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is unreadable.');
+    if (strict || Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is unreadable.');
     payloadFallbackNote = 'The embedded StageForge payload was unreadable; the scene was imported as a generic MVR.';
   } else if (marker) {
-    if (Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is missing.');
+    if (strict || Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is missing.');
     payloadFallbackNote = 'The embedded StageForge payload was missing; the scene was imported as a generic MVR.';
   }
 

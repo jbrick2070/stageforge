@@ -65,11 +65,6 @@ export function MvrImportReport(props: MvrImportReportProps) {
   const { mode, fileName, rigName, report } = props;
   const [acknowledgedBlock, setAcknowledgedBlock] = useState(false);
 
-  const grouped = SEVERITY_GROUPS.map((group) => ({
-    ...group,
-    items: report.findings.filter((f) => f.severity === group.severity),
-  })).filter((g) => g.items.length > 0);
-
   const hasBlock = report.findings.some((f) => f.severity === 'block');
   const warnCount = report.findings.filter((f) => f.severity === 'warn').length;
   const blockCount = report.findings.filter((f) => f.severity === 'block').length;
@@ -110,26 +105,7 @@ export function MvrImportReport(props: MvrImportReportProps) {
         </div>
       </div>
 
-      {grouped.length === 0 ? (
-        <p className="mvr-report-clean" role="status">
-          No warnings or losses detected. All fixtures, trusses, addresses and UUIDs match cleanly.
-        </p>
-      ) : (
-        <div className="mvr-findings-groups">
-          {grouped.map((group) => (
-            <section key={group.severity} aria-label={group.title}>
-              <h3>
-                {group.title} <small>({group.items.length})</small>
-              </h3>
-              <ul className="mvr-finding-list">
-                {group.items.map((finding, i) => (
-                  <FindingItem key={`${finding.code}-${i}`} finding={finding} badge={group.badge} />
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      )}
+      <MvrFindings report={report} />
 
       {mode === 'preflight' ? (
         <div className="mvr-report-footer">
@@ -181,4 +157,22 @@ export function MvrImportReport(props: MvrImportReportProps) {
       )}
     </DeskDialog>
   );
+}
+
+export function MvrFindings({ report }: { report: MvrImportReportData }) {
+  const grouped = SEVERITY_GROUPS.map(group => ({
+    ...group,
+    items: report.findings.filter(finding => finding.severity === group.severity),
+  })).filter(group => group.items.length > 0);
+  if (!grouped.length) return <p className="mvr-report-clean" role="status">
+    No warnings or losses detected. All fixtures, trusses, addresses and UUIDs match cleanly.
+  </p>;
+  return <div className="mvr-findings-groups">
+    {grouped.map(group => <section key={group.severity} aria-label={group.title}>
+      <h3>{group.title} <small>({group.items.length})</small></h3>
+      <ul className="mvr-finding-list">
+        {group.items.map((finding, index) => <FindingItem key={`${finding.code}-${index}`} finding={finding} badge={group.badge} />)}
+      </ul>
+    </section>)}
+  </div>;
 }
