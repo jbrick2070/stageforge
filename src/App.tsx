@@ -646,7 +646,7 @@ export const App: React.FC = () => {
   const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
   const [deskOverlay, setDeskOverlay] = useState(NO_STAGE_OVERLAY);
   const [viewerOverlay, setViewerOverlay] = useState<StageOverlay>();
-  const displayOverlay = viewerMode ? viewerOverlay ?? deskOverlay : deskOverlay;
+  const displayOverlay = viewerMode ? viewerOverlay ?? NO_STAGE_OVERLAY : deskOverlay;
   const setDisplayOverlay = (next: StageOverlay) => {
     if (viewerModeRef.current) setViewerOverlay(next);
     else setDeskOverlay(next);
@@ -3942,6 +3942,7 @@ export const App: React.FC = () => {
   };
 
   const applyViewerDocument = (doc: ParsedViewerDocument) => {
+    setViewerOverlay(undefined);
     cancelDemoLoads();
     timeline.stop();
     audioEngineRef.current?.stopAll();
@@ -4238,6 +4239,7 @@ export const App: React.FC = () => {
       const current = rigRef.current;
       const resetShowcaseLook = isSignalTower(current) && !isSignalTower(next);
       applyDocumentEdit('Imported a rig', () => {
+        setDeskOverlay(NO_STAGE_OVERLAY);
         cancelDemoLoads();
         stopLiveWallRef.current();
         setPendingMvr(null);
@@ -4263,6 +4265,7 @@ export const App: React.FC = () => {
     const wall = file.media?.screen ?? NO_SCREEN;
 
     applyDocumentEdit('Opened a show file', () => {
+      setDeskOverlay(NO_STAGE_OVERLAY);
       cancelDemoLoads();
       stopLiveWallRef.current();
       setPendingMvr(null);
@@ -4381,6 +4384,7 @@ export const App: React.FC = () => {
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     const { rig: next, stage, interchange, resources, report } = pending.result;
     applyDocumentEdit('Imported an MVR scene', () => {
+      setDeskOverlay(NO_STAGE_OVERLAY);
       cancelDemoLoads();
       setPendingMvr(null);
       aiBridgeRef.current?.notifyDocumentChanged();
@@ -4479,7 +4483,8 @@ export const App: React.FC = () => {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
       if (!exportIsCurrent()) return;
       const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
-      const stage = identifyStageLayout(stageWithExportedIds(sourceStage), rig, prev?.mvr?.uuids);
+      const cachedStage = stageWithExportedIds(sourceStage, rig);
+      const stage = filtered ? cachedStage : identifyStageLayout(cachedStage, rig, prev?.mvr?.uuids);
       const mvrScope = filtered ? stageExportScope(stage?.organization, exportView) : undefined;
       const exported = exportMvrDocument(rig, stage, version, prev, mvrResourcesRef.current, mvrScope);
       if (!filtered) {
@@ -6321,6 +6326,7 @@ export const App: React.FC = () => {
               }
               if (replacing && !confirmDiscardStage()) return;
               applyDocumentEdit('Rig or patch changed', () => {
+                if (replacing) setDeskOverlay(NO_STAGE_OVERLAY);
                 if (modelChange) {
                   interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
                 }

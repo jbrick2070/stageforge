@@ -212,7 +212,7 @@ export function convertLayoutTruss(rig: RigConfig, stage: NativeStage | undefine
     baseY: span.height, motorized: false, motorMinY: span.height, motorMaxY: span.height, fixtures: [],
   };
   const trusses = stage!.layout!.trusses!.filter((_, i) => i !== index);
-  const nextStage = setLayoutTrusses(rig, stage, trusses, false);
+  const nextStage = withLayout(rig, stage, layout => ({ ...layout, trusses }));
   if (organization && spanKey) nextStage.organization = {
     ...organization,
     members: organization.members.map(member => member.object === spanKey ? { ...member, object: 'truss:' + id } : member),
@@ -283,7 +283,8 @@ export function removeStageItem(rig: RigConfig, stage: NativeStage | undefined, 
   }
   const index = Number(item.id);
   if (item.kind === 'hang') return setHangs(rig, stage, effectiveHangs(rig, stage).hangs.filter((_, i) => i !== index), false);
-  if (item.kind === 'span') return setLayoutTrusses(rig, stage, (stage?.layout?.trusses ?? []).filter((_, i) => i !== index), false);
+  if (item.kind === 'span') return withLayout(rig, stage, layout =>
+    ({ ...layout, trusses: layout.trusses?.filter((_, i) => i !== index) }));
   return setLayoutProps(rig, stage, (stage?.layout?.props ?? []).filter((_, i) => i !== index), false);
 }
 

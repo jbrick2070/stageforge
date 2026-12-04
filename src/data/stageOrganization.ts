@@ -1,6 +1,6 @@
 import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import { getPlatforms, stageSurfaceHeight } from './stageDesign';
-import { defaultSpeakerHangs, isCustomMainWall, resolveStudioGeometry, resolveWallFrame, type LayoutObjectLocation } from './studioGeometry';
+import { defaultSpeakerHangs, isCustomMainWall, pruneNativeStage, resolveStudioGeometry, resolveWallFrame, type LayoutObjectLocation } from './studioGeometry';
 import type { NativeStage } from './showFile';
 import type { PlanPoint, RigConfig } from '../types/show';
 
@@ -45,6 +45,10 @@ export interface StageOrganization {
 }
 
 export const EMPTY_ORGANIZATION: StageOrganization = { layers: [], classes: [], members: [] };
+
+export function nonemptyOrganization(organization: StageOrganization): StageOrganization | undefined {
+  return organization.layers.length || organization.classes.length || organization.members.length ? organization : undefined;
+}
 export const LAYER_VIEW_KEY = 'stageforge.layer-view.v1';
 export type LayerView = Record<string, { hidden?: boolean; locked?: boolean }>;
 export type LayerViewAction = (id: string, flag: 'hidden' | 'locked', value: boolean) => void;
@@ -118,10 +122,13 @@ export function organizationObjects(
   return [
     ...getPlatforms(rig).map(deck => ({ key: 'deck:' + deck.id, label: deck.name, data: deck, position: { x: deck.x, y: deck.height, z: deck.z } })),
     ...rig.trussPods.map(pod => {
-      const { fixtures, ...structure } = pod;
-      const legacyOrdinal = !source.trussPods.includes(pod) && /^layout-truss-(\d+)-*$/.exec(pod.id);
+      const { fixtures, id, name, ...structure } = pod;
+      const layoutTruss = !source.trussPods.includes(pod);
+      const legacyOrdinal = layoutTruss && /^layout-truss-(\d+)-*$/.exec(id);
       return {
-        key: trussOrganizationKey(pod.id, stage?.layout, source), label: pod.name, data: structure,
+        key: trussOrganizationKey(id, stage?.layout, source), label: name,
+        // Layout truss names and pod IDs are generated from the current layout.
+        data: layoutTruss ? structure : { id, name, ...structure },
         position: { x: pod.x, y: pod.baseY, z: pod.z },
         ...(legacyOrdinal ? { legacyLayout: { kind: 'trusses' as const, index: Number(legacyOrdinal[1]) - 1 } } : {}),
       };
@@ -191,11 +198,14 @@ export function checkOrganization(organization: StageOrganization, rig: RigConfi
 }
 
 export function pruneOrganization(rig: RigConfig, stage?: NativeStage): NativeStage | undefined {
-  if (!stage?.organization?.members.length) return stage;
+  if (!stage?.organization) return stage;
   const { organization } = stage;
+  if (!nonemptyOrganization(organization)) return pruneNativeStage({ ...stage, organization: undefined });
+  if (!organization.members.length) return stage;
   const keys = new Set(organizationObjects(rig, stage).map(entry => entry.key));
   const members = organization.members.filter(member => keys.has(member.object));
-  return members.length === organization.members.length ? stage : { ...stage, organization: { ...organization, members } };
+  if (members.length === organization.members.length) return stage;
+  return pruneNativeStage({ ...stage, organization: nonemptyOrganization({ ...organization, members }) });
 }
 
 export function protectedOrganizationObjectChanged(

@@ -3,7 +3,7 @@ import { fixtureInterchangeKey } from '../data/dmxPatch';
 import { editFixtureUnit } from '../data/fixturePlacement';
 import {
   EMPTY_ORGANIZATION, MAX_ORGANIZATION_DEFINITIONS, MAX_ORGANIZATION_MEMBERS,
-  checkCustomFields, checkOrganization, ORGANIZATION_NAME, ORGANIZATION_UUID, organizationObjects, organizationView,
+  checkCustomFields, checkOrganization, nonemptyOrganization, ORGANIZATION_NAME, ORGANIZATION_UUID, organizationObjects, organizationView,
   type CustomFieldValue, type LayerView, type LayerViewAction, type StageMembership, type StageOrganization,
 } from '../data/stageOrganization';
 import { buildStageOverlay, type StageOverlay } from '../data/stageOverlay';
@@ -115,8 +115,7 @@ export function StageLayers({ rig, stage, view, onView, onCommit, legacyFixtureU
   const object = available.find(entry => entry.key === selection);
   const member = object && access.members.get(object.key);
   const commit = (next: StageOrganization, nextRig = rig, sourceStage = stage) => {
-    const nextStage = { ...ensureNativeStage(nextRig, sourceStage),
-      organization: next.layers.length || next.classes.length || next.members.length ? next : undefined };
+    const nextStage = { ...ensureNativeStage(nextRig, sourceStage), organization: nonemptyOrganization(next) };
     try {
       if (nextStage.organization) checkOrganization(next, nextRig, nextStage);
     } catch (error) {
@@ -285,8 +284,10 @@ export function StageOverlayControls({ organization, overlay, onOverlay, legend 
   const keys = useMemo(() => [...new Set(organization?.members.flatMap(member => Object.keys(member.fields ?? {})))].sort(), [organization]);
   const suggestions = useId();
   return <div className="space-y-1 rounded bg-white/5 p-2 text-xs">
-    <label className="block">Display colors <select aria-label="Display colors" value={overlay.mode} onChange={event =>
-      onOverlay({ mode: event.target.value as StageOverlay['mode'], field: overlay.field || keys[0] })}>
+    <label className="block">Display colors <select aria-label="Display colors" value={overlay.mode} onChange={event => {
+      const mode = event.target.value as StageOverlay['mode'];
+      onOverlay(mode === 'field' ? { mode, field: keys[0] } : { mode });
+    }}>
       <option value="off">Off</option><option value="layer">Layer</option><option value="class">Primary class</option>
       <option value="universe">DMX universe</option><option value="field">Custom field</option><option value="model">Fixture model</option>
       <option value="phase">Power phase</option><option value="weight">Catalogue weight</option><option value="patch">Patch status</option>

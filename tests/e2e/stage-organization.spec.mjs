@@ -33,6 +33,12 @@ async function downloadText(page, dialog, name) {
   return readFile(await (await pending).path(), 'utf8');
 }
 
+async function downloadMvr(page, dialog) {
+  const pending = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: /Rig for consoles and visualizers/ }).click();
+  return unzipSync(new Uint8Array(await readFile(await (await pending).path())));
+}
+
 async function openDesigner(page) {
   await page.getByRole('button', { name: 'Design stage', exact: true }).first().click();
   return page.getByRole('dialog', { name: 'Stage designer' });
@@ -500,7 +506,139 @@ test('deleting a legacy span retires its fields before another span takes its or
   await expect(designer).toBeHidden();
   const stage = (await state(page)).stage;
   expect(stage.layout.trusses).toEqual([show.stage.layout.trusses[1]]);
-  expect(stage.organization.members).toEqual([]);
+  expect(stage.organization).toBeUndefined();
+  const files = await filesDialog(page);
+  const saved = JSON.parse(await downloadText(page, files, 'Save show JSON'));
+  expect(saved.version).toBe(source.version);
+  expect(saved.stage.organization).toBeUndefined();
+  const mvr = JSON.parse(strFromU8((await downloadMvr(page, files))['StageForge_show.json']));
+  expect(mvr.version).toBe(5);
+  expect(mvr.stage.organization).toBeUndefined();
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+for (const action of ['Delete layout truss', 'Convert to rig truss']) {
+  test(`${action} preserves later hidden and locked layout trusses`, async ({ page }) => {
+    const show = structuredClone(source);
+    show.version = 20;
+    show.$schema = show.$schema.replace('v3', 'v20');
+    const hidden = '00000000-0000-4000-8000-000000000010';
+    const locked = '00000000-0000-4000-8000-000000000011';
+    const durable = '00000000-0000-4000-8000-000000000012';
+    const [first] = show.stage.layout.trusses;
+    const laterLegacy = { ...first, height: 5.12345 };
+    const laterDurable = { ...first, id: durable, height: 6 };
+    show.stage.layout.trusses = [first, laterLegacy, laterDurable];
+    show.stage.organization = {
+      layers: [{ id: hidden, name: 'Hidden' }, { id: locked, name: 'Locked' }], classes: [],
+      members: [
+        { object: 'truss:layout-truss-2', layerId: hidden, fields: { crew: 'Rigging' } },
+        { object: 'span:' + durable, layerId: locked },
+      ],
+    };
+
+    await page.goto('/?probe');
+    await expect(await openJson(page, show)).toBeHidden();
+    await viewMenu(page).click();
+    await page.getByRole('checkbox', { name: 'Hide layer 1: Hidden' }).check();
+    await page.getByRole('checkbox', { name: 'Lock layer 2: Locked' }).check();
+    await viewMenu(page).click();
+    const designer = await openDesigner(page);
+    const objects = designer.getByLabel('Plan objects');
+    await expect(objects.locator('option[value="s:1"]')).toBeDisabled();
+    await expect(objects.locator('option[value="s:2"]')).toBeDisabled();
+    await objects.selectOption('s:0');
+    await designer.getByRole('button', { name: action, exact: true }).click();
+    await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+    await expect(designer).toBeHidden();
+
+    const { stage } = await state(page);
+    const [promoted] = stage.layout.trusses;
+    expect(promoted.id).toMatch(uuid);
+    expect(stage.layout.trusses).toEqual([{ ...laterLegacy, id: promoted.id }, laterDurable]);
+    expect(stage.organization.members).toEqual([
+      { ...show.stage.organization.members[0], object: 'span:' + promoted.id },
+      show.stage.organization.members[1],
+    ]);
+    const podCount = await page.evaluate(() => window.stageforgeProbe.rig().trussPods.length);
+    expect(podCount).toBe(show.rig.trussPods.length + Number(action === 'Convert to rig truss'));
+    await expect.poll(async () => (await view(page))['span:' + promoted.id]).toBe(false);
+    await undo(page).click();
+    await expect.poll(async () => (await state(page)).stage.organization).toEqual(show.stage.organization);
+    expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+  });
+}
+
+test('repeated visible-only MVR exports keep legacy truss, hang and prop UUIDs stable', async ({ page }) => {
+  await page.goto('/?probe');
+  await expect(await openJson(page, source)).toBeHidden();
+  const files = await filesDialog(page);
+  await files.getByLabel('Drawing and exchange scope').selectOption('visible');
+  const exportedObjects = async () => {
+    const archive = await downloadMvr(page, files);
+    expect(archive['StageForge_show.json']).toBeUndefined();
+    return page.evaluate(xml => {
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      return [...doc.querySelectorAll('Truss, SceneObject')]
+        .map(object => [object.getAttribute('name'), object.getAttribute('uuid')]);
+    }, strFromU8(archive['GeneralSceneDescription.xml']));
+  };
+  const before = await exportedObjects();
+  for (const name of [/Authored truss/, /PA hang/, /(?:Scenic|Inflatable) prop/]) {
+    expect(before.find(([label]) => name.test(label))?.[1]).toMatch(uuid);
+  }
+  expect(await exportedObjects()).toEqual(before);
+  expect(JSON.parse(await downloadText(page, files, 'Save show JSON')).stage.layout).toEqual(source.stage.layout);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('display colors reset on file open and Viewer keeps independent colors', async ({ page }) => {
+  const withFields = (name, fields) => ({
+    ...source, version: 20, $schema: source.$schema.replace('v3', 'v20'), rig: { ...source.rig, name },
+    stage: { ...source.stage, organization: {
+      layers: [], classes: [], members: [{ object: 'wall:side-led', fields }],
+    } },
+  });
+  const first = withFields('First stage', { area: 'Side', crew: 'Video' });
+  const next = withFields('Next stage', { riggingNote: 'Inspect' });
+  const overlay = page.getByLabel('Display colors', { exact: true });
+  const field = page.getByLabel('Overlay field', { exact: true });
+  const colors = () => page.evaluate(() => window.stageforgeProbe.displayColors());
+  await page.goto('/?probe');
+  await expect(await openJson(page, first)).toBeHidden();
+  await viewMenu(page).click();
+  await overlay.selectOption('field');
+  await field.fill('crew');
+  await overlay.selectOption('off');
+  await overlay.selectOption('field');
+  await expect(field).toHaveValue('area');
+  await overlay.selectOption('universe');
+  await expect.poll(colors).not.toEqual({});
+  await viewMenu(page).click();
+
+  await openJson(page, next, true);
+  const exit = page.getByRole('button', { name: 'Exit viewer' });
+  await expect(exit).toBeVisible();
+  await viewMenu(page).click();
+  await expect(overlay).toHaveValue('off');
+  await expect.poll(colors).toEqual({});
+  await overlay.selectOption('field');
+  await expect(field).toHaveValue('riggingNote');
+  await page.getByLabel('Open show in viewer', { exact: true }).setInputFiles({
+    name: 'next.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(first)),
+  });
+  await expect(page.getByRole('heading', { name: 'First stage' })).toBeVisible();
+  await expect.poll(colors).toEqual({});
+  await exit.click();
+  if (!(await overlay.isVisible())) await viewMenu(page).click();
+  await expect(overlay).toHaveValue('universe');
+  await viewMenu(page).click();
+
+  await expect(await openJson(page, next)).toBeHidden();
+  await viewMenu(page).click();
+  await expect(overlay).toHaveValue('off');
+  await overlay.selectOption('field');
+  await expect(field).toHaveValue('riggingNote');
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 

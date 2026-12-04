@@ -605,8 +605,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
             : [];
   const vertex = selected?.node !== undefined && (platform || truss) ? vertices[selected.node] : undefined;
   const newDesignDrafts = useRef(new WeakSet<RigConfig>());
-  const commitDraft = (next: Draft, replacing = false) => {
-    if (!replacing && protectedOrganizationObjectChanged(draft, stageDraft, next.rig, next.stage, layerView)) {
+  const commitDraft = (next: Draft, replacing = false, beforeStage = stageDraft) => {
+    if (!replacing && protectedOrganizationObjectChanged(draft, beforeStage, next.rig, next.stage, layerView)) {
       setMessage('Show and unlock the affected objects before editing them.');
       return false;
     }
@@ -632,15 +632,15 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const stageBeforeRemoval = (kind: LayoutObjectLocation['kind'], index: number, converting = false) => {
     const items = stageDraft?.layout?.[kind] ?? [];
     const keyAt = (i: number) => kind === 'trusses' ? 'truss:' + spanPodIds[i] : (kind === 'hangs' ? 'hang:' : 'prop:') + i;
+    const hasLegacyMembership = (i: number) => kind === 'trusses' && access.members.has(keyAt(i));
     const hasOrdinalUuids = items.slice(index).some((item, offset) => !item.id && layoutUuids?.[keyAt(index + offset)]);
     let next = stageDraft;
     for (let i = converting ? index : index + 1; i < items.length; i++) {
-      if (!items[i].id && (hasOrdinalUuids || access.members.has(keyAt(i)))) next = identifyLayoutItem(next, kind, i);
+      if (!items[i].id && (hasOrdinalUuids || hasLegacyMembership(i))) next = identifyLayoutItem(next, kind, i);
     }
-    const removedKey = keyAt(index);
-    if (!converting && next?.organization && !items[index]?.id && access.members.has(removedKey)) {
+    if (!converting && next?.organization && !items[index]?.id && hasLegacyMembership(index)) {
       const organization = next.organization;
-      next = { ...next, organization: { ...organization, members: organization.members.filter(member => member.object !== removedKey) } };
+      next = { ...next, organization: { ...organization, members: organization.members.filter(member => member.object !== keyAt(index)) } };
     }
     return next;
   };
@@ -783,7 +783,8 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     } else if (selected && isStageKind(selected.kind) && (wall || hang || span || prop)) {
       const cues = selected.kind === 'wall' ? stageDraft?.screenEvents.filter((e) => e.target === selected.id).length ?? 0 : 0;
       const source = selected.kind === 'wall' ? stageDraft : stageBeforeRemoval(LAYOUT_KIND[selected.kind], index);
-      if (!commitStage(removeStageItem(draft, source, selected as PlanItem))) return;
+      // Compare against the source after surviving ordinal references have been promoted.
+      if (!commitDraft({ ...history.now, stage: removeStageItem(draft, source, selected as PlanItem) }, false, source)) return;
       if (selected.kind === 'wall' && selected.id === 'main-led') {
         setMessage('Main screen returned to the rig LED wall.');
         return;
@@ -887,9 +888,11 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     setSelected({ kind: 'truss', id: p.id });
   };
   const convertSpan = () => {
-    const converted = convertLayoutTruss(draft, stageBeforeRemoval('trusses', index, true), index);
+    if (!span) return;
+    const source = stageBeforeRemoval('trusses', index, true);
+    const converted = convertLayoutTruss(draft, source, index);
     if (!converted) return;
-    if (!commitDraft({ ...history.now, ...converted })) return;
+    if (!commitDraft({ ...history.now, ...converted }, false, source)) return;
     const pod = converted.rig.trussPods[converted.rig.trussPods.length - 1];
     setSelected({ kind: 'truss', id: pod.id });
     setMessage(`${pod.name} is now a rig truss. Hang fixtures on it in the Rig builder.`);

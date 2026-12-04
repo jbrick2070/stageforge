@@ -1,6 +1,6 @@
 import { getCatalogEntry, isFieldUnverified } from './equipmentCatalog';
 import { computePowerReport, unitCircuitIndex, unitCircuitPosKey } from './powerReport';
-import { organizationObjects, organizationView, type CustomFieldValue, type LayerView } from './stageOrganization';
+import { organizationObjects, organizationView, type CustomFieldValue, type LayerView, type StageClass } from './stageOrganization';
 import { resolveStudioGeometry } from './studioGeometry';
 import type { FixturePlacement } from './fixturePlacement';
 import type { NativeStage } from './showFile';
@@ -17,10 +17,17 @@ const COLORS = [
   '#ff8051', '#49dbcf', '#84bc4c', '#c1a875', '#ed6975', '#5f90ff',
 ];
 
+function definitionLabels(definitions: readonly StageClass[] = []) {
+  const counts = new Map<string, number>();
+  for (const { name } of definitions) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return new Map(definitions.map(({ id, name }, index) =>
+    [id, counts.get(name)! > 1 ? `${name} (${index + 1})` : name]));
+}
+
 export function buildStageOverlay(rig: RigConfig, stage: NativeStage | undefined, view: LayerView, overlay: StageOverlay) {
   const { hidden, members } = organizationView(stage?.organization, view);
-  const layers = new Map(stage?.organization?.layers.map(layer => [layer.id, layer.name]));
-  const classes = new Map(stage?.organization?.classes.map(entry => [entry.id, entry.name]));
+  const layers = overlay.mode === 'layer' ? definitionLabels(stage?.organization?.layers) : undefined;
+  const classes = overlay.mode === 'class' ? definitionLabels(stage?.organization?.classes) : undefined;
   const groupPositions = new Map<FixturePlacement['group'], string>();
   const circuit = overlay.mode === 'phase' ? unitCircuitIndex(computePowerReport(rig, stage)) : undefined;
   if (circuit) {
@@ -45,12 +52,12 @@ export function buildStageOverlay(rig: RigConfig, stage: NativeStage | undefined
     switch (overlay.mode) {
       case 'layer': {
         const id = member?.layerId;
-        if (id) key = keyFor(id, layers.get(id));
+        if (id) key = keyFor(id, layers?.get(id));
         break;
       }
       case 'class': {
         const id = member?.classIds?.[0];
-        if (id) key = keyFor(id, classes.get(id));
+        if (id) key = keyFor(id, classes?.get(id));
         break;
       }
       case 'field': {
@@ -84,15 +91,8 @@ export function buildStageOverlay(rig: RigConfig, stage: NativeStage | undefined
   });
 
   const ordered = [...entries.keys()].sort();
-  const labelCounts = new Map<string, number>();
-  for (const label of entries.values()) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
-  const labelIndices = new Map<string, number>();
-  const legend = ordered.slice(0, COLORS.length).map((key, index) => {
-    const label = entries.get(key)!;
-    const occurrence = (labelIndices.get(label) ?? 0) + 1;
-    labelIndices.set(label, occurrence);
-    return { key, label: labelCounts.get(label)! > 1 ? `${label} (${occurrence})` : label, color: COLORS[index] };
-  });
+  const legend = ordered.slice(0, COLORS.length).map((key, index) =>
+    ({ key, label: entries.get(key)!, color: COLORS[index] }));
   const colors = new Map(legend.map(entry => [entry.key, entry.color]));
   if (ordered.length > COLORS.length) legend.push(OTHER);
   legend.push(UNKNOWN);

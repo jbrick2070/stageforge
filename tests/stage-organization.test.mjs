@@ -12,6 +12,7 @@ const { makeShowFile, parseShowFile, referencedFiles, V19_SCHEMA_URL } = await l
 const { createShowBundle, openShowBundle } = await load('data/showBundle');
 const { readSavedDesign, writeSavedDesign } = await load('data/savedDesign');
 const { identifyStageLayout, withIdentifiedStageLayout } = await load('data/studioGeometry');
+const { convertLayoutTruss, removeStageItem } = await load('data/stagePlan');
 const { organizationObjects, organizationView, changeLayerView, readLayerView, exchangeOrganizationName, pruneOrganization, protectedOrganizationObjectChanged } =
   await load('data/stageOrganization');
 const { exportStageDxf } = await load('data/stageDxf');
@@ -158,6 +159,71 @@ test('D4 protects hidden and locked geometry while leaving authored reports and 
   const { organization: _organization, ...plain } = show.stage;
   assert.equal(riggingPowerCsv(rig, show.stage), riggingPowerCsv(rig, plain));
   assert.deepEqual(report.rows, evaluatePreflight({ rig, stage: plain, cues: show.cues, showState: show.look }).rows);
+});
+
+test('D4 pruning the last fields-only membership restores minimum writer versions', () => {
+  const { rig, stage, look } = fixture;
+  const withoutWall = { ...stage, screenEvents: [], walls: stage.walls.filter(wall => wall.id !== 'side-led') };
+  const withOrphan = { ...withoutWall, organization: {
+    layers: [], classes: [], members: [{ object: 'wall:side-led', fields: { crew: 'Video' } }],
+  } };
+  const pruned = pruneOrganization(rig, withOrphan);
+  assert.equal(pruned.organization, undefined);
+  const show = makeShowFile(rig, [], look, null, undefined, undefined, undefined, pruned);
+  assert.equal(show.version, 3);
+  const mvr = readArchive(exportMvrDocument(rig, pruned).bytes);
+  assert.equal(JSON.parse(utf8.decode(mvr.get(PAYLOAD_FILE.toLowerCase()).data)).version, 1);
+  let saved;
+  writeSavedDesign({ current: { rig, stage: pruned } }, { setItem: (_, value) => { saved = value; } });
+  assert.equal(JSON.parse(saved).version, 1);
+});
+
+test('D4 treats layout truss renumbering as a label change and still detects protected geometry edits', () => {
+  const { rig } = fixture;
+  const stage = structuredClone(fixture.stage);
+  const [first] = stage.layout.trusses;
+  const protectedSpan = { ...first, height: 5.12345 };
+  stage.layout.trusses = [first, protectedSpan];
+  stage.organization = {
+    layers: [{ id: id(2), name: 'Protected' }], classes: [],
+    members: [{ object: 'truss:layout-truss-2', layerId: id(2), fields: { crew: 'Rigging' } }],
+  };
+  const identified = identifyStageLayout(stage, rig, undefined, { kind: 'trusses', index: 1 });
+  const deleted = removeStageItem(rig, identified, { kind: 'span', id: '0' });
+  const converted = convertLayoutTruss(rig, identified, 0);
+  for (const next of [{ rig, stage: deleted }, converted]) {
+    assert.deepEqual(next.stage.layout.trusses, [identified.layout.trusses[1]]);
+    assert.deepEqual(next.stage.organization, identified.organization);
+    for (const flag of ['hidden', 'locked']) {
+      const view = { [id(2)]: { [flag]: true } };
+      assert.equal(protectedOrganizationObjectChanged(rig, identified, next.rig, next.stage, view), false);
+      const moved = structuredClone(next.stage);
+      moved.layout.trusses[0].height += 1;
+      assert.equal(protectedOrganizationObjectChanged(rig, identified, next.rig, moved, view), true);
+    }
+  }
+});
+
+test('D4 duplicate overlay labels use definition positions even with unused definitions and reversed UUID order', async () => {
+  const { buildStageOverlay } = await load('data/stageOverlay');
+  const decks = organizationObjects(fixture.rig, fixture.stage).filter(object => object.key.startsWith('deck:'));
+  const objects = [decks[0].key, 'wall:side-led'];
+  const definitions = [4, 3, 2, 1].map((n, index) => ({ id: id(n), name: index === 2 ? 'Spare' : 'Tour' }));
+  for (const mode of ['layer', 'class']) {
+    const stage = { ...fixture.stage, organization: {
+      layers: mode === 'layer' ? definitions : [],
+      classes: mode === 'class' ? definitions : [],
+      members: objects.map((object, index) => {
+        const definition = definitions[index === 0 ? 1 : 3].id;
+        return mode === 'layer' ? { object, layerId: definition } : { object, classIds: [definition] };
+      }),
+    } };
+    const { legend, markers } = buildStageOverlay(fixture.rig, stage, {}, { mode });
+    for (const [object, label] of [[objects[0], 'Tour (2)'], [objects[1], 'Tour (4)']]) {
+      const { color } = markers.find(marker => marker.object === object);
+      assert.equal(legend.find(entry => entry.color === color)?.label, label);
+    }
+  }
 });
 
 test('D4 protects descendants when an ancestor is removed or the child layer is reparented', () => {
