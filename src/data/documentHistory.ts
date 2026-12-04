@@ -1,4 +1,6 @@
-export const DOCUMENT_HISTORY_LIMITS = { entries: 50, bytes: 16 * 1024 * 1024, assetBytes: 256 * 1024 * 1024 };
+import { MAX_RETAINED_BUNDLE_ASSET_BYTES } from './bundleAssets';
+
+export const DOCUMENT_HISTORY_LIMITS = { entries: 50, bytes: 16 * 1024 * 1024, assetBytes: MAX_RETAINED_BUNDLE_ASSET_BYTES };
 
 type Direction = 'undo' | 'redo';
 
@@ -7,6 +9,7 @@ type Edit<T> = {
   after: Partial<T>;
   bytes: number;
   assets: ReadonlyMap<string, number>;
+  releaseAssets: () => void;
   gesture?: symbol;
 };
 
@@ -18,12 +21,16 @@ export class DocumentHistory<T extends object> {
   private cursor = 0;
   private bytes = 0;
 
-  constructor(private limits = DOCUMENT_HISTORY_LIMITS) {}
+  constructor(
+    private limits = DOCUMENT_HISTORY_LIMITS,
+    private retainAssets?: (state: Partial<T>) => (() => void) | undefined,
+  ) {}
 
   get undoCount() { return this.cursor; }
   get redoCount() { return this.edits.length - this.cursor; }
 
   clear() {
+    for (const edit of this.edits) this.release(edit);
     this.edits = [];
     this.cursor = 0;
     this.bytes = 0;
@@ -52,11 +59,15 @@ export class DocumentHistory<T extends object> {
       newValues[key] = after[key];
       bytes += encoder.encode(oldJson).byteLength + encoder.encode(newJson).byteLength;
     }
-    if (previous) {
+    const removePrevious = () => {
+      if (!previous) return;
       this.release(this.edits.pop()!);
       this.cursor--;
+    };
+    if (!Object.keys(oldValues).length) {
+      removePrevious();
+      return;
     }
-    if (!Object.keys(oldValues).length) return;
 
     const assets = new Map([...assetsOf(oldValues), ...assetsOf(newValues)]);
     const totalBytes = (values: Iterable<number>) => Array.from(values).reduce((sum, size) => sum + size, 0);
@@ -65,8 +76,22 @@ export class DocumentHistory<T extends object> {
       this.clear();
       return;
     }
+    const beforeState = structuredClone(oldValues);
+    const afterState = structuredClone(newValues);
+    const releaseBefore = this.retainAssets?.(beforeState);
+    let releaseAfter: (() => void) | undefined;
+    try {
+      releaseAfter = this.retainAssets?.(afterState);
+    } catch (error) {
+      releaseBefore?.();
+      throw error;
+    }
+    removePrevious();
     for (const edit of this.edits.splice(this.cursor)) this.release(edit);
-    this.edits.push({ before: structuredClone(oldValues), after: structuredClone(newValues), bytes, assets, gesture });
+    this.edits.push({ before: beforeState, after: afterState, bytes, assets, gesture, releaseAssets: () => {
+      releaseBefore?.();
+      releaseAfter?.();
+    } });
     this.bytes += bytes;
     const retainedBytes = () => totalBytes(new Map(this.edits.flatMap(edit => [...edit.assets])).values());
     while (this.edits.length > this.limits.entries || this.bytes > this.limits.bytes || retainedBytes() > this.limits.assetBytes) {
@@ -76,6 +101,7 @@ export class DocumentHistory<T extends object> {
   }
 
   private release(edit: Edit<T>) {
+    edit.releaseAssets();
     this.bytes -= edit.bytes;
   }
 

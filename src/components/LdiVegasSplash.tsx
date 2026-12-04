@@ -13,18 +13,18 @@ export interface LdiVegasSplashProps {
 
 const SHIPPED_SPRINTS = [
   { id: 'P1–P5', title: '16 DMX Universes · Art-Net 4 & sACN Console RX' },
-  { id: 'D1–D2', title: 'Per-Unit 3D Placement, Focus, MVR UUIDs & Unified Undo' },
-  { id: 'D3', title: '512-Slot Graphical DMX Patch Editor' },
-  { id: 'A6', title: 'NEW · 3D/2D Rigging Center-of-Gravity & Point Loads CSV', hot: true },
+  { id: 'D1–D3', title: 'Per-Unit 3D Placement, Unified Undo & 512-Slot Graphical DMX Patch Editor' },
+  { id: 'A6', title: '3D/2D Rigging Center-of-Gravity & Point Loads CSV' },
+  { id: 'V2', title: 'NEW · Portable Digest-Verified Asset Bundles (Offline v2)', hot: true },
   { id: 'UX', title: '4-Step ? Help Guide · Live UI Resolution · APC40 / VR' },
 ];
 
 const UPCOMING_SPRINTS = [
-  { id: 'D4', title: 'Layers, Classes & Color Overlays', status: 'BUILDING NOW' },
-  { id: 'V2', title: 'Portable Digest-Verified Asset Bundles', status: 'NEXT UP' },
-  { id: 'P6', title: 'Imported GDTF Personality Playback', status: 'QUEUED' },
+  { id: 'D4', title: 'Layers, Classes & Color Overlays', status: 'IN GATE' },
+  { id: 'P6', title: 'Imported GDTF Personality Playback', status: 'NEXT UP' },
   { id: 'E1', title: 'Declarative Equipment Packs', status: 'QUEUED' },
   { id: 'A1', title: 'Pitched LED Walls & 3D Pose Propagation', status: 'QUEUED' },
+  { id: 'V4', title: 'Venue Shell & Occupied Seating Surfaces', status: 'QUEUED' },
 ];
 
 const FOCUSABLE_SELECTOR =

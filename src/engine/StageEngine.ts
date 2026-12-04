@@ -3446,6 +3446,12 @@ export class StageEngine {
     return Array.from(this.secondaryPlayers.values(), player => player.diagnostics());
   }
 
+  public linkedMediaTextureCount() {
+    let count = Number(this.customTex !== null && this.lastCustomUrl?.startsWith('blob:') === true);
+    for (const player of this.secondaryPlayers.values()) if (player.hasLinkedTexture()) count++;
+    return count;
+  }
+
   public hangDiagnostics() {
     const out: Array<{ name: string; position: [number, number, number]; cabinets: number; yaw: number; tilt: number; splay: number }> = [];
     this.rigGroup.traverse(obj => {

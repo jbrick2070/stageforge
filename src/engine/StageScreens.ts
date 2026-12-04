@@ -216,6 +216,10 @@ export class WallPlayer {
       videoSrgbDecode: (this.material?.uniforms.uCustomTexDecode?.value ?? 0) > 0.5 };
   }
 
+  hasLinkedTexture() {
+    return this.texture !== null && this.state.url?.startsWith('blob:') === true;
+  }
+
   public forEachTexture(visit: (texture: THREE.Texture) => void): void {
     visit(this.fallbackTex);
     if (this.texture) visit(this.texture);

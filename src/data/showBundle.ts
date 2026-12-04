@@ -1,31 +1,33 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { parseShowFile, referencedFiles, type StageForgeShowFile } from './showFile';
+import { inflateSync, strFromU8, strToU8, zipSync } from 'fflate';
+import {
+  checkBundleAssetBudget, corruptBundleAssetError, hasBundleAssetData, isBundleDigest, MAX_BUNDLE_ENTRIES,
+  optionalBundleAssetWarning, parseBundleAssetEntries, portableBundleName, requiredBundleAssetError, sha256,
+  verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetBudgetOptions, type BundleAssetInput, type BundleAssetManifestEntry,
+} from './bundleAssets';
+import { MAX_SHOW_JSON_BYTES, parseShowFile, referencedFiles, type StageForgeShowFile } from './showFile';
+
+export { relinkBundleAssets, type BundleAssetManifestEntry } from './bundleAssets';
 
 type AssetKind = 'file' | 'image' | 'video';
-type MediaEntry = { kind: AssetKind; name: string; path: string; mime: string; bytes: number; sha256: string; durationSec: number | null };
-type Manifest = { format: 'stageforge-bundle'; version: 1; show: { bytes: number; sha256: string }; media: MediaEntry[] };
+export type MediaEntry = { kind: AssetKind; name: string; path: string; mime: string; bytes: number; sha256: string; durationSec: number | null };
+type ManifestBody = { format: 'stageforge-bundle'; show: { bytes: number; sha256: string }; media: MediaEntry[] };
+type Manifest = ManifestBody & ({ version: 1 } | { version: 2; assets: readonly BundleAssetManifestEntry[] });
 export type BundleAsset = { kind: AssetKind; file: File };
 
 // The browser implementation holds the archive in memory during import/export.
 export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
-const MAX_META = 32 * 1024 * 1024;
-const MAX_ENTRIES = 8192;
-const portableName = (name: string) => !!name.trim() && name !== '.' && name !== '..' && !/[\\/:\x00-\x1f\x7f]/u.test(name);
+const MAX_META = MAX_SHOW_JSON_BYTES;
+const DIGEST_STUB = '0'.repeat(64);
+const LOOSE_FORMAT = 'stageforge-loose-bundle';
 const sizeError = () => new Error('This show exceeds the 512 MiB in-memory bundle limit.');
 
 function keyParts(key: string) {
   const split = key.indexOf(':');
   const kind = key.slice(0, split) as AssetKind;
   const name = key.slice(split + 1);
-  if (!['file','image','video'].includes(kind) || !portableName(name))
+  if (!['file','image','video'].includes(kind) || !portableBundleName(name))
     throw new Error(`"${name}" cannot be stored in a bundle. Rename it without slashes, colons or control characters and relink it.`);
   return { kind, name, path: 'media/' + kind + '/' + name };
-}
-
-async function sha256(bytes: Uint8Array<ArrayBuffer>) {
-  if (!globalThis.crypto?.subtle) throw new Error('Show bundles need a secure context (https, localhost or the desktop app).');
-  const hash = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('');
 }
 
 function readDuration(kind: AssetKind, file: File): Promise<number | null> {
@@ -50,23 +52,68 @@ function readDuration(kind: AssetKind, file: File): Promise<number | null> {
   });
 }
 
-export async function createShowBundle(show: StageForgeShowFile, assets: ReadonlyMap<string, { file: File }>): Promise<Blob> {
+export async function createShowBundle(
+  show: StageForgeShowFile, assets: ReadonlyMap<string, { file: File }>, typed?: AssetBundleReference | readonly BundleAssetInput[],
+): Promise<Blob> {
+  if (typed && 'readAll' in typed) {
+    const reference = typed.retain();
+    try { return await writeShowBundle(show, assets, reference.readAll()); }
+    finally { reference.release(); }
+  }
+  return writeShowBundle(show, assets, typed ?? []);
+}
+
+async function writeShowBundle(
+  show: StageForgeShowFile, assets: ReadonlyMap<string, { file: File }>, typedInputs: readonly BundleAssetInput[],
+): Promise<Blob> {
   const refs = [...referencedFiles(show.media, show.cues, show.timeline, show.stage)];
   const missing = refs.filter(key => !assets.has(key));
   if (missing.length) throw new Error('Relink these files before saving the bundle: ' + missing.map(key => keyParts(key).name).join(', '));
+  const typedEntries = parseBundleAssetEntries(typedInputs.map(input => input.entry));
   const showBytes = new Uint8Array(strToU8(JSON.stringify(show, null, 2) + '\n'));
-  if (showBytes.length > MAX_META || refs.length + 2 > MAX_ENTRIES) throw new Error('Too many show entries or too much JSON for this bundle.');
-  if (refs.reduce((n,key) => n + assets.get(key)!.file.size, showBytes.length) > MAX_BUNDLE_BYTES) throw sizeError();
-  const manifest: Manifest = { format: 'stageforge-bundle', version: 1, show: { bytes: showBytes.length, sha256: await sha256(showBytes) }, media: [] };
-  const files: Record<string, Uint8Array> = { 'show.json': showBytes };
-  for (const key of refs) {
-    const ref = keyParts(key);
-    const file = assets.get(key)!.file;
-    const [buffer,durationSec] = await Promise.all([file.arrayBuffer(), readDuration(ref.kind, file)]);
-    const bytes = new Uint8Array(buffer);
-    files[ref.path] = bytes;
-    manifest.media.push({ ...ref, mime: file.type, durationSec, bytes: bytes.length, sha256: await sha256(bytes) });
+  if (showBytes.length > MAX_META || refs.length + typedEntries.length + 2 > MAX_BUNDLE_ENTRIES) {
+    throw new Error('Too many show entries or too much JSON for this bundle.');
   }
+  const blobs = new Map<string, BundleAssetInput>();
+  const present: BundleAssetManifestEntry[] = [];
+  const version = typedEntries.length > 0 ? 2 : 1;
+  if (version === 2) {
+    typedInputs.forEach((input, index) => {
+      if (!hasBundleAssetData(input)) return;
+      blobs.set(typedEntries[index].path, input);
+      present.push(typedEntries[index]);
+    });
+    for (const entry of typedEntries) if (entry.required && !blobs.has(entry.path)) throw requiredBundleAssetError(entry);
+    checkBundleAssetBudget(present);
+  }
+  const media = refs.map(key => ({ ref: keyParts(key), file: assets.get(key)!.file }));
+  const sizes = new Map<string, number>([['show.json', showBytes.length], ['manifest.json', 0]]);
+  for (const { ref, file } of media) sizes.set(ref.path, file.size);
+  for (const entry of present) sizes.set(entry.path, entry.bytes);
+  // STORE archive size is known before zipSync allocates it (two headers and names per file).
+  const archiveSize = () => [...sizes].reduce((size, [path, bytes]) => size + 76 + 2 * strToU8(path).length + bytes, 22);
+  if (archiveSize() > MAX_BUNDLE_BYTES) throw sizeError();
+  const showEntry = { bytes: showBytes.length, sha256: DIGEST_STUB };
+  const manifest: Manifest = version === 2
+    ? { format: 'stageforge-bundle', version, show: showEntry, media: [], assets: typedEntries }
+    : { format: 'stageforge-bundle', version, show: showEntry, media: [] };
+  for (const { ref, file } of media) {
+    const durationSec = await readDuration(ref.kind, file);
+    manifest.media.push({ ...ref, mime: file.type, durationSec, bytes: file.size, sha256: DIGEST_STUB });
+  }
+  const manifestBytes = strToU8(JSON.stringify(manifest, null, 2) + '\n').length;
+  if (manifestBytes > MAX_META) throw new Error('Bundle metadata is too large.');
+  sizes.set('manifest.json', manifestBytes);
+  if (archiveSize() > MAX_BUNDLE_BYTES) throw sizeError();
+  showEntry.sha256 = await sha256(showBytes);
+  const files: Record<string, Uint8Array> = { 'show.json': showBytes };
+  for (const [i, { ref, file }] of media.entries()) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.byteLength !== file.size) throw new Error(`Could not read media file "${ref.name}".`);
+    files[ref.path] = bytes;
+    manifest.media[i].sha256 = await sha256(bytes);
+  }
+  for (const [path, input] of blobs) files[path] = input.data!;
   files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2) + '\n');
   // A fixed timestamp keeps bundles of identical shows byte-identical.
   let zip: Uint8Array;
@@ -82,63 +129,195 @@ export async function createShowBundle(show: StageForgeShowFile, assets: Readonl
 
 // Only types the desk can decode for each kind survive; anything else becomes untyped bytes.
 const MIME_FOR: Record<AssetKind, RegExp> = { file: /^audio\/[\w.+-]+$/i, image: /^image\/[\w.+-]+$/i, video: /^video\/[\w.+-]+$/i };
-const DIRECTORIES = new Set(['media/', 'media/file/', 'media/image/', 'media/video/']);
-class BundleFormatError extends Error {}
+const DIRECTORIES = new Set(['media/', 'media/file/', 'media/image/', 'media/video/', 'assets/']);
+type ZipEntry = { bytes: number; compression: number; start: number; end: number };
+const badZip = () => new Error('Cannot read this StageForge bundle archive.');
 
-export async function openShowBundle(archive: Uint8Array) {
+/** Inspect the entire central directory before allocating any uncompressed buffers. */
+function indexBundleArchive(archive: Uint8Array): Map<string, ZipEntry> {
   if (archive.length > MAX_BUNDLE_BYTES) throw sizeError();
-  let total = 0;
-  let compressed = 0;
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  const u16 = (offset: number) => view.getUint16(offset, true);
+  const u32 = (offset: number) => view.getUint32(offset, true);
+  const u64 = (offset: number) => {
+    const value = Number(view.getBigUint64(offset, true));
+    if (!Number.isSafeInteger(value)) throw sizeError();
+    return value;
+  };
+  let footer = archive.length - 22;
+  const minFooter = Math.max(0, footer - 65535);
+  while (footer >= minFooter && (u32(footer) !== 0x06054b50 || footer + 22 + u16(footer + 20) !== archive.length)) footer--;
+  if (footer < minFooter || u16(footer + 4) || u16(footer + 6) || u16(footer + 8) !== u16(footer + 10)) throw badZip();
+  let count = u16(footer + 10);
+  let directory = u32(footer + 16);
+  let directorySize = u32(footer + 12);
+  if (footer >= 20 && u32(footer - 20) === 0x07064b50) {
+    const zip64 = u64(footer - 12);
+    if (u32(footer - 16) || u32(footer - 4) !== 1 || zip64 + 56 > footer - 20 ||
+        u32(zip64) !== 0x06064b50 || u32(zip64 + 16) || u32(zip64 + 20) || u64(zip64 + 24) !== u64(zip64 + 32)) throw badZip();
+    count = u64(zip64 + 32);
+    directorySize = u64(zip64 + 40);
+    directory = u64(zip64 + 48);
+    footer = zip64;
+  }
+  const directoryEnd = directory + directorySize;
+  if (directoryEnd > footer) throw badZip();
+  if (count > MAX_BUNDLE_ENTRIES) throw new Error('Too many entries in this StageForge bundle.');
+  const entries = new Map<string, ZipEntry>();
   const seen = new Set<string>();
-  let files: Record<string, Uint8Array>;
-  try {
-    files = unzipSync(archive, { filter(entry) {
-      if (seen.has(entry.name)) throw new BundleFormatError('Duplicate bundle entry: ' + entry.name);
-      // Archivers that re-zip an extracted bundle add folder entries; they carry no data.
-      if (DIRECTORIES.has(entry.name) && entry.originalSize === 0 && (entry.compression !== 0 || entry.size === 0)) return false;
-      seen.add(entry.name);
-      if (entry.compression === 0 && entry.size !== entry.originalSize) {
-        throw new BundleFormatError('Corrupt bundle entry size: ' + entry.name);
-      }
-      compressed += entry.size;
-      if (compressed > archive.length) throw new BundleFormatError('Overlapping entries exceed the bundle archive size.');
-      const elements = entry.name.split('/');
-      const meta = entry.name === 'manifest.json' || entry.name === 'show.json';
-      if (!meta && !(elements.length === 3 && elements[0] === 'media' && ['video','image','file'].includes(elements[1]) && portableName(elements[2])))
-        throw new BundleFormatError('Unexpected path in bundle: ' + entry.name);
-      if (meta && entry.originalSize > MAX_META) throw new BundleFormatError('Bundle metadata is too large.');
-      total += entry.originalSize;
-      if (seen.size > MAX_ENTRIES || total > MAX_BUNDLE_BYTES) throw new BundleFormatError(sizeError().message);
-      return true;
-    }});
-  } catch (error) {
-    if (error instanceof BundleFormatError) throw new Error(error.message);
-    if (error instanceof RangeError) throw sizeError();
-    throw new Error('Cannot read this StageForge bundle archive.');
+  const ranges: { start: number; end: number }[] = [];
+  let total = 0;
+  let cursor = directory;
+  for (let i = 0; i < count; i++) {
+    if (cursor + 46 > directoryEnd || u32(cursor) !== 0x02014b50 || u16(cursor + 34)) throw badZip();
+    const flags = u16(cursor + 8);
+    const compression = u16(cursor + 10);
+    const nameEnd = cursor + 46 + u16(cursor + 28);
+    const extraEnd = nameEnd + u16(cursor + 30);
+    const next = extraEnd + u16(cursor + 32);
+    if (next > directoryEnd || (flags & 0x41) || (compression !== 0 && compression !== 8)) throw badZip();
+    const name = strFromU8(archive.subarray(cursor + 46, nameEnd), !(flags & 0x800));
+    let [bytes, compressed, local] = [u32(cursor + 24), u32(cursor + 20), u32(cursor + 42)];
+    if ([bytes, compressed, local].includes(0xffffffff)) {
+      let extra = nameEnd;
+      while (extra + 4 <= extraEnd && u16(extra) !== 1) extra += 4 + u16(extra + 2);
+      if (extra + 4 > extraEnd) throw badZip();
+      const size = u16(extra + 2);
+      extra += 4;
+      const limit = extra + size;
+      if (limit > extraEnd) throw badZip();
+      const read64 = (value: number) => {
+        if (value !== 0xffffffff) return value;
+        if (extra + 8 > limit) throw badZip();
+        const result = u64(extra);
+        extra += 8;
+        return result;
+      };
+      [bytes, compressed, local] = [read64(bytes), read64(compressed), read64(local)];
+    }
+    cursor = next;
+    if (seen.has(name)) throw new Error(`Duplicate bundle entry: ${name}`);
+    seen.add(name);
+    const meta = name === 'manifest.json' || name === 'show.json';
+    const folder = DIRECTORIES.has(name) && bytes === 0;
+    const elements = name.split('/');
+    const media = elements.length === 3 && elements[0] === 'media' && Object.hasOwn(MIME_FOR, elements[1]) && portableBundleName(elements[2]);
+    const typed = elements.length === 2 && elements[0] === 'assets' && isBundleDigest(elements[1]);
+    if (!meta && !folder && !media && !typed) throw new Error(`Unexpected path in bundle: ${name}`);
+    total += bytes;
+    if (total > MAX_BUNDLE_BYTES) throw sizeError();
+    if (meta && bytes > MAX_META) throw new Error('Bundle metadata exceeds the 32 MiB limit.');
+    if (compression === 0 && compressed !== bytes) throw new Error(`Corrupt bundle entry size: ${name}`);
+    if (local + 30 > directory || u32(local) !== 0x04034b50 || u16(local + 6) !== flags || u16(local + 8) !== compression) throw badZip();
+    const localNameEnd = local + 30 + u16(local + 26);
+    const start = localNameEnd + u16(local + 28);
+    const end = start + compressed;
+    if (end > directory || strFromU8(archive.subarray(local + 30, localNameEnd), !(flags & 0x800)) !== name) throw badZip();
+    ranges.push({ start: local, end });
+    // Re-zipping extracted bundles can add zero-length folder entries.
+    if (!folder) entries.set(name, { bytes, compression, start, end });
   }
-  if (!files['manifest.json'] || !files['show.json']) throw new Error('Choose a StageForge bundle containing manifest.json and show.json.');
+  if (cursor !== directoryEnd && !(cursor + 6 <= directoryEnd && u32(cursor) === 0x05054b50 && cursor + 6 + u16(cursor + 4) === directoryEnd)) throw badZip();
+  ranges.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i].start < ranges[i - 1].end) throw new Error('Overlapping bundle entries.');
+  }
+  return entries;
+}
+
+function isIntegrityEntry(value: unknown): value is { bytes: number; sha256: string } {
+  if (!value || typeof value !== 'object' || !('bytes' in value) || !('sha256' in value)) return false;
+  return typeof value.bytes === 'number' && Number.isSafeInteger(value.bytes) && value.bytes >= 0 && isBundleDigest(value.sha256);
+}
+
+export async function openShowBundle(archive: Uint8Array, options?: BundleAssetBudgetOptions) {
+  const entries = indexBundleArchive(archive);
+  if (!entries.has('manifest.json') || !entries.has('show.json')) throw new Error('Choose a StageForge bundle containing manifest.json and show.json.');
+  const extract = (path: string): Uint8Array | undefined => {
+    const entry = entries.get(path);
+    if (!entry) return;
+    const data = archive.subarray(entry.start, entry.end);
+    if (entry.compression === 0) return data;
+    try {
+      // An extra byte distinguishes a complete entry from output clipped by a forged size.
+      const bytes = inflateSync(data, { out: new Uint8Array(entry.bytes + 1) });
+      if (bytes.length === entry.bytes) return bytes;
+    } catch {
+      // Report the same readable error for malformed and truncated streams.
+    }
+    throw new Error(`Cannot read bundle entry "${path}" (corrupt size or compression).`);
+  };
   let manifest: Manifest;
-  try { manifest = JSON.parse(strFromU8(files['manifest.json'])); } catch { throw new Error('The StageForge bundle manifest is not valid JSON.'); }
-  if (manifest?.format !== 'stageforge-bundle' || manifest.version !== 1 || !Array.isArray(manifest.media))
+  const manifestData = extract('manifest.json')!;
+  try { manifest = JSON.parse(strFromU8(manifestData)); } catch { throw new Error('The StageForge bundle manifest is not valid JSON.'); }
+  if (manifest?.format !== 'stageforge-bundle' || (manifest.version !== 1 && manifest.version !== 2) || !Array.isArray(manifest.media))
     throw new Error('Unsupported StageForge bundle manifest.');
-  async function verify(bytes: Uint8Array | undefined, info: { bytes: number; sha256: string } | undefined, name: string) {
-    if (!bytes || !info || info.bytes !== bytes.length || typeof info.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(info.sha256)
-        || await sha256(bytes as Uint8Array<ArrayBuffer>) !== info.sha256) throw new Error('Bundle integrity check failed for ' + name + '.');
-  }
-  await verify(files['show.json'], manifest.show, 'show.json');
-  const show = parseShowFile(strFromU8(files['show.json']));
-  const needed = referencedFiles(show.media, show.cues, show.timeline, show.stage);
-  const media: BundleAsset[] = [];
+  const typed = manifest.version === 2 ? parseBundleAssetEntries(manifest.assets) : [];
+  if (manifest.media.length + typed.length + 2 > MAX_BUNDLE_ENTRIES) throw new Error('Too many entries in the StageForge bundle manifest.');
+  const expected = new Set(['manifest.json', 'show.json']);
+  const integrityError = (name: string) => new Error(`Bundle integrity check failed for ${name}.`);
+  const checkEntry = (path: string, info: { bytes: number; sha256: string }, name: string) => {
+    if (!isIntegrityEntry(info) || entries.get(path)?.bytes !== info.bytes) throw integrityError(name);
+  };
+  checkEntry('show.json', manifest.show, 'show.json');
   for (const entry of manifest.media) {
-    if (!entry || typeof entry.name !== 'string' || typeof entry.mime !== 'string' ||
+    if (!entry || typeof entry.name !== 'string' || typeof entry.mime !== 'string' || typeof entry.kind !== 'string' ||
         !(entry.durationSec === null || Number.isFinite(entry.durationSec) && entry.durationSec >= 0))
       throw new Error('Invalid media entry in the StageForge manifest.');
     const key = entry.kind + ':' + entry.name;
-    if (!needed.delete(key) || keyParts(key).path !== entry.path) throw new Error('Unexpected or repeated media reference: ' + entry.name);
-    const bytes = files[entry.path];
-    await verify(bytes, entry, entry.name);
-    media.push({ kind: entry.kind, file: new File([bytes as Uint8Array<ArrayBuffer>], entry.name, { type: MIME_FOR[entry.kind].test(entry.mime) ? entry.mime : '' }) });
+    if (keyParts(key).path !== entry.path || expected.has(entry.path)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
+    checkEntry(entry.path, entry, entry.name);
+    expected.add(entry.path);
   }
-  if (needed.size || seen.size !== media.length + 2) throw new Error('The bundle does not match all media referenced by its show.');
-  return { show, files: media };
+  const present: BundleAssetManifestEntry[] = [];
+  const warnings: string[] = [];
+  for (const entry of typed) {
+    const asset = entries.get(entry.path);
+    if (!asset) {
+      if (entry.required) throw requiredBundleAssetError(entry);
+      warnings.push(optionalBundleAssetWarning(entry));
+      continue;
+    }
+    if (asset.bytes !== entry.bytes) throw corruptBundleAssetError(entry);
+    expected.add(entry.path);
+    present.push(entry);
+  }
+  if (entries.size !== expected.size) throw new Error('The bundle contains files not referenced by its manifest.');
+  checkBundleAssetBudget(present);
+  options?.checkAssetBudget?.(present);
+  const showBytes = new Uint8Array(extract('show.json')!);
+  if (await sha256(showBytes) !== manifest.show.sha256) throw integrityError('show.json');
+  const show = parseShowFile(strFromU8(showBytes));
+  const needed = referencedFiles(show.media, show.cues, show.timeline, show.stage);
+  for (const entry of manifest.media) {
+    if (!needed.delete(entry.kind + ':' + entry.name)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
+  }
+  if (needed.size) throw new Error('The bundle does not match all media referenced by its show.');
+  const assets = await verifyBundleAssetInputs(typed, entry => extract(entry.path));
+  const files: BundleAsset[] = [];
+  for (const entry of manifest.media) {
+    const bytes = new Uint8Array(extract(entry.path)!);
+    if (await sha256(bytes) !== entry.sha256) throw integrityError(entry.name);
+    files.push({ kind: entry.kind, file: new File([bytes], entry.name, { type: MIME_FOR[entry.kind].test(entry.mime) ? entry.mime : '' }) });
+  }
+  return { show, files, assets, manifestVersion: manifest.version, warnings };
+}
+
+/** The loose bundle envelope keeps the canonical Show JSON independently usable. */
+export function serializeLooseShow(show: StageForgeShowFile, entries: readonly BundleAssetManifestEntry[]): string {
+  const snapshot = parseBundleAssetEntries(entries);
+  const source = JSON.stringify(snapshot.length ? { format: LOOSE_FORMAT, version: 2, show, assets: snapshot } : show, null, 2) + '\n';
+  if (source.length > MAX_META || strToU8(source).length > MAX_META) throw new Error('This loose show exceeds the 32 MiB JSON limit.');
+  return source;
+}
+
+export function parseLooseShow(source: string): { show: StageForgeShowFile; entries: readonly BundleAssetManifestEntry[] } | undefined {
+  const clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
+  if (clean.length > MAX_META || strToU8(clean).length > MAX_META) throw new Error('This show JSON file exceeds the 32 MiB limit.');
+  let raw: unknown;
+  try { raw = JSON.parse(clean); } catch { throw new Error('Choose a valid StageForge show JSON file.'); }
+  if (!raw || typeof raw !== 'object' || !('format' in raw) || raw.format !== LOOSE_FORMAT) return;
+  const { version, show, assets } = raw as Record<string, unknown>;
+  if (version !== 2 || !show) throw new Error('Unsupported StageForge loose bundle manifest.');
+  return { show: parseShowFile(JSON.stringify(show)), entries: parseBundleAssetEntries(assets) };
 }

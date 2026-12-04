@@ -74,6 +74,10 @@ import type { FileAction, ShowExample } from './components/ShowFiles';
 import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
 import { DocumentHistory, documentHistoryShortcut, HistoryAssets } from './data/documentHistory';
+import {
+  BundleAssetStore, bundleMvrResources, createBundleAsset, hasBundleAssetData, mvrBundleAssets,
+  type AssetBundleReference, type BundleAssetInput, type BundleAssetManifestEntry,
+} from './data/bundleAssets';
 import { useShowTimeline } from './input/useShowTimeline';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
@@ -154,7 +158,9 @@ const preloadCostEstimatorModal = () => loadCostEstimatorModal().catch(() => loa
 const createLazyCostEstimatorModal = () => lazy(loadCostEstimatorModal);
 // Panels and drawers load on demand when opened (deferredComponent), keeping them out of the
 // initial startup download and parse path. Their ErrorBoundaries catch any chunk load failure.
-const ShowFiles = deferredComponent(() => import('./components/ShowFiles').then((m) => m.ShowFiles));
+const ShowFiles = deferredComponent(() => Promise.all([import('./components/ShowFiles'), import('./data/showBundle')])
+  .then(([m]) => m.ShowFiles));
+const LooseAssetRelink = deferredComponent(() => import('./components/ShowFiles').then((m) => m.LooseAssetRelink));
 const PitchViewer = deferredComponent(() => import('./components/PitchViewer').then((m) => m.PitchViewer));
 const MvrImportReportDialog = deferredComponent(() => import('./components/MvrImportReport').then((m) => m.MvrImportReport));
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
@@ -354,13 +360,15 @@ const INITIAL_DISCRETE_AUDIO = {
 
 type WallMediaSlot = { kind: 'image' | 'video'; name: string };
 type ShowcaseLookDefaults = { tilt: ShowState['laser']['tilt']; tourText: string };
+type BundleAssetSelection = Pick<AssetBundleReference, 'entries' | 'availableDigests'>;
+type PendingMvr = { result: Omit<MvrImport, 'resources'>; bundleAssets?: AssetBundleReference; normalized: RigConfig; request: number; fileName: string };
 
 type AuthoredDocument = {
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResourceId?: number;
+  bundleAssets?: BundleAssetSelection;
   wallMedia?: WallMediaSlot & { fileId?: number };
   mvrReport: MvrReportRecord | null;
   cues: ShowCue[];
@@ -379,7 +387,7 @@ interface DeskSessionSnapshot {
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResources?: ReadonlyMap<string, Uint8Array>;
+  bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
   activeCueId: string | null;
   cueModified: boolean;
@@ -390,8 +398,7 @@ interface DeskSessionSnapshot {
   volume: number;
   timeline?: ShowTimeline;
   expectedMusic: MusicRef;
-  assets: Map<string, { file: File; url?: string }>;
-  mediaUrls: Set<string>;
+  mediaFiles: BundleAsset[];
   ildaClip: IldaClip | null;
   ildaMode: IldaRenderMode;
   ildaFps: number;
@@ -623,19 +630,21 @@ export const App: React.FC = () => {
   const nativeStage = useRef<NativeStage | undefined>(initialStage);
   const crowdRef = useRef<CrowdLayout | undefined>(initialDesign?.crowd);
   const interchangeRef = useRef<ShowInterchange | undefined>(undefined);
-  const mvrResourcesRef = useRef<ReadonlyMap<string, Uint8Array> | undefined>(undefined);
+  const [bundleAssetStore] = useState(() => new BundleAssetStore());
+  const activeBundleAssets = useRef<AssetBundleReference | undefined>(undefined);
+  const activeBundleSelection = useRef<BundleAssetSelection | undefined>(undefined);
+  const capturedAiProbe = useRef<{ capturedAt: number; reference: AssetBundleReference } | undefined>(undefined);
   const exportedLayouts = useRef(new WeakMap<NonNullable<NativeStage['layout']>, NonNullable<NativeStage['layout']>>());
   const stageWithExportedIds = (stage?: NativeStage) => {
     const layout = stage?.layout && exportedLayouts.current.get(stage.layout);
     return stage && layout && layout !== stage.layout ? { ...stage, layout } : stage;
   };
-  const [documentHistory] = useState(() => new DocumentHistory<AuthoredDocument>());
-  const [, refreshHistoryControls] = useState(0);
-  const [historyMvr] = useState(() => new HistoryAssets<ReadonlyMap<string, Uint8Array>>(resources => {
-    let bytes = 0;
-    for (const data of resources.values()) bytes += data.byteLength;
-    return bytes;
+  const [documentHistory] = useState(() => new DocumentHistory<AuthoredDocument>(undefined, ({ bundleAssets }) => {
+    if (!bundleAssets) return;
+    const reference = bundleAssetStore.retainEntries(bundleAssets.entries, bundleAssets.availableDigests);
+    return () => reference.release();
   }));
+  const [, refreshHistoryControls] = useState(0);
   const [historyMedia] = useState(() => new HistoryAssets<File>(file => file.size));
   const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
   const [studioStage, setStudioStage] = useState(nativeStage.current);
@@ -665,9 +674,15 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     setCrowdDirect(crowd);
   };
-  const installInterchange = (interchange?: ShowInterchange, resources?: ReadonlyMap<string, Uint8Array>) => {
+  const installBundleAssets = (reference?: AssetBundleReference) => {
+    const next = reference?.retain();
+    activeBundleAssets.current?.release();
+    activeBundleAssets.current = next;
+    activeBundleSelection.current = next && { entries: next.entries, availableDigests: next.availableDigests };
+  };
+  const installInterchange = (interchange?: ShowInterchange, reference?: AssetBundleReference) => {
+    installBundleAssets(reference);
     interchangeRef.current = interchange;
-    mvrResourcesRef.current = resources;
   };
   // Replacing the rig drops authored walls, hangs and wall cues; never do that silently.
   const confirmDiscardStage = () => {
@@ -999,11 +1014,17 @@ export const App: React.FC = () => {
   designerOpenRef.current = !!designerRig;
   const openRequestRef = useRef(0);
   const [filesOpen, setFilesOpen] = useState(false);
-  const [pendingMvr, setPendingMvr] = useState<{
-    result: MvrImport;
-    normalized: RigConfig;
+  const [pendingMvr, setPendingMvrState] = useState<PendingMvr | null>(null);
+  const pendingMvrRef = useRef<PendingMvr | null>(null);
+  const setPendingMvr = (next: PendingMvr | null) => {
+    pendingMvrRef.current?.bundleAssets?.release();
+    pendingMvrRef.current = next;
+    setPendingMvrState(next);
+  };
+  const [pendingLooseShow, setPendingLooseShow] = useState<{
+    show: ReturnType<typeof parseShowFile>;
+    entries: readonly BundleAssetManifestEntry[];
     request: number;
-    fileName: string;
   } | null>(null);
   const [lastMvrReport, setLastMvrReport] = useState<MvrReportRecord | null>(null);
   const lastMvrReportRef = useRef(lastMvrReport);
@@ -1037,6 +1058,7 @@ export const App: React.FC = () => {
   const assets = useRef(new Map<string, { file: File; url?: string }>());
   const wallClock = useWallClock(engineRef, nativeStage, assets);
   const mediaUrls = useRef(new Set<string>());
+  const retiredMediaUrls = useRef(new Map<string, number>());
   const expectedMusic = useRef<MusicRef>(NO_MUSIC);
   const replaying = useRef(false);
   const directorArmed = useRef(true);
@@ -1605,9 +1627,20 @@ export const App: React.FC = () => {
   }, [showToast, stopLiveOutputBeforeStructuralChange]);
 
   // Revoke after a grace period so a renderer still holding the old URL can swap first.
-  const releaseUrl = (url: string, urlSet = mediaUrls.current) => {
-    urlSet.delete(url);
-    window.setTimeout(() => { if (!urlSet.has(url)) URL.revokeObjectURL(url); }, 5000);
+  const releaseUrl = (url: string) => {
+    if (!mediaUrls.current.delete(url)) return;
+    const timer = window.setTimeout(() => {
+      retiredMediaUrls.current.delete(url);
+      URL.revokeObjectURL(url);
+    }, 5000);
+    retiredMediaUrls.current.set(url, timer);
+  };
+  const flushRetiredMediaUrls = () => {
+    for (const [url, timer] of retiredMediaUrls.current) {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    }
+    retiredMediaUrls.current.clear();
   };
   /** Drop linked media the incoming show never references (e.g. a previous bundle's clips). */
   const pruneAssets = (keep: Set<string>) => {
@@ -1635,15 +1668,19 @@ export const App: React.FC = () => {
     return asset;
   };
   useEffect(() => () => {
+    flushRetiredMediaUrls();
     mediaUrls.current.forEach(url => URL.revokeObjectURL(url));
     mediaUrls.current.clear();
     assets.current.clear();
-    if (deskSnapshotRef.current) {
-      deskSnapshotRef.current.mediaUrls.forEach(url => URL.revokeObjectURL(url));
-      deskSnapshotRef.current.mediaUrls.clear();
-      deskSnapshotRef.current.assets.clear();
-      deskSnapshotRef.current = null;
-    }
+    deskSnapshotRef.current?.bundleAssets?.release();
+    deskSnapshotRef.current = null;
+    capturedAiProbe.current?.reference.release();
+    capturedAiProbe.current = undefined;
+    pendingMvrRef.current?.bundleAssets?.release();
+    pendingMvrRef.current = null;
+    documentHistory.clear();
+    historyMedia.retain(new Set());
+    installBundleAssets();
   }, []);
   const wallLook = (look: ShowState, ref: ScreenRef): ShowState => ({
     ...look, led: { ...look.led, customMediaUrl: assets.current.get(ref.kind + ':' + ref.name)?.url ?? null,
@@ -2592,6 +2629,14 @@ export const App: React.FC = () => {
       seekTrack: (seconds: number) => handleSeekTrackRef.current(seconds),
       jumpDemoSection: (delta: -1 | 1) => handleJumpDemoSectionRef.current(delta),
       screens: () => engine.screenDiagnostics(),
+      bundleAssetsDiagnostics: () => ({
+        ...bundleAssetStore.diagnostics(),
+        activeAssets: activeBundleAssets.current?.entries ?? [],
+        suspendedAssets: deskSnapshotRef.current?.bundleAssets?.entries ?? [],
+        gpuHandles: engine.linkedMediaTextureCount(),
+        objectUrls: mediaUrls.current.size + retiredMediaUrls.current.size,
+        viewer: viewerModeRef.current,
+      }),
       setSecondaryScreenStates: (states: Readonly<Record<string, SecondaryScreenState>>) =>
         engine.syncSecondaryScreens(states),
       primaryScreen: () => engine.screenTransport(),
@@ -3566,7 +3611,7 @@ export const App: React.FC = () => {
     stage: stageWithExportedIds(nativeStage.current),
     crowd: crowdRef.current,
     interchange: interchangeRef.current,
-    mvrResourceId: historyMvr.track(mvrResourcesRef.current),
+    bundleAssets: activeBundleSelection.current,
     wallMedia: media && {
       ...media,
       fileId: historyMedia.track(assets.current.get(media.kind + ':' + media.name)?.file),
@@ -3589,13 +3634,10 @@ export const App: React.FC = () => {
     }),
   });
   const updateHistoryControls = () => {
-    const retainedMvr = new Set([historyMvr.track(mvrResourcesRef.current)]);
     const retainedMedia = new Set<number | undefined>();
     documentHistory.forEachState(state => {
-      retainedMvr.add(state.mvrResourceId);
       retainedMedia.add(state.wallMedia?.fileId);
     });
-    historyMvr.retain(retainedMvr);
     historyMedia.retain(retainedMedia);
     refreshHistoryControls(count => count + 1);
   };
@@ -3607,21 +3649,33 @@ export const App: React.FC = () => {
     } = {},
   ) => {
     if (!capabilitiesRef.current.edit) return;
-    const before = mode === 'edit' ? readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook) : undefined;
-    stopLiveOutputBeforeStructuralChange(`${reason} — re-run pre-flight.`, takeOnly);
-    setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
-    apply();
-    if (mode === 'switch') documentHistory.clear();
-    if (before) {
-      documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), state => {
-        const entries = new Map<string, number>();
-        if (state.mvrResourceId !== undefined) entries.set('mvr:' + state.mvrResourceId, historyMvr.bytes(state.mvrResourceId));
-        const fileId = state.wallMedia?.fileId;
-        if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
-        return entries;
-      }, gesture);
+    const previousBundle = mode === 'edit' ? activeBundleAssets.current?.retain() : undefined;
+    try {
+      const before = mode === 'edit' ? readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook) : undefined;
+      stopLiveOutputBeforeStructuralChange(`${reason} — re-run pre-flight.`, takeOnly);
+      setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
+      apply();
+      if (mode === 'switch') {
+        documentHistory.clear();
+        capturedAiProbe.current?.reference.release();
+        capturedAiProbe.current = undefined;
+      }
+      if (before) {
+        documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), state => {
+          const entries = new Map<string, number>();
+          const available = new Set(state.bundleAssets?.availableDigests);
+          for (const asset of state.bundleAssets?.entries ?? []) {
+            if (available.has(asset.sha256)) entries.set(asset.sha256, asset.bytes);
+          }
+          const fileId = state.wallMedia?.fileId;
+          if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
+          return entries;
+        }, gesture);
+      }
+      if (mode !== 'restore') updateHistoryControls();
+    } finally {
+      previousBundle?.release();
     }
-    if (mode !== 'restore') updateHistoryControls();
   };
   const restoreWallMedia = ({ kind, name, fileId }: NonNullable<AuthoredDocument['wallMedia']>, fromId?: number) => {
     const key = kind + ':' + name;
@@ -3665,8 +3719,11 @@ export const App: React.FC = () => {
         if ('stage' in change) setStageDirect(change.stage);
         if ('crowd' in change) setCrowdDirect(change.crowd);
         if ('interchange' in change) interchangeRef.current = change.interchange;
-        if ('mvrResourceId' in change) {
-          mvrResourcesRef.current = historyMvr.get(change.mvrResourceId);
+        if ('bundleAssets' in change) {
+          const selection = change.bundleAssets;
+          const reference = selection && bundleAssetStore.retainEntries(selection.entries, selection.availableDigests);
+          try { installBundleAssets(reference); }
+          finally { reference?.release(); }
         }
         if ('mvrReport' in change) installMvrReport(change.mvrReport ?? null);
         if (change.cues) {
@@ -3808,7 +3865,7 @@ export const App: React.FC = () => {
       stage: nativeStage.current ? structuredClone(nativeStage.current) : undefined,
       crowd: crowdRef.current ? structuredClone(crowdRef.current) : undefined,
       interchange: interchangeRef.current ? structuredClone(interchangeRef.current) : undefined,
-      mvrResources: mvrResourcesRef.current,
+      bundleAssets: activeBundleAssets.current?.retain(),
       cues: structuredClone(cuesRef.current),
       activeCueId: activeCueIdRef.current,
       cueModified: liveDesk.cueModified,
@@ -3819,9 +3876,9 @@ export const App: React.FC = () => {
       volume: liveDesk.volume,
       timeline: deskTimeline ? structuredClone(deskTimeline) : undefined,
       expectedMusic: { ...expectedMusic.current },
-      // Keep the desk's live Map & Set intact; viewer receives fresh empty containers so prune/revoke never touches desk media.
-      assets: assets.current,
-      mediaUrls: mediaUrls.current,
+      mediaFiles: [...assets.current].map(([key, { file }]) => ({
+        kind: key.slice(0, key.indexOf(':')) as BundleAsset['kind'], file,
+      })),
       ildaClip: liveDesk.ildaClip,
       ildaMode: liveDesk.ildaMode,
       ildaFps: liveDesk.ildaFps,
@@ -3832,17 +3889,16 @@ export const App: React.FC = () => {
   };
 
   const restoreDeskSession = (snap: DeskSessionSnapshot) => {
-    assets.current = snap.assets;
-    mediaUrls.current = snap.mediaUrls;
+    for (const { kind, file } of snap.mediaFiles) registerAsset(kind, file);
     setLinkedVersion(v => v + 1);
     setStageDirect(snap.stage);
     setCrowdDirect(snap.crowd);
-    installInterchange(snap.interchange, snap.mvrResources);
+    installInterchange(snap.interchange, snap.bundleAssets);
     takeMetaExplicitRef.current = snap.takeMetaExplicit;
     const pausedMusic: MusicRef = { ...snap.expectedMusic, playing: false };
     const pausedScreen: ScreenRef = snap.screen.kind === 'video' ? { ...snap.screen, playing: false } : { ...snap.screen };
     expectedMusic.current = pausedMusic;
-    const deskLook = snap.showState.led.customMediaUrl === LIVE_WALL_URL ? wallLook(snap.showState, NO_SCREEN) : snap.showState;
+    const deskLook = wallLook(snap.showState, pausedScreen);
     timeline.replace(snap.timeline, {
       look: deskLook, cueId: snap.activeCueId, camera: snap.activeCamera,
       volume: snap.volume, bump: EMPTY_BUMP, screen: pausedScreen, music: pausedMusic,
@@ -3887,13 +3943,14 @@ export const App: React.FC = () => {
     previewRig();
   };
 
-  const revokeViewerMediaNow = () => {
+  const revokeSessionMedia = () => {
+    flushRetiredMediaUrls();
     for (const url of mediaUrls.current) URL.revokeObjectURL(url);
     mediaUrls.current.clear();
     assets.current.clear();
   };
 
-  const applyViewerDocument = (doc: ParsedViewerDocument) => {
+  const applyViewerDocument = (doc: ParsedViewerDocument, reference?: AssetBundleReference) => {
     cancelDemoLoads();
     timeline.stop();
     audioEngineRef.current?.stopAll();
@@ -3910,7 +3967,7 @@ export const App: React.FC = () => {
     engineRef.current?.setIldaClip(null);
     live.audio.set(EMPTY_AUDIO);
     setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
-    revokeViewerMediaNow();
+    revokeSessionMedia();
 
     if (doc.kind === 'rig') {
       setStageDirect(undefined);
@@ -3954,7 +4011,7 @@ export const App: React.FC = () => {
     });
     setStageDirect(file.stage);
     setCrowdDirect(file.crowd);
-    installInterchange(undefined, undefined);
+    installInterchange(file.interchange, reference);
     wallClock.set(0, false);
     expectedMusic.current = music;
     replayLook.current = look;
@@ -3981,16 +4038,21 @@ export const App: React.FC = () => {
     engineRef.current?.setCameraPreset(camera);
     const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
     const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
-    showToast(`Viewing ${file.rig.name} · ${file.cues.length} cues${warning}`);
+    showToast(`Viewing ${file.rig.name} · ${file.cues.length} cues${warning}${doc.warnings?.length ? ' · ' + doc.warnings.join(' ') : ''}`);
   };
 
   const openVerifiedViewerPayload = async (source: File | string | Uint8Array, request: number, startEpoch: number) => {
     // Parse and verify purely in memory before entering viewer mode or touching the desk.
-    const parsed = await parseViewerSource(source);
+    const parsed = await parseViewerSource(source, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     // Have the viewer controls ready when the editor unmounts.
     await PitchViewer.preload();
     if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current) return;
+    const reference = parsed.kind === 'show' && parsed.bundledAssets?.length ? bundleAssetStore.retain(parsed.bundledAssets) : undefined;
+    try { await enterVerifiedViewer(parsed, request, startEpoch, reference); }
+    finally { reference?.release(); }
+  };
 
+  const enterVerifiedViewer = async (parsed: ParsedViewerDocument, request: number, startEpoch: number, reference?: AssetBundleReference) => {
     if (!viewerModeRef.current) {
       stopArtNetInput();
       clearDiscovery();
@@ -4032,9 +4094,6 @@ export const App: React.FC = () => {
       setBeatGridStatus({ state: 'idle' });
       stopLiveWallRef.current();
       deskSnapshotRef.current = captureDeskSession(deskTimeline);
-      // Swap in fresh isolated asset containers so viewer media never touches or revokes desk URLs.
-      assets.current = new Map();
-      mediaUrls.current = new Set();
       // Close every editor drawer/modal and clear momentary bumps.
       setRigDrawer('closed');
       setDmxDrawerOpen(false);
@@ -4051,6 +4110,7 @@ export const App: React.FC = () => {
       setCueEditor(false);
       closeDesigner();
       setPendingMvr(null);
+      setPendingLooseShow(null);
       setViewingMvrReport(false);
       setCinemaMode(false);
       clearAllBumps();
@@ -4063,7 +4123,7 @@ export const App: React.FC = () => {
       sessionEpochRef.current++;
     }
 
-    applyViewerDocument(parsed);
+    applyViewerDocument(parsed, reference);
   };
   const openViewerPayload = async (source: File | string | Uint8Array) => {
     const request = ++openRequestRef.current;
@@ -4084,7 +4144,7 @@ export const App: React.FC = () => {
     audioEngineRef.current?.stopAll();
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
-    revokeViewerMediaNow();
+    revokeSessionMedia();
     void syncDesktopViewerMode(false).then((ok) => {
       if (!ok) showToast('Could not unlock desktop menus — reload the window to restore File menu items.');
     });
@@ -4106,7 +4166,8 @@ export const App: React.FC = () => {
     const snap = deskSnapshotRef.current;
     deskSnapshotRef.current = null;
     if (snap) {
-      restoreDeskSession(snap);
+      try { restoreDeskSession(snap); }
+      finally { snap.bundleAssets?.release(); }
       showToast('Returned to StageForge desk.');
       return;
     }
@@ -4209,7 +4270,11 @@ export const App: React.FC = () => {
       return;
     }
     // Parse and normalize everything fallible before mutating any live desk state or assets.
-    const file = parseShowFile(json);
+    installShowDocument(parseShowFile(json), bundledMedia);
+  };
+  const installShowDocument = (file: ReturnType<typeof parseShowFile>, bundledMedia: BundleAsset[] = [],
+    reference?: AssetBundleReference, warnings: string[] = [],
+  ) => {
     const nextRig = normalizeDesign(file.rig);
     const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
     const wall = file.media?.screen ?? NO_SCREEN;
@@ -4230,7 +4295,7 @@ export const App: React.FC = () => {
       });
       installStage(file.stage);
       installCrowd(file.crowd);
-      installInterchange(file.interchange);
+      installInterchange(file.interchange, reference);
       takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
       showControl.syncFromShowTimeline(file.timeline);
       beatGridAbortRef.current?.abort();
@@ -4251,9 +4316,10 @@ export const App: React.FC = () => {
       engineRef.current?.releaseDirector(false); engineRef.current?.setShowState(look); previewRig();
       if (wall.kind === 'video') engineRef.current?.restoreScreenTransport(wall.playing, wall.offsetSeconds);
       engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
+      flushRetiredMediaUrls();
       const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
       const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
-      showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.`);
+      showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`);
     }, { mode: 'switch' });
   };
   const openBundleBytes = async (bytes: Uint8Array, request?: number) => {
@@ -4262,11 +4328,37 @@ export const App: React.FC = () => {
     const { MAX_BUNDLE_BYTES, openShowBundle } = await import('./data/showBundle');
     if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
-    const bundle = await openShowBundle(bytes);
+    const bundle = await openShowBundle(bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
     if (request !== undefined && request !== openRequestRef.current) return;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    openDocument(JSON.stringify(bundle.show), bundle.files);
+    const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
+    try { installShowDocument(bundle.show, bundle.files, reference, bundle.warnings); }
+    finally { reference?.release(); }
+  };
+  const openLooseOrDocument = async (text: string, request: number, epoch: number) => {
+    const { parseLooseShow } = await import('./data/showBundle');
+    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
+    if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
+    const loose = parseLooseShow(text);
+    if (loose?.entries.length) {
+      setPendingLooseShow({ ...loose, request });
+      setFilesOpen(false);
+    } else if (loose) {
+      installShowDocument(loose.show);
+    } else {
+      openDocument(text);
+    }
+  };
+  const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
+    const { relinkBundleAssets } = await import('./data/showBundle');
+    const linked = await relinkBundleAssets(pending.entries, files, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    if (pending.request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
+    if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
+    const reference = bundleAssetStore.retain(linked.assets);
+    try { installShowDocument(pending.show, [], reference, linked.warnings); }
+    finally { reference.release(); }
+    setPendingLooseShow(null);
   };
   const restoreLocalDesign = (which: 'current' | 'previous') => {
     if (!capabilitiesRef.current.edit || designerOpenRef.current) return false;
@@ -4323,7 +4415,7 @@ export const App: React.FC = () => {
   // MVR (DIN SPEC 15801) rigs from StageForge or other tools. Parse purely first; clean
   // StageForge round trips commit directly, while foreign MVRs or StageForge MVRs with
   // merge/loss findings open the preflight dialog so nothing changes silently.
-  const commitMvr = (pending: { result: MvrImport; normalized: RigConfig; request: number; fileName: string }) => {
+  const commitMvr = (pending: PendingMvr) => {
     if (!capabilitiesRef.current.edit) return;
     if (pending.request !== openRequestRef.current) {
       setPendingMvr(null);
@@ -4331,26 +4423,32 @@ export const App: React.FC = () => {
       return;
     }
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    const { rig: next, stage, interchange, resources, report } = pending.result;
-    applyDocumentEdit('Imported an MVR scene', () => {
-      cancelDemoLoads();
-      setPendingMvr(null);
-      aiBridgeRef.current?.notifyDocumentChanged();
-      installStage(stage);
-      installCrowd();
-      installInterchange(interchange, resources);
-      wallClock.set(0, false);
-      timeline.stop();
-      const lastWallMs = stage?.screenEvents.at(-1)?.atMs ?? 0;
-      timeline.syncWallDuration(lastWallMs, (stage?.screenEvents.length ?? 0) > 0, true);
-      applyRig(pending.normalized, true, 'replace'); previewRig();
-      installMvrReport({
-        fileName: pending.fileName,
-        rigName: next.name,
-        report,
-        importedAt: new Date().toISOString(),
+    const { rig: next, stage, interchange, report } = pending.result;
+    const reference = pending.bundleAssets?.retain();
+    try {
+      applyDocumentEdit('Imported an MVR scene', () => {
+        cancelDemoLoads();
+        setPendingMvr(null);
+        aiBridgeRef.current?.notifyDocumentChanged();
+        installStage(stage);
+        installCrowd();
+        installInterchange(interchange, reference);
+        wallClock.set(0, false);
+        timeline.stop();
+        const lastWallMs = stage?.screenEvents.at(-1)?.atMs ?? 0;
+        timeline.syncWallDuration(lastWallMs, (stage?.screenEvents.length ?? 0) > 0, true);
+        applyRig(pending.normalized, true, 'replace');
+        previewRig();
+        installMvrReport({
+          fileName: pending.fileName,
+          rigName: next.name,
+          report,
+          importedAt: new Date().toISOString(),
+        });
       });
-    });
+    } finally {
+      reference?.release();
+    }
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     // Keep the toast readable: a hostile or huge file can produce long names and many notes.
     const notes = report.notes.join(' ');
@@ -4361,15 +4459,18 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const epoch = sessionEpochRef.current;
     const { importMvr } = await import('./interchange/mvr/importMvr');
-    const result = importMvr(bytes);
+    const { resources, ...result } = importMvr(bytes);
     const normalized = normalizeDesign(result.rig);
+    const assets = await mvrBundleAssets(resources, fileName, undefined, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     const req = request ?? openRequestRef.current;
     if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
     if (request !== undefined && request !== openRequestRef.current) return;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    const pending = { result, normalized, request: req, fileName };
+    const bundleAssets = assets.length ? bundleAssetStore.retain(assets) : undefined;
+    const pending = { result, bundleAssets, normalized, request: req, fileName };
     if (result.report.source === 'stageforge' && result.report.findings.length === 0) {
-      commitMvr(pending);
+      try { commitMvr(pending); }
+      finally { bundleAssets?.release(); }
       return;
     }
     setViewingMvrReport(false);
@@ -4382,6 +4483,7 @@ export const App: React.FC = () => {
     beginApcDocumentRequest(request);
     try {
       setPendingMvr(null);
+      setPendingLooseShow(null);
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.mvr')) {
         const { MAX_ARCHIVE_BYTES } = await import('./interchange/mvr/archive');
@@ -4396,7 +4498,7 @@ export const App: React.FC = () => {
         const text = await file.text();
         if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
         if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-        return openDocument(text);
+        return await openLooseOrDocument(text, request, epoch);
       }
       const { MAX_BUNDLE_BYTES } = await import('./data/showBundle');
       if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
@@ -4411,13 +4513,24 @@ export const App: React.FC = () => {
   const saveDocument = async (action: FileAction) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
-    if (action === 'show' || action === 'bundle') {
+    if (action === 'show' || action === 'loose-show' || action === 'bundle') {
       const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
       const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
         { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current);
       if (action === 'bundle') {
-        const { createShowBundle } = await import('./data/showBundle');
-        downloadStageFile(rig.name, 'stageforge.zip', await createShowBundle(file, assets.current));
+        const reference = activeBundleAssets.current?.retain();
+        const bundledMedia = new Map(assets.current);
+        try {
+          const { createShowBundle } = await import('./data/showBundle');
+          downloadStageFile(rig.name, 'stageforge.zip', await createShowBundle(file, bundledMedia, reference));
+        }
+        finally { reference?.release(); }
+      } else if (action === 'loose-show') {
+        const entries = activeBundleAssets.current?.entries ?? [];
+        const json = entries.length
+          ? (await import('./data/showBundle')).serializeLooseShow(file, entries)
+          : JSON.stringify(file, null, 2) + '\n';
+        downloadStageFile(rig.name, 'stageforge.loose.json', new Blob([json], { type: 'application/json' }));
       } else {
         downloadStageFile(rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' }));
       }
@@ -4429,7 +4542,7 @@ export const App: React.FC = () => {
       if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
       const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
       const stage = identifyStageLayout(stageWithExportedIds(nativeStage.current), rig, prev?.mvr?.uuids);
-      const exported = exportMvrDocument(rig, stage, version, prev, mvrResourcesRef.current);
+      const exported = exportMvrDocument(rig, stage, version, prev, bundleMvrResources(activeBundleAssets.current));
       // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
       const nextInterchange = prev?.mvr?.passthrough
         ? { mvr: { ...exported.interchange.mvr, passthrough: prev.mvr.passthrough } }
@@ -4524,6 +4637,32 @@ export const App: React.FC = () => {
     if (count) wallClock.refresh();
     return count ? `Relinked ${count} media reference${count === 1 ? '' : 's'}.` : 'Choose media with the filenames listed in this show.';
   };
+  const replaceAttachedAsset = async (entry: BundleAssetManifestEntry, file: File, relink: boolean) => {
+    if (!capabilitiesRef.current.edit) return;
+    const current = activeBundleAssets.current;
+    if (!current?.entries.some(asset => asset.role === entry.role && asset.id === entry.id)) return;
+    const epoch = sessionEpochRef.current;
+    let replacement: BundleAssetInput;
+    if (relink) {
+      const { relinkBundleAssets } = await import('./data/showBundle');
+      const linked = await relinkBundleAssets([entry], [new File([file], entry.name, { type: file.type })], {
+        checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries),
+      });
+      replacement = linked.assets[0];
+      if (!hasBundleAssetData(replacement)) throw new Error(`Could not relink ${entry.name}. Choose the original file.`);
+    } else {
+      bundleAssetStore.checkPotentialCapacity(file.size);
+      replacement = await createBundleAsset({
+        id: entry.id, role: entry.role, name: entry.name, mime: file.type || entry.mime, required: entry.required,
+        provenance: { source: 'replaced', importedAt: new Date().toISOString(), originalName: file.name },
+      }, new Uint8Array(await file.arrayBuffer()), { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    }
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || activeBundleAssets.current !== current) return;
+    const reference = bundleAssetStore.retain(current.readAll().map(asset =>
+      asset.entry.role === entry.role && asset.entry.id === entry.id ? replacement : asset));
+    try { applyDocumentEdit(relink ? 'Relinked an attached asset' : 'Replaced an attached asset', () => installBundleAssets(reference)); }
+    finally { reference.release(); }
+  };
   const fileCommand = React.useEffectEvent(async (command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'export' | FileAction, source?: string | Uint8Array) => {
     if (command === 'openViewer') {
       if (source === undefined) return;
@@ -4552,13 +4691,14 @@ export const App: React.FC = () => {
     const request = ++openRequestRef.current;
     beginApcDocumentRequest(request);
     setPendingMvr(null);
+    setPendingLooseShow(null);
     try {
       if (command === 'openMvr' && typeof source !== 'string') {
         setFilesOpen(false);
         await openMvrBytes(source, request, 'MVR scene');
       }
       else if (command === 'openBundle' && typeof source !== 'string') await openBundleBytes(source, request);
-      else if (typeof source === 'string') openDocument(source);
+      else if (typeof source === 'string') await openLooseOrDocument(source, request, sessionEpochRef.current);
     } catch (error) {
       if (request === openRequestRef.current) {
         window.alert(error instanceof Error ? error.message : 'Could not open this StageForge rig.');
@@ -4573,7 +4713,7 @@ export const App: React.FC = () => {
   const apcSessionEpoch = sessionEpochRef.current;
   const apcLookEpoch = apcDocumentEpoch.current;
   // Dialogs that can change the show pause the desk. Read-only Help and Cinema mode keep kill authority live.
-  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen || patchEditorOpen;
+  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || !!pendingLooseShow || viewingMvrReport || cueEditor || costModalOpen || patchEditorOpen;
   const apcScope = (epoch: number) => epoch === apcEpoch.current && apcLookEpoch === apcDocumentEpoch.current &&
     apcSessionEpoch === sessionEpochRef.current &&
     apcOpenRef.current && capabilitiesRef.current.edit && capabilitiesRef.current.controllers && !viewerModeRef.current &&
@@ -5233,7 +5373,7 @@ export const App: React.FC = () => {
       clearAllBumps();
       installStage(snap.stage);
       installCrowd(snap.crowd);
-      installInterchange(snap.interchange, snap.mvrResources);
+      installInterchange(snap.interchange, snap.bundleAssets);
       takeMetaExplicitRef.current = Boolean(snap.takeMetaExplicit);
       expectedMusic.current = nextExpectedMusic;
       timelineRef.current.replace(nextTimeline, {
@@ -5284,7 +5424,7 @@ export const App: React.FC = () => {
       stage: cur.studioStage,
       crowd: crowdRef.current,
       interchange: interchangeRef.current,
-      mvrResources: mvrResourcesRef.current,
+      bundleAssets: activeBundleAssets.current,
       cues: cur.cues,
       look: cur.showState,
       operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
@@ -5306,8 +5446,18 @@ export const App: React.FC = () => {
     };
   };
   if (import.meta.env.DEV) aiSnapshotProbeRef.current = {
-    capture: () => createAiRevertSnapshot(getAiDeskSnapshot()),
-    restore: restoreAiRevertSnapshot,
+    capture: () => {
+      const { bundleAssets, ...snapshot } = createAiRevertSnapshot(getAiDeskSnapshot());
+      capturedAiProbe.current?.reference.release();
+      capturedAiProbe.current = bundleAssets && { capturedAt: snapshot.capturedAt, reference: bundleAssets };
+      return snapshot;
+    },
+    restore: snapshot => {
+      const captured = capturedAiProbe.current;
+      if (captured?.capturedAt !== snapshot.capturedAt) return restoreAiRevertSnapshot(snapshot);
+      try { restoreAiRevertSnapshot({ ...snapshot, bundleAssets: captured.reference }); }
+      finally { captured.reference.release(); capturedAiProbe.current = undefined; }
+    },
   };
 
   const aiBridge = useAiBridge(
@@ -5467,7 +5617,7 @@ export const App: React.FC = () => {
       ? 'Close the Graphical Patch Editor before jumping to another tool.'
       : cueEditor
       ? 'Close Cue List Editor before jumping to another tool.'
-      : pendingMvr
+      : pendingMvr || pendingLooseShow
         ? 'Finish or cancel the pending MVR import before switching tools.'
         : viewingMvrReport
           ? 'Close the MVR import report before switching tools.'
@@ -5981,7 +6131,7 @@ export const App: React.FC = () => {
       {missing.length > 0 && <button type="button" className="media-relink-alert" onClick={() => setFilesOpen(true)}>
         {missing.length} missing media {missing.length === 1 ? 'file' : 'files'} · Relink
       </button>}
-      {filesOpen && <ErrorBoundary label="Show files" onReset={() => setFilesOpen(false)} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} cueNames={new Map(cues.map(c => [c.id, c.name]))}
+      {filesOpen && <ErrorBoundary label="Show files" onReset={() => setFilesOpen(false)} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} bundleAssets={activeBundleAssets.current} onReplaceAsset={replaceAttachedAsset} cueNames={new Map(cues.map(c => [c.id, c.name]))}
         lastMvrSummary={lastMvrReport ? {
           fileName: lastMvrReport.fileName,
           warnings: lastMvrReport.report.findings.filter(f => f.severity === 'warn').length,
@@ -5996,8 +6146,12 @@ export const App: React.FC = () => {
         fileName={pendingMvr.fileName}
         rigName={pendingMvr.result.rig.name}
         report={pendingMvr.result.report}
-        onImport={() => commitMvr(pendingMvr)}
+        onImport={() => { try { commitMvr(pendingMvr); } catch (error) { showToast(error instanceof Error ? error.message : 'Could not import this MVR.'); } }}
         onCancel={() => setPendingMvr(null)}/></ErrorBoundary>}
+      {pendingLooseShow && !filesOpen && <ErrorBoundary label="Relink show assets" onReset={() => setPendingLooseShow(null)} {...recoveryExports}><LooseAssetRelink
+        key={pendingLooseShow.request} name={pendingLooseShow.show.rig.name} entries={pendingLooseShow.entries}
+        onOpen={files => finishLooseRelink(pendingLooseShow, files)}
+        onCancel={() => { openRequestRef.current++; setPendingLooseShow(null); }}/></ErrorBoundary>}
       {viewingMvrReport && lastMvrReport && !pendingMvr && !filesOpen && <ErrorBoundary label="MVR import report" onReset={() => setViewingMvrReport(false)} {...recoveryExports}><MvrImportReportDialog
         mode="view"
         fileName={lastMvrReport.fileName}

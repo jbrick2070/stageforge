@@ -132,6 +132,10 @@ export function useAiBridge(
 
   const revertSnapshotRef = useRef<{ snapshot: AiRevertSnapshot; localDesign: AiLocalDesignUndo } | null>(null);
   const [revertCapturedAt, setRevertCapturedAt] = useState<number | null>(null);
+  useEffect(() => () => {
+    revertSnapshotRef.current?.snapshot.bundleAssets?.release();
+    revertSnapshotRef.current = null;
+  }, []);
 
   const [toolLog, setToolLog] = useState<AiToolLogEntry[]>([]);
   const nextLogIdRef = useRef(1);
@@ -174,6 +178,7 @@ export function useAiBridge(
   const notifyDocumentChanged = useCallback(() => {
     documentEpochRef.current += 1;
     clearPendingAndAutoAccept();
+    revertSnapshotRef.current?.snapshot.bundleAssets?.release();
     revertSnapshotRef.current = null;
     setRevertCapturedAt(null);
   }, [clearPendingAndAutoAccept]);
@@ -258,37 +263,40 @@ export function useAiBridge(
     // Transactional apply (M1): capture pre-apply rollback snapshot BEFORE mutating;
     // roll back on failure and mark accepted only after apply succeeds.
     const preApplySnapshot = snapshotCurrentDesk();
-    const revert = revertSnapshotRef.current;
-    const localDesign = revert?.localDesign ?? cbRef.current.captureLocalDesignUndo();
+    let retainedForRevert = false;
     try {
-      const applied = cbRef.current.applyCandidate(candidateToApply);
-      if (!applied) {
-        cbRef.current.onToast('Could not apply AI proposal in current mode.');
+      const revert = revertSnapshotRef.current;
+      const localDesign = revert?.localDesign ?? cbRef.current.captureLocalDesignUndo();
+      try {
+        const applied = cbRef.current.applyCandidate(candidateToApply);
+        if (!applied) {
+          cbRef.current.onToast('Could not apply AI proposal in current mode.');
+          return false;
+        }
+      } catch (err) {
+        try {
+          cbRef.current.restoreSnapshot(preApplySnapshot, 'rollback');
+        } catch {
+          // Best-effort rollback.
+        }
+        cbRef.current.onToast(err instanceof Error ? `Failed to apply AI proposal: ${err.message}` : 'Failed to apply AI proposal.');
         return false;
       }
-    } catch (err) {
-      try {
-        cbRef.current.restoreSnapshot(preApplySnapshot, 'rollback');
-      } catch {
-        // Best-effort rollback.
-      }
-      cbRef.current.onToast(err instanceof Error ? `Failed to apply AI proposal: ${err.message}` : 'Failed to apply AI proposal.');
-      return false;
-    }
 
-    // The live desk has applied successfully. Only proposals that authored the design
-    // may now update its independent local recovery record.
-    if (changesDesign) {
-      localDesign.save(candidateToApply.kind === 'propose_show');
+      // Only proposals that authored the design update its local recovery record.
+      if (changesDesign) localDesign.save(candidateToApply.kind === 'propose_show');
+      if (!revert) {
+        revertSnapshotRef.current = { snapshot: preApplySnapshot, localDesign };
+        retainedForRevert = true;
+        setRevertCapturedAt(preApplySnapshot.capturedAt);
+      }
+      store.transition(id, 'accepted');
+      syncPendingState();
+      cbRef.current.onToast(`Applied AI proposal: ${rec.summary}`);
+      return true;
+    } finally {
+      if (!retainedForRevert) preApplySnapshot.bundleAssets?.release();
     }
-    if (!revert) {
-      revertSnapshotRef.current = { snapshot: preApplySnapshot, localDesign };
-      setRevertCapturedAt(preApplySnapshot.capturedAt);
-    }
-    store.transition(id, 'accepted');
-    syncPendingState();
-    cbRef.current.onToast(`Applied AI proposal: ${rec.summary}`);
-    return true;
   }, [snapshotCurrentDesk, syncPendingState]);
 
   const rejectProposal = useCallback((id: string) => {
@@ -306,8 +314,12 @@ export function useAiBridge(
     clearPendingAndAutoAccept();
     revertSnapshotRef.current = null;
     setRevertCapturedAt(null);
-    cbRef.current.restoreSnapshot(snap.snapshot, 'revert');
-    snap.localDesign.restore();
+    try {
+      cbRef.current.restoreSnapshot(snap.snapshot, 'revert');
+      snap.localDesign.restore();
+    } finally {
+      snap.snapshot.bundleAssets?.release();
+    }
     cbRef.current.onToast('Reverted desk to snapshot taken before first AI change.');
   }, [clearPendingAndAutoAccept]);
 

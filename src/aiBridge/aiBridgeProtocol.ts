@@ -36,6 +36,7 @@ import {
 import type { PreflightReport } from '../data/preflight';
 import type { ClockMode } from '../showControl/clockOwner';
 import type { CrowdLayout } from '../data/crowdPlacement';
+import type { AssetBundleReference } from '../data/bundleAssets';
 
 export const AUDIENCE_SCAN_ERROR = 'a human must enable audience scanning on the desk';
 export const MAX_PENDING_PROPOSALS = 8;
@@ -82,6 +83,7 @@ export interface AiDeskSnapshot {
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
   mvrResources?: ReadonlyMap<string, Uint8Array>;
+  bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
   look: ShowState;
   /** Runtime status for get_state. Authored looks and revert snapshots exclude the hold. */
@@ -110,6 +112,7 @@ export interface AiRevertSnapshot {
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
   mvrResources?: ReadonlyMap<string, Uint8Array>;
+  bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
   look: ShowState;
   activeCueId: string | null;
@@ -122,7 +125,7 @@ export interface AiRevertSnapshot {
   takeMetaExplicit?: boolean;
 }
 
-/** Capture an isolated in-memory revert snapshot of the desk, preserving MVR resources (Codex R2). */
+/** Capture an isolated desk snapshot with its own lease on bundled bytes. */
 export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.now()): AiRevertSnapshot {
   return {
     capturedAt,
@@ -130,7 +133,6 @@ export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.n
     stage: desk.stage ? structuredClone(desk.stage) : undefined,
     crowd: desk.crowd ? structuredClone(desk.crowd) : undefined,
     interchange: desk.interchange ? structuredClone(desk.interchange) : undefined,
-    // Imported resource maps and their bytes are published once and shared by identity.
     mvrResources: desk.mvrResources,
     cues: structuredClone(desk.cues),
     look: structuredClone(desk.look),
@@ -142,6 +144,7 @@ export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.n
     music: desk.music ? structuredClone(desk.music) : undefined,
     expectedMusic: desk.expectedMusic ? structuredClone(desk.expectedMusic) : undefined,
     takeMetaExplicit: desk.takeMetaExplicit,
+    bundleAssets: desk.bundleAssets?.retain(),
   };
 }
 

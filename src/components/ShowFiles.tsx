@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { NativeStage, ShowMedia, ShowTimeline, TimelineEvent } from '../data/showFile';
+import { bundleAssetKey, type BundleAssetManifestEntry } from '../data/bundleAssets';
 import { timecode } from '../data/transportGlance';
 
 export type FileAction =
   | 'show'
+  | 'loose-show'
   | 'bundle'
   | 'rig'
   | 'dxf'
@@ -58,8 +60,57 @@ export function DeskDialog({ title, onClose, className, children }: {title: stri
 
 export type ShowExample = 'amber-walk-on' | 'split-rig' | 'steamboat-willie' | 'deep-house';
 
-export function ShowFiles({ name, media, stage, timeline, missing, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
+function labeledAssets(entries: readonly BundleAssetManifestEntry[]) {
+  const names = new Map<string, number>();
+  for (const entry of entries) {
+    const key = bundleAssetKey(entry.role, entry.name);
+    names.set(key, (names.get(key) ?? 0) + 1);
+  }
+  return entries.map(entry => ({
+    entry,
+    label: names.get(bundleAssetKey(entry.role, entry.name))! > 1 ? `${entry.name} (${entry.id})` : entry.name,
+  }));
+}
+
+export function LooseAssetRelink({ name, entries, onOpen, onCancel }: {
+  name: string; entries: readonly BundleAssetManifestEntry[];
+  onOpen: (files: File[]) => Promise<void>; onCancel: () => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [selected, setSelected] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const open = async () => {
+    setBusy(true);
+    setError('');
+    try { await onOpen(selected); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Could not relink show assets.'); }
+    finally { setBusy(false); }
+  };
+  return <DeskDialog title={`Relink assets for ${name}`} onClose={onCancel}>
+    <p>Choose the original files for this show. Missing optional assets open as placeholders.</p>
+    <ul>{labeledAssets(entries).map(({ entry, label }) => <li key={bundleAssetKey(entry.role, entry.id)}>
+      {label} · {entry.role} · {entry.required ? 'Required' : 'Optional'}
+    </li>)}</ul>
+    {selected.length > 0 && <p>Selected {selected.map(file => file.name).join(', ')}</p>}
+    <div className="file-actions">
+      <button disabled={busy} onClick={() => picker.current?.click()}>Choose asset files…</button>
+      <button disabled={busy} onClick={() => void open()}>Open show</button>
+      <button onClick={onCancel}>Cancel</button>
+    </div>
+    <input type="file" hidden multiple ref={picker} aria-label="Choose asset files" onChange={event => {
+      const files = Array.from(event.target.files ?? []);
+      if (files.length) { setSelected(files); setError(''); }
+      event.target.value = '';
+    }}/>
+    {error && <p role="alert">{error}</p>}
+  </DeskDialog>;
+}
+
+export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction }: {
   name: string; media: ShowMedia; stage?: NativeStage; timeline?: ShowTimeline; missing: string[]; cueNames: Map<string, string>;
+  bundleAssets?: { entries: readonly BundleAssetManifestEntry[]; availableDigests: readonly string[] };
+  onReplaceAsset?: (entry: BundleAssetManifestEntry, file: File, relink: boolean) => Promise<void>;
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
   onOpen: (file: File) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onSave: (action: FileAction) => Promise<void>;
@@ -84,6 +135,8 @@ export function ShowFiles({ name, media, stage, timeline, missing, cueNames, las
   const openBtnRef = useRef<HTMLButtonElement>(null);
   const viewerPicker = useRef<HTMLInputElement>(null);
   const relink = useRef<HTMLInputElement>(null);
+  const assetPicker = useRef<HTMLInputElement>(null);
+  const chosenAsset = useRef<{ entry: BundleAssetManifestEntry; relink: boolean } | null>(null);
   useEffect(() => {
     if (focusAction === 'open') openBtnRef.current?.focus();
   }, [focusAction]);
@@ -108,13 +161,14 @@ export function ShowFiles({ name, media, stage, timeline, missing, cueNames, las
       <button ref={openBtnRef} disabled={busy} onClick={() => picker.current?.click()}>Open show or rig…</button>
       {onOpenInViewer && <button disabled={busy} onClick={() => viewerPicker.current?.click()}>Open in viewer…</button>}
       <button disabled={busy} onClick={() => void job(() => onSave('show'))}>Save show JSON</button>
+      {bundleAssets && bundleAssets.entries.length > 0 && <button disabled={busy} onClick={() => void job(() => onSave('loose-show'))}>Save loose show + assets</button>}
       <button disabled={busy} onClick={() => void job(() => onSave('bundle'))}>Save show bundle</button>
       <input type="file" hidden ref={picker} accept=".json,.zip,.mvr,application/json,application/zip" aria-label="Open show file"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpen(f); onClose(); }); }}/>
       {onOpenInViewer && <input type="file" hidden ref={viewerPicker} accept=".json,.zip,application/json,application/zip" aria-label="Open show in viewer"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpenInViewer(f); onClose(); }); }}/>}
     </div>
-    <p>The show bundle includes the rig, cues and linked media for offline playback.</p>
+    <p>The show bundle includes the rig, cues, linked media and attached assets for offline use.</p>
     {localDesign && <>
       <h3>Local design</h3>
       {localDesign.notice && <p role="status">{localDesign.notice}</p>}
@@ -150,6 +204,26 @@ export function ShowFiles({ name, media, stage, timeline, missing, cueNames, las
         catch (err) { setNote(err instanceof Error ? err.message : 'Could not relink media files.'); }
         e.target.value = '';
       }}/>
+    {bundleAssets && bundleAssets.entries.length > 0 && <>
+      <h3>Attached assets</h3>
+      <ul>{labeledAssets(bundleAssets.entries).map(({ entry, label }) => {
+        const relinkAsset = !bundleAssets.availableDigests.includes(entry.sha256);
+        return <li key={bundleAssetKey(entry.role, entry.id)}>
+          {label} · {entry.role}{relinkAsset ? ' · Missing optional asset (placeholder)' : ''}{' '}
+          {onReplaceAsset && <button disabled={busy} onClick={() => {
+            chosenAsset.current = { entry, relink: relinkAsset };
+            assetPicker.current?.click();
+          }}>{relinkAsset ? 'Relink' : 'Replace'} {label}…</button>}
+        </li>;
+      })}</ul>
+      <input type="file" hidden ref={assetPicker} aria-label="Choose replacement asset" onChange={event => {
+        const file = event.target.files?.[0];
+        const choice = chosenAsset.current;
+        event.target.value = '';
+        chosenAsset.current = null;
+        if (file && choice && onReplaceAsset) void job(() => onReplaceAsset(choice.entry, file, choice.relink));
+      }}/>
+    </>}
     {(timeline || actions.length > 0) && <details className="take-list"><summary>Recorded actions · {timecode(takeDuration)} · {actions.length} events</summary>
       <ol>{actions.slice(page * 30, (page + 1) * 30).map((e, i) =>
         <li key={i}><time>{timecode(e.atMs)}</time><span>{e.text}</span></li>)}</ol>

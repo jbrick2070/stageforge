@@ -28,6 +28,7 @@ const exportsBySuffix = [
   ['.stageforge.zip', 'Save show bundle', bundleFilters],
   ['.mvr', 'Export MVR scene', [{ name: 'MVR scene (DIN SPEC 15801)', extensions: ['mvr'] }]],
   ['.stageforge.show.json', 'Save show', showFilters],
+  ['.stageforge.loose.json', 'Save loose show manifest', showFilters],
   ['.stageforge.json', 'Export rig', rigFilters],
   ['.dxf', 'Export CAD plan', [{ name: 'DXF drawing', extensions: ['dxf'] }]],
   ['.glb', 'Export 3D scene', [{ name: 'glTF binary', extensions: ['glb'] }]],
