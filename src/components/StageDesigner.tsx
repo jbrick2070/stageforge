@@ -35,7 +35,28 @@ import {
 } from '../data/stageDesign';
 import type { PlanPoint, RigConfig, ShowState, StagePlatform, TrussPodConfig } from '../types/show';
 import type { IldaClip } from '../data/ilda';
-import type { NativeStage } from '../data/showFile';
+import type { NativeStage, StageLayoutModel } from '../data/showFile';
+import type { BundleAssetInput } from '../data/bundleAssets';
+import type { AutoPlacePreview } from '../data/fixtureAutoPlace';
+import {
+  commitDraggedFixturePose,
+  computeDraggedFixturePose,
+  findFixtureBySelectionKey,
+  fixtureSelectionKey,
+  formatMetresOrFeet,
+} from '../data/fixtureDrag';
+import {
+  matchesDesignerKind,
+  SELECTION_FILTER_OPTIONS,
+  type SelectionFilterCategory,
+} from '../data/selectionFilter';
+import {
+  modelPlanFootprint,
+  removeStageModel,
+  upsertStageModel,
+} from '../data/stageModels';
+import { FixtureAutoPlacePanel } from './FixtureAutoPlacePanel';
+import { StageModelInspector } from './StageModelInspector';
 import {
   CROWD_MODEL_PRESETS,
   crowdModelMix,
@@ -111,10 +132,21 @@ import './StageDesigner.css';
 import { linkedLayoutIds, type LinkedSelectionTarget } from '../data/linkedSelection';
 
 type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'pan' | 'crowd';
-type Kind = 'platform' | 'truss' | PlanItemKind;
+type Kind = 'platform' | 'truss' | PlanItemKind | 'fixture' | 'model';
 type Selection = { kind: Kind; id: string; node?: number };
 type View = { x: number; z: number; width: number };
-type Drag = { origin: PlanPoint; at: PlanPoint; pointer: number; selection?: Selection; pan?: View };
+type Drag = {
+  origin: PlanPoint;
+  at: PlanPoint;
+  pointer: number;
+  selection?: Selection;
+  pan?: View;
+  /** When dragging a fixture, holds the unit snapshot captured at pointerdown. */
+  fixtureUnit?: ReturnType<typeof placeFixtures>[number];
+  constrainToTruss?: boolean;
+  /** Under `All`, clicking an unselected fixture over a truss drags the truss if moved, or selects the fixture on click. */
+  fallbackClickFixture?: Selection;
+};
 /** One undoable state: the rig plus the native stage overlay (walls, hangs, layout, wall cues). */
 type Draft = { rig: RigConfig; stage?: NativeStage; crowd?: CrowdLayout };
 type EditorProps = {
@@ -129,8 +161,17 @@ type EditorProps = {
   initialLinkedTarget?: LinkedSelectionTarget | null;
   /** Live layout before the designer uses any IDs previously assigned by export. */
   linkedSourceStage?: NativeStage;
+  availableAssetDigests?: readonly string[];
+  retainedAssetBytes?: number;
+  resolveAssetBytes?: (digest: string) => Uint8Array | undefined;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
-  onChange: (rig: RigConfig, stage: NativeStage | undefined, crowd: CrowdLayout | undefined, replacing: boolean) => boolean | void;
+  onChange: (
+    rig: RigConfig,
+    stage: NativeStage | undefined,
+    crowd: CrowdLayout | undefined,
+    replacing: boolean,
+    stagedAssets?: readonly BundleAssetInput[],
+  ) => boolean | void;
   onClose: () => void;
 };
 const guides = [
@@ -143,7 +184,7 @@ const guides = [
   { id: 'prop', name: 'Layout prop', Icon: Shapes },
   { id: 'pan', name: 'Pan', Icon: Hand },
 ] as const;
-const PREFIX: Record<Kind, string> = { platform: 'p', truss: 't', wall: 'w', hang: 'h', span: 's', prop: 'o' };
+const PREFIX: Record<Kind, string> = { platform: 'p', truss: 't', wall: 'w', hang: 'h', span: 's', prop: 'o', fixture: 'f', model: 'm' };
 const KIND_BY_PREFIX = Object.fromEntries(Object.entries(PREFIX).map(([kind, prefix]) => [prefix, kind])) as Record<string, Kind>;
 const rounded = (n: number) => Number(n.toFixed(3));
 const distance = (a: PlanPoint, b: PlanPoint) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -153,11 +194,16 @@ const isStageKind = (kind: Kind): kind is PlanItemKind => kind === 'wall' || kin
 /** Handles that aim an object: they follow the pointer freely and snap the angle instead of the grid. */
 const isAimHandle = (s?: Selection) => !!s && ((s.kind === 'wall' && s.node === 1) || (s.kind === 'hang' && s.node === 0));
 
-function designerSelection(target: LinkedSelectionTarget | null | undefined, stage?: NativeStage): Selection | undefined {
-  if (!target || target.kind === 'fixture') return undefined;
+function designerSelection(target: LinkedSelectionTarget | null | undefined, rig: RigConfig, stage?: NativeStage): Selection | undefined {
+  if (!target) return undefined;
+  if (target.kind === 'fixture') {
+    const unit = placeFixtures(rig).find(u => u.unitId === target.id);
+    return unit ? { kind: 'fixture', id: fixtureSelectionKey(unit) } : undefined;
+  }
   const { kind, id } = target;
   if (kind === 'deck') return { kind: 'platform', id };
   if (kind === 'wall') return { kind, id };
+  if (kind === 'model') return { kind: 'model', id };
   if (kind === 'truss' && target.organizationKind !== 'span') return { kind, id };
   if (kind === 'prop' && target.organizationKind === 'scenery') return undefined;
   const layout = stage?.layout;
@@ -277,6 +323,14 @@ function moveRigItem(rig: RigConfig, selection: Selection, from: PlanPoint, at: 
   };
 }
 function moveItem(draft: Draft, selection: Selection, from: PlanPoint, at: PlanPoint, angleStep: number): Draft {
+  if (selection.kind === 'fixture') return draft;
+  if (selection.kind === 'model') {
+    const models = draft.stage?.layout?.models ?? [];
+    const target = models.find(m => m.id === selection.id);
+    if (!target) return draft;
+    const dx = at.x - from.x, dz = at.z - from.z;
+    return { ...draft, stage: upsertStageModel(draft.rig, draft.stage, { ...target, x: rounded(target.x + dx), z: rounded(target.z + dz) }) };
+  }
   if (isStageKind(selection.kind)) {
     return { ...draft, stage: moveStageItem(draft.rig, draft.stage, selection as PlanItem, from, at, angleStep) };
   }
@@ -447,7 +501,10 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
   );
 }
 
-export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, initialLinkedTarget, linkedSourceStage, onChange, onClose }: EditorProps) {
+export function StageDesigner({
+  rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView,
+  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, onChange, onClose,
+}: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
     // The designer edits private copies; Cancel discards them without touching the live rig or stage.
@@ -483,12 +540,19 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const placementFilm = crowdModel(crowdCharacter).filmReference;
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
-  const [selection, setSelected] = useState<Selection | undefined>(() => designerSelection(initialLinkedTarget, linkedSourceStage ?? stage));
+  const [selection, setSelected] = useState<Selection | undefined>(() => designerSelection(initialLinkedTarget, rig, linkedSourceStage ?? stage));
+  const [selectionFilter, setSelectionFilter] = useState<SelectionFilterCategory>('all');
+  const [displayUnit, setDisplayUnit] = useState<'m' | 'ft'>('m');
+  const [constrainFixtureDrag, setConstrainFixtureDrag] = useState(true);
+  const [autoPlacePreview, setAutoPlacePreview] = useState<AutoPlacePreview | null>(null);
+  const [stagedAssets, setStagedAssets] = useState<BundleAssetInput[]>([]);
   const [points, setPoints] = useState<PlanPoint[]>([]);
   const [drag, setDrag] = useState<Drag>();
   const [nextPoint, setNextPoint] = useState<PlanPoint>({ x: 0, z: 0 });
   const [hover, setHover] = useState<PlanPoint>();
   const [snap, setSnap] = useState(0.5);
+  const [snapCustomized, setSnapCustomized] = useState(false);
+  const fixtureSnap = snapCustomized ? snap : 0.1;
   const [showFixtures, setShowFixtures] = useState(true);
   const [showAudienceZone, setShowAudienceZone] = useState(false);
   const [showLaserNohd, setShowLaserNohd] = useState(false);
@@ -531,7 +595,21 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const previewBase = drag?.selection && isStageKind(drag.selection.kind) && history.now.stage?.screenEvents.length
     ? { ...history.now, stage: { ...history.now.stage, screenEvents: [] } }
     : history.now;
-  const showing = drag?.selection ? moveItem(previewBase, drag.selection, drag.origin, drag.at, angleStep) : history.now;
+  const draggedFixturePreview = useMemo(() => {
+    if (!drag?.selection || drag.selection.kind !== 'fixture' || !drag.fixtureUnit) return null;
+    try {
+      const pose = computeDraggedFixturePose(history.now.rig, drag.fixtureUnit, drag.at, {
+        constrainToTruss: drag.constrainToTruss ?? constrainFixtureDrag,
+        snapStep: fixtureSnap,
+      });
+      return { key: fixtureSelectionKey(drag.fixtureUnit), pose };
+    } catch {
+      return null;
+    }
+  }, [drag, history.now.rig, constrainFixtureDrag, fixtureSnap]);
+  const showing = !drag?.selection || drag.selection.kind === 'fixture'
+    ? history.now
+    : moveItem(previewBase, drag.selection, drag.origin, drag.at, angleStep);
   const shownRig = showing.rig,
     shownStage = showing.stage,
     shownCrowd = showing.crowd;
@@ -540,12 +618,44 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
   const hangInfo = effectiveHangs(shownRig, shownStage);
   const spans = shownStage?.layout?.trusses ?? [];
   const layoutProps = shownStage?.layout?.props ?? [];
+  const layoutModels = shownStage?.layout?.models ?? [];
   const replaced = shownStage?.layout?.replace === true;
   const draftFixtures = useMemo(() => stageDraft?.layout?.replace ? [] : placeFixtures(draft), [draft, stageDraft?.layout?.replace]);
   const planFixtures = useMemo(() => {
     if (!showFixtures || replaced) return [];
-    return shownRig === draft ? draftFixtures : placeFixtures(shownRig);
-  }, [showFixtures, replaced, shownRig, draft, draftFixtures]);
+    const base = shownRig === draft ? draftFixtures : placeFixtures(shownRig);
+    if (!draggedFixturePreview) return base;
+    return base.map(unit => (
+      fixtureSelectionKey(unit) !== draggedFixturePreview.key
+        ? unit
+        : {
+          ...unit,
+          position: {
+            x: draggedFixturePreview.pose.x,
+            y: draggedFixturePreview.pose.y,
+            z: draggedFixturePreview.pose.z,
+          },
+          yaw: draggedFixturePreview.pose.yaw,
+        }
+    ));
+  }, [showFixtures, replaced, shownRig, draft, draftFixtures, draggedFixturePreview]);
+  const allAvailableDigests = useMemo(() => {
+    const set = new Set(availableAssetDigests ?? []);
+    for (const a of stagedAssets) set.add(a.entry.sha256);
+    return [...set];
+  }, [availableAssetDigests, stagedAssets]);
+  const totalRetainedAssetBytes = useMemo(() => {
+    const existing = new Set(availableAssetDigests ?? []);
+    let extra = 0;
+    const seenNew = new Set<string>();
+    for (const a of stagedAssets) {
+      if (!existing.has(a.entry.sha256) && !seenNew.has(a.entry.sha256)) {
+        seenNew.add(a.entry.sha256);
+        extra += a.entry.bytes;
+      }
+    }
+    return retainedAssetBytes + extra;
+  }, [availableAssetDigests, retainedAssetBytes, stagedAssets]);
   const planAudienceZone = useMemo(
     () => (showAudienceZone ? computeVenueBounds(shownRig).audienceZone : null),
     [showAudienceZone, shownRig],
@@ -579,6 +689,11 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     if (kind === 'hang') return 'hang:' + hangInfo.hangs[Number(id)]?.id;
     if (kind === 'span') return 'span:' + spans[Number(id)]?.id;
     if (kind === 'prop') return 'prop:' + layoutProps[Number(id)]?.id;
+    if (kind === 'model') return 'model:' + id;
+    if (kind === 'fixture') {
+      const unit = findFixtureBySelectionKey(draftFixtures, id);
+      return unit ? 'fixture:' + unit.unitId : 'fixture:' + id;
+    }
     return kind + ':' + id;
   };
   const canEdit = (key: string) => !access.hidden.has(key) && !access.locked.has(key);
@@ -593,13 +708,15 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     style: access.hidden.has(key) ? { display: 'none' } : undefined,
     'data-local-lock': access.locked.has(key) ? '' : undefined,
   });
-  const index = selected && !['platform', 'truss', 'wall'].includes(selected.kind) ? Number(selected.id) : -1;
+  const index = selected && !['platform', 'truss', 'wall', 'fixture', 'model'].includes(selected.kind) ? Number(selected.id) : -1;
   const platform = selected?.kind === 'platform' ? platforms.find((p) => p.id === selected.id) : undefined;
   const truss = selected?.kind === 'truss' ? shownRig.trussPods.find((p) => p.id === selected.id) : undefined;
   const wall = selected?.kind === 'wall' ? walls.find((w) => w.wall.id === selected.id) : undefined;
   const hang = selected?.kind === 'hang' ? hangInfo.hangs[index] : undefined;
   const span = selected?.kind === 'span' ? spans[index] : undefined;
   const prop = selected?.kind === 'prop' ? layoutProps[index] : undefined;
+  const selectedModel = selected?.kind === 'model' ? layoutModels.find((m) => m.id === selected.id) : undefined;
+  const selectedFixture = selected?.kind === 'fixture' ? findFixtureBySelectionKey(planFixtures.length ? planFixtures : draftFixtures, selected.id) : undefined;
   const inspectedElevation = tool === 'path' || tool === 'span' ? elevation : truss?.baseY ?? span?.height;
   const vertices = platform
     ? corners(platform)
@@ -743,7 +860,20 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     const list = stageDraft?.layout?.props ?? [];
     if (list[index]) commitStage(setLayoutProps(draft, stageDraft, list.map((p, i) => (i === index ? { ...p, ...patch } : p))));
   };
+  const editModel = (patch: Partial<StageLayoutModel>) => {
+    if (!selectedModel) return;
+    commitStage(upsertStageModel(draft, stageDraft, { ...selectedModel, ...patch }));
+  };
   const remove = () => {
+    if (selected?.kind === 'fixture') {
+      setMessage('Remove fixture groups in the Rig builder; individual unit delete is not supported on the plan.');
+      return;
+    }
+    if (selectedModel) {
+      commitStage(removeStageModel(draft, stageDraft, selectedModel.id));
+      setSelected(undefined);
+      return;
+    }
     if (platform)
       commit(
         withPlatforms(
@@ -918,47 +1048,139 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       setSelected(undefined);
       return;
     }
-    const selection: Selection = {
+    const rawSelection: Selection = {
       kind: hit.dataset.item as Kind,
       id: hit.dataset.id!,
       node: hit.dataset.node === undefined ? undefined : Number(hit.dataset.node),
     };
-    if (!canEdit(keyForSelection(selection))) return;
-    setSelected(selection);
-    const entry = selection.kind === 'wall' ? walls.find((w) => w.wall.id === selection.id) : undefined;
+    if (!matchesDesignerKind(selectionFilter, rawSelection.kind)) return;
+
+    // Under `All`, an unselected fixture glyph over a truss must not steal truss drags (Fable Q1):
+    // clicking it selects the fixture; dragging from it moves the underlying truss/platform instead.
+    if (
+      rawSelection.kind === 'fixture' &&
+      selectionFilter === 'all' &&
+      !(selected?.kind === 'fixture' && selected.id === rawSelection.id)
+    ) {
+      const underHit = typeof document.elementsFromPoint === 'function'
+        ? document.elementsFromPoint(e.clientX, e.clientY)
+            .map(el => el.closest<SVGElement>('[data-item]'))
+            .find(el => el && el !== hit && (el.dataset.item === 'truss' || el.dataset.item === 'span' || el.dataset.item === 'vertex'))
+        : undefined;
+      if (underHit) {
+        const underSel: Selection = {
+          kind: underHit.dataset.item as Kind,
+          id: underHit.dataset.id!,
+          node: underHit.dataset.node === undefined ? undefined : Number(underHit.dataset.node),
+        };
+        if (matchesDesignerKind(selectionFilter, underSel.kind) && canEdit(keyForSelection(underSel))) {
+          const origin = isAimHandle(underSel) ? world(e, false) : at;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDrag({ origin, at: origin, pointer: e.pointerId, selection: underSel, fallbackClickFixture: rawSelection });
+          return;
+        }
+      }
+    }
+
+    if (!canEdit(keyForSelection(rawSelection))) return;
+    setSelected(rawSelection);
+    if (rawSelection.kind === 'fixture') {
+      const unit = findFixtureBySelectionKey(draftFixtures, rawSelection.id);
+      if (!unit) return;
+      const rawPt = world(e, false);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDrag({
+        origin: rawPt,
+        at: rawPt,
+        pointer: e.pointerId,
+        selection: rawSelection,
+        fixtureUnit: unit,
+        constrainToTruss: constrainFixtureDrag && !e.shiftKey,
+      });
+      return;
+    }
+    const entry = rawSelection.kind === 'wall' ? walls.find((w) => w.wall.id === rawSelection.id) : undefined;
     if (entry && !canAuthorWall(entry, stageDraft)) {
       setMessage(mainWallFull);
       return;
     }
-    const origin = isAimHandle(selection) ? world(e, false) : at;
+    const origin = isAimHandle(rawSelection) ? world(e, false) : at;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({ origin, at: origin, pointer: e.pointerId, selection });
+    setDrag({ origin, at: origin, pointer: e.pointerId, selection: rawSelection });
   };
   const pointerMove = (e: PointerEvent<SVGSVGElement>) => {
     if (drag && drag.pointer !== e.pointerId) return;
-    const at = world(e, !drag?.pan && !isAimHandle(drag?.selection));
+    const freePoint = drag?.pan || isAimHandle(drag?.selection) || drag?.selection?.kind === 'fixture';
+    const at = world(e, !freePoint);
     if (drag?.pan) {
       setView((v) => ({ ...v, x: v.x + drag.origin.x - at.x, z: v.z + drag.origin.z - at.z }));
       return;
     }
-    if (drag) setDrag({ ...drag, at });
-    else if (tool === 'path' || (tool === 'span' && points.length)) setHover(at);
+    if (drag) {
+      setDrag({
+        ...drag,
+        at,
+        ...(drag.selection?.kind === 'fixture' ? { constrainToTruss: constrainFixtureDrag && !e.shiftKey } : {}),
+      });
+    } else if (tool === 'path' || (tool === 'span' && points.length)) setHover(at);
   };
   const pointerUp = (e: PointerEvent<SVGSVGElement>) => {
     if (!drag || drag.pointer !== e.pointerId) return;
-    const at = world(e, !isAimHandle(drag.selection));
+    const freePoint = isAimHandle(drag.selection) || drag.selection?.kind === 'fixture';
+    const at = world(e, !freePoint);
     setDrag(undefined);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     if (drag.pan) return;
+    if (drag.selection?.kind === 'fixture' && drag.fixtureUnit) {
+      if (distance(at, drag.origin) > 0.001) {
+        try {
+          const nextPose = computeDraggedFixturePose(history.now.rig, drag.fixtureUnit, at, {
+            constrainToTruss: drag.constrainToTruss ?? constrainFixtureDrag,
+            snapStep: fixtureSnap,
+          });
+          const nextRig = commitDraggedFixturePose(
+            history.now.rig,
+            drag.fixtureUnit,
+            nextPose,
+            newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids?.[drag.selection.id],
+          );
+          commit(nextRig);
+        } catch (error) {
+          setMessage(error instanceof Error ? error.message : 'The fixture position could not be saved.');
+        }
+      }
+      return;
+    }
     if (drag.selection) {
-      if (distance(at, drag.origin) > 0.001) commitDraft(moveItem(history.now, drag.selection, drag.origin, at, angleStep));
+      if (distance(at, drag.origin) > 0.001) {
+        setSelected(drag.selection);
+        commitDraft(moveItem(history.now, drag.selection, drag.origin, at, angleStep));
+      } else if (drag.fallbackClickFixture && canEdit(keyForSelection(drag.fallbackClickFixture))) {
+        setSelected(drag.fallbackClickFixture);
+      }
     } else if (tool === 'platform') addPlatform(drag.origin, at);
   };
   const anchor = (): PlanPoint | undefined =>
-    vertex ?? platform ?? truss ?? wall?.frame ?? hang ?? (span ? { x: span.x, z: span.z } : prop);
+    vertex ?? platform ?? truss ?? wall?.frame ?? hang ?? (span ? { x: span.x, z: span.z } : prop)
+      ?? (selectedModel ? { x: selectedModel.x, z: selectedModel.z } : undefined)
+      ?? (selectedFixture ? { x: selectedFixture.position.x, z: selectedFixture.position.z } : undefined);
   const rotateSelection = (degrees: number) => {
     if (wall) editWall(wall, { yaw: wrapDegrees(wall.frame.yaw + degrees) });
     else if (hang) editHang({ yaw: wrapDegrees(hang.yaw + degrees) });
+    else if (selectedModel) editModel({ yaw: wrapDegrees(selectedModel.yaw + degrees) });
+    else if (selectedFixture) {
+      try {
+        const nextYaw = selectedFixture.yaw + (degrees * Math.PI) / 180;
+        commit(commitDraggedFixturePose(
+          draft,
+          selectedFixture,
+          { ...selectedFixture.position, yaw: nextYaw },
+          newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids?.[selected!.id],
+        ));
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'The fixture rotation could not be saved.');
+      }
+    }
   };
   const handleKey = (e: KeyboardEvent<HTMLDialogElement>) => {
     e.stopPropagation();
@@ -994,7 +1216,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       return;
     }
     if (e.target !== svg.current || !selected || tool !== 'select') return;
-    if ((e.key === '[' || e.key === ']') && (wall || hang)) {
+    if ((e.key === '[' || e.key === ']') && (wall || hang || selectedModel || selectedFixture)) {
       e.preventDefault();
       rotateSelection((e.key === ']' ? 1 : -1) * (e.shiftKey ? 15 : 5));
       return;
@@ -1010,6 +1232,24 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     if (!delta) return;
     e.preventDefault();
     if (wall && !canAuthorWall(wall, stageDraft)) return setMessage(mainWallFull);
+    if (selected.kind === 'fixture' && selectedFixture) {
+      try {
+        const targetPt = { x: selectedFixture.position.x + delta.x, z: selectedFixture.position.z + delta.z };
+        const nextPose = computeDraggedFixturePose(draft, selectedFixture, targetPt, {
+          constrainToTruss: constrainFixtureDrag && !e.shiftKey,
+          snapStep: 0,
+        });
+        commit(commitDraggedFixturePose(
+          draft,
+          selectedFixture,
+          nextPose,
+          newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids?.[selected.id],
+        ));
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'The fixture position could not be saved.');
+      }
+      return;
+    }
     const from = anchor();
     // Arrow keys move the whole object; for platform and rig-truss handles they move the selected vertex.
     const target = isStageKind(selected.kind) ? { ...selected, node: undefined } : selected;
@@ -1048,10 +1288,12 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
       setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
       return;
     }
-    if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft)) === false) return;
+    const activeModelDigests = new Set((nextStage?.layout?.models ?? []).map(m => m.assetSha256));
+    const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
+    if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
     onClose();
   };
-  const selectedKey = selected && (platform || truss || wall || hang || span || prop) ? `${PREFIX[selected.kind]}:${selected.id}` : '';
+  const selectedKey = selected && (platform || truss || wall || hang || span || prop || selectedModel) ? `${PREFIX[selected.kind]}:${selected.id}` : '';
   const toolHints: Partial<Record<Tool, string>> = {
     platform: 'Drag from one corner to the opposite corner.',
     path: 'Click to place points. Finish the path when it has two or more.',
@@ -1076,7 +1318,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
     `${layoutProps.length} layout props`,
   ].join(' · ');
   const objectClass = (kind: Kind, active: boolean, extra = '') =>
-    `sd-object sd-${kind} ${active ? 'sd-selected' : ''} ${extra}`.trim();
+    `sd-object sd-${kind} ${active ? 'sd-selected' : ''} ${!matchesDesignerKind(selectionFilter, kind) ? 'sd-filtered-out' : ''} ${extra}`.trim();
   const stageInspector = (): ReactNode => {
     if (wall) {
       const f = wall.frame;
@@ -1143,6 +1385,20 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
           <button onClick={convertSpan} disabled={replaced} title={replaced ? 'Turn off “Replace rig layout” to add rig trusses' : undefined}>
             Convert to rig truss
           </button>
+          <FixtureAutoPlacePanel
+            rig={draft}
+            stage={stageDraft}
+            spanIndex={index}
+            replaced={replaced}
+            displayUnit={displayUnit}
+            onPreviewChange={setAutoPlacePreview}
+            onApply={(nextRig, nextStage, statusMsg, selectPodId) => {
+              if (!commitDraft({ ...history.now, rig: nextRig, stage: nextStage })) return;
+              if (selectPodId) setSelected({ kind: 'truss', id: selectPodId });
+              setMessage(statusMsg);
+            }}
+            onError={setMessage}
+          />
           <button className="sd-delete" onClick={remove}>Delete layout truss</button>
         </>
       );
@@ -1279,13 +1535,52 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
           </label>
           <label className="sd-snap">
             Snap{' '}
-            <select aria-label="Grid snap" value={snap} onChange={(e) => setSnap(Number(e.target.value))}>
+            <select
+              aria-label="Grid snap"
+              value={snap}
+              onChange={(e) => {
+                setSnapCustomized(true);
+                setSnap(Number(e.target.value));
+              }}
+            >
               <option value="0">Off</option>
+              <option value="0.1">0.1 m</option>
               <option value="0.25">0.25 m</option>
               <option value="0.5">0.5 m</option>
               <option value="1">1 m</option>
             </select>
           </label>
+          <div className="sd-unit-toggle" role="group" aria-label="Display units">
+            <button
+              type="button"
+              aria-pressed={displayUnit === 'm'}
+              onClick={() => setDisplayUnit('m')}
+            >
+              m
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayUnit === 'ft'}
+              onClick={() => setDisplayUnit('ft')}
+            >
+              ft
+            </button>
+          </div>
+          <div className="sd-filter-pills" role="group" aria-label="Selection filter" data-testid="sd-selection-filter">
+            {SELECTION_FILTER_OPTIONS.map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={selectionFilter === opt.id}
+                onClick={() => {
+                  setSelectionFilter(opt.id);
+                  if (opt.id === 'fixtures' && !showFixtures) setShowFixtures(true);
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="sd-body">
           <section className="sd-plan" aria-label="Plan workspace">
@@ -1300,6 +1595,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
               onPointerMove={pointerMove}
               onPointerUp={pointerUp}
               onPointerCancel={() => setDrag(undefined)}
+              onLostPointerCapture={() => setDrag(undefined)}
               onPointerLeave={() => setHover(undefined)}
             >
               <defs>
@@ -1409,21 +1705,31 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
               })}
               {planFixtures.length > 0 && (
                 <g
-                  className="sf-fixture-symbols"
+                  className={`sf-fixture-symbols ${!matchesDesignerKind(selectionFilter, 'fixture') ? 'sd-filtered-out' : ''}`}
                   data-testid="plan-fixture-symbols"
-                  pointerEvents="none"
-                  aria-hidden="true"
+                  pointerEvents={tool === 'select' && matchesDesignerKind(selectionFilter, 'fixture') ? undefined : 'none'}
                 >
                   {planFixtures.filter(unit => !access.hidden.has('fixture:' + unit.unitId)).map((unit) => {
                     const symbol = symbolForHardware(unit.group.type, unit.group.catalogId);
                     const deg = (-unit.yaw * 180) / Math.PI;
+                    const selKey = fixtureSelectionKey(unit);
+                    const active = selected?.kind === 'fixture' && selected.id === selKey;
+                    const locked = access.locked.has('fixture:' + unit.unitId);
+                    const label = unit.label ?? `${unit.group.modelName} #${unit.index + 1}`;
                     return (
                       <g
-                        key={unit.patch.unitId}
-                        className={`sf-plan-fixture sf-family-${symbol.family}`}
+                        key={selKey}
+                        data-item="fixture"
+                        data-id={selKey}
+                        data-unit-id={unit.unitId}
+                        data-local-lock={locked ? '' : undefined}
+                        aria-label={label}
+                        className={`sf-plan-fixture sf-family-${symbol.family} ${active ? 'sf-fixture-selected' : ''}`}
                         transform={`translate(${unit.position.x} ${unit.position.z}) rotate(${deg})`}
                       >
-                        {unit.label && <title>{unit.label}</title>}
+                        <title>{label}</title>
+                        <circle className="sf-fixture-hit" r={Math.max(0.32, 9 * units)} />
+                        {active && <circle className="sf-fixture-ring" r={Math.max(0.38, 11 * units)} />}
                         {symbol.plan.map((spec, si) => (
                           <path
                             key={si}
@@ -1434,6 +1740,13 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                       </g>
                     );
                   })}
+                </g>
+              )}
+              {autoPlacePreview && autoPlacePreview.points.length > 0 && (
+                <g className="sd-auto-place-preview" data-testid="auto-place-preview" pointerEvents="none" aria-hidden="true">
+                  {autoPlacePreview.points.map((pt, i) => (
+                    <circle key={i} cx={pt.world.x} cy={pt.world.z} r={Math.max(0.18, 5.5 * units)} />
+                  ))}
                 </g>
               )}
               {planAudienceZone && (
@@ -1573,6 +1886,24 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                   </text>
                 </g>
               ))}
+              {layoutModels.map((m) => {
+                const footprint = modelPlanFootprint(m);
+                return (
+                  <g
+                    key={m.id}
+                    data-item="model"
+                    {...planVisibility('model:' + m.id)}
+                    data-id={m.id}
+                    aria-label={`Custom 3D model ${m.name}`}
+                    className={objectClass('model', selected?.kind === 'model' && selected.id === m.id)}
+                  >
+                    <polygon points={pointString(footprint)} />
+                    <text x={m.x} y={m.z} fontSize={10 * units} textAnchor="middle" dominantBaseline="central">
+                      {m.name}
+                    </text>
+                  </g>
+                );
+              })}
               {walls.map(({ wall: w, frame: f, primary, stock }) => {
                 const axis = widthAxis(f.yaw), front = facing(f.yaw), depth = 0.16;
                 const outline = [-1, 1].flatMap((s) => [-1, 1].map((d) => ({
@@ -1759,9 +2090,34 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                 <StageLayers rig={draft} stage={stageDraft} view={layerView} onView={onLayerView}
                   onCommit={(rig, stage) => commitDraft({ ...history.now, rig, stage })}
                   legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} onError={setMessage} />
-                <FixtureUnitEditor rig={draft} units={draftFixtures.filter(unit => canEdit('fixture:' + unit.unitId))} onChange={commit}
+                <FixtureUnitEditor
+                  rig={draft}
+                  units={draftFixtures.filter(unit => canEdit('fixture:' + unit.unitId))}
+                  onChange={commit}
                   initialUnitId={initialLinkedTarget?.kind === 'fixture' ? initialLinkedTarget.id : undefined}
-                  legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} />
+                  selectedKey={selected?.kind === 'fixture' ? selected.id : ''}
+                  onSelectKey={(key) => {
+                    if (key) {
+                      setSelected({ kind: 'fixture', id: key });
+                      setTool('select');
+                    } else if (selected?.kind === 'fixture') {
+                      setSelected(undefined);
+                    }
+                  }}
+                  displayUnit={displayUnit}
+                  legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids}
+                />
+                {selected?.kind === 'fixture' && selectedFixture && (
+                  <label className="sd-check">
+                    <input
+                      type="checkbox"
+                      aria-label="Constrain fixture drag to truss"
+                      checked={constrainFixtureDrag}
+                      onChange={e => setConstrainFixtureDrag(e.target.checked)}
+                    />
+                    <span>Constrain drag to truss (Shift to free-drag)</span>
+                  </label>
+                )}
                 <label className="sd-field">
                   <span>Plan objects</span>
                   <select
@@ -1818,6 +2174,15 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                         </option>
                       ))}
                     </optgroup>
+                    {layoutModels.length > 0 && (
+                      <optgroup label="Custom 3D models">
+                        {layoutModels.map((m) => (
+                          <option key={m.id} value={`m:${m.id}`} disabled={!canEdit('model:' + m.id)}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </label>
                 {platform || truss ? (
@@ -1886,7 +2251,7 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                             />
                             {truss.shape === 'path' ? (
                               <p className="sd-length">
-                                Path length <strong>{rounded(pathLength(truss.path ?? []))} m</strong>
+                                Path length <strong>{formatMetresOrFeet(pathLength(truss.path ?? []), displayUnit)}</strong>
                               </p>
                             ) : (
                               <Field
@@ -1900,6 +2265,21 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                         )
                       )}
                     </div>
+                    {truss && (
+                      <FixtureAutoPlacePanel
+                        rig={draft}
+                        stage={stageDraft}
+                        pod={truss}
+                        replaced={replaced}
+                        displayUnit={displayUnit}
+                        onPreviewChange={setAutoPlacePreview}
+                        onApply={(nextRig, nextStage, statusMsg) => {
+                          if (!commitDraft({ ...history.now, rig: nextRig, stage: nextStage })) return;
+                          setMessage(statusMsg);
+                        }}
+                        onError={setMessage}
+                      />
+                    )}
                     <label className="sd-field">
                       <span>{platform ? 'Corner' : 'Vertex'}</span>
                       <select
@@ -1940,9 +2320,47 @@ export function StageDesigner({ rig, stage, crowd, legacyFixtureUuids, laserStat
                   </>
                 ) : wall || hang || span || prop ? (
                   stageInspector()
+                ) : selectedModel ? (
+                  <StageModelInspector
+                    models={layoutModels}
+                    selectedModel={selectedModel}
+                    availableDigests={allAvailableDigests}
+                    retainedBytes={totalRetainedAssetBytes}
+                    resolveAssetBytes={(digest) =>
+                      stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
+                    }
+                    displayUnit={displayUnit}
+                    onImportModel={(model, assetInput) => {
+                      setStagedAssets(prev => [...prev.filter(a => a.entry.sha256 !== assetInput.entry.sha256), assetInput]);
+                      commitStage(upsertStageModel(draft, stageDraft, model));
+                      setSelected({ kind: 'model', id: model.id });
+                    }}
+                    onUpdateModel={editModel}
+                    onDeleteModel={remove}
+                    onError={setMessage}
+                    onStatus={setMessage}
+                  />
                 ) : (
                   <>
                     <p>{counts}</p>
+                    <StageModelInspector
+                      models={layoutModels}
+                      availableDigests={allAvailableDigests}
+                      retainedBytes={totalRetainedAssetBytes}
+                      resolveAssetBytes={(digest) =>
+                        stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
+                      }
+                      displayUnit={displayUnit}
+                      onImportModel={(model, assetInput) => {
+                        setStagedAssets(prev => [...prev.filter(a => a.entry.sha256 !== assetInput.entry.sha256), assetInput]);
+                        commitStage(upsertStageModel(draft, stageDraft, model));
+                        setSelected({ kind: 'model', id: model.id });
+                      }}
+                      onUpdateModel={editModel}
+                      onDeleteModel={remove}
+                      onError={setMessage}
+                      onStatus={setMessage}
+                    />
                     <label className="sd-check">
                       <input
                         type="checkbox"

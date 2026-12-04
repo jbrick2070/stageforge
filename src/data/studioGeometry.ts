@@ -7,7 +7,7 @@ export type SpeakerHang = NonNullable<StageLayout['hangs']>[number];
 export type LayoutProp = NonNullable<StageLayout['props']>[number];
 export type StageWall = NativeStage['walls'][number];
 export function layoutObjects(layout?: StageLayout) {
-  return [...(layout?.trusses ?? []), ...(layout?.hangs ?? []), ...(layout?.props ?? [])];
+  return [...(layout?.trusses ?? []), ...(layout?.hangs ?? []), ...(layout?.props ?? []), ...(layout?.models ?? [])];
 }
 
 export type SecondaryScreenEvent = NativeStage['screenEvents'][number];
@@ -186,19 +186,23 @@ export function ensureNativeStage(rig: RigConfig, stage?: NativeStage): NativeSt
   return { format: 'stageforge-native-stage', version: 1, walls, screenEvents: [] };
 }
 
+export function hasLayoutContent(layout?: StageLayout): boolean {
+  return !!layout && (
+    layout.replace === true ||
+    layout.hangs !== undefined ||
+    !!layout.trusses?.length ||
+    !!layout.props?.length ||
+    !!layout.models?.length
+  );
+}
+
 /** Drop an empty stage wrapper so plain v1/v2 rigs stay minimal on export. */
 export function pruneNativeStage(stage?: NativeStage): NativeStage | undefined {
   if (!stage) return undefined;
   const hasSecondaryWalls = stage.walls.some(wall => wall.id !== 'main-led');
   const mainWall = stage.walls.find(wall => wall.id === 'main-led');
   const hasCustomMain = isCustomMainWall(mainWall) || mainWall?.label !== undefined;
-  const layout = stage.layout;
-  const hasLayout = !!layout && (
-    layout.replace === true ||
-    layout.hangs !== undefined ||
-    !!layout.trusses?.length ||
-    !!layout.props?.length
-  );
+  const hasLayout = hasLayoutContent(stage.layout);
   if (!hasSecondaryWalls && !hasCustomMain && !stage.screenEvents.length && !hasLayout && !stage.organization) return undefined;
   return stage;
 }
@@ -221,8 +225,7 @@ export function setAuthoredHangs(
     count: clamp(Math.round(h.count), 1, 16),
     splay: round3(clamp(h.splay, -360, 360)),
   }));
-  const hasLayoutFields = layout.replace === true || layout.hangs !== undefined || !!layout.trusses?.length || !!layout.props?.length;
-  if (hasLayoutFields) next.layout = layout;
+  if (hasLayoutContent(layout)) next.layout = layout;
   else delete next.layout;
   return pruneNativeStage(next);
 }

@@ -99,6 +99,7 @@ export function organizationObjects(source: RigConfig, stage?: NativeStage): Org
     }),
     ...(rig.props ?? []).map(prop => ({ key: 'scenery:' + prop.id, label: prop.id, data: prop })),
     ...props.flatMap((prop, index) => prop.id ? [{ key: 'prop:' + prop.id, label: `Layout prop ${index + 1}`, data: prop }] : []),
+    ...(stage?.layout?.models ?? []).map(model => ({ key: 'model:' + model.id, label: model.name, data: model })),
     ...(hangs ?? []).flatMap((hang, index) => hang.id ? [{ key: 'hang:' + hang.id, label: `Speaker hang ${index + 1}`, data: hang }] : []),
     ...screens.map(wall => ({
       key: 'wall:' + wall.id, label: wall.label ?? (wall.id === 'main-led' ? 'Main LED wall' : wall.id),

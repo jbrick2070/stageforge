@@ -21,6 +21,8 @@ import schemaV17 from '../schemas/show-v17.schema.json';
 import schemaV18 from '../schemas/show-v18.schema.json';
 import schemaV19 from '../schemas/show-v19.schema.json';
 import schemaV20 from '../schemas/show-v20.schema.json';
+import schemaV21 from '../schemas/show-v21.schema.json';
+import type { ModelBounds, ModelSourceUnit } from './userGlb';
 import { checkOrganization, type StageOrganization } from './stageOrganization';
 import type { BumpState, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
 import type { CueFadeDescriptor } from './cueFade';
@@ -59,6 +61,7 @@ export const V17_SCHEMA_URL = showSchemaUrl(17);
 export const V18_SCHEMA_URL = showSchemaUrl(18);
 export const V19_SCHEMA_URL = showSchemaUrl(19);
 export const V20_SCHEMA_URL = showSchemaUrl(20);
+export const V21_SCHEMA_URL = showSchemaUrl(21);
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -85,6 +88,22 @@ export interface ShowInterchange {
   mvr?: MvrInterchange;
 }
 
+export interface StageLayoutModel {
+  id: string;
+  name: string;
+  assetSha256: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  scale: number;
+  sourceUnit: ModelSourceUnit;
+  autoGround: boolean;
+  bounds: ModelBounds;
+}
+
 export interface NativeStage {
   format: 'stageforge-native-stage';
   version: 1;
@@ -96,6 +115,7 @@ export interface NativeStage {
     trusses?: Array<{ id?: string; x: number; z: number; endX: number; endZ: number; height: number }>;
     hangs?: Array<{ id?: string; x: number; y: number; z: number; yaw: number; tilt: number; count: number; splay: number }>;
     props?: Array<{ id?: string; x: number; z: number; type: 'inflatable' | 'scenic'; height: number }>;
+    models?: StageLayoutModel[];
   };
 }
 
@@ -204,6 +224,7 @@ const versions: Record<ShowSchemaVersion, ShowSchema> = {
   18: schemaV18 as ShowSchema,
   19: schemaV19 as ShowSchema,
   20: schemaV20 as ShowSchema,
+  21: schemaV21 as ShowSchema,
 };
 const compiledPatterns = new Map<string, RegExp>();
 
@@ -587,6 +608,13 @@ function checkNativeStage(stage: NativeStage, durationMs: number, rig: RigConfig
     if (ids.has(item.id)) invalid('show.stage.layout', 'contains a duplicate object ID');
     ids.add(item.id);
   }
+  for (const [i, model] of (stage.layout?.models ?? []).entries()) {
+    for (let axis = 0; axis < 3; axis++) {
+      if (model.bounds.min[axis] > model.bounds.max[axis]) {
+        invalid(`show.stage.layout.models[${i}].bounds`, 'must have min <= max on every axis');
+      }
+    }
+  }
   const walls = new Set<string>();
   for (const wall of stage.walls) {
     if (walls.has(wall.id)) invalid('show.stage.walls', 'contains a duplicate wall ID');
@@ -608,7 +636,7 @@ export interface DesignContent {
 }
 
 export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
-  schemaVersion: 18 | 19 | 20;
+  schemaVersion: 18 | 19 | 20 | 21;
   unitOverrideLevel: number;
 }): DesignContent {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('rig' in value) ||
@@ -679,6 +707,7 @@ function requiredShowVersions(features: {
   unitOverrideLevel: number;
   durableReferences: boolean;
   organization: boolean;
+  models: boolean;
 }): ShowSchemaVersion[] {
   const required: ShowSchemaVersion[] = [2];
   if (features.stage) required.push(3);
@@ -694,6 +723,7 @@ function requiredShowVersions(features: {
   if (features.unitOverrideLevel) required.push(features.unitOverrideLevel === 2 ? 18 : 17);
   if (features.durableReferences) required.push(19);
   if (features.organization) required.push(20);
+  if (features.models) required.push(21);
   return required;
 }
 
@@ -758,10 +788,13 @@ export function makeShowFile(
   const durableReferences = layoutObjects(stage?.layout).some(item => item.id !== undefined) ||
     hasDurableLaser(cleanLook) || cleanCues.some(cue => hasDurableLaser(cue.state)) ||
     (cleanTimeline?.events.some(event => hasDurableLaser(event.look)) ?? false);
+  const hasModels = (stage?.layout?.models?.length ?? 0) > 0;
   const version = Math.max(...requiredShowVersions({
     stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
-    crowd, extendedPatch: hasExtendedDmx(rig), unitOverrideLevel: fixtureUnitOverrideLevel(rig), durableReferences, organization: stage?.organization !== undefined,
+    crowd, extendedPatch: hasExtendedDmx(rig), unitOverrideLevel: fixtureUnitOverrideLevel(rig), durableReferences,
+    organization: stage?.organization !== undefined,
+    models: hasModels,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
   const show = decode({

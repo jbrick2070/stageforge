@@ -5,6 +5,7 @@ import type { NativeStage } from './showFile';
 import { getPlatforms, podWorldPoint, stageSurfaceHeight, trussCenterLine } from './stageDesign';
 import { organizationView, trussOrganizationKey, type LayerView } from './stageOrganization';
 import { PROP_CATALOG } from './stageProps';
+import { modelPlanFootprint, modelWorldY } from './stageModels';
 import { planWalls, resolveStudioGeometry, widthAxis } from './studioGeometry';
 
 export interface LinkedFixtureTarget {
@@ -19,7 +20,7 @@ export interface LinkedFixtureTarget {
 export type LinkedSelectionTarget = LinkedFixtureTarget
   | { kind: 'truss'; id: string; organizationKind?: 'truss' | 'span' }
   | { kind: 'prop'; id: string; organizationKind?: 'prop' | 'scenery' }
-  | { kind: 'wall' | 'deck' | 'hang'; id: string };
+  | { kind: 'wall' | 'deck' | 'hang' | 'model'; id: string };
 
 interface LinkedSelectionGeometry {
   target: LinkedSelectionTarget;
@@ -125,6 +126,12 @@ export function linkedSelectionObjects(source: RigConfig, stage?: NativeStage, l
       label: `${inflatable ? 'Inflatable' : 'Scenic prop'} ${index + 1}`,
       position: { x: prop.x, y: stageSurfaceHeight(rig, prop.x, prop.z), z: prop.z },
       outline: inflatable ? circle(prop, Math.max(0.275, prop.height * 0.24)) : rectangle(prop, 0.95, 0.7) });
+  }
+  for (const model of stage?.layout?.models ?? []) {
+    add({ target: { kind: 'model', id: model.id }, organizationKey: `model:${model.id}`,
+      label: model.name,
+      position: { x: model.x, y: modelWorldY(rig, model), z: model.z },
+      outline: modelPlanFootprint(model) });
   }
   for (const pod of stage?.layout?.replace ? [] : source.trussPods) {
     add({ target: { kind: 'truss', id: pod.id, organizationKind: 'truss' }, organizationKey: `truss:${pod.id}`, label: pod.name,

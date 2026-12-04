@@ -8,7 +8,8 @@ import { focusMarks } from '../engine/focusAim';
 const degrees = 180 / Math.PI;
 const axes = ['x', 'y', 'z', 'yaw'] as const;
 const positionLabels = { x: 'Fixture X (m)', y: 'Fixture Y (m)', z: 'Fixture Z (m)', yaw: 'Fixture yaw (°)' };
-const keyFor = (unit: FixturePlacement) => fixtureInterchangeKey(unit.patch.scope, unit.group.id, unit.index);
+export const fixtureUnitSelectionKey = (unit: FixturePlacement) => fixtureInterchangeKey(unit.patch.scope, unit.group.id, unit.index);
+const keyFor = fixtureUnitSelectionKey;
 const control = 'min-w-0 w-full rounded border border-white/15 bg-zinc-900 px-2 py-1 text-zinc-100';
 
 interface EditorProps {
@@ -16,26 +17,41 @@ interface EditorProps {
   units: readonly FixturePlacement[];
   legacyFixtureUuids?: Readonly<Record<string, string>>;
   initialUnitId?: string;
+  selectedKey?: string;
+  onSelectKey?: (key: string) => void;
+  displayUnit?: 'm' | 'ft';
   onChange: (rig: RigConfig) => void;
 }
 
-export function FixtureUnitEditor({ rig, units, legacyFixtureUuids, initialUnitId, onChange }: EditorProps) {
+export function FixtureUnitEditor({
+  rig, units, legacyFixtureUuids, initialUnitId, selectedKey, onSelectKey, displayUnit = 'm', onChange,
+}: EditorProps) {
   const selectId = useId();
   const select = useRef<HTMLSelectElement>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const [initialKey] = useState(() => {
     const initial = initialUnitId ? units.find(unit => unit.unitId === initialUnitId) : undefined;
     return initial ? keyFor(initial) : '';
   });
-  const [selected, setSelected] = useState(initialKey);
+  const [internalSelected, setInternalSelected] = useState(initialKey);
+  const controlled = selectedKey !== undefined;
+  const selected = controlled ? selectedKey : internalSelected;
+  const setSelected = (next: string) => {
+    if (!controlled) setInternalSelected(next);
+    onSelectKey?.(next);
+  };
   const unit = units.find(item => keyFor(item) === selected);
   useEffect(() => {
     if (!initialKey) return;
     select.current?.focus();
   }, [initialKey]);
+  useEffect(() => {
+    if (controlled && selected && detailsRef.current) detailsRef.current.open = true;
+  }, [controlled, selected]);
   if (!units.length) return null;
   const names = new Map(rig.trussPods.map(pod => [pod.id, pod.name]));
   return (
-    <details open={initialKey ? true : undefined} className="rounded bg-white/5 px-2 py-1 text-xs">
+    <details ref={detailsRef} open={initialKey || (controlled && selected) ? true : undefined} className="rounded bg-white/5 px-2 py-1 text-xs">
       <summary className="cursor-pointer">Edit fixture units</summary>
       <div className="py-1">
         <label htmlFor={selectId}>Fixture unit</label>
@@ -51,16 +67,17 @@ export function FixtureUnitEditor({ rig, units, legacyFixtureUuids, initialUnitI
       {unit && (
         <UnitFields
           key={JSON.stringify([selected, unit.position, unit.yaw, unit.patch, fixtureUnitOverride(unit.group, unit.index)])}
-          rig={rig} unit={unit} onChange={onChange} legacyUuid={legacyFixtureUuids?.[selected]}
+          rig={rig} unit={unit} displayUnit={displayUnit} onChange={onChange} legacyUuid={legacyFixtureUuids?.[selected]}
         />
       )}
     </details>
   );
 }
 
-function UnitFields({ rig, unit, onChange, legacyUuid }: {
+function UnitFields({ rig, unit, displayUnit, onChange, legacyUuid }: {
   rig: RigConfig;
   unit: FixturePlacement;
+  displayUnit: 'm' | 'ft';
   onChange: EditorProps['onChange'];
   legacyUuid?: string;
 }) {
@@ -125,6 +142,11 @@ function UnitFields({ rig, unit, onChange, legacyUuid }: {
           </label>
         ))}
       </div>
+      {displayUnit === 'ft' && (
+        <p className="text-[11px] text-zinc-400">
+          Feet: X {(unit.position.x * 3.28084).toFixed(2)} ft · Y {(unit.position.y * 3.28084).toFixed(2)} ft · Z {(unit.position.z * 3.28084).toFixed(2)} ft
+        </p>
+      )}
       {authored?.pose && <label className="block"><input name="resetPose" type="checkbox" /> Use generated position and yaw</label>}
       <div className="grid grid-cols-2 gap-2">
         <div>

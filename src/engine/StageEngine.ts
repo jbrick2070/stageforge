@@ -147,6 +147,10 @@ import { fitAuthoredFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
 import type { XrPose } from '../xr/audienceExperience';
 import { buildScenicPiece, ScenicPiece } from './scenicProps';
+import { UserModelManager, type ModelBytesResolver } from './userModels';
+import { matchesSelectionFilter, type SelectionFilterCategory } from '../data/selectionFilter';
+import { computeDraggedFixturePose, type FixtureWorldPose } from '../data/fixtureDrag';
+import { localFixturePose, type FixturePlacement } from '../data/fixturePlacement';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { PROP_CATALOG } from '../data/stageProps';
 import { exportStageGlb, nameFixtureUnit } from './stageGlb';
@@ -532,6 +536,18 @@ export class StageEngine {
   private readonly linkedRay = new THREE.Raycaster();
   private readonly linkedPointer = new THREE.Vector2();
   private readonly linkedHitView = new THREE.Vector3();
+  private readonly fixtureDragPlane = new THREE.Plane();
+  private readonly fixtureDragHit = new THREE.Vector3();
+  private fixtureDrag3D: {
+    unitKey: string;
+    root: THREE.Object3D;
+    originalLocal: THREE.Vector3;
+    planeY: number;
+    savedControlsEnabled: boolean;
+    savedOrthoControlsEnabled?: boolean;
+  } | null = null;
+  private userModels: UserModelManager;
+  private userModelBytesResolver: ModelBytesResolver = () => undefined;
   private composer: EffectComposer;
   private renderPass: RenderPass;
   private bloomPass: ScaledBloomPass | null = null;
@@ -1152,6 +1168,13 @@ export class StageEngine {
     });
 
     this.scene.add(this.rigGroup);
+    this.userModels = new UserModelManager(() => {
+      this.applyOrganizationView();
+      this.invalidateLinkedGeometry();
+      this.setLinkedSelection(this.linkedSelection);
+      this.invalidateLuxScene();
+    });
+    this.scene.add(this.userModels.group);
     this.particles = new AtmosphericParticles(this.renderTier);
     this.particles.setFallingCo2(this.renderSettings.fallingCo2);
     if (this.renderSettings.litPuffs) {
@@ -1949,6 +1972,14 @@ export class StageEngine {
       for (const [id, piece] of this.scenicPieces) {
         if (objects.has('scenery:' + id)) collect(piece.root, 'scenery:' + id);
       }
+      for (const [id, root] of this.userModels?.getRoots() ?? []) {
+        if (objects.has('model:' + id)) {
+          root.traverseVisible(node => {
+            const mesh = node as THREE.Mesh;
+            if (mesh.isMesh) keys.set(mesh, 'model:' + id);
+          });
+        }
+      }
       // The live platform mesh merges neighbouring surfaces. Picking resolves its hit point to a module.
       if (this.platformDeck) collect(this.platformDeck, 'platforms');
       const byObject = new Map<string, THREE.Mesh[]>();
@@ -2034,16 +2065,20 @@ export class StageEngine {
     return owner;
   }
 
-  public pickLinkedSelection(clientX: number, clientY: number): LinkedSelectionTarget | null {
+  public pickLinkedSelection(
+    clientX: number,
+    clientY: number,
+    filter: SelectionFilterCategory = 'all',
+  ): LinkedSelectionTarget | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (this.webXrLease || !rect.width || !rect.height || clientX < rect.left || clientX > rect.right ||
       clientY < rect.top || clientY > rect.bottom) return null;
     this.linkedPointer.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height);
-    const object = this.linkedObjectAt(this.linkedPointer);
+    const object = this.linkedObjectAt(this.linkedPointer, filter);
     return object?.locked ? this.linkedSelection : object?.target ?? null;
   }
 
-  private linkedObjectAt(pointer: THREE.Vector2) {
+  private linkedObjectAt(pointer: THREE.Vector2, filter: SelectionFilterCategory = 'all') {
     const camera = this.viewportCamera;
     camera.updateMatrixWorld();
     const ray = this.linkedRay;
@@ -2054,6 +2089,7 @@ export class StageEngine {
     const objects = this.getLinkedObjects();
     this.rigGroup.updateMatrixWorld();
     for (const piece of this.scenicPieces.values()) piece.root.updateMatrixWorld();
+    this.userModels?.group.updateMatrixWorld(true);
     for (const hit of ray.intersectObjects([...keys.keys()], false)) {
       if (this.sectionPlane && this.sectionPlane.distanceToPoint(hit.point) < 0) continue;
       const depth = -this.linkedHitView.copy(hit.point).applyMatrix4(camera.matrixWorldInverse).z;
@@ -2063,9 +2099,128 @@ export class StageEngine {
       if (!material?.visible) continue;
       const key = keys.get(mesh)!;
       const object = key === 'platforms' ? this.platformAt(hit.point, hit.face?.normal) : objects.get(key);
-      if (object) return object;
+      if (!object) continue;
+      // Skip non-matching categories BEFORE checking locked state so a locked matching hit still blocks (Fable).
+      if (!matchesSelectionFilter(filter, object.organizationKey)) continue;
+      return object;
     }
     return null;
+  }
+
+  public setUserModelBytesResolver(resolver: ModelBytesResolver) {
+    this.userModelBytesResolver = resolver;
+    if (this.currentRig) {
+      this.userModels.sync(this.currentRig, this.lastRebuildStage?.layout?.models ?? [], this.userModelBytesResolver);
+      this.applyOrganizationView();
+      this.invalidateLinkedGeometry();
+    }
+  }
+
+  public userModelDiagnostics() {
+    return {
+      entries: this.userModels.getEntryCount(),
+      cachedTemplates: this.userModels.getCachedTemplateCount(),
+    };
+  }
+
+  public beginFixtureDrag3D(unitId: string, planeY: number): boolean {
+    if (this.webXrLease || this.spotlight) return false;
+    const key = 'fixture:' + unitId;
+    if (this.layerAccess.locked.has(key) || this.layerAccess.hidden.has(key)) return false;
+    let targetRoot: THREE.Object3D | undefined;
+    for (const [root, orgKey] of this.organizationRoots) {
+      if (orgKey === key) {
+        targetRoot = root;
+        break;
+      }
+    }
+    if (!targetRoot) return false;
+    this.endFixtureDrag3D(true);
+    const savedControlsEnabled = this.controls.enabled;
+    const savedOrthoControlsEnabled = this.orthoView?.controls.enabled;
+    this.controls.enabled = false;
+    if (this.orthoView) this.orthoView.controls.enabled = false;
+    this.fixtureDrag3D = {
+      unitKey: key,
+      root: targetRoot,
+      originalLocal: targetRoot.position.clone(),
+      planeY,
+      savedControlsEnabled,
+      savedOrthoControlsEnabled,
+    };
+    return true;
+  }
+
+  public previewFixtureDrag3D(
+    clientX: number,
+    clientY: number,
+    rig: RigConfig,
+    unit: FixturePlacement,
+    snapStep = 0.1,
+  ): FixtureWorldPose | null {
+    const active = this.fixtureDrag3D;
+    if (!active || this.webXrLease) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    this.linkedPointer.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height);
+    const camera = this.viewportCamera;
+    camera.updateMatrixWorld();
+    this.linkedRay.setFromCamera(this.linkedPointer, camera);
+    if (Math.abs(this.linkedRay.ray.direction.y) >= 0.15) {
+      this.fixtureDragPlane.set(new THREE.Vector3(0, 1, 0), -active.planeY);
+    } else {
+      // Camera is looking nearly horizontally; intersect a camera-facing vertical plane through the fixture.
+      const normal = new THREE.Vector3();
+      camera.getWorldDirection(normal);
+      normal.y = 0;
+      if (normal.lengthSq() < 1e-4) return null;
+      normal.normalize();
+      this.fixtureDragPlane.setFromNormalAndCoplanarPoint(
+        normal,
+        new THREE.Vector3(unit.position.x, unit.position.y, unit.position.z),
+      );
+    }
+    if (!this.linkedRay.ray.intersectPlane(this.fixtureDragPlane, this.fixtureDragHit)) return null;
+    if (this.sectionPlane && this.sectionPlane.distanceToPoint(this.fixtureDragHit) < 0) return null;
+
+    const worldPose = computeDraggedFixturePose(rig, unit, {
+      x: this.fixtureDragHit.x,
+      z: this.fixtureDragHit.z,
+    }, {
+      constrainToTruss: !unit.floor,
+      snapStep,
+    });
+    let localPose: ReturnType<typeof localFixturePose>;
+    try {
+      localPose = localFixturePose(rig, unit, worldPose);
+    } catch {
+      return null;
+    }
+    if (unit.floor) {
+      active.root.position.set(worldPose.x, worldPose.y, worldPose.z);
+    } else {
+      active.root.position.set(localPose.x, localPose.y, localPose.z);
+    }
+    active.root.updateMatrixWorld(true);
+    this.refreshLinkedHighlight();
+    return worldPose;
+  }
+
+  public endFixtureDrag3D(revert = false): void {
+    const active = this.fixtureDrag3D;
+    if (!active) return;
+    this.fixtureDrag3D = null;
+    if (revert) {
+      active.root.position.copy(active.originalLocal);
+      active.root.updateMatrixWorld(true);
+      this.refreshLinkedHighlight();
+    }
+    if (!this.webXrLease) {
+      this.controls.enabled = active.savedControlsEnabled;
+      if (this.orthoView && active.savedOrthoControlsEnabled !== undefined) {
+        this.orthoView.controls.enabled = active.savedOrthoControlsEnabled;
+      }
+    }
   }
 
   private getLinkedBounds(object: LinkedObject | undefined, box = this.linkedBounds) {
@@ -4593,6 +4748,7 @@ export class StageEngine {
     const { hidden } = this.layerAccess;
     for (const [root, key] of this.organizationRoots) root.visible = !hidden.has(key);
     for (const [id, piece] of this.scenicPieces) piece.root.visible = !hidden.has('scenery:' + id);
+    for (const [id, root] of this.userModels?.getRoots() ?? []) root.visible = !hidden.has('model:' + id);
     if (this.spotlight && !this.canPickOrganizationFixture(this.spotlight.unit)) this.clearPreviewSpotlight();
     const rig = this.currentRig;
     const deck = this.platformDeck;
@@ -4650,6 +4806,7 @@ export class StageEngine {
   public layerVisibilityForTest() {
     const objects = new Map([...this.organizationRoots].map(([root, key]) => [key, root.visible]));
     for (const [id, piece] of this.scenicPieces) objects.set('scenery:' + id, piece.root.visible);
+    for (const [id, root] of this.userModels?.getRoots() ?? []) objects.set('model:' + id, root.visible);
     for (const platform of this.currentRig?.platforms ?? []) {
       const key = 'deck:' + platform.id;
       objects.set(key, !this.layerAccess.hidden.has(key));
@@ -4665,9 +4822,12 @@ export class StageEngine {
     this.lastRebuildStage = stage;
     this.lastRebuildCrowd = crowd;
     this.invalidateLinkedGeometry();
-    // Screen-event edits clone the stage; compare the physical layout by value so
-    // they do not rebuild the rig, and reuse the resolved rig so identity checks hold.
-    const layoutKey = JSON.stringify([stage?.layout ?? null, this.screenLayout ?? null]);
+    // Screen-event and custom-model edits clone the stage; compare physical rig/layout without models
+    // so custom 3D model changes diff-sync through UserModelManager without rebuilding rigGroup.
+    const layoutWithoutModels = stage?.layout
+      ? { ...stage.layout, models: undefined }
+      : null;
+    const layoutKey = JSON.stringify([layoutWithoutModels, this.screenLayout ?? null]);
     const sameLayout = layoutKey === this.geometryKey;
     const geometry = sameLayout && this.geometrySource === sourceRig && this.geometryCache
       ? this.geometryCache : resolveStudioGeometry(sourceRig, stage?.layout);
@@ -4683,6 +4843,7 @@ export class StageEngine {
     this.currentCrowd = crowd;
     this.syncScreenPlayback();
     this.syncScenery(rig);
+    this.userModels?.sync(rig, stage?.layout?.models ?? [], this.userModelBytesResolver);
     this.invalidateLuxScene();
     if (sameLayout && old && old.stageWidth === rig.stageWidth && old.stageHeight === rig.stageHeight &&
       old.platforms === rig.platforms && oldCrowd === crowd &&
@@ -4706,6 +4867,7 @@ export class StageEngine {
     this.batcher?.clear();
     this.detailedHumans.clearVenue();
     this.crowdLighting?.unbindVenue();
+    this.endFixtureDrag3D(false);
     this.restorePsnProp();
     this.stagePropMeshes.clear();
     this.disposeLinkedHighlight();
@@ -7583,6 +7745,9 @@ export class StageEngine {
     this.disposed = true;
     this.setLuxOverlayEnabled(false);
     this.luxListener = undefined;
+    this.endFixtureDrag3D(false);
+    this.userModels?.dispose();
+    if (this.userModels?.group) this.scene.remove(this.userModels.group);
     this.restorePsnProp();
     this.psnPreview = null;
     this.stagePropMeshes?.clear();

@@ -512,7 +512,7 @@ export function resolveMvrXchangeProposal(
     throw new Error('A remote truss placement exceeds the local motor travel limits.');
   }
   parseDesignContent(resolved.stage ? { rig: resolved.rig, stage: resolved.stage } : { rig: resolved.rig }, {
-    schemaVersion: 20, unitOverrideLevel: 2,
+    schemaVersion: 21, unitOverrideLevel: 2,
   });
   if (resolved.interchange) parseInterchange(resolved.interchange);
   return resolved;

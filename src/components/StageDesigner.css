@@ -666,14 +666,74 @@
 .sd-fixtures-toggle + .sd-snap {
   margin-left: 8px;
 }
-.sf-fixture-symbols {
-  pointer-events: none;
-}
 .sf-fixture-symbols path {
   vector-effect: non-scaling-stroke;
   stroke-width: 1.1;
   stroke-linejoin: round;
   stroke-linecap: round;
+}
+.sf-plan-fixture {
+  cursor: pointer;
+}
+.sf-plan-fixture .sf-fixture-hit {
+  fill: transparent;
+  stroke: none;
+}
+.sf-plan-fixture .sf-fixture-ring {
+  fill: rgba(56, 189, 248, 0.16);
+  stroke: #38bdf8;
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.sd-filtered-out {
+  opacity: 0.22;
+  pointer-events: none;
+}
+.sd-filter-pills,
+.sd-unit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.sd-filter-pills button,
+.sd-unit-toggle button {
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: #bbc5c6;
+  cursor: pointer;
+}
+.sd-filter-pills button[aria-pressed='true'],
+.sd-unit-toggle button[aria-pressed='true'] {
+  background: rgba(56, 189, 248, 0.24);
+  color: #e0f2fe;
+}
+.sd-auto-place-preview circle {
+  fill: rgba(56, 189, 248, 0.35);
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.sd-model polygon {
+  fill: rgba(56, 189, 248, 0.14);
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+.sd-model.sd-selected polygon {
+  fill: rgba(56, 189, 248, 0.26);
+  stroke: #7dd3fc;
+}
+.sd-model text {
+  fill: #bae6fd;
+  pointer-events: none;
 }
 .sf-fixture-symbols .sf-sym-body {
   fill: #24303a;

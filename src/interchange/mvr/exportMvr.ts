@@ -9,7 +9,8 @@ import {
 } from '../../data/showFile';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../../types/show';
 import { getPlatforms, stageSurfaceHeight } from '../../data/stageDesign';
-import { layoutObjects, resolveStudioGeometry } from '../../data/studioGeometry';
+import { modelScaledDimensions, modelWorldY } from '../../data/stageModels';
+import { layoutObjects, pruneNativeStage, resolveStudioGeometry } from '../../data/studioGeometry';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { fixtureUnitOverrideLevel, placeFixtures, supportsFixtureFocus, type FixturePlacement } from '../../data/fixturePlacement';
 import { absoluteDmxAddress, hasExtendedDmx } from '../../data/dmxUniverses';
@@ -279,9 +280,24 @@ export function exportMvrDocument(
   interchange?: ShowInterchange,
   resources?: ReadonlyMap<string, Uint8Array>,
 ): MvrExportResult {
+  const customModels = stage?.layout?.models ?? [];
+  const payloadStage = (() => {
+    if (!stage || !customModels.length) return stage;
+    const nextLayout = stage.layout ? { ...stage.layout } : undefined;
+    if (nextLayout) delete nextLayout.models;
+    const nextOrg = stage.organization ? {
+      ...stage.organization,
+      members: stage.organization.members.filter(m => !m.object.startsWith('model:')),
+    } : undefined;
+    return pruneNativeStage({
+      ...stage,
+      ...(nextLayout && Object.keys(nextLayout).length ? { layout: nextLayout } : { layout: undefined }),
+      ...(nextOrg ? { organization: nextOrg } : {}),
+    });
+  })();
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
-  const layoutIds = new Set(layoutObjects(stage?.layout).flatMap(item => item.id ? [item.id] : []));
-  const organization = stage?.organization;
+  const layoutIds = new Set(layoutObjects(payloadStage?.layout).flatMap(item => item.id ? [item.id] : []));
+  const organization = payloadStage?.organization;
   const payloadVersion = organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
@@ -406,6 +422,23 @@ export function exportMvrDocument(
       poseMatrix({ x: prop.x, y, z: prop.z }, 0), 'Scenery',
       glb(file, () => boxGlb(1, prop.height, 1, { base: true, color: [0.76, 0.6, 0.92] }))));
   });
+  for (const model of customModels) {
+    const dims = modelScaledDimensions(model);
+    const file = `model-box-${mm(dims.width)}x${mm(dims.depth)}x${mm(dims.height)}.glb`;
+    const y = modelWorldY(rig, model);
+    children.SceneObject.push(placed(
+      model.name,
+      stageforgeUuid(`model:${model.id}`),
+      poseMatrix({ x: model.x, y, z: model.z }, model.yaw),
+      'Scenery',
+      glb(file, () => boxGlb(dims.width, dims.height, dims.depth, { base: true, color: [0.52, 0.66, 0.78] })),
+    ));
+  }
+  if (customModels.length) {
+    notes.push(
+      `Exported ${customModels.length} custom 3D ${customModels.length === 1 ? 'model' : 'models'} as bounding-box SceneObjects; custom GLB meshes are not embedded in MVR payloads yet.`,
+    );
+  }
 
   const { hangs, authored: authoredHangs } = effectiveHangs(sourceRig, stage);
   for (const [i, hang] of hangs.entries()) {
@@ -647,7 +680,7 @@ export function exportMvrDocument(
     format: 'stageforge-mvr',
     version: payloadVersion,
     rig: sourceRig,
-    ...(stage ? { stage } : {}),
+    ...(payloadStage ? { stage: payloadStage } : {}),
     interchange: nextInterchange,
   };
   const layerChildren = new Map(authoredLayers.map(layer => [layer.id, {} as Partial<typeof children>]));

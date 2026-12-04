@@ -3,12 +3,19 @@ import { Maximize, Minus, Plus } from 'lucide-react';
 import { formatDmxLabel } from '../data/dmxPatch';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
 import { linkedSelectionKey, type LinkedSelectionObject, type LinkedSelectionTarget } from '../data/linkedSelection';
+import {
+  matchesSelectionFilter,
+  SELECTION_FILTER_OPTIONS,
+  type SelectionFilterCategory,
+} from '../data/selectionFilter';
 import type { PlanPoint } from '../types/show';
 import './LinkedPlanPane.css';
 
 interface LinkedPlanPaneProps {
   objects: readonly LinkedSelectionObject[];
   selected: LinkedSelectionTarget | null;
+  filter?: SelectionFilterCategory;
+  onFilterChange?: (next: SelectionFilterCategory) => void;
   onSelect: (target: LinkedSelectionTarget | null) => void;
 }
 
@@ -67,7 +74,7 @@ function PlanShape({ object, hitRadius }: { object: LinkedSelectionObject; hitRa
   return <polygon points={points} vectorEffect="non-scaling-stroke" />;
 }
 
-export function LinkedPlanPane({ objects, selected, onSelect }: LinkedPlanPaneProps) {
+export function LinkedPlanPane({ objects, selected, filter = 'all', onFilterChange, onSelect }: LinkedPlanPaneProps) {
   const grid = useId();
   const extent = useMemo(() => planBounds(objects), [objects]);
   const [view, setView] = useState<{ zoom: number; center?: PlanPoint }>({ zoom: 1 });
@@ -88,6 +95,20 @@ export function LinkedPlanPane({ objects, selected, onSelect }: LinkedPlanPanePr
     <section className="linked-plan-pane" aria-label="Linked 2D Plan" data-testid="linked-plan-pane">
       <header className="linked-plan-tools">
         <span>2D Plan</span>
+        {onFilterChange && (
+          <div className="linked-filter-pills" role="group" aria-label="Linked selection filter" data-testid="linked-selection-filter">
+            {SELECTION_FILTER_OPTIONS.map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={filter === opt.id}
+                onClick={() => onFilterChange(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div>
           <button type="button" aria-label="Zoom plan out" title="Zoom plan out" disabled={zoom === 1}
             onClick={() => changeZoom(1 / 1.5)}><Minus size={14} /></button>
@@ -108,13 +129,15 @@ export function LinkedPlanPane({ objects, selected, onSelect }: LinkedPlanPanePr
         {objects.map(object => {
           const { target, locked, label, organizationKey } = object;
           const active = object === selectedObject;
+          const filteredOut = !matchesSelectionFilter(filter, organizationKey);
           return (
             <g key={organizationKey} className="linked-plan-object" role="button" tabIndex={locked ? undefined : 0}
               aria-label={label} aria-pressed={active} aria-disabled={locked || undefined} data-locked={locked || undefined}
+              data-filtered-out={filteredOut || undefined}
               data-kind={target.kind} data-id={target.id} data-object-id={target.id} data-organization-key={organizationKey} data-selected={active}
               onClick={event => {
                 event.stopPropagation();
-                if (!locked) onSelect(target);
+                if (!locked && !filteredOut) onSelect(target);
               }}
               onKeyDown={event => {
                 if (locked || (event.key !== 'Enter' && event.key !== ' ')) return;
@@ -139,19 +162,59 @@ export function LinkedPlanPane({ objects, selected, onSelect }: LinkedPlanPanePr
 
 const coordinate = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 
-export function LinkedSelectionInspector({ selection, onEdit }: {
+export function LinkedSelectionInspector({
+  selection,
+  onEdit,
+  selectionFilter = 'all',
+  onFilterChange,
+  moveFixtureActive = false,
+  onToggleMoveFixture,
+  showFilterBar = false,
+}: {
   selection: LinkedSelectionObject | null;
   onEdit: (target: LinkedSelectionTarget) => void;
+  selectionFilter?: SelectionFilterCategory;
+  onFilterChange?: (next: SelectionFilterCategory) => void;
+  moveFixtureActive?: boolean;
+  onToggleMoveFixture?: () => void;
+  showFilterBar?: boolean;
 }) {
   const fixture = selection?.fixture;
   return (
     <section className="linked-selection-inspector" aria-label="Linked selection inspector" data-testid="linked-selection-inspector"
       data-object-id={selection?.target.id} data-id={selection?.target.id}>
+      {showFilterBar && onFilterChange && (
+        <div className="linked-filter-row">
+          <span className="linked-filter-label">Filter</span>
+          <div className="linked-filter-pills" role="group" aria-label="3D selection filter" data-testid="viewport-selection-filter">
+            {SELECTION_FILTER_OPTIONS.map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={selectionFilter === opt.id}
+                onClick={() => onFilterChange(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {selection ? (
         <>
           <div className="linked-selection-heading">
             <strong>{selection.label}</strong>
             {selection.locked && <span>Locked</span>}
+            {fixture && !selection.locked && onToggleMoveFixture && (
+              <button
+                type="button"
+                aria-pressed={moveFixtureActive}
+                data-testid="toggle-move-fixture-3d"
+                onClick={onToggleMoveFixture}
+              >
+                {moveFixtureActive ? 'Done moving fixture' : 'Move fixture'}
+              </button>
+            )}
             {!selection.organizationKey.startsWith('scenery:') && (
               <button type="button" disabled={selection.locked} onClick={() => onEdit(selection.target)}>Edit in Stage Designer</button>
             )}

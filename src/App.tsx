@@ -34,7 +34,8 @@ import {
 import { CAMERAS, TopBar, type TempoControlProps } from './components/TopBar';
 import { LinkedViewsBar } from './components/LinkedViewsBar';
 import { LinkedPlanPane, LinkedSelectionInspector } from './components/LinkedPlanPane';
-import { linkedSelectionKey, linkedSelectionObjects, type LinkedSelectionTarget } from './data/linkedSelection';
+import { linkedFixtureTarget, linkedSelectionKey, linkedSelectionObjects, type LinkedSelectionObject, type LinkedSelectionTarget } from './data/linkedSelection';
+import { placeFixtures } from './data/fixturePlacement';
 import { LINKED_SPLIT_MIN_WIDTH, linkedWorkspaceLayout, type LinkedPane } from './data/linkedWorkspace';
 import { useViewportResolution } from './hooks/useViewportResolution';
 import { ShowOverlay } from './components/ShowOverlay';
@@ -92,6 +93,10 @@ import {
   BundleAssetStore, bundleMvrResources, createBundleAsset, gdtfSpecKey, hasBundleAssetData, isGdtfBundleAsset, mvrBundleAssets, portableBundleName,
   type AssetBundleReference, type BundleAssetInput, type BundleAssetManifestEntry,
 } from './data/bundleAssets';
+import { getCachedAsset, putCachedAsset } from './data/assetCache';
+import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
+import type { SelectionFilterCategory } from './data/selectionFilter';
+import { createModelGlbBundleAsset } from './data/stageModels';
 import { useShowTimeline } from './input/useShowTimeline';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
@@ -794,6 +799,7 @@ export const App: React.FC = () => {
     activeBundleSelection.current = next && {
       entries: next.entries, availableDigests: next.availableDigests, corruptDigests: next.corruptDigests,
     };
+    engineRef.current?.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
   };
   const installInterchange = (interchange?: ShowInterchange, reference?: AssetBundleReference) => {
     installBundleAssets(reference);
@@ -810,7 +816,7 @@ export const App: React.FC = () => {
       stage?.walls.some(w => w.id !== 'main-led') && 'secondary screens',
       stage?.screenEvents.length && `${stage.screenEvents.length} wall cues`,
       stage?.layout?.hangs && 'aimed speaker hangs',
-      (stage?.layout?.trusses?.length || stage?.layout?.props?.length) && 'authored trusses and props',
+      (stage?.layout?.trusses?.length || stage?.layout?.props?.length || stage?.layout?.models?.length) && 'authored trusses, props and 3D models',
       crowd && 'the authored crowd',
     ].filter(Boolean);
     return window.confirm(`Replacing the rig discards ${parts.length ? parts.join(', ') : 'the authored stage layout'}. Continue?`);
@@ -1206,7 +1212,17 @@ export const App: React.FC = () => {
   const [narrowPane, setNarrowPane] = useState<LinkedPane>('stage');
   const { width: linkedViewportWidth, height: linkedViewportHeight } = useViewportResolution();
   const [linkedTarget, setLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
+  const [selectionFilter, setSelectionFilter] = useState<SelectionFilterCategory>('all');
+  const [moveFixture3D, setMoveFixture3D] = useState(false);
   const viewportPress = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const fixtureDrag3DRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+    unit: NonNullable<LinkedSelectionObject['fixture']>;
+    lastPose: FixtureWorldPose | null;
+  } | null>(null);
   const section = sections[viewMode] ?? DEFAULT_SECTION_CLIP_STATE;
   const linkedDesk = !viewerMode && !cinemaMode && !webXrOutputBlocked;
   const linkedWorkspaceActive = linkedDesk && linkedEnabled;
@@ -1239,6 +1255,69 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (linkedWorkspaceActive && linkedTarget && !linkedSelection) setLinkedTarget(null);
   }, [linkedWorkspaceActive, linkedTarget, linkedSelection]);
+  useEffect(() => {
+    if (!linkedWorkspaceActive || !linkedSelection?.fixture || linkedSelection.locked) {
+      setMoveFixture3D(false);
+      if (fixtureDrag3DRef.current) {
+        fixtureDrag3DRef.current = null;
+        engineRef.current?.endFixtureDrag3D(true);
+      }
+    }
+  }, [linkedWorkspaceActive, linkedKey, linkedSelection?.locked, linkedSelection?.fixture]);
+  useEffect(() => {
+    if (!moveFixture3D) return;
+    const cancel = () => {
+      if (fixtureDrag3DRef.current) {
+        fixtureDrag3DRef.current = null;
+        engineRef.current?.endFixtureDrag3D(true);
+      }
+      setMoveFixture3D(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', cancel);
+    };
+  }, [moveFixture3D]);
+  useEffect(() => {
+    if (!capabilitiesRef.current.edit) return;
+    const models = studioStage?.layout?.models;
+    if (!models?.length) return;
+    let cancelled = false;
+    const epoch = sessionEpochRef.current;
+    const missing = [...new Set(models.map(m => m.assetSha256))]
+      .filter(digest => !activeBundleAssets.current?.availableDigests.includes(digest));
+    if (!missing.length) return;
+    void (async () => {
+      try {
+        const inputs: BundleAssetInput[] = [];
+        for (const digest of missing) {
+          const cached = await getCachedAsset(digest);
+          if (cancelled || epoch !== sessionEpochRef.current) return;
+          if (cached) inputs.push(await createModelGlbBundleAsset(cached.name, cached.bytes, digest));
+        }
+        if (cancelled || epoch !== sessionEpochRef.current || !inputs.length) return;
+        const existing = activeBundleAssets.current?.readAll() ?? [];
+        const seen = new Set(existing.map(item => `${item.entry.role}:${item.entry.id}`));
+        const toAdd = inputs.filter(item => !seen.has(`${item.entry.role}:${item.entry.id}`));
+        if (!toAdd.length) return;
+        const merged = [...existing, ...toAdd];
+        const reference = bundleAssetStore.retain(merged);
+        try { installBundleAssets(reference); }
+        finally { reference.release(); }
+      } catch {
+        // Leave IndexedDB fallback active if storage or retained bundle budget fails.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [studioStage, bundleAssetStore]);
   useEffect(() => {
     if (!dmxDrawerOpen || cinemaMode) setDmxPane('dmx');
   }, [dmxDrawerOpen, cinemaMode]);
@@ -2755,6 +2834,7 @@ export const App: React.FC = () => {
       throw error;
     }
     engineRef.current = engine;
+    engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
     engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
     engine.setPsnPreview(psnInput.preview);
@@ -2844,6 +2924,7 @@ export const App: React.FC = () => {
         gpuHandles: engine.linkedMediaTextureCount(),
         objectUrls: mediaUrls.current.size + retiredMediaUrls.current.size,
         viewer: viewerModeRef.current,
+        userModels: engine.userModelDiagnostics(),
       }),
       setSecondaryScreenStates: (states: Readonly<Record<string, SecondaryScreenState>>) =>
         engine.syncSecondaryScreens(states),
@@ -4580,6 +4661,11 @@ export const App: React.FC = () => {
     if (request !== undefined && request !== openRequestRef.current) return;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
+    for (const asset of bundle.assets) {
+      if (asset.entry.role === 'venue-prop-glb' && asset.data) {
+        void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
+      }
+    }
     try { installShowDocument(bundle.show, bundle.files, reference, bundle.warnings); }
     finally { reference?.release(); }
   };
@@ -4603,6 +4689,11 @@ export const App: React.FC = () => {
     if (pending.request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
     if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
     const reference = bundleAssetStore.retain(linked.assets);
+    for (const asset of linked.assets) {
+      if (asset.entry.role === 'venue-prop-glb' && asset.data) {
+        void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
+      }
+    }
     try { installShowDocument(pending.show, [], reference, linked.warnings); }
     finally { reference.release(); }
     setPendingLooseShow(null);
@@ -4896,6 +4987,9 @@ export const App: React.FC = () => {
         downloadStageFile(rig.name, 'stageforge.loose.json', new Blob([json], { type: 'application/json' }));
       } else {
         downloadStageFile(rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' }));
+        if (file.stage?.layout?.models?.length) {
+          showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.stageforge.zip).');
+        }
       }
     } else if (action === 'glb') {
       if (!engineRef.current) throw new Error('The 3D stage is still loading.');
@@ -6383,20 +6477,105 @@ export const App: React.FC = () => {
         <div className="linked-workspace-views">
           <div ref={viewportRef} hidden={workspaceLayout === 'plan'} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing"
             onPointerDownCapture={event => {
+              const engine = engineRef.current;
+              if (
+                linkedWorkspaceActive && moveFixture3D && capabilitiesRef.current.edit &&
+                linkedSelection?.fixture && !linkedSelection.locked &&
+                event.isPrimary && event.button === 0 && engine
+              ) {
+                const hit = engine.pickLinkedSelection(event.clientX, event.clientY, 'fixtures');
+                if (hit && linkedSelectionKey(hit) === linkedKey) {
+                  if (engine.beginFixtureDrag3D(linkedSelection.fixture.unitId, linkedSelection.fixture.position.y)) {
+                    fixtureDrag3DRef.current = {
+                      pointerId: event.pointerId,
+                      startX: event.clientX,
+                      startY: event.clientY,
+                      moved: false,
+                      unit: linkedSelection.fixture,
+                      lastPose: null,
+                    };
+                    viewportPress.current = null;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    event.stopPropagation();
+                    return;
+                  }
+                }
+              }
               viewportPress.current = (linkedWorkspaceActive || luxActive) && event.isPrimary && event.button === 0
                 ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null;
             }}
             onPointerMoveCapture={event => {
+              const activeDrag = fixtureDrag3DRef.current;
+              if (activeDrag && activeDrag.pointerId === event.pointerId) {
+                event.stopPropagation();
+                if (!activeDrag.moved && Math.hypot(event.clientX - activeDrag.startX, event.clientY - activeDrag.startY) <= 5) {
+                  return;
+                }
+                activeDrag.moved = true;
+                const pose = engineRef.current?.previewFixtureDrag3D(
+                  event.clientX,
+                  event.clientY,
+                  rigRef.current,
+                  activeDrag.unit,
+                  0.1,
+                );
+                if (pose) activeDrag.lastPose = pose;
+                return;
+              }
               const press = viewportPress.current;
               if (press?.pointerId === event.pointerId && Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) viewportPress.current = null;
             }}
-            onPointerCancelCapture={() => { viewportPress.current = null; }}
+            onPointerCancelCapture={event => {
+              viewportPress.current = null;
+              if (fixtureDrag3DRef.current?.pointerId === event.pointerId) {
+                fixtureDrag3DRef.current = null;
+                engineRef.current?.endFixtureDrag3D(true);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
+            onLostPointerCapture={event => {
+              if (fixtureDrag3DRef.current?.pointerId === event.pointerId) {
+                fixtureDrag3DRef.current = null;
+                engineRef.current?.endFixtureDrag3D(true);
+              }
+            }}
             onPointerUpCapture={event => {
+              const activeDrag = fixtureDrag3DRef.current;
+              if (activeDrag && activeDrag.pointerId === event.pointerId) {
+                fixtureDrag3DRef.current = null;
+                event.stopPropagation();
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+                const commitPose = activeDrag.moved ? activeDrag.lastPose : null;
+                if (commitPose && capabilitiesRef.current.edit) {
+                  try {
+                    const selKey = fixtureSelectionKey(activeDrag.unit);
+                    const nextRig = commitDraggedFixturePose(
+                      rigRef.current,
+                      activeDrag.unit,
+                      commitPose,
+                      interchangeRef.current?.mvr?.uuids?.[selKey],
+                    );
+                    const movedUnit = findFixtureBySelectionKey(placeFixtures(nextRig), selKey);
+                    engineRef.current?.endFixtureDrag3D(false);
+                    applyDocumentEdit('Fixture position changed', () => {
+                      applyRig(nextRig, true, localDesignMode.current === 'preset' ? 'replace' : 'edit', true);
+                      previewRig();
+                    });
+                    if (movedUnit) setLinkedTarget(linkedFixtureTarget(movedUnit));
+                  } catch (error) {
+                    engineRef.current?.endFixtureDrag3D(true);
+                    showToast(error instanceof Error ? error.message : 'Could not move fixture to that position.');
+                  }
+                } else {
+                  engineRef.current?.endFixtureDrag3D(true);
+                }
+                return;
+              }
               const press = viewportPress.current;
               viewportPress.current = null;
               if (press?.pointerId !== event.pointerId || Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) return;
               const engine = engineRef.current;
-              if (linkedWorkspaceActive) setLinkedTarget(engine?.pickLinkedSelection(event.clientX, event.clientY) ?? null);
+              if (linkedWorkspaceActive) setLinkedTarget(engine?.pickLinkedSelection(event.clientX, event.clientY, selectionFilter) ?? null);
               if (luxActive) setLuxCell(engine?.pickLuxCell(event.clientX, event.clientY) ?? null);
             }}>
             {luxActive && (
@@ -6406,14 +6585,28 @@ export const App: React.FC = () => {
             )}
           </div>
           {workspaceLayout !== 'stage' && <div className="linked-workspace-plan">
-            <LinkedPlanPane objects={linkedObjects} selected={linkedSelection?.target ?? null} onSelect={setLinkedTarget} />
+            <LinkedPlanPane
+              objects={linkedObjects}
+              selected={linkedSelection?.target ?? null}
+              filter={selectionFilter}
+              onFilterChange={setSelectionFilter}
+              onSelect={setLinkedTarget}
+            />
           </div>}
         </div>
         {linkedWorkspaceActive && <div className="linked-workspace-inspector">
-          <LinkedSelectionInspector selection={linkedSelection} onEdit={target => {
-            setDesignerLinkedTarget(target);
-            setDesignerRig(rig);
-          }} />
+          <LinkedSelectionInspector
+            selection={linkedSelection}
+            selectionFilter={selectionFilter}
+            onFilterChange={setSelectionFilter}
+            showFilterBar={workspaceLayout === 'stage'}
+            moveFixtureActive={moveFixture3D}
+            onToggleMoveFixture={() => setMoveFixture3D(prev => !prev)}
+            onEdit={target => {
+              setDesignerLinkedTarget(target);
+              setDesignerRig(rig);
+            }}
+          />
         </div>}
       </div>
       {!hasPreviewedRig && linkedDesk && !linkedEnabled && !luxActive && viewMode === 'perspective' && !section.enabled && isSignalTower(rig) &&
@@ -7011,23 +7204,55 @@ export const App: React.FC = () => {
           <StageDesigner layerView={layerView} onLayerView={setLocalLayerView} rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
             initialLinkedTarget={designerLinkedTarget} linkedSourceStage={studioStage}
             legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
-            crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing) => {
+            availableAssetDigests={activeBundleAssets.current?.availableDigests}
+            retainedAssetBytes={bundleAssetStore.diagnostics().retainedBytes}
+            resolveAssetBytes={digest => activeBundleAssets.current?.read('venue-prop-glb', digest)}
+            crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit) return;
             // A new blank design replaces the authored overlay and its wall cues, even if the user then
             // drew new screens or hangs; ask first, and keep the designer open if they decline.
             const replacingDesign = replacing || Boolean(designerSavedDraft);
             if (replacingDesign && !confirmDiscardStage()) return false;
-            applyDocumentEdit('Stage layout changed', () => {
-              if (replacingDesign) installInterchange();
-              // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
-              const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
-              installStage(stage, next);
-              installCrowd(crowd);
-              const nextEvents = stage?.screenEvents ?? [];
-              if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-              applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit', !replacingDesign);
-              previewRig();
-            });
+            const activeModelDigests = new Set((stage?.layout?.models ?? []).map(m => m.assetSha256));
+            const existingAssets = replacingDesign ? [] : (activeBundleAssets.current?.readAll() ?? []);
+            const keptAssets = existingAssets.filter(
+              item => item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id),
+            );
+            const prunedModelAssets = keptAssets.length !== existingAssets.length;
+            const addedAssets = (stagedAssets ?? []).filter(
+              item => item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id),
+            );
+            let nextAssets: AssetBundleReference | undefined;
+            let updateBundleAssets = false;
+            if (prunedModelAssets || addedAssets.length > 0) {
+              updateBundleAssets = true;
+              const seen = new Set(keptAssets.map(item => `${item.entry.role}:${item.entry.id}`));
+              const merged = [...keptAssets, ...addedAssets.filter(item => !seen.has(`${item.entry.role}:${item.entry.id}`))];
+              if (merged.length > 0) {
+                try {
+                  nextAssets = bundleAssetStore.retain(merged);
+                } catch (error) {
+                  showToast(error instanceof Error ? error.message : 'Asset bundle memory limit exceeded.');
+                  return false;
+                }
+              }
+            }
+            try {
+              applyDocumentEdit('Stage layout changed', () => {
+                if (replacingDesign) installInterchange();
+                if (updateBundleAssets) installBundleAssets(nextAssets);
+                // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
+                const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
+                installStage(stage, next);
+                installCrowd(crowd);
+                const nextEvents = stage?.screenEvents ?? [];
+                if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+                applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit', !replacingDesign);
+                previewRig();
+              });
+            } finally {
+              nextAssets?.release();
+            }
           }} />
         </ErrorBoundary>
       )}

@@ -91,6 +91,53 @@
   cursor: default;
 }
 
+.linked-plan-object[data-filtered-out='true'] {
+  opacity: 0.2;
+  pointer-events: none;
+}
+
+.linked-plan-object[data-kind='model'] {
+  --plan-line: #38bdf8;
+  --plan-fill: rgba(56, 189, 248, 0.16);
+}
+
+.linked-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-bottom: 0.375rem;
+}
+
+.linked-filter-label {
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.linked-filter-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+.linked-filter-pills button,
+.linked-selection-heading button[aria-pressed='true'] {
+  padding: 0.18rem 0.45rem;
+  font-size: 0.7rem;
+  border: 1px solid #41556c;
+  border-radius: 0.25rem;
+  background: #172230;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.linked-filter-pills button[aria-pressed='true'],
+.linked-selection-heading button[aria-pressed='true'] {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.22);
+  color: #e0f2fe;
+}
+
 .linked-plan-object[data-selected='true'],
 .linked-plan-object:focus-visible,
 .linked-plan-object:not([data-locked]):hover {

@@ -3,10 +3,12 @@ import { makeShowFile } from './showFile';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { GRID_HEIGHT } from './stageEquipment';
 import { INITIAL_SHOW_STATE } from './presets';
+import { modelPlanFootprint } from './stageModels';
 import {
   defaultSpeakerHangs,
   ensureNativeStage,
   facing,
+  hasLayoutContent,
   MAX_STAGE_HANGS,
   MAX_STAGE_WALLS,
   MAX_WALL_WIDTH,
@@ -116,8 +118,9 @@ function withLayout(rig: RigConfig, stage: NativeStage | undefined, edit: (layou
   const layout = edit({ ...next.layout });
   if (!layout.trusses?.length) delete layout.trusses;
   if (!layout.props?.length) delete layout.props;
+  if (!layout.models?.length) delete layout.models;
   if (layout.replace !== true) delete layout.replace;
-  if (layout.replace === true || layout.hangs !== undefined || layout.trusses || layout.props) next.layout = layout;
+  if (hasLayoutContent(layout)) next.layout = layout;
   else delete next.layout;
   return next;
 }
@@ -239,10 +242,13 @@ export function moveStageItem(
     if (spanLength(moved) < MIN_LAYOUT_SPAN) return stage;
     return setLayoutTrusses(rig, stage, trusses.map((t, i) => (i === index ? moved : t)));
   }
-  const props = stage?.layout?.props ?? [];
-  const prop = props[index];
-  if (!prop) return stage;
-  return setLayoutProps(rig, stage, props.map((p, i) => (i === index ? { ...p, x: p.x + dx, z: p.z + dz } : p)));
+  if (item.kind === 'prop') {
+    const props = stage?.layout?.props ?? [];
+    const prop = props[index];
+    if (!prop) return stage;
+    return setLayoutProps(rig, stage, props.map((p, i) => (i === index ? { ...p, x: p.x + dx, z: p.z + dz } : p)));
+  }
+  return stage;
 }
 
 /** Remove a stage overlay item. Removing a wall also drops its screen events; main-led only resets. */
@@ -255,7 +261,8 @@ export function removeStageItem(rig: RigConfig, stage: NativeStage | undefined, 
   const index = Number(item.id);
   if (item.kind === 'hang') return setHangs(rig, stage, effectiveHangs(rig, stage).hangs.filter((_, i) => i !== index));
   if (item.kind === 'span') return setLayoutTrusses(rig, stage, (stage?.layout?.trusses ?? []).filter((_, i) => i !== index));
-  return setLayoutProps(rig, stage, (stage?.layout?.props ?? []).filter((_, i) => i !== index));
+  if (item.kind === 'prop') return setLayoutProps(rig, stage, (stage?.layout?.props ?? []).filter((_, i) => i !== index));
+  return stage;
 }
 
 /**
@@ -282,6 +289,7 @@ export function stagePlanPoints(rig: RigConfig, stage?: NativeStage): PlanPoint[
   for (const h of effectiveHangs(rig, stage).hangs) points.push(h, hangAimHandle(h));
   for (const t of stage?.layout?.trusses ?? []) points.push({ x: t.x, z: t.z }, { x: t.endX, z: t.endZ });
   for (const p of stage?.layout?.props ?? []) points.push(p);
+  for (const m of stage?.layout?.models ?? []) points.push(...modelPlanFootprint(m));
   return points;
 }
 
