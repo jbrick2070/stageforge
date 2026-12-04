@@ -1413,14 +1413,6 @@ export const App: React.FC = () => {
     engineRef.current?.setInhibitedLasers(effectiveInhibitedLasers);
   }, [effectiveInhibitedLasers]);
 
-  // Sync lazy 3D Measure & Safety Zones overlay with StageEngine (zero GPU cost when all off).
-  useEffect(() => {
-    engineRef.current?.setMeasureOverlay(measureOptions);
-    if (!isMeasureOverlayActive(measureOptions)) {
-      live.measure.set(null);
-    }
-  }, [measureOptions, live.measure]);
-
   // Continuous live monitoring while physical DMX output is active (re-evaluates even when overlay is off).
   useEffect(() => {
     const engine = engineRef.current;
@@ -2549,9 +2541,9 @@ export const App: React.FC = () => {
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
     engine.setBumpState(liveBumpRef.current);
     if (isWebXrPageInterlocked()) engine.setWebXrPhysicalOutputInterlock(true);
-    // Apply initial safety & overlay bindings immediately after engine construction (effects above run before mount).
+    // Apply initial safety and overlay bindings immediately after engine construction.
     engine.setInhibitedLasers(effectiveInhibitedLasersRef.current);
-    engine.setMeasureOverlay(measureOptionsRef.current);
+    engine.setMeasureOverlay(measureOptionsRef.current, preflightLoads);
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
@@ -2571,6 +2563,7 @@ export const App: React.FC = () => {
       blinderPreviewPixels: () => engine.blinderPreviewPixelsForTest(true),
       poolFrusta: () => engine.poolFrustaForTest(),
       measureSnapshot: () => engine.getMeasureSnapshot(false),
+      centerOfGravity: () => engine.centerOfGravity(),
       preflightReport: () => preflightRef.current?.(),
       preflightEvaluationCount: () => preflightEvaluationCount.current,
       audioModulation: () => engine.getAudioModulationSnapshot(),
@@ -2775,6 +2768,11 @@ export const App: React.FC = () => {
     engineRef.current?.rebuildRig(rig, studioStage, studioCrowd);
     wallClock.refresh();
   }, [rig, studioStage, studioCrowd, wallClock.refresh]);
+  // Sync overlays after the rig rebuild so the authored load report and deck geometry match.
+  useEffect(() => {
+    engineRef.current?.setMeasureOverlay(measureOptions, preflightLoads);
+    if (!isMeasureOverlayActive(measureOptions)) live.measure.set(null);
+  }, [measureOptions, preflightLoads, live.measure]);
   useEffect(() => { wallClock.refresh(); }, [linkedVersion, wallClock.refresh]);
 
   // Global keyboard live show hotkeys (when not typing in a text box)
@@ -6167,7 +6165,10 @@ export const App: React.FC = () => {
             options={measureOptions}
             measureStore={live.measure}
             laserZones={laserZonesForHud}
-            onChangeOptions={(patch) => setMeasureOptions((prev) => ({ ...prev, ...patch }))}
+            loads={preflightLoads}
+            onChangeOptions={(patch) => {
+              setMeasureOptions((prev) => ({ ...prev, ...patch }));
+            }}
             onClose={() => setMeasureOptions(DEFAULT_MEASURE_OVERLAY_OPTIONS)}
           />
         </ErrorBoundary>

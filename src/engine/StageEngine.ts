@@ -94,6 +94,7 @@ import {
 import { floorFixturePose, hungFixtureMounts, resolvedPatchSnapshot } from '../data/fixturePlacement';
 import { isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { stageSurfaceHeight } from '../data/stageDesign';
+import type { RigLoadsReport } from '../data/rigLoads';
 import type { NativeStage } from '../data/showFile';
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
@@ -2431,7 +2432,7 @@ export class StageEngine {
   }
 
   /** Configure the 3D Measure & Safety Zones overlay. Lazy-allocates on enable and removes+disposes when all off. */
-  public setMeasureOverlay(options: MeasureOverlayOptions) {
+  public setMeasureOverlay(options: MeasureOverlayOptions, loads: RigLoadsReport) {
     this.measureOptions = options;
     const active = isMeasureOverlayActive(options);
     if (!active) {
@@ -2446,9 +2447,21 @@ export class StageEngine {
       this.measureOverlay = new MeasureOverlay3D();
       this.scene.add(this.measureOverlay.group);
     }
+    if (this.currentRig) {
+      this.measureOverlay.updateCenterOfGravity(this.currentRig, options.showCenterOfGravity ? loads : null);
+    }
     // Force immediate refresh on next tick (or right now if already initialized).
     this.lastMeasureTickMs = -Infinity;
     this.refreshMeasureOverlayAndSnapshot(performance.now());
+  }
+
+  public centerOfGravity() {
+    const enabled = this.measureOptions.showCenterOfGravity;
+    const snapshot = enabled ? this.measureOverlay?.centerOfGravity() : undefined;
+    return {
+      enabled,
+      ...(snapshot ?? { coverage: null, unknownReasons: [], markers: [] }),
+    };
   }
 
   /** Register a throttled (<=10 Hz) MeasureSnapshot subscriber (HUD or live safety monitor). */

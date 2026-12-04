@@ -31,6 +31,7 @@ import {
   type RigLoadsReport,
 } from '../data/rigLoads';
 import { downloadStageFile } from '../data/rigImport';
+import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 
 interface RiggingPowerPanelProps {
   rig: RigConfig;
@@ -40,6 +41,7 @@ interface RiggingPowerPanelProps {
   applyD8Derate: boolean;
   onChangeD8Derate: (next: boolean) => void;
   onChangeRig?: (next: RigConfig) => void;
+  onExportPointLoads: () => void;
   onNotify?: (message: string) => void;
 }
 
@@ -85,6 +87,7 @@ export const RiggingPowerPanel: React.FC<RiggingPowerPanelProps> = ({
   applyD8Derate,
   onChangeD8Derate,
   onChangeRig,
+  onExportPointLoads,
   onNotify,
 }) => {
   const [exportNotice, setExportNotice] = useState('');
@@ -321,6 +324,8 @@ export const RiggingPowerPanel: React.FC<RiggingPowerPanelProps> = ({
 
       {/* Main Scrollable Content */}
       <div className="p-3 sm:p-4 space-y-5">
+        <RigCenterOfGravitySummary loads={loads} onExport={onExportPointLoads} />
+
         {/* Section 1: Overhead Truss Pods & Hoist Point Loads */}
         <section aria-labelledby="rigging-pods-heading" className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">

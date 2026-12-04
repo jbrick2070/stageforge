@@ -7,6 +7,9 @@ import type {
   VenueBounds,
 } from '../data/measure';
 import { laserRayWorldDirection } from '../data/laserSafety';
+import type { RigLoadsReport } from '../data/rigLoads';
+import { stageSurfaceHeight } from '../data/stageDesign';
+import type { RigConfig } from '../types/show';
 
 export interface MeasureOverlayOptions {
   readonly enabled: boolean;
@@ -14,6 +17,7 @@ export interface MeasureOverlayOptions {
   readonly showAudienceZone: boolean;
   readonly showLaserNohd: boolean;
   readonly showReachMap: boolean;
+  readonly showCenterOfGravity: boolean;
   readonly selectedUnitId: string | null;
 }
 
@@ -23,11 +27,25 @@ export const DEFAULT_MEASURE_OVERLAY_OPTIONS: MeasureOverlayOptions = Object.fre
   showAudienceZone: false,
   showLaserNohd: false,
   showReachMap: false,
+  showCenterOfGravity: false,
   selectedUnitId: null,
 });
 
 export function isMeasureOverlayActive(opts: MeasureOverlayOptions): boolean {
-  return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap;
+  return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap || opts.showCenterOfGravity;
+}
+
+type CenterOfGravityCoverage = RigLoadsReport['centerOfGravity']['coverage'];
+
+interface CenterOfGravityMarker {
+  readonly scope: 'rig' | 'pod';
+  readonly podId: string | null;
+  readonly label: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly deckY: number;
+  readonly coverage: CenterOfGravityCoverage;
 }
 
 /**
@@ -58,6 +76,11 @@ export class MeasureOverlay3D {
   // Batched stage-deck reach map outlines (1 draw call when enabled)
   private reachLines: THREE.LineSegments | null = null;
   private reachKey = '';
+
+  // Batched CoG targets and deck plumb lines (1 draw call when enabled).
+  private centerOfGravityLines: THREE.LineSegments | null = null;
+  private centerOfGravityReport: RigLoadsReport | null = null;
+  private centerOfGravityMarkers: CenterOfGravityMarker[] = [];
 
   constructor() {
     this.group.name = 'Measure & Safety Overlay';
@@ -455,6 +478,75 @@ export class MeasureOverlay3D {
     this.reachKey = '';
   }
 
+  /** Draw markers at authored centroids, with plumb lines to the deck or venue floor beneath them. */
+  public updateCenterOfGravity(rig: RigConfig, report: RigLoadsReport | null): void {
+    if (report === this.centerOfGravityReport) return;
+    this.disposeCenterOfGravity();
+    this.centerOfGravityReport = report;
+    if (!report) return;
+
+    const addMarker = (
+      scope: CenterOfGravityMarker['scope'],
+      podId: string | null,
+      label: string,
+      center: Pick<RigLoadsReport['centerOfGravity'], 'suspendedCentroid' | 'coverage'>,
+    ) => {
+      if (!center.suspendedCentroid) return;
+      const { x, y, z } = center.suspendedCentroid;
+      this.centerOfGravityMarkers.push({
+        scope, podId, label, x, y, z, deckY: stageSurfaceHeight(rig, x, z), coverage: center.coverage,
+      });
+    };
+    for (const pod of report.pods) addMarker('pod', pod.podId, pod.podName, pod.centerOfGravity);
+    addMarker('rig', null, 'Overall rig', report.centerOfGravity);
+    if (this.centerOfGravityMarkers.length === 0) return;
+
+    const positions: number[] = [];
+    const colors: number[] = [];
+    for (const { scope, x, y, z, deckY, coverage } of this.centerOfGravityMarkers) {
+      const size = scope === 'rig' ? 0.46 : 0.26;
+      const color = coverage === 'complete'
+        ? (scope === 'rig' ? 0xa3e635 : 0x67e8f9)
+        : (coverage === 'estimated' ? 0xfde047 : 0xfb923c);
+      const { r, g, b } = new THREE.Color(color);
+      positions.push(
+        x - size, y, z, x + size, y, z,
+        x, y, z - size, x, y, z + size,
+        x, y, z, x, deckY, z,
+      );
+      for (let i = 0; i < 6; i++) colors.push(r, g, b);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const material = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false });
+    const lines = withExportRole(new THREE.LineSegments(geometry, material), 'preview');
+    lines.name = 'Center of gravity and deck plumb lines';
+    lines.frustumCulled = false;
+    lines.renderOrder = 21;
+    this.centerOfGravityLines = lines;
+    this.group.add(lines);
+  }
+
+  public centerOfGravity() {
+    return {
+      coverage: this.centerOfGravityReport?.centerOfGravity.coverage ?? null,
+      unknownReasons: [...(this.centerOfGravityReport?.centerOfGravity.unknownReasons ?? [])],
+      markers: this.centerOfGravityMarkers.map((marker) => ({ ...marker })),
+    };
+  }
+
+  private disposeCenterOfGravity(): void {
+    if (this.centerOfGravityLines) {
+      this.group.remove(this.centerOfGravityLines);
+      this.centerOfGravityLines.geometry.dispose();
+      (this.centerOfGravityLines.material as THREE.Material).dispose();
+      this.centerOfGravityLines = null;
+    }
+    this.centerOfGravityReport = null;
+    this.centerOfGravityMarkers = [];
+  }
+
   public dispose(): void {
     if (this.rayLines) {
       this.group.remove(this.rayLines);
@@ -468,5 +560,6 @@ export class MeasureOverlay3D {
     this.disposeAudienceZone();
     this.disposeNohd();
     this.disposeReach();
+    this.disposeCenterOfGravity();
   }
 }

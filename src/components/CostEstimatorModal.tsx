@@ -6,7 +6,8 @@ import type { NativeStage, ShowTimeline } from '../data/showFile';
 import { calculateProductionEstimate } from '../data/productionEstimator';
 import { computeInventory } from '../data/equipmentInventory';
 import { computePowerReport } from '../data/powerReport';
-import { evaluateRigLoads } from '../data/rigLoads';
+import { downloadStageFile } from '../data/rigImport';
+import { evaluateRigLoads, formatSupportReactionsCsv } from '../data/rigLoads';
 import { DEFAULT_SHOP_STATE, type ShopStockState } from '../data/shopStock';
 import { buildShowPaperwork } from '../data/showPaperwork';
 import {
@@ -180,6 +181,12 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
     // After the dialog closes, a later Ctrl+P prints the visible sheet again, not a leftover full book.
     window.addEventListener('afterprint', () => setPaperworkPrintMode(paperworkSheetRef.current), { once: true });
     window.print();
+  };
+
+  const handleExportPointLoads = () => {
+    const csv = formatSupportReactionsCsv(loads, rig.name);
+    downloadStageFile(rig.name, 'point-loads.csv', new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    onNotify?.('Exported point loads CSV.');
   };
 
   const selectTab = (next: GearTab, moveFocus = false) => {
@@ -397,6 +404,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
                 applyD8Derate={applyD8Derate}
                 onChangeD8Derate={setApplyD8Derate}
                 onChangeRig={onChangeRig}
+                onExportPointLoads={handleExportPointLoads}
                 onNotify={onNotify}
               />
             </div>
@@ -425,6 +433,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
                 titleBlock={titleBlock}
                 onChangeTitleBlock={handleTitleBlockChange}
                 onPrint={handlePrintPaperwork}
+                onExportPointLoads={handleExportPointLoads}
                 onJumpToRigging={() => selectTab('rigging', true)}
                 onNotify={onNotify}
               />}

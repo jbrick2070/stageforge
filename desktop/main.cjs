@@ -39,6 +39,7 @@ const exportsBySuffix = [
   ['.patch.csv', 'Export channel patch', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.equipment.csv', 'Export equipment list', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.rigging-power.csv', 'Export rigging and power report', [{ name: 'CSV table', extensions: ['csv'] }]],
+  ['.point-loads.csv', 'Export support reactions', [{ name: 'CSV table', extensions: ['csv'] }]],
 ];
 
 protocol.registerSchemesAsPrivileged([{

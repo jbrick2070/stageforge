@@ -20,6 +20,7 @@ import {
   type PreflightReport,
 } from '../data/preflight';
 import { PlotPlanPage } from './PlotPlanPage';
+import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 import { RiggingPowerPrintContent } from './RiggingPowerPrintSheet';
 
 export type PaperworkViewId = 'plot' | PaperworkSheetId | 'commissioning';
@@ -369,7 +370,9 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
             power={paperwork.power}
             generatedDate={generatedDate}
             sheetLabel={isBook ? `Sheet 5 of ${totalBookSheets}` : undefined}
-          />
+          >
+            <RigCenterOfGravitySummary loads={paperwork.loads} print />
+          </RiggingPowerPrintContent>
         </div>
       )}
 

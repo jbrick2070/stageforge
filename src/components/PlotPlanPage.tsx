@@ -453,6 +453,57 @@ export const PlotPlanPage: React.FC<PlotPlanPageProps> = ({ plan }) => {
         </g>
       </g>
 
+      {/* CoG targets are drawn at the projected world position. Labels use page millimetres. */}
+      <g className="plot-center-of-gravity">
+        {plan.centerOfGravityMarkers.map((marker) => {
+          const { scope, podId, x, z, pageX, pageY, coverage, caption } = marker;
+          const color =
+            coverage === 'incomplete'
+              ? '#b91c1c'
+              : coverage === 'estimated'
+                ? '#854d0e'
+                : scope === 'rig'
+                  ? '#075985'
+                  : '#6b21a8';
+          const radius = scope === 'rig' ? 2.1 : 1.15;
+          const reach = radius + 0.65;
+          const target = `M ${-reach} 0 H ${reach} M 0 ${-reach} V ${reach}`;
+          return (
+            <g
+              key={scope === 'rig' ? scope : `pod-${podId}`}
+              data-cog-scope={scope}
+              data-cog-pod-id={podId}
+              data-cog-x={x}
+              data-cog-z={z}
+              data-cog-coverage={coverage}
+            >
+              <title>{marker.label}</title>
+              <g transform={`translate(${pageX} ${pageY})`} fill="none">
+                <circle r={radius} stroke="#ffffff" strokeWidth={0.7} />
+                <path d={target} stroke="#ffffff" strokeWidth={0.65} />
+                <circle r={radius} stroke={color} strokeWidth={0.32} />
+                <path d={target} stroke={color} strokeWidth={0.26} />
+              </g>
+              {caption && (
+                <text
+                  x={caption.x}
+                  y={caption.y}
+                  fontSize={caption.fontSize}
+                  fontWeight={700}
+                  textAnchor={caption.anchor}
+                  fill={color}
+                  stroke="#ffffff"
+                  strokeWidth={0.55}
+                  paintOrder="stroke"
+                >
+                  {caption.text}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </g>
+
       {/* Bottom band: architectural scale bar, DOWNSTAGE / AUDIENCE marker & notices */}
       <g className="plot-bottom-band">
         {/* True-scale bar */}

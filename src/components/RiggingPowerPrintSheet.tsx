@@ -4,6 +4,7 @@ import type { RigConfig } from '../types/show';
 import type { PowerReport } from '../data/powerReport';
 import { RIG_KG_TO_LBS } from '../data/rigCatalog';
 import { RIGGING_DISCLAIMER, statusLabelText, type RigLoadsReport } from '../data/rigLoads';
+import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 
 interface RiggingPowerPrintSheetProps {
   rig: RigConfig;
@@ -14,6 +15,7 @@ interface RiggingPowerPrintSheetProps {
 export interface RiggingPowerPrintContentProps extends RiggingPowerPrintSheetProps {
   generatedDate: string;
   sheetLabel?: string;
+  children?: React.ReactNode;
 }
 
 /** Reusable printable body for the Rigging & Power report (shared with PaperworkPrintSheet). */
@@ -23,6 +25,7 @@ export const RiggingPowerPrintContent: React.FC<RiggingPowerPrintContentProps> =
   power,
   generatedDate,
   sheetLabel,
+  children,
 }) => {
   const activeFeederA = power.totals.configuredFeederA ?? power.totals.recommendedFeederA;
 
@@ -69,6 +72,8 @@ export const RiggingPowerPrintContent: React.FC<RiggingPowerPrintContentProps> =
           </span>
         </div>
       </div>
+
+      {children}
 
       <table>
         <caption>Overhead Truss &amp; Hoist Point Loads</caption>
@@ -278,7 +283,9 @@ export const RiggingPowerPrintSheet: React.FC<RiggingPowerPrintSheetProps> = ({
 
   return createPortal(
     <section className="print-sheet" aria-label="Printable rigging and power report">
-      <RiggingPowerPrintContent rig={rig} loads={loads} power={power} generatedDate={generatedDate} />
+      <RiggingPowerPrintContent rig={rig} loads={loads} power={power} generatedDate={generatedDate}>
+        <RigCenterOfGravitySummary loads={loads} print />
+      </RiggingPowerPrintContent>
     </section>,
     document.body,
   );

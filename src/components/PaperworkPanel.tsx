@@ -30,6 +30,7 @@ import {
 } from '../data/preflight';
 import type { PaperworkPrintMode, PaperworkViewId } from './PaperworkPrintSheet';
 import { PlotPlanPage } from './PlotPlanPage';
+import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 
 interface PaperworkPanelProps {
   rig: RigConfig;
@@ -44,6 +45,7 @@ interface PaperworkPanelProps {
   titleBlock: PlotTitleBlockState;
   onChangeTitleBlock: (next: PlotTitleBlockState) => void;
   onPrint: (mode: PaperworkPrintMode) => void;
+  onExportPointLoads: () => void;
   onJumpToRigging?: () => void;
   onNotify?: (message: string) => void;
 }
@@ -136,6 +138,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
   titleBlock,
   onChangeTitleBlock,
   onPrint,
+  onExportPointLoads,
   onJumpToRigging,
   onNotify,
 }) => {
@@ -681,6 +684,8 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                 </button>
               )}
             </div>
+
+            <RigCenterOfGravitySummary loads={paperwork.loads} onExport={onExportPointLoads} />
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-xl bg-white/5 border border-white/10 p-2.5">
