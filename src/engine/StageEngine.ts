@@ -1,3 +1,4 @@
+import { buildStageOverlay, NO_STAGE_OVERLAY, type StageOverlay } from '../data/stageOverlay';
 import { EMPTY_LAYER_VIEW, organizationView, trussOrganizationKey, type LayerView } from '../data/stageOrganization';
 import { exportRoleOf, requiresExportRole, withExportRole } from './exportRole';
 import { LED_MODE_INDEX } from './ledModes';
@@ -482,6 +483,10 @@ export class StageEngine {
   private layerView: LayerView = EMPTY_LAYER_VIEW;
   private layerAccess = organizationView();
   private organizationRoots = new Map<THREE.Object3D, string>();
+  private displayOverlay = NO_STAGE_OVERLAY;
+  private displayMarkers?: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  private displayMarkerColors?: Record<string, string>;
+
   private platformDeck?: THREE.Group;
   private filteredDeckKey = '';
   private particleEmitters: { type: 'smoke' | 'co2'; position: THREE.Vector3; key: string }[] = [];
@@ -3676,12 +3681,58 @@ export class StageEngine {
     return resolved;
   }
 
+  public setDisplayOverlay(overlay: StageOverlay) {
+    this.displayOverlay = overlay;
+    this.refreshDisplayMarkers();
+  }
+
+  private clearDisplayMarkers() {
+    if (!this.displayMarkers) return;
+    this.displayMarkers.removeFromParent();
+    this.displayMarkers.geometry.dispose();
+    this.displayMarkers.material.dispose();
+    this.displayMarkers = undefined;
+    this.displayMarkerColors = undefined;
+  }
+
+  private refreshDisplayMarkers() {
+    this.clearDisplayMarkers();
+    if (!this.displayOverlay || this.displayOverlay.mode === 'off' || !this.lastRebuildSource) return;
+    const { markers } = buildStageOverlay(this.lastRebuildSource, this.lastRebuildStage, this.layerView, this.displayOverlay);
+    if (!markers.length) return;
+    const geometry = new THREE.BufferGeometry();
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const color = new THREE.Color();
+    for (const { position, color: tint } of markers) {
+      positions.push(position.x, position.y + 0.22, position.z);
+      color.set(tint);
+      colors.push(color.r, color.g, color.b);
+    }
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const material = new THREE.PointsMaterial({
+      size: 9, sizeAttenuation: false, vertexColors: true, toneMapped: false, depthTest: false, depthWrite: false,
+    });
+    this.displayMarkers = withExportRole(new THREE.Points(geometry, material), 'preview');
+    this.displayMarkers.matrixAutoUpdate = false;
+    this.displayMarkers.renderOrder = 1000;
+    this.displayMarkers.name = 'Stage display color markers';
+    this.scene.add(this.displayMarkers);
+    this.displayMarkerColors = Object.fromEntries(markers.map(marker => [marker.object, marker.color]));
+  }
+
+  public displayColorsForTest() {
+    return this.displayMarkerColors ?? {};
+  }
+
   public setLayerView(view: LayerView) {
     this.layerView = view;
     this.applyOrganizationView();
   }
 
   private applyOrganizationView(rebuilding = false) {
+    this.refreshDisplayMarkers();
     const organization = this.lastRebuildStage?.organization;
     if (!organization && !this.layerAccess?.members.size && !this.layerAccess?.hidden.size && !this.layerAccess?.locked.size) {
       if (rebuilding && this.currentRig) this.applyParticleEmitters(this.currentRig);
@@ -6533,6 +6584,7 @@ export class StageEngine {
   }
 
   public dispose() {
+    this.clearDisplayMarkers();
     if (this.disposed) return;
     this.disposed = true;
     this.clearPreviewSpotlight();

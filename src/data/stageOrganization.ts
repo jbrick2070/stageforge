@@ -1,8 +1,8 @@
 import { placeFixtures, type FixturePlacement } from './fixturePlacement';
-import { getPlatforms } from './stageDesign';
-import { isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from './studioGeometry';
+import { getPlatforms, stageSurfaceHeight } from './stageDesign';
+import { defaultSpeakerHangs, isCustomMainWall, resolveStudioGeometry, resolveWallFrame, type LayoutObjectLocation } from './studioGeometry';
 import type { NativeStage } from './showFile';
-import type { RigConfig } from '../types/show';
+import type { PlanPoint, RigConfig } from '../types/show';
 
 export const MAX_ORGANIZATION_DEFINITIONS = 128;
 export const MAX_ORGANIZATION_MEMBERS = 4096;
@@ -12,11 +12,31 @@ export const ORGANIZATION_NAME = /^[^\u0000-\u001f\u007f-\u009f\ufffe\uffff]+(?!
 
 export interface StageLayer { id: string; name: string; parentId?: string }
 export interface StageClass { id: string; name: string }
+export type CustomFieldValue = string | number | boolean;
+const CUSTOM_FIELD_KEY = /^(?!(?:constructor|prototype)(?![\s\S]))[A-Za-z][A-Za-z0-9_.-]{0,31}(?![\s\S])/;
+
+export function checkCustomFields(fields: unknown): asserts fields is Record<string, CustomFieldValue> {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields) ||
+      (Object.getPrototypeOf(fields) !== Object.prototype && Object.getPrototypeOf(fields) !== null)) {
+    throw new Error('Custom fields must be a record.');
+  }
+  const entries = Object.entries(fields);
+  if (entries.length > 16) throw new Error('An object can have at most 16 custom fields.');
+  for (const [key, value] of entries) {
+    if (!CUSTOM_FIELD_KEY.test(key)) throw new Error('Use a custom field key of up to 32 letters, digits, periods, underscores or hyphens, starting with a letter.');
+    if (typeof value === 'boolean') continue;
+    if (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1e9) continue;
+    if (typeof value === 'string' && [...value].length <= 256 &&
+        (value === '' || ORGANIZATION_NAME.test(value)) && !/[\uD800-\uDFFF]/u.test(value)) continue;
+    throw new Error('Custom field values must be text of up to 256 characters, booleans, or finite numbers between −1 billion and 1 billion.');
+  }
+}
+
 export interface StageMembership {
   object: string;
   layerId?: string;
   classIds?: string[];
-  fields?: Record<string, string | number | boolean>;
+  fields?: Record<string, CustomFieldValue>;
 }
 export interface StageOrganization {
   layers: StageLayer[];
@@ -83,25 +103,44 @@ export interface OrganizationObject {
   key: string;
   label: string;
   data: unknown;
+  position: PlanPoint & { y: number };
   fixture?: FixturePlacement;
+  legacyLayout?: LayoutObjectLocation;
 }
 
-export function organizationObjects(source: RigConfig, stage?: NativeStage): OrganizationObject[] {
+export function organizationObjects(
+  source: RigConfig, stage?: NativeStage, includeLegacyLayout?: 'authored' | 'all',
+): OrganizationObject[] {
   const { rig, hangs, props } = resolveStudioGeometry(source, stage?.layout);
   const walls = stage?.walls ?? [];
   const main = walls.find(wall => wall.id === 'main-led') ?? { id: 'main-led' };
   const screens = [ ...(rig.ledWall.enabled || isCustomMainWall(main) ? [main] : []), ...walls.filter(wall => wall.id !== 'main-led') ];
   return [
-    ...getPlatforms(rig).map(deck => ({ key: 'deck:' + deck.id, label: deck.name, data: deck })),
+    ...getPlatforms(rig).map(deck => ({ key: 'deck:' + deck.id, label: deck.name, data: deck, position: { x: deck.x, y: deck.height, z: deck.z } })),
     ...rig.trussPods.map(pod => {
       const { fixtures, ...structure } = pod;
-      return { key: trussOrganizationKey(pod.id, stage?.layout, source), label: pod.name, data: structure };
+      const legacyOrdinal = !source.trussPods.includes(pod) && /^layout-truss-(\d+)-*$/.exec(pod.id);
+      return {
+        key: trussOrganizationKey(pod.id, stage?.layout, source), label: pod.name, data: structure,
+        position: { x: pod.x, y: pod.baseY, z: pod.z },
+        ...(legacyOrdinal ? { legacyLayout: { kind: 'trusses' as const, index: Number(legacyOrdinal[1]) - 1 } } : {}),
+      };
     }),
-    ...(rig.props ?? []).map(prop => ({ key: 'scenery:' + prop.id, label: prop.id, data: prop })),
-    ...props.flatMap((prop, index) => prop.id ? [{ key: 'prop:' + prop.id, label: `Layout prop ${index + 1}`, data: prop }] : []),
-    ...(hangs ?? []).flatMap((hang, index) => hang.id ? [{ key: 'hang:' + hang.id, label: `Speaker hang ${index + 1}`, data: hang }] : []),
+    ...(rig.props ?? []).map(prop => ({ key: 'scenery:' + prop.id, label: prop.id, data: prop, position: { x: prop.x, z: prop.z, y: stageSurfaceHeight(rig, prop.x, prop.z) } })),
+    ...props.flatMap((prop, index) => prop.id || includeLegacyLayout ? [{
+      key: prop.id ? 'prop:' + prop.id : 'legacy-prop:' + index,
+      label: `Layout prop ${index + 1}`, data: prop,
+      ...(!prop.id ? { legacyLayout: { kind: 'props' as const, index } } : {}),
+      position: { x: prop.x, z: prop.z, y: stageSurfaceHeight(rig, prop.x, prop.z) + prop.height },
+    }] : []),
+    ...(hangs ?? (includeLegacyLayout === 'all' ? defaultSpeakerHangs(rig) : [])).flatMap((hang, index) => hang.id || includeLegacyLayout ? [{
+      key: hang.id ? 'hang:' + hang.id : 'legacy-hang:' + index,
+      label: `Speaker hang ${index + 1}`, data: hang, position: hang,
+      ...(!hang.id && hangs ? { legacyLayout: { kind: 'hangs' as const, index } } : {}),
+    }] : []),
     ...screens.map(wall => ({
       key: 'wall:' + wall.id, label: wall.label ?? (wall.id === 'main-led' ? 'Main LED wall' : wall.id),
+      position: resolveWallFrame(rig, wall),
       data: { frame: resolveWallFrame(rig, wall), ledWall: wall.id === 'main-led' ? rig.ledWall : undefined },
     })),
     ...placeFixtures(rig).map(fixture => {
@@ -110,7 +149,7 @@ export function organizationObjects(source: RigConfig, stage?: NativeStage): Org
       return {
         key: 'fixture:' + fixture.unitId, label: label ?? `${fixture.podId ?? 'Floor'} · ${group.modelName} #${fixture.index + 1}`,
         data: { group, position, yaw, address, universe, footprint, fixtureId, label, focusMarkId, patched },
-        fixture,
+        position, fixture,
       };
     }),
   ];
@@ -140,11 +179,12 @@ export function checkOrganization(organization: StageOrganization, rig: RigConfi
   }
   if (classes.some(entry => !entry.name.trim())) fail('contains a blank class name');
   const seen = new Set<string>();
-  for (const { object, layerId, classIds: tags = [] } of members) {
+  for (const { object, layerId, classIds: tags = [], fields } of members) {
     if (!objects.has(object) || seen.has(object)) fail('contains a missing or repeated object');
     if ((layerId && !layerIds.has(layerId)) || tags.some(tag => !classIds.has(tag)) || new Set(tags).size !== tags.length) {
       fail('contains a missing or repeated layer or class reference');
     }
+    if (fields !== undefined) checkCustomFields(fields);
     seen.add(object);
   }
   if (new TextEncoder().encode(JSON.stringify(organization)).length > MAX_ORGANIZATION_BYTES) fail('exceeds the 512 KiB limit');
@@ -165,10 +205,20 @@ export function protectedOrganizationObjectChanged(
   if (!locked.size && !hidden.size) return false;
   const after = new Map(organizationObjects(afterRig, afterStage).map(object => [object.key, object.data]));
   const afterMembers = new Map(afterStage?.organization?.members.map(member => [member.object, member]));
+  const beforeParents = new Map(beforeStage?.organization?.layers.map(layer => [layer.id, layer.parentId]));
+  const afterParents = new Map(afterStage?.organization?.layers.map(layer => [layer.id, layer.parentId]));
+  const ancestryChanged = (layerId?: string) => {
+    for (let depth = 0; layerId && depth < beforeParents.size; depth++) {
+      if (!afterParents.has(layerId) || beforeParents.get(layerId) !== afterParents.get(layerId)) return true;
+      layerId = beforeParents.get(layerId);
+    }
+    return false;
+  };
   return organizationObjects(beforeRig, beforeStage).some(({ key, data }) =>
     (hidden.has(key) || locked.has(key)) &&
     (JSON.stringify(data) !== JSON.stringify(after.get(key)) ||
-     JSON.stringify(members.get(key)) !== JSON.stringify(afterMembers.get(key))));
+     JSON.stringify(members.get(key)) !== JSON.stringify(afterMembers.get(key)) ||
+     ancestryChanged(members.get(key)?.layerId)));
 }
 
 export function exchangeOrganizationName(prefix: string, entry: StageClass) {
@@ -178,4 +228,17 @@ export function exchangeOrganizationName(prefix: string, entry: StageClass) {
 
 export function orderedOrganizationEntries<T extends StageClass>(entries: readonly T[]): T[] {
   return [...entries].sort((a, b) => a.id < b.id ? -1 : a.id === b.id ? 0 : 1);
+}
+
+/** An explicit snapshot of the objects omitted by local visibility. Omission means full export. */
+export type StageExportScope = { hidden: ReadonlySet<string> };
+
+export function stageExportScope(organization: StageOrganization | undefined, view: LayerView): StageExportScope {
+  return { hidden: organizationView(organization, view).hidden };
+}
+
+export function stageScopeLabel(scope?: StageExportScope) {
+  if (!scope) return 'Full show';
+  const count = scope.hidden.size;
+  return `Visible objects only (local layer and class visibility, ${count} hidden ${count === 1 ? 'object' : 'objects'} omitted)`;
 }

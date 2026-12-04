@@ -849,7 +849,7 @@ test('Sprint 24 (Codex SF-M1): live TOCTOU pre-flight staleness and runtime haza
   const verifiedOpen = openViewerFn.indexOf('await openVerifiedViewerPayload(source, request, sessionEpochRef.current)');
   assert.ok(apcFence > 0 && verifiedOpen > apcFence, 'Viewer entry fences APC before awaiting the verified opener');
   const verifiedViewerFn = appSrc.slice(viewerHelperStart, openViewerFnStart);
-  const viewerVerifyIdx = verifiedViewerFn.indexOf('await parseViewerSource(source)');
+  const viewerVerifyIdx = verifiedViewerFn.indexOf('await Promise.all([parseViewerSource(source), PitchViewer.preload()])');
   const viewerStopIdx = verifiedViewerFn.indexOf("stopLiveOutputBeforeStructuralChange('Entered Pitch Viewer");
   const viewerLockIdx = verifiedViewerFn.indexOf('syncDesktopViewerMode(true)');
   const viewerApplyIdx = verifiedViewerFn.indexOf('applyViewerDocument(parsed)');

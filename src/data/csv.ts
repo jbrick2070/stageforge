@@ -1,11 +1,11 @@
 /**
  * RFC 4180 CSV serialization helpers with spreadsheet formula-injection neutralization.
  *
- * Leading characters `=`, `+`, `@`, `-`, `\t`, and `\r` on string cells are prefixed with a
- * single quote so Excel / LibreOffice / Google Sheets treat untrusted text as literal data.
+ * Prefix formula introducers with a single quote, including when whitespace or format
+ * characters precede them. Also neutralize leading tabs and line breaks.
  */
 
-const FORMULA_START = /^[=+@\-\t\r]/;
+const FORMULA_START = /^(?:[\t\r\n]|[\s\p{Cf}]*[=+@-])/u;
 
 export type CsvValue = string | number | null | undefined;
 

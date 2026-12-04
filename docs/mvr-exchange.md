@@ -22,7 +22,13 @@ The generic GDTF profiles follow the channel order StageForge's simulated desk w
 
 StageForge exports durable fixture and native layout UUIDs directly. Objects without a durable ID use an imported UUID retained in `interchange` or a UUID derived from their StageForge key. Authored layout trusses, hangs and props carry their IDs in native MVR payload v5, independent of object order. See the [show format](show-format.md) for the matching Show JSON versions.
 
-The scene validates against the official MVR 1.6 and GDTF 1.2 XSDs.
+StageForge uses the MVR 1.6 scene format and GDTF 1.2 fixture profiles.
+
+### Export scope
+
+**Full show**, the default, includes locally hidden objects. Authored layers have deterministic MVR Layer UUIDs and exchange names that carry their durable IDs, so duplicate display names remain distinct. MVR layers are flat. StageForge keeps world matrices and reports flattened parents and secondary classes in the export notes. The standard scene carries the first class. Native StageForge payload v6 carries the original layer hierarchy, all classes and custom fields for lossless reopen.
+
+**Visible objects only** omits objects hidden by a layer, ancestor layer or class. It preserves world transforms, visible fixture addresses and the layer UUID mapping. The scope and omitted object count appear in an XML comment in `GeneralSceneDescription.xml` and in the export notes. The filtered archive contains a standard exchange scene and its referenced resources. Reopening it uses the generic importer. Use Full show or Show JSON for a lossless StageForge round trip.
 
 ## Coordinates
 

@@ -59,9 +59,10 @@ import {
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, readSavedDesign, SAVED_DESIGN_KEY, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
+import { NO_STAGE_OVERLAY, type StageOverlay } from './data/stageOverlay';
 import { LayerViewportMenu } from './components/StageLayers';
 import {
-  changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
+  changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView, stageExportScope,
   type LayerViewAction,
 } from './data/stageOrganization';
 import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
@@ -74,7 +75,7 @@ import type { IldaRenderMode } from './engine/ildaRenderer';
 import type { MusicRef, ScreenRef, TimelineEvent } from './data/showFile';
 import type { BundleAsset } from './data/showBundle';
 import { laserReferenceTransition, remapLaserReferences, restoreLaserReferences } from './data/laserProjectors';
-import { identifyStageLayout, isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
+import { identifyStageLayout, isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, withIdentifiedStageLayout, type SecondaryScreenEvent } from './data/studioGeometry';
 import type { FileAction, ShowExample } from './components/ShowFiles';
 import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
@@ -630,9 +631,9 @@ export const App: React.FC = () => {
   const interchangeRef = useRef<ShowInterchange | undefined>(undefined);
   const mvrResourcesRef = useRef<ReadonlyMap<string, Uint8Array> | undefined>(undefined);
   const exportedLayouts = useRef(new WeakMap<NonNullable<NativeStage['layout']>, NonNullable<NativeStage['layout']>>());
-  const stageWithExportedIds = (stage?: NativeStage) => {
+  const stageWithExportedIds = (stage?: NativeStage, sourceRig = rigRef.current) => {
     const layout = stage?.layout && exportedLayouts.current.get(stage.layout);
-    return stage && layout && layout !== stage.layout ? { ...stage, layout } : stage;
+    return stage && layout && layout !== stage.layout ? withIdentifiedStageLayout(stage, sourceRig, layout) : stage;
   };
   const [documentHistory] = useState(() => new DocumentHistory<AuthoredDocument>());
   const [, refreshHistoryControls] = useState(0);
@@ -643,6 +644,15 @@ export const App: React.FC = () => {
   }));
   const [historyMedia] = useState(() => new HistoryAssets<File>(file => file.size));
   const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
+  const [deskOverlay, setDeskOverlay] = useState(NO_STAGE_OVERLAY);
+  const [viewerOverlay, setViewerOverlay] = useState<StageOverlay>();
+  const displayOverlay = viewerMode ? viewerOverlay ?? deskOverlay : deskOverlay;
+  const setDisplayOverlay = (next: StageOverlay) => {
+    if (viewerModeRef.current) setViewerOverlay(next);
+    else setDeskOverlay(next);
+  };
+  const displayOverlayRef = useRef(displayOverlay);
+  displayOverlayRef.current = displayOverlay;
   const [deskLayerView, setDeskLayerView] = useState(readLayerView);
   const [viewerLayerView, setViewerLayerView] = useState<typeof deskLayerView>();
   const layerView = viewerMode ? viewerLayerView ?? deskLayerView : deskLayerView;
@@ -673,7 +683,7 @@ export const App: React.FC = () => {
     next.ledWall.enabled || isCustomMainWall(stage?.walls.find(wall => wall.id === 'main-led'));
   const installStage = (stage?: NativeStage, nextRig = rigRef.current) => {
     if (!capabilitiesRef.current.edit) return;
-    stage = stageWithExportedIds(stage);
+    stage = stageWithExportedIds(stage, nextRig);
     const prevGeo = JSON.stringify({ walls: nativeStage.current?.walls ?? null, layout: nativeStage.current?.layout ?? null });
     const nextGeo = JSON.stringify({ walls: stage?.walls ?? null, layout: stage?.layout ?? null });
     if (prevGeo !== nextGeo) {
@@ -2576,6 +2586,7 @@ export const App: React.FC = () => {
     if (isWebXrPageInterlocked()) engine.setWebXrPhysicalOutputInterlock(true);
     // Apply initial safety & overlay bindings immediately after engine construction (effects above run before mount).
     engine.setLayerView(currentLayerView.current);
+    engine.setDisplayOverlay(displayOverlayRef.current);
     engine.setInhibitedLasers(effectiveInhibitedLasersRef.current);
     engine.setMeasureOverlay(measureOptionsRef.current);
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
@@ -2603,6 +2614,7 @@ export const App: React.FC = () => {
       preflightEvaluationCount: () => preflightEvaluationCount.current,
       audioModulation: () => engine.getAudioModulationSnapshot(),
       fixtureParams: (group?: AudioTargetGroup) => engine.getFixtureParams(group),
+      displayColors: () => engine.displayColorsForTest(),
       dmxSnapshot: () => ({ u1: Array.from(engine.dmxUniverse1), u2: Array.from(engine.dmxUniverse2) }),
       patchOccupancy: (context: 'authored' | 'resolved' = 'authored') => ({
         context,
@@ -2804,6 +2816,7 @@ export const App: React.FC = () => {
     wallClock.refresh();
   }, [rig, studioStage, studioCrowd, wallClock.refresh]);
   useEffect(() => { engineRef.current?.setLayerView(layerView); }, [layerView]);
+  useEffect(() => { engineRef.current?.setDisplayOverlay(displayOverlay); }, [displayOverlay]);
   useEffect(() => { wallClock.refresh(); }, [linkedVersion, wallClock.refresh]);
 
   // Global keyboard live show hotkeys (when not typing in a text box)
@@ -4020,10 +4033,8 @@ export const App: React.FC = () => {
   };
 
   const openVerifiedViewerPayload = async (source: File | string | Uint8Array, request: number, startEpoch: number) => {
-    // Parse and verify purely in memory before entering viewer mode or touching the desk.
-    const parsed = await parseViewerSource(source);
-    // Have the viewer controls ready when the editor unmounts.
-    await PitchViewer.preload();
+    // Load the viewer controls while reading and verifying the file. Both must finish before the desk changes.
+    const [parsed] = await Promise.all([parseViewerSource(source), PitchViewer.preload()]);
     if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current) return;
 
     if (!viewerModeRef.current) {
@@ -4137,6 +4148,7 @@ export const App: React.FC = () => {
     viewerModeRef.current = false;
     capabilitiesRef.current = EDITOR_CAPABILITIES;
     setViewerLayerView(undefined);
+    setViewerOverlay(undefined);
     setViewerMode(false);
 
     const snap = deskSnapshotRef.current;
@@ -4444,8 +4456,11 @@ export const App: React.FC = () => {
       finishApcDocumentRequest(request);
     }
   };
-  const saveDocument = async (action: FileAction) => {
+  const saveDocument = async (action: FileAction, filtered = false) => {
     if (!capabilitiesRef.current.save) return;
+    const sourceStage = nativeStage.current;
+    const exportView = currentLayerView.current;
+    const exportIsCurrent = () => rigRef.current === rig && nativeStage.current === sourceStage && capabilitiesRef.current.save;
     if (action === 'rig') return downloadRig(rig);
     if (action === 'show' || action === 'bundle') {
       const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
@@ -4462,23 +4477,41 @@ export const App: React.FC = () => {
       downloadStageFile(rig.name, 'glb', await engineRef.current.exportCurrentStageGlb());
     } else if (action === 'mvr') {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
-      if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
+      if (!exportIsCurrent()) return;
       const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
-      const stage = identifyStageLayout(stageWithExportedIds(nativeStage.current), rig, prev?.mvr?.uuids);
-      const exported = exportMvrDocument(rig, stage, version, prev, mvrResourcesRef.current);
-      // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
-      const nextInterchange = prev?.mvr?.passthrough
-        ? { mvr: { ...exported.interchange.mvr, passthrough: prev.mvr.passthrough } }
-        : exported.interchange;
-      // Reuse exported IDs on later saves without replacing the live, pre-flighted layout.
-      const liveLayout = nativeStage.current?.layout;
-      if (liveLayout && stage?.layout) exportedLayouts.current.set(liveLayout, stage.layout);
-      interchangeRef.current = nextInterchange;
+      const stage = identifyStageLayout(stageWithExportedIds(sourceStage), rig, prev?.mvr?.uuids);
+      const mvrScope = filtered ? stageExportScope(stage?.organization, exportView) : undefined;
+      const exported = exportMvrDocument(rig, stage, version, prev, mvrResourcesRef.current, mvrScope);
+      if (!filtered) {
+        // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
+        const nextInterchange = prev?.mvr?.passthrough
+          ? { mvr: { ...exported.interchange.mvr, passthrough: prev.mvr.passthrough } }
+          : exported.interchange;
+        // Reuse exported IDs on later saves without replacing the live, pre-flighted layout.
+        const liveLayout = nativeStage.current?.layout;
+        if (liveLayout && stage?.layout) exportedLayouts.current.set(liveLayout, stage.layout);
+        interchangeRef.current = nextInterchange;
+      }
       downloadStageFile(rig.name, 'mvr', new Blob([exported.bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
       if (exported.notes.length) showToast(`Exported MVR · ${exported.notes.join(' ')}`);
-    } else if (action === 'dxf') {
-      const { exportStageDxf } = await import('./data/stageDxf');
-      downloadStageFile(rig.name, 'dxf', new Blob([exportStageDxf(rig, studioStage)], { type: 'application/dxf' }));
+    } else if (action === 'dxf' || action === 'svg' || action === 'fieldsCsv') {
+      if (action === 'dxf') {
+        const { exportStageDxf } = await import('./data/stageDxf');
+        if (!exportIsCurrent()) return;
+        const stage = stageWithExportedIds(sourceStage, rig);
+        const scope = filtered ? stageExportScope(stage?.organization, exportView) : undefined;
+        downloadStageFile(rig.name, 'dxf', new Blob([exportStageDxf(rig, stage, scope)], { type: 'application/dxf' }));
+      } else {
+        const { exportStageSvg, exportStageFieldsCsv } = await import('./data/stageDrawing');
+        if (!exportIsCurrent()) return;
+        const stage = stageWithExportedIds(sourceStage, rig);
+        const scope = filtered ? stageExportScope(stage?.organization, exportView) : undefined;
+        if (action === 'svg') {
+          downloadStageFile(rig.name, 'svg', new Blob([exportStageSvg(rig, stage, scope)], { type: 'image/svg+xml' }));
+        } else {
+          downloadStageFile(rig.name, 'fields.csv', new Blob([exportStageFieldsCsv(rig, stage, scope)], { type: 'text/csv;charset=utf-8' }));
+        }
+      }
     } else if (action === 'inventoryCsv') {
       const { equipmentInventoryCsv } = await import('./data/equipmentInventory');
       downloadStageFile(rig.name, 'equipment.csv', new Blob([equipmentInventoryCsv(rig, studioStage, shopStock)], { type: 'text/csv;charset=utf-8' }));
@@ -5867,7 +5900,7 @@ export const App: React.FC = () => {
           activeCueId={activeCueId}
           follow={follow}
           stage={studioStage}
-          layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} readOnly />}
+          layerMenu={<LayerViewportMenu rig={rig} stage={studioStage} overlay={displayOverlay} onOverlay={setDisplayOverlay} view={layerView} onView={setLocalLayerView} readOnly />}
           mainScreen={media.screen}
           missingMedia={missing}
           take={{
@@ -5954,7 +5987,7 @@ export const App: React.FC = () => {
         onStartDemo={startDemo}
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
-        layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} />}
+        layerMenu={<LayerViewportMenu rig={rig} stage={studioStage} overlay={displayOverlay} onOverlay={setDisplayOverlay} view={layerView} onView={setLocalLayerView} />}
         onDesignStage={() => setDesignerRig(rig)}
         onShowFiles={() => { setShowFilesFocusAction(undefined); setFilesOpen(true); }}
         onUploadAudio={handleUploadAudio}
@@ -6371,7 +6404,7 @@ export const App: React.FC = () => {
       {/* Real-World Production Cost & Crew Labor Estimator Modal */}
       {designerRig && (
         <ErrorBoundary label="Stage Designer" onReset={closeDesigner} {...recoveryExports}>
-          <StageDesigner layerView={layerView} onLayerView={setLocalLayerView} rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
+          <StageDesigner overlay={displayOverlay} onOverlay={setDisplayOverlay} layerView={layerView} onLayerView={setLocalLayerView} rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
             legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing) => {
             if (!capabilitiesRef.current.edit) return;
