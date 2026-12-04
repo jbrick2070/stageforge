@@ -109,7 +109,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               <span className="ldi-vegas-sign">✦ WELCOME TO FABULOUS LDI LAS VEGAS ✦</span>
               <span className="ldi-live-chip">
                 <span className="ldi-live-dot" aria-hidden="true" />
-                LIVE VIBE-CODING FLEET
+                LIVE CONTINUOUS DELIVERY
               </span>
             </div>
             <button
@@ -126,14 +126,14 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
           {/* Center Big-Screen Virtual Sprint Board */}
           <div className="ldi-bigscreen-frame">
             <header className="ldi-marquee-head">
-              <p className="ldi-kicker">LDI VIBE-CODING CONTEST · VIRTUAL SPRINT BOARD</p>
+              <p className="ldi-kicker">LDI LAS VEGAS · LIVE ENGINEERING SPRINT BOARD</p>
               <h2 id="ldi-splash-title">
                 STAGEFORGE <span>3D</span>
               </h2>
               <p className="ldi-manifesto">
-                The new era of open-source, vibe-coded stage design — built for touring pros,
-                curious amateurs, and anyone stuck in a boring day job <em>(hey, we all need healthcare!)</em> who
-                shouldn&rsquo;t have to drop $50k on gear just to light an arena.
+                Production-grade open-source 3D lighting, rigging, and real-time spatial simulation —
+                engineered with verified safety interlocks, deterministic load solvers, and standards-based
+                MVR, GDTF, and DMX interoperability for touring teams, educators, and independent designers.
               </p>
             </header>
 
@@ -177,7 +177,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
                 UI: <strong>{res.width}×{res.height}</strong> ({res.renderWidth}×{res.renderHeight} @ {formatDprLabel(res.dpr)})
               </span>
               <span aria-hidden="true">·</span>
-              <span>Fleet: <strong>RTX 5080 + RTX 4060 + Mac mini</strong> · MIT Open Source</span>
+              <span>Automated Multi-Platform QA · <strong>MIT Open Source</strong></span>
             </div>
           </div>
 

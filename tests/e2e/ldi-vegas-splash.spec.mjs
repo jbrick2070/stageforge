@@ -10,7 +10,8 @@ test('First visitor launch displays the Las Vegas LDI Vibe-Coding Virtual Sprint
   const splash = page.getByRole('dialog', { name: 'STAGEFORGE 3D', exact: true });
   await expect(splash).toBeVisible({ timeout: 15_000 });
   await expect(splash).toContainText('WELCOME TO FABULOUS LDI LAS VEGAS');
-  await expect(splash).toContainText('LDI VIBE-CODING CONTEST · VIRTUAL SPRINT BOARD');
+  await expect(splash).toContainText('LDI LAS VEGAS · LIVE ENGINEERING SPRINT BOARD');
+  await expect(splash).not.toContainText(/boring|day job|healthcare/i);
   await expect(splash).toContainText('512-Slot Graphical DMX Patch Editor');
   await expect(splash).toContainText('Durable Layers, Classes');
 
