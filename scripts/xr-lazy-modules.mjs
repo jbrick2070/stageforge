@@ -23,4 +23,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)verifiedFixtureCatalog-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'opticalScenerySystem',
+    facadeSuffix: '/src/engine/opticalScenerySystem.ts',
+    chunkPattern: /(?:^|\/)opticalScenerySystem-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

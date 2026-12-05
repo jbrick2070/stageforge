@@ -83,6 +83,7 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
   varying vec3 vRadial;
   varying vec3 vAxis;
   varying vec4 vCrossAndAzimuth;
+  varying vec3 vBeamLens;
 #if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
   flat varying vec3 vGoboBasisX;
   flat varying vec3 vGoboBasisY;
@@ -109,6 +110,7 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
     vRadial = normalize(mat3(m) * vec3(normal.x, 0.0, normal.z));
     vAxis = normalize(mat3(m) * vec3(0.0, sign(position.y), 0.0));
     vec3 lens = (m * vec4(0.0, sign(position.y) * uLensOffset, 0.0, 1.0)).xyz;
+    vBeamLens = lens;
     vec3 across = cross(vAxis, cameraPosition - lens);
     across /= max(length(across), 0.0001);
     vec3 colX = normalize(m[0].xyz);
@@ -155,11 +157,17 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   uniform vec4 uStageDeckBounds;
   uniform float uStageDeckY;
   uniform vec4 uBackWallPlane;
+  // Optional scene-global finite scrim plane blocker (uScrimNormalT.w == 0 disables attenuation).
+  uniform vec3 uScrimCenter;
+  uniform vec4 uScrimNormalT;  // xyz = unit normal, w = transmission T in (0, 1] when active else 0
+  uniform vec4 uScrimRightHW;  // xyz = unit right axis, w = halfWidth
+  uniform vec4 uScrimUpHH;     // xyz = unit up axis, w = halfHeight
   varying vec2 vUv;
   varying vec3 vWorld;
   varying vec3 vRadial;
   varying vec3 vAxis;
   varying vec4 vCrossAndAzimuth;
+  varying vec3 vBeamLens;
 #if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
   flat varying vec3 vGoboBasisX;
   flat varying vec3 vGoboBasisY;
@@ -259,7 +267,23 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     float deckFade = mix(1.0, smoothstep(-0.04, 0.24, vWorld.y - uStageDeckY), inDeck);
     float wallDist = dot(vWorld, uBackWallPlane.xyz) + uBackWallPlane.w;
     float wallFade = smoothstep(-0.05, 0.36, wallDist);
-    float clipFade = floorFade * deckFade * wallFade;
+    float scrimAtten = 1.0;
+    if (uScrimNormalT.w > 0.001) {
+      vec3 segDir = vWorld - vBeamLens;
+      float segDenom = dot(segDir, uScrimNormalT.xyz);
+      if (abs(segDenom) > 1e-5) {
+        float segT = dot(uScrimCenter - vBeamLens, uScrimNormalT.xyz) / segDenom;
+        if (segT > 0.001 && segT < 0.999) {
+          vec3 hitDelta = (vBeamLens + segDir * segT) - uScrimCenter;
+          float hitU = abs(dot(hitDelta, uScrimRightHW.xyz));
+          float hitV = abs(dot(hitDelta, uScrimUpHH.xyz));
+          if (hitU <= uScrimRightHW.w && hitV <= uScrimUpHH.w) {
+            scrimAtten = uScrimNormalT.w;
+          }
+        }
+      }
+    }
+    float clipFade = floorFade * deckFade * wallFade * scrimAtten;
     float density = airDensity(vWorld, uTime, uHaze);
     float body = mix(0.38, 0.20, wash) * density * attenuation * profile * edgeSoft * scatter * clipFade;
     float lens = 0.30 * exp(-35.0 * reach) * profile * (0.06 + uHaze);

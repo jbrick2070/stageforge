@@ -196,6 +196,7 @@ export function XrShowApp() {
       const ambience = isSignalTower(bundle.rig) ? undefined : deriveXrCustomAmbience(bundle.rig, true);
       engine.setXrCustomAmbience(ambience);
       engine.rebuildRig(bundle.rig, bundle.stage);
+      void engine.setDetroitActOpticalScenery(act.id);
       engine.previewRig();
       const { foh, obstacles } = engine.getWebXrViewpointContext();
       viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(bundle.rig, foh, obstacles), bundle.rig, foh);
@@ -379,9 +380,10 @@ export function XrShowApp() {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
           ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
           createScene(renderer, stage, xrSession, referenceSpace) {
-            // Preload lazy optics/catalog chunks at show load (never cue time); zero GPU textures allocated while unused.
+            // Preload lazy optics/catalog/scenery chunks at show load (never cue time); zero GPU textures allocated while unused.
             void engine?.preloadGoboAtlas();
             void engine?.preloadVerifiedFixtureCatalog();
+            void engine?.preloadOpticalScenery();
             scene = new WebXrShowScene(renderer, stage, xrSession, referenceSpace, {
               viewpoints,
               eyeMode,

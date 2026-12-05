@@ -1151,6 +1151,7 @@ export const App: React.FC = () => {
     concertAutoAdvancedRef.current = null;
     concertActIndexRef.current = null;
     setConcertActIndex(null);
+    void engineRef.current?.setOpticalSceneryPreset('none');
   }, []);
   const cancelDemoTrackLoad = useCallback(() => {
     const intent = demoPlayRef.current;
@@ -3120,6 +3121,8 @@ export const App: React.FC = () => {
       setGlareEnabled: (enabled: boolean) => engine.setGlareEnabled(enabled),
       setGoboProjection: (enabled: boolean, slot?: number, focusLod?: number) =>
         engine.setGoboProjection(enabled, slot, focusLod),
+      setOpticalSceneryPreset: (presetId: import('./engine/opticalScenerySystem').OpticalSceneryPresetId) =>
+        engine.setOpticalSceneryPreset(presetId),
       preloadVerifiedFixtureCatalog: () => engine.preloadVerifiedFixtureCatalog(),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
@@ -3554,6 +3557,7 @@ export const App: React.FC = () => {
 
       const bundle = resolveConcertActStage(act);
       applyConcertStageRef.current(bundle);
+      void engineRef.current?.setDetroitActOpticalScenery(act.id);
 
       demoTrackFilesRef.current.set(loaded.file, loaded.map);
       beatGridAbortRef.current?.abort();

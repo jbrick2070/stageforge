@@ -54,6 +54,26 @@ export const volumetricBeamProxy: ShaderProxy = {
           ? src.uniforms.uBackWallPlane.value.clone()
           : new THREE.Vector4(0, 0, 1, 200)),
       },
+      uScrimCenter: {
+        value: (src.uniforms.uScrimCenter?.value instanceof THREE.Vector3
+          ? src.uniforms.uScrimCenter.value.clone()
+          : new THREE.Vector3(0, 0, 0)),
+      },
+      uScrimNormalT: {
+        value: (src.uniforms.uScrimNormalT?.value instanceof THREE.Vector4
+          ? src.uniforms.uScrimNormalT.value.clone()
+          : new THREE.Vector4(0, 0, 1, 0)),
+      },
+      uScrimRightHW: {
+        value: (src.uniforms.uScrimRightHW?.value instanceof THREE.Vector4
+          ? src.uniforms.uScrimRightHW.value.clone()
+          : new THREE.Vector4(1, 0, 0, 0)),
+      },
+      uScrimUpHH: {
+        value: (src.uniforms.uScrimUpHH?.value instanceof THREE.Vector4
+          ? src.uniforms.uScrimUpHH.value.clone()
+          : new THREE.Vector4(0, 1, 0, 0)),
+      },
     };
     if (src.defines?.USE_GOBO_ARRAY) {
       uniforms.uGoboArray = { value: src.uniforms.uGoboArray?.value ?? null };
@@ -138,6 +158,7 @@ export const volumetricBeamProxy: ShaderProxy = {
   ],
   sharedUniforms: [
     'uHaze', 'uTime', 'uFloorY', 'uStageDeckBounds', 'uStageDeckY', 'uBackWallPlane',
+    'uScrimCenter', 'uScrimNormalT', 'uScrimRightHW', 'uScrimUpHH',
     'uGoboArray', 'uGoboAtlas', 'uGoboAverages',
   ],
 };

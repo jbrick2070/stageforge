@@ -188,6 +188,7 @@ import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
 import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import type { GoboTextureHandle } from './goboAtlas';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
+import type { OpticalSceneryPresetId, OpticalScenerySystem } from './opticalScenerySystem';
 import { buildLocalCellLayout, MultiCellFaceBatch, type LocalCellDescriptor } from './multiCellFaces';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
@@ -644,6 +645,25 @@ export class StageEngine {
   private goboEnabled = false;
   private defaultGoboSlot = 0;
   private defaultGoboFocusLod = 0.25;
+  private opticalSceneryModule: typeof import('./opticalScenerySystem') | null = null;
+  private opticalScenery: OpticalScenerySystem | null = null;
+  private opticalSceneryPreset: OpticalSceneryPresetId = 'none';
+  private readonly beamScrimCenter = new THREE.Vector3(0, 0, 0);
+  private readonly beamScrimNormalT = new THREE.Vector4(0, 0, 1, 0);
+  private readonly beamScrimRightHW = new THREE.Vector4(1, 0, 0, 0);
+  private readonly beamScrimUpHH = new THREE.Vector4(0, 1, 0, 0);
+  private readonly sceneryBeamScratch = Array.from({ length: 4 }, () => ({
+    origin: new THREE.Vector3(),
+    axis: new THREE.Vector3(0, -1, 0),
+    basisX: new THREE.Vector3(1, 0, 0),
+    basisY: new THREE.Vector3(0, 0, 1),
+    r: 0, g: 0, b: 0, intensity: 0, lensRadius: 0.08, slope: 0.1, goboSlot: 0, goboRotRad: 0,
+  }));
+  private readonly sceneryLaserScratch = Array.from({ length: 2 }, () => ({
+    origin: new THREE.Vector3(),
+    normal: new THREE.Vector3(0, 1, 0),
+    r: 0, g: 0, b: 0, intensity: 0,
+  }));
   private readonly blinderTungsten = createTungstenFilamentState();
   private readonly beamDeckBounds = new THREE.Vector4(-11, 11, -5.5, 5.5);
   private readonly beamBackWallPlane = new THREE.Vector4(0, 0, 1, 200);
@@ -1150,10 +1170,12 @@ export class StageEngine {
       this.restoreStageEnvironment(lostDuringXr ? wetDeckDesired : undefined);
       this.neonFrame?.onContextRestored();
       this.glareSystem?.onContextRestored();
+      this.opticalScenery?.onContextRestored();
       if (this.goboEnabled && this.goboAtlasModule) {
         this.goboTextures?.dispose();
         this.goboTextures = this.goboAtlasModule.createGoboTextures({ gl: this.renderer.getContext() });
         this.syncBeamGoboUniforms();
+        this.opticalScenery?.bindGoboTextures(this.goboTextures);
       }
       resetTungstenFilamentState(this.blinderTungsten);
       this.crowdLighting?.onContextRestored();
@@ -1641,7 +1663,61 @@ export class StageEngine {
       this.goboTextures = null;
     }
     this.syncBeamGoboUniforms();
+    this.opticalScenery?.bindGoboTextures(this.goboEnabled ? this.goboTextures : null);
     if (this.currentRig) this.rebuildBeamPools(true);
+  }
+
+  /** Preload lazy Sprint 4 optical scenery module at show load (0 GPU resources until preset active). */
+  public async preloadOpticalScenery(): Promise<void> {
+    if (!this.opticalSceneryModule) {
+      this.opticalSceneryModule = await import('./opticalScenerySystem');
+    }
+  }
+
+  /** Activate a preset-driven concert optical scenery configuration ('none' restores 0-cost Arena baseline). */
+  public async setOpticalSceneryPreset(presetId: OpticalSceneryPresetId): Promise<void> {
+    this.opticalSceneryPreset = presetId;
+    if (presetId === 'none') {
+      if (this.opticalScenery && this.currentRig) {
+        this.opticalScenery.rebuild(this.currentRig, 'none', this.mats.stageDeck);
+      }
+      this.syncScrimBlockerUniforms();
+      return;
+    }
+    await this.preloadOpticalScenery();
+    if (this.disposed || this.opticalSceneryPreset !== presetId) return;
+    if (!this.opticalScenery && this.opticalSceneryModule) {
+      this.opticalScenery = new this.opticalSceneryModule.OpticalScenerySystem(this.scene, this.renderTier);
+      this.opticalScenery.bindGoboTextures(this.goboEnabled ? this.goboTextures : null);
+    }
+    if (this.opticalScenery && this.currentRig) {
+      this.opticalScenery.rebuild(this.currentRig, presetId, this.mats.stageDeck);
+    }
+    this.syncScrimBlockerUniforms();
+  }
+
+  /** Activate iconic Detroit Concert act optical scenery (zero show-schema change). */
+  public async setDetroitActOpticalScenery(actId: string | null | undefined): Promise<void> {
+    await this.preloadOpticalScenery();
+    if (this.disposed || !this.opticalSceneryModule) return;
+    const preset = this.opticalSceneryModule.resolveDetroitOpticalSceneryPreset(actId);
+    await this.setOpticalSceneryPreset(preset);
+  }
+
+  private syncScrimBlockerUniforms(): void {
+    const scrims = this.opticalScenery?.getActiveScrimPlanes() ?? [];
+    const primary = scrims[0];
+    if (primary) {
+      this.beamScrimCenter.copy(primary.center);
+      this.beamScrimNormalT.set(primary.normal.x, primary.normal.y, primary.normal.z, primary.transmission);
+      this.beamScrimRightHW.set(primary.right.x, primary.right.y, primary.right.z, primary.halfWidth);
+      this.beamScrimUpHH.set(primary.up.x, primary.up.y, primary.up.z, primary.halfHeight);
+    } else {
+      this.beamScrimCenter.set(0, 0, 0);
+      this.beamScrimNormalT.set(0, 0, 1, 0);
+      this.beamScrimRightHW.set(1, 0, 0, 0);
+      this.beamScrimUpHH.set(0, 1, 0, 0);
+    }
   }
 
   private applyGoboDefinesToBeamMaterial(beamMat: THREE.ShaderMaterial): void {
@@ -3059,6 +3135,18 @@ export class StageEngine {
         byteLength: this.goboTextures?.byteLength ?? 0,
       },
       multiCell: this.multiCellFaces.getStats(),
+      opticalScenery: this.opticalScenery?.getStats() ?? {
+        presetId: this.opticalSceneryPreset,
+        active: false,
+        ledSurfaceCount: 0,
+        scrimCount: 0,
+        velvetCount: 0,
+        hasCyclorama: false,
+        hasPerimeterSkirt: false,
+        velvetTextureAllocated: false,
+        spillSource: 'blackout',
+        spillGain: 0,
+      },
       tungsten: {
         heat: this.blinderTungsten.heat,
         kelvin: this.blinderTungsten.kelvin,
@@ -5486,6 +5574,10 @@ export class StageEngine {
         ? rig.stageDepth * 0.5 + 3.2
         : 16;
     this.beamBackWallPlane.set(0, 0, 1, backWallOffset);
+    if (this.opticalScenery) {
+      this.opticalScenery.rebuild(rig, this.opticalSceneryPreset, this.mats.stageDeck);
+    }
+    this.syncScrimBlockerUniforms();
     this.sideFills.forEach((light, i) => {
       const x = (i === 0 ? -1 : 1) * (rig.stageWidth / 2 + 1.35);
       light.position.set(x * 0.82, 8.0, rig.stageDepth / 2 + 8.5);
@@ -6313,6 +6405,10 @@ export class StageEngine {
         uStageDeckBounds: { value: this.beamDeckBounds },
         uStageDeckY: { value: this.beamDeckY },
         uBackWallPlane: { value: this.beamBackWallPlane },
+        uScrimCenter: { value: this.beamScrimCenter },
+        uScrimNormalT: { value: this.beamScrimNormalT },
+        uScrimRightHW: { value: this.beamScrimRightHW },
+        uScrimUpHH: { value: this.beamScrimUpHH },
         uGobo: { value: new THREE.Vector4(0, 0, 0, 0) },
       },
     });
@@ -6750,10 +6846,12 @@ export class StageEngine {
       this.scene.environment = this.environmentTarget?.texture ?? null;
       this.neonFrame?.onContextRestored();
       this.glareSystem?.onContextRestored();
+      this.opticalScenery?.onContextRestored();
       if (this.goboEnabled && this.goboAtlasModule) {
         this.goboTextures?.dispose();
         this.goboTextures = this.goboAtlasModule.createGoboTextures({ gl: this.renderer.getContext() });
         this.syncBeamGoboUniforms();
+        this.opticalScenery?.bindGoboTextures(this.goboTextures);
       }
       resetTungstenFilamentState(this.blinderTungsten);
       this.crowdLighting?.onContextRestored();
@@ -7146,6 +7244,20 @@ export class StageEngine {
       this.glareSystem.finishFrame(true);
       this.multiCellFaces.beginFrame();
       this.multiCellFaces.commit();
+      if (this.opticalScenery && this.opticalSceneryPreset !== 'none') {
+        this.opticalScenery.update({
+          timeSec: this.lastPoolTime,
+          ledMode: 0,
+          ledBrightness: 0,
+          ledSpeed: 0,
+          ledPhaseOffset: 0,
+          primaryColor: this.whiteColor,
+          accentColor: this.whiteColor,
+          bass: 0, mid: 0, high: 0, beatPulse: 0,
+          previewMaster: 0,
+          blackout: true,
+        });
+      }
       resetTungstenFilamentState(this.blinderTungsten);
       return false;
     }
@@ -8379,6 +8491,68 @@ export class StageEngine {
     if (this.liveScreenTexture && this.ledWallMats[0]) {
       this.ledWallMats[0].uniforms.uMode.value = LED_MODE_INDEX.custom;
     }
+    if (this.opticalScenery && this.opticalSceneryPreset !== 'none') {
+      let heroCount = 0;
+      const goboTexActive = this.goboEnabled && Boolean(this.goboTextures);
+      for (let i = 0; i < this.movingFixtures.length && heroCount < 4; i++) {
+        const fx = this.movingFixtures[i];
+        if (!fx.root.visible || fx.type !== 'beam' || fx.lastPreviewIntensity <= 0.05) continue;
+        const dst = this.sceneryBeamScratch[heroCount++];
+        const sign = fx.isFloor ? 1 : -1;
+        const he = fx.head.matrixWorld.elements;
+        dst.origin.set(
+          fx.lastWorldX + fx.lastAimX * fx.lensOffsetY,
+          fx.lastWorldY + fx.lastAimY * fx.lensOffsetY,
+          fx.lastWorldZ + fx.lastAimZ * fx.lensOffsetY,
+        );
+        dst.axis.set(fx.lastAimX, fx.lastAimY, fx.lastAimZ);
+        dst.basisX.set(he[0], he[1], he[2]).normalize();
+        dst.basisY.set(he[8] * sign, he[9] * sign, he[10] * sign).normalize();
+        dst.r = fx.lastPreviewR;
+        dst.g = fx.lastPreviewG;
+        dst.b = fx.lastPreviewB;
+        dst.intensity = fx.lastPreviewIntensity * fx.optics.fluxRatio;
+        dst.lensRadius = fx.frustum?.nearRadius ?? fx.optics.nearRadius * fx.lastZoomScale;
+        dst.slope = fx.frustum?.slope ?? ((fx.optics.farRadius - fx.optics.nearRadius) * fx.lastZoomScale) / Math.max(1, fx.optics.length);
+        const gv = fx.beamMat.uniforms.uGobo.value as THREE.Vector4;
+        dst.goboSlot = goboTexActive ? gv.x : 0;
+        dst.goboRotRad = gv.y;
+      }
+      let laserCount = 0;
+      for (let i = 0; i < this.laserUnits.length && laserCount < 2; i++) {
+        const lu = this.laserUnits[i];
+        const lInt = Number(lu.sheetMat.uniforms.uIntensity.value);
+        if (!lu.root.visible || lInt <= 0.05) continue;
+        const dst = this.sceneryLaserScratch[laserCount++];
+        const le = lu.root.matrixWorld.elements;
+        dst.origin.set(le[12], le[13], le[14]);
+        dst.normal.set(le[4], le[5], le[6]).normalize();
+        const lc = lu.sheetMat.uniforms.uColorA.value as THREE.Color;
+        dst.r = lc.r;
+        dst.g = lc.g;
+        dst.b = lc.b;
+        dst.intensity = lInt;
+      }
+      const customSource = this.customVideoEl ?? (this.customTex?.image as HTMLImageElement | HTMLCanvasElement | undefined) ?? null;
+      this.opticalScenery.update({
+        timeSec: t,
+        ledMode: ledModeNum,
+        ledBrightness: previewLedBright,
+        ledSpeed: s.led.speed,
+        ledPhaseOffset: this.ledPhaseOffset,
+        primaryColor: previewPrimaryColor,
+        accentColor: previewAccentColor,
+        bass: previewFlash.bass,
+        mid: previewFlash.mid,
+        high: previewFlash.high,
+        beatPulse: previewFlash.beatPulse,
+        previewMaster,
+        blackout: blackoutActive || darkOpening,
+        heroBeams: heroCount > 0 ? this.sceneryBeamScratch.slice(0, heroCount) : undefined,
+        laserPlanes: laserCount > 0 ? this.sceneryLaserScratch.slice(0, laserCount) : undefined,
+        customMediaSource: customSource,
+      });
+    }
 
     // 6. Stage Dynamic Spill Lights & DJ Booth Strip
     const rigHasLight = this.movingFixtures.length > 0;
@@ -8656,6 +8830,8 @@ export class StageEngine {
     this.batcher?.dispose();
     this.neonFrame?.dispose();
     this.glareSystem?.dispose();
+    this.opticalScenery?.dispose();
+    this.opticalScenery = null;
     this.multiCellFaces?.dispose();
     this.goboTextures?.dispose();
     this.goboTextures = null;
