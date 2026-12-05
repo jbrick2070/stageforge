@@ -126,9 +126,19 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   DEFAULT_MEASURE_OVERLAY_OPTIONS,
   isMeasureOverlayActive,
+  MeasureOverlay3D,
   type MeasureOverlayOptions,
 } from './engine/measureOverlay';
-import { evaluateLaserZones, LASER_LSO_NOTICE, type MeasureSnapshot } from './data/measure';
+import {
+  buildMeasureSnapshot,
+  buildSceneRaySurfaces,
+  computeReachMap,
+  evaluateLaserZones,
+  LASER_LSO_NOTICE,
+  type MeasureSnapshot,
+} from './data/measure';
+import { buildLuxOccluders, buildLuxReceiverGrid } from './data/luxOverlay';
+import { emptyLuxOverlaySummary, LuxOverlayView } from './engine/luxOverlayView';
 import { LASER_SAFETY_DISCLAIMER } from './data/laserSafety';
 import {
   EMPTY_PREFLIGHT_ACKS,
@@ -1162,34 +1172,36 @@ export const App: React.FC = () => {
     balladPhones: boolean;
     glare: boolean;
   }>) => {
-    setConcertOpticsState((prev) => {
-      const next = { ...prev, ...patch };
-      const engine = engineRef.current;
-      if (engine) {
-        if (patch.goboSlot !== undefined) {
-          void engine.setGoboProjection(patch.goboSlot > 0, patch.goboSlot, 0.25);
-        }
-        if (patch.scenery !== undefined) {
-          void engine.setOpticalSceneryPreset(patch.scenery);
-        }
-        if (patch.mirrorBall !== undefined) {
-          void engine.setMirrorBallEnabled(patch.mirrorBall, { rpm: 1.5, aerialSparkleFan: patch.mirrorBall, staticProbe: patch.mirrorBall });
-        }
-        if (patch.heightHaze !== undefined) {
-          engine.setHeightHazeEnabled(patch.heightHaze);
-        }
-        if (patch.venueGrounding !== undefined) {
-          void engine.setVenueGroundingEnabled(patch.venueGrounding, patch.venueGrounding);
-        }
-        if (patch.balladPhones !== undefined) {
-          void engine.setBalladPhonesEnabled(patch.balladPhones);
-        }
-        if (patch.glare !== undefined) {
-          engine.setGlareEnabled(patch.glare);
-        }
-      }
-      return next;
-    });
+    setConcertOpticsState((prev) => ({ ...prev, ...patch }));
+    const engine = engineRef.current;
+    if (!engine) return;
+    const isHigh = engine.getRenderTier() === 'high';
+    const xrPresenting = engine.isWebXrSessionActive();
+    if (patch.goboSlot !== undefined) {
+      void engine.setGoboProjection(patch.goboSlot > 0, patch.goboSlot, 0.25);
+    }
+    if (patch.scenery !== undefined) {
+      void engine.setOpticalSceneryPreset(patch.scenery);
+    }
+    if (patch.mirrorBall !== undefined) {
+      void engine.setMirrorBallEnabled(patch.mirrorBall, {
+        rpm: 1.5,
+        aerialSparkleFan: patch.mirrorBall && isHigh,
+        staticProbe: patch.mirrorBall && isHigh && !xrPresenting,
+      });
+    }
+    if (patch.heightHaze !== undefined) {
+      engine.setHeightHazeEnabled(patch.heightHaze);
+    }
+    if (patch.venueGrounding !== undefined) {
+      void engine.setVenueGroundingEnabled(patch.venueGrounding, patch.venueGrounding && isHigh);
+    }
+    if (patch.balladPhones !== undefined) {
+      void engine.setBalladPhonesEnabled(patch.balladPhones);
+    }
+    if (patch.glare !== undefined) {
+      engine.setGlareEnabled(patch.glare);
+    }
   }, []);
   const [concertAutoAdvance, setConcertAutoAdvance] = useState(true);
   const concertAutoAdvanceRef = useRef(true);
@@ -2972,6 +2984,17 @@ export const App: React.FC = () => {
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
           onFrameRendered: probe ? () => { renderedPlaybackTime = framePlaybackTime; } : undefined,
+          measureRuntime: {
+            buildMeasureSnapshot,
+            buildSceneRaySurfaces,
+            computeReachMap,
+            evaluateLaserZones,
+            MeasureOverlay3D,
+            buildLuxOccluders,
+            buildLuxReceiverGrid,
+            emptyLuxOverlaySummary,
+            LuxOverlayView,
+          },
           framePacingBypass: () => {
             if (liveDmxRef.current.isLive) return 'physical-output';
             if (timelineRef.current.isRecording()) return 'recording';

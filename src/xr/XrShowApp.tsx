@@ -1164,7 +1164,9 @@ export function XrShowApp() {
             )}
             <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>
             {(pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
-              <p className="xr-offline-ready" role="status">Offline Show Ready</p>
+              <p className="xr-offline-ready" role="status">
+                {concertActive || view.isCustom ? 'App shell cached' : 'Offline Show Ready'}
+              </p>
             )}
             {view.phase === 'ready' && (
               <>

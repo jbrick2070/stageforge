@@ -148,24 +148,58 @@ import {
   aerialGain, beamZoomScale, createCalibratedFrustum, effectiveBeamAngleDeg, evaluateCalibratedZoom, resolveMovingFixtureOptics,
   type CalibratedFrustum,
 } from '../data/fixtureOptics';
-import {
+import type {
+  EngineHeadSample,
+  MeasureSnapshot,
+  ReachMapResult,
+  SceneRaySurfaces,
   buildMeasureSnapshot,
   buildSceneRaySurfaces,
   computeReachMap,
   evaluateLaserZones,
-  type EngineHeadSample,
-  type MeasureSnapshot,
-  type ReachMapResult,
-  type SceneRaySurfaces,
 } from '../data/measure';
-import {
-  DEFAULT_MEASURE_OVERLAY_OPTIONS,
-  isMeasureOverlayActive,
+import type {
   MeasureOverlay3D,
-  type MeasureOverlayOptions,
+  MeasureOverlayOptions,
 } from './measureOverlay';
-import { buildLuxOccluders, buildLuxReceiverGrid, type LuxFixture, type LuxOccluder } from '../data/luxOverlay';
-import { emptyLuxOverlaySummary, LuxOverlayView, type LuxOverlaySummary } from './luxOverlayView';
+
+import type {
+  buildLuxOccluders,
+  buildLuxReceiverGrid,
+  LuxFixture,
+  LuxOccluder,
+} from '../data/luxOverlay';
+import type {
+  emptyLuxOverlaySummary,
+  LuxOverlaySummary,
+  LuxOverlayView,
+} from './luxOverlayView';
+
+export interface StageMeasureRuntime {
+  readonly buildMeasureSnapshot: typeof buildMeasureSnapshot;
+  readonly buildSceneRaySurfaces: typeof buildSceneRaySurfaces;
+  readonly computeReachMap: typeof computeReachMap;
+  readonly evaluateLaserZones: typeof evaluateLaserZones;
+  readonly MeasureOverlay3D: typeof MeasureOverlay3D;
+  readonly buildLuxOccluders: typeof buildLuxOccluders;
+  readonly buildLuxReceiverGrid: typeof buildLuxReceiverGrid;
+  readonly emptyLuxOverlaySummary: typeof emptyLuxOverlaySummary;
+  readonly LuxOverlayView: typeof LuxOverlayView;
+}
+
+const DEFAULT_STAGE_MEASURE_OPTIONS: MeasureOverlayOptions = Object.freeze({
+  enabled: false,
+  showRays: true,
+  showAudienceZone: false,
+  showLaserNohd: false,
+  showReachMap: false,
+  showCenterOfGravity: false,
+  selectedUnitId: null,
+});
+
+function isStageMeasureActive(opts: MeasureOverlayOptions): boolean {
+  return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap || opts.showCenterOfGravity;
+}
 import { fitAuthoredFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
 import type { XrPose } from '../xr/audienceExperience';
@@ -898,7 +932,8 @@ export class StageEngine {
   private laserSpeedPhaseOffsets: number[] = [];
   private laserRotPhaseOffsets: number[] = [];
   private inhibitedLaserKeys = new Set<string>();
-  private measureOptions: MeasureOverlayOptions = DEFAULT_MEASURE_OVERLAY_OPTIONS;
+  private measureRuntime: StageMeasureRuntime | null = null;
+  private measureOptions: MeasureOverlayOptions = DEFAULT_STAGE_MEASURE_OPTIONS;
   private measureOverlay: MeasureOverlay3D | null = null;
   private measureListener?: (snapshot: MeasureSnapshot) => void;
   private liveSafetyMonitorEnabled = false;
@@ -1060,11 +1095,13 @@ export class StageEngine {
       onDetailedHumanDisplay?: (state: DetailedHumanDisplay) => void;
       onFrameRendered?: () => void;
       framePacingBypass?: () => FramePacingBypass | undefined;
+      measureRuntime?: StageMeasureRuntime;
     },
   ) {
     this.container = container;
     this.currentState = initialState;
     this.operatorBlackout = Boolean(options?.operatorBlackout);
+    this.measureRuntime = options?.measureRuntime ?? null;
     this.audioGetter = audioGetter;
     this.onFrameTelemetry = onFrameTelemetry;
     this.onFrameRendered = options?.onFrameRendered;
@@ -3900,7 +3937,7 @@ export class StageEngine {
   /** Configure the 3D Measure & Safety Zones overlay. Lazy-allocates on enable and removes+disposes when all off. */
   public setMeasureOverlay(options: MeasureOverlayOptions, loads: RigLoadsReport) {
     this.measureOptions = options;
-    const active = isMeasureOverlayActive(options);
+    const active = isStageMeasureActive(options);
     if (!active) {
       if (this.measureOverlay) {
         this.scene.remove(this.measureOverlay.group);
@@ -3909,8 +3946,10 @@ export class StageEngine {
       }
       return;
     }
+    const rt = this.measureRuntime;
+    if (!rt) return;
     if (!this.measureOverlay) {
-      this.measureOverlay = new MeasureOverlay3D();
+      this.measureOverlay = new rt.MeasureOverlay3D();
       this.scene.add(this.measureOverlay.group);
     }
     if (this.currentRig) {
@@ -3953,8 +3992,23 @@ export class StageEngine {
 
   public getLuxOverlaySummary(): LuxOverlaySummary {
     const overlay = this.luxOverlay;
-    return overlay?.view?.summary(overlay.phone, this.luxSampleCount) ??
-      emptyLuxOverlaySummary(Boolean(overlay), overlay?.phone ?? false, this.luxSampleCount);
+    if (overlay?.view) return overlay.view.summary(overlay.phone, this.luxSampleCount);
+    if (this.measureRuntime) {
+      return this.measureRuntime.emptyLuxOverlaySummary(Boolean(overlay), overlay?.phone ?? false, this.luxSampleCount);
+    }
+    return {
+      active: false,
+      phone: false,
+      samples: this.luxSampleCount,
+      litCells: 0,
+      totalCells: 0,
+      minLux: 0,
+      maxLux: 0,
+      meanLux: 0,
+      p95Lux: 0,
+      calibratedFixtures: 0,
+      uncalibratedFixtures: 0,
+    } as unknown as LuxOverlaySummary;
   }
 
   public sampleLuxAtWorldPoint(point: Vec3Tuple) {
@@ -3982,7 +4036,8 @@ export class StageEngine {
   }
 
   private buildLuxSceneOccluders(rig: RigConfig): LuxOccluder[] {
-    const occluders = buildLuxOccluders(this.lastRebuildSource ?? rig, this.lastRebuildStage, { hidden: this.layerAccess.hidden });
+    if (!this.measureRuntime) return [];
+    const occluders = this.measureRuntime.buildLuxOccluders(this.lastRebuildSource ?? rig, this.lastRebuildStage, { hidden: this.layerAccess.hidden });
     const box = new THREE.Box3();
     const addScenicBoxes = (root: THREE.Object3D) => root.traverseVisible(object => {
       if (!(object instanceof THREE.Mesh) || !(object.geometry instanceof THREE.BoxGeometry)) return;
@@ -4008,7 +4063,8 @@ export class StageEngine {
   private refreshLuxOverlay(nowMs: number) {
     const overlay = this.luxOverlay;
     const rig = this.currentRig;
-    if (!overlay || !rig || nowMs - overlay.lastTickMs < (overlay.phone ? 200 : 125)) return;
+    const rt = this.measureRuntime;
+    if (!overlay || !rig || !rt || nowMs - overlay.lastTickMs < (overlay.phone ? 200 : 125)) return;
     overlay.lastTickMs = nowMs;
 
     if (overlay.sceneDirty) {
@@ -4016,7 +4072,7 @@ export class StageEngine {
       const receiverKey = JSON.stringify(platforms.map(({ id, x, z, width, depth, height }) => [id, x, z, width, depth, height]));
       if (!overlay.view || receiverKey !== overlay.receiverKey) {
         overlay.view?.dispose();
-        overlay.view = new LuxOverlayView(buildLuxReceiverGrid({ ...rig, platforms }, { phone: overlay.phone }), this.scene);
+        overlay.view = new rt.LuxOverlayView(rt.buildLuxReceiverGrid({ ...rig, platforms }, { phone: overlay.phone }), this.scene);
         overlay.receiverKey = receiverKey;
       }
       overlay.occluders = this.buildLuxSceneOccluders(rig);
@@ -4049,9 +4105,9 @@ export class StageEngine {
   }
 
   private getMeasureSurfaces(): SceneRaySurfaces | null {
-    if (!this.currentRig) return null;
+    if (!this.currentRig || !this.measureRuntime) return null;
     if (!this.measureSurfacesCache) {
-      this.measureSurfacesCache = buildSceneRaySurfaces(this.currentRig, this.lastRebuildStage);
+      this.measureSurfacesCache = this.measureRuntime.buildSceneRaySurfaces(this.currentRig, this.lastRebuildStage);
     }
     return this.measureSurfacesCache;
   }
@@ -4257,11 +4313,11 @@ export class StageEngine {
 
   /** Compute a fresh immutable MeasureSnapshot on demand (used by `?probe` and 10 Hz HUD/monitor). */
   public getMeasureSnapshot(projectHitPoints = false): MeasureSnapshot | null {
-    if (!this.currentRig) return null;
+    if (!this.currentRig || !this.measureRuntime) return null;
     const surfaces = this.getMeasureSurfaces();
     if (!surfaces) return null;
     const samples = this.sampleMeasureHeads(false);
-    const snap = buildMeasureSnapshot(samples, this.currentRig, surfaces, performance.now());
+    const snap = this.measureRuntime.buildMeasureSnapshot(samples, this.currentRig, surfaces, performance.now());
     if (!projectHitPoints) return snap;
 
     const proj = this.measureProjScratch;
@@ -4281,8 +4337,9 @@ export class StageEngine {
   }
 
   private refreshMeasureOverlayAndSnapshot(nowMs: number) {
-    const overlayActive = isMeasureOverlayActive(this.measureOptions);
-    if (!overlayActive && !this.liveSafetyMonitorEnabled) return;
+    const rt = this.measureRuntime;
+    const overlayActive = isStageMeasureActive(this.measureOptions);
+    if (!rt || (!overlayActive && !this.liveSafetyMonitorEnabled)) return;
     if (nowMs - this.lastMeasureTickMs < 100) return; // <= 10 Hz cap
     this.lastMeasureTickMs = nowMs;
 
@@ -4300,7 +4357,7 @@ export class StageEngine {
         const nohdKey = `${this.measureRigRevision}:${this.ildaClipRevision}:${s.pattern}:${s.beamCount}:${s.speed.toFixed(3)}:${s.spreadX.toFixed(2)}:${s.spreadY.toFixed(2)}:${s.tilt.toFixed(2)}:${s.rotation.toFixed(2)}:${s.audienceScan}:${projKey}`;
         if (nohdKey !== this.lastNohdKey) {
           this.lastNohdKey = nohdKey;
-          this.lastNohdZones = evaluateLaserZones(this.currentRig, { ...s, enabled: true, intensity: 1 }, {
+          this.lastNohdZones = rt.evaluateLaserZones(this.currentRig, { ...s, enabled: true, intensity: 1 }, {
             stage: this.lastRebuildStage,
             ildaClip: this.activeIldaClip,
           }).zones;
@@ -4311,7 +4368,7 @@ export class StageEngine {
       }
       if (opts.showReachMap) {
         if (!this.measureReachCache) {
-          this.measureReachCache = computeReachMap(this.currentRig, this.lastRebuildStage);
+          this.measureReachCache = rt.computeReachMap(this.currentRig, this.lastRebuildStage);
         }
         this.measureOverlay.updateReachMap(
           this.measureReachCache,
