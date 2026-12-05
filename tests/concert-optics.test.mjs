@@ -39,6 +39,8 @@ let aiProtocolMod;
 let cueLookMod;
 let showClockMod;
 let timelineMod;
+let savedDesignMod;
+let directorMod;
 
 before(async () => {
   server = await createServer({
@@ -55,6 +57,8 @@ before(async () => {
   cueLookMod = await server.ssrLoadModule('/src/data/cueLook.ts');
   showClockMod = await server.ssrLoadModule('/src/data/showClock.ts');
   timelineMod = await server.ssrLoadModule('/src/input/useShowTimeline.ts');
+  savedDesignMod = await server.ssrLoadModule('/src/data/savedDesign.ts');
+  directorMod = await server.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
 });
 
 after(async () => {
@@ -406,5 +410,115 @@ describe('B2 Commit 3: cueLook, frameDelta reset sentinel, fade snapping & deter
     assert.equal(initEnabled.burstIndex, 1);
     assert.equal(initEnabled.activatedAtMs, 0);
     assert.equal(initEnabled.ageSeconds, 0.75);
+  });
+});
+
+describe('B2 Commit 4: local-design v7 recovery & ConcertOpticsDirector Detroit isolation', () => {
+  it('persists look.concertOptics in local-design v7, keeps default designs <= v6, rejects unknown keys, and builds a v22 recovery show', () => {
+    const rig = Object.values(presetsMod.RIG_TEMPLATES)[0];
+    const store = new Map();
+    const storage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    };
+
+    // Default-only optics omits look and stays <= v6.
+    savedDesignMod.writeSavedDesign({
+      current: { rig, look: { concertOptics: opticsMod.cloneConcertOptics() } },
+    }, storage);
+    const rawDefault = JSON.parse(store.get(savedDesignMod.SAVED_DESIGN_KEY));
+    assert.ok(rawDefault.version <= 6, `Expected <=6 for default optics local design, got v${rawDefault.version}`);
+    assert.equal(rawDefault.current.look, undefined);
+
+    // Non-default concertOptics bumps local design to v7 and round-trips through readSavedDesign & makeDesignRecoveryShow.
+    const authored = opticsMod.normalizeConcertOptics({
+      scenery: 'festival-mesh',
+      gobo: { slot: 4, focus: 0.9 },
+      heightHaze: true,
+      venueGrounding: { enabled: true, trimSheets: true },
+      mirrorBall: { enabled: true, rpm: 2.0 },
+      balladPhones: true,
+      pixelFx: { effect: 'rainbow', direction: 'radial', speedHz: 0.8, width: 0.5, colorMode: 'rainbow', target: 'all' },
+      confetti: { enabled: true },
+    });
+    savedDesignMod.writeSavedDesign({ current: { rig, look: { concertOptics: authored } } }, storage);
+    const rawV7 = JSON.parse(store.get(savedDesignMod.SAVED_DESIGN_KEY));
+    assert.equal(rawV7.version, 7);
+    const readBack = savedDesignMod.readSavedDesign(storage);
+    assert.equal(readBack.status, 'ready');
+    assert.deepEqual(readBack.record.current.look.concertOptics, authored);
+
+    const recovery = savedDesignMod.makeDesignRecoveryShow(readBack.record.current);
+    assert.equal(recovery.version, 22);
+    assert.deepEqual(recovery.look.concertOptics, authored);
+
+    // Reject unknown keys in look (e.g. glare or arbitrary ShowState fields) and reject look on v6 records.
+    const badLook = structuredClone(rawV7);
+    badLook.current.look.beamIntensity = 1;
+    assert.equal(savedDesignMod.readSavedDesign({ getItem: () => JSON.stringify(badLook) }).status, 'corrupt');
+
+    const badV6 = structuredClone(rawV7);
+    badV6.version = 6;
+    assert.equal(savedDesignMod.readSavedDesign({ getItem: () => JSON.stringify(badV6) }).status, 'corrupt');
+  });
+
+  it('keeps Detroit runtime optics isolated and reapplies authored ShowState.concertOptics on exit', async () => {
+    const THREE = await import('three');
+    const scene = new THREE.Scene();
+    const fog = new THREE.FogExp2(0x020308, 0.015);
+    const makeMat = () => new THREE.MeshStandardMaterial();
+    const mats = {
+      stageDeck: makeMat(),
+      darkSteel: makeMat(),
+      aluminumTruss: makeMat(),
+      fixtureBody: makeMat(),
+      hardwareBody: makeMat(),
+      speakerCabinet: makeMat(),
+      speakerGrille: makeMat(),
+      chrome: makeMat(),
+    };
+    const host = {
+      scene,
+      renderer: { xr: { isPresenting: false }, getContext: () => ({}) },
+      fog,
+      renderTier: 'high',
+      mats,
+      isDisposed: () => false,
+      getCurrentRig: () => undefined,
+      getRoofY: () => 12,
+      getCrowdBaseTransforms: () => [],
+      isMainAppWebXrActive: () => false,
+      hasWebXrLease: () => false,
+      getMovingFixtures: () => [],
+      rebuildRigBatcher: () => {},
+      rebuildBeamPools: () => {},
+      getReflectionCaptureBaseExclusions: () => [],
+    };
+    const director = new directorMod.ConcertOpticsDirector(host);
+    const authored = opticsMod.normalizeConcertOptics({
+      scenery: 'none',
+      gobo: { slot: 0, focus: 0.25 },
+      heightHaze: true,
+      venueGrounding: { enabled: false, trimSheets: false },
+      mirrorBall: { enabled: false, rpm: 1.5 },
+      balladPhones: false,
+      pixelFx: { effect: 'wave', direction: 'forward', speedHz: 1.1, width: 0.3, colorMode: 'accent', target: 'all' },
+      confetti: { enabled: true },
+    });
+    director.applyAuthoredFromShowState(authored);
+    assert.equal(director.isHeightHazeEnabled(), true);
+    assert.equal(director.getActivePixelFx().effect, 'wave');
+    assert.equal(director.isConfettiEnabled(), true);
+
+    // Entering Detroit marks runtime act active without overwriting authored state; leaving restores authored state.
+    const exitSummary = await director.setDetroitActOpticalScenery(null);
+    assert.equal(director.isDetroitActActive(), false);
+    assert.equal(exitSummary.heightHaze, true);
+    assert.equal(director.isHeightHazeEnabled(), true);
+    assert.equal(director.getActivePixelFx().effect, 'wave');
+    assert.equal(director.isConfettiEnabled(), true);
+
+    director.dispose();
+    for (const m of Object.values(mats)) m.dispose();
   });
 });

@@ -1777,6 +1777,10 @@ export class StageEngine {
     return this.opticsDirector.setDetroitActOpticalScenery(actId);
   }
 
+  public releaseDetroitOpticsOverride() {
+    this.opticsDirector.releaseDetroitOpticsOverride();
+  }
+
   /** Preload lazy Sprint 5 modules at XR show load (0 GPU textures allocated until enabled). */
   public preloadSprint5Systems(): Promise<void> {
     return this.opticsDirector.preloadSprint5Systems();
@@ -3698,6 +3702,7 @@ export class StageEngine {
     if (state.led.customMediaUrl !== this.lastCustomUrl) {
       this.updateCustomLedMedia(state.led.customMediaUrl, state.led.customMediaType);
     }
+    this.opticsDirector.applyAuthoredFromShowState(state.concertOptics);
     this.syncScreenPlayback();
   }
 

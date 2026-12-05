@@ -67,6 +67,8 @@ import {
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, readSavedDesign, SAVED_DESIGN_KEY, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
+import { cloneConcertOptics, isDefaultConcertOptics, type ConcertOptics } from './data/concertOptics';
+import { useConcertOptics } from './input/useConcertOptics';
 import { LayerViewportMenu } from './components/StageLayers';
 import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
@@ -451,6 +453,7 @@ type AuthoredDocument = {
   showcaseLookDefaults?: ShowcaseLookDefaults;
   projectors?: ShowState['laser']['projectors'];
   audioMap?: ShowState['audioMap'];
+  concertOptics?: ShowState['concertOptics'];
 };
 
 interface DeskSessionSnapshot {
@@ -1146,63 +1149,22 @@ export const App: React.FC = () => {
   const [concertActIndex, setConcertActIndex] = useState<number | null>(null);
   const concertActIndexRef = useRef<number | null>(null);
   concertActIndexRef.current = concertActIndex;
-  const [concertOpticsState, setConcertOpticsState] = useState<{
-    goboSlot: number;
-    scenery: import('./engine/opticalScenerySystem').OpticalSceneryPresetId;
-    mirrorBall: boolean;
-    heightHaze: boolean;
-    venueGrounding: boolean;
-    balladPhones: boolean;
-    glare: boolean;
-  }>({
-    goboSlot: 0,
-    scenery: 'none',
-    mirrorBall: false,
-    heightHaze: false,
-    venueGrounding: false,
-    balladPhones: false,
-    glare: true,
-  });
-  const handleChangeConcertOptics = useCallback((patch: Partial<{
-    goboSlot: number;
-    scenery: import('./engine/opticalScenerySystem').OpticalSceneryPresetId;
-    mirrorBall: boolean;
-    heightHaze: boolean;
-    venueGrounding: boolean;
-    balladPhones: boolean;
-    glare: boolean;
-  }>) => {
-    setConcertOpticsState((prev) => ({ ...prev, ...patch }));
-    const engine = engineRef.current;
-    if (!engine) return;
-    const isHigh = engine.getRenderTier() === 'high';
-    const xrPresenting = engine.isWebXrSessionActive();
-    if (patch.goboSlot !== undefined) {
-      void engine.setGoboProjection(patch.goboSlot > 0, patch.goboSlot, 0.25);
-    }
-    if (patch.scenery !== undefined) {
-      void engine.setOpticalSceneryPreset(patch.scenery);
-    }
-    if (patch.mirrorBall !== undefined) {
-      void engine.setMirrorBallEnabled(patch.mirrorBall, {
-        rpm: 1.5,
-        aerialSparkleFan: patch.mirrorBall && isHigh,
-        staticProbe: patch.mirrorBall && isHigh && !xrPresenting,
-      });
-    }
-    if (patch.heightHaze !== undefined) {
-      engine.setHeightHazeEnabled(patch.heightHaze);
-    }
-    if (patch.venueGrounding !== undefined) {
-      void engine.setVenueGroundingEnabled(patch.venueGrounding, patch.venueGrounding && isHigh);
-    }
-    if (patch.balladPhones !== undefined) {
-      void engine.setBalladPhonesEnabled(patch.balladPhones);
-    }
-    if (patch.glare !== undefined) {
-      engine.setGlareEnabled(patch.glare);
-    }
+  const commitAuthoredConcertOpticsRef = useRef<(next: ConcertOptics | undefined) => void>(() => {});
+  const handleCommitAuthoredConcertOptics = useCallback((next: ConcertOptics | undefined) => {
+    commitAuthoredConcertOpticsRef.current(next);
   }, []);
+  const handleChangeSessionGlare = useCallback((enabled: boolean) => {
+    engineRef.current?.setGlareEnabled(enabled);
+  }, []);
+  const {
+    state: concertOpticsState,
+    onChange: handleChangeConcertOptics,
+    setDetroitRuntimeOverlay,
+  } = useConcertOptics({
+    authoredOptics: showState.concertOptics,
+    onCommitAuthoredOptics: handleCommitAuthoredConcertOptics,
+    onChangeSessionGlare: handleChangeSessionGlare,
+  });
   const [concertAutoAdvance, setConcertAutoAdvance] = useState(true);
   const concertAutoAdvanceRef = useRef(true);
   concertAutoAdvanceRef.current = concertAutoAdvance;
@@ -1225,17 +1187,9 @@ export const App: React.FC = () => {
     concertAutoAdvanceRetryAtRef.current = 0;
     concertActIndexRef.current = null;
     setConcertActIndex(null);
-    setConcertOpticsState((prev) => ({
-      ...prev,
-      goboSlot: 0,
-      scenery: 'none',
-      mirrorBall: false,
-      heightHaze: false,
-      venueGrounding: false,
-      balladPhones: false,
-    }));
+    setDetroitRuntimeOverlay(null);
     void engineRef.current?.setDetroitActOpticalScenery(null);
-  }, []);
+  }, [setDetroitRuntimeOverlay]);
   const cancelDemoTrackLoad = useCallback((includeConcert = false) => {
     const intent = demoPlayRef.current;
     if (!intent) return;
@@ -2285,7 +2239,15 @@ export const App: React.FC = () => {
     if (saved.status === 'corrupt' || saved.status === 'newer') return;
     const base = pending ? ('restore' in pending ? pending.restore.record : pending)
       : (saved.status === 'ready' ? saved.record : undefined);
-    const current = { rig: next, stage: pruneNativeStage(nativeStage.current), crowd: crowdRef.current };
+    const authoredOptics = showStateRef.current.concertOptics;
+    const current: DesignContent = {
+      rig: next,
+      stage: pruneNativeStage(nativeStage.current),
+      crowd: crowdRef.current,
+      ...(authoredOptics && !isDefaultConcertOptics(authoredOptics)
+        ? { look: { concertOptics: cloneConcertOptics(authoredOptics) } }
+        : {}),
+    };
     const preserveDiskCurrent = onSaved !== undefined && (detached || (adopt && !pending));
     const queued: QueuedLocalDesign = {
       current,
@@ -3690,7 +3652,7 @@ export const App: React.FC = () => {
       applyConcertStageRef.current(bundle);
       void engineRef.current?.setDetroitActOpticalScenery(act.id).then((applied) => {
         if (applied && concertActIndexRef.current === clamped) {
-          setConcertOpticsState((prev) => ({ ...prev, ...applied }));
+          setDetroitRuntimeOverlay(applied);
         }
       });
 
@@ -4377,6 +4339,7 @@ export const App: React.FC = () => {
     } : {
       projectors: showStateRef.current.laser.projectors,
       audioMap: showStateRef.current.audioMap,
+      concertOptics: showStateRef.current.concertOptics,
     }),
   });
   const updateHistoryControls = () => {
@@ -4517,6 +4480,25 @@ export const App: React.FC = () => {
           setShowStateRaw(restoreReferences);
           replayLook.current = restoreReferences(replayLook.current);
         }
+        if ('concertOptics' in change) {
+          const restoredOptics = change.concertOptics && !isDefaultConcertOptics(change.concertOptics)
+            ? cloneConcertOptics(change.concertOptics)
+            : undefined;
+          const applyOptics = <T extends Partial<ShowState>>(look: T): T => {
+            const copy = { ...look };
+            if (restoredOptics) copy.concertOptics = cloneConcertOptics(restoredOptics);
+            else delete copy.concertOptics;
+            return copy;
+          };
+          showStateRef.current = applyOptics(showStateRef.current);
+          setShowStateRaw(applyOptics);
+          replayLook.current = applyOptics(replayLook.current);
+          engineRef.current?.releaseDetroitOpticsOverride();
+          engineRef.current?.setShowState(showStateRef.current);
+          setCueModified(differsFromCue(showStateRef.current,
+            cuesRef.current.find(cue => cue.id === activeCueIdRef.current), screenRef.current));
+          if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
+        }
         if (change.showcaseLookDefaults) applyShowcaseLookDefaults(change.showcaseLookDefaults);
         if (!hasMainWall(rigRef.current, nativeStage.current)) stopLiveWallRef.current();
         if ('timeline' in change) {
@@ -4536,6 +4518,38 @@ export const App: React.FC = () => {
     return stepped;
   };
   historyActionRef.current = stepDocumentHistory;
+  commitAuthoredConcertOpticsRef.current = (nextOptics) => {
+    if (!capabilitiesRef.current.edit) return;
+    const before = readAuthoredDocument();
+    takeDesk();
+    engineRef.current?.releaseDetroitOpticsOverride();
+    const applyNext = (s: ShowState): ShowState => {
+      const copy = { ...s };
+      if (nextOptics && !isDefaultConcertOptics(nextOptics)) {
+        copy.concertOptics = cloneConcertOptics(nextOptics);
+      } else {
+        delete copy.concertOptics;
+      }
+      return copy;
+    };
+    editDeskLook(applyNext);
+    replayLook.current = applyNext(replayLook.current);
+    engineRef.current?.setShowState(showStateRef.current);
+    const after = readAuthoredDocument();
+    documentHistory.record(before, after, (state) => {
+      const entries = new Map<string, number>();
+      const available = new Set(state.bundleAssets?.availableDigests);
+      for (const asset of state.bundleAssets?.entries ?? []) {
+        if (available.has(asset.sha256)) entries.set(asset.sha256, asset.bytes);
+      }
+      const fileId = state.wallMedia?.fileId;
+      if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
+      return entries;
+    });
+    updateHistoryControls();
+    aiBridgeRef.current?.notifyDocumentChanged();
+    if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
+  };
   const installMvrReport = (report: MvrReportRecord | null) => {
     lastMvrReportRef.current = report;
     setLastMvrReport(report);
@@ -5365,7 +5379,14 @@ export const App: React.FC = () => {
   const recoveryExports = {
     onExportRig: () => downloadRig(rig),
     rigExportIssue,
-    onExportShow: () => downloadDesignRecovery({ rig, stage: nativeStage.current, crowd: crowdRef.current }),
+    onExportShow: () => downloadDesignRecovery({
+      rig,
+      stage: nativeStage.current,
+      crowd: crowdRef.current,
+      ...(showStateRef.current.concertOptics && !isDefaultConcertOptics(showStateRef.current.concertOptics)
+        ? { look: { concertOptics: cloneConcertOptics(showStateRef.current.concertOptics) } }
+        : {}),
+    }),
   };
   const pendingLocalEdit = designSaveFailed && pendingDesign.current && 'current' in pendingDesign.current
     ? pendingDesign.current : undefined;

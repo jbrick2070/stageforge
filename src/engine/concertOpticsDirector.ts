@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 import type { RigConfig } from '../types/show';
+import {
+  cloneConcertOptics,
+  concertOpticsEqual,
+  DEFAULT_CONCERT_OPTICS,
+  normalizeConcertOptics,
+  toOpticalSceneryPresetId,
+  type ConcertOptics,
+  type ConcertOpticsPixelFx,
+} from '../data/concertOptics';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
 import type { BeamProfileQuery, MutableBeamProfileOutput, ResolvedBeamProfile } from './beamProfileResolver';
 import type { GoboTextureHandle } from './goboAtlas';
@@ -161,6 +170,12 @@ export class ConcertOpticsDirector {
   private mirrorBallSparkleFan = false;
   private mirrorBallStaticProbe = false;
 
+  private activePixelFx: ConcertOpticsPixelFx = cloneConcertOptics(DEFAULT_CONCERT_OPTICS).pixelFx;
+  private confettiEnabled = false;
+  private lastAuthoredOptics: ConcertOptics = cloneConcertOptics(DEFAULT_CONCERT_OPTICS);
+  private activeDetroitActId: string | null = null;
+  private applyGen = 0;
+
   private readonly mirrorBeamPool = Array.from({ length: 64 }, () => ({
     id: '',
     originX: 0, originY: 0, originZ: 0,
@@ -200,6 +215,95 @@ export class ConcertOpticsDirector {
 
   public isHeightHazeEnabled(): boolean {
     return this.heightHazeEnabled;
+  }
+
+  public getActivePixelFx(): Readonly<ConcertOpticsPixelFx> {
+    return this.activePixelFx;
+  }
+
+  public isConfettiEnabled(): boolean {
+    return this.confettiEnabled;
+  }
+
+  public isDetroitActActive(): boolean {
+    return this.activeDetroitActId !== null;
+  }
+
+  /** Clear runtime Detroit act ownership without overwriting subsystems (used when user takes manual optics control). */
+  public releaseDetroitOpticsOverride(): void {
+    this.activeDetroitActId = null;
+  }
+
+  /**
+   * Single-owner application of a complete `ConcertOptics` snapshot onto all optical subsystems.
+   * Only invokes setters for fields that changed vs live director state; guarded by a monotonic generation.
+   */
+  public async apply(optics: Readonly<ConcertOptics>): Promise<void> {
+    const gen = ++this.applyGen;
+    const normalized = normalizeConcertOptics(optics);
+    const isHigh = this.host.renderTier === 'high';
+    const xrPresenting = this.host.renderer.xr.isPresenting || this.host.hasWebXrLease();
+
+    this.activePixelFx = { ...normalized.pixelFx };
+    this.confettiEnabled = normalized.confetti.enabled;
+
+    const wantGobo = normalized.gobo.slot > 0;
+    const goboChanged =
+      wantGobo !== this.goboEnabled ||
+      normalized.gobo.slot !== this.defaultGoboSlot ||
+      Math.abs(normalized.gobo.focus - this.defaultGoboFocusLod) > 1e-4;
+
+    const targetScenery = toOpticalSceneryPresetId(normalized.scenery);
+    const sceneryChanged = targetScenery !== this.opticalSceneryPreset;
+
+    const wantTrim = normalized.venueGrounding.enabled && normalized.venueGrounding.trimSheets && isHigh;
+    const groundingChanged =
+      normalized.venueGrounding.enabled !== this.venueGroundingEnabled ||
+      wantTrim !== this.venueTrimSheetsEnabled;
+
+    const wantSparkle = normalized.mirrorBall.enabled && isHigh;
+    const wantProbe = normalized.mirrorBall.enabled && isHigh && !xrPresenting;
+    const mirrorChanged =
+      normalized.mirrorBall.enabled !== this.mirrorBallEnabled ||
+      Math.abs(normalized.mirrorBall.rpm - this.mirrorBallRpm) > 1e-4 ||
+      wantSparkle !== this.mirrorBallSparkleFan ||
+      wantProbe !== this.mirrorBallStaticProbe;
+
+    const phonesChanged = normalized.balladPhones !== this.balladPhonesEnabled;
+
+    if (normalized.heightHaze !== this.heightHazeEnabled) {
+      this.setHeightHazeEnabled(normalized.heightHaze);
+    }
+
+    const tasks: Promise<void>[] = [];
+    if (goboChanged) tasks.push(this.setGoboProjection(wantGobo, normalized.gobo.slot, normalized.gobo.focus));
+    if (sceneryChanged) tasks.push(this.setOpticalSceneryPreset(targetScenery));
+    if (groundingChanged) tasks.push(this.setVenueGroundingEnabled(normalized.venueGrounding.enabled, wantTrim));
+    if (phonesChanged) tasks.push(this.setBalladPhonesEnabled(normalized.balladPhones));
+    if (mirrorChanged) {
+      tasks.push(this.setMirrorBallEnabled(normalized.mirrorBall.enabled, {
+        rpm: normalized.mirrorBall.rpm,
+        aerialSparkleFan: wantSparkle,
+        staticProbe: wantProbe,
+      }));
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+      if (this.host.isDisposed() || gen !== this.applyGen) return;
+    }
+  }
+
+  /**
+   * Synchronize authored `ShowState.concertOptics` without clobbering active Detroit Concert runtime
+   * acts or untouched imperative probe overrides. Zero-alloc no-op when authored optics are unchanged.
+   */
+  public applyAuthoredFromShowState(authored: Readonly<ConcertOptics> | undefined): void {
+    const next = authored ? normalizeConcertOptics(authored) : DEFAULT_CONCERT_OPTICS;
+    if (concertOpticsEqual(next, this.lastAuthoredOptics)) return;
+    this.lastAuthoredOptics = cloneConcertOptics(next);
+    if (!this.activeDetroitActId) {
+      void this.apply(this.lastAuthoredOptics);
+    }
   }
 
   public getActiveLedZones(blackout: boolean, previewMaster: number): readonly THREE.Vector3[] | null {
@@ -319,17 +423,19 @@ export class ConcertOpticsDirector {
   public async setDetroitActOpticalScenery(actId: string | null | undefined): Promise<DetroitOpticsSummary | null> {
     const gen = ++this.detroitOpticsGen;
     if (!actId) {
-      await Promise.all([
-        this.setGoboProjection(false, 0, 0.25),
-        this.setOpticalSceneryPreset('none'),
-        this.setMirrorBallEnabled(false),
-        this.setBalladPhonesEnabled(false),
-        this.setVenueGroundingEnabled(false, false),
-      ]);
+      this.activeDetroitActId = null;
+      await this.apply(this.lastAuthoredOptics);
       if (this.host.isDisposed() || gen !== this.detroitOpticsGen) return null;
-      this.setHeightHazeEnabled(false);
-      return { goboSlot: 0, scenery: 'none', mirrorBall: false, heightHaze: false, venueGrounding: false, balladPhones: false };
+      return {
+        goboSlot: this.lastAuthoredOptics.gobo.slot,
+        scenery: toOpticalSceneryPresetId(this.lastAuthoredOptics.scenery),
+        mirrorBall: this.lastAuthoredOptics.mirrorBall.enabled,
+        heightHaze: this.lastAuthoredOptics.heightHaze,
+        venueGrounding: this.lastAuthoredOptics.venueGrounding.enabled,
+        balladPhones: this.lastAuthoredOptics.balladPhones,
+      };
     }
+    this.activeDetroitActId = actId;
 
     await this.preloadOpticalScenery();
     if (this.host.isDisposed() || gen !== this.detroitOpticsGen || !this.opticalSceneryModule) return null;
