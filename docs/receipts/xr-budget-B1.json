@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
   "kind": "sprint-b1",
-  "recordedAt": "2026-12-05T22:52:43.263Z",
+  "recordedAt": "2026-12-05T23:04:44.640Z",
+  "sourceSha": "a9c3bf0281b72580fa34d09a545dc39efb968a54",
+  "sourceClean": true,
   "baselineReceiptSha": "887d5dd9620641552f2db73d2991140d4afb859e",
   "environment": {
     "os": "win32-x64",
@@ -16,15 +18,77 @@
   },
   "bundle": {
     "xrStartupMaxRawBytes": 1950000,
-    "xrStartupRawBytes": 1853232,
-    "xrStartupGzipBytes": 536843,
+    "xrStartupRawBytes": 1855819,
+    "xrStartupGzipBytes": 537648,
     "xrStartupAssetCount": 21,
-    "headroomBytes": 96768,
-    "deltaVsReceiptZeroBytes": -25441,
+    "headroomBytes": 94181,
+    "deltaVsReceiptZeroBytes": -22854,
+    "top15Contributors": [
+      {
+        "rawBytes": 812074,
+        "gzipBytes": 249205
+      },
+      {
+        "rawBytes": 619102,
+        "gzipBytes": 154415
+      },
+      {
+        "rawBytes": 218754,
+        "gzipBytes": 67528
+      },
+      {
+        "rawBytes": 62517,
+        "gzipBytes": 19619
+      },
+      {
+        "rawBytes": 37065,
+        "gzipBytes": 7631
+      },
+      {
+        "rawBytes": 24480,
+        "gzipBytes": 6456
+      },
+      {
+        "rawBytes": 18017,
+        "gzipBytes": 6377
+      },
+      {
+        "rawBytes": 9957,
+        "gzipBytes": 4064
+      },
+      {
+        "rawBytes": 8578,
+        "gzipBytes": 3262
+      },
+      {
+        "rawBytes": 8488,
+        "gzipBytes": 3429
+      },
+      {
+        "rawBytes": 6021,
+        "gzipBytes": 1990
+      },
+      {
+        "rawBytes": 5593,
+        "gzipBytes": 2865
+      },
+      {
+        "rawBytes": 5114,
+        "gzipBytes": 1540
+      },
+      {
+        "rawBytes": 4636,
+        "gzipBytes": 2098
+      },
+      {
+        "rawBytes": 4507,
+        "gzipBytes": 2032
+      }
+    ],
     "assetSha256": {
-      "dist/index.html": "22e2efab66e94064182fbb0a628b66c3a3fc1f6491a2fbf56cf1c150d53630d9",
-      "dist/xr-show.html": "82cb9c3e9b21d3167ad0878b74613b8c8e08f865aaf3ac1dc846d45f063a4b8e",
-      "dist/sw.js": "236066325a640de8a5ca0826931239640098522138fcdfd052dfb40d30885908"
+      "dist/index.html": "ff68e2ccaa4fb6ccd4b648f42b14729a5a2758f7fa3a204cc2363175f258654d",
+      "dist/xr-show.html": "794f869088f742920a1d03b8e6527cb82cb929ee4e519016a86d80e6da4a9f47",
+      "dist/sw.js": "0eedb31f5b0825147fc70243d840318946d10179e8fc1e5509e74ec6a8d64560"
     }
   },
   "editorVrArena": {
@@ -43,8 +107,8 @@
       "pc-link-high": {
         "calls": 248,
         "perViewCalls": 124,
-        "triangles": 750388,
-        "perViewTriangles": 375194,
+        "triangles": 750392,
+        "perViewTriangles": 375196,
         "textures": 24,
         "ownedTextures": 1,
         "views": 2
@@ -52,8 +116,8 @@
       "standalone-low": {
         "calls": 254,
         "perViewCalls": 127,
-        "triangles": 750408,
-        "perViewTriangles": 375204,
+        "triangles": 750424,
+        "perViewTriangles": 375212,
         "textures": 24,
         "ownedTextures": 1,
         "views": 2
@@ -63,23 +127,23 @@
       "pc-link-high": {
         "calls": -12,
         "perViewCalls": -6,
-        "triangles": -4,
+        "triangles": 0,
         "textures": 0
       },
       "standalone-low": {
         "calls": -12,
         "perViewCalls": -6,
-        "triangles": -8,
+        "triangles": 8,
         "textures": 0
       }
     }
   },
   "xrShowSignalTower": {
     "peak": {
-      "calls": 336,
-      "perViewCalls": 168,
-      "triangles": 855136,
-      "perViewTriangles": 427568,
+      "calls": 334,
+      "perViewCalls": 167,
+      "triangles": 855064,
+      "perViewTriangles": 427532,
       "textures": 24,
       "ownedTextures": 1,
       "views": 2
@@ -88,8 +152,8 @@
       "views": 2,
       "calls": 336,
       "perViewCalls": 168,
-      "triangles": 855240,
-      "perViewTriangles": 427620,
+      "triangles": 855064,
+      "perViewTriangles": 427532,
       "textures": 24
     },
     "sections": [
@@ -140,10 +204,10 @@
       {
         "sectionIndex": 4,
         "sectionLabel": "Lift",
-        "calls": 282,
-        "perViewCalls": 141,
-        "triangles": 797860,
-        "perViewTriangles": 398930,
+        "calls": 290,
+        "perViewCalls": 145,
+        "triangles": 797892,
+        "perViewTriangles": 398946,
         "textures": 24,
         "ownedTextures": 1,
         "views": 2
@@ -151,10 +215,10 @@
       {
         "sectionIndex": 5,
         "sectionLabel": "Main drop",
-        "calls": 306,
-        "perViewCalls": 153,
-        "triangles": 799404,
-        "perViewTriangles": 399702,
+        "calls": 298,
+        "perViewCalls": 149,
+        "triangles": 798632,
+        "perViewTriangles": 399316,
         "textures": 24,
         "ownedTextures": 1,
         "views": 2
@@ -186,8 +250,8 @@
         "sectionLabel": "Second drop",
         "calls": 320,
         "perViewCalls": 160,
-        "triangles": 831836,
-        "perViewTriangles": 415918,
+        "triangles": 831832,
+        "perViewTriangles": 415916,
         "textures": 24,
         "ownedTextures": 1,
         "views": 2
@@ -195,10 +259,10 @@
       {
         "sectionIndex": 9,
         "sectionLabel": "Full Spectrum",
-        "calls": 336,
-        "perViewCalls": 168,
-        "triangles": 855136,
-        "perViewTriangles": 427568,
+        "calls": 334,
+        "perViewCalls": 167,
+        "triangles": 855064,
+        "perViewTriangles": 427532,
         "textures": 24,
         "ownedTextures": 1,
         "views": 2
@@ -208,8 +272,8 @@
         "sectionLabel": "End Transmission",
         "calls": 284,
         "perViewCalls": 142,
-        "triangles": 797936,
-        "perViewTriangles": 398968,
+        "triangles": 797932,
+        "perViewTriangles": 398966,
         "textures": 24,
         "ownedTextures": 1,
         "views": 2
@@ -218,20 +282,20 @@
   },
   "xrShowDetroit": {
     "peak": {
-      "calls": 328,
-      "perViewCalls": 164,
-      "triangles": 890108,
-      "perViewTriangles": 445054,
+      "calls": 318,
+      "perViewCalls": 159,
+      "triangles": 890076,
+      "perViewTriangles": 445038,
       "textures": 28,
       "ownedTextures": 1,
       "views": 2
     },
     "sessionPeak": {
       "views": 2,
-      "calls": 328,
-      "perViewCalls": 164,
-      "triangles": 890164,
-      "perViewTriangles": 445082,
+      "calls": 318,
+      "perViewCalls": 159,
+      "triangles": 890204,
+      "perViewTriangles": 445102,
       "textures": 29
     },
     "acts": [
@@ -243,7 +307,7 @@
         "perViewCalls": 57,
         "triangles": 264956,
         "perViewTriangles": 132478,
-        "textures": 27,
+        "textures": 26,
         "ownedTextures": 1,
         "views": 2
       },
@@ -253,8 +317,8 @@
         "sectionLabel": "Sub Pocket",
         "calls": 186,
         "perViewCalls": 93,
-        "triangles": 443336,
-        "perViewTriangles": 221668,
+        "triangles": 443340,
+        "perViewTriangles": 221670,
         "textures": 27,
         "ownedTextures": 1,
         "views": 2
@@ -263,10 +327,10 @@
         "actIndex": 2,
         "title": "Detroit",
         "sectionLabel": "Bridge Lift",
-        "calls": 166,
-        "perViewCalls": 83,
-        "triangles": 109680,
-        "perViewTriangles": 54840,
+        "calls": 172,
+        "perViewCalls": 86,
+        "triangles": 110040,
+        "perViewTriangles": 55020,
         "textures": 28,
         "ownedTextures": 1,
         "views": 2
@@ -277,8 +341,8 @@
         "sectionLabel": "Videoland",
         "calls": 314,
         "perViewCalls": 157,
-        "triangles": 802684,
-        "perViewTriangles": 401342,
+        "triangles": 802736,
+        "perViewTriangles": 401368,
         "textures": 28,
         "ownedTextures": 1,
         "views": 2
@@ -287,10 +351,10 @@
         "actIndex": 4,
         "title": "Detroit",
         "sectionLabel": "Mainstage Drive",
-        "calls": 280,
-        "perViewCalls": 140,
-        "triangles": 890108,
-        "perViewTriangles": 445054,
+        "calls": 276,
+        "perViewCalls": 138,
+        "triangles": 890076,
+        "perViewTriangles": 445038,
         "textures": 28,
         "ownedTextures": 1,
         "views": 2
@@ -311,10 +375,10 @@
         "actIndex": 6,
         "title": "Detroit",
         "sectionLabel": "The Trail",
-        "calls": 328,
-        "perViewCalls": 164,
-        "triangles": 835848,
-        "perViewTriangles": 417924,
+        "calls": 318,
+        "perViewCalls": 159,
+        "triangles": 832732,
+        "perViewTriangles": 416366,
         "textures": 28,
         "ownedTextures": 1,
         "views": 2
@@ -326,133 +390,133 @@
       "runs": [
         {
           "cpuP50Ms": 2,
-          "cpuP95Ms": 3.5,
-          "gpuP50Ms": 1.382,
-          "gpuP95Ms": 1.726,
+          "cpuP95Ms": 11.9,
+          "gpuP50Ms": 2.028,
+          "gpuP95Ms": 3.683,
           "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 9.5,
-          "meanCalls": 222,
-          "meanTriangles": 1541345
-        },
-        {
-          "cpuP50Ms": 1.9,
-          "cpuP95Ms": 5.1,
-          "gpuP50Ms": 1.521,
-          "gpuP95Ms": 1.903,
-          "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 10.5,
+          "frameP50Ms": 9.8,
+          "frameP95Ms": 19.5,
           "meanCalls": 222,
           "meanTriangles": 1541360
         },
         {
-          "cpuP50Ms": 2,
-          "cpuP95Ms": 2.4,
-          "gpuP50Ms": 1.54,
-          "gpuP95Ms": 1.595,
+          "cpuP50Ms": 2.1,
+          "cpuP95Ms": 3,
+          "gpuP50Ms": 2.484,
+          "gpuP95Ms": 2.793,
           "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.2,
-          "frameP95Ms": 8.9,
+          "frameP50Ms": 9.8,
+          "frameP95Ms": 10.7,
           "meanCalls": 222,
-          "meanTriangles": 1541367
+          "meanTriangles": 1541370
+        },
+        {
+          "cpuP50Ms": 2.1,
+          "cpuP95Ms": 3.9,
+          "gpuP50Ms": 2.215,
+          "gpuP95Ms": 2.243,
+          "gpuTimerStatus": "ok",
+          "frameP50Ms": 9.8,
+          "frameP95Ms": 11.9,
+          "meanCalls": 222,
+          "meanTriangles": 1541372
+        },
+        {
+          "cpuP50Ms": 2.1,
+          "cpuP95Ms": 3.7,
+          "gpuP50Ms": 2.135,
+          "gpuP95Ms": 2.178,
+          "gpuTimerStatus": "ok",
+          "frameP50Ms": 9.7,
+          "frameP95Ms": 11.7,
+          "meanCalls": 222,
+          "meanTriangles": 1541370
         },
         {
           "cpuP50Ms": 2.2,
-          "cpuP95Ms": 3.5,
-          "gpuP50Ms": 1.53,
-          "gpuP95Ms": 1.69,
+          "cpuP95Ms": 4.5,
+          "gpuP50Ms": 2.153,
+          "gpuP95Ms": 2.248,
           "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 9.6,
+          "frameP50Ms": 9.9,
+          "frameP95Ms": 12.4,
           "meanCalls": 222,
-          "meanTriangles": 1541372
-        },
-        {
-          "cpuP50Ms": 1.9,
-          "cpuP95Ms": 2.4,
-          "gpuP50Ms": 1.531,
-          "gpuP95Ms": 1.556,
-          "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 8.9,
-          "meanCalls": 222,
-          "meanTriangles": 1541372
+          "meanTriangles": 1541375
         }
       ],
-      "medianCpuP50Ms": 2,
-      "medianCpuP95Ms": 3.5,
-      "medianGpuP50Ms": 1.53,
-      "medianGpuP95Ms": 1.69,
-      "medianFrameP50Ms": 8.3,
-      "medianFrameP95Ms": 9.5
+      "medianCpuP50Ms": 2.1,
+      "medianCpuP95Ms": 3.9,
+      "medianGpuP50Ms": 2.153,
+      "medianGpuP95Ms": 2.248,
+      "medianFrameP50Ms": 9.8,
+      "medianFrameP95Ms": 11.9
     },
     "worstDetroitAct": {
       "actIndex": 3,
       "rigName": "Signal Tower Broadcast Rig",
       "runs": [
         {
-          "cpuP50Ms": 2.4,
-          "cpuP95Ms": 5.6,
-          "gpuP50Ms": 2.226,
-          "gpuP95Ms": 6.019,
+          "cpuP50Ms": 2.3,
+          "cpuP95Ms": 4.8,
+          "gpuP50Ms": 2.549,
+          "gpuP95Ms": 4.539,
           "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.4,
-          "frameP95Ms": 11.8,
-          "meanCalls": 238.6,
-          "meanTriangles": 1205025
+          "frameP50Ms": 9.5,
+          "frameP95Ms": 11.9,
+          "meanCalls": 239.1,
+          "meanTriangles": 1191927
         },
         {
-          "cpuP50Ms": 2.3,
+          "cpuP50Ms": 2.2,
           "cpuP95Ms": 2.9,
-          "gpuP50Ms": 3.043,
-          "gpuP95Ms": 4.041,
+          "gpuP50Ms": 3.066,
+          "gpuP95Ms": 4.171,
           "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 8.8,
+          "frameP50Ms": 9.6,
+          "frameP95Ms": 10.7,
           "meanCalls": 238.2,
-          "meanTriangles": 1060848
+          "meanTriangles": 1049576
+        },
+        {
+          "cpuP50Ms": 2.4,
+          "cpuP95Ms": 3.3,
+          "gpuP50Ms": 2.793,
+          "gpuP95Ms": 4.151,
+          "gpuTimerStatus": "ok",
+          "frameP50Ms": 9.7,
+          "frameP95Ms": 10.6,
+          "meanCalls": 238,
+          "meanTriangles": 1044745
         },
         {
           "cpuP50Ms": 2.1,
-          "cpuP95Ms": 2.7,
-          "gpuP50Ms": 2.997,
-          "gpuP95Ms": 4.304,
+          "cpuP95Ms": 9.9,
+          "gpuP50Ms": 3.263,
+          "gpuP95Ms": 6.341,
           "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 9.4,
+          "frameP50Ms": 9.6,
+          "frameP95Ms": 17.5,
           "meanCalls": 238,
-          "meanTriangles": 1050306
+          "meanTriangles": 1044744
         },
         {
-          "cpuP50Ms": 2.2,
-          "cpuP95Ms": 2.6,
-          "gpuP50Ms": 3.021,
-          "gpuP95Ms": 4.455,
+          "cpuP50Ms": 2.1,
+          "cpuP95Ms": 2.4,
+          "gpuP50Ms": 2.868,
+          "gpuP95Ms": 4,
           "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 10.1,
-          "meanCalls": 238,
-          "meanTriangles": 1050303
-        },
-        {
-          "cpuP50Ms": 2.2,
-          "cpuP95Ms": 2.9,
-          "gpuP50Ms": 2.865,
-          "gpuP95Ms": 4.071,
-          "gpuTimerStatus": "ok",
-          "frameP50Ms": 8.3,
-          "frameP95Ms": 9.3,
-          "meanCalls": 238,
-          "meanTriangles": 1050303
+          "frameP50Ms": 9.6,
+          "frameP95Ms": 10.5,
+          "meanCalls": 238.4,
+          "meanTriangles": 1044745
         }
       ],
       "medianCpuP50Ms": 2.2,
-      "medianCpuP95Ms": 2.9,
-      "medianGpuP50Ms": 2.997,
-      "medianGpuP95Ms": 4.304,
-      "medianFrameP50Ms": 8.3,
-      "medianFrameP95Ms": 9.4
+      "medianCpuP95Ms": 3.3,
+      "medianGpuP50Ms": 2.868,
+      "medianGpuP95Ms": 4.171,
+      "medianFrameP50Ms": 9.6,
+      "medianFrameP95Ms": 10.7
     }
   }
 }
