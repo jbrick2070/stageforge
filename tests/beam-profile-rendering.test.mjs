@@ -122,6 +122,33 @@ describe('B1 Touring Beam Profile Resolver & Proxy Hook Propagation', () => {
     assert.equal(legacyBeam.provenance, 'estimated-legacy');
     assert.equal(legacyWash.provenance, 'estimated-legacy');
     assert.ok(legacyWash.fieldDeg / legacyWash.beamDeg > legacyBeam.fieldDeg / legacyBeam.beamDeg);
+
+    // Zero-allocation hot-loop writer matches full resolver identically across all 9 catalog profiles, authored overrides, and legacy fallbacks.
+    const out = { beamRatio: 0, fieldRatio: 0, exponent: 0, cutoffSlope: 0 };
+    for (const profile of catalogMod.VERIFIED_FIXTURE_CATALOG) {
+      for (const zoom01 of [0, 0.5, 1]) {
+        const expected = resolverMod.resolveTouringBeamProfile({ catalogId: profile.id, fixtureType: 'beam', zoom01 });
+        resolverMod.resolveTouringBeamProfileInto(profile.id, 'beam', zoom01, undefined, undefined, out);
+        assert.ok(Math.abs(out.beamRatio - expected.beamRatio) < 1e-12, `${profile.id} beamRatio parity`);
+        assert.ok(Math.abs(out.fieldRatio - expected.fieldRatio) < 1e-12, `${profile.id} fieldRatio parity`);
+        assert.ok(Math.abs(out.exponent - expected.exponent) < 1e-12, `${profile.id} exponent parity`);
+        assert.ok(Math.abs(out.cutoffSlope - expected.cutoffSlope) < 1e-12, `${profile.id} cutoffSlope parity`);
+      }
+    }
+    const authoredExpected = resolverMod.resolveTouringBeamProfile({
+      catalogId: 'claypaky-sharpy',
+      fixtureType: 'wash',
+      zoom01: 0.3,
+      authoredBeamDeg: 24,
+    });
+    resolverMod.resolveTouringBeamProfileInto('claypaky-sharpy', 'wash', 0.3, 24, undefined, out);
+    assert.ok(Math.abs(out.beamRatio - authoredExpected.beamRatio) < 1e-12);
+    assert.ok(Math.abs(out.fieldRatio - authoredExpected.fieldRatio) < 1e-12);
+    assert.ok(Math.abs(out.exponent - authoredExpected.exponent) < 1e-12);
+    assert.ok(Math.abs(out.cutoffSlope - authoredExpected.cutoffSlope) < 1e-12);
+    resolverMod.resolveTouringBeamProfileInto(undefined, 'wash', 0.5, undefined, 26, out);
+    assert.ok(Math.abs(out.beamRatio - legacyWash.beamRatio) < 1e-12);
+    assert.ok(Math.abs(out.cutoffSlope - legacyWash.cutoffSlope) < 1e-12);
   });
 
   it('propagates beam-field-profile-v1 through volumetricBeamProxy with 12 vertex attribute locations, hook-signature batch separation, and instanced/unbatched shader parity', () => {

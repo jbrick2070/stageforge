@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { RigConfig } from '../types/show';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
-import type { BeamProfileQuery, ResolvedBeamProfile } from './beamProfileResolver';
+import type { BeamProfileQuery, MutableBeamProfileOutput, ResolvedBeamProfile } from './beamProfileResolver';
 import type { GoboTextureHandle } from './goboAtlas';
 import type { OpticalSceneryPresetId, OpticalScenerySystem } from './opticalScenerySystem';
 import type { ArchTrimTexturePair, ContactShadowSystem } from './venueGrounding';
@@ -229,6 +229,30 @@ export class ConcertOpticsDirector {
     if (!this.beamProfileModule) {
       this.beamProfileModule = await import('./beamProfileResolver');
     }
+  }
+
+  public isBeamProfileResolverLoaded(): boolean {
+    return this.beamProfileModule !== null;
+  }
+
+  public resolveBeamProfileIntoSync(
+    catalogId: string | undefined,
+    fixtureType: 'beam' | 'wash',
+    zoom01: number,
+    authoredBeamDeg: number | undefined,
+    legacyBeamDeg: number | undefined,
+    out: MutableBeamProfileOutput,
+  ): boolean {
+    if (!this.beamProfileModule) return false;
+    this.beamProfileModule.resolveTouringBeamProfileInto(
+      catalogId,
+      fixtureType,
+      zoom01,
+      authoredBeamDeg,
+      legacyBeamDeg,
+      out,
+    );
+    return true;
   }
 
   public resolveBeamProfileSync(query: BeamProfileQuery): ResolvedBeamProfile | null {

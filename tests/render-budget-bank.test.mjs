@@ -49,9 +49,12 @@ describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
         base.name = 'Base housing';
         const mount = new THREE.Mesh(parts.mountGeo, bodyMat);
         mount.name = isFloor ? 'Rubber feet' : 'Truss clamp';
-        base.userData.compoundBatch = { peer: mount, geometry: parts.baseMountGeo };
-        mount.userData.compoundPeerOf = base;
+        batcherMod.registerCompoundBatch(base, mount, parts.baseMountGeo);
         root.add(base, mount);
+        // Verify zero circular userData: Object3D.clone() and JSON.stringify(userData) must succeed cleanly (GLB export parity).
+        assert.doesNotThrow(() => JSON.stringify(base.userData));
+        assert.doesNotThrow(() => JSON.stringify(mount.userData));
+        assert.doesNotThrow(() => root.clone());
         rig.add(root);
         list.push({ root, base, mount });
       }
@@ -167,5 +170,74 @@ describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
     mappedMat.dispose();
     mappedMesh.geometry.dispose();
     geoBuildersMod.disposeSharedMaterials(mats);
+  });
+
+  it('rejects exotic depth/polygonOffset venue surfaces, detects runtime color/roughness drift on sync(), and prevents proxy/lamp-matched nodes from claiming compound peers', () => {
+    const scene = new THREE.Scene();
+    const rig = new THREE.Group();
+    const venue = new THREE.Group();
+    venue.name = 'Venue';
+    rig.add(venue);
+    scene.add(rig);
+
+    const safeA = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8, metalness: 0.1 });
+    const safeB = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.5, metalness: 0.2 });
+    const polyOffsetMat = new THREE.MeshStandardMaterial({ color: 0x444444, polygonOffset: true, polygonOffsetFactor: 1 });
+    const noDepthWriteMat = new THREE.MeshStandardMaterial({ color: 0x444444, depthWrite: false });
+    const box = new THREE.BoxGeometry(1, 1, 1);
+
+    const meshA = new THREE.Mesh(box, safeA);
+    const meshB = new THREE.Mesh(box, safeB);
+    const meshPoly = new THREE.Mesh(box, polyOffsetMat);
+    const meshNoDepth = new THREE.Mesh(box, noDepthWriteMat);
+    venue.add(meshA, meshB, meshPoly, meshNoDepth);
+
+    const batcher = new batcherMod.RenderBatcher(scene);
+    batcher.rebuild(rig);
+    assert.equal(batcher.venueMergeStats().batches, 1);
+    assert.equal(batcher.venueMergeStats().sources, 2, 'Only the two safe venue surfaces may consolidate');
+    assert.equal(meshPoly.layers.isEnabled(0), true, 'polygonOffset surface must stay unmerged');
+    assert.equal(meshNoDepth.layers.isEnabled(0), true, 'depthWrite:false surface must stay unmerged');
+
+    // Runtime albedo or roughness mutation on a source surface invalidates & releases the consolidated batch.
+    safeA.color.setHex(0x884422);
+    batcher.sync();
+    assert.equal(batcher.venueMergeStats().batches, 0, 'Albedo drift must release consolidated venue batch');
+    assert.equal(meshA.layers.isEnabled(0), true);
+    assert.equal(meshB.layers.isEnabled(0), true);
+
+    // Rebuild, then verify roughness drift also releases.
+    batcher.rebuild(rig);
+    assert.equal(batcher.venueMergeStats().batches, 1);
+    safeB.roughness = 0.92;
+    batcher.sync();
+    assert.equal(batcher.venueMergeStats().batches, 0, 'Roughness drift must release consolidated venue batch');
+
+    // Verify a lamp-matched owner does NOT claim its compound peer so peers can still batch cleanly on their own.
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const peerMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+    const compoundGeo = new THREE.BoxGeometry(1, 1, 1);
+    const peers = [];
+    for (let i = 0; i < 3; i++) {
+      const owner = new THREE.Mesh(box, lampMat);
+      const peer = new THREE.Mesh(box, peerMat);
+      batcherMod.registerCompoundBatch(owner, peer, compoundGeo);
+      rig.add(owner, peer);
+      peers.push(peer);
+    }
+    batcher.rebuild(rig);
+    for (const p of peers) {
+      assert.equal(p.layers.isEnabled(batcherMod.BATCH_HIDDEN_LAYER), true, 'Unclaimed peer meshes should batch normally');
+    }
+
+    batcher.dispose();
+    box.dispose();
+    compoundGeo.dispose();
+    safeA.dispose();
+    safeB.dispose();
+    polyOffsetMat.dispose();
+    noDepthWriteMat.dispose();
+    lampMat.dispose();
+    peerMat.dispose();
   });
 });

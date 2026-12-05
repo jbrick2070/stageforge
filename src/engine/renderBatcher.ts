@@ -108,6 +108,8 @@ interface VenueMergeBatch {
   ownedMaterial: boolean;
   sources: THREE.Mesh[];
   sourceMaterials: THREE.Material[];
+  /** Baked linear (r, g, b, roughness, metalness) per source for consolidated surface drift detection. */
+  sourceSurfaceSnapshots: Float32Array | null;
   /** Snapshot of each source's world matrix at merge time; any live transform releases the batch. */
   matrices: Float32Array[];
   ownerGroup: THREE.Object3D;
@@ -132,8 +134,23 @@ interface CompoundBatchSpec {
   geometry: THREE.BufferGeometry;
 }
 
+/**
+ * Out-of-band registry mapping a primary mesh (e.g. fixture base housing) to its sibling mount mesh
+ * and shared compound geometry. Stored in a WeakMap instead of `mesh.userData` so `Object3D.clone()`
+ * and `GLTFExporter.serializeUserData()` never encounter circular references.
+ */
+const compoundBatches = new WeakMap<THREE.Mesh, CompoundBatchSpec>();
+
+export function registerCompoundBatch(
+  owner: THREE.Mesh,
+  peer: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+): void {
+  compoundBatches.set(owner, { peer, geometry });
+}
+
 function getValidCompoundSpec(mesh: THREE.Mesh): CompoundBatchSpec | null {
-  const raw = mesh.userData?.compoundBatch as CompoundBatchSpec | undefined;
+  const raw = compoundBatches.get(mesh);
   if (!raw || !raw.peer || !raw.geometry) return null;
   const peer = raw.peer;
   if (!isBatchable(peer)) return null;
@@ -156,7 +173,11 @@ function isSafeVenueSurfaceMaterial(material: THREE.Material): material is THREE
   }
   if (
     m.transparent || m.opacity !== 1 || m.alphaTest !== 0 || m.vertexColors ||
-    m.side !== THREE.FrontSide || m.wireframe || m.flatShading || !m.visible
+    m.side !== THREE.FrontSide || m.wireframe || m.flatShading || !m.visible ||
+    !m.depthWrite || !m.depthTest || m.depthFunc !== THREE.LessEqualDepth ||
+    !m.colorWrite || m.blending !== THREE.NormalBlending ||
+    m.polygonOffset || m.stencilWrite || m.alphaToCoverage || m.alphaHash ||
+    (m.clippingPlanes !== null && m.clippingPlanes.length > 0)
   ) {
     return false;
   }
@@ -467,7 +488,9 @@ export class RenderBatcher {
     }> = [];
     const claimedCompoundPeers = new Set<THREE.Mesh>();
     root.traverse((node) => {
+      if (this.proxyFor(node)) return;
       if (!isBatchable(node) || node.matrixWorld.determinant() < 0) return;
+      if (isLamp(node.material as THREE.Material)) return;
       const spec = getValidCompoundSpec(node);
       if (spec) claimedCompoundPeers.add(spec.peer);
     });
@@ -698,6 +721,7 @@ export class RenderBatcher {
             ownedMaterial: false,
             sources: bucket.sources,
             sourceMaterials: bucket.sources.map(() => bucket.material),
+            sourceSurfaceSnapshots: null,
             matrices,
             ownerGroup,
             released: false,
@@ -792,6 +816,15 @@ export class RenderBatcher {
             mergedMesh.matrixAutoUpdate = false;
             const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
             const sourceMaterials = bucket.sources.map((s) => s.material as THREE.Material);
+            const sourceSurfaceSnapshots = new Float32Array(bucket.sources.length * 5);
+            for (let si = 0; si < bucket.sources.length; si++) {
+              const sm = sourceMaterials[si] as THREE.MeshStandardMaterial;
+              sourceSurfaceSnapshots[si * 5] = Math.fround(sm.color.r);
+              sourceSurfaceSnapshots[si * 5 + 1] = Math.fround(sm.color.g);
+              sourceSurfaceSnapshots[si * 5 + 2] = Math.fround(sm.color.b);
+              sourceSurfaceSnapshots[si * 5 + 3] = Math.fround(sm.roughness);
+              sourceSurfaceSnapshots[si * 5 + 4] = Math.fround(sm.metalness);
+            }
             for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
             this.venueMerges.push({
               mesh: mergedMesh,
@@ -800,6 +833,7 @@ export class RenderBatcher {
               ownedMaterial: true,
               sources: bucket.sources,
               sourceMaterials,
+              sourceSurfaceSnapshots,
               matrices,
               ownerGroup,
               released: false,
@@ -982,10 +1016,24 @@ export class RenderBatcher {
           s.material !== expectedMat ||
           !expectedMat.visible ||
           !s.visible ||
-          (merge.ownedMaterial && listShaderHooks(expectedMat).length > 0)
+          (merge.ownedMaterial && !isSafeVenueSurfaceMaterial(expectedMat))
         ) {
           invalidated = true;
           break;
+        }
+        if (merge.sourceSurfaceSnapshots) {
+          const sm = expectedMat as THREE.MeshStandardMaterial;
+          const off = i * 5;
+          if (
+            Math.fround(sm.color.r) !== merge.sourceSurfaceSnapshots[off] ||
+            Math.fround(sm.color.g) !== merge.sourceSurfaceSnapshots[off + 1] ||
+            Math.fround(sm.color.b) !== merge.sourceSurfaceSnapshots[off + 2] ||
+            Math.fround(sm.roughness) !== merge.sourceSurfaceSnapshots[off + 3] ||
+            Math.fround(sm.metalness) !== merge.sourceSurfaceSnapshots[off + 4]
+          ) {
+            invalidated = true;
+            break;
+          }
         }
         const cur = s.matrixWorld.elements;
         const snap = merge.matrices[i];

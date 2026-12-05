@@ -218,7 +218,7 @@ import type {
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { PROP_CATALOG } from '../data/stageProps';
 import { exportStageGlb, nameFixtureUnit } from './stageGlb';
-import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
+import { BATCH_HIDDEN_LAYER, registerCompoundBatch, RenderBatcher } from './renderBatcher';
 import { attachBeamFieldProfileHook, VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
 import type { OpticalSceneryPresetId } from './opticalScenerySystem';
@@ -363,6 +363,18 @@ interface MovingFixtureInstance {
   frustum?: CalibratedFrustum;
   /** Render-only widest-cutoff support envelope (strictly separate from fx.frustum used by lux/pools). */
   aerialSupport: { nearRadius: number; farRadius: number; length: number };
+  /** Per-fixture memoized beam-profile cache (zero per-frame allocations). */
+  beamProfileCache: {
+    loaded: boolean;
+    zoomQ: number;
+    authoredQ: number;
+    legacyQ: number;
+    beamRatio: number;
+    fieldRatio: number;
+    exponent: number;
+    cutoffSlope: number;
+    active: boolean;
+  };
   prismTopology: PrismTopology;
   squareLawPreviewDimmer: boolean;
   lensOffsetY: number;
@@ -1353,7 +1365,7 @@ export class StageEngine {
 
     this.rebuildRig(initialRig, options?.stage, options?.crowd);
     if (this.renderTier !== 'low') {
-      void this.opticsDirector.preloadBeamProfileResolver();
+      void this.preloadBeamProfileResolver();
     }
     this.setShowState(initialState);
     this.setCameraPreset('foh');
@@ -1688,9 +1700,54 @@ export class StageEngine {
     return this.opticsDirector.getVerifiedFixtureProfileSync(catalogId);
   }
 
-  /** Preload lazy B1 touring beam profile resolver outside startup closure. */
-  public preloadBeamProfileResolver(): Promise<void> {
-    return this.opticsDirector.preloadBeamProfileResolver();
+  /** Preload lazy B1 touring beam profile resolver outside startup closure and widen initial aerialSupport cones if needed. */
+  public async preloadBeamProfileResolver(): Promise<void> {
+    const wasLoaded = this.opticsDirector.isBeamProfileResolverLoaded();
+    await this.opticsDirector.preloadBeamProfileResolver();
+    if (!this.disposed && !wasLoaded) {
+      this.refreshBeamAerialSupport();
+    }
+  }
+
+  /**
+   * Re-evaluate non-calibrated catalog fixtures' render-only `aerialSupport` cone envelopes once
+   * the lazy `beamProfileResolver` lands, rebuilding the rig batcher only if any cone widened.
+   */
+  private refreshBeamAerialSupport(): void {
+    if (this.renderTier === 'low' || !this.opticsDirector.isBeamProfileResolverLoaded()) return;
+    let widened = false;
+    for (const fx of this.movingFixtures) {
+      if (fx.frustum || !fx.catalogId) continue;
+      const wideSlope = this.opticsDirector.resolveWidestAerialCutoffSlopeSync(fx.catalogId, fx.type);
+      if (wideSlope === null) continue;
+      const topR = fx.aerialSupport.nearRadius;
+      const beamLen = fx.aerialSupport.length;
+      const targetFarR = topR + beamLen * Math.min(2.2, wideSlope);
+      if (targetFarR <= fx.aerialSupport.farRadius + 1e-4) continue;
+
+      const nextGeo = new THREE.CylinderGeometry(
+        fx.isFloor ? targetFarR : topR,
+        fx.isFloor ? topR : targetFarR,
+        beamLen,
+        20,
+        1,
+        true,
+      );
+      nextGeo.translate(0, (fx.isFloor ? 1 : -1) * (beamLen / 2 + fx.lensOffsetY), 0);
+      if (fx.isFloor) {
+        const uv = nextGeo.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+      }
+      const prevGeo = fx.beamMesh.geometry;
+      fx.beamMesh.geometry = nextGeo;
+      prevGeo.dispose();
+      fx.aerialSupport.farRadius = targetFarR;
+      fx.beamProfileCache.loaded = false;
+      widened = true;
+    }
+    if (widened) {
+      this.batcher?.rebuild(this.rigGroup);
+    }
   }
 
   /**
@@ -3997,18 +4054,26 @@ export class StageEngine {
       return this.measureRuntime.emptyLuxOverlaySummary(Boolean(overlay), overlay?.phone ?? false, this.luxSampleCount);
     }
     return {
-      active: false,
-      phone: false,
-      samples: this.luxSampleCount,
-      litCells: 0,
-      totalCells: 0,
-      minLux: 0,
+      enabled: Boolean(overlay),
+      phone: overlay?.phone ?? false,
+      sampleCount: this.luxSampleCount,
+      grid: null,
+      scaleMaxLux: 0,
+      textureCount: 0,
+      geometryCount: 0,
+      exportRole: null,
       maxLux: 0,
-      meanLux: 0,
-      p95Lux: 0,
-      calibratedFixtures: 0,
-      uncalibratedFixtures: 0,
-    } as unknown as LuxOverlaySummary;
+      meanLitLux: 0,
+      peakCell: null,
+      litCells: 0,
+      outOfBeamCells: 0,
+      unknownOnlyCells: 0,
+      mixedUnknownCells: 0,
+      characterizedFixtures: 0,
+      unknownLumensFixtures: 0,
+      occludedRays: 0,
+      assumptions: 'Uniform cone · cos(α) ≥ 0.05 · throw ≥ 0.5 m · direct only · deck & scenic AABB occlusion',
+    };
   }
 
   public sampleLuxAtWorldPoint(point: Vec3Tuple) {
@@ -6346,8 +6411,7 @@ export class StageEngine {
     base.name = 'Base housing';
     const mount = withExportRole(new THREE.Mesh(parts.mountGeo, this.mats.hardwareBody), 'stage');
     mount.name = isFloor ? 'Rubber feet' : 'Truss clamp';
-    base.userData.compoundBatch = { peer: mount, geometry: parts.baseMountGeo };
-    mount.userData.compoundPeerOf = base;
+    registerCompoundBatch(base, mount, parts.baseMountGeo);
     root.add(base, mount);
 
     // Pan Yoke
@@ -6493,6 +6557,17 @@ export class StageEngine {
       optics,
       frustum,
       aerialSupport,
+      beamProfileCache: {
+        loaded: false,
+        zoomQ: -1,
+        authoredQ: -1,
+        legacyQ: -1,
+        beamRatio: 0,
+        fieldRatio: 0,
+        exponent: 2,
+        cutoffSlope: 0,
+        active: false,
+      },
       prismTopology,
       squareLawPreviewDimmer: usesSquareLawPreviewDimmer(hardwareType, catalogId),
       lensOffsetY: parts.lensOffsetY,
@@ -7828,25 +7903,42 @@ export class StageEngine {
       const opticVec = fx.beamMat.uniforms.uOptic.value as THREE.Vector4;
       let endRadiusDelta = frustum?.endRadiusDelta ?? 0;
       if (this.renderTier !== 'low') {
-        const authoredBeamDeg = calibration && frustum
-          ? 2 * THREE.MathUtils.radToDeg(Math.atan(Math.max(1e-4, frustum.slope)))
-          : undefined;
-        const legacyBeamDeg = !calibration && !fx.catalogId
-          ? effectiveBeamAngleDeg(fx.optics, zoomScale)
-          : undefined;
-        const profile = this.opticsDirector.resolveBeamProfileSync({
-          catalogId: fx.catalogId,
-          fixtureType: fx.type,
-          zoom01: visualZoom,
-          authoredBeamDeg,
-          legacyBeamDeg,
-        });
-        if (profile) {
-          opticVec.set(profile.beamRatio, profile.fieldRatio, profile.exponent, 1.0);
-          if (!frustum && fx.catalogId) {
-            const cutoffFarR = fx.aerialSupport.nearRadius + fx.aerialSupport.length * profile.cutoffSlope;
-            const maxDelta = Math.max(0, fx.aerialSupport.farRadius - fx.aerialSupport.nearRadius - 0.01);
-            endRadiusDelta = THREE.MathUtils.clamp(fx.aerialSupport.farRadius - cutoffFarR, 0, maxDelta);
+        const resolverLoaded = this.opticsDirector.isBeamProfileResolverLoaded();
+        if (resolverLoaded) {
+          const authoredBeamDeg = calibration && frustum
+            ? 2 * THREE.MathUtils.radToDeg(Math.atan(Math.max(1e-4, frustum.slope)))
+            : undefined;
+          const legacyBeamDeg = !calibration && !fx.catalogId
+            ? effectiveBeamAngleDeg(fx.optics, zoomScale)
+            : undefined;
+          const zoomQ = Math.round(visualZoom * 10000);
+          const authoredQ = authoredBeamDeg !== undefined ? Math.round(authoredBeamDeg * 1000) : -1;
+          const legacyQ = legacyBeamDeg !== undefined ? Math.round(legacyBeamDeg * 1000) : -1;
+          const cache = fx.beamProfileCache;
+          if (!cache.loaded || cache.zoomQ !== zoomQ || cache.authoredQ !== authoredQ || cache.legacyQ !== legacyQ) {
+            cache.active = this.opticsDirector.resolveBeamProfileIntoSync(
+              fx.catalogId,
+              fx.type,
+              visualZoom,
+              authoredBeamDeg,
+              legacyBeamDeg,
+              cache,
+            );
+            cache.loaded = cache.active;
+            cache.zoomQ = zoomQ;
+            cache.authoredQ = authoredQ;
+            cache.legacyQ = legacyQ;
+          }
+          if (cache.active) {
+            opticVec.set(cache.beamRatio, cache.fieldRatio, cache.exponent, 1.0);
+            if (!frustum && fx.catalogId) {
+              const cutoffFarR = fx.aerialSupport.nearRadius + fx.aerialSupport.length * cache.cutoffSlope;
+              const localCutoffFarR = cutoffFarR / Math.max(0.25, zoomScale);
+              const maxDelta = Math.max(0, fx.aerialSupport.farRadius - fx.aerialSupport.nearRadius - 0.01);
+              endRadiusDelta = THREE.MathUtils.clamp(fx.aerialSupport.farRadius - localCutoffFarR, 0, maxDelta);
+            }
+          } else {
+            opticVec.set(0, 0, 2, 0);
           }
         } else {
           opticVec.set(0, 0, 2, 0);
