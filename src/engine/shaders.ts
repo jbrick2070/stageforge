@@ -124,6 +124,10 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   uniform vec3 uColor;
   uniform float uIntensity, uHaze, uTime, uPrism, uPrismTopology, uSoftness, uSeed;
 #endif
+  uniform float uFloorY;
+  uniform vec4 uStageDeckBounds;
+  uniform float uStageDeckY;
+  uniform vec4 uBackWallPlane;
   varying vec2 vUv;
   varying vec3 vWorld;
   varying vec3 vRadial;
@@ -131,6 +135,19 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   varying vec4 vCrossAndAzimuth;
   ${AIR_GLSL}
   ${PRISM_AERIAL_GLSL}
+
+  float beamHgPhase(float mu) {
+    const float g = 0.62;
+    const float g2 = g * g;
+    float denom = max(1e-4, 1.0 + g2 - 2.0 * g * mu);
+    return (1.0 - g2) / (12.5663706 * denom * sqrt(denom));
+  }
+
+  float beamHazeScatter(float mu) {
+    const float p90 = 0.72 * ((1.0 - 0.3844) / (12.5663706 * 1.6288811)) + 0.28 / 12.5663706;
+    float pMix = 0.72 * beamHgPhase(mu) + 0.28 / 12.5663706;
+    return min(4.8, pMix / p90);
+  }
 
   void main() {
     #include <clipping_planes_fragment>
@@ -140,7 +157,11 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     float across = dot(normalize(vRadial), vCrossAndAzimuth.xyz);
     float chord = sqrt(max(0.0, 1.0 - across * across));
     float wash = smoothstep(1.6, 2.4, uSoftness);
-    float profile = pow(chord, mix(1.4, 4.2, wash));
+    // Dual-zone aerial profile: crisp central shaft + broad atmospheric sheath for beams,
+    // transitioning smoothly to a soft Gaussian wash distribution as softness rises.
+    float beamCore = pow(chord, 3.2) * 0.62 + pow(chord, 1.25) * 0.48;
+    float washProfile = pow(chord, 3.6);
+    float profile = mix(beamCore, washProfile, wash);
 
 #ifdef INSTANCED_BEAM
     float prismMix = abs(vInstParams.y);
@@ -158,12 +179,20 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
 
     float endFade = 1.0 - smoothstep(0.62, 1.0, reach);
     float attenuation = endFade / (1.0 + reach * mix(4.2, 8.5, wash));
-    float towardEye = max(0.0, dot(eye, vAxis));
-    float forward = towardEye * towardEye * towardEye;
-    float scatter = 0.82 + 0.45 * towardEye * towardEye + 0.28 * forward;
+    float mu = clamp(dot(eye, vAxis), -1.0, 1.0);
+    float scatter = 0.80 * beamHazeScatter(mu);
     float edgeSoft = smoothstep(0.0, 0.22, chord);
+    // Finite analytic soft intersections against floor, bounded stage deck, and oriented back wall.
+    float floorFade = smoothstep(-0.04, 0.28, vWorld.y - uFloorY);
+    float inDeck = step(uStageDeckBounds.x, vWorld.x) * step(vWorld.x, uStageDeckBounds.y)
+      * step(uStageDeckBounds.z, vWorld.z) * step(vWorld.z, uStageDeckBounds.w)
+      * step(uFloorY + 0.05, uStageDeckY);
+    float deckFade = mix(1.0, smoothstep(-0.04, 0.24, vWorld.y - uStageDeckY), inDeck);
+    float wallDist = dot(vWorld, uBackWallPlane.xyz) + uBackWallPlane.w;
+    float wallFade = smoothstep(-0.05, 0.36, wallDist);
+    float clipFade = floorFade * deckFade * wallFade;
     float density = airDensity(vWorld, uTime, uHaze);
-    float body = mix(0.40, 0.20, wash) * density * attenuation * profile * edgeSoft * scatter;
+    float body = mix(0.38, 0.20, wash) * density * attenuation * profile * edgeSoft * scatter * clipFade;
     float lens = 0.30 * exp(-35.0 * reach) * profile * (0.06 + uHaze);
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     // AdditiveBlending applies source alpha: supply straight linear RGB once per face.

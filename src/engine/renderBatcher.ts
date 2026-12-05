@@ -101,7 +101,9 @@ interface VenueMergeBatch {
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
   sources: THREE.Mesh[];
-  venueGroup: THREE.Object3D;
+  /** Snapshot of each source's world matrix at merge time; any live transform releases the batch. */
+  matrices: Float32Array[];
+  ownerGroup: THREE.Object3D;
   released: boolean;
 }
 
@@ -331,8 +333,9 @@ export class RenderBatcher {
     root.updateWorldMatrix(true, true);
     const ids = new WeakMap<object, number>();
 
-    // Candidates with their material key; mirrored parts flip winding, which a shared instanced draw
-    // cannot do per instance, so they keep their own draw.
+    // Collect candidates for instancing first so repeated fixture/truss/hoist parts stay instanced
+    // (preserving > 300 instances in render-budget.spec). Then merge remaining un-instanced static
+    // opaque lit meshes inside non-animated Venue / Stage and PA subtrees by material + vertex layout.
     const candidates: Array<{
       mesh: THREE.Mesh;
       materialKey: string;
@@ -472,13 +475,14 @@ export class RenderBatcher {
       this.group.add(mesh);
     }
 
-    // Second pass: merge remaining un-instanced static opaque meshes inside the non-animated 'Venue'
-    // group into render-only proxy meshes by shared material + vertex attribute layout. Originals stay
-    // intact in the scene graph for GLB exports, framing, and unbatched parity (`setMode(false)`).
-    const venueGroup = root.getObjectByName('Venue');
-    if (venueGroup) {
-      const venueBuckets = new Map<string, { material: THREE.Material; sources: THREE.Mesh[]; hasIndexed: boolean; hasNonIndexed: boolean }>();
-      venueGroup.traverse((node) => {
+    // Second pass: merge remaining un-instanced static opaque lit meshes inside non-animated
+    // 'Venue' and 'Stage and PA' subtrees by shared material + vertex layout. Originals stay
+    // untouched in the scene graph for GLB exports, framing, and unbatched parity (`setMode(false)`).
+    for (const ownerName of ['Venue', 'Stage and PA']) {
+      const ownerGroup = root.getObjectByName(ownerName);
+      if (!ownerGroup) continue;
+      const buckets = new Map<string, { material: THREE.Material; sources: THREE.Mesh[]; hasIndexed: boolean; hasNonIndexed: boolean }>();
+      ownerGroup.traverse((node) => {
         if (!isBatchable(node)) return;
         const mesh = node as THREE.Mesh;
         if (mesh.layers.mask !== DEFAULT_LAYER_MASK) return;
@@ -486,6 +490,9 @@ export class RenderBatcher {
         const mat = mesh.material as THREE.Material;
         if (!LIT_MATERIALS.has(mat.type)) return;
         const geo = mesh.geometry;
+        if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : geo.getAttribute('position').count))) {
+          return;
+        }
         const pos = geo.getAttribute('position');
         const norm = geo.getAttribute('normal');
         if (!pos || !norm) return;
@@ -502,17 +509,17 @@ export class RenderBatcher {
           layoutKey += `${name}:${ba.itemSize}:${ba.normalized}:${ba.array.constructor.name},`;
         }
         if (interleaved) return;
-        let bucket = venueBuckets.get(layoutKey);
+        let bucket = buckets.get(layoutKey);
         if (!bucket) {
           bucket = { material: mat, sources: [], hasIndexed: false, hasNonIndexed: false };
-          venueBuckets.set(layoutKey, bucket);
+          buckets.set(layoutKey, bucket);
         }
         bucket.sources.push(mesh);
         if (geo.index) bucket.hasIndexed = true;
         else bucket.hasNonIndexed = true;
       });
 
-      for (const bucket of venueBuckets.values()) {
+      for (const bucket of buckets.values()) {
         if (bucket.sources.length < 2) continue;
         const forceNonIndexed = bucket.hasIndexed && bucket.hasNonIndexed;
         const baked: THREE.BufferGeometry[] = [];
@@ -532,17 +539,19 @@ export class RenderBatcher {
           if (!merged) continue;
           merged.computeBoundingSphere();
           const mergedMesh = withExportRole(new THREE.Mesh(merged, bucket.material), 'preview');
-          mergedMesh.name = `Batch: Venue ${bucket.material.name || bucket.material.type}`;
+          mergedMesh.name = `Batch: ${ownerName} ${bucket.material.name || bucket.material.type}`;
           mergedMesh.renderOrder = 0;
           mergedMesh.userData.renderBatch = true;
           mergedMesh.matrixAutoUpdate = false;
+          const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
           for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
           this.venueMerges.push({
             mesh: mergedMesh,
             geometry: merged,
             material: bucket.material,
             sources: bucket.sources,
-            venueGroup,
+            matrices,
+            ownerGroup,
             released: false,
           });
           this.group.add(mergedMesh);
@@ -687,23 +696,44 @@ export class RenderBatcher {
       }
     }
 
-    // Keep merged static Venue proxies in sync with ortho venue hiding and source material/layer changes.
+    // Keep merged static Venue / Stage-and-PA proxies in sync with visibility and source transforms.
     for (const merge of this.venueMerges) {
       if (merge.released) {
         merge.mesh.visible = false;
         continue;
       }
-      let venueShown = merge.material.visible;
-      let ancestor: THREE.Object3D | null = merge.venueGroup;
-      while (venueShown && ancestor && ancestor !== root) {
-        if (!ancestor.visible) venueShown = false;
+      let groupShown = merge.material.visible;
+      let ancestor: THREE.Object3D | null = merge.ownerGroup;
+      while (groupShown && ancestor && ancestor !== root) {
+        if (!ancestor.visible) groupShown = false;
         ancestor = ancestor.parent;
       }
-      if (ancestor !== root) venueShown = false;
+      if (ancestor !== root) groupShown = false;
       let invalidated = false;
       for (let i = 0; i < merge.sources.length; i++) {
         const s = merge.sources[i];
         if (s.layers.mask !== HIDDEN_MASK || s.material !== merge.material || !s.visible) {
+          invalidated = true;
+          break;
+        }
+        const cur = s.matrixWorld.elements;
+        const snap = merge.matrices[i];
+        for (let k = 0; k < 16; k++) {
+          if (Math.fround(cur[k]) !== snap[k]) {
+            invalidated = true;
+            break;
+          }
+        }
+        if (invalidated) break;
+        let parent: THREE.Object3D | null = s.parent;
+        while (parent && parent !== merge.ownerGroup) {
+          if (!parent.visible) {
+            invalidated = true;
+            break;
+          }
+          parent = parent.parent;
+        }
+        if (invalidated || parent !== merge.ownerGroup) {
           invalidated = true;
           break;
         }
@@ -715,7 +745,7 @@ export class RenderBatcher {
           if (s.layers.mask === HIDDEN_MASK) s.layers.set(0);
         }
       } else {
-        merge.mesh.visible = venueShown;
+        merge.mesh.visible = groupShown;
       }
     }
   }

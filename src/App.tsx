@@ -3117,6 +3117,7 @@ export const App: React.FC = () => {
         );
       },
       setBatching: (enabled: boolean, options?: { proxies?: boolean }) => engine.setBatching(enabled, options),
+      setGlareEnabled: (enabled: boolean) => engine.setGlareEnabled(enabled),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
       redrawAndCapture: (options?: Parameters<StageEngine['redrawAndCapture']>[0]) => engine.redrawAndCapture(options),

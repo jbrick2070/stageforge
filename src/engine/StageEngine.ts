@@ -51,6 +51,20 @@ import {
 import { NeonFrameController, type NeonFrameStats } from './neonFrame';
 import { AtmosphereLookController } from './atmosphereLook';
 import {
+  GLARE_STYLE_BEAM,
+  GLARE_STYLE_STROBE,
+  GLARE_STYLE_TUNGSTEN,
+  GLARE_STYLE_WASH,
+  GlareAndHaloSystem,
+  type GlareStats,
+} from './glareAndHaloSystem';
+import {
+  createTungstenFilamentState,
+  resetTungstenFilamentState,
+  stepTungstenFilament,
+  TUNGSTEN_PRESETS,
+} from './fixtureOpticsModel';
+import {
   CrowdLightingController,
   createCrowdFrameInputs,
   type CrowdFrameInputs,
@@ -613,6 +627,14 @@ export class StageEngine {
   private mats: SharedMaterials;
   private deckSheen!: DeckSheenController;
   private neonFrame!: NeonFrameController;
+  private glareSystem!: GlareAndHaloSystem;
+  private glareUserEnabled = true;
+  private readonly blinderTungsten = createTungstenFilamentState();
+  private readonly beamDeckBounds = new THREE.Vector4(-11, 11, -5.5, 5.5);
+  private readonly beamBackWallPlane = new THREE.Vector4(0, 0, 1, 200);
+  private beamFloorY = 0;
+  private beamDeckY = -999;
+  private readonly tungstenColorScratch = new THREE.Color();
   private crowdLighting!: CrowdLightingController;
   private detailedHumans: DetailedHumans;
   private detailedCrowdLighting: CrowdLightingController;
@@ -1112,6 +1134,8 @@ export class StageEngine {
       const wetDeckDesired = this.renderSettings.lookWetDeck && this.renderTier === 'high';
       this.restoreStageEnvironment(lostDuringXr ? wetDeckDesired : undefined);
       this.neonFrame?.onContextRestored();
+      this.glareSystem?.onContextRestored();
+      resetTungstenFilamentState(this.blinderTungsten);
       this.crowdLighting?.onContextRestored();
       this.detailedCrowdLighting.onContextRestored();
       this.particles?.onContextRestored();
@@ -1132,6 +1156,7 @@ export class StageEngine {
     this.batcher = new RenderBatcher(this.scene);
     this.batcher.registerShaderProxy(volumetricBeamProxy);
     this.neonFrame = new NeonFrameController(this.scene, this.renderTier, this.renderer.domElement.height);
+    this.glareSystem = new GlareAndHaloSystem(this.scene);
     this.scene.background = this.backgroundColor.clone();
     this.fog = new THREE.FogExp2(this.fogColor, 0.015);
     this.scene.fog = this.fog;
@@ -1536,13 +1561,17 @@ export class StageEngine {
   }
 
   private applyWebXrVisualSuppression() {
-    // Sprint 1b restores atmosphereLook (CPU-only fog tint, 0 draws) and wetDeck (0 extra GPU bytes,
-    // XR minimum roughness >= 0.12) in WebXR. NeonFrame stays gated until Sprint 2 fixes its stale
-    // XR uViewportHeight, and litPuffs stays gated until Sprint 6 completes stereo particle validation.
-    this.neonFrame.setPolicy(false, true);
+    // Sprint 1b restored atmosphereLook & wetDeck; Sprint 2 fixed neonFrame's per-eye viewport height
+    // and direct-XR premultiplied tone mapping. litPuffs stays gated until Sprint 6 stereo validation.
+    this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
     this.syncAtmospherePolicy();
     setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
     if (this.particles.isLitPuffsEnabled()) this.particles.setLitPuffs(false);
+  }
+
+  public setGlareEnabled(enabled: boolean): void {
+    this.glareUserEnabled = Boolean(enabled);
+    this.glareSystem?.setEnabled(this.glareUserEnabled);
   }
 
   private buildWebXrFohFrame() {
@@ -2921,6 +2950,13 @@ export class StageEngine {
       deckSheen,
       wetDeck,
       neonFrame,
+      glare: this.glareSystem.getStats(),
+      tungsten: {
+        heat: this.blinderTungsten.heat,
+        kelvin: this.blinderTungsten.kelvin,
+        luminance: this.blinderTungsten.luminance,
+      },
+      venueMerge: this.batcher?.venueMergeStats() ?? { batches: 0, sources: 0, drawsSaved: 0 },
       atmosphere: {
         ...atmosphere,
         fog: [this.fog.color.r, this.fog.color.g, this.fog.color.b] as [number, number, number],
@@ -5314,6 +5350,34 @@ export class StageEngine {
     this.lastCrowdFrameInputs.stageDepth = rig.stageDepth;
     this.room = venueBuild.room;
     this.roofY = venueBuild.roofY;
+    resetTungstenFilamentState(this.blinderTungsten);
+    // Scene-global finite analytic soft-intersection planes shared across all instanced & plain beams.
+    this.beamFloorY = 0;
+    const platforms = rig.platforms;
+    if (platforms && platforms.length > 0) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxH = 0;
+      for (const p of platforms) {
+        minX = Math.min(minX, p.x - p.width * 0.5);
+        maxX = Math.max(maxX, p.x + p.width * 0.5);
+        minZ = Math.min(minZ, p.z - p.depth * 0.5);
+        maxZ = Math.max(maxZ, p.z + p.depth * 0.5);
+        maxH = Math.max(maxH, p.height);
+      }
+      this.beamDeckBounds.set(minX, maxX, minZ, maxZ);
+      this.beamDeckY = maxH > 0.05 ? maxH : -999;
+    } else if (platforms === undefined && rig.stageHeight > 0.05) {
+      this.beamDeckBounds.set(-rig.stageWidth * 0.5, rig.stageWidth * 0.5, -rig.stageDepth * 0.5, rig.stageDepth * 0.5);
+      this.beamDeckY = rig.stageHeight;
+    } else {
+      this.beamDeckBounds.set(0, 0, 0, 0);
+      this.beamDeckY = -999;
+    }
+    const backWallOffset = rig.venue === 'festival'
+      ? 200
+      : rig.venue === 'theatre' || rig.venue === 'club'
+        ? rig.stageDepth * 0.5 + 3.2
+        : 16;
+    this.beamBackWallPlane.set(0, 0, 1, backWallOffset);
     this.sideFills.forEach((light, i) => {
       const x = (i === 0 ? -1 : 1) * (rig.stageWidth / 2 + 1.35);
       light.position.set(x * 0.82, 8.0, rig.stageDepth / 2 + 8.5);
@@ -6125,6 +6189,10 @@ export class StageEngine {
         uPrismTopology: { value: prismTopology },
         uSoftness: { value: type === 'wash' ? 2.4 : 1.55 },
         uSeed: { value: index * 0.731 },
+        uFloorY: { value: this.beamFloorY },
+        uStageDeckBounds: { value: this.beamDeckBounds },
+        uStageDeckY: { value: this.beamDeckY },
+        uBackWallPlane: { value: this.beamBackWallPlane },
       },
     });
     beamMat.userData.instancedVariant = VOLUMETRIC_BEAM_VARIANT;
@@ -6548,6 +6616,8 @@ export class StageEngine {
       this.deckSheen?.onContextRestored(this.mats?.stageDeck);
       this.scene.environment = this.environmentTarget?.texture ?? null;
       this.neonFrame?.onContextRestored();
+      this.glareSystem?.onContextRestored();
+      resetTungstenFilamentState(this.blinderTungsten);
       this.crowdLighting?.onContextRestored();
       this.detailedCrowdLighting.onContextRestored();
       this.particles?.onContextRestored();
@@ -6934,7 +7004,11 @@ export class StageEngine {
     if (this.psnPreview?.propId || this.activePsnProp) this.updatePsnProp(dt);
     const spotlight = this.currentPreviewSpotlight();
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
-    if (this.isViewportInStandby()) return false;
+    if (this.isViewportInStandby()) {
+      this.glareSystem.finishFrame(true);
+      resetTungstenFilamentState(this.blinderTungsten);
+      return false;
+    }
     const demo = this.currentState.autoDirector || this.xrShowLighting ? audio.demo : undefined;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
     const demoResolved = demo ? resolveActiveDemoPhrase(demo) : null;
@@ -7859,19 +7933,51 @@ export class StageEngine {
       previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited) : previewFlash.blinder;
     const deskPreviewBlinder = this.previewHasBlinders ? governedPreviewBlinder : 0;
     if (artNetPreview && this.blinderPreview.limited) previewFlash.activeLimiting = true;
+    // Main-app VR does not apply clampXrShowState (Fable Edit 24): gate glare off there, while
+    // desktop Studio and xr-show.html (which enforces strobe=0 & blinder<=0.55) render coronas.
+    const glareAllowed = this.glareUserEnabled && !(this.webXrLease !== null && !this.xrShowLighting);
+    this.glareSystem.beginFrame();
+
     const blinderTintLevel = Math.pow(THREE.MathUtils.clamp(deskPreviewBlinder / 0.55, 0, 1), 0.65);
-    const warmAmber = demo
-      ? this.blinderRedshiftColor.copy(this.blinderDeepAmberColor).lerp(this.blinderWarmTungstenColor, blinderTintLevel)
-      : this.warmAmberColor;
+    // Visual-only first-order halogen filament response on desk/demo blinders (never feeds DMX).
+    stepTungstenFilament(
+      this.blinderTungsten,
+      artNetPreview ? 0 : deskPreviewBlinder,
+      dt,
+      blackoutActive || darkOpening || previewMaster <= 0.001,
+      TUNGSTEN_PRESETS['fast-dwe'],
+    );
+    const tungstenLevel = artNetPreview ? deskPreviewBlinder : this.blinderTungsten.luminance;
+    const warmAmber = artNetPreview
+      ? (demo
+          ? this.blinderRedshiftColor.copy(this.blinderDeepAmberColor).lerp(this.blinderWarmTungstenColor, blinderTintLevel)
+          : this.warmAmberColor)
+      : this.tungstenColorScratch.setRGB(this.blinderTungsten.r, this.blinderTungsten.g, this.blinderTungsten.b);
     let gdtfBlinder = 0;
     for (const bl of this.blinders) {
+      let visualLevel = 0;
       if (bl.gdtf?.active) {
         const level = this.gdtfLight(bl.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
         if (bl.root.visible) gdtfBlinder = Math.max(gdtfBlinder, level);
         bl.lensMat.color.copy(previewTempCol).multiplyScalar(level * 4.2);
+        visualLevel = level;
       } else {
-        const level = artNetPreview ? this.blinderPreview.level(bl.binding.unitId) : deskPreviewBlinder;
+        const level = artNetPreview ? this.blinderPreview.level(bl.binding.unitId) : tungstenLevel;
         bl.lensMat.color.copy(warmAmber).multiplyScalar(level * 4.2);
+        visualLevel = level;
+      }
+      if (glareAllowed && bl.root.visible && visualLevel > 0.02) {
+        const be = bl.root.matrixWorld.elements;
+        const c = bl.gdtf?.active ? previewTempCol : warmAmber;
+        this.glareSystem.addEmitter(
+          be[12], be[13], be[14],
+          0, -0.22, 0.975,
+          4.8,
+          c.r, c.g, c.b,
+          visualLevel * 1.45,
+          0.44,
+          GLARE_STYLE_TUNGSTEN,
+        );
       }
       if (bl.start) {
         bl.buffer[bl.start - 1] = Math.round(THREE.MathUtils.clamp(effBlinder, 0, 1) * 255);
@@ -7881,7 +7987,7 @@ export class StageEngine {
         if (encodePhysical) writePhysicalUnitBytes(bl.physBuffer, bl.buffer, bl.start, bl.width ?? 1, bl.physicalClass, ps, this.physicalDmxScratch);
       }
     }
-    const previewBlinder = Math.max(deskPreviewBlinder, gdtfBlinder);
+    const previewBlinder = Math.max(tungstenLevel, gdtfBlinder);
     this.blinderLight.color.copy(warmAmber);
     this.blinderLight.intensity = previewBlinder * 75;
 
@@ -7953,13 +8059,41 @@ export class StageEngine {
         const level = this.gdtfLight(st.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
         if (st.root.visible) gdtfStrobe = Math.max(gdtfStrobe, level);
         st.lensMat.color.copy(previewTempCol).multiplyScalar(level * 3.8);
+        if (glareAllowed && st.root.visible && level > 0.02) {
+          const se = st.root.matrixWorld.elements;
+          this.glareSystem.addEmitter(se[12], se[13], se[14], 0, -0.15, 0.988, 5.2, previewTempCol.r, previewTempCol.g, previewTempCol.b, level * 1.4, 0.38, GLARE_STYLE_STROBE);
+        }
       } else {
         hasDeskStrobe = true;
-        st.lensMat.color
-          .copy(strobeLensWhite ? this.whiteColor : previewPrimaryColor)
-          .multiplyScalar(previewStrobeBarBright);
+        const stColor = strobeLensWhite ? this.whiteColor : previewPrimaryColor;
+        st.lensMat.color.copy(stColor).multiplyScalar(previewStrobeBarBright);
+        if (glareAllowed && st.root.visible && previewStrobeBarBright > 0.05) {
+          const se = st.root.matrixWorld.elements;
+          this.glareSystem.addEmitter(se[12], se[13], se[14], 0, -0.15, 0.988, 5.2, stColor.r, stColor.g, stColor.b, Math.min(2.0, previewStrobeBarBright * 0.45), 0.38, GLARE_STYLE_STROBE);
+        }
       }
     }
+    if (glareAllowed && !blackoutActive && !darkOpening && previewMaster > 0.001) {
+      for (let i = 0; i < this.movingFixtures.length; i++) {
+        const fx = this.movingFixtures[i];
+        const intensity = fx.lastPreviewIntensity;
+        if (intensity <= 0.02 || !fx.root.visible) continue;
+        const isWash = fx.type === 'wash';
+        const ox = fx.lastWorldX + fx.lastAimX * fx.lensOffsetY;
+        const oy = fx.lastWorldY + fx.lastAimY * fx.lensOffsetY;
+        const oz = fx.lastWorldZ + fx.lastAimZ * fx.lensOffsetY;
+        this.glareSystem.addEmitter(
+          ox, oy, oz,
+          fx.lastAimX, fx.lastAimY, fx.lastAimZ,
+          isWash ? 5.5 : 18.0,
+          fx.lastPreviewR, fx.lastPreviewG, fx.lastPreviewB,
+          Math.min(2.4, intensity * fx.optics.fluxRatio * (isWash ? 0.72 : 1.15)),
+          isWash ? 0.34 : 0.28,
+          isWash ? GLARE_STYLE_WASH : GLARE_STYLE_BEAM,
+        );
+      }
+    }
+    this.glareSystem.finishFrame(blackoutActive || darkOpening || previewMaster <= 0.001 || !glareAllowed);
     const deskStrobeLight = this.previewHasStrobes && hasDeskStrobe && previewStrobeBarFlash
       ? 65 * previewMaster * Math.min(1, previewStrobeBarBright / Math.max(0.01, 3.8 * previewMaster))
       : 0;
@@ -8293,6 +8427,7 @@ export class StageEngine {
     this.activeIldaClip = null;
     this.batcher?.dispose();
     this.neonFrame?.dispose();
+    this.glareSystem?.dispose();
     this.detailedHumans?.clearVenue();
     this.crowdLighting?.dispose();
     this.detailedCrowdLighting?.dispose();

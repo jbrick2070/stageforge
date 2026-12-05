@@ -228,7 +228,14 @@ const NEON_FRAME_FRAGMENT = /* glsl */`
     float alpha = uOpacity * vFade;
     if (alpha < 0.003) discard;
     vec3 linearColor = min(vColor * uRadiance, vec3(1.0));
+#if defined( TONE_MAPPING )
+    gl_FragColor = vec4(linearColor, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    gl_FragColor.rgb *= alpha;
+#else
     gl_FragColor = vec4(linearColor * alpha, alpha);
+#endif
   }
 `;
 
@@ -255,6 +262,7 @@ export class NeonFrameController {
   private mesh: THREE.InstancedMesh | null = null;
   private material: THREE.ShaderMaterial | null = null;
   private viewportHeight: number;
+  private readonly viewportScratch = new THREE.Vector4();
 
   constructor(private scene: THREE.Scene, private tier: RenderTier, viewportHeight: number) {
     this.viewportHeight = Math.max(1, viewportHeight);
@@ -361,13 +369,20 @@ export class NeonFrameController {
       depthWrite: false,
       blending: THREE.NormalBlending,
       premultipliedAlpha: true,
-      toneMapped: false,
+      toneMapped: true,
     });
     material.name = 'Neon architectural framing';
     const mesh = withExportRole(new THREE.InstancedMesh(geometry, material, capacity), 'preview');
     mesh.name = 'Neon architecture batch';
     mesh.frustumCulled = false;
     mesh.renderOrder = 1;
+    // Read the live active render viewport height per eye so WebXR stereo viewports never use stale window height.
+    mesh.onBeforeRender = (renderer) => {
+      renderer.getCurrentViewport(this.viewportScratch);
+      if (this.viewportScratch.w > 0) {
+        material.uniforms.uViewportHeight.value = this.viewportScratch.w;
+      }
+    };
     mesh.count = Math.min(this.segments.length, capacity);
     mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
