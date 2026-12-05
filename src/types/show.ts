@@ -1,6 +1,7 @@
 import type { SpeakerProfileId } from '../data/speakerProfiles';
 import type { DemoPosition } from '../data/demoShow';
 import type { LogicalDmxUniverse } from '../data/dmxUniverses';
+import type { ConcertOptics } from '../data/concertOptics';
 
 export type VenueType = 'arena' | 'warehouse' | 'festival' | 'theatre' | 'club';
 
@@ -371,6 +372,9 @@ export interface ShowState {
 
   // Audio-reactive fixture & control mappings (Show v8, optional)
   audioMap?: AudioMapConfig;
+
+  // Concert optics & touring pixel effects (Show v22, optional; complete whenever present)
+  concertOptics?: ConcertOptics;
 }
 
 export interface BumpState {
