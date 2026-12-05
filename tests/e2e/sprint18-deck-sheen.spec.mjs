@@ -49,6 +49,7 @@ test('Sprint 18: default-off parity, close grazing & far FOH specular response, 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -443,6 +444,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();

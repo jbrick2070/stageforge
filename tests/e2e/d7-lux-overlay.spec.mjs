@@ -267,7 +267,7 @@ test('the on-axis grid sample matches Measure, respects local visibility and sta
   await assertOutputOff(page);
 });
 
-test('Arena Rock Lux sampling stays within the preview frame budget @safety', async ({ page }, info) => {
+test('Arena Rock Lux sampling stays within the preview frame budget @safety @serial-perf', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   await openDesk(page);

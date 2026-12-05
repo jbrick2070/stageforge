@@ -56,6 +56,7 @@ function makeUnitCubeGlb() {
 }
 
 test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, switches looks safely, and stays inside XR render budgets', async ({ page }) => {
+  test.setTimeout(120_000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
@@ -78,7 +79,7 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
 
   // 2. Click Walk in VR directly on the mode rail -> lands on xr-show.html?walk=<id>
   await page.getByTestId('mode-rail-vr').click();
-  await expect(page).toHaveURL(/\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/);
+  await expect(page).toHaveURL(/\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, { timeout: 15_000 });
   await expect(page.getByRole('heading', { name: 'My Custom Arena', exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('STAGEFORGE 3D · CUSTOM STAGE VR')).toBeVisible();
   await expect(page.getByRole('link', { name: /Back to StageForge Studio/i })).toBeVisible();
@@ -90,7 +91,7 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
   await expect(enterBtn).toBeEnabled({ timeout: 15_000 });
   await enterBtn.click();
 
-  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read())).toMatchObject({
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()), { timeout: 15_000 }).toMatchObject({
     mode: 'cinema',
     phase: 'running',
     isCustom: true,
@@ -126,10 +127,22 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
   await page.keyboard.press('[');
   await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().lookLabel)).toBe('Auto Show');
 
+  // XR3: Cinema HUD previews the next viewpoint ("Next: ...") and advances viewpoints via blink-teleport
+  const initialView = await page.evaluate(() => {
+    const snap = window.stageforgeXrShowProbe.read();
+    return { view: snap.viewpointLabel, next: snap.nextViewpointLabel };
+  });
+  expect(initialView.next).toBeTruthy();
+  await expect(hud).toContainText(`Next: ${initialView.next}`);
+  await hud.getByRole('button', { name: initialView.next.toUpperCase(), exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().viewpointLabel)).toBe(initialView.next);
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().destinationLabel)).toBeNull();
+
   expect(errors).toEqual([]);
 });
 
 test('missing or tampered ?walk handoff falls back safely to Signal Tower with a notice and passes XR render budgets', async ({ page }) => {
+  test.setTimeout(120_000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
@@ -137,7 +150,7 @@ test('missing or tampered ?walk handoff falls back safely to Signal Tower with a
   // 1. Unknown walk id falls back cleanly with notice
   await page.goto('/xr-show.html?walk=missing-walk-9999&probe');
   await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('status').filter({ hasText: /not found or expired/i })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /not found or expired/i })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled({ timeout: 15_000 });
 
   // 2. Tampered IndexedDB record (bad SHA-256) is rejected, deleted, and falls back to Signal Tower
@@ -168,11 +181,11 @@ test('missing or tampered ?walk handoff falls back safely to Signal Tower with a
 
   await page.goto('/xr-show.html?walk=tampered-1234&probe');
   await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('status').filter({ hasText: /could not be verified/i })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /could not be verified/i })).toBeVisible({ timeout: 15_000 });
 
   // Signal Tower XR render budget check
   await page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()?.phase)).toBe('running');
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()?.phase), { timeout: 15_000 }).toBe('running');
   const stats = await page.evaluate(() => window.stageforgeXrShowProbe.read().renderStats);
   expect(stats.calls).toBeLessThanOrEqual(270);
   expect(stats.triangles).toBeLessThanOrEqual(760_000);

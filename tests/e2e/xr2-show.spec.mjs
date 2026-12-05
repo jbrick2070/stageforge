@@ -35,6 +35,8 @@ async function enterXr(page) {
 
 async function aimWithGaze(page, control) {
   await expectShow(page, { xr: { audience: { inputEnabled: true } } });
+  const beforeFrames = (await readShow(page)).xr.frames;
+  await expect.poll(async () => (await readShow(page)).xr.frames, pollOptions).toBeGreaterThan(beforeFrames);
   return page.evaluate(control => {
     const show = window.stageforgeXrShowProbe;
     const start = Math.floor(performance.now());
@@ -47,6 +49,9 @@ async function aimWithGaze(page, control) {
       justBeforeThreshold,
       beforeViewpoint: before.viewpoint,
       blink: show.read().xr.audience.blink,
+      destinationLabel: show.read().xr.audience.destinationLabel,
+      menuRenderOrder: show.read().xr.audience.menuRenderOrder,
+      ownedTextures: show.read().xr.audience.ownedTextures,
     };
   }, control);
 }
@@ -120,6 +125,13 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(initialHud.smoothLocomotion).toBe(false);
   expect(initialHud.buttons.every(id => !/limit|override/i.test(id))).toBe(true);
   expect(initialHud.controllerCount).toBe(2);
+  expect(initialHud.ownedTextures).toBe(1);
+  const initialXrStats = (await readShow(page)).xr;
+  expect(initialXrStats.lastCalls).toBeGreaterThan(0);
+  expect(initialXrStats.lastCalls).toBeLessThanOrEqual(320);
+  expect(Math.ceil(initialXrStats.lastCalls / Math.max(1, initialXrStats.lastViews))).toBeLessThanOrEqual(165);
+  expect(initialXrStats.lastTriangles).toBeLessThanOrEqual(820_000);
+  expect(Math.ceil(initialXrStats.lastTriangles / Math.max(1, initialXrStats.lastViews))).toBeLessThanOrEqual(420_000);
 
   for (const [index, label] of [[3, 'Broadcast Grid'], [6, 'Breakdown'], [8, 'Second drop'], [10, 'End Transmission']]) {
     await page.evaluate(index => window.stageforgeXrShowProbe.jumpToSection(index), index);
@@ -132,7 +144,14 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(dwell.justBeforeThreshold).toBeCloseTo(1199 / 1200);
   expect(dwell.beforeViewpoint).toBe('foh');
   expect(dwell.blink).toBe('out');
-  await expectShow(page, { viewpoint: 'front-row', inputTier: 'gaze-dwell' });
+  expect(dwell.destinationLabel).toBe('Front Row');
+  expect(dwell.menuRenderOrder).toBe(10_005);
+  expect(dwell.ownedTextures).toBe(1);
+  await expectShow(page, {
+    viewpoint: 'front-row',
+    inputTier: 'gaze-dwell',
+    xr: { audience: { blink: null, destinationLabel: null, menuRenderOrder: 9_990, ownedTextures: 1 } },
+  });
   await tapXrControl(page, 'seat:on-stage');
   await expectShow(page, { viewpoint: 'on-stage', inputTier: 'transient-pointer' });
   await tapXrControl(page, 'seat:balcony', 'gaze');

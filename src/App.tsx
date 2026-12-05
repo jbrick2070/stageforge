@@ -95,7 +95,7 @@ import {
 } from './data/bundleAssets';
 import { getCachedAsset, putCachedAsset } from './data/assetCache';
 import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
-import { commitGizmoPose, gizmoCapabilities, type GizmoMode } from './data/viewportTransform';
+import { commitGizmoPose, gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from './data/viewportTransform';
 import type { GizmoCommitPayload } from './engine/ViewportTransformController';
 import { matchesSelectionFilter, type SelectionFilterCategory } from './data/selectionFilter';
 import { createModelGlbBundleAsset } from './data/stageModels';
@@ -1264,8 +1264,12 @@ export const App: React.FC = () => {
   const linkedKey = linkedTarget ? linkedSelectionKey(linkedTarget) : null;
   const linkedSelection = linkedKey ? linkedObjects.find(object => linkedSelectionKey(object.target) === linkedKey) ?? null : null;
   const selectedGizmoCaps = useMemo(
-    () => gizmoCapabilities(linkedSelection, rig, studioStage, viewMode),
-    [linkedSelection, rig, studioStage, viewMode],
+    () => gizmoCapabilities(linkedSelection, rig, studioStage, viewMode, layerView),
+    [linkedSelection, rig, studioStage, viewMode, layerView],
+  );
+  const selectedGizmoStartPose = useMemo(
+    () => resolveGizmoTarget(linkedSelection, rig, studioStage, layerView),
+    [linkedSelection, rig, studioStage, layerView],
   );
   const sectionRange = useMemo(() => {
     const axis = section.axis;
@@ -4256,6 +4260,7 @@ export const App: React.FC = () => {
             nativeStage.current,
             payload.start,
             payload.next,
+            payload.mode,
             legacyUuid,
           );
           if (result.kind === 'fixture') {
@@ -4271,17 +4276,47 @@ export const App: React.FC = () => {
             });
             if (movedUnit) setLinkedTarget(linkedFixtureTarget(movedUnit));
             return true;
+          } else if (result.kind === 'truss' || result.kind === 'scenery') {
+            if (!state.checkLayerEdit(result.rig, nativeStage.current)) {
+              engine.cancelTransformGizmo(true);
+              setGizmoMode((prev) => (prev === null ? prev : null));
+              return false;
+            }
+            const label = result.kind === 'truss'
+              ? (payload.mode === 'rotate' ? 'Truss rotated' : 'Truss moved')
+              : (payload.mode === 'rotate' ? 'Scenic prop rotated' : 'Scenic prop moved');
+            state.applyDocumentEdit(label, () => {
+              state.applyRig(result.rig, true, localDesignMode.current === 'preset' ? 'replace' : 'edit', true);
+              state.previewRig();
+            });
+            setLinkedTarget(
+              result.kind === 'truss'
+                ? { kind: 'truss', id: result.podId, organizationKind: 'truss' }
+                : { kind: 'prop', id: result.propId, organizationKind: 'scenery' },
+            );
+            return true;
           } else {
             if (!state.checkLayerEdit(rigRef.current, result.stage)) {
               engine.cancelTransformGizmo(true);
               setGizmoMode((prev) => (prev === null ? prev : null));
               return false;
             }
-            state.applyDocumentEdit(payload.mode === 'rotate' ? '3D model rotated' : '3D model moved', () => {
+            const label = result.kind === 'model'
+              ? (payload.mode === 'rotate' ? '3D model rotated' : '3D model moved')
+              : result.kind === 'span'
+                ? 'Truss span moved'
+                : 'Stage prop moved';
+            state.applyDocumentEdit(label, () => {
               state.installStage(result.stage, rigRef.current);
               state.previewRig();
             });
-            setLinkedTarget({ kind: 'model', id: result.modelId });
+            if (result.kind === 'model') {
+              setLinkedTarget({ kind: 'model', id: result.modelId });
+            } else if (result.kind === 'span') {
+              setLinkedTarget({ kind: 'truss', id: result.spanId, organizationKind: 'span' });
+            } else {
+              setLinkedTarget({ kind: 'prop', id: result.propId, organizationKind: 'prop' });
+            }
             return true;
           }
         } catch (error) {
@@ -4305,6 +4340,7 @@ export const App: React.FC = () => {
       && capabilities.edit
       && !gizmoBlocked
       && linkedSelection
+      && selectedGizmoStartPose
       && !linkedSelection.locked
       && matchesSelectionFilter(selectionFilter, linkedSelection.organizationKey)
       && selectedGizmoCaps.supported
@@ -4312,10 +4348,10 @@ export const App: React.FC = () => {
     );
     if (!canAttach) {
       if (gizmoMode !== null) setGizmoMode(null);
-      engine?.setTransformGizmo(null, null, gizmoDocRevision);
+      engine?.setTransformGizmo(null, null, null, gizmoDocRevision);
       return;
     }
-    const ok = engine?.setTransformGizmo(gizmoMode, linkedSelection, gizmoDocRevision);
+    const ok = engine?.setTransformGizmo(gizmoMode, selectedGizmoStartPose, selectedGizmoCaps, gizmoDocRevision);
     if (ok === false) setGizmoMode(null);
   }, [
     gizmoMode,
@@ -4323,6 +4359,7 @@ export const App: React.FC = () => {
     capabilities.edit,
     gizmoBlocked,
     linkedSelection,
+    selectedGizmoStartPose,
     selectedGizmoCaps,
     gizmoDocRevision,
     viewMode,

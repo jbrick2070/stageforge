@@ -17,15 +17,24 @@ test('Sprint 15: graphics probe, output controls (bloom/FXAA/MSAA), zero-bloom p
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   page.on('console', (msg) => {
-    if (msg.type() === 'error' || /THREE\.WebGLProgram/i.test(msg.text())) errors.push(msg.text());
+    const text = msg.text();
+    // Three.js upstream FXAAShader emits benign FXC compiler warnings (X3595/X4000) on Windows D3D11 ANGLE only.
+    const isBenignD3d11FxaaWarn =
+      msg.type() === 'warning'
+      && /f_ApplyFXAA/.test(text)
+      && /warning X(?:3595|4000)/i.test(text)
+      && !/\bERROR\b/i.test(text);
+    if (msg.type() === 'error' || (/THREE\.WebGLProgram/i.test(text) && !isBenignD3d11FxaaWarn)) errors.push(text);
   });
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().stats.calls)).toBeGreaterThan(0);
   await waitFrames(page, 6);
 
   // 1. Verify graphicsProbe fields & fixed visibleMeshes semantics.
@@ -205,6 +214,7 @@ test('Sprint 15: graphics probe, output controls (bloom/FXAA/MSAA), zero-bloom p
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().stats.calls)).toBeGreaterThan(0);
   await waitFrames(page, 6);
 
   const phoneProbe = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());

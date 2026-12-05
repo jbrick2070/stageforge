@@ -907,6 +907,7 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   expect(Number(await value('Virtual laser level'))).toBeGreaterThan(0);
   await emit(page, [0x82, 0x31, 0]);
   await expect(fader(page, 'Beam level')).toHaveValue(beamBefore);
+  await expect.poll(() => lastLamp(0x92, 0x31)).toBe(0);
 
   // The knob above column 1 spreads the beams and nothing else; its ring is lit from the desk.
   const washSpread = await value('Wash spread');
@@ -915,7 +916,7 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   await emit(page, [0xb0, 0x30, 12]);
   await expect(fader(page, 'Beam spread')).toHaveValue('0.09');
   expect(await value('Wash spread')).toBe(washSpread);
-  await expect.poll(last).toEqual([0xb0, 0x30, 12]);
+  await expect.poll(() => lastLamp(0xb0, 0x30)).toBe(12);
   // Right-hand knob 1 is the same column's speed, live at the same time.
   const speedNow = Math.round(Number(await value('Beam speed')) * 127);
   await emit(page, [0xb0, 0x10, speedNow]);

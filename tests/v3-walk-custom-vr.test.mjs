@@ -17,7 +17,15 @@ const { makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { createStageModel, upsertStageModel } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
 const { MAX_XR_HANDOFF_SHOW_BYTES, XR_HANDOFF_TTL_MS, XR_HANDOFF_MAX_FUTURE_SKEW_MS, verifyXrHandoffEnvelope } = await compiler.ssrLoadModule('/src/xr/xrHandoff.ts');
 const { verifyXrHandoffRecord } = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
-const { deriveXrShowViewpoints, ensureClearXrViewpoints, synthesizeFallbackFohViewpoint } = await compiler.ssrLoadModule('/src/xr/xrShowChoreography.ts');
+const {
+  deriveXrCustomAmbience,
+  deriveXrShowViewpoints,
+  ensureClearXrViewpoints,
+  IDENTITY_XR_AMBIENCE,
+  nextClearXrViewpoint,
+  synthesizeFallbackFohViewpoint,
+} = await compiler.ssrLoadModule('/src/xr/xrShowChoreography.ts');
+const { SIGNAL_TOWER } = await compiler.ssrLoadModule('/src/data/signalTower.ts');
 const { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck } = await compiler.ssrLoadModule('/src/xr/xrShowLooks.ts');
 const { XR_SHOW_CONTROL_ROWS, xrShowKeyboardAction } = await compiler.ssrLoadModule('/src/xr/xrShowInput.ts');
 const { UserModelManager } = await compiler.ssrLoadModule('/src/engine/userModels.ts');
@@ -247,4 +255,37 @@ test('UserModelManager exposes generation-scoped load status and abortPendingLoa
   } finally {
     manager.dispose();
   }
+});
+
+test('XR3 deriveXrCustomAmbience returns identity for Signal Tower, bounded scalars for custom venues, and never mutates rigs', () => {
+  const signalCopy = structuredClone(SIGNAL_TOWER);
+  signalCopy.name = 'Renamed Signal Tower Copy';
+  const beforeJson = JSON.stringify(signalCopy);
+  assert.deepEqual(deriveXrCustomAmbience(SIGNAL_TOWER, true), IDENTITY_XR_AMBIENCE);
+  assert.deepEqual(deriveXrCustomAmbience(signalCopy, true), IDENTITY_XR_AMBIENCE);
+  assert.deepEqual(deriveXrCustomAmbience(RIG_TEMPLATES.club_stage, false), IDENTITY_XR_AMBIENCE);
+  assert.equal(JSON.stringify(signalCopy), beforeJson);
+
+  for (const rig of Object.values(RIG_TEMPLATES)) {
+    const snapshot = JSON.stringify(rig);
+    const amb = deriveXrCustomAmbience(rig, true);
+    assert.equal(JSON.stringify(rig), snapshot, 'deriveXrCustomAmbience must never mutate input rig');
+    assert.ok(Number.isFinite(amb.ambientGain) && amb.ambientGain >= 1 && amb.ambientGain <= 1.25);
+    assert.ok(Number.isFinite(amb.orientationFloor) && amb.orientationFloor >= 0.26 && amb.orientationFloor <= 0.35);
+    assert.ok(Number.isFinite(amb.fogScale) && amb.fogScale >= 0.55 && amb.fogScale <= 1);
+    assert.ok(Number.isFinite(amb.keyFloor) && amb.keyFloor >= 0 && amb.keyFloor <= 20);
+  }
+});
+
+test('XR3 nextClearXrViewpoint skips blocked and current viewpoints cleanly', () => {
+  const views = [
+    { id: 'front-row', label: 'Front Row', blocked: false },
+    { id: 'foh', label: 'FOH', blocked: false },
+    { id: 'on-stage', label: 'On-Stage', blocked: true },
+    { id: 'balcony', label: 'Balcony', blocked: false },
+  ];
+  assert.equal(nextClearXrViewpoint(views, 'front-row')?.id, 'foh');
+  assert.equal(nextClearXrViewpoint(views, 'foh')?.id, 'balcony');
+  assert.equal(nextClearXrViewpoint(views, 'balcony')?.id, 'front-row');
+  assert.equal(nextClearXrViewpoint([{ id: 'foh', label: 'FOH', blocked: false }], 'foh'), null);
 });

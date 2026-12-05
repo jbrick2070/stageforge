@@ -73,6 +73,7 @@ async function openNeonArena(page) {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -359,6 +360,7 @@ async function openNeonBenchmark(page) {
   await files.getByLabel('Open show file').setInputFiles(authoredShow);
   await expect(files).toBeHidden();
   await page.evaluate(() => window.stageforgeProbe.patchShowState({ blackout: false, masterDimmer: 1, primaryColor: '#eaa64e', accentColor: '#6fbbff' }));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().stats.calls)).toBeGreaterThan(0);
 }
 
 test('Sprint 23B: neon draw and phone buffer budgets', async ({ page }) => {

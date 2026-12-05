@@ -23,6 +23,7 @@ const {
 } = await compiler.ssrLoadModule('/src/data/viewportTransform.ts');
 const { linkedSelectionObjects } = await compiler.ssrLoadModule('/src/data/linkedSelection.ts');
 const { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { PROP_CATALOG } = await compiler.ssrLoadModule('/src/data/stageProps.ts');
 const { createStageModel, upsertStageModel } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
 const { buildDmxPatch } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 const { placeFixtures } = await compiler.ssrLoadModule('/src/data/fixturePlacement.ts');
@@ -93,10 +94,22 @@ test('gizmoCapabilities enforces Wave 1 scope (fixtures + models only), lock ref
   assert.equal(lockedCap.rotate, false);
   assert.equal(resolveGizmoTarget({ ...fixtureObj, locked: true }, rig, stage), null);
 
-  // Truss / non-fixture / non-model unsupported in Wave 1
+  // Truss pod is NOW supported in V2c (XYZ move + Y rotate, bounds preview); wall/deck stay unsupported
   const trussCap = gizmoCapabilities(trussObj, rig, stage, 'perspective');
-  assert.equal(trussCap.supported, false);
-  assert.equal(resolveGizmoTarget(trussObj, rig, stage), null);
+  assert.equal(trussCap.supported, true);
+  assert.deepEqual(trussCap.axes, { x: true, y: true, z: true });
+  assert.equal(trussCap.rotate, true);
+  assert.equal(resolveGizmoTarget(trussObj, rig, stage)?.previewKind, 'bounds');
+
+  // Ortho views filter out perpendicular translation axes
+  assert.deepEqual(gizmoCapabilities(trussObj, rig, stage, 'ortho-top').axes, { x: true, y: false, z: true });
+  assert.deepEqual(gizmoCapabilities(trussObj, rig, stage, 'ortho-front').axes, { x: true, y: true, z: false });
+  assert.deepEqual(gizmoCapabilities(trussObj, rig, stage, 'ortho-side').axes, { x: false, y: true, z: true });
+
+  const deckObj = objects.find(o => o.organizationKey.startsWith('deck:'));
+  assert.ok(deckObj);
+  assert.equal(gizmoCapabilities(deckObj, rig, stage, 'perspective').supported, false);
+  assert.equal(resolveGizmoTarget(deckObj, rig, stage), null);
 });
 
 test('hung fixture gizmo constrains along rotated, circular, and path trusses, wraps yaw to (-pi, pi], mints UUID, and preserves DMX patch', () => {
@@ -197,7 +210,7 @@ test('hung fixture gizmo constrains along rotated, circular, and path trusses, w
     assert.equal(rotated.z, rotTarget.z);
     assert.ok(rotated.yawRad > -Math.PI && rotated.yawRad <= Math.PI);
 
-    const commitRot = commitGizmoPose(commitMove.rig, undefined, rotTarget, rotated);
+    const commitRot = commitGizmoPose(commitMove.rig, undefined, rotTarget, rotated, 'rotate');
     const show = makeShowFile(commitRot.rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id);
     const roundTrip = parseShowFile(JSON.stringify(show));
     assert.ok(roundTrip.version <= 21);
@@ -275,7 +288,7 @@ test('floor fixture tracks nonzero stageSurfaceHeight and custom GLB preserves p
     yawRad: rotStart.yawRad + (47 * Math.PI) / 180,
   }, rig);
   assert.equal(rotated.yawDeg, 60);
-  const rotCommit = commitGizmoPose(rig, moveCommit.stage, rotStart, rotated);
+  const rotCommit = commitGizmoPose(rig, moveCommit.stage, rotStart, rotated, 'rotate');
   const afterRot = rotCommit.stage.layout.models[0];
   assert.equal(afterRot.yaw, 60);
   assert.equal(afterRot.pitch, 12);
@@ -294,4 +307,252 @@ test('resolveGlobalHotkey maps G/R to gizmo modes in editor mode and blocks them
   assert.deepEqual(resolveGlobalHotkey('KeyR', EDITOR_CAPABILITIES), { type: 'gizmo', mode: 'rotate' });
   assert.equal(resolveGlobalHotkey('KeyG', VIEWER_CAPABILITIES), null);
   assert.equal(resolveGlobalHotkey('KeyR', VIEWER_CAPABILITIES), null);
+});
+
+test('V2c truss pod shifts baseY/motorMinY/motorMaxY by shared delta, rotates yaw, and blocks locked/hidden child fixtures', () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const pod = rig.trussPods[0];
+  pod.motorized = true;
+  pod.baseY = 6.0;
+  pod.motorMinY = 4.0;
+  pod.motorMaxY = 8.5;
+  const origTravel = pod.motorMaxY - pod.motorMinY;
+
+  const objects = linkedSelectionObjects(rig);
+  const trussObj = objects.find(o => o.organizationKey === `truss:${pod.id}`);
+  assert.ok(trussObj);
+
+  const start = resolveGizmoTarget(trussObj, rig, undefined);
+  assert.ok(start);
+  assert.equal(start.previewKind, 'bounds');
+
+  // Translate XYZ -> baseY, motorMinY, motorMaxY shift by exact same delta (+1.2 m), preserving motor travel
+  const moved = constrainGizmoPose(start, 'translate', {
+    x: start.x + 1.24,
+    y: start.y + 1.22,
+    z: start.z - 0.84,
+    yawRad: start.yawRad,
+  }, rig);
+  assert.equal(moved.y, 7.2);
+  const moveRes = commitGizmoPose(rig, undefined, start, moved, 'translate');
+  assert.equal(moveRes.kind, 'truss');
+  const podAfter = moveRes.rig.trussPods.find(p => p.id === pod.id);
+  assert.equal(podAfter.baseY, 7.2);
+  assert.equal(podAfter.motorMinY, 5.2);
+  assert.equal(podAfter.motorMaxY, 9.7);
+  assert.ok(Math.abs((podAfter.motorMaxY - podAfter.motorMinY) - origTravel) < 1e-6);
+
+  // Rotate yaw in radians (+30°)
+  const rotStart = resolveGizmoTarget(
+    linkedSelectionObjects(moveRes.rig).find(o => o.organizationKey === `truss:${pod.id}`) ?? null,
+    moveRes.rig,
+    undefined,
+  );
+  assert.ok(rotStart);
+  const rotated = constrainGizmoPose(rotStart, 'rotate', {
+    x: rotStart.x, y: rotStart.y, z: rotStart.z, yawRad: rotStart.yawRad + (32 * Math.PI) / 180,
+  }, moveRes.rig);
+  const rotRes = commitGizmoPose(moveRes.rig, undefined, rotStart, rotated, 'rotate');
+  const podRot = rotRes.rig.trussPods.find(p => p.id === pod.id);
+  assert.ok(Math.abs(podRot.rotationY - (Math.PI / 6)) < 1e-4);
+
+  // Round-trip through schema v21 cleanly
+  const parsed = parseShowFile(JSON.stringify(makeShowFile(rotRes.rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id)));
+  assert.ok(parsed.version <= 21);
+
+  // Locked child fixture on pod disables parent truss gizmo pre-drag
+  const childFix = placeFixtures(rig).find(u => u.podId === pod.id);
+  assert.ok(childFix);
+  const lockedStage = {
+    format: 'stageforge-native-stage',
+    version: 1,
+    walls: [],
+    screenEvents: [],
+    organization: {
+      layers: [{ id: 'L1', name: 'Locked Layer' }],
+      classes: [],
+      members: [{ object: `fixture:${childFix.unitId}`, layerId: 'L1', classIds: [] }],
+    },
+  };
+  const lockedLayerView = { L1: { locked: true } };
+  const blockedCap = gizmoCapabilities(trussObj, rig, lockedStage, 'perspective', lockedLayerView);
+  assert.equal(blockedCap.supported, false);
+  assert.match(blockedCap.reason ?? '', /Unlock and show all fixtures/i);
+  assert.equal(resolveGizmoTarget(trussObj, rig, lockedStage, lockedLayerView), null);
+
+  // Layout replace hides rig trusses -> refused
+  const replacedStage = { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [], layout: { replace: true } };
+  assert.equal(gizmoCapabilities(trussObj, rig, replacedStage, 'perspective').supported, false);
+});
+
+test('V2c span, scenery prop, and layout prop preserve lengths/attributes, reject legacy IDs, and pass v21 round-trip', () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const validPropKind = Object.keys(PROP_CATALOG)[0];
+  rig.props = [{ id: 'scenery-1', kind: validPropKind, x: 1, z: -1, scale: 1.2, rotation: 30, color: '#22c55e' }];
+  const spanId = '11111111-1111-4111-8111-111111111111';
+  const propId = '22222222-2222-4222-8222-222222222222';
+  const stage = {
+    format: 'stageforge-native-stage',
+    version: 1,
+    walls: [],
+    screenEvents: [],
+    layout: {
+      trusses: [
+        { id: spanId, x: -3, z: 0, endX: 3, endZ: 2, height: 6.5 },
+        // Legacy ID-less span must be rejected without minting an ID on unrelated entries
+        { x: -2, z: -4, endX: 2, endZ: -4, height: 5.0 },
+      ],
+      props: [
+        { id: propId, x: 2, z: 1, type: 'inflatable', height: 2.4 },
+        // Legacy ID-less prop must be rejected cleanly
+        { x: -2, z: 1, type: 'scenic', height: 1.5 },
+      ],
+    },
+  };
+
+  const objects = linkedSelectionObjects(rig, stage);
+  const spanObj = objects.find(o => o.organizationKey === `span:${spanId}`);
+  const legacySpanObj = objects.find(o => o.organizationKey.startsWith('span:legacy:'));
+  const sceneryObj = objects.find(o => o.organizationKey === 'scenery:scenery-1');
+  const propObj = objects.find(o => o.organizationKey === `prop:${propId}`);
+  const legacyPropObj = objects.find(o => o.organizationKey.startsWith('prop:legacy:'));
+  assert.ok(spanObj && legacySpanObj && sceneryObj && propObj && legacyPropObj);
+
+  // Legacy span & prop rejected cleanly
+  assert.equal(gizmoCapabilities(legacySpanObj, rig, stage).supported, false);
+  assert.equal(gizmoCapabilities(legacyPropObj, rig, stage).supported, false);
+
+  // Span: XYZ move preserves vector length, clamps height >= 0.01, Rotate disabled, legacy entry untouched
+  const spanCap = gizmoCapabilities(spanObj, rig, stage);
+  assert.equal(spanCap.translate, true);
+  assert.equal(spanCap.rotate, false);
+  const spanStart = resolveGizmoTarget(spanObj, rig, stage);
+  const origDx = stage.layout.trusses[0].endX - stage.layout.trusses[0].x;
+  const origDz = stage.layout.trusses[0].endZ - stage.layout.trusses[0].z;
+  const spanMoved = constrainGizmoPose(spanStart, 'translate', { x: spanStart.x + 1.5, y: 7.4, z: spanStart.z - 0.5, yawRad: 0 }, rig);
+  const spanCommit = commitGizmoPose(rig, stage, spanStart, spanMoved, 'translate');
+  assert.equal(spanCommit.kind, 'span');
+  const updatedSpan = spanCommit.stage.layout.trusses[0];
+  assert.equal(updatedSpan.endX - updatedSpan.x, origDx);
+  assert.equal(updatedSpan.endZ - updatedSpan.z, origDz);
+  assert.equal(updatedSpan.height, 7.4);
+  assert.equal(spanCommit.stage.layout.trusses[1].id, undefined, 'unrelated legacy span must NOT get an ID minted');
+
+  // Scenery prop: XZ move leaves rotation untouched; Rotate updates degrees cleanly
+  const scenCap = gizmoCapabilities(sceneryObj, rig, stage);
+  assert.equal(scenCap.translate, true);
+  assert.equal(scenCap.rotate, true);
+  assert.deepEqual(scenCap.axes, { x: true, y: false, z: true });
+  const scenStart = resolveGizmoTarget(sceneryObj, rig, stage);
+  const scenMoved = constrainGizmoPose(scenStart, 'translate', { x: 2.24, y: 99, z: -2.56, yawRad: scenStart.yawRad }, rig);
+  const scenMoveCommit = commitGizmoPose(rig, stage, scenStart, scenMoved, 'translate');
+  assert.equal(scenMoveCommit.rig.props[0].x, 2.2);
+  assert.equal(scenMoveCommit.rig.props[0].z, -2.6);
+  assert.equal(scenMoveCommit.rig.props[0].rotation, 30);
+
+  const scenRotStart = resolveGizmoTarget(
+    linkedSelectionObjects(scenMoveCommit.rig, stage).find(o => o.organizationKey === 'scenery:scenery-1') ?? null,
+    scenMoveCommit.rig,
+    stage,
+  );
+  const scenRotated = constrainGizmoPose(scenRotStart, 'rotate', {
+    x: scenRotStart.x, y: scenRotStart.y, z: scenRotStart.z, yawRad: scenRotStart.yawRad + (45 * Math.PI) / 180,
+  }, scenMoveCommit.rig);
+  const scenRotCommit = commitGizmoPose(scenMoveCommit.rig, stage, scenRotStart, scenRotated, 'rotate');
+  assert.equal(scenRotCommit.rig.props[0].rotation, 75);
+
+  // UUID layout prop: XZ move works, Rotate disabled, legacy prop untouched
+  const propCap = gizmoCapabilities(propObj, rig, stage);
+  assert.equal(propCap.translate, true);
+  assert.equal(propCap.rotate, false);
+  const propStart = resolveGizmoTarget(propObj, rig, spanCommit.stage);
+  const propMoved = constrainGizmoPose(propStart, 'translate', { x: 3.14, y: 99, z: 2.24, yawRad: 0 }, rig);
+  const propCommit = commitGizmoPose(rig, spanCommit.stage, propStart, propMoved, 'translate');
+  assert.equal(propCommit.stage.layout.props[0].x, 3.1);
+  assert.equal(propCommit.stage.layout.props[0].z, 2.2);
+  assert.equal(propCommit.stage.layout.props[1].id, undefined, 'unrelated legacy prop must NOT get an ID minted');
+
+  // Full v21 schema validation round-trip
+  const show = makeShowFile(scenRotCommit.rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id, undefined, undefined, undefined, propCommit.stage);
+  const parsed = parseShowFile(JSON.stringify(show));
+  assert.ok(parsed.version <= 21);
+});
+
+test('single-axis horizontal drag preserves non-grid authored Y and untouched axes on trusses, spans, and models', () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const pod = rig.trussPods[0];
+  pod.x = 0.25;
+  pod.z = 2.15;
+  pod.baseY = 7.35;
+  pod.motorMinY = 5.35;
+  pod.motorMaxY = 9.35;
+
+  const spanId = '11111111-1111-4111-8111-111111111111';
+  const model = createStageModel({
+    name: 'Floating Rig Prop',
+    assetSha256: 'd'.repeat(64),
+    bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+    x: 0.15,
+    y: 2.35,
+    z: -1.45,
+    autoGround: false,
+  });
+  const stage = {
+    ...upsertStageModel(rig, undefined, model),
+    layout: {
+      ...upsertStageModel(rig, undefined, model).layout,
+      trusses: [{ id: spanId, name: 'Non-Grid Span', x: -3, z: -1.25, endX: 3, endZ: -1.25, height: 5.45, size: 0.4 }],
+    },
+  };
+
+  // Truss pod: drag X only -> baseY, motorMinY, motorMaxY, and Z stay bit-for-bit untouched
+  const trussObj = linkedSelectionObjects(rig, stage).find(o => o.organizationKey === `truss:${pod.id}`);
+  const trussStart = resolveGizmoTarget(trussObj, rig, stage);
+  const trussMoved = constrainGizmoPose(trussStart, 'translate', {
+    x: trussStart.x + 1.04,
+    y: trussStart.y,
+    z: trussStart.z,
+    yawRad: trussStart.yawRad,
+  }, rig);
+  assert.equal(trussMoved.x, 1.3);
+  assert.equal(trussMoved.y, 7.35);
+  assert.equal(trussMoved.z, 2.15);
+  const trussCommit = commitGizmoPose(rig, stage, trussStart, trussMoved, 'translate');
+  const committedPod = trussCommit.rig.trussPods.find(p => p.id === pod.id);
+  assert.equal(committedPod.baseY, 7.35);
+  assert.equal(committedPod.motorMinY, 5.35);
+  assert.equal(committedPod.motorMaxY, 9.35);
+  assert.equal(committedPod.z, 2.15);
+
+  // Span: drag X only -> height 5.45 and Z -1.25 remain untouched
+  const spanObj = linkedSelectionObjects(rig, stage).find(o => o.organizationKey === `span:${spanId}`);
+  const spanStart = resolveGizmoTarget(spanObj, rig, stage);
+  const spanMoved = constrainGizmoPose(spanStart, 'translate', {
+    x: spanStart.x + 0.96,
+    y: spanStart.y,
+    z: spanStart.z,
+    yawRad: 0,
+  }, rig);
+  assert.equal(spanMoved.y, 5.45);
+  assert.equal(spanMoved.z, -1.25);
+  const spanCommit = commitGizmoPose(rig, stage, spanStart, spanMoved, 'translate');
+  assert.equal(spanCommit.stage.layout.trusses[0].height, 5.45);
+  assert.equal(spanCommit.stage.layout.trusses[0].z, -1.25);
+  assert.equal(spanCommit.stage.layout.trusses[0].endZ, -1.25);
+
+  // Non-autoGround model: drag X only -> authored Y 2.35 and Z -1.45 remain untouched
+  const modelObj = linkedSelectionObjects(rig, stage).find(o => o.organizationKey === `model:${model.id}`);
+  const modelStart = resolveGizmoTarget(modelObj, rig, stage);
+  const modelMoved = constrainGizmoPose(modelStart, 'translate', {
+    x: modelStart.x + 1.05,
+    y: modelStart.y,
+    z: modelStart.z,
+    yawRad: modelStart.yawRad,
+  }, rig);
+  assert.equal(modelMoved.y, 2.35);
+  assert.equal(modelMoved.authoredY, 2.35);
+  assert.equal(modelMoved.z, -1.45);
+  const modelCommit = commitGizmoPose(rig, stage, modelStart, modelMoved, 'translate');
+  assert.equal(modelCommit.stage.layout.models[0].y, 2.35);
+  assert.equal(modelCommit.stage.layout.models[0].z, -1.45);
 });

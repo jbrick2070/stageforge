@@ -152,7 +152,7 @@ import { matchesSelectionFilter, type SelectionFilterCategory } from '../data/se
 import { computeDraggedFixturePose, type FixtureWorldPose } from '../data/fixtureDrag';
 import { localFixturePose, type FixturePlacement } from '../data/fixturePlacement';
 import type { LinkedSelectionObject } from '../data/linkedSelection';
-import { gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from '../data/viewportTransform';
+import type { GizmoCapabilities, GizmoMode, GizmoStartPose } from '../data/viewportTransform';
 import type {
   GizmoCommitPayload,
   GizmoDiagnosticsSnapshot,
@@ -556,6 +556,7 @@ export class StageEngine {
   private transformGizmo: ViewportTransformController | null = null;
   private transformGizmoPromise: Promise<ViewportTransformController> | null = null;
   private transformGizmoRequestId = 0;
+  private rigRebuildCount = 0;
   private gizmoOrbitSaved: { main: boolean; ortho?: boolean } | null = null;
   private gizmoListener?: {
     onCommit: (payload: GizmoCommitPayload) => boolean;
@@ -942,6 +943,13 @@ export class StageEngine {
   private webXrLease: WebXrLease | null = null;
   /** Installing a festival lighting director permanently selects simulation-only XR show mode. */
   private readonly xrShowLighting?: typeof applyDemoLighting;
+  /** Optional in-memory ambience scalars for custom-stage XR walks (undefined for Studio & Signal Tower). */
+  private readonly xrCustomAmbience?: {
+    readonly ambientGain: number;
+    readonly orientationFloor: number;
+    readonly fogScale: number;
+    readonly keyFloor: number;
+  };
   private webXrPhysicalOutputInterlock = false;
   private webXrVisibility: XRVisibilityState = 'visible';
   private webXrEntries = 0;
@@ -963,6 +971,12 @@ export class StageEngine {
       renderSettings?: Partial<RenderSettings>;
       fullRateStrobePreview?: boolean;
       xrShowLighting?: typeof applyDemoLighting;
+      xrCustomAmbience?: {
+        readonly ambientGain: number;
+        readonly orientationFloor: number;
+        readonly fogScale: number;
+        readonly keyFloor: number;
+      };
       prefersReducedMotion?: boolean;
       operatorBlackout?: boolean;
       stage?: NativeStage;
@@ -989,6 +1003,7 @@ export class StageEngine {
     this.onScreenPlayingChange = options?.onScreenPlayingChange;
     this.renderSettings = parseRenderSettings(options?.renderSettings);
     this.xrShowLighting = options?.xrShowLighting;
+    this.xrCustomAmbience = options?.xrShowLighting ? options?.xrCustomAmbience : undefined;
     this.webXrPhysicalOutputInterlock = Boolean(this.xrShowLighting);
     this.setFullRateStrobePreview(Boolean(options?.fullRateStrobePreview));
     this.prefersReducedMotion = Boolean(options?.prefersReducedMotion);
@@ -2286,6 +2301,54 @@ export class StageEngine {
     return undefined;
   }
 
+  private getGizmoPreviewBounds(startPose: GizmoStartPose): THREE.Box3 {
+    const box = new THREE.Box3();
+    const tmp = new THREE.Box3();
+    const addStageMeshes = (root: THREE.Object3D) => {
+      root.updateWorldMatrix(true, true);
+      root.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (mesh.userData.gizmoHelper || mesh.userData.exportRole === 'preview') return;
+        const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        if (mat && mat.transparent && mat.depthWrite === false) return;
+        tmp.setFromObject(mesh);
+        if (!tmp.isEmpty()) box.union(tmp);
+      });
+    };
+
+    if (startPose.kind === 'truss') {
+      const livePod = this.trussPods.find((p) => p.config.id === startPose.targetId);
+      if (livePod) {
+        addStageMeshes(livePod.group);
+        // Align live motorized Y back to authored baseY so preview never captures live motor offset.
+        const dy = startPose.y - livePod.currentY;
+        if (!box.isEmpty() && Math.abs(dy) > 1e-4) {
+          box.min.y += dy;
+          box.max.y += dy;
+        }
+        return box;
+      }
+    }
+
+    if (startPose.kind === 'scenery') {
+      const piece = this.scenicPieces.get(startPose.targetId);
+      if (piece) {
+        addStageMeshes(piece.root);
+        return box;
+      }
+    }
+
+    const meshes = this.getLinkedMeshes();
+    for (const mesh of meshes.objects.get(startPose.organizationKey) ?? []) {
+      if (mesh.userData.gizmoHelper || mesh.userData.exportRole === 'preview') continue;
+      mesh.updateWorldMatrix(true, false);
+      tmp.setFromObject(mesh);
+      if (!tmp.isEmpty()) box.union(tmp);
+    }
+    return box;
+  }
+
   private setGizmoOrbitLocked(locked: boolean): void {
     if (locked) {
       if (!this.gizmoOrbitSaved) {
@@ -2343,36 +2406,36 @@ export class StageEngine {
 
   public setTransformGizmo(
     mode: GizmoMode | null,
-    object: LinkedSelectionObject | null,
+    startPose: GizmoStartPose | null,
+    caps: GizmoCapabilities | null,
     docRevision: number,
   ): boolean {
     const requestId = ++this.transformGizmoRequestId;
-    if (!mode || !object || this.disposed || this.contextLost || this.webXrLease || this.spotlight || !this.currentRig) {
+    if (!mode || !startPose || !caps || this.disposed || this.contextLost || this.webXrLease || this.spotlight || !this.currentRig) {
       this.transformGizmo?.detach(true);
       this.setGizmoOrbitLocked(false);
       return false;
     }
-    const key = object.organizationKey;
+    const key = startPose.organizationKey;
     if (this.layerAccess.locked.has(key) || this.layerAccess.hidden.has(key)) {
       this.transformGizmo?.detach(true);
       this.setGizmoOrbitLocked(false);
       return false;
     }
-    const caps = gizmoCapabilities(object, this.currentRig, this.lastRebuildStage, this.linkedView.viewMode);
     if (!caps.supported || (mode === 'translate' ? !caps.translate : !caps.rotate)) {
       this.transformGizmo?.detach(true);
       this.setGizmoOrbitLocked(false);
       return false;
     }
-    const startPose = resolveGizmoTarget(object, this.currentRig, this.lastRebuildStage);
-    const targetRoot = this.resolveGizmoRoot(key);
-    if (!startPose || !targetRoot) {
+    const needsRoot = startPose.previewKind === 'root';
+    const initialRoot = needsRoot ? this.resolveGizmoRoot(key) : undefined;
+    if (needsRoot && !initialRoot) {
       this.transformGizmo?.detach(true);
       this.setGizmoOrbitLocked(false);
       return false;
     }
 
-    const rig = this.currentRig;
+    const rig = this.lastRebuildSource ?? this.currentRig;
     const attachNow = (controller: ViewportTransformController) => {
       if (this.disposed || this.contextLost || this.webXrLease || this.spotlight || requestId !== this.transformGizmoRequestId) {
         return;
@@ -2381,17 +2444,21 @@ export class StageEngine {
         controller.detach(true);
         return;
       }
-      const liveRoot = this.resolveGizmoRoot(key);
-      if (!liveRoot) {
+      const liveRoot = needsRoot ? this.resolveGizmoRoot(key) : undefined;
+      if (needsRoot && !liveRoot) {
         controller.detach(true);
         return;
       }
+      const previewBounds = startPose.previewKind === 'bounds'
+        ? this.getGizmoPreviewBounds(startPose)
+        : undefined;
       this.endFixtureDrag3D(true);
       controller.attach({
         camera: this.viewportCamera,
         mode,
         caps,
         targetRoot: liveRoot,
+        previewBounds,
         startPose,
         rig,
         docRevision,
@@ -2428,12 +2495,18 @@ export class StageEngine {
         dragging: false,
         axis: null,
         targetKey: null,
+        previewKind: null,
+        boundsPreviewVisible: false,
         helperInScene: false,
         pivotScreen: null,
         handlesScreen: {},
+        rigRebuildCount: this.rigRebuildCount,
       };
     }
-    return this.transformGizmo.diagnostics(this.viewportCamera);
+    return {
+      ...this.transformGizmo.diagnostics(this.viewportCamera),
+      rigRebuildCount: this.rigRebuildCount,
+    };
   }
 
   private getLinkedBounds(object: LinkedObject | undefined, box = this.linkedBounds) {
@@ -5071,6 +5144,7 @@ export class StageEngine {
       return;
     }
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
+    this.rigRebuildCount++;
     const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig);
     this.clearPreviewSpotlight();
     this.beamPools?.dispose();
@@ -6776,12 +6850,14 @@ export class StageEngine {
     this.neonFrame.setMasterDimmer(master);
     // Clear physical buffers before encoding so repatched, generic, or simulation-only ranges always stay neutral 0.
     this.clearPhysicalDmxBuffers();
-    const orientationLight = this.xrShowLighting ? 0.26 : 0;
+    const amb = this.xrCustomAmbience;
+    const orientationLight = this.xrShowLighting ? (amb ? amb.orientationFloor : 0.26) : 0;
     const roomGain = openingStep === undefined ? 1 : THREE.MathUtils.lerp(
       Math.max(orientationLight, demoFade(openingStep, 96, 208)), 1, manualMix,
     );
-    this.houseAmbient.intensity = 0.36 * roomGain;
-    this.scene.environmentIntensity = 0.55 * roomGain;
+    const ambientGain = amb ? amb.ambientGain : 1;
+    this.houseAmbient.intensity = 0.36 * roomGain * ambientGain;
+    this.scene.environmentIntensity = 0.55 * roomGain * ambientGain;
     (this.scene.background as THREE.Color).copy(this.backgroundColor).multiplyScalar(roomGain);
     this.fog.color.copy(this.fogColor).multiplyScalar(roomGain);
     for (const lamp of this.houseColors) lamp.color.copy(lamp.full).multiplyScalar(roomGain);
@@ -7793,7 +7869,8 @@ export class StageEngine {
     this.stageAccentLight.intensity = activeLightPower * (20 + previewFlash.beatPulse * 12);
     this.ledSpillLight.color.copy(previewPrimaryColor).lerp(previewAccentColor, 0.5);
     this.ledSpillLight.intensity = this.previewHasMainWall && this.ledWallMats.length ? previewLedBright * (16 + previewFlash.beatPulse * 10) : 0;
-    this.scenicKey.intensity = activeLightPower * 168 + previewBlinder * 80;
+    const customKeyFloor = amb && !blackoutActive && !darkOpening ? amb.keyFloor * roomGain * previewMaster : 0;
+    this.scenicKey.intensity = Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
     for (const light of this.sideFills) light.intensity = activeLightPower * 113 + previewBlinder * 70;
     this.deckTrim?.color.copy(previewAccentColor).multiplyScalar(previewMaster * roomGain * 0.42);
 
@@ -7884,7 +7961,8 @@ export class StageEngine {
     if (prof) prof.curParticlesMs = performance.now() - particlesStart;
 
     // Update arena fog slightly with haze density for rich depth
-    this.fog.density = 0.008 + effHaze * 0.015;
+    const fogScale = amb ? amb.fogScale : 1;
+    this.fog.density = (0.008 + effHaze * 0.015) * fogScale;
 
     // Record applied per-group parameters for `?probe` `fixtureParams(group)` (zero per-frame allocations).
     const ap = this.appliedParams;

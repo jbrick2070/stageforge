@@ -8,7 +8,7 @@ import {
   SELECTION_FILTER_OPTIONS,
   type SelectionFilterCategory,
 } from '../data/selectionFilter';
-import type { GizmoCapabilities, GizmoMode } from '../data/viewportTransform';
+import { isGizmoTargetKey, type GizmoCapabilities, type GizmoMode } from '../data/viewportTransform';
 import type { PlanPoint } from '../types/show';
 import './LinkedPlanPane.css';
 
@@ -212,7 +212,7 @@ export function LinkedSelectionInspector({
           <div className="linked-selection-heading">
             <strong>{selection.label}</strong>
             {selection.locked && <span>Locked</span>}
-            {onSelectGizmoMode && gizmoCaps && (selection.organizationKey.startsWith('fixture:') || selection.organizationKey.startsWith('model:')) && (
+            {onSelectGizmoMode && gizmoCaps && isGizmoTargetKey(selection.organizationKey) && (
               <>
                 <button
                   type="button"

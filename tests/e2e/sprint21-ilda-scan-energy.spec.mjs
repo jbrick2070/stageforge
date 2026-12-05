@@ -19,6 +19,7 @@ async function bootArenaIlda(page) {
   await page.getByRole('button', { name: 'Lasers', exact: true }).click();
   await page.getByRole('button', { name: 'Load demo', exact: true }).click();
   await page.evaluate(() => {
+    window.stageforgeProbe.setRenderSettings({ detailedHumans: false });
     window.stageforgeProbe.patchShowState({
       autoDirector: false,
       audioReactive: false,
@@ -35,6 +36,8 @@ async function bootArenaIlda(page) {
       },
       atmo: { hazeLevel: 0.48, smokeOutput: 0, co2Active: false },
     });
+    // Advance past the 380 ms preview flash governor refractory window so ILDA emission settles deterministically.
+    for (let i = 0; i < 4; i++) window.stageforgeProbe.stepAndReadLuminance(120);
   });
   await waitFrames(page, 5);
 }

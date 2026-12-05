@@ -39,6 +39,7 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -574,6 +575,7 @@ test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();

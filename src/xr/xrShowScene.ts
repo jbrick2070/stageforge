@@ -158,6 +158,7 @@ export class WebXrShowScene {
   private orientationFadeComplete = false;
   private blink: 'out' | 'in' | null = null;
   private blinkStarted = NaN;
+  private blinkDestination: string | null = null;
   private inputEnabled = false;
   private inputTier: XrShowInputTier = 'gaze-dwell';
   private trackedPointerAiming = false;
@@ -296,12 +297,15 @@ export class WebXrShowScene {
 
   private beginSnap(viewpoint = this.currentViewpoint) {
     this.pendingViewpoint = viewpoint;
+    this.blinkDestination = viewpoint.id !== this.currentViewpoint.id ? viewpoint.label : null;
+    if (this.blinkDestination) this.menu.renderOrder = 10_005;
     this.inputEnabled = false;
     this.blink = 'out';
     this.blinkStarted = NaN;
     this.gazeRig.visible = false;
     this.fade.material.opacity = 0;
     this.fade.visible = true;
+    this.dirty = true;
     this.resetDwell();
   }
 
@@ -365,6 +369,30 @@ export class WebXrShowScene {
   private drawMenu(status: Readonly<XrShowHudStatus>, nowMs: number) {
     const ctx = this.context;
     ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    if (this.blink !== null && this.blinkDestination) {
+      // Reuse the single HUD canvas/plane above the fade during viewpoint blinks (zero extra draws/textures).
+      const boxW = 620;
+      const boxH = 128;
+      const boxX = (CANVAS_WIDTH - boxW) / 2;
+      const boxY = (CANVAS_HEIGHT - boxH) / 2;
+      ctx.fillStyle = 'rgba(5, 12, 23, 0.94)';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#66e4f4';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#8af0ee';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText('MOVING TO VIEWPOINT', CANVAS_WIDTH / 2, boxY + 42, boxW - 36);
+      ctx.fillStyle = '#f1faff';
+      ctx.font = 'bold 40px sans-serif';
+      ctx.fillText(this.blinkDestination, CANVAS_WIDTH / 2, boxY + 88, boxW - 36);
+      this.texture.needsUpdate = true;
+      this.lastStatusDrawMs = nowMs;
+      this.dirty = false;
+      return;
+    }
     if (this.menuOpen) {
       ctx.fillStyle = 'rgba(5, 12, 23, 0.94)';
       ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
@@ -504,15 +532,25 @@ export class WebXrShowScene {
           this.blinkStarted = timeSeconds;
         } else if (this.blink === 'in') {
           this.blink = null;
+          this.blinkDestination = null;
           this.fade.visible = false;
+          this.menu.renderOrder = 9_990;
+          this.placeMenuForViewpoint();
+          this.dirty = true;
         }
       }
     }
 
     this.inputEnabled = this.orientationFadeComplete && this.blink === null;
-    if (!this.menuOpen) {
+    if (this.blink !== null && this.blinkDestination) {
+      this.menu.renderOrder = 10_005;
+      this.positionMenu(this.headOrigin, flatYaw(this.headDirection, this.tabYaw));
+    } else if (!this.menuOpen) {
+      this.menu.renderOrder = 9_990;
       this.tabYaw = flatYaw(this.headDirection, this.tabYaw);
       this.positionMenu(this.headOrigin, this.tabYaw);
+    } else {
+      this.menu.renderOrder = 9_990;
     }
     this.trackedPointerAiming = this.updateTrackedRays(frame);
     const nowMs = timeSeconds * 1000;
@@ -572,6 +610,8 @@ export class WebXrShowScene {
       gazeDwellProgress: this.dwell.progress,
       orientationFadeComplete: this.orientationFadeComplete,
       blink: this.blink,
+      destinationLabel: this.blinkDestination,
+      menuRenderOrder: this.menu.renderOrder,
       ownedTextures: 1,
       controllerCount: this.rayVisuals.length,
       smoothLocomotion: false,

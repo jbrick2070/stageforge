@@ -74,8 +74,11 @@
 .stage-workstation:has(.linked-workspace[data-layout="split"]) > .stage-status-stack { margin-right: calc(40% + 12px); }
 .stage-workstation :is(.linked-workspace, .linked-views-panel) :focus-visible { outline: 2px solid #99edd8; outline-offset: 2px; }
 
-@media (width < 960px) {
-  .transport-tools:has(.linked-views-trigger) { flex-wrap: wrap; }
+@media (width < 1180px) {
+  .stage-transport:not([data-ui-density="focused"]) .transport-tools:has(.linked-views-trigger) {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
 }
 .stage-workstation[data-phone="true"] .linked-views-trigger { min-height: 44px; }
 .stage-workstation[data-phone="true"] .linked-views-panel :is(.transport-btn, select),

@@ -263,3 +263,63 @@ export function deriveXrShowViewpoints(
     aim('balcony', 'Balcony', balcony, balconyTarget),
   ];
 }
+
+export interface XrCustomAmbience {
+  readonly ambientGain: number;
+  readonly orientationFloor: number;
+  readonly fogScale: number;
+  readonly keyFloor: number;
+}
+
+export const IDENTITY_XR_AMBIENCE: XrCustomAmbience = Object.freeze({
+  ambientGain: 1,
+  orientationFloor: 0.26,
+  fogScale: 1,
+  keyFloor: 0,
+});
+
+/**
+ * Derive in-memory renderer-only ambience scalars for custom-stage VR walks from venue bounds.
+ * Returns exact identity for Signal Tower (including renamed copies) and never mutates or persists show data.
+ */
+export function deriveXrCustomAmbience(
+  rig: RigConfig,
+  isCustom = true,
+): XrCustomAmbience {
+  if (!isCustom || isSignalTower(rig)) return IDENTITY_XR_AMBIENCE;
+  const bounds = computeVenueBounds(rig);
+  const width = Number.isFinite(bounds.halfWidth) ? Math.max(8, bounds.halfWidth * 2) : 20;
+  const depth = Number.isFinite(bounds.rearZ) && Number.isFinite(bounds.backZ)
+    ? Math.max(10, bounds.rearZ - bounds.backZ)
+    : 24;
+  const span = Math.max(width, depth);
+  const sizeRatio = Math.max(0, Math.min(1, (span - 16) / 60));
+  const fohDistance = Number.isFinite(bounds.rearZ) ? Math.max(18, bounds.rearZ * 0.72) : 24;
+
+  const ambientGain = Number((1.04 + sizeRatio * 0.18).toFixed(3));
+  const fogScale = Number(Math.max(0.55, Math.min(1, 32 / fohDistance)).toFixed(3));
+  return Object.freeze({
+    ambientGain,
+    orientationFloor: 0.32,
+    fogScale,
+    keyFloor: 12,
+  });
+}
+
+/**
+ * Resolve the next unblocked viewpoint after `currentId` (skipping blocked entries and current).
+ * Returns `null` if no other clear viewpoint exists.
+ */
+export function nextClearXrViewpoint(
+  viewpoints: readonly XrShowViewpoint[],
+  currentId: string | undefined,
+): XrShowViewpoint | null {
+  if (viewpoints.length <= 1) return null;
+  const start = currentId ? viewpoints.findIndex(v => v.id === currentId) : -1;
+  const base = start >= 0 ? start : 0;
+  for (let offset = 1; offset < viewpoints.length; offset++) {
+    const candidate = viewpoints[(base + offset) % viewpoints.length];
+    if (!candidate.blocked && candidate.id !== currentId) return candidate;
+  }
+  return null;
+}

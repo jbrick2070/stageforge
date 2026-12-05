@@ -279,7 +279,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div>
           <h1>Stageforge <span>3D</span></h1>
           <p>{blackout ? 'Master blackout' : openingNotice ??
-            <>{fixtureCount} fixtures <i>·</i> {laserCount} lasers <i>·</i> {fps} fps<span className="transport-res-indicator" data-testid="ui-resolution-indicator" title={`UI viewport ${viewportRes.width}×${viewportRes.height} CSS px (${viewportRes.renderWidth}×${viewportRes.renderHeight} physical px @ ${formatDprLabel(viewportRes.dpr)})`}> <i>·</i> {viewportRes.width}×{viewportRes.height}{viewportRes.dpr !== 1 ? ` @${formatDprLabel(viewportRes.dpr)}` : ''}</span></>}</p>
+            <>{fixtureCount} fixtures <i>·</i> {laserCount} lasers <i>·</i> <span className="transport-fps">{fps}</span> fps<span className="transport-res-indicator" data-testid="ui-resolution-indicator" title={`UI viewport ${viewportRes.width}×${viewportRes.height} CSS px (${viewportRes.renderWidth}×${viewportRes.renderHeight} physical px @ ${formatDprLabel(viewportRes.dpr)})`}> <i>·</i> {viewportRes.width}×{viewportRes.height}{viewportRes.dpr !== 1 ? ` @${formatDprLabel(viewportRes.dpr)}` : ''}</span></>}</p>
         </div>
       </div>
       {focused && (

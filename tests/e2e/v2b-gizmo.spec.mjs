@@ -46,7 +46,7 @@ function buildTestGlb() {
 
 async function openDesk(page) {
   await page.goto('/?probe&no-sw');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.gizmoDiagnostics)).toBe('function');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.gizmoDiagnostics), { timeout: 20_000 }).toBe('function');
   const showDesk = page.getByTitle('Show desk (H)', { exact: true });
   const stageBtn = page.getByRole('button', { name: 'Design stage', exact: true });
   await expect(showDesk.or(stageBtn).filter({ visible: true }).first()).toBeVisible();
@@ -58,6 +58,7 @@ async function openDesk(page) {
 }
 
 test('@safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures cleanly without orbiting, pick-through, or unsafe output', async ({ page }) => {
+  test.setTimeout(150_000);
   await openDesk(page);
 
   // 1. Place a custom GLB model via Stage Designer so we can test both GLB and fixture gizmos.

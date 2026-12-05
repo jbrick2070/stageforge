@@ -6,7 +6,7 @@ import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
 async function boot(page, options = {}) {
   await installFakeWebXr(page, options);
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   await page.waitForFunction(() => typeof window.stageforgeProbe?.webXr === 'function', undefined, { timeout: 20_000 });
 }
 

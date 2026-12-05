@@ -12,6 +12,7 @@ function deskControls(page) {
     button(header, 'Audio settings'),
     button(header, 'Auto-LD'),
     header.getByRole('combobox', { name: 'Camera view', exact: true }),
+    button(header, 'Views'),
     button(header, 'Rig builder'),
     button(header, 'DMX monitor'),
     button(header, 'Measure overlay'),
@@ -121,7 +122,7 @@ test('long loading progress fits the primary action at the responsive boundary a
       return play.call(this);
     };
   });
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   // Exercise the longest existing percentage label from the actual bundled fetch.
   await button(page, 'Play demo').press('Enter');
   const loading = button(page, 'Loading 100% demo track');

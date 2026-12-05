@@ -8,7 +8,14 @@ import { defaultXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } f
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
 import { loadCustomStageForXrWalk } from './xrHandoff';
 import { prepareXrShowAudio, type XrShowAudio } from './xrShowAudio';
-import { deriveXrShowViewpoints, ensureClearXrViewpoints, type XrShowViewpoint } from './xrShowChoreography';
+import {
+  deriveXrCustomAmbience,
+  deriveXrShowViewpoints,
+  ensureClearXrViewpoints,
+  nextClearXrViewpoint,
+  type XrShowViewpoint,
+} from './xrShowChoreography';
+import { isSignalTower } from '../data/signalTower';
 import { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck, type XrLookDeckState } from './xrShowLooks';
 import {
   createXrShowGamepadState,
@@ -61,7 +68,7 @@ export function XrShowApp() {
     modelsLoading: 0, modelsTotal: 0, canContinueWithPlaceholders: false,
     sectionLabel: OPENING.label, bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
     audioState: 'ready' as XrShowAudio['state'], audioRetryNeeded: false, muted: false,
-    viewpoint: '', viewpointLabel: '', eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
+    viewpoint: '', viewpointLabel: '', nextViewpointLabel: '', destinationLabel: '', eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
   });
 
   useEffect(() => {
@@ -91,7 +98,7 @@ export function XrShowApp() {
     let hudOpen = true;
     let fullscreenEntered = false;
     let yaw = 0;
-    let blink: { start: number; apply: (() => void) | null } | null = null;
+    let blink: { start: number; apply: (() => void) | null; destinationLabel: string | null } | null = null;
     let lastUpdate = 0;
     let updateQueued = false;
     let animationFrame = 0;
@@ -122,12 +129,15 @@ export function XrShowApp() {
     function publish() {
       if (abort.signal.aborted) return;
       if (phase === 'orienting' && audio?.orientationFadeComplete) phase = 'running';
+      const nextView = nextClearXrViewpoint(viewpoints, currentViewpoint?.id);
       setView({
         mode, phase, immersive, notice, isCustom, title,
         lookCount: lookDeck?.looks.length ?? 1,
         modelsLoading, modelsTotal, canContinueWithPlaceholders,
         ...status(),
         viewpoint: currentViewpoint?.id ?? '', viewpointLabel: currentViewpoint?.label ?? '',
+        nextViewpointLabel: nextView?.label ?? '',
+        destinationLabel: blink?.destinationLabel ?? '',
         eyeMode, vignette, hudOpen,
       });
     }
@@ -288,8 +298,11 @@ export function XrShowApp() {
       publish();
     };
 
-    function manualSnap(apply: () => void) {
-      if (!blink) blink = { start: performance.now(), apply };
+    function manualSnap(apply: () => void, destinationLabel: string | null = null) {
+      if (!blink) {
+        blink = { start: performance.now(), apply, destinationLabel };
+        if (destinationLabel) publish();
+      }
     }
 
     function selectViewpoint(id: string) {
@@ -299,7 +312,7 @@ export function XrShowApp() {
         currentViewpoint = next;
         yaw = 0;
         setCinemaPose();
-      });
+      }, next.label);
     }
 
     activate.current = (id) => {
@@ -379,8 +392,10 @@ export function XrShowApp() {
         } else if (blink.apply) {
           opacity = elapsed / XR_SHOW_SNAP_FADE_MS;
         } else if (elapsed >= XR_SHOW_SNAP_FADE_MS) {
+          const hadDestination = Boolean(blink.destinationLabel);
           blink = null;
           opacity = 0;
+          if (hadDestination) publish();
         } else {
           opacity = 1 - elapsed / XR_SHOW_SNAP_FADE_MS;
         }
@@ -413,10 +428,14 @@ export function XrShowApp() {
         title = walk.title;
         if (walk.fallbackNotice) notice = walk.fallbackNotice;
         lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues);
+        publish();
         const activeDeck = lookDeck;
 
         let markRendered!: () => void;
         const rendered = new Promise<void>((resolve) => { markRendered = resolve; });
+        const customAmbience = walk.isCustom && !isSignalTower(walk.rig)
+          ? deriveXrCustomAmbience(walk.rig, true)
+          : undefined;
         engine = new StageEngine(canvasHost, walk.rig, walk.showState,
           (dt) => audio?.getMetrics(dt) ?? SILENT, undefined, undefined, {
             stage: walk.stage,
@@ -430,6 +449,7 @@ export function XrShowApp() {
               signalTower ? true : walk.rig,
               performance.now(),
             ),
+            xrCustomAmbience: customAmbience,
             prefersReducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
             onFrameRendered: () => { markRendered(); onFrame(); },
           });
@@ -516,6 +536,9 @@ export function XrShowApp() {
           pwaStatus: stageForgePwaStatus.get(),
           sectionIndex: audio?.position.sectionIndex ?? 0,
           viewpoint: hud?.currentViewpoint ?? currentViewpoint?.id ?? null,
+          viewpointLabel: currentViewpoint?.label ?? null,
+          nextViewpointLabel: nextClearXrViewpoint(viewpoints, currentViewpoint?.id)?.label ?? null,
+          destinationLabel: hud?.destinationLabel ?? blink?.destinationLabel ?? null,
           safetyLimiterLocked: engine?.getFullRateStrobePreview() === false,
           physicalOutputInterlocked: engine?.isWebXrPhysicalOutputInterlocked() ?? false,
           inputTier: mode === 'cinema' ? 'host' : hud?.inputTier ?? null,
@@ -562,6 +585,9 @@ export function XrShowApp() {
       <div ref={viewport} className="xr-viewport" aria-hidden="true" />
       {cinema && view.vignette && <div className="xr-vignette" aria-hidden="true" />}
       <div ref={fade} className="xr-fade" aria-hidden="true" />
+      <div className={`xr-blink-destination${cinema && view.destinationLabel ? ' is-visible' : ''}`} role="status" aria-live="polite" data-testid="xr-blink-destination">
+        {cinema && view.destinationLabel ? `Moving to ${view.destinationLabel}` : ''}
+      </div>
       {!active && (
         <section className="xr-landing" aria-labelledby="xr-title">
           <div className="xr-panel">
@@ -633,7 +659,8 @@ export function XrShowApp() {
                   <h2>{view.lookIndex > 0 ? view.lookLabel : view.sectionLabel}</h2>
                   <p>
                     {view.lookIndex > 0 ? `Look ${view.lookIndex}/${view.lookCount - 1}` : `Bar ${view.bar}/${view.totalBars}`}
-                    {' · '}{clock}{' · '}{view.viewpointLabel}
+                    {' · '}{clock}{' · '}{view.destinationLabel ? `Moving to ${view.destinationLabel}` : view.viewpointLabel}
+                    {!view.destinationLabel && view.nextViewpointLabel ? ` · Next: ${view.nextViewpointLabel}` : ''}
                   </p>
                 </div>
                 <div>

@@ -14,6 +14,7 @@ import {
 import type { RigConfig } from '../types/show';
 
 const DEG_TO_RAD = Math.PI / 180;
+const NOOP_RAYCAST = () => {};
 
 export interface GizmoCommitPayload {
   start: GizmoStartPose;
@@ -35,7 +36,8 @@ export interface GizmoAttachParams {
   camera: THREE.Camera;
   mode: GizmoMode;
   caps: GizmoCapabilities;
-  targetRoot: THREE.Object3D;
+  targetRoot?: THREE.Object3D;
+  previewBounds?: THREE.Box3;
   startPose: GizmoStartPose;
   rig: RigConfig;
   docRevision: number;
@@ -52,28 +54,101 @@ export interface GizmoDiagnosticsSnapshot {
   dragging: boolean;
   axis: string | null;
   targetKey: string | null;
+  previewKind: 'root' | 'bounds' | null;
+  boundsPreviewVisible: boolean;
   helperInScene: boolean;
   pivotScreen: GizmoScreenPoint | null;
   handlesScreen: Partial<Record<'X' | 'Y' | 'Z', GizmoScreenPoint>>;
+  rigRebuildCount?: number;
+}
+
+interface BoundsPreviewResources {
+  group: THREE.Group;
+  lines: THREE.LineSegments;
+  geometry: THREE.BufferGeometry;
+  material: THREE.LineBasicMaterial;
 }
 
 interface AttachedState {
   mode: GizmoMode;
   caps: GizmoCapabilities;
-  targetRoot: THREE.Object3D;
+  targetRoot?: THREE.Object3D;
+  boundsPreview?: BoundsPreviewResources;
   startPose: GizmoStartPose;
   rig: RigConfig;
   docRevision: number;
-  origRootPos: THREE.Vector3;
-  origRootRot: THREE.Euler;
+  origRootPos?: THREE.Vector3;
+  origRootRot?: THREE.Euler;
   origLocalFixturePos: { x: number; y: number; z: number } | null;
   lastSample: GizmoPoseSample | null;
 }
 
+function createBoundsPreview(startPose: GizmoStartPose, worldBox: THREE.Box3): BoundsPreviewResources {
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  if (worldBox.isEmpty()) {
+    size.set(0.8, 0.8, 0.8);
+    center.set(startPose.x, startPose.y, startPose.z);
+  } else {
+    worldBox.getSize(size);
+    worldBox.getCenter(center);
+    size.set(Math.max(0.2, size.x), Math.max(0.2, size.y), Math.max(0.2, size.z));
+  }
+
+  const boxGeo = new THREE.BoxGeometry(size.x, size.y, size.z);
+  const geometry = new THREE.EdgesGeometry(boxGeo);
+  boxGeo.dispose();
+
+  const material = new THREE.LineBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.92,
+    depthTest: true,
+  });
+
+  const lines = new THREE.LineSegments(geometry, material);
+  lines.name = 'StageForge Transform Bounds Preview';
+  lines.raycast = NOOP_RAYCAST;
+  lines.userData.noBatch = true;
+  lines.userData.gizmoHelper = true;
+  lines.userData.exportRole = 'preview';
+
+  // Express the captured world box inside the pivot's starting frame so translating/rotating
+  // `group` applies exact `Mnext * inverse(Mstart)` without mutating geometry.
+  const offset = center.clone().sub(new THREE.Vector3(startPose.x, startPose.y, startPose.z));
+  if (Math.abs(startPose.yawRad) > 1e-6) {
+    offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), -startPose.yawRad);
+    lines.rotation.y = -startPose.yawRad;
+  }
+  lines.position.copy(offset);
+
+  const group = new THREE.Group();
+  group.name = 'StageForge Transform Bounds Preview Root';
+  group.rotation.order = 'YXZ';
+  group.position.set(startPose.x, startPose.y, startPose.z);
+  group.rotation.set(0, startPose.yawRad, 0);
+  group.visible = false;
+  group.userData.noBatch = true;
+  group.userData.gizmoHelper = true;
+  group.userData.exportRole = 'preview';
+  group.add(lines);
+
+  return { group, lines, geometry, material };
+}
+
+function disposeBoundsPreview(preview: BoundsPreviewResources | undefined): void {
+  if (!preview) return;
+  preview.group.removeFromParent();
+  preview.group.clear();
+  preview.geometry.dispose();
+  preview.material.dispose();
+}
+
 /**
  * Owns Three.js `TransformControls`, its scene-only-when-attached helper (`getHelper()`),
- * and an invisible proxy `Object3D` so Three.js never directly mutates rig/model objects
- * outside pure pose constraints and explicit pointer-up transactions.
+ * an optional 12-edge bounds-outline preview for structural targets (trusses, spans, props),
+ * and an invisible proxy `Object3D` so Three.js never mutates scene objects directly outside
+ * pure pose constraints and explicit pointer-up transactions.
  *
  * Loaded lazily by `StageEngine` on first editor gizmo attach so `TransformControls`
  * adds zero bytes to `xr-show.html`'s startup closure.
@@ -107,6 +182,7 @@ export class ViewportTransformController {
     this.pivot.rotation.order = 'YXZ';
     this.pivot.userData.noBatch = true;
     this.pivot.userData.gizmoHelper = true;
+    this.pivot.userData.exportRole = 'preview';
 
     this.controls = new TransformControls(camera, domElement);
     this.controls.setSpace('world');
@@ -120,9 +196,11 @@ export class ViewportTransformController {
     this.helper.name = 'StageForge Transform Gizmo';
     this.helper.userData.noBatch = true;
     this.helper.userData.gizmoHelper = true;
+    this.helper.userData.exportRole = 'preview';
     this.helper.traverse((obj) => {
       obj.userData.noBatch = true;
       obj.userData.gizmoHelper = true;
+      obj.userData.exportRole = 'preview';
     });
 
     this.controls.addEventListener('axis-changed', this.handleAxisChanged);
@@ -162,8 +240,13 @@ export class ViewportTransformController {
     if (this.dragging) {
       this.cancelDrag();
     }
+    // Always release any prior bounds-preview GPU resources before attaching a new target.
+    if (this.attached?.boundsPreview) {
+      disposeBoundsPreview(this.attached.boundsPreview);
+      this.attached.boundsPreview = undefined;
+    }
 
-    const { camera, mode, caps, targetRoot, startPose, rig, docRevision } = params;
+    const { camera, mode, caps, targetRoot, previewBounds, startPose, rig, docRevision } = params;
     let origLocalFixturePos: { x: number; y: number; z: number } | null = null;
     if (startPose.kind === 'fixture' && startPose.fixture && !startPose.fixture.floor) {
       try {
@@ -179,15 +262,23 @@ export class ViewportTransformController {
       }
     }
 
+    const boundsPreview = startPose.previewKind === 'bounds'
+      ? createBoundsPreview(startPose, previewBounds ?? new THREE.Box3())
+      : undefined;
+    if (boundsPreview) {
+      this.scene.add(boundsPreview.group);
+    }
+
     this.attached = {
       mode,
       caps,
       targetRoot,
+      boundsPreview,
       startPose,
       rig,
       docRevision,
-      origRootPos: targetRoot.position.clone(),
-      origRootRot: targetRoot.rotation.clone(),
+      origRootPos: targetRoot?.position.clone(),
+      origRootRot: targetRoot?.rotation.clone(),
       origLocalFixturePos,
       lastSample: null,
     };
@@ -255,7 +346,6 @@ export class ViewportTransformController {
         this.applyingConstraint = false;
       }
       if (wasDragging) {
-        // Force TransformControls out of dragging state cleanly.
         this.controls.reset();
         this.controls.pointerUp(null);
       }
@@ -273,6 +363,10 @@ export class ViewportTransformController {
     const wasDragging = this.dragging;
     if (revert && state) {
       this.restoreTargetVisual(state);
+    }
+    if (state?.boundsPreview) {
+      disposeBoundsPreview(state.boundsPreview);
+      state.boundsPreview = undefined;
     }
     this.dragging = false;
     this.attached = null;
@@ -311,7 +405,6 @@ export class ViewportTransformController {
       const origin = this.pivot.getWorldPosition(new THREE.Vector3());
       pivotScreen = projectWorld(origin);
 
-      // Compute TransformControls screen-independent world handle length (mirrors TransformControlsGizmo.updateMatrixWorld).
       const factor = camera instanceof THREE.OrthographicCamera
         ? ((camera.top - camera.bottom) / camera.zoom) / 4
         : camera instanceof THREE.PerspectiveCamera
@@ -332,7 +425,6 @@ export class ViewportTransformController {
           if (p) handlesScreen.Z = p;
         }
       } else {
-        // Rotate Y ring lies in the XZ plane at radius ~0.5 * factor * size around pivot.
         const ringR = factor * this.controls.size * 0.5;
         const p = projectWorld(origin.clone().add(new THREE.Vector3(ringR, 0, 0)));
         if (p) handlesScreen.Y = p;
@@ -345,6 +437,8 @@ export class ViewportTransformController {
       dragging: this.dragging,
       axis: this.controls.axis,
       targetKey: this.attached?.startPose.organizationKey ?? null,
+      previewKind: this.attached?.startPose.previewKind ?? null,
+      boundsPreviewVisible: Boolean(this.attached?.boundsPreview?.group.visible),
       helperInScene: this.helper.parent === this.scene,
       pivotScreen,
       handlesScreen,
@@ -369,13 +463,32 @@ export class ViewportTransformController {
   }
 
   private restoreTargetVisual(state: AttachedState): void {
-    state.targetRoot.position.copy(state.origRootPos);
-    state.targetRoot.rotation.copy(state.origRootRot);
-    state.targetRoot.updateMatrixWorld(true);
+    if (state.boundsPreview) {
+      state.boundsPreview.group.position.set(state.startPose.x, state.startPose.y, state.startPose.z);
+      state.boundsPreview.group.rotation.set(0, state.startPose.yawRad, 0);
+      state.boundsPreview.group.visible = false;
+      state.boundsPreview.group.updateMatrixWorld(true);
+      return;
+    }
+    if (state.targetRoot && state.origRootPos && state.origRootRot) {
+      state.targetRoot.position.copy(state.origRootPos);
+      state.targetRoot.rotation.copy(state.origRootRot);
+      state.targetRoot.updateMatrixWorld(true);
+    }
   }
 
   private applyPreview(state: AttachedState, sample: GizmoPoseSample): void {
-    const { startPose, targetRoot, rig, mode } = state;
+    const { startPose, targetRoot, boundsPreview, rig, mode } = state;
+
+    if (boundsPreview) {
+      boundsPreview.group.position.set(sample.x, sample.y, sample.z);
+      boundsPreview.group.rotation.set(0, sample.yawRad, 0);
+      boundsPreview.group.visible = true;
+      boundsPreview.group.updateMatrixWorld(true);
+      return;
+    }
+
+    if (!targetRoot) return;
 
     if (startPose.kind === 'model' && startPose.model) {
       targetRoot.position.set(sample.x, sample.y, sample.z);
@@ -389,7 +502,7 @@ export class ViewportTransformController {
       return;
     }
 
-    if (startPose.kind === 'fixture' && startPose.fixture) {
+    if (startPose.kind === 'fixture' && startPose.fixture && state.origRootPos && state.origRootRot) {
       if (mode === 'rotate') {
         const yawDelta = sample.yawRad - startPose.yawRad;
         targetRoot.rotation.set(
@@ -447,8 +560,13 @@ export class ViewportTransformController {
     if (nowDragging) {
       if (!state) return;
       this.dragging = true;
-      state.origRootPos.copy(state.targetRoot.position);
-      state.origRootRot.copy(state.targetRoot.rotation);
+      if (state.targetRoot) {
+        state.origRootPos = state.targetRoot.position.clone();
+        state.origRootRot = state.targetRoot.rotation.clone();
+      }
+      if (state.boundsPreview) {
+        state.boundsPreview.group.visible = true;
+      }
       state.lastSample = null;
       this.syncOrbitLock(true);
       return;
@@ -462,7 +580,6 @@ export class ViewportTransformController {
     const sample = state.lastSample;
     if (!sample || !hasGizmoPoseChanged(state.startPose, sample, state.mode)) {
       state.lastSample = null;
-      // Zero-movement click: restore visuals silently without emitting any commit or history step.
       this.restoreTargetVisual(state);
       this.hooks.onPreviewChanged();
       return;
@@ -476,7 +593,6 @@ export class ViewportTransformController {
     });
     state.lastSample = null;
     if (!accepted) {
-      // Rejected commit: unconditionally restore target visual pose & pivot even if already detached.
       this.restoreTargetVisual(state);
       if (this.attached === state) {
         this.applyingConstraint = true;
@@ -489,6 +605,10 @@ export class ViewportTransformController {
         }
       }
       this.hooks.onPreviewChanged();
+    } else if (state.boundsPreview) {
+      // Immediately clear accepted bounds preview (critical for fast-path scenery edits that skip rebuildRig).
+      disposeBoundsPreview(state.boundsPreview);
+      state.boundsPreview = undefined;
     }
   };
 
@@ -516,7 +636,6 @@ export class ViewportTransformController {
       return;
     }
 
-    // Extract Y rotation cleanly in YXZ order so pitch/roll noise can never leak in.
     const euler = new THREE.Euler().setFromQuaternion(this.pivot.quaternion, 'YXZ');
     const sample = constrainGizmoPose(
       state.startPose,

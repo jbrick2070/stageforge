@@ -22,7 +22,7 @@ async function loadMode(page, enabled, width = 1280, height = 720) {
   if (page.url() === 'about:blank') await page.goto('/?probe');
   await page.evaluate((lookWetDeck) => {
     localStorage.clear();
-    localStorage.setItem('stageforge.render.v1', JSON.stringify({ lookWetDeck }));
+    localStorage.setItem('stageforge.render.v1', JSON.stringify({ lookWetDeck, detailedHumans: false }));
   }, enabled);
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
