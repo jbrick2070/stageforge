@@ -141,6 +141,13 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
       sectionIndex: index, sectionLabel: label, viewpoint: 'foh', safetyLimiterLocked: true, physicalOutputInterlocked: true,
     });
   }
+  const sweepPeak = await page.evaluate(() => window.stageforgeXrShowProbe.xrBudgetPeak());
+  expect(sweepPeak).not.toBeNull();
+  expect(sweepPeak.views).toBe(2);
+  expect(sweepPeak.calls).toBeGreaterThanOrEqual(initialXrStats.lastCalls);
+  expect(sweepPeak.perViewCalls).toBeGreaterThan(0);
+  expect(sweepPeak.triangles).toBeGreaterThanOrEqual(initialXrStats.lastTriangles);
+  expect(sweepPeak.perViewTriangles).toBeGreaterThan(0);
 
   const dwell = await aimWithGaze(page, 'seat:front-row');
   expect(dwell.justBeforeThreshold).toBeCloseTo(1199 / 1200);

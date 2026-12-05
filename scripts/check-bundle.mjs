@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { XR_LAZY_PRECACHE_MODULES } from './xr-lazy-modules.mjs';
@@ -158,6 +159,7 @@ for (const ref of initialRefs) {
 let totalRaw = 0;
 let totalGzip = 0;
 let jsChunkCount = 0;
+const closureEntries = [];
 const violations = [];
 
 while (queue.length > 0) {
@@ -168,8 +170,15 @@ while (queue.length > 0) {
     continue;
   }
   const buf = readFileSync(abs);
+  const gz = gzipSync(buf).byteLength;
   totalRaw += buf.byteLength;
-  totalGzip += gzipSync(buf).byteLength;
+  totalGzip += gz;
+  closureEntries.push({
+    path: rel,
+    rawBytes: buf.byteLength,
+    gzipBytes: gz,
+    sha256: createHash('sha256').update(buf).digest('hex'),
+  });
 
   if (rel.endsWith('.js')) {
     jsChunkCount += 1;
@@ -250,6 +259,29 @@ console.log(
   + `${totalRaw.toLocaleString('en-US')} B raw / ${totalGzip.toLocaleString('en-US')} B gzip `
   + `(budget: ${XR_STARTUP_MAX_RAW_BYTES.toLocaleString('en-US')} B raw)`,
 );
+
+const sortedContributors = [...closureEntries].sort((a, b) => b.rawBytes - a.rawBytes || a.path.localeCompare(b.path));
+const top15 = sortedContributors.slice(0, 15);
+const closureReportPath = join(DIST_DIR, 'xr-closure.json');
+writeFileSync(
+  closureReportPath,
+  JSON.stringify({
+    schemaVersion: 1,
+    budgetRawBytes: XR_STARTUP_MAX_RAW_BYTES,
+    totalRawBytes: totalRaw,
+    totalGzipBytes: totalGzip,
+    headroomBytes: XR_STARTUP_MAX_RAW_BYTES - totalRaw,
+    assetCount: visited.size,
+    jsChunkCount,
+    top15,
+    assets: sortedContributors,
+  }, null, 2) + '\n',
+  'utf8',
+);
+console.log('Top 15 XR startup closure contributors:');
+for (const entry of top15) {
+  console.log(`  ${String(entry.rawBytes).padStart(9)} B raw (${String(entry.gzipBytes).padStart(7)} B gz)  ${entry.path}`);
+}
 
 if (totalRaw > XR_STARTUP_MAX_RAW_BYTES) {
   violations.push(

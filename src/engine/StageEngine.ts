@@ -1078,6 +1078,12 @@ export class StageEngine {
   private webXrLastViews = 0;
   private webXrLastCalls = 0;
   private webXrLastTriangles = 0;
+  private webXrPeakViews = 0;
+  private webXrPeakCalls = 0;
+  private webXrPeakPerViewCalls = 0;
+  private webXrPeakTriangles = 0;
+  private webXrPeakPerViewTriangles = 0;
+  private webXrPeakTextures = 0;
   private webXrLastLayerTargetPreserved = false;
 
   constructor(
@@ -2147,6 +2153,18 @@ export class StageEngine {
         this.webXrLastViews = xrCamera.cameras.length;
         this.webXrLastCalls = this.renderer.info.render.calls;
         this.webXrLastTriangles = this.renderer.info.render.triangles;
+        if (this.webXrLastCalls > 0) {
+          const views = Math.max(1, this.webXrLastViews);
+          const perViewCalls = Math.ceil(this.webXrLastCalls / views);
+          const perViewTriangles = Math.ceil(this.webXrLastTriangles / views);
+          const textures = this.renderer.info.memory.textures;
+          if (views > this.webXrPeakViews) this.webXrPeakViews = views;
+          if (this.webXrLastCalls > this.webXrPeakCalls) this.webXrPeakCalls = this.webXrLastCalls;
+          if (perViewCalls > this.webXrPeakPerViewCalls) this.webXrPeakPerViewCalls = perViewCalls;
+          if (this.webXrLastTriangles > this.webXrPeakTriangles) this.webXrPeakTriangles = this.webXrLastTriangles;
+          if (perViewTriangles > this.webXrPeakPerViewTriangles) this.webXrPeakPerViewTriangles = perViewTriangles;
+          if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
+        }
       });
       await this.renderer.xr.setSession(session);
       if (this.webXrLease !== lease || lease.restored) throw new Error('VR session ended during startup.');
@@ -2174,6 +2192,7 @@ export class StageEngine {
       }
       lease.audience.setVisible(this.webXrVisibility === 'visible');
       this.webXrEntries++;
+      this.resetWebXrBudgetPeak();
     } catch (error) {
       lease.endReason = 'error';
       try {
@@ -2279,6 +2298,15 @@ export class StageEngine {
     lease.onEnded?.(reason);
   }
 
+  public resetWebXrBudgetPeak(): void {
+    this.webXrPeakViews = 0;
+    this.webXrPeakCalls = 0;
+    this.webXrPeakPerViewCalls = 0;
+    this.webXrPeakTriangles = 0;
+    this.webXrPeakPerViewTriangles = 0;
+    this.webXrPeakTextures = 0;
+  }
+
   public webXrDiagnostics() {
     const lease = this.webXrLease;
     const rendererSize = this.renderer.getSize(new THREE.Vector2());
@@ -2292,6 +2320,14 @@ export class StageEngine {
       lastViews: this.webXrLastViews,
       lastCalls: this.webXrLastCalls,
       lastTriangles: this.webXrLastTriangles,
+      budgetPeak: {
+        views: this.webXrPeakViews,
+        calls: this.webXrPeakCalls,
+        perViewCalls: this.webXrPeakPerViewCalls,
+        triangles: this.webXrPeakTriangles,
+        perViewTriangles: this.webXrPeakPerViewTriangles,
+        textures: this.webXrPeakTextures,
+      },
       lastLayerTargetPreserved: Boolean(lease) && this.webXrLastLayerTargetPreserved,
       sessionListeners: lease ? 2 : 0,
       controlsEnabled: this.controls.enabled,

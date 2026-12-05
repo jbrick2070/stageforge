@@ -1044,6 +1044,8 @@ export function XrShowApp() {
       selectShow: (nextShowId: ConcertShowId, nextActIndex?: number) => selectShow.current(nextShowId, nextActIndex),
       jumpToAct: (index: number) => jumpToAct.current(index),
       seekToSeconds: (seconds: number) => audio?.seekToSeconds(seconds),
+      xrBudgetPeak: () => engine?.webXrDiagnostics().budgetPeak ?? null,
+      resetXrBudgetPeak: () => engine?.resetWebXrBudgetPeak(),
       preloadLazyOptics: async () => {
         if (!engine) return false;
         await Promise.all([
