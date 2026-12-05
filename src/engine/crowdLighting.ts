@@ -71,6 +71,8 @@ export interface CrowdFrameInputs {
   accentB: number;
   stageWidth: number;
   stageDepth: number;
+  /** Optional Sprint 4/5 4x2 linear RGB LED illumination zones for horizontal left/right bounce. */
+  ledZones?: readonly THREE.Vector3[] | null;
 }
 
 export interface CrowdShowLightState {
@@ -342,11 +344,23 @@ export function evaluateCrowdShowLights(
     addSource(stageW * 0.20, 9.2, stageD * 0.35, sr, sg, sb, 1);
   }
 
-  // 4. LED video wall spill (primary left, accent right)
+  // 4. LED video wall spill (4x2 horizontal linear zones when active, else primary left / accent right)
   if (frame.hasLedWalls && Number.isFinite(frame.ledBright) && frame.ledBright > 0.001) {
     const ledE = clamp01(frame.ledBright) * 0.22 * roomGain;
-    addSource(-stageW * 0.24, 5.5, -stageD * 0.35, pR * ledE, pG * ledE, pB * ledE, 0);
-    addSource(stageW * 0.24, 5.5, -stageD * 0.35, aR * ledE, aG * ledE, aB * ledE, 1);
+    const z = frame.ledZones;
+    if (z && z.length >= 8) {
+      const lR = (z[0].x + z[1].x + z[4].x + z[5].x) * 0.25;
+      const lG = (z[0].y + z[1].y + z[4].y + z[5].y) * 0.25;
+      const lB = (z[0].z + z[1].z + z[4].z + z[5].z) * 0.25;
+      const rR = (z[2].x + z[3].x + z[6].x + z[7].x) * 0.25;
+      const rG = (z[2].y + z[3].y + z[6].y + z[7].y) * 0.25;
+      const rB = (z[2].z + z[3].z + z[6].z + z[7].z) * 0.25;
+      addSource(-stageW * 0.24, 5.5, -stageD * 0.35, lR * ledE * 1.4, lG * ledE * 1.4, lB * ledE * 1.4, 0);
+      addSource(stageW * 0.24, 5.5, -stageD * 0.35, rR * ledE * 1.4, rG * ledE * 1.4, rB * ledE * 1.4, 1);
+    } else {
+      addSource(-stageW * 0.24, 5.5, -stageD * 0.35, pR * ledE, pG * ledE, pB * ledE, 0);
+      addSource(stageW * 0.24, 5.5, -stageD * 0.35, aR * ledE, aG * ledE, aB * ledE, 1);
+    }
   }
 
   // 5. Lasers (subtle aerial scatter contribution)

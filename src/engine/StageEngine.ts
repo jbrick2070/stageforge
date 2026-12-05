@@ -189,6 +189,10 @@ import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import type { GoboTextureHandle } from './goboAtlas';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
 import type { OpticalSceneryPresetId, OpticalScenerySystem } from './opticalScenerySystem';
+import type { ArchTrimTexturePair, ContactShadowSystem } from './venueGrounding';
+import type { BalladPhoneSystem } from './concertCrowdArchetypes';
+import type { VenueReflectionSystem } from './venueReflectionSystem';
+import { attachHeightHazeHook, createHeightHazeUniforms, detachHeightHazeHook } from './heightHaze';
 import { buildLocalCellLayout, MultiCellFaceBatch, type LocalCellDescriptor } from './multiCellFaces';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
@@ -664,6 +668,34 @@ export class StageEngine {
     normal: new THREE.Vector3(0, 1, 0),
     r: 0, g: 0, b: 0, intensity: 0,
   }));
+  private venueGroundingModule: typeof import('./venueGrounding') | null = null;
+  private contactShadows: ContactShadowSystem | null = null;
+  private archTrimPair: ArchTrimTexturePair | null = null;
+  private venueGroundingEnabled = false;
+  private venueTrimSheetsEnabled = false;
+  private readonly heightHazeUniforms = createHeightHazeUniforms();
+  private heightHazeEnabled = false;
+  private crowdArchetypesModule: typeof import('./concertCrowdArchetypes') | null = null;
+  private balladPhones: BalladPhoneSystem | null = null;
+  private balladPhonesEnabled = false;
+  private reflectionModule: typeof import('./venueReflectionSystem') | null = null;
+  private reflectionSystem: VenueReflectionSystem | null = null;
+  private mirrorBallEnabled = false;
+  private mirrorBallRpm = 1.5;
+  private mirrorBallSparkleFan = false;
+  private mirrorBallStaticProbe = false;
+  private readonly mirrorBeamPool = Array.from({ length: 64 }, () => ({
+    id: '',
+    originX: 0, originY: 0, originZ: 0,
+    axisX: 0, axisY: -1, axisZ: 0,
+    lensRadius: 0.08, slope: 0.1, beamAngleDeg: 8, intensity: 0, r: 1, g: 1, b: 1,
+  }));
+  private readonly mirrorBeamView: Array<{
+    id: string;
+    originX: number; originY: number; originZ: number;
+    axisX: number; axisY: number; axisZ: number;
+    lensRadius: number; slope: number; beamAngleDeg: number; intensity: number; r: number; g: number; b: number;
+  }> = [];
   private readonly blinderTungsten = createTungstenFilamentState();
   private readonly beamDeckBounds = new THREE.Vector4(-11, 11, -5.5, 5.5);
   private readonly beamBackWallPlane = new THREE.Vector4(0, 0, 1, 200);
@@ -1171,6 +1203,13 @@ export class StageEngine {
       this.neonFrame?.onContextRestored();
       this.glareSystem?.onContextRestored();
       this.opticalScenery?.onContextRestored();
+      if (this.archTrimPair) {
+        this.archTrimPair.albedoRoughnessTex.needsUpdate = true;
+        this.archTrimPair.normalCavityTex.needsUpdate = true;
+      }
+      if (this.mirrorBallEnabled && this.mirrorBallStaticProbe && this.reflectionSystem && !this.renderer.xr.isPresenting) {
+        this.reflectionSystem.captureStaticProbe(this.renderer, this.reflectionCaptureExclusions());
+      }
       if (this.goboEnabled && this.goboAtlasModule) {
         this.goboTextures?.dispose();
         this.goboTextures = this.goboAtlasModule.createGoboTextures({ gl: this.renderer.getContext() });
@@ -1696,12 +1735,159 @@ export class StageEngine {
     this.syncScrimBlockerUniforms();
   }
 
-  /** Activate iconic Detroit Concert act optical scenery (zero show-schema change). */
+  /** Activate iconic Detroit Concert act optical scenery + venue mirror ball (zero show-schema change). */
   public async setDetroitActOpticalScenery(actId: string | null | undefined): Promise<void> {
     await this.preloadOpticalScenery();
     if (this.disposed || !this.opticalSceneryModule) return;
     const preset = this.opticalSceneryModule.resolveDetroitOpticalSceneryPreset(actId);
     await this.setOpticalSceneryPreset(preset);
+    const wantsMirrorBall = actId === 'detroit-act-1' || actId === 'detroit-act-3';
+    await this.setMirrorBallEnabled(wantsMirrorBall, { rpm: 1.5, staticProbe: false });
+  }
+
+  /** Preload lazy Sprint 5 modules at XR show load (0 GPU textures allocated until enabled). */
+  public async preloadSprint5Systems(): Promise<void> {
+    const [vg, ca, vr] = await Promise.all([
+      this.venueGroundingModule ? Promise.resolve(this.venueGroundingModule) : import('./venueGrounding'),
+      this.crowdArchetypesModule ? Promise.resolve(this.crowdArchetypesModule) : import('./concertCrowdArchetypes'),
+      this.reflectionModule ? Promise.resolve(this.reflectionModule) : import('./venueReflectionSystem'),
+    ]);
+    if (this.disposed) return;
+    this.venueGroundingModule = vg;
+    this.crowdArchetypesModule = ca;
+    this.reflectionModule = vr;
+  }
+
+  /** Enable or disable Sprint 5 venue grounding (contact shadows + optional lazy 256x256 RGBA8 trim sheets). */
+  public async setVenueGroundingEnabled(enabled: boolean, withTrimSheets = false): Promise<void> {
+    this.venueGroundingEnabled = Boolean(enabled);
+    this.venueTrimSheetsEnabled = Boolean(enabled && withTrimSheets);
+    if (!this.venueGroundingEnabled) {
+      this.contactShadows?.rebuildFromRig(this.currentRig ?? ({ stageWidth: 20, stageDepth: 10, stageHeight: 1.5, audioRig: { subWall: false, subCount: 0, djBooth: false } } as RigConfig), false);
+      if (this.archTrimPair && this.venueGroundingModule) {
+        this.venueGroundingModule.detachArchitecturalTrimHook(this.mats.darkSteel);
+        this.archTrimPair.dispose();
+        this.archTrimPair = null;
+      }
+      return;
+    }
+    if (!this.venueGroundingModule) {
+      this.venueGroundingModule = await import('./venueGrounding');
+    }
+    if (this.disposed || !this.venueGroundingEnabled || !this.venueGroundingModule) return;
+    if (!this.contactShadows) {
+      this.contactShadows = new this.venueGroundingModule.ContactShadowSystem(this.scene);
+    }
+    if (this.currentRig) {
+      this.contactShadows.rebuildFromRig(this.currentRig, true);
+    }
+    if (this.venueTrimSheetsEnabled) {
+      if (!this.archTrimPair) {
+        this.archTrimPair = this.venueGroundingModule.createArchitecturalTrimSheets();
+      }
+      this.venueGroundingModule.attachArchitecturalTrimHook(this.mats.darkSteel, this.archTrimPair);
+    } else if (this.archTrimPair) {
+      this.venueGroundingModule.detachArchitecturalTrimHook(this.mats.darkSteel);
+      this.archTrimPair.dispose();
+      this.archTrimPair = null;
+    }
+  }
+
+  /** Enable or disable stable exponential height haze (single haze owner: swaps scene.fog cleanly). */
+  public setHeightHazeEnabled(enabled: boolean): void {
+    this.heightHazeEnabled = Boolean(enabled);
+    this.heightHazeUniforms.uHeightHazeEnabled.value = this.heightHazeEnabled ? 1.0 : 0.0;
+    const hazeReceivers = [
+      this.mats.stageDeck,
+      this.mats.darkSteel,
+      this.mats.aluminumTruss,
+      this.mats.fixtureBody,
+      this.mats.hardwareBody,
+      this.mats.speakerCabinet,
+      this.mats.speakerGrille,
+      this.mats.chrome,
+    ];
+    if (this.heightHazeEnabled) {
+      this.scene.fog = null;
+      for (const mat of hazeReceivers) attachHeightHazeHook(mat, this.heightHazeUniforms);
+    } else {
+      for (const mat of hazeReceivers) detachHeightHazeHook(mat);
+      this.scene.fog = this.fog;
+    }
+  }
+
+  /** Enable or disable optional ballad phone/lighter emitters (<=300 quads, gated OFF in main-app VR). */
+  public async setBalladPhonesEnabled(enabled: boolean): Promise<void> {
+    this.balladPhonesEnabled = Boolean(enabled);
+    if (!this.balladPhonesEnabled) {
+      this.balladPhones?.setEnabled(false);
+      return;
+    }
+    if (!this.crowdArchetypesModule) {
+      this.crowdArchetypesModule = await import('./concertCrowdArchetypes');
+    }
+    if (this.disposed || !this.balladPhonesEnabled || !this.crowdArchetypesModule) return;
+    if (!this.balladPhones) {
+      this.balladPhones = new this.crowdArchetypesModule.BalladPhoneSystem(this.scene);
+    }
+    this.balladPhones.setEnabled(true);
+    this.balladPhones.rebuildFromCrowd(this.crowdBaseTransforms);
+  }
+
+  private reflectionCaptureExclusions(): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [this.glareSystem.mesh, this.multiCellFaces.mesh];
+    if (this.beamPools) out.push(this.beamPools.group);
+    if (this.opticalScenery) out.push(this.opticalScenery.group);
+    if (this.balladPhones) out.push(this.balladPhones.mesh);
+    return out;
+  }
+
+  /** Enable or disable beam-driven disco mirror ball + analytic room dots + optional static 128x128 cubemap probe. */
+  public async setMirrorBallEnabled(
+    enabled: boolean,
+    options?: { rpm?: number; aerialSparkleFan?: boolean; staticProbe?: boolean },
+  ): Promise<void> {
+    this.mirrorBallEnabled = Boolean(enabled);
+    if (options?.rpm !== undefined) this.mirrorBallRpm = options.rpm;
+    if (options?.aerialSparkleFan !== undefined) this.mirrorBallSparkleFan = options.aerialSparkleFan;
+    if (options?.staticProbe !== undefined) this.mirrorBallStaticProbe = options.staticProbe;
+
+    if (!this.mirrorBallEnabled) {
+      this.reflectionSystem?.configure(false);
+      return;
+    }
+    if (!this.reflectionModule) {
+      this.reflectionModule = await import('./venueReflectionSystem');
+    }
+    if (this.disposed || !this.mirrorBallEnabled || !this.reflectionModule) return;
+    if (!this.reflectionSystem) {
+      this.reflectionSystem = new this.reflectionModule.VenueReflectionSystem(this.scene);
+    }
+    this.configureMirrorBallForCurrentRig();
+  }
+
+  private configureMirrorBallForCurrentRig(): void {
+    if (!this.reflectionSystem || !this.mirrorBallEnabled) return;
+    // Main-app VR safety gate (Fable Edit 24): never render mirror ball when clampXrShowState is absent.
+    if (this.webXrLease !== null && !this.xrShowLighting) {
+      this.reflectionSystem.configure(false);
+      return;
+    }
+    const rig = this.currentRig;
+    const ceiling = Math.min(this.roofY - 1.4, (rig?.stageHeight ?? 1.5) + 6.4);
+    const ballPos = new THREE.Vector3(0, Math.max(4.4, ceiling), (rig?.stageDepth ?? 10) * 0.25);
+    this.reflectionSystem.configure(true, {
+      position: ballPos,
+      radiusM: 0.40,
+      tileSizeM: 0.02,
+      rpm: this.mirrorBallRpm,
+      isXrStandalone: this.renderTier === 'low',
+      aerialSparkleFan: this.mirrorBallSparkleFan,
+      receivers: [this.mats.stageDeck, this.mats.darkSteel],
+    });
+    if (this.mirrorBallStaticProbe && !this.renderer.xr.isPresenting) {
+      this.reflectionSystem.captureStaticProbe(this.renderer, this.reflectionCaptureExclusions());
+    }
   }
 
   private syncScrimBlockerUniforms(): void {
@@ -3146,6 +3332,28 @@ export class StageEngine {
         velvetTextureAllocated: false,
         spillSource: 'blackout',
         spillGain: 0,
+      },
+      venueGrounding: {
+        enabled: this.venueGroundingEnabled,
+        contactShadows: this.contactShadows?.getActiveCount() ?? 0,
+        trimSheetsAllocated: this.archTrimPair !== null,
+      },
+      heightHaze: {
+        enabled: this.heightHazeEnabled,
+        singleHazeOwner: this.heightHazeEnabled ? this.scene.fog === null : this.scene.fog === this.fog,
+      },
+      balladPhones: {
+        enabled: this.balladPhonesEnabled,
+        activeCount: this.balladPhones?.getActiveCount() ?? 0,
+      },
+      mirrorBall: this.reflectionSystem?.getStats() ?? {
+        active: false,
+        facetCount: 0,
+        sphereTriangles: 0,
+        activeBeamCount: 0,
+        effectiveRpm: 0,
+        hasStaticCubemap: false,
+        hasAerialSparkleFan: false,
       },
       tungsten: {
         heat: this.blinderTungsten.heat,
@@ -5578,6 +5786,16 @@ export class StageEngine {
       this.opticalScenery.rebuild(rig, this.opticalSceneryPreset, this.mats.stageDeck);
     }
     this.syncScrimBlockerUniforms();
+    if (this.contactShadows) {
+      this.contactShadows.rebuildFromRig(rig, this.venueGroundingEnabled);
+    }
+    if (this.balladPhones && this.balladPhonesEnabled) {
+      this.balladPhones.rebuildFromCrowd(this.crowdBaseTransforms);
+    }
+    this.heightHazeUniforms.uHeightHazeCeilY.value = Math.max(8, this.roofY);
+    if (this.reflectionSystem && this.mirrorBallEnabled) {
+      this.configureMirrorBallForCurrentRig();
+    }
     this.sideFills.forEach((light, i) => {
       const x = (i === 0 ? -1 : 1) * (rig.stageWidth / 2 + 1.35);
       light.position.set(x * 0.82, 8.0, rig.stageDepth / 2 + 8.5);
@@ -6847,6 +7065,13 @@ export class StageEngine {
       this.neonFrame?.onContextRestored();
       this.glareSystem?.onContextRestored();
       this.opticalScenery?.onContextRestored();
+      if (this.archTrimPair) {
+        this.archTrimPair.albedoRoughnessTex.needsUpdate = true;
+        this.archTrimPair.normalCavityTex.needsUpdate = true;
+      }
+      if (this.mirrorBallEnabled && this.mirrorBallStaticProbe && this.reflectionSystem && !this.renderer.xr.isPresenting) {
+        this.reflectionSystem.captureStaticProbe(this.renderer, this.reflectionCaptureExclusions());
+      }
       if (this.goboEnabled && this.goboAtlasModule) {
         this.goboTextures?.dispose();
         this.goboTextures = this.goboAtlasModule.createGoboTextures({ gl: this.renderer.getContext() });
@@ -7258,6 +7483,8 @@ export class StageEngine {
           blackout: true,
         });
       }
+      this.balladPhones?.update(this.lastPoolTime, 0, true, false);
+      this.reflectionSystem?.update(0, [], 0, true, Boolean(this.webXrLease), 0, false);
       resetTungstenFilamentState(this.blinderTungsten);
       return false;
     }
@@ -8620,6 +8847,63 @@ export class StageEngine {
     cf.accentB = previewAccentColor.b;
     cf.stageWidth = this.currentRig?.stageWidth ?? 22;
     cf.stageDepth = this.currentRig?.stageDepth ?? 11;
+    cf.ledZones = (this.opticalScenery && this.opticalSceneryPreset !== 'none' && !blackoutActive && !darkOpening && previewMaster > 0.001)
+      ? this.opticalScenery.spillRecord.zonesVec3
+      : null;
+
+    // Sprint 5 height haze, ballad phones & beam-driven mirror ball updates (strictly blackout & main-app-VR gated).
+    const sprint5EmittersAllowed = !(this.webXrLease !== null && !this.xrShowLighting);
+    if (this.heightHazeEnabled) {
+      this.heightHazeUniforms.uHeightHazeTime.value = t;
+      this.heightHazeUniforms.uHeightHazeRho0.value = (blackoutActive || darkOpening) ? 0.012 : (0.010 + effHaze * 0.024);
+      this.heightHazeUniforms.uHeightHazeColor.value.copy(this.fog.color);
+      if (this.opticalScenery && this.opticalSceneryPreset !== 'none' && !blackoutActive && !darkOpening && previewMaster > 0.001) {
+        const z = this.opticalScenery.spillRecord.zonesVec3;
+        this.heightHazeUniforms.uHeightHazeLedTint.value.setRGB(
+          (z[0].x + z[1].x + z[2].x + z[3].x) * 0.25,
+          (z[0].y + z[1].y + z[2].y + z[3].y) * 0.25,
+          (z[0].z + z[1].z + z[2].z + z[3].z) * 0.25,
+        );
+      } else {
+        this.heightHazeUniforms.uHeightHazeLedTint.value.setRGB(0, 0, 0);
+      }
+    }
+    this.balladPhones?.update(t, previewMaster, blackoutActive || darkOpening, sprint5EmittersAllowed);
+    if (this.reflectionSystem && this.mirrorBallEnabled) {
+      this.mirrorBeamView.length = 0;
+      const limit = Math.min(this.movingFixtures.length, this.mirrorBeamPool.length);
+      for (let i = 0; i < limit; i++) {
+        const fx = this.movingFixtures[i];
+        if (!fx.root.visible || fx.type !== 'beam' || fx.lastPreviewIntensity <= 0.05) continue;
+        const slope = fx.frustum?.slope ?? ((fx.optics.farRadius - fx.optics.nearRadius) * fx.lastZoomScale) / Math.max(1, fx.optics.length);
+        const beamDeg = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.max(0.005, slope)));
+        const slot = this.mirrorBeamPool[this.mirrorBeamView.length];
+        slot.id = fx.unitId;
+        slot.originX = fx.lastWorldX + fx.lastAimX * fx.lensOffsetY;
+        slot.originY = fx.lastWorldY + fx.lastAimY * fx.lensOffsetY;
+        slot.originZ = fx.lastWorldZ + fx.lastAimZ * fx.lensOffsetY;
+        slot.axisX = fx.lastAimX;
+        slot.axisY = fx.lastAimY;
+        slot.axisZ = fx.lastAimZ;
+        slot.lensRadius = fx.frustum?.nearRadius ?? fx.optics.nearRadius * fx.lastZoomScale;
+        slot.slope = slope;
+        slot.beamAngleDeg = beamDeg;
+        slot.intensity = fx.lastPreviewIntensity * fx.optics.fluxRatio;
+        slot.r = fx.lastPreviewR;
+        slot.g = fx.lastPreviewG;
+        slot.b = fx.lastPreviewB;
+        this.mirrorBeamView.push(slot);
+      }
+      this.reflectionSystem.update(
+        dt,
+        this.mirrorBeamView,
+        previewMaster,
+        blackoutActive || darkOpening,
+        Boolean(this.webXrLease),
+        effHaze,
+        sprint5EmittersAllowed,
+      );
+    }
 
     // Let preset transitions catch up when rendering runs below the simulation rate.
     this.advancePreviewCamera(dt, t, audioDt);
@@ -8832,6 +9116,22 @@ export class StageEngine {
     this.glareSystem?.dispose();
     this.opticalScenery?.dispose();
     this.opticalScenery = null;
+    this.contactShadows?.dispose();
+    this.contactShadows = null;
+    if (this.archTrimPair && this.venueGroundingModule) {
+      this.venueGroundingModule.detachArchitecturalTrimHook(this.mats.darkSteel);
+      this.archTrimPair.dispose();
+      this.archTrimPair = null;
+    }
+    if (this.heightHazeEnabled) {
+      detachHeightHazeHook(this.mats.stageDeck);
+      detachHeightHazeHook(this.mats.darkSteel);
+      this.heightHazeEnabled = false;
+    }
+    this.balladPhones?.dispose();
+    this.balladPhones = null;
+    this.reflectionSystem?.dispose();
+    this.reflectionSystem = null;
     this.multiCellFaces?.dispose();
     this.goboTextures?.dispose();
     this.goboTextures = null;

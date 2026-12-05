@@ -1140,7 +1140,7 @@ export const App: React.FC = () => {
   const concertPrefetchActIdRef = useRef<string | null>(null);
   const concertPrefetchFailedAtRef = useRef(new Map<string, number>());
   const concertFileCacheRef = useRef(new Map<string, { map: DemoTrackMap; file: File }>());
-  const startConcertActRef = useRef<(actIndex: number) => Promise<void>>(async () => {});
+  const startConcertActRef = useRef<(actIndex: number, isAutoAdvance?: boolean) => Promise<void>>(async () => {});
   const prefetchConcertActRef = useRef<(actIndex: number) => void>(() => {});
   const applyConcertStageRef = useRef<(bundle: ReturnType<typeof resolveConcertActStage>) => void>(() => {});
   const clearConcertSession = useCallback(() => {
@@ -1152,6 +1152,8 @@ export const App: React.FC = () => {
     concertActIndexRef.current = null;
     setConcertActIndex(null);
     void engineRef.current?.setOpticalSceneryPreset('none');
+    void engineRef.current?.setMirrorBallEnabled(false);
+    void engineRef.current?.setBalladPhonesEnabled(false);
   }, []);
   const cancelDemoTrackLoad = useCallback(() => {
     const intent = demoPlayRef.current;
@@ -2860,7 +2862,7 @@ export const App: React.FC = () => {
               if (nearEnd) prefetchConcertActRef.current(activeActIdx + 1);
               if (position.finished && !demoPlayRef.current && concertAutoAdvancedRef.current !== activeActIdx) {
                 concertAutoAdvancedRef.current = activeActIdx;
-                void startConcertActRef.current(activeActIdx + 1);
+                void startConcertActRef.current(activeActIdx + 1, true);
               }
             }
           } else if (autoDirRef.current && cuesRef.current.length > 0) {
@@ -3123,6 +3125,12 @@ export const App: React.FC = () => {
         engine.setGoboProjection(enabled, slot, focusLod),
       setOpticalSceneryPreset: (presetId: import('./engine/opticalScenerySystem').OpticalSceneryPresetId) =>
         engine.setOpticalSceneryPreset(presetId),
+      setVenueGroundingEnabled: (enabled: boolean, withTrimSheets?: boolean) =>
+        engine.setVenueGroundingEnabled(enabled, withTrimSheets),
+      setHeightHazeEnabled: (enabled: boolean) => engine.setHeightHazeEnabled(enabled),
+      setBalladPhonesEnabled: (enabled: boolean) => engine.setBalladPhonesEnabled(enabled),
+      setMirrorBallEnabled: (enabled: boolean, opts?: { rpm?: number; aerialSparkleFan?: boolean; staticProbe?: boolean }) =>
+        engine.setMirrorBallEnabled(enabled, opts),
       preloadVerifiedFixtureCatalog: () => engine.preloadVerifiedFixtureCatalog(),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
@@ -3146,6 +3154,7 @@ export const App: React.FC = () => {
         rigName: rigRef.current.name,
       }),
       startConcertAct: (index: number) => startConcertActRef.current(index),
+      seekConcertTrack: (seconds: number) => audioEngineRef.current?.seekTrack(seconds),
     };
 
     return () => {
@@ -3499,7 +3508,7 @@ export const App: React.FC = () => {
   };
   prefetchConcertActRef.current = prefetchConcertAct;
 
-  const startConcertAct = async (targetIndex: number) => {
+  const startConcertAct = async (targetIndex: number, isAutoAdvance = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit) return;
     if (timelineRef.current.mode !== 'idle' || designerOpenRef.current) {
@@ -3532,7 +3541,11 @@ export const App: React.FC = () => {
     setDemoTrackLoading(true);
     setDemoTrackProgress(null);
     try {
-      intent.prepared = ae.preparePlaybackGesture();
+      // Reuse the already gesture-unlocked media element on automatic Act 1->7 transitions so
+      // browsers (Safari/iOS/mobile/desktop) never autoplay-block the next act.
+      if (!isAutoAdvance) {
+        intent.prepared = ae.preparePlaybackGesture();
+      }
       ae.cancelPendingSource();
       const cached = concertFileCacheRef.current.get(act.id);
       const loaded = cached ?? await fetchConcertActAudio(
@@ -3549,7 +3562,14 @@ export const App: React.FC = () => {
       if (!cached) cacheConcertActAudio(act.id, loaded);
 
       // Commit audio first so a fetch/decode failure or supersede never desyncs stage vs act state.
-      const loadResult = await ae.loadDemoTrack(loaded.file, loaded.map, intent.prepared, abort.signal, () => isCurrent());
+      const loadResult = await ae.loadDemoTrack(
+        loaded.file,
+        loaded.map,
+        intent.prepared,
+        abort.signal,
+        () => isCurrent(),
+        isAutoAdvance,
+      );
       if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation)) {
         ae.stopSourceGeneration(loadResult.generation);
         return;
@@ -7899,6 +7919,17 @@ export const App: React.FC = () => {
               dismissLdiSplash();
               if (helpDemoEligible) {
                 void startDemoTrack(false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onPlayDetroitAutoShow={() => {
+              dismissLdiSplash();
+              if (helpDemoEligible) {
+                setConcertAutoAdvance(true);
+                concertAutoAdvanceRef.current = true;
+                void startConcertAct(0, false);
                 requestAnimationFrame(() => {
                   document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
                 });

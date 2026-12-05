@@ -405,7 +405,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
 
 export function parseConcertUrlParams(search: string): ParsedConcertParams {
   const params = new URLSearchParams(search);
-  const rawConcert = (params.get('concert') ?? '').trim().toLowerCase();
+  const rawConcert = (params.get('concert') ?? params.get('show') ?? '').trim().toLowerCase();
   if (rawConcert !== 'detroit' && rawConcert !== DETROIT_CONCERT_ID) {
     return { showId: 'signal-tower', actIndex: 0 };
   }

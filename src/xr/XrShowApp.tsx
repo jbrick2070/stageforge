@@ -380,10 +380,11 @@ export function XrShowApp() {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
           ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
           createScene(renderer, stage, xrSession, referenceSpace) {
-            // Preload lazy optics/catalog/scenery chunks at show load (never cue time); zero GPU textures allocated while unused.
+            // Preload lazy optics/catalog/scenery/reflection chunks at show load (never cue time); 0 GPU textures while unused.
             void engine?.preloadGoboAtlas();
             void engine?.preloadVerifiedFixtureCatalog();
             void engine?.preloadOpticalScenery();
+            void engine?.preloadSprint5Systems();
             scene = new WebXrShowScene(renderer, stage, xrSession, referenceSpace, {
               viewpoints,
               eyeMode,
@@ -1140,7 +1141,7 @@ export function XrShowApp() {
                 <p className="xr-device">
                   {view.immersive ? 'WebXR Immersive VR Ready' : '360° Fullscreen Cinema Ready'}
                   {concertActive && !view.actLoading && (
-                    <small>Starting at Act {activeAct.actNumber}/7 · {activeAct.title} ({activeAct.venueLabel})</small>
+                    <small>All 7 tracks &amp; transforming venues · Auto-Advance · Act {activeAct.actNumber}/7 · {activeAct.title} ({activeAct.venueLabel})</small>
                   )}
                   {!concertActive && !view.immersive && (
                     <small>OLED display glasses · XREAL / VITURE / RayNeo · desktop / phone</small>

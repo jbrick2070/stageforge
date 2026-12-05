@@ -299,7 +299,7 @@ export class XrShowAudio {
       this.mediaUrl = URL.createObjectURL(track.file);
       this.media.preload = 'auto';
       this.media.src = this.mediaUrl;
-      this.media.currentTime = 0;
+      if (this.media.readyState > 0) this.media.currentTime = 0;
     }
 
     this.heldSeconds = 0;

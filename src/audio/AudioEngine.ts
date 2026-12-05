@@ -561,7 +561,12 @@ export class AudioEngine {
     prepared?: PreparedPlaybackElement,
     signal?: AbortSignal,
     beforeCommit?: () => boolean,
+    reuseUnlockedElement = false,
   ): Promise<DemoTrackLoadResult> {
+    if (reuseUnlockedElement && this.activeFile) {
+      prepared?.cleanup();
+      return this.swapActiveDemoTrack(file, demoTrack, signal, beforeCommit);
+    }
     prepared?.cleanup();
     const result = await this.openAudioFile(file, true, undefined, {
       demoTrack,
@@ -571,6 +576,82 @@ export class AudioEngine {
       beforeCommit,
     });
     return { ...result, autoplayBlocked: !result.playing };
+  }
+
+  /**
+   * Swap the next multi-act concert track onto the already gesture-unlocked HTMLAudioElement
+   * so automatic Act 1 -> Act 7 transitions never hit browser autoplay blocks on mobile/Safari/desktop.
+   */
+  private async swapActiveDemoTrack(
+    file: File,
+    demoTrack: DemoTrackMap,
+    signal?: AbortSignal,
+    beforeCommit?: () => boolean,
+  ): Promise<DemoTrackLoadResult> {
+    const active = this.activeFile;
+    if (!active) {
+      const fallback = await this.openAudioFile(file, true, undefined, {
+        demoTrack,
+        allowAutoplayFallback: true,
+        signal,
+        beforeCommit,
+      });
+      return { ...fallback, autoplayBlocked: !fallback.playing };
+    }
+    if (signal?.aborted) throw new DOMException('Source changed', 'AbortError');
+    const generation = this.cancelPendingSource();
+    const nextUrl = URL.createObjectURL(file);
+    const oldUrl = active.url;
+    active.abort.abort();
+    active.abort = new AbortController();
+    active.file = file;
+    active.demoTrack = demoTrack;
+    active.url = nextUrl;
+
+    const element = active.element;
+    element.pause();
+    element.muted = false;
+    element.loop = false;
+    element.preload = 'auto';
+    element.src = nextUrl;
+    URL.revokeObjectURL(oldUrl);
+
+    element.addEventListener('ended', () => {
+      if (this.activeFile === active) {
+        this.playing = false;
+        this.beatPulse = 0;
+      }
+    }, { signal: active.abort.signal });
+
+    let actuallyPlaying = true;
+    try {
+      await element.play();
+    } catch (playErr) {
+      if (playErr instanceof DOMException && playErr.name === 'NotAllowedError') {
+        await fileMetadata(active).catch(() => {});
+        actuallyPlaying = false;
+      } else {
+        throw playErr;
+      }
+    }
+    if (signal?.aborted || generation !== this.sourceGeneration || (beforeCommit && !beforeCommit())) {
+      element.pause();
+      throw new DOMException('Source changed', 'AbortError');
+    }
+    this.activeSourceGeneration = generation;
+    this.source = 'file';
+    this.trackName = demoTrack.title;
+    this.playing = actuallyPlaying;
+    this.setBpm(demoTrack.bpm);
+    this.setBeatGrid({ bpm: demoTrack.bpm, offsetMs: demoTrack.firstDownbeatMs, source: 'manual' });
+    if (actuallyPlaying) this.ensureContext();
+    if (this.liveBpmEnabled) void this.attachLiveBpm();
+    return {
+      generation,
+      playing: actuallyPlaying,
+      trackName: demoTrack.title,
+      autoplayBlocked: !actuallyPlaying,
+    };
   }
 
   public isDemoTrackActive(): boolean {

@@ -407,7 +407,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <span>
                       {concert.activeActIndex !== null
                         ? `Act ${concert.activeActIndex + 1}/7 · ${getConcertAct(concert.activeActIndex).venueLabel}`
-                        : '6 transforming venues'}
+                        : 'All 7 tracks · 6 transforming venues'}
                     </span>
                   </div>
                   <div className="audio-options">
@@ -417,7 +417,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       disabled={concert.loading}
                       onClick={() => concert.onStartAct(concert.activeActIndex ?? 0)}
                     >
-                      <Play /> {concert.activeActIndex !== null ? `Restart Act ${concert.activeActIndex + 1}` : 'Play Concert'}
+                      <Play /> {concert.activeActIndex !== null ? `Restart Act ${concert.activeActIndex + 1}` : 'Play Concert · All 7 Acts'}
                     </button>
                     {concert.activeActIndex !== null && (
                       <>

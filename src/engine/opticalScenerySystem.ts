@@ -246,7 +246,8 @@ const LED_ARCH_VERT = /* glsl */ `
     vMetricUv = aMetricUv;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorld = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    vec4 mvPosition = viewMatrix * wp;
+    gl_Position = projectionMatrix * mvPosition;
     #include <clipping_planes_vertex>
   }
 `;

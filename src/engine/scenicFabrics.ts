@@ -146,7 +146,8 @@ const SCRIM_VERT = /* glsl */ `
     vec4 wp = modelMatrix * vec4(displaced, 1.0);
     vWorld = wp.xyz;
     vNormalWorld = normalize(mat3(modelMatrix) * perturbedLocalN);
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    vec4 mvPosition = viewMatrix * wp;
+    gl_Position = projectionMatrix * mvPosition;
     #include <clipping_planes_vertex>
   }
 `;

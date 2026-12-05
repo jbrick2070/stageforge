@@ -204,6 +204,28 @@ test('Studio Audio popover runs Detroit 7-Act Concert with stage swaps while kee
     rigVenue: 'club',
   });
 
+  // Seek to the end of Act 3 and verify Studio auto-advance cleanly transitions into Act 4 on the unlocked element.
+  await page.evaluate(() => window.stageforgeProbe?.seekConcertTrack(235));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.concertState()), pollOptions).toMatchObject({
+    active: true,
+    actIndex: 3,
+    rigVenue: 'arena',
+  });
+
+  expect(errors).toEqual([]);
+});
+
+test('Detroit concert ?show=detroit alias boots directly into the 7-Act show', async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto('/xr-show.html?probe&no-sw&show=detroit&act=2');
+  await expect(page.getByRole('heading', { name: 'Detroit', exact: true })).toBeVisible(pollOptions);
+  await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled(pollOptions);
+  await expect.poll(() => readXrShow(page), pollOptions).toMatchObject({
+    showId: 'detroit-concert',
+    concertActive: true,
+    actIndex: 1,
+    rigVenue: 'warehouse',
+  });
   expect(errors).toEqual([]);
 });
 

@@ -8,6 +8,7 @@ export interface LdiVegasSplashProps {
   laserCount: number;
   canPlayDemo: boolean;
   onPlayDemo: () => void;
+  onPlayDetroitAutoShow?: () => void;
   onOpenHelp: () => void;
   onEnterStage: () => void;
 }
@@ -20,6 +21,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
   laserCount,
   canPlayDemo,
   onPlayDemo,
+  onPlayDetroitAutoShow,
   onOpenHelp,
   onEnterStage,
 }) => {
@@ -186,15 +188,28 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
 
           <footer className="ldi-splash-actions">
             {canPlayDemo ? (
-              <button
-                ref={primaryBtnRef}
-                type="button"
-                className="ldi-btn is-vegas-primary"
-                onClick={onPlayDemo}
-              >
-                <Play size={16} aria-hidden="true" />
-                <span>Launch Stage &amp; Play Demo</span>
-              </button>
+              <>
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  className="ldi-btn is-vegas-primary"
+                  onClick={onPlayDemo}
+                >
+                  <Play size={16} aria-hidden="true" />
+                  <span>Launch Stage &amp; Play Demo</span>
+                </button>
+                {onPlayDetroitAutoShow && (
+                  <button
+                    type="button"
+                    className="ldi-btn is-secondary"
+                    data-testid="ldi-detroit-auto-show"
+                    onClick={onPlayDetroitAutoShow}
+                  >
+                    <Play size={15} aria-hidden="true" />
+                    <span>Detroit 7-Act Auto Show</span>
+                  </button>
+                )}
+              </>
             ) : (
               <button
                 ref={primaryBtnRef}

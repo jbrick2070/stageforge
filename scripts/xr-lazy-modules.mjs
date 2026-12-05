@@ -29,4 +29,22 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)opticalScenerySystem-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'venueGrounding',
+    facadeSuffix: '/src/engine/venueGrounding.ts',
+    chunkPattern: /(?:^|\/)venueGrounding-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'concertCrowdArchetypes',
+    facadeSuffix: '/src/engine/concertCrowdArchetypes.ts',
+    chunkPattern: /(?:^|\/)concertCrowdArchetypes-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'venueReflectionSystem',
+    facadeSuffix: '/src/engine/venueReflectionSystem.ts',
+    chunkPattern: /(?:^|\/)venueReflectionSystem-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);
