@@ -170,9 +170,16 @@ export function hasShaderHook(material: THREE.Material, hookId: string): boolean
   return record ? record.hooks.some((h) => h.id === hookId) : false;
 }
 
+const EMPTY_HOOK_IDS: readonly string[] = Object.freeze([]);
+
+export function hasAnyShaderHooks(material: THREE.Material): boolean {
+  const record = materialRecords.get(material);
+  return record !== undefined && record.hooks.length > 0;
+}
+
 export function listShaderHooks(material: THREE.Material): readonly string[] {
   const record = materialRecords.get(material);
-  return record ? record.hooks.map((h) => h.id) : [];
+  return record && record.hooks.length > 0 ? record.hooks.map((h) => h.id) : EMPTY_HOOK_IDS;
 }
 
 /** Stable signature of registered hook ordering + cache keys (empty string when none registered). */

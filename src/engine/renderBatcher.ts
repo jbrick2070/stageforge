@@ -1,7 +1,7 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { applyAtomicShaderPatch, listShaderHooks, registerShaderHook } from './shaderHookRegistry';
+import { applyAtomicShaderPatch, hasAnyShaderHooks, registerShaderHook } from './shaderHookRegistry';
 
 /**
  * Draws repeated opaque parts (moving-head yokes and housings, truss clamps, chain hoists, subwoofers,
@@ -185,7 +185,7 @@ function isSafeVenueSurfaceMaterial(material: THREE.Material): material is THREE
     return false;
   }
   if (
-    listShaderHooks(m).length > 0 ||
+    hasAnyShaderHooks(m) ||
     m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
     m.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
   ) {
