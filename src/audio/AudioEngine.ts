@@ -125,6 +125,7 @@ export class AudioEngine {
   private micSrc: MediaStreamAudioSourceNode | null = null;
   /** Which live input is in use while the source is 'mic': a microphone or line-in, or what the computer is playing. */
   private liveInput: 'mic' | 'system' = 'mic';
+  private onDemoTrackEnded: (() => void) | null = null;
   private sourceGeneration = 0;
   private activeSourceGeneration: number | null = null;
 
@@ -620,6 +621,7 @@ export class AudioEngine {
       if (this.activeFile === active) {
         this.playing = false;
         this.beatPulse = 0;
+        this.onDemoTrackEnded?.();
       }
     }, { signal: active.abort.signal });
 
@@ -652,6 +654,10 @@ export class AudioEngine {
       trackName: demoTrack.title,
       autoplayBlocked: !actuallyPlaying,
     };
+  }
+
+  public setOnDemoTrackEnded(cb: (() => void) | null) {
+    this.onDemoTrackEnded = cb;
   }
 
   public isDemoTrackActive(): boolean {
@@ -697,6 +703,7 @@ export class AudioEngine {
         if (this.activeFile === candidate) {
           this.playing = false;
           this.beatPulse = 0;
+          this.onDemoTrackEnded?.();
         }
       }, { signal: candidate.abort.signal });
     }

@@ -204,13 +204,20 @@ test('Studio Audio popover runs Detroit 7-Act Concert with stage swaps while kee
     rigVenue: 'club',
   });
 
-  // Seek to the end of Act 3 and verify Studio auto-advance cleanly transitions into Act 4 on the unlocked element.
+  // Verify the floating Studio concert bar is visible in non-VR Studio mode.
+  const concertBar = page.getByTestId('studio-concert-bar');
+  await expect(concertBar).toBeVisible(pollOptions);
+  await expect(concertBar).toContainText('Act 3/7');
+
+  // Even after taking manual desk control (disabling Auto-LD via a manual cue), auto-advance MUST still advance Act 3 -> Act 4!
+  await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.evaluate(() => window.stageforgeProbe?.seekConcertTrack(235));
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.concertState()), pollOptions).toMatchObject({
     active: true,
     actIndex: 3,
     rigVenue: 'arena',
   });
+  await expect(concertBar).toContainText('Act 4/7');
 
   expect(errors).toEqual([]);
 });

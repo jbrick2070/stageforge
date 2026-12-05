@@ -888,7 +888,18 @@ export function XrShowApp() {
         // Observe the audio result even if synchronous renderer construction fails.
         void audioReady.then((prepared) => {
           if (abort.signal.aborted) prepared.dispose();
-          else audio = prepared;
+          else {
+            prepared.setOnTrackEnded(() => {
+              if (mode === 'landing' || phase === 'exiting' || isCustom || showId !== DETROIT_CONCERT_ID) return;
+              if (intermission || !prepared.orientationFadeComplete) return;
+              const nextIdx = actIndex + 1;
+              if (nextIdx < DETROIT_CONCERT_ACTS.length && autoAdvancedActIndex !== actIndex) {
+                autoAdvancedActIndex = actIndex;
+                void transitionToAct(nextIdx, true);
+              }
+            });
+            audio = prepared;
+          }
         }, () => {});
 
         let markRendered!: () => void;

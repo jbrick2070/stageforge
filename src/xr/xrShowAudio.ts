@@ -60,6 +60,13 @@ export class XrShowAudio {
   private scoreOffset = 0;
   private nextSynthStep = 0;
   private heldSeconds = 0;
+  private onTrackEnded: (() => void) | null = null;
+  private readonly handleMediaEnded = () => {
+    if (this.disposed || !this.attached || this.source !== 'file') return;
+    this.position = this.readPosition(this.playbackSeconds);
+    if (this.wantsPlayback) this.pause();
+    this.onTrackEnded?.();
+  };
 
   source: 'file' | 'synth';
   trackBytes: number;
@@ -97,9 +104,14 @@ export class XrShowAudio {
     this.mediaNode?.connect(this.analyser);
     this.mediaUrl = track ? URL.createObjectURL(track.file) : null;
     if (this.media && this.mediaUrl) {
+      this.media.addEventListener?.('ended', this.handleMediaEnded);
       this.media.preload = 'auto';
       this.media.src = this.mediaUrl;
     }
+  }
+
+  setOnTrackEnded(cb: (() => void) | null): void {
+    this.onTrackEnded = cb;
   }
 
   get audioRetryNeeded(): boolean { return this.retryNeeded; }
@@ -293,6 +305,7 @@ export class XrShowAudio {
     if (track) {
       if (!this.media) {
         this.media = new Audio();
+        this.media.addEventListener?.('ended', this.handleMediaEnded);
         this.mediaNode = this.ctx.createMediaElementSource(this.media);
         this.mediaNode.connect(this.analyser);
       }
@@ -438,6 +451,8 @@ export class XrShowAudio {
     if (this.disposed) return;
     this.reset();
     this.disposed = true;
+    this.onTrackEnded = null;
+    this.media?.removeEventListener?.('ended', this.handleMediaEnded);
     this.mediaNode?.disconnect();
     if (this.media && this.mediaUrl) {
       this.media.removeAttribute('src');
