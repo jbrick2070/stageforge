@@ -41,6 +41,131 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   transition: opacity 80ms linear;
 }
 .xr-blink-destination.is-visible { opacity: 1; }
+.xr-intermission-card {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.xr-intermission-card.is-visible { opacity: 1; }
+.xr-intermission-inner {
+  width: min(100%, 540px);
+  padding: 24px 28px;
+  border: 2px solid #66e4f4;
+  border-radius: 10px;
+  background: rgba(5, 12, 23, 0.96);
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
+}
+.xr-intermission-kicker {
+  margin: 0 0 8px;
+  color: #8af0ee;
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+}
+.xr-intermission-title {
+  margin: 0 0 10px;
+  color: #f1faff;
+  font-size: clamp(1.35rem, 4vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.xr-intermission-subtitle {
+  margin: 0;
+  color: #b7cad8;
+  font-size: 0.88rem;
+}
+
+.xr-show-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.xr-show-picker button {
+  padding: 7px 12px;
+  border: 1px solid #445c75;
+  border-radius: 999px;
+  background: #102034;
+  color: #d3e4f4;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.xr-show-picker button[aria-pressed="true"] {
+  border-color: #a7f6ff;
+  background: #17465c;
+  color: #f3fdff;
+}
+
+.xr-act-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 6px;
+  margin: 12px 0 14px;
+}
+.xr-act-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid #355069;
+  border-radius: 6px;
+  background: rgba(16, 32, 52, 0.86);
+  color: #eaf5ff;
+  text-align: left;
+}
+.xr-act-pill strong {
+  font-size: 0.74rem;
+  font-weight: 750;
+  line-height: 1.2;
+}
+.xr-act-pill span {
+  color: #9ec5d8;
+  font-size: 0.66rem;
+}
+.xr-act-pill[aria-pressed="true"] {
+  border-color: #8af0ee;
+  background: #164459;
+}
+.xr-act-pill:hover { background: #1d3c54; }
+
+.xr-concert-bar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.xr-concert-bar button {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #445c75;
+  border-radius: 6px;
+  background: #132439;
+  color: #f2f7ff;
+  font-size: 0.67rem;
+  font-weight: 750;
+}
+.xr-concert-bar button:hover:not(:disabled) { background: #20415b; }
+.xr-concert-bar button:disabled { opacity: 0.45; cursor: default; }
+.xr-concert-bar button[aria-pressed="true"] {
+  border-color: #80dbed;
+  background: #1b445b;
+}
+.xr-concert-acts {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.xr-concert-acts button {
+  min-width: 0;
+  padding: 4px 0;
+}
 
 .xr-landing {
   display: grid;

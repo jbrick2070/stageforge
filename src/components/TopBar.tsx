@@ -9,6 +9,7 @@ import type { BeatGridStatus, LiveBpmStatus } from '../audio/tempoEngine';
 import type { ClockMode } from '../showControl/clockOwner';
 import type { UiDensity } from '../data/uiDensity';
 import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './DisplaySettingsPopover';
+import { DETROIT_CONCERT_ACTS, getConcertAct } from '../data/concertSetlist';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 
 // Popovers share the toolbar's bottom edge, even when its buttons wrap.
@@ -35,6 +36,14 @@ export interface TempoControlProps {
   liveBpmStatus: LiveBpmStatus;
   followLiveBpm: boolean;
   onToggleFollowLiveBpm: () => void;
+}
+
+export interface ConcertControlProps {
+  activeActIndex: number | null;
+  autoAdvance: boolean;
+  loading: boolean;
+  onStartAct: (actIndex: number) => void;
+  onToggleAutoAdvance: () => void;
 }
 
 interface TopBarProps {
@@ -71,6 +80,7 @@ interface TopBarProps {
   demoTrackSectionCount?: number;
   demoTrackLoading?: boolean;
   demoTrackProgress?: number | null;
+  concert?: ConcertControlProps;
   onTogglePlay: () => void;
   onStartDemo: () => void;
   onStartDemoTrack?: () => void;
@@ -126,7 +136,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, volume, bpm, tempo,
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
-  cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress,
+  cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
@@ -390,6 +400,81 @@ export const TopBar: React.FC<TopBarProps> = ({
                     }}><Music2 /> {demoTrackActive ? 'Restart demo track' : 'Play demo track'}</button>
                 )}
               </div>
+              {concert && (
+                <div className="concert-popover-section" role="group" aria-label="Detroit 7-Act Concert">
+                  <div className="concert-header">
+                    <strong>Detroit · 7-Act Concert</strong>
+                    <span>
+                      {concert.activeActIndex !== null
+                        ? `Act ${concert.activeActIndex + 1}/7 · ${getConcertAct(concert.activeActIndex).venueLabel}`
+                        : '6 transforming venues'}
+                    </span>
+                  </div>
+                  <div className="audio-options">
+                    <button
+                      type="button"
+                      className="transport-btn"
+                      disabled={concert.loading}
+                      onClick={() => concert.onStartAct(concert.activeActIndex ?? 0)}
+                    >
+                      <Play /> {concert.activeActIndex !== null ? `Restart Act ${concert.activeActIndex + 1}` : 'Play Concert'}
+                    </button>
+                    {concert.activeActIndex !== null && (
+                      <>
+                        <button
+                          type="button"
+                          className="transport-btn"
+                          aria-label="Previous Act"
+                          disabled={concert.loading || concert.activeActIndex <= 0}
+                          onClick={() => concert.onStartAct(concert.activeActIndex! - 1)}
+                        >
+                          <ChevronLeft /> Prev
+                        </button>
+                        <button
+                          type="button"
+                          className="transport-btn"
+                          aria-label="Next Act"
+                          disabled={concert.loading || concert.activeActIndex >= DETROIT_CONCERT_ACTS.length - 1}
+                          onClick={() => concert.onStartAct(concert.activeActIndex! + 1)}
+                        >
+                          Next <ChevronRight />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <div className="concert-acts-grid" role="group" aria-label="Jump to concert act">
+                    {DETROIT_CONCERT_ACTS.map((act, idx) => (
+                      <button
+                        key={act.id}
+                        type="button"
+                        className="transport-btn concert-act-btn"
+                        aria-pressed={concert.activeActIndex === idx}
+                        disabled={concert.loading}
+                        title={`Act ${act.actNumber}: ${act.title} (${act.venueLabel})`}
+                        onClick={() => concert.onStartAct(idx)}
+                      >
+                        {act.actNumber}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="concert-footer">
+                    <label className="concert-auto-toggle">
+                      <input
+                        type="checkbox"
+                        checked={concert.autoAdvance}
+                        onChange={concert.onToggleAutoAdvance}
+                      />
+                      <span>Auto-advance acts</span>
+                    </label>
+                    <a
+                      href={`${xrHref}?concert=detroit&act=${(concert.activeActIndex ?? 0) + 1}`}
+                      className="concert-vr-link"
+                    >
+                      Open in VR
+                    </a>
+                  </div>
+                </div>
+              )}
               <label className="audio-level"><span>Volume</span><input aria-label="Audio volume" type="range" min={0} max={1} step={0.02} value={volume}
                 onChange={(e) => onVolumeChange(Number(e.target.value))} /><output>{Math.round(volume * 100)}%</output></label>
               <div className="audio-tempo">

@@ -4,7 +4,7 @@ export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony';
 export type XrShowInputTier = 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host';
 export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
   | 'eye:seated' | 'eye:standing' | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
-  | 'prev-look' | 'next-look' | 'crowd-dance' | 'hide-hud' | 'show-hud' | 'exit';
+  | 'prev-look' | 'next-look' | 'crowd-dance' | 'prev-act' | 'next-act' | 'hide-hud' | 'show-hud' | 'exit';
 export type XrShowActionId = XrShowControlId | 'viewpoint:previous' | 'viewpoint:next' | 'hud:toggle' | 'fullscreen';
 
 interface XrShowControl {
@@ -45,6 +45,12 @@ export const XR_SHOW_CONTROL_ROWS: readonly (readonly XrShowControl[])[] = [
     { id: 'exit', label: 'EXIT SHOW' },
   ],
 ];
+export const XR_SHOW_CONCERT_CONTROL_ROW: readonly XrShowControl[] = [
+  { id: 'prev-act', label: 'PREV ACT' },
+  { id: 'next-act', label: 'NEXT ACT' },
+  { id: 'hide-hud', label: 'HIDE HUD' },
+  { id: 'exit', label: 'EXIT SHOW' },
+];
 export const XR_SHOW_RETRY_CONTROL: XrShowControl = { id: 'retry-audio', label: 'TAP TO UNMUTE / RETRY AUDIO' };
 export const XR_SHOW_SHOW_HUD_CONTROL: XrShowControl = { id: 'show-hud', label: 'SHOW HUD' };
 export const XR_SHOW_SAFETY_LABEL = 'SAFETY LIMIT ≤3/s ACTIVE';
@@ -52,6 +58,9 @@ export const XR_SHOW_SAFETY_LABEL = 'SAFETY LIMIT ≤3/s ACTIVE';
 export const XR_SHOW_DWELL_MS = 1200;
 // A complete fade-out and fade-in spans at least one flash governor interval.
 export const XR_SHOW_SNAP_FADE_MS = 175;
+export const XR_SHOW_INTERMISSION_FADE_MS = 400;
+export const XR_SHOW_INTERMISSION_HOLD_MS = 1200;
+export const XR_SHOW_INTERMISSION_WATCHDOG_MS = 8000;
 const DWELL_COOLDOWN_MS = 350;
 
 export interface GazeDwellState {
@@ -129,6 +138,10 @@ export function xrShowKeyboardAction(key: string): XrShowActionId | null {
     case 'n': return 'next-section';
     case '[': return 'prev-look';
     case ']': return 'next-look';
+    case ',':
+    case 'pageup': return 'prev-act';
+    case '.':
+    case 'pagedown': return 'next-act';
     case 'c': return 'crowd-dance';
     case 'm': return 'mute';
     case 'f': return 'fullscreen';

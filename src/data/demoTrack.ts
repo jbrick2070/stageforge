@@ -33,6 +33,8 @@ export interface DemoTrackMap {
   readonly firstDownbeatMs: number;
   readonly sections: readonly DemoSection[];
   readonly timeline: DemoTimeline;
+  /** Internal trusted concert lighting profile ID (attached only by concertSetlist, never parsed from JSON). */
+  readonly lightingProfileId?: string;
 }
 
 export interface AvailableDemoTrack {
@@ -181,10 +183,12 @@ export function demoTrackMsForStep(map: Pick<DemoTrackMap, 'bpm' | 'firstDownbea
 
 export function getDemoTrackPosition(map: DemoTrackMap, playbackMs: number, ended = false): DemoPosition {
   const rawStep = demoTrackStepAtMs(map, playbackMs);
+  const profileField = map.lightingProfileId ? { lightingProfileId: map.lightingProfileId } : undefined;
   if (!ended && rawStep < 0) {
     const start = getDemoPosition(0, map.timeline);
     return {
       ...start,
+      ...profileField,
       openingStep: 0,
       finished: false,
       beforeDownbeat: true,
@@ -192,9 +196,9 @@ export function getDemoTrackPosition(map: DemoTrackMap, playbackMs: number, ende
   }
   const pos = getDemoPosition(rawStep, map.timeline);
   if (ended && !pos.finished) {
-    return { ...pos, finished: true };
+    return { ...pos, ...profileField, finished: true };
   }
-  return pos;
+  return profileField ? { ...pos, ...profileField } : pos;
 }
 
 export function resolveDemoTrackMapUrl(baseUrl: string, baseHref: string): URL {

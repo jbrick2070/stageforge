@@ -10,6 +10,7 @@ import {
   type XrMenuRect,
   type XrPoint3,
 } from './audienceExperience';
+import { pickPreservedViewpoint } from '../data/concertSetlist';
 import type { XrShowViewpoint } from './xrShowChoreography';
 import {
   createGazeDwellState,
@@ -17,7 +18,10 @@ import {
   hitTestXrShowPointer,
   stepGazeDwell,
   xrRayForward,
+  XR_SHOW_CONCERT_CONTROL_ROW,
   XR_SHOW_CONTROL_ROWS,
+  XR_SHOW_INTERMISSION_FADE_MS,
+  XR_SHOW_INTERMISSION_WATCHDOG_MS,
   XR_SHOW_RETRY_CONTROL,
   XR_SHOW_SAFETY_LABEL,
   XR_SHOW_SNAP_FADE_MS,
@@ -41,11 +45,17 @@ export interface XrShowHudStatus {
   muted: boolean;
   orientationFadeProgress: number;
   orientationFadeComplete: boolean;
+  concertActive?: boolean;
+  actNumber?: number;
+  actCount?: number;
+  actTitle?: string;
+  venueLabel?: string;
 }
 
 interface XrShowSceneConfig {
   viewpoints: readonly XrShowViewpoint[];
   eyeMode?: XrEyeMode;
+  concertMode?: boolean;
   actions: {
     getStatus: () => Readonly<XrShowHudStatus>;
     playPause: () => void;
@@ -53,6 +63,8 @@ interface XrShowSceneConfig {
     prevLook: () => void;
     nextLook: () => void;
     cycleCrowdDance: () => void;
+    prevAct?: () => void;
+    nextAct?: () => void;
     restart: () => void;
     mute: () => void;
     retryAudio: () => void;
@@ -76,14 +88,21 @@ const HUD_OFFSET_Y_M = -0.22;
 const COMFORT_PLANE_M = 0.32;
 const RING_SEGMENTS = 64;
 
-const controls: readonly XrShowButton[] = XR_SHOW_CONTROL_ROWS.flatMap((row, rowIndex) => {
-  const margin = 28;
-  const gutter = 12;
-  const width = (CANVAS_WIDTH - margin * 2 - gutter * (row.length - 1)) / row.length;
-  return row.map((control, index) => ({
-    ...control, x: margin + index * (width + gutter), y: 168 + rowIndex * 70, width, height: 56,
-  }));
-});
+function buildControlButtons(concertMode: boolean): readonly XrShowButton[] {
+  const rows = concertMode
+    ? [...XR_SHOW_CONTROL_ROWS.slice(0, 5), XR_SHOW_CONCERT_CONTROL_ROW]
+    : XR_SHOW_CONTROL_ROWS;
+  return rows.flatMap((row, rowIndex) => {
+    const margin = 28;
+    const gutter = 12;
+    const width = (CANVAS_WIDTH - margin * 2 - gutter * (row.length - 1)) / row.length;
+    return row.map((control, index) => ({
+      ...control, x: margin + index * (width + gutter), y: 168 + rowIndex * 70, width, height: 56,
+    }));
+  });
+}
+const defaultControls: readonly XrShowButton[] = buildControlButtons(false);
+const concertControls: readonly XrShowButton[] = buildControlButtons(true);
 const retryControl: XrShowButton = { ...XR_SHOW_RETRY_CONTROL, x: 28, y: 598, width: 968, height: 56 };
 const showHudControl: XrShowButton = { ...XR_SHOW_SHOW_HUD_CONTROL, x: 400, y: 599, width: 224, height: 54 };
 const hiddenControls = [showHudControl];
@@ -139,9 +158,11 @@ export class WebXrShowScene {
   private readonly pointerDirection = new THREE.Vector3();
   private readonly dwell = createGazeDwellState();
   private selectDown = new WeakMap<XRInputSource, XrShowControlId | null>();
-  private readonly blockedButtons: ReadonlySet<string>;
-  private readonly openControls: readonly XrShowButton[];
-  private readonly openControlsWithRetry: readonly XrShowButton[];
+  private readonly allControls: readonly XrShowButton[];
+  private viewpoints: readonly XrShowViewpoint[];
+  private blockedButtons: ReadonlySet<string>;
+  private openControls: readonly XrShowButton[];
+  private openControlsWithRetry: readonly XrShowButton[];
   private referenceSpace: XRReferenceSpace;
   private currentViewpoint: XrShowViewpoint;
   private pendingViewpoint: XrShowViewpoint;
@@ -161,6 +182,15 @@ export class WebXrShowScene {
   private blink: 'out' | 'in' | null = null;
   private blinkStarted = NaN;
   private blinkDestination: string | null = null;
+  private intermission: {
+    phase: 'out' | 'hold' | 'in';
+    startedAt: number;
+    kicker: string;
+    title: string;
+    subtitle: string;
+    onBlackout: (() => void) | null;
+    readyToReveal: boolean;
+  } | null = null;
   private inputEnabled = false;
   private inputTier: XrShowInputTier = 'gaze-dwell';
   private trackedPointerAiming = false;
@@ -172,14 +202,15 @@ export class WebXrShowScene {
     private readonly baseReferenceSpace: XRReferenceSpace,
     private readonly config: XrShowSceneConfig,
   ) {
-    const initial = config.viewpoints.find(view => view.id === 'foh' && !view.blocked)
-      ?? config.viewpoints.find(view => !view.blocked);
+    this.allControls = config.concertMode ? concertControls : defaultControls;
+    this.viewpoints = config.viewpoints;
+    const initial = pickPreservedViewpoint(config.viewpoints, 'foh');
     if (!initial) throw new Error('XR Show has no clear viewpoints.');
     this.currentViewpoint = this.pendingViewpoint = initial;
     this.eyeMode = config.eyeMode ?? 'standing';
     this.referenceSpace = baseReferenceSpace;
     this.blockedButtons = new Set(config.viewpoints.filter(view => view.blocked).map(view => `seat:${view.id}`));
-    this.openControls = controls.filter(button => !this.blockedButtons.has(button.id));
+    this.openControls = this.allControls.filter(button => !this.blockedButtons.has(button.id));
     this.openControlsWithRetry = [...this.openControls, retryControl];
 
     const canvas = document.createElement('canvas');
@@ -316,10 +347,81 @@ export class WebXrShowScene {
     this.gazeRig.visible = false;
   }
 
+  private applyViewpoints(nextViewpoints: readonly XrShowViewpoint[]) {
+    this.viewpoints = nextViewpoints;
+    this.blockedButtons = new Set(nextViewpoints.filter(view => view.blocked).map(view => `seat:${view.id}`));
+    this.openControls = this.allControls.filter(button => !this.blockedButtons.has(button.id));
+    this.openControlsWithRetry = [...this.openControls, retryControl];
+  }
+
+  /**
+   * Fade the headset smoothly to black with a concert intermission card, invoke `onBlackout`
+   * once fully dark so the caller can swap venues + load audio, then hold until `finishIntermission`.
+   */
+  public beginIntermission(kicker: string, title: string, subtitle: string, onBlackout: () => void) {
+    this.blink = null;
+    this.blinkDestination = null;
+    this.inputEnabled = false;
+    this.resetDwell();
+    this.gazeRig.visible = false;
+    const preservedOpacity = this.intermission ? this.fade.material.opacity : 0;
+    this.intermission = {
+      phase: preservedOpacity >= 0.99 ? 'hold' : 'out',
+      startedAt: NaN,
+      kicker,
+      title,
+      subtitle,
+      onBlackout,
+      readyToReveal: false,
+    };
+    this.menu.renderOrder = 10_005;
+    this.fade.material.opacity = preservedOpacity;
+    this.fade.visible = true;
+    this.dirty = true;
+    if (this.intermission.phase === 'hold') {
+      const cb = this.intermission.onBlackout;
+      this.intermission.onBlackout = null;
+      try {
+        cb?.();
+      } catch {
+        if (this.intermission) this.intermission.readyToReveal = true;
+      }
+    }
+  }
+
+  /**
+   * Complete an active intermission: install the new venue's clear viewpoints, preserve the
+   * wearer's chosen seat slot (falling back to FOH if blocked), reset facing yaw to 0, and fade back in.
+   */
+  public finishIntermission(nextViewpoints: readonly XrShowViewpoint[], subtitle?: string): XrShowViewpoint {
+    this.applyViewpoints(nextViewpoints);
+    const preserved = pickPreservedViewpoint(nextViewpoints, this.currentViewpoint.id) ?? this.currentViewpoint;
+    this.pendingViewpoint = preserved;
+    this.yawOffset = 0;
+    if (this.intermission) {
+      if (subtitle !== undefined) this.intermission.subtitle = subtitle;
+      this.intermission.readyToReveal = true;
+      this.dirty = true;
+    } else {
+      this.beginSnap(preserved);
+    }
+    return preserved;
+  }
+
+  public cancelIntermission() {
+    if (!this.intermission) return;
+    this.intermission = null;
+    this.fade.visible = false;
+    this.fade.material.opacity = 0;
+    this.menu.renderOrder = 9_990;
+    this.placeMenuForViewpoint();
+    this.dirty = true;
+  }
+
   private activate(id: XrShowControlId) {
     if (id.startsWith('seat:')) {
       const viewpointId = id.slice(5);
-      const view = this.config.viewpoints.find(viewpoint => viewpoint.id === viewpointId && !viewpoint.blocked);
+      const view = this.viewpoints.find(viewpoint => viewpoint.id === viewpointId && !viewpoint.blocked);
       if (view) {
         this.yawOffset = 0;
         this.beginSnap(view);
@@ -339,6 +441,8 @@ export class WebXrShowScene {
       case 'prev-look': actions.prevLook(); break;
       case 'next-look': actions.nextLook(); break;
       case 'crowd-dance': actions.cycleCrowdDance(); break;
+      case 'prev-act': actions.prevAct?.(); break;
+      case 'next-act': actions.nextAct?.(); break;
       case 'restart': actions.restart(); break;
       case 'mute': actions.mute(); break;
       case 'retry-audio': actions.retryAudio(); break;
@@ -374,6 +478,33 @@ export class WebXrShowScene {
   private drawMenu(status: Readonly<XrShowHudStatus>, nowMs: number) {
     const ctx = this.context;
     ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    if (this.intermission !== null) {
+      // Reuse the single HUD canvas/plane above the blackout fade during multi-act stage changes.
+      const boxW = 760;
+      const boxH = 210;
+      const boxX = (CANVAS_WIDTH - boxW) / 2;
+      const boxY = (CANVAS_HEIGHT - boxH) / 2;
+      ctx.fillStyle = 'rgba(5, 12, 23, 0.96)';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#66e4f4';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#8af0ee';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(this.intermission.kicker, CANVAS_WIDTH / 2, boxY + 46, boxW - 48);
+      ctx.fillStyle = '#f1faff';
+      ctx.font = 'bold 42px sans-serif';
+      ctx.fillText(this.intermission.title, CANVAS_WIDTH / 2, boxY + 106, boxW - 48);
+      ctx.fillStyle = '#b7cad8';
+      ctx.font = '24px sans-serif';
+      ctx.fillText(this.intermission.subtitle, CANVAS_WIDTH / 2, boxY + 162, boxW - 48);
+      this.texture.needsUpdate = true;
+      this.lastStatusDrawMs = nowMs;
+      this.dirty = false;
+      return;
+    }
     if (this.blink !== null && this.blinkDestination) {
       // Reuse the single HUD canvas/plane above the fade during viewpoint blinks (zero extra draws/textures).
       const boxW = 620;
@@ -410,7 +541,9 @@ export class WebXrShowScene {
       ctx.font = 'bold 38px sans-serif';
       const headerTitle = status.lookIndex > 0 && status.lookLabel
         ? status.lookLabel
-        : status.sectionLabel;
+        : status.concertActive && status.actNumber && status.actCount
+          ? `Act ${status.actNumber}/${status.actCount} · ${status.actTitle ?? status.sectionLabel}`
+          : status.sectionLabel;
       ctx.fillText(headerTitle, 28, 62, 625);
       ctx.textAlign = 'right';
       ctx.fillStyle = '#a3e7d1';
@@ -422,12 +555,13 @@ export class WebXrShowScene {
       const seconds = Math.floor(status.timeSeconds);
       const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
       const audio = status.audioRetryNeeded ? 'Audio retry needed' : status.muted ? 'Muted' : status.audioState;
-      ctx.fillText(`${this.currentViewpoint.label}  ·  Bar ${status.bar}/${status.totalBars}  ·  ${time}  ·  ${audio}`, 28, 111, 968);
+      const venuePrefix = status.concertActive && status.venueLabel ? `${status.venueLabel}  ·  ` : '';
+      ctx.fillText(`${venuePrefix}${this.currentViewpoint.label}  ·  Bar ${status.bar}/${status.totalBars}  ·  ${time}  ·  ${audio}`, 28, 111, 968);
       ctx.fillStyle = '#223340';
       ctx.fillRect(28, 134, 968, 5);
       ctx.fillStyle = '#70e1f4';
       ctx.fillRect(28, 134, 968 * status.sectionProgress, 5);
-      for (let index = 0; index < controls.length; index++) this.drawButton(controls[index], status);
+      for (let index = 0; index < this.allControls.length; index++) this.drawButton(this.allControls[index], status);
       if (status.audioRetryNeeded) this.drawButton(retryControl, status);
     } else {
       this.drawButton(showHudControl, status);
@@ -527,6 +661,46 @@ export class WebXrShowScene {
       this.fade.material.opacity = 1 - status.orientationFadeProgress;
       this.orientationFadeComplete = status.orientationFadeComplete;
       this.fade.visible = !this.orientationFadeComplete;
+    } else if (this.intermission) {
+      if (!Number.isFinite(this.intermission.startedAt)) this.intermission.startedAt = timeSeconds;
+      if (this.intermission.phase === 'out') {
+        const p = THREE.MathUtils.clamp((timeSeconds - this.intermission.startedAt) * 1000 / XR_SHOW_INTERMISSION_FADE_MS, 0, 1);
+        this.fade.material.opacity = Math.max(this.fade.material.opacity, p);
+        this.fade.visible = true;
+        if (p >= 1) {
+          this.intermission.phase = 'hold';
+          this.intermission.startedAt = timeSeconds;
+          const callback = this.intermission.onBlackout;
+          this.intermission.onBlackout = null;
+          try {
+            callback?.();
+          } catch {
+            if (this.intermission) this.intermission.readyToReveal = true;
+          }
+        }
+      } else if (this.intermission.phase === 'hold') {
+        this.fade.material.opacity = 1;
+        this.fade.visible = true;
+        const heldMs = (timeSeconds - this.intermission.startedAt) * 1000;
+        if (heldMs >= XR_SHOW_INTERMISSION_WATCHDOG_MS) {
+          this.intermission.readyToReveal = true;
+        }
+        if (this.intermission.readyToReveal && this.applyTeleport(frame)) {
+          this.intermission.phase = 'in';
+          this.intermission.startedAt = timeSeconds;
+          this.dirty = true;
+        }
+      } else {
+        const p = THREE.MathUtils.clamp((timeSeconds - this.intermission.startedAt) * 1000 / XR_SHOW_INTERMISSION_FADE_MS, 0, 1);
+        this.fade.material.opacity = 1 - p;
+        if (p >= 1) {
+          this.intermission = null;
+          this.fade.visible = false;
+          this.menu.renderOrder = 9_990;
+          this.placeMenuForViewpoint();
+          this.dirty = true;
+        }
+      }
     } else if (this.blink) {
       if (!Number.isFinite(this.blinkStarted)) this.blinkStarted = timeSeconds;
       const p = THREE.MathUtils.clamp((timeSeconds - this.blinkStarted) * 1000 / XR_SHOW_SNAP_FADE_MS, 0, 1);
@@ -546,8 +720,8 @@ export class WebXrShowScene {
       }
     }
 
-    this.inputEnabled = this.orientationFadeComplete && this.blink === null;
-    if (this.blink !== null && this.blinkDestination) {
+    this.inputEnabled = this.orientationFadeComplete && this.blink === null && this.intermission === null;
+    if (this.intermission !== null || (this.blink !== null && this.blinkDestination)) {
       this.menu.renderOrder = 10_005;
       this.positionMenu(this.headOrigin, flatYaw(this.headDirection, this.tabYaw));
     } else if (!this.menuOpen) {
@@ -615,6 +789,7 @@ export class WebXrShowScene {
       gazeDwellProgress: this.dwell.progress,
       orientationFadeComplete: this.orientationFadeComplete,
       blink: this.blink,
+      intermission: this.intermission?.phase ?? null,
       destinationLabel: this.blinkDestination,
       menuRenderOrder: this.menu.renderOrder,
       ownedTextures: 1,

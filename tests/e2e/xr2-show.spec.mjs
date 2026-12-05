@@ -58,6 +58,8 @@ async function aimWithGaze(page, control) {
 
 async function tapXrControl(page, control, mode = 'transient-pointer') {
   await expectShow(page, { xr: { audience: { inputEnabled: true } } });
+  const beforeFrames = (await readShow(page)).xr.frames;
+  await expect.poll(async () => (await readShow(page)).xr.frames, pollOptions).toBeGreaterThan(beforeFrames);
   await page.evaluate(({ control, mode }) => {
     window.stageforgeXrShowProbe.transientPointer(control, mode);
   }, { control, mode });

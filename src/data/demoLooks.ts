@@ -1,5 +1,6 @@
 import type { DemoPosition } from './demoShow';
 import type {
+  ColorSplitMode,
   HeadLook,
   LaserColorMode,
   LaserPattern,
@@ -116,6 +117,8 @@ export interface DemoPhraseSpec {
   readonly secondaryWalls: SecondaryWallPolicy;
   readonly scenicGain: readonly [number, number];
   readonly zoom: readonly [number, number];
+  readonly colorSplitMode?: ColorSplitMode;
+  readonly tourTextOverride?: string;
   readonly beamHead: DemoHeadSpec;
   readonly washHead: DemoHeadSpec;
   readonly laser?: LaserPattern;

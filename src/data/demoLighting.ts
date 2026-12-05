@@ -2,9 +2,9 @@ import { SIGNAL_TOWER, signalTowerLaser } from './signalTower';
 import type { DemoPosition, DemoSectionId } from './demoShow';
 import {
   DEMO_BLACKOUT_STEPS,
-  resolveDemoPhrase,
   resolveHeadSpec,
 } from './demoLooks';
+import { resolveActiveDemoPhrase } from './concertLighting';
 import type { CameraPreset, ShowState } from '../types/show';
 
 export { DEMO_BLACKOUT_STEPS };
@@ -41,18 +41,23 @@ export function signalTowerCanopyTargets(ascent: number): ShowState['motors']['p
 // The director owns show fixtures. The operator keeps the master, blackout, camera and media.
 // Section timing metadata (sectionBars, stepInSection, openingStep, beforeDownbeat) is carried on `pos` by getDemoPosition().
 export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTower = false): ShowState {
-  const resolved = resolveDemoPhrase(pos);
+  const resolved = resolveActiveDemoPhrase(pos);
   const { phrase, primaryColor, accentColor } = resolved;
   const beamGroup = resolveHeadSpec(phrase.beamHead, primaryColor, accentColor, signalTower);
   const washGroup = resolveHeadSpec(phrase.washHead, accentColor, primaryColor, false);
 
   if (pos.beforeDownbeat) {
+    const openingTourText = phrase.tourTextOverride
+      ? phrase.tourTextOverride
+      : signalTower
+        ? 'SIGNAL TOWER // LIVE FEED'
+        : state.led.tourText;
     const opening: ShowState = {
       ...state,
       movingGroups: { beam: beamGroup, wash: washGroup },
       primaryColor,
       accentColor,
-      colorSplitMode: 'solid',
+      colorSplitMode: phrase.colorSplitMode ?? 'solid',
       beamIntensity: 0,
       washIntensity: 0,
       beamZoom: phrase.zoom[0],
@@ -94,7 +99,7 @@ export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTow
         visualMode: phrase.ledMode,
         brightness: 0,
         speed: 0.12,
-        ...(signalTower ? { tourText: 'SIGNAL TOWER // LIVE FEED' } : {}),
+        tourText: openingTourText,
       },
     };
     if (signalTower) opening.laser = signalTowerLaser(opening.laser);
@@ -131,20 +136,22 @@ export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTow
   const ledSpeed = Math.min(0.35, 0.10 + Math.max(resolved.beamBusLevel, resolved.ledLevel) * 0.22);
 
   const co2Active = Boolean(
-    active && signalTower && phrase.allowCo2Downbeat && resolved.stepInPhrase < 12,
+    active && (signalTower || pos.lightingProfileId) && phrase.allowCo2Downbeat && resolved.stepInPhrase < 12,
   );
 
-  const tourText = signalTower
-    ? (pos.sectionId === 'outro' ? 'SIGNAL TOWER // END TRANSMISSION'
-      : phrase.fullSpectrum ? 'SIGNAL TOWER // FULL SPECTRUM' : 'SIGNAL TOWER // LIVE FEED')
-    : state.led.tourText;
+  const tourText = phrase.tourTextOverride
+    ? phrase.tourTextOverride
+    : signalTower
+      ? (pos.sectionId === 'outro' ? 'SIGNAL TOWER // END TRANSMISSION'
+        : phrase.fullSpectrum ? 'SIGNAL TOWER // FULL SPECTRUM' : 'SIGNAL TOWER // LIVE FEED')
+      : state.led.tourText;
 
   return {
     ...state,
     movingGroups: { beam: beamGroup, wash: washGroup },
     primaryColor,
     accentColor,
-    colorSplitMode: 'solid',
+    colorSplitMode: phrase.colorSplitMode ?? 'solid',
     beamIntensity: active ? resolved.beamBusLevel : 0,
     washIntensity: active ? resolved.washLevel : 0,
     beamZoom: resolved.zoom,

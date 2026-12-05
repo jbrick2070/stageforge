@@ -174,7 +174,7 @@ import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
 import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
-import { resolveDemoPhrase } from '../data/demoLooks';
+import { resolveActiveDemoPhrase } from '../data/concertLighting';
 import {
   computeDemoPairRanks,
   computeDemoRigCapabilities,
@@ -974,7 +974,7 @@ export class StageEngine {
   /** Installing a festival lighting director permanently selects simulation-only XR show mode. */
   private readonly xrShowLighting?: typeof applyDemoLighting;
   /** Optional in-memory ambience scalars for custom-stage XR walks (undefined for Studio & Signal Tower). */
-  private readonly xrCustomAmbience?: {
+  private xrCustomAmbience?: {
     readonly ambientGain: number;
     readonly orientationFloor: number;
     readonly fogScale: number;
@@ -5195,6 +5195,17 @@ export class StageEngine {
     return Object.fromEntries(objects);
   }
 
+  /** Update XR custom-stage ambience when a multi-act XR concert switches venues mid-session. */
+  public setXrCustomAmbience(ambience?: {
+    readonly ambientGain: number;
+    readonly orientationFloor: number;
+    readonly fogScale: number;
+    readonly keyFloor: number;
+  }) {
+    if (!this.xrShowLighting) return;
+    this.xrCustomAmbience = ambience;
+  }
+
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
     // Validate authored crowds before recording rebuild state or changing Three resources.
     const authoredCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : undefined;
@@ -6927,7 +6938,7 @@ export class StageEngine {
     if (this.isViewportInStandby()) return false;
     const demo = this.currentState.autoDirector || this.xrShowLighting ? audio.demo : undefined;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
-    const demoResolved = demo ? resolveDemoPhrase(demo) : null;
+    const demoResolved = demo ? resolveActiveDemoPhrase(demo) : null;
     const demoFallback = demoResolved
       ? demoFallbackBusIntensity(demoResolved, this.demoRigCaps, this.demoFallbackScratch)
       : null;

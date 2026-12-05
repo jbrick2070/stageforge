@@ -1,10 +1,10 @@
 import type { DemoPosition } from './demoShow';
 import {
   DEMO_BLACKOUT_STEPS,
-  resolveDemoPhrase,
   type ResolvedDemoPhrase,
   type SecondaryWallPolicy,
 } from './demoLooks';
+import { resolveActiveDemoPhrase } from './concertLighting';
 import type { LedVisualMode, RigConfig } from '../types/show';
 
 /** Gain at or below this threshold counts as dark / low-glow for negative space metrics. */
@@ -184,7 +184,7 @@ export function demoFixtureGain(
 ): number {
   if (pos.beforeDownbeat || pos.finished) return 0;
 
-  const resolved = preResolved ?? resolveDemoPhrase(pos);
+  const resolved = preResolved ?? resolveActiveDemoPhrase(pos);
   const { phrase, localProgress, overheadBeamLevel, floorBeamLevel, beamBusLevel } = resolved;
   const isOverheadBeam = fx.type === 'beam' && !fx.isFloor;
   const isFloorBeam = fx.type === 'beam' && fx.isFloor;
@@ -403,7 +403,7 @@ export function computeDemoDarkFraction(
   caps: DemoRigCapabilities = FULL_RIG_CAPABILITIES,
 ): number {
   if (!fixtures.length) return 1;
-  const resolved = resolveDemoPhrase(pos);
+  const resolved = resolveActiveDemoPhrase(pos);
   const fallback = demoFallbackBusIntensity(resolved, caps);
   let dark = 0;
   for (const fx of fixtures) {

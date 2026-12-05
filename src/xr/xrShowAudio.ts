@@ -18,7 +18,7 @@ const SCHEDULE_INTERVAL_MS = 25;
 
 export type XrShowAudioState = 'ready' | 'orienting' | 'playing' | 'paused' | 'retry-needed' | 'ended';
 
-interface PreparedTrack {
+export interface PreparedTrack {
   readonly map: DemoTrackMap;
   readonly file: Blob;
 }
@@ -35,13 +35,13 @@ export class XrShowAudio {
   private readonly ctx: AudioContext;
   private readonly gain: GainNode;
   private readonly analyser: AnalyserNode;
-  private readonly media: HTMLAudioElement | null;
-  private readonly mediaNode: MediaElementAudioSourceNode | null;
-  private readonly mediaUrl: string | null;
-  private readonly map: DemoTrackMap | null;
-  private readonly timeline;
-  private readonly bpm: number;
-  private readonly stepSeconds: number;
+  private media: HTMLAudioElement | null;
+  private mediaNode: MediaElementAudioSourceNode | null;
+  private mediaUrl: string | null;
+  private map: DemoTrackMap | null;
+  private timeline;
+  private bpm: number;
+  private stepSeconds: number;
   private readonly frequency = new Uint8Array(256);
   private readonly metrics: AudioMetrics;
   private readonly clock: NonNullable<AudioMetrics['musicClock']>;
@@ -61,8 +61,8 @@ export class XrShowAudio {
   private nextSynthStep = 0;
   private heldSeconds = 0;
 
-  readonly source: 'file' | 'synth';
-  readonly trackBytes: number;
+  source: 'file' | 'synth';
+  trackBytes: number;
   position: DemoPosition;
 
   constructor(track: PreparedTrack | null) {
@@ -108,7 +108,7 @@ export class XrShowAudio {
   get orientationFadeComplete(): boolean { return this.orientationElapsed >= XR_ORIENTATION_FADE_S; }
   get playbackSeconds(): number {
     if (!this.orientationFadeComplete) return 0;
-    if (this.media) return this.media.currentTime;
+    if (this.source === 'file' && this.media) return this.media.currentTime;
     if (!this.score) return this.heldSeconds;
     return Math.min(this.timeline.totalSteps * this.stepSeconds,
       this.scoreOffset + Math.max(0, this.outputTime() - this.scoreStart));
@@ -146,8 +146,9 @@ export class XrShowAudio {
       this.setGain(0);
     };
     const recoverPendingActivation = () => {
+      const fileMedia = this.source === 'file' ? this.media : null;
       if (attempt !== this.attempt || activationFailed || !this.retryNeeded ||
-          this.media?.paused || this.media?.error || this.ctx.state !== 'running') return;
+          fileMedia?.paused || fileMedia?.error || this.ctx.state !== 'running') return;
       this.retryNeeded = false;
       if (this.orientationFadeComplete) {
         this.startSynth();
@@ -167,9 +168,10 @@ export class XrShowAudio {
     }
     this.setGain(0);
     try {
-      void this.media?.play().then(() => {
-        // A late result from an earlier entry must never restart playback after Exit.
+      void (this.source === 'file' ? this.media : null)?.play().then(() => {
+        // A late result from an earlier entry or prior act must never interfere with newer playback.
         if (!this.wantsPlayback) this.media?.pause();
+        if (attempt !== this.attempt) return;
         recoverPendingActivation();
       }, failed);
     } catch {
@@ -193,9 +195,10 @@ export class XrShowAudio {
   }
 
   private checkInterruption(): void {
-    if (!this.wantsPlayback || this.retryNeeded || this.media?.ended) return;
+    const fileMedia = this.source === 'file' ? this.media : null;
+    if (!this.wantsPlayback || this.retryNeeded || fileMedia?.ended) return;
     const contextBlocked = this.ctx.state !== 'running' && (!this.resuming || this.orientationFadeComplete);
-    if (this.media?.paused || this.media?.error || contextBlocked) {
+    if (fileMedia?.paused || fileMedia?.error || contextBlocked) {
       this.retryNeeded = true;
       this.setGain(0);
     }
@@ -256,9 +259,71 @@ export class XrShowAudio {
     this.requestPlayback();
   }
 
+  /** Pause cleanly during a multi-act blackout intermission without resetting orientation or audio unlock. */
+  pauseForIntermission(): void {
+    if (this.disposed) return;
+    this.pause();
+  }
+
+  /** Swap the loaded track on the single gesture-unlocked media element + AudioContext (multi-act concerts). */
+  loadPreparedTrack(track: PreparedTrack | null, autoplay = false): void {
+    if (this.disposed) return;
+    this.pause();
+    this.retryNeeded = false;
+
+    const oldUrl = this.mediaUrl;
+    this.mediaUrl = null;
+    if (this.media) {
+      this.media.removeAttribute('src');
+      this.media.load();
+    }
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+
+    this.map = track?.map ?? null;
+    this.timeline = this.map?.timeline ?? DEFAULT_DEMO_TIMELINE;
+    this.source = track ? 'file' : 'synth';
+    this.trackBytes = track?.file.size ?? 0;
+    this.bpm = this.map?.bpm ?? FALLBACK_BPM;
+    this.stepSeconds = 15 / this.bpm;
+    this.clock.bpm = this.bpm;
+    this.metrics.source = this.source;
+    this.metrics.trackName = this.map?.title ?? 'StageForge synth score';
+    this.metrics.demoTrackTitle = this.map?.title;
+
+    if (track) {
+      if (!this.media) {
+        this.media = new Audio();
+        this.mediaNode = this.ctx.createMediaElementSource(this.media);
+        this.mediaNode.connect(this.analyser);
+      }
+      this.mediaUrl = URL.createObjectURL(track.file);
+      this.media.preload = 'auto';
+      this.media.src = this.mediaUrl;
+      this.media.currentTime = 0;
+    }
+
+    this.heldSeconds = 0;
+    this.lastBeat = -1;
+    this.metrics.beatPulse = 0;
+    this.clock.revision++;
+    this.position = this.readPosition(0);
+
+    if (autoplay && this.attached) {
+      this.requestPlayback();
+    }
+  }
+
+  /** Seek playback position in seconds (used by automated concert verification). */
+  seekToSeconds(seconds: number): void {
+    if (!this.orientationFadeComplete || !Number.isFinite(seconds) || seconds < 0) return;
+    const maxSeconds = this.timeline.totalSteps * this.stepSeconds + (this.map?.firstDownbeatMs ?? 0) / 1000;
+    this.seek(Math.min(maxSeconds, seconds));
+    if (this.wantsPlayback && !this.retryNeeded) this.startSynth();
+  }
+
   private seek(seconds: number): void {
     this.stopSynth();
-    if (this.media) this.media.currentTime = seconds;
+    if (this.source === 'file' && this.media) this.media.currentTime = seconds;
     this.heldSeconds = seconds;
     this.lastBeat = -1;
     this.metrics.beatPulse = 0;
@@ -287,7 +352,7 @@ export class XrShowAudio {
   }
 
   private startSynth(): void {
-    if (this.media || this.score) return;
+    if (this.source !== 'synth' || this.score) return;
     this.score = new DemoScore(this.ctx, this.analyser);
     this.scoreOffset = this.heldSeconds;
     this.scoreStart = this.ctx.currentTime + 0.04;

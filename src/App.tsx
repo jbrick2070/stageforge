@@ -204,6 +204,13 @@ const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutor
 import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
+import {
+  clampConcertActIndex,
+  DETROIT_CONCERT_ACTS,
+  fetchConcertActAudio,
+  getConcertAct,
+  resolveConcertActStage,
+} from './data/concertSetlist';
 import { calculateProductionEstimate, formatUSD } from './data/productionEstimator';
 import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
@@ -1122,6 +1129,29 @@ export const App: React.FC = () => {
   const demoPlayRef = useRef<DemoPlayIntent | null>(null);
   const replayDemoAbortRef = useRef<AbortController | null>(null);
   const demoTrackFilesRef = useRef(new WeakMap<File, DemoTrackMap>());
+  const [concertActIndex, setConcertActIndex] = useState<number | null>(null);
+  const concertActIndexRef = useRef<number | null>(null);
+  concertActIndexRef.current = concertActIndex;
+  const [concertAutoAdvance, setConcertAutoAdvance] = useState(true);
+  const concertAutoAdvanceRef = useRef(true);
+  concertAutoAdvanceRef.current = concertAutoAdvance;
+  const concertAutoAdvancedRef = useRef<number | null>(null);
+  const concertPrefetchAbortRef = useRef<AbortController | null>(null);
+  const concertPrefetchActIdRef = useRef<string | null>(null);
+  const concertPrefetchFailedAtRef = useRef(new Map<string, number>());
+  const concertFileCacheRef = useRef(new Map<string, { map: DemoTrackMap; file: File }>());
+  const startConcertActRef = useRef<(actIndex: number) => Promise<void>>(async () => {});
+  const prefetchConcertActRef = useRef<(actIndex: number) => void>(() => {});
+  const applyConcertStageRef = useRef<(bundle: ReturnType<typeof resolveConcertActStage>) => void>(() => {});
+  const clearConcertSession = useCallback(() => {
+    concertPrefetchAbortRef.current?.abort();
+    concertPrefetchAbortRef.current = null;
+    concertPrefetchActIdRef.current = null;
+    concertPrefetchFailedAtRef.current.clear();
+    concertAutoAdvancedRef.current = null;
+    concertActIndexRef.current = null;
+    setConcertActIndex(null);
+  }, []);
   const cancelDemoTrackLoad = useCallback(() => {
     const intent = demoPlayRef.current;
     if (!intent) return;
@@ -1138,7 +1168,8 @@ export const App: React.FC = () => {
   const cancelDemoLoads = useCallback(() => {
     cancelDemoTrackLoad();
     cancelReplayDemoLoad();
-  }, [cancelDemoTrackLoad, cancelReplayDemoLoad]);
+    clearConcertSession();
+  }, [cancelDemoTrackLoad, cancelReplayDemoLoad, clearConcertSession]);
   const [liveBpmStatus, setLiveBpmStatus] = useState<LiveBpmStatus>({ state: 'off' });
   const [followLiveBpm, setFollowLiveBpm] = useState(false);
   const followLiveBpmRef = useRef(false);
@@ -2821,6 +2852,16 @@ export const App: React.FC = () => {
               setActiveCueId(null);
               setShowState(s => s.autoDirector ? applyDemoLighting(s, position, isSignalTower(rigRef.current)) : s);
             }
+            const activeActIdx = concertActIndexRef.current;
+            if (activeActIdx !== null && concertAutoAdvanceRef.current && activeActIdx + 1 < DETROIT_CONCERT_ACTS.length) {
+              const nearEnd = position.sectionId === 'finale' || position.sectionId === 'outro'
+                || position.bar >= Math.max(0, position.totalBars - 12);
+              if (nearEnd) prefetchConcertActRef.current(activeActIdx + 1);
+              if (position.finished && !demoPlayRef.current && concertAutoAdvancedRef.current !== activeActIdx) {
+                concertAutoAdvancedRef.current = activeActIdx;
+                void startConcertActRef.current(activeActIdx + 1);
+              }
+            }
           } else if (autoDirRef.current && cuesRef.current.length > 0) {
             const now = performance.now();
             const intervalMs = metrics.playing ? 7500 : 6500;
@@ -3090,6 +3131,14 @@ export const App: React.FC = () => {
       },
       disposeWebXrEngineForTest: () => engine.dispose(),
       simulateContextLoss: (lost: boolean) => engine.simulateContextLossForTest(Boolean(lost)),
+      concertState: () => ({
+        active: concertActIndexRef.current !== null,
+        actIndex: concertActIndexRef.current,
+        autoAdvance: concertAutoAdvanceRef.current,
+        rigVenue: rigRef.current.venue,
+        rigName: rigRef.current.name,
+      }),
+      startConcertAct: (index: number) => startConcertActRef.current(index),
     };
 
     return () => {
@@ -3098,6 +3147,8 @@ export const App: React.FC = () => {
       demoPlayRef.current = null;
       intent?.abort.abort();
       intent?.prepared?.cleanup();
+      concertPrefetchAbortRef.current?.abort();
+      concertPrefetchAbortRef.current = null;
       cancelReplayDemoLoad();
       if (probe) delete (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe;
       stopLiveWallRef.current();
@@ -3310,6 +3361,7 @@ export const App: React.FC = () => {
   const startDemoTrack = async (primary: boolean, requireSafeDemo = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit || demoPlayRef.current) return;
+    clearConcertSession();
     const epoch = sessionEpochRef.current;
     const abort = new AbortController();
     const intent: DemoPlayIntent = { abort };
@@ -3395,6 +3447,171 @@ export const App: React.FC = () => {
       }
     }
   };
+
+  const cacheConcertActAudio = (actId: string, entry: { map: DemoTrackMap; file: File }, keepAlsoId?: string) => {
+    const cache = concertFileCacheRef.current;
+    cache.set(actId, entry);
+    if (cache.size > 2) {
+      for (const key of cache.keys()) {
+        if (key !== actId && key !== keepAlsoId) {
+          cache.delete(key);
+          if (cache.size <= 2) break;
+        }
+      }
+    }
+  };
+
+  const prefetchConcertAct = (targetIndex: number) => {
+    if (targetIndex < 0 || targetIndex >= DETROIT_CONCERT_ACTS.length) return;
+    const act = getConcertAct(targetIndex);
+    if (concertFileCacheRef.current.has(act.id) || concertPrefetchActIdRef.current === act.id) return;
+    const lastFail = concertPrefetchFailedAtRef.current.get(act.id);
+    if (lastFail !== undefined && performance.now() - lastFail < 15_000) return;
+    concertPrefetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    concertPrefetchAbortRef.current = controller;
+    concertPrefetchActIdRef.current = act.id;
+    const currentId = concertActIndexRef.current !== null ? getConcertAct(concertActIndexRef.current).id : undefined;
+    void fetchConcertActAudio(import.meta.env.BASE_URL, location.href, act, controller.signal)
+      .then((entry) => {
+        if (controller.signal.aborted) return;
+        concertPrefetchFailedAtRef.current.delete(act.id);
+        cacheConcertActAudio(act.id, entry, currentId);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          concertPrefetchFailedAtRef.current.set(act.id, performance.now());
+        }
+      })
+      .finally(() => {
+        if (concertPrefetchAbortRef.current === controller) {
+          concertPrefetchAbortRef.current = null;
+          concertPrefetchActIdRef.current = null;
+        }
+      });
+  };
+  prefetchConcertActRef.current = prefetchConcertAct;
+
+  const startConcertAct = async (targetIndex: number) => {
+    const ae = audioEngineRef.current;
+    if (!ae || !capabilitiesRef.current.edit) return;
+    if (timelineRef.current.mode !== 'idle' || designerOpenRef.current) {
+      showToast('Stop the active take or close Stage Designer before starting Detroit Concert.');
+      return;
+    }
+    if (
+      concertActIndexRef.current === null
+      && localDesignMode.current === 'attached'
+      && !isPristinePreset(rigRef.current)
+      && !window.confirm('Starting Detroit Concert will switch the stage across each Act venue (your saved design stays safe). Continue?')
+    ) {
+      return;
+    }
+    const clamped = clampConcertActIndex(targetIndex);
+    const act = getConcertAct(clamped);
+    const epoch = sessionEpochRef.current;
+    cancelDemoTrackLoad();
+    cancelReplayDemoLoad();
+    concertPrefetchAbortRef.current?.abort();
+    concertPrefetchAbortRef.current = null;
+    concertPrefetchActIdRef.current = null;
+
+    const abort = new AbortController();
+    const intent: DemoPlayIntent = { abort };
+    demoPlayRef.current = intent;
+    setFollow(null);
+    const isCurrent = () => demoPlayRef.current === intent && !abort.signal.aborted &&
+      epoch === sessionEpochRef.current && capabilitiesRef.current.edit;
+    setDemoTrackLoading(true);
+    setDemoTrackProgress(null);
+    try {
+      intent.prepared = ae.preparePlaybackGesture();
+      ae.cancelPendingSource();
+      const cached = concertFileCacheRef.current.get(act.id);
+      const loaded = cached ?? await fetchConcertActAudio(
+        import.meta.env.BASE_URL,
+        location.href,
+        act,
+        abort.signal,
+        (bytesLoaded, total) => {
+          if (isCurrent()) setDemoTrackProgress(total ? Math.min(1, bytesLoaded / total) : null);
+        },
+      );
+      if (!isCurrent()) return;
+      concertPrefetchFailedAtRef.current.delete(act.id);
+      if (!cached) cacheConcertActAudio(act.id, loaded);
+
+      // Commit audio first so a fetch/decode failure or supersede never desyncs stage vs act state.
+      const loadResult = await ae.loadDemoTrack(loaded.file, loaded.map, intent.prepared, abort.signal, () => isCurrent());
+      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation)) {
+        ae.stopSourceGeneration(loadResult.generation);
+        return;
+      }
+
+      const bundle = resolveConcertActStage(act);
+      applyConcertStageRef.current(bundle);
+
+      demoTrackFilesRef.current.set(loaded.file, loaded.map);
+      beatGridAbortRef.current?.abort();
+      beatGridAbortRef.current = null;
+      const grid = { bpm: loaded.map.bpm, offsetMs: loaded.map.firstDownbeatMs, source: 'manual' as const };
+      setBeatGridStatus({ state: 'ready', grid });
+      directorArmed.current = true;
+      expectedMusic.current = { kind: 'file', name: loaded.file.name, playing: loadResult.playing, offsetSeconds: 0 };
+      setFollow(null);
+      const demo = getDemoTrackPosition(loaded.map, ae.getPlaybackMs(), false);
+      demoCameraManual.current = false;
+      updateDemoCamera(demo, engineRef.current, true);
+      const opening = applyDemoLighting(
+        { ...showStateRef.current, bpm: loaded.map.bpm, autoDirector: true },
+        demo,
+        isSignalTower(bundle.rig),
+      );
+      engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
+      autoDirRef.current = true;
+      clearAllBumps();
+      lastDemoTick.current = demo.beforeDownbeat ? -2 : Math.floor(demo.step / 2);
+      concertAutoAdvancedRef.current = null;
+      concertActIndexRef.current = clamped;
+      setConcertActIndex(clamped);
+      setActiveCueId(null);
+      setShowState(opening);
+      live.audio.set({
+        ...EMPTY_AUDIO,
+        playing: loadResult.playing,
+        source: 'file',
+        trackName: loadResult.trackName,
+        demoTrackTitle: loaded.map.title,
+        demo,
+      });
+      const openingBeforeDownbeat = !!demo.beforeDownbeat;
+      const openingBlack = isDemoOpeningBlack(demo);
+      setAudioDiscrete({
+        source: 'file',
+        playing: loadResult.playing,
+        openingBlack,
+        openingBar: openingBlack && !openingBeforeDownbeat ? Math.min(demo.bar + 1, demo.openingBlackoutBars) : undefined,
+        openingTotalBars: openingBlack && !openingBeforeDownbeat ? demo.openingBlackoutBars : undefined,
+        openingBeforeDownbeat,
+      });
+      showToast(
+        loadResult.autoplayBlocked
+          ? `Act ${act.actNumber}/7 ready (${act.venueLabel}) — tap Play track to start.`
+          : `Act ${act.actNumber}/7 · ${act.title} — ${act.venueLabel}`,
+      );
+    } catch (error) {
+      if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
+      showToast(error instanceof Error ? error.message : `Could not load Act ${act.actNumber}.`);
+    } finally {
+      intent.prepared?.cleanup();
+      if (demoPlayRef.current === intent) {
+        demoPlayRef.current = null;
+        setDemoTrackLoading(false);
+        setDemoTrackProgress(null);
+      }
+    }
+  };
+  startConcertActRef.current = startConcertAct;
 
   const handleSeekTrack = useCallback((seconds: number) => {
     const ae = audioEngineRef.current;
@@ -3497,14 +3714,14 @@ export const App: React.FC = () => {
       demoCameraManual.current = false;
       lastDemoTick.current = -1;
       const demo = ae.getMetrics(0).demo;
-      if (demo && !viewerModeRef.current && isSignalTower(rigRef.current) &&
+      if (demo && !viewerModeRef.current && (isSignalTower(rigRef.current) || concertActIndexRef.current !== null) &&
           allows(clockModeRef.current, 'autoLD', 'auto_ld')) {
         directorArmed.current = true;
         autoDirRef.current = true;
         clearAllBumps();
         setFollow(null);
         updateDemoCamera(demo, engineRef.current, true);
-        const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, true);
+        const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, isSignalTower(rigRef.current));
         engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
         setActiveCueId(null);
         setShowState(opening);
@@ -4150,15 +4367,15 @@ export const App: React.FC = () => {
   };
 
   const applyRig = useCallback((
-    next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit', retainUnits = mode === 'edit',
+    next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' | 'concert' = 'edit', retainUnits = mode === 'edit',
   ) => {
     if (!capabilitiesRef.current.edit) return;
     apcResetRig.current(mode !== 'edit', mode === 'document' || mode === 'transient' ||
-      (mode === 'preset' && isSignalTower(next)));
-    const replacing = mode === 'document' || mode === 'preset' || mode === 'replace';
+      ((mode === 'preset' || mode === 'concert') && isSignalTower(next)));
+    const replacing = mode === 'document' || mode === 'preset' || mode === 'replace' || mode === 'concert';
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
     if (replacing) advanceInputDocument();
-    cancelDemoTrackLoad();
+    if (mode !== 'concert') cancelDemoTrackLoad();
     if (mode !== 'document' && mode !== 'transient') {
       const keys = retainUnits ? laserReferenceTransition(rigRef.current, next) : new Map<string, string>();
       remapRigInhibits(keys);
@@ -4179,9 +4396,9 @@ export const App: React.FC = () => {
       const retained = pruneRemovedFixtureInterchange(interchangeRef.current, next);
       interchangeRef.current = retireSupersededFixtureFocus(retained, rigRef.current, next);
     }
-    if (mode === 'document' || mode === 'preset') {
+    if (mode === 'document' || mode === 'preset' || mode === 'concert') {
       flushDesign();
-      localDesignMode.current = mode;
+      localDesignMode.current = mode === 'concert' ? 'preset' : mode;
     } else {
       if (next.schemaVersion !== 1 && !isPristinePreset(next)) next = { ...next, schemaVersion: 1 };
       if (mode !== 'transient') {
@@ -4193,6 +4410,17 @@ export const App: React.FC = () => {
     rigRef.current = next;
     setRig(next);
   }, [flushDesign, queueDesign, cancelDemoTrackLoad, advanceInputDocument, remapRigInhibits]);
+
+  applyConcertStageRef.current = (bundle) => {
+    stopLiveOutputBeforeStructuralChange('Switched venue for Detroit Concert — re-run pre-flight.');
+    setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
+    installInterchange(undefined, undefined);
+    setCrowdDirect(undefined);
+    applyRig(bundle.rig, false, 'concert', false);
+    installStage(bundle.stage, bundle.rig);
+    engineRef.current?.rebuildRig(bundle.rig, bundle.stage, undefined);
+    engineRef.current?.previewRig();
+  };
 
   const gizmoBlocked = liveDmx.armed || liveDmx.isLive || liveDmx.busy || liveDmx.hasOutputActivity()
     || webXrOutputBlocked || Boolean(designerRig) || timeline.mode !== 'idle';
@@ -5212,6 +5440,12 @@ export const App: React.FC = () => {
     }
     walkInVrBusyRef.current = true;
     try {
+      if (concertActIndexRef.current !== null) {
+        window.location.assign(
+          `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
+        );
+        return;
+      }
       const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
       const file = makeShowFile(
         rig,
@@ -7030,9 +7264,20 @@ export const App: React.FC = () => {
         preflightLabel={preflightReport?.badgeLabel}
         preflightStatus={preflightReport?.overallStatus}
         availableDemoTrackTitle={availableDemoTrack?.map.title ?? null}
-        demoTrackSectionCount={availableDemoTrack?.map.sections.length ?? 0}
+        demoTrackSectionCount={
+          concertActIndex !== null
+            ? getConcertAct(concertActIndex).sections.length
+            : availableDemoTrack?.map.sections.length ?? 0
+        }
         demoTrackLoading={demoTrackLoading}
         demoTrackProgress={demoTrackProgress}
+        concert={capabilities.edit ? {
+          activeActIndex: concertActIndex,
+          autoAdvance: concertAutoAdvance,
+          loading: demoTrackLoading,
+          onStartAct: (index) => void startConcertAct(index),
+          onToggleAutoAdvance: () => setConcertAutoAdvance(v => !v),
+        } : undefined}
         onTogglePlay={handleTogglePlay}
         onStartDemo={startDemo}
         onStartDemoTrack={() => void startDemoTrack(false)}
