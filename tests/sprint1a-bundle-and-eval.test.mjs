@@ -86,12 +86,18 @@ test('XR lazy-module precache guard catches startup leaks and missing offline pr
   const makeDist = ({ leakIntoStatic, omitFromPrecache }) => {
     const dir = mkdtempSync(join(tmpdir(), 'stageforge-lazy-guard-'));
     mkdirSync(join(dir, 'assets'), { recursive: true });
-    writeFileSync(join(dir, 'assets', 'xr-show-11111111.js'), leakIntoStatic ? 'import "./xrHandoffVerify-22222222.js";' : 'console.log("ok");');
-    writeFileSync(join(dir, 'assets', 'xrHandoffVerify-22222222.js'), 'export const s = "show-v21.schema.json";');
+    const lazyAssets = XR_LAZY_PRECACHE_MODULES.map((entry, idx) => {
+      const file = `assets/${entry.id}-${String(22222222 + idx)}.js`;
+      const body = entry.requireDeferredSchema ? 'export const s = "show-v21.schema.json";' : `export const id = ${JSON.stringify(entry.id)};`;
+      writeFileSync(join(dir, file), body);
+      return { id: entry.id, file };
+    });
+    const firstLazy = lazyAssets[0].file.replace(/^assets\//, './');
+    writeFileSync(join(dir, 'assets', 'xr-show-11111111.js'), leakIntoStatic ? `import "${firstLazy}";` : 'console.log("ok");');
     writeFileSync(join(dir, 'xr-show.html'), '<!doctype html><html><head><script type="module" src="/assets/xr-show-11111111.js"></script></head><body></body></html>');
     const xrPrecache = omitFromPrecache
-      ? ['xr-show.html', 'assets/xr-show-11111111.js']
-      : ['xr-show.html', 'assets/xr-show-11111111.js', 'assets/xrHandoffVerify-22222222.js'];
+      ? ['xr-show.html', 'assets/xr-show-11111111.js', ...lazyAssets.slice(1).map((a) => a.file)]
+      : ['xr-show.html', 'assets/xr-show-11111111.js', ...lazyAssets.map((a) => a.file)];
     writeFileSync(join(dir, 'sw.js'), `const STAGEFORGE_PWA = ${JSON.stringify({ cacheName: 'stageforge-pwa-test', xrPrecache, editorPrecache: [] })};\n`);
     return dir;
   };

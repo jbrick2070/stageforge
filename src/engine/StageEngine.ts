@@ -186,6 +186,9 @@ import { PROP_CATALOG } from '../data/stageProps';
 import { exportStageGlb, nameFixtureUnit } from './stageGlb';
 import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
 import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
+import type { GoboTextureHandle } from './goboAtlas';
+import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
+import { buildLocalCellLayout, MultiCellFaceBatch, type LocalCellDescriptor } from './multiCellFaces';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
 import { resolveActiveDemoPhrase } from '../data/concertLighting';
@@ -317,6 +320,8 @@ interface MovingFixtureInstance {
   label: string;
   defaultFocus: FocusMark | null;
   modelName: string;
+  catalogId?: string;
+  localCells: readonly LocalCellDescriptor[];
   type: 'beam' | 'wash';
   opticalSetup: ReturnType<typeof resolveMovingFixtureOptics>;
   optics: ReturnType<typeof resolveMovingFixtureOptics>['optics'];
@@ -504,6 +509,9 @@ interface StrobeInstance extends DmxOutput {
   root: THREE.Object3D;
   lensMat: THREE.MeshBasicMaterial;
   index: number;
+  catalogId?: string;
+  localCells: readonly LocalCellDescriptor[];
+  faceDepthZ: number;
 }
 
 interface BlinderInstance extends DmxOutput {
@@ -629,6 +637,13 @@ export class StageEngine {
   private neonFrame!: NeonFrameController;
   private glareSystem!: GlareAndHaloSystem;
   private glareUserEnabled = true;
+  private multiCellFaces!: MultiCellFaceBatch;
+  private goboTextures: GoboTextureHandle | null = null;
+  private goboAtlasModule: typeof import('./goboAtlas') | null = null;
+  private verifiedCatalogModule: typeof import('../data/verifiedFixtureCatalog') | null = null;
+  private goboEnabled = false;
+  private defaultGoboSlot = 0;
+  private defaultGoboFocusLod = 0.25;
   private readonly blinderTungsten = createTungstenFilamentState();
   private readonly beamDeckBounds = new THREE.Vector4(-11, 11, -5.5, 5.5);
   private readonly beamBackWallPlane = new THREE.Vector4(0, 0, 1, 200);
@@ -1135,6 +1150,11 @@ export class StageEngine {
       this.restoreStageEnvironment(lostDuringXr ? wetDeckDesired : undefined);
       this.neonFrame?.onContextRestored();
       this.glareSystem?.onContextRestored();
+      if (this.goboEnabled && this.goboAtlasModule) {
+        this.goboTextures?.dispose();
+        this.goboTextures = this.goboAtlasModule.createGoboTextures({ gl: this.renderer.getContext() });
+        this.syncBeamGoboUniforms();
+      }
       resetTungstenFilamentState(this.blinderTungsten);
       this.crowdLighting?.onContextRestored();
       this.detailedCrowdLighting.onContextRestored();
@@ -1157,6 +1177,8 @@ export class StageEngine {
     this.batcher.registerShaderProxy(volumetricBeamProxy);
     this.neonFrame = new NeonFrameController(this.scene, this.renderTier, this.renderer.domElement.height);
     this.glareSystem = new GlareAndHaloSystem(this.scene);
+    this.multiCellFaces = new MultiCellFaceBatch();
+    this.scene.add(this.multiCellFaces.mesh);
     this.scene.background = this.backgroundColor.clone();
     this.fog = new THREE.FogExp2(this.fogColor, 0.015);
     this.scene.fog = this.fog;
@@ -1526,6 +1548,8 @@ export class StageEngine {
       rig.platforms,
       {
         prism: this.renderSettings.prismPools,
+        gobo: this.goboEnabled && Boolean(this.goboTextures),
+        goboTextures: this.goboEnabled ? this.goboTextures : null,
         tier: this.renderTier,
         derivativesSupported,
         restoreFrom,
@@ -1539,6 +1563,7 @@ export class StageEngine {
         if (!fx.root.visible || fx.lastPoolIntensity <= 0.001) continue;
         const prismMix = fx.type === 'beam' ? Number(fx.beamMat.uniforms.uPrism.value) : 0;
         const phase = prismMix > 0.001 ? prismPhase(t, Number(fx.beamMat.uniforms.uSeed.value)) : 0;
+        const gVec = fx.beamMat.uniforms.uGobo?.value as THREE.Vector4 | undefined;
         this.beamPools.add(
           fx.beamMesh,
           fx.type,
@@ -1550,6 +1575,10 @@ export class StageEngine {
           phase,
           fx.frustum,
           fx.prismTopology,
+          gVec ? gVec.x : 0,
+          gVec ? gVec.y : 0,
+          gVec ? gVec.z : 0,
+          gVec ? gVec.w : 0,
         );
       }
       this.beamPools.finish();
@@ -1572,6 +1601,77 @@ export class StageEngine {
   public setGlareEnabled(enabled: boolean): void {
     this.glareUserEnabled = Boolean(enabled);
     this.glareSystem?.setEnabled(this.glareUserEnabled);
+  }
+
+  /** Preload lazy Sprint 3 gobo generator module without allocating GPU textures until enabled. */
+  public async preloadGoboAtlas(): Promise<void> {
+    if (!this.goboAtlasModule) {
+      this.goboAtlasModule = await import('./goboAtlas');
+    }
+  }
+
+  /** Preload lazy 9-profile primary-source touring fixture catalog outside startup closure. */
+  public async preloadVerifiedFixtureCatalog(): Promise<readonly VerifiedFixtureProfile[]> {
+    if (!this.verifiedCatalogModule) {
+      this.verifiedCatalogModule = await import('../data/verifiedFixtureCatalog');
+    }
+    return this.verifiedCatalogModule.VERIFIED_FIXTURE_CATALOG;
+  }
+
+  public getVerifiedFixtureProfileSync(catalogId: string | undefined): VerifiedFixtureProfile | null {
+    return this.verifiedCatalogModule?.getVerifiedFixtureProfile(catalogId) ?? null;
+  }
+
+  /**
+   * Enable or disable shared air + floor gobo projections.
+   * Lazily allocates the engine-owned gobo texture singleton ONLY when enabled (0 textures when off).
+   */
+  public async setGoboProjection(enabled: boolean, slot = 1, focusLod = 0.25): Promise<void> {
+    this.goboEnabled = Boolean(enabled);
+    this.defaultGoboSlot = Number.isFinite(slot) ? Math.max(0, Math.min(15, Math.round(slot))) : 0;
+    this.defaultGoboFocusLod = Number.isFinite(focusLod) ? Math.max(0, Math.min(3.8, focusLod)) : 0.25;
+    if (this.goboEnabled) {
+      await this.preloadGoboAtlas();
+      if (this.disposed || !this.goboEnabled) return;
+      if (!this.goboTextures && this.goboAtlasModule) {
+        this.goboTextures = this.goboAtlasModule.createGoboTextures({ gl: this.renderer.getContext() });
+      }
+    } else if (this.goboTextures) {
+      this.goboTextures.dispose();
+      this.goboTextures = null;
+    }
+    this.syncBeamGoboUniforms();
+    if (this.currentRig) this.rebuildBeamPools(true);
+  }
+
+  private applyGoboDefinesToBeamMaterial(beamMat: THREE.ShaderMaterial): void {
+    const nextDefines: Record<string, string | number> = {};
+    if (this.goboEnabled && this.goboTextures) {
+      if (this.goboTextures.mode === 'array') {
+        nextDefines.USE_GOBO_ARRAY = 1;
+        beamMat.uniforms.uGoboArray = { value: this.goboTextures.texture };
+        delete beamMat.uniforms.uGoboAtlas;
+      } else {
+        nextDefines.USE_GOBO_PACKED = 1;
+        beamMat.uniforms.uGoboAtlas = { value: this.goboTextures.texture };
+        delete beamMat.uniforms.uGoboArray;
+      }
+      if (this.renderTier === 'low') nextDefines.GOBO_LOW_TIER = 1;
+      beamMat.uniforms.uGoboAverages = { value: this.goboTextures.layerAverages };
+    } else {
+      delete beamMat.uniforms.uGoboArray;
+      delete beamMat.uniforms.uGoboAtlas;
+      delete beamMat.uniforms.uGoboAverages;
+    }
+    beamMat.defines = nextDefines;
+    beamMat.needsUpdate = true;
+  }
+
+  private syncBeamGoboUniforms(): void {
+    for (const fx of this.movingFixtures) {
+      this.applyGoboDefinesToBeamMaterial(fx.beamMat);
+    }
+    this.batcher?.rebuild(this.rigGroup);
   }
 
   private buildWebXrFohFrame() {
@@ -2951,6 +3051,14 @@ export class StageEngine {
       wetDeck,
       neonFrame,
       glare: this.glareSystem.getStats(),
+      gobos: {
+        enabled: this.goboEnabled,
+        allocated: this.goboTextures !== null,
+        mode: this.goboTextures?.mode ?? null,
+        slot: this.defaultGoboSlot,
+        byteLength: this.goboTextures?.byteLength ?? 0,
+      },
+      multiCell: this.multiCellFaces.getStats(),
       tungsten: {
         heat: this.blinderTungsten.heat,
         kelvin: this.blinderTungsten.kelvin,
@@ -5782,7 +5890,19 @@ export class StageEngine {
           st.mesh.rotation.y = yaw;
           st.mesh.translateY(-drop).translateZ(0.24);
           podGroup.add(nameFixtureUnit(st.mesh, fg, patchUnit));
-          const strobe = { root: st.mesh, lensMat: st.lensMat, index: st.index, buffer, physBuffer, start, width, physicalClass };
+          const strobe: StrobeInstance = {
+            root: st.mesh,
+            lensMat: st.lensMat,
+            index: st.index,
+            catalogId: fg.catalogId,
+            localCells: st.localCells,
+            faceDepthZ: st.faceDepthZ,
+            buffer,
+            physBuffer,
+            start,
+            width,
+            physicalClass,
+          };
           this.strobes.push(strobe);
           this.trackGdtfTarget(patchUnit, fg, strobe, true);
         } else if (fg.type === 'blinder') {
@@ -6193,8 +6313,12 @@ export class StageEngine {
         uStageDeckBounds: { value: this.beamDeckBounds },
         uStageDeckY: { value: this.beamDeckY },
         uBackWallPlane: { value: this.beamBackWallPlane },
+        uGobo: { value: new THREE.Vector4(0, 0, 0, 0) },
       },
     });
+    if (this.goboEnabled && this.goboTextures) {
+      this.applyGoboDefinesToBeamMaterial(beamMat);
+    }
     beamMat.userData.instancedVariant = VOLUMETRIC_BEAM_VARIANT;
 
     const beamMesh = withExportRole(new THREE.Mesh(beamGeo, beamMat), 'preview');
@@ -6207,6 +6331,9 @@ export class StageEngine {
     }
 
     const unitId = meta?.unitId ?? `head:${index}`;
+    const cellFaceW = parts.lensShape.kind === 'rect' ? parts.lensShape.width : parts.lensShape.radius * 2;
+    const cellFaceH = parts.lensShape.kind === 'rect' ? parts.lensShape.height : parts.lensShape.radius * 2;
+    const localCells = buildLocalCellLayout(catalogId, cellFaceW, cellFaceH);
     return {
       unitId,
       groupKey: meta?.groupKey ?? unitId,
@@ -6217,6 +6344,8 @@ export class StageEngine {
       label: meta?.label ?? `${type} #${index + 1}`,
       defaultFocus: meta?.focusMarkId ? fixtureDefaultFocus(this.getFocusMarks(), meta.focusMarkId) : null,
       modelName: meta?.modelName ?? type,
+      catalogId,
+      localCells,
       type,
       opticalSetup,
       optics,
@@ -6443,7 +6572,11 @@ export class StageEngine {
       tube.position.set(lens.x, lens.y, lens.z);
       group.add(tube);
     }
-    return { mesh: group, lensMat, index };
+    const faceW = parts.spec.head.width ?? 0.42;
+    const faceH = parts.spec.head.len;
+    const faceDepthZ = parts.spec.head.dia * 0.5 + 0.015;
+    const localCells = buildLocalCellLayout(catalogId, faceW, faceH);
+    return { mesh: group, lensMat, index, localCells, faceDepthZ };
   }
 
   private createBlinderBank(catalogId?: string) {
@@ -6617,6 +6750,11 @@ export class StageEngine {
       this.scene.environment = this.environmentTarget?.texture ?? null;
       this.neonFrame?.onContextRestored();
       this.glareSystem?.onContextRestored();
+      if (this.goboEnabled && this.goboAtlasModule) {
+        this.goboTextures?.dispose();
+        this.goboTextures = this.goboAtlasModule.createGoboTextures({ gl: this.renderer.getContext() });
+        this.syncBeamGoboUniforms();
+      }
       resetTungstenFilamentState(this.blinderTungsten);
       this.crowdLighting?.onContextRestored();
       this.detailedCrowdLighting.onContextRestored();
@@ -7006,6 +7144,8 @@ export class StageEngine {
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
     if (this.isViewportInStandby()) {
       this.glareSystem.finishFrame(true);
+      this.multiCellFaces.beginFrame();
+      this.multiCellFaces.commit();
       resetTungstenFilamentState(this.blinderTungsten);
       return false;
     }
@@ -7546,6 +7686,13 @@ export class StageEngine {
       fx.beamMat.uniforms.uTime.value = t;
       fx.beamMat.uniforms.uPrism.value = previewPrismMix;
       fx.beamMat.uniforms.uEndRadiusDelta.value = frustum?.endRadiusDelta ?? 0;
+      const goboSlot = this.goboEnabled && this.goboTextures && fx.type === 'beam' && this.defaultGoboSlot > 0
+        ? this.defaultGoboSlot
+        : 0;
+      const goboRot = goboSlot > 0 ? t * 0.28 + fxSeed : 0;
+      const goboFocus = goboSlot > 0 ? this.defaultGoboFocusLod : 0;
+      const goboMix = goboSlot > 0 ? 1.0 : 0.0;
+      (fx.beamMat.uniforms.uGobo.value as THREE.Vector4).set(goboSlot, goboRot, goboFocus, goboMix);
 
       // Live Beam Zoom (narrow razor beam vs wide flood)
       fx.beamMesh.scale.set(zoomScale, 1, zoomScale);
@@ -7564,6 +7711,10 @@ export class StageEngine {
         previewPrismMix > 0.001 ? prismPhase(t, fxSeed) : 0,
         frustum,
         fx.prismTopology,
+        goboSlot,
+        goboRot,
+        goboFocus,
+        goboMix,
       );
       fx.lastPreviewIntensity = fx.root.visible ? previewFinalInt : 0;
       fx.lastPreviewR = previewTempCol.r;
@@ -8094,6 +8245,83 @@ export class StageEngine {
       }
     }
     this.glareSystem.finishFrame(blackoutActive || darkOpening || previewMaster <= 0.001 || !glareAllowed);
+    // Batched multi-cell emissive faces (JDC1 plates/tubes, X4 Bar 20, PXL Bar 16, MAC Aura XIP, Spiider, Rogue R1).
+    // Strictly gated by previewMaster and instant hard blackout; MAC Aura XB has 0 localCells (no invented pixels).
+    this.multiCellFaces.beginFrame();
+    if (!blackoutActive && !darkOpening && previewMaster > 0.001) {
+      for (let i = 0; i < this.movingFixtures.length; i++) {
+        const fx = this.movingFixtures[i];
+        if (!fx.localCells.length || !fx.root.visible || fx.lastPreviewIntensity <= 0.01) continue;
+        const he = fx.head.matrixWorld.elements;
+        const sign = fx.isFloor ? 1 : -1;
+        const rx = he[0], ry = he[1], rz = he[2];
+        const ux = he[8], uy = he[9], uz = he[10];
+        const nx = he[4] * sign, ny = he[5] * sign, nz = he[6] * sign;
+        const faceOffset = fx.lensOffsetY + 0.008;
+        const fxCx = he[12] + nx * faceOffset;
+        const fxCy = he[13] + ny * faceOffset;
+        const fxCz = he[14] + nz * faceOffset;
+        const baseGain = fx.lastPreviewIntensity * fx.optics.fluxRatio * 2.2;
+        for (let c = 0; c < fx.localCells.length; c++) {
+          const cell = fx.localCells[c];
+          const isAura = cell.group === 'aura';
+          const wave = isAura ? 0.65 + 0.35 * Math.sin(t * 2.2 + c * 0.55 + fx.index) : 0.85 + 0.15 * Math.sin(t * 3.1 + c * 0.4 + fx.index);
+          const cr = isAura ? previewAccentColor.r : fx.lastPreviewR;
+          const cg = isAura ? previewAccentColor.g : fx.lastPreviewG;
+          const cb = isAura ? previewAccentColor.b : fx.lastPreviewB;
+          this.multiCellFaces.pushCell(
+            `${fx.unitId}:${cell.cellIndex}`,
+            fxCx + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
+            fxCy + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
+            fxCz + rz * cell.localX + uz * cell.localY + nz * cell.localZ,
+            rx, ry, rz,
+            ux, uy, uz,
+            cell.halfWidth,
+            cell.halfHeight,
+            cell.roundness,
+            baseGain * wave,
+            cr, cg, cb,
+          );
+        }
+      }
+      for (let i = 0; i < this.strobes.length; i++) {
+        const st = this.strobes[i];
+        if (!st.localCells.length || !st.root.visible) continue;
+        const tubeLevel = Math.min(3.4, previewStrobeBarBright);
+        const plateLevel = tubeLevel > 0.01 ? Math.min(2.4, previewStrobeBarBright * 0.45) : 0;
+        if (plateLevel <= 0.01 && tubeLevel <= 0.01) continue;
+        const se = st.root.matrixWorld.elements;
+        const rx = se[0], ry = se[1], rz = se[2];
+        const ux = se[4], uy = se[5], uz = se[6];
+        const nx = se[8], ny = se[9], nz = se[10];
+        const cx0 = se[12] + nx * st.faceDepthZ;
+        const cy0 = se[13] + ny * st.faceDepthZ;
+        const cz0 = se[14] + nz * st.faceDepthZ;
+        for (let c = 0; c < st.localCells.length; c++) {
+          const cell = st.localCells[c];
+          const isTube = cell.group === 'strobe-tube';
+          const gain = isTube ? tubeLevel : plateLevel * (0.75 + 0.25 * Math.sin(t * 2.6 + c * 0.65));
+          if (gain <= 0.01) continue;
+          const cr = isTube ? 1.0 : previewPrimaryColor.r;
+          const cg = isTube ? 1.0 : previewPrimaryColor.g;
+          const cb = isTube ? 1.0 : previewPrimaryColor.b;
+          this.multiCellFaces.pushCell(
+            `strobe:${st.index}:${cell.cellIndex}`,
+            cx0 + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
+            cy0 + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
+            cz0 + rz * cell.localX + uz * cell.localY + nz * cell.localZ,
+            rx, ry, rz,
+            ux, uy, uz,
+            cell.halfWidth,
+            cell.halfHeight,
+            cell.roundness,
+            gain,
+            cr, cg, cb,
+          );
+        }
+      }
+    }
+    this.multiCellFaces.commit();
     const deskStrobeLight = this.previewHasStrobes && hasDeskStrobe && previewStrobeBarFlash
       ? 65 * previewMaster * Math.min(1, previewStrobeBarBright / Math.max(0.01, 3.8 * previewMaster))
       : 0;
@@ -8428,6 +8656,9 @@ export class StageEngine {
     this.batcher?.dispose();
     this.neonFrame?.dispose();
     this.glareSystem?.dispose();
+    this.multiCellFaces?.dispose();
+    this.goboTextures?.dispose();
+    this.goboTextures = null;
     this.detailedHumans?.clearVenue();
     this.crowdLighting?.dispose();
     this.detailedCrowdLighting?.dispose();

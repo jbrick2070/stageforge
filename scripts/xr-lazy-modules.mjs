@@ -11,4 +11,16 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)xrHandoffVerify-[^/]+\.js$/,
     requireDeferredSchema: true,
   }),
+  Object.freeze({
+    id: 'goboAtlas',
+    facadeSuffix: '/src/engine/goboAtlas.ts',
+    chunkPattern: /(?:^|\/)goboAtlas-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'verifiedFixtureCatalog',
+    facadeSuffix: '/src/data/verifiedFixtureCatalog.ts',
+    chunkPattern: /(?:^|\/)verifiedFixtureCatalog-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

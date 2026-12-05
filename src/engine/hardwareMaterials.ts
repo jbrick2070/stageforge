@@ -657,13 +657,24 @@ export function createHardwareMaterials(
     metalness: roughMetalMap ? 1.0 : 0.62,
   });
 
-  const hardwareGlass = new THREE.MeshStandardMaterial({
-    name: 'hardwareGlass',
-    color: 0x101824,
-    roughness: 0.12,
-    metalness: 0.18,
-    envMapIntensity: 1.4,
-  });
+  const hardwareGlass = tier === 'high'
+    ? new THREE.MeshPhysicalMaterial({
+        name: 'hardwareGlass',
+        color: 0x101824,
+        roughness: 0.12,
+        metalness: 0.18,
+        envMapIntensity: 1.4,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        transmission: 0,
+      })
+    : new THREE.MeshStandardMaterial({
+        name: 'hardwareGlass',
+        color: 0x101824,
+        roughness: 0.12,
+        metalness: 0.18,
+        envMapIntensity: 1.4,
+      });
 
   return { hardwareBody, hardwareGlass, textures };
 }

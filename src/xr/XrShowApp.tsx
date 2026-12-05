@@ -379,6 +379,9 @@ export function XrShowApp() {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
           ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
           createScene(renderer, stage, xrSession, referenceSpace) {
+            // Preload lazy optics/catalog chunks at show load (never cue time); zero GPU textures allocated while unused.
+            void engine?.preloadGoboAtlas();
+            void engine?.preloadVerifiedFixtureCatalog();
             scene = new WebXrShowScene(renderer, stage, xrSession, referenceSpace, {
               viewpoints,
               eyeMode,

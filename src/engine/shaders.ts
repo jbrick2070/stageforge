@@ -1,4 +1,5 @@
 import { PRISM_AERIAL_GLSL, PRISM_ROTATION_RATE, PRISM_MIX_REACH_START, PRISM_MIX_REACH_END } from './prismPattern';
+import { GOBO_PROJECTION_GLSL } from './goboProjection';
 import {
   LASER_CONE_SPREAD_BASE,
   LASER_CONE_SPREAD_SCALE,
@@ -70,8 +71,10 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
   attribute vec3 instColor;
   attribute vec4 instParams;
   attribute float instEndRadiusDelta;
+  attribute vec4 instGobo; // slot (0..15), rotRad, focusLod (0..3.8), mix (0..1)
   flat varying vec3 vInstColor;
   flat varying vec4 vInstParams;
+  flat varying vec4 vInstGobo;
 #else
   uniform float uEndRadiusDelta;
 #endif
@@ -80,6 +83,12 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
   varying vec3 vRadial;
   varying vec3 vAxis;
   varying vec4 vCrossAndAzimuth;
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+  flat varying vec3 vGoboBasisX;
+  flat varying vec3 vGoboBasisY;
+  varying vec3 vGoboLens;
+  varying float vGoboConeRadius;
+#endif
 
   void main() {
     vUv = uv;
@@ -87,6 +96,7 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
     mat4 m = modelMatrix * instanceMatrix;
     vInstColor = instColor;
     vInstParams = instParams;
+    vInstGobo = instGobo;
     float endRadiusDelta = instEndRadiusDelta;
 #else
     mat4 m = modelMatrix;
@@ -101,9 +111,23 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
     vec3 lens = (m * vec4(0.0, sign(position.y) * uLensOffset, 0.0, 1.0)).xyz;
     vec3 across = cross(vAxis, cameraPosition - lens);
     across /= max(length(across), 0.0001);
-    vec2 basis = vec2(dot(across, normalize(m[0].xyz)), dot(across, normalize(m[2].xyz)));
+    vec3 colX = normalize(m[0].xyz);
+    vec3 colZ = normalize(m[2].xyz);
+    vec2 basis = vec2(dot(across, colX), dot(across, colZ));
     float azimuth = dot(basis, basis) > 0.0001 ? atan(basis.y, basis.x) : 0.0;
     vCrossAndAzimuth = vec4(across, azimuth);
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+    vec3 gX = colX - vAxis * dot(colX, vAxis);
+    gX /= max(length(gX), 0.0001);
+    vec3 gY = colZ - vAxis * dot(colZ, vAxis) - gX * dot(colZ, gX);
+    float gYLen = length(gY);
+    gY = gYLen > 0.0001 ? gY / gYLen : cross(vAxis, gX);
+    vGoboBasisX = gX;
+    vGoboBasisY = gY;
+    vGoboLens = lens;
+    vec3 worldOffset = (mat3(m) * vec3(local.x, 0.0, local.z));
+    vGoboConeRadius = max(length(worldOffset), 0.005);
+#endif
     vec4 mvPosition = viewMatrix * world;
     gl_Position = projectionMatrix * mvPosition;
     #include <clipping_planes_vertex>
@@ -115,14 +139,17 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
 #ifdef INSTANCED_BEAM
   flat varying vec3 vInstColor;
   flat varying vec4 vInstParams;
+  flat varying vec4 vInstGobo;
   uniform float uHaze, uTime;
   #define uColor vInstColor
   #define uIntensity vInstParams.x
   #define uSoftness vInstParams.z
   #define uSeed vInstParams.w
+  #define uGobo vInstGobo
 #else
   uniform vec3 uColor;
   uniform float uIntensity, uHaze, uTime, uPrism, uPrismTopology, uSoftness, uSeed;
+  uniform vec4 uGobo;
 #endif
   uniform float uFloorY;
   uniform vec4 uStageDeckBounds;
@@ -133,8 +160,15 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   varying vec3 vRadial;
   varying vec3 vAxis;
   varying vec4 vCrossAndAzimuth;
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+  flat varying vec3 vGoboBasisX;
+  flat varying vec3 vGoboBasisY;
+  varying vec3 vGoboLens;
+  varying float vGoboConeRadius;
+#endif
   ${AIR_GLSL}
   ${PRISM_AERIAL_GLSL}
+  ${GOBO_PROJECTION_GLSL}
 
   float beamHgPhase(float mu) {
     const float g = 0.62;
@@ -176,6 +210,41 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
       float prismProfile = chord * mix(profile, 0.055 + 0.48 * bundle, smoothstep(${PRISM_MIX_REACH_START}, ${PRISM_MIX_REACH_END}, reach));
       profile = prismMix >= 0.999 ? prismProfile : mix(profile, prismProfile, clamp(prismMix, 0.0, 1.0));
     }
+
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+    if (uGobo.x >= 0.5 && uGobo.w > 0.001 && wash < 0.5) {
+      // Shared optical projection basis (O, D, X, Y) integrated across the beam chord
+      // using static seed + fragCoord jitter (never time) and analytic LOD (zero post-discard derivatives).
+      vec3 chordDir = cross(vCrossAndAzimuth.xyz, vAxis);
+      chordDir /= max(length(chordDir), 0.0001);
+      float coneR = max(vGoboConeRadius, 0.01);
+      float camDist = length(cameraPosition - vWorld);
+      float analyticLod = log2(max(1.0, (camDist * 0.0022) / max(coneR / 64.0, 1e-4)));
+      float jitter = goboStaticJitter(gl_FragCoord.xy, uSeed);
+      float goboAccum = 0.0;
+      #ifdef GOBO_LOW_TIER
+        const int GOBO_STEPS = 2;
+      #else
+        const int GOBO_STEPS = 4;
+      #endif
+      float invSteps = 1.0 / float(GOBO_STEPS);
+      vec3 axisCenter = vWorld - vRadial * coneR;
+      vec3 acrossVec = vCrossAndAzimuth.xyz * (across * coneR);
+      for (int s = 0; s < GOBO_STEPS; s++) {
+        float frac = ((float(s) + jitter) * invSteps) * 2.0 - 1.0;
+        vec3 sampleWorld = axisCenter + acrossVec + chordDir * (frac * chord * coneR);
+        vec3 deltaG = sampleWorld - vGoboLens;
+        float zG = dot(deltaG, vAxis);
+        vec3 radialG = deltaG - zG * vAxis;
+        vec2 qG = vec2(dot(radialG, vGoboBasisX), dot(radialG, vGoboBasisY)) / coneR;
+        vec2 rotG = goboRotateUv(qG, uGobo.y);
+        vec2 goboUv = 0.5 + 0.5 * rotG;
+        goboAccum += sampleGoboPattern(goboUv, uGobo.x, analyticLod, uGobo.z);
+      }
+      float goboFactor = goboAccum * invSteps;
+      profile *= mix(1.0, 0.14 + 0.96 * goboFactor, clamp(uGobo.w, 0.0, 1.0));
+    }
+#endif
 
     float endFade = 1.0 - smoothstep(0.62, 1.0, reach);
     float attenuation = endFade / (1.0 + reach * mix(4.2, 8.5, wash));

@@ -731,8 +731,11 @@ export function buildMovingModelParts(
     headParts.push(cylPart(r, r * 0.86, hl * 0.84, radialSegs, HardwareAtlasBand.PowderCoat, 0, 0, 0));
     // Rear cooling heat-sink cap
     headParts.push(cylPart(r * 0.84, r * 0.74, hl * 0.24, radialSegs, HardwareAtlasBand.HeatSinkFins, 0, -dir * hl * 0.42, 0));
-    // Front gel-frame / lens bezel collar
+    // Front gel-frame / lens bezel collar + recessed reflector dish on high tier
     glassParts.push(cylPart(r * 1.04, r * 1.02, hl * 0.14, radialSegs, HardwareAtlasBand.AnodizedMetal, 0, dir * hl * 0.44, 0));
+    if (tier === 'high') {
+      headParts.push(cylPart(r * 0.88, r * 0.64, hl * 0.08, 12, HardwareAtlasBand.PowderCoat, 0, dir * hl * 0.45, 0));
+    }
     lensOffsetY = hl * 0.51;
     lensShape = { kind: 'circle', radius: r * 0.82 };
   } else if (spec.head.kind === 'stub-cells') {
@@ -743,8 +746,11 @@ export function buildMovingModelParts(
     );
     // Textured multi-cell baffle face rendered with textured hardwareBody
     headParts.push(cylPart(r * 0.95, r * 0.95, 0.018, radialSegs, HardwareAtlasBand.HazardAndCells, 0, dir * hl * 0.43, 0, 0, 0, 0, 0.52, 0.98));
-    // Glossy outer optic trim ring
+    // Glossy outer optic trim ring + recessed 12-segment bezel collar on high tier
     glassParts.push(cylPart(r * 1.02, r * 1.00, 0.022, radialSegs, HardwareAtlasBand.AnodizedMetal, 0, dir * hl * 0.44, 0));
+    if (tier === 'high') {
+      headParts.push(cylPart(r * 0.94, r * 0.82, 0.018, 12, HardwareAtlasBand.PowderCoat, 0, dir * (hl * 0.42), 0));
+    }
     const lens = movingZoomLens(spec);
     lensOffsetY = lens.offsetY;
     lensShape = { kind: 'circle', radius: lens.radius };
@@ -782,6 +788,10 @@ export function buildMovingModelParts(
       headParts.push(boxPart(0.022, hl * 0.65, 0.022, HardwareAtlasBand.CastAlloy, r * 1.05, 0, r * 0.55));
     }
     glassParts.push(cylPart(r * 0.86, r * 0.86, 0.024, radialSegs, HardwareAtlasBand.AnodizedMetal, 0, dir * (hl * 0.48), 0));
+    if (tier === 'high') {
+      // Recessed 12-segment optical bezel + dark reflector dish
+      headParts.push(cylPart(r * 0.80, r * 0.58, 0.032, 12, HardwareAtlasBand.PowderCoat, 0, dir * (hl * 0.46), 0));
+    }
     lensOffsetY = hl * 0.50;
     lensShape = { kind: 'circle', radius: r * 0.76 };
   } else {
@@ -796,8 +806,11 @@ export function buildMovingModelParts(
         cylPart(backR * 0.94, backR * 0.82, hl * 0.24, radialSegs, HardwareAtlasBand.HeatSinkFins, 0, -dir * hl * 0.42, 0),
       );
     }
-    // Prominent front collimator bezel
+    // Prominent front collimator bezel + recessed 12-segment dark reflector dish on high tier
     glassParts.push(cylPart(frontR * 0.96, frontR * 0.98, 0.026, radialSegs, HardwareAtlasBand.AnodizedMetal, 0, dir * hl * 0.45, 0));
+    if (tier === 'high') {
+      headParts.push(cylPart(frontR * 0.88, frontR * 0.62, 0.032, 12, HardwareAtlasBand.PowderCoat, 0, dir * hl * 0.42, 0));
+    }
     const lens = movingZoomLens(spec);
     lensOffsetY = lens.offsetY;
     lensShape = { kind: 'circle', radius: lens.radius };

@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import type { CalibratedFrustum, fixtureOptics } from '../data/fixtureOptics';
 import type { RenderTier } from './hardwareMaterials';
 import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
+import { GOBO_PROJECTION_GLSL } from './goboProjection';
+import type { GoboTextureHandle } from './goboAtlas';
 import {
   canAdmitPrismBuffers,
   CIRCULAR_PRISM,
@@ -205,6 +207,124 @@ export const POOL_FRAGMENT_PRISM = /* glsl */ `
   }
 `;
 
+export const POOL_VERTEX_GOBO = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
+  attribute vec4 bounds;    // min XZ, max XZ on this receiver
+  attribute vec3 lens, axis, tint;
+  attribute vec4 optics;    // near radius, radial slope, throw, wash softness
+  attribute vec4 prismU;    // transverse Tx (xyz), phase (w)
+  attribute vec4 prismV;    // transverse Tz (xyz), signed prism mix (w)
+  attribute vec4 gobo;      // slot (0..15), rotRad, focusLod (0..3.8), mix (0..1)
+  uniform float surfaceY;
+  varying vec3 vWorld, vLens, vAxis, vTint;
+  varying vec4 vOptics;
+  varying vec3 vPrismU, vPrismV;
+  varying vec3 vPrismDirAndMix;
+  varying vec4 vGobo;
+  void main() {
+    vec2 horizontal = mix(bounds.xy, bounds.zw, position.xy);
+    vWorld = vec3(horizontal.x, surfaceY, horizontal.y);
+    vLens = lens;
+    vAxis = axis;
+    vOptics = optics;
+    vTint = tint;
+    vPrismU = prismU.xyz;
+    vPrismV = prismV.xyz;
+    vPrismDirAndMix = vec3(sin(prismU.w), -cos(prismU.w), prismV.w);
+    vGobo = gobo;
+    vec4 mvPosition = viewMatrix * vec4(vWorld, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
+  }
+`;
+
+export const POOL_FRAGMENT_GOBO = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
+  #if MAX_BLOCKERS > 0
+    uniform int blockerCount;
+    uniform vec4 blockerRects[MAX_BLOCKERS];
+    uniform float blockerTops[MAX_BLOCKERS];
+  #endif
+  uniform float uPrismSuppressed;
+  varying vec3 vWorld, vLens, vAxis, vTint;
+  varying vec4 vOptics;
+  varying vec3 vPrismU, vPrismV;
+  varying vec3 vPrismDirAndMix;
+  varying vec4 vGobo;
+
+  bool blocksRay(vec4 rect, float top, vec3 toLens) {
+    vec2 segment = toLens.xz * (0.5 * clamp((top - vWorld.y) / toLens.y, 0.0, 1.0));
+    vec2 center = vWorld.xz + segment - rect.xy;
+    if (any(greaterThan(abs(center), rect.zw + abs(segment)))) return false;
+    return abs(center.x * segment.y - center.y * segment.x) <= dot(rect.zw, abs(segment.yx));
+  }
+
+  ${PRISM_POOL_EVAL_GLSL}
+  ${GOBO_PROJECTION_GLSL}
+
+  void main() {
+    // Evaluate screen-space derivatives BEFORE any discard (GLSL ES 3.0 helper lanes).
+    vec3 dWx = dFdx(vWorld);
+    vec3 dWy = dFdy(vWorld);
+    #include <clipping_planes_fragment>
+
+    vec3 delta = vWorld - vLens;
+    float throwDist = dot(delta, vAxis);
+    if (throwDist <= 0.0 || throwDist >= vOptics.z) discard;
+    float radius = vOptics.x + vOptics.y * throwDist;
+    if (radius <= 0.0001) discard;
+    vec3 radial = delta - throwDist * vAxis;
+    float r = length(radial) / radius;
+    if (r >= 1.0) discard;
+    #if MAX_BLOCKERS > 0
+      for (int i = 0; i < MAX_BLOCKERS; i++) {
+        if (i >= blockerCount) break;
+        if (blocksRay(blockerRects[i], blockerTops[i], -delta)) discard;
+      }
+    #endif
+    float wash = vOptics.w;
+    float edge = 1.0 - smoothstep(mix(0.50, 0.03, wash), 1.0, r);
+    float profile = edge * mix(1.0 - 0.32 * r * r, exp2(-2.5 * r * r), wash);
+    float invR = 1.0 / radius;
+    vec2 q = vec2(dot(radial, vPrismU), dot(radial, vPrismV)) * invR;
+    float drx = vOptics.y * dot(dWx, vAxis);
+    float dry = vOptics.y * dot(dWy, vAxis);
+    vec2 jx = (vec2(dot(dWx, vPrismU), dot(dWx, vPrismV)) - q * drx) * invR;
+    vec2 jy = (vec2(dot(dWy, vPrismU), dot(dWy, vPrismV)) - q * dry) * invR;
+
+    float prismMix = abs(vPrismDirAndMix.z);
+    if (prismMix > 0.001 && uPrismSuppressed < 0.5 && wash < 0.5) {
+      float reach = clamp(throwDist / max(vOptics.z, 0.0001), 0.0, 1.0);
+      profile = evalPrismPoolProfile(profile, q, r, reach, vPrismDirAndMix.xy, jx, jy, prismMix, vPrismDirAndMix.z < 0.0);
+    }
+
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+    if (vGobo.x >= 0.5 && vGobo.w > 0.001 && wash < 0.5) {
+      // Independent pattern scale (q) vs outer support cutoff (r): reuse shared gobo rotation + LOD contract.
+      vec2 rotQ = goboRotateUv(q, vGobo.y);
+      vec2 goboUv = 0.5 + 0.5 * rotQ;
+      float footprintUv = max(length(jx), length(jy)) * 0.5;
+      float analyticLod = log2(max(1.0, footprintUv * 128.0));
+      float goboMask = sampleGoboPattern(goboUv, vGobo.x, analyticLod, vGobo.z);
+      float supportMask = 1.0 - smoothstep(0.92, 1.0, r);
+      profile *= mix(1.0, goboMask * supportMask, clamp(vGobo.w, 0.0, 1.0));
+    }
+#endif
+
+    float incidence = clamp((vLens.y - vWorld.y) / max(length(delta), 0.01), 0.0, 1.0);
+    float attenuation = 1.0 / (1.0 + 0.95 * radius * radius);
+    float reachFade = 1.0 - smoothstep(vOptics.z * 0.87, vOptics.z, throwDist);
+    float bounce = profile * incidence * attenuation * reachFade;
+    vec3 baseRgb = vTint * mix(0.85, 1.30, wash);
+    if (bounce > 1.0) {
+      gl_FragColor = vec4(baseRgb * bounce, 1.0);
+    } else {
+      gl_FragColor = vec4(baseRgb, bounce);
+    }
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
+  }
+`;
+
 export interface Platform {
   x: number;
   z: number;
@@ -216,6 +336,10 @@ export interface Platform {
 export interface BeamPoolsOptions {
   /** Enable prism floor projections (default false; zero optional allocation when off). */
   prism?: boolean;
+  /** Enable shared gobo floor projections (default false; zero optional allocation/texture when off). */
+  gobo?: boolean;
+  /** Engine-owned lazy gobo texture handle (required when `gobo` is true). */
+  goboTextures?: GoboTextureHandle | null;
   /** Active render tier for low-tier overlap hysteresis guard (default 'high'). */
   tier?: RenderTier;
   /** True when fragment derivatives (`dFdx`/`dFdy`) are available on the active GL context (default true). */
@@ -325,6 +449,7 @@ class Receiver {
     optics: THREE.InstancedBufferAttribute;
     prismU?: THREE.InstancedBufferAttribute;
     prismV?: THREE.InstancedBufferAttribute;
+    gobo?: THREE.InstancedBufferAttribute;
   };
   private prismSuppressedUniform: { value: number } | null = null;
 
@@ -337,7 +462,10 @@ class Receiver {
     readonly blockers: Platform[],
     maxBlockers: number,
     readonly prismAllocated: boolean,
+    readonly goboTextures: GoboTextureHandle | null = null,
   ) {
+    const goboAllocated = Boolean(goboTextures);
+    const needTransverse = prismAllocated || goboAllocated;
     const { x, z, width, depth, height } = platform;
     this.surfaceY = height + 0.003;
     this.bounds = new THREE.Vector4(x - width / 2, z - depth / 2, x + width / 2, z + depth / 2);
@@ -355,11 +483,15 @@ class Receiver {
       tint: attribute(3),
       optics: attribute(4),
     };
-    if (prismAllocated) {
+    if (needTransverse) {
       this.attributes.prismU = attribute(4);
       this.attributes.prismV = attribute(4);
     }
-    this.bytesPerInstance = prismAllocated ? (4 + 3 + 3 + 3 + 4 + 4 + 4) * 4 : (4 + 3 + 3 + 3 + 4) * 4;
+    if (goboAllocated) {
+      this.attributes.gobo = attribute(4);
+    }
+    const floatCount = 17 + (needTransverse ? 8 : 0) + (goboAllocated ? 4 : 0);
+    this.bytesPerInstance = floatCount * 4;
     for (const [name, value] of Object.entries(this.attributes)) {
       if (value) geo.setAttribute(name, value);
     }
@@ -376,15 +508,27 @@ class Receiver {
       blockerRects: { value: blockerRects },
       blockerTops: { value: blockerTops },
     };
-    if (prismAllocated) {
+    if (needTransverse) {
       this.prismSuppressedUniform = { value: 0 };
       uniforms.uPrismSuppressed = this.prismSuppressedUniform;
     }
+    const defines: Record<string, number | string> = { MAX_BLOCKERS: maxBlockers };
+    if (prismAllocated) defines.PRISM_POOLS = 1;
+    if (goboTextures) {
+      if (goboTextures.mode === 'array') {
+        defines.USE_GOBO_ARRAY = 1;
+        uniforms.uGoboArray = { value: goboTextures.texture };
+      } else {
+        defines.USE_GOBO_PACKED = 1;
+        uniforms.uGoboAtlas = { value: goboTextures.texture };
+      }
+      uniforms.uGoboAverages = { value: goboTextures.layerAverages };
+    }
     const mat = new THREE.ShaderMaterial({
       clipping: true,
-      vertexShader: prismAllocated ? POOL_VERTEX_PRISM : POOL_VERTEX_BASE,
-      fragmentShader: prismAllocated ? POOL_FRAGMENT_PRISM : POOL_FRAGMENT_BASE,
-      defines: prismAllocated ? { MAX_BLOCKERS: maxBlockers, PRISM_POOLS: 1 } : { MAX_BLOCKERS: maxBlockers },
+      vertexShader: goboAllocated ? POOL_VERTEX_GOBO : (prismAllocated ? POOL_VERTEX_PRISM : POOL_VERTEX_BASE),
+      fragmentShader: goboAllocated ? POOL_FRAGMENT_GOBO : (prismAllocated ? POOL_FRAGMENT_PRISM : POOL_FRAGMENT_BASE),
+      defines,
       uniforms,
       transparent: true,
       depthWrite: false,
@@ -401,6 +545,7 @@ class Receiver {
     nearRadius: number, slope: number, length: number,
     wash: boolean, color: THREE.Color, intensity: number,
     prismU?: THREE.Vector3, prismV?: THREE.Vector3, prismMix = 0, prismPhaseRad = 0, prismTopology: PrismTopology = CIRCULAR_PRISM,
+    goboSlot = 0, goboRotRad = 0, goboFocusLod = 0, goboMix = 0,
   ) {
     const i = this.count++;
     const a = this.attributes;
@@ -411,13 +556,21 @@ class Receiver {
     a.optics.setXYZW(i, nearRadius, slope, length, wash ? 1 : 0);
     if (a.prismU && a.prismV) {
       const clampedMix = Number.isFinite(prismMix) ? Math.max(0, Math.min(1, prismMix)) : 0;
-      if (clampedMix > 0.001 && !wash && prismU && prismV) {
+      const hasTransverse = !wash && prismU && prismV && (clampedMix > 0.001 || (goboSlot >= 1 && goboMix > 0.001));
+      if (hasTransverse && prismU && prismV) {
         a.prismU.setXYZW(i, prismU.x, prismU.y, prismU.z, prismPhaseRad);
-        a.prismV.setXYZW(i, prismV.x, prismV.y, prismV.z, encodePrismMix(clampedMix, prismTopology));
-        this.prismCount++;
+        a.prismV.setXYZW(i, prismV.x, prismV.y, prismV.z, clampedMix > 0.001 ? encodePrismMix(clampedMix, prismTopology) : 0);
+        if (clampedMix > 0.001) this.prismCount++;
       } else {
         a.prismU.setXYZW(i, 1, 0, 0, 0);
         a.prismV.setXYZW(i, 0, 0, 1, 0);
+      }
+    }
+    if (a.gobo) {
+      if (!wash && goboSlot >= 1 && goboMix > 0.001) {
+        a.gobo.setXYZW(i, goboSlot, goboRotRad, goboFocusLod, goboMix);
+      } else {
+        a.gobo.setXYZW(i, 0, 0, 0, 0);
       }
     }
   }
@@ -448,6 +601,7 @@ export class BeamPools {
   readonly group = new THREE.Group();
   private readonly receiverHit: ConeReceiverBounds = { left: 0, back: 0, right: 0, front: 0, start: 0, end: 0, radius: 0 };
   readonly prismRequested: boolean;
+  readonly goboAllocated: boolean;
   readonly derivativesSupported: boolean;
   readonly prismAllocated: boolean;
   readonly tier: RenderTier;
@@ -477,7 +631,14 @@ export class BeamPools {
     const receiverCount = platforms.length + 1;
     const admitted = this.prismRequested && this.derivativesSupported && canAdmitPrismBuffers(capacity, receiverCount);
     this.prismAllocated = admitted;
-    this.extraBufferBytes = admitted ? prismExtraBufferBytes(capacity, receiverCount) : 0;
+    const goboExtraBytes = options?.gobo && this.derivativesSupported && options.goboTextures
+      ? capacity * receiverCount * (admitted ? 16 : 48)
+      : 0;
+    const prismBytes = admitted ? prismExtraBufferBytes(capacity, receiverCount) : 0;
+    const goboAdmitted = Boolean(options?.gobo && this.derivativesSupported && options.goboTextures && (prismBytes + goboExtraBytes) <= 102_400);
+    const goboTex = goboAdmitted ? options!.goboTextures! : null;
+    this.goboAllocated = Boolean(goboTex);
+    this.extraBufferBytes = prismBytes + (goboAdmitted ? goboExtraBytes : 0);
     const prior = options?.restoreFrom;
     this.prismOverlapSuppressed = Boolean(admitted && prior?.prismAllocated && prior.tier === this.tier &&
       prior.capacity === capacity && prior.receivers.length === receiverCount && prior.prismOverlapSuppressed);
@@ -489,10 +650,10 @@ export class BeamPools {
         (other.height === platform.height && i < index &&
           Math.abs(other.x - platform.x) * 2 < other.width + platform.width &&
           Math.abs(other.z - platform.z) * 2 < other.depth + platform.depth));
-      return new Receiver(capacity, platform, blockers, platforms.length, admitted);
+      return new Receiver(capacity, platform, blockers, platforms.length, admitted, goboTex);
     });
     this.receivers.push(
-      new Receiver(capacity, { x: 0, z: 0, width: 140, depth: 140, height: 0 }, [...platforms], platforms.length, admitted),
+      new Receiver(capacity, { x: 0, z: 0, width: 140, depth: 140, height: 0 }, [...platforms], platforms.length, admitted, goboTex),
     );
     for (const receiver of this.receivers) this.group.add(receiver.mesh);
   }
@@ -519,6 +680,10 @@ export class BeamPools {
     prismPhaseRad = 0,
     frustum?: CalibratedFrustum,
     prismTopology: PrismTopology = CIRCULAR_PRISM,
+    goboSlot = 0,
+    goboRotRad = 0,
+    goboFocusLod = 0,
+    goboMix = 0,
   ) {
     if (!Number.isFinite(intensity) || intensity <= 0.001) return;
     const sign: 1 | -1 = isFloor ? 1 : -1;
@@ -533,12 +698,15 @@ export class BeamPools {
     const numericMix = typeof prismMix === 'boolean'
       ? (prismMix ? 1 : 0)
       : (Number.isFinite(prismMix) ? Math.max(0, Math.min(1, prismMix)) : 0);
+    const wantsGobo = this.goboAllocated && !wash && goboSlot >= 1 && goboMix > 0.001;
 
     let effectiveMix = 0;
-    if (this.prismAllocated && numericMix > 0.001 && !wash) {
+    let hasFrame = false;
+    if ((this.prismAllocated && numericMix > 0.001 && !wash) || wantsGobo) {
       const ok = extractPrismFrame(beam.matrixWorld, sign, this.direction, this.prismU, this.prismV);
       if (ok) {
-        effectiveMix = numericMix;
+        hasFrame = true;
+        if (this.prismAllocated && numericMix > 0.001 && !wash) effectiveMix = numericMix;
       } else {
         // Fallback: check whether the beam axis itself is still valid even if transverse frame was rank-deficient.
         const ax = beam.matrixWorld.elements[4] * sign;
@@ -576,11 +744,15 @@ export class BeamPools {
           back >= b.z - b.depth / 2 && front <= b.z + b.depth / 2)) continue;
       receiver.add(
         left, back, right, front, this.lens, this.direction, nearRadius, slope, throwLength, wash, color, intensity,
-        effectiveMix > 0.001 ? this.prismU : undefined,
-        effectiveMix > 0.001 ? this.prismV : undefined,
+        hasFrame ? this.prismU : undefined,
+        hasFrame ? this.prismV : undefined,
         effectiveMix,
         prismPhaseRad,
         prismTopology,
+        hasFrame && wantsGobo ? goboSlot : 0,
+        goboRotRad,
+        goboFocusLod,
+        hasFrame && wantsGobo ? goboMix : 0,
       );
     }
   }

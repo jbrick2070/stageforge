@@ -32,10 +32,36 @@ export const volumetricBeamProxy: ShaderProxy = {
   key(material, mesh) {
     const m = material as THREE.ShaderMaterial;
     const lensOffset = Number(m.uniforms.uLensOffset?.value ?? 0);
-    return `${mesh.renderOrder}|${m.transparent ? 1 : 0}|${m.blendSrc}|${m.blendDst}|${m.blendEquation}|${m.blendSrcAlpha ?? ''}|${m.blendDstAlpha ?? ''}|${m.blendEquationAlpha ?? ''}|${m.premultipliedAlpha ? 1 : 0}|${m.side}|${m.depthTest ? 1 : 0}|${m.depthFunc}|${m.colorWrite ? 1 : 0}|${m.toneMapped ? 1 : 0}|${m.fog ? 1 : 0}|${m.dithering ? 1 : 0}|${lensOffset}`;
+    const goboMode = m.defines?.USE_GOBO_ARRAY ? 2 : m.defines?.USE_GOBO_PACKED ? 1 : 0;
+    const goboLow = m.defines?.GOBO_LOW_TIER ? 1 : 0;
+    return `${mesh.renderOrder}|${m.transparent ? 1 : 0}|${m.blendSrc}|${m.blendDst}|${m.blendEquation}|${m.blendSrcAlpha ?? ''}|${m.blendDstAlpha ?? ''}|${m.blendEquationAlpha ?? ''}|${m.premultipliedAlpha ? 1 : 0}|${m.side}|${m.depthTest ? 1 : 0}|${m.depthFunc}|${m.colorWrite ? 1 : 0}|${m.toneMapped ? 1 : 0}|${m.fog ? 1 : 0}|${m.dithering ? 1 : 0}|${lensOffset}|${goboMode}|${goboLow}`;
   },
   createMaterial(source) {
     const src = source as THREE.ShaderMaterial;
+    const uniforms: Record<string, THREE.IUniform> = {
+      uLensOffset: { value: Number(src.uniforms.uLensOffset?.value ?? 0) },
+      uHaze: { value: Number(src.uniforms.uHaze?.value ?? 0.78) },
+      uTime: { value: Number(src.uniforms.uTime?.value ?? 0) },
+      uFloorY: { value: Number(src.uniforms.uFloorY?.value ?? 0) },
+      uStageDeckBounds: {
+        value: (src.uniforms.uStageDeckBounds?.value instanceof THREE.Vector4
+          ? src.uniforms.uStageDeckBounds.value.clone()
+          : new THREE.Vector4(-11, 11, -5.5, 5.5)),
+      },
+      uStageDeckY: { value: Number(src.uniforms.uStageDeckY?.value ?? -999) },
+      uBackWallPlane: {
+        value: (src.uniforms.uBackWallPlane?.value instanceof THREE.Vector4
+          ? src.uniforms.uBackWallPlane.value.clone()
+          : new THREE.Vector4(0, 0, 1, 200)),
+      },
+    };
+    if (src.defines?.USE_GOBO_ARRAY) {
+      uniforms.uGoboArray = { value: src.uniforms.uGoboArray?.value ?? null };
+      uniforms.uGoboAverages = { value: src.uniforms.uGoboAverages?.value ?? new Float32Array(16).fill(1) };
+    } else if (src.defines?.USE_GOBO_PACKED) {
+      uniforms.uGoboAtlas = { value: src.uniforms.uGoboAtlas?.value ?? null };
+      uniforms.uGoboAverages = { value: src.uniforms.uGoboAverages?.value ?? new Float32Array(16).fill(1) };
+    }
     return new THREE.ShaderMaterial({
       clipping: src.clipping,
       vertexShader: VOLUMETRIC_BEAM_VERT,
@@ -58,23 +84,7 @@ export const volumetricBeamProxy: ShaderProxy = {
       toneMapped: src.toneMapped,
       fog: src.fog,
       dithering: src.dithering,
-      uniforms: {
-        uLensOffset: { value: Number(src.uniforms.uLensOffset?.value ?? 0) },
-        uHaze: { value: Number(src.uniforms.uHaze?.value ?? 0.78) },
-        uTime: { value: Number(src.uniforms.uTime?.value ?? 0) },
-        uFloorY: { value: Number(src.uniforms.uFloorY?.value ?? 0) },
-        uStageDeckBounds: {
-          value: (src.uniforms.uStageDeckBounds?.value instanceof THREE.Vector4
-            ? src.uniforms.uStageDeckBounds.value.clone()
-            : new THREE.Vector4(-11, 11, -5.5, 5.5)),
-        },
-        uStageDeckY: { value: Number(src.uniforms.uStageDeckY?.value ?? -999) },
-        uBackWallPlane: {
-          value: (src.uniforms.uBackWallPlane?.value instanceof THREE.Vector4
-            ? src.uniforms.uBackWallPlane.value.clone()
-            : new THREE.Vector4(0, 0, 1, 200)),
-        },
-      },
+      uniforms,
     });
   },
   attributes: [
@@ -107,6 +117,27 @@ export const volumetricBeamProxy: ShaderProxy = {
         out[offset + 3] = Number(u.uSeed.value);
       },
     },
+    {
+      name: 'instGobo',
+      itemSize: 4,
+      write(material, out, offset) {
+        const g = (material as THREE.ShaderMaterial).uniforms.uGobo?.value as THREE.Vector4 | undefined;
+        if (g) {
+          out[offset] = g.x;
+          out[offset + 1] = g.y;
+          out[offset + 2] = g.z;
+          out[offset + 3] = g.w;
+        } else {
+          out[offset] = 0;
+          out[offset + 1] = 0;
+          out[offset + 2] = 0;
+          out[offset + 3] = 0;
+        }
+      },
+    },
   ],
-  sharedUniforms: ['uHaze', 'uTime', 'uFloorY', 'uStageDeckBounds', 'uStageDeckY', 'uBackWallPlane'],
+  sharedUniforms: [
+    'uHaze', 'uTime', 'uFloorY', 'uStageDeckBounds', 'uStageDeckY', 'uBackWallPlane',
+    'uGoboArray', 'uGoboAtlas', 'uGoboAverages',
+  ],
 };

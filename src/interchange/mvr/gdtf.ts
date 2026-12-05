@@ -33,7 +33,7 @@ interface Profile {
   shortName: string;
   description: string;
   moving: boolean;
-  beam: { type: 'Spot' | 'Wash'; angle: number; flux: number } | null;
+  beam: { type: 'Spot' | 'Wash'; angle: number; fieldAngle?: number; flux: number } | null;
   channels: Channel[];
 }
 
@@ -190,10 +190,15 @@ export function profileDescription(profile: Profile): string {
     features.get(group)!.add(feature);
     if (meta.activation) activations.add(meta.activation);
   }
+  const resolvedFieldAngle = profile.beam
+    ? (profile.beam.fieldAngle !== undefined && Number.isFinite(profile.beam.fieldAngle) && profile.beam.fieldAngle > profile.beam.angle
+      ? profile.beam.fieldAngle
+      : profile.beam.angle * 1.3)
+    : undefined;
   const beam = profile.beam && {
     '@_Name': 'Beam', '@_Model': 'Beam', '@_Position': offsetZ(profile.moving ? -0.15 : -0.1), '@_LampType': 'LED',
     '@_PowerConsumption': '300', '@_LuminousFlux': String(profile.beam.flux), '@_ColorTemperature': '6500',
-    '@_BeamAngle': String(profile.beam.angle), '@_FieldAngle': String(profile.beam.angle * 1.3),
+    '@_BeamAngle': String(profile.beam.angle), '@_FieldAngle': String(resolvedFieldAngle),
     '@_BeamRadius': '0.05', '@_BeamType': profile.beam.type, '@_ColorRenderingIndex': '80',
   };
   const geometry = profile.moving
@@ -332,6 +337,8 @@ export interface GdtfSummary {
   modes: GdtfModeSummary[];
   beamType?: string;
   beamAngle?: number;
+  fieldAngle?: number;
+  opticsWarnings?: string[];
   hasLaser: boolean;
   emitters?: GdtfEmitterColor[];
 }
@@ -850,7 +857,8 @@ function readGdtfArchive(bytes: Uint8Array, budget: GdtfReadBudget | undefined, 
   });
   if (budget && budget.opsRemaining !== undefined) budget.opsRemaining = Math.max(0, ops.remaining);
 
-  let beamType: string | undefined, beamAngle: number | undefined, hasLaser = false;
+  let beamType: string | undefined, beamAngle: number | undefined, fieldAngle: number | undefined, hasLaser = false;
+  const opticsWarnings: string[] = [];
   const visit = (node: XmlNode, depth = 0) => {
     if (depth > MAX_XML_DEPTH) return;
     for (const [key, value] of Object.entries(node)) {
@@ -861,6 +869,14 @@ function readGdtfArchive(bytes: Uint8Array, budget: GdtfReadBudget | undefined, 
           beamType = attr(item, 'BeamType') ?? 'Wash';
           const angle = Number(attr(item, 'BeamAngle'));
           if (Number.isFinite(angle)) beamAngle = angle;
+          const rawField = attr(item, 'FieldAngle');
+          if (rawField !== undefined) {
+            const field = Number(rawField);
+            if (Number.isFinite(field)) fieldAngle = field;
+          }
+          if (beamAngle !== undefined && fieldAngle !== undefined && fieldAngle <= beamAngle + 1e-3) {
+            opticsWarnings.push('equal-beam-and-field-angle');
+          }
         }
         if (item && typeof item === 'object') visit(item as XmlNode, depth + 1);
       }
@@ -883,6 +899,8 @@ function readGdtfArchive(bytes: Uint8Array, budget: GdtfReadBudget | undefined, 
   return {
     name: attr(fixture, 'Name') ?? 'Fixture', manufacturer: attr(fixture, 'Manufacturer') ?? '',
     modes, beamType, beamAngle, hasLaser,
+    ...(fieldAngle !== undefined ? { fieldAngle } : {}),
+    ...(opticsWarnings.length ? { opticsWarnings } : {}),
     ...(emitters.length ? { emitters } : {}),
   };
 }
