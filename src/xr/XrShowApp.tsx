@@ -26,7 +26,7 @@ import { fetchDemoTrackAudio, probeDemoTrack } from '../data/demoTrack';
 import { stageForgePwaStatus } from '../pwa/register';
 import { useLive } from '../state/liveTelemetry';
 import type { AudioMetrics, RigConfig } from '../types/show';
-import { defaultXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
+import { loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
 import { loadCustomStageForXrWalk } from './xrHandoff';
 import { prepareXrShowAudio, XrShowAudio, type PreparedTrack } from './xrShowAudio';
@@ -377,7 +377,7 @@ export function XrShowApp() {
         }
         await engine!.enterWebXrSession(session, {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
-          ...xrSessionQuality(defaultXrQualityProfile(navigator.userAgent)),
+          ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
           createScene(renderer, stage, xrSession, referenceSpace) {
             scene = new WebXrShowScene(renderer, stage, xrSession, referenceSpace, {
               viewpoints,
@@ -890,10 +890,13 @@ export function XrShowApp() {
         const customAmbience = !isSignalTower(activeRig)
           ? deriveXrCustomAmbience(activeRig, true)
           : undefined;
+        const xrAntialias = await vrReady;
+        if (abort.signal.aborted) return;
         engine = new StageEngine(canvasHost, activeRig, walk.showState,
           (dt) => audio?.getMetrics(dt) ?? SILENT, undefined, undefined, {
             stage: initialStage,
             crowd: walk.crowd,
+            xrAntialias,
             // Use the built-in crowd so every viewpoint works with the offline shell.
             renderSettings: { detailedHumans: false },
             xrShowLighting: (state, pos, signalTower) => evaluateXrLookDeck(

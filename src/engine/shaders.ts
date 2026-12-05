@@ -14,6 +14,32 @@ import { LED_ANGULAR_RESPONSE_GLSL } from './ledWallResponse';
 
 const glslFloat = (n: number) => (Number.isInteger(n) ? `${n}.0` : String(n));
 
+/**
+ * Pass-scoped direct-output tail for additive custom shaders (beams, lasers, pools, glare).
+ * - Offscreen HDR targets (EffectComposer, linear cubemap captures): `TONE_MAPPING` is undefined
+ *   and `outputColorSpace` is linear, so output stays straight linear RGB + alpha (exact HDR parity).
+ * - Direct XR / default canvas targets (`material.toneMapped === true`): folds coverage alpha into
+ *   linear RGB exactly once, applies Three.js r187 NeutralToneMapping (`toneMappingExposure`), and
+ *   transfers linear -> sRGB while leaving exact black strictly black.
+ */
+export const DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL = /* glsl */ `
+#if defined( TONE_MAPPING )
+  gl_FragColor = vec4(gl_FragColor.rgb * gl_FragColor.a, 1.0);
+#endif
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+`;
+
+/**
+ * Pass-scoped direct-output tail for opaque or standard alpha-blended custom shaders (LED walls, vapor).
+ * Leaves offscreen EffectComposer / linear capture targets linear and applies NeutralToneMapping +
+ * sRGB transfer automatically on direct WebXR / canvas targets.
+ */
+export const DIRECT_OUTPUT_SURFACE_TAIL_GLSL = /* glsl */ `
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+`;
+
 // Shared world-space haze keeps adjacent fixtures in the same moving air.
 const AIR_GLSL = /* glsl */ `
   float hashAir(vec2 p) {
@@ -142,6 +168,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     // AdditiveBlending applies source alpha: supply straight linear RGB once per face.
     gl_FragColor = vec4(uColor, clamp((body + lens) * uIntensity * nearEyeFade, 0.0, 1.0));
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 
@@ -263,6 +290,7 @@ export const LASER_SHEET_FRAG = /* glsl */ `
     float alpha = (signal + glow) * density * uIntensity * (1.0 + 0.15 * uAudioPulse) * nearEyeFade;
     #include <clipping_planes_fragment>
     gl_FragColor = vec4(laserColor(x, t), clamp(alpha, 0.0, 1.0));
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 
@@ -312,6 +340,7 @@ export const LASER_CONE_FRAG = /* glsl */ `
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     float alpha = energy * density * uIntensity * (1.0 + 0.14 * uAudioPulse) * nearEyeFade;
     gl_FragColor = vec4(laserColor(around, t), clamp(alpha, 0.0, 1.0));
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 
@@ -543,5 +572,6 @@ export const LED_WALL_FRAG = /* glsl */ `
 #endif
     #include <clipping_planes_fragment>
     gl_FragColor = vec4(outRgb, 1.0);
+    ${DIRECT_OUTPUT_SURFACE_TAIL_GLSL}
   }
 `;

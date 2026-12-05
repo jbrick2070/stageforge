@@ -1,5 +1,6 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
+import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
 import { ILDA_MAX_POINTS_PER_FRAME, normalizeIldaCoord, type IldaClip, type IldaFrameSlice } from '../data/ilda';
 import { LASER_APERTURE_Z_M, LASER_BEAM_LENGTH_M } from '../data/laserAim';
 import type { RenderTier } from './hardwareMaterials';
@@ -145,6 +146,7 @@ void main() {
   float luminance = dot(vRibbonColor, vec3(0.299, 0.587, 0.114));
   vec3 source = mix(vRibbonColor, vec3(luminance) * uTint, uMonochrome);
   gl_FragColor = vec4(source * uGain * profile * vNearFade, vNearFade);
+  ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
 }
 `;
 
@@ -220,7 +222,7 @@ export class IldaScanEnergyProjector {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      toneMapped: false,
+      toneMapped: true,
       side: THREE.DoubleSide,
     });
     this.mesh = withExportRole(new THREE.Mesh(this.geometry, this.material), 'preview');

@@ -999,6 +999,7 @@ export class StageEngine {
     private onMediaError?: (message: string) => void,
     options?: {
       renderSettings?: Partial<RenderSettings>;
+      xrAntialias?: boolean;
       fullRateStrobePreview?: boolean;
       xrShowLighting?: typeof applyDemoLighting;
       xrCustomAmbience?: {
@@ -1045,9 +1046,9 @@ export class StageEngine {
     this.renderTier = detectRenderTier();
     this.modelCache = new FixtureModelCache(this.renderTier);
 
-    // Renderer configured for HDR concert lighting; default canvas MSAA is disabled because
-    // EffectComposer renders to offscreen targets and OutputPass draws a single fullscreen quad.
-    this.contextAntialias = false;
+    // Desktop Studio keeps canvas MSAA off (EffectComposer + FXAA); XR-capable surfaces opt in
+    // before context creation so Three.js r187 projection layers get hardware MSAA.
+    this.contextAntialias = Boolean(options?.xrAntialias);
     this.renderer = new THREE.WebGLRenderer({
       antialias: this.contextAntialias,
       powerPreference: 'high-performance',
@@ -1108,8 +1109,8 @@ export class StageEngine {
       }
       this.updateTourTextTexture(this.lastTourText);
       this.deckSheen?.onContextRestored(this.mats?.stageDeck);
-      const wetDeckAfterXr = !this.webXrLease && this.renderSettings.lookWetDeck && this.renderTier === 'high';
-      this.restoreStageEnvironment(lostDuringXr ? wetDeckAfterXr : undefined);
+      const wetDeckDesired = this.renderSettings.lookWetDeck && this.renderTier === 'high';
+      this.restoreStageEnvironment(lostDuringXr ? wetDeckDesired : undefined);
       this.neonFrame?.onContextRestored();
       this.crowdLighting?.onContextRestored();
       this.detailedCrowdLighting.onContextRestored();
@@ -1535,14 +1536,12 @@ export class StageEngine {
   }
 
   private applyWebXrVisualSuppression() {
-    // Round 1 has no headset evidence for Sprint 23 optional looks or mono CPU particle sorting.
+    // Sprint 1b restores atmosphereLook (CPU-only fog tint, 0 draws) and wetDeck (0 extra GPU bytes,
+    // XR minimum roughness >= 0.12) in WebXR. NeonFrame stays gated until Sprint 2 fixes its stale
+    // XR uViewportHeight, and litPuffs stays gated until Sprint 6 completes stereo particle validation.
     this.neonFrame.setPolicy(false, true);
-    this.atmosphereLook.setPolicy({
-      requested: this.renderSettings.lookAtmosphere,
-      active: false,
-      suppressedReason: 'disabled',
-    });
-    setWetDeckMaterial(this.mats.stageDeck, false);
+    this.syncAtmospherePolicy();
+    setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
     if (this.particles.isLitPuffsEnabled()) this.particles.setLitPuffs(false);
   }
 
@@ -1659,7 +1658,6 @@ export class StageEngine {
       this.camera.up.set(0, 1, 0);
       this.camera.updateMatrixWorld(true);
       this.applyWebXrVisualSuppression();
-      if (this.wetDeckEnvironmentStats.composition === 'wet-neutral') this.restoreStageEnvironment(false);
 
       this.renderer.xr.enabled = true;
       this.renderer.xr.setReferenceSpaceType(config.referenceSpaceType);

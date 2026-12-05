@@ -150,8 +150,8 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(firstSession.fake.foveation).toBe(0.25);
   expect(firstSession.graphics.fullRateStrobePreview).toBe(false);
   expect(firstSession.graphics.neonFrame.active).toBe(false);
-  expect(firstSession.graphics.atmosphere.active).toBe(false);
-  expect(firstSession.graphics.wetDeck.active).toBe(false);
+  expect(firstSession.graphics.atmosphere.active).toBe(true);
+  expect(firstSession.graphics.wetDeck.active).toBe(true);
 
   const visibleFrames = await page.evaluate(() => {
     const frames = window.stageforgeProbe.webXr().frames;

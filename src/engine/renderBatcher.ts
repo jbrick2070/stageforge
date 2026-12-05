@@ -1,5 +1,6 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * Draws repeated opaque parts (moving-head yokes and housings, truss clamps, chain hoists, subwoofers,
@@ -95,11 +96,26 @@ interface Batch {
   localSphere: THREE.Sphere;
 }
 
+interface VenueMergeBatch {
+  mesh: THREE.Mesh;
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  sources: THREE.Mesh[];
+  venueGroup: THREE.Object3D;
+  released: boolean;
+}
+
 export interface BatcherStats {
   batches: number;
   instances: number;
   released: number;
   proxied: number;
+}
+
+export interface VenueMergeStats {
+  batches: number;
+  sources: number;
+  drawsSaved: number;
 }
 
 const isLamp = (material: THREE.Material): material is THREE.MeshBasicMaterial => material.type === 'MeshBasicMaterial';
@@ -228,6 +244,7 @@ export class RenderBatcher {
   /** Batches live here, outside the rig, so exports and framing never see them. */
   readonly group = new THREE.Group();
   private batches: Batch[] = [];
+  private venueMerges: VenueMergeBatch[] = [];
   private proxies: ShaderProxy[] = [];
   private root: THREE.Object3D | null = null;
   private enabled = true;
@@ -454,6 +471,87 @@ export class RenderBatcher {
       });
       this.group.add(mesh);
     }
+
+    // Second pass: merge remaining un-instanced static opaque meshes inside the non-animated 'Venue'
+    // group into render-only proxy meshes by shared material + vertex attribute layout. Originals stay
+    // intact in the scene graph for GLB exports, framing, and unbatched parity (`setMode(false)`).
+    const venueGroup = root.getObjectByName('Venue');
+    if (venueGroup) {
+      const venueBuckets = new Map<string, { material: THREE.Material; sources: THREE.Mesh[]; hasIndexed: boolean; hasNonIndexed: boolean }>();
+      venueGroup.traverse((node) => {
+        if (!isBatchable(node)) return;
+        const mesh = node as THREE.Mesh;
+        if (mesh.layers.mask !== DEFAULT_LAYER_MASK) return;
+        if (mesh.matrixWorld.determinant() <= 0) return;
+        const mat = mesh.material as THREE.Material;
+        if (!LIT_MATERIALS.has(mat.type)) return;
+        const geo = mesh.geometry;
+        const pos = geo.getAttribute('position');
+        const norm = geo.getAttribute('normal');
+        if (!pos || !norm) return;
+        const attrNames = Object.keys(geo.attributes).sort();
+        let interleaved = false;
+        let layoutKey = `${mat.uuid}|`;
+        for (const name of attrNames) {
+          const a = geo.attributes[name] as Attribute;
+          if ((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) {
+            interleaved = true;
+            break;
+          }
+          const ba = a as THREE.BufferAttribute;
+          layoutKey += `${name}:${ba.itemSize}:${ba.normalized}:${ba.array.constructor.name},`;
+        }
+        if (interleaved) return;
+        let bucket = venueBuckets.get(layoutKey);
+        if (!bucket) {
+          bucket = { material: mat, sources: [], hasIndexed: false, hasNonIndexed: false };
+          venueBuckets.set(layoutKey, bucket);
+        }
+        bucket.sources.push(mesh);
+        if (geo.index) bucket.hasIndexed = true;
+        else bucket.hasNonIndexed = true;
+      });
+
+      for (const bucket of venueBuckets.values()) {
+        if (bucket.sources.length < 2) continue;
+        const forceNonIndexed = bucket.hasIndexed && bucket.hasNonIndexed;
+        const baked: THREE.BufferGeometry[] = [];
+        try {
+          for (const source of bucket.sources) {
+            let clone = source.geometry.clone();
+            if (forceNonIndexed && clone.index) {
+              const expanded = clone.toNonIndexed();
+              clone.dispose();
+              clone = expanded;
+            }
+            clone.clearGroups();
+            clone.applyMatrix4(source.matrixWorld);
+            baked.push(clone);
+          }
+          const merged = mergeGeometries(baked, false);
+          if (!merged) continue;
+          merged.computeBoundingSphere();
+          const mergedMesh = withExportRole(new THREE.Mesh(merged, bucket.material), 'preview');
+          mergedMesh.name = `Batch: Venue ${bucket.material.name || bucket.material.type}`;
+          mergedMesh.renderOrder = 0;
+          mergedMesh.userData.renderBatch = true;
+          mergedMesh.matrixAutoUpdate = false;
+          for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
+          this.venueMerges.push({
+            mesh: mergedMesh,
+            geometry: merged,
+            material: bucket.material,
+            sources: bucket.sources,
+            venueGroup,
+            released: false,
+          });
+          this.group.add(mergedMesh);
+        } finally {
+          for (const g of baked) g.dispose();
+        }
+      }
+    }
+
     this.sync();
   }
 
@@ -588,6 +686,38 @@ export class RenderBatcher {
         }
       }
     }
+
+    // Keep merged static Venue proxies in sync with ortho venue hiding and source material/layer changes.
+    for (const merge of this.venueMerges) {
+      if (merge.released) {
+        merge.mesh.visible = false;
+        continue;
+      }
+      let venueShown = merge.material.visible;
+      let ancestor: THREE.Object3D | null = merge.venueGroup;
+      while (venueShown && ancestor && ancestor !== root) {
+        if (!ancestor.visible) venueShown = false;
+        ancestor = ancestor.parent;
+      }
+      if (ancestor !== root) venueShown = false;
+      let invalidated = false;
+      for (let i = 0; i < merge.sources.length; i++) {
+        const s = merge.sources[i];
+        if (s.layers.mask !== HIDDEN_MASK || s.material !== merge.material || !s.visible) {
+          invalidated = true;
+          break;
+        }
+      }
+      if (invalidated) {
+        merge.released = true;
+        merge.mesh.visible = false;
+        for (const s of merge.sources) {
+          if (s.layers.mask === HIDDEN_MASK) s.layers.set(0);
+        }
+      } else {
+        merge.mesh.visible = venueShown;
+      }
+    }
   }
 
   /** Return every original to normal rendering and free instance buffers, proxy geometries and material copies. */
@@ -606,6 +736,16 @@ export class RenderBatcher {
       }
     }
     this.batches = [];
+    for (const merge of this.venueMerges) {
+      if (!merge.released) {
+        for (const source of merge.sources) {
+          if (source.layers.mask === HIDDEN_MASK) source.layers.set(0);
+        }
+      }
+      merge.mesh.removeFromParent();
+      merge.geometry.dispose();
+    }
+    this.venueMerges = [];
   }
 
   /** Turn batching off (originals render one by one) or back on for the last root. */
@@ -622,6 +762,18 @@ export class RenderBatcher {
       if (batch.proxyState) proxied += batch.sources.length - batchReleased;
     }
     return { batches: this.batches.length, instances, released, proxied };
+  }
+
+  venueMergeStats(): VenueMergeStats {
+    let batches = 0;
+    let sources = 0;
+    for (const merge of this.venueMerges) {
+      if (!merge.released) {
+        batches += 1;
+        sources += merge.sources.length;
+      }
+    }
+    return { batches, sources, drawsSaved: Math.max(0, sources - batches) };
   }
 
   dispose() {

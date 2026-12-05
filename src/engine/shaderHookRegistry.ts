@@ -1,0 +1,181 @@
+import * as THREE from 'three';
+
+export interface ShaderHookDescriptor {
+  /** Stable unique identifier for this shader patch (used for dedupe & removal). */
+  readonly id: string;
+  /**
+   * Deterministic program cache-key fragment appended to the material's base cache key.
+   * Must encode compile-time code/version variants only (never per-frame runtime values).
+   */
+  readonly cacheKey: string;
+  /** Ascending application order: e.g. 10 roughness/surface, 20 LED spill, 30 haze, 40 crowd. */
+  readonly order: number;
+  /** Mutates the Three.js shader source and/or binds uniforms on compile. */
+  readonly patch: (
+    shader: THREE.WebGLProgramParametersWithUniforms,
+    renderer: THREE.WebGLRenderer,
+  ) => void;
+}
+
+interface MaterialHookRecord {
+  readonly baseBeforeCompile: THREE.Material['onBeforeCompile'];
+  readonly baseCacheKey: THREE.Material['customProgramCacheKey'];
+  readonly hooks: ShaderHookDescriptor[];
+}
+
+const materialRecords = new WeakMap<THREE.Material, MaterialHookRecord>();
+
+/**
+ * Memoize compiled `onBeforeCompile` wrappers by `(baseBeforeCompile, composedHookKey)` so
+ * sibling materials sharing the exact same hook stack keep function-reference identity
+ * (required by `RenderBatcher`'s `LAMP_KEYS` comparison on `onBeforeCompile`).
+ */
+const wrapperCache = new WeakMap<
+  THREE.Material['onBeforeCompile'],
+  Map<string, THREE.Material['onBeforeCompile']>
+>();
+
+function getComposedBeforeCompile(
+  baseBeforeCompile: THREE.Material['onBeforeCompile'],
+  orderedHooks: readonly ShaderHookDescriptor[],
+): THREE.Material['onBeforeCompile'] {
+  const key = orderedHooks.map((h) => `${h.order}:${h.id}:${h.cacheKey}`).join('\0');
+  let byKey = wrapperCache.get(baseBeforeCompile);
+  if (!byKey) {
+    byKey = new Map();
+    wrapperCache.set(baseBeforeCompile, byKey);
+  }
+  const existing = byKey.get(key);
+  if (existing) return existing;
+
+  const snapshot = orderedHooks.slice();
+  const composed: THREE.Material['onBeforeCompile'] = function composedBeforeCompile(
+    this: THREE.Material,
+    shader,
+    renderer,
+  ) {
+    baseBeforeCompile.call(this, shader, renderer);
+    for (let i = 0; i < snapshot.length; i++) {
+      snapshot[i].patch(shader, renderer);
+    }
+  };
+  byKey.set(key, composed);
+  return composed;
+}
+
+function syncMaterialHooks(material: THREE.Material, record: MaterialHookRecord): void {
+  if (record.hooks.length === 0) {
+    material.onBeforeCompile = record.baseBeforeCompile;
+    material.customProgramCacheKey = record.baseCacheKey;
+    materialRecords.delete(material);
+    material.needsUpdate = true;
+    return;
+  }
+
+  record.hooks.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const cacheSuffix = record.hooks.map((h) => h.cacheKey).join('');
+  material.onBeforeCompile = getComposedBeforeCompile(record.baseBeforeCompile, record.hooks);
+  material.customProgramCacheKey = function composedCacheKey(this: THREE.Material) {
+    return `${record.baseCacheKey.call(this)}${cacheSuffix}`;
+  };
+  material.needsUpdate = true;
+}
+
+/**
+ * Register or update a composable shader hook on `material` without touching `material.userData`.
+ * Returns `true` if the hook stack changed and triggered `needsUpdate`.
+ */
+export function registerShaderHook(material: THREE.Material, hook: ShaderHookDescriptor): boolean {
+  let record = materialRecords.get(material);
+  if (!record) {
+    record = {
+      baseBeforeCompile: material.onBeforeCompile,
+      baseCacheKey: material.customProgramCacheKey,
+      hooks: [],
+    };
+    materialRecords.set(material, record);
+  }
+  const idx = record.hooks.findIndex((h) => h.id === hook.id);
+  if (idx >= 0) {
+    const prev = record.hooks[idx];
+    if (prev === hook || (prev.cacheKey === hook.cacheKey && prev.order === hook.order && prev.patch === hook.patch)) {
+      return false;
+    }
+    record.hooks[idx] = hook;
+  } else {
+    record.hooks.push(hook);
+  }
+  syncMaterialHooks(material, record);
+  return true;
+}
+
+/**
+ * Remove a registered shader hook by `hookId`. Restores the exact original `onBeforeCompile`
+ * and `customProgramCacheKey` references when the last registered hook is removed.
+ */
+export function unregisterShaderHook(material: THREE.Material, hookId: string): boolean {
+  const record = materialRecords.get(material);
+  if (!record) return false;
+  const idx = record.hooks.findIndex((h) => h.id === hookId);
+  if (idx < 0) return false;
+  record.hooks.splice(idx, 1);
+  syncMaterialHooks(material, record);
+  return true;
+}
+
+export function hasShaderHook(material: THREE.Material, hookId: string): boolean {
+  const record = materialRecords.get(material);
+  return record ? record.hooks.some((h) => h.id === hookId) : false;
+}
+
+export function listShaderHooks(material: THREE.Material): readonly string[] {
+  const record = materialRecords.get(material);
+  return record ? record.hooks.map((h) => h.id) : [];
+}
+
+/**
+ * Clone a Three.js material while re-applying any hooks registered in the `ShaderHookRegistry`
+ * (`THREE.Material.prototype.clone()` drops `onBeforeCompile` / `customProgramCacheKey`).
+ */
+export function cloneMaterialWithHooks<T extends THREE.Material>(material: T): T {
+  const cloned = material.clone() as T;
+  const record = materialRecords.get(material);
+  if (record && record.hooks.length > 0) {
+    for (const hook of record.hooks) {
+      registerShaderHook(cloned, hook);
+    }
+  }
+  return cloned;
+}
+
+/**
+ * Replace an exact shader anchor once, verifying anchor cardinality === 1.
+ * Prevents silent double-injection or silent no-ops when Three.js shader chunks evolve.
+ */
+export function replaceAnchorOnce(
+  source: string,
+  anchor: string,
+  replacement: string,
+  hookId: string,
+  strict = false,
+): { source: string; applied: boolean; count: number } {
+  if (!anchor) {
+    if (strict) throw new Error(`[ShaderHookRegistry:${hookId}] Anchor must be non-empty.`);
+    return { source, applied: false, count: 0 };
+  }
+  let count = 0;
+  let idx = source.indexOf(anchor);
+  let firstIdx = -1;
+  while (idx !== -1) {
+    if (firstIdx < 0) firstIdx = idx;
+    count += 1;
+    idx = source.indexOf(anchor, idx + anchor.length);
+  }
+  if (count !== 1) {
+    const msg = `[ShaderHookRegistry:${hookId}] Expected anchor "${anchor}" exactly once, found ${count}.`;
+    if (strict) throw new Error(msg);
+    return { source, applied: false, count };
+  }
+  const next = source.slice(0, firstIdx) + replacement + source.slice(firstIdx + anchor.length);
+  return { source: next, applied: true, count: 1 };
+}

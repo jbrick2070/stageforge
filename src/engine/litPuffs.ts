@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CalibratedFrustum } from '../data/fixtureOptics';
 import type { RenderTier } from './hardwareMaterials';
+import { DIRECT_OUTPUT_SURFACE_TAIL_GLSL } from './shaders';
 
 /**
  * Locally beam-lit smoke & CO2 puffs (Sprint 20).
@@ -100,6 +101,7 @@ export const VAPOR_FRAG_BASE = /* glsl */ `
     float alpha = density * cloud.a;
     if (alpha < 0.001) discard;
     gl_FragColor = vec4(tint * cloud.r, alpha);
+    ${DIRECT_OUTPUT_SURFACE_TAIL_GLSL}
   }
 `;
 

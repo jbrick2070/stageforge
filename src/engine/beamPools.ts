@@ -3,6 +3,7 @@ import * as THREE from 'three';
 
 import type { CalibratedFrustum, fixtureOptics } from '../data/fixtureOptics';
 import type { RenderTier } from './hardwareMaterials';
+import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
 import {
   canAdmitPrismBuffers,
   CIRCULAR_PRISM,
@@ -85,6 +86,7 @@ export const POOL_FRAGMENT_BASE = /* glsl */ `
     float reachFade = 1.0 - smoothstep(vOptics.z * 0.87, vOptics.z, throwDist);
     float bounce = profile * incidence * attenuation * reachFade;
     gl_FragColor = vec4(vTint * mix(0.85, 1.30, wash), bounce);
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 
@@ -199,6 +201,7 @@ export const POOL_FRAGMENT_PRISM = /* glsl */ `
     } else {
       gl_FragColor = vec4(baseRgb, bounce);
     }
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 

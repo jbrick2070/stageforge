@@ -1,5 +1,12 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
+import {
+  hasShaderHook,
+  registerShaderHook,
+  replaceAnchorOnce,
+  unregisterShaderHook,
+  type ShaderHookDescriptor,
+} from './shaderHookRegistry';
 
 export type StageEnvironmentComposition = 'legacy' | 'wet-neutral';
 
@@ -112,11 +119,33 @@ export function buildStageEnvironment(
   }
 }
 
+const WET_DECK_HOOK_ID = 'wet-deck';
 const WET_DECK_CACHE_KEY = '|stageforge-wet-deck-v1';
-const wetDeckMaterialState = new WeakMap<THREE.MeshStandardMaterial, {
-  baseBeforeCompile: THREE.MeshStandardMaterial['onBeforeCompile'];
-  baseCacheKey: THREE.MeshStandardMaterial['customProgramCacheKey'];
-}>();
+
+const WET_DECK_SHADER_HOOK: ShaderHookDescriptor = {
+  id: WET_DECK_HOOK_ID,
+  cacheKey: WET_DECK_CACHE_KEY,
+  order: 10,
+  patch(shader) {
+    const marker = '#include <roughnessmap_fragment>';
+    const patched = replaceAnchorOnce(
+      shader.fragmentShader,
+      marker,
+      `${marker}
+#if defined( USE_MAP ) && !defined( USE_ROUGHNESSMAP )
+  // Reuse the existing seeded Marley sample: darker seams stay rough while brighter
+  // scuffs break the neutral grazing strips without another texture allocation or lookup.
+  roughnessFactor = 0.69 - sampledDiffuseColor.g * 3.5;
+  #if defined( TONE_MAPPING )
+    // Direct XR output guard: avoid subpixel specular shimmer on stereo headsets.
+    roughnessFactor = max(0.12, roughnessFactor);
+  #endif
+#endif`,
+      WET_DECK_HOOK_ID,
+    );
+    if (patched.applied) shader.fragmentShader = patched.source;
+  },
+};
 
 /**
  * Add spatial roughness breakup without allocating another texture. The seeded Marley albedo
@@ -124,31 +153,8 @@ const wetDeckMaterialState = new WeakMap<THREE.MeshStandardMaterial, {
  * conservative roughness response. Sprint 18's explicit roughness map remains authoritative.
  */
 export function setWetDeckMaterial(material: THREE.MeshStandardMaterial, enabled: boolean): void {
-  const active = wetDeckMaterialState.has(material);
+  const active = hasShaderHook(material, WET_DECK_HOOK_ID);
   if (active === enabled) return;
-  if (enabled) {
-    const baseBeforeCompile = material.onBeforeCompile;
-    const baseCacheKey = material.customProgramCacheKey;
-    wetDeckMaterialState.set(material, { baseBeforeCompile, baseCacheKey });
-    material.onBeforeCompile = (shader, renderer) => {
-      baseBeforeCompile.call(material, shader, renderer);
-      const marker = '#include <roughnessmap_fragment>';
-      if (!shader.fragmentShader.includes(marker)) return;
-      shader.fragmentShader = shader.fragmentShader.replace(marker, `${marker}
-#if defined( USE_MAP ) && !defined( USE_ROUGHNESSMAP )
-  // Reuse the existing seeded Marley sample: darker seams stay rough while brighter
-  // scuffs break the neutral grazing strips without another texture allocation or lookup.
-  roughnessFactor = 0.69 - sampledDiffuseColor.g * 3.5;
-#endif`);
-    };
-    material.customProgramCacheKey = () => `${baseCacheKey.call(material)}${WET_DECK_CACHE_KEY}`;
-  } else {
-    const state = wetDeckMaterialState.get(material);
-    if (state) {
-      material.onBeforeCompile = state.baseBeforeCompile;
-      material.customProgramCacheKey = state.baseCacheKey;
-      wetDeckMaterialState.delete(material);
-    }
-  }
-  material.needsUpdate = true;
+  if (enabled) registerShaderHook(material, WET_DECK_SHADER_HOOK);
+  else unregisterShaderHook(material, WET_DECK_HOOK_ID);
 }
