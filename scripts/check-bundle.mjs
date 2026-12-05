@@ -2,8 +2,35 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const DIST_DIR = resolve(process.argv[2] ?? 'dist');
+let distArg = 'dist';
+let expectBase = null;
+for (let i = 2; i < process.argv.length; i += 1) {
+  const arg = process.argv[i];
+  if (arg === '--expect-base') {
+    const next = process.argv[i + 1];
+    if (!next || next.startsWith('--')) {
+      console.error('Missing value for --expect-base.');
+      process.exit(1);
+    }
+    expectBase = next;
+    i += 1;
+  } else if (arg.startsWith('--expect-base=')) {
+    expectBase = arg.slice('--expect-base='.length);
+    if (!expectBase) {
+      console.error('Missing value for --expect-base.');
+      process.exit(1);
+    }
+  } else if (arg.startsWith('--')) {
+    console.error(`Unknown option: ${arg}`);
+    process.exit(1);
+  } else {
+    distArg = arg;
+  }
+}
+
+const DIST_DIR = resolve(distArg);
 const XR_HTML_PATH = join(DIST_DIR, 'xr-show.html');
+const INDEX_HTML_PATH = join(DIST_DIR, 'index.html');
 
 // Pre-split baseline (commit eda81aa): 2,441,403 B raw / 589,853 B gzip across 28 chunks
 // (contained all 21 show schemas in a 1,226,292 B shared chunk).
@@ -52,6 +79,61 @@ function extractStaticJsImports(code) {
     imports.push(match[1]);
   }
   return imports;
+}
+
+function extractAllHtmlAssetRefs(html) {
+  const refs = [];
+  const tagRe = /<(?:script|link)\b[^>]*>/gi;
+  let match;
+  while ((match = tagRe.exec(html)) !== null) {
+    const tag = match[0];
+    if (/^<script\b/i.test(tag)) {
+      const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+      if (src) refs.push({ kind: 'script', ref: src });
+    } else if (/^<link\b/i.test(tag)) {
+      const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+      if (href) refs.push({ kind: 'link', ref: href });
+    }
+  }
+  return refs;
+}
+
+function normalizeExpectedBase(raw) {
+  let normalized = raw.trim();
+  if (normalized === './' || normalized === '.') return './';
+  if (!normalized.startsWith('/')) normalized = `/${normalized}`;
+  if (!normalized.endsWith('/')) normalized = `${normalized}/`;
+  return normalized;
+}
+
+function checkHtmlBasePaths(fileName, htmlPath, expectedBase, violations) {
+  if (!existsSync(htmlPath)) {
+    violations.push(`Missing built HTML shell for base-path check: ${fileName}`);
+    return;
+  }
+  const html = readFileSync(htmlPath, 'utf8');
+  const entries = extractAllHtmlAssetRefs(html);
+  let scriptCount = 0;
+  let linkCount = 0;
+  for (const { kind, ref } of entries) {
+    if (/^(?:https?:|data:|mailto:|javascript:|#)/i.test(ref)) continue;
+    if (kind === 'script') scriptCount += 1;
+    if (kind === 'link') linkCount += 1;
+    if (ref.startsWith('//') || !ref.startsWith(expectedBase)) {
+      violations.push(
+        `${fileName} asset "${ref}" does not start with expected base "${expectedBase}".`,
+      );
+      continue;
+    }
+    const rel = ref.slice(expectedBase.length).split('?')[0].split('#')[0];
+    if (!rel) continue;
+    const abs = join(DIST_DIR, rel);
+    if (!existsSync(abs)) {
+      violations.push(`${fileName} references missing dist asset "${rel}" (from "${ref}").`);
+    }
+  }
+  if (scriptCount === 0) violations.push(`${fileName} contains no local <script src> tags.`);
+  if (linkCount === 0) violations.push(`${fileName} contains no local <link href> tags.`);
 }
 
 if (!existsSync(XR_HTML_PATH)) {
@@ -166,6 +248,15 @@ if (totalRaw > XR_STARTUP_MAX_RAW_BYTES) {
   violations.push(
     `XR static startup raw size ${totalRaw.toLocaleString('en-US')} B exceeds budget ${XR_STARTUP_MAX_RAW_BYTES.toLocaleString('en-US')} B.`,
   );
+}
+
+if (expectBase !== null) {
+  const normalizedBase = normalizeExpectedBase(expectBase);
+  checkHtmlBasePaths('index.html', INDEX_HTML_PATH, normalizedBase, violations);
+  checkHtmlBasePaths('xr-show.html', XR_HTML_PATH, normalizedBase, violations);
+  if (violations.length === 0) {
+    console.log(`HTML base-path guard (${normalizedBase}): PASS`);
+  }
 }
 
 if (violations.length > 0) {
