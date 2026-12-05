@@ -1,6 +1,5 @@
 import {
   deleteXrHandoff,
-  getCachedAsset,
   getXrHandoff,
   pruneXrHandoffs,
   putCachedAsset,
@@ -8,9 +7,8 @@ import {
   type XrHandoffRecord,
 } from '../data/assetCache';
 import { isBundleDigest, sha256 } from '../data/bundleAssets';
-import { clampXrShowState } from '../data/demoLooks';
 import { INITIAL_SHOW_STATE, SHOW_CUES } from '../data/presets';
-import { parseShowFile, type NativeStage, type StageForgeShowFile } from '../data/showFile';
+import type { NativeStage, StageForgeShowFile } from '../data/showFile';
 import { SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import type { CrowdLayout } from '../data/crowdPlacement';
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
@@ -18,6 +16,7 @@ import type { RigConfig, ShowCue, ShowState } from '../types/show';
 export const XR_WALK_PARAM = 'walk';
 export const MAX_XR_HANDOFF_SHOW_BYTES = 4 * 1024 * 1024;
 export const XR_HANDOFF_TTL_MS = 24 * 60 * 60 * 1000;
+export const XR_HANDOFF_MAX_FUTURE_SKEW_MS = 60 * 1000;
 const WALK_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
 
 export interface ResolvedXrWalk {
@@ -43,6 +42,10 @@ export interface SaveXrWalkResult {
   id?: string;
   reason?: string;
 }
+
+export type XrHandoffEnvelopeResult =
+  | { ok: true; assetDigests: string[] }
+  | { ok: false; expired?: boolean; reason: string };
 
 function generateWalkId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -120,18 +123,26 @@ export async function saveCustomStageForXrWalk({
 }
 
 /**
- * Validate a raw `XrHandoffRecord` purely (verifying TTL, size, required SHA-256 digest,
- * `parseShowFile`, and asset digest syntax) — exported for direct unit testing.
+ * Lightweight pre-parser envelope validation (no `showFile` or schema imports).
+ * Rejects missing payloads, expired or future-dated records, oversized payloads,
+ * missing/mismatched SHA-256 digests, and invalid asset digest strings BEFORE
+ * dynamically loading `xrHandoffVerify.ts` / `showFile.ts`.
  */
-export async function verifyXrHandoffRecord(
+export async function verifyXrHandoffEnvelope(
   record: XrHandoffRecord,
   nowMs = Date.now(),
-): Promise<{ ok: true; parsed: ReturnType<typeof parseShowFile>; assetDigests: string[] } | { ok: false; expired?: boolean; reason: string }> {
+): Promise<XrHandoffEnvelopeResult> {
   if (!record || typeof record.showJson !== 'string' || !record.showJson.length) {
     return { ok: false, reason: 'Missing show payload.' };
   }
-  if (typeof record.createdAt !== 'number' || !Number.isFinite(record.createdAt) || nowMs - record.createdAt > XR_HANDOFF_TTL_MS) {
+  if (typeof record.createdAt !== 'number' || !Number.isFinite(record.createdAt)) {
+    return { ok: false, expired: true, reason: 'VR handoff timestamp is invalid.' };
+  }
+  if (nowMs - record.createdAt > XR_HANDOFF_TTL_MS) {
     return { ok: false, expired: true, reason: 'VR handoff record has expired.' };
+  }
+  if (record.createdAt > nowMs + XR_HANDOFF_MAX_FUTURE_SKEW_MS) {
+    return { ok: false, reason: 'VR handoff timestamp is in the future.' };
   }
   const jsonBytes = new TextEncoder().encode(record.showJson);
   if (jsonBytes.byteLength > MAX_XR_HANDOFF_SHOW_BYTES) {
@@ -152,17 +163,14 @@ export async function verifyXrHandoffRecord(
     }
     assetDigests.push(d);
   }
-  try {
-    const parsed = parseShowFile(record.showJson);
-    return { ok: true, parsed, assetDigests };
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : 'Invalid show file.' };
-  }
+  return { ok: true, assetDigests };
 }
 
 /**
  * Resolve `?walk=<id>` from the XR show URL.
  * Always falls back cleanly to Signal Tower with a clear user notice on missing/invalid/corrupt handoff records.
+ * Keeps `showFile` and all 21 JSON schemas off the default Signal Tower startup path by dynamically
+ * importing `./xrHandoffVerify` only after the handoff envelope passes verification.
  */
 export async function loadCustomStageForXrWalk(search: string): Promise<ResolvedXrWalk> {
   const params = new URLSearchParams(search);
@@ -177,56 +185,20 @@ export async function loadCustomStageForXrWalk(search: string): Promise<Resolved
     return defaultSignalTowerWalk('That custom stage walkthrough was not found or expired. Loaded Signal Tower instead.');
   }
 
-  const verified = await verifyXrHandoffRecord(record);
-  if (!verified.ok) {
+  const envelope = await verifyXrHandoffEnvelope(record);
+  if (!envelope.ok) {
     void deleteXrHandoff(walkId);
     return defaultSignalTowerWalk(
-      verified.expired
+      envelope.expired
         ? 'That custom stage walkthrough was not found or expired. Loaded Signal Tower instead.'
         : 'The custom stage walkthrough could not be verified. Loaded Signal Tower instead.',
     );
   }
 
-  const { parsed, assetDigests } = verified;
-  const cachedModels = new Map<string, Uint8Array>();
-  const modelDigests = new Set<string>([
-    ...assetDigests,
-    ...(parsed.stage?.layout?.models ?? []).map(m => m.assetSha256),
-  ]);
-  let missingModelCount = 0;
-  for (const digest of modelDigests) {
-    if (!isBundleDigest(digest)) continue;
-    const cached = await getCachedAsset(digest);
-    if (cached) {
-      cachedModels.set(digest, cached.bytes);
-    } else if ((parsed.stage?.layout?.models ?? []).some(m => m.assetSha256 === digest)) {
-      missingModelCount++;
-    }
+  try {
+    const { resolveVerifiedCustomWalk } = await import('./xrHandoffVerify');
+    return await resolveVerifiedCustomWalk(walkId, record, envelope.assetDigests);
+  } catch {
+    return defaultSignalTowerWalk('The custom stage walkthrough could not be verified. Loaded Signal Tower instead.');
   }
-
-  const safeShowState = clampXrShowState({
-    ...parsed.look,
-    led: {
-      ...parsed.look.led,
-      customMediaUrl: null,
-      customMediaType: null,
-    },
-  });
-
-  const missingNotice = missingModelCount > 0
-    ? `${missingModelCount} custom 3D ${missingModelCount === 1 ? 'model was' : 'models were'} not in local cache and ${missingModelCount === 1 ? 'is' : 'are'} shown as bounding placeholders.`
-    : undefined;
-
-  return {
-    isCustom: true,
-    title: parsed.rig.name?.trim() || 'Custom Stage',
-    rig: parsed.rig,
-    stage: parsed.stage,
-    crowd: parsed.crowd,
-    showState: safeShowState,
-    cues: parsed.cues,
-    assetDigests,
-    cachedModels,
-    fallbackNotice: missingNotice,
-  };
 }

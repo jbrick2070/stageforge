@@ -1,9 +1,16 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'vite';
 
 export default async function setupBrowserSources() {
+  const existingDir = process.env.PW_BROWSER_SOURCE_DIR;
+  if (existingDir && existsSync(join(existingDir, 'StageEngine.js'))) {
+    // Gate runner prepared a shared source fixture directory for this frozen candidate;
+    // keep it alive across browser cohorts and let the gate runner remove it in finally.
+    return () => {};
+  }
   const outDir = await mkdtemp(join(tmpdir(), 'stageforge-browser-sources-'));
   try {
     // Some browser tests instantiate source modules directly. Build those entry points

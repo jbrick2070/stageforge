@@ -147,10 +147,17 @@ import { fitAuthoredFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
 import type { XrPose } from '../xr/audienceExperience';
 import { buildScenicPiece, ScenicPiece } from './scenicProps';
-import { UserModelManager, type ModelBytesResolver } from './userModels';
+import { UserModelManager, type ModelBytesResolver, type UserModelLoadStatus } from './userModels';
 import { matchesSelectionFilter, type SelectionFilterCategory } from '../data/selectionFilter';
 import { computeDraggedFixturePose, type FixtureWorldPose } from '../data/fixtureDrag';
 import { localFixturePose, type FixturePlacement } from '../data/fixturePlacement';
+import type { LinkedSelectionObject } from '../data/linkedSelection';
+import { gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from '../data/viewportTransform';
+import type {
+  GizmoCommitPayload,
+  GizmoDiagnosticsSnapshot,
+  ViewportTransformController,
+} from './ViewportTransformController';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { PROP_CATALOG } from '../data/stageProps';
 import { exportStageGlb, nameFixtureUnit } from './stageGlb';
@@ -546,6 +553,15 @@ export class StageEngine {
     savedControlsEnabled: boolean;
     savedOrthoControlsEnabled?: boolean;
   } | null = null;
+  private transformGizmo: ViewportTransformController | null = null;
+  private transformGizmoPromise: Promise<ViewportTransformController> | null = null;
+  private transformGizmoRequestId = 0;
+  private gizmoOrbitSaved: { main: boolean; ortho?: boolean } | null = null;
+  private gizmoListener?: {
+    onCommit: (payload: GizmoCommitPayload) => boolean;
+    onCancel?: () => void;
+    onDetached?: () => void;
+  };
   private userModels: UserModelManager;
   private userModelBytesResolver: ModelBytesResolver = () => undefined;
   private composer: EffectComposer;
@@ -1018,6 +1034,7 @@ export class StageEngine {
     this.handleContextLostBound = (event: Event) => {
       event.preventDefault();
       this.markContextLost();
+      this.detachTransformGizmo(true, true);
       lostDuringXr = this.webXrLease !== null;
       this.releaseLostContextBindings();
       if (this.webXrLease) void this.exitWebXrSession('context-loss');
@@ -1532,6 +1549,7 @@ export class StageEngine {
     if (this.disposed || this.contextLost) throw new Error('The 3D renderer is unavailable.');
     if (this.dmxFrameListener) throw new Error('VR cannot start while physical output is live.');
     if (this.webXrLease) throw new Error('A VR session is already pending or active.');
+    this.detachTransformGizmo(true, true);
     this.setWebXrPhysicalOutputInterlock(true);
 
     const rendererSize = this.renderer.getSize(new THREE.Vector2());
@@ -1897,6 +1915,14 @@ export class StageEngine {
     }
     this.renderPass.camera = this.viewportCamera;
     this.syncViewportClip();
+    if (this.transformGizmo?.isAttached()) {
+      this.transformGizmo.cancelDrag();
+      if (this.transformGizmo.getMode() === 'rotate' && (mode === 'ortho-front' || mode === 'ortho-side')) {
+        this.detachTransformGizmo(true, true);
+      } else {
+        this.transformGizmo.setCamera(this.viewportCamera);
+      }
+    }
   }
 
   public setSectionClip(mode: LinkedViewMode, clip: SectionClipState) {
@@ -2123,8 +2149,25 @@ export class StageEngine {
     };
   }
 
+  public userModelLoadStatus(): UserModelLoadStatus {
+    return this.userModels.getLoadStatus();
+  }
+
+  public onUserModelStatusChange(listener: (status: UserModelLoadStatus) => void): () => void {
+    return this.userModels.onStatusChange(listener);
+  }
+
+  public waitForUserModelsSettled(signal?: AbortSignal): Promise<UserModelLoadStatus> {
+    return this.userModels.waitForModelsSettled(signal);
+  }
+
+  public abortPendingUserModels(): UserModelLoadStatus {
+    return this.userModels.abortPendingLoads();
+  }
+
   public beginFixtureDrag3D(unitId: string, planeY: number): boolean {
     if (this.webXrLease || this.spotlight) return false;
+    this.detachTransformGizmo(true, true);
     const key = 'fixture:' + unitId;
     if (this.layerAccess.locked.has(key) || this.layerAccess.hidden.has(key)) return false;
     let targetRoot: THREE.Object3D | undefined;
@@ -2221,6 +2264,176 @@ export class StageEngine {
         this.orthoView.controls.enabled = active.savedOrthoControlsEnabled;
       }
     }
+  }
+
+  public setGizmoListener(listener?: {
+    onCommit: (payload: GizmoCommitPayload) => boolean;
+    onCancel?: () => void;
+    onDetached?: () => void;
+  }): void {
+    this.gizmoListener = listener;
+  }
+
+  private resolveGizmoRoot(organizationKey: string): THREE.Object3D | undefined {
+    if (organizationKey.startsWith('model:')) {
+      return this.userModels.getRoots().get(organizationKey.slice(6));
+    }
+    if (organizationKey.startsWith('fixture:')) {
+      for (const [root, key] of this.organizationRoots) {
+        if (key === organizationKey) return root;
+      }
+    }
+    return undefined;
+  }
+
+  private setGizmoOrbitLocked(locked: boolean): void {
+    if (locked) {
+      if (!this.gizmoOrbitSaved) {
+        this.gizmoOrbitSaved = {
+          main: this.controls.enabled,
+          ortho: this.orthoView?.controls.enabled,
+        };
+      }
+      this.controls.enabled = false;
+      if (this.orthoView) this.orthoView.controls.enabled = false;
+      return;
+    }
+    const saved = this.gizmoOrbitSaved;
+    if (!saved) return;
+    this.gizmoOrbitSaved = null;
+    if (!this.webXrLease && !this.fixtureDrag3D) {
+      this.controls.enabled = saved.main;
+      if (this.orthoView && saved.ortho !== undefined) {
+        this.orthoView.controls.enabled = saved.ortho;
+      }
+    }
+  }
+
+  private detachTransformGizmo(revert = true, notify = false): void {
+    const wasAttached = this.transformGizmo?.isAttached() ?? false;
+    this.transformGizmoRequestId++;
+    this.transformGizmo?.detach(revert);
+    this.setGizmoOrbitLocked(false);
+    if (notify && wasAttached) {
+      this.gizmoListener?.onDetached?.();
+    }
+  }
+
+  private loadTransformGizmo(): Promise<ViewportTransformController> {
+    if (this.transformGizmo) return Promise.resolve(this.transformGizmo);
+    if (!this.transformGizmoPromise) {
+      this.transformGizmoPromise = import('./ViewportTransformController').then(({ ViewportTransformController: Ctor }) => {
+        const controller = new Ctor(this.scene, this.viewportCamera, this.renderer.domElement, {
+          onOrbitLockChange: (locked) => this.setGizmoOrbitLocked(locked),
+          onPreviewChanged: () => this.refreshLinkedHighlight(),
+          onCommit: (payload) => this.gizmoListener?.onCommit(payload) ?? false,
+          onCancel: () => this.gizmoListener?.onCancel?.(),
+          isClipped: (worldPos) => Boolean(this.sectionPlane && this.sectionPlane.distanceToPoint(worldPos) < 0),
+        });
+        if (this.disposed) {
+          controller.dispose();
+        } else {
+          this.transformGizmo = controller;
+        }
+        return controller;
+      });
+    }
+    return this.transformGizmoPromise;
+  }
+
+  public setTransformGizmo(
+    mode: GizmoMode | null,
+    object: LinkedSelectionObject | null,
+    docRevision: number,
+  ): boolean {
+    const requestId = ++this.transformGizmoRequestId;
+    if (!mode || !object || this.disposed || this.contextLost || this.webXrLease || this.spotlight || !this.currentRig) {
+      this.transformGizmo?.detach(true);
+      this.setGizmoOrbitLocked(false);
+      return false;
+    }
+    const key = object.organizationKey;
+    if (this.layerAccess.locked.has(key) || this.layerAccess.hidden.has(key)) {
+      this.transformGizmo?.detach(true);
+      this.setGizmoOrbitLocked(false);
+      return false;
+    }
+    const caps = gizmoCapabilities(object, this.currentRig, this.lastRebuildStage, this.linkedView.viewMode);
+    if (!caps.supported || (mode === 'translate' ? !caps.translate : !caps.rotate)) {
+      this.transformGizmo?.detach(true);
+      this.setGizmoOrbitLocked(false);
+      return false;
+    }
+    const startPose = resolveGizmoTarget(object, this.currentRig, this.lastRebuildStage);
+    const targetRoot = this.resolveGizmoRoot(key);
+    if (!startPose || !targetRoot) {
+      this.transformGizmo?.detach(true);
+      this.setGizmoOrbitLocked(false);
+      return false;
+    }
+
+    const rig = this.currentRig;
+    const attachNow = (controller: ViewportTransformController) => {
+      if (this.disposed || this.contextLost || this.webXrLease || this.spotlight || requestId !== this.transformGizmoRequestId) {
+        return;
+      }
+      if (this.layerAccess.locked.has(key) || this.layerAccess.hidden.has(key)) {
+        controller.detach(true);
+        return;
+      }
+      const liveRoot = this.resolveGizmoRoot(key);
+      if (!liveRoot) {
+        controller.detach(true);
+        return;
+      }
+      this.endFixtureDrag3D(true);
+      controller.attach({
+        camera: this.viewportCamera,
+        mode,
+        caps,
+        targetRoot: liveRoot,
+        startPose,
+        rig,
+        docRevision,
+      });
+    };
+
+    if (this.transformGizmo) {
+      attachNow(this.transformGizmo);
+    } else {
+      void this.loadTransformGizmo().then(attachNow, () => {});
+    }
+    return true;
+  }
+
+  public cancelTransformGizmo(detach = false): boolean {
+    if (!this.transformGizmo) return false;
+    if (detach) {
+      const wasDragging = this.transformGizmo.isDragging();
+      this.detachTransformGizmo(true);
+      return wasDragging;
+    }
+    return this.transformGizmo.cancelDrag();
+  }
+
+  public isGizmoPointerActive(): boolean {
+    return this.transformGizmo?.isPointerActive() ?? false;
+  }
+
+  public gizmoDiagnostics(): GizmoDiagnosticsSnapshot {
+    if (!this.transformGizmo) {
+      return {
+        attached: false,
+        mode: null,
+        dragging: false,
+        axis: null,
+        targetKey: null,
+        helperInScene: false,
+        pivotScreen: null,
+        handlesScreen: {},
+      };
+    }
+    return this.transformGizmo.diagnostics(this.viewportCamera);
   }
 
   private getLinkedBounds(object: LinkedObject | undefined, box = this.linkedBounds) {
@@ -4750,6 +4963,10 @@ export class StageEngine {
     for (const [id, piece] of this.scenicPieces) piece.root.visible = !hidden.has('scenery:' + id);
     for (const [id, root] of this.userModels?.getRoots() ?? []) root.visible = !hidden.has('model:' + id);
     if (this.spotlight && !this.canPickOrganizationFixture(this.spotlight.unit)) this.clearPreviewSpotlight();
+    const gizmoKey = this.transformGizmo?.getTargetKey();
+    if (gizmoKey && (hidden.has(gizmoKey) || this.layerAccess.locked.has(gizmoKey))) {
+      this.detachTransformGizmo(true, true);
+    }
     const rig = this.currentRig;
     const deck = this.platformDeck;
     if (!rig) return;
@@ -4868,6 +5085,7 @@ export class StageEngine {
     this.detailedHumans.clearVenue();
     this.crowdLighting?.unbindVenue();
     this.endFixtureDrag3D(false);
+    this.detachTransformGizmo(false);
     this.restorePsnProp();
     this.stagePropMeshes.clear();
     this.disposeLinkedHighlight();
@@ -7746,6 +7964,12 @@ export class StageEngine {
     this.setLuxOverlayEnabled(false);
     this.luxListener = undefined;
     this.endFixtureDrag3D(false);
+    this.transformGizmoRequestId++;
+    this.transformGizmo?.dispose();
+    this.transformGizmo = null;
+    this.transformGizmoPromise = null;
+    this.gizmoListener = undefined;
+    this.gizmoOrbitSaved = null;
     this.userModels?.dispose();
     if (this.userModels?.group) this.scene.remove(this.userModels.group);
     this.restorePsnProp();

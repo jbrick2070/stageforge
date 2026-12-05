@@ -55,7 +55,8 @@ export type GlobalHotkeyAction =
   | { readonly type: 'blackout' }
   | { readonly type: 'bump'; readonly key: keyof BumpState }
   | { readonly type: 'tapTempo' }
-  | { readonly type: 'measure' };
+  | { readonly type: 'measure' }
+  | { readonly type: 'gizmo'; readonly mode: 'translate' | 'rotate' };
 
 const CAMERA_HOTKEYS: Readonly<Record<string, CameraPreset>> = Object.freeze({
   Digit1: 'foh',
@@ -102,6 +103,8 @@ export function resolveGlobalHotkey(
     if (code === 'Space') return { type: 'blackout' };
     if (code === 'KeyT') return { type: 'tapTempo' };
     if (code === 'KeyM') return { type: 'measure' };
+    if (code === 'KeyG') return { type: 'gizmo', mode: 'translate' };
+    if (code === 'KeyR') return { type: 'gizmo', mode: 'rotate' };
     if (Object.hasOwn(BUMP_HOTKEYS, code)) {
       return { type: 'bump', key: BUMP_HOTKEYS[code] };
     }

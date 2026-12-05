@@ -36,7 +36,7 @@ import {
 import type { PlanPoint, RigConfig, ShowState, StagePlatform, TrussPodConfig } from '../types/show';
 import type { IldaClip } from '../data/ilda';
 import type { NativeStage, StageLayoutModel } from '../data/showFile';
-import type { BundleAssetInput } from '../data/bundleAssets';
+import { MAX_RETAINED_BUNDLE_ASSET_BYTES, type BundleAssetInput } from '../data/bundleAssets';
 import type { AutoPlacePreview } from '../data/fixtureAutoPlace';
 import {
   commitDraggedFixturePose,
@@ -51,6 +51,7 @@ import {
   type SelectionFilterCategory,
 } from '../data/selectionFilter';
 import {
+  MAX_STAGE_MODELS,
   modelPlanFootprint,
   removeStageModel,
   upsertStageModel,
@@ -656,6 +657,56 @@ export function StageDesigner({
     }
     return retainedAssetBytes + extra;
   }, [availableAssetDigests, retainedAssetBytes, stagedAssets]);
+  const draftGenerationStateRef = useRef({ draft, stageDraft, gen: 0 });
+  if (draftGenerationStateRef.current.draft !== draft || draftGenerationStateRef.current.stageDraft !== stageDraft) {
+    draftGenerationStateRef.current = {
+      draft,
+      stageDraft,
+      gen: draftGenerationStateRef.current.gen + 1,
+    };
+  }
+  const draftGeneration = draftGenerationStateRef.current.gen;
+  const latestImportContextRef = useRef({
+    draft,
+    stageDraft,
+    layoutModels,
+    allAvailableDigests,
+    totalRetainedAssetBytes,
+    draftGeneration,
+  });
+  latestImportContextRef.current = {
+    draft,
+    stageDraft,
+    layoutModels,
+    allAvailableDigests,
+    totalRetainedAssetBytes,
+    draftGeneration,
+  };
+  const handleImportModel = (
+    model: StageLayoutModel,
+    assetInput: BundleAssetInput,
+    _stats: unknown,
+    expectedGeneration: number,
+  ): boolean => {
+    const latest = latestImportContextRef.current;
+    if (expectedGeneration !== latest.draftGeneration) {
+      setMessage('Stage draft changed while importing GLB — please retry.');
+      return false;
+    }
+    if (latest.layoutModels.length >= MAX_STAGE_MODELS) {
+      setMessage(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
+      return false;
+    }
+    const alreadyStored = latest.allAvailableDigests.includes(assetInput.entry.sha256);
+    if (!alreadyStored && latest.totalRetainedAssetBytes + assetInput.entry.bytes > MAX_RETAINED_BUNDLE_ASSET_BYTES) {
+      setMessage('Adding this GLB exceeds the 256 MiB retained bundle asset budget.');
+      return false;
+    }
+    setStagedAssets(prev => [...prev.filter(a => a.entry.sha256 !== assetInput.entry.sha256), assetInput]);
+    commitStage(upsertStageModel(latest.draft, latest.stageDraft, model));
+    setSelected({ kind: 'model', id: model.id });
+    return true;
+  };
   const planAudienceZone = useMemo(
     () => (showAudienceZone ? computeVenueBounds(shownRig).audienceZone : null),
     [showAudienceZone, shownRig],
@@ -2330,11 +2381,8 @@ export function StageDesigner({
                       stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
                     }
                     displayUnit={displayUnit}
-                    onImportModel={(model, assetInput) => {
-                      setStagedAssets(prev => [...prev.filter(a => a.entry.sha256 !== assetInput.entry.sha256), assetInput]);
-                      commitStage(upsertStageModel(draft, stageDraft, model));
-                      setSelected({ kind: 'model', id: model.id });
-                    }}
+                    draftGeneration={draftGeneration}
+                    onImportModel={handleImportModel}
                     onUpdateModel={editModel}
                     onDeleteModel={remove}
                     onError={setMessage}
@@ -2351,11 +2399,8 @@ export function StageDesigner({
                         stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
                       }
                       displayUnit={displayUnit}
-                      onImportModel={(model, assetInput) => {
-                        setStagedAssets(prev => [...prev.filter(a => a.entry.sha256 !== assetInput.entry.sha256), assetInput]);
-                        commitStage(upsertStageModel(draft, stageDraft, model));
-                        setSelected({ kind: 'model', id: model.id });
-                      }}
+                      draftGeneration={draftGeneration}
+                      onImportModel={handleImportModel}
                       onUpdateModel={editModel}
                       onDeleteModel={remove}
                       onError={setMessage}

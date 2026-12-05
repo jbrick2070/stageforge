@@ -85,6 +85,29 @@ test('production builds emit a relative manifest and scoped precache under /stag
       for (const ref of references) assert.ok(requests.includes(new URL(ref, scope).href), ref);
     }
 
+    // XR startup diet + offline custom-walk guarantee:
+    // 1) Static xr-show.html startup chunks must NOT carry JSON Schemas ($defs / show-v*.schema.json).
+    const schemaMarkerRe = /(?:["']?\$defs["']?\s*:|show-v(?:1|20|21)\.schema\.json)/;
+    const xrHtml = await readFile(join(outDir, 'xr-show.html'), 'utf8');
+    const xrStaticJs = htmlAssetReferences(xrHtml)
+      .map((url) => url.startsWith(base) ? url.slice(base.length) : url)
+      .filter((rel) => rel.endsWith('.js'));
+    assert.ok(xrStaticJs.length > 0);
+    for (const rel of xrStaticJs) {
+      const code = await readFile(join(outDir, rel), 'utf8');
+      assert.equal(schemaMarkerRe.test(code), false, `XR static chunk unexpectedly bundles show schemas: ${rel}`);
+    }
+    // 2) Service worker xrPrecache MUST still include the deferred verifier + schema closure for offline custom walks.
+    let precachesDeferredSchema = false;
+    for (const rel of settings.xrPrecache.filter((file) => file.endsWith('.js'))) {
+      const code = await readFile(join(outDir, rel), 'utf8');
+      if (schemaMarkerRe.test(code)) {
+        precachesDeferredSchema = true;
+        break;
+      }
+    }
+    assert.equal(precachesDeferredSchema, true, 'xrPrecache must retain the deferred custom-walk schema validator for offline custom walks');
+
     if (index === 0) {
       const repeat = await build({ base, logLevel: 'error', build: { write: false } });
       assert.equal(repeat.output.find((item) => item.fileName === 'sw.js').source, source);

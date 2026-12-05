@@ -788,7 +788,7 @@ const TUTORIAL_CHAPTERS: TutorialChapter[] = [
     steps: [
       {
         title: 'Desk hotkeys',
-        detail: 'Space toggles operator blackout, B holds momentary blinder, keys 1–7 jump between camera presets, H toggles Cinema mode, and T taps tempo.',
+        detail: 'Space toggles operator blackout, B holds momentary blinder, keys 1–7 jump between camera presets, H toggles Cinema mode, T taps tempo, and G / R toggle 3D Move / Rotate gizmos for selected fixtures or custom GLBs in Linked Plan mode.',
       },
       {
         title: 'Pitch Viewer hotkeys',

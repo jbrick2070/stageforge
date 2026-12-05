@@ -26,7 +26,13 @@ interface StageModelInspectorProps {
   retainedBytes?: number;
   resolveAssetBytes?: (digest: string) => Uint8Array | undefined;
   displayUnit: 'm' | 'ft';
-  onImportModel: (model: StageLayoutModel, assetInput: BundleAssetInput, stats: ValidatedUserGlb) => void;
+  draftGeneration?: number;
+  onImportModel: (
+    model: StageLayoutModel,
+    assetInput: BundleAssetInput,
+    stats: ValidatedUserGlb,
+    expectedGeneration: number,
+  ) => boolean | void;
   onUpdateModel: (patch: Partial<StageLayoutModel>) => void;
   onDeleteModel: () => void;
   onError: (message: string) => void;
@@ -40,6 +46,7 @@ export function StageModelInspector({
   retainedBytes = 0,
   resolveAssetBytes,
   displayUnit,
+  draftGeneration = 0,
   onImportModel,
   onUpdateModel,
   onDeleteModel,
@@ -47,25 +54,57 @@ export function StageModelInspector({
   onStatus,
 }: StageModelInspectorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const importingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const latestRef = useRef({
+    models,
+    availableDigests,
+    retainedBytes,
+    resolveAssetBytes,
+    draftGeneration,
+    onImportModel,
+    onError,
+    onStatus,
+  });
+  latestRef.current = {
+    models,
+    availableDigests,
+    retainedBytes,
+    resolveAssetBytes,
+    draftGeneration,
+    onImportModel,
+    onError,
+    onStatus,
+  };
   const [importUnit, setImportUnit] = useState<ModelSourceUnit>('m');
   const [busy, setBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState(selectedModel?.name ?? '');
   const statsCacheRef = useRef(new Map<string, Pick<ValidatedUserGlb, 'triangles' | 'decodedTextureBytes'>>());
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     setNameDraft(selectedModel?.name ?? '');
   }, [selectedModel?.id, selectedModel?.name]);
 
   const handleFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (models.length >= MAX_STAGE_MODELS) {
-      onError(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
+    if (!file || importingRef.current) return;
+    const initial = latestRef.current;
+    const startedGeneration = initial.draftGeneration;
+    if (initial.models.length >= MAX_STAGE_MODELS) {
+      initial.onError(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
       return;
     }
     if (file.size > MAX_USER_GLB_BYTES) {
-      onError(`This GLB exceeds the ${MAX_USER_GLB_BYTES / (1024 * 1024)} MiB per-model limit.`);
+      initial.onError(`This GLB exceeds the ${MAX_USER_GLB_BYTES / (1024 * 1024)} MiB per-model limit.`);
       return;
     }
+    importingRef.current = true;
     setBusy(true);
     try {
       const arrayBuf = await file.arrayBuffer();
@@ -73,15 +112,25 @@ export function StageModelInspector({
       const stats = validateUserGlb(bytes, importUnit);
       const digest = await sha256(bytes);
 
-      const alreadyStored = availableDigests?.includes(digest) ?? false;
-      if (!alreadyStored && retainedBytes + bytes.byteLength > MAX_RETAINED_BUNDLE_ASSET_BYTES) {
+      if (!mountedRef.current) return;
+      if (latestRef.current.draftGeneration !== startedGeneration) {
+        latestRef.current.onError('Stage draft changed while importing GLB — please retry.');
+        return;
+      }
+
+      const currentModels = latestRef.current.models;
+      if (currentModels.length >= MAX_STAGE_MODELS) {
+        throw new Error(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
+      }
+      const alreadyStored = latestRef.current.availableDigests?.includes(digest) ?? false;
+      if (!alreadyStored && latestRef.current.retainedBytes + bytes.byteLength > MAX_RETAINED_BUNDLE_ASSET_BYTES) {
         throw new Error('Adding this GLB exceeds the 256 MiB retained bundle asset budget.');
       }
 
       // Populate stats for any previously loaded models so aggregate budgets apply across saved shows/bundles.
-      for (const existing of models) {
+      for (const existing of currentModels) {
         if (statsCacheRef.current.has(existing.assetSha256)) continue;
-        let existingBytes = resolveAssetBytes?.(existing.assetSha256);
+        let existingBytes = latestRef.current.resolveAssetBytes?.(existing.assetSha256);
         if (!existingBytes) {
           const cached = await getCachedAsset(existing.assetSha256);
           existingBytes = cached?.bytes;
@@ -98,12 +147,24 @@ export function StageModelInspector({
           }
         }
       }
+      if (!mountedRef.current) return;
+      if (latestRef.current.draftGeneration !== startedGeneration) {
+        latestRef.current.onError('Stage draft changed while importing GLB — please retry.');
+        return;
+      }
+
       statsCacheRef.current.set(digest, { triangles: stats.triangles, decodedTextureBytes: stats.decodedTextureBytes });
-      const budget = checkSceneModelBudgets([...models.map(m => m.assetSha256), digest], statsCacheRef.current);
+      const liveModels = latestRef.current.models;
+      const budget = checkSceneModelBudgets([...liveModels.map(m => m.assetSha256), digest], statsCacheRef.current);
       if (budget.error) throw new Error(budget.error);
 
       // Write asset bytes to IndexedDB BEFORE persisting the local draft reference (Fable Q1).
       const cachedOk = await putCachedAsset(digest, bytes, { mime: 'model/gltf-binary', name: file.name });
+      if (!mountedRef.current) return;
+      if (latestRef.current.draftGeneration !== startedGeneration) {
+        latestRef.current.onError('Stage draft changed while importing GLB — please retry.');
+        return;
+      }
 
       const model = createStageModel({
         name: file.name,
@@ -112,16 +173,22 @@ export function StageModelInspector({
         sourceUnit: importUnit,
       });
       const bundleInput = await createModelGlbBundleAsset(file.name, bytes, digest);
-      onImportModel(model, bundleInput, stats);
-      onStatus(
+      if (!mountedRef.current) return;
+
+      const accepted = latestRef.current.onImportModel(model, bundleInput, stats, startedGeneration);
+      if (accepted === false) return;
+      latestRef.current.onStatus(
         cachedOk
           ? `Imported ${model.name} (${stats.triangles.toLocaleString()} tris).`
           : `Imported ${model.name} (${stats.triangles.toLocaleString()} tris). Browser storage is unavailable — save a Show Bundle to keep this model after reload.`,
       );
     } catch (error) {
-      onError(error instanceof Error ? error.message : 'Could not import this GLB model.');
+      if (mountedRef.current) {
+        latestRef.current.onError(error instanceof Error ? error.message : 'Could not import this GLB model.');
+      }
     } finally {
-      setBusy(false);
+      importingRef.current = false;
+      if (mountedRef.current) setBusy(false);
       if (inputRef.current) inputRef.current.value = '';
     }
   };

@@ -589,3 +589,28 @@ test('validateUserGlb accepts clean and textured GLBs and rejects every hostile 
   assert.equal(capPreview.remainingRigCapacity, 2);
   assert.throws(() => applyAutoPlace(nearFullRig, capReq), /1,024 fixture limit/);
 });
+
+test('validateUserGlb computes bounds from binary float32 vertices over spoofed accessor min/max and rejects non-finite vertices', () => {
+  // Spoofed accessor.min/max claims tiny 0.01m box, while real binary vertices span [-1,0,-0.5]..[1,2,0.5]
+  const spoofedGlb = makeMinimalGlb(doc => {
+    doc.accessors[0].min = [0, 0, 0];
+    doc.accessors[0].max = [0.01, 0.01, 0.01];
+  });
+  const stats = validateUserGlb(spoofedGlb, 'm');
+  assert.deepEqual(stats.rawBounds.min, [-1, 0, -0.5]);
+  assert.deepEqual(stats.rawBounds.max, [1, 2, 0.5]);
+
+  // Non-finite vertex coordinate (NaN) in binary buffer must be rejected even if accessor min/max looks finite
+  const nanGlb = makeMinimalGlb((_doc, bin) => {
+    const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    view.setFloat32(4, Number.NaN, true);
+  });
+  assert.throws(() => validateUserGlb(nanGlb, 'm'), /non-finite/i);
+
+  // Infinity coordinate also rejected
+  const infGlb = makeMinimalGlb((_doc, bin) => {
+    const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    view.setFloat32(8, Number.POSITIVE_INFINITY, true);
+  });
+  assert.throws(() => validateUserGlb(infGlb, 'm'), /non-finite/i);
+});

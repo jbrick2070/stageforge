@@ -60,8 +60,9 @@ function shellPaths(bundle, base, entry, htmlAssetReferences, startupModule) {
   }
   if (startupModule) {
     const chunk = Object.values(bundle).find((item) =>
-      item.type === 'chunk' && item.facadeModuleId?.endsWith(startupModule));
-    if (chunk) add(chunk.fileName);
+      item.type === 'chunk' && item.facadeModuleId?.replace(/\\/g, '/').endsWith(startupModule));
+    if (!chunk) throw new Error(`Missing emitted PWA startup module chunk: ${startupModule}`);
+    add(chunk.fileName);
   }
   if (![...paths].some((file) => bundle[file]?.type === 'chunk')) {
     throw new Error(`Missing emitted JavaScript for PWA shell: ${entry}`);
@@ -105,7 +106,9 @@ export function stageForgePwa(htmlAssetReferences) {
           return;
         }
 
-        const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences);
+        // Custom-stage VR verification loads lazily so Signal Tower skips the 21 show schemas at
+        // startup, but the verifier + schema closure must still be precached for offline custom walks.
+        const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences, '/src/xr/xrHandoffVerify.ts');
         for (const file of PUBLIC_FILES) xrPaths.add(file);
         for (const file of publicPaths(config.publicDir, 'fonts')) {
           if (/\.(?:woff2?|ttf|otf)$/i.test(file)) xrPaths.add(file);

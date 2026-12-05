@@ -183,13 +183,19 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
     const closeOnEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
         setProMenuOpen(false);
         proButtonRef.current?.focus();
       }
     };
+    const focusFrame = requestAnimationFrame(() => {
+      const first = proMenuRef.current?.querySelector<HTMLElement>('#pro-tools-menu button:not(:disabled), #pro-tools-menu a[href]');
+      first?.focus();
+    });
     window.addEventListener('pointerdown', closeOutside);
     window.addEventListener('keydown', closeOnEscape);
     return () => {
+      cancelAnimationFrame(focusFrame);
       window.removeEventListener('pointerdown', closeOutside);
       window.removeEventListener('keydown', closeOnEscape);
     };
@@ -474,26 +480,43 @@ export const TopBar: React.FC<TopBarProps> = ({
         {linkedViews}
         {focused ? (
           <>
-            <div ref={proMenuRef} className="pro-tools-wrap">
+            <div
+              ref={proMenuRef}
+              className="pro-tools-wrap"
+              onBlur={(e) => {
+                if (!proMenuOpen) return;
+                const next = e.relatedTarget as Node | null;
+                if (next && !proMenuRef.current?.contains(next)) {
+                  setProMenuOpen(false);
+                }
+              }}
+            >
               <button
                 ref={proButtonRef}
                 type="button"
                 className={`transport-btn pro-tools-btn${anyProActive ? ' is-pro-active' : ''}`}
                 data-testid="pro-tools-toggle"
                 aria-label="Pro tools and I/O"
+                aria-haspopup="dialog"
                 aria-controls="pro-tools-menu"
                 aria-expanded={proMenuOpen}
+                aria-describedby={preflightLabel ? 'pro-tools-preflight-desc' : undefined}
                 title="Pro tools & I/O: Rig builder, DMX, PSN, Show control, Gear & cost, Pre-flight, Measure"
                 onClick={() => setProMenuOpen(v => !v)}
               >
                 <Wrench aria-hidden="true" />
                 <span>Pro<span className="tool-name-detail"> Tools &amp; I/O</span></span>
                 {preflightLabel && (
-                  <span
-                    className="preflight-status-dot"
-                    data-preflight-status={preflightStatus}
-                    aria-hidden="true"
-                  />
+                  <>
+                    <span
+                      className="preflight-status-dot"
+                      data-preflight-status={preflightStatus}
+                      aria-hidden="true"
+                    />
+                    <span id="pro-tools-preflight-desc" className="sr-only">
+                      Pre-flight status: {preflightLabel}
+                    </span>
+                  </>
                 )}
                 <ChevronDown aria-hidden="true" className="pro-tools-caret" />
               </button>
@@ -504,6 +527,22 @@ export const TopBar: React.FC<TopBarProps> = ({
                   aria-label="Pro tools and I/O"
                   data-testid="pro-tools-menu"
                   className="audio-popover pro-tools-popover"
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Tab') return;
+                    const focusables = Array.from(
+                      e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled)'),
+                    );
+                    if (focusables.length === 0) return;
+                    const first = focusables[0];
+                    const last = focusables[focusables.length - 1];
+                    if (e.shiftKey && document.activeElement === first) {
+                      e.preventDefault();
+                      last.focus();
+                    } else if (!e.shiftKey && document.activeElement === last) {
+                      e.preventDefault();
+                      first.focus();
+                    }
+                  }}
                 >
                   <div className="pro-tools-header">
                     <strong>Pro Tools &amp; I/O</strong>

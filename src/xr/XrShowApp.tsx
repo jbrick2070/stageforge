@@ -24,6 +24,7 @@ import {
 import { WebXrShowScene } from './xrShowScene';
 
 const OPENING = getDemoPosition(0);
+const XR_MODEL_LOAD_ESCAPE_MS = 15_000;
 const SILENT: AudioMetrics = {
   source: 'none', trackName: '', playing: false, energy: 0, bass: 0, mid: 0, high: 0,
   beat: false, beatPulse: 0, drop: false, spectrum: new Float32Array(32), demo: OPENING,
@@ -53,9 +54,11 @@ export function XrShowApp() {
   const fade = useRef<HTMLDivElement>(null);
   const enter = useRef<(requested: Exclude<ShowMode, 'landing'>) => void>(() => {});
   const activate = useRef<ShowAction>(() => {});
+  const continueWithPlaceholders = useRef<() => void>(() => {});
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, notice: '',
     isCustom: false, title: 'Signal Tower', lookLabel: 'Auto Show', lookIndex: 0, lookCount: 1,
+    modelsLoading: 0, modelsTotal: 0, canContinueWithPlaceholders: false,
     sectionLabel: OPENING.label, bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
     audioState: 'ready' as XrShowAudio['state'], audioRetryNeeded: false, muted: false,
     viewpoint: '', viewpointLabel: '', eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
@@ -80,6 +83,9 @@ export function XrShowApp() {
     let immersive = false;
     let ready = false;
     let notice = '';
+    let modelsLoading = 0;
+    let modelsTotal = 0;
+    let canContinueWithPlaceholders = false;
     let eyeMode: XrEyeMode = 'standing';
     let vignette = false;
     let hudOpen = true;
@@ -119,6 +125,7 @@ export function XrShowApp() {
       setView({
         mode, phase, immersive, notice, isCustom, title,
         lookCount: lookDeck?.looks.length ?? 1,
+        modelsLoading, modelsTotal, canContinueWithPlaceholders,
         ...status(),
         viewpoint: currentViewpoint?.id ?? '', viewpointLabel: currentViewpoint?.label ?? '',
         eyeMode, vignette, hudOpen,
@@ -435,8 +442,55 @@ export function XrShowApp() {
         currentViewpoint = viewpoints.find((point) => point.id === 'foh' && !point.blocked)
           ?? viewpoints.find((point) => !point.blocked);
         setCinemaPose();
-        const [, supported] = await Promise.all([audioReady, vrReady, rendered]);
+
+        const initialModelStatus = engine.userModelLoadStatus();
+        modelsLoading = initialModelStatus.loading;
+        modelsTotal = initialModelStatus.total;
+        let escapeTimer: number | null = null;
+        let unsubscribeModelStatus: (() => void) | null = null;
+        const modelsReady = initialModelStatus.settled
+          ? Promise.resolve(initialModelStatus)
+          : (() => {
+            publish();
+            unsubscribeModelStatus = engine.onUserModelStatusChange((nextStatus) => {
+              modelsLoading = nextStatus.loading;
+              modelsTotal = nextStatus.total;
+              if (nextStatus.settled) canContinueWithPlaceholders = false;
+              publish();
+            });
+            continueWithPlaceholders.current = () => {
+              if (abort.signal.aborted || !engine) return;
+              canContinueWithPlaceholders = false;
+              engine.abortPendingUserModels();
+              if (!notice) {
+                notice = 'Continued with 3D model placeholders.';
+              }
+              publish();
+            };
+            escapeTimer = window.setTimeout(() => {
+              if (abort.signal.aborted || engine?.userModelLoadStatus().settled) return;
+              canContinueWithPlaceholders = true;
+              publish();
+            }, XR_MODEL_LOAD_ESCAPE_MS);
+            return engine.waitForUserModelsSettled(abort.signal);
+          })();
+
+        let supported = false;
+        try {
+          [, supported] = await Promise.all([audioReady, vrReady, rendered, modelsReady]);
+        } finally {
+          if (escapeTimer !== null) window.clearTimeout(escapeTimer);
+          unsubscribeModelStatus?.();
+          continueWithPlaceholders.current = () => {};
+          canContinueWithPlaceholders = false;
+        }
         if (abort.signal.aborted) return;
+        const settledModelStatus = engine.userModelLoadStatus();
+        modelsLoading = settledModelStatus.loading;
+        modelsTotal = settledModelStatus.total;
+        if (settledModelStatus.loaded > 0) {
+          engine.previewRig();
+        }
         immersive = supported;
         ready = true;
         phase = 'ready';
@@ -471,6 +525,7 @@ export function XrShowApp() {
           hudOpen: hud?.menuOpen ?? hudOpen,
           renderStats: engine?.renderStats() ?? null,
           userModels: engine?.userModelDiagnostics() ?? null,
+          userModelStatus: engine?.userModelLoadStatus() ?? null,
           xr,
         };
       },
@@ -535,7 +590,24 @@ export function XrShowApp() {
                 )}
               </>
             )}
-            {view.phase === 'loading' && <p role="status" className="xr-device">Preparing {view.title}…</p>}
+            {view.phase === 'loading' && (
+              <>
+                <p role="status" className="xr-device">
+                  Preparing {view.title}…
+                  {view.modelsLoading > 0 && ` (loading ${view.modelsLoading} of ${view.modelsTotal} 3D ${view.modelsTotal === 1 ? 'model' : 'models'})`}
+                </p>
+                {view.canContinueWithPlaceholders && (
+                  <button
+                    type="button"
+                    className="xr-secondary"
+                    data-testid="xr-continue-placeholders"
+                    onClick={() => continueWithPlaceholders.current()}
+                  >
+                    Continue with placeholders
+                  </button>
+                )}
+              </>
+            )}
             {view.notice && <p role="status" className="xr-notice">{view.notice}</p>}
             <a className="xr-back-link" href={`${import.meta.env.BASE_URL}`}>← Back to StageForge Studio</a>
           </div>

@@ -8,6 +8,7 @@ import {
   SELECTION_FILTER_OPTIONS,
   type SelectionFilterCategory,
 } from '../data/selectionFilter';
+import type { GizmoCapabilities, GizmoMode } from '../data/viewportTransform';
 import type { PlanPoint } from '../types/show';
 import './LinkedPlanPane.css';
 
@@ -169,6 +170,9 @@ export function LinkedSelectionInspector({
   onFilterChange,
   moveFixtureActive = false,
   onToggleMoveFixture,
+  gizmoMode = null,
+  gizmoCaps,
+  onSelectGizmoMode,
   showFilterBar = false,
 }: {
   selection: LinkedSelectionObject | null;
@@ -177,6 +181,9 @@ export function LinkedSelectionInspector({
   onFilterChange?: (next: SelectionFilterCategory) => void;
   moveFixtureActive?: boolean;
   onToggleMoveFixture?: () => void;
+  gizmoMode?: GizmoMode | null;
+  gizmoCaps?: GizmoCapabilities;
+  onSelectGizmoMode?: (mode: GizmoMode | null) => void;
   showFilterBar?: boolean;
 }) {
   const fixture = selection?.fixture;
@@ -205,6 +212,39 @@ export function LinkedSelectionInspector({
           <div className="linked-selection-heading">
             <strong>{selection.label}</strong>
             {selection.locked && <span>Locked</span>}
+            {onSelectGizmoMode && gizmoCaps && (selection.organizationKey.startsWith('fixture:') || selection.organizationKey.startsWith('model:')) && (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={gizmoMode === 'translate'}
+                  data-testid="gizmo-translate"
+                  disabled={!gizmoCaps.translate}
+                  title={gizmoCaps.translate ? 'Move in 3D with transform handles (G)' : gizmoCaps.reason}
+                  onClick={() => onSelectGizmoMode(gizmoMode === 'translate' ? null : 'translate')}
+                >
+                  Move (G)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={gizmoMode === 'rotate'}
+                  data-testid="gizmo-rotate"
+                  disabled={!gizmoCaps.rotate}
+                  title={gizmoCaps.rotate ? 'Rotate yaw in 3D with transform ring (R)' : (gizmoCaps.rotateReason ?? gizmoCaps.reason)}
+                  onClick={() => onSelectGizmoMode(gizmoMode === 'rotate' ? null : 'rotate')}
+                >
+                  Rotate (R)
+                </button>
+                {gizmoMode !== null && (
+                  <button
+                    type="button"
+                    data-testid="gizmo-done"
+                    onClick={() => onSelectGizmoMode(null)}
+                  >
+                    Done
+                  </button>
+                )}
+              </>
+            )}
             {fixture && !selection.locked && onToggleMoveFixture && (
               <button
                 type="button"

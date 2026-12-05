@@ -95,7 +95,9 @@ import {
 } from './data/bundleAssets';
 import { getCachedAsset, putCachedAsset } from './data/assetCache';
 import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
-import type { SelectionFilterCategory } from './data/selectionFilter';
+import { commitGizmoPose, gizmoCapabilities, type GizmoMode } from './data/viewportTransform';
+import type { GizmoCommitPayload } from './engine/ViewportTransformController';
+import { matchesSelectionFilter, type SelectionFilterCategory } from './data/selectionFilter';
 import { createModelGlbBundleAsset } from './data/stageModels';
 import { useShowTimeline } from './input/useShowTimeline';
 import { useWallClock } from './input/useWallClock';
@@ -1231,6 +1233,12 @@ export const App: React.FC = () => {
   const [linkedTarget, setLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
   const [selectionFilter, setSelectionFilter] = useState<SelectionFilterCategory>('all');
   const [moveFixture3D, setMoveFixture3D] = useState(false);
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode | null>(null);
+  const gizmoDocRevRef = useRef({ rig, stage: studioStage, rev: 0 });
+  if (gizmoDocRevRef.current.rig !== rig || gizmoDocRevRef.current.stage !== studioStage) {
+    gizmoDocRevRef.current = { rig, stage: studioStage, rev: gizmoDocRevRef.current.rev + 1 };
+  }
+  const gizmoDocRevision = gizmoDocRevRef.current.rev;
   const viewportPress = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const fixtureDrag3DRef = useRef<{
     pointerId: number;
@@ -1255,6 +1263,10 @@ export const App: React.FC = () => {
   );
   const linkedKey = linkedTarget ? linkedSelectionKey(linkedTarget) : null;
   const linkedSelection = linkedKey ? linkedObjects.find(object => linkedSelectionKey(object.target) === linkedKey) ?? null : null;
+  const selectedGizmoCaps = useMemo(
+    () => gizmoCapabilities(linkedSelection, rig, studioStage, viewMode),
+    [linkedSelection, rig, studioStage, viewMode],
+  );
   const sectionRange = useMemo(() => {
     const axis = section.axis;
     const extent = Math.max(10, axis === 'x' ? rig.stageWidth : axis === 'z' ? rig.stageDepth : 0);
@@ -2865,6 +2877,7 @@ export const App: React.FC = () => {
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
       linkedViewDiagnostics: () => engine.linkedViewDiagnostics(splitOpenRef.current),
+      gizmoDiagnostics: () => engine.gizmoDiagnostics(),
       mvrXchangeDiagnostics: () => {
         const { proposal } = remoteMvrRef.current ?? {};
         const { phase, port, offers } = mvrXchange.store.get();
@@ -3153,11 +3166,13 @@ export const App: React.FC = () => {
     go: () => void;
     back: () => void;
     camera: (cam: CameraPreset) => void;
+    toggleGizmo: (mode: GizmoMode) => void;
   }>({
     toggleViewerPlay: () => {},
     go: () => {},
     back: () => {},
     camera: () => {},
+    toggleGizmo: () => {},
   });
 
   useEffect(() => {
@@ -3173,9 +3188,9 @@ export const App: React.FC = () => {
         e.preventDefault();
         return;
       }
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('select,[role=listbox],[role=combobox]')) return;
+      if (target?.closest('select,[role=listbox],[role=combobox],#pro-tools-menu,#sound-settings')) return;
       if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'PageUp' || e.code === 'PageDown') &&
         target?.closest('input[type=range],[role=slider],[aria-label="Take markers"]')) return;
 
@@ -3201,6 +3216,11 @@ export const App: React.FC = () => {
         case 'measure':
           toggleMeasureOverlay();
           break;
+        case 'gizmo': {
+          if (e.shiftKey || e.repeat) break;
+          hotkeyHandlerRef.current.toggleGizmo(action.mode);
+          break;
+        }
         case 'cinema':
           setCinemaMode((v) => !v);
           break;
@@ -4169,6 +4189,165 @@ export const App: React.FC = () => {
     rigRef.current = next;
     setRig(next);
   }, [flushDesign, queueDesign, cancelDemoTrackLoad, advanceInputDocument, remapRigInhibits]);
+
+  const gizmoBlocked = liveDmx.armed || liveDmx.isLive || liveDmx.busy || liveDmx.hasOutputActivity()
+    || webXrOutputBlocked || Boolean(designerRig) || timeline.mode !== 'idle';
+  const gizmoCommitStateRef = useRef({
+    gizmoBlocked,
+    gizmoDocRevision,
+    linkedWorkspaceActive,
+    selectedGizmoCaps,
+    linkedSelection,
+    selectionFilter,
+    applyDocumentEdit,
+    applyRig,
+    installStage,
+    previewRig,
+    checkLayerEdit,
+  });
+  gizmoCommitStateRef.current = {
+    gizmoBlocked,
+    gizmoDocRevision,
+    linkedWorkspaceActive,
+    selectedGizmoCaps,
+    linkedSelection,
+    selectionFilter,
+    applyDocumentEdit,
+    applyRig,
+    installStage,
+    previewRig,
+    checkLayerEdit,
+  };
+
+  const handleToggleGizmoMode = (requestedMode: GizmoMode) => {
+    const state = gizmoCommitStateRef.current;
+    if (!state.linkedWorkspaceActive || !capabilitiesRef.current.edit || state.gizmoBlocked) return;
+    if (!state.linkedSelection || !matchesSelectionFilter(state.selectionFilter, state.linkedSelection.organizationKey)) return;
+    const caps = state.selectedGizmoCaps;
+    if (!caps.supported) return;
+    if (requestedMode === 'translate' && !caps.translate) return;
+    if (requestedMode === 'rotate' && !caps.rotate) return;
+    setMoveFixture3D(false);
+    setGizmoMode((prev) => (prev === requestedMode ? null : requestedMode));
+  };
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setGizmoListener({
+      onDetached: () => setGizmoMode((prev) => (prev === null ? prev : null)),
+      onCommit: (payload: GizmoCommitPayload) => {
+        const state = gizmoCommitStateRef.current;
+        if (!capabilitiesRef.current.edit || state.gizmoBlocked || designerOpenRef.current) {
+          engine.cancelTransformGizmo(true);
+          setGizmoMode((prev) => (prev === null ? prev : null));
+          return false;
+        }
+        if (payload.docRevision !== state.gizmoDocRevision) {
+          engine.cancelTransformGizmo(true);
+          setGizmoMode((prev) => (prev === null ? prev : null));
+          return false;
+        }
+        try {
+          const selKey = payload.start.fixture ? fixtureSelectionKey(payload.start.fixture) : undefined;
+          const legacyUuid = selKey ? interchangeRef.current?.mvr?.uuids?.[selKey] : undefined;
+          const result = commitGizmoPose(
+            rigRef.current,
+            nativeStage.current,
+            payload.start,
+            payload.next,
+            legacyUuid,
+          );
+          if (result.kind === 'fixture') {
+            if (!state.checkLayerEdit(result.rig, nativeStage.current)) {
+              engine.cancelTransformGizmo(true);
+              setGizmoMode((prev) => (prev === null ? prev : null));
+              return false;
+            }
+            const movedUnit = findFixtureBySelectionKey(placeFixtures(result.rig), result.selectionKey);
+            state.applyDocumentEdit(payload.mode === 'rotate' ? 'Fixture rotated' : 'Fixture moved', () => {
+              state.applyRig(result.rig, true, localDesignMode.current === 'preset' ? 'replace' : 'edit', true);
+              state.previewRig();
+            });
+            if (movedUnit) setLinkedTarget(linkedFixtureTarget(movedUnit));
+            return true;
+          } else {
+            if (!state.checkLayerEdit(rigRef.current, result.stage)) {
+              engine.cancelTransformGizmo(true);
+              setGizmoMode((prev) => (prev === null ? prev : null));
+              return false;
+            }
+            state.applyDocumentEdit(payload.mode === 'rotate' ? '3D model rotated' : '3D model moved', () => {
+              state.installStage(result.stage, rigRef.current);
+              state.previewRig();
+            });
+            setLinkedTarget({ kind: 'model', id: result.modelId });
+            return true;
+          }
+        } catch (error) {
+          engine.cancelTransformGizmo(true);
+          setGizmoMode((prev) => (prev === null ? prev : null));
+          showToast(error instanceof Error ? error.message : 'Could not apply 3D transform.');
+          return false;
+        }
+      },
+    });
+    return () => {
+      engine.setGizmoListener(undefined);
+    };
+  }, [showToast]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    const canAttach = Boolean(
+      gizmoMode
+      && linkedWorkspaceActive
+      && capabilities.edit
+      && !gizmoBlocked
+      && linkedSelection
+      && !linkedSelection.locked
+      && matchesSelectionFilter(selectionFilter, linkedSelection.organizationKey)
+      && selectedGizmoCaps.supported
+      && (gizmoMode === 'translate' ? selectedGizmoCaps.translate : selectedGizmoCaps.rotate),
+    );
+    if (!canAttach) {
+      if (gizmoMode !== null) setGizmoMode(null);
+      engine?.setTransformGizmo(null, null, gizmoDocRevision);
+      return;
+    }
+    const ok = engine?.setTransformGizmo(gizmoMode, linkedSelection, gizmoDocRevision);
+    if (ok === false) setGizmoMode(null);
+  }, [
+    gizmoMode,
+    linkedWorkspaceActive,
+    capabilities.edit,
+    gizmoBlocked,
+    linkedSelection,
+    selectedGizmoCaps,
+    gizmoDocRevision,
+    viewMode,
+    selectionFilter,
+  ]);
+
+  useEffect(() => {
+    if (!gizmoMode) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        const revertedDrag = engineRef.current?.cancelTransformGizmo(false) ?? false;
+        if (!revertedDrag) setGizmoMode(null);
+      }
+    };
+    const onBlur = () => {
+      engineRef.current?.cancelTransformGizmo(false);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [gizmoMode]);
 
   // Always-fresh ref mirror for snapshot fields so async viewer entry never captures stale render-closure state (H1).
   const deskLiveStateRef = useRef({
@@ -6183,6 +6362,7 @@ export const App: React.FC = () => {
     go: () => { if (timeline.mode !== 'playing' && nextCue) triggerCue(nextCue); },
     back: () => { if (timeline.mode !== 'playing' && previousCue) triggerCue(previousCue); },
     camera: handleCamera,
+    toggleGizmo: handleToggleGizmoMode,
   };
 
   const showApc = capabilities.controllers && !cinemaMode && apcRig.recognized;
@@ -6540,6 +6720,10 @@ export const App: React.FC = () => {
           <div ref={viewportRef} hidden={workspaceLayout === 'plan'} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing"
             onPointerDownCapture={event => {
               const engine = engineRef.current;
+              if (engine?.isGizmoPointerActive()) {
+                viewportPress.current = null;
+                return;
+              }
               if (
                 linkedWorkspaceActive && moveFixture3D && capabilitiesRef.current.edit &&
                 linkedSelection?.fixture && !linkedSelection.locked &&
@@ -6589,6 +6773,7 @@ export const App: React.FC = () => {
             }}
             onPointerCancelCapture={event => {
               viewportPress.current = null;
+              engineRef.current?.cancelTransformGizmo(false);
               if (fixtureDrag3DRef.current?.pointerId === event.pointerId) {
                 fixtureDrag3DRef.current = null;
                 engineRef.current?.endFixtureDrag3D(true);
@@ -6602,6 +6787,10 @@ export const App: React.FC = () => {
               }
             }}
             onPointerUpCapture={event => {
+              if (engineRef.current?.isGizmoPointerActive()) {
+                viewportPress.current = null;
+                return;
+              }
               const activeDrag = fixtureDrag3DRef.current;
               if (activeDrag && activeDrag.pointerId === event.pointerId) {
                 fixtureDrag3DRef.current = null;
@@ -6663,7 +6852,24 @@ export const App: React.FC = () => {
             onFilterChange={setSelectionFilter}
             showFilterBar={workspaceLayout === 'stage'}
             moveFixtureActive={moveFixture3D}
-            onToggleMoveFixture={() => setMoveFixture3D(prev => !prev)}
+            onToggleMoveFixture={() => {
+              setGizmoMode(null);
+              setMoveFixture3D(prev => !prev);
+            }}
+            gizmoMode={gizmoMode}
+            gizmoCaps={gizmoBlocked
+              ? {
+                supported: false,
+                translate: false,
+                rotate: false,
+                axes: { x: false, y: false, z: false },
+                reason: '3D transform gizmo is disabled while live output, VR, timeline, or Stage Designer is active.',
+              }
+              : selectedGizmoCaps}
+            onSelectGizmoMode={(next) => {
+              if (next) setMoveFixture3D(false);
+              setGizmoMode(next);
+            }}
             onEdit={target => {
               setDesignerLinkedTarget(target);
               setDesignerRig(rig);

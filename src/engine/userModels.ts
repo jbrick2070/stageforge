@@ -13,6 +13,16 @@ import type { RigConfig } from '../types/show';
 
 export type ModelBytesResolver = (digest: string) => Uint8Array | undefined | Promise<Uint8Array | undefined>;
 
+export interface UserModelLoadStatus {
+  generation: number;
+  total: number;
+  loading: number;
+  loaded: number;
+  placeholder: number;
+  failed: number;
+  settled: boolean;
+}
+
 interface CachedTemplate {
   digest: string;
   scene: THREE.Group;
@@ -33,6 +43,8 @@ interface ActiveModelEntry {
   template?: CachedTemplate;
   placeholder: boolean;
   loading: boolean;
+  failed: boolean;
+  loadToken: number;
   /** Disposable resources owned exclusively by this instance (placeholder or cloned material wrappers). */
   ownedGeometries: THREE.BufferGeometry[];
   ownedMaterials: THREE.Material[];
@@ -97,6 +109,10 @@ function collectAndCalibrateTemplate(
       material?: THREE.Material | THREE.Material[];
     };
     if (renderable.geometry instanceof THREE.BufferGeometry) {
+      if (renderable.geometry.getAttribute('position')) {
+        renderable.geometry.computeBoundingBox();
+        renderable.geometry.computeBoundingSphere();
+      }
       geometries.add(renderable.geometry);
     }
     if (obj instanceof THREE.Mesh) {
@@ -216,12 +232,93 @@ export class UserModelManager {
   private readonly inflightTemplates = new Map<string, Promise<CachedTemplate | null>>();
   private readonly pendingWaiters = new Map<string, number>();
   private syncGeneration = 0;
+  private minAcceptedGeneration = 0;
+  private nextLoadToken = 0;
   private disposed = false;
   private onChanged?: () => void;
+  private readonly statusListeners = new Set<(status: UserModelLoadStatus) => void>();
 
   constructor(onChanged?: () => void) {
     this.group.name = 'Custom 3D models';
     this.onChanged = onChanged;
+  }
+
+  public getLoadStatus(): UserModelLoadStatus {
+    let loading = 0;
+    let loaded = 0;
+    let placeholder = 0;
+    let failed = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.loading) loading++;
+      if (entry.placeholder) placeholder++;
+      else loaded++;
+      if (entry.failed) failed++;
+    }
+    return {
+      generation: this.syncGeneration,
+      total: this.entries.size,
+      loading,
+      loaded,
+      placeholder,
+      failed,
+      settled: loading === 0,
+    };
+  }
+
+  public onStatusChange(listener: (status: UserModelLoadStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  private emitStatus(): void {
+    if (this.statusListeners.size === 0) return;
+    const snapshot = this.getLoadStatus();
+    for (const listener of [...this.statusListeners]) {
+      listener(snapshot);
+    }
+  }
+
+  public waitForModelsSettled(signal?: AbortSignal): Promise<UserModelLoadStatus> {
+    const initial = this.getLoadStatus();
+    if (this.disposed || initial.settled || signal?.aborted) {
+      return Promise.resolve(initial);
+    }
+    return new Promise((resolve) => {
+      const cleanup = () => {
+        unsubscribe();
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        resolve(this.getLoadStatus());
+      };
+      const unsubscribe = this.onStatusChange((status) => {
+        if (this.disposed || status.settled) {
+          cleanup();
+          resolve(status);
+        }
+      });
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  /**
+   * Cancel/invalidate any currently in-flight model loads for the current generation,
+   * leaving those entries on their bounding placeholders so late decodes cannot mutate the scene.
+   */
+  public abortPendingLoads(): UserModelLoadStatus {
+    this.minAcceptedGeneration = this.syncGeneration + 1;
+    for (const entry of this.entries.values()) {
+      if (entry.loading) {
+        entry.loadToken = ++this.nextLoadToken;
+        entry.loading = false;
+        entry.failed = true;
+      }
+    }
+    this.emitStatus();
+    return this.getLoadStatus();
   }
 
   public getRoots(): ReadonlyMap<string, THREE.Group> {
@@ -320,6 +417,8 @@ export class UserModelManager {
           template: cached,
           placeholder: false,
           loading: false,
+          failed: false,
+          loadToken: 0,
           ownedGeometries: [],
           ownedMaterials: [],
         };
@@ -335,6 +434,8 @@ export class UserModelManager {
           digest: model.assetSha256,
           placeholder: true,
           loading: false,
+          failed: Boolean(cached),
+          loadToken: 0,
           ownedGeometries: placeholder.geometries,
           ownedMaterials: placeholder.materials,
         };
@@ -349,6 +450,7 @@ export class UserModelManager {
     }
 
     if (removedAny || attachedAny) this.onChanged?.();
+    this.emitStatus();
   }
 
   private canFitSceneBudget(candidate: CachedTemplate): boolean {
@@ -395,6 +497,7 @@ export class UserModelManager {
     entry.root.add(inner);
     entry.template = template;
     entry.placeholder = false;
+    entry.failed = false;
     template.refCount++;
   }
 
@@ -404,31 +507,45 @@ export class UserModelManager {
     resolveBytes: ModelBytesResolver,
   ): Promise<void> {
     if (entry.loading) return;
+    const token = ++this.nextLoadToken;
+    entry.loadToken = token;
     entry.loading = true;
+    entry.failed = false;
     const digest = entry.digest;
     this.pendingWaiters.set(digest, (this.pendingWaiters.get(digest) ?? 0) + 1);
     let template: CachedTemplate | null = null;
     try {
       template = await this.loadTemplate(digest, resolveBytes);
-      if (this.disposed) return;
+      if (this.disposed || entry.loadToken !== token) return;
       const current = this.entries.get(entry.id);
-      if (!current || current !== entry || !current.placeholder || current.digest !== digest || !template || template.disposed) {
+      if (!current || current !== entry || !current.placeholder || current.digest !== digest) {
+        return;
+      }
+      if (generation < this.minAcceptedGeneration) {
+        current.failed = true;
+        return;
+      }
+      if (!template || template.disposed) {
+        current.failed = true;
         return;
       }
       if (!this.canFitSceneBudget(template)) {
         current.root.userData.budgetExceeded = true;
+        current.failed = true;
         return;
       }
-      void generation;
       delete current.root.userData.budgetExceeded;
       this.attachTemplateClone(current, template, current.spec);
       this.onChanged?.();
     } finally {
-      entry.loading = false;
+      if (entry.loadToken === token) {
+        entry.loading = false;
+      }
       const remaining = (this.pendingWaiters.get(digest) ?? 1) - 1;
       if (remaining > 0) this.pendingWaiters.set(digest, remaining);
       else this.pendingWaiters.delete(digest);
       if (template) this.maybeReleaseTemplate(template);
+      this.emitStatus();
     }
   }
 
@@ -502,9 +619,12 @@ export class UserModelManager {
     this.disposed = true;
     this.syncGeneration++;
     for (const entry of this.entries.values()) {
+      entry.loading = false;
       this.detachEntry(entry);
     }
     this.entries.clear();
+    this.emitStatus();
+    this.statusListeners.clear();
     for (const template of this.templates.values()) {
       disposeTemplate(template);
     }

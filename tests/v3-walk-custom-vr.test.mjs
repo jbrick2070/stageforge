@@ -15,10 +15,12 @@ const { getDemoPosition } = await compiler.ssrLoadModule('/src/data/demoShow.ts'
 const { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { createStageModel, upsertStageModel } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
-const { verifyXrHandoffRecord, MAX_XR_HANDOFF_SHOW_BYTES, XR_HANDOFF_TTL_MS } = await compiler.ssrLoadModule('/src/xr/xrHandoff.ts');
+const { MAX_XR_HANDOFF_SHOW_BYTES, XR_HANDOFF_TTL_MS, XR_HANDOFF_MAX_FUTURE_SKEW_MS, verifyXrHandoffEnvelope } = await compiler.ssrLoadModule('/src/xr/xrHandoff.ts');
+const { verifyXrHandoffRecord } = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
 const { deriveXrShowViewpoints, ensureClearXrViewpoints, synthesizeFallbackFohViewpoint } = await compiler.ssrLoadModule('/src/xr/xrShowChoreography.ts');
 const { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck } = await compiler.ssrLoadModule('/src/xr/xrShowLooks.ts');
 const { XR_SHOW_CONTROL_ROWS, xrShowKeyboardAction } = await compiler.ssrLoadModule('/src/xr/xrShowInput.ts');
+const { UserModelManager } = await compiler.ssrLoadModule('/src/engine/userModels.ts');
 
 test('verifyXrHandoffRecord accepts valid v21 show payloads and rejects tampered, corrupt, or oversized records', async () => {
   const rig = structuredClone(RIG_TEMPLATES.club_stage);
@@ -81,6 +83,24 @@ test('verifyXrHandoffRecord accepts valid v21 show payloads and rejects tampered
   });
   assert.equal(expired.ok, false);
   assert.equal(expired.expired, true);
+
+  // Future-dated record (> clock skew tolerance) rejected by pre-parser envelope without invoking parser
+  const futureEnv = await verifyXrHandoffEnvelope({
+    id: 'walk-future',
+    showJson,
+    showSha256,
+    assetDigests: [digest],
+    createdAt: Date.now() + XR_HANDOFF_MAX_FUTURE_SKEW_MS + 60_000,
+  });
+  assert.equal(futureEnv.ok, false);
+  const futureRec = await verifyXrHandoffRecord({
+    id: 'walk-future',
+    showJson,
+    showSha256,
+    assetDigests: [digest],
+    createdAt: Date.now() + XR_HANDOFF_MAX_FUTURE_SKEW_MS + 60_000,
+  });
+  assert.equal(futureRec.ok, false);
 
   // Malformed JSON / invalid show rejected
   const corruptJson = '{"broken":true}';
@@ -183,4 +203,48 @@ test('XR look deck cycles Auto Show -> Stage Look -> user cues with fades and st
   assert.ok(ids.includes('next-look'));
   assert.equal(xrShowKeyboardAction('['), 'prev-look');
   assert.equal(xrShowKeyboardAction(']'), 'next-look');
+});
+
+test('UserModelManager exposes generation-scoped load status and abortPendingLoads invalidates late resolutions', async () => {
+  const manager = new UserModelManager();
+  try {
+    const rig = structuredClone(RIG_TEMPLATES.club_stage);
+    const model = createStageModel({
+      name: 'Slow Prop',
+      assetSha256: 'b'.repeat(64),
+      bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+      sourceUnit: 'm',
+    });
+
+    let resolveSlowBytes;
+    const slowResolver = () => new Promise((resolve) => { resolveSlowBytes = resolve; });
+    manager.sync(rig, [model], slowResolver);
+
+    const loadingStatus = manager.getLoadStatus();
+    assert.equal(loadingStatus.total, 1);
+    assert.equal(loadingStatus.loading, 1);
+    assert.equal(loadingStatus.placeholder, 1);
+    assert.equal(loadingStatus.settled, false);
+
+    const waitPromise = manager.waitForModelsSettled();
+    const aborted = manager.abortPendingLoads();
+    assert.equal(aborted.settled, true);
+    assert.equal(aborted.loading, 0);
+    assert.equal(aborted.placeholder, 1);
+    assert.equal(aborted.failed, 1);
+
+    const waited = await waitPromise;
+    assert.equal(waited.settled, true);
+    assert.equal(waited.placeholder, 1);
+
+    // Resolving the old slow bytes after abortPendingLoads must NOT attach or mark loaded.
+    resolveSlowBytes?.(undefined);
+    await new Promise((r) => setTimeout(r, 20));
+    const afterLate = manager.getLoadStatus();
+    assert.equal(afterLate.loaded, 0);
+    assert.equal(afterLate.placeholder, 1);
+    assert.equal(afterLate.settled, true);
+  } finally {
+    manager.dispose();
+  }
 });

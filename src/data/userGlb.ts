@@ -250,37 +250,48 @@ function readPositionBounds(
   bufferViews: readonly GltfBufferView[],
   binBytes: Uint8Array | null,
 ): ModelBounds | null {
+  // Prefer scanning validated binary float32 VEC3 vertices over untrusted declared accessor min/max.
+  if (binBytes && accessor.bufferView !== undefined && accessor.componentType === 5126 && accessor.type === 'VEC3') {
+    const bv = bufferViews[accessor.bufferView];
+    if (!bv) return null;
+    const bvOffset = bv.byteOffset ?? 0;
+    const bvLen = bv.byteLength ?? 0;
+    const accOffset = accessor.byteOffset ?? 0;
+    const stride = bv.byteStride ?? 12;
+    const start = bvOffset + accOffset;
+    const count = accessor.count ?? 0;
+    const lastVertexEndInView = count > 0 ? accOffset + (count - 1) * stride + 12 : 0;
+    if (count <= 0 || stride < 12 || lastVertexEndInView > bvLen || start + (count - 1) * stride + 12 > binBytes.byteLength) {
+      // Do not fall back to author-controlled accessor min/max when the float32 binary range is invalid.
+      return null;
+    }
+    const view = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength);
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < count; i++) {
+      const off = start + i * stride;
+      const x = view.getFloat32(off, true);
+      const y = view.getFloat32(off + 4, true);
+      const z = view.getFloat32(off + 8, true);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+        throw new Error('This GLB contains non-finite vertex coordinates.');
+      }
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  }
+  // Fallback to declared accessor min/max only when binary float32 vertex positions are unavailable.
   if (Array.isArray(accessor.min) && accessor.min.length === 3 && accessor.min.every(Number.isFinite)
-    && Array.isArray(accessor.max) && accessor.max.length === 3 && accessor.max.every(Number.isFinite)) {
+    && Array.isArray(accessor.max) && accessor.max.length === 3 && accessor.max.every(Number.isFinite)
+    && accessor.min[0] <= accessor.max[0] && accessor.min[1] <= accessor.max[1] && accessor.min[2] <= accessor.max[2]) {
     return {
       min: [accessor.min[0] as number, accessor.min[1] as number, accessor.min[2] as number],
       max: [accessor.max[0] as number, accessor.max[1] as number, accessor.max[2] as number],
     };
   }
-  if (!binBytes || accessor.bufferView === undefined || accessor.componentType !== 5126 || accessor.type !== 'VEC3') {
-    return null;
-  }
-  const bv = bufferViews[accessor.bufferView];
-  if (!bv) return null;
-  const stride = bv.byteStride ?? 12;
-  const start = (bv.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
-  const count = accessor.count ?? 0;
-  if (count <= 0 || stride < 12 || start + (count - 1) * stride + 12 > binBytes.byteLength) return null;
-  const view = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength);
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let i = 0; i < count; i++) {
-    const off = start + i * stride;
-    const x = view.getFloat32(off, true);
-    const y = view.getFloat32(off + 4, true);
-    const z = view.getFloat32(off + 8, true);
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-  }
-  if (!Number.isFinite(minX)) return null;
-  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  return null;
 }
 
 function primitiveTriangles(prim: GltfPrimitive, accessors: readonly GltfAccessor[]): number {
@@ -569,6 +580,7 @@ export function validateUserGlb(
   const meshTriangles = new Array<number>(meshes.length).fill(0);
   const meshBounds: Array<ModelBounds | null> = new Array(meshes.length).fill(null);
 
+  const positionBoundsCache = new Map<number, ModelBounds | null>();
   for (let mi = 0; mi < meshes.length; mi++) {
     const prims = Array.isArray(meshes[mi]?.primitives) ? meshes[mi].primitives! : [];
     totalPrimitives += prims.length;
@@ -598,7 +610,11 @@ export function validateUserGlb(
           throw new Error('This GLB primitive references an invalid POSITION accessor.');
         }
         posCount = accessors[posIdx].count;
-        const b = readPositionBounds(accessors[posIdx], bufferViews, binBytes);
+        let b = positionBoundsCache.get(posIdx);
+        if (b === undefined) {
+          b = readPositionBounds(accessors[posIdx], bufferViews, binBytes);
+          positionBoundsCache.set(posIdx, b);
+        }
         if (b) {
           if (b.min[0] < mMinX) mMinX = b.min[0]; if (b.max[0] > mMaxX) mMaxX = b.max[0];
           if (b.min[1] < mMinY) mMinY = b.min[1]; if (b.max[1] > mMaxY) mMaxY = b.max[1];
