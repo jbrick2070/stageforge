@@ -5,6 +5,7 @@ import {
   type CrowdDanceFrame,
   type CrowdDancer,
 } from '../data/crowdDance';
+import { registerShaderHook } from './shaderHookRegistry';
 
 const f = (value: number) => Number.isInteger(value) ? value.toFixed(1) : String(value);
 const DANCE_GLSL = /* glsl */ `
@@ -107,35 +108,36 @@ export class CrowdDanceUniforms {
   }
 
   bind(material: THREE.Material) {
-    const compile = material.onBeforeCompile;
-    const key = material.customProgramCacheKey();
-    material.onBeforeCompile = (shader, renderer) => {
-      compile.call(material, shader, renderer);
-      shader.uniforms.uCrowdDance = this.uCrowdDance;
-      shader.uniforms.uCrowdBlend = this.uCrowdBlend;
-      shader.uniforms.uCrowdPattern = this.uCrowdPattern;
-      shader.uniforms.uCrowdBands = this.uCrowdBands;
-      // Match the pose shear with its inverse transpose for normals. Apply motion after morphing.
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\n${DANCE_GLSL}`)
-        .replace('#include <batching_vertex>', `#include <batching_vertex>
+    registerShaderHook(material, {
+      id: 'crowd-dance',
+      cacheKey: '|crowd-dance-v2',
+      order: 45,
+      patch: (shader) => {
+        shader.uniforms.uCrowdDance = this.uCrowdDance;
+        shader.uniforms.uCrowdBlend = this.uCrowdBlend;
+        shader.uniforms.uCrowdPattern = this.uCrowdPattern;
+        shader.uniforms.uCrowdBands = this.uCrowdBands;
+        // Match the pose shear with its inverse transpose for normals. Apply motion after morphing.
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', `#include <common>\n${DANCE_GLSL}`)
+          .replace('#include <batching_vertex>', `#include <batching_vertex>
           vec3 dance = crowdMotion(instanceMatrix[3].xz);
           float dancerScaleY = max(length(instanceMatrix[1].xyz), 0.001);
           float dancePivot = crowdDancer.z < 0.0 ? ${f(DANCE.seatedPivotM)} / dancerScaleY : 0.0;`)
-        .replace('#include <defaultnormal_vertex>', `
+          .replace('#include <defaultnormal_vertex>', `
           float leanSlope = crowdDancer.z >= 0.0 || position.y > dancePivot ? 1.0 : 0.0;
           objectNormal.y -= leanSlope * dot(dance.xy, objectNormal.xz);
           #ifdef USE_TANGENT
             objectTangent.xz += leanSlope * dance.xy * objectTangent.y;
           #endif
           #include <defaultnormal_vertex>`)
-        .replace('#include <project_vertex>', `
+          .replace('#include <project_vertex>', `
           float leanHeight = crowdDancer.z < 0.0 ? max(0.0, transformed.y - dancePivot) : transformed.y;
           transformed.xz += dance.xy * leanHeight;
           transformed.y += dance.z / dancerScaleY;
           #include <project_vertex>`);
-    };
-    material.customProgramCacheKey = () => `${key}|crowd-dance-v2`;
+      },
+    });
   }
 }
 

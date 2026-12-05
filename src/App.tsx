@@ -3580,6 +3580,7 @@ export const App: React.FC = () => {
       void engineRef.current?.setDetroitActOpticalScenery(act.id);
 
       demoTrackFilesRef.current.set(loaded.file, loaded.map);
+      registerAsset('file', loaded.file);
       beatGridAbortRef.current?.abort();
       beatGridAbortRef.current = null;
       const grid = { bpm: loaded.map.bpm, offsetMs: loaded.map.firstDownbeatMs, source: 'manual' as const };

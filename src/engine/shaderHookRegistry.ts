@@ -35,6 +35,11 @@ const wrapperCache = new WeakMap<
   Map<string, THREE.Material['onBeforeCompile']>
 >();
 
+const cacheKeyWrapperCache = new WeakMap<
+  THREE.Material['customProgramCacheKey'],
+  Map<string, THREE.Material['customProgramCacheKey']>
+>();
+
 function getComposedBeforeCompile(
   baseBeforeCompile: THREE.Material['onBeforeCompile'],
   orderedHooks: readonly ShaderHookDescriptor[],
@@ -48,18 +53,53 @@ function getComposedBeforeCompile(
   const existing = byKey.get(key);
   if (existing) return existing;
 
-  const snapshot = orderedHooks.slice();
   const composed: THREE.Material['onBeforeCompile'] = function composedBeforeCompile(
     this: THREE.Material,
     shader,
     renderer,
   ) {
     baseBeforeCompile.call(this, shader, renderer);
-    for (let i = 0; i < snapshot.length; i++) {
-      snapshot[i].patch(shader, renderer);
+    // Look up this material's live hook instances so sibling materials sharing a memoized
+    // wrapper (for RenderBatcher LAMP_KEYS identity) still bind their own per-material closures
+    // without retaining any first-material closure in the module-level wrapper cache.
+    const activeHooks = materialRecords.get(this)?.hooks;
+    if (!activeHooks) return;
+    for (let i = 0; i < activeHooks.length; i++) {
+      activeHooks[i].patch(shader, renderer);
     }
   };
   byKey.set(key, composed);
+  return composed;
+}
+
+function getComposedCacheKey(
+  baseBeforeCompile: THREE.Material['onBeforeCompile'],
+  baseCacheKey: THREE.Material['customProgramCacheKey'],
+  cacheSuffix: string,
+): THREE.Material['customProgramCacheKey'] {
+  const isDefaultCacheKey = baseCacheKey === THREE.Material.prototype.customProgramCacheKey;
+  const isDefaultBeforeCompile = baseBeforeCompile === THREE.Material.prototype.onBeforeCompile;
+  const key = isDefaultCacheKey
+    ? `default:${isDefaultBeforeCompile ? 'empty' : baseBeforeCompile.toString()}:${cacheSuffix}`
+    : `custom:${cacheSuffix}`;
+  let bySuffix = cacheKeyWrapperCache.get(baseCacheKey);
+  if (!bySuffix) {
+    bySuffix = new Map();
+    cacheKeyWrapperCache.set(baseCacheKey, bySuffix);
+  }
+  const existing = bySuffix.get(key);
+  if (existing) return existing;
+
+  const basePrefix = isDefaultCacheKey
+    ? (isDefaultBeforeCompile ? '' : baseBeforeCompile.toString())
+    : null;
+  const composed: THREE.Material['customProgramCacheKey'] = function composedCacheKey(
+    this: THREE.Material,
+  ) {
+    const prefix = basePrefix !== null ? basePrefix : baseCacheKey.call(this);
+    return `${prefix}${cacheSuffix}`;
+  };
+  bySuffix.set(key, composed);
   return composed;
 }
 
@@ -75,9 +115,11 @@ function syncMaterialHooks(material: THREE.Material, record: MaterialHookRecord)
   record.hooks.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   const cacheSuffix = record.hooks.map((h) => h.cacheKey).join('');
   material.onBeforeCompile = getComposedBeforeCompile(record.baseBeforeCompile, record.hooks);
-  material.customProgramCacheKey = function composedCacheKey(this: THREE.Material) {
-    return `${record.baseCacheKey.call(this)}${cacheSuffix}`;
-  };
+  material.customProgramCacheKey = getComposedCacheKey(
+    record.baseBeforeCompile,
+    record.baseCacheKey,
+    cacheSuffix,
+  );
   material.needsUpdate = true;
 }
 
@@ -140,9 +182,22 @@ export function listShaderHooks(material: THREE.Material): readonly string[] {
 export function cloneMaterialWithHooks<T extends THREE.Material>(material: T): T {
   const cloned = material.clone() as T;
   const record = materialRecords.get(material);
-  if (record && record.hooks.length > 0) {
+  if (record) {
+    if (record.baseBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+      cloned.onBeforeCompile = record.baseBeforeCompile;
+    }
+    if (record.baseCacheKey !== THREE.Material.prototype.customProgramCacheKey) {
+      cloned.customProgramCacheKey = record.baseCacheKey;
+    }
     for (const hook of record.hooks) {
       registerShaderHook(cloned, hook);
+    }
+  } else {
+    if (material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+      cloned.onBeforeCompile = material.onBeforeCompile;
+    }
+    if (material.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey) {
+      cloned.customProgramCacheKey = material.customProgramCacheKey;
     }
   }
   return cloned;

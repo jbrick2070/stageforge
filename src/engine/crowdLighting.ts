@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { RenderTier } from './hardwareMaterials';
+import { cloneMaterialWithHooks, registerShaderHook } from './shaderHookRegistry';
 
 /**
  * Restrained crowd show-light response model & material controller (Sprint 19).
@@ -824,15 +825,15 @@ export class CrowdLightingController {
     const uniforms = this.uniforms;
     for (const binding of this.bindings) {
       const base = binding.baseMaterial;
-      const origBeforeCompile = base.onBeforeCompile;
-      const origCacheKey = base.customProgramCacheKey;
-      const lit = base.clone();
-      lit.onBeforeCompile = (shader, renderer) => {
-        origBeforeCompile.call(lit, shader, renderer);
-        patchCrowdStandardShader(shader, slotCount, uniforms);
-      };
-      lit.customProgramCacheKey = () => `${origCacheKey.call(lit)}|crowd-show-v1-${slotCount}`;
-      lit.needsUpdate = true;
+      const lit = cloneMaterialWithHooks(base);
+      registerShaderHook(lit, {
+        id: 'crowd-show-lighting',
+        cacheKey: `|crowd-show-v1-${slotCount}`,
+        order: 50,
+        patch: (shader) => {
+          patchCrowdStandardShader(shader, slotCount, uniforms);
+        },
+      });
       binding.litMaterial = lit;
       binding.crowdMesh.material = lit;
       // Preserve figure-before-phone opaque sort order (cloned lit.id > phone material id).

@@ -203,6 +203,19 @@ siteTest('XR2 PWA runs the shipped track and cinema show offline @safety', async
     physicalOutputInterlocked: true, safetyLimiterLocked: true,
   });
   await expect.poll(async () => (await readShow(page)).timeSeconds, pollOptions).toBeGreaterThan(0.25);
+
+  // Sprint 6: verify every lazy XR optics module precached in sw.js loads dynamically while 100% offline.
+  const offlineLazy = await page.evaluate(async () => {
+    const cacheName = (await caches.keys()).find((name) => name.startsWith('stageforge-pwa-'));
+    const cache = cacheName ? await caches.open(cacheName) : null;
+    const keys = cache ? (await cache.keys()).map((req) => new URL(req.url).pathname) : [];
+    const loaded = await window.stageforgeXrShowProbe.preloadLazyOptics();
+    return { loaded, keys };
+  });
+  expect(offlineLazy.loaded).toBe(true);
+  for (const stem of ['goboAtlas', 'verifiedFixtureCatalog', 'opticalScenerySystem', 'venueGrounding', 'concertCrowdArchetypes', 'venueReflectionSystem']) {
+    expect(offlineLazy.keys.some((p) => p.includes(stem)), `Expected ${stem} chunk in offline SW cache`).toBe(true);
+  }
   expect(failures).toEqual([]);
 });
 

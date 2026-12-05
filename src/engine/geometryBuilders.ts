@@ -10,6 +10,7 @@ import {
   makeOriginalTicketTakerGeometry, makeSeatedOriginalHumanGeometry, seatedHumanSupport,
 } from './originalCrowdGeometry';
 import { packCrowdGeometry, setPackedCrowdMaterial } from './packedCrowdGeometry';
+import { registerShaderHook } from './shaderHookRegistry';
 import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
@@ -1064,15 +1065,19 @@ function applyOriginalHumanColors(
   mixedSeat = false,
 ): void {
   setCrowdTintAttributes(geometry, placements);
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <color_pars_vertex>', `
+  registerShaderHook(material, {
+    id: 'crowd-human-tint',
+    cacheKey: mixedSeat ? 'crowd-human-mixed-seat-v1' : 'crowd-human-tint-regions-v1',
+    order: 20,
+    patch: (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <color_pars_vertex>', `
 #include <color_pars_vertex>
 attribute float crowdColorRegion;
 attribute vec3 crowdSkinColor;
 attribute vec3 crowdClothingColor;
 ${mixedSeat ? 'attribute vec3 crowdSeatPosition; attribute vec3 crowdSeatNormal; attribute vec4 crowdSeatColorRegion;' : ''}`)
-      .replace('#include <color_vertex>', `
+        .replace('#include <color_vertex>', `
 #include <color_vertex>
 float crowdActiveRegion = crowdColorRegion;
 ${mixedSeat ? `if (crowdSeatTurn < 3.0) {
@@ -1084,13 +1089,13 @@ if (crowdActiveRegion > 1.5) {
 } else if (crowdActiveRegion > 0.5) {
   vColor.rgb *= crowdSkinColor;
 }`);
-    if (mixedSeat) {
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = crowdSeatTurn < 3.0 ? crowdSeatNormal : normal;')
-        .replace('#include <begin_vertex>', 'vec3 transformed = crowdSeatTurn < 3.0 ? crowdSeatPosition : position;');
-    }
-  };
-  material.customProgramCacheKey = () => mixedSeat ? 'crowd-human-mixed-seat-v1' : 'crowd-human-tint-regions-v1';
+      if (mixedSeat) {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = crowdSeatTurn < 3.0 ? crowdSeatNormal : normal;')
+          .replace('#include <begin_vertex>', 'vec3 transformed = crowdSeatTurn < 3.0 ? crowdSeatPosition : position;');
+      }
+    },
+  });
 }
 
 const SEATED_HUMAN_SOURCE = 'stageforge-human-v2:seated' as const;
@@ -1152,14 +1157,15 @@ function applySeatFacing(
   source: 'direct' | 'mixed' | 'packed',
 ) {
   geometry.setAttribute('crowdSeatTurn', new THREE.InstancedBufferAttribute(turns, 1));
-  const baseCompile = material.onBeforeCompile;
-  const baseKey = material.customProgramCacheKey();
   const localY = source === 'packed' ? 'packedPosition.y'
     : source === 'mixed' ? '(crowdSeatTurn < 3.0 ? crowdSeatPosition.y : position.y)' : 'position.y';
-  material.onBeforeCompile = function (shader, renderer) {
-    baseCompile.call(this, shader, renderer);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `
+  registerShaderHook(material, {
+    id: 'crowd-seat-facing',
+    cacheKey: `|seated-human-facing-${source}-v1`,
+    order: 30,
+    patch: (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `
 #include <common>
 attribute float crowdSeatTurn;
 vec3 crowdSeatFacing(vec3 value, float localY) {
@@ -1168,14 +1174,14 @@ vec3 crowdSeatFacing(vec3 value, float localY) {
   value.xz = mat2(c, -s, s, c) * value.xz;
   return value;
 }`)
-      .replace('#include <defaultnormal_vertex>', `
+        .replace('#include <defaultnormal_vertex>', `
 objectNormal = crowdSeatFacing(objectNormal, ${localY});
 #include <defaultnormal_vertex>`)
-      .replace('#include <morphtarget_vertex>', `
+        .replace('#include <morphtarget_vertex>', `
 transformed = crowdSeatFacing(transformed, transformed.y);
 #include <morphtarget_vertex>`);
-  };
-  material.customProgramCacheKey = () => `${baseKey}|seated-human-facing-${source}-v1`;
+    },
+  });
 }
 
 function supportedHeadTurn(rotY: number) {

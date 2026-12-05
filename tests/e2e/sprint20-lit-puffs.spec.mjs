@@ -566,6 +566,7 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
     `;
     const fragSrc = `
       precision highp float;
+      vec4 linearToOutputTexel( vec4 value ) { return value; }
       #include <clipping_planes_pars_fragment>
       uniform sampler2D vapor;
       uniform vec3 tint;
@@ -590,6 +591,8 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
           added *= min(1.0, comp / peak);
         }
         gl_FragColor = vec4(baseCol + added, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `;
     const compile = (type, src) => {
@@ -623,6 +626,8 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
     clipping_planes_vertex: ShaderChunk.clipping_planes_vertex,
     clipping_planes_pars_fragment: ShaderChunk.clipping_planes_pars_fragment,
     clipping_planes_fragment: ShaderChunk.clipping_planes_fragment,
+    tonemapping_fragment: ShaderChunk.tonemapping_fragment,
+    colorspace_fragment: ShaderChunk.colorspace_fragment,
   });
   expect(webgl1Compile.linked).toBe(true);
   expect(webgl1Compile.log).toBe('');

@@ -1028,6 +1028,16 @@ export function XrShowApp() {
       selectShow: (nextShowId: ConcertShowId, nextActIndex?: number) => selectShow.current(nextShowId, nextActIndex),
       jumpToAct: (index: number) => jumpToAct.current(index),
       seekToSeconds: (seconds: number) => audio?.seekToSeconds(seconds),
+      preloadLazyOptics: async () => {
+        if (!engine) return false;
+        await Promise.all([
+          engine.preloadGoboAtlas(),
+          engine.preloadVerifiedFixtureCatalog(),
+          engine.preloadOpticalScenery(),
+          engine.preloadSprint5Systems(),
+        ]);
+        return true;
+      },
     });
     if (new URLSearchParams(location.search).has('probe')) {
       Object.defineProperty(window, 'stageforgeXrShowProbe', { value: probe, configurable: true });

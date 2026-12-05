@@ -30,6 +30,8 @@ export const LIT_PUFFS_HYSTERESIS_BONUS = 1.18;
 export const LIT_PUFFS_SMOOTH_TAU_S = 0.045;
 export const LIT_PUFFS_NEAR_FADE_NEAR_M = 0.35;
 export const LIT_PUFFS_NEAR_FADE_FAR_M = 2.05;
+/** Maximum lit smoke/cryo instances uploaded per batch during an active WebXR session (Sprint 6). */
+export const LIT_PUFFS_XR_INSTANCE_CAP = 24;
 export const LIT_PUFFS_SMOKE_SCATTER_GAIN = 1.15;
 export const LIT_PUFFS_CRYO_SCATTER_GAIN = 1.28;
 export const LIT_PUFFS_SMOKE_AMBIENT_SCALE = 0.38;
@@ -173,6 +175,7 @@ export const VAPOR_FRAG_LIT = /* glsl */ `
       added *= min(1.0, comp / peak);
     }
     gl_FragColor = vec4(baseCol + added, alpha);
+    ${DIRECT_OUTPUT_SURFACE_TAIL_GLSL}
   }
 `;
 

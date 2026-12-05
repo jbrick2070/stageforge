@@ -1651,12 +1651,22 @@ export class StageEngine {
   }
 
   private applyWebXrVisualSuppression() {
-    // Sprint 1b restored atmosphereLook & wetDeck; Sprint 2 fixed neonFrame's per-eye viewport height
-    // and direct-XR premultiplied tone mapping. litPuffs stays gated until Sprint 6 stereo validation.
+    // Sprint 1b restored atmosphereLook & wetDeck; Sprint 2 restored neonFrame;
+    // Sprint 6 restores stereo-validated litPuffs on high-tier XR (<= 24 puffs/batch cap)
+    // while keeping low-tier standalone XR suppressed for mobile GPU fill-rate headroom.
     this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
     this.syncAtmospherePolicy();
     setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
-    if (this.particles.isLitPuffsEnabled()) this.particles.setLitPuffs(false);
+    const allowXrLitPuffs = this.renderSettings.litPuffs && this.renderTier === 'high';
+    this.particles.setXrPuffCap(allowXrLitPuffs ? 24 : null);
+    if (this.particles.isLitPuffsEnabled() !== allowXrLitPuffs) {
+      if (allowXrLitPuffs) {
+        this.refreshCommittedFixtureWorldTransforms();
+        this.particles.setLitPuffs(true, this.buildParticleLightingUpdate());
+      } else {
+        this.particles.setLitPuffs(false);
+      }
+    }
   }
 
   public setGlareEnabled(enabled: boolean): void {
@@ -2192,9 +2202,13 @@ export class StageEngine {
     ) {
       this.restoreStageEnvironment(true);
     }
+    this.particles.setXrPuffCap(null);
     if (lease.litPuffs && this.renderSettings.litPuffs) {
       this.refreshCommittedFixtureWorldTransforms();
       this.particles.setLitPuffs(true, this.buildParticleLightingUpdate());
+    }
+    if (this.mirrorBallEnabled) {
+      this.configureMirrorBallForCurrentRig();
     }
     this.webXrVisibility = 'visible';
     this.webXrExits++;
