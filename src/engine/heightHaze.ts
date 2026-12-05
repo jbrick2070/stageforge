@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import {
+  applyAtomicShaderPatch,
   hasShaderHook,
   registerShaderHook,
-  replaceAnchorOnce,
   unregisterShaderHook,
 } from './shaderHookRegistry';
 
@@ -217,39 +217,45 @@ export function attachHeightHazeHook(
     cacheKey: HEIGHT_HAZE_CACHE_KEY,
     order: 30,
     patch(shader) {
-      shader.uniforms.uHeightHazeEnabled = uniforms.uHeightHazeEnabled;
-      shader.uniforms.uHeightHazeRho0 = uniforms.uHeightHazeRho0;
-      shader.uniforms.uHeightHazeB = uniforms.uHeightHazeB;
-      shader.uniforms.uHeightHazeFloorY = uniforms.uHeightHazeFloorY;
-      shader.uniforms.uHeightHazeCeilY = uniforms.uHeightHazeCeilY;
-      shader.uniforms.uHeightHazeTime = uniforms.uHeightHazeTime;
-      shader.uniforms.uHeightHazeColor = uniforms.uHeightHazeColor;
-      shader.uniforms.uHeightHazeLedTint = uniforms.uHeightHazeLedTint;
-
-      const vp = replaceAnchorOnce(shader.vertexShader, '#include <common>', `#include <common>\nvarying vec3 vHeightHazeWorld;`, `${HEIGHT_HAZE_HOOK_ID}:vp`);
-      if (vp.applied) shader.vertexShader = vp.source;
-
-      const vpos = replaceAnchorOnce(
-        shader.vertexShader,
-        '#include <project_vertex>',
-        `vec4 hhWp = vec4( transformed, 1.0 );
+      applyAtomicShaderPatch(shader, HEIGHT_HAZE_HOOK_ID, {
+        uniforms: {
+          uHeightHazeEnabled: uniforms.uHeightHazeEnabled,
+          uHeightHazeRho0: uniforms.uHeightHazeRho0,
+          uHeightHazeB: uniforms.uHeightHazeB,
+          uHeightHazeFloorY: uniforms.uHeightHazeFloorY,
+          uHeightHazeCeilY: uniforms.uHeightHazeCeilY,
+          uHeightHazeTime: uniforms.uHeightHazeTime,
+          uHeightHazeColor: uniforms.uHeightHazeColor,
+          uHeightHazeLedTint: uniforms.uHeightHazeLedTint,
+        },
+        vertex: [
+          {
+            label: 'vp',
+            anchor: '#include <common>',
+            replacement: `#include <common>\nvarying vec3 vHeightHazeWorld;`,
+          },
+          {
+            label: 'vpos',
+            anchor: '#include <project_vertex>',
+            replacement: `vec4 hhWp = vec4( transformed, 1.0 );
 #ifdef USE_INSTANCING
   hhWp = instanceMatrix * hhWp;
 #endif
 hhWp = modelMatrix * hhWp;
 vHeightHazeWorld = hhWp.xyz;
 #include <project_vertex>`,
-        `${HEIGHT_HAZE_HOOK_ID}:vpos`,
-      );
-      if (vpos.applied) shader.vertexShader = vpos.source;
-
-      const fp = replaceAnchorOnce(shader.fragmentShader, '#include <common>', `#include <common>\n${HEIGHT_HAZE_GLSL}`, `${HEIGHT_HAZE_HOOK_ID}:fp`);
-      if (fp.applied) shader.fragmentShader = fp.source;
-
-      const ff = replaceAnchorOnce(
-        shader.fragmentShader,
-        '#include <tonemapping_fragment>',
-        `if (uHeightHazeEnabled > 0.5) {
+          },
+        ],
+        fragment: [
+          {
+            label: 'fp',
+            anchor: '#include <common>',
+            replacement: `#include <common>\n${HEIGHT_HAZE_GLSL}`,
+          },
+          {
+            label: 'ff',
+            anchor: '#include <tonemapping_fragment>',
+            replacement: `if (uHeightHazeEnabled > 0.5) {
   float hhTau = computeBoundedHeightHazeTau(cameraPosition, vHeightHazeWorld);
   float hhStrata = 1.0 + 0.16 * sin(0.85 * vHeightHazeWorld.y + 0.12 * vHeightHazeWorld.x + 0.2 * uHeightHazeTime);
   float hhFog = min(0.92, 1.0 - exp(-hhTau * hhStrata));
@@ -258,9 +264,9 @@ vHeightHazeWorld = hhWp.xyz;
   gl_FragColor.rgb = mix(gl_FragColor.rgb, hhTargetCol, hhFog);
 }
 #include <tonemapping_fragment>`,
-        `${HEIGHT_HAZE_HOOK_ID}:ff`,
-      );
-      if (ff.applied) shader.fragmentShader = ff.source;
+          },
+        ],
+      });
     },
   });
 }

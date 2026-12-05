@@ -12,6 +12,8 @@ let particleMod;
 let crowdDanceMod;
 let crowdLightMod;
 let packedMod;
+let heightHazeMod;
+let reflectionMod;
 
 before(async () => {
   server = await createServer({
@@ -26,6 +28,8 @@ before(async () => {
   crowdDanceMod = await server.ssrLoadModule('/src/engine/crowdDanceShader.ts');
   crowdLightMod = await server.ssrLoadModule('/src/engine/crowdLighting.ts');
   packedMod = await server.ssrLoadModule('/src/engine/packedCrowdGeometry.ts');
+  heightHazeMod = await server.ssrLoadModule('/src/engine/heightHaze.ts');
+  reflectionMod = await server.ssrLoadModule('/src/engine/venueReflectionSystem.ts');
 });
 
 after(async () => {
@@ -170,5 +174,98 @@ describe('Sprint 6: Stereo-validated XR litPuffs color tail & 24-puff XR cap', (
     const engineSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'engine', 'StageEngine.ts'), 'utf8');
     assert.match(engineSrc, /const allowXrLitPuffs = this\.renderSettings\.litPuffs && this\.renderTier === 'high'/);
     assert.match(engineSrc, /this\.particles\.setXrPuffCap\(allowXrLitPuffs \? 24 : null\)/);
+  });
+});
+
+describe('B1: Atomic multi-anchor shader hooks (heightHaze & mirror-ball-room-dots)', () => {
+  it('commits all anchors and uniforms on valid standard shaders, and leaves source + uniforms untouched on any missing anchor with 1 warning per hook ID', () => {
+    registryMod.resetAtomicShaderPatchWarnings();
+    const warnings = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      // 1. height-haze atomic check across all 4 required anchors
+      const hazeMat = new THREE.MeshStandardMaterial();
+      heightHazeMod.attachHeightHazeHook(hazeMat, heightHazeMod.createHeightHazeUniforms());
+      const validHazeShader = {
+        uniforms: {},
+        vertexShader: THREE.ShaderLib.standard.vertexShader,
+        fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+      };
+      hazeMat.onBeforeCompile(validHazeShader, null);
+      assert.match(validHazeShader.vertexShader, /vHeightHazeWorld/);
+      assert.match(validHazeShader.fragmentShader, /computeBoundedHeightHazeTau/);
+      assert.ok(validHazeShader.uniforms.uHeightHazeEnabled);
+
+      const hazeDropCases = [
+        { stage: 'vertex', anchor: '#include <common>' },
+        { stage: 'vertex', anchor: '#include <project_vertex>' },
+        { stage: 'fragment', anchor: '#include <common>' },
+        { stage: 'fragment', anchor: '#include <tonemapping_fragment>' },
+      ];
+      for (const drop of hazeDropCases) {
+        const vSrc = drop.stage === 'vertex'
+          ? THREE.ShaderLib.standard.vertexShader.replace(drop.anchor, '// missing')
+          : THREE.ShaderLib.standard.vertexShader;
+        const fSrc = drop.stage === 'fragment'
+          ? THREE.ShaderLib.standard.fragmentShader.replace(drop.anchor, '// missing')
+          : THREE.ShaderLib.standard.fragmentShader;
+        const shader = { uniforms: {}, vertexShader: vSrc, fragmentShader: fSrc };
+        hazeMat.onBeforeCompile(shader, null);
+        assert.equal(shader.vertexShader, vSrc, `height-haze must not partially patch vertex when ${drop.stage}:${drop.anchor} misses`);
+        assert.equal(shader.fragmentShader, fSrc, `height-haze must not partially patch fragment when ${drop.stage}:${drop.anchor} misses`);
+        assert.deepEqual(Object.keys(shader.uniforms), [], `height-haze must not attach uniforms when ${drop.stage}:${drop.anchor} misses`);
+      }
+
+      // 2. mirror-ball-room-dots atomic check across all 4 required anchors
+      const dotsMat = new THREE.MeshStandardMaterial();
+      const dotUniforms = {
+        uMirrorBallCenter: { value: new THREE.Vector3() },
+        uMirrorBallInvRot: { value: new THREE.Matrix3() },
+        uMirrorBallNLat: { value: 63 },
+        uMirrorBallBeamCount: { value: 0 },
+        uMirrorBallBeamInc: { value: Array.from({ length: 8 }, () => new THREE.Vector3(0, -1, 0)) },
+        uMirrorBallBeamColWeight: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+        uMirrorBallGate: { value: 0 },
+      };
+      reflectionMod.attachMirrorBallRoomDotsHook(dotsMat, dotUniforms);
+      const validDotsShader = {
+        uniforms: {},
+        vertexShader: THREE.ShaderLib.standard.vertexShader,
+        fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+      };
+      dotsMat.onBeforeCompile(validDotsShader, null);
+      assert.match(validDotsShader.vertexShader, /vMirrorDotWorld/);
+      assert.match(validDotsShader.fragmentShader, /evaluateMirrorBallRoomDots/);
+      assert.ok(validDotsShader.uniforms.uMirrorBallGate);
+
+      const dotsDropCases = [
+        { stage: 'vertex', anchor: '#include <common>' },
+        { stage: 'vertex', anchor: '#include <project_vertex>' },
+        { stage: 'fragment', anchor: '#include <common>' },
+        { stage: 'fragment', anchor: '#include <opaque_fragment>' },
+      ];
+      for (const drop of dotsDropCases) {
+        const vSrc = drop.stage === 'vertex'
+          ? THREE.ShaderLib.standard.vertexShader.replace(drop.anchor, '// missing')
+          : THREE.ShaderLib.standard.vertexShader;
+        const fSrc = drop.stage === 'fragment'
+          ? THREE.ShaderLib.standard.fragmentShader.replace(drop.anchor, '// missing')
+          : THREE.ShaderLib.standard.fragmentShader;
+        const shader = { uniforms: {}, vertexShader: vSrc, fragmentShader: fSrc };
+        dotsMat.onBeforeCompile(shader, null);
+        assert.equal(shader.vertexShader, vSrc, `room-dots must not partially patch vertex when ${drop.stage}:${drop.anchor} misses`);
+        assert.equal(shader.fragmentShader, fSrc, `room-dots must not partially patch fragment when ${drop.stage}:${drop.anchor} misses`);
+        assert.deepEqual(Object.keys(shader.uniforms), [], `room-dots must not attach uniforms when ${drop.stage}:${drop.anchor} misses`);
+      }
+
+      // Warnings deduplicated to at most 1 per hook ID (2 hooks => exactly 2 warnings total)
+      assert.equal(warnings.length, 2, `expected exactly 2 deduped warnings (one per hook ID), got ${warnings.length}`);
+      assert.match(warnings[0], /height-haze/);
+      assert.match(warnings[1], /mirror-ball-room-dots/);
+    } finally {
+      console.warn = origWarn;
+      registryMod.resetAtomicShaderPatchWarnings();
+    }
   });
 });

@@ -175,6 +175,13 @@ export function listShaderHooks(material: THREE.Material): readonly string[] {
   return record ? record.hooks.map((h) => h.id) : [];
 }
 
+/** Stable signature of registered hook ordering + cache keys (empty string when none registered). */
+export function getShaderHookSignature(material: THREE.Material): string {
+  const record = materialRecords.get(material);
+  if (!record || record.hooks.length === 0) return '';
+  return record.hooks.map((h) => `${h.order}:${h.id}:${h.cacheKey}`).join('|');
+}
+
 /**
  * Clone a Three.js material while re-applying any hooks registered in the `ShaderHookRegistry`
  * (`THREE.Material.prototype.clone()` drops `onBeforeCompile` / `customProgramCacheKey`).
@@ -233,4 +240,74 @@ export function replaceAnchorOnce(
   }
   const next = source.slice(0, firstIdx) + replacement + source.slice(firstIdx + anchor.length);
   return { source: next, applied: true, count: 1 };
+}
+
+export interface AtomicShaderAnchorPatch {
+  readonly anchor: string;
+  readonly replacement: string;
+  readonly label?: string;
+}
+
+export interface AtomicShaderPatchSpec {
+  readonly vertex?: readonly AtomicShaderAnchorPatch[];
+  readonly fragment?: readonly AtomicShaderAnchorPatch[];
+  readonly uniforms?: Record<string, THREE.IUniform>;
+}
+
+const warnedAtomicHooks = new Set<string>();
+
+/** Reset deduplicated atomic-patch warning set (for deterministic unit tests). */
+export function resetAtomicShaderPatchWarnings(): void {
+  warnedAtomicHooks.clear();
+}
+
+/**
+ * Apply multi-anchor vertex + fragment replacements and uniform bindings atomically.
+ * Stages every replacement on local copies first; if ANY anchor misses or duplicates,
+ * leaves `shader.vertexShader`, `shader.fragmentShader`, and `shader.uniforms` untouched
+ * and logs a single warning per hook ID.
+ */
+export function applyAtomicShaderPatch(
+  shader: THREE.WebGLProgramParametersWithUniforms,
+  hookId: string,
+  spec: AtomicShaderPatchSpec,
+): boolean {
+  let nextVert = shader.vertexShader;
+  if (spec.vertex) {
+    for (let i = 0; i < spec.vertex.length; i++) {
+      const p = spec.vertex[i];
+      const tag = p.label ? `${hookId}:${p.label}` : `${hookId}:v${i}`;
+      const res = replaceAnchorOnce(nextVert, p.anchor, p.replacement, tag);
+      if (!res.applied) {
+        if (!warnedAtomicHooks.has(hookId)) {
+          warnedAtomicHooks.add(hookId);
+          console.warn(`[ShaderHookRegistry:${hookId}] Atomic patch aborted at ${tag} (anchor "${p.anchor}" found ${res.count} times).`);
+        }
+        return false;
+      }
+      nextVert = res.source;
+    }
+  }
+  let nextFrag = shader.fragmentShader;
+  if (spec.fragment) {
+    for (let i = 0; i < spec.fragment.length; i++) {
+      const p = spec.fragment[i];
+      const tag = p.label ? `${hookId}:${p.label}` : `${hookId}:f${i}`;
+      const res = replaceAnchorOnce(nextFrag, p.anchor, p.replacement, tag);
+      if (!res.applied) {
+        if (!warnedAtomicHooks.has(hookId)) {
+          warnedAtomicHooks.add(hookId);
+          console.warn(`[ShaderHookRegistry:${hookId}] Atomic patch aborted at ${tag} (anchor "${p.anchor}" found ${res.count} times).`);
+        }
+        return false;
+      }
+      nextFrag = res.source;
+    }
+  }
+  shader.vertexShader = nextVert;
+  shader.fragmentShader = nextFrag;
+  if (spec.uniforms) {
+    Object.assign(shader.uniforms, spec.uniforms);
+  }
+  return true;
 }

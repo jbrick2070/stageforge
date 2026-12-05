@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { withExportRole } from './exportRole';
 import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
 import {
+  applyAtomicShaderPatch,
   hasShaderHook,
   registerShaderHook,
-  replaceAnchorOnce,
   unregisterShaderHook,
 } from './shaderHookRegistry';
 
@@ -453,20 +453,26 @@ export function attachMirrorBallRoomDotsHook(
     cacheKey: ROOM_DOTS_CACHE_KEY,
     order: 26,
     patch(shader) {
-      shader.uniforms.uMirrorBallCenter = uniforms.uMirrorBallCenter;
-      shader.uniforms.uMirrorBallInvRot = uniforms.uMirrorBallInvRot;
-      shader.uniforms.uMirrorBallNLat = uniforms.uMirrorBallNLat;
-      shader.uniforms.uMirrorBallBeamCount = uniforms.uMirrorBallBeamCount;
-      shader.uniforms.uMirrorBallBeamInc = uniforms.uMirrorBallBeamInc;
-      shader.uniforms.uMirrorBallBeamColWeight = uniforms.uMirrorBallBeamColWeight;
-      shader.uniforms.uMirrorBallGate = uniforms.uMirrorBallGate;
-
-      const vp = replaceAnchorOnce(shader.vertexShader, '#include <common>', `#include <common>\nvarying vec3 vMirrorDotWorld;\nvarying vec3 vMirrorDotNormal;`, `${ROOM_DOTS_HOOK_ID}:vp`);
-      if (vp.applied) shader.vertexShader = vp.source;
-      const vpos = replaceAnchorOnce(
-        shader.vertexShader,
-        '#include <project_vertex>',
-        `vec4 mbWp = vec4( transformed, 1.0 );
+      applyAtomicShaderPatch(shader, ROOM_DOTS_HOOK_ID, {
+        uniforms: {
+          uMirrorBallCenter: uniforms.uMirrorBallCenter,
+          uMirrorBallInvRot: uniforms.uMirrorBallInvRot,
+          uMirrorBallNLat: uniforms.uMirrorBallNLat,
+          uMirrorBallBeamCount: uniforms.uMirrorBallBeamCount,
+          uMirrorBallBeamInc: uniforms.uMirrorBallBeamInc,
+          uMirrorBallBeamColWeight: uniforms.uMirrorBallBeamColWeight,
+          uMirrorBallGate: uniforms.uMirrorBallGate,
+        },
+        vertex: [
+          {
+            label: 'vp',
+            anchor: '#include <common>',
+            replacement: `#include <common>\nvarying vec3 vMirrorDotWorld;\nvarying vec3 vMirrorDotNormal;`,
+          },
+          {
+            label: 'vpos',
+            anchor: '#include <project_vertex>',
+            replacement: `vec4 mbWp = vec4( transformed, 1.0 );
 #ifdef USE_INSTANCING
   mbWp = instanceMatrix * mbWp;
 #endif
@@ -478,19 +484,22 @@ vec3 mbWn = objectNormal;
 #endif
 vMirrorDotNormal = normalize( mat3( modelMatrix ) * mbWn );
 #include <project_vertex>`,
-        `${ROOM_DOTS_HOOK_ID}:vpos`,
-      );
-      if (vpos.applied) shader.vertexShader = vpos.source;
-      const fp = replaceAnchorOnce(shader.fragmentShader, '#include <common>', `#include <common>\n${ROOM_DOTS_GLSL}`, `${ROOM_DOTS_HOOK_ID}:fp`);
-      if (fp.applied) shader.fragmentShader = fp.source;
-      const fo = replaceAnchorOnce(
-        shader.fragmentShader,
-        '#include <opaque_fragment>',
-        `outgoingLight += evaluateMirrorBallRoomDots(vMirrorDotWorld, vMirrorDotNormal);
+          },
+        ],
+        fragment: [
+          {
+            label: 'fp',
+            anchor: '#include <common>',
+            replacement: `#include <common>\n${ROOM_DOTS_GLSL}`,
+          },
+          {
+            label: 'fo',
+            anchor: '#include <opaque_fragment>',
+            replacement: `outgoingLight += evaluateMirrorBallRoomDots(vMirrorDotWorld, vMirrorDotNormal);
 #include <opaque_fragment>`,
-        `${ROOM_DOTS_HOOK_ID}:fo`,
-      );
-      if (fo.applied) shader.fragmentShader = fo.source;
+          },
+        ],
+      });
     },
   });
 }
