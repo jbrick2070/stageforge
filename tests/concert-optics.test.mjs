@@ -36,6 +36,9 @@ let opticsMod;
 let showFileMod;
 let presetsMod;
 let aiProtocolMod;
+let cueLookMod;
+let showClockMod;
+let timelineMod;
 
 before(async () => {
   server = await createServer({
@@ -49,6 +52,9 @@ before(async () => {
   showFileMod = await server.ssrLoadModule('/src/data/showFile.ts');
   presetsMod = await server.ssrLoadModule('/src/data/presets.ts');
   aiProtocolMod = await server.ssrLoadModule('/src/aiBridge/aiBridgeProtocol.ts');
+  cueLookMod = await server.ssrLoadModule('/src/data/cueLook.ts');
+  showClockMod = await server.ssrLoadModule('/src/data/showClock.ts');
+  timelineMod = await server.ssrLoadModule('/src/input/useShowTimeline.ts');
 });
 
 after(async () => {
@@ -245,5 +251,160 @@ describe('B2 Commit 2: show-v22 schema, write-lowest reset-sentinel versioning, 
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('B2 Commit 3: cueLook, frameDelta reset sentinel, fade snapping & deterministic confetti bursts', () => {
+  const activeOptics = {
+    scenery: 'tower-led',
+    gobo: { slot: 5, focus: 1.2 },
+    heightHaze: true,
+    venueGrounding: { enabled: true, trimSheets: false },
+    mirrorBall: { enabled: true, rpm: 1.8 },
+    balladPhones: false,
+    pixelFx: {
+      effect: 'wave',
+      direction: 'forward',
+      speedHz: 1.5,
+      width: 0.4,
+      colorMode: 'accent',
+      target: 'all',
+    },
+    confetti: { enabled: false },
+  };
+  const confettiOptics = { ...activeOptics, confetti: { enabled: true } };
+
+  it('handles full omission reset, partial inheritance, partial default reset, and differsFromCue normalization', () => {
+    const base = presetsMod.INITIAL_SHOW_STATE;
+    const liveWithOptics = { ...base, concertOptics: activeOptics };
+
+    // Partial cue without concertOptics inherits prior live optics.
+    const inherited = cueLookMod.cueLook(liveWithOptics, { id: 'p1', name: 'Dim', tag: 'D', accent: '#fff', state: { beamIntensity: 0.5 } });
+    assert.deepEqual(inherited.concertOptics, activeOptics);
+
+    // Partial cue with explicit DEFAULT_CONCERT_OPTICS clears live optics.
+    const clearedPartial = cueLookMod.cueLook(liveWithOptics, {
+      id: 'p2', name: 'Reset', tag: 'R', accent: '#fff', state: { concertOptics: opticsMod.cloneConcertOptics() },
+    });
+    assert.equal(clearedPartial.concertOptics, undefined);
+
+    // Full cue without concertOptics clears live optics.
+    const clearedFull = cueLookMod.cueLook(liveWithOptics, { id: 'f1', name: 'Full', tag: 'F', accent: '#fff', state: base });
+    assert.equal(clearedFull.concertOptics, undefined);
+
+    // differsFromCue treats explicit default and undefined identically.
+    const screen = { target: 'main-led', kind: 'none', name: '', playing: false };
+    assert.equal(
+      cueLookMod.differsFromCue({ ...base, concertOptics: opticsMod.cloneConcertOptics() }, { id: 'f1', name: 'Full', tag: 'F', accent: '#fff', state: base }, screen),
+      false,
+    );
+  });
+
+  it('emits DEFAULT_CONCERT_OPTICS in frameDelta on non-default -> default and snaps optics during cue fades', () => {
+    const base = presetsMod.INITIAL_SHOW_STATE;
+    const bump = { blinder: false, strobe: false, co2: false, smoke: false, laser: false, motorDrop: false };
+    const music = { kind: 'none', name: '', playing: false };
+    const screen = { target: 'main-led', kind: 'none', name: '', playing: false };
+    const makeFrame = (look) => ({ look, cueId: null, cueModified: false, camera: 'foh', volume: 0.8, bump, music, screen });
+
+    // Non-default -> default emits explicit reset sentinel.
+    const deltaReset = timelineMod.frameDelta(makeFrame({ ...base, concertOptics: activeOptics }), makeFrame(base), 1200, 100);
+    assert.deepEqual(deltaReset.look.concertOptics, opticsMod.DEFAULT_CONCERT_OPTICS);
+
+    // Default -> explicit default emits nothing.
+    const deltaNoop = timelineMod.frameDelta(makeFrame(base), makeFrame({ ...base, concertOptics: opticsMod.cloneConcertOptics() }), 1300, 100);
+    assert.equal(deltaNoop, null);
+
+    // Cue fade interpolates beam/wash intensity while snapping pixelFx.speedHz and width immediately at fade start.
+    const fastOptics = { ...activeOptics, pixelFx: { ...activeOptics.pixelFx, speedHz: 2.5, width: 0.7 } };
+    const take = {
+      durationMs: 4000,
+      events: [
+        { atMs: 0, look: { ...base, beamIntensity: 0.2, concertOptics: activeOptics }, cueId: 'c1', camera: 'foh', volume: 0.8, bump, music, screen },
+        {
+          atMs: 1000,
+          look: { beamIntensity: 1.0, concertOptics: fastOptics },
+          cueFade: {
+            durationMs: 2000,
+            from: { beamIntensity: 0.2, washIntensity: base.washIntensity },
+            to: { beamIntensity: 1.0, washIntensity: base.washIntensity },
+          },
+        },
+        { atMs: 2000, look: { concertOptics: opticsMod.cloneConcertOptics() } }, // interrupts fade & resets optics
+      ],
+    };
+    const transportBase = { look: base, cueId: null, camera: 'foh', volume: 0.8, bump, music, screen };
+    const midFade = showClockMod.resolveTakeFrame(take, 1500, transportBase, true);
+    assert.equal(midFade.look.concertOptics.pixelFx.speedHz, 2.5, 'pixelFx.speedHz must snap at fade start');
+    assert.equal(midFade.look.concertOptics.pixelFx.width, 0.7, 'pixelFx.width must snap at fade start');
+    assert.ok(midFade.resolvedCuePreview && midFade.resolvedCuePreview.levels.beamIntensity > 0.2 && midFade.resolvedCuePreview.levels.beamIntensity < 1.0);
+
+    const afterInterrupt = showClockMod.resolveTakeFrame(take, 2500, transportBase, true);
+    assert.equal(afterInterrupt.look.concertOptics, undefined, 'Partial reset sentinel must clear optics');
+    assert.equal(afterInterrupt.resolvedCuePreview, undefined, 'Non-fade look event interrupts prior cue fade');
+
+    // Backward seek restores earlier state cleanly.
+    const soughtBack = showClockMod.resolveTakeFrame(take, 500, transportBase, true);
+    assert.deepEqual(soughtBack.look.concertOptics, activeOptics);
+  });
+
+  it('reconstructs deterministic runtime-only confetti burst activation across initial-on, false->true, repeated true, false->true retrigger, and backward seek', () => {
+    const base = presetsMod.INITIAL_SHOW_STATE;
+    const bump = { blinder: false, strobe: false, co2: false, smoke: false, laser: false, motorDrop: false };
+    const music = { kind: 'none', name: '', playing: false };
+    const screen = { target: 'main-led', kind: 'none', name: '', playing: false };
+    const transportBase = { look: base, cueId: null, camera: 'foh', volume: 0.8, bump, music, screen };
+
+    const take = {
+      durationMs: 10000,
+      events: [
+        { atMs: 0, look: base, cueId: null, camera: 'foh', volume: 0.8, bump, music, screen },
+        { atMs: 1000, look: { concertOptics: confettiOptics } }, // false -> true (burst 1)
+        { atMs: 2500, look: { concertOptics: { ...confettiOptics, heightHaze: false } } }, // true -> true (NO retrigger!)
+        { atMs: 4000, look: { concertOptics: activeOptics } }, // true -> false (disable immediately)
+        { atMs: 6000, look: { concertOptics: confettiOptics } }, // false -> true (burst 2)
+      ],
+    };
+
+    assert.equal(showClockMod.resolveTakeFrame(take, 500, transportBase, true).resolvedConfettiBurst, undefined);
+
+    const b1a = showClockMod.resolveTakeFrame(take, 1500, transportBase, true).resolvedConfettiBurst;
+    assert.equal(b1a.active, true);
+    assert.equal(b1a.burstIndex, 1);
+    assert.equal(b1a.activatedAtMs, 1000);
+    assert.equal(b1a.ageSeconds, 0.5);
+
+    // Repeated true at 2500 ms must NOT retrigger burst 1!
+    const b1b = showClockMod.resolveTakeFrame(take, 3000, transportBase, true).resolvedConfettiBurst;
+    assert.equal(b1b.burstIndex, 1);
+    assert.equal(b1b.activatedAtMs, 1000);
+    assert.equal(b1b.seed, b1a.seed);
+    assert.equal(b1b.ageSeconds, 2.0);
+
+    // Disabled at 4000 ms suppresses immediately.
+    assert.equal(showClockMod.resolveTakeFrame(take, 4500, transportBase, true).resolvedConfettiBurst, undefined);
+
+    // Second false -> true at 6000 ms starts burst 2 with new seed.
+    const b2 = showClockMod.resolveTakeFrame(take, 7250, transportBase, true).resolvedConfettiBurst;
+    assert.equal(b2.burstIndex, 2);
+    assert.equal(b2.activatedAtMs, 6000);
+    assert.equal(b2.ageSeconds, 1.25);
+    assert.notEqual(b2.seed, b1a.seed);
+
+    // Backward seek reproduces exact burst 1 seed & age deterministically.
+    const b1Back = showClockMod.resolveTakeFrame(take, 1500, transportBase, true).resolvedConfettiBurst;
+    assert.deepEqual(b1Back, b1a);
+
+    // Initial enabled at t=0 activates burst 1 at 0 ms.
+    const initEnabled = showClockMod.resolveTakeFrame(
+      { durationMs: 2000, events: [] },
+      750,
+      { ...transportBase, look: { ...base, concertOptics: confettiOptics } },
+      true,
+    ).resolvedConfettiBurst;
+    assert.equal(initEnabled.active, true);
+    assert.equal(initEnabled.burstIndex, 1);
+    assert.equal(initEnabled.activatedAtMs, 0);
+    assert.equal(initEnabled.ageSeconds, 0.75);
   });
 });

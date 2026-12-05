@@ -1,4 +1,9 @@
 import type { ScreenRef, ShowCue, ShowState } from '../types/show';
+import {
+  cloneConcertOptics,
+  isDefaultConcertOptics,
+  normalizeConcertOptics,
+} from './concertOptics';
 import { applyDeskPatch } from './movingGroups';
 
 /**
@@ -14,11 +19,14 @@ export function isFullLookSnapshot(state: Partial<ShowState>): state is ShowStat
   );
 }
 
-/** Normalize live look state so empty `audioMap` markers are omitted rather than lingering as `{ mappings: [] }`. */
+/** Normalize live look state so empty `audioMap` markers and all-default `concertOptics` are omitted. */
 export function normalizeLookAudioMap(look: ShowState): ShowState {
-  if (look.audioMap && look.audioMap.mappings.length === 0) {
+  const dropAudio = Boolean(look.audioMap && look.audioMap.mappings.length === 0);
+  const dropOptics = look.concertOptics !== undefined && isDefaultConcertOptics(look.concertOptics);
+  if (dropAudio || dropOptics) {
     const copy = { ...look };
-    delete copy.audioMap;
+    if (dropAudio) delete copy.audioMap;
+    if (dropOptics) delete copy.concertOptics;
     return copy;
   }
   return look;
@@ -66,11 +74,25 @@ export function applyTimelineLookPatch(prior: ShowState, patch: Partial<ShowStat
     } else {
       delete next.audioMap;
     }
-  } else if (Object.prototype.hasOwnProperty.call(patch, 'audioMap')) {
-    if (patch.audioMap && patch.audioMap.mappings.length > 0) {
-      next.audioMap = structuredClone(patch.audioMap);
+    if (patch.concertOptics !== undefined && !isDefaultConcertOptics(patch.concertOptics)) {
+      next.concertOptics = cloneConcertOptics(normalizeConcertOptics(patch.concertOptics));
     } else {
-      delete next.audioMap;
+      delete next.concertOptics;
+    }
+  } else {
+    if (Object.prototype.hasOwnProperty.call(patch, 'audioMap')) {
+      if (patch.audioMap && patch.audioMap.mappings.length > 0) {
+        next.audioMap = structuredClone(patch.audioMap);
+      } else {
+        delete next.audioMap;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'concertOptics')) {
+      if (patch.concertOptics !== undefined && !isDefaultConcertOptics(patch.concertOptics)) {
+        next.concertOptics = cloneConcertOptics(normalizeConcertOptics(patch.concertOptics));
+      } else {
+        delete next.concertOptics;
+      }
     }
   }
   return next;
@@ -118,6 +140,16 @@ export function cueLook(previous: ShowState, cue: ShowCue, automatic = false): S
   } else if (fullScene && 'audioMap' in next) {
     // Full cues (captured or built-in presets) without audioMap clear previous live mappings (delete key so sameValue matches).
     delete next.audioMap;
+  }
+  if (state.concertOptics !== undefined) {
+    if (!isDefaultConcertOptics(state.concertOptics)) {
+      next.concertOptics = cloneConcertOptics(normalizeConcertOptics(state.concertOptics));
+    } else {
+      delete next.concertOptics;
+    }
+  } else if (fullScene && 'concertOptics' in next) {
+    // Full cues without concertOptics clear previous live concertOptics to default.
+    delete next.concertOptics;
   }
   return next;
 }

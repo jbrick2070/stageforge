@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ShowState } from '../types/show';
 import type { ShowTimeline, SmpteFrameRate, TimelineEvent } from '../data/showFile';
+import { cloneConcertOptics, DEFAULT_CONCERT_OPTICS, isDefaultConcertOptics } from '../data/concertOptics';
 import { resolveTakeFrame, type TransportFrame } from '../data/showClock';
 import { isFullLookSnapshot } from '../data/cueLook';
 import type { CueFadeDescriptor } from '../data/cueFade';
@@ -34,6 +35,14 @@ export function frameDelta(before: DeskFrame, after: DeskFrame, atMs: number, el
     const hasAudioMap = (after.look.audioMap?.mappings?.length ?? 0) > 0;
     if (hadAudioMap && !hasAudioMap) {
       patch.audioMap = { mappings: [] };
+    }
+    // Preserve explicit non-default -> default concertOptics reset sentinel so partial replay & seek clear it.
+    const hadOptics = !isDefaultConcertOptics(before.look.concertOptics);
+    const hasOptics = !isDefaultConcertOptics(after.look.concertOptics);
+    if (hadOptics && !hasOptics) {
+      patch.concertOptics = cloneConcertOptics(DEFAULT_CONCERT_OPTICS);
+    } else if (!hadOptics && !hasOptics) {
+      delete patch.concertOptics;
     }
     // If the changed keys happen to satisfy isFullLookSnapshot (laser, motors, atmo, led),
     // promote the delta to a complete snapshot so replay/seek never drops unchanged optional fields
