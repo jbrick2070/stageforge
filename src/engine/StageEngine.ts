@@ -85,7 +85,16 @@ import {
 } from './previewSpotlight';
 import { AUDIENCE_FRONT_RAILS, VENUE_WALL_THICKNESS, castRayToScene, clubStandingArea, computeVenueBounds, type Vec3Tuple } from '../data/venueBounds';
 import { humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
-import { DANCE_STYLES, CrowdDanceTransport, crowdDancer, evaluateCrowdDance } from '../data/crowdDance';
+import {
+  CROWD_BANDS,
+  CROWD_RHYTHMS,
+  DANCE_STYLES,
+  CrowdDanceTransport,
+  crowdDancer,
+  evaluateCrowdDance,
+  type CrowdDanceMode,
+  type CrowdWaveRate,
+} from '../data/crowdDance';
 import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
 import { MAX_DETAILED_TEXTURE_BYTES } from '../data/detailedCrowdModels';
 import { DetailedHumans, type DetailedHumanDisplay } from './detailedHumans';
@@ -1035,6 +1044,7 @@ export class StageEngine {
       MAX_DETAILED_TEXTURE_BYTES, this.crowdDance,
     );
     this.syncDetailedHumanPolicy();
+    this.setCrowdDanceChoreography(this.renderSettings.crowdDanceMode, this.renderSettings.crowdWaveRate);
     this.renderer.setSize(width, height);
     const dpr = Math.min(window.devicePixelRatio || 1, maxPixelRatioForTier(this.renderTier));
     this.renderer.setPixelRatio(dpr);
@@ -1307,6 +1317,9 @@ export class StageEngine {
     this.renderSettings = next;
     if (next.phoneFrameRate === 'full') this.framePacing.forceFull(performance.now(), 'always-full-rate');
     if (prev.reducedEffects !== next.reducedEffects) this.syncCrowdDanceStrength();
+    if (prev.crowdDanceMode !== next.crowdDanceMode || prev.crowdWaveRate !== next.crowdWaveRate) {
+      this.setCrowdDanceChoreography(next.crowdDanceMode, next.crowdWaveRate);
+    }
     this.syncDetailedHumanPolicy();
     this.syncAtmospherePolicy();
     const w = Math.max(1, this.container.clientWidth);
@@ -4822,11 +4835,32 @@ export class StageEngine {
     this.crowdDance.update(frame);
   }
 
+  public setCrowdDanceChoreography(mode?: CrowdDanceMode, waveRate?: CrowdWaveRate) {
+    const nextMode = mode ?? this.renderSettings.crowdDanceMode;
+    const nextRate = waveRate ?? this.renderSettings.crowdWaveRate;
+    this.renderSettings = {
+      ...this.renderSettings,
+      crowdDanceMode: nextMode,
+      crowdWaveRate: nextRate,
+    };
+    const p = this.crowdDanceTransport.frame.pattern;
+    if (p) {
+      p.mode = nextMode;
+      p.waveRate = nextRate;
+    }
+    this.syncCrowdDanceStrength();
+  }
+
+  public getCrowdDanceMode(): CrowdDanceMode {
+    return this.renderSettings.crowdDanceMode;
+  }
+
   public crowdDanceForTest() {
     const frame = this.crowdDanceTransport.frame;
     const stageFront = (this.currentRig?.stageDepth ?? 0) / 2;
     return {
       ...frame,
+      pattern: frame.pattern ? { ...frame.pattern } : undefined,
       settling: this.crowdDanceTransport.settling,
       matrixVersions: [
         ...this.crowdBatches.map(batch => batch.mesh.instanceMatrix.version),
@@ -4834,9 +4868,18 @@ export class StageEngine {
       ],
       people: this.crowdBaseTransforms.slice(0, 50).map(person => {
         const seated = person.pose === 'seated' || Boolean(person.supportedHumanSeat);
-        const dancer = crowdDancer(person.placementId!, person.z, stageFront, seated);
-        return { id: person.placementId, seated, style: DANCE_STYLES[dancer.style],
-          ...evaluateCrowdDance(dancer, frame) };
+        const dancer = crowdDancer(person.placementId!, person.z, stageFront, seated, person.x);
+        return {
+          id: person.placementId,
+          seated,
+          x: person.x,
+          z: person.z,
+          style: DANCE_STYLES[dancer.style],
+          band: CROWD_BANDS[dancer.band],
+          rhythm: CROWD_RHYTHMS[dancer.rhythm],
+          swaySign: dancer.swaySign,
+          ...evaluateCrowdDance(dancer, frame),
+        };
       }),
     };
   }
@@ -4906,7 +4949,11 @@ export class StageEngine {
     for (const { mesh, phonesMesh, transforms } of this.crowdBatches) {
       const attribute = crowdDanceAttribute(transforms.length);
       transforms.forEach((person, index) => {
-        writeCrowdDancer(attribute, index, crowdDancer(person.placementId!, person.z, stageFront, person.pose === 'seated' || Boolean(person.supportedHumanSeat)));
+        writeCrowdDancer(
+          attribute,
+          index,
+          crowdDancer(person.placementId!, person.z, stageFront, person.pose === 'seated' || Boolean(person.supportedHumanSeat), person.x),
+        );
       });
       mesh.geometry.setAttribute('crowdDancer', attribute);
       this.crowdDance.bind(mesh.material as THREE.Material);
@@ -4920,7 +4967,19 @@ export class StageEngine {
   }
 
   private updateCrowdDance(audio: AudioMetrics, dt: number) {
-    this.crowdDanceTransport.update(audio.playing ? audio.musicClock : undefined, audio.energy * 1.25 + audio.bass * 0.30, dt);
+    const stageFrontZ = (this.currentRig?.stageDepth ?? 0) / 2;
+    this.crowdDanceTransport.update(
+      audio.playing ? audio.musicClock : undefined,
+      audio.energy * 1.25 + audio.bass * 0.30,
+      dt,
+      {
+        mode: this.renderSettings.crowdDanceMode,
+        waveRate: this.renderSettings.crowdWaveRate,
+        sectionId: audio.demo?.sectionId,
+        bands: { low: audio.bass, mid: audio.mid, high: audio.high },
+        stageFrontZ,
+      },
+    );
     this.syncCrowdDanceStrength();
   }
 

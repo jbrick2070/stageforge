@@ -511,7 +511,7 @@ export class DetailedHumans {
         this.transform.scale.setScalar(promotion.scale);
         this.transform.updateMatrix();
         mesh.setMatrixAt(index, this.transform.matrix);
-        writeCrowdDancer(attribute, index, crowdDancer(person.id, person.z, this.stageFront, person.seated));
+        writeCrowdDancer(attribute, index, crowdDancer(person.id, person.z, this.stageFront, person.seated, person.x));
         const margin = promotion.radius;
         mesh.boundingBox.expandByPoint(this.point.set(person.x - margin, person.y, person.z - margin));
         mesh.boundingBox.expandByPoint(this.point.set(

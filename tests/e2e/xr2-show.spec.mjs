@@ -156,6 +156,10 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   await expectShow(page, { viewpoint: 'on-stage', inputTier: 'transient-pointer' });
   await tapXrControl(page, 'seat:balcony', 'gaze');
   await expectShow(page, { viewpoint: 'balcony', inputTier: 'transient-pointer' });
+  await tapXrControl(page, 'crowd-dance');
+  await expectShow(page, { crowdDanceMode: 'organic', xr: { audience: { ownedTextures: 1 } } });
+  await tapXrControl(page, 'crowd-dance');
+  await expectShow(page, { crowdDanceMode: 'wave-lr', xr: { audience: { ownedTextures: 1 } } });
   await tapXrControl(page, 'hide-hud');
   await expectShow(page, { hudOpen: false, xr: { audience: { buttons: ['show-hud'] } } });
   await aimWithGaze(page, 'show-hud');

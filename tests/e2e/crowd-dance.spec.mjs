@@ -60,10 +60,30 @@ test('demo crowd follows the beat and sections with static instance matrices', a
   const middle = await samplePlaying(page, 152.5);
   expect(peak.people).toHaveLength(50);
   expect(new Set(peak.people.map(person => person.style)).size).toBeGreaterThanOrEqual(3);
+  expect(new Set(peak.people.map(person => person.band)).size).toBe(3);
+  expect(new Set(peak.people.map(person => person.rhythm)).size).toBe(3);
+  // Some people bounce on double-beat (active at 152.5 half-beat) while the majority peak on beat and settle at 152.5.
+  expect(middle.people.some(person => person.rhythm === 'double' && person.hop > 0.04)).toBe(true);
   expect(peak.people.filter((person, index) =>
     person.hop > 0.07 && middle.people[index].hop < 0.012).length).toBeGreaterThan(25);
   expect(peak.matrixVersions).toEqual(build.matrixVersions);
   expect(middle.matrixVersions).toEqual(peak.matrixVersions);
+
+  // Switch Crowd Motion modes cleanly from Display settings (Wave L->R and Circular Ripple) with static matrices and zero shader errors.
+  await page.getByTestId('display-settings-toggle').click();
+  const modeSelect = page.getByTestId('render-crowd-dance-select');
+  const rateSelect = page.getByTestId('render-crowd-wave-rate-select');
+  await expect(modeSelect).toHaveValue('auto');
+  await modeSelect.selectOption('wave-lr');
+  await rateSelect.selectOption('fast');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowdDance().pattern?.activePattern)).toBe('wave-lr');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowdDance().pattern?.waveLrWeight)).toBeGreaterThan(0.5);
+  await modeSelect.selectOption('ripple');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowdDance().pattern?.activePattern)).toBe('ripple');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowdDance().pattern?.rippleWeight)).toBeGreaterThan(0.5);
+  await modeSelect.selectOption('auto');
+  await page.keyboard.press('Escape');
+  expect((await page.evaluate(() => window.stageforgeProbe.crowdDance())).matrixVersions).toEqual(peak.matrixVersions);
 
   await pause.click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowdDance().beatsPerMs)).toBe(0);

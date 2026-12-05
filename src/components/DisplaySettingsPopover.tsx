@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
 import type { DetailedHumanDisplay } from '../engine/detailedHumans';
-import type { AaMode, BloomMode, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
+import type { AaMode, BloomMode, CrowdDanceMode, CrowdWaveRate, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import type { UiDensity } from '../data/uiDensity';
 
@@ -289,6 +289,38 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                 <option value="msaa">MSAA 2×</option>
                 <option value="fxaa">FXAA (post-output)</option>
                 <option value="none">Off</option>
+              </select>
+            </label>
+
+            <label className="flex items-center justify-between gap-2 min-h-[36px]">
+              <span className="text-zinc-300 font-mono-tech">Crowd motion</span>
+              <select
+                aria-label="Crowd dance pattern"
+                data-testid="render-crowd-dance-select"
+                value={settings.crowdDanceMode}
+                onChange={(e) => onChangeSettings({ crowdDanceMode: e.target.value as CrowdDanceMode })}
+                className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+              >
+                <option value="auto">Auto (show sections)</option>
+                <option value="organic">Organic (H/M/L + 2× beat)</option>
+                <option value="wave-lr">Wave (Left → Right)</option>
+                <option value="ripple">Circular ripple</option>
+                <option value="sync">Synced beat</option>
+              </select>
+            </label>
+
+            <label className="flex items-center justify-between gap-2 min-h-[36px]">
+              <span className="text-zinc-300 font-mono-tech">Wave speed</span>
+              <select
+                aria-label="Crowd wave frequency"
+                data-testid="render-crowd-wave-rate-select"
+                value={settings.crowdWaveRate}
+                onChange={(e) => onChangeSettings({ crowdWaveRate: e.target.value as CrowdWaveRate })}
+                className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+              >
+                <option value="slow">Slow</option>
+                <option value="medium">Medium</option>
+                <option value="fast">Fast</option>
               </select>
             </label>
 

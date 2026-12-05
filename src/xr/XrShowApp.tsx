@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { StageEngine } from '../engine/StageEngine';
+import {
+  CROWD_DANCE_MODE_LABELS,
+  nextCrowdDanceMode,
+  type CrowdDanceMode,
+} from '../data/crowdDance';
 import { getDemoPosition } from '../data/demoShow';
 import { stageForgePwaStatus } from '../pwa/register';
 import { useLive } from '../state/liveTelemetry';
@@ -68,7 +73,8 @@ export function XrShowApp() {
     modelsLoading: 0, modelsTotal: 0, canContinueWithPlaceholders: false,
     sectionLabel: OPENING.label, bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
     audioState: 'ready' as XrShowAudio['state'], audioRetryNeeded: false, muted: false,
-    viewpoint: '', viewpointLabel: '', nextViewpointLabel: '', destinationLabel: '', eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
+    viewpoint: '', viewpointLabel: '', nextViewpointLabel: '', destinationLabel: '',
+    crowdDanceMode: 'auto' as CrowdDanceMode, eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
   });
 
   useEffect(() => {
@@ -94,6 +100,7 @@ export function XrShowApp() {
     let modelsTotal = 0;
     let canContinueWithPlaceholders = false;
     let eyeMode: XrEyeMode = 'standing';
+    let crowdDanceMode: CrowdDanceMode = 'auto';
     let vignette = false;
     let hudOpen = true;
     let fullscreenEntered = false;
@@ -103,7 +110,8 @@ export function XrShowApp() {
     let updateQueued = false;
     let animationFrame = 0;
     const hudStatus = {
-      sectionLabel: OPENING.label, lookLabel: 'Auto Show', lookIndex: 0, bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
+      sectionLabel: OPENING.label, lookLabel: 'Auto Show', lookIndex: 0, crowdDanceLabel: CROWD_DANCE_MODE_LABELS.auto,
+      bar: 1, totalBars: OPENING.totalBars, timeSeconds: 0, sectionProgress: 0,
       audioState: 'ready' as XrShowAudio['state'], audioRetryNeeded: false, playing: false, muted: false,
       orientationFadeProgress: 0, orientationFadeComplete: false,
     };
@@ -113,6 +121,7 @@ export function XrShowApp() {
       hudStatus.sectionLabel = position.label;
       hudStatus.lookIndex = lookDeck?.index ?? 0;
       hudStatus.lookLabel = lookDeck?.looks[lookDeck.index]?.label ?? 'Auto Show';
+      hudStatus.crowdDanceLabel = CROWD_DANCE_MODE_LABELS[crowdDanceMode];
       hudStatus.bar = position.bar + 1;
       hudStatus.totalBars = position.totalBars;
       hudStatus.timeSeconds = audio?.playbackSeconds ?? 0;
@@ -138,6 +147,7 @@ export function XrShowApp() {
         viewpoint: currentViewpoint?.id ?? '', viewpointLabel: currentViewpoint?.label ?? '',
         nextViewpointLabel: nextView?.label ?? '',
         destinationLabel: blink?.destinationLabel ?? '',
+        crowdDanceMode,
         eyeMode, vignette, hudOpen,
       });
     }
@@ -243,6 +253,11 @@ export function XrShowApp() {
                 nextSection: () => audio?.nextSection(),
                 prevLook: () => { if (lookDeck) { stepXrLookDeck(lookDeck, -1, performance.now()); publish(); } },
                 nextLook: () => { if (lookDeck) { stepXrLookDeck(lookDeck, 1, performance.now()); publish(); } },
+                cycleCrowdDance: () => {
+                  crowdDanceMode = nextCrowdDanceMode(crowdDanceMode);
+                  engine?.setCrowdDanceChoreography(crowdDanceMode);
+                  publish();
+                },
                 restart: () => audio?.restart(),
                 mute: () => audio?.toggleMute(),
                 retryAudio: () => audio?.retry(),
@@ -357,6 +372,10 @@ export function XrShowApp() {
         case 'next-section': audio.nextSection(); break;
         case 'prev-look': if (lookDeck) stepXrLookDeck(lookDeck, -1, performance.now()); break;
         case 'next-look': if (lookDeck) stepXrLookDeck(lookDeck, 1, performance.now()); break;
+        case 'crowd-dance':
+          crowdDanceMode = nextCrowdDanceMode(crowdDanceMode);
+          engine?.setCrowdDanceChoreography(crowdDanceMode);
+          break;
         case 'restart': audio.restart(); break;
         case 'mute': audio.toggleMute(); break;
       }
@@ -547,6 +566,8 @@ export function XrShowApp() {
           trackBytes: audio?.trackBytes ?? 0,
           hudOpen: hud?.menuOpen ?? hudOpen,
           renderStats: engine?.renderStats() ?? null,
+          crowdDanceMode,
+          crowdDance: engine?.crowdDanceForTest() ?? null,
           userModels: engine?.userModelDiagnostics() ?? null,
           userModelStatus: engine?.userModelLoadStatus() ?? null,
           xr,
@@ -686,7 +707,8 @@ export function XrShowApp() {
                       }}
                     >
                       {id === 'play-pause' ? view.audioState === 'playing' ? 'PAUSE' : 'PLAY' :
-                        id === 'mute' && view.muted ? 'UNMUTE' : label}
+                        id === 'mute' && view.muted ? 'UNMUTE' :
+                        id === 'crowd-dance' ? `CROWD: ${CROWD_DANCE_MODE_LABELS[view.crowdDanceMode].toUpperCase()}` : label}
                     </button>
                   ))}
                 </div>

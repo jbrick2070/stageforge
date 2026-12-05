@@ -127,6 +127,19 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
   await page.keyboard.press('[');
   await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().lookLabel)).toBe('Auto Show');
 
+  // Cycle unique VR crowd dance choreography modes (Auto -> H/M/L -> Wave L->R -> Ripple -> Sync -> Auto via 'c')
+  await expect(hud.getByRole('button', { name: 'CROWD: AUTO', exact: true })).toBeVisible();
+  await hud.getByRole('button', { name: 'CROWD: AUTO', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('organic');
+  await hud.getByRole('button', { name: 'CROWD: H/M/L', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('wave-lr');
+  await hud.getByRole('button', { name: 'CROWD: WAVE L→R', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('ripple');
+  await hud.getByRole('button', { name: 'CROWD: RIPPLE', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('sync');
+  await page.keyboard.press('c');
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('auto');
+
   // XR3: Cinema HUD previews the next viewpoint ("Next: ...") and advances viewpoints via blink-teleport
   const initialView = await page.evaluate(() => {
     const snap = window.stageforgeXrShowProbe.read();

@@ -30,6 +30,7 @@ export interface XrShowHudStatus {
   sectionLabel: string;
   lookLabel: string;
   lookIndex: number;
+  crowdDanceLabel: string;
   bar: number;
   totalBars: number;
   timeSeconds: number;
@@ -51,6 +52,7 @@ interface XrShowSceneConfig {
     nextSection: () => void;
     prevLook: () => void;
     nextLook: () => void;
+    cycleCrowdDance: () => void;
     restart: () => void;
     mute: () => void;
     retryAudio: () => void;
@@ -336,6 +338,7 @@ export class WebXrShowScene {
       case 'next-section': actions.nextSection(); break;
       case 'prev-look': actions.prevLook(); break;
       case 'next-look': actions.nextLook(); break;
+      case 'crowd-dance': actions.cycleCrowdDance(); break;
       case 'restart': actions.restart(); break;
       case 'mute': actions.mute(); break;
       case 'retry-audio': actions.retryAudio(); break;
@@ -353,7 +356,9 @@ export class WebXrShowScene {
     const blocked = this.blockedButtons.has(button.id);
     const retry = button.id === 'retry-audio';
     const label = button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')
-      : button.id === 'mute' && status.muted ? 'UNMUTE' : button.label;
+      : button.id === 'mute' && status.muted ? 'UNMUTE'
+      : button.id === 'crowd-dance' ? `CROWD: ${status.crowdDanceLabel.toUpperCase()}`
+      : button.label;
     ctx.fillStyle = retry ? '#503a1c' : selected ? '#144b61' : '#182535';
     ctx.strokeStyle = retry ? '#e8bd70' : selected ? '#66e4f4' : '#557485';
     ctx.lineWidth = selected ? 3 : 2;
