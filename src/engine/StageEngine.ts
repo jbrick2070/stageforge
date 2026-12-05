@@ -652,6 +652,7 @@ export class StageEngine {
   private opticalSceneryModule: typeof import('./opticalScenerySystem') | null = null;
   private opticalScenery: OpticalScenerySystem | null = null;
   private opticalSceneryPreset: OpticalSceneryPresetId = 'none';
+  private detroitOpticsGen = 0;
   private readonly beamScrimCenter = new THREE.Vector3(0, 0, 0);
   private readonly beamScrimNormalT = new THREE.Vector4(0, 0, 1, 0);
   private readonly beamScrimRightHW = new THREE.Vector4(1, 0, 0, 0);
@@ -1745,14 +1746,74 @@ export class StageEngine {
     this.syncScrimBlockerUniforms();
   }
 
-  /** Activate iconic Detroit Concert act optical scenery + venue mirror ball (zero show-schema change). */
-  public async setDetroitActOpticalScenery(actId: string | null | undefined): Promise<void> {
+  /**
+   * Activate iconic Detroit Concert act optics — per-act gobos, optical scenery, venue grounding,
+   * exponential height haze, ballad phones (Acts 1/6/7), and mirror ball + static probe (Acts 1/3).
+   * Passing `null`/`undefined` cleanly resets all session optics back to baseline (zero schema change).
+   */
+  public async setDetroitActOpticalScenery(actId: string | null | undefined): Promise<{
+    goboSlot: number;
+    scenery: OpticalSceneryPresetId;
+    mirrorBall: boolean;
+    heightHaze: boolean;
+    venueGrounding: boolean;
+    balladPhones: boolean;
+  } | null> {
+    const gen = ++this.detroitOpticsGen;
+    if (!actId) {
+      await Promise.all([
+        this.setGoboProjection(false, 0, 0.25),
+        this.setOpticalSceneryPreset('none'),
+        this.setMirrorBallEnabled(false),
+        this.setBalladPhonesEnabled(false),
+        this.setVenueGroundingEnabled(false, false),
+      ]);
+      if (this.disposed || gen !== this.detroitOpticsGen) return null;
+      this.setHeightHazeEnabled(false);
+      return { goboSlot: 0, scenery: 'none', mirrorBall: false, heightHaze: false, venueGrounding: false, balladPhones: false };
+    }
+
     await this.preloadOpticalScenery();
-    if (this.disposed || !this.opticalSceneryModule) return;
+    if (this.disposed || gen !== this.detroitOpticsGen || !this.opticalSceneryModule) return null;
+
+    const actGoboMap: Record<string, { slot: number; focus: number }> = {
+      'detroit-act-1': { slot: 1, focus: 0.35 },
+      'detroit-act-2': { slot: 4, focus: 0.15 },
+      'detroit-act-3': { slot: 2, focus: 0.20 },
+      'detroit-act-4': { slot: 7, focus: 0.20 },
+      'detroit-act-5': { slot: 5, focus: 0.25 },
+      'detroit-act-6': { slot: 8, focus: 0.40 },
+      'detroit-act-7': { slot: 12, focus: 0.20 },
+    };
+    const goboSpec = actGoboMap[actId] ?? { slot: 0, focus: 0.25 };
     const preset = this.opticalSceneryModule.resolveDetroitOpticalSceneryPreset(actId);
-    await this.setOpticalSceneryPreset(preset);
     const wantsMirrorBall = actId === 'detroit-act-1' || actId === 'detroit-act-3';
-    await this.setMirrorBallEnabled(wantsMirrorBall, { rpm: 1.5, staticProbe: false });
+    const wantsPhones = actId === 'detroit-act-1' || actId === 'detroit-act-6' || actId === 'detroit-act-7';
+    const isHigh = this.renderTier === 'high';
+
+    await this.setGoboProjection(goboSpec.slot > 0, goboSpec.slot, goboSpec.focus);
+    if (this.disposed || gen !== this.detroitOpticsGen) return null;
+    await this.setOpticalSceneryPreset(preset);
+    if (this.disposed || gen !== this.detroitOpticsGen) return null;
+    await this.setVenueGroundingEnabled(true, isHigh);
+    if (this.disposed || gen !== this.detroitOpticsGen) return null;
+    this.setHeightHazeEnabled(true);
+    await this.setBalladPhonesEnabled(wantsPhones);
+    if (this.disposed || gen !== this.detroitOpticsGen) return null;
+    await this.setMirrorBallEnabled(wantsMirrorBall, {
+      rpm: 1.5,
+      aerialSparkleFan: wantsMirrorBall && isHigh,
+      staticProbe: wantsMirrorBall && isHigh && !this.renderer.xr.isPresenting,
+    });
+    if (this.disposed || gen !== this.detroitOpticsGen) return null;
+    return {
+      goboSlot: goboSpec.slot,
+      scenery: preset,
+      mirrorBall: wantsMirrorBall,
+      heightHaze: true,
+      venueGrounding: true,
+      balladPhones: wantsPhones,
+    };
   }
 
   /** Preload lazy Sprint 5 modules at XR show load (0 GPU textures allocated until enabled). */

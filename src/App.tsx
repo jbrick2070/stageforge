@@ -1136,6 +1136,61 @@ export const App: React.FC = () => {
   const [concertActIndex, setConcertActIndex] = useState<number | null>(null);
   const concertActIndexRef = useRef<number | null>(null);
   concertActIndexRef.current = concertActIndex;
+  const [concertOpticsState, setConcertOpticsState] = useState<{
+    goboSlot: number;
+    scenery: import('./engine/opticalScenerySystem').OpticalSceneryPresetId;
+    mirrorBall: boolean;
+    heightHaze: boolean;
+    venueGrounding: boolean;
+    balladPhones: boolean;
+    glare: boolean;
+  }>({
+    goboSlot: 0,
+    scenery: 'none',
+    mirrorBall: false,
+    heightHaze: false,
+    venueGrounding: false,
+    balladPhones: false,
+    glare: true,
+  });
+  const handleChangeConcertOptics = useCallback((patch: Partial<{
+    goboSlot: number;
+    scenery: import('./engine/opticalScenerySystem').OpticalSceneryPresetId;
+    mirrorBall: boolean;
+    heightHaze: boolean;
+    venueGrounding: boolean;
+    balladPhones: boolean;
+    glare: boolean;
+  }>) => {
+    setConcertOpticsState((prev) => {
+      const next = { ...prev, ...patch };
+      const engine = engineRef.current;
+      if (engine) {
+        if (patch.goboSlot !== undefined) {
+          void engine.setGoboProjection(patch.goboSlot > 0, patch.goboSlot, 0.25);
+        }
+        if (patch.scenery !== undefined) {
+          void engine.setOpticalSceneryPreset(patch.scenery);
+        }
+        if (patch.mirrorBall !== undefined) {
+          void engine.setMirrorBallEnabled(patch.mirrorBall, { rpm: 1.5, aerialSparkleFan: patch.mirrorBall, staticProbe: patch.mirrorBall });
+        }
+        if (patch.heightHaze !== undefined) {
+          engine.setHeightHazeEnabled(patch.heightHaze);
+        }
+        if (patch.venueGrounding !== undefined) {
+          void engine.setVenueGroundingEnabled(patch.venueGrounding, patch.venueGrounding);
+        }
+        if (patch.balladPhones !== undefined) {
+          void engine.setBalladPhonesEnabled(patch.balladPhones);
+        }
+        if (patch.glare !== undefined) {
+          engine.setGlareEnabled(patch.glare);
+        }
+      }
+      return next;
+    });
+  }, []);
   const [concertAutoAdvance, setConcertAutoAdvance] = useState(true);
   const concertAutoAdvanceRef = useRef(true);
   concertAutoAdvanceRef.current = concertAutoAdvance;
@@ -1158,9 +1213,16 @@ export const App: React.FC = () => {
     concertAutoAdvanceRetryAtRef.current = 0;
     concertActIndexRef.current = null;
     setConcertActIndex(null);
-    void engineRef.current?.setOpticalSceneryPreset('none');
-    void engineRef.current?.setMirrorBallEnabled(false);
-    void engineRef.current?.setBalladPhonesEnabled(false);
+    setConcertOpticsState((prev) => ({
+      ...prev,
+      goboSlot: 0,
+      scenery: 'none',
+      mirrorBall: false,
+      heightHaze: false,
+      venueGrounding: false,
+      balladPhones: false,
+    }));
+    void engineRef.current?.setDetroitActOpticalScenery(null);
   }, []);
   const cancelDemoTrackLoad = useCallback((includeConcert = false) => {
     const intent = demoPlayRef.current;
@@ -3603,7 +3665,11 @@ export const App: React.FC = () => {
 
       const bundle = resolveConcertActStage(act);
       applyConcertStageRef.current(bundle);
-      void engineRef.current?.setDetroitActOpticalScenery(act.id);
+      void engineRef.current?.setDetroitActOpticalScenery(act.id).then((applied) => {
+        if (applied && concertActIndexRef.current === clamped) {
+          setConcertOpticsState((prev) => ({ ...prev, ...applied }));
+        }
+      });
 
       demoTrackFilesRef.current.set(loaded.file, loaded.map);
       registerAsset('file', loaded.file);
@@ -3661,11 +3727,11 @@ export const App: React.FC = () => {
       showToast(error instanceof Error ? error.message : `Could not load Act ${act.actNumber}.`);
     } finally {
       intent.prepared?.cleanup();
-      if (isAutoAdvance && !committed) {
-        concertAutoAdvancedRef.current = null;
-        concertAutoAdvanceRetryAtRef.current = performance.now() + 3000;
-      }
       if (demoPlayRef.current === intent) {
+        if (isAutoAdvance && !committed) {
+          concertAutoAdvancedRef.current = null;
+          concertAutoAdvanceRetryAtRef.current = performance.now() + 3000;
+        }
         demoPlayRef.current = null;
         setDemoTrackLoading(false);
         setDemoTrackProgress(null);
@@ -7252,21 +7318,25 @@ export const App: React.FC = () => {
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: 35,
+              maxWidth: 'calc(100vw - 16px)',
               display: 'flex',
+              flexWrap: 'wrap',
               alignItems: 'center',
-              gap: '8px',
+              justifyContent: 'center',
+              gap: '6px 8px',
               padding: '5px 10px',
-              borderRadius: '999px',
+              borderRadius: '14px',
               background: 'rgba(10, 12, 18, 0.86)',
               border: '1px solid rgba(56, 189, 248, 0.35)',
               color: '#e2e8f0',
               fontSize: '12px',
               backdropFilter: 'blur(8px)',
-              whiteSpace: 'nowrap',
             }}
           >
-            <strong style={{ color: '#38bdf8' }}>Act {activeAct.actNumber}/{DETROIT_CONCERT_ACTS.length}</strong>
-            <span>{activeAct.title} · {activeAct.venueLabel}</span>
+            <strong style={{ color: '#38bdf8', flexShrink: 0 }}>Act {activeAct.actNumber}/{DETROIT_CONCERT_ACTS.length}</strong>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 'min(260px, 60vw)' }}>
+              {activeAct.title} · {activeAct.venueLabel}
+            </span>
             <button
               type="button"
               className="transport-btn"
@@ -7519,6 +7589,10 @@ export const App: React.FC = () => {
           onSetFullRateOptIn: setFullRateStrobeOptIn,
           uiDensity,
           onChangeUiDensity: handleChangeUiDensity,
+          concertOptics: {
+            state: concertOpticsState,
+            onChange: handleChangeConcertOptics,
+          },
         }}
       />
 

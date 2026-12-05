@@ -4,6 +4,51 @@ import type { DetailedHumanDisplay } from '../engine/detailedHumans';
 import type { AaMode, BloomMode, CrowdDanceMode, CrowdWaveRate, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import type { UiDensity } from '../data/uiDensity';
+import type { OpticalSceneryPresetId } from '../engine/opticalScenerySystem';
+
+export interface ConcertOpticsControlState {
+  goboSlot: number;
+  scenery: OpticalSceneryPresetId;
+  mirrorBall: boolean;
+  heightHaze: boolean;
+  venueGrounding: boolean;
+  balladPhones: boolean;
+  glare: boolean;
+}
+
+export interface ConcertOpticsControlProps {
+  state: ConcertOpticsControlState;
+  onChange: (patch: Partial<ConcertOpticsControlState>) => void;
+}
+
+const GOBO_UI_OPTIONS: ReadonlyArray<readonly [number, string]> = [
+  [0, 'Off (open beam)'],
+  [1, '1 · Foliage breakup'],
+  [2, '2 · Radial dot ring'],
+  [3, '3 · Five-bar blinds'],
+  [4, '4 · Window grid'],
+  [5, '5 · Eight-point star'],
+  [6, '6 · Glass shards'],
+  [7, '7 · Concentric rings'],
+  [8, '8 · Cloud breakup'],
+  [9, '9 · Diagonal louvers'],
+  [10, '10 · Honeycomb'],
+  [11, '11 · Spiral vortex'],
+  [12, '12 · Radial sunburst'],
+  [13, '13 · Water ripples'],
+  [14, '14 · Forest bars'],
+  [15, '15 · Heavy frost'],
+];
+
+const SCENERY_UI_OPTIONS: ReadonlyArray<readonly [OpticalSceneryPresetId, string]> = [
+  ['none', 'None (standard rig)'],
+  ['fox-theatre', 'Grand Fox (velvet + scrim)'],
+  ['russell-warehouse', 'Russell Warehouse (Vanish V8S mesh)'],
+  ['standrews-club', "St. Andrew's Club (black scrim + LED)"],
+  ['signal-tower', 'Signal Tower (skirt + silver gauze)'],
+  ['hart-plaza', 'Hart Plaza (curved CB5 arc + wings)'],
+  ['integrated-cutaway', 'Full Concert Cutaway (all lanes)'],
+];
 
 export interface DisplaySettingsPopoverProps {
   settings: RenderSettings;
@@ -19,6 +64,7 @@ export interface DisplaySettingsPopoverProps {
   onSetFullRateOptIn: (enabled: boolean) => void;
   uiDensity?: UiDensity;
   onChangeUiDensity?: (density: UiDensity) => void;
+  concertOptics?: ConcertOpticsControlProps;
 }
 
 /**
@@ -41,6 +87,7 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
   onSetFullRateOptIn,
   uiDensity,
   onChangeUiDensity,
+  concertOptics,
 }) => {
   const [open, setOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -427,6 +474,87 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                 ILDA laser scan-energy ribbons <span className="text-zinc-400">(experimental)</span>
               </span>
             </label>
+
+            {!viewerMode && concertOptics && (
+              <details
+                data-testid="concert-optics-details"
+                className="rounded border border-cyan-400/20 bg-black/40 px-2 py-1.5"
+              >
+                <summary className="cursor-pointer select-none font-mono-tech text-[11px] font-semibold text-cyan-200">
+                  Concert optics &amp; scenery <span className="font-normal text-zinc-400">(session)</span>
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <label className="flex items-center justify-between gap-2 min-h-[34px]">
+                    <span className="text-zinc-300 font-mono-tech">Gobo pattern</span>
+                    <select
+                      aria-label="Gobo projection pattern"
+                      data-testid="optics-gobo-select"
+                      value={concertOptics.state.goboSlot}
+                      onChange={(e) => concertOptics.onChange({ goboSlot: Number(e.target.value) })}
+                      className="rounded border border-white/15 bg-black/70 px-1.5 py-1 text-[11px] text-zinc-100"
+                    >
+                      {GOBO_UI_OPTIONS.map(([id, label]) => (
+                        <option key={id} value={id}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 min-h-[34px]">
+                    <span className="text-zinc-300 font-mono-tech">Scenery</span>
+                    <select
+                      aria-label="Optical scenery preset"
+                      data-testid="optics-scenery-select"
+                      value={concertOptics.state.scenery}
+                      onChange={(e) => concertOptics.onChange({ scenery: e.target.value as OpticalSceneryPresetId })}
+                      className="rounded border border-white/15 bg-black/70 px-1.5 py-1 text-[11px] text-zinc-100"
+                    >
+                      {SCENERY_UI_OPTIONS.map(([id, label]) => (
+                        <option key={id} value={id}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 min-h-[36px] cursor-pointer text-zinc-200">
+                    <input
+                      type="checkbox"
+                      data-testid="optics-mirror-ball-checkbox"
+                      checked={concertOptics.state.mirrorBall}
+                      onChange={(e) => concertOptics.onChange({ mirrorBall: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>Disco mirror ball &amp; room dots</span>
+                  </label>
+                  <label className="flex items-center gap-2 min-h-[36px] cursor-pointer text-zinc-200">
+                    <input
+                      type="checkbox"
+                      data-testid="optics-height-haze-checkbox"
+                      checked={concertOptics.state.heightHaze}
+                      onChange={(e) => concertOptics.onChange({ heightHaze: e.target.checked, venueGrounding: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>Height haze &amp; venue grounding</span>
+                  </label>
+                  <label className="flex items-center gap-2 min-h-[36px] cursor-pointer text-zinc-200">
+                    <input
+                      type="checkbox"
+                      data-testid="optics-ballad-phones-checkbox"
+                      checked={concertOptics.state.balladPhones}
+                      onChange={(e) => concertOptics.onChange({ balladPhones: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>Audience ballad phones / lighters</span>
+                  </label>
+                  <label className="flex items-center gap-2 min-h-[36px] cursor-pointer text-zinc-200">
+                    <input
+                      type="checkbox"
+                      data-testid="optics-glare-checkbox"
+                      checked={concertOptics.state.glare}
+                      onChange={(e) => concertOptics.onChange({ glare: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>Lens glare coronas</span>
+                  </label>
+                </div>
+              </details>
+            )}
           </div>
 
           <div className="mt-3 border-t border-white/10 pt-2.5 space-y-2">

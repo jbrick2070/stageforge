@@ -145,8 +145,9 @@ describe('Sprint 6: Stereo-validated XR litPuffs color tail & 24-puff XR cap', (
     const stats = p.getStats();
     assert.ok(stats.smoke.alive > 24, `expected >24 alive smoke puffs to exercise cap, got ${stats.smoke.alive}`);
     // Rendered instance count is capped at <= 24 while XR cap is active!
-    assert.ok(p.group.children[1].geometry.instanceCount <= 24);
-    assert.ok(p.group.children[2].geometry.instanceCount <= 24);
+    const capped = p.debugUploadedBatches();
+    assert.ok(capped.smoke.count <= 24 && capped.smoke.count > 0);
+    assert.ok(capped.cryo.count <= 24);
 
     // Clearing XR cap restores full desktop upload.
     p.setXrPuffCap(null);
@@ -162,7 +163,12 @@ describe('Sprint 6: Stereo-validated XR litPuffs color tail & 24-puff XR cap', (
       camFwdY: 0,
       camFwdZ: -1,
     });
-    assert.equal(p.group.children[1].geometry.instanceCount, p.getStats().smoke.alive);
+    assert.equal(p.debugUploadedBatches().smoke.count, p.getStats().smoke.alive);
     p.dispose();
+
+    // Verify StageEngine's XR tier-gating policy stays explicit: high tier allows litPuffs (capped <= 24), low suppresses.
+    const engineSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'engine', 'StageEngine.ts'), 'utf8');
+    assert.match(engineSrc, /const allowXrLitPuffs = this\.renderSettings\.litPuffs && this\.renderTier === 'high'/);
+    assert.match(engineSrc, /this\.particles\.setXrPuffCap\(allowXrLitPuffs \? 24 : null\)/);
   });
 });

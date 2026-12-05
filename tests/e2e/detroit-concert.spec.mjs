@@ -219,6 +219,16 @@ test('Studio Audio popover runs Detroit 7-Act Concert with stage swaps while kee
   });
   await expect(concertBar).toContainText('Act 4/7');
 
+  // Verify the collapsible Concert optics & scenery UI controls in Display popover sync with the active Act & toggle live.
+  await page.getByTestId('display-settings-toggle').click();
+  const opticsDetails = page.getByTestId('concert-optics-details');
+  await expect(opticsDetails).toBeVisible(pollOptions);
+  await opticsDetails.locator('summary').click();
+  await expect(page.getByTestId('optics-gobo-select')).toHaveValue('7', pollOptions);
+  await page.getByTestId('optics-mirror-ball-checkbox').check();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.graphicsProbe().mirrorBall.active), pollOptions).toBe(true);
+  await page.keyboard.press('Escape');
+
   expect(errors).toEqual([]);
 });
 

@@ -458,7 +458,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     ))}
                   </div>
                   <div className="concert-footer">
-                    <label className="concert-auto-toggle">
+                    <label className="concert-auto-toggle" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minHeight: '36px' }}>
                       <input
                         type="checkbox"
                         checked={concert.autoAdvance}
@@ -469,6 +469,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <a
                       href={`${xrHref}?concert=detroit&act=${(concert.activeActIndex ?? 0) + 1}`}
                       className="concert-vr-link"
+                      style={{ display: 'inline-flex', alignItems: 'center', minHeight: '36px', padding: '0 8px' }}
                     >
                       Open in VR
                     </a>

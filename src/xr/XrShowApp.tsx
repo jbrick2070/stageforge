@@ -476,6 +476,7 @@ export function XrShowApp() {
           }
         } catch {
           notice = `Could not transform venue for Act ${targetAct.actNumber}.`;
+          autoAdvancedActIndex = -1;
           revealIntermission(seatNote);
           return;
         }
@@ -570,6 +571,7 @@ export function XrShowApp() {
         activeRig = SIGNAL_TOWER;
         engine.setXrCustomAmbience(undefined);
         engine.rebuildRig(SIGNAL_TOWER, SIGNAL_TOWER_STAGE);
+        void engine.setDetroitActOpticalScenery(null);
         engine.previewRig();
         const { foh, obstacles } = engine.getWebXrViewpointContext();
         viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(SIGNAL_TOWER, foh, obstacles), SIGNAL_TOWER, foh);
@@ -929,6 +931,9 @@ export function XrShowApp() {
           });
         if (walk.cachedModels.size > 0) {
           engine.setUserModelBytesResolver(digest => walk.cachedModels.get(digest));
+        }
+        if (bootDetroit && initialAct) {
+          void engine.setDetroitActOpticalScenery(initialAct.id);
         }
         engine.previewRig();
         const { foh, obstacles } = engine.getWebXrViewpointContext();
