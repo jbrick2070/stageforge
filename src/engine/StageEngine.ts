@@ -6272,11 +6272,15 @@ export class StageEngine {
     root.userData.pivotY = parts.spec.pivotY;
     root.userData.motion = parts.spec.motion;
 
-    // Base housing + separate clamp (hung) or rubber feet (floor)
+    // Base housing + separate clamp (hung) or rubber feet (floor).
+    // Both originals stay in the scene graph for GLB export & unbatched parity; RenderBatcher
+    // instances their shared compound geometry as one draw per model type.
     const base = withExportRole(new THREE.Mesh(parts.baseGeo, this.mats.hardwareBody), 'stage');
     base.name = 'Base housing';
     const mount = withExportRole(new THREE.Mesh(parts.mountGeo, this.mats.hardwareBody), 'stage');
     mount.name = isFloor ? 'Rubber feet' : 'Truss clamp';
+    base.userData.compoundBatch = { peer: mount, geometry: parts.baseMountGeo };
+    mount.userData.compoundPeerOf = base;
     root.add(base, mount);
 
     // Pan Yoke

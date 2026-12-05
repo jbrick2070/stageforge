@@ -131,7 +131,7 @@ export function createSharedMaterials(options: SharedMaterialOptions = {}): Shar
 
   const hardware = createHardwareMaterials(tier, maxAnisotropy);
 
-  return {
+  const shared: SharedMaterials = {
     aluminumTruss: new THREE.MeshStandardMaterial({
       color: 0xc2cad6,
       metalness: 0.88,
@@ -190,6 +190,10 @@ export function createSharedMaterials(options: SharedMaterialOptions = {}): Shar
       roughness: 0.14,
     }),
   };
+  for (const mat of Object.values(shared) as THREE.Material[]) {
+    if (mat && mat.userData) mat.userData.sharedRigMaterial = true;
+  }
+  return shared;
 }
 
 /** Dispose every material and unique texture in a SharedMaterials bundle. */

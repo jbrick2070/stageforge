@@ -583,6 +583,8 @@ export interface MovingModelParts {
   lensShape: { kind: 'circle'; radius: number } | { kind: 'rect'; width: number; height: number };
   baseGeo: THREE.BufferGeometry;
   mountGeo: THREE.BufferGeometry;
+  /** Compound fixed base + mount geometry sharing fixture-root frame & hardwareBody material. */
+  baseMountGeo: THREE.BufferGeometry;
   yokeGeo: THREE.BufferGeometry;
   headGeo: THREE.BufferGeometry;
   glassGeo: THREE.BufferGeometry;
@@ -816,14 +818,19 @@ export function buildMovingModelParts(
     lensShape = { kind: 'circle', radius: lens.radius };
   }
 
+  const baseGeo = mergeNormalized(baseParts);
+  const mountGeo = mergeNormalized(mountParts);
+  const baseMountGeo = mergeNormalized([baseGeo.clone(), mountGeo.clone()]);
+
   return {
     spec,
     yokeY,
     headY,
     lensOffsetY,
     lensShape,
-    baseGeo: mergeNormalized(baseParts),
-    mountGeo: mergeNormalized(mountParts),
+    baseGeo,
+    mountGeo,
+    baseMountGeo,
     yokeGeo: mergeNormalized(yokeParts),
     headGeo: mergeNormalized(headParts),
     glassGeo: mergeNormalized(glassParts),
@@ -1141,6 +1148,7 @@ export class FixtureModelCache {
       entry = buildMovingModelParts(spec, isFloor, this.tier);
       this.sharedResources.add(entry.baseGeo);
       this.sharedResources.add(entry.mountGeo);
+      this.sharedResources.add(entry.baseMountGeo);
       this.sharedResources.add(entry.yokeGeo);
       this.sharedResources.add(entry.headGeo);
       this.sharedResources.add(entry.glassGeo);
@@ -1178,6 +1186,7 @@ export class FixtureModelCache {
     for (const entry of this.moving.values()) {
       visit(entry.baseGeo);
       visit(entry.mountGeo);
+      visit(entry.baseMountGeo);
       visit(entry.yokeGeo);
       visit(entry.headGeo);
       visit(entry.glassGeo);
