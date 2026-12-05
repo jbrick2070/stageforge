@@ -22,6 +22,9 @@ import schemaV18 from '../schemas/show-v18.schema.json';
 import schemaV19 from '../schemas/show-v19.schema.json';
 import schemaV20 from '../schemas/show-v20.schema.json';
 import schemaV21 from '../schemas/show-v21.schema.json';
+import schemaV22 from '../schemas/show-v22.schema.json';
+import { isDefaultConcertOptics, normalizeConcertOptics } from './concertOptics';
+import { isFullLookSnapshot } from './cueLook';
 import type { ModelBounds, ModelSourceUnit } from './userGlb';
 import { checkOrganization, type StageOrganization } from './stageOrganization';
 import type { BumpState, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
@@ -62,6 +65,7 @@ export const V18_SCHEMA_URL = showSchemaUrl(18);
 export const V19_SCHEMA_URL = showSchemaUrl(19);
 export const V20_SCHEMA_URL = showSchemaUrl(20);
 export const V21_SCHEMA_URL = showSchemaUrl(21);
+export const V22_SCHEMA_URL = showSchemaUrl(22);
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -225,6 +229,7 @@ const versions: Record<ShowSchemaVersion, ShowSchema> = {
   19: schemaV19 as ShowSchema,
   20: schemaV20 as ShowSchema,
   21: schemaV21 as ShowSchema,
+  22: schemaV22 as ShowSchema,
 };
 const compiledPatterns = new Map<string, RegExp>();
 
@@ -312,7 +317,7 @@ function rigReferences(rig: RigConfig) {
 }
 type RigReferences = ReturnType<typeof rigReferences>;
 
-function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences, preserveEmptyAudioMap = false): T {
+function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences, preserveResetSentinels = false): T {
   look = remapLaserReferences(look, refs.lasers);
   const result = { ...look };
   if (look.led) result.led = {
@@ -345,11 +350,20 @@ function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences
       }));
     if (kept.length > 0) {
       result.audioMap = { mappings: kept };
-    } else if (preserveEmptyAudioMap) {
+    } else if (preserveResetSentinels) {
       // Preserve explicit `{ mappings: [] }` clears on cues and timeline patches (including when pruning empties a patch).
       result.audioMap = { mappings: [] };
     } else {
       delete result.audioMap;
+    }
+  }
+  if (look.concertOptics !== undefined) {
+    const normalized = normalizeConcertOptics(look.concertOptics);
+    const retainReset = preserveResetSentinels && !isFullLookSnapshot(look);
+    if (!isDefaultConcertOptics(normalized) || retainReset) {
+      result.concertOptics = normalized;
+    } else {
+      delete result.concertOptics;
     }
   }
   return result;
@@ -633,20 +647,33 @@ export interface DesignContent {
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
+  look?: Pick<ShowState, 'concertOptics'>;
 }
 
 export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
-  schemaVersion: 18 | 19 | 20 | 21;
+  schemaVersion: 18 | 19 | 20 | 21 | 22;
   unitOverrideLevel: number;
 }): DesignContent {
+  const allowedKeys = schemaVersion >= 22 ? ['rig', 'stage', 'crowd', 'look'] : ['rig', 'stage', 'crowd'];
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('rig' in value) ||
-      Object.keys(value).some(key => !['rig', 'stage', 'crowd'].includes(key))) invalid('design', 'is invalid');
+      Object.keys(value).some(key => !allowedKeys.includes(key))) invalid('design', 'is invalid');
   const { rig: rawRig, ...layout } = value;
   const schema = versions[schemaVersion];
+  const properties: Record<string, Rule> = {
+    stage: { $ref: '#/$defs/nativeStage' },
+    crowd: { $ref: '#/$defs/crowd' },
+  };
+  if (schemaVersion >= 22) {
+    properties.look = {
+      type: 'object',
+      properties: {
+        concertOptics: { $ref: '#/$defs/concertOptics' },
+      },
+      additionalProperties: false,
+    };
+  }
   const design = read(layout, {
-    type: 'object', properties: {
-      stage: { $ref: '#/$defs/nativeStage' }, crowd: { $ref: '#/$defs/crowd' },
-    }, additionalProperties: false,
+    type: 'object', properties, additionalProperties: false,
   }, 'design', false, schema) as Omit<DesignContent, 'rig'>;
   const rig = parseRigJson(JSON.stringify(rawRig), MAX_LOGICAL_DMX_UNIVERSE, unitOverrideLevel);
   if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0, rig);
@@ -708,6 +735,7 @@ function requiredShowVersions(features: {
   durableReferences: boolean;
   organization: boolean;
   models: boolean;
+  concertOptics: boolean;
 }): ShowSchemaVersion[] {
   const required: ShowSchemaVersion[] = [2];
   if (features.stage) required.push(3);
@@ -724,6 +752,7 @@ function requiredShowVersions(features: {
   if (features.durableReferences) required.push(19);
   if (features.organization) required.push(20);
   if (features.models) required.push(21);
+  if (features.concertOptics) required.push(22);
   return required;
 }
 
@@ -789,12 +818,18 @@ export function makeShowFile(
     hasDurableLaser(cleanLook) || cleanCues.some(cue => hasDurableLaser(cue.state)) ||
     (cleanTimeline?.events.some(event => hasDurableLaser(event.look)) ?? false);
   const hasModels = (stage?.layout?.models?.length ?? 0) > 0;
+  const hasConcertOpticsField = (s?: Partial<ShowState>) => s?.concertOptics !== undefined;
+  const hasV22 =
+    hasConcertOpticsField(cleanLook) ||
+    cleanCues.some((c) => hasConcertOpticsField(c.state)) ||
+    (cleanTimeline?.events.some((e) => hasConcertOpticsField(e.look)) ?? false);
   const version = Math.max(...requiredShowVersions({
     stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
     crowd, extendedPatch: hasExtendedDmx(rig), unitOverrideLevel: fixtureUnitOverrideLevel(rig), durableReferences,
     organization: stage?.organization !== undefined,
     models: hasModels,
+    concertOptics: hasV22,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
   const show = decode({

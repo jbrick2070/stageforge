@@ -1,8 +1,10 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const FROZEN_SCHEMA_SHA256 = {
@@ -31,6 +33,9 @@ const FROZEN_SCHEMA_SHA256 = {
 
 let server;
 let opticsMod;
+let showFileMod;
+let presetsMod;
+let aiProtocolMod;
 
 before(async () => {
   server = await createServer({
@@ -41,6 +46,9 @@ before(async () => {
     logLevel: 'error',
   });
   opticsMod = await server.ssrLoadModule('/src/data/concertOptics.ts');
+  showFileMod = await server.ssrLoadModule('/src/data/showFile.ts');
+  presetsMod = await server.ssrLoadModule('/src/data/presets.ts');
+  aiProtocolMod = await server.ssrLoadModule('/src/aiBridge/aiBridgeProtocol.ts');
 });
 
 after(async () => {
@@ -108,5 +116,134 @@ describe('B2 Commit 1: Frozen v1..v21 schemas & schema-free concertOptics data m
     assert.equal('glare' in clamped, false);
     assert.equal(opticsMod.isDefaultConcertOptics(clamped), false);
     assert.equal(opticsMod.concertOpticsEqual(clamped, opticsMod.cloneConcertOptics(clamped)), true);
+  });
+});
+
+describe('B2 Commit 2: show-v22 schema, write-lowest reset-sentinel versioning, AI bridge & bundle guard', () => {
+  const activeOptics = {
+    scenery: 'warehouse-scrim',
+    gobo: { slot: 3, focus: 0.75 },
+    heightHaze: true,
+    venueGrounding: { enabled: true, trimSheets: true },
+    mirrorBall: { enabled: true, rpm: 2.2 },
+    balladPhones: true,
+    pixelFx: {
+      effect: 'chase',
+      direction: 'bounce',
+      speedHz: 1.4,
+      width: 0.35,
+      colorMode: 'rainbow',
+      target: 'pixel-bars',
+    },
+    confetti: { enabled: true },
+  };
+
+  it('omits all-default live optics to keep write-lowest version, emits v22 for active optics OR retained partial reset sentinels, and keeps untouched v1..v21 identical', () => {
+    const rig = Object.values(presetsMod.RIG_TEMPLATES)[0];
+    const baseLook = presetsMod.INITIAL_SHOW_STATE;
+
+    // 1. Default-only live look omits concertOptics and stays below v22.
+    const defaultShow = showFileMod.makeShowFile(rig, [], { ...baseLook, concertOptics: opticsMod.cloneConcertOptics() }, null);
+    assert.ok(defaultShow.version < 22, `Expected <22 for default-only live look, got v${defaultShow.version}`);
+    assert.equal(defaultShow.look.concertOptics, undefined);
+    const reparsedDefault = showFileMod.parseShowFile(JSON.stringify(defaultShow));
+    assert.deepEqual(reparsedDefault, defaultShow);
+
+    // 2. Non-default live optics emits show-v22 and round-trips losslessly.
+    const v22Live = showFileMod.makeShowFile(rig, [], { ...baseLook, concertOptics: activeOptics }, null);
+    assert.equal(v22Live.version, 22);
+    assert.equal(v22Live.$schema, 'https://jbrick2070.github.io/stageforge/schemas/show-v22.schema.json');
+    assert.deepEqual(v22Live.look.concertOptics, activeOptics);
+    const reparsedV22 = showFileMod.parseShowFile(JSON.stringify(v22Live));
+    assert.deepEqual(reparsedV22, v22Live);
+
+    // 3. Standalone partial cue with complete DEFAULT_CONCERT_OPTICS reset sentinel MUST retain it and emit v22!
+    const partialResetCue = {
+      id: 'cue-reset',
+      name: 'Reset Optics',
+      tag: 'RST',
+      accent: '#ffffff',
+      state: { concertOptics: opticsMod.cloneConcertOptics() },
+    };
+    const v22Reset = showFileMod.makeShowFile(rig, [partialResetCue], baseLook, null);
+    assert.equal(v22Reset.version, 22, 'Retained default reset sentinel on a partial cue must emit show-v22');
+    assert.deepEqual(v22Reset.cues[0].state.concertOptics, opticsMod.DEFAULT_CONCERT_OPTICS);
+    assert.deepEqual(showFileMod.parseShowFile(JSON.stringify(v22Reset)), v22Reset);
+
+    // 4. Full cue with all-default concertOptics omits it (absence clears on full cue) and stays below v22.
+    const fullDefaultCue = {
+      id: 'cue-full-default',
+      name: 'Full Clean',
+      tag: 'CLN',
+      accent: '#ffffff',
+      state: { ...baseLook, concertOptics: opticsMod.cloneConcertOptics() },
+    };
+    const belowV22FullCue = showFileMod.makeShowFile(rig, [fullDefaultCue], baseLook, null);
+    assert.ok(belowV22FullCue.version < 22, 'Full cue with all-default optics omits field and stays <v22');
+    assert.equal(belowV22FullCue.cues[0].state.concertOptics, undefined);
+
+    // 5. Partial timeline delta with explicit DEFAULT_CONCERT_OPTICS reset sentinel emits v22.
+    const v22TimelineReset = showFileMod.makeShowFile(rig, [], baseLook, null, undefined, {
+      durationMs: 2000,
+      events: [
+        { atMs: 0, look: baseLook, cueId: null, camera: 'foh', volume: 0.8, bump: { blinder: false, strobe: false, co2: false, smoke: false, laser: false, motorDrop: false }, music: { kind: 'none', name: '', playing: false }, screen: { target: 'main-led', kind: 'none', name: '', playing: false } },
+        { atMs: 1000, look: { concertOptics: opticsMod.cloneConcertOptics() } },
+      ],
+    });
+    assert.equal(v22TimelineReset.version, 22);
+    assert.deepEqual(v22TimelineReset.timeline.events[1].look.concertOptics, opticsMod.DEFAULT_CONCERT_OPTICS);
+  });
+
+  it('strictly rejects unknown keys, glare, partial concertOptics, and out-of-range values in parseShowFile, validateLookFragmentForRig, and AI compileLookProposal', () => {
+    const rig = Object.values(presetsMod.RIG_TEMPLATES)[0];
+    const baseLook = presetsMod.INITIAL_SHOW_STATE;
+    const validV22 = showFileMod.makeShowFile(rig, [], { ...baseLook, concertOptics: activeOptics }, null);
+
+    // Reject glare & unknown keys at top and nested boundaries
+    const withGlare = structuredClone(validV22);
+    withGlare.look.concertOptics.glare = true;
+    assert.throws(() => showFileMod.parseShowFile(JSON.stringify(withGlare)), /is not a show field/i);
+
+    const withBadPixelKey = structuredClone(validV22);
+    withBadPixelKey.look.concertOptics.pixelFx.extra = 1;
+    assert.throws(() => showFileMod.parseShowFile(JSON.stringify(withBadPixelKey)), /is not a show field/i);
+
+    const withSpeedTooHigh = structuredClone(validV22);
+    withSpeedTooHigh.look.concertOptics.pixelFx.speedHz = 3.5;
+    assert.throws(() => showFileMod.parseShowFile(JSON.stringify(withSpeedTooHigh)));
+
+    const withPartialOptics = structuredClone(validV22);
+    delete withPartialOptics.look.concertOptics.confetti;
+    assert.throws(() => showFileMod.parseShowFile(JSON.stringify(withPartialOptics)));
+
+    // Strict AI fragment validator rejects unknown keys and accepts complete valid concertOptics
+    assert.throws(() => showFileMod.validateLookFragmentForRig({ concertOptics: { ...activeOptics, glare: true } }, rig));
+    const okFrag = showFileMod.validateLookFragmentForRig({ concertOptics: activeOptics }, rig);
+    assert.deepEqual(okFrag.concertOptics, activeOptics);
+
+    // AI bridge compileLookProposal merges nested partial concertOptics cleanly while still rejecting glare/unknown keys
+    const desk = { rig, cues: [], look: baseLook, activeCueId: null };
+    const proposal = aiProtocolMod.compileLookProposal({ concertOptics: { pixelFx: { effect: 'wave', speedHz: 1.2 } } }, 'Wave', desk);
+    assert.equal(proposal.candidate.look.concertOptics.pixelFx.effect, 'wave');
+    assert.equal(proposal.candidate.look.concertOptics.pixelFx.speedHz, 1.2);
+    assert.throws(() => aiProtocolMod.compileLookProposal({ concertOptics: { glare: true } }, 'Bad', desk));
+  });
+
+  it('rejects a planted show-v22.schema.json marker in XR static startup closure via scripts/check-bundle.mjs', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'sf-b2-bundle-guard-'));
+    try {
+      const assetsDir = join(tmp, 'assets');
+      mkdirSync(assetsDir, { recursive: true });
+      writeFileSync(join(tmp, 'index.html'), '<!doctype html><script type="module" src="/assets/index-test.js"></script>', 'utf8');
+      writeFileSync(join(tmp, 'xr-show.html'), '<!doctype html><script type="module" src="/assets/xr-show-test.js"></script>', 'utf8');
+      writeFileSync(join(tmp, 'sw.js'), 'self.__PRECACHE = [];', 'utf8');
+      writeFileSync(join(assetsDir, 'index-test.js'), 'console.log("ok");\n', 'utf8');
+      writeFileSync(join(assetsDir, 'xr-show-test.js'), 'console.log("show-v22.schema.json");\n', 'utf8');
+      const res = spawnSync(process.execPath, [resolve('scripts/check-bundle.mjs'), tmp], { encoding: 'utf8' });
+      assert.notEqual(res.status, 0, 'check-bundle.mjs must fail when show-v22.schema.json is planted in XR startup closure');
+      assert.match(res.stderr + res.stdout, /show-v\*\.schema\.json|Forbidden/i);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

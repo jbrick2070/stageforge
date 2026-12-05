@@ -1,3 +1,4 @@
+import { cloneConcertOptics, DEFAULT_CONCERT_OPTICS, isDefaultConcertOptics } from '../data/concertOptics';
 import type {
   AudioMapping,
   CameraPreset,
@@ -375,6 +376,13 @@ function applyValidatedLookPatch(base: ShowState, patch: Partial<ShowState>): Sh
       } else {
         delete next.audioMap;
       }
+    } else if (key === 'concertOptics') {
+      const co = val as ShowState['concertOptics'];
+      if (co && !isDefaultConcertOptics(co)) {
+        next.concertOptics = structuredClone(co);
+      } else {
+        delete next.concertOptics;
+      }
     } else {
       Object.defineProperty(next, key, {
         value: structuredClone(val),
@@ -467,6 +475,15 @@ export function compileLookProposal(
       }
       const baseLed = { ...structuredClone(desk.look.led), customMediaUrl: null, customMediaType: null };
       expandedPatch.led = { ...baseLed, ...structuredClone(v), customMediaUrl: null, customMediaType: null };
+    } else if (k === 'concertOptics' && isPlainObject(v)) {
+      const baseOptics = cloneConcertOptics(desk.look.concertOptics ?? DEFAULT_CONCERT_OPTICS);
+      const mergedOptics: Record<string, unknown> = { ...baseOptics, ...structuredClone(v) };
+      if (isPlainObject(v.gobo)) mergedOptics.gobo = { ...baseOptics.gobo, ...structuredClone(v.gobo) };
+      if (isPlainObject(v.venueGrounding)) mergedOptics.venueGrounding = { ...baseOptics.venueGrounding, ...structuredClone(v.venueGrounding) };
+      if (isPlainObject(v.mirrorBall)) mergedOptics.mirrorBall = { ...baseOptics.mirrorBall, ...structuredClone(v.mirrorBall) };
+      if (isPlainObject(v.pixelFx)) mergedOptics.pixelFx = { ...baseOptics.pixelFx, ...structuredClone(v.pixelFx) };
+      if (isPlainObject(v.confetti)) mergedOptics.confetti = { ...baseOptics.confetti, ...structuredClone(v.confetti) };
+      expandedPatch.concertOptics = mergedOptics;
     } else {
       expandedPatch[k] = structuredClone(v);
     }

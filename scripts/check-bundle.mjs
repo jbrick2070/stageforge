@@ -40,7 +40,7 @@ const INDEX_HTML_PATH = join(DIST_DIR, 'index.html');
 // Budget below is locked to measured post-split static closure + ~5% headroom.
 const XR_STARTUP_MAX_RAW_BYTES = 1_950_000;
 
-const SCHEMA_MARKER_RE = /(?:["']?\$defs["']?\s*:|show-v(?:1|20|21)\.schema\.json)/;
+const SCHEMA_MARKER_RE = /(?:["']?\$defs["']?\s*:|show-v\d+\.schema\.json)/;
 
 const FORBIDDEN_MARKERS = [
   { label: 'JSON Schema ($defs / show-v*.schema.json)', pattern: SCHEMA_MARKER_RE },
