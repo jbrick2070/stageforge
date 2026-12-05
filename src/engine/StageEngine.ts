@@ -174,7 +174,18 @@ import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
 import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
-import { demoFixtureGain } from '../data/demoDirector';
+import { resolveDemoPhrase } from '../data/demoLooks';
+import {
+  computeDemoPairRanks,
+  computeDemoRigCapabilities,
+  demoFallbackBusIntensity,
+  demoFixtureGain,
+  FULL_RIG_CAPABILITIES,
+  resolveDemoSecondaryWall,
+  type DemoFallbackBus,
+  type DemoRigCapabilities,
+  type DemoSecondaryWallOutput,
+} from '../data/demoDirector';
 import {
   computeDemoHeadTarget,
   createGroupPhaseState,
@@ -316,6 +327,8 @@ interface MovingFixtureInstance {
   index: number;
   fanPosition: number;
   openingStep: number;
+  pairRank: number;
+  familyPairCount: number;
   directedDimmer: number;
   pivotY: number;
   motion: FixtureMotion;
@@ -814,6 +827,14 @@ export class StageEngine {
   private governedLaserColorA = new THREE.Color();
   private governedLaserColorB = new THREE.Color();
   private warmAmberColor = new THREE.Color(0xffbe55);
+  private readonly blinderDeepAmberColor = new THREE.Color(0xff6a18);
+  private readonly blinderWarmTungstenColor = new THREE.Color(0xffdfa8);
+  private readonly blinderRedshiftColor = new THREE.Color(0xffbe55);
+  private demoRigCaps: DemoRigCapabilities = FULL_RIG_CAPABILITIES;
+  private readonly demoFallbackScratch: DemoFallbackBus = { beam: 0, wash: 0 };
+  private readonly demoWallScratch: DemoSecondaryWallOutput = { mode: 'tunnel', brightness: 0 };
+  private lastDemoRoomGain = 1;
+  private lastDemoScenicGain = 1;
   private whiteColor = new THREE.Color(0xffffff);
   private stageTintScratch = new THREE.Color();
   private hoistWorldPosScratch = new THREE.Vector3();
@@ -3334,6 +3355,8 @@ export class StageEngine {
     this.previewRig();
     this.manualFadeStart = undefined;
     this.directedStep = initialOpeningStep;
+    this.lastDemoRoomGain = 1;
+    this.lastDemoScenicGain = 1;
     resetGroupPhaseState(this.beamPhaseState);
     resetGroupPhaseState(this.washPhaseState);
     this.beamPhaseOffset = 0;
@@ -4225,8 +4248,17 @@ export class StageEngine {
   }
 
   public releaseDirector(crossfade: boolean) {
-    this.manualFadeStart = crossfade && this.directedStep !== undefined && this.directedStep < 384
-      ? this.elapsed : undefined;
+    if (!crossfade) {
+      this.manualFadeStart = undefined;
+      this.directedStep = undefined;
+      this.lastDemoRoomGain = 1;
+      this.lastDemoScenicGain = 1;
+      return;
+    }
+    const needsFade = this.directedStep !== undefined && (
+      this.directedStep < 384 || this.lastDemoRoomGain < 0.999 || this.lastDemoScenicGain < 0.999
+    );
+    this.manualFadeStart = needsFade ? this.elapsed : undefined;
   }
 
   private readonly onManualOrbit?: () => void;
@@ -5804,6 +5836,7 @@ export class StageEngine {
     this.initializeFixtureFocus();
     this.reconcileGdtfPreview();
     this.reconcileBlinderPreview();
+    this.demoRigCaps = computeDemoRigCapabilities(rig);
     this.assignOpeningGroups(rig.stageWidth);
     this.laserSpeedPhaseOffsets = new Array(this.laserUnits.length).fill(0);
     this.laserRotPhaseOffsets = new Array(this.laserUnits.length).fill(0);
@@ -5876,6 +5909,20 @@ export class StageEngine {
       const span = type === 'beam' ? 40 : 16;
       const lastPair = Math.max(1, Math.floor((rest.length - 1) / 2));
       rest.forEach(({ fx }, i) => { fx.openingStep = start + span * Math.floor(i / 2) / lastPair; });
+    }
+
+    // Assign stage-space symmetric pair ranks per fixture family so incremental ACL/solo
+    // escalation (2 -> 4 -> 6 -> 8 -> 16 -> held -> full) works identically on any rig.
+    const ranked = computeDemoPairRanks(fixtures.map(({ fx, at }) => ({
+      type: fx.type,
+      isFloor: fx.isFloor,
+      worldX: at.x,
+      worldZ: at.z,
+      isOpener: pair.has(fx),
+    })));
+    for (let i = 0; i < fixtures.length; i++) {
+      fixtures[i].fx.pairRank = ranked[i].pairRank;
+      fixtures[i].fx.familyPairCount = ranked[i].familyPairCount;
     }
   }
 
@@ -6116,6 +6163,8 @@ export class StageEngine {
       index,
       fanPosition,
       openingStep: DEMO_BLACKOUT_STEPS,
+      pairRank: 0,
+      familyPairCount: 1,
       directedDimmer: 0,
       pivotY: parts.spec.pivotY,
       motion: parts.spec.motion,
@@ -6878,6 +6927,10 @@ export class StageEngine {
     if (this.isViewportInStandby()) return false;
     const demo = this.currentState.autoDirector || this.xrShowLighting ? audio.demo : undefined;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
+    const demoResolved = demo ? resolveDemoPhrase(demo) : null;
+    const demoFallback = demoResolved
+      ? demoFallbackBusIntensity(demoResolved, this.demoRigCaps, this.demoFallbackScratch)
+      : null;
     // Evaluate demo and XR choreography every frame on the audio clock (no 4 Hz stepping).
     const s = demo && this.xrShowLighting
       ? this.xrShowLighting(this.currentState, demo, this.signalTower)
@@ -6892,11 +6945,21 @@ export class StageEngine {
     }
     const b = this.currentBump;
     const t = this.elapsed;
-    if (demo) this.directedStep = demoOpeningStep;
+    if (demo) {
+      this.directedStep = demoOpeningStep;
+    } else if (
+      this.directedStep !== undefined
+      && this.manualFadeStart === undefined
+      && (this.lastDemoRoomGain < 0.999 || this.lastDemoScenicGain < 0.999)
+    ) {
+      this.manualFadeStart = t;
+    }
     const manualMix = demo ? 0 : this.manualFadeStart === undefined ? 1 : demoFade(t - this.manualFadeStart, 0, 0.8);
     if (manualMix === 1) {
       this.manualFadeStart = undefined;
       this.directedStep = undefined;
+      this.lastDemoRoomGain = 1;
+      this.lastDemoScenicGain = 1;
     }
     const openingStep = this.directedStep;
 
@@ -6905,15 +6968,28 @@ export class StageEngine {
     const darkOpening = !this.xrShowLighting && isDemoOpeningBlack(demo);
     const master = blackoutActive || darkOpening ? 0 : s.masterDimmer;
     const encodePhysical = !this.standby && !this.xrShowLighting;
-    this.neonFrame.setBlackout(blackoutActive || darkOpening);
-    this.neonFrame.setMasterDimmer(master);
     // Clear physical buffers before encoding so repatched, generic, or simulation-only ranges always stay neutral 0.
     this.clearPhysicalDmxBuffers();
     const amb = this.xrCustomAmbience;
     const orientationLight = this.xrShowLighting ? (amb ? amb.orientationFloor : 0.26) : 0;
-    const roomGain = openingStep === undefined ? 1 : THREE.MathUtils.lerp(
-      Math.max(orientationLight, demoFade(openingStep, 96, 208)), 1, manualMix,
-    );
+    const isDarkLaserSolo = demoResolved?.phrase.negativeSpace === 'laser_solo' && this.demoRigCaps.hasLasers;
+    let roomGain: number;
+    let demoScenicGain: number;
+    if (demo && demoResolved) {
+      const openingRoom = Math.max(orientationLight, demoFade(demoOpeningStep!, 96, 208));
+      roomGain = isDarkLaserSolo ? Math.max(orientationLight, Math.min(openingRoom, 0.28)) : openingRoom;
+      demoScenicGain = Math.max(demoResolved.scenicGain, orientationLight);
+      this.lastDemoRoomGain = roomGain;
+      this.lastDemoScenicGain = demoScenicGain;
+    } else if (manualMix < 1) {
+      roomGain = THREE.MathUtils.lerp(this.lastDemoRoomGain, 1, manualMix);
+      demoScenicGain = THREE.MathUtils.lerp(this.lastDemoScenicGain, 1, manualMix);
+    } else {
+      roomGain = 1;
+      demoScenicGain = 1;
+    }
+    this.neonFrame.setBlackout(blackoutActive || darkOpening);
+    this.neonFrame.setMasterDimmer(master * demoScenicGain);
     const ambientGain = amb ? amb.ambientGain : 1;
     this.houseAmbient.intensity = 0.36 * roomGain * ambientGain;
     this.scene.environmentIntensity = 0.55 * roomGain * ambientGain;
@@ -7163,6 +7239,10 @@ export class StageEngine {
     this.beamPools?.begin();
     let gdtfSpill = 0;
     let gdtfFlux = 0;
+    let demoBeamWeightSum = 0;
+    let demoBeamCount = 0;
+    let demoWashWeightSum = 0;
+    let demoWashCount = 0;
     for (const fx of this.movingFixtures) {
       const {
         look, focus: explicitFocus, movePhase, effSpeedNorm, spread, effZoom, colorMix, previewColorMix, tiltOffset,
@@ -7267,20 +7347,18 @@ export class StageEngine {
         targetTilt = THREE.MathUtils.clamp(targetTilt + tiltOffset, -TILT_LIMIT, TILT_LIMIT);
       }
 
-      const firstPair = fx.openingStep === DEMO_BLACKOUT_STEPS;
-      const groupGain = demo && !firstPair ? demoFade(demoOpeningStep!, fx.openingStep, fx.openingStep + 12) : 1;
-      const negSpaceGain = demo ? demoFixtureGain(demo, fx) : 1;
-      let baseInt = gMod?.dimmerMapped
+      const negSpaceGain = demo ? demoFixtureGain(demo, fx, this.demoRigCaps, demoResolved!) : 1;
+      const fallbackInt = demoFallback ? (fx.type === 'beam' ? demoFallback.beam : demoFallback.wash) : 0;
+      const baseInt = gMod?.dimmerMapped
         ? gMod.dimmer
-        : (fx.type === 'beam' ? s.beamIntensity : s.washIntensity);
-      let previewBaseInt = fx.type === 'beam' ? previewFlash.beamIntensity : previewFlash.washIntensity;
-      if (demo && firstPair && fx.type === 'wash' && demoOpeningStep! < 128) {
-        baseInt = THREE.MathUtils.lerp(s.beamIntensity, baseInt, demoFade(demoOpeningStep!, 96, 128));
-        previewBaseInt = THREE.MathUtils.lerp(previewFlash.beamIntensity, previewBaseInt, demoFade(demoOpeningStep!, 96, 128));
-      }
+        : Math.max(fx.type === 'beam' ? s.beamIntensity : s.washIntensity, fallbackInt);
+      const previewBaseInt = Math.max(
+        fx.type === 'beam' ? previewFlash.beamIntensity : previewFlash.washIntensity,
+        fallbackInt,
+      );
 
       if (demoMode) {
-        const currentlyDark = blackoutActive || darkOpening || (groupGain * negSpaceGain * baseInt <= 0.01);
+        const currentlyDark = blackoutActive || darkOpening || (negSpaceGain * baseInt <= 0.01);
         stepHeadMotion(fx.headMotion, targetPan, targetTilt, dt, { currentlyDark });
       } else {
         stepManualHeadMotion(fx.headMotion, targetPan, targetTilt, dt);
@@ -7328,7 +7406,16 @@ export class StageEngine {
 
       // Release each lantern from its last rendered level, including fixtures dimmed by negative space or MIB.
       const mibGain = demoMode ? fx.headMotion.mibGain : 1;
-      const fixtureGain = demo ? groupGain * negSpaceGain * mibGain : 1;
+      const fixtureGain = demo ? negSpaceGain * mibGain : 1;
+      if (demo) {
+        if (fx.type === 'beam') {
+          demoBeamWeightSum += fixtureGain;
+          demoBeamCount++;
+        } else {
+          demoWashWeightSum += fixtureGain;
+          demoWashCount++;
+        }
+      }
       if (demo) fx.directedDimmer = fixtureGain * baseInt;
       const dimmer = demo
         ? fx.directedDimmer
@@ -7762,7 +7849,10 @@ export class StageEngine {
       previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited) : previewFlash.blinder;
     const deskPreviewBlinder = this.previewHasBlinders ? governedPreviewBlinder : 0;
     if (artNetPreview && this.blinderPreview.limited) previewFlash.activeLimiting = true;
-    const warmAmber = this.warmAmberColor;
+    const blinderTintLevel = Math.pow(THREE.MathUtils.clamp(deskPreviewBlinder / 0.55, 0, 1), 0.65);
+    const warmAmber = demo
+      ? this.blinderRedshiftColor.copy(this.blinderDeepAmberColor).lerp(this.blinderWarmTungstenColor, blinderTintLevel)
+      : this.warmAmberColor;
     let gdtfBlinder = 0;
     for (const bl of this.blinders) {
       if (bl.gdtf?.active) {
@@ -7782,6 +7872,7 @@ export class StageEngine {
       }
     }
     const previewBlinder = Math.max(deskPreviewBlinder, gdtfBlinder);
+    this.blinderLight.color.copy(warmAmber);
     this.blinderLight.intensity = previewBlinder * 75;
 
     const strobeBarAudioMapped = mod.active && (mod.strobeBar.strobe.mapped || mod.strobeBar.dimmerMapped);
@@ -7791,7 +7882,7 @@ export class StageEngine {
           : Math.max(mod.strobeBar.strobe.mapped && mod.strobeBar.strobe.gateOn ? 1 : 0, mod.strobeBar.dimmerMapped ? mod.strobeBar.dimmer : 0) * 3.8 * master)
       : (effectiveStrobe > 0.03 && strobeFlashOn
           ? 3.8 * master
-          : s.audioReactive && audio.beat && master > 0.2
+          : !demo && s.audioReactive && audio.beat && master > 0.2
             ? 2.2 * master * (openingStep === undefined ? 1 : THREE.MathUtils.lerp(demoFade(openingStep, 256, 384), 1, manualMix))
             : 0);
     const rawBarGate = rawStrobeBarBright > 0.01 ? 1.0 : 0.06;
@@ -7874,13 +7965,25 @@ export class StageEngine {
     for (const player of this.secondaryPlayers.values()) {
       const index = BROADCAST_WALL_ORDER.get(player.id);
       if (index !== undefined) {
-        const bootStep = index === 0 ? 128 : index < 3 ? 160 : index < 5 ? 192 : 256;
-        const ready = !demo || demoOpeningStep! >= bootStep;
-        const off = demo?.sectionId === 'outro' && demo.sectionProgress >= (index === 0 ? 0.8 : index < 3 ? 0.6 : index < 5 ? 0.3 : 0);
-        const quiet = demo?.sectionId === 'breakdown' && index >= 3;
-        const mode = index === 0 && s.led.visualMode !== 'custom' ? s.led.visualMode
-          : index < 3 ? 'cybergrid' : index < 5 ? 'spectrum' : 'plasma';
-        player.setProcedural(LED_MODE_INDEX[mode], ready && !off && !quiet && s.led.enabled ? previewLedBright : 0,
+        let mode: LedVisualMode;
+        let wallBright: number;
+        if (demo && demoResolved) {
+          const wallOut = resolveDemoSecondaryWall(
+            demoResolved.phrase.secondaryWalls,
+            index,
+            s.led.visualMode,
+            s.led.enabled,
+            previewLedBright,
+            this.demoWallScratch,
+          );
+          mode = wallOut.mode;
+          wallBright = wallOut.brightness;
+        } else {
+          mode = index === 0 && s.led.visualMode !== 'custom' ? s.led.visualMode
+            : index < 3 ? 'cybergrid' : index < 5 ? 'spectrum' : 'plasma';
+          wallBright = s.led.enabled ? previewLedBright : 0;
+        }
+        player.setProcedural(LED_MODE_INDEX[mode], wallBright,
           t, index, s.led.speed, previewPrimaryColor, previewAccentColor, previewFlash);
       }
       player.setMaster(darkOpening ? 0 : previewMaster, index !== undefined);
@@ -7907,8 +8010,14 @@ export class StageEngine {
 
     // 6. Stage Dynamic Spill Lights & DJ Booth Strip
     const rigHasLight = this.movingFixtures.length > 0;
-    const effBeamIntSpill = this.previewHasBeam ? previewFlash.beamIntensity : 0;
-    const effWashIntSpill = this.previewHasWash ? previewFlash.washIntensity : 0;
+    const demoBeamSpillMask = demo && demoBeamCount > 0 ? demoBeamWeightSum / demoBeamCount : 1;
+    const demoWashSpillMask = demo && demoWashCount > 0 ? demoWashWeightSum / demoWashCount : 1;
+    const effBeamIntSpill = this.previewHasBeam
+      ? Math.max(previewFlash.beamIntensity, demoFallback?.beam ?? 0) * demoBeamSpillMask
+      : 0;
+    const effWashIntSpill = this.previewHasWash
+      ? Math.max(previewFlash.washIntensity, demoFallback?.wash ?? 0) * demoWashSpillMask
+      : 0;
     const spillStrobeGate = previewLimited
       ? (!b.strobe && mod.active && (mod.strobeBar.strobe.mapped || mod.strobeBar.dimmerMapped || (mod.beam.strobe.mapped && mod.wash.strobe.mapped))
           ? (mod.strobeBar.strobe.mapped
@@ -7931,10 +8040,10 @@ export class StageEngine {
     const customKeyFloor = amb && !blackoutActive && !darkOpening ? amb.keyFloor * roomGain * previewMaster : 0;
     this.scenicKey.intensity = Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
     for (const light of this.sideFills) light.intensity = activeLightPower * 113 + previewBlinder * 70;
-    this.deckTrim?.color.copy(previewAccentColor).multiplyScalar(previewMaster * roomGain * 0.42);
+    this.deckTrim?.color.copy(previewAccentColor).multiplyScalar(previewMaster * roomGain * demoScenicGain * 0.42);
 
     if (this.djStripMat) {
-      this.djStripMat.color.copy(previewPrimaryColor).multiplyScalar(previewMaster * roomGain * (1.2 + previewFlash.beatPulse * 0.9));
+      this.djStripMat.color.copy(previewPrimaryColor).multiplyScalar(previewMaster * roomGain * demoScenicGain * (1.2 + previewFlash.beatPulse * 0.9));
     }
 
     for (const piece of this.scenicPieces.values()) {
@@ -7943,7 +8052,7 @@ export class StageEngine {
         piece.air.rotation.z = Math.sin(t * 0.72 + piece.phase) * travel;
         piece.air.scale.z = 1 + Math.sin(t * 0.98 + piece.phase) * 0.007;
       }
-      if (piece.lamps) piece.lamps.emissiveIntensity = previewMaster * roomGain * (1.35 + previewFlash.beatPulse * 0.38);
+      if (piece.lamps) piece.lamps.emissiveIntensity = previewMaster * roomGain * demoScenicGain * (1.35 + previewFlash.beatPulse * 0.38);
     }
 
     // 8. Animated Silhouetted Arena Crowd Bounce & Optional Show-Light Response!

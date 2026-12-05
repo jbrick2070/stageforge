@@ -1,8 +1,6 @@
-import { applyDemoLighting, demoFade } from '../data/demoLighting';
+import { applyDemoLighting } from '../data/demoLighting';
 import {
   clampXrShowState,
-  DEMO_SHOW_LOOKS,
-  resolveDemoLookKey,
   XR_SHOW_MAX_BLINDER,
 } from '../data/demoLooks';
 import type { DemoPosition } from '../data/demoShow';
@@ -41,35 +39,23 @@ export function applyXrShowChoreography(
     ? signalTowerOrRig
     : isSignalTower(signalTowerOrRig);
   const base = applyDemoLighting(state, pos, signalTower);
-  const key = resolveDemoLookKey(pos);
-  const look = DEMO_SHOW_LOOKS[key];
   const active = !pos.beforeDownbeat && !pos.finished;
-  const reveal = demoFade(pos.stepInSection, 0, 80);
-  const veil = key === 'outro' ? 1 - demoFade(pos.sectionProgress, 0.12, 1) : 1;
-  const breath = 0.5 - 0.5 * Math.cos(pos.stepInSection * (Math.PI / 32));
 
-  // In XR, the intro emerges immediately after headset orientation fade and breakdown breathes softly.
-  const beamIntensity = !active ? 0
-    : key === 'intro' ? 0.44 * reveal
-    : key === 'breakdown' ? 0.14 + breath * 0.08
-    : base.beamIntensity * veil;
-  const washIntensity = !active ? 0
-    : key === 'intro' ? 0.22 * reveal
-    : key === 'breakdown' ? 0.10 + breath * 0.05
-    : base.washIntensity * veil;
-  const ledBrightness = !active ? 0
-    : key === 'intro' ? 0.16 * demoFade(pos.stepInSection, 48, 128)
-    : base.led.brightness * 0.82 * veil;
+  // Preserve every authored zero (including dark-stage solos and the blackout Laser Solo)
+  // while applying gentle XR LED comfort attenuation and strict laser clearance geometry.
+  const beamIntensity = active ? base.beamIntensity : 0;
+  const washIntensity = active ? base.washIntensity : 0;
+  const ledBrightness = active && base.led.brightness > 0
+    ? base.led.brightness * 0.85
+    : 0;
+  const laserIntensity = active ? base.laser.intensity : 0;
 
-  const laserIntensity = active ? base.laser.intensity * veil : 0;
   const safeLaser = signalTower
     ? signalTowerLaser({
       ...base.laser,
       enabled: laserIntensity > 0,
       intensity: laserIntensity,
-      beamCount: 16,
-      spreadX: 0.84,
-      spreadY: 0.34,
+      spreadY: Math.min(0.34, base.laser.spreadY),
       strobe: 0,
     })
     : {
@@ -89,17 +75,15 @@ export function applyXrShowChoreography(
     laser: safeLaser,
     motors: {
       ...base.motors,
-      mode: key === 'intro' ? 'high' : base.motors.mode,
       speed: Math.min(0.26, base.motors.speed),
     },
     atmo: {
       ...base.atmo,
-      smokeOutput: active ? base.atmo.smokeOutput * veil : 0,
+      smokeOutput: active ? base.atmo.smokeOutput : 0,
     },
     led: {
       ...base.led,
       enabled: active && ledBrightness > 0,
-      visualMode: key === 'intro' ? look.screen : base.led.visualMode,
       brightness: ledBrightness,
       customMediaUrl: null,
       customMediaType: null,

@@ -4,7 +4,8 @@ import { installApcMidiMock } from '../support/apc40-midi.mjs';
 import { expect, test } from '@playwright/test';
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
-const buildEnd = 0.096 + 16 * 4 * 60 / 122;
+const barSec = bar => 0.096 + bar * 4 * 60 / 122;
+const buildEnd = barSec(16);
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const apcDesk = page => page.getByRole('complementary', { name: 'APC40 mkII Signal Tower performance' });
 const read = (page, key) => page.evaluate(key => window.stageforgeProbe[key](), key);
@@ -32,7 +33,7 @@ async function shot(page, testInfo, name) {
   await page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
 }
 
-test('Signal Tower plays all stage systems through 90 seconds after the build-up', async ({ page }, testInfo) => {
+test('Signal Tower plays all stage systems through the incremental rock-build arc', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await page.goto('/?probe');
   await expect.poll(() => read(page, 'rig')).toMatchObject({ name: 'Signal Tower Broadcast Rig' });
@@ -47,21 +48,45 @@ test('Signal Tower plays all stage systems through 90 seconds after the build-up
   await expect(ready).toBeHidden();
   await seek(page, 0.4);
   await expect.poll(async () => (await read(page, 'fixtureParams')).master).toBe(0);
-  await seek(page, 24);
-  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('high');
-  await expect.poll(async () => (await read(page, 'trussPositions')).find(pod => pod.id === 'pod-halo').y).toBeGreaterThan(13);
-  await shot(page, testInfo, '02-build-up');
-  const roof = await read(page, 'trussPositions');
 
-  await seek(page, buildEnd + 0.05);
-  await expect.poll(async () => (await read(page, 'showcaseVisuals')).particles.cryo.alive).toBeGreaterThan(0);
-  await seek(page, buildEnd + 4.3);
+  // Rising (bar 12): beams-only in low letterbox trim — zero washes, zero LED screens, zero lasers.
+  await seek(page, barSec(12));
+  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('manual');
+  await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(0);
+  await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(0);
+  await shot(page, testInfo, '02-rising-beams-only');
+
+  // Kick enters (bar 19): restrained floor-beam solo — still zero strobe, zero screens, zero lasers, zero CO2.
+  await seek(page, barSec(19));
   await expect.poll(async () => (await read(page, 'fixtureParams')).strobe.strobe.rate).toBe(0);
   expect((await read(page, 'graphicsProbe')).fullRateStrobePreview).toBe(false);
-  await seek(page, buildEnd + 15);
+  await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(0);
+  await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(0);
+  await shot(page, testInfo, '03-kick-floor-solo');
+
+  // Broadcast Grid LED solo (bar 51): monochrome wireframe tunnel on main + header wall, 0 moving heads.
+  await seek(page, barSec(51));
+  await settleStageSide(page);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(0);
+  await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(1);
+  await shot(page, testInfo, '04-grid-led-solo');
+
+  // Breakdown (bar 112): hard-blackout Monochrome Laser Solo (0 screens, 0 beams/washes, 7 lasers visible).
+  await seek(page, barSec(112));
+  await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(0);
+  await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
+  await expect.poll(async () => {
+    const { u2 } = await read(page, 'dmxSnapshot');
+    return [237, 253, 269, 285, 317, 333, 349].every(start =>
+      u2[start - 1] === 255 && u2[start - 1 + 4] > 0);
+  }).toBe(true);
+  const physical = (await read(page, 'physicalDmxSnapshot')).u2;
+  expect([...physical.slice(236, 300), ...physical.slice(316, 364)].every(byte => byte === 0)).toBe(true);
+  await shot(page, testInfo, '05-breakdown-laser-solo');
+
+  // Second drop (bar 132): vivid contrast + prisms + V-tilt motors + all 7 secondary screens + 7 lasers + smoke.
+  await seek(page, barSec(132));
   await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('v_tilt');
-  await expect.poll(async () => (await read(page, 'trussPositions')).every((pod, index) => roof[index].y - pod.y > 0.35)).toBe(true);
-  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(6);
   await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(7);
   await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
   await expect.poll(async () => (await read(page, 'showcaseVisuals')).particles.smoke.alive).toBeGreaterThan(0);
@@ -72,28 +97,15 @@ test('Signal Tower plays all stage systems through 90 seconds after the build-up
   expect(applied.beam.dimmer).toBeGreaterThan(0.4);
   expect((await read(page, 'crowd')).count).toBeGreaterThan(0);
   expect((await read(page, 'showcaseVisuals')).props).toBe(4);
-  expect(await read(page, 'camera')).toBe('wide_arena');
-  await expect.poll(async () => {
-    const { u2 } = await read(page, 'dmxSnapshot');
-    return [237, 253, 269, 285, 317, 333, 349].every(start =>
-      u2[start - 1] === 255 && u2[start - 1 + 4] > 0);
-  }).toBe(true);
-  const physical = (await read(page, 'physicalDmxSnapshot')).u2;
-  expect([...physical.slice(236, 300), ...physical.slice(316, 364)].every(byte => byte === 0)).toBe(true);
   await expect.poll(async () => (await read(page, 'screens'))
     .filter(screen => screen.id.startsWith('wall-cube'))
     .every(screen => screen.mode === 2 && screen.audio.slice(0, 3).some(band => band > 0))).toBe(true);
-  await shot(page, testInfo, '03-build-plus-15s');
 
-  await seek(page, buildEnd + 45);
-  await settleStageSide(page);
-  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
-  await shot(page, testInfo, '04-build-plus-45s');
-  await seek(page, buildEnd + 90);
-  await settleStageSide(page);
-  await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('breathe');
-  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(5);
-  await shot(page, testInfo, '05-build-plus-90s');
+  // Full Spectrum 4-bar climax (bar 144.05): CO2 downbeat + plasma full spectrum + all 7 screens & 7 lasers.
+  await seek(page, barSec(144) + 0.05);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).particles.cryo.alive).toBeGreaterThan(0);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(3);
+  await shot(page, testInfo, '06-climax-full-spectrum');
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
@@ -199,7 +211,7 @@ test('the desk makes visible changes while the demo keeps playing', async ({ pag
   await seek(page, buildEnd + 48);
   expect(await read(page, 'camera')).toBe('front_row');
 
-  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(0);
   await expect(button(page, 'Pause')).toBeVisible();
   expect(await read(page, 'dmxLive')).toBe(false);
 });
@@ -209,7 +221,7 @@ test('the APC desk and MIDI controller change beam colors while the demo keeps p
   await page.goto('/?probe');
   await play(page);
   await seek(page, buildEnd + 48);
-  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(1);
+  await expect.poll(async () => (await read(page, 'showcaseVisuals')).wallMode).toBe(0);
   const oldRgb = (await read(page, 'beamAxes'))[0].rgb;
   await button(apcDesk(page), 'Show desk').click();
   await page.getByRole('group', { name: 'Lighting color', exact: true }).getByRole('button').first().click();
@@ -306,7 +318,7 @@ test('Show cues, palette, quick levels and bump bank drive the playing stage', a
     const bump = page.getByRole('button', { name: new RegExp('^' + name) });
     await bump.focus();
     await page.keyboard.down('Enter');
-    await expect.poll(async () => applied(await read(page, 'fixtureParams'))).toBe(true);
+    await expect.poll(async () => applied(await read(page, 'fixtureParams')), { intervals: [20, 30, 40, 50] }).toBe(true);
     await page.keyboard.up('Enter');
     await expect(bump).toHaveAttribute('aria-pressed', 'false');
   }
@@ -356,7 +368,7 @@ test('APC40 spotlight, labels, trim capture and preview power work on Signal Tow
   const transportAutoLd = button(page.locator('header.stage-transport'), 'Auto-LD');
   const deskAutoLd = button(page.getByRole('group', { name: 'Music and tempo' }), 'Auto-LD');
   await transportAutoLd.click();
-  await seek(page, buildEnd + 1);
+  await seek(page, barSec(130));
   await page.getByText('More controls', { exact: true }).click();
   await expect(deskAutoLd).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await read(page, 'showStateSummary')).motorMode).toBe('v_tilt');
@@ -656,7 +668,7 @@ test('the desk controls a repositioned primary wall with inherited dimensions', 
 async function openFullScreenStack(page) {
   await page.goto('/?probe');
   await play(page);
-  await seek(page, buildEnd + 8);
+  await seek(page, barSec(144.5));
   await expect.poll(async () => (await read(page, 'screens')).filter(screen => screen.brightness > 0).length).toBe(7);
   await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
 }

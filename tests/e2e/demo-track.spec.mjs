@@ -249,10 +249,10 @@ test('demo track is lazy-loaded, drives lighting through its section map on seek
   // Seek half a bar past each section boundary (at 120 BPM: 1 bar = 2 s, 4 bars = 8 s -> 1, 9, 17, 25 s)
   // and verify both demoPosition AND actual lighting look colors/movement change at each boundary.
   const expectedSections = [
-    { sec: 1.0, role: 'intro', label: 'Opening pad', primaryColor: '#ffad5c', movementMode: 'fan' },
-    { sec: 9.0, role: 'groove', label: 'Deep pocket', primaryColor: '#38d9ff', movementMode: 'fan' },
-    { sec: 17.0, role: 'build', label: 'Riser', primaryColor: '#38d9ff', movementMode: 'manual' },
-    { sec: 25.0, role: 'drop', label: 'Blues drop', primaryColor: '#ffad5c', movementMode: 'fan' },
+    { sec: 1.0, role: 'intro', label: 'Opening pad', primaryColor: '#D6C3AC', movementMode: 'fan' },
+    { sec: 9.0, role: 'groove', label: 'Deep pocket', primaryColor: '#B8C3CB', movementMode: 'fan' },
+    { sec: 17.0, role: 'build', label: 'Riser', primaryColor: '#9FB8C8', movementMode: 'fan' },
+    { sec: 25.0, role: 'drop', label: 'Blues drop', primaryColor: '#CBB18F', movementMode: 'fan' },
   ];
   for (const target of expectedSections) {
     await page.evaluate((sec) => window.stageforgeProbe.seekTrack(sec), target.sec);

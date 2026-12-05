@@ -90,7 +90,7 @@ function assertRealLdDemoLook(look, pos, context) {
   assert.equal(look.laser.strobe, 0, `${context}: laser.strobe must remain 0`);
   assert.equal(look.laser.audienceScan, false, `${context}: audienceScan must remain false`);
   assert.ok(look.blinderLevel >= 0 && look.blinderLevel <= 0.55, `${context}: blinderLevel must stay in [0, 0.55]`);
-  assert.ok(ALLOWED_PALETTE_PAIRS.has(`${look.primaryColor}|${look.accentColor}`), `${context}: palette pair ${look.primaryColor}|${look.accentColor} must be one of the 3 disciplined palettes`);
+  assert.ok(ALLOWED_PALETTE_PAIRS.has(`${look.primaryColor}|${look.accentColor}`), `${context}: palette pair ${look.primaryColor}|${look.accentColor} must be one of the 5 restrained palettes`);
   assert.notEqual(look.colorSplitMode, 'rainbow', `${context}: rainbow split is forbidden`);
   assert.ok(!FORBIDDEN_DEMO_MODES.has(look.movementMode), `${context}: forbidden movement mode ${look.movementMode}`);
   for (const group of ['beam', 'wash']) {
@@ -98,10 +98,13 @@ function assertRealLdDemoLook(look, pos, context) {
     if (g?.movementMode) assert.ok(!FORBIDDEN_DEMO_MODES.has(g.movementMode), `${context}: forbidden ${group} mode ${g.movementMode}`);
     if (g?.colorSplitMode) assert.notEqual(g.colorSplitMode, 'rainbow', `${context}: rainbow ${group} split is forbidden`);
   }
-  const laserAllowed = pos.sectionId === 'drop' || pos.sectionId === 'finale';
+  const laserAllowed = pos.sectionId === 'breakdown'
+    || pos.sectionId === 'rebuild'
+    || pos.sectionId === 'finale'
+    || (pos.sectionId === 'drop' && (pos.roleOccurrence >= 3 || (pos.roleOccurrence === 2 && pos.sectionBars < 24)));
   if (!laserAllowed || pos.beforeDownbeat || pos.finished) {
-    assert.equal(look.laser.enabled, false, `${context}: lasers only allowed in drops and finale`);
-    assert.equal(look.laser.intensity, 0, `${context}: laser intensity must be 0 outside drops and finale`);
+    assert.equal(look.laser.enabled, false, `${context}: lasers withheld outside authored laser solo / late drops / finale`);
+    assert.equal(look.laser.intensity, 0, `${context}: laser intensity must be 0 outside authored laser windows`);
   }
 }
 
@@ -253,7 +256,7 @@ test('synth demo parity and V1 real-LD invariants: getDemoPosition matches HEAD 
   for (let i = -4; i <= 1024 * 8 + 4; i++) {
     checkStep(i / 8);
   }
-  assert.ok(palettesUsed.size <= 3, `expected <= 3 disciplined palettes across song, got ${palettesUsed.size}`);
+  assert.ok(palettesUsed.size <= 5, `expected <= 5 restrained palettes across song, got ${palettesUsed.size}`);
 
   // Deterministic pseudo-random float steps across the entire song, plus non-default ShowState with movingGroups.
   const richState = {
@@ -336,7 +339,7 @@ test('role-to-look parity: custom track sections match synth demo at equal role 
   assert.equal(getDemoPosition(16, shortTimeline).openingStep, 32);
   assert.equal(getDemoPosition(64, shortTimeline).openingStep, 128);
 
-  // Verify groove-first track skips opening blackout entirely.
+  // Verify groove-first track skips opening blackout immediately (Wash-Only Solo at Q1, Monochrome LED Solo at Q3).
   const grooveFirst = compileDemoTimeline([
     { role: 'groove', label: 'Instant groove', bars: 8 },
     { role: 'drop', label: 'Drop', bars: 8 },
@@ -344,7 +347,13 @@ test('role-to-look parity: custom track sections match synth demo at equal role 
   ]);
   assert.equal(grooveFirst.openingBlackoutBars, 0);
   assert.equal(getDemoPosition(0, grooveFirst).openingStep, OPENING_DONE_STEP);
-  assert.equal(applyDemoLighting(INITIAL_SHOW_STATE, getDemoPosition(0, grooveFirst)).led.enabled, true);
+  const grooveStart = applyDemoLighting(INITIAL_SHOW_STATE, getDemoPosition(8, grooveFirst));
+  assert.ok(grooveStart.washIntensity > 0);
+  assert.equal(grooveStart.beamIntensity, 0);
+  assert.equal(grooveStart.led.enabled, false);
+  const grooveLedSolo = applyDemoLighting(INITIAL_SHOW_STATE, getDemoPosition(80, grooveFirst));
+  assert.equal(grooveLedSolo.led.enabled, true);
+  assert.equal(grooveLedSolo.beamIntensity, 0);
 });
 
 test('track clock step math at downbeat, before downbeat, one bar in, across boundaries, and on ended', () => {

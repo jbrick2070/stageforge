@@ -30,7 +30,7 @@ function positionAt(step) {
   return getDemoTrackPosition(map, demoTrackMsForStep(map, step));
 }
 
-test('XR choreography uses all 11 shipped sections, enforces safety clamp, 3 palettes, drop-only lasers, and rig-agnostic fallback', () => {
+test('XR choreography uses all 11 shipped sections, preserves dark-stage solos, enforces safety clamps and rig-agnostic fallback', () => {
   assert.equal(map.bpm, 122);
   assert.equal(map.firstDownbeatMs, 96);
   assert.equal(map.sections.length, 11);
@@ -44,14 +44,12 @@ test('XR choreography uses all 11 shipped sections, enforces safety clamp, 3 pal
     motors: Object.freeze(INITIAL_SHOW_STATE.motors),
     led: Object.freeze({ ...INITIAL_SHOW_STATE.led, visualMode: 'strobe_bars' }),
   });
-  const distinct = new Set();
   const palettes = new Set();
   const forbidden = new Set(['flyout', 'ballyhoo', 'wave', 'crowd_scan']);
   for (const section of map.timeline.sections) {
     const mid = positionAt(section.startStep + section.steps / 2);
     const look = applyXrShowChoreography(state, mid);
     assert.deepEqual(look, applyXrShowChoreography(state, mid));
-    distinct.add(JSON.stringify([look.primaryColor, look.accentColor, look.movingGroups, look.laser.pattern]));
     palettes.add(`${look.primaryColor}|${look.accentColor}`);
     for (let step = section.startStep; step < section.startStep + section.steps; step++) {
       const pos = positionAt(step);
@@ -67,13 +65,15 @@ test('XR choreography uses all 11 shipped sections, enforces safety clamp, 3 pal
       assert.ok(!forbidden.has(next.movementMode), `${section.label}: ${next.movementMode}`);
       assert.ok(!forbidden.has(next.movingGroups.beam.movementMode), `${section.label}: beam ${next.movingGroups.beam.movementMode}`);
       assert.ok(!forbidden.has(next.movingGroups.wash.movementMode), `${section.label}: wash ${next.movingGroups.wash.movementMode}`);
-      if (pos.sectionId !== 'drop' && pos.sectionId !== 'finale') {
-        assert.equal(next.laser.enabled, false, `${section.label}: lasers only in drops & finale`);
+      if (pos.bar < 108 || pos.bar >= 148) {
+        assert.equal(next.laser.enabled, false, `${section.label} bar ${pos.bar}: lasers strictly reserved for Breakdown -> Finale`);
+      }
+      if (pos.bar < 140) {
+        assert.equal(next.blinderLevel, 0, `${section.label} bar ${pos.bar}: blinders strictly withheld before Finale`);
       }
     }
   }
-  assert.equal(distinct.size, 11);
-  assert.ok(palettes.size <= 3, `expected <= 3 palettes across XR show, got ${palettes.size}`);
+  assert.ok(palettes.size <= 5, `expected <= 5 restrained palettes across XR show, got ${palettes.size}`);
   assert.equal(state.autoDirector, true);
   assert.equal(state.laser.audienceScan, true);
 
@@ -102,39 +102,73 @@ test('XR choreography uses all 11 shipped sections, enforces safety clamp, 3 pal
   assert.ok(customViews.every(v => Number.isFinite(v.x) && Number.isFinite(v.z) && Number.isFinite(v.yawRad)));
 });
 
-test('XR choreography follows the real-LD arc, canopy sequence and finishes with a warm fade', () => {
+test('XR choreography follows the incremental rock-build arc, preserves authored zeros in solos, and finishes with a warm fade', () => {
   const beforeDownbeat = applyXrShowChoreography(INITIAL_SHOW_STATE, getDemoTrackPosition(map, 0));
   assert.equal(beforeDownbeat.beamIntensity, 0);
   assert.equal(beforeDownbeat.laser.enabled, false);
-  const [opening, rising, kick, grid, lift, main, breakdown, rebuild, second, finale, outro] =
-    map.timeline.sections.map(section =>
-      applyXrShowChoreography(INITIAL_SHOW_STATE, positionAt(section.startStep + section.steps * 0.5)));
+  const atBar = bar => applyXrShowChoreography(INITIAL_SHOW_STATE, positionAt(bar * 16));
+  const opening = atBar(4);
+  const rising = atBar(12);
+  const kickFloor = atBar(19);
+  const gridWash = atBar(35);
+  const gridLed = atBar(51);
+  const lift = atBar(68);
+  const main = atBar(80);
+  const breakdown = atBar(112);
+  const rebuildEarly = atBar(118);
+  const rebuildLate = atBar(125);
+  const second = atBar(132);
+  const finaleReveal = atBar(141);
+  const climax = atBar(145);
+  const outro = atBar(155);
+
+  // Opening & Rising: muted beams only, zero wash/LED/laser.
   assert.ok(opening.beamIntensity > 0);
+  assert.equal(opening.washIntensity, 0);
+  assert.equal(opening.led.enabled, false);
   assert.equal(opening.laser.enabled, false);
-  assert.equal(rising.movingGroups.beam.movementMode, 'sweep');
+  assert.equal(rising.washIntensity, 0);
   assert.equal(rising.laser.enabled, false);
-  assert.equal(kick.laser.enabled, true);
-  assert.equal(kick.laser.pattern, 'dual_cones');
-  assert.equal(grid.laser.enabled, false);
-  assert.equal(grid.movingGroups.beam.movementMode, 'circle');
-  assert.equal(grid.movingGroups.wash.movementMode, 'circle');
+  // Kick & Broadcast Grid solos preserve authored zeros cleanly in XR.
+  assert.equal(kickFloor.washIntensity, 0);
+  assert.equal(kickFloor.laser.enabled, false);
+  assert.equal(gridWash.beamIntensity, 0);
+  assert.ok(gridWash.washIntensity > 0);
+  assert.equal(gridLed.beamIntensity, 0);
+  assert.equal(gridLed.washIntensity, 0);
+  assert.equal(gridLed.led.enabled, true);
+  // Lift & Main Drop keep lasers withheld and focus marks intact.
   assert.equal(lift.movingGroups.beam.focusMarkId, 'platform:p-upstage');
-  assert.equal(lift.goboPrism, true);
   assert.equal(lift.laser.enabled, false);
-  assert.equal(main.laser.enabled, true);
-  assert.equal(main.laser.pattern, 'wave');
-  assert.equal(main.motors.mode, 'wave');
-  assert.equal(breakdown.laser.enabled, false);
-  assert.ok(breakdown.motors.podTargets['pod-halo'].height < rebuild.motors.podTargets['pod-halo'].height);
-  assert.equal(rebuild.laser.enabled, false);
-  assert.equal(second.laser.enabled, true);
-  assert.equal(second.laser.pattern, 'starburst');
+  assert.equal(main.laser.enabled, false);
+  assert.equal(main.blinderLevel, 0);
+  // Breakdown: true 0% dark-stage Monochrome Laser Solo (sparse 8 rays preserved in XR!).
+  assert.equal(breakdown.beamIntensity, 0);
+  assert.equal(breakdown.washIntensity, 0);
+  assert.equal(breakdown.led.enabled, false);
+  assert.equal(breakdown.laser.enabled, true);
+  assert.equal(breakdown.laser.pattern, 'horizon');
+  assert.equal(breakdown.laser.colorMode, 'primary');
+  assert.equal(breakdown.laser.beamCount, 8);
+  // Rebuild escalates laser density & dual hue while lifting canopy.
+  assert.equal(rebuildEarly.beamIntensity, 0);
+  assert.equal(rebuildEarly.laser.colorMode, 'dual');
+  assert.equal(rebuildEarly.laser.beamCount, 14);
+  assert.ok(breakdown.motors.podTargets['pod-halo'].height < rebuildLate.motors.podTargets['pod-halo'].height);
+  // Second Drop unlocks prisms + vivid contrast (still zero blinders).
   assert.equal(second.goboPrism, true);
-  assert.equal(finale.laser.enabled, true);
-  assert.equal(finale.laser.pattern, 'dual_cones');
+  assert.equal(second.laser.pattern, 'starburst');
+  assert.equal(second.blinderLevel, 0);
+  // Finale blinder reveal -> 4-bar full-spectrum climax (CO2 stripped in XR).
+  assert.ok(finaleReveal.blinderLevel > 0 && finaleReveal.blinderLevel <= 0.55);
+  assert.equal(climax.laser.colorMode, 'rainbow');
+  assert.equal(climax.led.visualMode, 'plasma');
+  assert.equal(climax.atmo.co2Active, false);
+  // Outro resolves cleanly back to the exact warm tungsten opening palette -> 0 black.
   const ending = applyXrShowChoreography(INITIAL_SHOW_STATE, positionAt(map.timeline.totalSteps));
   assert.equal(outro.primaryColor, ending.primaryColor);
   assert.equal(outro.primaryColor, opening.primaryColor);
+  assert.equal(outro.laser.enabled, false);
   assert.equal(ending.beamIntensity, 0);
   assert.equal(ending.washIntensity, 0);
   assert.equal(ending.laser.enabled, false);

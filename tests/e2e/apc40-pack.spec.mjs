@@ -298,7 +298,7 @@ test('APC40 reports the mapped demo tempo lock and explains Record while the wal
   await emit(page, [0x90, 0x5d, 127]);
   await expect(wallToast).toBeVisible();
   await emit(page, [0x80, 0x5d, 0]);
-  await page.evaluate(() => window.stageforgeProbe.seekTrack(40));
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(150));
   const visuals = () => page.evaluate(() => window.stageforgeProbe.showcaseVisuals());
   await expect.poll(async () => (await visuals()).wallBrightness).toBeGreaterThan(0);
   expect((await visuals()).wallMode).not.toBe(4);
