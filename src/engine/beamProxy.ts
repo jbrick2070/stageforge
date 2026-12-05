@@ -2,9 +2,83 @@ import * as THREE from 'three';
 import { CIRCULAR_PRISM, encodePrismMix, SIX_FACET_LINEAR_PRISM } from './prismPattern';
 import type { ShaderProxy } from './renderBatcher';
 import { VOLUMETRIC_BEAM_FRAG, VOLUMETRIC_BEAM_VERT } from './shaders';
+import {
+  applyAtomicShaderPatch,
+  copyShaderHooks,
+  getShaderHookSignature,
+  hasShaderHook,
+  registerShaderHook,
+  unregisterShaderHook,
+} from './shaderHookRegistry';
 
 /** Marker set on moving-head beam ShaderMaterials so RenderBatcher instances them. */
 export const VOLUMETRIC_BEAM_VARIANT = 'volumetricBeam';
+
+export const BEAM_FIELD_PROFILE_HOOK_ID = 'beam-field-profile-v1';
+const BEAM_FIELD_PROFILE_CACHE_KEY = '|stageforge-beam-profile-v1';
+
+/**
+ * Attach atomic projected-envelope beam/field profile shader hook (`beam-field-profile-v1`, order 35).
+ * Works identically on both instanced (`INSTANCED_BEAM` via `instOptic`) and unbatched (`uOptic`)
+ * volumetric beam materials while preserving prism, gobo, HG haze scatter, clipping, and near-eye fade.
+ * When `uOptic.w <= 0.5` (low tier or disabled), falls back cleanly to the dual-zone chord profile.
+ */
+export function attachBeamFieldProfileHook(material: THREE.ShaderMaterial): void {
+  if (hasShaderHook(material, BEAM_FIELD_PROFILE_HOOK_ID)) return;
+  registerShaderHook(material, {
+    id: BEAM_FIELD_PROFILE_HOOK_ID,
+    cacheKey: BEAM_FIELD_PROFILE_CACHE_KEY,
+    order: 35,
+    patch(shader) {
+      applyAtomicShaderPatch(shader, BEAM_FIELD_PROFILE_HOOK_ID, {
+        vertex: [
+          {
+            label: 'vdecl',
+            anchor: '#include <clipping_planes_pars_vertex>',
+            replacement: `#include <clipping_planes_pars_vertex>
+#ifdef INSTANCED_BEAM
+  attribute vec4 instOptic;
+  flat varying vec4 vInstOptic;
+#endif`,
+          },
+          {
+            label: 'vassign',
+            anchor: 'vInstGobo = instGobo;',
+            replacement: 'vInstGobo = instGobo;\n    vInstOptic = instOptic;',
+          },
+        ],
+        fragment: [
+          {
+            label: 'fdecl',
+            anchor: '#include <clipping_planes_pars_fragment>',
+            replacement: `#include <clipping_planes_pars_fragment>
+#ifdef INSTANCED_BEAM
+  flat varying vec4 vInstOptic;
+  #define uOptic vInstOptic
+#else
+  uniform vec4 uOptic;
+#endif`,
+          },
+          {
+            label: 'fprofile',
+            anchor: 'float profile = mix(beamCore, washProfile, wash);',
+            replacement: `float profile = mix(beamCore, washProfile, wash);
+    if (uOptic.w > 0.5) {
+      float rNorm = abs(across);
+      float pShape = exp(-0.69314718056 * pow(rNorm / max(uOptic.x, 1e-6), uOptic.z));
+      pShape *= 1.0 - smoothstep(max(0.92, uOptic.y + 0.01), 1.0, rNorm);
+      profile = pShape;
+    }`,
+          },
+        ],
+      });
+    },
+  });
+}
+
+export function detachBeamFieldProfileHook(material: THREE.ShaderMaterial): void {
+  unregisterShaderHook(material, BEAM_FIELD_PROFILE_HOOK_ID);
+}
 
 function isVolumetricBeamMaterial(material: THREE.Material): material is THREE.ShaderMaterial {
   const m = material as THREE.ShaderMaterial;
@@ -34,7 +108,8 @@ export const volumetricBeamProxy: ShaderProxy = {
     const lensOffset = Number(m.uniforms.uLensOffset?.value ?? 0);
     const goboMode = m.defines?.USE_GOBO_ARRAY ? 2 : m.defines?.USE_GOBO_PACKED ? 1 : 0;
     const goboLow = m.defines?.GOBO_LOW_TIER ? 1 : 0;
-    return `${mesh.renderOrder}|${m.transparent ? 1 : 0}|${m.blendSrc}|${m.blendDst}|${m.blendEquation}|${m.blendSrcAlpha ?? ''}|${m.blendDstAlpha ?? ''}|${m.blendEquationAlpha ?? ''}|${m.premultipliedAlpha ? 1 : 0}|${m.side}|${m.depthTest ? 1 : 0}|${m.depthFunc}|${m.colorWrite ? 1 : 0}|${m.toneMapped ? 1 : 0}|${m.fog ? 1 : 0}|${m.dithering ? 1 : 0}|${lensOffset}|${goboMode}|${goboLow}`;
+    const hookSig = getShaderHookSignature(m);
+    return `${mesh.renderOrder}|${m.transparent ? 1 : 0}|${m.blendSrc}|${m.blendDst}|${m.blendEquation}|${m.blendSrcAlpha ?? ''}|${m.blendDstAlpha ?? ''}|${m.blendEquationAlpha ?? ''}|${m.premultipliedAlpha ? 1 : 0}|${m.side}|${m.depthTest ? 1 : 0}|${m.depthFunc}|${m.colorWrite ? 1 : 0}|${m.toneMapped ? 1 : 0}|${m.fog ? 1 : 0}|${m.dithering ? 1 : 0}|${lensOffset}|${goboMode}|${goboLow}|${hookSig}`;
   },
   createMaterial(source) {
     const src = source as THREE.ShaderMaterial;
@@ -82,7 +157,7 @@ export const volumetricBeamProxy: ShaderProxy = {
       uniforms.uGoboAtlas = { value: src.uniforms.uGoboAtlas?.value ?? null };
       uniforms.uGoboAverages = { value: src.uniforms.uGoboAverages?.value ?? new Float32Array(16).fill(1) };
     }
-    return new THREE.ShaderMaterial({
+    const proxyMat = new THREE.ShaderMaterial({
       clipping: src.clipping,
       vertexShader: VOLUMETRIC_BEAM_VERT,
       fragmentShader: VOLUMETRIC_BEAM_FRAG,
@@ -106,6 +181,8 @@ export const volumetricBeamProxy: ShaderProxy = {
       dithering: src.dithering,
       uniforms,
     });
+    copyShaderHooks(src, proxyMat);
+    return proxyMat;
   },
   attributes: [
     {
@@ -151,6 +228,24 @@ export const volumetricBeamProxy: ShaderProxy = {
           out[offset] = 0;
           out[offset + 1] = 0;
           out[offset + 2] = 0;
+          out[offset + 3] = 0;
+        }
+      },
+    },
+    {
+      name: 'instOptic',
+      itemSize: 4,
+      write(material, out, offset) {
+        const opt = (material as THREE.ShaderMaterial).uniforms.uOptic?.value as THREE.Vector4 | undefined;
+        if (opt) {
+          out[offset] = opt.x;
+          out[offset + 1] = opt.y;
+          out[offset + 2] = opt.z;
+          out[offset + 3] = opt.w;
+        } else {
+          out[offset] = 0;
+          out[offset + 1] = 0;
+          out[offset + 2] = 2;
           out[offset + 3] = 0;
         }
       },

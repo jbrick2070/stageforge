@@ -183,6 +183,19 @@ export function getShaderHookSignature(material: THREE.Material): string {
 }
 
 /**
+ * Copy all registered ShaderHookRegistry hooks from `source` onto `target` without cloning uniforms.
+ * Used by shader proxies (e.g. `volumetricBeamProxy`) that construct a fresh proxy material with
+ * owned uniform storage while preserving every source hook in ascending order.
+ */
+export function copyShaderHooks(source: THREE.Material, target: THREE.Material): void {
+  const record = materialRecords.get(source);
+  if (!record) return;
+  for (const hook of record.hooks) {
+    registerShaderHook(target, hook);
+  }
+}
+
+/**
  * Clone a Three.js material while re-applying any hooks registered in the `ShaderHookRegistry`
  * (`THREE.Material.prototype.clone()` drops `onBeforeCompile` / `customProgramCacheKey`).
  */

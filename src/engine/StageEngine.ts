@@ -185,7 +185,7 @@ import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { PROP_CATALOG } from '../data/stageProps';
 import { exportStageGlb, nameFixtureUnit } from './stageGlb';
 import { BATCH_HIDDEN_LAYER, RenderBatcher } from './renderBatcher';
-import { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
+import { attachBeamFieldProfileHook, VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
 import type { OpticalSceneryPresetId } from './opticalScenerySystem';
 import { ConcertOpticsDirector } from './concertOpticsDirector';
@@ -327,6 +327,8 @@ interface MovingFixtureInstance {
   opticalSetup: ReturnType<typeof resolveMovingFixtureOptics>;
   optics: ReturnType<typeof resolveMovingFixtureOptics>['optics'];
   frustum?: CalibratedFrustum;
+  /** Render-only widest-cutoff support envelope (strictly separate from fx.frustum used by lux/pools). */
+  aerialSupport: { nearRadius: number; farRadius: number; length: number };
   prismTopology: PrismTopology;
   squareLawPreviewDimmer: boolean;
   lensOffsetY: number;
@@ -1313,6 +1315,9 @@ export class StageEngine {
     this.scene.add(this.particles.group);
 
     this.rebuildRig(initialRig, options?.stage, options?.crowd);
+    if (this.renderTier !== 'low') {
+      void this.opticsDirector.preloadBeamProfileResolver();
+    }
     this.setShowState(initialState);
     this.setCameraPreset('foh');
     this.camera.position.copy(this.cameraTargetPos);
@@ -1644,6 +1649,11 @@ export class StageEngine {
 
   public getVerifiedFixtureProfileSync(catalogId: string | undefined): VerifiedFixtureProfile | null {
     return this.opticsDirector.getVerifiedFixtureProfileSync(catalogId);
+  }
+
+  /** Preload lazy B1 touring beam profile resolver outside startup closure. */
+  public preloadBeamProfileResolver(): Promise<void> {
+    return this.opticsDirector.preloadBeamProfileResolver();
   }
 
   /**
@@ -6323,7 +6333,14 @@ export class StageEngine {
       ? evaluateCalibratedZoom(calibration, optics, 0, createCalibratedFrustum(optics, parts.lensShape.radius))
       : undefined;
     const topR = frustum?.nearRadius ?? optics.nearRadius;
-    const botR = frustum && calibration ? topR + beamLen * calibration.wideSlope : optics.farRadius;
+    const baseBotR = frustum && calibration ? topR + beamLen * calibration.wideSlope : optics.farRadius;
+    const widestCutoffSlope = !frustum && catalogId
+      ? this.opticsDirector.resolveWidestAerialCutoffSlopeSync(catalogId, type)
+      : null;
+    const botR = widestCutoffSlope !== null
+      ? Math.max(baseBotR, topR + beamLen * Math.min(2.2, widestCutoffSlope))
+      : baseBotR;
+    const aerialSupport = { nearRadius: topR, farRadius: botR, length: beamLen };
     const beamGeo = new THREE.CylinderGeometry(
       isFloor ? botR : topR,
       isFloor ? topR : botR,
@@ -6378,8 +6395,12 @@ export class StageEngine {
         uScrimRightHW: { value: this.opticsDirector.beamScrimRightHW },
         uScrimUpHH: { value: this.opticsDirector.beamScrimUpHH },
         uGobo: { value: new THREE.Vector4(0, 0, 0, 0) },
+        uOptic: { value: new THREE.Vector4(0, 0, 2, 0) },
       },
     });
+    if (this.renderTier !== 'low') {
+      attachBeamFieldProfileHook(beamMat);
+    }
     if (this.opticsDirector.isGoboActive()) {
       this.opticsDirector.applyGoboDefinesToBeamMaterial(beamMat);
     }
@@ -6414,6 +6435,7 @@ export class StageEngine {
       opticalSetup,
       optics,
       frustum,
+      aerialSupport,
       prismTopology,
       squareLawPreviewDimmer: usesSquareLawPreviewDimmer(hardwareType, catalogId),
       lensOffsetY: parts.lensOffsetY,
@@ -7746,7 +7768,36 @@ export class StageEngine {
       fx.beamMat.uniforms.uHaze.value = effHaze;
       fx.beamMat.uniforms.uTime.value = t;
       fx.beamMat.uniforms.uPrism.value = previewPrismMix;
-      fx.beamMat.uniforms.uEndRadiusDelta.value = frustum?.endRadiusDelta ?? 0;
+      const opticVec = fx.beamMat.uniforms.uOptic.value as THREE.Vector4;
+      let endRadiusDelta = frustum?.endRadiusDelta ?? 0;
+      if (this.renderTier !== 'low') {
+        const authoredBeamDeg = calibration && frustum
+          ? 2 * THREE.MathUtils.radToDeg(Math.atan(Math.max(1e-4, frustum.slope)))
+          : undefined;
+        const legacyBeamDeg = !calibration && !fx.catalogId
+          ? effectiveBeamAngleDeg(fx.optics, zoomScale)
+          : undefined;
+        const profile = this.opticsDirector.resolveBeamProfileSync({
+          catalogId: fx.catalogId,
+          fixtureType: fx.type,
+          zoom01: visualZoom,
+          authoredBeamDeg,
+          legacyBeamDeg,
+        });
+        if (profile) {
+          opticVec.set(profile.beamRatio, profile.fieldRatio, profile.exponent, 1.0);
+          if (!frustum && fx.catalogId) {
+            const cutoffFarR = fx.aerialSupport.nearRadius + fx.aerialSupport.length * profile.cutoffSlope;
+            const maxDelta = Math.max(0, fx.aerialSupport.farRadius - fx.aerialSupport.nearRadius - 0.01);
+            endRadiusDelta = THREE.MathUtils.clamp(fx.aerialSupport.farRadius - cutoffFarR, 0, maxDelta);
+          }
+        } else {
+          opticVec.set(0, 0, 2, 0);
+        }
+      } else {
+        opticVec.set(0, 0, 2, 0);
+      }
+      fx.beamMat.uniforms.uEndRadiusDelta.value = endRadiusDelta;
       const goboSlot = this.opticsDirector.isGoboActive() && fx.type === 'beam' && this.opticsDirector.getDefaultGoboSlot() > 0
         ? this.opticsDirector.getDefaultGoboSlot()
         : 0;

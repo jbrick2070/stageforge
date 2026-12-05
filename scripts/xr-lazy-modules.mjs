@@ -47,4 +47,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)venueReflectionSystem-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'beamProfileResolver',
+    facadeSuffix: '/src/engine/beamProfileResolver.ts',
+    chunkPattern: /(?:^|\/)beamProfileResolver-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

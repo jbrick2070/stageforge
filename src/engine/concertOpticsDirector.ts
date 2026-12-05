@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RigConfig } from '../types/show';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
+import type { BeamProfileQuery, ResolvedBeamProfile } from './beamProfileResolver';
 import type { GoboTextureHandle } from './goboAtlas';
 import type { OpticalSceneryPresetId, OpticalScenerySystem } from './opticalScenerySystem';
 import type { ArchTrimTexturePair, ContactShadowSystem } from './venueGrounding';
@@ -112,6 +113,7 @@ export class ConcertOpticsDirector {
   private goboTextures: GoboTextureHandle | null = null;
   private goboAtlasModule: typeof import('./goboAtlas') | null = null;
   private verifiedCatalogModule: typeof import('../data/verifiedFixtureCatalog') | null = null;
+  private beamProfileModule: typeof import('./beamProfileResolver') | null = null;
   private goboEnabled = false;
   private defaultGoboSlot = 0;
   private defaultGoboFocusLod = 0.25;
@@ -221,6 +223,24 @@ export class ConcertOpticsDirector {
 
   public getVerifiedFixtureProfileSync(catalogId: string | undefined): VerifiedFixtureProfile | null {
     return this.verifiedCatalogModule?.getVerifiedFixtureProfile(catalogId) ?? null;
+  }
+
+  public async preloadBeamProfileResolver(): Promise<void> {
+    if (!this.beamProfileModule) {
+      this.beamProfileModule = await import('./beamProfileResolver');
+    }
+  }
+
+  public resolveBeamProfileSync(query: BeamProfileQuery): ResolvedBeamProfile | null {
+    return this.beamProfileModule?.resolveTouringBeamProfile(query) ?? null;
+  }
+
+  public resolveWidestAerialCutoffSlopeSync(
+    catalogId: string | undefined,
+    fixtureType: 'beam' | 'wash',
+    authoredWideBeamDeg?: number,
+  ): number | null {
+    return this.beamProfileModule?.resolveWidestAerialCutoffSlope(catalogId, fixtureType, authoredWideBeamDeg) ?? null;
   }
 
   public async setGoboProjection(enabled: boolean, slot = 1, focusLod = 0.25): Promise<void> {

@@ -383,6 +383,7 @@ export function XrShowApp() {
             // Preload lazy optics/catalog/scenery/reflection chunks at show load (never cue time); 0 GPU textures while unused.
             void engine?.preloadGoboAtlas();
             void engine?.preloadVerifiedFixtureCatalog();
+            void engine?.preloadBeamProfileResolver();
             void engine?.preloadOpticalScenery();
             void engine?.preloadSprint5Systems();
             scene = new WebXrShowScene(renderer, stage, xrSession, referenceSpace, {
@@ -1051,6 +1052,7 @@ export function XrShowApp() {
         await Promise.all([
           engine.preloadGoboAtlas(),
           engine.preloadVerifiedFixtureCatalog(),
+          engine.preloadBeamProfileResolver(),
           engine.preloadOpticalScenery(),
           engine.preloadSprint5Systems(),
         ]);
