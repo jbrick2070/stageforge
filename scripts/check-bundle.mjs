@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { XR_LAZY_PRECACHE_MODULES } from './xr-lazy-modules.mjs';
 
 let distArg = 'dist';
 let expectBase = null;
@@ -192,7 +193,8 @@ if (jsChunkCount === 0) {
   violations.push('No JS startup chunks found in dist/xr-show.html.');
 }
 
-// Verify offline SW precache still includes the lazy custom-walk verifier + schemas.
+// Verify offline SW precache includes every declared lazy XR module and its transitive static closure,
+// while ensuring none of those lazy modules leaked into the static xr-show.html startup graph.
 const swPath = join(DIST_DIR, 'sw.js');
 if (existsSync(swPath)) {
   const swSource = readFileSync(swPath, 'utf8');
@@ -203,17 +205,22 @@ if (existsSync(swPath)) {
     const settings = JSON.parse(match[1]);
     const xrPrecacheSet = new Set(settings.xrPrecache);
     const xrPrecacheJs = settings.xrPrecache.filter((p) => p.endsWith('.js'));
-    const verifierChunk = xrPrecacheJs.find((rel) => /(?:^|\/)xrHandoffVerify-[^/]+\.js$/.test(rel));
-    if (!verifierChunk) {
-      violations.push('dist/sw.js xrPrecache is missing the lazy xrHandoffVerify chunk.');
-    } else {
-      const verifierQueue = [verifierChunk];
-      const verifierVisited = new Set([verifierChunk]);
+    for (const lazyMod of XR_LAZY_PRECACHE_MODULES) {
+      const lazyChunk = xrPrecacheJs.find((rel) => lazyMod.chunkPattern.test(rel));
+      if (!lazyChunk) {
+        violations.push(`dist/sw.js xrPrecache is missing the lazy ${lazyMod.id} chunk.`);
+        continue;
+      }
+      if (visited.has(lazyChunk)) {
+        violations.push(`Lazy XR module ${lazyMod.id} (${lazyChunk}) leaked into xr-show.html static startup closure.`);
+      }
+      const modQueue = [lazyChunk];
+      const modVisited = new Set([lazyChunk]);
       let foundDeferredSchema = false;
-      while (verifierQueue.length > 0) {
-        const rel = verifierQueue.shift();
+      while (modQueue.length > 0) {
+        const rel = modQueue.shift();
         if (!xrPrecacheSet.has(rel)) {
-          violations.push(`dist/sw.js xrPrecache is missing transitive dependency of xrHandoffVerify: ${rel}`);
+          violations.push(`dist/sw.js xrPrecache is missing transitive dependency of ${lazyMod.id}: ${rel}`);
           continue;
         }
         const abs = join(DIST_DIR, rel);
@@ -225,14 +232,14 @@ if (existsSync(swPath)) {
         if (SCHEMA_MARKER_RE.test(text)) foundDeferredSchema = true;
         for (const spec of extractStaticJsImports(text)) {
           const targetRel = join(dirname(rel), spec).replace(/\\/g, '/');
-          if (!verifierVisited.has(targetRel)) {
-            verifierVisited.add(targetRel);
-            verifierQueue.push(targetRel);
+          if (!modVisited.has(targetRel)) {
+            modVisited.add(targetRel);
+            modQueue.push(targetRel);
           }
         }
       }
-      if (!foundDeferredSchema) {
-        violations.push('dist/sw.js xrPrecache xrHandoffVerify closure does not include the show schema validator.');
+      if (lazyMod.requireDeferredSchema && !foundDeferredSchema) {
+        violations.push(`dist/sw.js xrPrecache ${lazyMod.id} closure does not include the show schema validator.`);
       }
     }
   }

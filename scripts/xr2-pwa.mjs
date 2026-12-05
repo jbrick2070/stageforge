@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
+import { XR_LAZY_PRECACHE_MODULES } from './xr-lazy-modules.mjs';
 
 const CACHE_PREFIX = 'stageforge-pwa-';
 const WORKER_ENTRY = fileURLToPath(new URL('../src/pwa/sw.ts', import.meta.url));
@@ -36,7 +37,7 @@ function publicPaths(publicDir, dir) {
     .map((entry) => relative(publicDir, join(entry.parentPath, entry.name)).split(sep).join('/'));
 }
 
-function shellPaths(bundle, base, entry, htmlAssetReferences, startupModule) {
+function shellPaths(bundle, base, entry, htmlAssetReferences, extraLazyModules = []) {
   const scope = new URL(base, 'https://stageforge.invalid/');
   const shell = bundle[entry];
   if (shell?.type !== 'asset') throw new Error(`Missing emitted PWA shell: ${entry}`);
@@ -58,10 +59,12 @@ function shellPaths(bundle, base, entry, htmlAssetReferences, startupModule) {
       add(url.pathname.slice(scope.pathname.length));
     }
   }
-  if (startupModule) {
+  const modules = Array.isArray(extraLazyModules) ? extraLazyModules : [extraLazyModules];
+  for (const lazyModule of modules) {
+    if (!lazyModule) continue;
     const chunk = Object.values(bundle).find((item) =>
-      item.type === 'chunk' && item.facadeModuleId?.replace(/\\/g, '/').endsWith(startupModule));
-    if (!chunk) throw new Error(`Missing emitted PWA startup module chunk: ${startupModule}`);
+      item.type === 'chunk' && item.facadeModuleId?.replace(/\\/g, '/').endsWith(lazyModule));
+    if (!chunk) throw new Error(`Missing emitted PWA lazy module chunk: ${lazyModule}`);
     add(chunk.fileName);
   }
   if (![...paths].some((file) => bundle[file]?.type === 'chunk')) {
@@ -106,9 +109,10 @@ export function stageForgePwa(htmlAssetReferences) {
           return;
         }
 
-        // Custom-stage VR verification loads lazily so Signal Tower skips the 21 show schemas at
-        // startup, but the verifier + schema closure must still be precached for offline custom walks.
-        const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences, '/src/xr/xrHandoffVerify.ts');
+        // Lazy XR runtime modules (custom-walk handoff verifier, procedural optics, scenery) stay out of
+        // Signal Tower's static startup closure, yet must be precached so offline XR sessions never fail.
+        const xrLazyModules = XR_LAZY_PRECACHE_MODULES.map((entry) => entry.facadeSuffix);
+        const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences, xrLazyModules);
         for (const file of PUBLIC_FILES) xrPaths.add(file);
         for (const file of publicPaths(config.publicDir, 'fonts')) {
           if (/\.(?:woff2?|ttf|otf)$/i.test(file)) xrPaths.add(file);

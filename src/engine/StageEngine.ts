@@ -230,7 +230,7 @@ import {
 import { BlinderPreviewBank, resolveBlinderPreviewBinding, type BlinderPreviewBinding } from './blinderPreview';
 import type { ArtNetPreviewLevels } from '../dmx/artNetPreviewLevels';
 import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
-import { createGdtfReadout, evaluateCompiledGdtfChannels, GdtfAttributeMask, type GdtfReadout } from '../dmx/gdtfPersonality';
+import { createGdtfReadout, evaluateCompiledGdtfChannels, GdtfAttributeMask, type GdtfReadout } from '../dmx/gdtfEval';
 import { createScalarGovernorState, stepFinalPreviewScalar, type ScalarGovernorState } from './flashGovernor';
 import {
   DEFAULT_RENDER_SETTINGS,
@@ -2900,7 +2900,8 @@ export class StageEngine {
       drawingBufferSize: { width: drawW, height: drawH },
       devicePixelRatio: typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1,
       rendererPixelRatio: this.renderer.getPixelRatio(),
-      contextAntialias: this.contextAntialias,
+      contextAntialias: Boolean(gl?.getContextAttributes()?.antialias ?? this.contextAntialias),
+      contextAntialiasRequested: this.contextAntialias,
       composerSamplesRequested: this.composerSamplesRequested,
       composerSamplesEffective: effectiveSamples,
       maxSamples,
