@@ -208,6 +208,9 @@ export function copyShaderHooks(source: THREE.Material, target: THREE.Material):
  */
 export function cloneMaterialWithHooks<T extends THREE.Material>(material: T): T {
   const cloned = material.clone() as T;
+  if (material.defines) {
+    cloned.defines = { ...(cloned.defines ?? {}), ...material.defines };
+  }
   const record = materialRecords.get(material);
   if (record) {
     if (record.baseBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {

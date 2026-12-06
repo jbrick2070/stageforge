@@ -285,6 +285,7 @@ describe('B3 Commit 3: Shader hook composition (crowd-concert-surface order 20 +
     lightingCtrl.setEnabled(true);
     const litMat = mesh.material;
     assert.notEqual(litMat, conMat);
+    assert.equal(litMat.defines?.CROWD_CONCERT_TEMPLATE, 1, 'cloneMaterialWithHooks must preserve custom defines (CROWD_CONCERT_TEMPLATE) across CrowdLightingController clone');
     const cacheKey = litMat.customProgramCacheKey();
     assert.ok(cacheKey.includes('|crowd-concert-surface-v1'));
     assert.ok(cacheKey.includes('|crowd-dance-v3-concert'));
@@ -410,7 +411,18 @@ describe('B3 Commit 4: Exclusive phone ownership across concert, library, and mi
     assert.ok(director.getDiagnostics().balladPhones.activeCount <= 1, 'legacy BalladPhoneSystem must filter out concert-template occupants so zero occupants receive two screens');
     assert.ok(director.getConcertPhoneGlowUniform().value > 0.5);
 
-    // 4. Blackout immediately zeroes BOTH embedded screen glow and legacy batch!
+    // 4. Concurrent reconcile calls with changing rig anchors: stale async reconcile must NOT overwrite newer rig anchors!
+    const staleTransforms = Array.from({ length: 20 }, (_, i) => ({ x: i - 10, y: 0, z: 10 }));
+    const newerTransforms = [{ x: 1, y: 0, z: 10 }];
+    currentTransforms = staleTransforms;
+    const p1 = director.reconcileBalladPhoneOwnership();
+    currentTransforms = newerTransforms;
+    const p2 = director.reconcileBalladPhoneOwnership();
+    await Promise.all([p1, p2]);
+    director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.25, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [] });
+    assert.ok(director.getDiagnostics().balladPhones.activeCount <= 1, 'stale reconcile must not overwrite newer rig anchors');
+
+    // 5. Blackout immediately zeroes BOTH embedded screen glow and legacy batch!
     director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.3, effHaze: 0.4, previewMaster: 1.0, blackout: true, beams: [] });
     assert.equal(director.getConcertPhoneGlowUniform().value, 0);
     assert.equal(director.getDiagnostics().balladPhones.activeCount, 0);

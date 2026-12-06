@@ -2106,9 +2106,7 @@ export const App: React.FC = () => {
     (event: TimelineEvent | ResolvedTakeFrame, lateMs) => {
       const ae = audioEngineRef.current, engine = engineRef.current;
       const resolvedPreview = 'resolvedCuePreview' in event ? event.resolvedCuePreview : undefined;
-      if ('resolvedConfettiBurst' in event) {
-        engine?.setTimelineConfettiBurst(event.resolvedConfettiBurst, replaying.current);
-      }
+      const isResolvedTake = 'resolvedTake' in event && event.resolvedTake === true;
       if (event.screen) {
         stopLiveWallRef.current();
         replayScreen.current = event.screen;
@@ -2122,6 +2120,9 @@ export const App: React.FC = () => {
         replayLook.current = next; autoDirRef.current = next.autoDirector;
         showStateRef.current = next;
         setShowStateRaw(next); engine?.setShowState(next); ae?.setBpm(next.bpm);
+      }
+      if (isResolvedTake) {
+        engine?.setTimelineConfettiBurst(event.resolvedConfettiBurst, replaying.current);
       }
       if (resolvedPreview !== undefined) installResolvedCuePreview(resolvedPreview);
       else if (event.cueFade) installCuePreview(event.cueFade, lateMs, true);

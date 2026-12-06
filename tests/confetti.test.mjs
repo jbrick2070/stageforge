@@ -225,13 +225,29 @@ describe('B3 Commit 5: Standalone lazy ConfettiSystem (4,000 / 1,200 / 800 XR, 0
     });
     assert.equal(director.getDiagnostics().confetti.activeInstances, 0);
 
-    // Disabling immediately suppresses even if a lazy load was in flight.
-    director.setTimelineConfettiBurst(undefined, false);
+    // Backward seek before burst activation produces a `resolvedTake: true` frame with `resolvedConfettiBurst: undefined`;
+    // passing it to setTimelineConfettiBurst(frame.resolvedConfettiBurst, false) must clear the earlier burst immediately!
+    const frameAt500 = showClockMod.resolveTakeFrame(take, 500, transportBase, false);
+    assert.equal(frameAt500.resolvedTake, true);
+    assert.equal(frameAt500.resolvedConfettiBurst, undefined);
+    director.setTimelineConfettiBurst(frameAt500.resolvedConfettiBurst, false);
+    director.updateEnvironmentAndEmitters({
+      dt: 0.016, timeSec: 10.7, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
+    });
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0, 'backward seek before burst must clear stale timelineConfettiBurst');
+
+    // Mid-take authored confetti.enabled = false transition must also clear any active timelineConfettiBurst immediately!
+    director.applyAuthoredFromShowState(onOptics);
+    director.setTimelineConfettiBurst(frameAt2500.resolvedConfettiBurst, true);
+    director.updateEnvironmentAndEmitters({
+      dt: 0.016, timeSec: 10.8, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
+    });
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 800);
     director.applyAuthoredFromShowState(opticsMod.DEFAULT_CONCERT_OPTICS);
     director.updateEnvironmentAndEmitters({
       dt: 0.016, timeSec: 11.0, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
     });
-    assert.equal(director.getDiagnostics().confetti.activeInstances, 0);
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0, 'mid-take confetti off transition must clear timelineConfettiBurst');
 
     director.dispose();
     for (const m of Object.values(mats)) m.dispose();

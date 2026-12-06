@@ -188,6 +188,7 @@ export class ConcertOpticsDirector {
   private readonly concertPhoneGlowUniform = { value: 0 };
   private phoneOwnerMode: 'none' | 'embedded' | 'legacy' | 'hybrid' = 'none';
   private embeddedPhoneCount = 0;
+  private phoneReconcileGen = 0;
 
   private reflectionModule: typeof import('./venueReflectionSystem') | null = null;
   private reflectionSystem: VenueReflectionSystem | null = null;
@@ -649,10 +650,12 @@ export class ConcertOpticsDirector {
       this.confettiGen++;
       this.liveConfettiStartSec = null;
       this.liveConfettiNeedsStart = false;
+      this.timelineConfettiBurst = null;
       this.confettiSystem?.suppress();
       return;
     }
     if (!prevEnabled && nextEnabled) {
+      this.timelineConfettiBurst = null;
       this.liveConfettiStartSec = null;
       this.liveConfettiNeedsStart = true;
     }
@@ -804,6 +807,7 @@ export class ConcertOpticsDirector {
    * hybrids so concert-template occupants never receive a duplicate emitter.
    */
   public async reconcileBalladPhoneOwnership(): Promise<void> {
+    const gen = ++this.phoneReconcileGen;
     if (!this.balladPhonesEnabled) {
       this.concertPhoneGlowUniform.value = 0;
       this.balladPhones?.setEnabled(false);
@@ -845,7 +849,7 @@ export class ConcertOpticsDirector {
     if (!this.crowdArchetypesModule) {
       this.crowdArchetypesModule = await import('./concertCrowdArchetypes');
     }
-    if (this.host.isDisposed() || !this.balladPhonesEnabled || !this.crowdArchetypesModule) return;
+    if (this.host.isDisposed() || gen !== this.phoneReconcileGen || !this.balladPhonesEnabled || !this.crowdArchetypesModule) return;
     if (this.phoneOwnerMode !== 'legacy' && this.phoneOwnerMode !== 'hybrid') return;
     if (!this.balladPhones) {
       this.balladPhones = new this.crowdArchetypesModule.BalladPhoneSystem(this.host.scene);
@@ -1277,6 +1281,7 @@ export class ConcertOpticsDirector {
     }
     this.balladPhones?.dispose();
     this.balladPhones = null;
+    this.phoneReconcileGen++;
     this.reflectionSystem?.dispose();
     this.reflectionSystem = null;
     this.goboTextures?.dispose();

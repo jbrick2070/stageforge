@@ -25,6 +25,8 @@ export interface ResolvedConfettiBurst {
 
 export interface ResolvedTakeFrame extends TimelineEvent {
   bump: BumpState;
+  /** Runtime-only marker distinguishing reconstructed take frames from raw timeline delta events. Never serialized. */
+  readonly resolvedTake: true;
   /** Runtime-only preview state. Never serialized into a show file. */
   resolvedCuePreview?: ResolvedCuePreview;
   /** Runtime-only deterministic confetti burst activation metadata reconstructed from `confetti.enabled` transitions. Never serialized. */
@@ -105,6 +107,7 @@ export function resolveTakeFrame(take: ShowTimeline, requestedMs: number, base: 
   return {
     ...frame,
     atMs,
+    resolvedTake: true as const,
     bump: running && atMs < take.durationMs ? frame.bump : EMPTY_BUMP_STATE,
     music: { ...music, playing: running && music.playing },
     screen,
