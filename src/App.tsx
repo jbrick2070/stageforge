@@ -3213,6 +3213,10 @@ export const App: React.FC = () => {
         engine.setMirrorBallEnabled(enabled, opts),
       preloadVerifiedFixtureCatalog: () => engine.preloadVerifiedFixtureCatalog(),
       preloadPixelFxSystems: () => engine.preloadPixelFxSystems(),
+      preloadConfettiSystem: () => engine.preloadConfettiSystem(),
+      setCrowdPresentation: (presentation: import('./data/crowdModels').CrowdPresentation) =>
+        engine.setCrowdPresentation(presentation),
+      setConcertArmLiftOverride: (lift: number | null) => engine.setConcertArmLiftOverride(lift),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
       redrawAndCapture: (options?: Parameters<StageEngine['redrawAndCapture']>[0]) => engine.redrawAndCapture(options),
