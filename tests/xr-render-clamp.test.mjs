@@ -387,5 +387,34 @@ test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixe
   xrLease = false;
   director.onWebXrExit();
   assert.equal(director.getXrBudgetFallbackStep(), 0);
+
+  // Triangle-only pressure halves confetti capacity (1.0 -> 0.5 -> 0.25) before disabling under severe excess,
+  // without escalating the draw-call withdrawal ladder or pre-killing inactive confetti.
+  xrLease = true;
+  director.onWebXrEnter();
+  // Inactive confetti under triangle-only pressure must NOT advance draw-call ladder.
+  for (let i = 0; i < 6; i++) {
+    assert.equal(director.recordXrBudgetFrame(300, 835_000, 320, 820_000), 0);
+  }
+  assert.equal(director.getXrConfettiCapacityScale(), 1.0);
+  // Activate confetti -> triangle-only pressure halves capacity 1.0 -> 0.5 -> 0.25, then disables on > maxTriangles + 20_000.
+  await director.preloadConfettiSystem();
+  director.setTimelineConfettiBurst({ active: true, ageSeconds: 1.0 }, true);
+  for (let i = 0; i < 3; i++) director.recordXrBudgetFrame(304, 835_000, 320, 820_000);
+  assert.equal(director.getXrBudgetFallbackStep(), 0);
+  assert.equal(director.getXrConfettiCapacityScale(), 0.5);
+  for (let i = 0; i < 2; i++) director.recordXrBudgetFrame(304, 835_000, 320, 820_000); // settle cooldown
+  for (let i = 0; i < 3; i++) director.recordXrBudgetFrame(304, 835_000, 320, 820_000);
+  assert.equal(director.getXrConfettiCapacityScale(), 0.25);
+  for (let i = 0; i < 2; i++) director.recordXrBudgetFrame(304, 855_000, 320, 820_000); // settle cooldown
+  for (let i = 0; i < 3; i++) director.recordXrBudgetFrame(304, 855_000, 320, 820_000);
+  assert.equal(director.getXrConfettiCapacityScale(), 0, 'severe triangle excess disables confetti after capacity halving');
+  assert.equal(director.getXrBudgetFallbackStep(), 0, 'draw ladder untouched by triangle-only pressure');
+
+  // Rebuilding rig resets ladder & confetti scale for the next venue.
+  director.onRigRebuilt({ stageWidth: 22, stageDepth: 11, stageHeight: 1.5, audioRig: { subWall: false, subCount: 0, djBooth: false } }, 12);
+  assert.equal(director.getXrConfettiCapacityScale(), 1.0);
+  assert.equal(director.getXrBudgetFallbackStep(), 0);
+
   director.dispose();
 });

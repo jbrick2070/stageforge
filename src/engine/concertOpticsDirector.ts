@@ -461,6 +461,8 @@ export class ConcertOpticsDirector {
   private xrBudgetFallbackStep = 0;
   private xrBudgetOverloadStreak = 0;
   private xrBudgetSettleCooldown = 0;
+  private xrConfettiCapacityScale = 1.0;
+  private xrConfettiTriangleDisabled = false;
 
   private pixelFxModule: typeof import('./pixelFxEngine') | null = null;
   private pixelFxEngine: PixelFxEngine | null = null;
@@ -491,6 +493,7 @@ export class ConcertOpticsDirector {
     accentB: 1,
     ambientGain: 0,
     activeTier: 'high' as 'high' | 'low' | 'xr',
+    maxInstances: undefined as number | undefined,
   };
 
   private readonly mirrorBeamPool = Array.from({ length: 64 }, () => ({
@@ -560,10 +563,20 @@ export class ConcertOpticsDirector {
     return !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'curtainBlades');
   }
 
+  public getXrConfettiCapacityScale(): number {
+    return this.xrConfettiTriangleDisabled ? 0 : this.xrConfettiCapacityScale;
+  }
+
   /**
    * Record measured per-frame XR draw/triangle counts with hysteresis (`XR_BUDGET_OVERLOAD_HYSTERESIS`
    * consecutive over-budget frames) and a settling cooldown (`XR_BUDGET_SETTLE_FRAMES`) so single-frame
    * spikes never cascade and newly shed optics have time to reflect in measured counts.
+   *
+   * Draw-call overload (`calls > maxCalls`) steps the fixed 6-step feature withdrawal ladder.
+   * Triangle-only pressure (`calls <= maxCalls && triangles > maxTriangles`) follows Sol's rule:
+   * halve confetti capacity (`1.0 -> 0.5 -> 0.25`, i.e., `800 -> 400 -> 200` XR ribbons) before
+   * disabling confetti under severe triangle excess (`> maxTriangles + 20_000`), without stepping
+   * the draw-call ladder or pre-killing inactive confetti.
    */
   public recordXrBudgetFrame(
     calls: number,
@@ -576,12 +589,30 @@ export class ConcertOpticsDirector {
       this.xrBudgetOverloadStreak = 0;
       return this.xrBudgetFallbackStep;
     }
-    if (calls > maxCalls || triangles > maxTriangles) {
+    const drawOver = calls > maxCalls;
+    const triOver = triangles > maxTriangles;
+    const confettiActive =
+      (this.confettiEnabled || Boolean(this.timelineConfettiBurst?.active)) &&
+      isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'confetti') &&
+      !this.xrConfettiTriangleDisabled;
+
+    if (drawOver) {
       this.xrBudgetOverloadStreak++;
       if (this.xrBudgetOverloadStreak >= XR_BUDGET_OVERLOAD_HYSTERESIS) {
         this.xrBudgetOverloadStreak = 0;
         this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
         return this.escalateXrBudgetFallback();
+      }
+    } else if (triOver && confettiActive) {
+      this.xrBudgetOverloadStreak++;
+      if (this.xrBudgetOverloadStreak >= XR_BUDGET_OVERLOAD_HYSTERESIS) {
+        this.xrBudgetOverloadStreak = 0;
+        this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
+        if (this.xrConfettiCapacityScale > 0.25) {
+          this.xrConfettiCapacityScale = Math.max(0.25, this.xrConfettiCapacityScale * 0.5);
+        } else if (triangles > maxTriangles + 20_000) {
+          this.xrConfettiTriangleDisabled = true;
+        }
       }
     } else {
       this.xrBudgetOverloadStreak = 0;
@@ -619,6 +650,8 @@ export class ConcertOpticsDirector {
     this.xrBudgetFallbackStep = 0;
     this.xrBudgetOverloadStreak = 0;
     this.xrBudgetSettleCooldown = 0;
+    this.xrConfettiCapacityScale = 1.0;
+    this.xrConfettiTriangleDisabled = false;
     this.reflectionSystem?.releaseStaticProbe();
   }
 
@@ -630,6 +663,8 @@ export class ConcertOpticsDirector {
     this.xrBudgetFallbackStep = 0;
     this.xrBudgetOverloadStreak = 0;
     this.xrBudgetSettleCooldown = 0;
+    this.xrConfettiCapacityScale = 1.0;
+    this.xrConfettiTriangleDisabled = false;
     if (
       !this.mirrorBallEnabled ||
       this.host.isDisposed() ||
@@ -870,6 +905,8 @@ export class ConcertOpticsDirector {
   }
 
   public async setGoboProjection(enabled: boolean, slot = 1, focusLod = 0.25): Promise<void> {
+    const prevEnabled = this.goboEnabled;
+    const prevTextures = this.goboTextures;
     this.goboEnabled = Boolean(enabled);
     this.defaultGoboSlot = Number.isFinite(slot) ? Math.max(0, Math.min(15, Math.round(slot))) : 0;
     this.defaultGoboFocusLod = Number.isFinite(focusLod) ? Math.max(0, Math.min(3.8, focusLod)) : 0.25;
@@ -883,9 +920,11 @@ export class ConcertOpticsDirector {
       this.goboTextures.dispose();
       this.goboTextures = null;
     }
-    this.syncBeamGoboUniforms();
-    this.opticalScenery?.bindGoboTextures(this.goboEnabled ? this.goboTextures : null);
-    if (this.host.getCurrentRig()) this.host.rebuildBeamPools();
+    if (this.goboEnabled !== prevEnabled || this.goboTextures !== prevTextures) {
+      this.syncBeamGoboUniforms();
+      this.opticalScenery?.bindGoboTextures(this.goboEnabled ? this.goboTextures : null);
+      if (this.host.getCurrentRig()) this.host.rebuildBeamPools();
+    }
   }
 
   public async preloadOpticalScenery(): Promise<void> {
@@ -1404,6 +1443,12 @@ export class ConcertOpticsDirector {
   }
 
   public onRigRebuilt(rig: RigConfig, roofY: number): void {
+    // Switching venues/rigs starts fresh on the XR budget ladder so one heavy act never poisons later acts.
+    this.xrBudgetFallbackStep = 0;
+    this.xrBudgetOverloadStreak = 0;
+    this.xrBudgetSettleCooldown = 0;
+    this.xrConfettiCapacityScale = 1.0;
+    this.xrConfettiTriangleDisabled = false;
     const mats = this.host.mats;
     if (this.opticalScenery) {
       this.opticalScenery.rebuild(rig, this.opticalSceneryPreset, mats.stageDeck);
@@ -1544,7 +1589,7 @@ export class ConcertOpticsDirector {
     const mirrorBallAllowed = !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'mirrorBall');
     // Keep mirror sparkle fan off in XR so XR mirror ball spends at most 1 draw/view and 1,472 tris/view.
     const sparkleFanAllowed = !inXr && isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'mirrorSparkleFan');
-    const confettiAllowed = !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'confetti');
+    const confettiAllowed = !inXr || (isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'confetti') && !this.xrConfettiTriangleDisabled);
     if (this.heightHazeEnabled) {
       this.heightHazeUniforms.uHeightHazeTime.value = input.timeSec;
       this.heightHazeUniforms.uHeightHazeRho0.value = input.blackout ? 0.012 : (0.010 + input.effHaze * 0.024);
@@ -1640,6 +1685,9 @@ export class ConcertOpticsDirector {
       cf.accentB = input.accentB ?? 1;
       cf.ambientGain = input.ambientGain ?? input.previewMaster;
       cf.activeTier = inXr ? 'xr' : this.host.renderTier;
+      cf.maxInstances = inXr && this.xrConfettiCapacityScale < 1
+        ? Math.max(100, Math.round(800 * this.xrConfettiCapacityScale))
+        : undefined;
       this.confettiSystem.update(cf);
     }
   }

@@ -7956,6 +7956,7 @@ export const App: React.FC = () => {
                   interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
                 }
                 if (replacing) {
+                  if (concertActIndexRef.current !== null) clearConcertSession();
                   updatePresetCues(current, next);
                   const stock = isPristinePreset(next);
                   const showcase = stock && isSignalTower(next);

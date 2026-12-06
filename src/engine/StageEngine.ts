@@ -862,6 +862,7 @@ export class StageEngine {
   private crowdResourceAdmission: CrowdResourceAdmission | null = null;
   private crowdSeated = false;
   private crowdPresentation: CrowdPresentation = 'library';
+  private preDetroitCrowdPresentation: CrowdPresentation | null = null;
   private lastBuiltCrowdPresentation: CrowdPresentation = 'library';
   private crowdPresentationGen = 0;
   private concertArmLiftOverride: number | null = null;
@@ -1800,7 +1801,8 @@ export class StageEngine {
    */
   private syncCurtainBladeMode(): void {
     const batch = this.opticsDirector.getCurtainBladeBatch();
-    const allowBlades = this.renderTier === 'high' && batch !== null;
+    const xrShowStereo = this.xrShowLighting && (this.renderer.xr.isPresenting || Boolean(this.webXrLease));
+    const allowBlades = this.renderTier === 'high' && batch !== null && !xrShowStereo;
     const cap = batch?.capacity ?? 0;
     let assigned = 0;
     let changed = false;
@@ -1889,12 +1891,25 @@ export class StageEngine {
    */
   public setDetroitActOpticalScenery(actId: string | null | undefined) {
     if (actId) {
+      if (this.preDetroitCrowdPresentation === null) {
+        this.preDetroitCrowdPresentation = this.crowdPresentation;
+      }
       void this.preloadBeamProfileResolver();
+      void this.setCrowdPresentation('concert');
+    } else if (this.preDetroitCrowdPresentation !== null) {
+      const restore = this.preDetroitCrowdPresentation;
+      this.preDetroitCrowdPresentation = null;
+      void this.setCrowdPresentation(restore);
     }
     return this.opticsDirector.setDetroitActOpticalScenery(actId);
   }
 
   public releaseDetroitOpticsOverride(reapplyAuthored = true) {
+    if (this.preDetroitCrowdPresentation !== null) {
+      const restore = this.preDetroitCrowdPresentation;
+      this.preDetroitCrowdPresentation = null;
+      void this.setCrowdPresentation(restore);
+    }
     this.opticsDirector.releaseDetroitOpticsOverride(reapplyAuthored);
   }
 
@@ -2100,6 +2115,7 @@ export class StageEngine {
     };
     this.webXrLease = lease;
     this.opticsDirector.onWebXrEnter();
+    this.syncCurtainBladeMode();
     this.setLuxOverlayEnabled(false);
     try {
       session.addEventListener('end', lease.endListener);
@@ -2163,8 +2179,9 @@ export class StageEngine {
           if (this.webXrLastTriangles > this.webXrPeakTriangles) this.webXrPeakTriangles = this.webXrLastTriangles;
           if (perViewTriangles > this.webXrPeakPerViewTriangles) this.webXrPeakPerViewTriangles = perViewTriangles;
           if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
-          const xrMaxCalls = this.xrShowLighting ? 320 : 270;
-          const xrMaxTris = this.xrShowLighting ? 820_000 : 760_000;
+          const xrViews = Math.max(1, this.webXrLastViews || 2);
+          const xrMaxCalls = this.xrShowLighting ? xrViews * 165 : 270;
+          const xrMaxTris = this.xrShowLighting ? xrViews * 420_000 : 760_000;
           this.opticsDirector.recordXrBudgetFrame(
             this.webXrLastCalls,
             this.webXrLastTriangles,
@@ -2295,6 +2312,7 @@ export class StageEngine {
       this.particles.setLitPuffs(true, this.buildParticleLightingUpdate());
     }
     this.opticsDirector.onWebXrExit();
+    this.syncCurtainBladeMode();
     this.webXrVisibility = 'visible';
     this.webXrExits++;
     this.lastFrameTime = performance.now();
@@ -5669,6 +5687,12 @@ export class StageEngine {
   }
 
   public async setCrowdPresentation(presentation: CrowdPresentation): Promise<void> {
+    if (
+      this.crowdPresentation === presentation &&
+      (presentation !== 'concert' || Boolean(this.opticsDirector.getConcertCrowdModuleSync()))
+    ) {
+      return;
+    }
     const gen = ++this.crowdPresentationGen;
     if (presentation === 'concert') {
       await this.opticsDirector.preloadConcertCrowd();
