@@ -214,7 +214,7 @@ test('B5 XR showcase: all 7 Detroit acts (section interiors, Act 7 confetti, vie
   await enterBtn.click();
   await page.waitForFunction(() => {
     const s = window.stageforgeXrShowProbe?.read();
-    return s && s.mode === 'xr' && s.xr?.active && s.xr?.lastViews === 2 && s.xr?.lastCalls > 0;
+    return s && s.mode === 'xr' && s.xr?.active && s.xr?.lastViews === 2 && s.xr?.lastCalls > 0 && s.orientationFadeComplete;
   }, undefined, { timeout: 25_000 });
 
   const expectedEffects = ['sparkle', 'chase', 'center-out', 'audio-meter', 'wave', 'wave', 'rainbow'];
@@ -408,7 +408,7 @@ test('B5 XR showcase: Detroit concert exit to Signal Tower & all 11 Signal Tower
   await enterBtn.click();
   await page.waitForFunction(() => {
     const s = window.stageforgeXrShowProbe?.read();
-    return s && s.mode === 'xr' && s.xr?.active && s.xr?.lastViews === 2 && s.xr?.lastCalls > 0;
+    return s && s.mode === 'xr' && s.xr?.active && s.xr?.lastViews === 2 && s.xr?.lastCalls > 0 && s.orientationFadeComplete;
   }, undefined, { timeout: 25_000 });
 
   for (let sec = 0; sec < 11; sec++) {
