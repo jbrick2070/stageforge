@@ -94,19 +94,19 @@ uniform float uCrowdArmWave;
 
 float concertArmLift(float arch, float partCode, float globalLift, float variation) {
   float lift = clamp(globalLift, 0.0, 1.0);
+  float result = 0.0;
   if (partCode > 0.5 && partCode < 1.5) {
-    if (arch > 0.5 && arch < 1.5) return min(1.0, 0.82 + 0.18 * lift);
-    if (arch > 1.5 && arch < 2.5) return 0.10 + 0.30 * lift * (0.6 + 0.4 * variation);
-    if (arch > 2.5) return 0.54 + 0.08 * lift;
-    return 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
+    if (arch > 0.5 && arch < 1.5) result = min(1.0, 0.82 + 0.18 * lift);
+    else if (arch > 1.5 && arch < 2.5) result = 0.10 + 0.30 * lift * (0.6 + 0.4 * variation);
+    else if (arch > 2.5) result = 0.54 + 0.08 * lift;
+    else result = 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
+  } else if (partCode > 1.5 && partCode < 2.5) {
+    if (arch > 0.5 && arch < 1.5) result = min(1.0, 0.85 + 0.15 * lift);
+    else if (arch > 1.5 && arch < 2.5) result = min(1.0, 0.78 + 0.22 * lift);
+    else if (arch > 2.5) result = 0.54 + 0.08 * lift;
+    else result = 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
   }
-  if (partCode > 1.5 && partCode < 2.5) {
-    if (arch > 0.5 && arch < 1.5) return min(1.0, 0.85 + 0.15 * lift);
-    if (arch > 1.5 && arch < 2.5) return min(1.0, 0.78 + 0.22 * lift);
-    if (arch > 2.5) return 0.54 + 0.08 * lift;
-    return 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
-  }
-  return 0.0;
+  return result;
 }
 #endif
 `;
