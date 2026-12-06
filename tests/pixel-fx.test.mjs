@@ -121,6 +121,18 @@ describe('B2 Commit 5: PixelFxEngine, Float32 20-cell packing & Per-Cell RGB Fla
     assert.ok(out.deliveredZones.every((v) => v === 0), 'Blackout must zero all 4 macro-zones immediately');
     assert.equal(out.packedCells0[0], 0);
     assert.equal(out.packedCells1[0], 0);
+
+    // Normalized aerial modulation prevents dimmer/color-peak squaring on dim saturated fixtures.
+    const engineNorm = new pixelFxMod.PixelFxEngine();
+    const outNorm = pixelFxMod.createPixelFxEvalOutput(20);
+    engineNorm.evaluateFixture({
+      fixtureKey: 'dim-blue-bar', cellCount: 20, cellLayout: 'bar-20',
+      config: { effect: 'wave', direction: 'forward', speedHz: 0.5, width: 0.5, colorMode: 'fixture', target: 'all' },
+      timeSec: 0, clockMs: 1000, fixtureR: 0, fixtureG: 0.15, fixtureB: 0.4, accentR: 0, accentG: 0.15, accentB: 0.4,
+      baseIntensity: 0.5, audio, blackout: false, isXr: false, flashLimited: true, sharedClock: null,
+    }, outNorm);
+    const maxAerialMod = Math.max(...outNorm.deliveredIntensity.subarray(0, 20));
+    assert.ok(maxAerialMod > 0.9, `Expected normalized peak aerial modulation > 0.9 for dim saturated blue, got ${maxAerialMod}`);
   });
 
   it('passes 10,000 parameter combinations cleanly with finite bounded outputs and exact governed parity', () => {

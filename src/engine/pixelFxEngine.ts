@@ -128,10 +128,19 @@ export function resolveEffectivePixelFxParams(
   return { effect, speedHz, width };
 }
 
+function quantizeCellByte(intensities: Float32Array | readonly number[], count: number, idx: number): number {
+  if (idx >= count) return 0;
+  const v = intensities[idx];
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  if (v >= 1) return 255;
+  return Math.round(v * 255);
+}
+
 /**
  * Pack up to 20 governed cell intensities in `[0, 1]` into two ordinary Float32 `vec4`s.
  * Every scalar holds 3 exact 8-bit bytes: `q0 + 256 * q1 + 65536 * q2 <= 16_777_215` (exact in IEEE-754 float32).
  * `out1[3]` stores the active cell count (`0..20`). Unused bytes are padded with `0`.
+ * Zero heap allocations per call.
  */
 export function packPixelCellsFloat32(
   intensities: Float32Array | readonly number[],
@@ -140,20 +149,19 @@ export function packPixelCellsFloat32(
   out1: Float32Array,
 ): void {
   const count = Math.max(0, Math.min(MAX_PACKED_AERIAL_CELLS, Math.floor(cellCount)));
-  const byteAt = (idx: number): number => {
-    if (idx >= count) return 0;
-    const v = intensities[idx];
-    if (!Number.isFinite(v) || v <= 0) return 0;
-    if (v >= 1) return 255;
-    return Math.round(v * 255);
-  };
   for (let s = 0; s < 4; s++) {
     const base = s * 3;
-    out0[s] = byteAt(base) + 256 * byteAt(base + 1) + 65536 * byteAt(base + 2);
+    out0[s] =
+      quantizeCellByte(intensities, count, base) +
+      256 * quantizeCellByte(intensities, count, base + 1) +
+      65536 * quantizeCellByte(intensities, count, base + 2);
   }
   for (let s = 0; s < 3; s++) {
     const base = 12 + s * 3;
-    out1[s] = byteAt(base) + 256 * byteAt(base + 1) + 65536 * byteAt(base + 2);
+    out1[s] =
+      quantizeCellByte(intensities, count, base) +
+      256 * quantizeCellByte(intensities, count, base + 1) +
+      65536 * quantizeCellByte(intensities, count, base + 2);
   }
   out1[3] = count;
 }
@@ -278,7 +286,15 @@ export class PixelFxEngine {
 
     const rec = this.getOrCreateRecord(input.fixtureKey, count);
     const matchesTarget = matchesPixelFxTarget(input.config.target, input.cellLayout);
-    const { effect, speedHz, width } = resolveEffectivePixelFxParams(input.config, input.isXr);
+    // Zero-allocation inline XR clamp & bounds mirroring `resolveEffectivePixelFxParams`.
+    const rawEffect = input.config.effect;
+    const effect: PixelFxEffect = input.isXr && rawEffect === 'sparkle' ? 'wave' : rawEffect;
+    const clampedSpeed = Number.isFinite(input.config.speedHz)
+      ? Math.max(0.05, Math.min(3.0, input.config.speedHz))
+      : 1.0;
+    const speedHz = input.isXr ? Math.min(XR_MAX_PIXEL_FX_SPEED_HZ, clampedSpeed) : clampedSpeed;
+    const rawWidth = Number.isFinite(input.config.width) ? Math.max(0.05, Math.min(1.0, input.config.width)) : 0.25;
+    const width = Math.max(0.14, rawWidth);
     const fxActive = matchesTarget && effect !== 'off';
     out.active = fxActive;
 
@@ -498,7 +514,12 @@ export class PixelFxEngine {
       rec.aggregate.b = meanB;
     }
 
-    // Compute delivered scalar cell intensities & 4 macro-zones strictly from governed RGB.
+    // Compute normalized delivered aerial cell modulation & 4 macro-zones strictly from governed RGB.
+    // Normalizing by the fixture's own peak-channel emission (max(fxR,fxG,fxB) * baseInt) keeps
+    // aerial cones and curtain blades free of dimmer or color-peak squaring while remaining strictly governed.
+    const refColorPeak = Math.max(fxR, fxG, fxB, acR, acG, acB, 0.05);
+    const refEmission = Math.max(0.05, baseInt * (input.config.colorMode === 'fixture' ? Math.max(0.05, Math.max(fxR, fxG, fxB)) : refColorPeak));
+    const invRefEmission = 1 / refEmission;
     out.deliveredZones.fill(0);
     let z0 = 0, z1 = 0, z2 = 0, z3 = 0;
     let c0 = 0, c1 = 0, c2 = 0, c3 = 0;
@@ -506,8 +527,7 @@ export class PixelFxEngine {
       const r = out.deliveredRgb[i * 3];
       const g = out.deliveredRgb[i * 3 + 1];
       const b = out.deliveredRgb[i * 3 + 2];
-      // Peak channel reflects emitted beam brightness for both saturated colours & white
-      const intensity = input.blackout ? 0 : clamp01(Math.max(r, g, b));
+      const intensity = input.blackout || baseInt <= 0 ? 0 : clamp01(Math.max(r, g, b) * invRefEmission);
       out.deliveredIntensity[i] = intensity;
       const bucket = Math.min(3, Math.floor((i * 4) / count));
       if (bucket === 0) { z0 += intensity; c0++; }

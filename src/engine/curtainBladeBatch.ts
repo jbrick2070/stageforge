@@ -202,6 +202,7 @@ export class CurtainBladeBatch {
   private readonly zonesAttr: THREE.InstancedBufferAttribute;
   private readonly cells0Attr: THREE.InstancedBufferAttribute;
   private readonly cells1Attr: THREE.InstancedBufferAttribute;
+  private readonly instanceAttrs: readonly THREE.InstancedBufferAttribute[];
   private count = 0;
 
   constructor(capacity = CURTAIN_BLADE_CAPACITY) {
@@ -229,6 +230,17 @@ export class CurtainBladeBatch {
     this.zonesAttr = makeAttr(4);
     this.cells0Attr = makeAttr(4);
     this.cells1Attr = makeAttr(4);
+    this.instanceAttrs = [
+      this.originAttr,
+      this.rightAttr,
+      this.dirAttr,
+      this.spreadAttr,
+      this.colorAttr,
+      this.paramsAttr,
+      this.zonesAttr,
+      this.cells0Attr,
+      this.cells1Attr,
+    ];
 
     geo.setAttribute('instOrigin', this.originAttr);
     geo.setAttribute('instBarRight', this.rightAttr);
@@ -342,18 +354,8 @@ export class CurtainBladeBatch {
     this.mesh.visible = this.count > 0;
     if (this.count === 0) return;
 
-    const attrs = [
-      this.originAttr,
-      this.rightAttr,
-      this.dirAttr,
-      this.spreadAttr,
-      this.colorAttr,
-      this.paramsAttr,
-      this.zonesAttr,
-      this.cells0Attr,
-      this.cells1Attr,
-    ];
-    for (const attr of attrs) {
+    for (let i = 0; i < this.instanceAttrs.length; i++) {
+      const attr = this.instanceAttrs[i];
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, this.count * attr.itemSize);
       attr.needsUpdate = true;

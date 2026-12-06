@@ -1155,9 +1155,9 @@ export const App: React.FC = () => {
   const [concertActIndex, setConcertActIndex] = useState<number | null>(null);
   const concertActIndexRef = useRef<number | null>(null);
   concertActIndexRef.current = concertActIndex;
-  const commitAuthoredConcertOpticsRef = useRef<(next: ConcertOptics | undefined) => void>(() => {});
-  const handleCommitAuthoredConcertOptics = useCallback((next: ConcertOptics | undefined) => {
-    commitAuthoredConcertOpticsRef.current(next);
+  const commitAuthoredConcertOpticsRef = useRef<(next: ConcertOptics | undefined, releaseDetroitOverride: boolean) => void>(() => {});
+  const handleCommitAuthoredConcertOptics = useCallback((next: ConcertOptics | undefined, releaseDetroitOverride: boolean) => {
+    commitAuthoredConcertOpticsRef.current(next, releaseDetroitOverride);
   }, []);
   const handleChangeSessionGlare = useCallback((enabled: boolean) => {
     engineRef.current?.setGlareEnabled(enabled);
@@ -4501,6 +4501,7 @@ export const App: React.FC = () => {
           showStateRef.current = applyOptics(showStateRef.current);
           setShowStateRaw(applyOptics);
           replayLook.current = applyOptics(replayLook.current);
+          setDetroitRuntimeOverlay(null);
           engineRef.current?.releaseDetroitOpticsOverride();
           engineRef.current?.setShowState(showStateRef.current);
           setCueModified(differsFromCue(showStateRef.current,
@@ -4526,11 +4527,11 @@ export const App: React.FC = () => {
     return stepped;
   };
   historyActionRef.current = stepDocumentHistory;
-  commitAuthoredConcertOpticsRef.current = (nextOptics) => {
+  commitAuthoredConcertOpticsRef.current = (nextOptics, releaseDetroitOverride) => {
     if (!capabilitiesRef.current.edit) return;
     const before = readAuthoredDocument();
     takeDesk();
-    engineRef.current?.releaseDetroitOpticsOverride();
+    if (releaseDetroitOverride) engineRef.current?.releaseDetroitOpticsOverride();
     const applyNext = (s: ShowState): ShowState => {
       const copy = { ...s };
       if (nextOptics && !isDefaultConcertOptics(nextOptics)) {

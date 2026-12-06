@@ -45,7 +45,7 @@ export interface ConcertOpticsUiPatch {
 
 export interface UseConcertOpticsOptions {
   authoredOptics: ConcertOptics | undefined;
-  onCommitAuthoredOptics: (next: ConcertOptics | undefined) => void;
+  onCommitAuthoredOptics: (next: ConcertOptics | undefined, releaseDetroitOverride: boolean) => void;
   onChangeSessionGlare: (enabled: boolean) => void;
 }
 
@@ -120,20 +120,20 @@ export function useConcertOptics({
       patch.confetti !== undefined;
     if (!touchesPersisted) return;
 
-    // If user manually edits optics while a Detroit act overlay is shown, start from the displayed values
-    // and clear the runtime Detroit overlay so the user's explicit edit takes over cleanly.
-    const base = detroitOverlay
-      ? normalizeConcertOptics({
-          ...effectiveAuthored,
-          scenery: fromOpticalSceneryPresetId(detroitOverlay.scenery),
-          gobo: { ...effectiveAuthored.gobo, slot: detroitOverlay.goboSlot },
-          heightHaze: detroitOverlay.heightHaze,
-          venueGrounding: { enabled: detroitOverlay.venueGrounding, trimSheets: detroitOverlay.venueGrounding },
-          mirrorBall: { ...effectiveAuthored.mirrorBall, enabled: detroitOverlay.mirrorBall },
-          balladPhones: detroitOverlay.balladPhones,
-        })
-      : cloneConcertOptics(effectiveAuthored);
-    if (detroitOverlay) setDetroitOverlay(null);
+    // Always patch strictly against the user's authored optics so Detroit runtime act values
+    // NEVER leak into ShowState.concertOptics, documentHistory, or local-design v7 recovery.
+    const touchesDetroitOwned =
+      patch.goboSlot !== undefined ||
+      patch.goboFocus !== undefined ||
+      patch.scenery !== undefined ||
+      patch.mirrorBall !== undefined ||
+      patch.mirrorBallRpm !== undefined ||
+      patch.heightHaze !== undefined ||
+      patch.venueGrounding !== undefined ||
+      patch.venueTrimSheets !== undefined ||
+      patch.balladPhones !== undefined;
+    const base = cloneConcertOptics(effectiveAuthored);
+    if (detroitOverlay && touchesDetroitOwned) setDetroitOverlay(null);
 
     const next = normalizeConcertOptics({
       scenery: patch.scenery !== undefined ? fromOpticalSceneryPresetId(patch.scenery) : base.scenery,
@@ -158,7 +158,7 @@ export function useConcertOptics({
         enabled: patch.confetti !== undefined ? patch.confetti : base.confetti.enabled,
       },
     });
-    onCommitAuthoredOptics(isDefaultConcertOptics(next) ? undefined : next);
+    onCommitAuthoredOptics(isDefaultConcertOptics(next) ? undefined : next, touchesDetroitOwned);
   }, [detroitOverlay, effectiveAuthored, onChangeSessionGlare, onCommitAuthoredOptics]);
 
   const setDetroitRuntimeOverlay = useCallback((summary: DetroitOpticsSummary | null) => {

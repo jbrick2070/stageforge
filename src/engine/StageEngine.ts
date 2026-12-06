@@ -359,6 +359,7 @@ interface MovingFixtureInstance {
   modelName: string;
   catalogId?: string;
   localCells: readonly LocalCellDescriptor[];
+  localCellKeys: readonly string[];
   type: 'beam' | 'wash';
   opticalSetup: ReturnType<typeof resolveMovingFixtureOptics>;
   optics: ReturnType<typeof resolveMovingFixtureOptics>['optics'];
@@ -563,8 +564,10 @@ interface StrobeInstance extends DmxOutput {
   root: THREE.Object3D;
   lensMat: THREE.MeshBasicMaterial;
   index: number;
+  unitKey: string;
   catalogId?: string;
   localCells: readonly LocalCellDescriptor[];
+  localCellKeys: readonly string[];
   faceDepthZ: number;
 }
 
@@ -6171,8 +6174,10 @@ export class StageEngine {
             root: st.mesh,
             lensMat: st.lensMat,
             index: st.index,
+            unitKey: `strobe:${st.index}`,
             catalogId: fg.catalogId,
             localCells: st.localCells,
+            localCellKeys: st.localCells.map((cell) => `strobe:${st.index}:${cell.cellIndex}`),
             faceDepthZ: st.faceDepthZ,
             buffer,
             physBuffer,
@@ -6589,6 +6594,7 @@ export class StageEngine {
     const cellFaceW = parts.lensShape.kind === 'rect' ? parts.lensShape.width : parts.lensShape.radius * 2;
     const cellFaceH = parts.lensShape.kind === 'rect' ? parts.lensShape.height : parts.lensShape.radius * 2;
     const localCells = buildLocalCellLayout(catalogId, cellFaceW, cellFaceH);
+    const localCellKeys = localCells.map((cell) => `${unitId}:${cell.cellIndex}`);
     const isCurtainBar = catalogId === 'glp-impression-x4-bar-20' || catalogId === 'chauvet-colorado-pxl-bar-16';
 
     const prismTopology = resolvePrismTopology(hardwareType, catalogId);
@@ -6655,6 +6661,7 @@ export class StageEngine {
       modelName: meta?.modelName ?? type,
       catalogId,
       localCells,
+      localCellKeys,
       type,
       opticalSetup,
       optics,
@@ -8700,7 +8707,7 @@ export class StageEngine {
           gain = fx.lastPreviewIntensity * faceGain * (isAura ? 0.85 : 1.0);
         }
         this.multiCellFaces.pushCell(
-          `${fx.unitId}:${cell.cellIndex}`,
+          fx.localCellKeys[c],
           fxCx + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
           fxCy + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
           fxCz + rz * cell.localX + uz * cell.localY + nz * cell.localZ,
@@ -8765,12 +8772,9 @@ export class StageEngine {
         bar.colorR = fx.lastPreviewR;
         bar.colorG = fx.lastPreviewG;
         bar.colorB = fx.lastPreviewB;
-        const rawEmitted = Number(fx.beamMat.uniforms.uIntensity.value);
-        // When pixelFx is active, governed packed cell intensities already carry fx.lastPreviewIntensity,
-        // so pass pure aerial gain to prevent squaring the dimmer curve.
-        bar.intensity = governedOut.active
-          ? Math.min(2.5, rawEmitted / Math.max(0.05, fx.lastPreviewIntensity))
-          : rawEmitted;
+        // `deliveredIntensity` is normalized relative to the fixture's peak emitted RGB,
+        // so passing `uIntensity` directly preserves exact brightness parity with zero dimmer/color squaring.
+        bar.intensity = Number(fx.beamMat.uniforms.uIntensity.value);
         bar.seed = Number(fx.beamMat.uniforms.uSeed.value);
         bar.timeSec = t;
         bar.zones = governedOut.deliveredZones;
@@ -8805,7 +8809,7 @@ export class StageEngine {
 
       let strobeOut: import('./pixelFxEngine').PixelFxEvalOutput | null = null;
       if (pixelFxLoaded) {
-        pxIn.fixtureKey = `strobe:${st.index}`;
+        pxIn.fixtureKey = st.unitKey;
         pxIn.cellCount = st.localCells.length;
         pxIn.cellLayout = this.opticsDirector.resolvePixelCellLayoutSync(st.catalogId);
         pxIn.fixtureR = previewPrimaryColor.r;
@@ -8845,7 +8849,7 @@ export class StageEngine {
         }
         if (gain <= 0.01) continue;
         this.multiCellFaces.pushCell(
-          `strobe:${st.index}:${cell.cellIndex}`,
+          st.localCellKeys[c],
           cx0 + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
           cy0 + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
           cz0 + rz * cell.localX + uz * cell.localY + nz * cell.localZ,

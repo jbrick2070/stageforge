@@ -479,7 +479,7 @@ describe('B2 Commit 4: local-design v7 recovery & ConcertOpticsDirector Detroit 
     };
     const host = {
       scene,
-      renderer: { xr: { isPresenting: false }, getContext: () => ({}) },
+      renderer: { xr: { isPresenting: true }, getContext: () => ({}) },
       fog,
       renderTier: 'high',
       mats,
@@ -510,13 +510,25 @@ describe('B2 Commit 4: local-design v7 recovery & ConcertOpticsDirector Detroit 
     assert.equal(director.getActivePixelFx().effect, 'wave');
     assert.equal(director.isConfettiEnabled(), true);
 
-    // Entering Detroit marks runtime act active without overwriting authored state; leaving restores authored state.
+    // Entering Detroit marks runtime act active without overwriting authored state; authored pixelFx & confetti still apply live!
+    await director.setDetroitActOpticalScenery('detroit-act-1');
+    assert.equal(director.isDetroitActActive(), true);
+    const updatedDuringDetroit = opticsMod.normalizeConcertOptics({
+      ...authored,
+      pixelFx: { ...authored.pixelFx, effect: 'chase', speedHz: 1.4 },
+      confetti: { enabled: false },
+    });
+    director.applyAuthoredFromShowState(updatedDuringDetroit);
+    assert.equal(director.getActivePixelFx().effect, 'chase', 'Authored pixelFx edits must take effect during Detroit act');
+    assert.equal(director.isConfettiEnabled(), false, 'Authored confetti edits must take effect during Detroit act');
+
+    // Leaving Detroit restores user authored state cleanly.
     const exitSummary = await director.setDetroitActOpticalScenery(null);
     assert.equal(director.isDetroitActActive(), false);
     assert.equal(exitSummary.heightHaze, true);
     assert.equal(director.isHeightHazeEnabled(), true);
-    assert.equal(director.getActivePixelFx().effect, 'wave');
-    assert.equal(director.isConfettiEnabled(), true);
+    assert.equal(director.getActivePixelFx().effect, 'chase');
+    assert.equal(director.isConfettiEnabled(), false);
 
     director.dispose();
     for (const m of Object.values(mats)) m.dispose();

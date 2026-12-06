@@ -176,6 +176,7 @@ export class ConcertOpticsDirector {
   private activePixelFx: ConcertOpticsPixelFx = cloneConcertOptics(DEFAULT_CONCERT_OPTICS).pixelFx;
   private confettiEnabled = false;
   private lastAuthoredOptics: ConcertOptics = cloneConcertOptics(DEFAULT_CONCERT_OPTICS);
+  private lastAuthoredRef: Readonly<ConcertOptics> | undefined = undefined;
   private activeDetroitActId: string | null = null;
   private applyGen = 0;
 
@@ -308,14 +309,27 @@ export class ConcertOpticsDirector {
 
   /**
    * Synchronize authored `ShowState.concertOptics` without clobbering active Detroit Concert runtime
-   * acts or untouched imperative probe overrides. Zero-alloc no-op when authored optics are unchanged.
+   * acts or untouched imperative probe overrides. Zero-allocation fast path when unchanged.
    */
   public applyAuthoredFromShowState(authored: Readonly<ConcertOptics> | undefined): void {
-    const next = authored ? normalizeConcertOptics(authored) : DEFAULT_CONCERT_OPTICS;
-    if (concertOpticsEqual(next, this.lastAuthoredOptics)) return;
-    this.lastAuthoredOptics = cloneConcertOptics(next);
+    if (authored === this.lastAuthoredRef) return;
+    const candidate = authored ?? DEFAULT_CONCERT_OPTICS;
+    if (concertOpticsEqual(candidate, this.lastAuthoredOptics)) {
+      this.lastAuthoredRef = authored;
+      return;
+    }
+    const next = authored ? normalizeConcertOptics(authored) : cloneConcertOptics(DEFAULT_CONCERT_OPTICS);
+    this.lastAuthoredRef = authored;
+    this.lastAuthoredOptics = next;
     if (!this.activeDetroitActId) {
       void this.apply(this.lastAuthoredOptics);
+    } else {
+      // Detroit acts do not own pixelFx or confetti in B2; apply authored updates to them immediately.
+      this.activePixelFx = { ...next.pixelFx };
+      this.confettiEnabled = next.confetti.enabled;
+      if (this.activePixelFx.effect !== 'off') {
+        void this.preloadPixelFxSystems();
+      }
     }
   }
 
