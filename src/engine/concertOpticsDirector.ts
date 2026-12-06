@@ -177,6 +177,7 @@ export class ConcertOpticsDirector {
   private confettiEnabled = false;
   private lastAuthoredOptics: ConcertOptics = cloneConcertOptics(DEFAULT_CONCERT_OPTICS);
   private lastAuthoredRef: Readonly<ConcertOptics> | undefined = undefined;
+  private forceAuthoredReapply = false;
   private activeDetroitActId: string | null = null;
   private applyGen = 0;
 
@@ -240,9 +241,23 @@ export class ConcertOpticsDirector {
     return this.activeDetroitActId !== null;
   }
 
-  /** Clear runtime Detroit act ownership without overwriting subsystems (used when user takes manual optics control). */
-  public releaseDetroitOpticsOverride(): void {
+  /**
+   * Clear runtime Detroit act ownership (used when user takes manual optics control or undoes/redoes).
+   * When `reapplyAuthored` is true (default), immediately reconciles subsystems to `lastAuthoredOptics`;
+   * when false (caller will synchronously invoke `applyAuthoredFromShowState` right after), arms a
+   * one-shot reapply flag so unchanged authored values still restore all Detroit-owned subsystems.
+   */
+  public releaseDetroitOpticsOverride(reapplyAuthored = true): void {
+    if (this.activeDetroitActId === null) return;
+    this.detroitOpticsGen++;
     this.activeDetroitActId = null;
+    this.lastAuthoredRef = undefined;
+    if (reapplyAuthored) {
+      this.forceAuthoredReapply = false;
+      void this.apply(this.lastAuthoredOptics);
+    } else {
+      this.forceAuthoredReapply = true;
+    }
   }
 
   /**
@@ -312,12 +327,13 @@ export class ConcertOpticsDirector {
    * acts or untouched imperative probe overrides. Zero-allocation fast path when unchanged.
    */
   public applyAuthoredFromShowState(authored: Readonly<ConcertOptics> | undefined): void {
-    if (authored === this.lastAuthoredRef) return;
+    if (!this.forceAuthoredReapply && authored === this.lastAuthoredRef) return;
     const candidate = authored ?? DEFAULT_CONCERT_OPTICS;
-    if (concertOpticsEqual(candidate, this.lastAuthoredOptics)) {
+    if (!this.forceAuthoredReapply && concertOpticsEqual(candidate, this.lastAuthoredOptics)) {
       this.lastAuthoredRef = authored;
       return;
     }
+    this.forceAuthoredReapply = false;
     const next = authored ? normalizeConcertOptics(authored) : cloneConcertOptics(DEFAULT_CONCERT_OPTICS);
     this.lastAuthoredRef = authored;
     this.lastAuthoredOptics = next;
@@ -502,6 +518,7 @@ export class ConcertOpticsDirector {
 
   public async setDetroitActOpticalScenery(actId: string | null | undefined): Promise<DetroitOpticsSummary | null> {
     const gen = ++this.detroitOpticsGen;
+    this.forceAuthoredReapply = false;
     if (!actId) {
       this.activeDetroitActId = null;
       await this.apply(this.lastAuthoredOptics);

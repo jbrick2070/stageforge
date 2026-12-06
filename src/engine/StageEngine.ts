@@ -1864,8 +1864,8 @@ export class StageEngine {
     return this.opticsDirector.setDetroitActOpticalScenery(actId);
   }
 
-  public releaseDetroitOpticsOverride() {
-    this.opticsDirector.releaseDetroitOpticsOverride();
+  public releaseDetroitOpticsOverride(reapplyAuthored = true) {
+    this.opticsDirector.releaseDetroitOpticsOverride(reapplyAuthored);
   }
 
   /** Preload lazy Sprint 5 modules at XR show load (0 GPU textures allocated until enabled). */

@@ -515,11 +515,17 @@ export class PixelFxEngine {
     }
 
     // Compute normalized delivered aerial cell modulation & 4 macro-zones strictly from governed RGB.
-    // Normalizing by the fixture's own peak-channel emission (max(fxR,fxG,fxB) * baseInt) keeps
-    // aerial cones and curtain blades free of dimmer or color-peak squaring while remaining strictly governed.
-    const refColorPeak = Math.max(fxR, fxG, fxB, acR, acG, acB, 0.05);
-    const refEmission = Math.max(0.05, baseInt * (input.config.colorMode === 'fixture' ? Math.max(0.05, Math.max(fxR, fxG, fxB)) : refColorPeak));
-    const invRefEmission = 1 / refEmission;
+    // Normalizing by the active mode's exact peak-channel emission keeps aerial cones and curtain
+    // blades free of dimmer or color-peak squaring across all brightness levels (including dim fade tails).
+    const fxPeak = Math.max(fxR, fxG, fxB);
+    const usesRainbowColor = fxActive && (input.config.colorMode === 'rainbow' || effect === 'rainbow');
+    const refColorPeak = usesRainbowColor
+      ? 1.0
+      : (!fxActive || input.config.colorMode === 'fixture')
+        ? fxPeak
+        : Math.max(fxPeak, acR, acG, acB);
+    const refEmission = baseInt * refColorPeak;
+    const invRefEmission = refEmission > 1e-6 ? 1 / refEmission : 0;
     out.deliveredZones.fill(0);
     let z0 = 0, z1 = 0, z2 = 0, z3 = 0;
     let c0 = 0, c1 = 0, c2 = 0, c3 = 0;
@@ -527,7 +533,7 @@ export class PixelFxEngine {
       const r = out.deliveredRgb[i * 3];
       const g = out.deliveredRgb[i * 3 + 1];
       const b = out.deliveredRgb[i * 3 + 2];
-      const intensity = input.blackout || baseInt <= 0 ? 0 : clamp01(Math.max(r, g, b) * invRefEmission);
+      const intensity = input.blackout || invRefEmission === 0 ? 0 : clamp01(Math.max(r, g, b) * invRefEmission);
       out.deliveredIntensity[i] = intensity;
       const bucket = Math.min(3, Math.floor((i * 4) / count));
       if (bucket === 0) { z0 += intensity; c0++; }

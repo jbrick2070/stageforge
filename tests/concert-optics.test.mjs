@@ -522,7 +522,35 @@ describe('B2 Commit 4: local-design v7 recovery & ConcertOpticsDirector Detroit 
     assert.equal(director.getActivePixelFx().effect, 'chase', 'Authored pixelFx edits must take effect during Detroit act');
     assert.equal(director.isConfettiEnabled(), false, 'Authored confetti edits must take effect during Detroit act');
 
-    // Leaving Detroit restores user authored state cleanly.
+    // Releasing Detroit override when authored optics is UNCHANGED must still reconcile subsystems back to authored!
+    await director.setDetroitActOpticalScenery('detroit-act-1');
+    assert.equal(director.isDetroitActActive(), true);
+    assert.equal(director.getDiagnostics().gobos.slot, 1);
+    assert.equal(director.isMirrorBallEnabled(), true);
+    assert.equal(director.getDiagnostics().venueGrounding.enabled, true);
+    assert.equal(director.getDiagnostics().balladPhones.enabled, true);
+    director.releaseDetroitOpticsOverride(false);
+    // Calling applyAuthoredFromShowState with the exact same unchanged authored object must reapply authored optics!
+    director.applyAuthoredFromShowState(updatedDuringDetroit);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(director.isDetroitActActive(), false);
+    assert.equal(director.getDiagnostics().gobos.slot, 0, 'Unchanged authored optics must restore gobo slot after releasing Detroit override');
+    assert.equal(director.isMirrorBallEnabled(), false, 'Unchanged authored optics must restore mirrorBall after releasing Detroit override');
+    assert.equal(director.getDiagnostics().venueGrounding.enabled, false, 'Unchanged authored optics must restore venueGrounding after releasing Detroit override');
+    assert.equal(director.getDiagnostics().balladPhones.enabled, false, 'Unchanged authored optics must restore balladPhones after releasing Detroit override');
+
+    // Direct standalone releaseDetroitOpticsOverride() (default reapplyAuthored=true) also restores authored state.
+    await director.setDetroitActOpticalScenery('detroit-act-1');
+    assert.equal(director.getDiagnostics().gobos.slot, 1);
+    assert.equal(director.isMirrorBallEnabled(), true);
+    director.releaseDetroitOpticsOverride();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(director.isDetroitActActive(), false);
+    assert.equal(director.getDiagnostics().gobos.slot, 0, 'Standalone releaseDetroitOpticsOverride() must reconcile live gobo slot to authored optics');
+    assert.equal(director.isMirrorBallEnabled(), false, 'Standalone releaseDetroitOpticsOverride() must reconcile live mirrorBall to authored optics');
+
+    // Leaving Detroit via null act also restores user authored state cleanly.
+    await director.setDetroitActOpticalScenery('detroit-act-1');
     const exitSummary = await director.setDetroitActOpticalScenery(null);
     assert.equal(director.isDetroitActActive(), false);
     assert.equal(exitSummary.heightHaze, true);

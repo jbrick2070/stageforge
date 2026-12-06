@@ -350,4 +350,92 @@ describe('B2 Commit 5: PixelFxEngine, Float32 20-cell packing & Per-Cell RGB Fla
       }
     }
   });
+
+  it('preserves exact aerial deliveredIntensity parity with pixelFx off across dim fade tails and low-peak colors', () => {
+    const engine = new pixelFxMod.PixelFxEngine();
+    const clock = flashGovMod.createFlashBudgetClock(380, 650);
+    const out = pixelFxMod.createPixelFxEvalOutput(8);
+    const audio = { energy: 0.4, bass: 0.4, mid: 0.3, high: 0.2 };
+
+    // Dim fade tail: white fixture at baseIntensity 0.02 (below old 0.05 floor) -> deliveredIntensity must stay 1.0 when pixelFx is off.
+    engine.evaluateFixture({
+      fixtureKey: 'dim-tail-white',
+      cellCount: 8,
+      cellLayout: 'bar-8',
+      config: { effect: 'off', direction: 'forward', speedHz: 1.0, width: 0.35, colorMode: 'fixture', target: 'all' },
+      timeSec: 1.0,
+      clockMs: 1000,
+      fixtureR: 1.0,
+      fixtureG: 1.0,
+      fixtureB: 1.0,
+      accentR: 1.0,
+      accentG: 0.5,
+      accentB: 0.2,
+      baseIntensity: 0.02,
+      audio,
+      blackout: false,
+      isXr: false,
+      flashLimited: false,
+      sharedClock: clock,
+    }, out);
+    for (let i = 0; i < 8; i++) {
+      assert.ok(
+        Math.abs(out.deliveredIntensity[i] - 1.0) < 1e-5,
+        `dim fade tail cell ${i} expected 1.0, got ${out.deliveredIntensity[i]}`,
+      );
+    }
+
+    // Dim color + dim intensity: peak channel 0.03 * baseIntensity 0.04 = 0.0012 -> still exact 1.0 parity.
+    engine.evaluateFixture({
+      fixtureKey: 'dim-color-tail',
+      cellCount: 8,
+      cellLayout: 'bar-8',
+      config: { effect: 'off', direction: 'forward', speedHz: 1.0, width: 0.35, colorMode: 'fixture', target: 'all' },
+      timeSec: 1.2,
+      clockMs: 1200,
+      fixtureR: 0.01,
+      fixtureG: 0.02,
+      fixtureB: 0.03,
+      accentR: 0.03,
+      accentG: 0.01,
+      accentB: 0.01,
+      baseIntensity: 0.04,
+      audio,
+      blackout: false,
+      isXr: false,
+      flashLimited: false,
+      sharedClock: clock,
+    }, out);
+    for (let i = 0; i < 8; i++) {
+      assert.ok(
+        Math.abs(out.deliveredIntensity[i] - 1.0) < 1e-5,
+        `dim color cell ${i} expected 1.0, got ${out.deliveredIntensity[i]}`,
+      );
+    }
+
+    // Zero emission guards against NaN/Infinity and outputs exact 0.
+    engine.evaluateFixture({
+      fixtureKey: 'dark-zero',
+      cellCount: 8,
+      cellLayout: 'bar-8',
+      config: { effect: 'wave', direction: 'forward', speedHz: 1.0, width: 0.35, colorMode: 'fixture', target: 'all' },
+      timeSec: 1.5,
+      clockMs: 1500,
+      fixtureR: 0,
+      fixtureG: 0,
+      fixtureB: 0,
+      accentR: 0,
+      accentG: 0,
+      accentB: 0,
+      baseIntensity: 0.02,
+      audio,
+      blackout: false,
+      isXr: false,
+      flashLimited: false,
+      sharedClock: clock,
+    }, out);
+    for (let i = 0; i < 8; i++) {
+      assert.equal(out.deliveredIntensity[i], 0);
+    }
+  });
 });

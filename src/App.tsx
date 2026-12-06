@@ -4502,7 +4502,7 @@ export const App: React.FC = () => {
           setShowStateRaw(applyOptics);
           replayLook.current = applyOptics(replayLook.current);
           setDetroitRuntimeOverlay(null);
-          engineRef.current?.releaseDetroitOpticsOverride();
+          engineRef.current?.releaseDetroitOpticsOverride(false);
           engineRef.current?.setShowState(showStateRef.current);
           setCueModified(differsFromCue(showStateRef.current,
             cuesRef.current.find(cue => cue.id === activeCueIdRef.current), screenRef.current));
@@ -4531,7 +4531,7 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const before = readAuthoredDocument();
     takeDesk();
-    if (releaseDetroitOverride) engineRef.current?.releaseDetroitOpticsOverride();
+    if (releaseDetroitOverride) engineRef.current?.releaseDetroitOpticsOverride(false);
     const applyNext = (s: ShowState): ShowState => {
       const copy = { ...s };
       if (nextOptics && !isDefaultConcertOptics(nextOptics)) {
