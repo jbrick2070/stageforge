@@ -5,7 +5,7 @@ import {
   type CrowdDanceFrame,
   type CrowdDancer,
 } from '../data/crowdDance';
-import { registerShaderHook } from './shaderHookRegistry';
+import { applyAtomicShaderPatch, registerShaderHook } from './shaderHookRegistry';
 
 const f = (value: number) => Number.isInteger(value) ? value.toFixed(1) : String(value);
 const DANCE_GLSL = /* glsl */ `
@@ -86,6 +86,29 @@ vec3 crowdMotion(vec2 dancerXZ) {
   }
   return vec3(sway * swayScale, nod * nodScale, hop * music) * drive;
 }
+#ifdef CROWD_CONCERT_TEMPLATE
+attribute float crowdArchetype;
+attribute vec4 crowdArmPart;
+uniform float uCrowdArmLift;
+uniform float uCrowdArmWave;
+
+float concertArmLift(float arch, float partCode, float globalLift, float variation) {
+  float lift = clamp(globalLift, 0.0, 1.0);
+  if (partCode > 0.5 && partCode < 1.5) {
+    if (arch > 0.5 && arch < 1.5) return min(1.0, 0.82 + 0.18 * lift);
+    if (arch > 1.5 && arch < 2.5) return 0.10 + 0.30 * lift * (0.6 + 0.4 * variation);
+    if (arch > 2.5) return 0.54 + 0.08 * lift;
+    return 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
+  }
+  if (partCode > 1.5 && partCode < 2.5) {
+    if (arch > 0.5 && arch < 1.5) return min(1.0, 0.85 + 0.15 * lift);
+    if (arch > 1.5 && arch < 2.5) return min(1.0, 0.78 + 0.22 * lift);
+    if (arch > 2.5) return 0.54 + 0.08 * lift;
+    return 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
+  }
+  return 0.0;
+}
+#endif
 `;
 
 export class CrowdDanceUniforms {
@@ -93,6 +116,17 @@ export class CrowdDanceUniforms {
   private readonly uCrowdBlend = { value: new THREE.Vector2() };
   private readonly uCrowdPattern = { value: new THREE.Vector4() };
   private readonly uCrowdBands = { value: new THREE.Vector4() };
+  private readonly uCrowdArmLift = { value: 0 };
+  private readonly uCrowdArmWave = { value: 0 };
+
+  public setConcertArmMotion(armLift: number, armWave: number): void {
+    this.uCrowdArmLift.value = Number.isFinite(armLift) ? Math.max(0, Math.min(1, armLift)) : 0;
+    this.uCrowdArmWave.value = Number.isFinite(armWave) ? Math.max(-1, Math.min(1, armWave)) : 0;
+  }
+
+  public getConcertArmMotion(): { armLift: number; armWave: number } {
+    return { armLift: this.uCrowdArmLift.value, armWave: this.uCrowdArmWave.value };
+  }
 
   update(frame: CrowdDanceFrame) {
     this.uCrowdDance.value.set(frame.barBeat, frame.beatsPerMs, frame.energy, frame.idleCycle);
@@ -108,34 +142,102 @@ export class CrowdDanceUniforms {
   }
 
   bind(material: THREE.Material) {
+    const isConcertTemplate = Boolean((material as THREE.MeshStandardMaterial).defines?.CROWD_CONCERT_TEMPLATE);
     registerShaderHook(material, {
       id: 'crowd-dance',
-      cacheKey: '|crowd-dance-v2',
+      cacheKey: isConcertTemplate ? '|crowd-dance-v3-concert' : '|crowd-dance-v2',
       order: 45,
       patch: (shader) => {
-        shader.uniforms.uCrowdDance = this.uCrowdDance;
-        shader.uniforms.uCrowdBlend = this.uCrowdBlend;
-        shader.uniforms.uCrowdPattern = this.uCrowdPattern;
-        shader.uniforms.uCrowdBands = this.uCrowdBands;
-        // Match the pose shear with its inverse transpose for normals. Apply motion after morphing.
-        shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', `#include <common>\n${DANCE_GLSL}`)
-          .replace('#include <batching_vertex>', `#include <batching_vertex>
+        const uniforms: Record<string, THREE.IUniform> = {
+          uCrowdDance: this.uCrowdDance,
+          uCrowdBlend: this.uCrowdBlend,
+          uCrowdPattern: this.uCrowdPattern,
+          uCrowdBands: this.uCrowdBands,
+        };
+        if (isConcertTemplate) {
+          uniforms.uCrowdArmLift = this.uCrowdArmLift;
+          uniforms.uCrowdArmWave = this.uCrowdArmWave;
+        }
+        // Match arm kinematics + pose shear with inverse transpose for normals. Apply motion after morphing.
+        applyAtomicShaderPatch(shader, 'crowd-dance', {
+          uniforms,
+          vertex: [
+            { anchor: '#include <common>', replacement: `#include <common>\n${DANCE_GLSL}` },
+            {
+              anchor: '#include <batching_vertex>',
+              replacement: `#include <batching_vertex>
           vec3 dance = crowdMotion(instanceMatrix[3].xz);
           float dancerScaleY = max(length(instanceMatrix[1].xyz), 0.001);
-          float dancePivot = crowdDancer.z < 0.0 ? ${f(DANCE.seatedPivotM)} / dancerScaleY : 0.0;`)
-          .replace('#include <defaultnormal_vertex>', `
+          float dancePivot = crowdDancer.z < 0.0 ? ${f(DANCE.seatedPivotM)} / dancerScaleY : 0.0;
+          #ifdef CROWD_CONCERT_TEMPLATE
+          float cPart = floor(crowdArmPart.x + 0.5);
+          float cArch = floor(crowdArchetype + 0.5);
+          float cWaveNorm = clamp(uCrowdArmWave * sin((uCrowdDance.x * 0.5 + crowdDancer.w) * 6.2831853), -1.0, 1.0);
+          float cArmLift = concertArmLift(cArch, cPart, uCrowdArmLift, crowdDancer.w);
+          float cArmTheta = cArmLift * 2.95;
+          float cArmCos = cos(cArmTheta);
+          float cArmSin = sin(cArmTheta);
+          float cArmTuck = 1.0 - 0.56 * cArmSin;
+          float cWaveAngle = cWaveNorm * 0.14 * cArmLift;
+          float cWaveCos = cos(cWaveAngle);
+          float cWaveSin = sin(cWaveAngle);
+          #endif`,
+            },
+            {
+              anchor: '#include <defaultnormal_vertex>',
+              replacement: `
+          #ifdef CROWD_CONCERT_TEMPLATE
+          if (cPart > 0.5 && cPart < 2.5) {
+            float cnY1 = objectNormal.y * cArmCos - objectNormal.z * cArmSin;
+            float cnZ1 = (objectNormal.y * cArmSin + objectNormal.z * cArmCos) / cArmTuck;
+            float cnX2 = objectNormal.x * cWaveCos - cnY1 * cWaveSin;
+            float cnY2 = objectNormal.x * cWaveSin + cnY1 * cWaveCos;
+            objectNormal = normalize(vec3(cnX2, cnY2, cnZ1));
+          }
+          #endif
           float leanSlope = crowdDancer.z >= 0.0 || position.y > dancePivot ? 1.0 : 0.0;
           objectNormal.y -= leanSlope * dot(dance.xy, objectNormal.xz);
           #ifdef USE_TANGENT
             objectTangent.xz += leanSlope * dance.xy * objectTangent.y;
           #endif
-          #include <defaultnormal_vertex>`)
-          .replace('#include <project_vertex>', `
+          #include <defaultnormal_vertex>`,
+            },
+            {
+              anchor: '#include <morphtarget_vertex>',
+              replacement: `#include <morphtarget_vertex>
+          #ifdef CROWD_CONCERT_TEMPLATE
+          if (cPart > 2.5 && cPart < 3.5) {
+            if (cArch < 1.5 || cArch > 2.5) {
+              transformed = crowdArmPart.yzw;
+            }
+          } else if (cPart > 3.5) {
+            if (cArch < 2.5) {
+              transformed = crowdArmPart.yzw;
+            } else {
+              float phoneSwayX = cWaveNorm * 0.045;
+              transformed.x += phoneSwayX;
+              transformed.y += abs(phoneSwayX) * 0.15;
+            }
+          } else if (cPart > 0.5 && cPart < 2.5) {
+            vec3 cRel = transformed - crowdArmPart.yzw;
+            float cpY1 = cRel.y * cArmCos - cRel.z * cArmSin;
+            float cpZ1 = (cRel.y * cArmSin + cRel.z * cArmCos) * cArmTuck;
+            float cpX2 = cRel.x * cWaveCos - cpY1 * cWaveSin;
+            float cpY2 = cRel.x * cWaveSin + cpY1 * cWaveCos;
+            transformed = crowdArmPart.yzw + vec3(cpX2, cpY2, cpZ1);
+          }
+          #endif`,
+            },
+            {
+              anchor: '#include <project_vertex>',
+              replacement: `
           float leanHeight = crowdDancer.z < 0.0 ? max(0.0, transformed.y - dancePivot) : transformed.y;
           transformed.xz += dance.xy * leanHeight;
           transformed.y += dance.z / dancerScaleY;
-          #include <project_vertex>`);
+          #include <project_vertex>`,
+            },
+          ],
+        });
       },
     });
   }

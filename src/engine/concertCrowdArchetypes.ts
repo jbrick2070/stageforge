@@ -8,6 +8,7 @@ import {
 } from '../data/crowdModels';
 import { withExportRole } from './exportRole';
 import { mulberry32 } from './prng';
+import { applyAtomicShaderPatch, registerShaderHook } from './shaderHookRegistry';
 import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
 
 /**
@@ -548,6 +549,72 @@ export function populateConcertTemplateInstanceAttributes(
   geometry.setAttribute('crowdSkinColor', new THREE.InstancedBufferAttribute(skinColors, 3));
   geometry.setAttribute('crowdClothingColor', new THREE.InstancedBufferAttribute(clothingColors, 3));
   return archetypeCodes;
+}
+
+const CONCERT_SURFACE_VERT_PARS = /* glsl */ `
+attribute vec2 crowdSurface;
+attribute vec3 crowdSkinColor;
+attribute vec3 crowdClothingColor;
+varying float vCrowdScreenMask;
+`;
+
+const CONCERT_SURFACE_VERT_COLOR = /* glsl */ `
+#include <color_vertex>
+{
+  float cRegion = floor(crowdSurface.x + 0.5);
+  vec3 cTint = cRegion < 0.5
+    ? crowdSkinColor
+    : cRegion < 1.5
+      ? crowdClothingColor
+      : cRegion < 2.5
+        ? (crowdClothingColor * 0.34 + vec3(0.08))
+        : mix(vec3(0.08), vec3(0.18), crowdSurface.y);
+  #if defined( USE_COLOR_ALPHA )
+    vColor.rgb *= cTint;
+  #elif defined( USE_COLOR )
+    vColor.rgb *= cTint;
+  #endif
+  vCrowdScreenMask = crowdSurface.y;
+}
+`;
+
+const CONCERT_SURFACE_FRAG_PARS = /* glsl */ `
+uniform float uCrowdPhoneGlow;
+varying float vCrowdScreenMask;
+`;
+
+const CONCERT_SURFACE_FRAG_EMISSIVE = /* glsl */ `
+#include <emissivemap_fragment>
+totalEmissiveRadiance += vec3(${PHONE_6500K_LINEAR[0].toFixed(2)}, ${PHONE_6500K_LINEAR[1].toFixed(2)}, ${PHONE_6500K_LINEAR[2].toFixed(2)}) * (vCrowdScreenMask * uCrowdPhoneGlow);
+`;
+
+/**
+ * Atomic shader hook `crowd-concert-surface` (order 20): applies per-instance skin/clothing/bottoms
+ * palette tinting via `crowdSurface` regions and drives embedded OLED phone screen emission via
+ * `uCrowdPhoneGlow` (strictly 0 on blackout or when `balladPhones` is off).
+ */
+export function attachConcertCrowdSurfaceHook(
+  material: THREE.MeshStandardMaterial,
+  phoneGlowUniform: { value: number } = { value: 0 },
+): void {
+  registerShaderHook(material, {
+    id: 'crowd-concert-surface',
+    cacheKey: '|crowd-concert-surface-v1',
+    order: 20,
+    patch: (shader) => {
+      applyAtomicShaderPatch(shader, 'crowd-concert-surface', {
+        uniforms: { uCrowdPhoneGlow: phoneGlowUniform },
+        vertex: [
+          { anchor: '#include <common>', replacement: `#include <common>\n${CONCERT_SURFACE_VERT_PARS}` },
+          { anchor: '#include <color_vertex>', replacement: CONCERT_SURFACE_VERT_COLOR },
+        ],
+        fragment: [
+          { anchor: '#include <common>', replacement: `#include <common>\n${CONCERT_SURFACE_FRAG_PARS}` },
+          { anchor: '#include <emissivemap_fragment>', replacement: CONCERT_SURFACE_FRAG_EMISSIVE },
+        ],
+      });
+    },
+  });
 }
 
 export interface CrowdAnchorPoint {

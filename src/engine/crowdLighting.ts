@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { RenderTier } from './hardwareMaterials';
-import { cloneMaterialWithHooks, registerShaderHook } from './shaderHookRegistry';
+import { applyAtomicShaderPatch, cloneMaterialWithHooks, registerShaderHook } from './shaderHookRegistry';
 
 /**
  * Restrained crowd show-light response model & material controller (Sprint 19).
@@ -633,32 +633,27 @@ export function patchCrowdStandardShader(
   slotCount: 1 | 2,
   uniforms: CrowdUniformBag,
 ): void {
-  shader.uniforms.uCrowdLightDir0 = uniforms.uCrowdLightDir0;
-  shader.uniforms.uCrowdLightColor0 = uniforms.uCrowdLightColor0;
+  const lightUniforms: Record<string, THREE.IUniform> = {
+    uCrowdLightDir0: uniforms.uCrowdLightDir0,
+    uCrowdLightColor0: uniforms.uCrowdLightColor0,
+  };
   if (slotCount > 1) {
-    shader.uniforms.uCrowdLightDir1 = uniforms.uCrowdLightDir1;
-    shader.uniforms.uCrowdLightColor1 = uniforms.uCrowdLightColor1;
+    lightUniforms.uCrowdLightDir1 = uniforms.uCrowdLightDir1;
+    lightUniforms.uCrowdLightColor1 = uniforms.uCrowdLightColor1;
   }
 
-  shader.vertexShader = shader.vertexShader
-    .replace(
-      '#include <common>',
-      `#include <common>\n${CROWD_VERTEX_PARS_GLSL(slotCount)}`,
-    )
-    .replace(
-      '#include <morphtarget_vertex>',
-      `#include <morphtarget_vertex>\n${CROWD_VERTEX_BODY_GLSL}`,
-    );
-
-  shader.fragmentShader = shader.fragmentShader
-    .replace(
-      '#include <common>',
-      `#include <common>\n${CROWD_FRAGMENT_PARS_GLSL(slotCount)}`,
-    )
-    .replace(
-      '#include <opaque_fragment>',
-      `${CROWD_FRAGMENT_APPLY_GLSL}\n\t#include <opaque_fragment>`,
-    );
+  applyAtomicShaderPatch(shader as THREE.WebGLProgramParametersWithUniforms, 'crowd-show-lighting', {
+    uniforms: lightUniforms,
+    vertex: [
+      { anchor: '#include <common>', replacement: `#include <common>\n${CROWD_VERTEX_PARS_GLSL(slotCount)}` },
+      // Evaluate height after arm deformation and dance lean/hop so raised hands catch stage rim light.
+      { anchor: '#include <project_vertex>', replacement: `${CROWD_VERTEX_BODY_GLSL}\n\t#include <project_vertex>` },
+    ],
+    fragment: [
+      { anchor: '#include <common>', replacement: `#include <common>\n${CROWD_FRAGMENT_PARS_GLSL(slotCount)}` },
+      { anchor: '#include <opaque_fragment>', replacement: `${CROWD_FRAGMENT_APPLY_GLSL}\n\t#include <opaque_fragment>` },
+    ],
+  });
 }
 
 /**

@@ -851,6 +851,7 @@ export class StageEngine {
   private crowdPresentation: CrowdPresentation = 'library';
   private lastBuiltCrowdPresentation: CrowdPresentation = 'library';
   private crowdPresentationGen = 0;
+  private concertArmLiftOverride: number | null = null;
   /** Interior of a small room (theatre, club); null for arena/warehouse/festival framing. */
   private room: VenueRoom | null = null;
   private crowdTransform = new THREE.Object3D();
@@ -5423,6 +5424,10 @@ export class StageEngine {
     }
   }
 
+  public setConcertArmLiftOverride(lift: number | null): void {
+    this.concertArmLiftOverride = lift === null ? null : Math.max(0, Math.min(1, lift));
+  }
+
   private updateCrowdDance(audio: AudioMetrics, dt: number) {
     const stageFrontZ = (this.currentRig?.stageDepth ?? 0) / 2;
     this.crowdDanceTransport.update(
@@ -5438,6 +5443,14 @@ export class StageEngine {
       },
     );
     this.syncCrowdDanceStrength();
+    const frozenOrReduced = this.crowdPoseFrozenForTest || this.prefersReducedMotion || this.renderSettings.reducedEffects;
+    const armLift = frozenOrReduced
+      ? 0
+      : this.concertArmLiftOverride !== null
+        ? this.concertArmLiftOverride
+        : Math.max(0, Math.min(1, audio.playing ? audio.energy * 0.72 + audio.bass * 0.28 : 0.12));
+    const armWave = frozenOrReduced ? 0 : (audio.playing ? Math.min(1, 0.35 + audio.energy * 0.65) : 0.25);
+    this.crowdDance.setConcertArmMotion(armLift, armWave);
   }
 
   private bindCrowdLighting() {

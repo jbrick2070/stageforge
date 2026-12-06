@@ -10,6 +10,8 @@ let placementMod;
 let presetsMod;
 let geometryMod;
 let filmCastMod;
+let danceMod;
+let lightingMod;
 
 before(async () => {
   server = await createServer({
@@ -25,6 +27,8 @@ before(async () => {
   presetsMod = await server.ssrLoadModule('/src/data/presets.ts');
   geometryMod = await server.ssrLoadModule('/src/engine/geometryBuilders.ts');
   filmCastMod = await server.ssrLoadModule('/src/data/crowdFilmCast.ts');
+  danceMod = await server.ssrLoadModule('/src/engine/crowdDanceShader.ts');
+  lightingMod = await server.ssrLoadModule('/src/engine/crowdLighting.ts');
 });
 
 after(async () => {
@@ -235,5 +239,94 @@ describe('B3 Commit 2: CrowdPresentation render policy, admission, hybrid preser
     } finally {
       geometryMod.disposeSharedMaterials(mats);
     }
+  });
+});
+
+describe('B3 Commit 3: Shader hook composition (crowd-concert-surface order 20 + crowd-dance order 45 + crowd-show-lighting order 50)', () => {
+  it('composes all 3 hooks cleanly with versioned cache keys, rotates arm normals before shear, keeps mvPosition in project_vertex, and evaluates vCrowdHeight after arm/dance deformation', () => {
+    const danceUniforms = new danceMod.CrowdDanceUniforms();
+    const phoneGlow = { value: 0.75 };
+
+    // 1. Non-concert library material keeps exact `|crowd-dance-v2` cache key with no concert defines.
+    const libMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    danceUniforms.bind(libMat);
+    assert.ok(libMat.customProgramCacheKey().includes('|crowd-dance-v2'));
+    assert.ok(!libMat.customProgramCacheKey().includes('concert'));
+
+    // 2. Concert-template material composes crowd-concert-surface (20) -> crowd-dance (45) -> crowd-show-lighting (50).
+    const conMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    conMat.defines = { CROWD_CONCERT_TEMPLATE: 1 };
+    archetypesMod.attachConcertCrowdSurfaceHook(conMat, phoneGlow);
+    danceUniforms.bind(conMat);
+    assert.ok(conMat.customProgramCacheKey().includes('|crowd-concert-surface-v1'));
+    assert.ok(conMat.customProgramCacheKey().includes('|crowd-dance-v3-concert'));
+
+    // Clone through CrowdLightingController's hook-preserving path to verify full 3-hook composition.
+    const mesh = new THREE.InstancedMesh(archetypesMod.buildConcertTemplateGeometry(), conMat, 4);
+    const lightingCtrl = new lightingMod.CrowdLightingController('high');
+    lightingCtrl.bindVenue({
+      crowdMesh: mesh,
+      phonesMesh: null,
+      batches: [{ mesh, phonesMesh: null }],
+      transforms: [{ x: 0, y: 0, z: 10 }],
+      seated: false,
+      stageDepth: 11,
+    });
+    lightingCtrl.setEnabled(true);
+    const litMat = mesh.material;
+    assert.notEqual(litMat, conMat);
+    const cacheKey = litMat.customProgramCacheKey();
+    assert.ok(cacheKey.includes('|crowd-concert-surface-v1'));
+    assert.ok(cacheKey.includes('|crowd-dance-v3-concert'));
+    assert.ok(cacheKey.includes('|crowd-show-v1-2'));
+
+    // Simulate Three.js Standard shader compilation through onBeforeCompile.
+    const fakeShader = {
+      uniforms: {},
+      vertexShader: [
+        '#include <common>',
+        '#include <color_vertex>',
+        '#include <batching_vertex>',
+        '#include <beginnormal_vertex>',
+        '#include <defaultnormal_vertex>',
+        '#include <begin_vertex>',
+        '#include <morphtarget_vertex>',
+        '#include <project_vertex>',
+      ].join('\n'),
+      fragmentShader: [
+        '#include <common>',
+        '#include <emissivemap_fragment>',
+        '#include <opaque_fragment>',
+      ].join('\n'),
+    };
+    litMat.onBeforeCompile(fakeShader, {});
+
+    assert.equal(fakeShader.uniforms.uCrowdPhoneGlow, phoneGlow);
+    assert.ok(fakeShader.uniforms.uCrowdArmLift);
+    assert.ok(fakeShader.uniforms.uCrowdArmWave);
+    assert.ok(fakeShader.uniforms.uCrowdLightColor0);
+
+    const vs = fakeShader.vertexShader;
+    const armNormalIdx = vs.indexOf('cnY1 = objectNormal.y');
+    const leanNormalIdx = vs.indexOf('objectNormal.y -= leanSlope');
+    const armPosIdx = vs.indexOf('vec3 cRel = transformed - crowdArmPart.yzw');
+    const dancePosIdx = vs.indexOf('transformed.xz += dance.xy * leanHeight');
+    const crowdHeightIdx = vs.indexOf('vCrowdHeight =');
+    const projectIdx = vs.indexOf('#include <project_vertex>');
+
+    assert.ok(armNormalIdx > 0 && armNormalIdx < leanNormalIdx, 'arm normal rotation must occur BEFORE dance lean shear');
+    assert.ok(armPosIdx > vs.indexOf('#include <morphtarget_vertex>'), 'arm position deformation must run AFTER morphtarget_vertex');
+    assert.ok(armPosIdx < dancePosIdx, 'arm position deformation must run BEFORE dance lean/hop');
+    assert.ok(dancePosIdx < crowdHeightIdx, 'vCrowdHeight must be evaluated AFTER arm deformation and dance hop');
+    assert.ok(crowdHeightIdx < projectIdx, 'vCrowdHeight must be evaluated BEFORE standard #include <project_vertex> mvPosition');
+
+    const fs = fakeShader.fragmentShader;
+    assert.ok(fs.includes('totalEmissiveRadiance +=') && fs.includes('uCrowdPhoneGlow'));
+    assert.ok(fs.includes('outgoingLight += crowdAdded;'));
+
+    lightingCtrl.dispose();
+    mesh.geometry.dispose();
+    conMat.dispose();
+    libMat.dispose();
   });
 });
