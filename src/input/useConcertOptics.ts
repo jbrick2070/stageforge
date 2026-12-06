@@ -75,13 +75,13 @@ export function useConcertOptics({
         goboFocus: effectiveAuthored.gobo.focus,
         scenery: detroitOverlay.scenery,
         mirrorBall: detroitOverlay.mirrorBall,
-        mirrorBallRpm: effectiveAuthored.mirrorBall.rpm,
+        mirrorBallRpm: detroitOverlay.mirrorBallRpm ?? effectiveAuthored.mirrorBall.rpm,
         heightHaze: detroitOverlay.heightHaze,
         venueGrounding: detroitOverlay.venueGrounding,
         venueTrimSheets: detroitOverlay.venueGrounding,
         balladPhones: detroitOverlay.balladPhones,
-        pixelFx: effectiveAuthored.pixelFx,
-        confetti: effectiveAuthored.confetti.enabled,
+        pixelFx: detroitOverlay.pixelFx,
+        confetti: detroitOverlay.confetti,
         glare,
       };
     }
@@ -122,16 +122,8 @@ export function useConcertOptics({
 
     // Always patch strictly against the user's authored optics so Detroit runtime act values
     // NEVER leak into ShowState.concertOptics, documentHistory, or local-design v7 recovery.
-    const touchesDetroitOwned =
-      patch.goboSlot !== undefined ||
-      patch.goboFocus !== undefined ||
-      patch.scenery !== undefined ||
-      patch.mirrorBall !== undefined ||
-      patch.mirrorBallRpm !== undefined ||
-      patch.heightHaze !== undefined ||
-      patch.venueGrounding !== undefined ||
-      patch.venueTrimSheets !== undefined ||
-      patch.balladPhones !== undefined;
+    // B5: Detroit acts own all persisted concert optics at runtime (including pixelFx and confetti).
+    const touchesDetroitOwned = touchesPersisted;
     const base = cloneConcertOptics(effectiveAuthored);
     if (detroitOverlay && touchesDetroitOwned) setDetroitOverlay(null);
 

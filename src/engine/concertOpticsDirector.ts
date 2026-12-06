@@ -90,13 +90,228 @@ export interface ConcertOpticsHost {
   readonly getReflectionCaptureBaseExclusions: () => THREE.Object3D[];
 }
 
+export interface DetroitArmLiftCurve {
+  readonly id: string;
+  readonly base: number;
+  readonly energyGain: number;
+  readonly bassGain: number;
+  readonly dropBoost: number;
+  readonly waveBase: number;
+  readonly waveEnergyGain: number;
+}
+
+export interface DetroitActOpticsProgram {
+  readonly actId: string;
+  readonly gobo: { readonly slot: number; readonly focus: number };
+  readonly mirrorBall: boolean;
+  readonly mirrorBallRpm: number;
+  readonly balladPhones: boolean;
+  readonly pixelFx: Readonly<ConcertOpticsPixelFx>;
+  readonly confetti: boolean;
+  readonly confettiSectionRoles: readonly string[];
+  readonly armLiftCurve: DetroitArmLiftCurve;
+}
+
+/**
+ * Runtime-only seven-act Detroit touring optics programs (Sprint B5).
+ * Never written into `ShowState.concertOptics`, undo history, or saved local-design state.
+ */
+export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgram>> = Object.freeze({
+  'detroit-act-1': Object.freeze({
+    actId: 'detroit-act-1',
+    gobo: Object.freeze({ slot: 1, focus: 0.35 }),
+    mirrorBall: true,
+    mirrorBallRpm: 1.2,
+    balladPhones: true,
+    pixelFx: Object.freeze({
+      effect: 'sparkle' as const,
+      direction: 'radial' as const,
+      speedHz: 0.65,
+      width: 0.35,
+      colorMode: 'accent' as const,
+      target: 'auras' as const,
+    }),
+    confetti: false,
+    confettiSectionRoles: Object.freeze([]),
+    armLiftCurve: Object.freeze({
+      id: 'theatre-sway',
+      base: 0.14,
+      energyGain: 0.32,
+      bassGain: 0.14,
+      dropBoost: 0.18,
+      waveBase: 0.28,
+      waveEnergyGain: 0.42,
+    }),
+  }),
+  'detroit-act-2': Object.freeze({
+    actId: 'detroit-act-2',
+    gobo: Object.freeze({ slot: 4, focus: 0.15 }),
+    mirrorBall: false,
+    mirrorBallRpm: 1.5,
+    balladPhones: false,
+    pixelFx: Object.freeze({
+      effect: 'chase' as const,
+      direction: 'forward' as const,
+      speedHz: 1.5,
+      width: 0.25,
+      colorMode: 'accent' as const,
+      target: 'jdc' as const,
+    }),
+    confetti: false,
+    confettiSectionRoles: Object.freeze([]),
+    armLiftCurve: Object.freeze({
+      id: 'warehouse-pump',
+      base: 0.24,
+      energyGain: 0.48,
+      bassGain: 0.34,
+      dropBoost: 0.28,
+      waveBase: 0.42,
+      waveEnergyGain: 0.56,
+    }),
+  }),
+  'detroit-act-3': Object.freeze({
+    actId: 'detroit-act-3',
+    gobo: Object.freeze({ slot: 2, focus: 0.20 }),
+    mirrorBall: true,
+    mirrorBallRpm: 1.8,
+    balladPhones: false,
+    pixelFx: Object.freeze({
+      effect: 'center-out' as const,
+      direction: 'radial' as const,
+      speedHz: 1.35,
+      width: 0.32,
+      colorMode: 'rainbow' as const,
+      target: 'hex' as const,
+    }),
+    confetti: false,
+    confettiSectionRoles: Object.freeze([]),
+    armLiftCurve: Object.freeze({
+      id: 'club-bounce',
+      base: 0.28,
+      energyGain: 0.46,
+      bassGain: 0.26,
+      dropBoost: 0.24,
+      waveBase: 0.48,
+      waveEnergyGain: 0.50,
+    }),
+  }),
+  'detroit-act-4': Object.freeze({
+    actId: 'detroit-act-4',
+    gobo: Object.freeze({ slot: 7, focus: 0.20 }),
+    mirrorBall: false,
+    mirrorBallRpm: 1.5,
+    balladPhones: false,
+    pixelFx: Object.freeze({
+      effect: 'audio-meter' as const,
+      direction: 'bounce' as const,
+      speedHz: 1.6,
+      width: 0.28,
+      colorMode: 'accent' as const,
+      target: 'pixel-bars' as const,
+    }),
+    confetti: false,
+    confettiSectionRoles: Object.freeze([]),
+    armLiftCurve: Object.freeze({
+      id: 'tower-anthem',
+      base: 0.22,
+      energyGain: 0.52,
+      bassGain: 0.30,
+      dropBoost: 0.26,
+      waveBase: 0.40,
+      waveEnergyGain: 0.58,
+    }),
+  }),
+  'detroit-act-5': Object.freeze({
+    actId: 'detroit-act-5',
+    gobo: Object.freeze({ slot: 5, focus: 0.25 }),
+    mirrorBall: false,
+    mirrorBallRpm: 1.5,
+    balladPhones: false,
+    pixelFx: Object.freeze({
+      effect: 'wave' as const,
+      direction: 'forward' as const,
+      speedHz: 1.4,
+      width: 0.38,
+      colorMode: 'fixture' as const,
+      target: 'all' as const,
+    }),
+    confetti: false,
+    confettiSectionRoles: Object.freeze([]),
+    armLiftCurve: Object.freeze({
+      id: 'festival-surge',
+      base: 0.30,
+      energyGain: 0.50,
+      bassGain: 0.32,
+      dropBoost: 0.30,
+      waveBase: 0.50,
+      waveEnergyGain: 0.50,
+    }),
+  }),
+  'detroit-act-6': Object.freeze({
+    actId: 'detroit-act-6',
+    gobo: Object.freeze({ slot: 8, focus: 0.40 }),
+    mirrorBall: false,
+    mirrorBallRpm: 1.5,
+    balladPhones: true,
+    pixelFx: Object.freeze({
+      effect: 'wave' as const,
+      direction: 'bounce' as const,
+      speedHz: 0.45,
+      width: 0.55,
+      colorMode: 'fixture' as const,
+      target: 'auras' as const,
+    }),
+    confetti: false,
+    confettiSectionRoles: Object.freeze([]),
+    armLiftCurve: Object.freeze({
+      id: 'ballad-sway',
+      base: 0.16,
+      energyGain: 0.26,
+      bassGain: 0.12,
+      dropBoost: 0.12,
+      waveBase: 0.34,
+      waveEnergyGain: 0.34,
+    }),
+  }),
+  'detroit-act-7': Object.freeze({
+    actId: 'detroit-act-7',
+    gobo: Object.freeze({ slot: 12, focus: 0.20 }),
+    mirrorBall: false,
+    mirrorBallRpm: 1.5,
+    balladPhones: true,
+    pixelFx: Object.freeze({
+      effect: 'rainbow' as const,
+      direction: 'radial' as const,
+      speedHz: 1.75,
+      width: 0.35,
+      colorMode: 'rainbow' as const,
+      target: 'all' as const,
+    }),
+    confetti: true,
+    confettiSectionRoles: Object.freeze(['drop', 'finale']),
+    armLiftCurve: Object.freeze({
+      id: 'encore-climax',
+      base: 0.36,
+      energyGain: 0.48,
+      bassGain: 0.30,
+      dropBoost: 0.34,
+      waveBase: 0.56,
+      waveEnergyGain: 0.44,
+    }),
+  }),
+});
+
 export interface DetroitOpticsSummary {
   goboSlot: number;
   scenery: OpticalSceneryPresetId;
   mirrorBall: boolean;
+  mirrorBallRpm?: number;
   heightHaze: boolean;
   venueGrounding: boolean;
   balladPhones: boolean;
+  pixelFx: ConcertOpticsPixelFx;
+  confetti: boolean;
+  armLiftCurveId: string | null;
 }
 
 export interface OpticalSceneryFrameInput {
@@ -260,6 +475,7 @@ export class ConcertOpticsDirector {
   private lastFrameTimeSec = 0;
   private liveConfettiStartSec: number | null = null;
   private liveConfettiNeedsStart = false;
+  private detroitConfettiSectionAge: number | null = null;
   private timelineConfettiBurst: { active: boolean; ageSeconds: number; capturedAtTimeSec: number; running: boolean } | null = null;
   private readonly confettiFrameScratch = {
     ageSeconds: -1,
@@ -442,6 +658,7 @@ export class ConcertOpticsDirector {
     if (this.activeDetroitActId === null) return;
     this.detroitOpticsGen++;
     this.activeDetroitActId = null;
+    this.detroitConfettiSectionAge = null;
     this.lastAuthoredRef = undefined;
     if (reapplyAuthored) {
       this.forceAuthoredReapply = false;
@@ -531,15 +748,6 @@ export class ConcertOpticsDirector {
     this.lastAuthoredOptics = next;
     if (!this.activeDetroitActId) {
       void this.apply(this.lastAuthoredOptics);
-    } else {
-      // Detroit acts do not own pixelFx or confetti in B2; apply authored updates to them immediately.
-      this.activePixelFx = { ...next.pixelFx };
-      const prevConfetti = this.confettiEnabled;
-      this.confettiEnabled = next.confetti.enabled;
-      this.handleConfettiTransition(prevConfetti, this.confettiEnabled);
-      if (this.activePixelFx.effect !== 'off') {
-        void this.preloadPixelFxSystems();
-      }
     }
   }
 
@@ -713,6 +921,7 @@ export class ConcertOpticsDirector {
   public async setDetroitActOpticalScenery(actId: string | null | undefined): Promise<DetroitOpticsSummary | null> {
     const gen = ++this.detroitOpticsGen;
     this.forceAuthoredReapply = false;
+    this.detroitConfettiSectionAge = null;
     if (!actId) {
       this.activeDetroitActId = null;
       await this.apply(this.lastAuthoredOptics);
@@ -721,29 +930,41 @@ export class ConcertOpticsDirector {
         goboSlot: this.lastAuthoredOptics.gobo.slot,
         scenery: toOpticalSceneryPresetId(this.lastAuthoredOptics.scenery),
         mirrorBall: this.lastAuthoredOptics.mirrorBall.enabled,
+        mirrorBallRpm: this.lastAuthoredOptics.mirrorBall.rpm,
         heightHaze: this.lastAuthoredOptics.heightHaze,
         venueGrounding: this.lastAuthoredOptics.venueGrounding.enabled,
         balladPhones: this.lastAuthoredOptics.balladPhones,
+        pixelFx: { ...this.lastAuthoredOptics.pixelFx },
+        confetti: this.lastAuthoredOptics.confetti.enabled,
+        armLiftCurveId: null,
       };
     }
+    this.applyGen++;
     this.activeDetroitActId = actId;
+
+    const program = DETROIT_ACT_PROGRAMS[actId];
+    const goboSpec = program?.gobo ?? { slot: 0, focus: 0.25 };
+    const wantsMirrorBall = program?.mirrorBall ?? false;
+    const mirrorBallRpm = program?.mirrorBallRpm ?? 1.5;
+    const wantsPhones = program?.balladPhones ?? false;
+    const targetPixelFx: ConcertOpticsPixelFx = program
+      ? { ...program.pixelFx }
+      : { ...DEFAULT_CONCERT_OPTICS.pixelFx };
+    const wantsConfetti = program?.confetti ?? false;
+
+    // Apply runtime-only pixelFx and explicit confetti enable/disable transition immediately.
+    this.activePixelFx = targetPixelFx;
+    const prevConfetti = this.confettiEnabled;
+    this.confettiEnabled = wantsConfetti;
+    this.handleConfettiTransition(prevConfetti, wantsConfetti);
+    if (this.activePixelFx.effect !== 'off') {
+      void this.preloadPixelFxSystems();
+    }
 
     await this.preloadOpticalScenery();
     if (this.host.isDisposed() || gen !== this.detroitOpticsGen || !this.opticalSceneryModule) return null;
 
-    const actGoboMap: Record<string, { slot: number; focus: number }> = {
-      'detroit-act-1': { slot: 1, focus: 0.35 },
-      'detroit-act-2': { slot: 4, focus: 0.15 },
-      'detroit-act-3': { slot: 2, focus: 0.20 },
-      'detroit-act-4': { slot: 7, focus: 0.20 },
-      'detroit-act-5': { slot: 5, focus: 0.25 },
-      'detroit-act-6': { slot: 8, focus: 0.40 },
-      'detroit-act-7': { slot: 12, focus: 0.20 },
-    };
-    const goboSpec = actGoboMap[actId] ?? { slot: 0, focus: 0.25 };
     const preset = this.opticalSceneryModule.resolveDetroitOpticalSceneryPreset(actId);
-    const wantsMirrorBall = actId === 'detroit-act-1' || actId === 'detroit-act-3';
-    const wantsPhones = actId === 'detroit-act-1' || actId === 'detroit-act-6' || actId === 'detroit-act-7';
     const isHigh = this.host.renderTier === 'high';
 
     await this.setGoboProjection(goboSpec.slot > 0, goboSpec.slot, goboSpec.focus);
@@ -756,7 +977,7 @@ export class ConcertOpticsDirector {
     await this.setBalladPhonesEnabled(wantsPhones);
     if (this.host.isDisposed() || gen !== this.detroitOpticsGen) return null;
     await this.setMirrorBallEnabled(wantsMirrorBall, {
-      rpm: 1.5,
+      rpm: mirrorBallRpm,
       aerialSparkleFan: wantsMirrorBall && isHigh,
       staticProbe: wantsMirrorBall && isHigh,
     });
@@ -765,10 +986,84 @@ export class ConcertOpticsDirector {
       goboSlot: goboSpec.slot,
       scenery: preset,
       mirrorBall: wantsMirrorBall,
+      mirrorBallRpm,
       heightHaze: true,
       venueGrounding: true,
       balladPhones: wantsPhones,
+      pixelFx: { ...targetPixelFx },
+      confetti: wantsConfetti,
+      armLiftCurveId: program?.armLiftCurve.id ?? null,
     };
+  }
+
+  /**
+   * Zero-allocation per-frame Detroit section controller:
+   * drives explicit confetti enable/disable transitions across Act 7 drops/finale vs quiet
+   * sections (`intro`/`breakdown`/`outro`) using deterministic section elapsed time so
+   * forward/backward seeks reproduce exact burst state. Strictly runtime-only.
+   */
+  public updateDetroitSectionDynamics(sectionId: string | undefined, sectionElapsedSec?: number): void {
+    if (!this.activeDetroitActId || !sectionId) return;
+    const program = DETROIT_ACT_PROGRAMS[this.activeDetroitActId];
+    if (!program) return;
+    const wantConfetti = program.confetti && program.confettiSectionRoles.includes(sectionId);
+    if (wantConfetti !== this.confettiEnabled) {
+      const prev = this.confettiEnabled;
+      this.confettiEnabled = wantConfetti;
+      this.handleConfettiTransition(prev, wantConfetti);
+    }
+    if (wantConfetti && sectionElapsedSec !== undefined && Number.isFinite(sectionElapsedSec)) {
+      this.detroitConfettiSectionAge = Math.max(0.016, sectionElapsedSec);
+    } else if (!wantConfetti) {
+      this.detroitConfettiSectionAge = null;
+    }
+  }
+
+  /**
+   * Zero-allocation per-frame Detroit crowd arm lift & wave curve evaluator.
+   * Returns `false` when no Detroit act is active so non-Detroit shows keep default motion.
+   */
+  public evaluateDetroitArmMotion(
+    audioPlaying: boolean,
+    energy: number,
+    bass: number,
+    drop: boolean,
+    sectionId: string | undefined,
+    out: { lift: number; wave: number },
+  ): boolean {
+    if (!this.activeDetroitActId) return false;
+    const program = DETROIT_ACT_PROGRAMS[this.activeDetroitActId];
+    if (!program) return false;
+    const curve = program.armLiftCurve;
+    if (!audioPlaying) {
+      out.lift = Math.max(0, Math.min(1, curve.base * 0.5));
+      out.wave = Math.max(0, Math.min(1, curve.waveBase * 0.6));
+      return true;
+    }
+    let scale = 1.0;
+    let bonus = 0;
+    if (sectionId === 'intro' || sectionId === 'outro') {
+      scale = 0.55;
+    } else if (sectionId === 'breakdown') {
+      scale = 0.62;
+    } else if (sectionId === 'build' || sectionId === 'rebuild') {
+      scale = 0.85;
+    } else if (sectionId === 'groove') {
+      scale = 0.92;
+    } else if (sectionId === 'finale') {
+      bonus = curve.dropBoost * 1.15;
+    } else if (sectionId === 'drop' || drop) {
+      bonus = curve.dropBoost;
+    }
+    const rawLift = (curve.base + energy * curve.energyGain + bass * curve.bassGain) * scale + bonus;
+    const rawWave = (curve.waveBase + energy * curve.waveEnergyGain) * (sectionId === 'intro' || sectionId === 'outro' ? 0.65 : 1.0) + (drop || sectionId === 'finale' ? 0.14 : 0);
+    out.lift = Math.max(0, Math.min(1, rawLift));
+    out.wave = Math.max(0, Math.min(1, rawWave));
+    return true;
+  }
+
+  public getActiveDetroitActId(): string | null {
+    return this.activeDetroitActId;
   }
 
   public async preloadConcertCrowd(): Promise<typeof import('./concertCrowdArchetypes') | null> {
@@ -1321,11 +1616,15 @@ export class ConcertOpticsDirector {
           : this.timelineConfettiBurst.ageSeconds;
       } else if (this.confettiEnabled) {
         enabled = true;
-        if (this.liveConfettiNeedsStart || this.liveConfettiStartSec === null) {
-          this.liveConfettiStartSec = input.timeSec;
-          this.liveConfettiNeedsStart = false;
+        if (this.activeDetroitActId !== null && this.detroitConfettiSectionAge !== null) {
+          ageSeconds = Math.max(0.016, this.detroitConfettiSectionAge);
+        } else {
+          if (this.liveConfettiNeedsStart || this.liveConfettiStartSec === null) {
+            this.liveConfettiStartSec = input.timeSec;
+            this.liveConfettiNeedsStart = false;
+          }
+          ageSeconds = Math.max(0.016, input.timeSec - this.liveConfettiStartSec);
         }
-        ageSeconds = Math.max(0.016, input.timeSec - this.liveConfettiStartSec);
       }
       const cf = this.confettiFrameScratch;
       cf.ageSeconds = ageSeconds;
@@ -1413,6 +1712,10 @@ export class ConcertOpticsDirector {
         ageSeconds: 0,
       },
       xrBudgetFallbackStep: this.xrBudgetFallbackStep,
+      detroitActId: this.activeDetroitActId,
+      detroitArmLiftCurveId: this.activeDetroitActId
+        ? (DETROIT_ACT_PROGRAMS[this.activeDetroitActId]?.armLiftCurve.id ?? null)
+        : null,
     };
   }
 

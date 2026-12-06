@@ -1,5 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { createServer } from 'vite';
 
 let vite;
@@ -11,6 +12,9 @@ let dmxPatchMod;
 let equipmentCatalogMod;
 let verifiedCatalogMod;
 let beamProfileMod;
+let concertSetlistMod;
+let opticsMod;
+let directorMod;
 
 before(async () => {
   vite = await createServer({
@@ -28,6 +32,9 @@ before(async () => {
   equipmentCatalogMod = await vite.ssrLoadModule('/src/data/equipmentCatalog.ts');
   verifiedCatalogMod = await vite.ssrLoadModule('/src/data/verifiedFixtureCatalog.ts');
   beamProfileMod = await vite.ssrLoadModule('/src/engine/beamProfileResolver.ts');
+  concertSetlistMod = await vite.ssrLoadModule('/src/data/concertSetlist.ts');
+  opticsMod = await vite.ssrLoadModule('/src/data/concertOptics.ts');
+  directorMod = await vite.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
 });
 
 after(async () => {
@@ -146,5 +153,245 @@ describe('B5 Commit 1: Catalog-authored Arena Touring Rig & full admission ledge
     assert.ok(sharpy.beamDeg <= 3.8, `Sharpy needle beamDeg=${sharpy.beamDeg}`);
     assert.ok(aura.beamDeg > sharpy.beamDeg * 5, `Aura wide wash ${aura.beamDeg} >> Sharpy ${sharpy.beamDeg}`);
     assert.ok(rogue.fieldDeg > rogue.beamDeg, `Rogue R1 dual-threshold field ${rogue.fieldDeg} > beam ${rogue.beamDeg}`);
+  });
+});
+
+function createMockDirectorHost(rig) {
+  const scene = new THREE.Scene();
+  const fog = new THREE.FogExp2(0x05050a, 0.015);
+  scene.fog = fog;
+  const mats = {
+    stageDeck: new THREE.MeshStandardMaterial(),
+    darkSteel: new THREE.MeshStandardMaterial(),
+    aluminumTruss: new THREE.MeshStandardMaterial(),
+    fixtureBody: new THREE.MeshStandardMaterial(),
+    hardwareBody: new THREE.MeshStandardMaterial(),
+    speakerCabinet: new THREE.MeshStandardMaterial(),
+    speakerGrille: new THREE.MeshStandardMaterial(),
+    chrome: new THREE.MeshStandardMaterial(),
+  };
+  const renderer = {
+    xr: { isPresenting: false, enabled: false },
+    coordinateSystem: THREE.WebGLCoordinateSystem,
+    toneMapping: THREE.ACESFilmicToneMapping,
+    toneMappingExposure: 1,
+    getContext: () => ({ getParameter: () => 256 }),
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    getPixelRatio: () => 1,
+    setPixelRatio: () => {},
+    getScissorTest: () => false,
+    setScissorTest: () => {},
+    getScissor: (v) => v.set(0, 0, 1280, 900),
+    setScissor: () => {},
+    shadowMap: { enabled: false },
+    getViewport: (v) => v.set(0, 0, 1280, 900),
+    setViewport: () => {},
+    getClearColor: (c) => c.setHex(0x000000),
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    render: () => {},
+  };
+  return {
+    mats,
+    host: {
+      scene,
+      renderer,
+      fog,
+      renderTier: 'high',
+      mats,
+      isDisposed: () => false,
+      isContextLost: () => false,
+      getCurrentRig: () => rig,
+      getRoofY: () => 14,
+      getCrowdBaseTransforms: () => [{ x: 0, y: 0, z: 12, concertTemplate: true, embeddedPhone: true }],
+      isMainAppWebXrActive: () => false,
+      hasWebXrLease: () => false,
+      getMovingFixtures: () => [],
+      rebuildRigBatcher: () => {},
+      rebuildBeamPools: () => {},
+      getReflectionCaptureBaseExclusions: () => [],
+    },
+  };
+}
+
+describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel cells, arm curves, explicit confetti & runtime isolation)', () => {
+  it('enriches all 7 Detroit concert stages with verified touring fixture profiles at 0 DMX conflicts while leaving stock RIG_TEMPLATES untouched', () => {
+    for (const act of concertSetlistMod.DETROIT_CONCERT_ACTS) {
+      const bundle = concertSetlistMod.resolveConcertActStage(act);
+      const groups = [...bundle.rig.trussPods.flatMap((p) => p.fixtures), ...bundle.rig.floorFx];
+      const verifiedIds = groups
+        .map((g) => g.catalogId)
+        .filter((id) => id && verifiedCatalogMod.getVerifiedFixtureProfile(id));
+      assert.ok(verifiedIds.length >= 2, `${act.id} must resolve verified touring fixture profiles (got ${verifiedIds.length})`);
+
+      const patch = dmxPatchMod.buildDmxPatch(bundle.rig);
+      const bad = patch.units.filter((u) => u.conflict || u.overflow);
+      assert.equal(bad.length, 0, `${act.id} must have 0 DMX conflicts/overflows`);
+    }
+
+    // Stock RIG_TEMPLATES (except signal_tower v7) remain strictly unmutated.
+    for (const key of ['small_theatre', 'warehouse_rave', 'club_stage', 'festival_mega', 'arena_mainstage']) {
+      const stock = presetsMod.RIG_TEMPLATES[key];
+      const stockCatalogs = [
+        ...stock.trussPods.flatMap((p) => p.fixtures.map((f) => f.catalogId).filter(Boolean)),
+        ...stock.floorFx.map((f) => f.catalogId).filter(Boolean),
+      ];
+      assert.equal(stockCatalogs.length, 0, `Stock template ${key} must never gain catalogId`);
+    }
+  });
+
+  it('defines distinct runtime-only programs for all 7 acts with <= 3 Hz pixelFx, distinct arm lift curves, and Act 7-only confetti', () => {
+    const programs = directorMod.DETROIT_ACT_PROGRAMS;
+    const armCurveIds = new Set();
+    const pixelSignatures = new Set();
+
+    for (const act of concertSetlistMod.DETROIT_CONCERT_ACTS) {
+      const prog = programs[act.id];
+      assert.ok(prog, `Missing DETROIT_ACT_PROGRAMS entry for ${act.id}`);
+      assert.ok(prog.pixelFx.effect !== 'off', `${act.id} pixelFx should showcase active pixel program`);
+      assert.ok(prog.pixelFx.speedHz > 0 && prog.pixelFx.speedHz <= 3.0, `${act.id} pixelFx speedHz within <= 3 Hz safety bound`);
+      armCurveIds.add(prog.armLiftCurve.id);
+      pixelSignatures.add(`${prog.pixelFx.effect}:${prog.pixelFx.target}:${prog.pixelFx.direction}:${prog.pixelFx.colorMode}`);
+      if (act.id === 'detroit-act-7') {
+        assert.equal(prog.confetti, true, 'Act 7 Encore enables confetti');
+        assert.deepEqual([...prog.confettiSectionRoles], ['drop', 'finale']);
+      } else {
+        assert.equal(prog.confetti, false, `${act.id} explicitly disables confetti`);
+        assert.equal(prog.confettiSectionRoles.length, 0);
+      }
+    }
+    assert.equal(armCurveIds.size, 7, 'All 7 Detroit acts have distinct arm lift curve IDs');
+    assert.equal(pixelSignatures.size, 7, 'All 7 Detroit acts have distinct pixelFx signatures');
+  });
+
+  it('executes explicit confetti enable/disable transitions across acts & Act 7 sections, blackout dominance, arm curves, and spotless exit restoration', async () => {
+    const { host, mats } = createMockDirectorHost(presetsMod.RIG_TEMPLATES.signal_tower);
+    const director = new directorMod.ConcertOpticsDirector(host);
+
+    // Author user optics before entering Detroit.
+    const userAuthored = opticsMod.normalizeConcertOptics({
+      scenery: 'theatre-drapes',
+      gobo: { slot: 3, focus: 0.4 },
+      heightHaze: true,
+      venueGrounding: { enabled: false, trimSheets: false },
+      mirrorBall: { enabled: false, rpm: 1.5 },
+      balladPhones: false,
+      pixelFx: { effect: 'wave', direction: 'reverse', speedHz: 0.9, width: 0.4, colorMode: 'fixture', target: 'all' },
+      confetti: { enabled: false },
+    });
+    director.applyAuthoredFromShowState(userAuthored);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(director.getDiagnostics().gobos.slot, 3);
+    assert.equal(director.getActivePixelFx().effect, 'wave');
+    assert.equal(director.isConfettiEnabled(), false);
+
+    // Cycle Acts 1..6: confetti explicitly stays OFF, pixelFx & arm lift curves switch cleanly.
+    const scratch = { lift: 0, wave: 0 };
+    const dropLifts = {};
+    for (let i = 1; i <= 6; i++) {
+      const actId = `detroit-act-${i}`;
+      const summary = await director.setDetroitActOpticalScenery(actId);
+      assert.ok(summary, `${actId} summary returned`);
+      assert.equal(summary.confetti, false, `${actId} confetti OFF`);
+      assert.equal(director.isConfettiEnabled(), false);
+      assert.equal(summary.pixelFx.effect, directorMod.DETROIT_ACT_PROGRAMS[actId].pixelFx.effect);
+      assert.equal(director.getDiagnostics().detroitArmLiftCurveId, directorMod.DETROIT_ACT_PROGRAMS[actId].armLiftCurve.id);
+      assert.equal(director.evaluateDetroitArmMotion(true, 0.75, 0.70, true, 'drop', scratch), true);
+      dropLifts[actId] = scratch.lift;
+    }
+
+    // Enter Act 7 Encore: confetti enables explicitly + arm curve reaches peak.
+    const act7Summary = await director.setDetroitActOpticalScenery('detroit-act-7');
+    assert.equal(act7Summary.confetti, true);
+    assert.equal(act7Summary.pixelFx.effect, 'rainbow');
+    assert.equal(act7Summary.armLiftCurveId, 'encore-climax');
+    assert.equal(director.isConfettiEnabled(), true);
+    assert.equal(director.evaluateDetroitArmMotion(true, 0.75, 0.70, true, 'finale', scratch), true);
+    assert.ok(scratch.lift > dropLifts['detroit-act-6'], `Act 7 finale lift (${scratch.lift}) > Act 6 ballad lift (${dropLifts['detroit-act-6']})`);
+
+    // Allow lazy ConfettiSystem to load, then test explicit section transitions + deterministic seeks + blackout.
+    await director.preloadConfettiSystem();
+    await new Promise((r) => setTimeout(r, 20));
+    const stepFrame = (timeSec, blackout = false) => {
+      director.updateEnvironmentAndEmitters({
+        dt: 1 / 60,
+        timeSec,
+        effHaze: 0.4,
+        previewMaster: 1,
+        blackout,
+        beams: [],
+        stagePower: 1,
+      });
+    };
+
+    // Act 7 intro -> confetti explicitly suppressed.
+    director.updateDetroitSectionDynamics('intro', 2.0);
+    stepFrame(10, false);
+    assert.equal(director.isConfettiEnabled(), false);
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0);
+
+    // Act 7 drop ("The Trail") at 2.4s -> confetti active at deterministic age 2.4s.
+    director.updateDetroitSectionDynamics('drop', 2.4);
+    await new Promise((r) => setTimeout(r, 20));
+    stepFrame(12, false);
+    assert.equal(director.isConfettiEnabled(), true);
+    assert.ok(director.getDiagnostics().confetti.activeInstances > 0, 'Confetti active on Act 7 drop');
+    assert.ok(Math.abs(director.getDiagnostics().confetti.ageSeconds - 2.4) < 1e-4, 'Deterministic section burst age');
+
+    // Blackout dominates confetti immediately, and releasing blackout recovers cleanly.
+    stepFrame(12.1, true);
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0, 'Blackout suppresses confetti');
+    stepFrame(12.2, false);
+    assert.ok(director.getDiagnostics().confetti.activeInstances > 0, 'Confetti recovers after blackout');
+
+    // Act 7 breakdown ("Dub Laser Solo") -> confetti explicitly suppressed.
+    director.updateDetroitSectionDynamics('breakdown', 1.0);
+    stepFrame(13, false);
+    assert.equal(director.isConfettiEnabled(), false);
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0);
+
+    // Act 7 Grand Encore finale at 1.2s -> confetti re-enables deterministically; Curtain Call outro suppresses again.
+    director.updateDetroitSectionDynamics('finale', 1.2);
+    stepFrame(14, false);
+    assert.equal(director.isConfettiEnabled(), true);
+    assert.ok(director.getDiagnostics().confetti.activeInstances > 0);
+    assert.ok(Math.abs(director.getDiagnostics().confetti.ageSeconds - 1.2) < 1e-4);
+
+    director.updateDetroitSectionDynamics('outro', 0.5);
+    stepFrame(15, false);
+    assert.equal(director.isConfettiEnabled(), false);
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0);
+
+    // Backward seek directly back into finale re-enables at exact deterministic age.
+    director.updateDetroitSectionDynamics('finale', 3.5);
+    stepFrame(16, false);
+    assert.equal(director.isConfettiEnabled(), true);
+    assert.ok(Math.abs(director.getDiagnostics().confetti.ageSeconds - 3.5) < 1e-4);
+
+    // Jump Act 7 -> Act 6 explicitly suppresses confetti.
+    await director.setDetroitActOpticalScenery('detroit-act-6');
+    stepFrame(17, false);
+    assert.equal(director.isConfettiEnabled(), false);
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0);
+
+    // Exiting Detroit via null cleanly restores exact user-authored ShowState.concertOptics and clears arm curve.
+    const exitSummary = await director.setDetroitActOpticalScenery(null);
+    assert.equal(director.isDetroitActActive(), false);
+    assert.equal(exitSummary.goboSlot, 3);
+    assert.equal(exitSummary.pixelFx.effect, 'wave');
+    assert.equal(exitSummary.pixelFx.direction, 'reverse');
+    assert.equal(exitSummary.confetti, false);
+    assert.equal(exitSummary.armLiftCurveId, null);
+    assert.equal(director.getDiagnostics().gobos.slot, 3);
+    assert.equal(director.getActivePixelFx().effect, 'wave');
+    assert.equal(director.isConfettiEnabled(), false);
+    assert.equal(director.evaluateDetroitArmMotion(true, 0.8, 0.8, true, 'drop', scratch), false);
+
+    director.dispose();
+    for (const m of Object.values(mats)) m.dispose();
   });
 });

@@ -865,6 +865,7 @@ export class StageEngine {
   private lastBuiltCrowdPresentation: CrowdPresentation = 'library';
   private crowdPresentationGen = 0;
   private concertArmLiftOverride: number | null = null;
+  private readonly detroitArmMotionScratch = { lift: 0, wave: 0 };
   /** Interior of a small room (theatre, club); null for arena/warehouse/festival framing. */
   private room: VenueRoom | null = null;
   private crowdTransform = new THREE.Object3D();
@@ -1887,6 +1888,9 @@ export class StageEngine {
    * Passing `null`/`undefined` cleanly resets all session optics back to baseline (zero schema change).
    */
   public setDetroitActOpticalScenery(actId: string | null | undefined) {
+    if (actId) {
+      void this.preloadBeamProfileResolver();
+    }
     return this.opticsDirector.setDetroitActOpticalScenery(actId);
   }
 
@@ -5562,12 +5566,29 @@ export class StageEngine {
     );
     this.syncCrowdDanceStrength();
     const frozenOrReduced = this.crowdPoseFrozenForTest || this.prefersReducedMotion || this.renderSettings.reducedEffects;
-    const armLift = frozenOrReduced
-      ? 0
-      : this.concertArmLiftOverride !== null
-        ? this.concertArmLiftOverride
-        : Math.max(0, Math.min(1, audio.playing ? audio.energy * 0.72 + audio.bass * 0.28 : 0.12));
-    const armWave = frozenOrReduced ? 0 : (audio.playing ? Math.min(1, 0.35 + audio.energy * 0.65) : 0.25);
+    let armLift = 0;
+    let armWave = 0;
+    if (!frozenOrReduced) {
+      if (this.concertArmLiftOverride !== null) {
+        armLift = this.concertArmLiftOverride;
+        armWave = audio.playing ? Math.min(1, 0.35 + audio.energy * 0.65) : 0.25;
+      } else if (
+        this.opticsDirector.evaluateDetroitArmMotion(
+          audio.playing,
+          audio.energy,
+          audio.bass,
+          audio.drop,
+          audio.demo?.sectionId,
+          this.detroitArmMotionScratch,
+        )
+      ) {
+        armLift = this.detroitArmMotionScratch.lift;
+        armWave = this.detroitArmMotionScratch.wave;
+      } else {
+        armLift = Math.max(0, Math.min(1, audio.playing ? audio.energy * 0.72 + audio.bass * 0.28 : 0.12));
+        armWave = audio.playing ? Math.min(1, 0.35 + audio.energy * 0.65) : 0.25;
+      }
+    }
     this.crowdDance.setConcertArmMotion(armLift, armWave);
   }
 
@@ -9214,6 +9235,13 @@ export class StageEngine {
     cf.stageWidth = this.currentRig?.stageWidth ?? 22;
     cf.stageDepth = this.currentRig?.stageDepth ?? 11;
     cf.ledZones = this.opticsDirector.getActiveLedZones(blackoutActive || darkOpening, previewMaster);
+
+    // B5: Runtime-only Detroit section choreography (explicit Act 7 drop/finale confetti enable/disable).
+    if (audio.demo) {
+      const bpm = audio.musicClock?.bpm && audio.musicClock.bpm > 0 ? audio.musicClock.bpm : 125;
+      const sectionElapsedSec = audio.demo.sectionProgress * audio.demo.sectionBars * (240 / bpm);
+      this.opticsDirector.updateDetroitSectionDynamics(audio.demo.sectionId, sectionElapsedSec);
+    }
 
     // Sprint 5 height haze, ballad phones, confetti & beam-driven mirror ball updates (strictly blackout & main-app-VR gated).
     this.opticsDirector.updateEnvironmentAndEmitters({

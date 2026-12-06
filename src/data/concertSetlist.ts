@@ -294,6 +294,30 @@ function nativeWallsStage(walls: NativeStage['walls']): NativeStage {
   return { format: 'stageforge-native-stage', version: 1, walls, screenEvents: [] };
 }
 
+/**
+ * Tag cloned Detroit concert fixture groups with verified touring catalog IDs so all 7 acts
+ * showcase real beam profiles (Sharpy needles, MegaPointe hybrids, Aura XIP rings, Spiider hex,
+ * JDC1 plates) and per-cell pixel FX at 0 extra draws and 0 DMX channel drift, without ever
+ * mutating stock `RIG_TEMPLATES`.
+ */
+function tagDetroitRigProfiles(
+  rig: RigConfig,
+  overrides: Readonly<Record<string, string>>,
+): void {
+  for (const pod of rig.trussPods) {
+    for (const fx of pod.fixtures) {
+      if (!fx.catalogId && overrides[fx.type]) {
+        fx.catalogId = overrides[fx.type];
+      }
+    }
+  }
+  for (const fx of rig.floorFx) {
+    if (!fx.catalogId && overrides[fx.type]) {
+      fx.catalogId = overrides[fx.type];
+    }
+  }
+}
+
 export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle {
   const template = RIG_TEMPLATES[act.rigKey];
   if (!template) {
@@ -306,6 +330,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
   switch (act.id) {
     case 'detroit-act-1':
       rig.name = 'Grand Fox Theatre Rig';
+      tagDetroitRigProfiles(rig, { beam: 'robe-megapointe', wash: 'martin-mac-aura-xip' });
       rig.platforms = [
         { id: 'fox-main', name: 'Fox Main Stage Deck', x: 0, z: 0, width: 12, depth: 9, height: 1.0 },
         { id: 'fox-terrace', name: 'Orchestra Choir Terrace', x: 0, z: -3.2, width: 10.8, depth: 2.4, height: 1.55 },
@@ -320,6 +345,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
 
     case 'detroit-act-2':
       rig.name = 'Russell Industrial Warehouse Rig';
+      tagDetroitRigProfiles(rig, { beam: 'claypaky-sharpy', strobe: 'glp-jdc1' });
       rig.platforms = [
         { id: 'russell-main', name: 'Concrete Loading Deck', x: 0, z: 0, width: 16, depth: 9, height: 1.2 },
         { id: 'russell-gantry', name: 'Steel Upstage Boiler Riser', x: 0, z: -3.0, width: 11.4, depth: 2.6, height: 1.85 },
@@ -340,6 +366,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
 
     case 'detroit-act-3':
       rig.name = "St. Andrew's Club Stage Rig";
+      tagDetroitRigProfiles(rig, { beam: 'claypaky-sharpy', wash: 'robe-spiider', strobe: 'glp-jdc1' });
       rig.props = [
         { id: 'standrews-riser', kind: 'riser', x: 0, z: -1.7, scale: 0.72, rotation: 0, color: '#ff2e88' },
       ];
@@ -347,6 +374,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
 
     case 'detroit-act-5':
       rig.name = 'Hart Plaza Waterfront Festival Rig';
+      tagDetroitRigProfiles(rig, { beam: 'claypaky-sharpy', floor_beam: 'robe-megapointe', strobe: 'glp-jdc1' });
       rig.platforms = [
         { id: 'hart-main', name: 'Riverfront Amphitheater Deck', x: 0, z: -0.4, width: 28, depth: 12.2, height: 2.2 },
         { id: 'hart-fountain', name: 'Plaza Center Monolith Terrace', x: 0, z: -4.4, width: 14, depth: 3.6, height: 3.2 },
@@ -373,6 +401,12 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
 
     case 'detroit-act-6':
       rig.name = 'Detroit Ballpark Outfield Stage Rig';
+      tagDetroitRigProfiles(rig, {
+        beam: 'claypaky-sharpy',
+        floor_beam: 'robe-megapointe',
+        wash: 'martin-mac-aura-xip',
+        strobe: 'glp-jdc1',
+      });
       rig.platforms = [
         { id: 'ballpark-main', name: 'Outfield Main Turf Deck', x: 0, z: -0.4, width: 22, depth: 10.2, height: 1.8 },
         { id: 'ballpark-scoreboard', name: 'Center-Field Scoreboard Terrace', x: 0, z: -3.9, width: 17, depth: 2.8, height: 2.6 },

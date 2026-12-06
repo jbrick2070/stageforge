@@ -510,17 +510,20 @@ describe('B2 Commit 4: local-design v7 recovery & ConcertOpticsDirector Detroit 
     assert.equal(director.getActivePixelFx().effect, 'wave');
     assert.equal(director.isConfettiEnabled(), true);
 
-    // Entering Detroit marks runtime act active without overwriting authored state; authored pixelFx & confetti still apply live!
+    // Entering Detroit marks runtime act active without overwriting authored state; B5 Detroit acts own
+    // pixelFx & confetti at runtime while preserving authored edits for restoration on release/exit.
     await director.setDetroitActOpticalScenery('detroit-act-1');
     assert.equal(director.isDetroitActActive(), true);
+    assert.equal(director.getActivePixelFx().effect, 'sparkle', 'Detroit Act 1 owns runtime pixelFx');
+    assert.equal(director.isConfettiEnabled(), false, 'Detroit Act 1 explicitly disables confetti');
     const updatedDuringDetroit = opticsMod.normalizeConcertOptics({
       ...authored,
       pixelFx: { ...authored.pixelFx, effect: 'chase', speedHz: 1.4 },
       confetti: { enabled: false },
     });
     director.applyAuthoredFromShowState(updatedDuringDetroit);
-    assert.equal(director.getActivePixelFx().effect, 'chase', 'Authored pixelFx edits must take effect during Detroit act');
-    assert.equal(director.isConfettiEnabled(), false, 'Authored confetti edits must take effect during Detroit act');
+    assert.equal(director.getActivePixelFx().effect, 'sparkle', 'Authored updates do not clobber active Detroit runtime act');
+    assert.equal(director.isConfettiEnabled(), false);
 
     // Releasing Detroit override when authored optics is UNCHANGED must still reconcile subsystems back to authored!
     await director.setDetroitActOpticalScenery('detroit-act-1');
@@ -538,6 +541,8 @@ describe('B2 Commit 4: local-design v7 recovery & ConcertOpticsDirector Detroit 
     assert.equal(director.isMirrorBallEnabled(), false, 'Unchanged authored optics must restore mirrorBall after releasing Detroit override');
     assert.equal(director.getDiagnostics().venueGrounding.enabled, false, 'Unchanged authored optics must restore venueGrounding after releasing Detroit override');
     assert.equal(director.getDiagnostics().balladPhones.enabled, false, 'Unchanged authored optics must restore balladPhones after releasing Detroit override');
+    assert.equal(director.getActivePixelFx().effect, 'chase', 'Releasing Detroit override restores authored pixelFx');
+    assert.equal(director.isConfettiEnabled(), false, 'Releasing Detroit override restores authored confetti');
 
     // Direct standalone releaseDetroitOpticsOverride() (default reapplyAuthored=true) also restores authored state.
     await director.setDetroitActOpticalScenery('detroit-act-1');
