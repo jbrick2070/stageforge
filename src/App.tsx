@@ -858,7 +858,13 @@ export const App: React.FC = () => {
   const gdtfBundle = activeBundleAssets.current;
   const gdtfBindings = useMemo(() => gdtfPlayback.reconcile(fixtureSpecs, gdtfBundle), [gdtfPlayback, fixtureSpecs, gdtfBundle]);
   const cancelCuePreviewRef = useRef<(record?: boolean) => void>(() => {});
-  const [showState, setShowStateRaw] = useState<ShowState>(() => presetLook(rig));
+  const [showState, setShowStateRaw] = useState<ShowState>(() => {
+    const base = presetLook(rig);
+    const savedOptics = initialDesign?.look?.concertOptics;
+    return savedOptics && !isDefaultConcertOptics(savedOptics)
+      ? { ...base, concertOptics: cloneConcertOptics(savedOptics) }
+      : base;
+  });
   const showStateRef = useRef(showState);
   showStateRef.current = showState;
   const operatorBlackoutRef = useRef(false);
@@ -3147,6 +3153,7 @@ export const App: React.FC = () => {
       activeCueId: () => activeCueIdRef.current,
       camera: () => activeCameraRef.current,
       audioMap: () => structuredClone(showStateRef.current.audioMap),
+      concertOptics: () => structuredClone(showStateRef.current.concertOptics),
       laserProjectorSettings: () => structuredClone(showStateRef.current.laser.projectors),
       showStateSummary: () => ({
         blackout: showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current),
@@ -3201,6 +3208,7 @@ export const App: React.FC = () => {
       setMirrorBallEnabled: (enabled: boolean, opts?: { rpm?: number; aerialSparkleFan?: boolean; staticProbe?: boolean }) =>
         engine.setMirrorBallEnabled(enabled, opts),
       preloadVerifiedFixtureCatalog: () => engine.preloadVerifiedFixtureCatalog(),
+      preloadPixelFxSystems: () => engine.preloadPixelFxSystems(),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
       redrawAndCapture: (options?: Parameters<StageEngine['redrawAndCapture']>[0]) => engine.redrawAndCapture(options),
@@ -4548,7 +4556,7 @@ export const App: React.FC = () => {
     });
     updateHistoryControls();
     aiBridgeRef.current?.notifyDocumentChanged();
-    if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
+    if (localDesignMode.current !== 'document') queueDesign(rigRef.current);
   };
   const installMvrReport = (report: MvrReportRecord | null) => {
     lastMvrReportRef.current = report;
@@ -5159,7 +5167,10 @@ export const App: React.FC = () => {
     const design = stored.status === 'ready' ? stored.record.current : undefined;
     localDesignMode.current = design ? 'attached' : 'preset';
     const nextRig = design?.rig ?? structuredClone(RIG_TEMPLATES.signal_tower);
-    const freshLook = presetLook(nextRig);
+    const baseFresh = presetLook(nextRig);
+    const freshLook = design?.look?.concertOptics && !isDefaultConcertOptics(design.look.concertOptics)
+      ? { ...baseFresh, concertOptics: cloneConcertOptics(design.look.concertOptics) }
+      : baseFresh;
     setStageDirect(design ? design.stage : structuredClone(SIGNAL_TOWER_STAGE));
     setCrowdDirect(design?.crowd);
     installInterchange(undefined, undefined);

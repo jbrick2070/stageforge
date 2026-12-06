@@ -4,21 +4,20 @@ import type { DetailedHumanDisplay } from '../engine/detailedHumans';
 import type { AaMode, BloomMode, CrowdDanceMode, CrowdWaveRate, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import type { UiDensity } from '../data/uiDensity';
-import type { OpticalSceneryPresetId } from '../engine/opticalScenerySystem';
+import type {
+  LegacyOpticalSceneryPresetId,
+  PixelFxColorMode,
+  PixelFxDirection,
+  PixelFxEffect,
+  PixelFxTarget,
+} from '../data/concertOptics';
+import type { ConcertOpticsUiPatch, ConcertOpticsUiState } from '../input/useConcertOptics';
 
-export interface ConcertOpticsControlState {
-  goboSlot: number;
-  scenery: OpticalSceneryPresetId;
-  mirrorBall: boolean;
-  heightHaze: boolean;
-  venueGrounding: boolean;
-  balladPhones: boolean;
-  glare: boolean;
-}
+export type ConcertOpticsControlState = ConcertOpticsUiState;
 
 export interface ConcertOpticsControlProps {
   state: ConcertOpticsControlState;
-  onChange: (patch: Partial<ConcertOpticsControlState>) => void;
+  onChange: (patch: ConcertOpticsUiPatch) => void;
 }
 
 const GOBO_UI_OPTIONS: ReadonlyArray<readonly [number, string]> = [
@@ -40,7 +39,7 @@ const GOBO_UI_OPTIONS: ReadonlyArray<readonly [number, string]> = [
   [15, '15 · Heavy frost'],
 ];
 
-const SCENERY_UI_OPTIONS: ReadonlyArray<readonly [OpticalSceneryPresetId, string]> = [
+const SCENERY_UI_OPTIONS: ReadonlyArray<readonly [LegacyOpticalSceneryPresetId, string]> = [
   ['none', 'None (standard rig)'],
   ['fox-theatre', 'Grand Fox (velvet + scrim)'],
   ['russell-warehouse', 'Russell Warehouse (Vanish V8S mesh)'],
@@ -481,7 +480,7 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                 className="rounded border border-cyan-400/20 bg-black/40 px-2 py-1.5"
               >
                 <summary className="cursor-pointer select-none font-mono-tech text-[11px] font-semibold text-cyan-200">
-                  Concert optics &amp; scenery <span className="font-normal text-zinc-400">(session)</span>
+                  Concert optics &amp; pixel FX <span className="font-normal text-zinc-400">(show v22)</span>
                 </summary>
                 <div className="mt-2 space-y-2">
                   <label className="flex items-center justify-between gap-2 min-h-[34px]">
@@ -504,7 +503,7 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                       aria-label="Optical scenery preset"
                       data-testid="optics-scenery-select"
                       value={concertOptics.state.scenery}
-                      onChange={(e) => concertOptics.onChange({ scenery: e.target.value as OpticalSceneryPresetId })}
+                      onChange={(e) => concertOptics.onChange({ scenery: e.target.value as LegacyOpticalSceneryPresetId })}
                       className="rounded border border-white/15 bg-black/70 px-1.5 py-1 text-[11px] text-zinc-100"
                     >
                       {SCENERY_UI_OPTIONS.map(([id, label]) => (
@@ -545,12 +544,126 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                   <label className="flex items-center gap-2 min-h-[36px] cursor-pointer text-zinc-200">
                     <input
                       type="checkbox"
+                      data-testid="optics-confetti-checkbox"
+                      checked={concertOptics.state.confetti}
+                      onChange={(e) => concertOptics.onChange({ confetti: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>Confetti burst</span>
+                  </label>
+                  <div className="border-t border-white/10 pt-2 space-y-1.5">
+                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-cyan-300/90">
+                      Multi-cell Pixel FX (flash-governed ≤ 3 Hz)
+                    </div>
+                    <label className="flex items-center justify-between gap-2 min-h-[32px]">
+                      <span className="text-zinc-300 font-mono-tech">Effect</span>
+                      <select
+                        aria-label="Pixel FX effect"
+                        data-testid="optics-pixelfx-effect-select"
+                        value={concertOptics.state.pixelFx.effect}
+                        onChange={(e) => concertOptics.onChange({ pixelFx: { effect: e.target.value as PixelFxEffect } })}
+                        className="rounded border border-white/15 bg-black/70 px-1.5 py-1 text-[11px] text-zinc-100"
+                      >
+                        <option value="off">Off (uniform)</option>
+                        <option value="chase">Chase</option>
+                        <option value="wave">Wave</option>
+                        <option value="center-out">Center-out</option>
+                        <option value="rainbow">Rainbow</option>
+                        <option value="sparkle">Sparkle</option>
+                        <option value="audio-meter">Audio meter</option>
+                      </select>
+                    </label>
+                    {concertOptics.state.pixelFx.effect !== 'off' && (
+                      <>
+                        <label className="flex items-center justify-between gap-2 min-h-[32px]">
+                          <span className="text-zinc-300 font-mono-tech">Direction</span>
+                          <select
+                            aria-label="Pixel FX direction"
+                            data-testid="optics-pixelfx-direction-select"
+                            value={concertOptics.state.pixelFx.direction}
+                            onChange={(e) => concertOptics.onChange({ pixelFx: { direction: e.target.value as PixelFxDirection } })}
+                            className="rounded border border-white/15 bg-black/70 px-1.5 py-1 text-[11px] text-zinc-100"
+                          >
+                            <option value="forward">Forward</option>
+                            <option value="reverse">Reverse</option>
+                            <option value="bounce">Bounce</option>
+                            <option value="radial">Radial</option>
+                          </select>
+                        </label>
+                        <label className="flex items-center justify-between gap-2 min-h-[32px]">
+                          <span className="text-zinc-300 font-mono-tech">Color</span>
+                          <select
+                            aria-label="Pixel FX color mode"
+                            data-testid="optics-pixelfx-color-select"
+                            value={concertOptics.state.pixelFx.colorMode}
+                            onChange={(e) => concertOptics.onChange({ pixelFx: { colorMode: e.target.value as PixelFxColorMode } })}
+                            className="rounded border border-white/15 bg-black/70 px-1.5 py-1 text-[11px] text-zinc-100"
+                          >
+                            <option value="fixture">Fixture</option>
+                            <option value="accent">Accent blend</option>
+                            <option value="rainbow">Rainbow</option>
+                          </select>
+                        </label>
+                        <label className="flex items-center justify-between gap-2 min-h-[32px]">
+                          <span className="text-zinc-300 font-mono-tech">Target</span>
+                          <select
+                            aria-label="Pixel FX target fixtures"
+                            data-testid="optics-pixelfx-target-select"
+                            value={concertOptics.state.pixelFx.target}
+                            onChange={(e) => concertOptics.onChange({ pixelFx: { target: e.target.value as PixelFxTarget } })}
+                            className="rounded border border-white/15 bg-black/70 px-1.5 py-1 text-[11px] text-zinc-100"
+                          >
+                            <option value="all">All pixel fixtures</option>
+                            <option value="pixel-bars">Pixel bars (X4 / PXL)</option>
+                            <option value="auras">Auras (MAC Aura XIP)</option>
+                            <option value="hex">Hex (Spiider / Rogue)</option>
+                            <option value="jdc">JDC1 strobes</option>
+                          </select>
+                        </label>
+                        <label className="flex items-center justify-between gap-2 min-h-[30px]">
+                          <span className="text-zinc-300 font-mono-tech">
+                            Speed ({concertOptics.state.pixelFx.speedHz.toFixed(2)} Hz)
+                          </span>
+                          <input
+                            type="range"
+                            aria-label="Pixel FX speed in hertz"
+                            data-testid="optics-pixelfx-speed-input"
+                            min={0.05}
+                            max={3.0}
+                            step={0.05}
+                            value={concertOptics.state.pixelFx.speedHz}
+                            onChange={(e) => concertOptics.onChange({ pixelFx: { speedHz: Number(e.target.value) } })}
+                            className="w-28 accent-cyan-400"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 min-h-[30px]">
+                          <span className="text-zinc-300 font-mono-tech">
+                            Width ({Math.round(concertOptics.state.pixelFx.width * 100)}%)
+                          </span>
+                          <input
+                            type="range"
+                            aria-label="Pixel FX pulse width"
+                            data-testid="optics-pixelfx-width-input"
+                            min={0.05}
+                            max={1.0}
+                            step={0.05}
+                            value={concertOptics.state.pixelFx.width}
+                            onChange={(e) => concertOptics.onChange({ pixelFx: { width: Number(e.target.value) } })}
+                            className="w-28 accent-cyan-400"
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                  <label className="flex items-center gap-2 min-h-[36px] cursor-pointer text-zinc-200 border-t border-white/10 pt-1.5">
+                    <input
+                      type="checkbox"
                       data-testid="optics-glare-checkbox"
                       checked={concertOptics.state.glare}
                       onChange={(e) => concertOptics.onChange({ glare: e.target.checked })}
                       className="h-4 w-4 accent-cyan-400"
                     />
-                    <span>Lens glare coronas</span>
+                    <span>Lens glare coronas <span className="text-zinc-400">(session)</span></span>
                   </label>
                 </div>
               </details>

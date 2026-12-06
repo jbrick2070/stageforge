@@ -1793,3 +1793,42 @@ test('File menu opens and saves Show v20 organization without local view setting
   });
   expectNoProblems();
 });
+
+test('File menu opens and saves Show v22 concertOptics without session glare and keeps DMX off', async () => {
+  const show = structuredClone(fixture);
+  show.version = 22;
+  show.$schema = showSchemaUrl(22);
+  show.rig.name = 'Desktop optics v22 rehearsal';
+  const concertOptics = {
+    scenery: 'warehouse-scrim',
+    gobo: { slot: 4, focus: 0.6 },
+    heightHaze: true,
+    venueGrounding: { enabled: true, trimSheets: true },
+    mirrorBall: { enabled: true, rpm: 2.0 },
+    balladPhones: true,
+    pixelFx: {
+      effect: 'chase',
+      direction: 'bounce',
+      speedHz: 1.25,
+      width: 0.35,
+      colorMode: 'rainbow',
+      target: 'all',
+    },
+    confetti: { enabled: true },
+  };
+  show.look.concertOptics = concertOptics;
+  const sourcePath = path.join(tmp, 'optics-v22.stageforge.show.json');
+  const savedPath = path.join(tmp, 'saved-optics-v22.stageforge.show.json');
+  await writeFile(sourcePath, JSON.stringify(show));
+  await openThroughMenu(sourcePath);
+  await expect(page.getByText('Opened Desktop optics v22 rehearsal', { exact: false }).first()).toBeVisible();
+  await saveThroughMenu('Save show as', savedPath);
+  const saved = JSON.parse(await readFile(savedPath, 'utf8'));
+  expect(saved.version).toBe(22);
+  expect(saved.look.concertOptics).toEqual(concertOptics);
+  expect('glare' in saved.look.concertOptics).toBe(false);
+  expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
+    enabled: false, state: 'idle',
+  });
+  expectNoProblems();
+});
