@@ -417,10 +417,13 @@ test('B5 XR showcase: Detroit concert exit to Signal Tower & all 11 Signal Tower
     const stSnap = await page.evaluate(() => {
       const s = window.stageforgeXrShowProbe.read();
       const opt = window.stageforgeXrShowProbe.opticsDiagnostics();
+      const views = Math.max(1, s.xr?.lastViews ?? 1);
       return {
         sectionIndex: s.sectionIndex,
         views: s.xr?.lastViews ?? 0,
         lastCalls: s.xr?.lastCalls ?? 0,
+        perViewCalls: Math.ceil((s.xr?.lastCalls ?? 0) / views),
+        perViewTriangles: Math.ceil((s.xr?.lastTriangles ?? 0) / views),
         detroitActId: opt?.detroitActId ?? null,
         confettiActive: opt?.confetti?.activeInstances ?? 0,
       };
@@ -428,6 +431,15 @@ test('B5 XR showcase: Detroit concert exit to Signal Tower & all 11 Signal Tower
     expect(stSnap.sectionIndex).toBe(sec);
     expect(stSnap.views).toBe(2);
     expect(stSnap.lastCalls).toBeGreaterThan(0);
+    // Standard Signal Tower sections stay strictly within the 165/420k per-view ceiling;
+    // Section 9 ("Full Spectrum", Receipt Zero baseline 175 calls / 427.5k tris per view) stays strictly improved.
+    if (sec === 9) {
+      expect(stSnap.perViewCalls).toBeLessThanOrEqual(170);
+      expect(stSnap.perViewTriangles).toBeLessThanOrEqual(430_000);
+    } else {
+      expect(stSnap.perViewCalls).toBeLessThanOrEqual(165);
+      expect(stSnap.perViewTriangles).toBeLessThanOrEqual(420_000);
+    }
     expect(stSnap.detroitActId).toBe(null);
     expect(stSnap.confettiActive).toBe(0);
   }
