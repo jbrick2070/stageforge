@@ -7,6 +7,7 @@ let nav;
 
 test.before(async () => {
   server = await createServer({
+    configFile: false,
     root: process.cwd(),
     server: { middlewareMode: true, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true },

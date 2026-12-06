@@ -18,6 +18,7 @@ let directorMod;
 
 before(async () => {
   vite = await createServer({
+    configFile: false,
     root: process.cwd(),
     server: { middlewareMode: true, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true },
