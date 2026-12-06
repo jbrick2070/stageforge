@@ -104,6 +104,9 @@ import { matchesSelectionFilter, type SelectionFilterCategory } from './data/sel
 import { createModelGlbBundleAsset } from './data/stageModels';
 import { useShowTimeline, type TakeSnapshot } from './input/useShowTimeline';
 import type { PlaybackTarget } from './input/showTransport';
+import type { TransportFrame } from './data/showClock';
+import { trimShowTake } from './data/takeEdit';
+import { defaultTakeRecoveryStore, type TakeRecoveryEnvelope } from './data/takeRecovery';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
 import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
@@ -1445,7 +1448,18 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!dmxDrawerOpen || cinemaMode) setDmxPane('dmx');
   }, [dmxDrawerOpen, cinemaMode]);
-  const [toast, setToast] = useState<{ message: string } | null>(null);
+  const [toast, setToast] = useState<{ message: string; action?: { label: string; onClick: () => void }; durationMs?: number } | null>(null);
+  const [recoverableTake, setRecoverableTake] = useState<TakeRecoveryEnvelope | null>(null);
+  const recoveryTimerRef = useRef<number | undefined>(undefined);
+  const recoveryEpochRef = useRef(0);
+  const draftSaveInFlightRef = useRef(false);
+  const historyEditRevisionRef = useRef(0);
+  const replacedPriorTakeRef = useRef(false);
+  const markHistoryMutated = useCallback((dismissRecovery: boolean) => {
+    historyEditRevisionRef.current += 1;
+    setToast(prev => (prev?.action ? null : prev));
+    if (dismissRecovery) setRecoverableTake(null);
+  }, []);
 
   const dmxOpenRef = useRef(false);
   dmxOpenRef.current = dmxDrawerOpen;
@@ -1487,8 +1501,8 @@ export const App: React.FC = () => {
     return showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current);
   }, [publishDmxMonitor]);
 
-  const showToast = useCallback((message: string) => {
-    setToast({ message });
+  const showToast = useCallback((message: string, action?: { label: string; onClick: () => void }, durationMs?: number) => {
+    setToast({ message, ...(action ? { action } : {}), ...(durationMs !== undefined ? { durationMs } : {}) });
   }, []);
 
   const preflightRef = useRef<(() => ReturnType<typeof evaluatePreflight>) | null>(null);
@@ -2377,7 +2391,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 2200);
+    const id = window.setTimeout(() => setToast(null), toast.durationMs ?? (toast.action ? 6000 : 2200));
     return () => window.clearTimeout(id);
   }, [toast]);
 
@@ -4572,9 +4586,10 @@ export const App: React.FC = () => {
       mode?: 'edit' | 'switch' | 'restore'; wallMedia?: WallMediaSlot; replaceLook?: boolean; gesture?: symbol;
       resetShowcaseLook?: boolean; takeOnly?: boolean;
     } = {},
-  ) => {
-    if (!capabilitiesRef.current.edit) return;
+  ): boolean => {
+    if (!capabilitiesRef.current.edit) return false;
     const previousBundle = mode === 'edit' ? activeBundleAssets.current?.retain() : undefined;
+    let recorded = false;
     try {
       const before = mode === 'edit' ? readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook) : undefined;
       stopLiveOutputBeforeStructuralChange(`${reason} — re-run pre-flight.`, takeOnly);
@@ -4587,8 +4602,9 @@ export const App: React.FC = () => {
         capturedAiProbe.current?.reference.release();
         capturedAiProbe.current = undefined;
       }
+      markHistoryMutated(mode === 'edit');
       if (before) {
-        documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), state => {
+        recorded = documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), state => {
           const entries = new Map<string, number>();
           const available = new Set(state.bundleAssets?.availableDigests);
           for (const asset of state.bundleAssets?.entries ?? []) {
@@ -4600,6 +4616,7 @@ export const App: React.FC = () => {
         }, gesture);
       }
       if (mode !== 'restore') updateHistoryControls();
+      return recorded;
     } finally {
       previousBundle?.release();
     }
@@ -4725,6 +4742,7 @@ export const App: React.FC = () => {
         if ('takeSnapshot' in change) {
           const lastWallMs = nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0;
           wallClock.set(0, false, Math.max(change.takeSnapshot?.timeline?.durationMs ?? 0, lastWallMs));
+          scheduleTakeRecoveryRef.current(1000);
         } else if ('stage' in change) wallClock.refresh();
         if (designChanged) {
           if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
@@ -4767,6 +4785,7 @@ export const App: React.FC = () => {
       if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
       return entries;
     });
+    markHistoryMutated(true);
     updateHistoryControls();
     aiBridgeRef.current?.notifyDocumentChanged();
     if (localDesignMode.current !== 'document') queueDesign(rigRef.current);
@@ -5477,6 +5496,7 @@ export const App: React.FC = () => {
   };
   const installShowDocument = (file: ReturnType<typeof parseShowFile>, bundledMedia: BundleAsset[] = [],
     reference?: AssetBundleReference, warnings: string[] = [],
+    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame },
   ) => {
     const nextRig = normalizeDesign(file.rig);
     const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
@@ -5491,12 +5511,18 @@ export const App: React.FC = () => {
       pruneAssets(referenced);
       for (const { kind, file: medium } of bundledMedia) registerAsset(kind, medium);
       const look = wallLook(file.look, wall);
-      timeline.replace(file.timeline, {
+      timeline.replace(file.timeline, options?.recoveryBase ?? {
         look: file.look, cueId: file.activeCueId, camera: file.controls?.camera ?? 'foh',
         volume: file.controls?.volume ?? 0.72, bump: EMPTY_BUMP,
         screen: wall, music: file.media?.music ?? NO_MUSIC,
       });
       setPlaybackTarget(file.timeline && (file.timeline.events.length > 0 || file.timeline.durationMs > 0) ? 'take' : 'source');
+      if (!options?.preserveRecovery) {
+        window.clearTimeout(recoveryTimerRef.current);
+        recoveryEpochRef.current += 1;
+        setRecoverableTake(null);
+        void defaultTakeRecoveryStore.clear();
+      }
       installStage(file.stage);
       installCrowd(file.crowd);
       installInterchange(file.interchange, reference);
@@ -5526,6 +5552,8 @@ export const App: React.FC = () => {
       showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`);
     }, { mode: 'switch' });
   };
+  const installShowDocumentRef = useRef(installShowDocument);
+  installShowDocumentRef.current = installShowDocument;
   const openBundleBytes = async (bytes: Uint8Array, request?: number) => {
     if (!capabilitiesRef.current.edit) return;
     const epoch = sessionEpochRef.current;
@@ -5850,8 +5878,178 @@ export const App: React.FC = () => {
     }
   };
   const walkInVrBusyRef = useRef(false);
-  const handleWalkInVr = useCallback(async () => {
+  const saveTakeRecoveryNow = useCallback(async (isDraft = false): Promise<void> => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    if (isDraft && draftSaveInFlightRef.current) return;
+    const epoch = recoveryEpochRef.current;
+    const take = isDraft ? timelineRef.current.snapshot() : timelineRef.current.read();
+    if (!take || (take.events.length === 0 && take.durationMs <= 0)) {
+      if (!isDraft) {
+        await defaultTakeRecoveryStore.clear().catch(() => {});
+      }
+      return;
+    }
+    const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
+    const musicRef = readMusic();
+    const screenRefVal = readScreen();
+    const showFile = makeShowFile(
+      rigRef.current,
+      cuesRef.current,
+      showStateRef.current,
+      validActiveCue,
+      { camera: activeCamera, volume },
+      take,
+      { music: musicRef, screen: screenRefVal },
+      stageWithExportedIds(nativeStage.current),
+      interchangeRef.current,
+      crowdRef.current,
+    );
+    const referenced = referencedFiles(showFile.media, showFile.cues, showFile.timeline, showFile.stage);
+    const mediaFiles: { kind: 'file' | 'image' | 'video'; file: File }[] = [];
+    for (const key of referenced) {
+      const asset = assets.current.get(key);
+      if (!asset?.file) continue;
+      const sep = key.indexOf(':');
+      const kind = key.slice(0, sep);
+      if (kind === 'file' || kind === 'image' || kind === 'video') {
+        mediaFiles.push({ kind, file: asset.file });
+      }
+    }
+    const base = isDraft ? undefined : timelineRef.current.readTakeSnapshot().base;
+    const showJson = JSON.stringify(showFile);
+    if (isDraft) draftSaveInFlightRef.current = true;
+    try {
+      if (epoch !== recoveryEpochRef.current) return;
+      if (isDraft && !timelineRef.current.isRecording()) return;
+      const res = await defaultTakeRecoveryStore.save({
+        showJson,
+        base,
+        isDraft,
+        mediaFiles,
+      });
+      if (!res.ok && res.reason === 'too-large' && !isDraft && epoch === recoveryEpochRef.current) {
+        showToast(res.message);
+      }
+    } catch {
+      // Non-fatal local storage error.
+    } finally {
+      if (isDraft) draftSaveInFlightRef.current = false;
+    }
+  }, [activeCamera, volume, showToast]);
+
+  const saveTakeRecoveryNowRef = useRef(saveTakeRecoveryNow);
+  saveTakeRecoveryNowRef.current = saveTakeRecoveryNow;
+
+  const scheduleTakeRecovery = useCallback((delayMs = 1000) => {
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryTimerRef.current = window.setTimeout(() => {
+      void saveTakeRecoveryNowRef.current(false);
+    }, delayMs);
+  }, []);
+
+  const scheduleTakeRecoveryRef = useRef(scheduleTakeRecovery);
+  scheduleTakeRecoveryRef.current = scheduleTakeRecovery;
+
+  const flushTakeRecovery = useCallback(async (timeoutMs = 1500) => {
+    window.clearTimeout(recoveryTimerRef.current);
+    const take = timelineRef.current.isRecording() ? timelineRef.current.snapshot() : timelineRef.current.read();
+    if (!take || (take.events.length === 0 && take.durationMs <= 0)) return;
+    const work = saveTakeRecoveryNowRef.current(timelineRef.current.isRecording());
+    await Promise.race([
+      work,
+      new Promise<void>(resolve => window.setTimeout(resolve, timeoutMs)),
+    ]);
+  }, []);
+
+  // Check once on mount for an unsaved recovered take (never auto-applied).
+  useEffect(() => {
+    if (!capabilities.edit || viewerMode) return;
+    let cancelled = false;
+    const startEpoch = recoveryEpochRef.current;
+    void defaultTakeRecoveryStore.readLatest().then(envelope => {
+      if (cancelled || !envelope || recoveryEpochRef.current !== startEpoch) return;
+      const currentTake = timelineRef.current.read();
+      if (currentTake && (currentTake.events.length > 0 || currentTake.durationMs > 0)) return;
+      setRecoverableTake(envelope);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [capabilities.edit, viewerMode]);
+
+  // Checkpoint active recordings at most once per second while keeping committed take in `previous`.
+  useEffect(() => {
+    if (timeline.mode !== 'recording') return;
+    const id = window.setInterval(() => {
+      void saveTakeRecoveryNowRef.current(true);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timeline.mode]);
+
+  useEffect(() => () => {
+    window.clearTimeout(recoveryTimerRef.current);
+  }, []);
+
+  const [pendingDraftPromote, setPendingDraftPromote] = useState(0);
+  const pendingDraftPromoteEpochRef = useRef(0);
+
+  useEffect(() => {
+    if (!pendingDraftPromote) return;
+    if (pendingDraftPromoteEpochRef.current !== recoveryEpochRef.current) return;
+    void saveTakeRecoveryNowRef.current(false);
+  }, [pendingDraftPromote]);
+
+  const handleRestoreRecoveredTake = useCallback(async () => {
+    const env = recoverableTake;
+    if (!env || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    const epoch = recoveryEpochRef.current;
+    try {
+      const parsed = parseShowFile(env.showJson);
+      const hydrated = await defaultTakeRecoveryStore.hydrateMediaFiles(env);
+      if (epoch !== recoveryEpochRef.current || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+      const bundled: BundleAsset[] = hydrated.files.map(item => ({ kind: item.kind, file: item.file }));
+      const warnings = hydrated.missing.length
+        ? [`Missing cached media: ${hydrated.missing.join(', ')}.`]
+        : [];
+      setRecoverableTake(null);
+      installShowDocumentRef.current(parsed, bundled, undefined, warnings, {
+        preserveRecovery: true,
+        recoveryBase: env.base,
+      });
+      if (env.isDraft) {
+        pendingDraftPromoteEpochRef.current = recoveryEpochRef.current;
+        setPendingDraftPromote(n => n + 1);
+      }
+      showToast(env.isDraft ? 'Recovered recording draft (stopped).' : 'Recovered saved take.');
+    } catch {
+      if (epoch !== recoveryEpochRef.current) return;
+      setRecoverableTake(null);
+      void defaultTakeRecoveryStore.clear();
+      showToast('Recovered take data was invalid and could not be restored.');
+    }
+  }, [recoverableTake, showToast]);
+
+  const handleDismissRecoveredTake = useCallback(() => {
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryEpochRef.current += 1;
+    setRecoverableTake(null);
+    void defaultTakeRecoveryStore.clear();
+  }, []);
+
+  const handleNavigateVrLink = useCallback((href: string) => {
+    if (timelineRef.current.isRecording()) {
+      showToast('Stop recording first.');
+      return;
+    }
+    void flushTakeRecovery(1500).finally(() => {
+      window.location.assign(href);
+    });
+  }, [flushTakeRecovery, showToast]);
+
+  const handleWalkInVr = useCallback(async (options?: { preferRecordedTake?: boolean }) => {
     if (walkInVrBusyRef.current) return;
+    if (timelineRef.current.isRecording()) {
+      showToast('Stop recording first.');
+      return;
+    }
     const liveOutputActive =
       liveDmxRef.current.hasOutputActivity()
       || clockModeRef.current !== 'master'
@@ -5864,7 +6062,8 @@ export const App: React.FC = () => {
     }
     walkInVrBusyRef.current = true;
     try {
-      if (concertActIndexRef.current !== null) {
+      await flushTakeRecovery(1500);
+      if (concertActIndexRef.current !== null && !options?.preferRecordedTake) {
         window.location.assign(
           `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
         );
@@ -5898,7 +6097,7 @@ export const App: React.FC = () => {
     } finally {
       walkInVrBusyRef.current = false;
     }
-  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast]);
+  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery]);
 
   const saveDocument = async (action: FileAction) => {
     if (!capabilitiesRef.current.save) return;
@@ -6617,9 +6816,117 @@ export const App: React.FC = () => {
   const stopTakeTransport = () => {
     const take = timelineRef.current;
     if (take.isRecording() && capabilitiesRef.current.edit) {
-      applyDocumentEdit('Take recorded', () => take.stop(), { takeOnly: true });
+      const hadPrior = replacedPriorTakeRef.current;
+      replacedPriorTakeRef.current = false;
+      window.clearTimeout(recoveryTimerRef.current);
+      recoveryEpochRef.current += 1;
+      const recorded = applyDocumentEdit('Take recorded', () => take.stop(), { takeOnly: true });
+      const expectedRev = historyEditRevisionRef.current;
       setPlaybackTarget('take');
+      setRecoverableTake(null);
+      void saveTakeRecoveryNow(false);
+      if (hadPrior) {
+        if (recorded) {
+          showToast('Take replaced', {
+            label: 'Undo',
+            onClick: () => {
+              setToast(null);
+              if (historyEditRevisionRef.current === expectedRev) {
+                stepDocumentHistory('undo');
+              }
+            },
+          }, 6000);
+        } else {
+          showToast('Take replaced (too large for Undo — save Show Bundle)', undefined, 6000);
+        }
+      }
     } else take.stop();
+  };
+  const cancelTakeRecording = () => {
+    if (!timelineRef.current.isRecording()) return;
+    replacedPriorTakeRef.current = false;
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryEpochRef.current += 1;
+    cancelDemoLoads();
+    cancelCuePreview(false);
+    timelineRef.current.cancelRecording();
+    replaying.current = false;
+    const restored = timelineRef.current.read();
+    const endMs = Math.max(restored?.durationMs ?? 0, nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0);
+    wallClock.set(timelineRef.current.playhead(), false, endMs || Infinity);
+    // Discard any 1s draft saved during the cancelled recording so reload restores the prior take (or nothing).
+    void defaultTakeRecoveryStore.discardDraft().then(() => {
+      if (restored && (restored.events.length > 0 || restored.durationMs > 0)) {
+        return saveTakeRecoveryNow(false);
+      }
+      return undefined;
+    }).catch(() => {});
+    showToast('Recording cancelled — previous take restored.');
+  };
+  const handleTrimTake = (startMs: number, endMs: number) => {
+    if (!capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    const snap = timelineRef.current.readTakeSnapshot();
+    if (!snap.timeline || (snap.timeline.events.length === 0 && snap.timeline.durationMs <= 0)) return;
+    const fallbackBase: TransportFrame = snap.base ?? {
+      look: showStateRef.current,
+      cueId: activeCueIdRef.current,
+      camera: activeCamera,
+      volume,
+      bump: EMPTY_BUMP,
+      music: readMusic(),
+      screen: readScreen(),
+    };
+    let trimmed: ReturnType<typeof trimShowTake>;
+    try {
+      trimmed = trimShowTake(snap.timeline, nativeStage.current, startMs, endMs, fallbackBase);
+      const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
+      const candidateShow = makeShowFile(
+        rigRef.current,
+        cuesRef.current,
+        showStateRef.current,
+        validActiveCue,
+        { camera: activeCamera, volume },
+        trimmed.timeline,
+        { music: readMusic(), screen: readScreen() },
+        stageWithExportedIds(trimmed.stage),
+        interchangeRef.current,
+        crowdRef.current,
+      );
+      parseShowFile(JSON.stringify(candidateShow));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not trim take.');
+      return;
+    }
+    const stageChanged = trimmed.stage !== nativeStage.current;
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryEpochRef.current += 1;
+    const recorded = applyDocumentEdit('Take trimmed', () => {
+      if (stageChanged) {
+        installStage(trimmed.stage);
+        queueDesign(rigRef.current);
+      }
+      timelineRef.current.replaceTakeSnapshot({ timeline: trimmed.timeline, base: trimmed.base });
+      showControlRef.current.syncFromShowTimeline(trimmed.timeline);
+      const nextEnd = Math.max(trimmed.timeline.durationMs, trimmed.stage?.screenEvents.at(-1)?.atMs ?? 0);
+      wallClock.set(0, false, nextEnd || Infinity);
+    }, { takeOnly: !stageChanged });
+    const expectedRev = historyEditRevisionRef.current;
+    setPlaybackTarget('take');
+    setRecoverableTake(null);
+    void saveTakeRecoveryNow(false);
+    if (recorded) {
+      showToast('Take trimmed', {
+        label: 'Undo',
+        onClick: () => {
+          setToast(null);
+          if (historyEditRevisionRef.current === expectedRev) {
+            stepDocumentHistory('undo');
+          }
+        },
+      }, 6000);
+    } else {
+      showToast('Take trimmed.');
+    }
   };
   const stopTake = () => {
     if (timeline.mode !== 'idle') cancelDemoLoads();
@@ -7439,9 +7746,50 @@ export const App: React.FC = () => {
       }}
     />
   );
-  const toastStatus = toast && (
-    <div role="status" aria-live="polite" className="stage-top-center z-[39] glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg pointer-events-none">
-      {toast.message}
+  const toastStatus = (toast || recoverableTake) && (
+    <div className="stage-top-center z-[39] flex flex-col items-center gap-1.5 pointer-events-none">
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg flex items-center gap-2 ${toast.action ? 'pointer-events-auto' : 'pointer-events-none'}`}
+        >
+          <span>{toast.message}</span>
+          {toast.action && (
+            <button
+              type="button"
+              onClick={toast.action.onClick}
+              className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/60 text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
+            >
+              {toast.action.label}
+            </button>
+          )}
+        </div>
+      )}
+      {recoverableTake && !viewerMode && timeline.mode === 'idle' && (
+        <div
+          role="region"
+          aria-label="Recovered take available"
+          data-testid="take-recovery-banner"
+          className="glass-panel px-3.5 py-1.5 rounded-full text-xs font-mono-tech text-amber-100 border-amber-400/50 shadow-lg flex items-center gap-2 pointer-events-auto"
+        >
+          <span>{recoverableTake.isDraft ? 'Recovered unsaved recording draft' : 'Recovered unsaved take'}</span>
+          <button
+            type="button"
+            onClick={() => { void handleRestoreRecoveredTake(); }}
+            className="px-2 py-0.5 rounded bg-amber-500/25 border border-amber-300/60 text-amber-100 hover:bg-amber-500/40 cursor-pointer"
+          >
+            Restore take
+          </button>
+          <button
+            type="button"
+            onClick={handleDismissRecoveredTake}
+            className="px-2 py-0.5 rounded bg-white/5 border border-white/20 text-zinc-300 hover:bg-white/15 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </div>
   );
   const frameLinkedView = () => {
@@ -7765,6 +8113,20 @@ export const App: React.FC = () => {
           onToggleAutoAdvance: () => setConcertAutoAdvance(v => !v),
           onExitConcert: exitConcertToSignalTower,
         } : undefined}
+        recordedTake={hasTake && takeDurationMs > 0 ? {
+          durationMs: takeDurationMs,
+          eventCount: timeline.timeline?.events.length ?? 0,
+          playing: timeline.mode === 'playing',
+          recording: timeline.mode === 'recording',
+          canPlay: showControl.clockMode === 'master',
+          onPlay: () => {
+            if (timeline.mode === 'playing') pauseTake();
+            else if (timeline.canResume) resumeTake();
+            else playTake();
+          },
+          onPlayInVr: () => { void handleWalkInVr({ preferRecordedTake: true }); },
+        } : undefined}
+        onNavigateVrLink={handleNavigateVrLink}
         takeTransport={{
           targeted: playbackTarget === 'take' && hasTake && takeDurationMs > 0 && showControl.clockMode === 'master' && (timeline.mode === 'playing' || timeline.canResume),
           playing: timeline.mode === 'playing',
@@ -8581,17 +8943,18 @@ export const App: React.FC = () => {
             playhead: () => timeline.playhead(),
             record: () => {
               if (!capabilitiesRef.current.edit) return;
-              if (!timeline.timeline?.events.length || window.confirm('Replace the recorded take in this session?')) {
-                cancelDemoLoads();
-                cancelCuePreview(false);
-                const stampMeta = takeMetaExplicitRef.current || showControl.clockMode === 'chase';
-                timeline.record(stampMeta ? {
-                  frameRate: showControl.settings.frameRate,
-                  timecodeOffsetMs: showControl.settings.timecodeOffsetMs,
-                } : undefined);
-                wallClock.set(0, true);
-              }
+              replacedPriorTakeRef.current = Boolean(timeline.timeline && (timeline.timeline.events.length > 0 || timeline.timeline.durationMs > 0));
+              cancelDemoLoads();
+              cancelCuePreview(false);
+              const stampMeta = takeMetaExplicitRef.current || showControl.clockMode === 'chase';
+              timeline.record(stampMeta ? {
+                frameRate: showControl.settings.frameRate,
+                timecodeOffsetMs: showControl.settings.timecodeOffsetMs,
+              } : undefined);
+              wallClock.set(0, true);
             },
+            cancel: cancelTakeRecording,
+            trim: handleTrimTake,
             play: playTake,
             resume: resumeTake,
             pause: pauseTake,

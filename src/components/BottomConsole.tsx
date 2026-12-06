@@ -123,6 +123,8 @@ interface BottomConsoleProps {
     /** Exact take position in ms (timeMs only refreshes every few frames while playing). */
     playhead?: () => number;
     record: () => void;
+    cancel?: () => void;
+    trim?: (startMs: number, endMs: number) => void;
     play: () => void;
     resume: () => void;
     pause: () => void;
@@ -467,16 +469,35 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
       </button>
     </>
   );
+  const [trimOpen, setTrimOpen] = useState(false);
+  const [trimInSec, setTrimInSec] = useState('0');
+  const [trimOutSec, setTrimOutSec] = useState('0');
+  useEffect(() => {
+    if (take.mode !== 'idle' || !take.hasTake || take.durationMs < 250) {
+      setTrimOpen(false);
+    }
+  }, [take.mode, take.hasTake, take.durationMs]);
+  const openTrim = () => {
+    setTrimInSec('0');
+    setTrimOutSec((take.durationMs / 1000).toFixed(2));
+    setTrimOpen(true);
+  };
   const takeButtons = take.mode === 'idle' ? (
     <>
       <button onClick={take.record}>{take.hasTake ? 'Record new take' : 'Record take'}</button>
       <button onClick={take.play} disabled={!take.hasTake || clockMode !== 'master'} title={!take.hasTake ? 'Record a take first' : clockMode !== 'master' ? 'Replay requires the desk clock' : undefined}>Replay take</button>
       {take.canResume && clockMode === 'master' && <button onClick={take.resume}>Resume take</button>}
+      {take.trim && take.hasTake && take.durationMs >= 250 && clockMode === 'master' && (
+        <button type="button" aria-expanded={trimOpen} onClick={() => (trimOpen ? setTrimOpen(false) : openTrim())}>
+          {trimOpen ? 'Close trim' : 'Trim take'}
+        </button>
+      )}
     </>
   ) : (
     <>
       {take.mode === 'playing' && <button onClick={take.pause}>Pause replay</button>}
       <button onClick={take.stop}>{take.mode === 'recording' ? 'Stop recording' : 'Stop replay'}</button>
+      {take.mode === 'recording' && take.cancel && <button type="button" onClick={take.cancel}>Cancel recording</button>}
     </>
   );
   const measureButton = onToggleMeasure && (
@@ -598,6 +619,66 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                         />
                         <TakeMarkers ticks={ticks} onSeek={seekNow} phone={phone} />
                       </div>
+                      {trimOpen && take.trim && take.mode === 'idle' && (
+                        <div
+                          role="group"
+                          aria-label="Trim take range"
+                          className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded bg-white/5 border border-white/10 text-[11px] font-mono-tech"
+                        >
+                          <label className="inline-flex items-center gap-1">
+                            <span>In (s)</span>
+                            <input
+                              type="number"
+                              aria-label="Trim start (s)"
+                              min={0}
+                              max={Number((take.durationMs / 1000).toFixed(2))}
+                              step={0.1}
+                              value={trimInSec}
+                              onChange={e => setTrimInSec(e.currentTarget.value)}
+                              className="w-16 px-1 py-0.5 rounded bg-black/50 border border-white/15 text-zinc-100"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 text-zinc-200 cursor-pointer"
+                            onClick={() => setTrimInSec(((take.playhead?.() ?? take.timeMs) / 1000).toFixed(2))}
+                          >
+                            Set In
+                          </button>
+                          <label className="inline-flex items-center gap-1">
+                            <span>Out (s)</span>
+                            <input
+                              type="number"
+                              aria-label="Trim end (s)"
+                              min={0.25}
+                              max={Number((take.durationMs / 1000).toFixed(2))}
+                              step={0.1}
+                              value={trimOutSec}
+                              onChange={e => setTrimOutSec(e.currentTarget.value)}
+                              className="w-16 px-1 py-0.5 rounded bg-black/50 border border-white/15 text-zinc-100"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 text-zinc-200 cursor-pointer"
+                            onClick={() => setTrimOutSec(((take.playhead?.() ?? take.timeMs) / 1000).toFixed(2))}
+                          >
+                            Set Out
+                          </button>
+                          <button
+                            type="button"
+                            className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-400/60 text-cyan-100 hover:bg-cyan-500/35 cursor-pointer"
+                            onClick={() => {
+                              const startMs = Math.round(Number(trimInSec) * 1000);
+                              const endMs = Math.round(Number(trimOutSec) * 1000);
+                              take.trim?.(startMs, endMs);
+                              setTrimOpen(false);
+                            }}
+                          >
+                            Apply trim
+                          </button>
+                        </div>
+                      )}
                       {take.cues.length > 0 && (
                         <div className="flex gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
                           {take.cues.slice(0, CUE_CHIP_LIMIT).map((entry, i) => (

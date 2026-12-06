@@ -11,6 +11,7 @@ import type { UiDensity } from '../data/uiDensity';
 import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './DisplaySettingsPopover';
 import { DETROIT_CONCERT_ACTS, getConcertAct } from '../data/concertSetlist';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
+import { XR_TAKE_PLAYBACK_ENABLED } from '../xr/xrTakeFlag';
 
 // Popovers and floating stage banners share the toolbar's bottom edge, even when its buttons wrap.
 export function fitTransportPopovers(header: HTMLElement | null) {
@@ -55,6 +56,16 @@ export interface ConcertControlProps {
   onExitConcert?: () => void;
 }
 
+export interface RecordedTakeMenuProps {
+  durationMs: number;
+  eventCount: number;
+  playing: boolean;
+  recording: boolean;
+  canPlay: boolean;
+  onPlay: () => void;
+  onPlayInVr?: () => void;
+}
+
 interface TopBarProps {
   showcase?: boolean;
   fpsStore: LiveStore<number>;
@@ -90,6 +101,8 @@ interface TopBarProps {
   demoTrackLoading?: boolean;
   demoTrackProgress?: number | null;
   concert?: ConcertControlProps;
+  recordedTake?: RecordedTakeMenuProps;
+  onNavigateVrLink?: (href: string) => void;
   takeTransport?: {
     targeted: boolean;
     playing: boolean;
@@ -150,7 +163,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, volume, bpm, tempo,
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
-  cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert, takeTransport,
+  cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert, recordedTake, onNavigateVrLink, takeTransport,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
@@ -360,6 +373,43 @@ export const TopBar: React.FC<TopBarProps> = ({
             <strong>Shows &amp; Recorded Demos</strong>
             <span>Switch timelines, venues &amp; 360° VR concerts</span>
           </div>
+          {recordedTake && (
+            <div className="pro-tools-section" role="group" aria-label="This show recorded take">
+              <span className="pro-tools-section-label">
+                This show · Recorded take ({clockTime(recordedTake.durationMs / 1000)} · {recordedTake.eventCount} {recordedTake.eventCount === 1 ? 'event' : 'events'})
+              </span>
+              <div className="audio-options demo-choices">
+                <button
+                  type="button"
+                  className="transport-btn play-btn"
+                  data-testid="shows-play-recorded-take"
+                  disabled={!recordedTake.canPlay || recordedTake.recording}
+                  onClick={() => {
+                    closeShowsMenu(true);
+                    recordedTake.onPlay();
+                  }}
+                >
+                  <Play aria-hidden="true" />
+                  {recordedTake.playing ? 'Pause take' : 'Play recorded take'}
+                </button>
+                {XR_TAKE_PLAYBACK_ENABLED && recordedTake.onPlayInVr && (
+                  <button
+                    type="button"
+                    className="transport-btn shows-vr-link"
+                    data-testid="shows-vr-recorded-take"
+                    disabled={recordedTake.recording}
+                    onClick={() => {
+                      closeShowsMenu(true);
+                      recordedTake.onPlayInVr?.();
+                    }}
+                  >
+                    <Glasses aria-hidden="true" />
+                    Play in VR →
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {concert && (
             <div className="concert-popover-section" role="group" aria-label="Detroit 7-Act Concert shows">
               <div className="concert-header">
@@ -430,6 +480,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                   href={`${xrHref}?concert=detroit&act=${(concert.activeActIndex ?? 0) + 1}`}
                   className="concert-vr-link"
                   style={{ display: 'inline-flex', alignItems: 'center', minHeight: '36px', padding: '0 8px' }}
+                  onClick={(e) => {
+                    if (onNavigateVrLink && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                      e.preventDefault();
+                      closeShowsMenu(false);
+                      onNavigateVrLink(`${xrHref}?concert=detroit&act=${(concert.activeActIndex ?? 0) + 1}`);
+                    }
+                  }}
                 >
                   Detroit in 360° VR →
                 </a>
@@ -470,6 +527,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               <a
                 href={xrHref}
                 className="transport-btn shows-vr-link"
+                onClick={(e) => {
+                  if (onNavigateVrLink && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    closeShowsMenu(false);
+                    onNavigateVrLink(xrHref);
+                  }
+                }}
               >
                 <Glasses aria-hidden="true" />
                 Signal Tower in 360° VR →
@@ -725,6 +789,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                       href={`${xrHref}?concert=detroit&act=${(concert.activeActIndex ?? 0) + 1}`}
                       className="concert-vr-link"
                       style={{ display: 'inline-flex', alignItems: 'center', minHeight: '36px', padding: '0 8px' }}
+                      onClick={(e) => {
+                        if (onNavigateVrLink && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                          e.preventDefault();
+                          setAudioOpen(false);
+                          onNavigateVrLink(`${xrHref}?concert=detroit&act=${(concert.activeActIndex ?? 0) + 1}`);
+                        }
+                      }}
                     >
                       Open in VR
                     </a>

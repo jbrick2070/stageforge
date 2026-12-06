@@ -13,6 +13,7 @@ import { SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import type { CrowdLayout } from '../data/crowdPlacement';
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
 
+export { XR_TAKE_PLAYBACK_ENABLED } from './xrTakeFlag';
 export const XR_WALK_PARAM = 'walk';
 export const MAX_XR_HANDOFF_SHOW_BYTES = 4 * 1024 * 1024;
 export const XR_HANDOFF_TTL_MS = 24 * 60 * 60 * 1000;

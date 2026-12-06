@@ -42,10 +42,14 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
 
   await openArenaRock(page);
 
-  // 1. Measure is off by default; capture exact off-by-default renderStats.
+  // 1. Measure is off by default; capture exact off-by-default renderStats in the same frozen state used for offAfter.
   await expect(page.getByTestId('measure-overlay-hud')).toHaveCount(0);
   await expect(page.getByTestId('topbar-measure-toggle')).toHaveAttribute('aria-pressed', 'false');
+  await freezeArenaMovement(page);
   const offBefore = await frameStats(page);
+  await page.evaluate(() => {
+    window.stageforgeProbe.patchShowState({ autoDirector: true });
+  });
 
   // 2. Toggle Measure ON via hotkey M -> readout card matches ?probe aim values.
   await page.locator('canvas').click({ position: { x: 20, y: 20 } });
@@ -57,7 +61,7 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
     .poll(async () => page.evaluate(() => (window.stageforgeProbe.measureSnapshot()?.units?.length ?? 0)))
     .toBeGreaterThan(20);
 
-  const parity = await page.evaluate(() => {
+  const readParity = () => page.evaluate(() => {
     const snap = window.stageforgeProbe.measureSnapshot();
     const select = document.querySelector('[data-testid="measure-fixture-select"]');
     const selectedId = select?.value;
@@ -76,11 +80,14 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
       unitLux: unit.luxFullEst,
     };
   });
-  expect(parity.uiPan).not.toBeNull();
-  expect(parity.uiTilt).not.toBeNull();
-  // Demo animation is live, so allow small <= 100 ms sample lag tolerance.
-  expect(Math.abs(parity.uiPan - parity.unitPan)).toBeLessThan(15);
-  expect(Math.abs(parity.uiTilt - parity.unitTilt)).toBeLessThan(15);
+  // Demo animation is live, so poll for a fresh UI tick within <= 15 deg of live probe aim.
+  let parity = await readParity();
+  await expect.poll(async () => {
+    parity = await readParity();
+    return parity.uiPan !== null && parity.uiTilt !== null
+      && Math.abs(parity.uiPan - parity.unitPan) < 15
+      && Math.abs(parity.uiTilt - parity.unitTilt) < 15;
+  }, { timeout: 5_000 }).toBe(true);
   // Default Arena Rock fixtures are legacy (no configured photometrics) -> lux must display "n/a".
   expect(parity.unitLux).toBeNull();
   expect(parity.luxText).toBe('n/a');

@@ -60,7 +60,7 @@ export class DocumentHistory<T extends object> {
     before: Partial<T>, after: Partial<T>,
     assetsOf: (state: Partial<T>) => ReadonlyMap<string, number> = () => new Map(),
     gesture?: symbol,
-  ) {
+  ): boolean {
     const previous = gesture && this.cursor === this.edits.length && this.edits.at(-1)?.gesture === gesture
       ? this.edits.at(-1) : undefined;
     if (previous) {
@@ -75,7 +75,7 @@ export class DocumentHistory<T extends object> {
     };
     if (!Object.keys(oldValues).length) {
       removePrevious();
-      return;
+      return false;
     }
 
     const assets = new Map([...assetsOf(oldValues), ...assetsOf(newValues)]);
@@ -83,7 +83,7 @@ export class DocumentHistory<T extends object> {
     // Crossing a change too large to retain could restore references into the wrong document state.
     if (bytes > this.limits.bytes || totalBytes(assets.values()) > this.limits.assetBytes) {
       this.clear();
-      return;
+      return false;
     }
     const beforeState = structuredClone(oldValues);
     const afterState = structuredClone(newValues);
@@ -107,6 +107,7 @@ export class DocumentHistory<T extends object> {
       this.release(this.edits.shift()!);
     }
     this.cursor = this.edits.length;
+    return true;
   }
 
   private release(edit: Edit<T>) {
