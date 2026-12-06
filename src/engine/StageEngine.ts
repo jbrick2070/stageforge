@@ -294,6 +294,7 @@ import {
   createXrRenderStateScratch,
   type XrRenderStateScratch,
 } from './xrRenderClamp';
+import type { SbsFrameStats, SbsStereoMode, SbsStereoView } from '../xr/sbsStereoView';
 import type { ArtNetPreviewLevels } from '../dmx/artNetPreviewLevels';
 import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
 import { createGdtfReadout, evaluateCompiledGdtfChannels, GdtfAttributeMask, type GdtfReadout } from '../dmx/gdtfEval';
@@ -1143,6 +1144,11 @@ export class StageEngine {
   private webXrPeakPerViewTriangles = 0;
   private webXrPeakTextures = 0;
   private webXrLastLayerTargetPreserved = false;
+  private sbsMode: SbsStereoMode = 'off';
+  private sbsStereoView: SbsStereoView | null = null;
+  private sbsLoadGen = 0;
+  private sbsIpdM = 0.063;
+  private readonly sbsStageTarget = { x: 0, y: 2.2, z: 0 };
 
   constructor(
     container: HTMLElement,
@@ -1998,11 +2004,61 @@ export class StageEngine {
     upOut.z = uz / ul;
   }
 
+  /** Enable or disable lazy direct Side-by-Side (SBS) 3D stereo rendering (default off). */
+  public async setSbsMode(mode: SbsStereoMode): Promise<SbsStereoMode> {
+    if (mode === 'off' || this.disposed || this.webXrLease) {
+      this.sbsLoadGen++;
+      this.sbsMode = 'off';
+      this.sbsStereoView?.setMode('off', this.renderer);
+      if (!this.disposed && !this.webXrLease) this.handleResize();
+      return 'off';
+    }
+    const gen = ++this.sbsLoadGen;
+    const mod = await import('../xr/sbsStereoView');
+    if (this.disposed || this.webXrLease || gen !== this.sbsLoadGen) {
+      return this.sbsMode;
+    }
+    if (!this.sbsStereoView) {
+      this.sbsStereoView = new mod.SbsStereoView('off', this.sbsIpdM);
+    }
+    this.sbsStereoView.setIpd(this.sbsIpdM);
+    this.sbsStereoView.setMode(mode, this.renderer);
+    this.sbsMode = mode;
+    this.sbsStageTarget.y = (this.currentRig?.stageHeight ?? 1.5) + 1.2;
+    this.neonFrame.setViewportHeight(1080);
+    return mode;
+  }
+
+  public getSbsMode(): SbsStereoMode {
+    return this.sbsMode;
+  }
+
+  public setSbsIpd(ipdM: number): number {
+    const safe = Number.isFinite(ipdM) ? Math.max(0.055, Math.min(0.072, ipdM)) : 0.063;
+    this.sbsIpdM = safe;
+    if (this.sbsStereoView) return this.sbsStereoView.setIpd(safe);
+    return safe;
+  }
+
+  public getSbsStereoStats(): SbsFrameStats | null {
+    return this.sbsStereoView ? this.sbsStereoView.getStats() : null;
+  }
+
+  public getControlLoopSeq(): number {
+    return this.controlLoopSeq;
+  }
+
   /** Acquire the renderer's single animation-loop lease for an already-requested immersive session. */
   public async enterWebXrSession(session: XRSession, config: WebXrSessionConfig): Promise<void> {
     if (this.disposed || this.contextLost) throw new Error('The 3D renderer is unavailable.');
     if (this.dmxFrameListener) throw new Error('VR cannot start while physical output is live.');
     if (this.webXrLease) throw new Error('A VR session is already pending or active.');
+    if (this.sbsMode !== 'off' || this.sbsStereoView) {
+      this.sbsLoadGen++;
+      this.sbsMode = 'off';
+      this.sbsStereoView?.setMode('off', this.renderer);
+      this.handleResize();
+    }
     this.detachTransformGizmo(true, true);
     this.setWebXrPhysicalOutputInterlock(true);
 
@@ -3120,6 +3176,10 @@ export class StageEngine {
 
   private handleResize() {
     if (this.webXrLease) return;
+    if (this.sbsMode !== 'off' && this.sbsStereoView) {
+      this.sbsStereoView.updateSavedSize(this.container.clientWidth, this.container.clientHeight);
+      return;
+    }
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     if (!w || !h) return;
@@ -7386,7 +7446,7 @@ export class StageEngine {
   private runControlTick(
     now: number,
     mode: 'draw' | 'paced-skip' | 'output-only',
-    renderMode: 'composer' | 'xr' = 'composer',
+    renderMode: 'composer' | 'xr' | 'sbs' = 'composer',
     pacingStartedAt?: number,
   ) {
     if (this.disposed || this.isContextLost()) return;
@@ -7458,10 +7518,17 @@ export class StageEngine {
       try {
         if (shouldRenderScene) {
           if (renderMode === 'xr') this.renderer.render(this.scene, this.camera);
-          else this.renderViewport();
+          else if (renderMode === 'sbs' && this.sbsStereoView) {
+            this.sbsStageTarget.y = (this.currentRig?.stageHeight ?? 1.5) + 1.2;
+            this.sbsStereoView.renderPair(this.renderer, this.scene, this.camera, this.sbsStageTarget);
+          } else this.renderViewport();
         } else {
           // Three binds the XR layer before this callback. Keep it bound for the clear-only frame.
-          this.clearStage(renderMode === 'xr');
+          if (renderMode === 'sbs' && this.sbsStereoView) {
+            this.sbsStereoView.clearPair(this.renderer);
+          } else {
+            this.clearStage(renderMode === 'xr');
+          }
         }
       } finally {
         if (gpuStarted) this.gpuTimer?.endFrame();
@@ -7508,15 +7575,16 @@ export class StageEngine {
       this.rafId = requestAnimationFrame(animate);
       const startedAt = performance.now();
       this.lastRafTickMs = startedAt;
+      const renderMode = this.sbsMode !== 'off' && this.sbsStereoView ? 'sbs' : 'composer';
       if (this.renderTier !== 'low') {
-        this.runControlTick(now, 'draw');
+        this.runControlTick(now, 'draw', renderMode);
         return;
       }
       const bypass = this.dmxFrameListener || this.liveSafetyMonitorEnabled ? 'physical-output'
         : this.renderSettings.phoneFrameRate === 'full' ? 'always-full-rate'
         : this.framePacingBypass?.() ?? (this.isViewportInStandby() || document.hidden ? 'inactive' : undefined);
       const draw = this.framePacing.beginFrame(now, this.renderTier, bypass);
-      this.runControlTick(now, draw ? 'draw' : 'paced-skip', 'composer', bypass ? undefined : startedAt);
+      this.runControlTick(now, draw ? 'draw' : 'paced-skip', renderMode, bypass ? undefined : startedAt);
     };
     this.rafId = requestAnimationFrame(animate);
   }
@@ -9370,6 +9438,10 @@ export class StageEngine {
     this.activeIldaClip = null;
     this.batcher?.dispose();
     this.neonFrame?.dispose();
+    this.sbsLoadGen++;
+    this.sbsMode = 'off';
+    this.sbsStereoView?.dispose(this.renderer);
+    this.sbsStereoView = null;
     this.glareSystem?.dispose();
     this.opticsDirector?.dispose();
     this.multiCellFaces?.dispose();

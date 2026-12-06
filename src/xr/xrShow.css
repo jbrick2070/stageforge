@@ -347,6 +347,34 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   cursor: default;
 }
 
+.xr-sbs-overlays {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  pointer-events: none;
+}
+.xr-sbs-eye {
+  position: relative;
+  overflow: hidden;
+  pointer-events: none;
+}
+.xr-sbs-eye .xr-vignette,
+.xr-sbs-eye .xr-blink-destination,
+.xr-sbs-eye .xr-intermission-card,
+.xr-sbs-eye .xr-cinema {
+  position: absolute;
+  inset: 0;
+}
+.xr-sbs-eye .xr-hud,
+.xr-sbs-eye .xr-spatial-hint {
+  width: min(100%, 460px);
+}
+.xr-sbs-half .xr-sbs-eye .xr-hud,
+.xr-sbs-half .xr-sbs-eye .xr-spatial-hint {
+  width: min(100%, 420px);
+}
+
 @media (max-height: 520px) {
   .xr-landing { padding-block: 16px; }
   .xr-panel h1 { font-size: clamp(3rem, 12vh, 5rem); }

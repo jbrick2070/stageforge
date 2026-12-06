@@ -28,6 +28,7 @@ import { useLive } from '../state/liveTelemetry';
 import type { NativeStage } from '../data/showFile';
 import type { AudioMetrics, RigConfig } from '../types/show';
 import type { CinemaLookInput } from './cinemaLookInput';
+import type { SbsStereoMode } from './sbsStereoView';
 import type { SpatialPaGraph } from './spatialPaGraph';
 import { loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
@@ -109,6 +110,7 @@ export function XrShowApp() {
   const activate = useRef<ShowAction>(() => {});
   const selectShow = useRef<(nextShowId: ConcertShowId, nextActIndex?: number) => void>(() => {});
   const jumpToAct = useRef<(targetIndex: number) => void>(() => {});
+  const cycleSbsMode = useRef<() => void>(() => {});
   const continueWithPlaceholders = useRef<() => void>(() => {});
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, notice: '',
@@ -123,6 +125,7 @@ export function XrShowApp() {
     viewpoint: '', viewpointLabel: '', nextViewpointLabel: '', destinationLabel: '',
     crowdDanceMode: 'auto' as CrowdDanceMode, eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
     spatialAudioEnabled: false, crowdBedEnabled: false, spatialHintDismissed: readSpatialHintDismissed(),
+    sbsMode: 'off' as SbsStereoMode,
   });
 
   useEffect(() => {
@@ -174,6 +177,7 @@ export function XrShowApp() {
     let lookPitch = 0;
     let spatialAudioEnabled = false;
     let crowdBedEnabled = false;
+    let sbsMode: SbsStereoMode = 'off';
     let spatialHintDismissed = readSpatialHintDismissed();
     let spatialAudioGen = 0;
     let spatialGraph: SpatialPaGraph | null = null;
@@ -280,6 +284,25 @@ export function XrShowApp() {
       spatialGraph?.setCrowdBedEnabled(crowdBedEnabled);
       publish();
     }
+
+    async function setSbsMode(next: SbsStereoMode): Promise<SbsStereoMode> {
+      if (!engine || mode !== 'cinema') {
+        sbsMode = 'off';
+        if (engine && engine.getSbsMode() !== 'off') await engine.setSbsMode('off');
+        publish();
+        return 'off';
+      }
+      const applied = await engine.setSbsMode(next);
+      if (abort.signal.aborted) return 'off';
+      sbsMode = applied;
+      publish();
+      return applied;
+    }
+
+    cycleSbsMode.current = () => {
+      const next: SbsStereoMode = sbsMode === 'off' ? 'half' : sbsMode === 'half' ? 'full' : 'off';
+      void setSbsMode(next);
+    };
 
     function disposeCinemaLook() {
       cinemaLookGen++;
@@ -428,6 +451,7 @@ export function XrShowApp() {
         crowdDanceMode,
         eyeMode, vignette, hudOpen,
         spatialAudioEnabled, crowdBedEnabled, spatialHintDismissed,
+        sbsMode,
       });
     }
 
@@ -444,6 +468,10 @@ export function XrShowApp() {
       prefetchFailedAt.clear();
       disposeCinemaLook();
       detachSpatialAudio();
+      if (sbsMode !== 'off' || engine?.getSbsMode() !== 'off') {
+        sbsMode = 'off';
+        void engine?.setSbsMode('off');
+      }
       scene?.cancelIntermission();
       intermission = null;
       autoAdvancedActIndex = -1;
@@ -825,6 +853,10 @@ export function XrShowApp() {
       audio.unlock();
       if (requested === 'xr') {
         disposeCinemaLook();
+        if (sbsMode !== 'off' || engine.getSbsMode() !== 'off') {
+          sbsMode = 'off';
+          void engine.setSbsMode('off');
+        }
         try {
           void attachSession(requestAudienceSession());
         } catch (error) {
@@ -1225,6 +1257,9 @@ export function XrShowApp() {
           spatialHintDismissed,
           spatialAudio: spatialGraph?.getStats() ?? null,
           audioExtensionActive: audio?.hasOutputExtension() ?? false,
+          sbsMode,
+          sbsStats: engine?.getSbsStereoStats() ?? null,
+          controlLoopSeq: engine?.getControlLoopSeq() ?? 0,
           cinemaLook: { yawRad: lookYaw, pitchOffsetRad: lookPitch, loaded: cinemaLook !== null },
           userModels: engine?.userModelDiagnostics() ?? null,
           userModelStatus: engine?.userModelLoadStatus() ?? null,
@@ -1242,6 +1277,10 @@ export function XrShowApp() {
       setSpatialAudio: (enabled: boolean) => setSpatialAudioEnabled(enabled),
       setCrowdBed: (enabled: boolean) => setCrowdBedEnabled(enabled),
       dismissSpatialHint,
+      setSbsMode: (next: SbsStereoMode) => setSbsMode(next),
+      setSbsIpd: (ipdM: number) => engine?.setSbsIpd(ipdM) ?? 0.063,
+      sbsStats: () => engine?.getSbsStereoStats() ?? null,
+      controlLoopSeq: () => engine?.getControlLoopSeq() ?? 0,
       preloadLazyOptics: async () => {
         if (!engine) return false;
         await Promise.all([
@@ -1280,32 +1319,241 @@ export function XrShowApp() {
 
   const active = view.mode !== 'landing';
   const cinema = view.mode === 'cinema';
+  const sbsActive = cinema && view.sbsMode !== 'off';
   const concertActive = !view.isCustom && view.showId === DETROIT_CONCERT_ID;
   const activeAct = getConcertAct(view.actIndex);
   const time = Math.floor(view.timeSeconds);
   const clock = `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
+  const sbsLabel = view.sbsMode === 'full' ? '3D SBS: FULL (3840×1080)' : view.sbsMode === 'half' ? '3D SBS: HALF (1920×1080)' : '3D SBS: OFF';
+
+  const renderCinemaOverlays = (eyeSuffix: '' | 'l' | 'r') => {
+    const idFor = (base: string) => (eyeSuffix ? `${base}-sbs-${eyeSuffix}` : undefined);
+    const tidFor = (base: string) => (eyeSuffix ? `${base}-sbs-${eyeSuffix}` : base);
+    const isMirrorEye = eyeSuffix === 'r';
+    return (
+      <>
+        {cinema && view.vignette && (
+          <div id={idFor('xr-vignette')} className="xr-vignette" aria-hidden="true" />
+        )}
+        <div
+          id={idFor('xr-blink-destination')}
+          className={`xr-blink-destination${cinema && !view.intermissionTitle && view.destinationLabel ? ' is-visible' : ''}`}
+          role={isMirrorEye ? undefined : 'status'}
+          aria-live={isMirrorEye ? undefined : 'polite'}
+          data-testid={tidFor('xr-blink-destination')}
+        >
+          {cinema && !view.intermissionTitle && view.destinationLabel ? `Moving to ${view.destinationLabel}` : ''}
+        </div>
+        <div
+          id={idFor('xr-intermission-card')}
+          className={`xr-intermission-card${cinema && view.intermissionTitle ? ' is-visible' : ''}`}
+          role={isMirrorEye ? undefined : 'status'}
+          aria-live={isMirrorEye ? undefined : 'polite'}
+          data-testid={tidFor('xr-intermission-card')}
+        >
+          {cinema && view.intermissionTitle && (
+            <div className="xr-intermission-inner">
+              <p className="xr-intermission-kicker">{view.intermissionKicker}</p>
+              <p className="xr-intermission-title">{view.intermissionTitle}</p>
+              <p className="xr-intermission-subtitle">{view.intermissionSubtitle}</p>
+            </div>
+          )}
+        </div>
+        {cinema && (
+          <div className="xr-cinema">
+            {view.audioRetryNeeded && (
+              <button id={idFor('xr-retry')} type="button" className="xr-retry" data-xr-hud="true" onClick={(event) => {
+                if (event.detail > 0) event.currentTarget.blur();
+                activate.current(XR_SHOW_RETRY_CONTROL.id);
+              }}>
+                {XR_SHOW_RETRY_CONTROL.label}
+              </button>
+            )}
+            {!view.spatialAudioEnabled && !view.spatialHintDismissed && !view.audioRetryNeeded && (
+              <div
+                id={idFor('xr-spatial-hint')}
+                className="xr-spatial-hint"
+                role={isMirrorEye ? undefined : 'status'}
+                data-xr-hud="true"
+                data-testid={tidFor('xr-spatial-hint')}
+              >
+                <span>{XR_SHOW_SPATIAL_HINT_LABEL}</span>
+                <div className="xr-spatial-hint-actions">
+                  <button
+                    id={idFor('xr-spatial-hint-enable')}
+                    type="button"
+                    data-primary="true"
+                    data-testid={tidFor('xr-spatial-hint-enable')}
+                    onClick={(event) => {
+                      if (event.detail > 0) event.currentTarget.blur();
+                      activate.current('spatial-audio');
+                    }}
+                  >
+                    Turn On
+                  </button>
+                  <button
+                    id={idFor('xr-spatial-hint-dismiss')}
+                    type="button"
+                    data-testid={tidFor('xr-spatial-hint-dismiss')}
+                    onClick={(event) => {
+                      if (event.detail > 0) event.currentTarget.blur();
+                      activate.current('dismiss-spatial-hint');
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+            {view.hudOpen ? (
+              <section id={idFor('xr-hud')} className="xr-hud" aria-label={isMirrorEye ? undefined : 'Show controls'} data-xr-hud="true" data-testid={tidFor('xr-hud')}>
+                <header>
+                  <div>
+                    <h2>
+                      {view.lookIndex > 0
+                        ? view.lookLabel
+                        : concertActive
+                          ? `Act ${activeAct.actNumber}/7 · ${activeAct.title}`
+                          : view.sectionLabel}
+                    </h2>
+                    <p>
+                      {concertActive ? `${activeAct.venueLabel} · ${view.sectionLabel} · ` : ''}
+                      {view.lookIndex > 0 ? `Look ${view.lookIndex}/${view.lookCount - 1}` : `Bar ${view.bar}/${view.totalBars}`}
+                      {' · '}{clock}{' · '}{view.destinationLabel ? `Moving to ${view.destinationLabel}` : view.viewpointLabel}
+                      {!view.destinationLabel && view.nextViewpointLabel ? ` · Next: ${view.nextViewpointLabel}` : ''}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>
+                    <p>{AUDIO_LABELS[view.audioState]}{view.muted ? ' · Muted' : ''}</p>
+                  </div>
+                </header>
+                <progress value={view.sectionProgress} aria-label="Section progress" />
+                {concertActive && (
+                  <div className="xr-concert-bar" role="group" aria-label="Concert act navigation">
+                    <button
+                      id={idFor('xr-prev-act')}
+                      type="button"
+                      disabled={view.actIndex <= 0 || Boolean(view.intermissionTitle)}
+                      onClick={(event) => {
+                        if (event.detail > 0) event.currentTarget.blur();
+                        activate.current('prev-act');
+                      }}
+                    >
+                      PREV ACT
+                    </button>
+                    <div className="xr-concert-acts">
+                      {DETROIT_CONCERT_ACTS.map((act, idx) => (
+                        <button
+                          key={act.id}
+                          id={idFor(`xr-act-${act.actNumber}`)}
+                          type="button"
+                          aria-pressed={view.actIndex === idx}
+                          title={`Act ${act.actNumber}: ${act.title} (${act.venueLabel})`}
+                          disabled={Boolean(view.intermissionTitle)}
+                          onClick={(event) => {
+                            if (event.detail > 0) event.currentTarget.blur();
+                            jumpToAct.current(idx);
+                          }}
+                        >
+                          {act.actNumber}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      id={idFor('xr-next-act')}
+                      type="button"
+                      disabled={view.actIndex >= DETROIT_CONCERT_ACTS.length - 1 || Boolean(view.intermissionTitle)}
+                      onClick={(event) => {
+                        if (event.detail > 0) event.currentTarget.blur();
+                        activate.current('next-act');
+                      }}
+                    >
+                      NEXT ACT
+                    </button>
+                  </div>
+                )}
+                {XR_SHOW_CONTROL_ROWS.map((row) => (
+                  <div className="xr-controls" key={row[0].id}>
+                    {row.map(({ id, label }) => (
+                      <button
+                        key={id}
+                        id={idFor(`xr-ctl-${id}`)}
+                        type="button"
+                        aria-pressed={
+                          id.startsWith('seat:') ? id === `seat:${view.viewpoint}` :
+                          id.startsWith('eye:') ? id === `eye:${view.eyeMode}` :
+                          id === 'spatial-audio' ? view.spatialAudioEnabled :
+                          id === 'vignette' ? view.vignette : id === 'mute' ? view.muted : undefined
+                        }
+                        onClick={(event) => {
+                          if (event.detail > 0) event.currentTarget.blur();
+                          activate.current(id);
+                        }}
+                      >
+                        {id === 'play-pause' ? view.audioState === 'playing' ? 'PAUSE' : 'PLAY' :
+                          id === 'mute' && view.muted ? 'UNMUTE' :
+                          id === 'spatial-audio' ? (view.spatialAudioEnabled ? 'SPATIAL: ON' : 'SPATIAL: OFF') :
+                          id === 'crowd-dance' ? `CROWD: ${CROWD_DANCE_MODE_LABELS[view.crowdDanceMode].toUpperCase()}` : label}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+                <div className="xr-audio-extras" role="group" aria-label="Cinema 3D and spatial audio options">
+                  <button
+                    id={idFor('xr-sbs-toggle')}
+                    type="button"
+                    data-testid={tidFor('xr-sbs-toggle')}
+                    aria-pressed={view.sbsMode !== 'off'}
+                    onClick={(event) => {
+                      if (event.detail > 0) event.currentTarget.blur();
+                      cycleSbsMode.current();
+                    }}
+                  >
+                    {sbsLabel}
+                  </button>
+                  {view.spatialAudioEnabled && (
+                    <button
+                      id={idFor('xr-crowd-bed-toggle')}
+                      type="button"
+                      data-testid={tidFor('xr-crowd-bed-toggle')}
+                      aria-pressed={view.crowdBedEnabled}
+                      onClick={(event) => {
+                        if (event.detail > 0) event.currentTarget.blur();
+                        activate.current('crowd-bed');
+                      }}
+                    >
+                      {view.crowdBedEnabled ? 'CROWD BED: ON (≤−14 dB)' : 'CROWD BED: OFF'}
+                    </button>
+                  )}
+                </div>
+              </section>
+            ) : (
+              <button id={idFor('xr-show-tab')} type="button" className="xr-show-tab" data-xr-hud="true" data-testid={tidFor('xr-show-tab')} onClick={(event) => {
+                if (event.detail > 0) event.currentTarget.blur();
+                activate.current(XR_SHOW_SHOW_HUD_CONTROL.id);
+              }}>
+                {XR_SHOW_SHOW_HUD_CONTROL.label}
+              </button>
+            )}
+          </div>
+        )}
+      </>
+    );
+  };
+
   return (
     <main ref={shell} className="xr-show" aria-label="StageForge XR Show">
       <div ref={viewport} className="xr-viewport" aria-hidden="true" />
-      {cinema && view.vignette && <div className="xr-vignette" aria-hidden="true" />}
       <div ref={fade} className="xr-fade" aria-hidden="true" />
-      <div className={`xr-blink-destination${cinema && !view.intermissionTitle && view.destinationLabel ? ' is-visible' : ''}`} role="status" aria-live="polite" data-testid="xr-blink-destination">
-        {cinema && !view.intermissionTitle && view.destinationLabel ? `Moving to ${view.destinationLabel}` : ''}
-      </div>
-      <div
-        className={`xr-intermission-card${cinema && view.intermissionTitle ? ' is-visible' : ''}`}
-        role="status"
-        aria-live="polite"
-        data-testid="xr-intermission-card"
-      >
-        {cinema && view.intermissionTitle && (
-          <div className="xr-intermission-inner">
-            <p className="xr-intermission-kicker">{view.intermissionKicker}</p>
-            <p className="xr-intermission-title">{view.intermissionTitle}</p>
-            <p className="xr-intermission-subtitle">{view.intermissionSubtitle}</p>
-          </div>
-        )}
-      </div>
+      {sbsActive ? (
+        <div className={`xr-sbs-overlays xr-sbs-${view.sbsMode}`} data-testid="xr-sbs-overlays">
+          <div className="xr-sbs-eye" data-sbs-eye="left">{renderCinemaOverlays('l')}</div>
+          <div className="xr-sbs-eye" data-sbs-eye="right" aria-hidden="true">{renderCinemaOverlays('r')}</div>
+        </div>
+      ) : (
+        renderCinemaOverlays('')
+      )}
       {!active && (
         <section className="xr-landing" aria-labelledby="xr-title">
           <div className="xr-panel">
@@ -1424,160 +1672,6 @@ export function XrShowApp() {
       )}
       {view.mode === 'xr' && view.phase === 'entering' && (
         <div className="xr-entry-status" role="status">Connecting to immersive VR…</div>
-      )}
-      {cinema && (
-        <div className="xr-cinema">
-          {view.audioRetryNeeded && (
-            <button type="button" className="xr-retry" data-xr-hud="true" onClick={(event) => {
-              if (event.detail > 0) event.currentTarget.blur();
-              activate.current(XR_SHOW_RETRY_CONTROL.id);
-            }}>
-              {XR_SHOW_RETRY_CONTROL.label}
-            </button>
-          )}
-          {!view.spatialAudioEnabled && !view.spatialHintDismissed && !view.audioRetryNeeded && (
-            <div className="xr-spatial-hint" role="status" data-xr-hud="true" data-testid="xr-spatial-hint">
-              <span>{XR_SHOW_SPATIAL_HINT_LABEL}</span>
-              <div className="xr-spatial-hint-actions">
-                <button
-                  type="button"
-                  data-primary="true"
-                  data-testid="xr-spatial-hint-enable"
-                  onClick={(event) => {
-                    if (event.detail > 0) event.currentTarget.blur();
-                    activate.current('spatial-audio');
-                  }}
-                >
-                  Turn On
-                </button>
-                <button
-                  type="button"
-                  data-testid="xr-spatial-hint-dismiss"
-                  onClick={(event) => {
-                    if (event.detail > 0) event.currentTarget.blur();
-                    activate.current('dismiss-spatial-hint');
-                  }}
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
-          {view.hudOpen ? (
-            <section className="xr-hud" aria-label="Show controls" data-xr-hud="true">
-              <header>
-                <div>
-                  <h2>
-                    {view.lookIndex > 0
-                      ? view.lookLabel
-                      : concertActive
-                        ? `Act ${activeAct.actNumber}/7 · ${activeAct.title}`
-                        : view.sectionLabel}
-                  </h2>
-                  <p>
-                    {concertActive ? `${activeAct.venueLabel} · ${view.sectionLabel} · ` : ''}
-                    {view.lookIndex > 0 ? `Look ${view.lookIndex}/${view.lookCount - 1}` : `Bar ${view.bar}/${view.totalBars}`}
-                    {' · '}{clock}{' · '}{view.destinationLabel ? `Moving to ${view.destinationLabel}` : view.viewpointLabel}
-                    {!view.destinationLabel && view.nextViewpointLabel ? ` · Next: ${view.nextViewpointLabel}` : ''}
-                  </p>
-                </div>
-                <div>
-                  <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>
-                  <p>{AUDIO_LABELS[view.audioState]}{view.muted ? ' · Muted' : ''}</p>
-                </div>
-              </header>
-              <progress value={view.sectionProgress} aria-label="Section progress" />
-              {concertActive && (
-                <div className="xr-concert-bar" role="group" aria-label="Concert act navigation">
-                  <button
-                    type="button"
-                    disabled={view.actIndex <= 0 || Boolean(view.intermissionTitle)}
-                    onClick={(event) => {
-                      if (event.detail > 0) event.currentTarget.blur();
-                      activate.current('prev-act');
-                    }}
-                  >
-                    PREV ACT
-                  </button>
-                  <div className="xr-concert-acts">
-                    {DETROIT_CONCERT_ACTS.map((act, idx) => (
-                      <button
-                        key={act.id}
-                        type="button"
-                        aria-pressed={view.actIndex === idx}
-                        title={`Act ${act.actNumber}: ${act.title} (${act.venueLabel})`}
-                        disabled={Boolean(view.intermissionTitle)}
-                        onClick={(event) => {
-                          if (event.detail > 0) event.currentTarget.blur();
-                          jumpToAct.current(idx);
-                        }}
-                      >
-                        {act.actNumber}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={view.actIndex >= DETROIT_CONCERT_ACTS.length - 1 || Boolean(view.intermissionTitle)}
-                    onClick={(event) => {
-                      if (event.detail > 0) event.currentTarget.blur();
-                      activate.current('next-act');
-                    }}
-                  >
-                    NEXT ACT
-                  </button>
-                </div>
-              )}
-              {XR_SHOW_CONTROL_ROWS.map((row) => (
-                <div className="xr-controls" key={row[0].id}>
-                  {row.map(({ id, label }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={
-                        id.startsWith('seat:') ? id === `seat:${view.viewpoint}` :
-                        id.startsWith('eye:') ? id === `eye:${view.eyeMode}` :
-                        id === 'spatial-audio' ? view.spatialAudioEnabled :
-                        id === 'vignette' ? view.vignette : id === 'mute' ? view.muted : undefined
-                      }
-                      onClick={(event) => {
-                        if (event.detail > 0) event.currentTarget.blur();
-                        activate.current(id);
-                      }}
-                    >
-                      {id === 'play-pause' ? view.audioState === 'playing' ? 'PAUSE' : 'PLAY' :
-                        id === 'mute' && view.muted ? 'UNMUTE' :
-                        id === 'spatial-audio' ? (view.spatialAudioEnabled ? 'SPATIAL: ON' : 'SPATIAL: OFF') :
-                        id === 'crowd-dance' ? `CROWD: ${CROWD_DANCE_MODE_LABELS[view.crowdDanceMode].toUpperCase()}` : label}
-                    </button>
-                  ))}
-                </div>
-              ))}
-              {view.spatialAudioEnabled && (
-                <div className="xr-audio-extras" role="group" aria-label="Spatial audio options">
-                  <button
-                    type="button"
-                    data-testid="xr-crowd-bed-toggle"
-                    aria-pressed={view.crowdBedEnabled}
-                    onClick={(event) => {
-                      if (event.detail > 0) event.currentTarget.blur();
-                      activate.current('crowd-bed');
-                    }}
-                  >
-                    {view.crowdBedEnabled ? 'CROWD BED: ON (≤−14 dB)' : 'CROWD BED: OFF'}
-                  </button>
-                </div>
-              )}
-            </section>
-          ) : (
-            <button type="button" className="xr-show-tab" data-xr-hud="true" onClick={(event) => {
-              if (event.detail > 0) event.currentTarget.blur();
-              activate.current(XR_SHOW_SHOW_HUD_CONTROL.id);
-            }}>
-              {XR_SHOW_SHOW_HUD_CONTROL.label}
-            </button>
-          )}
-        </div>
       )}
     </main>
   );
