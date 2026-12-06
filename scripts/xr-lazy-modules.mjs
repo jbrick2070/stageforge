@@ -71,4 +71,28 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)confettiSystem-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'spatialPaGraph',
+    facadeSuffix: '/src/xr/spatialPaGraph.ts',
+    chunkPattern: /(?:^|\/)spatialPaGraph-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'cinemaLookInput',
+    facadeSuffix: '/src/xr/cinemaLookInput.ts',
+    chunkPattern: /(?:^|\/)cinemaLookInput-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'sbsStereoView',
+    facadeSuffix: '/src/xr/sbsStereoView.ts',
+    chunkPattern: /(?:^|\/)sbsStereoView-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'xrShowScene',
+    facadeSuffix: '/src/xr/xrShowScene.ts',
+    chunkPattern: /(?:^|\/)xrShowScene-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

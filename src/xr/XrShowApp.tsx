@@ -58,7 +58,7 @@ import {
   XR_SHOW_SPATIAL_HINT_LABEL,
   type XrShowActionId,
 } from './xrShowInput';
-import { WebXrShowScene } from './xrShowScene';
+import type { WebXrShowScene } from './xrShowScene';
 
 const OPENING = getDemoPosition(0);
 const XR_MODEL_LOAD_ESCAPE_MS = 15_000;
@@ -548,14 +548,18 @@ export function XrShowApp() {
 
     async function attachSession(request: Promise<XRSession>) {
       let session: XRSession | undefined;
+      let handedToEngine = false;
       try {
+        const sceneModPromise = import('./xrShowScene');
         session = await request;
+        const { WebXrShowScene } = await sceneModPromise;
         if (abort.signal.aborted || engine?.isContextLost()) {
           audio?.reset();
           await endUnattachedSession(session);
           if (!abort.signal.aborted) resetLanding('The 3D renderer is restoring. Try again when it is ready.');
           return;
         }
+        handedToEngine = true;
         await engine!.enterWebXrSession(session, {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
           ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
@@ -609,8 +613,9 @@ export function XrShowApp() {
           audio?.reset();
           return;
         }
-        // StageEngine ends sessions it has leased. A loss before attachment still needs an end.
-        if (session && !scene && engine?.isContextLost()) await endUnattachedSession(session);
+        // StageEngine ends sessions it has leased. A failure before handoff still needs an end.
+        if (session && !handedToEngine) await endUnattachedSession(session);
+        else if (session && !scene && engine?.isContextLost()) await endUnattachedSession(session);
         resetLanding(webXrErrorMessage(error));
       }
     }
@@ -1290,6 +1295,10 @@ export function XrShowApp() {
           engine.preloadPixelFxSystems(),
           engine.preloadOpticalScenery(),
           engine.preloadSprint5Systems(),
+          import('./spatialPaGraph'),
+          import('./cinemaLookInput'),
+          import('./sbsStereoView'),
+          import('./xrShowScene'),
         ]);
         return true;
       },
