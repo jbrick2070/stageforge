@@ -783,7 +783,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .display-settings { position: relative; }
 .display-settings-panel {
   right: 0; min-width: min(320px, calc(100vw - 24px)); max-width: min(360px, calc(100vw - 24px));
-  max-height: calc(100dvh - 84px); overflow-y: auto;
+  max-height: calc(100dvh - var(--transport-height, 108px) - 16px); overflow-y: auto;
 }
 #sound-settings { max-height: calc(100dvh - 106px); overflow-y: auto; }
 .audio-source, .audio-options, .audio-level, .audio-tempo { display: flex; align-items: center; gap: 6px; }
@@ -957,7 +957,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .transport-tools .tool-name-detail { display: none; }
   .display-settings { position: static; }
   .stage-transport :is(#sound-settings, .display-settings-panel) {
-    top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 0px) - 8px);
+    top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 128px) - 12px);
   }
 }
 
@@ -983,7 +983,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .cinema-tools .help-btn { min-width: 44px; justify-content: center; }
   .display-settings { position: static; }
   .stage-transport :is(#sound-settings, .display-settings-panel) {
-    top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 0px) - 8px);
+    top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 128px) - 12px);
   }
   .transport-tools .camera-select select { width: 133px; height: 44px; margin: 0; padding: 0 19px 0 25px; }
   .transport-tools .camera-select { padding: 0; }

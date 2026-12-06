@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
 import type { DetailedHumanDisplay } from '../engine/detailedHumans';
 import type { AaMode, BloomMode, CrowdDanceMode, CrowdWaveRate, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
@@ -98,6 +98,16 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
   const enableConfirmRef = useRef<HTMLButtonElement>(null);
   const warningId = useId();
   const panelId = useId();
+
+  // Synchronously refresh `--transport-height` before first paint when opening so rapid viewport
+  // resizes cannot leave the popover clamped against a stale pre-wrap header height.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const header = rootRef.current?.closest('.stage-transport') as HTMLElement | null;
+    if (header) {
+      header.style.setProperty('--transport-height', `${header.offsetHeight}px`);
+    }
+  }, [open, viewportRes.width, viewportRes.height]);
 
   useEffect(() => {
     if (!open) return;
