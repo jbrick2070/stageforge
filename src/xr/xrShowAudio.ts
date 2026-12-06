@@ -23,6 +23,16 @@ export interface PreparedTrack {
   readonly file: Blob;
 }
 
+/**
+ * Optional processing extension inserted strictly between `analyser` and the existing master `gain`
+ * node so orientation fade, mute, retry silence, and intermission gain own every dry/wet/crowd route.
+ */
+export interface XrAudioOutputExtension {
+  readonly input: AudioNode;
+  readonly output: AudioNode;
+  disconnect(): void;
+}
+
 export async function prepareXrShowAudio(baseUrl: string, baseHref: string, signal?: AbortSignal): Promise<XrShowAudio> {
   const track = await probeDemoTrack(baseUrl, baseHref, signal);
   const file = track && await fetchDemoTrackAudio(track, signal).catch(() => null);
@@ -35,6 +45,7 @@ export class XrShowAudio {
   private readonly ctx: AudioContext;
   private readonly gain: GainNode;
   private readonly analyser: AnalyserNode;
+  private outputExtension: XrAudioOutputExtension | null = null;
   private media: HTMLAudioElement | null;
   private mediaNode: MediaElementAudioSourceNode | null;
   private mediaUrl: string | null;
@@ -112,6 +123,63 @@ export class XrShowAudio {
 
   setOnTrackEnded(cb: (() => void) | null): void {
     this.onTrackEnded = cb;
+  }
+
+  getAudioContext(): AudioContext {
+    return this.ctx;
+  }
+
+  hasOutputExtension(): boolean {
+    return this.outputExtension !== null;
+  }
+
+  /**
+   * Insert or remove an output processing extension strictly before the existing master `GainNode`.
+   * Default routing (`analyser -> gain -> destination`) is untouched until an extension is attached;
+   * passing `null` disconnects the extension and restores the single direct `analyser -> gain` edge.
+   */
+  attachOutputExtension(extension: XrAudioOutputExtension | null): void {
+    if (this.disposed) {
+      extension?.disconnect();
+      return;
+    }
+    if (extension === this.outputExtension) return;
+    const prev = this.outputExtension;
+    this.outputExtension = null;
+    try {
+      this.analyser.disconnect();
+    } catch {
+      // Ignore disconnect errors on mock or already-detached nodes.
+    }
+    if (prev) {
+      try {
+        prev.disconnect();
+      } catch {
+        // Best-effort teardown of outgoing extension.
+      }
+    }
+    if (!extension) {
+      this.analyser.connect(this.gain);
+      return;
+    }
+    try {
+      this.analyser.connect(extension.input);
+      extension.output.connect(this.gain);
+      this.outputExtension = extension;
+    } catch (error) {
+      try {
+        this.analyser.disconnect();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      try {
+        extension.disconnect();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      this.analyser.connect(this.gain);
+      throw error;
+    }
   }
 
   get audioRetryNeeded(): boolean { return this.retryNeeded; }
@@ -458,6 +526,14 @@ export class XrShowAudio {
       this.media.removeAttribute('src');
       this.media.load();
       URL.revokeObjectURL(this.mediaUrl);
+    }
+    if (this.outputExtension) {
+      try {
+        this.outputExtension.disconnect();
+      } catch {
+        // Ignore teardown errors on close.
+      }
+      this.outputExtension = null;
     }
     this.analyser.disconnect();
     this.gain.disconnect();
