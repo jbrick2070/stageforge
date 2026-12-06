@@ -13,6 +13,8 @@ let filmCastMod;
 let danceMod;
 let lightingMod;
 let directorMod;
+let showFileMod;
+let dmxPatchMod;
 
 before(async () => {
   server = await createServer({
@@ -31,6 +33,8 @@ before(async () => {
   danceMod = await server.ssrLoadModule('/src/engine/crowdDanceShader.ts');
   lightingMod = await server.ssrLoadModule('/src/engine/crowdLighting.ts');
   directorMod = await server.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
+  showFileMod = await server.ssrLoadModule('/src/data/showFile.ts');
+  dmxPatchMod = await server.ssrLoadModule('/src/data/dmxPatch.ts');
 });
 
 after(async () => {
@@ -410,5 +414,40 @@ describe('B3 Commit 4: Exclusive phone ownership across concert, library, and mi
 
     director.dispose();
     for (const m of Object.values(mats)) m.dispose();
+  });
+});
+
+describe('B3 Commit 6: Opt-in Arena Touring Stagecraft rig template & canonical Arena isolation', () => {
+  it('validates arena_touring_stagecraft via showFile + DMX patch with zero conflicts while leaving canonical arena_mainstage untouched', () => {
+    const touring = presetsMod.RIG_TEMPLATES.arena_touring_stagecraft;
+    const canonical = presetsMod.RIG_TEMPLATES.arena_mainstage;
+    assert.ok(touring, 'arena_touring_stagecraft template must exist');
+    assert.equal(canonical.name, 'Arena World Tour Rig', 'canonical Arena template untouched');
+    assert.equal(canonical.trussPods.length, 5, 'canonical Arena truss count untouched');
+
+    // Verify show file serialization/parse and DMX patch have zero collisions or errors.
+    const file = showFileMod.makeShowFile(structuredClone(touring), [], structuredClone(presetsMod.INITIAL_SHOW_STATE), null);
+    const parsed = showFileMod.parseShowFile(JSON.stringify(file));
+    assert.equal(parsed.rig.name, 'Arena Touring Stagecraft');
+    const patch = dmxPatchMod.buildDmxPatch(parsed.rig);
+    const badUnits = patch.units.filter((u) => u.conflict || u.overflow);
+    assert.equal(badUnits.length, 0, `unexpected DMX conflicts/overflows: ${JSON.stringify(badUnits)}`);
+
+    // Verify catalog touring pixel/multi-cell fixtures are present (X4 Bar 20, PXL Bar 16, Aura XIP, Spiider, JDC1, Sharpy, MegaPointe).
+    const catalogIds = new Set([
+      ...touring.trussPods.flatMap((p) => p.fixtures.map((f) => f.catalogId).filter(Boolean)),
+      ...touring.floorFx.map((f) => f.catalogId).filter(Boolean),
+    ]);
+    for (const id of [
+      'claypaky-sharpy',
+      'robe-megapointe',
+      'glp-impression-x4-bar-20',
+      'chauvet-colorado-pxl-bar-16',
+      'martin-mac-aura-xip',
+      'robe-spiider',
+      'glp-jdc1',
+    ]) {
+      assert.ok(catalogIds.has(id), `Expected touring catalog fixture ${id}`);
+    }
   });
 });
