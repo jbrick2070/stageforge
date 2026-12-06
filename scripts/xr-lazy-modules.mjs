@@ -65,4 +65,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)curtainBladeBatch-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'confettiSystem',
+    facadeSuffix: '/src/engine/confettiSystem.ts',
+    chunkPattern: /(?:^|\/)confettiSystem-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

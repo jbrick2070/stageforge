@@ -213,7 +213,7 @@ siteTest('XR2 PWA runs the shipped track and cinema show offline @safety', async
     return { loaded, keys };
   });
   expect(offlineLazy.loaded).toBe(true);
-  for (const stem of ['goboAtlas', 'verifiedFixtureCatalog', 'opticalScenerySystem', 'venueGrounding', 'concertCrowdArchetypes', 'venueReflectionSystem', 'beamProfileResolver', 'pixelFxEngine', 'curtainBladeBatch']) {
+  for (const stem of ['goboAtlas', 'verifiedFixtureCatalog', 'opticalScenerySystem', 'venueGrounding', 'concertCrowdArchetypes', 'venueReflectionSystem', 'beamProfileResolver', 'pixelFxEngine', 'curtainBladeBatch', 'confettiSystem']) {
     expect(offlineLazy.keys.some((p) => p.includes(stem)), `Expected ${stem} chunk in offline SW cache`).toBe(true);
   }
   expect(failures).toEqual([]);

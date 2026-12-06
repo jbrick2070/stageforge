@@ -2106,6 +2106,9 @@ export const App: React.FC = () => {
     (event: TimelineEvent | ResolvedTakeFrame, lateMs) => {
       const ae = audioEngineRef.current, engine = engineRef.current;
       const resolvedPreview = 'resolvedCuePreview' in event ? event.resolvedCuePreview : undefined;
+      if ('resolvedConfettiBurst' in event) {
+        engine?.setTimelineConfettiBurst(event.resolvedConfettiBurst, replaying.current);
+      }
       if (event.screen) {
         stopLiveWallRef.current();
         replayScreen.current = event.screen;
@@ -2154,6 +2157,7 @@ export const App: React.FC = () => {
       cancelReplayDemoLoad();
       wallClock.set(wallClock.position(), false);
       replaying.current = false; directorArmed.current = false;
+      engineRef.current?.setTimelineConfettiBurst(undefined, false);
       const music = readMusic();
       expectedMusic.current = { ...music, playing: false };
       audioEngineRef.current?.stopAll();

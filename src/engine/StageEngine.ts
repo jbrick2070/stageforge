@@ -1877,6 +1877,17 @@ export class StageEngine {
     return this.opticsDirector.preloadSprint5Systems();
   }
 
+  public preloadConfettiSystem(): Promise<void> {
+    return this.opticsDirector.preloadConfettiSystem();
+  }
+
+  public setTimelineConfettiBurst(
+    burst: import('../data/showClock').ResolvedConfettiBurst | undefined,
+    running = false,
+  ): void {
+    this.opticsDirector.setTimelineConfettiBurst(burst, running);
+  }
+
   /** Enable or disable Sprint 5 venue grounding (contact shadows + optional lazy 256x256 RGBA8 trim sheets). */
   public setVenueGroundingEnabled(enabled: boolean, withTrimSheets = false): Promise<void> {
     return this.opticsDirector.setVenueGroundingEnabled(enabled, withTrimSheets);
@@ -9054,7 +9065,7 @@ export class StageEngine {
     cf.stageDepth = this.currentRig?.stageDepth ?? 11;
     cf.ledZones = this.opticsDirector.getActiveLedZones(blackoutActive || darkOpening, previewMaster);
 
-    // Sprint 5 height haze, ballad phones & beam-driven mirror ball updates (strictly blackout & main-app-VR gated).
+    // Sprint 5 height haze, ballad phones, confetti & beam-driven mirror ball updates (strictly blackout & main-app-VR gated).
     this.opticsDirector.updateEnvironmentAndEmitters({
       dt,
       timeSec: t,
@@ -9062,6 +9073,14 @@ export class StageEngine {
       previewMaster,
       blackout: blackoutActive || darkOpening,
       beams: this.movingFixtures,
+      stagePower: activeLightPower,
+      primaryR: previewPrimaryColor.r,
+      primaryG: previewPrimaryColor.g,
+      primaryB: previewPrimaryColor.b,
+      accentR: previewAccentColor.r,
+      accentG: previewAccentColor.g,
+      accentB: previewAccentColor.b,
+      ambientGain: roomGain * previewMaster,
     });
 
     // Let preset transitions catch up when rendering runs below the simulation rate.

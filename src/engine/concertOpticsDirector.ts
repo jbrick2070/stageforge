@@ -17,7 +17,9 @@ import type { GoboTextureHandle } from './goboAtlas';
 import type { OpticalSceneryPresetId, OpticalScenerySystem } from './opticalScenerySystem';
 import type { ArchTrimTexturePair, ContactShadowSystem } from './venueGrounding';
 import type { BalladPhoneSystem } from './concertCrowdArchetypes';
+import type { ConfettiSystem } from './confettiSystem';
 import type { VenueReflectionSystem } from './venueReflectionSystem';
+import type { ResolvedConfettiBurst } from '../data/showClock';
 import { attachHeightHazeHook, createHeightHazeUniforms, detachHeightHazeHook } from './heightHaze';
 import type { RenderTier } from './hardwareMaterials';
 import type { SharedMaterials } from './geometryBuilders';
@@ -122,6 +124,14 @@ export interface EnvironmentEmittersFrameInput {
   previewMaster: number;
   blackout: boolean;
   beams: readonly OpticsMovingFixtureLike[];
+  stagePower?: number;
+  primaryR?: number;
+  primaryG?: number;
+  primaryB?: number;
+  accentR?: number;
+  accentG?: number;
+  accentB?: number;
+  ambientGain?: number;
 }
 
 /**
@@ -200,6 +210,29 @@ export class ConcertOpticsDirector {
   private pixelFxAnyLimited = false;
   private curtainBladeModule: typeof import('./curtainBladeBatch') | null = null;
   private curtainBladeBatch: CurtainBladeBatch | null = null;
+
+  private confettiModule: typeof import('./confettiSystem') | null = null;
+  private confettiSystem: ConfettiSystem | null = null;
+  private confettiGen = 0;
+  private lastFrameTimeSec = 0;
+  private liveConfettiStartSec: number | null = null;
+  private liveConfettiNeedsStart = false;
+  private timelineConfettiBurst: { active: boolean; ageSeconds: number; capturedAtTimeSec: number; running: boolean } | null = null;
+  private readonly confettiFrameScratch = {
+    ageSeconds: -1,
+    enabled: false,
+    blackout: true,
+    allowedInCurrentXrMode: true,
+    stagePower: 0,
+    primaryR: 1,
+    primaryG: 1,
+    primaryB: 1,
+    accentR: 1,
+    accentG: 1,
+    accentB: 1,
+    ambientGain: 0,
+    activeTier: 'high' as 'high' | 'low' | 'xr',
+  };
 
   private readonly mirrorBeamPool = Array.from({ length: 64 }, () => ({
     id: '',
@@ -284,7 +317,9 @@ export class ConcertOpticsDirector {
     const xrPresenting = this.host.renderer.xr.isPresenting || this.host.hasWebXrLease();
 
     this.activePixelFx = { ...normalized.pixelFx };
+    const prevConfetti = this.confettiEnabled;
     this.confettiEnabled = normalized.confetti.enabled;
+    this.handleConfettiTransition(prevConfetti, this.confettiEnabled);
     if (this.activePixelFx.effect !== 'off') {
       void this.preloadPixelFxSystems();
     }
@@ -355,7 +390,9 @@ export class ConcertOpticsDirector {
     } else {
       // Detroit acts do not own pixelFx or confetti in B2; apply authored updates to them immediately.
       this.activePixelFx = { ...next.pixelFx };
+      const prevConfetti = this.confettiEnabled;
       this.confettiEnabled = next.confetti.enabled;
+      this.handleConfettiTransition(prevConfetti, this.confettiEnabled);
       if (this.activePixelFx.effect !== 'off') {
         void this.preloadPixelFxSystems();
       }
@@ -607,16 +644,90 @@ export class ConcertOpticsDirector {
     return this.concertPhoneGlowUniform;
   }
 
+  private handleConfettiTransition(prevEnabled: boolean, nextEnabled: boolean): void {
+    if (!nextEnabled) {
+      this.confettiGen++;
+      this.liveConfettiStartSec = null;
+      this.liveConfettiNeedsStart = false;
+      this.confettiSystem?.suppress();
+      return;
+    }
+    if (!prevEnabled && nextEnabled) {
+      this.liveConfettiStartSec = null;
+      this.liveConfettiNeedsStart = true;
+    }
+    void this.ensureConfettiLoaded();
+  }
+
+  public async preloadConfettiSystem(): Promise<void> {
+    if (!this.confettiModule) {
+      const mod = await import('./confettiSystem');
+      if (this.host.isDisposed()) return;
+      this.confettiModule = mod;
+    }
+  }
+
+  private async ensureConfettiLoaded(): Promise<void> {
+    const gen = ++this.confettiGen;
+    if (!this.confettiModule) {
+      const mod = await import('./confettiSystem');
+      if (this.host.isDisposed() || gen !== this.confettiGen) return;
+      this.confettiModule = mod;
+    }
+    if (this.host.isDisposed() || gen !== this.confettiGen) return;
+    const wantActive = this.confettiEnabled || Boolean(this.timelineConfettiBurst?.active);
+    if (!wantActive) {
+      this.confettiSystem?.suppress();
+      return;
+    }
+    if (!this.confettiSystem && this.confettiModule) {
+      this.confettiSystem = new this.confettiModule.ConfettiSystem(this.host.scene, this.host.renderTier);
+      const rig = this.host.getCurrentRig();
+      if (rig) {
+        this.confettiSystem.rebuildForLayout({
+          stageWidth: rig.stageWidth,
+          stageDepth: rig.stageDepth,
+          stageHeight: rig.stageHeight,
+          roofY: this.host.getRoofY(),
+        });
+      }
+    }
+  }
+
+  /**
+   * Bind deterministic timeline burst metadata reconstructed by `resolveTakeFrame`.
+   * Pass `undefined` when leaving timeline replay to restore live toggle activation.
+   */
+  public setTimelineConfettiBurst(burst: ResolvedConfettiBurst | undefined, running = false): void {
+    if (!burst || !burst.active) {
+      this.timelineConfettiBurst = null;
+      if (!this.confettiEnabled) {
+        this.confettiGen++;
+        this.confettiSystem?.suppress();
+      }
+      return;
+    }
+    this.timelineConfettiBurst = {
+      active: true,
+      ageSeconds: burst.ageSeconds,
+      capturedAtTimeSec: this.lastFrameTimeSec,
+      running,
+    };
+    void this.ensureConfettiLoaded();
+  }
+
   public async preloadSprint5Systems(): Promise<void> {
-    const [vg, ca, vr] = await Promise.all([
+    const [vg, ca, vr, cf] = await Promise.all([
       this.venueGroundingModule ? Promise.resolve(this.venueGroundingModule) : import('./venueGrounding'),
       this.crowdArchetypesModule ? Promise.resolve(this.crowdArchetypesModule) : import('./concertCrowdArchetypes'),
       this.reflectionModule ? Promise.resolve(this.reflectionModule) : import('./venueReflectionSystem'),
+      this.confettiModule ? Promise.resolve(this.confettiModule) : import('./confettiSystem'),
     ]);
     if (this.host.isDisposed()) return;
     this.venueGroundingModule = vg;
     this.crowdArchetypesModule = ca;
     this.reflectionModule = vr;
+    this.confettiModule = cf;
   }
 
   public async setVenueGroundingEnabled(enabled: boolean, withTrimSheets = false): Promise<void> {
@@ -753,6 +864,7 @@ export class ConcertOpticsDirector {
     if (this.opticalScenery) out.push(this.opticalScenery.group);
     if (this.balladPhones) out.push(this.balladPhones.mesh);
     if (this.curtainBladeBatch) out.push(this.curtainBladeBatch.mesh);
+    if (this.confettiSystem) out.push(this.confettiSystem.mesh);
     return out;
   }
 
@@ -868,6 +980,12 @@ export class ConcertOpticsDirector {
     }
     this.pixelFxEngine?.reset();
     this.curtainBladeBatch?.commit(true);
+    this.confettiSystem?.rebuildForLayout({
+      stageWidth: rig.stageWidth,
+      stageDepth: rig.stageDepth,
+      stageHeight: rig.stageHeight,
+      roofY,
+    });
   }
 
   public onContextRestored(): void {
@@ -906,6 +1024,7 @@ export class ConcertOpticsDirector {
     this.balladPhones?.update(lastPoolTime, 0, true, false);
     this.reflectionSystem?.update(0, [], 0, true, this.host.hasWebXrLease(), 0, false);
     this.curtainBladeBatch?.commit(true);
+    this.confettiSystem?.suppress();
   }
 
   public updateOpticalScenery(input: OpticalSceneryFrameInput): void {
@@ -972,6 +1091,7 @@ export class ConcertOpticsDirector {
   }
 
   public updateEnvironmentAndEmitters(input: EnvironmentEmittersFrameInput): void {
+    this.lastFrameTimeSec = input.timeSec;
     const sprint5EmittersAllowed = !this.host.isMainAppWebXrActive();
     if (this.heightHazeEnabled) {
       this.heightHazeUniforms.uHeightHazeTime.value = input.timeSec;
@@ -1033,6 +1153,39 @@ export class ConcertOpticsDirector {
         sprint5EmittersAllowed,
       );
     }
+
+    if (this.confettiSystem) {
+      let ageSeconds = -1;
+      let enabled = false;
+      if (this.timelineConfettiBurst && this.timelineConfettiBurst.active) {
+        enabled = true;
+        ageSeconds = this.timelineConfettiBurst.running
+          ? this.timelineConfettiBurst.ageSeconds + Math.max(0, input.timeSec - this.timelineConfettiBurst.capturedAtTimeSec)
+          : this.timelineConfettiBurst.ageSeconds;
+      } else if (this.confettiEnabled) {
+        enabled = true;
+        if (this.liveConfettiNeedsStart || this.liveConfettiStartSec === null) {
+          this.liveConfettiStartSec = input.timeSec;
+          this.liveConfettiNeedsStart = false;
+        }
+        ageSeconds = Math.max(0.016, input.timeSec - this.liveConfettiStartSec);
+      }
+      const cf = this.confettiFrameScratch;
+      cf.ageSeconds = ageSeconds;
+      cf.enabled = enabled;
+      cf.blackout = input.blackout;
+      cf.allowedInCurrentXrMode = sprint5EmittersAllowed;
+      cf.stagePower = input.stagePower ?? input.previewMaster;
+      cf.primaryR = input.primaryR ?? 1;
+      cf.primaryG = input.primaryG ?? 1;
+      cf.primaryB = input.primaryB ?? 1;
+      cf.accentR = input.accentR ?? 1;
+      cf.accentG = input.accentG ?? 1;
+      cf.accentB = input.accentB ?? 1;
+      cf.ambientGain = input.ambientGain ?? input.previewMaster;
+      cf.activeTier = this.host.hasWebXrLease() ? 'xr' : this.host.renderTier;
+      this.confettiSystem.update(cf);
+    }
   }
 
   public getDiagnostics() {
@@ -1093,6 +1246,15 @@ export class ConcertOpticsDirector {
         trianglesPerBar: 40,
         submittedTriangles: 0,
       },
+      confetti: this.confettiSystem?.getStats() ?? {
+        tier: this.host.hasWebXrLease() ? 'xr' : this.host.renderTier,
+        capacity: this.host.hasWebXrLease() ? 800 : this.host.renderTier === 'low' ? 1200 : 4000,
+        activeInstances: 0,
+        submittedTriangles: 0,
+        textures: 0 as const,
+        emissive: 0 as const,
+        ageSeconds: 0,
+      },
     };
   }
 
@@ -1127,5 +1289,8 @@ export class ConcertOpticsDirector {
     this.pixelFxEngine?.reset();
     this.pixelFxEngine = null;
     this.pixelFxOut = null;
+    this.confettiGen++;
+    this.confettiSystem?.dispose();
+    this.confettiSystem = null;
   }
 }
