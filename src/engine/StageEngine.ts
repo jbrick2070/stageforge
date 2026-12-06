@@ -282,6 +282,18 @@ import {
   type PreviewLaserGovernorEntry,
 } from './previewFlash';
 import { BlinderPreviewBank, resolveBlinderPreviewBinding, type BlinderPreviewBinding } from './blinderPreview';
+import {
+  clampXrRenderBlinder,
+  clampXrRenderBumpInto,
+  clampXrRenderCo2,
+  clampXrRenderLedMode,
+  clampXrRenderSmoke,
+  clampXrRenderStateInto,
+  clampXrRenderStrobe,
+  createXrRenderBumpScratch,
+  createXrRenderStateScratch,
+  type XrRenderStateScratch,
+} from './xrRenderClamp';
 import type { ArtNetPreviewLevels } from '../dmx/artNetPreviewLevels';
 import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
 import { createGdtfReadout, evaluateCompiledGdtfChannels, GdtfAttributeMask, type GdtfReadout } from '../dmx/gdtfEval';
@@ -1096,6 +1108,8 @@ export class StageEngine {
     laser: false,
     motorDrop: false,
   };
+  private xrRenderStateScratch: XrRenderStateScratch;
+  private xrRenderBumpScratch: BumpState = createXrRenderBumpScratch();
   private audioGetter: (dt: number) => AudioMetrics;
   private onFrameTelemetry?: (metrics: AudioMetrics, fps: number) => void;
   private onFrameRendered?: () => void;
@@ -1164,6 +1178,7 @@ export class StageEngine {
   ) {
     this.container = container;
     this.currentState = initialState;
+    this.xrRenderStateScratch = createXrRenderStateScratch(initialState);
     this.operatorBlackout = Boolean(options?.operatorBlackout);
     this.measureRuntime = options?.measureRuntime ?? null;
     this.audioGetter = audioGetter;
@@ -2284,7 +2299,7 @@ export class StageEngine {
    * Never affects physical DMX output buffers or AudioModulationState.
    */
   public setFullRateStrobePreview(enabled: boolean) {
-    this.effectiveFullRateStrobe = !this.xrShowLighting && enabled;
+    this.effectiveFullRateStrobe = !this.xrShowLighting && !this.webXrLease && enabled;
   }
 
   public getFullRateStrobePreview(): boolean {
@@ -7536,18 +7551,24 @@ export class StageEngine {
       ? demoFallbackBusIntensity(demoResolved, this.demoRigCaps, this.demoFallbackScratch)
       : null;
     // Evaluate demo and XR choreography every frame on the audio clock (no 4 Hz stepping).
-    const s = demo && this.xrShowLighting
+    const xrRenderClampActive = this.webXrLease !== null || Boolean(this.xrShowLighting);
+    const rawState = demo && this.xrShowLighting
       ? this.xrShowLighting(this.currentState, demo, this.signalTower)
       : demo
         ? applyDemoLighting(this.currentState, demo, this.signalTower)
         : this.currentState;
+    const s = xrRenderClampActive
+      ? clampXrRenderStateInto(rawState, this.xrRenderStateScratch)
+      : rawState;
     if (demo && s.led.tourText !== this.lastTourText) this.updateTourTextTexture(s.led.tourText);
     if (demo && (s.primaryColor !== this.lastDemoPrimary || s.accentColor !== this.lastDemoAccent)) {
       this.lastDemoPrimary = s.primaryColor;
       this.lastDemoAccent = s.accentColor;
       this.neonFrame?.setPalette(s.primaryColor, s.accentColor);
     }
-    const b = this.currentBump;
+    const b = xrRenderClampActive
+      ? clampXrRenderBumpInto(this.currentBump, this.xrRenderBumpScratch)
+      : this.currentBump;
     const t = this.elapsed;
     if (demo) {
       this.directedStep = demoOpeningStep;
@@ -7571,7 +7592,7 @@ export class StageEngine {
     const blackoutActive = this.operatorBlackout || Boolean(s.blackout);
     const darkOpening = !this.xrShowLighting && isDemoOpeningBlack(demo);
     const master = blackoutActive || darkOpening ? 0 : s.masterDimmer;
-    const encodePhysical = !this.standby && !this.xrShowLighting;
+    const encodePhysical = !this.standby && !this.xrShowLighting && !this.webXrLease;
     // Clear physical buffers before encoding so repatched, generic, or simulation-only ranges always stay neutral 0.
     this.clearPhysicalDmxBuffers();
     const amb = this.xrCustomAmbience;
@@ -7643,8 +7664,11 @@ export class StageEngine {
     // Preview-only flash governor (Sprint 15 + Sprint 24 hardening): caps visual strobe, laser blanking,
     // laser on/off/bump/color flips, ILDA shimmer, LED strobe_bars & spectrum/audio bands, blinder mashing,
     // blackout recovery, and rapid cue/group-color/ramp flips at <= 3/s by default without touching DMX buffers.
-    const previewLimited = !this.effectiveFullRateStrobe;
-    const rawEffBlinder = (b.blinder ? 1.0 : (mod.active && mod.blinder.mapped ? mod.blinder.dimmer : s.blinderLevel)) * master;
+    const previewLimited = xrRenderClampActive || !this.effectiveFullRateStrobe;
+    const rawEffBlinder = clampXrRenderBlinder(
+      (b.blinder ? 1.0 : (mod.active && mod.blinder.mapped ? mod.blinder.dimmer : s.blinderLevel)) * master,
+      xrRenderClampActive,
+    );
     const effLedBrightRaw = mod.active && mod.ledWall.brightnessMapped ? mod.ledWall.brightness : s.led.brightness;
     const rawLedBright = s.led.enabled ? effLedBrightRaw * master : 0;
     const rawBeamIntBase = this.cuePreviewBeamIntensity ?? (mod.active && mod.beam.dimmerMapped ? mod.beam.dimmer : s.beamIntensity);
@@ -8507,8 +8531,13 @@ export class StageEngine {
     if (blinderGovLimited) {
       mod.flashLimited = true;
     }
-    const governedPreviewBlinder = artNetPreview ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, performance.now(),
-      previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited) : previewFlash.blinder;
+    const governedPreviewBlinder = clampXrRenderBlinder(
+      artNetPreview
+        ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, performance.now(),
+          previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited)
+        : previewFlash.blinder,
+      xrRenderClampActive,
+    );
     const deskPreviewBlinder = this.previewHasBlinders ? governedPreviewBlinder : 0;
     if (artNetPreview && this.blinderPreview.limited) previewFlash.activeLimiting = true;
     // Main-app VR does not apply clampXrShowState (Fable Edit 24): gate glare off there, while
@@ -8525,7 +8554,10 @@ export class StageEngine {
       blackoutActive || darkOpening || previewMaster <= 0.001,
       TUNGSTEN_PRESETS['fast-dwe'],
     );
-    const tungstenLevel = artNetPreview ? deskPreviewBlinder : this.blinderTungsten.luminance;
+    const tungstenLevel = clampXrRenderBlinder(
+      artNetPreview ? deskPreviewBlinder : this.blinderTungsten.luminance,
+      xrRenderClampActive,
+    );
     const warmAmber = artNetPreview
       ? (demo
           ? this.blinderRedshiftColor.copy(this.blinderDeepAmberColor).lerp(this.blinderWarmTungstenColor, blinderTintLevel)
@@ -8535,12 +8567,19 @@ export class StageEngine {
     for (const bl of this.blinders) {
       let visualLevel = 0;
       if (bl.gdtf?.active) {
-        const level = this.gdtfLight(bl.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
+        const level = clampXrRenderBlinder(
+          this.gdtfLight(bl.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening),
+          xrRenderClampActive,
+        );
+        if (xrRenderClampActive) bl.gdtf.rendered.intensity = level;
         if (bl.root.visible) gdtfBlinder = Math.max(gdtfBlinder, level);
         bl.lensMat.color.copy(previewTempCol).multiplyScalar(level * 4.2);
         visualLevel = level;
       } else {
-        const level = artNetPreview ? this.blinderPreview.level(bl.binding.unitId) : tungstenLevel;
+        const level = clampXrRenderBlinder(
+          artNetPreview ? this.blinderPreview.level(bl.binding.unitId) : tungstenLevel,
+          xrRenderClampActive,
+        );
         bl.lensMat.color.copy(warmAmber).multiplyScalar(level * 4.2);
         visualLevel = level;
       }
@@ -8565,20 +8604,22 @@ export class StageEngine {
         if (encodePhysical) writePhysicalUnitBytes(bl.physBuffer, bl.buffer, bl.start, bl.width ?? 1, bl.physicalClass, ps, this.physicalDmxScratch);
       }
     }
-    const previewBlinder = Math.max(tungstenLevel, gdtfBlinder);
+    const previewBlinder = clampXrRenderBlinder(Math.max(tungstenLevel, gdtfBlinder), xrRenderClampActive);
     this.blinderLight.color.copy(warmAmber);
     this.blinderLight.intensity = previewBlinder * 75;
 
     const strobeBarAudioMapped = mod.active && (mod.strobeBar.strobe.mapped || mod.strobeBar.dimmerMapped);
-    const rawStrobeBarBright = strobeBarAudioMapped
-      ? (b.strobe && strobeFlashOn
-          ? 3.8 * master
-          : Math.max(mod.strobeBar.strobe.mapped && mod.strobeBar.strobe.gateOn ? 1 : 0, mod.strobeBar.dimmerMapped ? mod.strobeBar.dimmer : 0) * 3.8 * master)
-      : (effectiveStrobe > 0.03 && strobeFlashOn
-          ? 3.8 * master
-          : !demo && s.audioReactive && audio.beat && master > 0.2
-            ? 2.2 * master * (openingStep === undefined ? 1 : THREE.MathUtils.lerp(demoFade(openingStep, 256, 384), 1, manualMix))
-            : 0);
+    const rawStrobeBarBright = xrRenderClampActive
+      ? 0
+      : strobeBarAudioMapped
+        ? (b.strobe && strobeFlashOn
+            ? 3.8 * master
+            : Math.max(mod.strobeBar.strobe.mapped && mod.strobeBar.strobe.gateOn ? 1 : 0, mod.strobeBar.dimmerMapped ? mod.strobeBar.dimmer : 0) * 3.8 * master)
+        : (effectiveStrobe > 0.03 && strobeFlashOn
+            ? 3.8 * master
+            : !demo && s.audioReactive && audio.beat && master > 0.2
+              ? 2.2 * master * (openingStep === undefined ? 1 : THREE.MathUtils.lerp(demoFade(openingStep, 256, 384), 1, manualMix))
+              : 0);
     const rawBarGate = rawStrobeBarBright > 0.01 ? 1.0 : 0.06;
     const deliveredBarGate = stepDeliveredStrobeGate(this.audioModState, 'bar', rawBarGate, blackoutActive);
     const barGateLimited = deliveredBarGate < 0.5 && rawBarGate >= 0.5;
@@ -8605,14 +8646,18 @@ export class StageEngine {
       previewLimited,
     );
     const previewBarSuppressed = previewLimited && previewBarDeliveredGate < 0.5 && deliveredBarGate >= 0.5;
-    const previewStrobeBarFlash = previewLimited
-      ? (!previewBarSuppressed && strobeBarFlash && strobeBarBright > 0.01)
-      : (strobeBarAudioMapped ? (b.strobe ? rawPreviewFlashOn : strobeBarFlash) : (effectiveStrobe > 0.03 && rawPreviewFlashOn));
-    const previewStrobeBarBright = previewLimited
-      ? ((barGateLimited || previewBarSuppressed) ? 0 : (master > 1e-4 ? strobeBarBright * (previewMaster / master) : 0))
-      : (effectiveStrobe > 0.03
-          ? (rawPreviewFlashOn ? 3.8 * previewMaster : 0)
-          : strobeBarBright);
+    const previewStrobeBarFlash = xrRenderClampActive
+      ? false
+      : previewLimited
+        ? (!previewBarSuppressed && strobeBarFlash && strobeBarBright > 0.01)
+        : (strobeBarAudioMapped ? (b.strobe ? rawPreviewFlashOn : strobeBarFlash) : (effectiveStrobe > 0.03 && rawPreviewFlashOn));
+    const previewStrobeBarBright = xrRenderClampActive
+      ? 0
+      : previewLimited
+        ? ((barGateLimited || previewBarSuppressed) ? 0 : (master > 1e-4 ? strobeBarBright * (previewMaster / master) : 0))
+        : (effectiveStrobe > 0.03
+            ? (rawPreviewFlashOn ? 3.8 * previewMaster : 0)
+            : strobeBarBright);
     let hasDeskStrobe = this.strobes.length === 0;
     let gdtfStrobe = 0;
     for (const st of this.strobes) {
@@ -8634,7 +8679,11 @@ export class StageEngine {
             ? (b.strobe && rawPreviewFlashOn) || (mod.strobeBar.strobe.mapped && mod.strobeBar.strobe.gateOn)
             : rawPreviewFlashOn);
       if (st.gdtf?.active) {
-        const level = this.gdtfLight(st.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening);
+        const level = clampXrRenderStrobe(
+          this.gdtfLight(st.gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening || xrRenderClampActive),
+          xrRenderClampActive,
+        );
+        if (xrRenderClampActive) st.gdtf.rendered.intensity = 0;
         if (st.root.visible) gdtfStrobe = Math.max(gdtfStrobe, level);
         st.lensMat.color.copy(previewTempCol).multiplyScalar(level * 3.8);
         if (glareAllowed && st.root.visible && level > 0.02) {
@@ -8953,6 +9002,7 @@ export class StageEngine {
             : index < 3 ? 'cybergrid' : index < 5 ? 'spectrum' : 'plasma';
           wallBright = s.led.enabled ? previewLedBright : 0;
         }
+        mode = clampXrRenderLedMode(mode, xrRenderClampActive);
         player.setProcedural(LED_MODE_INDEX[mode], wallBright,
           t, index, s.led.speed, previewPrimaryColor, previewAccentColor, previewFlash);
       }
@@ -9119,8 +9169,8 @@ export class StageEngine {
 
     // 10. Smoke Machines, Haze, & CO2 Cryo Cannons
     // Emergency blackout suppresses CO2, smoke, and haze after all modulation and bumps (preserving programmed levels underneath).
-    const effSmoke = blackoutActive ? 0 : (b.smoke ? 1.0 : s.atmo.smokeOutput);
-    const effCo2 = blackoutActive ? false : (b.co2 || s.atmo.co2Active || (s.atmo.co2AutoOnDrop && audio.drop && s.audioReactive));
+    const effSmoke = blackoutActive ? 0 : clampXrRenderSmoke(b.smoke ? 1.0 : s.atmo.smokeOutput, xrRenderClampActive);
+    const effCo2 = blackoutActive ? false : clampXrRenderCo2(b.co2 || s.atmo.co2Active || (s.atmo.co2AutoOnDrop && audio.drop && s.audioReactive), xrRenderClampActive);
     for (const fx of this.atmosphereDmx) {
       const output = fx.type === 'co2' ? Number(effCo2) : fx.type === 'smoke' ? effSmoke : effHaze;
       fx.buffer[fx.start - 1] = Math.round(output * 255);
