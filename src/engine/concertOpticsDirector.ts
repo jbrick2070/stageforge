@@ -11,6 +11,8 @@ import {
 } from '../data/concertOptics';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
 import type { BeamProfileQuery, MutableBeamProfileOutput, ResolvedBeamProfile } from './beamProfileResolver';
+import type { CurtainBladeBatch } from './curtainBladeBatch';
+import type { PixelFxEngine, PixelFxEvalInput, PixelFxEvalOutput } from './pixelFxEngine';
 import type { GoboTextureHandle } from './goboAtlas';
 import type { OpticalSceneryPresetId, OpticalScenerySystem } from './opticalScenerySystem';
 import type { ArchTrimTexturePair, ContactShadowSystem } from './venueGrounding';
@@ -71,6 +73,7 @@ export interface ConcertOpticsHost {
   readonly getMovingFixtures: () => readonly OpticsMovingFixtureLike[];
   readonly rebuildRigBatcher: () => void;
   readonly rebuildBeamPools: () => void;
+  readonly onPixelFxSystemsLoaded?: () => void;
   readonly getReflectionCaptureBaseExclusions: () => THREE.Object3D[];
 }
 
@@ -176,6 +179,13 @@ export class ConcertOpticsDirector {
   private activeDetroitActId: string | null = null;
   private applyGen = 0;
 
+  private pixelFxModule: typeof import('./pixelFxEngine') | null = null;
+  private pixelFxEngine: PixelFxEngine | null = null;
+  private pixelFxOut: PixelFxEvalOutput | null = null;
+  private pixelFxAnyLimited = false;
+  private curtainBladeModule: typeof import('./curtainBladeBatch') | null = null;
+  private curtainBladeBatch: CurtainBladeBatch | null = null;
+
   private readonly mirrorBeamPool = Array.from({ length: 64 }, () => ({
     id: '',
     originX: 0, originY: 0, originZ: 0,
@@ -246,6 +256,9 @@ export class ConcertOpticsDirector {
 
     this.activePixelFx = { ...normalized.pixelFx };
     this.confettiEnabled = normalized.confetti.enabled;
+    if (this.activePixelFx.effect !== 'off') {
+      void this.preloadPixelFxSystems();
+    }
 
     const wantGobo = normalized.gobo.slot > 0;
     const goboChanged =
@@ -333,6 +346,59 @@ export class ConcertOpticsDirector {
     if (!this.beamProfileModule) {
       this.beamProfileModule = await import('./beamProfileResolver');
     }
+  }
+
+  public async preloadPixelFxSystems(): Promise<void> {
+    const [pxMod, bladeMod] = await Promise.all([
+      this.pixelFxModule ? Promise.resolve(this.pixelFxModule) : import('./pixelFxEngine'),
+      this.curtainBladeModule ? Promise.resolve(this.curtainBladeModule) : import('./curtainBladeBatch'),
+    ]);
+    if (this.host.isDisposed()) return;
+    if (!this.pixelFxModule) {
+      this.pixelFxModule = pxMod;
+      this.pixelFxEngine = new pxMod.PixelFxEngine();
+      this.pixelFxOut = pxMod.createPixelFxEvalOutput();
+    }
+    if (!this.curtainBladeModule) {
+      this.curtainBladeModule = bladeMod;
+      if (this.host.renderTier === 'high' && !this.curtainBladeBatch) {
+        this.curtainBladeBatch = new bladeMod.CurtainBladeBatch();
+        this.host.scene.add(this.curtainBladeBatch.mesh);
+        this.host.onPixelFxSystemsLoaded?.();
+      }
+    }
+  }
+
+  public isPixelFxLoaded(): boolean {
+    return this.pixelFxEngine !== null && this.pixelFxOut !== null;
+  }
+
+  public getCurtainBladeBatch(): CurtainBladeBatch | null {
+    return this.curtainBladeBatch;
+  }
+
+  public resolvePixelCellLayoutSync(catalogId: string | undefined) {
+    return this.pixelFxModule?.resolvePixelCellLayout(catalogId) ?? 'single';
+  }
+
+  public evaluatePixelFxSync(input: PixelFxEvalInput): PixelFxEvalOutput | null {
+    if (!this.pixelFxEngine || !this.pixelFxOut) return null;
+    const res = this.pixelFxEngine.evaluateFixture(input, this.pixelFxOut);
+    if (res.limited) this.pixelFxAnyLimited = true;
+    return res;
+  }
+
+  public beginPixelFxFrame(): void {
+    this.pixelFxAnyLimited = false;
+    this.curtainBladeBatch?.beginFrame();
+  }
+
+  public commitCurtainBlades(blackout: boolean): void {
+    this.curtainBladeBatch?.commit(blackout);
+  }
+
+  public isPixelFxLimited(): boolean {
+    return this.pixelFxAnyLimited;
   }
 
   public isBeamProfileResolverLoaded(): boolean {
@@ -580,6 +646,7 @@ export class ConcertOpticsDirector {
     const out = this.host.getReflectionCaptureBaseExclusions();
     if (this.opticalScenery) out.push(this.opticalScenery.group);
     if (this.balladPhones) out.push(this.balladPhones.mesh);
+    if (this.curtainBladeBatch) out.push(this.curtainBladeBatch.mesh);
     return out;
   }
 
@@ -693,6 +760,8 @@ export class ConcertOpticsDirector {
     if (this.reflectionSystem && this.mirrorBallEnabled) {
       this.configureMirrorBallForCurrentRig();
     }
+    this.pixelFxEngine?.reset();
+    this.curtainBladeBatch?.commit(true);
   }
 
   public onContextRestored(): void {
@@ -729,6 +798,7 @@ export class ConcertOpticsDirector {
     }
     this.balladPhones?.update(lastPoolTime, 0, true, false);
     this.reflectionSystem?.update(0, [], 0, true, this.host.hasWebXrLease(), 0, false);
+    this.curtainBladeBatch?.commit(true);
   }
 
   public updateOpticalScenery(input: OpticalSceneryFrameInput): void {
@@ -892,6 +962,19 @@ export class ConcertOpticsDirector {
         hasStaticCubemap: false,
         hasAerialSparkleFan: false,
       },
+      pixelFx: {
+        loaded: this.pixelFxEngine !== null,
+        effect: this.activePixelFx.effect,
+        speedHz: this.activePixelFx.speedHz,
+        target: this.activePixelFx.target,
+        limited: this.pixelFxAnyLimited,
+      },
+      curtainBlades: this.curtainBladeBatch?.getStats() ?? {
+        capacity: 64,
+        activeBars: 0,
+        trianglesPerBar: 40,
+        submittedTriangles: 0,
+      },
     };
   }
 
@@ -918,5 +1001,13 @@ export class ConcertOpticsDirector {
     this.reflectionSystem = null;
     this.goboTextures?.dispose();
     this.goboTextures = null;
+    if (this.curtainBladeBatch) {
+      this.host.scene.remove(this.curtainBladeBatch.mesh);
+      this.curtainBladeBatch.dispose();
+      this.curtainBladeBatch = null;
+    }
+    this.pixelFxEngine?.reset();
+    this.pixelFxEngine = null;
+    this.pixelFxOut = null;
   }
 }

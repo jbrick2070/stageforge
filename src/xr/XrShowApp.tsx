@@ -384,6 +384,7 @@ export function XrShowApp() {
             void engine?.preloadGoboAtlas();
             void engine?.preloadVerifiedFixtureCatalog();
             void engine?.preloadBeamProfileResolver();
+            void engine?.preloadPixelFxSystems();
             void engine?.preloadOpticalScenery();
             void engine?.preloadSprint5Systems();
             scene = new WebXrShowScene(renderer, stage, xrSession, referenceSpace, {
@@ -1053,6 +1054,7 @@ export function XrShowApp() {
           engine.preloadGoboAtlas(),
           engine.preloadVerifiedFixtureCatalog(),
           engine.preloadBeamProfileResolver(),
+          engine.preloadPixelFxSystems(),
           engine.preloadOpticalScenery(),
           engine.preloadSprint5Systems(),
         ]);

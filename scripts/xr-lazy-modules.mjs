@@ -53,4 +53,16 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)beamProfileResolver-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'pixelFxEngine',
+    facadeSuffix: '/src/engine/pixelFxEngine.ts',
+    chunkPattern: /(?:^|\/)pixelFxEngine-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'curtainBladeBatch',
+    facadeSuffix: '/src/engine/curtainBladeBatch.ts',
+    chunkPattern: /(?:^|\/)curtainBladeBatch-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

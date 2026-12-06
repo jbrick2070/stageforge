@@ -176,11 +176,15 @@ describe('B1 Touring Beam Profile Resolver & Proxy Hook Propagation', () => {
     assert.ok(hookedBatchMesh, 'Proxy material must receive copied beam-field-profile-v1 hook');
     assert.ok(unhookedBatchMesh, 'Unhooked proxy batch must remain unhooked');
 
-    // Verify exact 12 vertex attribute locations: pos(1)+norm(1)+uv(1)+instanceMatrix(4)+instEndRadiusDelta(1)+instColor(1)+instParams(1)+instGobo(1)+instOptic(1) = 12
+    // Verify exact 15/16 WebGL2 vertex attribute locations:
+    // pos(1)+norm(1)+uv(1)+instanceMatrix(4)+instEndRadiusDelta(1)+instColor(1)+instParams(1)+instGobo(1)+instOptic(1)+instZones(1)+instCells0(1)+instCells1(1) = 15
     const attrNames = Object.keys(hookedBatchMesh.geometry.attributes);
     assert.ok(attrNames.includes('instOptic'));
+    assert.ok(attrNames.includes('instZones'));
+    assert.ok(attrNames.includes('instCells0'));
+    assert.ok(attrNames.includes('instCells1'));
     const locations = 3 + 4 + beamProxyMod.volumetricBeamProxy.attributes.length;
-    assert.equal(locations, 12, 'B1 beam proxy must use exactly 12/16 WebGL2 vertex attribute locations');
+    assert.equal(locations, 15, 'B2 beam proxy must use exact conservative maximum 15/16 WebGL2 vertex attribute locations');
 
     // Verify instanced & unbatched shader compilation hooks patch cleanly while preserving clipping/gobo/near-eye fade
     for (const [label, mat, isInstanced] of [

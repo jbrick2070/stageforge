@@ -222,6 +222,8 @@ import { BATCH_HIDDEN_LAYER, registerCompoundBatch, RenderBatcher } from './rend
 import { attachBeamFieldProfileHook, VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
 import type { OpticalSceneryPresetId } from './opticalScenerySystem';
+import type { CurtainBladeBarInput } from './curtainBladeBatch';
+import type { PixelCellLayoutId } from './pixelFxEngine';
 import { ConcertOpticsDirector } from './concertOpticsDirector';
 import { buildLocalCellLayout, MultiCellFaceBatch, type LocalCellDescriptor } from './multiCellFaces';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
@@ -377,6 +379,9 @@ interface MovingFixtureInstance {
   };
   prismTopology: PrismTopology;
   squareLawPreviewDimmer: boolean;
+  isCurtainBar: boolean;
+  barWidthM: number;
+  useCurtainBlade: boolean;
   lensOffsetY: number;
   appliedDimmer: number;
   lastZoomScale: number;
@@ -693,6 +698,46 @@ export class StageEngine {
   private readonly beamBackWallPlane = new THREE.Vector4(0, 0, 1, 200);
   private beamFloorY = 0;
   private beamDeckY = -999;
+  private readonly pixelFxAudioScratch = { energy: 0, bass: 0, mid: 0, high: 0 };
+  private readonly pixelFxInputScratch = {
+    fixtureKey: '',
+    cellCount: 0,
+    cellLayout: 'single' as PixelCellLayoutId,
+    config: {
+      effect: 'off' as const,
+      direction: 'forward' as const,
+      speedHz: 1,
+      width: 0.25,
+      colorMode: 'fixture' as const,
+      target: 'all' as const,
+    },
+    timeSec: 0,
+    clockMs: 0,
+    fixtureR: 1,
+    fixtureG: 1,
+    fixtureB: 1,
+    accentR: 1,
+    accentG: 1,
+    accentB: 1,
+    baseIntensity: 0,
+    audio: { energy: 0, bass: 0, mid: 0, high: 0 },
+    blackout: false,
+    isXr: false,
+    flashLimited: true,
+    sharedClock: null as import('./flashGovernor').FlashBudgetClock | null,
+    fixturePhaseOffset: 0,
+  };
+  private readonly curtainBarScratch: CurtainBladeBarInput = {
+    originX: 0, originY: 0, originZ: 0,
+    rightX: 1, rightY: 0, rightZ: 0,
+    dirX: 0, dirY: -1, dirZ: 0,
+    nearWidthScale: 1, farWidthScale: 1.5, softness: 1.5, haze: 0.78,
+    colorR: 1, colorG: 1, colorB: 1,
+    intensity: 0, seed: 0, timeSec: 0,
+    zones: new Float32Array(4),
+    packedCells0: new Float32Array(4),
+    packedCells1: new Float32Array(4),
+  };
   private readonly tungstenColorScratch = new THREE.Color();
   private crowdLighting!: CrowdLightingController;
   private detailedHumans: DetailedHumans;
@@ -1316,6 +1361,7 @@ export class StageEngine {
       getMovingFixtures: () => this.movingFixtures,
       rebuildRigBatcher: () => { this.batcher?.rebuild(this.rigGroup); },
       rebuildBeamPools: () => { this.rebuildBeamPools(true); },
+      onPixelFxSystemsLoaded: () => { this.syncCurtainBladeMode(); },
       getReflectionCaptureBaseExclusions: () => {
         const out: THREE.Object3D[] = [this.glareSystem.mesh, this.multiCellFaces.mesh];
         if (this.beamPools) out.push(this.beamPools.group);
@@ -1706,6 +1752,44 @@ export class StageEngine {
     await this.opticsDirector.preloadBeamProfileResolver();
     if (!this.disposed && !wasLoaded) {
       this.refreshBeamAerialSupport();
+    }
+  }
+
+  /** Preload lazy B2 pixel FX engine + aerial curtain blade batch outside startup closure. */
+  public async preloadPixelFxSystems(): Promise<void> {
+    await this.opticsDirector.preloadPixelFxSystems();
+    if (!this.disposed) {
+      this.syncCurtainBladeMode();
+    }
+  }
+
+  /**
+   * Synchronize exclusive blade/cone ownership for multi-cell pixel bars (`X4 Bar 20`, `PXL Bar 16`).
+   * Structurally removes hidden cones from `RenderBatcher` ONLY when mode changes (never per frame).
+   * On low tier or beyond capacity 64, bars remain on normal cones using 4 governed macro-zones.
+   */
+  private syncCurtainBladeMode(): void {
+    const batch = this.opticsDirector.getCurtainBladeBatch();
+    const allowBlades = this.renderTier === 'high' && batch !== null;
+    const cap = batch?.capacity ?? 0;
+    let assigned = 0;
+    let changed = false;
+    for (let i = 0; i < this.movingFixtures.length; i++) {
+      const fx = this.movingFixtures[i];
+      const nextUse = allowBlades && fx.isCurtainBar && assigned < cap;
+      if (nextUse) assigned++;
+      if (fx.useCurtainBlade !== nextUse) {
+        fx.useCurtainBlade = nextUse;
+        fx.beamMesh.userData.noBatch = nextUse;
+        if (nextUse) fx.beamMesh.visible = false;
+        changed = true;
+      }
+    }
+    if (batch) {
+      batch.syncVenueBounds(this.beamFloorY, this.beamDeckBounds, this.beamDeckY, this.beamBackWallPlane);
+    }
+    if (changed) {
+      this.batcher?.rebuild(this.rigGroup);
     }
   }
 
@@ -6234,7 +6318,16 @@ export class StageEngine {
     if ((old && old.venue !== rig.venue) || (this.activeView === 'foh' && this.fitFohOnResize) || this.activeView === 'pa_closeup') {
       this.setCameraPreset(this.activeView);
     }
+    // Prepare exclusive blade/cone assignment before rebuilding the rig batcher, and kick off
+    // lazy Pixel FX + Curtain Blade preload whenever the rig contains multi-cell fixtures.
+    this.syncCurtainBladeMode();
     this.batcher?.rebuild(this.rigGroup);
+    if (
+      this.movingFixtures.some((fx) => fx.localCells.length > 0) ||
+      this.strobes.some((st) => st.localCells.length > 0)
+    ) {
+      void this.preloadPixelFxSystems();
+    }
     this.setLinkedSelection(this.linkedSelection);
     this.applyNeonLayout(rig);
     this.neonFrame.setPalette(this.currentState.primaryColor, this.currentState.accentColor);
@@ -6492,6 +6585,12 @@ export class StageEngine {
       }
     }
 
+    const unitId = meta?.unitId ?? `head:${index}`;
+    const cellFaceW = parts.lensShape.kind === 'rect' ? parts.lensShape.width : parts.lensShape.radius * 2;
+    const cellFaceH = parts.lensShape.kind === 'rect' ? parts.lensShape.height : parts.lensShape.radius * 2;
+    const localCells = buildLocalCellLayout(catalogId, cellFaceW, cellFaceH);
+    const isCurtainBar = catalogId === 'glp-impression-x4-bar-20' || catalogId === 'chauvet-colorado-pxl-bar-16';
+
     const prismTopology = resolvePrismTopology(hardwareType, catalogId);
     const beamMat = new THREE.ShaderMaterial({
       clipping: true,
@@ -6522,9 +6621,12 @@ export class StageEngine {
         uScrimUpHH: { value: this.opticsDirector.beamScrimUpHH },
         uGobo: { value: new THREE.Vector4(0, 0, 0, 0) },
         uOptic: { value: new THREE.Vector4(0, 0, 2, 0) },
+        uZones: { value: new THREE.Vector4(1, 1, 1, 1) },
+        uCells0: { value: new THREE.Vector4(0, 0, 0, 0) },
+        uCells1: { value: new THREE.Vector4(0, 0, 0, 0) },
       },
     });
-    if (this.renderTier !== 'low') {
+    if (this.renderTier !== 'low' || localCells.length > 0) {
       attachBeamFieldProfileHook(beamMat);
     }
     if (this.opticsDirector.isGoboActive()) {
@@ -6541,10 +6643,6 @@ export class StageEngine {
       freezeLocalTransforms(part);
     }
 
-    const unitId = meta?.unitId ?? `head:${index}`;
-    const cellFaceW = parts.lensShape.kind === 'rect' ? parts.lensShape.width : parts.lensShape.radius * 2;
-    const cellFaceH = parts.lensShape.kind === 'rect' ? parts.lensShape.height : parts.lensShape.radius * 2;
-    const localCells = buildLocalCellLayout(catalogId, cellFaceW, cellFaceH);
     return {
       unitId,
       groupKey: meta?.groupKey ?? unitId,
@@ -6575,6 +6673,9 @@ export class StageEngine {
       },
       prismTopology,
       squareLawPreviewDimmer: usesSquareLawPreviewDimmer(hardwareType, catalogId),
+      isCurtainBar,
+      barWidthM: Math.max(0.35, cellFaceW),
+      useCurtainBlade: false,
       lensOffsetY: parts.lensOffsetY,
       appliedDimmer: 0,
       lastZoomScale: 1,
@@ -7960,9 +8061,10 @@ export class StageEngine {
       const goboMix = goboSlot > 0 ? 1.0 : 0.0;
       (fx.beamMat.uniforms.uGobo.value as THREE.Vector4).set(goboSlot, goboRot, goboFocus, goboMix);
 
-      // Live Beam Zoom (narrow razor beam vs wide flood)
+      // Live Beam Zoom (narrow razor beam vs wide flood).
+      // Exclusive display ownership: pixel bars handled by CurtainBladeBatch keep beamMesh hidden.
       fx.beamMesh.scale.set(zoomScale, 1, zoomScale);
-      fx.beamMesh.visible = emitted > 0.001;
+      fx.beamMesh.visible = !fx.useCurtainBlade && emitted > 0.001;
       // The pool shader already spreads incident power across the footprint.
       const poolIntensity = fx.root.visible ? previewFinalInt * fx.optics.fluxRatio : 0;
       fx.lastPoolIntensity = poolIntensity;
@@ -8511,83 +8613,254 @@ export class StageEngine {
       }
     }
     this.glareSystem.finishFrame(blackoutActive || darkOpening || previewMaster <= 0.001 || !glareAllowed);
-    // Batched multi-cell emissive faces (JDC1 plates/tubes, X4 Bar 20, PXL Bar 16, MAC Aura XIP, Spiider, Rogue R1).
-    // Strictly gated by previewMaster and instant hard blackout; MAC Aura XB has 0 localCells (no invented pixels).
+    // Batched multi-cell emissive faces + governed Pixel FX + exclusive Aerial Curtain Blades.
+    // Replaces legacy per-cell sine modulation with flash-governed PixelFxEngine output.
+    // Strictly gated by previewMaster and instant hard blackout; MAC Aura XB has 0 localCells.
+    const multiCellBlackout = blackoutActive || darkOpening || previewMaster <= 0.001;
     this.multiCellFaces.beginFrame();
-    if (!blackoutActive && !darkOpening && previewMaster > 0.001) {
-      for (let i = 0; i < this.movingFixtures.length; i++) {
-        const fx = this.movingFixtures[i];
-        if (!fx.localCells.length || !fx.root.visible || fx.lastPreviewIntensity <= 0.01) continue;
-        const he = fx.head.matrixWorld.elements;
-        const sign = fx.isFloor ? 1 : -1;
-        const rx = he[0], ry = he[1], rz = he[2];
-        const ux = he[8], uy = he[9], uz = he[10];
-        const nx = he[4] * sign, ny = he[5] * sign, nz = he[6] * sign;
-        const faceOffset = fx.lensOffsetY + 0.008;
-        const fxCx = he[12] + nx * faceOffset;
-        const fxCy = he[13] + ny * faceOffset;
-        const fxCz = he[14] + nz * faceOffset;
-        const baseGain = fx.lastPreviewIntensity * fx.optics.fluxRatio * 2.2;
-        for (let c = 0; c < fx.localCells.length; c++) {
-          const cell = fx.localCells[c];
-          const isAura = cell.group === 'aura';
-          const wave = isAura ? 0.65 + 0.35 * Math.sin(t * 2.2 + c * 0.55 + fx.index) : 0.85 + 0.15 * Math.sin(t * 3.1 + c * 0.4 + fx.index);
-          const cr = isAura ? previewAccentColor.r : fx.lastPreviewR;
-          const cg = isAura ? previewAccentColor.g : fx.lastPreviewG;
-          const cb = isAura ? previewAccentColor.b : fx.lastPreviewB;
-          this.multiCellFaces.pushCell(
-            `${fx.unitId}:${cell.cellIndex}`,
-            fxCx + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
-            fxCy + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
-            fxCz + rz * cell.localX + uz * cell.localY + nz * cell.localZ,
-            rx, ry, rz,
-            ux, uy, uz,
-            cell.halfWidth,
-            cell.halfHeight,
-            cell.roundness,
-            baseGain * wave,
-            cr, cg, cb,
-          );
-        }
+    this.opticsDirector.beginPixelFxFrame();
+    const pixelFxCfg = this.opticsDirector.getActivePixelFx();
+    const pixelFxLoaded = this.opticsDirector.isPixelFxLoaded();
+    const isXrSession = this.renderer.xr.isPresenting || Boolean(this.webXrLease);
+    const curtainBatch = this.opticsDirector.getCurtainBladeBatch();
+    const pxAudio = this.pixelFxAudioScratch;
+    pxAudio.energy = audio.energy;
+    pxAudio.bass = previewFlash.bass;
+    pxAudio.mid = previewFlash.mid;
+    pxAudio.high = previewFlash.high;
+    const pxIn = this.pixelFxInputScratch;
+    pxIn.audio = pxAudio;
+    pxIn.config = pixelFxCfg as typeof pxIn.config;
+    pxIn.timeSec = t;
+    pxIn.clockMs = this.previewFlashState.clockMs;
+    pxIn.accentR = previewAccentColor.r;
+    pxIn.accentG = previewAccentColor.g;
+    pxIn.accentB = previewAccentColor.b;
+    pxIn.blackout = multiCellBlackout;
+    pxIn.isXr = isXrSession;
+    pxIn.flashLimited = previewLimited;
+    pxIn.sharedClock = this.previewFlashState.budgetClock;
+
+    for (let i = 0; i < this.movingFixtures.length; i++) {
+      const fx = this.movingFixtures[i];
+      if (!fx.localCells.length) continue;
+      const uZones = fx.beamMat.uniforms.uZones.value as THREE.Vector4;
+      const uCells0 = fx.beamMat.uniforms.uCells0.value as THREE.Vector4;
+      const uCells1 = fx.beamMat.uniforms.uCells1.value as THREE.Vector4;
+      const visibleLit = !multiCellBlackout && fx.root.visible && fx.lastPreviewIntensity > 0.01;
+
+      let governedOut: import('./pixelFxEngine').PixelFxEvalOutput | null = null;
+      if (pixelFxLoaded) {
+        pxIn.fixtureKey = fx.unitId;
+        pxIn.cellCount = fx.localCells.length;
+        pxIn.cellLayout = this.opticsDirector.resolvePixelCellLayoutSync(fx.catalogId);
+        pxIn.fixtureR = fx.lastPreviewR;
+        pxIn.fixtureG = fx.lastPreviewG;
+        pxIn.fixtureB = fx.lastPreviewB;
+        pxIn.baseIntensity = visibleLit ? fx.lastPreviewIntensity : 0;
+        pxIn.blackout = multiCellBlackout || !visibleLit;
+        pxIn.fixturePhaseOffset = (fx.index * 0.13) % 1;
+        governedOut = this.opticsDirector.evaluatePixelFxSync(pxIn);
       }
-      for (let i = 0; i < this.strobes.length; i++) {
-        const st = this.strobes[i];
-        if (!st.localCells.length || !st.root.visible) continue;
-        const tubeLevel = Math.min(3.4, previewStrobeBarBright);
-        const plateLevel = tubeLevel > 0.01 ? Math.min(2.4, previewStrobeBarBright * 0.45) : 0;
-        if (plateLevel <= 0.01 && tubeLevel <= 0.01) continue;
-        const se = st.root.matrixWorld.elements;
-        const rx = se[0], ry = se[1], rz = se[2];
-        const ux = se[4], uy = se[5], uz = se[6];
-        const nx = se[8], ny = se[9], nz = se[10];
-        const cx0 = se[12] + nx * st.faceDepthZ;
-        const cy0 = se[13] + ny * st.faceDepthZ;
-        const cz0 = se[14] + nz * st.faceDepthZ;
-        for (let c = 0; c < st.localCells.length; c++) {
-          const cell = st.localCells[c];
-          const isTube = cell.group === 'strobe-tube';
-          const gain = isTube ? tubeLevel : plateLevel * (0.75 + 0.25 * Math.sin(t * 2.6 + c * 0.65));
-          if (gain <= 0.01) continue;
-          const cr = isTube ? 1.0 : previewPrimaryColor.r;
-          const cg = isTube ? 1.0 : previewPrimaryColor.g;
-          const cb = isTube ? 1.0 : previewPrimaryColor.b;
-          this.multiCellFaces.pushCell(
-            `strobe:${st.index}:${cell.cellIndex}`,
-            cx0 + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
-            cy0 + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
-            cz0 + rz * cell.localX + uz * cell.localY + nz * cell.localZ,
-            rx, ry, rz,
-            ux, uy, uz,
-            cell.halfWidth,
-            cell.halfHeight,
-            cell.roundness,
-            gain,
-            cr, cg, cb,
+
+      if (!visibleLit) {
+        uZones.set(0, 0, 0, 0);
+        uCells0.set(0, 0, 0, 0);
+        uCells1.set(0, 0, 0, 0);
+        continue;
+      }
+
+      const he = fx.head.matrixWorld.elements;
+      const sign = fx.isFloor ? 1 : -1;
+      const rx = he[0], ry = he[1], rz = he[2];
+      const ux = he[8], uy = he[9], uz = he[10];
+      const nx = he[4] * sign, ny = he[5] * sign, nz = he[6] * sign;
+      const faceOffset = fx.lensOffsetY + 0.008;
+      const fxCx = he[12] + nx * faceOffset;
+      const fxCy = he[13] + ny * faceOffset;
+      const fxCz = he[14] + nz * faceOffset;
+      const faceGain = fx.optics.fluxRatio * 2.2;
+
+      for (let c = 0; c < fx.localCells.length; c++) {
+        const cell = fx.localCells[c];
+        let cr: number;
+        let cg: number;
+        let cb: number;
+        let gain: number;
+        if (governedOut && governedOut.active) {
+          cr = governedOut.deliveredRgb[c * 3];
+          cg = governedOut.deliveredRgb[c * 3 + 1];
+          cb = governedOut.deliveredRgb[c * 3 + 2];
+          gain = faceGain;
+        } else {
+          const isAura = cell.group === 'aura';
+          cr = isAura ? previewAccentColor.r : fx.lastPreviewR;
+          cg = isAura ? previewAccentColor.g : fx.lastPreviewG;
+          cb = isAura ? previewAccentColor.b : fx.lastPreviewB;
+          gain = fx.lastPreviewIntensity * faceGain * (isAura ? 0.85 : 1.0);
+        }
+        this.multiCellFaces.pushCell(
+          `${fx.unitId}:${cell.cellIndex}`,
+          fxCx + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
+          fxCy + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
+          fxCz + rz * cell.localX + uz * cell.localY + nz * cell.localZ,
+          rx, ry, rz,
+          ux, uy, uz,
+          cell.halfWidth,
+          cell.halfHeight,
+          cell.roundness,
+          gain,
+          cr, cg, cb,
+        );
+      }
+
+      if (governedOut && governedOut.active) {
+        uZones.set(
+          governedOut.deliveredZones[0],
+          governedOut.deliveredZones[1],
+          governedOut.deliveredZones[2],
+          governedOut.deliveredZones[3],
+        );
+        if (this.renderTier === 'low') {
+          // Low tier uses 4 governed macro-zones fallback (`uCells1.w = 4`).
+          uCells0.set(0, 0, 0, 0);
+          uCells1.set(0, 0, 0, 4);
+        } else {
+          uCells0.set(
+            governedOut.packedCells0[0],
+            governedOut.packedCells0[1],
+            governedOut.packedCells0[2],
+            governedOut.packedCells0[3],
+          );
+          uCells1.set(
+            governedOut.packedCells1[0],
+            governedOut.packedCells1[1],
+            governedOut.packedCells1[2],
+            governedOut.packedCells1[3],
           );
         }
+      } else {
+        uZones.set(1, 1, 1, 1);
+        uCells0.set(0, 0, 0, 0);
+        uCells1.set(0, 0, 0, 0);
+      }
+
+      // High-tier exclusive Aerial Curtain Blade for pixel bars (X4 Bar 20, PXL Bar 16).
+      if (fx.useCurtainBlade && curtainBatch && governedOut) {
+        const bar = this.curtainBarScratch;
+        const throwLen = fx.aerialSupport.length;
+        bar.originX = fxCx;
+        bar.originY = fxCy;
+        bar.originZ = fxCz;
+        bar.rightX = rx * fx.barWidthM;
+        bar.rightY = ry * fx.barWidthM;
+        bar.rightZ = rz * fx.barWidthM;
+        bar.dirX = nx * throwLen;
+        bar.dirY = ny * throwLen;
+        bar.dirZ = nz * throwLen;
+        bar.nearWidthScale = 0.94;
+        bar.farWidthScale = Math.max(1.05, 1.0 + fx.lastZoomScale * 1.15);
+        bar.softness = Number(fx.beamMat.uniforms.uSoftness.value);
+        bar.haze = effHaze;
+        bar.colorR = fx.lastPreviewR;
+        bar.colorG = fx.lastPreviewG;
+        bar.colorB = fx.lastPreviewB;
+        const rawEmitted = Number(fx.beamMat.uniforms.uIntensity.value);
+        // When pixelFx is active, governed packed cell intensities already carry fx.lastPreviewIntensity,
+        // so pass pure aerial gain to prevent squaring the dimmer curve.
+        bar.intensity = governedOut.active
+          ? Math.min(2.5, rawEmitted / Math.max(0.05, fx.lastPreviewIntensity))
+          : rawEmitted;
+        bar.seed = Number(fx.beamMat.uniforms.uSeed.value);
+        bar.timeSec = t;
+        bar.zones = governedOut.deliveredZones;
+        bar.packedCells0 = governedOut.packedCells0;
+        bar.packedCells1 = governedOut.packedCells1;
+        if (!governedOut.active) {
+          // Uniform curtain across all cells when pixelFx is 'off'
+          const uniformCount = Math.min(20, fx.localCells.length);
+          for (let ci = 0; ci < uniformCount; ci++) {
+            governedOut.deliveredIntensity[ci] = 1.0;
+          }
+          bar.zones[0] = 1; bar.zones[1] = 1; bar.zones[2] = 1; bar.zones[3] = 1;
+          bar.packedCells0[0] = 16_777_215;
+          bar.packedCells0[1] = 16_777_215;
+          bar.packedCells0[2] = 16_777_215;
+          bar.packedCells0[3] = 16_777_215;
+          bar.packedCells1[0] = 16_777_215;
+          bar.packedCells1[1] = uniformCount >= 18 ? 16_777_215 : 255; // cell 15 = 255 (16-cell PXL Bar 16)
+          bar.packedCells1[2] = uniformCount >= 20 ? (255 + 256 * 255) : 0;
+          bar.packedCells1[3] = uniformCount;
+        }
+        curtainBatch.pushBar(bar);
+      }
+    }
+
+    for (let i = 0; i < this.strobes.length; i++) {
+      const st = this.strobes[i];
+      if (!st.localCells.length) continue;
+      const tubeLevel = multiCellBlackout ? 0 : Math.min(3.4, previewStrobeBarBright);
+      const plateLevel = tubeLevel > 0.01 ? Math.min(2.4, previewStrobeBarBright * 0.45) : 0;
+      const lit = !multiCellBlackout && st.root.visible && (plateLevel > 0.01 || tubeLevel > 0.01);
+
+      let strobeOut: import('./pixelFxEngine').PixelFxEvalOutput | null = null;
+      if (pixelFxLoaded) {
+        pxIn.fixtureKey = `strobe:${st.index}`;
+        pxIn.cellCount = st.localCells.length;
+        pxIn.cellLayout = this.opticsDirector.resolvePixelCellLayoutSync(st.catalogId);
+        pxIn.fixtureR = previewPrimaryColor.r;
+        pxIn.fixtureG = previewPrimaryColor.g;
+        pxIn.fixtureB = previewPrimaryColor.b;
+        pxIn.baseIntensity = lit ? Math.min(1, plateLevel / 2.4) : 0;
+        pxIn.blackout = multiCellBlackout || !lit;
+        pxIn.fixturePhaseOffset = (st.index * 0.19) % 1;
+        strobeOut = this.opticsDirector.evaluatePixelFxSync(pxIn);
+      }
+      if (!lit) continue;
+
+      const se = st.root.matrixWorld.elements;
+      const rx = se[0], ry = se[1], rz = se[2];
+      const ux = se[4], uy = se[5], uz = se[6];
+      const nx = se[8], ny = se[9], nz = se[10];
+      const cx0 = se[12] + nx * st.faceDepthZ;
+      const cy0 = se[13] + ny * st.faceDepthZ;
+      const cz0 = se[14] + nz * st.faceDepthZ;
+      for (let c = 0; c < st.localCells.length; c++) {
+        const cell = st.localCells[c];
+        const isTube = cell.group === 'strobe-tube';
+        let cr: number;
+        let cg: number;
+        let cb: number;
+        let gain: number;
+        if (strobeOut && strobeOut.active && !isTube) {
+          cr = strobeOut.deliveredRgb[c * 3];
+          cg = strobeOut.deliveredRgb[c * 3 + 1];
+          cb = strobeOut.deliveredRgb[c * 3 + 2];
+          gain = 2.4;
+        } else {
+          gain = isTube ? tubeLevel : plateLevel;
+          cr = isTube ? 1.0 : previewPrimaryColor.r;
+          cg = isTube ? 1.0 : previewPrimaryColor.g;
+          cb = isTube ? 1.0 : previewPrimaryColor.b;
+        }
+        if (gain <= 0.01) continue;
+        this.multiCellFaces.pushCell(
+          `strobe:${st.index}:${cell.cellIndex}`,
+          cx0 + rx * cell.localX + ux * cell.localY + nx * cell.localZ,
+          cy0 + ry * cell.localX + uy * cell.localY + ny * cell.localZ,
+          cz0 + rz * cell.localX + uz * cell.localY + nz * cell.localZ,
+          rx, ry, rz,
+          ux, uy, uz,
+          cell.halfWidth,
+          cell.halfHeight,
+          cell.roundness,
+          gain,
+          cr, cg, cb,
+        );
       }
     }
     this.multiCellFaces.commit();
+    this.opticsDirector.commitCurtainBlades(multiCellBlackout);
     const deskStrobeLight = this.previewHasStrobes && hasDeskStrobe && previewStrobeBarFlash
       ? 65 * previewMaster * Math.min(1, previewStrobeBarBright / Math.max(0.01, 3.8 * previewMaster))
       : 0;

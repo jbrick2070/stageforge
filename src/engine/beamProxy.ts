@@ -15,13 +15,14 @@ import {
 export const VOLUMETRIC_BEAM_VARIANT = 'volumetricBeam';
 
 export const BEAM_FIELD_PROFILE_HOOK_ID = 'beam-field-profile-v1';
-const BEAM_FIELD_PROFILE_CACHE_KEY = '|stageforge-beam-profile-v1';
+const BEAM_FIELD_PROFILE_CACHE_KEY = '|stageforge-beam-profile-v2';
 
 /**
- * Attach atomic projected-envelope beam/field profile shader hook (`beam-field-profile-v1`, order 35).
- * Works identically on both instanced (`INSTANCED_BEAM` via `instOptic`) and unbatched (`uOptic`)
- * volumetric beam materials while preserving prism, gobo, HG haze scatter, clipping, and near-eye fade.
- * When `uOptic.w <= 0.5` (low tier or disabled), falls back cleanly to the dual-zone chord profile.
+ * Attach atomic projected-envelope beam/field profile & governed macro-zone/pixel-cell shader hook
+ * (`beam-field-profile-v1`, order 35).
+ * Works identically on both instanced (`INSTANCED_BEAM` via `instOptic`, `instZones`, `instCells0`, `instCells1`
+ * at exact 15/16 WebGL2 vertex attribute locations, 0 extra textures) and unbatched (`uOptic`, `uZones`, `uCells0`,
+ * `uCells1`) volumetric beam materials while preserving prism, gobo, HG haze scatter, clipping, and near-eye fade.
  */
 export function attachBeamFieldProfileHook(material: THREE.ShaderMaterial): void {
   if (hasShaderHook(material, BEAM_FIELD_PROFILE_HOOK_ID)) return;
@@ -38,13 +39,23 @@ export function attachBeamFieldProfileHook(material: THREE.ShaderMaterial): void
             replacement: `#include <clipping_planes_pars_vertex>
 #ifdef INSTANCED_BEAM
   attribute vec4 instOptic;
+  attribute vec4 instZones;
+  attribute highp vec4 instCells0;
+  attribute highp vec4 instCells1;
   flat varying vec4 vInstOptic;
+  flat varying vec4 vInstZones;
+  flat varying highp vec4 vInstCells0;
+  flat varying highp vec4 vInstCells1;
 #endif`,
           },
           {
             label: 'vassign',
             anchor: 'vInstGobo = instGobo;',
-            replacement: 'vInstGobo = instGobo;\n    vInstOptic = instOptic;',
+            replacement: `vInstGobo = instGobo;
+    vInstOptic = instOptic;
+    vInstZones = instZones;
+    vInstCells0 = instCells0;
+    vInstCells1 = instCells1;`,
           },
         ],
         fragment: [
@@ -54,10 +65,36 @@ export function attachBeamFieldProfileHook(material: THREE.ShaderMaterial): void
             replacement: `#include <clipping_planes_pars_fragment>
 #ifdef INSTANCED_BEAM
   flat varying vec4 vInstOptic;
+  flat varying vec4 vInstZones;
+  flat varying highp vec4 vInstCells0;
+  flat varying highp vec4 vInstCells1;
   #define uOptic vInstOptic
+  #define uZones vInstZones
+  #define uCells0 vInstCells0
+  #define uCells1 vInstCells1
 #else
   uniform vec4 uOptic;
-#endif`,
+  uniform vec4 uZones;
+  uniform highp vec4 uCells0;
+  uniform highp vec4 uCells1;
+#endif
+float sfUnpackBeamCellByte(highp float p, int lane) {
+  highp float divisor = lane == 0 ? 1.0 : (lane == 1 ? 256.0 : 65536.0);
+  return mod(floor(p / divisor), 256.0) / 255.0;
+}
+float sfSampleBeamPackedCell(highp vec4 c0, highp vec4 c1, int idx) {
+  int s = idx / 3;
+  int lane = idx - s * 3;
+  highp float packed = 0.0;
+  if (s == 0) packed = c0.x;
+  else if (s == 1) packed = c0.y;
+  else if (s == 2) packed = c0.z;
+  else if (s == 3) packed = c0.w;
+  else if (s == 4) packed = c1.x;
+  else if (s == 5) packed = c1.y;
+  else if (s == 6) packed = c1.z;
+  return sfUnpackBeamCellByte(packed, lane);
+}`,
           },
           {
             label: 'fprofile',
@@ -68,6 +105,17 @@ export function attachBeamFieldProfileHook(material: THREE.ShaderMaterial): void
       float pShape = exp(-0.69314718056 * pow(rNorm / max(uOptic.x, 1e-6), uOptic.z));
       pShape *= 1.0 - smoothstep(max(0.92, uOptic.y + 0.01), 1.0, rNorm);
       profile = pShape;
+    }
+    if (uCells1.w > 0.5) {
+      float uAcross = clamp(across * 0.5 + 0.5, 0.0, 0.9999);
+      if (uCells1.w > 4.5) {
+        int cIdx = int(floor(uAcross * min(uCells1.w, 20.0)));
+        profile *= mix(0.22, 1.0, sfSampleBeamPackedCell(uCells0, uCells1, cIdx));
+      } else {
+        int zIdx = int(floor(uAcross * 4.0));
+        float zVal = zIdx == 0 ? uZones.x : (zIdx == 1 ? uZones.y : (zIdx == 2 ? uZones.z : uZones.w));
+        profile *= mix(0.22, 1.0, zVal);
+      }
     }`,
           },
         ],
@@ -246,6 +294,60 @@ export const volumetricBeamProxy: ShaderProxy = {
           out[offset] = 0;
           out[offset + 1] = 0;
           out[offset + 2] = 2;
+          out[offset + 3] = 0;
+        }
+      },
+    },
+    {
+      name: 'instZones',
+      itemSize: 4,
+      write(material, out, offset) {
+        const z = (material as THREE.ShaderMaterial).uniforms.uZones?.value as THREE.Vector4 | undefined;
+        if (z) {
+          out[offset] = z.x;
+          out[offset + 1] = z.y;
+          out[offset + 2] = z.z;
+          out[offset + 3] = z.w;
+        } else {
+          out[offset] = 1;
+          out[offset + 1] = 1;
+          out[offset + 2] = 1;
+          out[offset + 3] = 1;
+        }
+      },
+    },
+    {
+      name: 'instCells0',
+      itemSize: 4,
+      write(material, out, offset) {
+        const c = (material as THREE.ShaderMaterial).uniforms.uCells0?.value as THREE.Vector4 | undefined;
+        if (c) {
+          out[offset] = c.x;
+          out[offset + 1] = c.y;
+          out[offset + 2] = c.z;
+          out[offset + 3] = c.w;
+        } else {
+          out[offset] = 0;
+          out[offset + 1] = 0;
+          out[offset + 2] = 0;
+          out[offset + 3] = 0;
+        }
+      },
+    },
+    {
+      name: 'instCells1',
+      itemSize: 4,
+      write(material, out, offset) {
+        const c = (material as THREE.ShaderMaterial).uniforms.uCells1?.value as THREE.Vector4 | undefined;
+        if (c) {
+          out[offset] = c.x;
+          out[offset + 1] = c.y;
+          out[offset + 2] = c.z;
+          out[offset + 3] = c.w;
+        } else {
+          out[offset] = 0;
+          out[offset + 1] = 0;
+          out[offset + 2] = 0;
           out[offset + 3] = 0;
         }
       },
