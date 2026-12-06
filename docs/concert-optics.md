@@ -46,13 +46,13 @@ All custom material shader mutations go through [shaderHookRegistry.ts](../src/e
 
 1. **Fixed base + mount compound batches (`5 → 3` in Arena, `2` draws/eye):** `RenderBatcher` instances cached `MovingModelParts.baseMountGeo` while keeping GLB/unbatched meshes intact.
 2. **Compatible static Venue surface consolidation (`5 → 1` in Arena, `4` draws/eye):** Merges unmapped opaque `FrontSide` Arena architecture surfaces (`1,768` tris) via `venue-surface-v1` (order `10`).
-3. **Hard Budgets & Fallback Ladder:**
-   - Global `xr-show.html` static startup closure guard: `<= 1,950,000 B` raw (B5 cumulative cap `<= 1,898,673 B` raw, emitted to `dist/xr-closure.json`).
-   - Editor-VR Arena hard ceilings: `<= 270` stereo calls / `<= 760,000` triangles / `<= 26` textures / `<= 1` owned texture.
-   - `xr-show` & SBS per-view ceilings: `<= 165` calls/view (`<= 320` opening / `<= 330` stereo) / `<= 420,000` triangles/view.
+3. **Hard Budgets & Fallback Ladder (shared constants in [concertOptics.ts](../src/data/concertOptics.ts)):**
+   - Automated `xr-show.html` static startup closure guard (`scripts/check-bundle.mjs`): `<= 1,950,000 B` raw. Final B5 receipt measured **`1,893,672 B` raw / `548,456 B` gzip** (`+14,999 B` vs Receipt Zero `1,878,673 B`, within the B5 wave target of `<= 1,898,673 B`, `56,328 B` headroom under the global guard), emitted to `dist/xr-closure.json`.
+   - Editor-VR Arena hard ceilings (`EDITOR_VR_MAX_*`): `<= 270` stereo calls / `<= 760,000` triangles / `<= 26` textures / `<= 1` owned texture. Canonical `Arena World Tour Rig` measured **`250` (`pc-link-high`) / `256` (`standalone-low`) stereo calls (`-10` vs Receipt Zero), `750,572` / `750,592` triangles, `24` textures, `1` owned**. Opt-in 8-model catalog `Arena Touring Rig` measured `300` stereo calls (`150` per view, triggering the Editor-VR fallback ladder automatically), `727,488` triangles, `24` textures, `1` owned.
+   - `xr-show` & SBS hard ceilings (`XR_SHOW_MAX_*`): `<= 165` calls/view (`<= 330` stereo across 2 eyes) / `<= 420,000` triangles/view (`<= 840,000` stereo across 2 eyes); `xr2-show.spec.mjs` also enforces `<= 320` stereo on Signal Tower opening. All 7 Detroit acts in B5 peaked at **`330` stereo calls (`165`/view, `-12` vs Receipt Zero `342`) / `835,692` triangles (`417,846`/view, `-54,416` vs Receipt Zero `890,108`) / `27` textures**.
    - **Fixed 6-step draw-ceiling withdrawal order:** `legacyBalladPhones` → `mirrorSparkleFan` → `mirrorBall` → `glare` → `confetti` → `curtainBlades` (3-frame overload hysteresis, 2-frame settle cooldown, reset on XR enter/exit and rig rebuild). For triangle-only pressure (`calls <= maxCalls`), XR confetti capacity halves (`800 → 400 → 200`) before disabling under severe excess.
-4. **Hardware Receipts:**
-   - Receipt Zero (`887d5dd`): [xr-budget-887d5dd.json](./receipts/xr-budget-887d5dd.json)
-   - Sprint B1–B4 Receipts: [xr-budget-B1.json](./receipts/xr-budget-B1.json), [xr-budget-B2.json](./receipts/xr-budget-B2.json), [xr-budget-B3.json](./receipts/xr-budget-B3.json), [xr-budget-B4.json](./receipts/xr-budget-B4.json)
-   - Final Sprint B5 Receipt: [xr-budget-B5.json](./receipts/xr-budget-B5.json)
+4. **Hardware Receipts (RTX 4060 Laptop GPU, Chrome 158):**
+   - Receipt Zero (`887d5dd`): [xr-budget-887d5dd.json](./receipts/xr-budget-887d5dd.json) (worst Detroit median GPU p95 `4.02 ms`).
+   - Sprint B1–B4 Receipts: [xr-budget-B1.json](./receipts/xr-budget-B1.json), [xr-budget-B2.json](./receipts/xr-budget-B2.json), [xr-budget-B3.json](./receipts/xr-budget-B3.json), [xr-budget-B4.json](./receipts/xr-budget-B4.json).
+   - Final Sprint B5 Receipt (`96b16c0`, `sourceClean: true`): [xr-budget-B5.json](./receipts/xr-budget-B5.json) (worst Detroit median GPU p95 **`4.336 ms`**, within `+0.316 ms <= +0.50 ms` budget).
 5. **Safety Interlocks:** Zero-alloc render-domain XR safety clamp (`xrRenderClamp.ts`) caps state, bumps, `audioMap`, strobe-bar beat flash, ArtNet/GDTF external preview, secondary LED walls, and laser `strobe`/`audienceScan` without mutating authored `ShowState` or desktop/physical DMX output. Blackout synchronously dominates all optics and async module imports; physical DMX/laser TX stays strictly OFF by default and interlocked in XR.
