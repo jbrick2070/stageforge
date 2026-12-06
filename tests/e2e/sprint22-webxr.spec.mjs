@@ -595,29 +595,24 @@ test('audience viewpoints, comfort menu, preview workflows and emulator budgets 
   await action('mute');
   expect((await xrState(page)).audience.status.muted).toBe(false);
 
-  // Exercise the real WebXR controller event path. A repeated start without an end is one edge.
+  // Exercise the real WebXR controller event path on the read-only safety badge slot (must stay locked!).
+  // A repeated start without an end is recorded as one edge; the inert limiter override toggle was removed in Wave C3.
   await page.evaluate(() => {
     const menu = window.stageforgeProbe.webXr().audience.menuPose;
     window.__fakeWebXr.aimControllerAtMenu(menu, 750, 520, 0);
     window.__fakeWebXr.dispatchInput('selectstart', 0);
     window.__fakeWebXr.dispatchInput('selectstart', 0);
   });
-  expect((await xrState(page)).audience.limiterConfirmArmed).toBe(true);
-  expect((await xrState(page)).audience.status.limiterOverride).toBe(false);
+  expect((await xrState(page)).audience.safetyLimiterLocked).toBe(true);
+  expect((await xrState(page)).audience.buttons).not.toContain('limiter');
+  expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(false);
   await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
-  await action('limiter');
-  expect((await xrState(page)).audience.status.limiterOverride).toBe(true);
-  expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(true);
   const inputEvents = await page.evaluate(() => window.__fakeWebXr.snapshot().inputEvents);
   expect(inputEvents.map((event) => event.type)).toEqual(['selectstart', 'selectstart', 'selectend']);
 
   await page.evaluate(() => window.__fakeWebXr.setReducedMotion(true));
-  await expect.poll(async () => (await xrState(page)).audience?.status.limiterOverride).toBe(false);
   expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(false);
   await page.evaluate(() => window.__fakeWebXr.setReducedMotion(false));
-  await action('limiter');
-  await action('limiter');
-  expect((await xrState(page)).audience.status.limiterOverride).toBe(true);
   const optionalBeforeHidden = await page.evaluate(() => {
     const frames = window.stageforgeProbe.webXr().audience.optionalFrames;
     window.__fakeWebXr.setVisibility('hidden');
@@ -626,7 +621,7 @@ test('audience viewpoints, comfort menu, preview workflows and emulator budgets 
   await page.waitForTimeout(150);
   const hidden = (await xrState(page)).audience;
   expect(hidden.optionalFrames).toBe(optionalBeforeHidden);
-  expect(hidden.status.limiterOverride).toBe(false);
+  expect(hidden.safetyLimiterLocked).toBe(true);
   await page.evaluate(() => window.__fakeWebXr.setVisibility('visible'));
   await expect.poll(async () => (await xrState(page)).audience?.optionalFrames).toBeGreaterThan(optionalBeforeHidden);
 
@@ -1308,16 +1303,12 @@ for (const quality of ['pc-link-high','standalone-low']) {
       }
       const shot=(scene,view,mode,snap,name,empty=false) =>
         captureStereoReceipt(page,info,scene,quality,view,mode,snap,quality+'-'+name,empty);
-      // Close the menu through the real controller ray while its preview-only limit override is active.
-      await page.evaluate(() => {
-        window.stageforgeProbe.webXrMenuAction('limiter');
-        window.stageforgeProbe.webXrMenuAction('limiter');
-      });
-      await expect.poll(async () => (await xrState(page)).audience.status.limiterOverride).toBe(true);
+      // Safety limiter remains locked ON in Editor-VR even when toggling the menu.
+      expect((await xrState(page)).audience.safetyLimiterLocked).toBe(true);
+      expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(false);
       const standing=await shot(arena,'stage-front','standing',false,'front-standing');
       const hidden = (await xrState(page)).audience;
-      expect(hidden.status.limiterOverride).toBe(false);
-      expect(hidden.limiterConfirmArmed).toBe(false);
+      expect(hidden.safetyLimiterLocked).toBe(true);
       const seated=await shot(arena,'stage-front','seated',false,'front-seated');
       expect(standing.pair.head.position.y-seated.pair.head.position.y).toBeCloseTo(0.4,2);
       const floor=await shot(arena,'floor','standing',false,'floor');

@@ -183,6 +183,17 @@ export function XrShowApp() {
     let modelsLoading = 0;
     let modelsTotal = 0;
     let canContinueWithPlaceholders = false;
+    let xrAdmissionDecision: {
+      entryAllowed: boolean;
+      admittedCount: number;
+      placeholderCount: number;
+      budgetDowngradedCount: number;
+      projectedCalls: number;
+      projectedTriangles: number;
+      maxCalls: number;
+      maxTriangles: number;
+      notice: string | null;
+    } | null = null;
     let eyeMode: XrEyeMode = 'standing';
     let crowdDanceMode: CrowdDanceMode = 'auto';
     let vignette = false;
@@ -1261,10 +1272,30 @@ export function XrShowApp() {
         const settledModelStatus = engine.userModelLoadStatus();
         modelsLoading = settledModelStatus.loading;
         modelsTotal = settledModelStatus.total;
-        if (settledModelStatus.loaded > 0) {
+        let xrAdmissionAllowed = true;
+        if (modelsTotal > 0) {
+          const decision = engine.applyXrModelBudgetAdmission('xr-show');
+          xrAdmissionDecision = {
+            entryAllowed: decision.entryAllowed,
+            admittedCount: decision.admittedIds.size,
+            placeholderCount: decision.placeholderIds.size,
+            budgetDowngradedCount: decision.budgetDowngradedCount,
+            projectedCalls: decision.projectedCalls,
+            projectedTriangles: decision.projectedTriangles,
+            maxCalls: decision.maxCalls,
+            maxTriangles: decision.maxTriangles,
+            notice: decision.notice,
+          };
+          xrAdmissionAllowed = decision.entryAllowed;
+          if (decision.notice) {
+            notice = notice ? `${notice} ${decision.notice}` : decision.notice;
+          }
+        }
+        const postAdmissionStatus = engine.userModelLoadStatus();
+        if (postAdmissionStatus.loaded > 0) {
           engine.previewRig();
         }
-        immersive = supported;
+        immersive = supported && xrAdmissionAllowed;
         ready = true;
         phase = 'ready';
         publish();
@@ -1320,6 +1351,7 @@ export function XrShowApp() {
           cinemaLook: { yawRad: lookYaw, pitchOffsetRad: lookPitch, loaded: cinemaLook !== null },
           userModels: engine?.userModelDiagnostics() ?? null,
           userModelStatus: engine?.userModelLoadStatus() ?? null,
+          xrAdmission: xrAdmissionDecision,
           xr,
         };
       },

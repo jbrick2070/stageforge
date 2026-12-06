@@ -95,4 +95,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)xrShowScene-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'userGlbLoader',
+    facadeSuffix: '/src/data/userGlbLoader.ts',
+    chunkPattern: /(?:^|\/)userGlbLoader-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

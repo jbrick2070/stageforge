@@ -24,7 +24,6 @@ export interface XrAudienceStatus {
   hazeLevel: number;
   demoPlaying: boolean;
   muted: boolean;
-  limiterOverride: boolean;
   preflightLabel: string;
   laserLabel: string;
 }
@@ -36,7 +35,6 @@ export interface XrAudienceActions {
   setHaze: (level: number) => void;
   toggleDemo: () => void;
   toggleMute: () => void;
-  setLimiterOverride: (enabled: boolean) => void;
   setQualityProfile: (profile: XrQualityProfile) => void;
   getStatus: () => XrAudienceStatus;
   requestExit: () => void;
@@ -79,7 +77,6 @@ const buttons: Button[] = [
   { id: 'mute', label: 'MUTE', x: 868, y: 382, width: 124, height: 76 },
   { id: 'eye:seated', label: 'SEATED 1.2 m', x: 32, y: 486, width: 220, height: 76 },
   { id: 'eye:standing', label: 'STANDING 1.6 m', x: 270, y: 486, width: 220, height: 76 },
-  { id: 'limiter', label: 'LIMIT ≤3/s', x: 508, y: 486, width: 484, height: 76 },
   { id: 'quality:standalone-low', label: 'STANDALONE LOW · NEXT ENTRY', x: 32, y: 590, width: 470, height: 76 },
   { id: 'quality:pc-link-high', label: 'PC LINK HIGH · NEXT ENTRY', x: 522, y: 590, width: 470, height: 76 },
   { id: 'menu:close', label: 'HIDE MENU · TRIGGER OR GRIP TO REOPEN', x: 32, y: 730, width: 960, height: 76 },
@@ -126,7 +123,6 @@ export class WebXrAudienceScene {
   private eyeMode: XrEyeMode;
   private yawOffset = 0;
   private vignetteEnabled = false;
-  private limiterConfirmArmed = false;
   private nextQuality: XrQualityProfile;
   private dirty = true;
   private lastStatusDraw = -Infinity;
@@ -290,10 +286,6 @@ export class WebXrAudienceScene {
       ray.visible = open;
       reticle.visible = false;
     }
-    if (!open) {
-      this.limiterConfirmArmed = false;
-      this.config.actions.setLimiterOverride(false);
-    }
     this.dirty = true;
   }
 
@@ -320,19 +312,6 @@ export class WebXrAudienceScene {
       case 'mute': this.config.actions.toggleMute(); break;
       case 'eye:seated': this.eyeMode = 'seated'; this.beginTeleport(); break;
       case 'eye:standing': this.eyeMode = 'standing'; this.beginTeleport(); break;
-      case 'limiter': {
-        const active = this.config.actions.getStatus().limiterOverride;
-        if (active) {
-          this.config.actions.setLimiterOverride(false);
-          this.limiterConfirmArmed = false;
-        } else if (this.limiterConfirmArmed) {
-          this.config.actions.setLimiterOverride(true);
-          this.limiterConfirmArmed = false;
-        } else {
-          this.limiterConfirmArmed = true;
-        }
-        break;
-      }
       case 'quality:standalone-low': this.nextQuality = 'standalone-low'; this.config.actions.setQualityProfile(this.nextQuality); break;
       case 'quality:pc-link-high': this.nextQuality = 'pc-link-high'; this.config.actions.setQualityProfile(this.nextQuality); break;
       case 'menu:close': this.setMenuOpen(false); break;
@@ -371,24 +350,28 @@ export class WebXrAudienceScene {
         (button.id === `quality:${this.nextQuality}`);
       if (button.id === 'demo') label = status.demoPlaying ? 'DEMO PAUSE' : 'DEMO PLAY';
       if (button.id === 'mute') label = status.muted ? 'UNMUTE' : 'MUTE';
-      if (button.id === 'limiter') {
-        label = status.limiterOverride
-          ? 'FULL-RATE PREVIEW · TAP TO LIMIT ≤3/s'
-          : this.limiterConfirmArmed
-            ? 'TAP AGAIN: ALLOW FULL-RATE PREVIEW'
-            : 'PREVIEW LIMIT ≤3/s · TAP TO OVERRIDE';
-      }
       ctx.fillStyle = selected ? '#134d63' : '#162333';
       ctx.fillRect(button.x, button.y, button.width, button.height);
       ctx.strokeStyle = selected ? '#63e7ff' : '#4f6b7c';
       ctx.lineWidth = selected ? 4 : 2;
       ctx.strokeRect(button.x, button.y, button.width, button.height);
       ctx.fillStyle = blocked ? '#99aab7' : '#e8fbff';
-      ctx.font = `bold ${button.id === 'limiter' ? 22 : 20}px sans-serif`;
+      ctx.font = 'bold 20px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, button.x + button.width / 2, button.y + button.height / 2, button.width - 14);
     }
+    // Read-only safety status badge (replaces removed inert limiter override toggle).
+    ctx.fillStyle = '#0d2b24';
+    ctx.fillRect(508, 486, 484, 76);
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(508, 486, 484, 76);
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = 'bold 21px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SAFETY LIMITER: ON (LOCKED IN VR)', 508 + 242, 486 + 38, 470);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#99aab7';
@@ -409,8 +392,6 @@ export class WebXrAudienceScene {
     if (!visible) {
       this.inputEnabled = false;
       this.edgeState.held.clear();
-      this.limiterConfirmArmed = false;
-      this.config.actions.setLimiterOverride(false);
       this.dirty = true;
     } else if (!this.blink) {
       this.inputEnabled = true;
@@ -464,7 +445,7 @@ export class WebXrAudienceScene {
       eyeMode: this.eyeMode,
       yawOffsetDeg: Math.round(this.yawOffset * 180 / Math.PI),
       vignette: this.vignetteEnabled,
-      limiterConfirmArmed: this.limiterConfirmArmed,
+      safetyLimiterLocked: true,
       nextQuality: this.nextQuality,
       currentQuality: this.config.qualityProfile,
       smoothLocomotion: false,
@@ -486,7 +467,6 @@ export class WebXrAudienceScene {
   }
 
   public dispose() {
-    this.config.actions.setLimiterOverride(false);
     for (const controller of this.controllers) {
       controller.cleanups.forEach((cleanup) => cleanup());
       controller.group.remove(controller.ray, controller.reticle);

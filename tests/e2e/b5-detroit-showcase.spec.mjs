@@ -271,7 +271,11 @@ test('B5 XR showcase: all 7 Detroit acts (section interiors, Act 7 confetti, vie
         timeSeconds: s.timeSeconds,
         views: s.xr?.lastViews ?? 0,
         lastCalls: s.xr?.lastCalls ?? 0,
-        perViewCalls: Math.ceil((s.xr?.lastCalls ?? 0) / Math.max(1, s.xr?.lastViews ?? 1)),
+        lastTriangles: s.xr?.lastTriangles ?? 0,
+        lastEyeCalls: s.xr?.lastEyeCalls ?? [0, 0],
+        lastEyeTriangles: s.xr?.lastEyeTriangles ?? [0, 0],
+        maxEyeCalls: s.xr?.maxEyeCalls ?? 0,
+        maxEyeTriangles: s.xr?.maxEyeTriangles ?? 0,
         fallbackStep: opt?.xrBudgetFallbackStep ?? -1,
         detroitActId: opt?.detroitActId ?? null,
         pixelEffect: opt?.pixelFx?.effect ?? null,
@@ -284,7 +288,9 @@ test('B5 XR showcase: all 7 Detroit acts (section interiors, Act 7 confetti, vie
     });
 
     expect(snap.views).toBe(2);
-    expect(snap.perViewCalls).toBeLessThanOrEqual(165);
+    expect(snap.maxEyeCalls).toBeGreaterThan(0);
+    expect(snap.maxEyeCalls, `Act ${actIdx + 1} eye calls: ${JSON.stringify(snap)}`).toBeLessThanOrEqual(165);
+    expect(snap.maxEyeTriangles, `Act ${actIdx + 1} eye tris: ${JSON.stringify(snap)}`).toBeLessThanOrEqual(420_000);
     expect(snap.detroitActId).toBe(`detroit-act-${actIdx + 1}`);
     expect(snap.pixelEffect).toBe(expectedEffects[actIdx]);
     expect(snap.armCurve).toBe(expectedCurves[actIdx]);
@@ -321,11 +327,14 @@ test('B5 XR showcase: all 7 Detroit acts (section interiors, Act 7 confetti, vie
       const s = window.stageforgeXrShowProbe.read();
       return {
         views: s.xr?.lastViews ?? 0,
-        perViewCalls: Math.ceil((s.xr?.lastCalls ?? 0) / Math.max(1, s.xr?.lastViews ?? 1)),
+        maxEyeCalls: s.xr?.maxEyeCalls ?? 0,
+        maxEyeTriangles: s.xr?.maxEyeTriangles ?? 0,
       };
     });
     expect(vpSnap.views).toBe(2);
-    expect(vpSnap.perViewCalls).toBeLessThanOrEqual(165);
+    expect(vpSnap.maxEyeCalls).toBeGreaterThan(0);
+    expect(vpSnap.maxEyeCalls).toBeLessThanOrEqual(165);
+    expect(vpSnap.maxEyeTriangles).toBeLessThanOrEqual(420_000);
   }
 
   // 3. Repeated act changes: Act 7 -> Act 6 -> Act 7 -> Act 1 verify clean confetti disable/enable + 1 control tick per stereo frame.
@@ -422,8 +431,10 @@ test('B5 XR showcase: Detroit concert exit to Signal Tower & all 11 Signal Tower
         sectionIndex: s.sectionIndex,
         views: s.xr?.lastViews ?? 0,
         lastCalls: s.xr?.lastCalls ?? 0,
-        perViewCalls: Math.ceil((s.xr?.lastCalls ?? 0) / views),
-        perViewTriangles: Math.ceil((s.xr?.lastTriangles ?? 0) / views),
+        lastEyeCalls: s.xr?.lastEyeCalls ?? [0, 0],
+        lastEyeTriangles: s.xr?.lastEyeTriangles ?? [0, 0],
+        maxEyeCalls: s.xr?.maxEyeCalls ?? 0,
+        maxEyeTriangles: s.xr?.maxEyeTriangles ?? 0,
         detroitActId: opt?.detroitActId ?? null,
         confettiActive: opt?.confetti?.activeInstances ?? 0,
       };
@@ -431,15 +442,10 @@ test('B5 XR showcase: Detroit concert exit to Signal Tower & all 11 Signal Tower
     expect(stSnap.sectionIndex).toBe(sec);
     expect(stSnap.views).toBe(2);
     expect(stSnap.lastCalls).toBeGreaterThan(0);
-    // Standard Signal Tower sections stay strictly within the 165/420k per-view ceiling;
-    // Section 9 ("Full Spectrum", Receipt Zero baseline 175 calls / 427.5k tris per view) stays strictly improved.
-    if (sec === 9) {
-      expect(stSnap.perViewCalls).toBeLessThanOrEqual(170);
-      expect(stSnap.perViewTriangles).toBeLessThanOrEqual(430_000);
-    } else {
-      expect(stSnap.perViewCalls).toBeLessThanOrEqual(165);
-      expect(stSnap.perViewTriangles).toBeLessThanOrEqual(420_000);
-    }
+    expect(stSnap.maxEyeCalls).toBeGreaterThan(0);
+    // All 11 Signal Tower sections (including Section 9 "Full Spectrum") stay strictly within the 165/420k per-eye ceiling.
+    expect(stSnap.maxEyeCalls, `Signal Tower sec ${sec}: ${JSON.stringify(stSnap)}`).toBeLessThanOrEqual(165);
+    expect(stSnap.maxEyeTriangles, `Signal Tower sec ${sec}: ${JSON.stringify(stSnap)}`).toBeLessThanOrEqual(420_000);
     expect(stSnap.detroitActId).toBe(null);
     expect(stSnap.confettiActive).toBe(0);
   }

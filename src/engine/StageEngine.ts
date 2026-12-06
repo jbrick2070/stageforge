@@ -11,18 +11,11 @@ import { LED_MODE_INDEX } from './ledModes';
 import { isSignalTower, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   LinkedViewState, sectionClipPlane,
   type LinkedViewMode, type OrthoViewMode, type PerspectiveCameraPose, type SectionClipState,
 } from './linkedViewState';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import type { EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
 
 import {
   AudioMetrics,
@@ -104,7 +97,6 @@ import {
   type SpotlightPickPoint, type SpotlightPose,
 } from './previewSpotlight';
 import { AUDIENCE_FRONT_RAILS, VENUE_WALL_THICKNESS, castRayToScene, clubStandingArea, computeVenueBounds, type Vec3Tuple } from '../data/venueBounds';
-import { humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
 import {
   CROWD_BANDS,
   CROWD_RHYTHMS,
@@ -116,8 +108,7 @@ import {
   type CrowdWaveRate,
 } from '../data/crowdDance';
 import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
-import { MAX_DETAILED_TEXTURE_BYTES } from '../data/detailedCrowdModels';
-import { DetailedHumans, type DetailedHumanDisplay } from './detailedHumans';
+import type { DetailedHumans, DetailedHumanDisplay } from './detailedHumans';
 import { headLook } from '../data/movingGroups';
 import { buildDmxPatch, fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE, writeDmxChannels, type DmxPatch, type FixturePatchUnit } from '../data/dmxPatch';
 import {
@@ -211,6 +202,7 @@ import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceSc
 import type { XrPose } from '../xr/audienceExperience';
 import { buildScenicPiece, ScenicPiece } from './scenicProps';
 import { UserModelManager, type ModelBytesResolver, type UserModelLoadStatus } from './userModels';
+import type { XrAdmissionDecision, XrAdmissionMode } from '../xr/xrAssetAdmission';
 import { matchesSelectionFilter, type SelectionFilterCategory } from '../data/selectionFilter';
 import { computeDraggedFixturePose, type FixtureWorldPose } from '../data/fixtureDrag';
 import { localFixturePose, type FixturePlacement } from '../data/fixturePlacement';
@@ -223,7 +215,7 @@ import type {
 } from './ViewportTransformController';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { PROP_CATALOG } from '../data/stageProps';
-import { exportStageGlb, nameFixtureUnit } from './stageGlb';
+import { nameFixtureUnit } from './fixtureNaming';
 import { BATCH_HIDDEN_LAYER, registerCompoundBatch, RenderBatcher } from './renderBatcher';
 import { attachBeamFieldProfileHook, VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } from './beamProxy';
 import type { VerifiedFixtureProfile } from '../data/verifiedFixtureCatalog';
@@ -316,39 +308,38 @@ import {
   type RenderSettings,
 } from './renderSettings';
 import { FramePacing, type FramePacingBypass } from './framePacing';
-import {
-  computeFrameLuminanceGrid,
+import { GpuTimerRing } from './gpuTimer';
+import type {
+  FrameLuminanceGrid,
+  FrameMeasureReport,
   FrameProfilerSession,
-  GpuTimerRing,
-  type FrameLuminanceGrid,
-  type FrameMeasureReport,
 } from './renderProbe';
 
-/** UnrealBloomPass with an independent resolution scale factor (1 or 0.5) so only bloom internal targets scale. */
-class ScaledBloomPass extends UnrealBloomPass {
-  private scaleFactor: 1 | 0.5;
-  constructor(resolution: THREE.Vector2, strength: number, radius: number, threshold: number, scaleFactor: 1 | 0.5) {
-    super(
-      new THREE.Vector2(
-        Math.max(2, Math.round(resolution.x * scaleFactor)),
-        Math.max(2, Math.round(resolution.y * scaleFactor)),
-      ),
-      strength,
-      radius,
-      threshold,
-    );
-    this.scaleFactor = scaleFactor;
-  }
-  public setScaleFactor(scaleFactor: 1 | 0.5, width: number, height: number) {
-    this.scaleFactor = scaleFactor;
-    this.setSize(width, height);
-  }
-  public override setSize(width: number, height: number) {
-    super.setSize(
-      Math.max(2, Math.round(width * this.scaleFactor)),
-      Math.max(2, Math.round(height * this.scaleFactor)),
-    );
-  }
+function createNullViewControls(): ViewControlsLike {
+  return {
+    enabled: false,
+    enableDamping: false,
+    dampingFactor: 0.06,
+    maxPolarAngle: Math.PI * 0.495,
+    minDistance: 2,
+    maxDistance: 95,
+    screenSpacePanning: false,
+    zoomToCursor: false,
+    panSpeed: 1,
+    rotateSpeed: 1,
+    zoomSpeed: 1,
+    enableRotate: false,
+    minZoom: 0.08,
+    maxZoom: 60,
+    mouseButtons: {},
+    touches: {},
+    target: new THREE.Vector3(),
+    update: () => false,
+    connect: () => {},
+    disconnect: () => {},
+    addEventListener: () => {},
+    dispose: () => {},
+  };
 }
 
 /** Bake local transforms that stay fixed even while an ancestor moves. */
@@ -500,6 +491,7 @@ export type WebXrSessionConfig = {
   framebufferScale: number;
   foveation: number;
   onEnded?: (reason: 'system-exit' | 'requested-exit' | 'error' | 'context-loss' | 'dispose') => void;
+  onXrVisibility?: (state: XRVisibilityState) => void;
 } & ({
   audience: Omit<XrAudienceSceneConfig, 'viewpoints'>;
   createScene?: never;
@@ -516,6 +508,7 @@ export type WebXrSessionConfig = {
 interface WebXrLease {
   session: XRSession;
   onEnded?: WebXrSessionConfig['onEnded'];
+  onXrVisibility?: WebXrSessionConfig['onXrVisibility'];
   endReason: 'system-exit' | 'requested-exit' | 'error' | 'context-loss' | 'dispose';
   endListener: () => void;
   visibilityListener: () => void;
@@ -643,9 +636,9 @@ export class StageEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private controls: OrbitControls;
+  private controls: ViewControlsLike;
   private readonly linkedView = new LinkedViewState();
-  private readonly orthoViews = new Map<OrthoViewMode, { camera: THREE.OrthographicCamera; controls: OrbitControls }>();
+  private readonly orthoViews = new Map<OrthoViewMode, { camera: THREE.OrthographicCamera; controls: ViewControlsLike }>();
   private readonly viewportClip = new THREE.Plane();
   private readonly viewportClippingPlanes = [this.viewportClip];
   private sectionPlane: THREE.Plane | null = null;
@@ -685,16 +678,12 @@ export class StageEngine {
   };
   private userModels: UserModelManager;
   private userModelBytesResolver: ModelBytesResolver = () => undefined;
-  private composer: EffectComposer;
-  private renderPass: RenderPass;
-  private bloomPass: ScaledBloomPass | null = null;
-  private outputPass: OutputPass;
-  private fxaaPass: ShaderPass | null = null;
+  private readonly runtime: StageEngineRuntime | null;
+  private post: EnginePostPipelineLike | null = null;
   private renderSettings: RenderSettings = { ...DEFAULT_RENDER_SETTINGS };
   private prefersReducedMotion = false;
   private effectiveFullRateStrobe = false;
   private contextAntialias = false;
-  private composerSamplesRequested = 2;
   private contextLost = false;
   private disposed = false;
   private onContextLossChange?: (lost: boolean) => void;
@@ -702,6 +691,7 @@ export class StageEngine {
   private handleContextRestoredBound?: () => void;
   private gpuTimer: GpuTimerRing | null = null;
   private profiler: FrameProfilerSession | null = null;
+  private profilerLoading = false;
   private profilerUseGpu = true;
   private readPixelsBuf: Uint8Array | null = null;
   private readPixelsW = 0;
@@ -762,7 +752,7 @@ export class StageEngine {
   };
   private readonly tungstenColorScratch = new THREE.Color();
   private crowdLighting!: CrowdLightingController;
-  private detailedHumans: DetailedHumans;
+  private detailedHumans: DetailedHumans | null = null;
   private detailedCrowdLighting: CrowdLightingController;
   private detailedRenderer = '';
   private detailedRendererOverride = false;
@@ -1153,6 +1143,20 @@ export class StageEngine {
   private webXrPeakTriangles = 0;
   private webXrPeakPerViewTriangles = 0;
   private webXrPeakTextures = 0;
+  private webXrLastEyeCalls: [number, number] = [0, 0];
+  private webXrLastEyeTriangles: [number, number] = [0, 0];
+  private webXrMaxEyeCalls = 0;
+  private webXrMaxEyeTriangles = 0;
+  private webXrPeakMaxEyeCalls = 0;
+  private webXrPeakMaxEyeTriangles = 0;
+  private webXrEyeMeasureActive = false;
+  private webXrFrameLeftCalls = 0;
+  private webXrFrameLeftTris = 0;
+  private webXrFrameRightCalls = 0;
+  private webXrFrameRightTris = 0;
+  private webXrFrameSharedCalls = 0;
+  private webXrFrameSharedTris = 0;
+  private originalRenderBufferDirect: THREE.WebGLRenderer['renderBufferDirect'] | null = null;
   private webXrLastLayerTargetPreserved = false;
   private sbsMode: SbsStereoMode = 'off';
   private sbsStereoView: SbsStereoView | null = null;
@@ -1190,9 +1194,11 @@ export class StageEngine {
       onFrameRendered?: () => void;
       framePacingBypass?: () => FramePacingBypass | undefined;
       measureRuntime?: StageMeasureRuntime;
+      runtime?: StageEngineRuntime;
     },
   ) {
     this.container = container;
+    this.runtime = options?.runtime ?? null;
     this.currentState = initialState;
     this.xrRenderStateScratch = createXrRenderStateScratch(initialState);
     this.operatorBlackout = Boolean(options?.operatorBlackout);
@@ -1227,17 +1233,47 @@ export class StageEngine {
       powerPreference: 'high-performance',
       alpha: false,
     });
-    if (this.renderTier === 'high') {
-      this.detailedRenderer = readHumanRenderer(this.renderer.getContext());
+    // Zero-GC per-eye draw/triangle attribution hook for WebXR frames (restored on dispose).
+    this.originalRenderBufferDirect = this.renderer.renderBufferDirect;
+    const origRenderBufferDirect = this.originalRenderBufferDirect;
+    this.renderer.renderBufferDirect = (camera, scene, geometry, material, object, group) => {
+      if (!this.webXrEyeMeasureActive) {
+        origRenderBufferDirect.call(this.renderer, camera, scene, geometry, material, object, group);
+        return;
+      }
+      const infoRender = this.renderer.info.render;
+      const beforeCalls = infoRender.calls;
+      const beforeTris = infoRender.triangles;
+      origRenderBufferDirect.call(this.renderer, camera, scene, geometry, material, object, group);
+      const dCalls = infoRender.calls - beforeCalls;
+      const dTris = infoRender.triangles - beforeTris;
+      if (dCalls <= 0 && dTris <= 0) return;
+      const cams = this.renderer.xr.getCamera().cameras;
+      if (cams.length > 0 && camera === cams[0]) {
+        this.webXrFrameLeftCalls += dCalls;
+        this.webXrFrameLeftTris += dTris;
+      } else if (cams.length > 1 && camera === cams[1]) {
+        this.webXrFrameRightCalls += dCalls;
+        this.webXrFrameRightTris += dTris;
+      } else {
+        // Non-eye/shared work (shadows, reflection captures, etc.) is conservatively charged to both eyes.
+        this.webXrFrameSharedCalls += dCalls;
+        this.webXrFrameSharedTris += dTris;
+      }
+    };
+    if (this.renderTier === 'high' && this.runtime?.readHumanRenderer) {
+      this.detailedRenderer = this.runtime.readHumanRenderer(this.renderer.getContext());
     }
     this.detailedCrowdLighting = new CrowdLightingController(this.renderTier);
     this.detailedCrowdLighting.setEnabled(true);
-    this.detailedHumans = new DetailedHumans(
-      options?.onDetailedHumanDisplay ?? (() => {}),
-      () => this.restoreProceduralCrowd(),
-      () => this.bindDetailedCrowdLighting(),
-      MAX_DETAILED_TEXTURE_BYTES, this.crowdDance,
-    );
+    this.detailedHumans = this.runtime?.createDetailedHumans
+      ? this.runtime.createDetailedHumans(
+          options?.onDetailedHumanDisplay ?? (() => {}),
+          () => this.restoreProceduralCrowd(),
+          () => this.bindDetailedCrowdLighting(),
+          this.crowdDance,
+        )
+      : null;
     this.syncDetailedHumanPolicy();
     this.setCrowdDanceChoreography(this.renderSettings.crowdDanceMode, this.renderSettings.crowdWaveRate);
     this.renderer.setSize(width, height);
@@ -1277,8 +1313,6 @@ export class StageEngine {
       this.clearExtendedSimDmx();
       if (this.gpuTimer) {
         this.gpuTimer.onContextRestored(this.renderer.getContext());
-      } else {
-        this.gpuTimer = new GpuTimerRing(this.renderer.getContext());
       }
       this.updateTourTextTexture(this.lastTourText);
       this.deckSheen?.onContextRestored(this.mats?.stageDeck);
@@ -1330,7 +1364,9 @@ export class StageEngine {
     // Camera & OrbitControls (Planet Zoo / CAD-friendly 3D navigation: Middle/Left orbit, Right ground-plane pan, cursor zoom)
     this.camera = withExportRole(new THREE.PerspectiveCamera(CAMERA_FOV, width / height, 0.18, 220), 'preview');
     this.camera.position.copy(this.cameraTargetPos);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls = this.runtime?.createOrbitControls
+      ? this.runtime.createOrbitControls(this.camera, this.renderer.domElement)
+      : createNullViewControls();
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.maxPolarAngle = Math.PI * 0.495;
@@ -1349,13 +1385,10 @@ export class StageEngine {
     this.controls.target.copy(this.cameraTargetLook);
     this.controls.addEventListener('start', () => this.beginManualOrbit());
 
-    // Post-processing: HDR Render -> optional ScaledBloomPass -> OutputPass -> optional FXAA
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.setPixelRatio(dpr);
-    this.renderPass = new RenderPass(this.scene, this.camera);
-    this.outputPass = new OutputPass();
-    this.composer.addPass(this.renderPass);
-    this.composer.addPass(this.outputPass);
+    // Post-processing: injected by desktop Studio kit; xr-show omits it and renders direct hardware-MSAA output.
+    this.post = this.runtime?.createPostPipeline
+      ? this.runtime.createPostPipeline(this.renderer, this.scene, this.camera, dpr)
+      : null;
     this.applyOutputPipeline(width, height, dpr, initialState.bloomStrength);
 
     // Subtle ambient fill + dramatic real-time stage lights
@@ -1450,6 +1483,9 @@ export class StageEngine {
       this.setLinkedSelection(this.linkedSelection);
       this.invalidateLuxScene();
     });
+    if (this.xrShowLighting) {
+      this.userModels.setDeferMountForXrAdmission(true);
+    }
     this.scene.add(this.userModels.group);
     this.particles = new AtmosphericParticles(this.renderTier);
     this.particles.setFallingCo2(this.renderSettings.fallingCo2);
@@ -1479,73 +1515,19 @@ export class StageEngine {
   }
 
   private updateFxaaResolution() {
-    if (!this.fxaaPass) return;
-    const drawW = Math.max(1, this.renderer.domElement.width);
-    const drawH = Math.max(1, this.renderer.domElement.height);
-    const res = this.fxaaPass.material.uniforms.resolution?.value as THREE.Vector2 | undefined;
-    if (res) res.set(1 / drawW, 1 / drawH);
+    this.post?.updateFxaaResolution();
   }
 
   private applyOutputPipeline(width: number, height: number, dpr: number, bloomStrength: number) {
-    const effectiveAa = resolveEffectiveAa(this.renderSettings.aa);
-    const requestedSamples = effectiveAa === 'msaa' ? 2 : 0;
-    const samplesChanged =
-      this.composer.renderTarget1.samples !== requestedSamples ||
-      this.composer.renderTarget2.samples !== requestedSamples;
-    this.composerSamplesRequested = requestedSamples;
-
-    if (samplesChanged) {
-      this.composer.renderTarget1.samples = requestedSamples;
-      this.composer.renderTarget2.samples = requestedSamples;
-      // Three.js r187 only reallocates multisample buffers after disposing existing render targets.
-      this.composer.renderTarget1.dispose();
-      this.composer.renderTarget2.dispose();
-    }
-
-    const look = resolveEffectiveLookOutput(this.renderSettings, this.renderTier, this.prefersReducedMotion);
-    const bloomScale = resolveEffectiveBloomScale(this.renderSettings, this.renderTier, this.prefersReducedMotion);
-    const effectiveBloomStrength = bloomStrength * look.bloomStrengthScale;
-    if (bloomScale === 0) {
-      if (this.bloomPass) {
-        this.composer.removePass(this.bloomPass);
-        this.bloomPass.dispose();
-        this.bloomPass = null;
-      }
-    } else {
-      const drawW = Math.max(2, Math.round(width * dpr));
-      const drawH = Math.max(2, Math.round(height * dpr));
-      if (!this.bloomPass) {
-        this.bloomPass = new ScaledBloomPass(
-          new THREE.Vector2(drawW, drawH),
-          effectiveBloomStrength,
-          look.bloomRadius,
-          look.bloomThreshold,
-          bloomScale,
-        );
-        const outputIdx = this.composer.passes.indexOf(this.outputPass);
-        this.composer.insertPass(this.bloomPass, outputIdx >= 0 ? outputIdx : 1);
-      } else {
-        this.bloomPass.setScaleFactor(bloomScale, drawW, drawH);
-      }
-      this.bloomPass.strength = effectiveBloomStrength;
-      this.bloomPass.radius = look.bloomRadius;
-      this.bloomPass.threshold = look.bloomThreshold;
-      this.bloomPass.enabled = effectiveBloomStrength > 0.001;
-    }
-
-    // FXAA strictly follows OutputPass (operates on tone-mapped sRGB values) and never stacks with MSAA.
-    if (effectiveAa === 'fxaa') {
-      if (!this.fxaaPass) {
-        this.fxaaPass = new ShaderPass(FXAAShader);
-        this.composer.addPass(this.fxaaPass);
-      }
-      this.fxaaPass.enabled = true;
-      this.updateFxaaResolution();
-    } else if (this.fxaaPass) {
-      this.composer.removePass(this.fxaaPass);
-      this.fxaaPass.dispose();
-      this.fxaaPass = null;
-    }
+    this.post?.applySettings(
+      width,
+      height,
+      dpr,
+      this.renderSettings,
+      this.renderTier,
+      this.prefersReducedMotion,
+      bloomStrength,
+    );
   }
 
   public setRenderSettings(partial: Partial<RenderSettings>) {
@@ -2117,11 +2099,13 @@ export class StageEngine {
     const lease: WebXrLease = {
       session,
       onEnded: config.onEnded,
+      onXrVisibility: config.onXrVisibility,
       endReason: 'system-exit',
       endListener: () => queueMicrotask(() => this.restoreWebXrLease(lease.endReason)),
       visibilityListener: () => {
         this.webXrVisibility = session.visibilityState;
         this.webXrLease?.audience?.setVisible(session.visibilityState === 'visible');
+        lease.onXrVisibility?.(session.visibilityState);
       },
       rendererPixelRatio: this.renderer.getPixelRatio(),
       rendererSize,
@@ -2156,6 +2140,7 @@ export class StageEngine {
       this.syncDetailedHumanPolicy();
       this.webXrLastLayerTargetPreserved = false;
       this.webXrVisibility = session.visibilityState;
+      lease.onXrVisibility?.(session.visibilityState);
 
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId);
@@ -2194,7 +2179,18 @@ export class StageEngine {
         }
         lease.audience?.update(frame, time / 1000, xrCamera);
         const layerTarget = this.renderer.getRenderTarget();
-        this.runControlTick(time, 'draw', 'xr');
+        this.webXrFrameLeftCalls = 0;
+        this.webXrFrameLeftTris = 0;
+        this.webXrFrameRightCalls = 0;
+        this.webXrFrameRightTris = 0;
+        this.webXrFrameSharedCalls = 0;
+        this.webXrFrameSharedTris = 0;
+        this.webXrEyeMeasureActive = true;
+        try {
+          this.runControlTick(time, 'draw', 'xr');
+        } finally {
+          this.webXrEyeMeasureActive = false;
+        }
         this.webXrLastLayerTargetPreserved = layerTarget !== null && this.renderer.getRenderTarget() === layerTarget;
         this.webXrFrames++;
         this.webXrLastViews = xrCamera.cameras.length;
@@ -2202,6 +2198,20 @@ export class StageEngine {
         this.webXrLastTriangles = this.renderer.info.render.triangles;
         if (this.webXrLastCalls > 0) {
           const views = Math.max(1, this.webXrLastViews);
+          const leftCalls = this.webXrFrameLeftCalls + this.webXrFrameSharedCalls;
+          const leftTris = this.webXrFrameLeftTris + this.webXrFrameSharedTris;
+          const rightCalls = views > 1 ? this.webXrFrameRightCalls + this.webXrFrameSharedCalls : 0;
+          const rightTris = views > 1 ? this.webXrFrameRightTris + this.webXrFrameSharedTris : 0;
+          this.webXrLastEyeCalls[0] = leftCalls;
+          this.webXrLastEyeCalls[1] = rightCalls;
+          this.webXrLastEyeTriangles[0] = leftTris;
+          this.webXrLastEyeTriangles[1] = rightTris;
+          const maxEyeCalls = views > 1 ? Math.max(leftCalls, rightCalls) : leftCalls;
+          const maxEyeTris = views > 1 ? Math.max(leftTris, rightTris) : leftTris;
+          this.webXrMaxEyeCalls = maxEyeCalls;
+          this.webXrMaxEyeTriangles = maxEyeTris;
+          if (maxEyeCalls > this.webXrPeakMaxEyeCalls) this.webXrPeakMaxEyeCalls = maxEyeCalls;
+          if (maxEyeTris > this.webXrPeakMaxEyeTriangles) this.webXrPeakMaxEyeTriangles = maxEyeTris;
           const perViewCalls = Math.ceil(this.webXrLastCalls / views);
           const perViewTriangles = Math.ceil(this.webXrLastTriangles / views);
           const textures = this.renderer.info.memory.textures;
@@ -2211,15 +2221,21 @@ export class StageEngine {
           if (this.webXrLastTriangles > this.webXrPeakTriangles) this.webXrPeakTriangles = this.webXrLastTriangles;
           if (perViewTriangles > this.webXrPeakPerViewTriangles) this.webXrPeakPerViewTriangles = perViewTriangles;
           if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
-          const xrViews = Math.max(1, this.webXrLastViews || 2);
-          const xrMaxCalls = this.xrShowLighting ? xrViews * XR_SHOW_MAX_CALLS_PER_VIEW : EDITOR_VR_MAX_STEREO_CALLS;
-          const xrMaxTris = this.xrShowLighting ? xrViews * XR_SHOW_MAX_TRIS_PER_VIEW : EDITOR_VR_MAX_STEREO_TRIS;
-          this.opticsDirector.recordXrBudgetFrame(
-            this.webXrLastCalls,
-            this.webXrLastTriangles,
-            xrMaxCalls,
-            xrMaxTris,
-          );
+          if (this.xrShowLighting) {
+            this.opticsDirector.recordXrBudgetFrame(
+              maxEyeCalls,
+              maxEyeTris,
+              XR_SHOW_MAX_CALLS_PER_VIEW,
+              XR_SHOW_MAX_TRIS_PER_VIEW,
+            );
+          } else {
+            this.opticsDirector.recordXrBudgetFrame(
+              this.webXrLastCalls,
+              this.webXrLastTriangles,
+              EDITOR_VR_MAX_STEREO_CALLS,
+              EDITOR_VR_MAX_STEREO_TRIS,
+            );
+          }
         }
       });
       await this.renderer.xr.setSession(session);
@@ -2325,9 +2341,7 @@ export class StageEngine {
 
     this.renderer.setPixelRatio(lease.rendererPixelRatio);
     this.renderer.setSize(lease.rendererSize.x, lease.rendererSize.y, false);
-    this.composer.setPixelRatio(lease.rendererPixelRatio);
-    this.composer.setSize(lease.rendererSize.x, lease.rendererSize.y);
-    this.updateFxaaResolution();
+    this.post?.setSize(lease.rendererSize.x, lease.rendererSize.y, lease.rendererPixelRatio);
     this.neonFrame.setViewportHeight(this.renderer.domElement.height);
     this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
     this.syncAtmospherePolicy();
@@ -2344,6 +2358,9 @@ export class StageEngine {
       this.particles.setLitPuffs(true, this.buildParticleLightingUpdate());
     }
     this.opticsDirector.onWebXrExit();
+    if (!this.xrShowLighting) {
+      this.userModels.clearXrAdmission();
+    }
     this.syncCurtainBladeMode();
     this.webXrVisibility = 'visible';
     this.webXrExits++;
@@ -2360,6 +2377,14 @@ export class StageEngine {
     this.webXrPeakTriangles = 0;
     this.webXrPeakPerViewTriangles = 0;
     this.webXrPeakTextures = 0;
+    this.webXrLastEyeCalls[0] = 0;
+    this.webXrLastEyeCalls[1] = 0;
+    this.webXrLastEyeTriangles[0] = 0;
+    this.webXrLastEyeTriangles[1] = 0;
+    this.webXrMaxEyeCalls = 0;
+    this.webXrMaxEyeTriangles = 0;
+    this.webXrPeakMaxEyeCalls = 0;
+    this.webXrPeakMaxEyeTriangles = 0;
   }
 
   public webXrDiagnostics() {
@@ -2375,12 +2400,20 @@ export class StageEngine {
       lastViews: this.webXrLastViews,
       lastCalls: this.webXrLastCalls,
       lastTriangles: this.webXrLastTriangles,
+      lastEyeCalls: [this.webXrLastEyeCalls[0], this.webXrLastEyeCalls[1]] as [number, number],
+      lastEyeTriangles: [this.webXrLastEyeTriangles[0], this.webXrLastEyeTriangles[1]] as [number, number],
+      maxEyeCalls: this.webXrMaxEyeCalls,
+      maxEyeTriangles: this.webXrMaxEyeTriangles,
+      peakMaxEyeCalls: this.webXrPeakMaxEyeCalls,
+      peakMaxEyeTriangles: this.webXrPeakMaxEyeTriangles,
       budgetPeak: {
         views: this.webXrPeakViews,
         calls: this.webXrPeakCalls,
         perViewCalls: this.webXrPeakPerViewCalls,
         triangles: this.webXrPeakTriangles,
         perViewTriangles: this.webXrPeakPerViewTriangles,
+        maxEyeCalls: this.webXrPeakMaxEyeCalls,
+        maxEyeTriangles: this.webXrPeakMaxEyeTriangles,
         textures: this.webXrPeakTextures,
       },
       lastLayerTargetPreserved: Boolean(lease) && this.webXrLastLayerTargetPreserved,
@@ -2407,8 +2440,8 @@ export class StageEngine {
         zoom: this.camera.zoom,
       },
       controlsTarget: this.controls.target.toArray(),
-      composerPasses: this.composer.passes.map((pass) => ({ name: pass.constructor?.name ?? 'Pass', enabled: pass.enabled })),
-      directRendering: Boolean(lease),
+      composerPasses: this.post?.describePasses() ?? [],
+      directRendering: Boolean(lease) || !this.post,
       physicalOutputInterlocked: this.webXrPhysicalOutputInterlock,
       physicalOutputListenerAttached: Boolean(this.dmxFrameListener),
     };
@@ -2505,7 +2538,9 @@ export class StageEngine {
         const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.01, 220);
         if (mode === 'ortho-top') camera.up.set(0, 0, -1);
         camera.position.copy(ORTHO_DIRECTION[mode]).multiplyScalar(20);
-        const controls = new OrbitControls(camera);
+        const controls = this.runtime?.createOrbitControls
+          ? this.runtime.createOrbitControls(camera)
+          : createNullViewControls();
         controls.enableRotate = false;
         controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
         controls.touches.ONE = THREE.TOUCH.PAN;
@@ -2517,7 +2552,7 @@ export class StageEngine {
       }
       ortho.controls.connect(this.renderer.domElement);
     }
-    this.renderPass.camera = this.viewportCamera;
+    if (this.post) this.post.camera = this.viewportCamera;
     this.syncViewportClip();
     if (this.transformGizmo?.isAttached()) {
       this.transformGizmo.cancelDrag();
@@ -2547,7 +2582,8 @@ export class StageEngine {
     const playback = idle ? this.framePacingBypass?.() : undefined;
     const workLight = idle && playback !== 'replay' && playback !== 'recording';
     if (!ortho && !this.sectionPlane && !workLight) {
-      this.composer.render(deltaTime);
+      if (this.post) this.post.render(deltaTime);
+      else this.renderer.render(this.scene, this.viewportCamera);
       return;
     }
     const previousPlanes = this.renderer.clippingPlanes;
@@ -2564,7 +2600,8 @@ export class StageEngine {
     }
     if (this.sectionPlane) this.renderer.clippingPlanes = this.viewportClippingPlanes;
     try {
-      this.composer.render(deltaTime);
+      if (this.post) this.post.render(deltaTime);
+      else this.renderer.render(this.scene, this.viewportCamera);
     } finally {
       this.renderer.clippingPlanes = previousPlanes;
       this.scene.fog = previousFog;
@@ -2769,6 +2806,71 @@ export class StageEngine {
     return this.userModels.abortPendingLoads();
   }
 
+  /**
+   * Deterministically measure direct base venue render cost from the canonical FOH audience camera,
+   * with custom user models, desktop-only detailed humans, and selection helpers hidden so the
+   * measurement never depends on desktop zoom/orbit or skipped frames.
+   */
+  private measureBaseVenueCostForXrAdmission(): { calls: number; triangles: number } {
+    const { foh } = this.getWebXrViewpointContext();
+    const probeCam = this.camera.clone();
+    // Use a conservative Quest-3-like wide square eye projection rather than desktop narrow aspect.
+    probeCam.fov = 95;
+    probeCam.aspect = 1.0;
+    const pos = foh?.position ?? { x: 0, y: 3.2, z: 22 };
+    const tgt = foh?.target ?? { x: 0, y: (this.currentRig?.stageHeight ?? 1.5) + 1.4, z: 0 };
+    probeCam.position.set(pos.x, pos.y, pos.z);
+    probeCam.up.set(0, 1, 0);
+    probeCam.lookAt(tgt.x, tgt.y, tgt.z);
+    probeCam.updateProjectionMatrix();
+    probeCam.updateMatrixWorld(true);
+
+    const prevModelsVisible = this.userModels.group.visible;
+    const savedDetailed = this.detailedHumans?.batches.map(({ mesh }) => ({ mesh, visible: mesh.visible })) ?? [];
+    const savedHighlightVisible = this.linkedHighlight?.visible;
+    this.userModels.group.visible = false;
+    for (const item of savedDetailed) item.mesh.visible = false;
+    if (this.linkedHighlight) this.linkedHighlight.visible = false;
+
+    const prevTarget = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(null);
+      this.renderer.info.reset();
+      this.renderer.render(this.scene, probeCam);
+      return {
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+      };
+    } finally {
+      this.userModels.group.visible = prevModelsVisible;
+      for (const item of savedDetailed) item.mesh.visible = item.visible;
+      if (this.linkedHighlight) this.linkedHighlight.visible = savedHighlightVisible!;
+      this.renderer.setRenderTarget(prevTarget);
+    }
+  }
+
+  /**
+   * Deterministically admit or downgrade custom GLB models against actual base venue cost + VR ceiling.
+   * For `xr-show`, uses single-eye direct scene counts; for `editor-vr`, uses stereo total (2x single-view scene).
+   */
+  public applyXrModelBudgetAdmission(mode: XrAdmissionMode): XrAdmissionDecision {
+    const baseSingle = this.measureBaseVenueCostForXrAdmission();
+    const mult = mode === 'editor-vr' ? 2 : 1;
+    const decision = this.userModels.applyXrAdmission(mode, {
+      calls: baseSingle.calls * mult,
+      triangles: baseSingle.triangles * mult,
+    });
+    if (!this.webXrLease && !this.disposed && !this.contextLost) {
+      this.renderer.info.reset();
+      this.renderViewport(0);
+    }
+    return decision;
+  }
+
+  public clearXrModelBudgetAdmission(): void {
+    this.userModels.clearXrAdmission();
+  }
+
   public beginFixtureDrag3D(unitId: string, planeY: number): boolean {
     if (this.webXrLease || this.spotlight) return false;
     this.detachTransformGizmo(true, true);
@@ -2965,6 +3067,7 @@ export class StageEngine {
     const wasAttached = this.transformGizmo?.isAttached() ?? false;
     this.transformGizmoRequestId++;
     this.transformGizmo?.detach(revert);
+    if (revert) this.userModels?.syncPlaceholderVisibility();
     this.setGizmoOrbitLocked(false);
     if (notify && wasAttached) {
       this.gizmoListener?.onDetached?.();
@@ -2977,9 +3080,15 @@ export class StageEngine {
       this.transformGizmoPromise = import('./ViewportTransformController').then(({ ViewportTransformController: Ctor }) => {
         const controller = new Ctor(this.scene, this.viewportCamera, this.renderer.domElement, {
           onOrbitLockChange: (locked) => this.setGizmoOrbitLocked(locked),
-          onPreviewChanged: () => this.refreshLinkedHighlight(),
+          onPreviewChanged: () => {
+            this.userModels?.syncPlaceholderVisibility();
+            this.refreshLinkedHighlight();
+          },
           onCommit: (payload) => this.gizmoListener?.onCommit(payload) ?? false,
-          onCancel: () => this.gizmoListener?.onCancel?.(),
+          onCancel: () => {
+            this.userModels?.syncPlaceholderVisibility();
+            this.gizmoListener?.onCancel?.();
+          },
           isClipped: (worldPos) => Boolean(this.sectionPlane && this.sectionPlane.distanceToPoint(worldPos) < 0),
         });
         if (this.disposed) {
@@ -3252,11 +3361,9 @@ export class StageEngine {
     }
     const dpr = Math.min(window.devicePixelRatio || 1, maxPixelRatioForTier(this.renderTier));
     this.renderer.setPixelRatio(dpr);
-    this.composer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
+    this.post?.setSize(w, h, dpr);
     this.neonFrame.setViewportHeight(this.renderer.domElement.height);
-    this.updateFxaaResolution();
   }
 
   /**
@@ -3310,7 +3417,7 @@ export class StageEngine {
     const cssW = Math.max(1, this.container.clientWidth);
     const cssH = Math.max(1, this.container.clientHeight);
     const maxSamples = isWebGL2 ? Number(gl.getParameter(gl.MAX_SAMPLES)) : 0;
-    const effectiveSamples = isWebGL2 ? Math.min(this.composerSamplesRequested, maxSamples) : 0;
+    const effectiveSamples = isWebGL2 ? Math.min(this.post?.samples ?? 0, maxSamples) : 0;
 
     // Count eligible meshes that pass camera frustum culling right now (on-demand only).
     const frustum = new THREE.Frustum();
@@ -3329,20 +3436,12 @@ export class StageEngine {
     };
     walkSubmitted(this.scene, true);
 
-    const activePasses: string[] = [];
-    for (const p of this.composer.passes) {
-      if (!p.enabled) continue;
-      if (p === this.renderPass) activePasses.push('RenderPass');
-      else if (p === this.bloomPass) activePasses.push('UnrealBloomPass');
-      else if (p === this.outputPass) activePasses.push('OutputPass');
-      else if (p === this.fxaaPass) activePasses.push('FXAAPass');
-      else activePasses.push(p.constructor?.name ?? 'Pass');
-    }
+    const activePasses = this.post?.activePassNames() ?? [];
 
     const lookOutput = resolveEffectiveLookOutput(this.renderSettings, this.renderTier, this.prefersReducedMotion);
     const bloomScale = resolveEffectiveBloomScale(this.renderSettings, this.renderTier, this.prefersReducedMotion);
-    const bloomAllocated = this.bloomPass !== null;
-    const bloomActive = Boolean(this.bloomPass && this.bloomPass.enabled);
+    const bloomAllocated = this.post?.bloomAllocated ?? false;
+    const bloomActive = this.post?.bloomActive ?? false;
 
     let ildaActiveProjectors = 0;
     let ildaVisibleSegments = 0;
@@ -3461,7 +3560,7 @@ export class StageEngine {
       rendererPixelRatio: this.renderer.getPixelRatio(),
       contextAntialias: Boolean(gl?.getContextAttributes()?.antialias ?? this.contextAntialias),
       contextAntialiasRequested: this.contextAntialias,
-      composerSamplesRequested: this.composerSamplesRequested,
+      composerSamplesRequested: this.post?.samples ?? 0,
       composerSamplesEffective: effectiveSamples,
       maxSamples,
       aaEffective: resolveEffectiveAa(this.renderSettings.aa),
@@ -3539,24 +3638,38 @@ export class StageEngine {
   /**
    * Warmed per-frame CPU-phase + async GPU-timer benchmark (probe only; zero overhead when idle).
    */
-  public measureFrames(options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }): Promise<FrameMeasureReport> {
-    if (this.profiler) {
-      return Promise.reject(new Error('A frame measurement session is already running.'));
+  public async measureFrames(options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }): Promise<FrameMeasureReport> {
+    if (this.profiler || this.profilerLoading) {
+      throw new Error('A frame measurement session is already running.');
     }
     if (this.contextLost) {
-      return Promise.reject(new Error('Cannot measure frames while WebGL context is lost.'));
+      throw new Error('Cannot measure frames while WebGL context is lost.');
     }
     if (this.standby) {
-      return Promise.reject(new Error('Cannot measure frames while StageEngine is in standby.'));
+      throw new Error('Cannot measure frames while StageEngine is in standby.');
     }
     const warmup = options?.warmupFrames ?? 60;
     const frames = options?.sampleFrames ?? 240;
     const useGpu = options?.gpu !== false;
+    this.profilerLoading = true;
+    let FrameProfilerSessionCtor: typeof import('./renderProbe').FrameProfilerSession;
+    try {
+      const mod = await import('./renderProbe');
+      FrameProfilerSessionCtor = mod.FrameProfilerSession;
+    } finally {
+      this.profilerLoading = false;
+    }
+    if (this.disposed || this.contextLost) {
+      throw new Error('Cannot measure frames while WebGL context is unavailable.');
+    }
+    if (this.standby) {
+      throw new Error('Cannot measure frames while StageEngine is in standby.');
+    }
     this.profilerUseGpu = useGpu;
     if (useGpu && !this.gpuTimer) {
       this.gpuTimer = new GpuTimerRing(this.renderer.getContext());
     }
-    const session = new FrameProfilerSession(warmup, frames);
+    const session = new FrameProfilerSessionCtor(warmup, frames);
     this.profiler = session;
     this.batcher?.setSyncObserver((ms, uploadBytes) => {
       const p = this.profiler;
@@ -3604,11 +3717,15 @@ export class StageEngine {
       this.readPixelsW = w;
       this.readPixelsH = h;
     }
+    const computeGrid = this.runtime?.computeFrameLuminanceGrid;
+    if (!computeGrid) {
+      throw new Error('stepAndReadLuminance requires Studio runtime kit.');
+    }
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, this.readPixelsBuf);
     return {
       elapsedMs: this.elapsed * 1000,
       // WebGL readPixels is bottom-up; flipY aligns row 0 with the top of the viewport.
-      grid: computeFrameLuminanceGrid(this.readPixelsBuf, w, h, 8, 8, true),
+      grid: computeGrid(this.readPixelsBuf, w, h, 8, 8, true),
       previewFlashLimiting: this.previewFlashOut.activeLimiting,
       physicalDmxU1: Array.from(this.physicalDmxU1),
       physicalDmxU2: Array.from(this.physicalDmxU2),
@@ -3644,7 +3761,7 @@ export class StageEngine {
       if (options.hideProceduralCrowd && phonesMesh) hidden.push({ mesh: phonesMesh, visible: phonesMesh.visible });
       return hidden;
     });
-    if (options?.hideDetailedHumans) {
+    if (options?.hideDetailedHumans && this.detailedHumans) {
       hiddenCrowd.push(...this.detailedHumans.batches.map(({ mesh }) => ({ mesh, visible: mesh.visible })));
     }
     hiddenCrowd.forEach(({ mesh }) => { mesh.visible = false; });
@@ -3758,17 +3875,18 @@ export class StageEngine {
         this.bindScreenTexture(false);
         primary.uniforms.uMode.value = LED_MODE_INDEX[this.currentState.led.visualMode];
       }
-      const viewportCamera = this.renderPass.camera;
+      const viewportCamera = this.post?.camera ?? this.viewportCamera;
       const highlight = this.linkedHighlight;
       const highlightVisible = highlight?.visible;
-      this.renderPass.camera = this.camera;
+      if (this.post) this.post.camera = this.camera;
       if (highlight) highlight.visible = false;
       try {
         this.renderer.info.reset();
-        this.composer.render(0);
+        if (this.post) this.post.render(0);
+        else this.renderer.render(this.scene, this.camera);
         ctx.drawImage(srcCanvas, 0, 0, srcW, srcH, 0, 0, outW, outH);
       } finally {
-        this.renderPass.camera = viewportCamera;
+        if (this.post) this.post.camera = viewportCamera;
         if (highlight) highlight.visible = highlightVisible!;
         if (excludeLive) {
           this.bindScreenTexture();
@@ -3953,11 +4071,9 @@ export class StageEngine {
     if (state.blackout && !this.currentState.blackout) this.clearPhysicalDmxBuffers();
     this.currentState = state;
     this.neonFrame?.setPalette(state.primaryColor, state.accentColor);
-    if (this.bloomPass) {
+    if (this.post) {
       const look = resolveEffectiveLookOutput(this.renderSettings, this.renderTier, this.prefersReducedMotion);
-      const strength = state.bloomStrength * look.bloomStrengthScale;
-      this.bloomPass.strength = strength;
-      this.bloomPass.enabled = strength > 0.001;
+      this.post.setBloomStrength(state.bloomStrength * look.bloomStrengthScale);
     }
     if (state.led.tourText !== this.lastTourText) {
       this.updateTourTextTexture(state.led.tourText);
@@ -5450,18 +5566,20 @@ export class StageEngine {
   }
 
   public async exportCurrentStageGlb(): Promise<Blob> {
-    if (!this.currentRig) throw new Error('There is no stage to export.');
+    if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
+    const exportGlb = this.runtime?.exportStageGlb ?? (await import('./stageGlb')).exportStageGlb;
+    if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
     const selected = this.spotlight?.unit;
     const authoredProp = this.activePsnProp ?? undefined;
-    if (!selected) return exportStageGlb(this.currentRig, roots, this.mats, authoredProp);
+    if (!selected) return exportGlb(this.currentRig, roots, this.mats, authoredProp);
     const pan = selected.yoke.rotation.y;
     const tilt = selected.head.rotation.x;
     selected.yoke.rotation.y = selected.currentPan;
     selected.head.rotation.x = selected.currentTilt;
     try {
       // exportStageGlb copies the stage synchronously before its first await.
-      return exportStageGlb(this.currentRig, roots, this.mats, authoredProp);
+      return exportGlb(this.currentRig, roots, this.mats, authoredProp);
     } finally {
       selected.yoke.rotation.y = pan;
       selected.head.rotation.x = tilt;
@@ -5557,7 +5675,7 @@ export class StageEngine {
       settling: this.crowdDanceTransport.settling,
       matrixVersions: [
         ...this.crowdBatches.map(batch => batch.mesh.instanceMatrix.version),
-        ...this.detailedHumans.batches.map(batch => batch.mesh.instanceMatrix.version),
+        ...(this.detailedHumans?.batches ?? []).map(batch => batch.mesh.instanceMatrix.version),
       ],
       people: this.crowdBaseTransforms.slice(0, 50).map(person => {
         const seated = person.pose === 'seated' || Boolean(person.supportedHumanSeat);
@@ -5609,6 +5727,23 @@ export class StageEngine {
   }
 
   private detailedHumanDiagnostics() {
+    if (!this.detailedHumans) {
+      return {
+        requested: this.renderSettings.detailedHumans,
+        suppression: null,
+        manifest: 'idle' as const,
+        warning: null,
+        versions: {},
+        promoted: 0,
+        fallback: {},
+        batches: {},
+        promotions: [],
+        triangles: 0,
+        draws: 0,
+        textureBytes: 0,
+        lighting: this.detailedCrowdLighting.getStats(),
+      };
+    }
     return {
       ...this.detailedHumans.diagnostics(this.crowdBaseTransforms.length, this.camera.position),
       lighting: this.detailedCrowdLighting.getStats(),
@@ -5619,7 +5754,7 @@ export class StageEngine {
   public detailedHumanMatricesForTest() {
     const matrix = new THREE.Matrix4();
     return {
-      detailed: this.detailedHumans.matricesForTest(),
+      detailed: this.detailedHumans?.matricesForTest() ?? [],
       hiddenProcedural: this.crowdBatches.flatMap(batch => batch.transforms.flatMap((person, index) => {
         batch.mesh.getMatrixAt(index, matrix);
         return matrix.elements[0] === 0 && matrix.elements[5] === 0 && matrix.elements[10] === 0
@@ -5634,8 +5769,9 @@ export class StageEngine {
   }
 
   private syncDetailedHumanPolicy() {
+    if (!this.detailedHumans || !this.runtime?.humanSuppression) return;
     this.detailedHumans.setPolicy(this.renderSettings.detailedHumans,
-      humanSuppression(this.renderTier, this.detailedRenderer, Boolean(this.webXrLease), this.detailedRendererOverride));
+      this.runtime.humanSuppression(this.renderTier, this.detailedRenderer, Boolean(this.webXrLease), this.detailedRendererOverride));
   }
 
   private bindCrowdDance(stageFront: number) {
@@ -5718,10 +5854,10 @@ export class StageEngine {
 
   private restoreProceduralCrowd() {
     this.detailedCrowdLighting.unbindVenue();
-    if (!this.detailedHumans.hasPromotions()) return;
+    if (!this.detailedHumans?.hasPromotions()) return;
     for (const batch of this.crowdBatches) {
       batch.transforms.forEach((person, index) => {
-        if (!this.detailedHumans.isPromoted(person.placementId)) return;
+        if (!this.detailedHumans?.isPromoted(person.placementId)) return;
         setCrowdObjectMatrix(this.crowdTransform, person);
         batch.mesh.setMatrixAt(index, this.crowdTransform.matrix);
         batch.mesh.instanceMatrix.needsUpdate = true;
@@ -5730,6 +5866,7 @@ export class StageEngine {
   }
 
   private bindDetailedCrowdLighting() {
+    if (!this.detailedHumans) return;
     this.detailedCrowdLighting.bindVenue({
       crowdMesh: null, phonesMesh: null, batches: this.detailedHumans.batches,
       transforms: this.crowdBaseTransforms, seated: false, stageDepth: this.currentRig?.stageDepth ?? 0,
@@ -5738,6 +5875,7 @@ export class StageEngine {
   }
 
   private bindDetailedVenue(group: THREE.Group, rig: RigConfig, layout?: CrowdLayout) {
+    if (!this.detailedHumans) return;
     const bounds = computeVenueBounds(rig);
     const front = rig.stageDepth / 2;
     const floor = rig.venue === 'club' ? clubStandingArea(bounds.halfWidth, front) : null;
@@ -5846,6 +5984,7 @@ export class StageEngine {
     for (const [root, key] of this.organizationRoots) root.visible = !hidden.has(key);
     for (const [id, piece] of this.scenicPieces) piece.root.visible = !hidden.has('scenery:' + id);
     for (const [id, root] of this.userModels?.getRoots() ?? []) root.visible = !hidden.has('model:' + id);
+    this.userModels?.syncPlaceholderVisibility();
     if (this.spotlight && !this.canPickOrganizationFixture(this.spotlight.unit)) this.clearPreviewSpotlight();
     const gizmoKey = this.transformGizmo?.getTargetKey();
     if (gizmoKey && (hidden.has(gizmoKey) || this.layerAccess.locked.has(gizmoKey))) {
@@ -5983,7 +6122,7 @@ export class StageEngine {
     this.lastMeasureTickMs = -Infinity;
     this.detachIldaMeshes();
     this.batcher?.clear();
-    this.detailedHumans.clearVenue();
+    this.detailedHumans?.clearVenue();
     this.crowdLighting?.unbindVenue();
     this.endFixtureDrag3D(false);
     this.detachTransformGizmo(false);
@@ -6910,6 +7049,7 @@ export class StageEngine {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       uniforms: {
         uLensOffset: { value: parts.lensOffsetY },
         uEndRadiusDelta: { value: frustum?.endRadiusDelta ?? 0 },
@@ -7096,6 +7236,7 @@ export class StageEngine {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       uniforms: {
         uColorA: { value: new THREE.Color(0x00f0ff) },
         uColorB: { value: new THREE.Color(0xff00aa) },
@@ -7127,6 +7268,7 @@ export class StageEngine {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
+        forceSinglePass: true,
         uniforms: {
           uColorA: { value: new THREE.Color(0x00ff66) },
           uColorB: { value: new THREE.Color(0x00aaff) },
@@ -7377,8 +7519,6 @@ export class StageEngine {
       this.clearExtendedSimDmx();
       if (this.gpuTimer) {
         this.gpuTimer.onContextRestored(this.renderer.getContext());
-      } else {
-        this.gpuTimer = new GpuTimerRing(this.renderer.getContext());
       }
       this.updateTourTextTexture(this.lastTourText);
       this.deckSheen?.onContextRestored(this.mats?.stageDeck);
@@ -7456,15 +7596,7 @@ export class StageEngine {
     // Release renderer bindings without stopping the video frame callbacks or replacing media.
     textures.forEach(texture => texture.dispatchEvent({ type: 'dispose' }));
 
-    this.composer.renderTarget1.dispose();
-    this.composer.renderTarget2.dispose();
-    if (this.bloomPass) {
-      this.bloomPass.renderTargetBright.dispose();
-      this.bloomPass.renderTargetsHorizontal.forEach(target => target.dispose());
-      this.bloomPass.renderTargetsVertical.forEach(target => target.dispose());
-    }
-    // Three's fullscreen passes share this geometry. Leave pass state and the XR layer intact.
-    new FullScreenQuad().dispose();
+    this.post?.releaseLostContextBindings();
   }
 
   private clearStageEnvironment(): void {
@@ -7760,7 +7892,7 @@ export class StageEngine {
       this.controls.target.lerp(this.cameraTargetLook, blend);
       if (this.camera.position.distanceTo(this.cameraTargetPos) < 0.08) {
         this.cameraLerpActive = false;
-        this.detailedHumans.invalidate();
+        this.detailedHumans?.invalidate();
       }
     }
     if (!this.webXrLease) {
@@ -8674,7 +8806,9 @@ export class StageEngine {
         l.innerConeMesh.geometry = shapes.cone;
         l.sheetMesh.visible = previewLaserVisible && !isConePattern;
         l.coneMesh.visible = previewLaserVisible && isConePattern;
-        l.innerConeMesh.visible = previewLaserVisible && s.laser.pattern === 'dual_cones' && count > 1;
+        // Wave C3 (L12 Step 2): collapse dual_cones inner shell in xr-show and assign full beam count to outer shell
+        // so Signal Tower Section 9 stays strictly <= 165 calls / 420k triangles per eye.
+        l.innerConeMesh.visible = previewLaserVisible && s.laser.pattern === 'dual_cones' && count > 1 && !this.xrShowLighting;
 
         // Subtle roll rotation on sheet patterns when rotation slider > 0 (phase-continuous under modulation)
         const rotPhase = t * s.laser.rotation + rotPhaseOff;
@@ -8712,7 +8846,7 @@ export class StageEngine {
           cu.uTime.value = t;
           cu.uPhaseOffset.value = speedPhaseOff;
           cu.uRotOffset.value = rotPhaseOff * dirMult;
-          cu.uBeamCount.value = s.laser.pattern === 'dual_cones'
+          cu.uBeamCount.value = s.laser.pattern === 'dual_cones' && !this.xrShowLighting
             ? (dirMult < 0 ? Math.floor(count / 2) : Math.ceil(count / 2)) : count;
           cu.uSpeed.value = s.laser.speed;
           cu.uSpreadX.value = effSpreadX;
@@ -9399,12 +9533,12 @@ export class StageEngine {
     const crowdStart = prof ? performance.now() : 0;
     if (this.crowdBatches.length > 0) {
       this.updateCrowdDance(audio, audioDt);
-      if (this.renderTier === 'high') {
+      if (this.renderTier === 'high' && this.detailedHumans) {
         const previous = this.detailedHumans.evaluate(performance.now(), this.camera.position);
         if (previous) {
           for (const batch of this.crowdBatches) {
             batch.transforms.forEach((person, index) => {
-              const promoted = this.detailedHumans.isPromoted(person.placementId);
+              const promoted = this.detailedHumans!.isPromoted(person.placementId);
               if (promoted === previous.has(person.placementId!)) return;
               if (promoted) {
                 batch.mesh.setMatrixAt(index, this.suppressedCrowdMatrix);
@@ -9418,7 +9552,7 @@ export class StageEngine {
         }
       }
     }
-    if (this.detailedHumans.hasPromotions()) {
+    if (this.detailedHumans?.hasPromotions()) {
       this.detailedCrowdLighting.updateFromScene(this.movingFixtures, cf);
     }
     if (this.crowdLighting.isActive()) {
@@ -9620,10 +9754,8 @@ export class StageEngine {
     this.deckSheen?.dispose(this.mats?.stageDeck);
     disposeSharedMaterials(this.mats);
     this.environmentTarget?.dispose();
-    if (this.composer) {
-      this.composer.passes.forEach(pass => pass.dispose());
-      this.composer.dispose();
-    }
+    this.post?.dispose();
+    this.post = null;
     this.particles?.dispose();
     this.textTex?.dispose();
     this.missingScreenTex?.dispose();
@@ -9636,6 +9768,10 @@ export class StageEngine {
       this.customVideoEl.load();
     }
     if (this.renderer) {
+      if (this.originalRenderBufferDirect) {
+        this.renderer.renderBufferDirect = this.originalRenderBufferDirect;
+        this.originalRenderBufferDirect = null;
+      }
       this.renderer.forceContextLoss();
       this.renderer.dispose();
       if (this.renderer.domElement.parentNode === this.container) {

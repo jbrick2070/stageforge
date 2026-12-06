@@ -1,0 +1,103 @@
+import type * as THREE from 'three';
+import type { RenderTier } from './hardwareMaterials';
+import type { RenderSettings } from './renderSettings';
+import type { SharedMaterials } from './geometryBuilders';
+import type { RigConfig } from '../types/show';
+import type { DetailedHumans, DetailedHumanDisplay } from './detailedHumans';
+import type { CrowdDanceUniforms } from './crowdDanceShader';
+import type { computeFrameLuminanceGrid } from './renderProbe';
+import type { humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
+
+/** Minimal camera controls contract satisfied by Three.js OrbitControls and XR null-controls. */
+export interface ViewControlsLike {
+  enabled: boolean;
+  enableDamping: boolean;
+  dampingFactor: number;
+  maxPolarAngle: number;
+  minDistance: number;
+  maxDistance: number;
+  screenSpacePanning: boolean;
+  zoomToCursor: boolean;
+  panSpeed: number;
+  rotateSpeed: number;
+  zoomSpeed: number;
+  enableRotate: boolean;
+  minZoom: number;
+  maxZoom: number;
+  mouseButtons: {
+    LEFT?: THREE.MOUSE | null;
+    MIDDLE?: THREE.MOUSE | null;
+    RIGHT?: THREE.MOUSE | null;
+  };
+  touches: {
+    ONE?: THREE.TOUCH | null;
+    TWO?: THREE.TOUCH | null;
+  };
+  target: THREE.Vector3;
+  update(): boolean | void;
+  connect(domElement: HTMLElement): void;
+  disconnect(): void;
+  addEventListener(type: string, listener: () => void): void;
+  dispose(): void;
+}
+
+/** Optional desktop post-processing chain injected by Studio (`xr-show` runs direct hardware MSAA). */
+export interface EnginePostPipelineLike {
+  camera: THREE.Camera;
+  readonly samples: number;
+  readonly bloomAllocated: boolean;
+  readonly bloomActive: boolean;
+  applySettings(
+    width: number,
+    height: number,
+    dpr: number,
+    renderSettings: RenderSettings,
+    renderTier: RenderTier,
+    prefersReducedMotion: boolean,
+    bloomStrength: number,
+  ): void;
+  setBloomStrength(strength: number): void;
+  setSize(width: number, height: number, dpr: number): void;
+  updateFxaaResolution(): void;
+  render(deltaTime?: number): void;
+  activePassNames(): string[];
+  describePasses(): { name: string; enabled: boolean }[];
+  releaseLostContextBindings(): void;
+  dispose(): void;
+}
+
+export interface AuthoredPropTransformLike {
+  root: THREE.Object3D;
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+}
+
+/**
+ * Synchronous dependency-injection kit passed by desktop Studio (`engineStudioKit.ts`).
+ * `xr-show.html` omits it completely so OrbitControls, EffectComposer/Bloom/FXAA,
+ * DetailedHumans, GLTFExporter, and renderProbe stay strictly outside XR startup closure.
+ */
+export interface StageEngineRuntime {
+  readonly createPostPipeline?: (
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    dpr: number,
+  ) => EnginePostPipelineLike;
+  readonly createOrbitControls?: (camera: THREE.Camera, domElement?: HTMLElement) => ViewControlsLike;
+  readonly readHumanRenderer?: typeof readHumanRenderer;
+  readonly humanSuppression?: typeof humanSuppression;
+  readonly createDetailedHumans?: (
+    onDisplay: (display: DetailedHumanDisplay) => void,
+    onRestoreProcedural: () => void,
+    onBindLighting: () => void,
+    crowdDance: CrowdDanceUniforms,
+  ) => DetailedHumans;
+  readonly exportStageGlb?: (
+    rig: RigConfig,
+    roots: THREE.Object3D[],
+    mats: SharedMaterials,
+    authoredProp?: AuthoredPropTransformLike,
+  ) => Promise<Blob>;
+  readonly computeFrameLuminanceGrid?: typeof computeFrameLuminanceGrid;
+}

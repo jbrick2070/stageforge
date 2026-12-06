@@ -3,7 +3,7 @@ import { createBundleAsset, type BundleAssetInput } from './bundleAssets';
 import type { NativeStage, StageLayoutModel } from './showFile';
 import { stageSurfaceHeight } from './stageDesign';
 import { ensureNativeStage, hasLayoutContent, widthAxis } from './studioGeometry';
-import { MODEL_UNIT_SCALE, scaleBoundsByUnit, type ModelBounds, type ModelSourceUnit } from './userGlb';
+import { MODEL_UNIT_SCALE, scaleBoundsByUnit, type ModelBounds, type ModelSourceUnit } from './userGlbConstants';
 
 export const MAX_STAGE_MODELS = 64;
 

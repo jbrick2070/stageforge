@@ -36,9 +36,9 @@ const INDEX_HTML_PATH = join(DIST_DIR, 'index.html');
 
 // Pre-split baseline (commit eda81aa): 2,441,403 B raw / 589,853 B gzip across 28 chunks
 // (contained all 21 show schemas in a 1,226,292 B shared chunk).
-// Post-split measured baseline: 1,851,720 B raw / 552,613 B gzip (~590 KB raw shaved).
-// Budget below is locked to measured post-split static closure + ~5% headroom.
-const XR_STARTUP_MAX_RAW_BYTES = 1_950_000;
+// Wave C3 runtime DI diet (OrbitControls, post stack, DetailedHumans, stageGlb, userGlb, renderProbe split):
+// measured <= 1,850,000 B raw; locked at 1,870,000 B raw across Wave C3-C5.
+const XR_STARTUP_MAX_RAW_BYTES = 1_870_000;
 
 const SCHEMA_MARKER_RE = /(?:["']?\$defs["']?\s*:|show-v\d+\.schema\.json)/;
 

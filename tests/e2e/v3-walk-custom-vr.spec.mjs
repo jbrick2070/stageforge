@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
 /** Build a valid minimal glTF 2.0 binary (.glb) unit cube for E2E custom stage walkthrough tests. */
 function makeUnitCubeGlb() {
@@ -108,11 +109,13 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
     cachedTemplates: 1,
   });
 
-  // Explicit XR draw-call (<= 270) and triangle (<= 760k) budget assertion
+  // Explicit XR per-eye draw-call (<= 165) and triangle (<= 420k) budget assertion (direct hardware-MSAA output)
   const stats = await page.evaluate(() => window.stageforgeXrShowProbe.read().renderStats);
   expect(stats).not.toBeNull();
-  expect(stats.calls).toBeLessThanOrEqual(270);
-  expect(stats.triangles).toBeLessThanOrEqual(760_000);
+  expect(stats.calls).toBeLessThanOrEqual(165);
+  expect(stats.triangles).toBeLessThanOrEqual(420_000);
+  const admission = await page.evaluate(() => window.stageforgeXrShowProbe.read().xrAdmission);
+  expect(admission).toMatchObject({ entryAllowed: true, admittedCount: 1, placeholderCount: 0 });
 
   // Cycle looks with NEXT LOOK / PREV LOOK HUD controls
   const hud = page.getByRole('region', { name: 'Show controls' });
@@ -150,6 +153,21 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
   await hud.getByRole('button', { name: initialView.next.toUpperCase(), exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().viewpointLabel)).toBe(initialView.next);
   await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().destinationLabel)).toBeNull();
+
+  // 4. Verify the same custom walk inside stereo WebXR meets true per-eye <= 165 calls / <= 420k triangles
+  await installFakeWebXr(page);
+  await page.goto(`${walkUrl}&probe&no-sw`);
+  const enterXrBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
+  await expect(enterXrBtn).toBeEnabled({ timeout: 20_000 });
+  await enterXrBtn.click();
+  await page.waitForFunction(() => {
+    const s = window.stageforgeXrShowProbe?.read();
+    return s && s.mode === 'xr' && s.xr?.active && s.xr?.lastViews === 2 && s.xr?.maxEyeCalls > 0;
+  }, undefined, { timeout: 20_000 });
+  const stereoXr = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr);
+  expect(stereoXr.lastViews).toBe(2);
+  expect(stereoXr.maxEyeCalls).toBeLessThanOrEqual(165);
+  expect(stereoXr.maxEyeTriangles).toBeLessThanOrEqual(420_000);
 
   expect(errors).toEqual([]);
 });
@@ -196,11 +214,11 @@ test('missing or tampered ?walk handoff falls back safely to Signal Tower with a
   await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('status').filter({ hasText: /could not be verified/i })).toBeVisible({ timeout: 15_000 });
 
-  // Signal Tower XR render budget check
+  // Signal Tower XR per-eye render budget check (direct rendering, <= 165 / 420k)
   await page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()?.phase), { timeout: 15_000 }).toBe('running');
   const stats = await page.evaluate(() => window.stageforgeXrShowProbe.read().renderStats);
-  expect(stats.calls).toBeLessThanOrEqual(270);
-  expect(stats.triangles).toBeLessThanOrEqual(760_000);
+  expect(stats.calls).toBeLessThanOrEqual(165);
+  expect(stats.triangles).toBeLessThanOrEqual(420_000);
   expect(errors).toEqual([]);
 });

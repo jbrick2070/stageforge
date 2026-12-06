@@ -1,0 +1,226 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import type { RenderTier } from './hardwareMaterials';
+import {
+  resolveEffectiveAa,
+  resolveEffectiveBloomScale,
+  resolveEffectiveLookOutput,
+  type RenderSettings,
+} from './renderSettings';
+import type { EnginePostPipelineLike } from './engineRuntime';
+
+/** UnrealBloomPass with an independent resolution scale factor (1 or 0.5) so only bloom internal targets scale. */
+export class ScaledBloomPass extends UnrealBloomPass {
+  private scaleFactor: 1 | 0.5;
+  constructor(resolution: THREE.Vector2, strength: number, radius: number, threshold: number, scaleFactor: 1 | 0.5) {
+    super(
+      new THREE.Vector2(
+        Math.max(2, Math.round(resolution.x * scaleFactor)),
+        Math.max(2, Math.round(resolution.y * scaleFactor)),
+      ),
+      strength,
+      radius,
+      threshold,
+    );
+    this.scaleFactor = scaleFactor;
+  }
+  public setScaleFactor(scaleFactor: 1 | 0.5, width: number, height: number) {
+    this.scaleFactor = scaleFactor;
+    this.setSize(width, height);
+  }
+  public override setSize(width: number, height: number) {
+    super.setSize(
+      Math.max(2, Math.round(width * this.scaleFactor)),
+      Math.max(2, Math.round(height * this.scaleFactor)),
+    );
+  }
+}
+
+/** Desktop post-processing chain: HDR RenderPass -> optional ScaledBloomPass -> OutputPass -> optional FXAA. */
+export class EnginePostPipeline implements EnginePostPipelineLike {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly composer: EffectComposer;
+  private readonly renderPass: RenderPass;
+  private bloomPass: ScaledBloomPass | null = null;
+  private readonly outputPass: OutputPass;
+  private fxaaPass: ShaderPass | null = null;
+  private samplesRequested = 0;
+
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, dpr: number) {
+    this.renderer = renderer;
+    this.composer = new EffectComposer(renderer);
+    this.composer.setPixelRatio(dpr);
+    this.renderPass = new RenderPass(scene, camera);
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.outputPass);
+  }
+
+  public get camera(): THREE.Camera {
+    return this.renderPass.camera;
+  }
+
+  public set camera(cam: THREE.Camera) {
+    this.renderPass.camera = cam;
+  }
+
+  public get samples(): number {
+    return this.samplesRequested;
+  }
+
+  public get bloomAllocated(): boolean {
+    return this.bloomPass !== null;
+  }
+
+  public get bloomActive(): boolean {
+    return Boolean(this.bloomPass && this.bloomPass.enabled);
+  }
+
+  public updateFxaaResolution(): void {
+    if (!this.fxaaPass) return;
+    const drawW = Math.max(1, this.renderer.domElement.width);
+    const drawH = Math.max(1, this.renderer.domElement.height);
+    const res = this.fxaaPass.material.uniforms.resolution?.value as THREE.Vector2 | undefined;
+    if (res) res.set(1 / drawW, 1 / drawH);
+  }
+
+  public applySettings(
+    width: number,
+    height: number,
+    dpr: number,
+    renderSettings: RenderSettings,
+    renderTier: RenderTier,
+    prefersReducedMotion: boolean,
+    bloomStrength: number,
+  ): void {
+    const effectiveAa = resolveEffectiveAa(renderSettings.aa);
+    const requestedSamples = effectiveAa === 'msaa' ? 2 : 0;
+    const samplesChanged =
+      this.composer.renderTarget1.samples !== requestedSamples ||
+      this.composer.renderTarget2.samples !== requestedSamples;
+    this.samplesRequested = requestedSamples;
+
+    if (samplesChanged) {
+      this.composer.renderTarget1.samples = requestedSamples;
+      this.composer.renderTarget2.samples = requestedSamples;
+      // Three.js r187 only reallocates multisample buffers after disposing existing render targets.
+      this.composer.renderTarget1.dispose();
+      this.composer.renderTarget2.dispose();
+    }
+
+    const look = resolveEffectiveLookOutput(renderSettings, renderTier, prefersReducedMotion);
+    const bloomScale = resolveEffectiveBloomScale(renderSettings, renderTier, prefersReducedMotion);
+    const effectiveBloomStrength = bloomStrength * look.bloomStrengthScale;
+    if (bloomScale === 0) {
+      if (this.bloomPass) {
+        this.composer.removePass(this.bloomPass);
+        this.bloomPass.dispose();
+        this.bloomPass = null;
+      }
+    } else {
+      const drawW = Math.max(2, Math.round(width * dpr));
+      const drawH = Math.max(2, Math.round(height * dpr));
+      if (!this.bloomPass) {
+        this.bloomPass = new ScaledBloomPass(
+          new THREE.Vector2(drawW, drawH),
+          effectiveBloomStrength,
+          look.bloomRadius,
+          look.bloomThreshold,
+          bloomScale,
+        );
+        const outputIdx = this.composer.passes.indexOf(this.outputPass);
+        this.composer.insertPass(this.bloomPass, outputIdx >= 0 ? outputIdx : 1);
+      } else {
+        this.bloomPass.setScaleFactor(bloomScale, drawW, drawH);
+      }
+      this.bloomPass.strength = effectiveBloomStrength;
+      this.bloomPass.radius = look.bloomRadius;
+      this.bloomPass.threshold = look.bloomThreshold;
+      this.bloomPass.enabled = effectiveBloomStrength > 0.001;
+    }
+
+    // FXAA strictly follows OutputPass (operates on tone-mapped sRGB values) and never stacks with MSAA.
+    if (effectiveAa === 'fxaa') {
+      if (!this.fxaaPass) {
+        this.fxaaPass = new ShaderPass(FXAAShader);
+        this.composer.addPass(this.fxaaPass);
+      }
+      this.fxaaPass.enabled = true;
+      this.updateFxaaResolution();
+    } else if (this.fxaaPass) {
+      this.composer.removePass(this.fxaaPass);
+      this.fxaaPass.dispose();
+      this.fxaaPass = null;
+    }
+  }
+
+  public setBloomStrength(strength: number): void {
+    if (!this.bloomPass) return;
+    this.bloomPass.strength = strength;
+    this.bloomPass.enabled = strength > 0.001;
+  }
+
+  public setSize(width: number, height: number, dpr: number): void {
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+    this.updateFxaaResolution();
+  }
+
+  public render(deltaTime?: number): void {
+    this.composer.render(deltaTime);
+  }
+
+  public activePassNames(): string[] {
+    const activePasses: string[] = [];
+    for (const p of this.composer.passes) {
+      if (!p.enabled) continue;
+      if (p === this.renderPass) activePasses.push('RenderPass');
+      else if (p === this.bloomPass) activePasses.push('UnrealBloomPass');
+      else if (p === this.outputPass) activePasses.push('OutputPass');
+      else if (p === this.fxaaPass) activePasses.push('FXAAPass');
+      else activePasses.push(p.constructor?.name ?? 'Pass');
+    }
+    return activePasses;
+  }
+
+  public describePasses(): { name: string; enabled: boolean }[] {
+    return this.composer.passes.map((pass) => ({
+      name: pass.constructor?.name ?? 'Pass',
+      enabled: pass.enabled,
+    }));
+  }
+
+  public releaseLostContextBindings(): void {
+    this.composer.renderTarget1.dispose();
+    this.composer.renderTarget2.dispose();
+    if (this.bloomPass) {
+      this.bloomPass.renderTargetBright.dispose();
+      this.bloomPass.renderTargetsHorizontal.forEach((target) => target.dispose());
+      this.bloomPass.renderTargetsVertical.forEach((target) => target.dispose());
+    }
+    // Three's fullscreen passes share this geometry. Leave pass state and the XR layer intact.
+    new FullScreenQuad().dispose();
+  }
+
+  public dispose(): void {
+    this.composer.passes.forEach((pass) => pass.dispose());
+    this.composer.dispose();
+    this.bloomPass = null;
+    this.fxaaPass = null;
+  }
+}
+
+export function createEnginePostPipeline(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  dpr: number,
+): EnginePostPipelineLike {
+  return new EnginePostPipeline(renderer, scene, camera, dpr);
+}

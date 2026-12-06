@@ -2,6 +2,7 @@ import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/sign
 import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
+import { createStudioEngineRuntime } from './engine/engineStudioKit';
 import { createViewportNav3d, isNavFlightKey, type ViewportNavController } from './engine/viewportNav3d';
 import type { LuxOverlaySummary } from './engine/luxOverlayView';
 import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
@@ -571,17 +572,16 @@ export const App: React.FC = () => {
   const webXrModuleRef = useRef<WebXrModule | null>(null);
   const webXrRequestGenerationRef = useRef(0);
   const webXrWarningAcknowledgedRef = useRef(false);
-  const webXrLimiterOverrideRef = useRef(false);
   const requestWebXrExitRef = useRef<() => void>(() => {});
   // Loaded only after an immersive session has been granted so the default-off/non-XR path
   // performs no XR preference read or resource allocation.
   const webXrQualityProfileRef = useRef<XrQualityProfile | null>(null);
   const webXrAudienceActionsRef = useRef<XrAudienceActions>({
     goCue: () => {}, backCue: () => {}, setHaze: () => {}, toggleDemo: () => {}, toggleMute: () => {},
-    setLimiterOverride: () => {}, setQualityProfile: () => {}, requestExit: () => {},
+    setQualityProfile: () => {}, requestExit: () => {},
     getStatus: () => ({
       cueLabel: 'No cue', hazeLevel: 0, demoPlaying: false, muted: false,
-      limiterOverride: false, preflightLabel: 'Not checked', laserLabel: 'Lasers: simulated visualization only',
+      preflightLabel: 'Not checked', laserLabel: 'Lasers: simulated visualization only',
     }),
   });
   const renderTier = useMemo(() => detectRenderTier(), []);
@@ -603,7 +603,6 @@ export const App: React.FC = () => {
     const onChange = (e: MediaQueryListEvent) => {
       prefersReducedMotionRef.current = e.matches;
       if (e.matches) {
-        webXrLimiterOverrideRef.current = false;
         engineRef.current?.setFullRateStrobePreview(false);
       }
       setPrefersReducedMotion(e.matches);
@@ -683,7 +682,6 @@ export const App: React.FC = () => {
       setFullRateStrobeOptIn(false);
     }
     if (prefersReducedMotion) {
-      webXrLimiterOverrideRef.current = false;
       engineRef.current?.setFullRateStrobePreview(false);
     }
   }, [prefersReducedMotion, viewerMode, webXrOutputBlocked]);
@@ -1629,6 +1627,16 @@ export const App: React.FC = () => {
         if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
         return;
       }
+      if (requestOwner.userModelDiagnostics().entries > 0) {
+        const admission = requestOwner.applyXrModelBudgetAdmission('editor-vr');
+        if (!admission.entryAllowed) {
+          requestOwner.clearXrModelBudgetAdmission();
+          if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
+          if (admission.notice) showToast(admission.notice);
+          return;
+        }
+        if (admission.notice) showToast(admission.notice);
+      }
       const quality = webXrQualityProfileRef.current ?? mod.loadXrQualityProfile();
       webXrQualityProfileRef.current = quality;
       const qualitySettings = mod.xrSessionQuality(quality);
@@ -1643,7 +1651,6 @@ export const App: React.FC = () => {
         },
         onEnded: (reason) => {
           if (reason !== 'dispose') releaseWebXrPageLatch(pageLatchToken, session);
-          webXrLimiterOverrideRef.current = false;
           requestOwner.setFullRateStrobePreview(false);
           restoreIdle();
           if (generation !== webXrRequestGenerationRef.current) return;
@@ -1661,6 +1668,9 @@ export const App: React.FC = () => {
       webXrPhaseRef.current = 'active';
       setWebXrPhase('active');
     }).catch(async (error) => {
+      if (!rendererOwnsSession && !requestOwner.isDisposed()) {
+        requestOwner.clearXrModelBudgetAdmission();
+      }
       if (!endSessionBeforeAttach) {
         releaseWebXrPageLatch(pageLatchToken);
       } else if (!rendererOwnsSession) {
@@ -3031,6 +3041,7 @@ export const App: React.FC = () => {
               showToast('Graphics context restored');
             }
           },
+          runtime: createStudioEngineRuntime(),
         },
       );
     } catch (error) {
@@ -4098,16 +4109,6 @@ export const App: React.FC = () => {
       setVolume(next);
       audioEngineRef.current?.setVolume(next);
     },
-    setLimiterOverride: (enabled) => {
-      const allowed = Boolean(
-        enabled &&
-        webXrWarningAcknowledgedRef.current &&
-        webXrPhaseRef.current === 'active' &&
-        !prefersReducedMotionRef.current,
-      );
-      webXrLimiterOverrideRef.current = allowed;
-      engineRef.current?.setFullRateStrobePreview(allowed);
-    },
     setQualityProfile: (profile) => {
       webXrQualityProfileRef.current = profile;
       webXrModuleRef.current?.saveXrQualityProfile(profile);
@@ -4121,7 +4122,6 @@ export const App: React.FC = () => {
         hazeLevel: showStateRef.current.atmo.hazeLevel,
         demoPlaying: Boolean(audio?.playing),
         muted: volumeRef.current <= 0.001,
-        limiterOverride: webXrLimiterOverrideRef.current,
         preflightLabel: preflight?.badgeLabel ?? 'Not checked',
         laserLabel: 'Lasers: simulated visualization only · pre-flight/LSO required',
       };

@@ -29,7 +29,14 @@ async function openArenaRock(page) {
 
 async function freezeArenaMovement(page) {
   await page.evaluate(() => {
-    window.stageforgeProbe.patchShowState({ autoDirector: false, movementMode: 'manual', manualPan: 0, manualTilt: 0.35 });
+    window.stageforgeProbe.patchShowState({
+      autoDirector: false,
+      audioReactive: false,
+      strobeRate: 0,
+      movementMode: 'manual',
+      manualPan: 0,
+      manualTilt: 0.35,
+    });
   });
 }
 
@@ -46,6 +53,7 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
   await expect(page.getByTestId('measure-overlay-hud')).toHaveCount(0);
   await expect(page.getByTestId('topbar-measure-toggle')).toHaveAttribute('aria-pressed', 'false');
   await freezeArenaMovement(page);
+  await expect.poll(async () => (await frameStats(page)).calls, { timeout: 5_000 }).toBeGreaterThan(0);
   const offBefore = await frameStats(page);
   await page.evaluate(() => {
     window.stageforgeProbe.patchShowState({ autoDirector: true });
