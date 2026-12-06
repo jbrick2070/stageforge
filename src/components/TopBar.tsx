@@ -90,6 +90,11 @@ interface TopBarProps {
   demoTrackLoading?: boolean;
   demoTrackProgress?: number | null;
   concert?: ConcertControlProps;
+  takeTransport?: {
+    targeted: boolean;
+    playing: boolean;
+    canResume: boolean;
+  };
   onTogglePlay: () => void;
   onStartDemo: () => void;
   onStartDemoTrack?: () => void;
@@ -145,7 +150,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, volume, bpm, tempo,
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
-  cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert,
+  cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert, takeTransport,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
@@ -262,17 +267,21 @@ export const TopBar: React.FC<TopBarProps> = ({
     (audio.demo.sectionIndex > 0 || audio.demo.stepInSection >= 16);
   const canNextSection = demoTrackActive && !!audio.demo &&
     (audio.demo.beforeDownbeat || audio.demo.sectionIndex < demoTrackSectionCount - 1);
-  const playLabel = audio.playing ? 'Pause' : audio.demo?.finished
-    ? (demoTrackActive ? 'Replay track' : 'Replay demo') :
-    audio.source === 'synth' || (linkedMusic.kind === 'demo' && (linkedMusic.demoStep ?? 0) > 0) ? 'Resume demo' :
-    audio.source === 'file' || linkedMusic.kind === 'file' ? 'Play track' : linkedMusic.kind === 'live' ? 'Live input' : 'Play demo';
+  const takePrimaryActive = Boolean(takeTransport?.targeted);
+  const primaryPlaying = takePrimaryActive ? Boolean(takeTransport?.playing) : audio.playing;
+  const playLabel = takePrimaryActive
+    ? (takeTransport?.playing ? 'Pause' : 'Resume')
+    : audio.playing ? 'Pause' : audio.demo?.finished
+      ? (demoTrackActive ? 'Replay track' : 'Replay demo') :
+      audio.source === 'synth' || (linkedMusic.kind === 'demo' && (linkedMusic.demoStep ?? 0) > 0) ? 'Resume demo' :
+      audio.source === 'file' || linkedMusic.kind === 'file' ? 'Play track' : linkedMusic.kind === 'live' ? 'Live input' : 'Play demo';
   const loadingLabel = demoTrackProgress != null ? `Loading ${Math.round(demoTrackProgress * 100)}%` : 'Loading…';
   const playButton = (
     <button type="button" data-help-play="true" className={`transport-btn play-btn ${playLabel === 'Play demo' ? 'play-demo-primary' : ''}`} onClick={onTogglePlay}
       title={showcase && playLabel === 'Play demo' ? 'Start the Signal Tower show and its dark opening' : undefined}
       aria-busy={demoTrackLoading || undefined} aria-disabled={demoTrackLoading || undefined}
       aria-label={demoTrackLoading ? `${loadingLabel} demo track` : undefined}>
-      {audio.playing && !demoTrackLoading ? <Pause /> : <Play />} {demoTrackLoading ? loadingLabel : playLabel}
+      {primaryPlaying && !demoTrackLoading ? <Pause /> : <Play />} {demoTrackLoading ? loadingLabel : playLabel}
     </button>
   );
 

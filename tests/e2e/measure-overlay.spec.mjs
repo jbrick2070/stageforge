@@ -320,7 +320,7 @@ test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale
   // 4. Editing a fixture/truss in Rig Builder marks status STALE and disables Arm output,
   //    while STILL preserving session-inhibited lasers (C1)!
   await sacnPage.getByRole('button', { name: 'Rig builder', exact: true }).click();
-  const rigDrawer = sacnPage.getByLabel('Rig builder');
+  const rigDrawer = sacnPage.getByRole('complementary', { name: 'Rig Builder' });
   await expect(rigDrawer).toBeVisible();
   // Add a fixture unit or toggle side wings / truss geometry to mutate the rig cleanly
   await rigDrawer.getByRole('button', { name: /IMAG Side Wings/i }).click();

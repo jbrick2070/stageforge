@@ -132,3 +132,40 @@ test('reopening a paused bundle holds the main LED offset, and removing wall-onl
     await fresh.close();
   }
 });
+
+test('TopBar Play pauses active take, blocks demo launch during replay, and respects source switching @wave-c1', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/?probe');
+  const files = await openFiles(page);
+  await files.getByLabel('Open show file').setInputFiles(fileURLToPath(fixture));
+  await expect(files).toBeHidden();
+
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  // Start the recorded take, then verify TopBar Play owns the engaged take.
+  await page.getByRole('button', { name: 'Replay take', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause replay', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+
+  // Launching Synth Timeline while a take is playing must be rejected without clobbering replay.
+  await page.getByTestId('shows-picker-toggle').click();
+  await page.getByTestId('shows-start-synth-demo').click();
+  await expect(page.getByText('Stop the take first.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause replay', exact: true })).toBeVisible();
+
+  // Primary TopBar Pause pauses the take cleanly (not just audio), and TopBar Resume resumes it.
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume take', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause replay', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+
+  // Explicitly starting Synth Timeline while paused switches primary Play to source without deleting the take.
+  await page.getByTestId('shows-picker-toggle').click();
+  await page.getByTestId('shows-start-synth-demo').click();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Replay take', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Resume demo', exact: true })).toBeVisible();
+});

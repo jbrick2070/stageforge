@@ -246,8 +246,23 @@ test('Studio desktop focused & full toolbars expose consistent Eye toggle, Shows
   await expect(page.locator('main')).toHaveAttribute('data-cinema', 'false');
   await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
 
-  // Exit Detroit returns cleanly to Signal Tower rig & venue with DMX still OFF.
-  await page.getByTestId('studio-concert-bar').getByRole('button', { name: 'Exit Detroit concert' }).click();
+  // Collapsed dock must NEVER expose an ambiguous bare "Exit" button on the stage.
+  const concertBar = page.getByTestId('studio-concert-bar');
+  await expect(concertBar.getByRole('button', { name: 'Exit', exact: true })).toHaveCount(0);
+
+  // Expanding acts sheet and clicking "Hide acts" collapses the sheet while keeping Detroit playing.
+  await concertBar.getByRole('button', { name: /Act 1\/7/ }).click();
+  await expect(concertBar.getByRole('dialog', { name: 'Detroit 7-Act Concert acts' })).toBeVisible();
+  await concertBar.getByRole('button', { name: 'Hide acts' }).click();
+  await expect(concertBar.getByRole('dialog', { name: 'Detroit 7-Act Concert acts' })).toHaveCount(0);
+  expect(await page.evaluate(() => window.stageforgeProbe?.concertState()?.active)).toBe(true);
+
+  // Leaving Detroit takes deliberate open -> Leave concert... -> Confirm leave, returning cleanly to Signal Tower with DMX OFF.
+  await concertBar.getByRole('button', { name: /Act 1\/7/ }).click();
+  await concertBar.getByRole('button', { name: 'Leave Detroit concert' }).click();
+  await expect(concertBar.getByRole('button', { name: 'Keep watching', exact: true })).toBeFocused();
+  expect(await page.evaluate(() => window.stageforgeProbe?.concertState()?.active)).toBe(true);
+  await concertBar.getByRole('button', { name: 'Confirm leave Detroit concert' }).click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.concertState()), pollOptions).toMatchObject({
     active: false,
     rigVenue: 'arena',

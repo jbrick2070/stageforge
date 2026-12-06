@@ -35,9 +35,29 @@ function releaseFile(file: FileSource) {
   URL.revokeObjectURL(file.url);
 }
 
-function seekLoop(element: HTMLMediaElement, offset: number) {
-  const time = Number.isFinite(offset) ? Math.max(0, offset) : 0;
-  const target = Number.isFinite(element.duration) && element.duration > 0 ? time % element.duration : time;
+export function normalizeMediaOffset(offsetSeconds: number, durationSeconds: number, looping: boolean): number {
+  const time = Number.isFinite(offsetSeconds) ? Math.max(0, offsetSeconds) : 0;
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return time;
+  return looping ? time % durationSeconds : Math.min(time, durationSeconds);
+}
+
+export function mediaDriftSeconds(
+  actualSeconds: number,
+  expectedSeconds: number,
+  durationSeconds: number,
+  looping: boolean,
+): number {
+  const target = normalizeMediaOffset(expectedSeconds, durationSeconds, looping);
+  const actual = Number.isFinite(actualSeconds) ? Math.max(0, actualSeconds) : 0;
+  if (looping && Number.isFinite(durationSeconds) && durationSeconds > 0) {
+    const diff = Math.abs((actual % durationSeconds) - target);
+    return Math.min(diff, durationSeconds - diff);
+  }
+  return Math.abs(actual - target);
+}
+
+function seekMediaOffset(element: HTMLMediaElement, offset: number) {
+  const target = normalizeMediaOffset(offset, element.duration, element.loop);
   if (Math.abs(element.currentTime - target) > 0.015) element.currentTime = target;
 }
 
@@ -128,6 +148,7 @@ export class AudioEngine {
   private onDemoTrackEnded: (() => void) | null = null;
   private sourceGeneration = 0;
   private activeSourceGeneration: number | null = null;
+  private lastDriftCorrectMs = -Infinity;
 
   private score: DemoScore | null = null;
   private synthTimer: number | null = null;
@@ -720,28 +741,45 @@ export class AudioEngine {
       if (position) {
         await fileMetadata(candidate);
         if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
-        seekLoop(element, position());
+        seekMediaOffset(element, position());
       }
       if (playing) {
-        try {
-          await element.play();
-        } catch (playErr) {
-          if (
-            options?.allowAutoplayFallback &&
-            playErr instanceof DOMException &&
-            playErr.name === 'NotAllowedError'
-          ) {
-            // Keep the decoded track loaded in paused state so a single tap plays immediately without re-fetching.
-            await fileMetadata(candidate);
-            if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
-            actuallyPlaying = false;
-          } else {
-            throw playErr;
+        const target = position ? position() : 0;
+        const alreadyEnded = !element.loop && Number.isFinite(element.duration) && element.duration > 0 && target >= element.duration;
+        if (alreadyEnded) {
+          seekMediaOffset(element, element.duration);
+          element.pause();
+          actuallyPlaying = false;
+        } else {
+          try {
+            await element.play();
+          } catch (playErr) {
+            if (
+              options?.allowAutoplayFallback &&
+              playErr instanceof DOMException &&
+              playErr.name === 'NotAllowedError'
+            ) {
+              // Keep the decoded track loaded in paused state so a single tap plays immediately without re-fetching.
+              await fileMetadata(candidate);
+              if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
+              actuallyPlaying = false;
+            } else {
+              throw playErr;
+            }
           }
         }
       }
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
-      if (position) seekLoop(element, position());
+      if (position) {
+        const afterTarget = position();
+        if (actuallyPlaying && !element.loop && Number.isFinite(element.duration) && element.duration > 0 && afterTarget >= element.duration) {
+          seekMediaOffset(element, element.duration);
+          element.pause();
+          actuallyPlaying = false;
+        } else {
+          seekMediaOffset(element, afterTarget);
+        }
+      }
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
       if (options?.beforeCommit && !options.beforeCommit()) throw new DOMException('Source changed', 'AbortError');
       node.connect(this.masterGain!);
@@ -922,16 +960,25 @@ export class AudioEngine {
     const generation = this.cancelPendingSource();
     this.activeSourceGeneration = generation;
     const element = active.element;
-    seekLoop(element, position());
-    this.playing = ref.playing;
-    if (!ref.playing) element.pause();
+    const targetSec = position();
+    const pastNonLoopEnd = !element.loop && Number.isFinite(element.duration) && element.duration > 0 && targetSec >= element.duration;
+    seekMediaOffset(element, targetSec);
+    this.playing = ref.playing && !pastNonLoopEnd;
+    if (!this.playing) element.pause();
     else {
       this.ensureContext();
       if (element.paused) {
         try {
           await element.play();
           if (generation !== this.sourceGeneration || signal?.aborted) throw new DOMException('Source changed', 'AbortError');
-          seekLoop(element, position());
+          const afterSec = position();
+          if (!element.loop && Number.isFinite(element.duration) && element.duration > 0 && afterSec >= element.duration) {
+            seekMediaOffset(element, element.duration);
+            element.pause();
+            this.playing = false;
+          } else {
+            seekMediaOffset(element, afterSec);
+          }
         } catch (error) {
           if (generation !== this.sourceGeneration || signal?.aborted) throw new DOMException('Source changed', 'AbortError');
           this.playing = false;
@@ -939,6 +986,36 @@ export class AudioEngine {
         }
       }
     }
+  }
+
+  /**
+   * Correct drift on an actively playing take-owned audio file without disturbing buffering or seeking.
+   * Only corrects matching source generation when drift exceeds 80 ms, rate-limited to once per 1000 ms.
+   */
+  public syncTimelineFile(expectedSeconds: number, expectedFileName?: string): boolean {
+    if (this.source !== 'file' || !this.playing || !this.activeFile) return false;
+    if (this.activeSourceGeneration === null || this.activeSourceGeneration !== this.sourceGeneration) return false;
+    if (expectedFileName && this.activeFile.file.name !== expectedFileName) return false;
+    const element = this.activeFile.element;
+    if (element.paused || element.seeking || element.ended || element.readyState < 3) return false;
+    const now = performance.now();
+    if (now - this.lastDriftCorrectMs < 1000) return false;
+    const duration = element.duration;
+    if (!element.loop && Number.isFinite(duration) && duration > 0 && expectedSeconds >= duration) {
+      element.pause();
+      if (Math.abs(element.currentTime - duration) > 0.015) element.currentTime = duration;
+      this.playing = false;
+      this.lastDriftCorrectMs = now;
+      this.musicClockRevision++;
+      return true;
+    }
+    const drift = mediaDriftSeconds(element.currentTime, expectedSeconds, duration, element.loop);
+    if (drift <= 0.08) return false;
+    const target = normalizeMediaOffset(expectedSeconds, duration, element.loop);
+    element.currentTime = target;
+    this.lastDriftCorrectMs = now;
+    this.musicClockRevision++;
+    return true;
   }
 
   public togglePlayPause(): boolean {

@@ -102,7 +102,8 @@ import { commitGizmoPose, gizmoCapabilities, resolveGizmoTarget, type GizmoMode 
 import type { GizmoCommitPayload } from './engine/ViewportTransformController';
 import { matchesSelectionFilter, type SelectionFilterCategory } from './data/selectionFilter';
 import { createModelGlbBundleAsset } from './data/stageModels';
-import { useShowTimeline } from './input/useShowTimeline';
+import { useShowTimeline, type TakeSnapshot } from './input/useShowTimeline';
+import type { PlaybackTarget } from './input/showTransport';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
 import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
@@ -449,7 +450,7 @@ type AuthoredDocument = {
   wallMedia?: WallMediaSlot & { fileId?: number };
   mvrReport: MvrReportRecord | null;
   cues: ShowCue[];
-  timeline?: ShowTimeline;
+  takeSnapshot?: TakeSnapshot;
   look?: ShowState;
   screen?: ScreenRef;
   expectedMusic?: MusicRef;
@@ -1285,7 +1286,14 @@ export const App: React.FC = () => {
   const [captureVideoPosition, setCaptureVideoPosition] = useState(false);
   const [linkedVersion, setLinkedVersion] = useState(0);
   const assets = useRef(new Map<string, { file: File; url?: string }>());
-  const wallClock = useWallClock(engineRef, nativeStage, assets);
+  const transportPlayheadRef = useRef<() => number | null>(() => null);
+  const wallClock = useWallClock(engineRef, nativeStage, assets, () => transportPlayheadRef.current());
+  const [playbackTarget, setPlaybackTargetState] = useState<PlaybackTarget>('take');
+  const playbackTargetRef = useRef<PlaybackTarget>('take');
+  const setPlaybackTarget = useCallback((next: PlaybackTarget) => {
+    playbackTargetRef.current = next;
+    setPlaybackTargetState(next);
+  }, []);
   const mediaUrls = useRef(new Set<string>());
   const retiredMediaUrls = useRef(new Map<string, number>());
   const expectedMusic = useRef<MusicRef>(NO_MUSIC);
@@ -2086,10 +2094,14 @@ export const App: React.FC = () => {
     const replayAbort = new AbortController();
     replayDemoAbortRef.current = replayAbort;
     const isCurrent = () => !replayAbort.signal.aborted && replayDemoAbortRef.current === replayAbort && epoch === sessionEpochRef.current;
+    const requestedAt = performance.now();
     const run = async () => {
       const file = shouldFetchDemoTrack ? await fetchDemoTrackAudio(available, replayAbort.signal) : cachedFile;
       if (!isCurrent()) return;
-      const committed = await ae.restoreTimelineMusic(ref, file, replayLook.current.bpm, lateMs, map, replayAbort.signal);
+      const elapsedLateMs = ref.playing
+        ? lateMs + Math.max(0, performance.now() - requestedAt)
+        : lateMs;
+      const committed = await ae.restoreTimelineMusic(ref, file, replayLook.current.bpm, elapsedLateMs, map, replayAbort.signal);
       if (!isCurrent()) {
         if (committed) ae.stopSourceGeneration(committed.generation);
       } else if (committed && ae.isSourceGenerationActive(committed.generation) && shouldFetchDemoTrack && file && map) {
@@ -2180,7 +2192,13 @@ export const App: React.FC = () => {
       else clearAllBumps();
     },
     () => nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0,
+    (expectedOffsetSeconds, trackName) => {
+      if (replaying.current) {
+        audioEngineRef.current?.syncTimelineFile(expectedOffsetSeconds, trackName);
+      }
+    },
   );
+  transportPlayheadRef.current = () => (timeline.isPlaying() ? timeline.playhead() : null);
   publishCueFadeInterruptionRef.current = timeline.publishCueFadeInterruption;
   publishCueTransitionRef.current = timeline.publishCueTransition;
 
@@ -2963,7 +2981,16 @@ export const App: React.FC = () => {
           onManualOrbit: () => { demoCameraManual.current = true; },
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
-          onFrameRendered: probe ? () => { renderedPlaybackTime = framePlaybackTime; } : undefined,
+          onFrameRendered: () => {
+            if (probe) renderedPlaybackTime = framePlaybackTime;
+            if (timelineRef.current.isPlaying() || timelineRef.current.isRecording()) {
+              try {
+                timelineRef.current.tick();
+              } catch (err) {
+                console.error('StageForge timeline tick error:', err);
+              }
+            }
+          },
           measureRuntime: {
             buildMeasureSnapshot,
             buildSceneRaySurfaces,
@@ -3492,9 +3519,21 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
-    if (concertActIndexRef.current !== null && (timelineRef.current.mode !== 'idle' || designerOpenRef.current)) {
-      showToast('Stop the active take or close Stage Designer before leaving Detroit Concert.');
+    if (timelineRef.current.mode === 'recording' && concertActIndexRef.current !== null) {
+      showToast('Stop recording first.');
       return;
+    }
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
+    if (concertActIndexRef.current !== null && designerOpenRef.current) {
+      showToast('Close Stage Designer before leaving Detroit Concert.');
+      return;
+    }
+    if (timelineRef.current.mode === 'idle') {
+      setPlaybackTarget('source');
+      timelineRef.current.clearResume();
     }
     cancelDemoTrackLoad(true);
     cancelReplayDemoLoad();
@@ -3524,15 +3563,28 @@ export const App: React.FC = () => {
       openingTotalBars: demo.openingBlackoutBars,
       openingBeforeDownbeat: false,
     });
+    if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
     setToast(null);
   };
 
   const startDemoTrack = async (primary: boolean, requireSafeDemo = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit || demoPlayRef.current) return;
-    if (concertActIndexRef.current !== null && (timelineRef.current.mode !== 'idle' || designerOpenRef.current)) {
-      showToast('Stop the active take or close Stage Designer before leaving Detroit Concert.');
+    if (timelineRef.current.mode === 'recording' && (!primary || concertActIndexRef.current !== null)) {
+      showToast('Stop recording first.');
       return;
+    }
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
+    if (concertActIndexRef.current !== null && designerOpenRef.current) {
+      showToast('Close Stage Designer before leaving Detroit Concert.');
+      return;
+    }
+    if (timelineRef.current.mode === 'idle') {
+      setPlaybackTarget('source');
+      timelineRef.current.clearResume();
     }
     restoreStageFromConcert(true);
     const epoch = sessionEpochRef.current;
@@ -3668,8 +3720,16 @@ export const App: React.FC = () => {
   const startConcertAct = async (targetIndex: number, isAutoAdvance = false, skipConfirm = false, fromUrlBoot = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit) return;
-    if (timelineRef.current.mode !== 'idle' || designerOpenRef.current) {
-      showToast('Stop the active take or close Stage Designer before starting Detroit Concert.');
+    if (timelineRef.current.mode === 'recording') {
+      showToast('Stop recording first.');
+      return;
+    }
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Stop the take first.');
+      return;
+    }
+    if (designerOpenRef.current) {
+      showToast('Close Stage Designer before starting Detroit Concert.');
       return;
     }
     if (
@@ -3682,6 +3742,8 @@ export const App: React.FC = () => {
     ) {
       return;
     }
+    setPlaybackTarget('source');
+    timelineRef.current.clearResume();
     if (concertActIndexRef.current === null) {
       preConcertStageSnapshotRef.current = {
         rig: structuredClone(rigRef.current),
@@ -3924,6 +3986,10 @@ export const App: React.FC = () => {
   const handleTogglePlay = () => {
     const ae = audioEngineRef.current;
     if (!ae || demoPlayRef.current) return;
+    if (timelineRef.current.mode === 'idle') {
+      setPlaybackTarget('source');
+      timelineRef.current.clearResume();
+    }
     const status = ae.getStatus();
     if (status.source === 'none' && expectedMusic.current.kind === 'demo') {
       if (!viewerModeRef.current) directorArmed.current = true;
@@ -4053,6 +4119,10 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
     const epoch = sessionEpochRef.current;
     cancelDemoLoads();
     beatGridAbortRef.current?.abort();
@@ -4067,6 +4137,12 @@ export const App: React.FC = () => {
       const name = loaded.trackName;
       registerAsset('file', file);
       expectedMusic.current = { kind: 'file', name: file.name, playing: true };
+      if (timelineRef.current.isRecording()) {
+        timelineRef.current.sampleNow();
+      } else {
+        setPlaybackTarget('source');
+        timelineRef.current.clearResume();
+      }
       previewRig();
       showToast(`Loaded Track: ${name}`);
       // Compute offline beat grid asynchronously with size/duration caps; cancel on track change.
@@ -4105,6 +4181,10 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
     const micActive = ae.getStatus().liveInput === 'mic';
     if (!micActive && !navigator.mediaDevices?.getUserMedia) {
       showToast('Microphone input is unavailable.');
@@ -4114,6 +4194,7 @@ export const App: React.FC = () => {
     if (micActive) {
       ae.stopAll();
       expectedMusic.current = NO_MUSIC;
+      if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
       showToast('Live Mic Stopped');
       return;
     }
@@ -4125,6 +4206,12 @@ export const App: React.FC = () => {
         return;
       }
       if (!ae.isSourceGenerationActive(generation)) return;
+      if (timelineRef.current.isRecording()) {
+        timelineRef.current.sampleNow();
+      } else {
+        setPlaybackTarget('source');
+        timelineRef.current.clearResume();
+      }
       previewRig();
       showToast('Live Mic / Room Audio Sync Active');
     } catch (error) {
@@ -4138,11 +4225,16 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
     cancelDemoLoads();
     const status = ae.getStatus();
     if (status.source === 'mic' && status.liveInput === 'system') {
       ae.stopAll();
       expectedMusic.current = NO_MUSIC;
+      if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
       showToast('Computer audio stopped');
       return;
     }
@@ -4156,6 +4248,12 @@ export const App: React.FC = () => {
         return;
       }
       if (!ae.isSourceGenerationActive(generation)) return;
+      if (timelineRef.current.isRecording()) {
+        timelineRef.current.sampleNow();
+      } else {
+        setPlaybackTarget('source');
+        timelineRef.current.clearResume();
+      }
       previewRig();
       showToast('Computer audio on: the lights follow what this computer plays');
     } catch (error) {
@@ -4444,7 +4542,7 @@ export const App: React.FC = () => {
     },
     mvrReport: lastMvrReportRef.current,
     cues: cuesRef.current,
-    timeline: timelineRef.current.read(),
+    takeSnapshot: timelineRef.current.readTakeSnapshot(),
     ...(resetShowcaseLook ? { showcaseLookDefaults: {
       tilt: showStateRef.current.laser.tilt,
       tourText: showStateRef.current.led.tourText,
@@ -4564,10 +4662,14 @@ export const App: React.FC = () => {
           }
           setFollow(null);
         }
-        if ('timeline' in change) {
-          timelineRef.current.replace(change.timeline);
-          takeMetaExplicitRef.current = change.timeline?.frameRate !== undefined || change.timeline?.timecodeOffsetMs !== undefined;
-          showControlRef.current.syncFromShowTimeline(change.timeline);
+        if ('takeSnapshot' in change) {
+          const nextSnap = change.takeSnapshot ?? {};
+          timelineRef.current.replaceTakeSnapshot(nextSnap);
+          takeMetaExplicitRef.current = nextSnap.timeline?.frameRate !== undefined || nextSnap.timeline?.timecodeOffsetMs !== undefined;
+          showControlRef.current.syncFromShowTimeline(nextSnap.timeline);
+          if (nextSnap.timeline && (nextSnap.timeline.events.length > 0 || nextSnap.timeline.durationMs > 0)) {
+            setPlaybackTarget('take');
+          }
         }
         if (change.wallMedia) restoreWallMedia(change.wallMedia, from.wallMedia?.fileId);
         if (change.expectedMusic) {
@@ -4620,9 +4722,9 @@ export const App: React.FC = () => {
         }
         if (change.showcaseLookDefaults) applyShowcaseLookDefaults(change.showcaseLookDefaults);
         if (!hasMainWall(rigRef.current, nativeStage.current)) stopLiveWallRef.current();
-        if ('timeline' in change) {
+        if ('takeSnapshot' in change) {
           const lastWallMs = nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0;
-          wallClock.set(0, false, Math.max(change.timeline?.durationMs ?? 0, lastWallMs));
+          wallClock.set(0, false, Math.max(change.takeSnapshot?.timeline?.durationMs ?? 0, lastWallMs));
         } else if ('stage' in change) wallClock.refresh();
         if (designChanged) {
           if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
@@ -5102,6 +5204,7 @@ export const App: React.FC = () => {
     timeline.replace(file.timeline, {
       look, cueId: file.activeCueId, camera, volume: vol, bump: EMPTY_BUMP, screen: wall, music,
     });
+    setPlaybackTarget(file.timeline && (file.timeline.events.length > 0 || file.timeline.durationMs > 0) ? 'take' : 'source');
     setStageDirect(file.stage);
     setCrowdDirect(file.crowd);
     installInterchange(file.interchange, reference);
@@ -5393,6 +5496,7 @@ export const App: React.FC = () => {
         volume: file.controls?.volume ?? 0.72, bump: EMPTY_BUMP,
         screen: wall, music: file.media?.music ?? NO_MUSIC,
       });
+      setPlaybackTarget(file.timeline && (file.timeline.events.length > 0 || file.timeline.durationMs > 0) ? 'take' : 'source');
       installStage(file.stage);
       installCrowd(file.crowd);
       installInterchange(file.interchange, reference);
@@ -5578,8 +5682,10 @@ export const App: React.FC = () => {
       }
       const replaceLook = lookChanged || screenChanged;
       const before = readAuthoredDocument(undefined, replaceLook);
+      const beforeSnap = before.takeSnapshot;
+      const nextTakeSnapshot: TakeSnapshot = { timeline: next.timeline, base: beforeSnap?.base };
       const after = { ...before, rig: next.rig, stage: next.stage, interchange: next.interchange, mvrReport: report,
-        cues: next.cues, timeline: next.timeline,
+        cues: next.cues, takeSnapshot: nextTakeSnapshot,
         ...(combined && { bundleAssets: { entries: combined.entries, availableDigests: combined.availableDigests, corruptDigests: combined.corruptDigests } }),
         ...(lookChanged && next.look && { look: { ...next.look, led: { ...stripLegacyLiveWall(next.look).led, customMediaUrl: null } } }),
         ...(screenChanged && { screen: next.screen }),
@@ -5596,8 +5702,8 @@ export const App: React.FC = () => {
         interchangeRef.current = next.interchange;
         if (combined) installBundleAssets(combined);
         if (next.cues !== before.cues) installCues(next.cues);
-        if (JSON.stringify(next.timeline) !== JSON.stringify(before.timeline)) {
-          timelineRef.current.replace(next.timeline);
+        if (JSON.stringify(next.timeline) !== JSON.stringify(beforeSnap?.timeline)) {
+          timelineRef.current.replace(next.timeline, beforeSnap?.base);
           showControlRef.current.syncFromShowTimeline(next.timeline);
         }
         if (screenChanged && next.screen) setScreen(next.screen);
@@ -6458,6 +6564,7 @@ export const App: React.FC = () => {
       return;
     }
     if (!hasTake || timeline.mode !== 'idle') return;
+    setPlaybackTarget('take');
     if (missing.length) showToast(viewerModeRef.current
       ? `Playing with missing media (${missing.join(', ')}) · use Relink.`
       : `Playing with missing media. Relink ${missing.join(', ')} in Files.`);
@@ -6474,6 +6581,7 @@ export const App: React.FC = () => {
       return;
     }
     if (!hasTake || timeline.mode !== 'idle') return;
+    setPlaybackTarget('take');
     cancelCuePreview(false);
     cancelDemoLoads();
     if (missing.length) showToast(viewerModeRef.current
@@ -6493,7 +6601,10 @@ export const App: React.FC = () => {
     wallClock.set(timeline.playhead(), false, endMs);
   };
   const seekTake = (ms: number) => {
-    if (hasTake && timeline.mode !== 'recording') cancelDemoLoads();
+    if (hasTake && timeline.mode !== 'recording') {
+      cancelDemoLoads();
+      setPlaybackTarget('take');
+    }
     const endMs = Math.max(timeline.timeline?.durationMs ?? 0, nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0);
     const clamped = Math.max(0, Math.min(endMs, Math.round(ms)));
     const keepPlaying = timeline.mode === 'playing' && clamped < endMs;
@@ -6507,6 +6618,7 @@ export const App: React.FC = () => {
     const take = timelineRef.current;
     if (take.isRecording() && capabilitiesRef.current.edit) {
       applyDocumentEdit('Take recorded', () => take.stop(), { takeOnly: true });
+      setPlaybackTarget('take');
     } else take.stop();
   };
   const stopTake = () => {
@@ -6936,10 +7048,52 @@ export const App: React.FC = () => {
     setAiBridgeSuspendOutbound(aiBridge.enabled);
   }, [aiBridge.enabled]);
 
+  const handlePrimaryTogglePlay = () => {
+    const mode = timelineRef.current.mode;
+    if (mode === 'playing') {
+      pauseTake();
+      return;
+    }
+    if (mode === 'recording') {
+      handleTogglePlay();
+      timelineRef.current.sampleNow();
+      return;
+    }
+    if (hasTake && takeDurationMs > 0 && playbackTargetRef.current === 'take' && clockModeRef.current === 'master' && timeline.canResume) {
+      resumeTake();
+      return;
+    }
+    handleTogglePlay();
+  };
+
+  const handleTopBarSeekTrack = (seconds: number) => {
+    const mode = timelineRef.current.mode;
+    if (mode === 'playing' || (mode === 'idle' && timeline.canResume && playbackTargetRef.current === 'take' && hasTake && takeDurationMs > 0)) {
+      const currentMusic = readMusic();
+      const baseSec = currentMusic.kind === 'file' ? (currentMusic.offsetSeconds ?? 0) : 0;
+      const deltaMs = Math.round((seconds - baseSec) * 1000);
+      seekTake(timelineRef.current.playhead() + deltaMs);
+      return;
+    }
+    handleSeekTrack(seconds);
+    if (mode === 'recording') {
+      timelineRef.current.sampleNow();
+    }
+  };
+
   const handleViewerTogglePlayback = () => {
-    if (hasTake && takeDurationMs > 0) {
-      if (timeline.mode === 'playing') pauseTake();
-      else if (timeline.canResume) resumeTake();
+    const mode = timelineRef.current.mode;
+    if (mode === 'playing') {
+      pauseTake();
+      return;
+    }
+    if (mode === 'recording') {
+      handleTogglePlay();
+      timelineRef.current.sampleNow();
+      return;
+    }
+    if (hasTake && takeDurationMs > 0 && (viewerModeRef.current || (playbackTargetRef.current === 'take' && clockModeRef.current === 'master'))) {
+      if (timeline.canResume) resumeTake();
       else playTake();
       return;
     }
@@ -7470,77 +7624,21 @@ export const App: React.FC = () => {
         audioDiscrete.source === 'none' && expectedMusic.current.kind === 'none' && !demoTrackLoading && (
           <p className="showcase-ready">Signal Tower is ready. Select <strong>Play demo</strong> to start.</p>
         )}
-      <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
-      {concertActIndex !== null && !cinemaMode && !viewerMode && (() => {
-        const activeAct = getConcertAct(concertActIndex);
-        return (
-          <div
-            data-testid="studio-concert-bar"
-            role="region"
-            aria-label="Detroit 7-Act Concert playback"
-            style={{
-              position: 'fixed',
-              top: 'calc(var(--transport-height, 64px) + 8px)',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              zIndex: 35,
-              maxWidth: 'calc(100vw - 16px)',
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px 8px',
-              padding: '5px 10px',
-              borderRadius: '14px',
-              background: 'rgba(10, 12, 18, 0.86)',
-              border: '1px solid rgba(56, 189, 248, 0.35)',
-              color: '#e2e8f0',
-              fontSize: '12px',
-              backdropFilter: 'blur(8px)',
-            }}
-          >
-            <strong style={{ color: '#38bdf8', flexShrink: 0 }}>Act {activeAct.actNumber}/{DETROIT_CONCERT_ACTS.length}</strong>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 'min(260px, 60vw)' }}>
-              {activeAct.title} · {activeAct.venueLabel}
-            </span>
-            <button
-              type="button"
-              className="transport-btn"
-              disabled={demoTrackLoading || concertActIndex <= 0}
-              onClick={() => void startConcertAct(concertActIndex - 1, false, true)}
-              style={{ padding: '2px 7px', fontSize: '11px' }}
-            >
-              Prev
-            </button>
-            <button
-              type="button"
-              className="transport-btn"
-              disabled={demoTrackLoading || concertActIndex >= DETROIT_CONCERT_ACTS.length - 1}
-              onClick={() => void startConcertAct(concertActIndex + 1, false, true)}
-              style={{ padding: '2px 7px', fontSize: '11px' }}
-            >
-              Next Act
-            </button>
-            <a
-              href={`${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${activeAct.actNumber}`}
-              className="transport-btn"
-              style={{ padding: '2px 7px', fontSize: '11px', textDecoration: 'none', color: '#bae6fd', borderColor: 'rgba(56, 189, 248, 0.45)' }}
-            >
-              360° VR
-            </a>
-            <button
-              type="button"
-              className="transport-btn"
-              aria-label="Exit Detroit concert"
-              disabled={demoTrackLoading}
-              onClick={exitConcertToSignalTower}
-              style={{ padding: '2px 7px', fontSize: '11px' }}
-            >
-              Exit
-            </button>
-          </div>
-        );
-      })()}
+      <ShowOverlay
+        audioStore={live.audio}
+        controller={controller}
+        cinema={cinemaMode}
+        showControllerGuide={capabilities.controllers}
+        concertNav={concertActIndex !== null && !viewerMode ? {
+          activeActIndex: concertActIndex,
+          loading: demoTrackLoading,
+          canLeave: capabilities.edit,
+          leaveDisabled: timeline.mode !== 'idle' || Boolean(designerRig),
+          vrBaseUrl: import.meta.env.BASE_URL,
+          onSelectAct: (index) => void startConcertAct(index, false, true),
+          onLeaveConcert: exitConcertToSignalTower,
+        } : undefined}
+      />
       {showApc && <ApcPerformance open={apcDeskOpen} phone={phone}
         showName={isSignalTower(rig) ? 'Signal Tower' : 'Deep House'}
         look={showState} rig={apcRig} cues={cues} cueId={apcCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
@@ -7628,7 +7726,7 @@ export const App: React.FC = () => {
         audioStore={live.audio}
         getLinkedMusic={readMusic}
         getTrackDuration={() => audioEngineRef.current?.trackDuration() ?? 0}
-        onSeekTrack={handleSeekTrack}
+        onSeekTrack={handleTopBarSeekTrack}
         volume={volume}
         bpm={showState.bpm}
         tempo={tempoProps}
@@ -7667,7 +7765,12 @@ export const App: React.FC = () => {
           onToggleAutoAdvance: () => setConcertAutoAdvance(v => !v),
           onExitConcert: exitConcertToSignalTower,
         } : undefined}
-        onTogglePlay={handleTogglePlay}
+        takeTransport={{
+          targeted: playbackTarget === 'take' && hasTake && takeDurationMs > 0 && showControl.clockMode === 'master' && (timeline.mode === 'playing' || timeline.canResume),
+          playing: timeline.mode === 'playing',
+          canResume: timeline.canResume,
+        }}
+        onTogglePlay={handlePrimaryTogglePlay}
         onStartDemo={startDemo}
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
