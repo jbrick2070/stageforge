@@ -1,0 +1,287 @@
+import { expect, test } from '@playwright/test';
+
+const pollOptions = { timeout: 25_000 };
+
+function collectErrors(page) {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+  });
+  return errors;
+}
+
+async function expectInViewportAndClickable(locator, viewport, label) {
+  await expect(locator, `${label} should be visible`).toBeVisible(pollOptions);
+  const box = await locator.boundingBox();
+  expect(box, `${label} boundingBox`).not.toBeNull();
+  expect(box.x, `${label} x >= 0`).toBeGreaterThanOrEqual(0);
+  expect(box.y, `${label} y >= 0`).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width, `${label} right <= viewport`).toBeLessThanOrEqual(viewport.width + 1);
+  expect(box.y + box.height, `${label} bottom <= viewport`).toBeLessThanOrEqual(viewport.height + 1);
+  const hit = await locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const topEl = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return Boolean(topEl && el.contains(topEl));
+  });
+  expect(hit, `${label} should not be occluded`).toBe(true);
+  return box;
+}
+
+async function stubXrShowLanding(page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true });
+    HTMLElement.prototype.requestFullscreen = function () {
+      Object.defineProperty(document, 'fullscreenElement', { value: this, configurable: true });
+      return Promise.resolve();
+    };
+    document.exitFullscreen = function () {
+      Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
+      return Promise.resolve();
+    };
+  });
+}
+
+async function enter360Cinema(page) {
+  const enterBtn = page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true });
+  await expect(enterBtn).toBeVisible(pollOptions);
+  await expect(enterBtn).toBeEnabled(pollOptions);
+  await enterBtn.click();
+  await expect.poll(
+    () => page.evaluate(() => window.stageforgeXrShowProbe?.read()),
+    pollOptions,
+  ).toMatchObject({ mode: 'cinema', phase: 'running', orientationFadeComplete: true });
+}
+
+for (const vp of [
+  { name: 'desktop', width: 1280, height: 900 },
+  { name: 'mobile', width: 390, height: 844 },
+]) {
+  test(`360° Detroit HUD eye toggle & H key cleanly hide and restore HUD + spatial hint (${vp.name})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors = collectErrors(page);
+    await stubXrShowLanding(page);
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.goto('/xr-show.html?concert=detroit&probe');
+    await enter360Cinema(page);
+
+    const eyeToggle = page.locator('[data-hud-toggle="true"]');
+    await expectInViewportAndClickable(eyeToggle, vp, `Detroit 360° Eye (${vp.name})`);
+    await expect(eyeToggle).toHaveAttribute('data-hud-state', 'visible');
+    await expect(page.getByTestId('xr-hud')).toBeVisible();
+    await expect(page.getByTestId('xr-spatial-hint')).toBeVisible();
+
+    // Clicking the pinned Eye button hides BOTH the main HUD AND the spatial audio banner.
+    await eyeToggle.click();
+    await expect(page.getByTestId('xr-hud')).toHaveCount(0);
+    await expect(page.getByTestId('xr-spatial-hint')).toHaveCount(0);
+    await expectInViewportAndClickable(eyeToggle, vp, `Detroit 360° collapsed Eye (${vp.name})`);
+    await expect(eyeToggle).toHaveAttribute('data-hud-state', 'hidden');
+    await expect(page.getByRole('button', { name: 'SHOW HUD', exact: true })).toBeVisible();
+
+    // Clicking the Eye button again restores the full HUD.
+    await eyeToggle.click();
+    await expect(page.getByTestId('xr-hud')).toBeVisible();
+    await expect(page.getByTestId('xr-spatial-hint')).toBeVisible();
+    await expect(eyeToggle).toHaveAttribute('data-hud-state', 'visible');
+
+    // Keyboard shortcut H hides and restores HUD consistently.
+    await page.keyboard.press('h');
+    await expect(page.getByTestId('xr-hud')).toHaveCount(0);
+    await expect(page.getByTestId('xr-spatial-hint')).toHaveCount(0);
+    await page.keyboard.press('H');
+    await expect(page.getByTestId('xr-hud')).toBeVisible();
+
+    // Exit to landing and verify smart Back to Studio link preserves Detroit context.
+    await page.keyboard.press('Escape');
+    const backLink = page.getByRole('link', { name: /Back to StageForge Studio/i });
+    await expect(backLink).toBeVisible(pollOptions);
+    await expect(backLink).toHaveAttribute('href', /\?concert=detroit&act=1$/);
+
+    expect(errors).toEqual([]);
+  });
+
+  test(`360° Signal Tower HUD eye toggle & H key cleanly hide and restore HUD (${vp.name})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors = collectErrors(page);
+    await stubXrShowLanding(page);
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.goto('/xr-show.html?probe');
+    await enter360Cinema(page);
+
+    const eyeToggle = page.locator('[data-hud-toggle="true"]');
+    await expectInViewportAndClickable(eyeToggle, vp, `Signal Tower 360° Eye (${vp.name})`);
+    await expect(page.getByTestId('xr-hud')).toBeVisible();
+    await expect(page.getByTestId('xr-spatial-hint')).toBeVisible();
+
+    await eyeToggle.click();
+    await expect(page.getByTestId('xr-hud')).toHaveCount(0);
+    await expect(page.getByTestId('xr-spatial-hint')).toHaveCount(0);
+    await expect(eyeToggle).toHaveAttribute('data-hud-state', 'hidden');
+
+    await page.keyboard.press('h');
+    await expect(page.getByTestId('xr-hud')).toBeVisible();
+    await expect(eyeToggle).toHaveAttribute('data-hud-state', 'visible');
+
+    expect(errors).toEqual([]);
+  });
+}
+
+test('360° SBS dual-eye mode mirrors Eye toggle cleanly and hides both eye HUDs', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = collectErrors(page);
+  await stubXrShowLanding(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/xr-show.html?concert=detroit&probe');
+  await enter360Cinema(page);
+
+  await page.getByTestId('xr-sbs-toggle').click();
+  await expect(page.locator('#xr-hud-sbs-l')).toBeVisible();
+  await expect(page.locator('#xr-hud-sbs-r')).toBeVisible();
+
+  await page.locator('#xr-hud-eye-sbs-l').click();
+  await expect(page.locator('#xr-hud-sbs-l')).toHaveCount(0);
+  await expect(page.locator('#xr-hud-sbs-r')).toHaveCount(0);
+  await expect(page.locator('#xr-spatial-hint-sbs-l')).toHaveCount(0);
+  await expect(page.locator('#xr-show-tab-sbs-l')).toBeVisible();
+  await expect(page.locator('#xr-show-tab-sbs-r')).toBeVisible();
+
+  await page.locator('#xr-show-tab-sbs-l').click();
+  await expect(page.locator('#xr-hud-sbs-l')).toBeVisible();
+  await expect(page.locator('#xr-hud-sbs-r')).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test('Studio desktop focused & full toolbars expose consistent Eye toggle, Shows picker, and ?concert=detroit URL boot', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = collectErrors(page);
+  const vp = { width: 1280, height: 900 };
+  await page.setViewportSize(vp);
+  await page.goto('/?probe&ui=focused');
+
+  const header = page.locator('header.stage-transport');
+  await expect(header).toHaveAttribute('data-ui-density', 'focused');
+
+  // Consistent Eye toggle is directly visible on default focused TopBar (not buried in Pro menu).
+  const eyeToggle = page.locator('[data-hud-toggle="true"]');
+  await expectInViewportAndClickable(eyeToggle, vp, 'Studio focused TopBar Eye');
+  await expect(eyeToggle).toHaveAttribute('data-hud-state', 'visible');
+
+  // Toggle Cinema mode via Eye button and back via Eye button & H key.
+  await eyeToggle.click();
+  await expect(page.locator('main')).toHaveAttribute('data-cinema', 'true');
+  await expectInViewportAndClickable(eyeToggle, vp, 'Studio Cinema Eye');
+  await expect(eyeToggle).toHaveAttribute('data-hud-state', 'hidden');
+
+  await eyeToggle.click();
+  await expect(page.locator('main')).toHaveAttribute('data-cinema', 'false');
+
+  // Shows & Demos picker gives 1-click access to Detroit 7-Act Concert & Signal Tower.
+  const showsToggle = page.getByTestId('shows-picker-toggle');
+  await expectInViewportAndClickable(showsToggle, vp, 'Studio Shows picker');
+  await showsToggle.click();
+  const showsMenu = page.getByTestId('shows-picker-menu');
+  await expect(showsMenu).toBeVisible();
+  await showsMenu.getByTestId('shows-start-detroit').click();
+
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.concertState()), pollOptions).toMatchObject({
+    active: true,
+    actIndex: 0,
+  });
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible(pollOptions);
+
+  // Hiding HUD during Detroit non-VR hides the concert bar too, and H restores it.
+  await page.keyboard.press('h');
+  await expect(page.locator('main')).toHaveAttribute('data-cinema', 'true');
+  await expect(page.getByTestId('studio-concert-bar')).toHaveCount(0);
+  await page.keyboard.press('h');
+  await expect(page.locator('main')).toHaveAttribute('data-cinema', 'false');
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
+
+  // Exit Detroit returns cleanly to Signal Tower.
+  await page.getByTestId('studio-concert-bar').getByRole('button', { name: 'Exit Detroit concert' }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.concertState()), pollOptions).toMatchObject({
+    active: false,
+  });
+  await expect(page.getByTestId('studio-concert-bar')).toHaveCount(0);
+
+  // Direct URL /?concert=detroit&act=2 boots straight into Detroit Act 2 in Studio (no splash lock-in).
+  await page.goto('/?probe&ui=focused&concert=detroit&act=2');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.concertState()), pollOptions).toMatchObject({
+    active: true,
+    actIndex: 1,
+    rigVenue: 'warehouse',
+  });
+  await expect(page.getByTestId('studio-concert-bar')).toContainText('Act 2/7', pollOptions);
+
+  expect(errors).toEqual([]);
+});
+
+test('Studio mobile touch viewport exposes consistent Eye toggle & Shows picker with zero overflow', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const vp = { width: 390, height: 844 };
+  const context = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  const errors = collectErrors(page);
+
+  await page.goto('/?probe&ui=focused');
+  await expect(page.locator('main')).toHaveAttribute('data-phone', 'true');
+  await expect(page.locator('main')).toHaveAttribute('data-cinema', 'true');
+
+  // Opening mobile Cinema screen exposes both Eye toggle (Show desk) and Shows picker with zero overflow.
+  const eyeToggle = page.locator('[data-hud-toggle="true"]');
+  const showsToggle = page.getByTestId('shows-picker-toggle');
+  await expectInViewportAndClickable(eyeToggle, vp, 'Mobile Cinema Eye');
+  await expectInViewportAndClickable(showsToggle, vp, 'Mobile Cinema Shows');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+  // Mobile user can launch Detroit 7-Act Concert right from Cinema mode via Shows picker.
+  await showsToggle.tap();
+  const showsMenu = page.getByTestId('shows-picker-menu');
+  await expect(showsMenu).toBeVisible();
+  await showsMenu.getByTestId('shows-start-detroit').tap();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.concertState()), pollOptions).toMatchObject({
+    active: true,
+    actIndex: 0,
+  });
+
+  // Tap Eye to open Desk, verify Eye toggle is visible on Desk top bar, then hide HUD again.
+  await eyeToggle.tap();
+  await expect(page.locator('main')).toHaveAttribute('data-cinema', 'false');
+  await expectInViewportAndClickable(eyeToggle, vp, 'Mobile Desk Eye');
+  await expect(eyeToggle).toHaveAttribute('data-hud-state', 'visible');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+  await eyeToggle.tap();
+  await expect(page.locator('main')).toHaveAttribute('data-cinema', 'true');
+  await expect(eyeToggle).toHaveAttribute('data-hud-state', 'hidden');
+
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+test('Pitch Viewer exposes consistent Eye toggle & H shortcut on desktop and mobile', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = collectErrors(page);
+
+  for (const vp of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(vp);
+    await page.goto('/?view&probe');
+    await expect(page.locator('main')).toHaveAttribute('data-viewer', 'true');
+
+    const eyeToggle = page.locator('[data-hud-toggle="true"]');
+    await expectInViewportAndClickable(eyeToggle, vp, `Pitch Viewer Eye (${vp.width}x${vp.height})`);
+
+    const initialState = await eyeToggle.getAttribute('data-hud-state');
+    await eyeToggle.click();
+    const toggledState = initialState === 'visible' ? 'hidden' : 'visible';
+    await expect(eyeToggle).toHaveAttribute('data-hud-state', toggledState);
+    await expectInViewportAndClickable(eyeToggle, vp, `Pitch Viewer toggled Eye (${vp.width}x${vp.height})`);
+
+    await page.keyboard.press('h');
+    await expect(eyeToggle).toHaveAttribute('data-hud-state', initialState);
+  }
+
+  expect(errors).toEqual([]);
+});

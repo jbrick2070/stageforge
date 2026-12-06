@@ -102,6 +102,21 @@ async function supportsImmersiveVr(): Promise<boolean> {
   }
 }
 
+function XrEyeIcon({ hidden }: { hidden: boolean }) {
+  return hidden ? (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.4 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2" />
+      <path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3.6 8 10 8a9.7 9.7 0 0 0 5.4-1.6" />
+      <line x1="2" y1="2" x2="22" y2="22" />
+    </svg>
+  );
+}
+
 export function XrShowApp() {
   const pwaStatus = useLive(stageForgePwaStatus);
   const shell = useRef<HTMLElement>(null);
@@ -1413,6 +1428,26 @@ export function XrShowApp() {
         </div>
         {cinema && (
           <div className="xr-cinema">
+            <button
+              id={idFor(view.hudOpen ? 'xr-hud-eye' : 'xr-show-tab')}
+              type="button"
+              tabIndex={btnTabIndex}
+              className={`xr-hud-eye${view.hudOpen ? '' : ' is-collapsed'}`}
+              data-xr-hud="true"
+              data-hud-toggle="true"
+              data-hud-state={view.hudOpen ? 'visible' : 'hidden'}
+              data-testid={tidFor(view.hudOpen ? 'xr-hud-eye' : 'xr-show-tab')}
+              aria-label={view.hudOpen ? 'Hide HUD' : XR_SHOW_SHOW_HUD_CONTROL.label}
+              aria-pressed={!view.hudOpen}
+              title={view.hudOpen ? 'Hide HUD (H)' : 'Show HUD (H)'}
+              onClick={(event) => {
+                if (event.detail > 0) event.currentTarget.blur();
+                activate.current(view.hudOpen ? 'hide-hud' : XR_SHOW_SHOW_HUD_CONTROL.id);
+              }}
+            >
+              <XrEyeIcon hidden={!view.hudOpen} />
+              {view.hudOpen && <span className="xr-hud-eye-label">Hide HUD</span>}
+            </button>
             {view.audioRetryNeeded && (
               <button id={idFor('xr-retry')} type="button" tabIndex={btnTabIndex} className="xr-retry" data-xr-hud="true" onClick={(event) => {
                 if (event.detail > 0) event.currentTarget.blur();
@@ -1421,7 +1456,7 @@ export function XrShowApp() {
                 {XR_SHOW_RETRY_CONTROL.label}
               </button>
             )}
-            {!view.spatialAudioEnabled && !view.spatialHintDismissed && !view.audioRetryNeeded && (
+            {view.hudOpen && !view.spatialAudioEnabled && !view.spatialHintDismissed && !view.audioRetryNeeded && (
               <div
                 id={idFor('xr-spatial-hint')}
                 className="xr-spatial-hint"
@@ -1459,7 +1494,7 @@ export function XrShowApp() {
                 </div>
               </div>
             )}
-            {view.hudOpen ? (
+            {view.hudOpen && (
               <section id={idFor('xr-hud')} className="xr-hud" aria-label={isMirrorEye ? undefined : 'Show controls'} data-xr-hud="true" data-testid={tidFor('xr-hud')}>
                 <header>
                   <div>
@@ -1588,13 +1623,6 @@ export function XrShowApp() {
                   )}
                 </div>
               </section>
-            ) : (
-              <button id={idFor('xr-show-tab')} type="button" tabIndex={btnTabIndex} className="xr-show-tab" data-xr-hud="true" data-testid={tidFor('xr-show-tab')} onClick={(event) => {
-                if (event.detail > 0) event.currentTarget.blur();
-                activate.current(XR_SHOW_SHOW_HUD_CONTROL.id);
-              }}>
-                {XR_SHOW_SHOW_HUD_CONTROL.label}
-              </button>
             )}
           </div>
         )}
@@ -1726,7 +1754,12 @@ export function XrShowApp() {
               </>
             )}
             {view.notice && <p role="status" className="xr-notice">{view.notice}</p>}
-            <a className="xr-back-link" href={`${import.meta.env.BASE_URL}`}>← Back to StageForge Studio</a>
+            <a
+              className="xr-back-link"
+              href={concertActive ? `${import.meta.env.BASE_URL}?concert=detroit&act=${view.actIndex + 1}` : `${import.meta.env.BASE_URL}`}
+            >
+              {concertActive ? `← Back to StageForge Studio · Detroit Act ${activeAct.actNumber}` : '← Back to StageForge Studio'}
+            </a>
           </div>
         </section>
       )}

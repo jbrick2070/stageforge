@@ -254,6 +254,8 @@ test('concert keyboard bindings and XR HUD rows preserve Signal Tower defaults',
   assert.equal(xrShowKeyboardAction('PageDown'), 'next-act');
   assert.equal(xrShowKeyboardAction(' '), 'play-pause');
   assert.equal(xrShowKeyboardAction('n'), 'next-section');
+  assert.equal(xrShowKeyboardAction('h'), 'hud:toggle');
+  assert.equal(xrShowKeyboardAction('H'), 'hud:toggle');
   // Signal Tower default HUD rows must remain unchanged.
   assert.equal(XR_SHOW_CONTROL_ROWS.length, 6);
   assert.deepEqual(XR_SHOW_CONTROL_ROWS[5].map((c) => c.id), ['hide-hud', 'exit']);

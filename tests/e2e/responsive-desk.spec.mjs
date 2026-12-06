@@ -7,6 +7,7 @@ function deskControls(page) {
   const header = page.locator('header.stage-transport');
   return [
     header.locator('.play-btn'),
+    button(header, 'Shows and demos'),
     button(header, 'Design stage'),
     button(header, 'Show files'),
     button(header, 'Audio settings'),

@@ -219,8 +219,10 @@ import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
 import {
   clampConcertActIndex,
   DETROIT_CONCERT_ACTS,
+  DETROIT_CONCERT_ID,
   fetchConcertActAudio,
   getConcertAct,
+  parseConcertUrlParams,
   resolveConcertActStage,
 } from './data/concertSetlist';
 import { calculateProductionEstimate, formatUSD } from './data/productionEstimator';
@@ -263,6 +265,7 @@ function shouldOpenLdiSplashOnBoot(): boolean {
   if (params.has('ldi')) return !isViewerUrlSearch(window.location.search);
   if (
     params.has('probe')
+    || parseConcertUrlParams(window.location.search).showId === DETROIT_CONCERT_ID
     || isViewerUrlSearch(window.location.search)
     || Boolean(window.stageforgeDesktop)
     || Boolean(typeof navigator !== 'undefined' && navigator.webdriver)
@@ -3249,6 +3252,8 @@ export const App: React.FC = () => {
       demoPlayRef.current = null;
       intent?.abort.abort();
       intent?.prepared?.cleanup();
+      setDemoTrackLoading(false);
+      setDemoTrackProgress(null);
       concertPrefetchAbortRef.current?.abort();
       concertPrefetchAbortRef.current = null;
       cancelReplayDemoLoad();
@@ -3267,6 +3272,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     engineRef.current?.setShowState(showState);
   }, [showState]);
+
+  useEffect(() => {
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
+    const urlConcert = parseConcertUrlParams(window.location.search);
+    if (urlConcert.showId !== DETROIT_CONCERT_ID) return;
+    void startConcertActRef.current(urlConcert.actIndex, false, true);
+  }, []);
 
   useEffect(() => {
     const missingScreen = screen.kind !== 'none' && !assets.current.has(screen.kind + ':' + screen.name);
@@ -3428,11 +3440,39 @@ export const App: React.FC = () => {
     engine?.setCameraPreset(cam);
   };
 
+  const restoreSignalTowerFromConcert = () => {
+    if (concertActIndexRef.current === null) return;
+    clearConcertSession(true);
+    const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
+    const nextStage = structuredClone(SIGNAL_TOWER_STAGE);
+    applyConcertStageRef.current({ rig: nextRig, stage: nextStage });
+  };
+
+  const exitConcertToSignalTower = () => {
+    if (!capabilitiesRef.current.edit || concertActIndexRef.current === null) return;
+    if (timelineRef.current.mode !== 'idle' || designerOpenRef.current) {
+      showToast('Stop the active take or close Stage Designer before exiting Detroit Concert.');
+      return;
+    }
+    cancelDemoLoads();
+    audioEngineRef.current?.stopAll();
+    beatGridAbortRef.current?.abort();
+    beatGridAbortRef.current = null;
+    setBeatGridStatus({ state: 'idle' });
+    expectedMusic.current = NO_MUSIC;
+    setFollow(null);
+    restoreSignalTowerFromConcert();
+    live.audio.set(EMPTY_AUDIO);
+    setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
+    showToast('Returned to Signal Tower stage.');
+  };
+
   const startDemo = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
     cancelDemoLoads();
+    restoreSignalTowerFromConcert();
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
     setBeatGridStatus({ state: 'idle' });
@@ -3464,7 +3504,7 @@ export const App: React.FC = () => {
   const startDemoTrack = async (primary: boolean, requireSafeDemo = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit || demoPlayRef.current) return;
-    clearConcertSession();
+    restoreSignalTowerFromConcert();
     const epoch = sessionEpochRef.current;
     const abort = new AbortController();
     const intent: DemoPlayIntent = { abort };
@@ -7430,6 +7470,23 @@ export const App: React.FC = () => {
             >
               Next Act
             </button>
+            <a
+              href={`${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${activeAct.actNumber}`}
+              className="transport-btn"
+              style={{ padding: '2px 7px', fontSize: '11px', textDecoration: 'none', color: '#bae6fd', borderColor: 'rgba(56, 189, 248, 0.45)' }}
+            >
+              360° VR
+            </a>
+            <button
+              type="button"
+              className="transport-btn"
+              aria-label="Exit Detroit concert"
+              disabled={demoTrackLoading}
+              onClick={exitConcertToSignalTower}
+              style={{ padding: '2px 7px', fontSize: '11px' }}
+            >
+              Exit
+            </button>
           </div>
         );
       })()}
@@ -7557,6 +7614,7 @@ export const App: React.FC = () => {
           loading: demoTrackLoading,
           onStartAct: (index) => void startConcertAct(index),
           onToggleAutoAdvance: () => setConcertAutoAdvance(v => !v),
+          onExitConcert: exitConcertToSignalTower,
         } : undefined}
         onTogglePlay={handleTogglePlay}
         onStartDemo={startDemo}

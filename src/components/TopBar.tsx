@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Glasses, Layers, Mic, Monitor, Music2, Pause,
+  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Glasses, Layers, ListVideo, Mic, Monitor, Music2, Pause,
   Play, Radio, Redo2, RotateCcw, Undo2, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen, LocateFixed,
 } from 'lucide-react';
 import { AudioMetrics, CameraPreset, MusicRef } from '../types/show';
@@ -44,6 +44,7 @@ export interface ConcertControlProps {
   loading: boolean;
   onStartAct: (actIndex: number) => void;
   onToggleAutoAdvance: () => void;
+  onExitConcert?: () => void;
 }
 
 interface TopBarProps {
@@ -155,6 +156,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const proMenuRef = useRef<HTMLDivElement>(null);
   const proButtonRef = useRef<HTMLButtonElement>(null);
   const [proMenuOpen, setProMenuOpen] = useState(false);
+  const showsPanelRef = useRef<HTMLDivElement>(null);
+  const showsButtonRef = useRef<HTMLButtonElement>(null);
+  const [showsOpen, setShowsOpen] = useState(false);
   const focused = uiDensity === 'focused';
   const lastAudioRequestRef = useRef(0);
   useEffect(() => {
@@ -215,6 +219,35 @@ export const TopBar: React.FC<TopBarProps> = ({
     if (!focused && proMenuOpen) setProMenuOpen(false);
   }, [focused, proMenuOpen]);
 
+  useEffect(() => {
+    setShowsOpen(false);
+  }, [cinemaMode]);
+
+  useEffect(() => {
+    if (!showsOpen) return;
+    const closeOutside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !showsPanelRef.current?.contains(e.target)) setShowsOpen(false);
+    };
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        setShowsOpen(false);
+        showsButtonRef.current?.focus();
+      }
+    };
+    const focusFrame = requestAnimationFrame(() => {
+      const first = showsPanelRef.current?.querySelector<HTMLElement>('#shows-picker-menu button:not(:disabled), #shows-picker-menu a[href]');
+      first?.focus();
+    });
+    window.addEventListener('pointerdown', closeOutside);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      window.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [showsOpen]);
+
   const demoTrackActive = Boolean(audio.demoTrackTitle);
   const tempoLocked = demoTrackActive;
   const canPrevSection = demoTrackActive && !!audio.demo && !audio.demo.beforeDownbeat &&
@@ -235,12 +268,187 @@ export const TopBar: React.FC<TopBarProps> = ({
     </button>
   );
 
+  const xrHref = `${import.meta.env.BASE_URL}xr-show.html`;
+  const showsPicker = (
+    <div
+      ref={showsPanelRef}
+      className={`shows-picker-wrap${cinemaMode ? ' is-cinema' : ''}`}
+      onBlur={(e) => {
+        if (!showsOpen) return;
+        const next = e.relatedTarget as Node | null;
+        if (next && !showsPanelRef.current?.contains(next)) {
+          setShowsOpen(false);
+        }
+      }}
+    >
+      <button
+        ref={showsButtonRef}
+        type="button"
+        className={`transport-btn shows-picker-btn${concert?.activeActIndex !== null && concert?.activeActIndex !== undefined ? ' is-concert-active' : ''}`}
+        data-testid="shows-picker-toggle"
+        aria-label="Shows and demos"
+        aria-haspopup="dialog"
+        aria-controls="shows-picker-menu"
+        aria-expanded={showsOpen}
+        title="Recorded shows & demos — Detroit 7-Act Concert, Signal Tower, Synth Demo, 360° VR"
+        onClick={() => {
+          setAudioOpen(false);
+          setProMenuOpen(false);
+          setShowsOpen((v) => !v);
+        }}
+      >
+        <ListVideo aria-hidden="true" />
+        <span className="transport-extra-label shows-picker-label">Shows</span>
+        <ChevronDown aria-hidden="true" className="shows-caret" />
+      </button>
+      {showsOpen && (
+        <section
+          id="shows-picker-menu"
+          role="dialog"
+          aria-label="Shows and demos"
+          data-testid="shows-picker-menu"
+          className={`audio-popover shows-picker-popover${cinemaMode ? ' is-cinema' : ''}`}
+        >
+          <div className="pro-tools-header">
+            <strong>Shows &amp; Recorded Demos</strong>
+            <span>Switch timelines, venues &amp; 360° VR concerts</span>
+          </div>
+          {concert && (
+            <div className="concert-popover-section" role="group" aria-label="Detroit 7-Act Concert shows">
+              <div className="concert-header">
+                <strong>Detroit · 7-Act Concert</strong>
+                <span>
+                  {concert.activeActIndex !== null
+                    ? `Playing Act ${concert.activeActIndex + 1}/7 · ${getConcertAct(concert.activeActIndex).venueLabel}`
+                    : '7 original tracks · 6 transforming venues'}
+                </span>
+              </div>
+              <div className="audio-options">
+                <button
+                  type="button"
+                  className="transport-btn play-btn"
+                  data-testid="shows-start-detroit"
+                  disabled={concert.loading}
+                  onClick={() => {
+                    setShowsOpen(false);
+                    concert.onStartAct(concert.activeActIndex ?? 0);
+                  }}
+                >
+                  <Play aria-hidden="true" />
+                  {concert.activeActIndex !== null ? `Restart Act ${concert.activeActIndex + 1}` : 'Play Detroit · 7 Acts'}
+                </button>
+                {concert.activeActIndex !== null && concert.onExitConcert && (
+                  <button
+                    type="button"
+                    className="transport-btn"
+                    data-testid="shows-exit-detroit"
+                    disabled={concert.loading}
+                    onClick={() => {
+                      setShowsOpen(false);
+                      concert.onExitConcert?.();
+                    }}
+                  >
+                    Exit Detroit
+                  </button>
+                )}
+              </div>
+              <div className="concert-acts-grid" role="group" aria-label="Choose Detroit concert act">
+                {DETROIT_CONCERT_ACTS.map((act, idx) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    className="transport-btn concert-act-btn"
+                    aria-pressed={concert.activeActIndex === idx}
+                    disabled={concert.loading}
+                    title={`Act ${act.actNumber}: ${act.title} (${act.venueLabel})`}
+                    onClick={() => {
+                      setShowsOpen(false);
+                      concert.onStartAct(idx);
+                    }}
+                  >
+                    {act.actNumber}
+                  </button>
+                ))}
+              </div>
+              <div className="concert-footer">
+                <label className="concert-auto-toggle" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minHeight: '36px' }}>
+                  <input
+                    type="checkbox"
+                    checked={concert.autoAdvance}
+                    onChange={concert.onToggleAutoAdvance}
+                  />
+                  <span>Auto-advance</span>
+                </label>
+                <a
+                  href={`${xrHref}?concert=detroit&act=${(concert.activeActIndex ?? 0) + 1}`}
+                  className="concert-vr-link"
+                  style={{ display: 'inline-flex', alignItems: 'center', minHeight: '36px', padding: '0 8px' }}
+                >
+                  Detroit in 360° VR →
+                </a>
+              </div>
+            </div>
+          )}
+          <div className="pro-tools-section">
+            <span className="pro-tools-section-label">Signal Tower · Recorded Timelines</span>
+            <div className="audio-options demo-choices">
+              {availableDemoTrackTitle && onStartDemoTrack && (
+                <button
+                  type="button"
+                  className="transport-btn"
+                  data-testid="shows-start-signal-tower"
+                  disabled={demoTrackLoading}
+                  title={availableDemoTrackTitle}
+                  onClick={() => {
+                    setShowsOpen(false);
+                    onStartDemoTrack();
+                  }}
+                >
+                  <Music2 aria-hidden="true" />
+                  Signal Tower · Full Demo Track
+                </button>
+              )}
+              <button
+                type="button"
+                className="transport-btn"
+                data-testid="shows-start-synth-demo"
+                onClick={() => {
+                  setShowsOpen(false);
+                  onStartDemo();
+                }}
+              >
+                <Play aria-hidden="true" />
+                Signal Tower · Synth Timeline
+              </button>
+              <a
+                href={xrHref}
+                className="transport-btn shows-vr-link"
+              >
+                <Glasses aria-hidden="true" />
+                Signal Tower in 360° VR →
+              </a>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+
   if (cinemaMode) {
     return (
       <div className="cinema-tools">
         {playButton}
-        <button data-help-cinema-desk="true" onClick={onToggleCinemaMode} className="transport-btn" title="Show desk (H)">
-          <Eye /> Show desk
+        {showsPicker}
+        <button
+          type="button"
+          data-help-cinema-desk="true"
+          data-hud-toggle="true"
+          data-hud-state="hidden"
+          onClick={onToggleCinemaMode}
+          className="transport-btn hud-eye-btn"
+          title="Show desk (H)"
+        >
+          <Eye aria-hidden="true" /> Show desk
         </button>
         {onToggleHelp && (
           <button
@@ -266,7 +474,6 @@ export const TopBar: React.FC<TopBarProps> = ({
       : null;
 
   const anyProActive = rigDrawerOpen || dmxDrawerOpen || Boolean(psnPanelOpen) || showControlOpen || costModalOpen || measureEnabled;
-  const xrHref = `${import.meta.env.BASE_URL}xr-show.html`;
 
   const helpButton = onToggleHelp ? (
     <button
@@ -335,6 +542,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       )}
       <div className="transport-playback">
         {playButton}
+        {showsPicker}
         {!focused && (
           <button type="button" className="transport-btn" aria-label="Design stage" title="Design stage" onClick={onDesignStage}>
             <DraftingCompass /><span className="transport-extra-label">Design stage</span>
@@ -347,7 +555,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div ref={audioPanelRef}>
           <button ref={audioButtonRef} type="button" className="transport-btn" aria-label="Audio settings"
             title="Audio settings" aria-controls="sound-settings" aria-expanded={audioOpen}
-            onClick={() => setAudioOpen(!audioOpen)}>
+            onClick={() => { setShowsOpen(false); setProMenuOpen(false); setAudioOpen(!audioOpen); }}>
             <SlidersHorizontal /><span className="transport-extra-label">Audio</span>
           </button>
           {audioOpen && (
@@ -588,7 +796,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 aria-expanded={proMenuOpen}
                 aria-describedby={preflightLabel ? 'pro-tools-preflight-desc' : undefined}
                 title="Pro tools & I/O: Rig builder, DMX, PSN, Show control, Gear & cost, Pre-flight, Measure"
-                onClick={() => setProMenuOpen(v => !v)}
+                onClick={() => { setShowsOpen(false); setAudioOpen(false); setProMenuOpen(v => !v); }}
               >
                 <Wrench aria-hidden="true" />
                 <span>Pro<span className="tool-name-detail"> Tools &amp; I/O</span></span>
@@ -767,6 +975,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </div>
             {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
+            <button
+              type="button"
+              className="transport-btn hud-eye-btn"
+              data-hud-toggle="true"
+              data-hud-state="visible"
+              aria-label="Cinema mode"
+              title="Hide HUD / Cinema mode (H)"
+              onClick={onToggleCinemaMode}
+            >
+              <EyeOff aria-hidden="true" />
+            </button>
             {helpButton}
           </>
         ) : (
@@ -806,7 +1025,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button className="transport-btn" aria-label="Gear, cost and crew" aria-expanded={costModalOpen} title={`Gear, inventory & cost · ${oneNightCostLabel}`} onClick={onToggleCostModal}><DollarSign /><span>Gear<span className="tool-name-detail"> &amp; cost</span></span></button>
             <button className="transport-btn" aria-label="Show control" aria-expanded={showControlOpen} title={`Show control · ${clockMode}`} onClick={onToggleShowControl}><Clock /><span>Sync</span></button>
             {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
-            <button className="transport-btn" aria-label="Cinema mode" title="Cinema mode (H)" onClick={onToggleCinemaMode}><EyeOff /></button>
+            <button
+              type="button"
+              className="transport-btn hud-eye-btn"
+              data-hud-toggle="true"
+              data-hud-state="visible"
+              aria-label="Cinema mode"
+              title="Hide HUD / Cinema mode (H)"
+              onClick={onToggleCinemaMode}
+            >
+              <EyeOff aria-hidden="true" />
+            </button>
             {helpButton}
           </>
         )}

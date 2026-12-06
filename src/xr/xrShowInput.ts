@@ -163,6 +163,7 @@ export function xrShowKeyboardAction(key: string): XrShowActionId | null {
     case '.':
     case 'pagedown': return 'next-act';
     case 'c': return 'crowd-dance';
+    case 'h': return 'hud:toggle';
     case 'm': return 'mute';
     case 'f': return 'fullscreen';
     case 'escape': return 'exit';
