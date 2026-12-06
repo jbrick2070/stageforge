@@ -662,7 +662,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
             LOAD VENUE & RIG PRESET
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            {Object.entries({ ...RIG_TEMPLATES, ...TOURING_RIG_TEMPLATES }).map(([key, tmpl]) => (
+            {Object.entries({ ...RIG_TEMPLATES, ...TOURING_RIG_TEMPLATES }).map(([key, tmpl]) => {
+              const isTouringCatalog = key in TOURING_RIG_TEMPLATES;
+              return (
               <button
                 key={key}
                 onClick={() => onChangeRig(structuredClone(tmpl), true)}
@@ -674,10 +676,11 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
               >
                 <div className="text-[11px] font-semibold truncate">{tmpl.name}</div>
                 <div className="font-mono-tech text-[9px] text-zinc-400 uppercase">
-                  {tmpl.venue} • {tmpl.trussPods.length} trusses
+                  {tmpl.venue} • {tmpl.trussPods.length} trusses{isTouringCatalog ? ' • catalog' : ''}
                 </div>
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
 
