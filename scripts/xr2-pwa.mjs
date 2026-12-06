@@ -6,6 +6,7 @@ import { build } from 'vite';
 import { XR_LAZY_PRECACHE_MODULES } from './xr-lazy-modules.mjs';
 
 const CACHE_PREFIX = 'stageforge-pwa-';
+const CONCERT_MEDIA_CACHE = 'stageforge-concert-media-v1';
 const WORKER_ENTRY = fileURLToPath(new URL('../src/pwa/sw.ts', import.meta.url));
 const PUBLIC_FILES = [
   'favicon.svg', 'manifest.webmanifest', 'fonts/fonts.css',
@@ -18,7 +19,7 @@ export function generateKillSwitchWorker() {
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const names = (await caches.keys()).filter((name) => name.startsWith(${JSON.stringify(CACHE_PREFIX)}));
+    const names = (await caches.keys()).filter((name) => name.startsWith(${JSON.stringify(CACHE_PREFIX)}) || name === ${JSON.stringify(CONCERT_MEDIA_CACHE)});
     await Promise.all(names.map((name) => caches.delete(name)));
     await self.registration.unregister();
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

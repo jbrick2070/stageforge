@@ -1,0 +1,557 @@
+{
+  "schemaVersion": 2,
+  "kind": "wave-c5",
+  "recordedAt": "2026-12-06T22:14:55.572Z",
+  "baseHeadSha": "6bce7dbaaf2e5d380e3d5b951341d50df7d97455",
+  "environment": {
+    "os": "win32-x64",
+    "node": "v26.4.0",
+    "browser": "158.0.8127.108",
+    "gpuRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "viewport": {
+      "width": 1280,
+      "height": 900
+    },
+    "hardwareWebGl": true
+  },
+  "bundle": {
+    "xrStartupMaxRawBytes": 1870000,
+    "xrStartupRawBytes": 1852032,
+    "xrStartupGzipBytes": 537561,
+    "xrStartupAssetCount": 34,
+    "headroomBytes": 17968,
+    "deltaVsPreWaveCBytes": -46093,
+    "top15Contributors": [
+      {
+        "path": "assets/register-D2r8PpbE.js",
+        "rawBytes": 727934,
+        "gzipBytes": 225721,
+        "sha256": "a9a55362175051a569bd895bffd024cdd3524d3aab0294389c63eda855fbe83b"
+      },
+      {
+        "path": "assets/three-qjnD9tO3.js",
+        "rawBytes": 620343,
+        "gzipBytes": 154785,
+        "sha256": "5739dac296337dd06980cf7c519e8fb4866bebdc489e11cad127273837686d93"
+      },
+      {
+        "path": "assets/react-C1iE8mnY.js",
+        "rawBytes": 218754,
+        "gzipBytes": 67528,
+        "sha256": "da12a137fe3f1fd2470fbf431f134ee9c9c4fad70dc30193ddd4a7195ce196cf"
+      },
+      {
+        "path": "assets/xr-show-BrFmC820.js",
+        "rawBytes": 77370,
+        "gzipBytes": 23202,
+        "sha256": "02bb9b02aff23abec198808aa4f427b9cbf0826f1d1052980c3b7e17a3be0304"
+      },
+      {
+        "path": "assets/equipmentCatalog-foWB8OQ2.js",
+        "rawBytes": 37065,
+        "gzipBytes": 7631,
+        "sha256": "fb64c0701668d9dbd1c18f4d0e1d4af2f9aaed71ad40d9bcb83a636478b531e8"
+      },
+      {
+        "path": "assets/presets-DA7yWeXe.js",
+        "rawBytes": 24507,
+        "gzipBytes": 6470,
+        "sha256": "d4f7bac92caa7b10dfe1ed2adc81079224c87335cca22f37f67c397a6e17f57c"
+      },
+      {
+        "path": "assets/demoLooks-Cq7bsp4o.js",
+        "rawBytes": 18582,
+        "gzipBytes": 3859,
+        "sha256": "184a22312edae0b1fcee1f75a83da63bc817da685ad34e7781c700f5069c2087"
+      },
+      {
+        "path": "assets/crowdModels-RyNM9Chq.js",
+        "rawBytes": 17499,
+        "gzipBytes": 4825,
+        "sha256": "1942b9b2c23d9c716e9f82088a2a86ca734abe2f4d0fd9e18cc01dc1b9a725a4"
+      },
+      {
+        "path": "assets/studioGeometry-Dgw9N4Fi.js",
+        "rawBytes": 9957,
+        "gzipBytes": 4065,
+        "sha256": "9094a6afab6f7388f7d63c4682c21da609fef03553ec1bc0433ecefd69843415"
+      },
+      {
+        "path": "assets/xr-show-Ba_vdeV-.css",
+        "rawBytes": 9376,
+        "gzipBytes": 2697,
+        "sha256": "b5d4be2ff16fcb279a4d4ddf2ca97daf6d4959cd1c0c4503aac6b67ec8fcf6e5"
+      },
+      {
+        "path": "assets/flashGovernor-Cd0iicK2.js",
+        "rawBytes": 9026,
+        "gzipBytes": 2304,
+        "sha256": "5f8aebb47ededac0426f14ac071b233dc338b0d41a05f931f095144ca70a9510"
+      },
+      {
+        "path": "assets/bundleAssets-DggtAh2H.js",
+        "rawBytes": 8578,
+        "gzipBytes": 3262,
+        "sha256": "e40233905217a24314e2cc9f817098ab32bc11435a46c3f9a7283a4e0d79e8a9"
+      },
+      {
+        "path": "assets/dmxPatch-ByZ7LW2I.js",
+        "rawBytes": 8488,
+        "gzipBytes": 3431,
+        "sha256": "6a7e4dc9068a6704f63227eff92ddca1bb0b49a6554cdac0d4a327905c10de94"
+      },
+      {
+        "path": "assets/hardwareMaterials-Cfvzs-pp.js",
+        "rawBytes": 8275,
+        "gzipBytes": 3712,
+        "sha256": "3a343e0bf15a6c806a9807753280d4febdb0cd22b82a4b1d50128a4d21603400"
+      },
+      {
+        "path": "assets/xrHandoff-BNouUEAw.js",
+        "rawBytes": 7268,
+        "gzipBytes": 2969,
+        "sha256": "4ef8b3200d1d402b6437c18e9b5e8f6d67f99300fc29b039dd8b2ed7a716070e"
+      }
+    ],
+    "assetSha256": {
+      "dist/index.html": "d4de5340c3bdf15cd07d6c092588668c95f26e812bc270f734da813eae9f4ef6",
+      "dist/xr-show.html": "138ad2236f45e762e57f529af15622afa720590cf0fe6012c3e1287062d7249b",
+      "dist/sw.js": "e121a6eb727804120d909dc8832a82dd4c3d6f926091f06b11495996506fd4ad"
+    }
+  },
+  "xrShowBudgets": {
+    "maxCallsPerEye": 165,
+    "maxTrianglesPerEye": 420000,
+    "measurementMethod": "renderBufferDirect-subcamera-attribution"
+  },
+  "opticsLift": {
+    "ignDitherZeroBlackoutLeak": true,
+    "stereoCurtainBladesBudgetGated": true,
+    "ledAngularResponseInXrShow": true,
+    "crowdLightingNonStandalone": true,
+    "hudOwnedTextures": 1
+  },
+  "xrShowSignalTower": {
+    "peak": {
+      "maxEyeCalls": 149,
+      "maxEyeTriangles": 415130,
+      "textures": 11
+    },
+    "sessionPeak": {
+      "views": 2,
+      "calls": 298,
+      "perViewCalls": 149,
+      "triangles": 830260,
+      "perViewTriangles": 415130,
+      "maxEyeCalls": 149,
+      "maxEyeTriangles": 415130,
+      "textures": 11
+    },
+    "sections": [
+      {
+        "sectionIndex": 0,
+        "sectionLabel": "Walk-on",
+        "views": 2,
+        "lastCalls": 280,
+        "lastTriangles": 797856,
+        "lastEyeCalls": [
+          140,
+          140
+        ],
+        "lastEyeTriangles": [
+          398928,
+          398928
+        ],
+        "maxEyeCalls": 140,
+        "maxEyeTriangles": 398928,
+        "textures": 10,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 1,
+        "sectionLabel": "Rising",
+        "views": 2,
+        "lastCalls": 280,
+        "lastTriangles": 797856,
+        "lastEyeCalls": [
+          140,
+          140
+        ],
+        "lastEyeTriangles": [
+          398928,
+          398928
+        ],
+        "maxEyeCalls": 140,
+        "maxEyeTriangles": 398928,
+        "textures": 10,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 2,
+        "sectionLabel": "Kick enters",
+        "views": 2,
+        "lastCalls": 280,
+        "lastTriangles": 797856,
+        "lastEyeCalls": [
+          140,
+          140
+        ],
+        "lastEyeTriangles": [
+          398928,
+          398928
+        ],
+        "maxEyeCalls": 140,
+        "maxEyeTriangles": 398928,
+        "textures": 10,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 3,
+        "sectionLabel": "Broadcast Grid",
+        "views": 2,
+        "lastCalls": 290,
+        "lastTriangles": 798032,
+        "lastEyeCalls": [
+          145,
+          145
+        ],
+        "lastEyeTriangles": [
+          399016,
+          399016
+        ],
+        "maxEyeCalls": 145,
+        "maxEyeTriangles": 399016,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 4,
+        "sectionLabel": "Lift",
+        "views": 2,
+        "lastCalls": 280,
+        "lastTriangles": 797856,
+        "lastEyeCalls": [
+          140,
+          140
+        ],
+        "lastEyeTriangles": [
+          398928,
+          398928
+        ],
+        "maxEyeCalls": 140,
+        "maxEyeTriangles": 398928,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 5,
+        "sectionLabel": "Main drop",
+        "views": 2,
+        "lastCalls": 280,
+        "lastTriangles": 797856,
+        "lastEyeCalls": [
+          140,
+          140
+        ],
+        "lastEyeTriangles": [
+          398928,
+          398928
+        ],
+        "maxEyeCalls": 140,
+        "maxEyeTriangles": 398928,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 6,
+        "sectionLabel": "Breakdown",
+        "views": 2,
+        "lastCalls": 280,
+        "lastTriangles": 797856,
+        "lastEyeCalls": [
+          140,
+          140
+        ],
+        "lastEyeTriangles": [
+          398928,
+          398928
+        ],
+        "maxEyeCalls": 140,
+        "maxEyeTriangles": 398928,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 7,
+        "sectionLabel": "Rebuild",
+        "views": 2,
+        "lastCalls": 296,
+        "lastTriangles": 824880,
+        "lastEyeCalls": [
+          148,
+          148
+        ],
+        "lastEyeTriangles": [
+          412440,
+          412440
+        ],
+        "maxEyeCalls": 148,
+        "maxEyeTriangles": 412440,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 8,
+        "sectionLabel": "Second drop",
+        "views": 2,
+        "lastCalls": 298,
+        "lastTriangles": 830260,
+        "lastEyeCalls": [
+          149,
+          149
+        ],
+        "lastEyeTriangles": [
+          415130,
+          415130
+        ],
+        "maxEyeCalls": 149,
+        "maxEyeTriangles": 415130,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 9,
+        "sectionLabel": "Full Spectrum",
+        "views": 2,
+        "lastCalls": 298,
+        "lastTriangles": 824888,
+        "lastEyeCalls": [
+          149,
+          149
+        ],
+        "lastEyeTriangles": [
+          412444,
+          412444
+        ],
+        "maxEyeCalls": 149,
+        "maxEyeTriangles": 412444,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      },
+      {
+        "sectionIndex": 10,
+        "sectionLabel": "End Transmission",
+        "views": 2,
+        "lastCalls": 282,
+        "lastTriangles": 797864,
+        "lastEyeCalls": [
+          141,
+          141
+        ],
+        "lastEyeTriangles": [
+          398932,
+          398932
+        ],
+        "maxEyeCalls": 141,
+        "maxEyeTriangles": 398932,
+        "textures": 11,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0
+      }
+    ]
+  },
+  "xrShowDetroit": {
+    "peak": {
+      "maxEyeCalls": 144,
+      "maxEyeTriangles": 416138,
+      "textures": 14
+    },
+    "sessionPeak": {
+      "views": 2,
+      "calls": 298,
+      "perViewCalls": 149,
+      "triangles": 833596,
+      "perViewTriangles": 416798,
+      "maxEyeCalls": 149,
+      "maxEyeTriangles": 416798,
+      "textures": 15
+    },
+    "acts": [
+      {
+        "actIndex": 0,
+        "actId": "detroit-act-1",
+        "views": 2,
+        "lastCalls": 106,
+        "lastTriangles": 263996,
+        "lastEyeCalls": [
+          53,
+          53
+        ],
+        "lastEyeTriangles": [
+          131998,
+          131998
+        ],
+        "maxEyeCalls": 53,
+        "maxEyeTriangles": 131998,
+        "textures": 13,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0,
+        "confettiActive": 0
+      },
+      {
+        "actIndex": 1,
+        "actId": "detroit-act-2",
+        "views": 2,
+        "lastCalls": 176,
+        "lastTriangles": 392772,
+        "lastEyeCalls": [
+          88,
+          88
+        ],
+        "lastEyeTriangles": [
+          196386,
+          196386
+        ],
+        "maxEyeCalls": 88,
+        "maxEyeTriangles": 196386,
+        "textures": 13,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0,
+        "confettiActive": 0
+      },
+      {
+        "actIndex": 2,
+        "actId": "detroit-act-3",
+        "views": 2,
+        "lastCalls": 160,
+        "lastTriangles": 99948,
+        "lastEyeCalls": [
+          80,
+          80
+        ],
+        "lastEyeTriangles": [
+          49974,
+          49974
+        ],
+        "maxEyeCalls": 80,
+        "maxEyeTriangles": 49974,
+        "textures": 14,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0,
+        "confettiActive": 0
+      },
+      {
+        "actIndex": 3,
+        "actId": "detroit-act-4",
+        "views": 2,
+        "lastCalls": 286,
+        "lastTriangles": 749652,
+        "lastEyeCalls": [
+          143,
+          143
+        ],
+        "lastEyeTriangles": [
+          374826,
+          374826
+        ],
+        "maxEyeCalls": 143,
+        "maxEyeTriangles": 374826,
+        "textures": 14,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0,
+        "confettiActive": 0
+      },
+      {
+        "actIndex": 4,
+        "actId": "detroit-act-5",
+        "views": 2,
+        "lastCalls": 262,
+        "lastTriangles": 832276,
+        "lastEyeCalls": [
+          131,
+          131
+        ],
+        "lastEyeTriangles": [
+          416138,
+          416138
+        ],
+        "maxEyeCalls": 131,
+        "maxEyeTriangles": 416138,
+        "textures": 14,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0,
+        "confettiActive": 0
+      },
+      {
+        "actIndex": 5,
+        "actId": "detroit-act-6",
+        "views": 2,
+        "lastCalls": 234,
+        "lastTriangles": 623580,
+        "lastEyeCalls": [
+          117,
+          117
+        ],
+        "lastEyeTriangles": [
+          311790,
+          311790
+        ],
+        "maxEyeCalls": 117,
+        "maxEyeTriangles": 311790,
+        "textures": 14,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0,
+        "confettiActive": 0
+      },
+      {
+        "actIndex": 6,
+        "actId": "detroit-act-7",
+        "views": 2,
+        "lastCalls": 288,
+        "lastTriangles": 752852,
+        "lastEyeCalls": [
+          144,
+          144
+        ],
+        "lastEyeTriangles": [
+          376426,
+          376426
+        ],
+        "maxEyeCalls": 144,
+        "maxEyeTriangles": 376426,
+        "textures": 14,
+        "hudOwnedTextures": 1,
+        "curtainBladesActive": 0,
+        "fallbackStep": 0,
+        "confettiActive": 800
+      }
+    ]
+  }
+}

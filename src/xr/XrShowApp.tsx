@@ -35,6 +35,7 @@ import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSes
 import { loadCustomStageForXrWalk } from './xrHandoff';
 import { XrShowAudio, type PreparedTrack } from './xrShowAudio';
 import type { XrTakePlayer } from './xrTakePlayer';
+import { XrVisibilityPauseController, type XrVisibilityBlockReason } from './xrVisibility';
 import {
   deriveXrCustomAmbience,
   deriveXrShowViewpoints,
@@ -130,12 +131,18 @@ export function XrShowApp() {
   const cycleSbsMode = useRef<() => void>(() => {});
   const continueWithPlaceholders = useRef<() => void>(() => {});
   const openBundleFile = useRef<(file: File | null) => void>(() => {});
+  const downloadDetroitOffline = useRef<() => void>(() => {});
+  const cancelDetroitOffline = useRef<() => void>(() => {});
+  const removeDetroitOffline = useRef<() => void>(() => {});
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, notice: '',
     isCustom: false, hasTake: false, title: 'Signal Tower',
     lookLabel: 'Auto Show', lookMode: 'auto' as 'take' | 'auto' | 'static', lookIndex: 0, lookCount: 1,
     takeDurationSeconds: 0, bundleLoading: false,
+    detroitOfflineSupported: false, detroitOfflineDownloading: false,
+    detroitOfflineCount: 0, detroitOfflineTotal: DETROIT_CONCERT_ACTS.length,
+    detroitOfflineReady: false, detroitOfflineLabel: '', detroitOfflineError: '',
     showId: 'signal-tower' as ConcertShowId, actIndex: 0, actLoading: false,
     actNumber: 1, actCount: DETROIT_CONCERT_ACTS.length,
     actTitle: DETROIT_CONCERT_ACTS[0].title, venueLabel: DETROIT_CONCERT_ACTS[0].venueLabel,
@@ -166,6 +173,16 @@ export function XrShowApp() {
     let takeAutoElapsedSec = 0;
     let hasTake = false;
     let bundleLoading = false;
+    let detroitOfflineSupported = false;
+    let detroitOfflineDownloading = false;
+    let detroitOfflineCount = 0;
+    const detroitOfflineTotal = DETROIT_CONCERT_ACTS.length;
+    let detroitOfflineReady = false;
+    let detroitOfflineLabel = '';
+    let detroitOfflineError = '';
+    let detroitOfflineAbort: AbortController | null = null;
+    let detroitOfflineGen = 0;
+    const visibilityPause = new XrVisibilityPauseController();
     let scene: WebXrShowScene | null = null;
     let viewpoints: XrShowViewpoint[] = [];
     let currentViewpoint: XrShowViewpoint | undefined;
@@ -238,6 +255,7 @@ export function XrShowApp() {
       readyToReveal: boolean;
       onBlackout: (() => void) | null;
     } | null = null;
+    let actTrackSwapPending = false;
     let lastUpdate = 0;
     let updateQueued = false;
     let animationFrame = 0;
@@ -471,8 +489,141 @@ export function XrShowApp() {
       return Boolean(takePlayer && lookDeck && lookDeck.looks[lookDeck.index]?.mode === 'take');
     }
 
+    function isPlaybackRunning(): boolean {
+      if (mode === 'landing' || phase === 'exiting') return false;
+      if (intermission !== null) return true;
+      if (isTakeModeActive() && takePlayer) {
+        return takePlayer.getStatus().playing || Boolean(audio && !audio.orientationFadeComplete);
+      }
+      return audio?.state === 'playing' || audio?.state === 'orienting';
+    }
+
+    function applyVisibilityBlock(reason: XrVisibilityBlockReason, blocked: boolean) {
+      if (mode === 'landing') return;
+      const action = visibilityPause.setBlocked(reason, blocked, isPlaybackRunning());
+      audio?.setVisibilityBlocked(visibilityPause.isBlocked());
+      if (phase === 'exiting') return;
+      if (action === 'pause') {
+        if (isTakeModeActive() && takePlayer) {
+          takePlayer.pause();
+        } else {
+          audio?.pauseForIntermission();
+        }
+        publish();
+      } else if (action === 'resume') {
+        if (actTrackSwapPending) {
+          publish();
+          return;
+        }
+        if (isTakeModeActive() && takePlayer) {
+          if (audio && !audio.orientationFadeComplete) {
+            audio.resumeFromVisibility();
+          } else {
+            takePlayer.play(true);
+          }
+        } else {
+          audio?.resumeFromVisibility();
+        }
+        publish();
+      }
+    }
+
+    async function refreshDetroitOfflineStatus() {
+      if (unmounted) return;
+      const gen = ++detroitOfflineGen;
+      try {
+        const mod = await import('../pwa/concertMediaCache');
+        const snap = await mod.inspectDetroitOfflineCache(import.meta.env.BASE_URL, location.href);
+        if (unmounted || gen !== detroitOfflineGen) return;
+        detroitOfflineSupported = snap.supported;
+        detroitOfflineCount = snap.cachedCount;
+        detroitOfflineReady = snap.ready;
+        publish();
+      } catch {
+        if (!unmounted && gen === detroitOfflineGen) {
+          detroitOfflineSupported = false;
+          publish();
+        }
+      }
+    }
+
+    downloadDetroitOffline.current = () => {
+      if (detroitOfflineDownloading || unmounted) return;
+      detroitOfflineAbort?.abort();
+      const ctrl = new AbortController();
+      const gen = ++detroitOfflineGen;
+      detroitOfflineAbort = ctrl;
+      detroitOfflineDownloading = true;
+      detroitOfflineError = '';
+      detroitOfflineLabel = `Downloading 0/${detroitOfflineTotal}…`;
+      publish();
+      void (async () => {
+        try {
+          const mod = await import('../pwa/concertMediaCache');
+          const res = await mod.downloadDetroitOfflineCache(import.meta.env.BASE_URL, location.href, {
+            signal: ctrl.signal,
+            onProgress: (p) => {
+              if (unmounted || ctrl.signal.aborted || gen !== detroitOfflineGen) return;
+              detroitOfflineCount = p.cachedCount;
+              detroitOfflineLabel = `Downloading ${p.cachedCount}/${p.totalCount} · ${p.currentActTitle}…`;
+              publish();
+            },
+          });
+          if (unmounted || gen !== detroitOfflineGen) return;
+          detroitOfflineSupported = res.supported;
+          detroitOfflineCount = res.cachedCount;
+          detroitOfflineReady = res.ready;
+          detroitOfflineDownloading = false;
+          detroitOfflineLabel = '';
+          detroitOfflineError = res.status === 'error' ? (res.message ?? 'Offline download failed.') : '';
+          publish();
+        } catch {
+          if (unmounted || gen !== detroitOfflineGen) return;
+          detroitOfflineDownloading = false;
+          detroitOfflineLabel = '';
+          detroitOfflineError = 'Offline download failed.';
+          publish();
+        } finally {
+          if (detroitOfflineAbort === ctrl) detroitOfflineAbort = null;
+        }
+      })();
+    };
+
+    cancelDetroitOffline.current = () => {
+      detroitOfflineGen++;
+      detroitOfflineAbort?.abort();
+      detroitOfflineAbort = null;
+      if (detroitOfflineDownloading) {
+        detroitOfflineDownloading = false;
+        detroitOfflineLabel = '';
+        publish();
+      }
+    };
+
+    removeDetroitOffline.current = () => {
+      const gen = ++detroitOfflineGen;
+      detroitOfflineAbort?.abort();
+      detroitOfflineAbort = null;
+      detroitOfflineDownloading = false;
+      detroitOfflineLabel = '';
+      detroitOfflineError = '';
+      void (async () => {
+        try {
+          const mod = await import('../pwa/concertMediaCache');
+          await mod.removeDetroitOfflineCache();
+        } catch {
+          // Ignore delete errors.
+        }
+        if (unmounted || gen !== detroitOfflineGen) return;
+        detroitOfflineCount = 0;
+        detroitOfflineReady = false;
+        publish();
+      })();
+    };
+
     function handleStepLook(delta: -1 | 1) {
       if (!lookDeck) return;
+      visibilityPause.cancelAutoResume();
       const now = performance.now();
       const prevMode = lookDeck.looks[lookDeck.index]?.mode;
       if (prevMode === 'take' && takePlayer) {
@@ -497,10 +648,19 @@ export function XrShowApp() {
     }
 
     function handlePlayPause() {
+      visibilityPause.cancelAutoResume();
       if (isTakeModeActive() && takePlayer) {
         takePlayer.togglePlayback();
       } else {
         audio?.togglePlayback();
+      }
+    }
+
+    function handlePrevSection() {
+      if (isTakeModeActive() && takePlayer) {
+        takePlayer.prevMarkerOrStep();
+      } else {
+        audio?.prevSection();
       }
     }
 
@@ -512,7 +672,16 @@ export function XrShowApp() {
       }
     }
 
+    function handleSeekBySeconds(deltaSeconds: number) {
+      if (isTakeModeActive() && takePlayer) {
+        takePlayer.seekBySeconds(deltaSeconds);
+      } else {
+        audio?.seekBySeconds(deltaSeconds);
+      }
+    }
+
     function handleRestart() {
+      visibilityPause.cancelAutoResume();
       if (isTakeModeActive() && takePlayer) {
         takePlayer.restart();
       } else {
@@ -562,6 +731,13 @@ export function XrShowApp() {
         lookMode: activeLookEntry?.mode ?? 'auto',
         takeDurationSeconds,
         bundleLoading,
+        detroitOfflineSupported,
+        detroitOfflineDownloading,
+        detroitOfflineCount,
+        detroitOfflineTotal,
+        detroitOfflineReady,
+        detroitOfflineLabel,
+        detroitOfflineError,
         showId, actIndex, actLoading,
         intermissionKicker: intermission?.kicker ?? '',
         intermissionTitle: intermission?.title ?? '',
@@ -602,7 +778,9 @@ export function XrShowApp() {
       }
       scene?.cancelIntermission();
       intermission = null;
+      actTrackSwapPending = false;
       autoAdvancedActIndex = -1;
+      visibilityPause.reset();
       if (takePlayer) {
         if (lookDeck) {
           lookDeck.index = 0;
@@ -633,6 +811,7 @@ export function XrShowApp() {
 
     async function exit() {
       if (mode === 'landing' || phase === 'exiting') return;
+      visibilityPause.cancelAutoResume();
       const previousPhase = phase;
       phase = 'exiting';
       publish();
@@ -705,6 +884,10 @@ export function XrShowApp() {
         await engine!.enterWebXrSession(session, {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
           ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
+          onXrVisibility(state) {
+            if (unmounted) return;
+            applyVisibilityBlock('xr', state !== 'visible');
+          },
           createScene(renderer, stage, xrSession, referenceSpace) {
             // Preload lazy optics/catalog/scenery/reflection chunks at show load (never cue time); 0 GPU textures while unused.
             void engine?.preloadGoboAtlas();
@@ -720,7 +903,9 @@ export function XrShowApp() {
               actions: {
                 getStatus: status,
                 playPause: handlePlayPause,
+                prevSection: handlePrevSection,
                 nextSection: handleNextSection,
+                seekBySeconds: handleSeekBySeconds,
                 prevLook: () => handleStepLook(-1),
                 nextLook: () => handleStepLook(1),
                 cycleCrowdDance: () => {
@@ -730,6 +915,7 @@ export function XrShowApp() {
                 },
                 prevAct: () => { if (showId === DETROIT_CONCERT_ID && actIndex > 0) void transitionToAct(actIndex - 1, true); },
                 nextAct: () => { if (showId === DETROIT_CONCERT_ID && actIndex + 1 < DETROIT_CONCERT_ACTS.length) void transitionToAct(actIndex + 1, true); },
+                jumpToAct: (idx) => { if (showId === DETROIT_CONCERT_ID) void transitionToAct(idx, true); },
                 restart: handleRestart,
                 mute: () => audio?.toggleMute(),
                 retryAudio: () => audio?.retry(),
@@ -766,6 +952,7 @@ export function XrShowApp() {
 
     async function transitionToAct(targetIndex: number, autoplay = true) {
       if (isCustom || showId !== DETROIT_CONCERT_ID || !engine || !audio || mode === 'landing' || phase === 'exiting') return;
+      visibilityPause.cancelAutoResume();
       const clamped = clampConcertActIndex(targetIndex);
       const gen = ++transitionGen;
       abortActFetches();
@@ -776,6 +963,7 @@ export function XrShowApp() {
       const holdMs = prefersReducedMotion ? 200 : XR_SHOW_INTERMISSION_HOLD_MS;
 
       audio.pauseForIntermission();
+      actTrackSwapPending = true;
       blink = null;
       autoAdvancedActIndex = -1;
       const isLandingOrExiting = () => mode === 'landing' || phase === 'exiting';
@@ -813,6 +1001,7 @@ export function XrShowApp() {
         } catch {
           notice = `Could not transform venue for Act ${targetAct.actNumber}.`;
           autoAdvancedActIndex = -1;
+          if (gen === transitionGen) actTrackSwapPending = false;
           revealIntermission(seatNote);
           return;
         }
@@ -849,8 +1038,12 @@ export function XrShowApp() {
             }
             if (gen !== transitionGen || abort.signal.aborted || isLandingOrExiting()) return;
             notice = loadError ? `Audio unavailable for Act ${targetAct.actNumber} — playing visual lighting score.` : '';
+            const blockedNow = visibilityPause.isBlocked();
+            if (autoplay && blockedNow) {
+              visibilityPause.armAutoResume();
+            }
             try {
-              audio!.loadPreparedTrack(prepared, autoplay);
+              audio!.loadPreparedTrack(prepared, autoplay && !blockedNow);
             } catch {
               notice = `Audio unavailable for Act ${targetAct.actNumber} — playing visual lighting score.`;
             }
@@ -859,6 +1052,7 @@ export function XrShowApp() {
               notice = `Could not finish loading Act ${targetAct.actNumber} — continuing show.`;
             }
           } finally {
+            if (gen === transitionGen) actTrackSwapPending = false;
             revealIntermission(seatNote);
           }
         })();
@@ -950,6 +1144,7 @@ export function XrShowApp() {
 
       const act = getConcertAct(clampedAct);
       title = DETROIT_CONCERT_TITLE;
+      void refreshDetroitOfflineStatus();
       applyConcertVenue(act, false);
       const cached = actCache.get(act.id);
       if (cached) {
@@ -999,7 +1194,12 @@ export function XrShowApp() {
       hudOpen = true;
       fullscreenEntered = false;
       autoAdvancedActIndex = -1;
+      visibilityPause.reset();
+      if (document.hidden) {
+        visibilityPause.setBlocked('document', true, true);
+      }
       audio.unlock();
+      audio.setVisibilityBlocked(visibilityPause.isBlocked());
       if (requested === 'xr') {
         disposeCinemaLook();
         desiredSbsMode = 'off';
@@ -1088,8 +1288,11 @@ export function XrShowApp() {
           break;
         }
         case 'vignette': vignette = !vignette; break;
+        case 'prev-section': handlePrevSection(); break;
         case 'play-pause': handlePlayPause(); break;
         case 'next-section': handleNextSection(); break;
+        case 'seek:-15': handleSeekBySeconds(-15); break;
+        case 'seek:+15': handleSeekBySeconds(15); break;
         case 'prev-act':
           if (!isCustom && showId === DETROIT_CONCERT_ID && actIndex > 0) void transitionToAct(actIndex - 1, true);
           break;
@@ -1264,6 +1467,9 @@ export function XrShowApp() {
         const bootDetroit = !walk.isCustom && urlConcert.showId === DETROIT_CONCERT_ID;
         showId = bootDetroit ? DETROIT_CONCERT_ID : 'signal-tower';
         actIndex = bootDetroit ? urlConcert.actIndex : 0;
+        if (bootDetroit) {
+          void refreshDetroitOfflineStatus();
+        }
         const initialAct = bootDetroit ? getConcertAct(actIndex) : null;
         const initialStageBundle = initialAct ? resolveConcertActStage(initialAct) : null;
         activeRig = initialStageBundle ? initialStageBundle.rig : walk.rig;
@@ -1350,6 +1556,7 @@ export function XrShowApp() {
             prepared.dispose();
           } else {
             prepared.setOnTrackEnded(() => {
+              visibilityPause.cancelAutoResume();
               if (mode === 'landing' || phase === 'exiting' || isCustom || showId !== DETROIT_CONCERT_ID) return;
               if (intermission || !prepared.orientationFadeComplete) return;
               const nextIdx = actIndex + 1;
@@ -1369,6 +1576,7 @@ export function XrShowApp() {
           : undefined;
         const xrAntialias = await vrReady;
         if (abort.signal.aborted) return;
+        const xrProfile = loadXrQualityProfile(navigator.userAgent);
         engine = new StageEngine(canvasHost, activeRig, walk.showState,
           (dt) => {
             const metrics = audio?.getMetrics(dt) ?? SILENT;
@@ -1377,7 +1585,7 @@ export function XrShowApp() {
             const now = performance.now();
             if (activeLook.mode === 'take') {
               settledStaticLookIndex = null;
-              if (mode !== 'landing' && phase !== 'exiting' && !intermission) {
+              if (mode !== 'landing' && phase !== 'exiting' && !intermission && !visibilityPause.isBlocked()) {
                 takePlayer.tick(now);
               }
               const nextLook = takePlayer.currentLook(now);
@@ -1409,7 +1617,12 @@ export function XrShowApp() {
             crowd: walk.crowd,
             xrAntialias,
             // Use the built-in crowd so every viewpoint works with the offline shell.
-            renderSettings: { detailedHumans: false },
+            // Wave C5 (L20): zero-draw LED angular response + non-standalone crowd lighting.
+            renderSettings: {
+              detailedHumans: false,
+              ledAngularResponse: true,
+              crowdLighting: xrProfile !== 'standalone-low',
+            },
             xrShowLighting: (state, pos, signalTower) => evaluateXrLookDeck(
               activeDeck,
               takePlayer ? walk.showState : state,
@@ -1571,6 +1784,15 @@ export function XrShowApp() {
           userModels: engine?.userModelDiagnostics() ?? null,
           userModelStatus: engine?.userModelLoadStatus() ?? null,
           xrAdmission: xrAdmissionDecision,
+          visibilityBlocked: visibilityPause.isBlocked(),
+          visibilityReasons: visibilityPause.activeReasons(),
+          detroitOffline: {
+            supported: detroitOfflineSupported,
+            downloading: detroitOfflineDownloading,
+            cachedCount: detroitOfflineCount,
+            totalCount: detroitOfflineTotal,
+            ready: detroitOfflineReady,
+          },
           xr,
         };
       },
@@ -1615,20 +1837,28 @@ export function XrShowApp() {
     if (new URLSearchParams(location.search).has('probe')) {
       Object.defineProperty(window, 'stageforgeXrShowProbe', { value: probe, configurable: true });
     }
+    const onDocumentVisibilityChange = () => {
+      if (unmounted) return;
+      applyVisibilityBlock('document', document.hidden);
+    };
     window.addEventListener('keydown', onKey);
     document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('visibilitychange', onDocumentVisibilityChange);
     animationFrame = requestAnimationFrame(pollHostInput);
     void prepare();
 
     return () => {
       unmounted = true;
       abort.abort();
+      detroitOfflineAbort?.abort();
+      detroitOfflineAbort = null;
       abortActFetches();
       disposeCinemaLook();
       detachSpatialAudio();
       cancelAnimationFrame(animationFrame);
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
       if (document.fullscreenElement === container) void document.exitFullscreen().catch(() => {});
       takePlayer?.dispose();
       takePlayer = null;
@@ -1965,10 +2195,75 @@ export function XrShowApp() {
                 ))}
               </div>
             )}
+            {concertActive && view.phase === 'ready' && view.detroitOfflineSupported && (
+              <div className="xr-offline-concert" data-testid="xr-detroit-offline">
+                <div className="xr-offline-concert-row">
+                  {view.detroitOfflineDownloading ? (
+                    <>
+                      <span className="xr-offline-concert-status" role="status">
+                        {view.detroitOfflineLabel || `Downloading ${view.detroitOfflineCount}/${view.detroitOfflineTotal}…`}
+                      </span>
+                      <button
+                        type="button"
+                        className="xr-offline-btn"
+                        data-testid="xr-detroit-offline-cancel"
+                        onClick={() => cancelDetroitOffline.current()}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : view.detroitOfflineReady ? (
+                    <>
+                      <span className="xr-offline-concert-status is-ready" role="status">
+                        Offline Detroit Ready ({view.detroitOfflineCount}/{view.detroitOfflineTotal})
+                      </span>
+                      <button
+                        type="button"
+                        className="xr-offline-btn"
+                        data-testid="xr-detroit-offline-remove"
+                        onClick={() => removeDetroitOffline.current()}
+                      >
+                        Remove offline
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="xr-offline-btn is-primary"
+                        data-testid="xr-detroit-offline-download"
+                        onClick={() => downloadDetroitOffline.current()}
+                      >
+                        {view.detroitOfflineCount > 0
+                          ? `Resume offline audio (${view.detroitOfflineCount}/${view.detroitOfflineTotal})`
+                          : `Download offline audio (${view.detroitOfflineTotal} acts)`}
+                      </button>
+                      {view.detroitOfflineCount > 0 && (
+                        <button
+                          type="button"
+                          className="xr-offline-btn"
+                          data-testid="xr-detroit-offline-remove"
+                          onClick={() => removeDetroitOffline.current()}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+                {view.detroitOfflineError && (
+                  <p className="xr-offline-concert-error" role="status">{view.detroitOfflineError}</p>
+                )}
+              </div>
+            )}
             <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>
             {(pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
               <p className="xr-offline-ready" role="status">
-                {concertActive || view.isCustom ? 'App shell cached' : 'Offline Show Ready'}
+                {concertActive
+                  ? (view.detroitOfflineReady ? 'Offline Detroit Ready' : 'App shell cached')
+                  : view.isCustom
+                    ? 'App shell cached'
+                    : 'Offline Show Ready'}
               </p>
             )}
             {view.phase === 'ready' && (

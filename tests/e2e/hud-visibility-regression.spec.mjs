@@ -440,6 +440,17 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
     }, pollOptions).toBeGreaterThan(0.8);
   }
 
+  const waitFramesAndMinMs = (minFrames, minMs) => page.evaluate(({ frames, ms }) => new Promise((resolve) => {
+    const start = performance.now();
+    let count = 0;
+    const step = () => {
+      count++;
+      if (count >= frames && performance.now() - start >= ms) resolve();
+      else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }), { frames: minFrames, ms: minMs });
+
   // 3. Holding Middle mouse button + W & E flies camera forward & up smoothly (Shift sprints faster),
   //    without firing lighting hotkeys (e.g. S strobe).
   await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 7, 26], [0, 4, 0]));
@@ -447,7 +458,7 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   await page.mouse.move(cx, cy);
   await page.mouse.down({ button: 'middle' });
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(240);
+  await waitFramesAndMinMs(6, 240);
   await page.keyboard.up('KeyW');
   await page.mouse.up({ button: 'middle' });
   const afterWalk = await page.evaluate(() => window.stageforgeProbe.cameraPose());
@@ -461,12 +472,12 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   await page.keyboard.down('Shift');
   await page.keyboard.down('KeyW');
   await page.keyboard.down('KeyE');
-  await page.waitForTimeout(240);
+  await waitFramesAndMinMs(6, 240);
   await page.keyboard.up('KeyW');
   await page.keyboard.up('KeyE');
   await page.keyboard.up('Shift');
   await page.keyboard.down('KeyS');
-  await page.waitForTimeout(120);
+  await waitFramesAndMinMs(3, 120);
   const bumpsWhileFlying = await page.locator('.bump-btn[aria-pressed="true"]').count();
   await page.keyboard.up('KeyS');
   await page.mouse.up({ button: 'middle' });
@@ -491,7 +502,7 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   await page.mouse.move(cx, cy);
   await page.mouse.down({ button: 'middle' });
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(200);
+  await waitFramesAndMinMs(4, 200);
   await page.keyboard.up('KeyW');
   await page.mouse.up({ button: 'middle' });
   const afterInput = await page.evaluate(() => {

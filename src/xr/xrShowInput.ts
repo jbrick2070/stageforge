@@ -4,8 +4,10 @@ export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony';
 export type XrShowInputTier = 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host';
 export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
   | 'eye:seated' | 'eye:standing' | 'spatial-audio' | 'crowd-bed' | 'dismiss-spatial-hint'
-  | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
-  | 'prev-look' | 'next-look' | 'crowd-dance' | 'prev-act' | 'next-act' | 'hide-hud' | 'show-hud' | 'exit';
+  | 'prev-section' | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
+  | 'prev-look' | 'next-look' | 'seek:-15' | 'seek:+15' | 'crowd-dance'
+  | 'prev-act' | 'next-act' | `act:${1 | 2 | 3 | 4 | 5 | 6 | 7}`
+  | 'hide-hud' | 'show-hud' | 'exit';
 export type XrShowActionId = XrShowControlId | 'viewpoint:previous' | 'viewpoint:next' | 'hud:toggle' | 'fullscreen';
 
 interface XrShowControl {
@@ -32,6 +34,7 @@ export const XR_SHOW_CONTROL_ROWS: readonly (readonly XrShowControl[])[] = [
     { id: 'spatial-audio', label: 'SPATIAL AUDIO' },
   ],
   [
+    { id: 'prev-section', label: 'PREV SECTION' },
     { id: 'play-pause', label: 'PLAY / PAUSE' },
     { id: 'next-section', label: 'NEXT SECTION' },
     { id: 'restart', label: 'RESTART' },
@@ -40,12 +43,25 @@ export const XR_SHOW_CONTROL_ROWS: readonly (readonly XrShowControl[])[] = [
   [
     { id: 'prev-look', label: 'PREV LOOK' },
     { id: 'next-look', label: 'NEXT LOOK' },
+    { id: 'seek:-15', label: '-15s' },
+    { id: 'seek:+15', label: '+15s' },
     { id: 'crowd-dance', label: 'CROWD: AUTO' },
   ],
   [
     { id: 'hide-hud', label: 'HIDE HUD' },
     { id: 'exit', label: 'EXIT SHOW' },
   ],
+];
+export const XR_SHOW_CONCERT_ACTS_ROW: readonly XrShowControl[] = [
+  { id: 'prev-act', label: 'PREV ACT' },
+  { id: 'act:1', label: '1' },
+  { id: 'act:2', label: '2' },
+  { id: 'act:3', label: '3' },
+  { id: 'act:4', label: '4' },
+  { id: 'act:5', label: '5' },
+  { id: 'act:6', label: '6' },
+  { id: 'act:7', label: '7' },
+  { id: 'next-act', label: 'NEXT ACT' },
 ];
 export const XR_SHOW_CONCERT_CONTROL_ROW: readonly XrShowControl[] = [
   { id: 'prev-act', label: 'PREV ACT' },
@@ -155,7 +171,10 @@ export function xrShowKeyboardAction(key: string): XrShowActionId | null {
     case '2': return 'seat:foh';
     case '3': return 'seat:on-stage';
     case '4': return 'seat:balcony';
+    case 'p': return 'prev-section';
     case 'n': return 'next-section';
+    case 'j': return 'seek:-15';
+    case 'l': return 'seek:+15';
     case '[': return 'prev-look';
     case ']': return 'next-look';
     case ',':

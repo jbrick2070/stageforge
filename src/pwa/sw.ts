@@ -1,8 +1,9 @@
 /// <reference lib="webworker" />
 
 import {
-  EDITOR_SHELL_PATH, PWA_CACHE_PREFIX, XR_SHELL_PATH, XR_TRACK_PATH,
-  htmlAssetReferences, isHtmlNavigation, networkFirstNavigation, sliceAudioRange,
+  CONCERT_MEDIA_CACHE_NAME, EDITOR_SHELL_PATH, PWA_CACHE_PREFIX, XR_SHELL_PATH, XR_TRACK_PATH,
+  htmlAssetReferences, isDetroitAudioAssetPath, isHtmlNavigation, networkFirstNavigation,
+  serveCachedAudioResponse,
 } from './swLogic';
 
 declare const STAGEFORGE_PWA: {
@@ -65,13 +66,19 @@ async function cacheXrShell(response: Response, cache: Promise<Cache | undefined
 async function cacheFirst(request: Request): Promise<Response> {
   const cached = await caches.match(request, { cacheName });
   if (!cached) return fetch(request);
-  const range = request.headers.get('range');
-  const ifRange = request.headers.get('if-range');
-  if (request.url === track && range &&
-      (!ifRange || ifRange === cached.headers.get('etag') || ifRange === cached.headers.get('last-modified'))) {
-    return sliceAudioRange(cached, range);
+  if (request.url === track) {
+    return serveCachedAudioResponse(cached, request);
   }
   return cached;
+}
+
+async function concertMediaCacheFirst(request: Request, canonicalUrl: string): Promise<Response> {
+  const cached = await caches.match(canonicalUrl, { cacheName: CONCERT_MEDIA_CACHE_NAME });
+  if (!cached) {
+    // Strictly on-demand: never write-through unrequested tracks or cache 206 partial responses.
+    return fetch(request);
+  }
+  return serveCachedAudioResponse(cached, request);
 }
 
 worker.addEventListener('fetch', (event) => {
@@ -105,6 +112,10 @@ worker.addEventListener('fetch', (event) => {
   }
 
   const assetPath = url.pathname.slice(scope.pathname.length);
+  if (isDetroitAudioAssetPath(assetPath)) {
+    event.respondWith(concertMediaCacheFirst(request, new URL(assetPath, scope).href));
+    return;
+  }
   if (precache.has(url.href) || /^assets\/.+-[\w-]{8,}\.[\w.]+$/.test(assetPath)) {
     event.respondWith(cacheFirst(request));
   }

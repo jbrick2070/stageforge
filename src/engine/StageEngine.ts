@@ -1801,8 +1801,10 @@ export class StageEngine {
    */
   private syncCurtainBladeMode(): void {
     const batch = this.opticsDirector.getCurtainBladeBatch();
-    const xrShowStereo = this.xrShowLighting && (this.renderer.xr.isPresenting || Boolean(this.webXrLease));
-    const allowBlades = this.renderTier === 'high' && batch !== null && !xrShowStereo;
+    const allowBlades =
+      this.renderTier === 'high' &&
+      batch !== null &&
+      this.opticsDirector.isCurtainBladesAllowedInCurrentMode();
     const cap = batch?.capacity ?? 0;
     let assigned = 0;
     let changed = false;
@@ -2221,12 +2223,15 @@ export class StageEngine {
           if (this.webXrLastTriangles > this.webXrPeakTriangles) this.webXrPeakTriangles = this.webXrLastTriangles;
           if (perViewTriangles > this.webXrPeakPerViewTriangles) this.webXrPeakPerViewTriangles = perViewTriangles;
           if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
+          const visibleFrame = this.webXrVisibility === 'visible';
+          const prevBladesAllowed = this.opticsDirector.isCurtainBladesAllowedInCurrentMode();
           if (this.xrShowLighting) {
             this.opticsDirector.recordXrBudgetFrame(
               maxEyeCalls,
               maxEyeTris,
               XR_SHOW_MAX_CALLS_PER_VIEW,
               XR_SHOW_MAX_TRIS_PER_VIEW,
+              visibleFrame,
             );
           } else {
             this.opticsDirector.recordXrBudgetFrame(
@@ -2234,7 +2239,11 @@ export class StageEngine {
               this.webXrLastTriangles,
               EDITOR_VR_MAX_STEREO_CALLS,
               EDITOR_VR_MAX_STEREO_TRIS,
+              visibleFrame,
             );
+          }
+          if (prevBladesAllowed !== this.opticsDirector.isCurtainBladesAllowedInCurrentMode()) {
+            this.syncCurtainBladeMode();
           }
         }
       });

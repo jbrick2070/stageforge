@@ -108,6 +108,7 @@ export class XrShowAudio {
   private attempt = 0;
   private disposed = false;
   private isMuted = false;
+  private visibilityBlocked = false;
   private lastBeat = -1;
   private score: DemoScore | null = null;
   private scoreTimer: ReturnType<typeof setInterval> | null = null;
@@ -506,15 +507,41 @@ export class XrShowAudio {
     }
   }
 
+  /**
+   * Gate audio output while the document or WebXR headset is hidden/blurred so neither
+   * `finishOrientation()` nor an async track swap can start playback to an empty headset.
+   */
+  setVisibilityBlocked(blocked: boolean): void {
+    this.visibilityBlocked = Boolean(blocked);
+    if (this.visibilityBlocked && (this.wantsPlayback || (this.media && !this.media.paused))) {
+      this.pause();
+    }
+  }
+
   private finishOrientation(): void {
     this.checkInterruption();
+    if (this.visibilityBlocked) {
+      if (this.source === 'authored-file') {
+        this.seekAuthored(this.authoredInitialOffsetSec);
+      } else if (this.source === 'silent') {
+        this.heldSeconds = 0;
+      } else {
+        this.seek(0);
+      }
+      this.pause();
+      return;
+    }
     if (this.source === 'authored-file') {
       this.seekAuthored(this.authoredInitialOffsetSec);
       if (!this.authoredWantsPlayingAfterOrientation) {
         this.pause();
         return;
       }
-      if (!this.wantsPlayback || this.retryNeeded) return;
+      if (!this.wantsPlayback) {
+        this.requestPlayback();
+        return;
+      }
+      if (this.retryNeeded) return;
       const target = this.activeGainTarget();
       if (target > 0) this.setGain(target, GAIN_RAMP_S);
       return;
@@ -562,10 +589,39 @@ export class XrShowAudio {
     }
   }
 
+  prevSection(): void {
+    if (this.source !== 'file' && this.source !== 'synth') return;
+    if (!this.orientationFadeComplete) return;
+    const current = this.timeline.sections[this.position.sectionIndex];
+    const currentStartSec = current
+      ? (this.map ? demoTrackMsForStep(this.map, current.startStep) / 1000 : current.startStep * this.stepSeconds)
+      : 0;
+    if (this.playbackSeconds - currentStartSec > 2.0) {
+      this.jumpToSection(this.position.sectionIndex);
+      return;
+    }
+    const prevIndex = Math.max(0, this.position.sectionIndex - 1);
+    this.jumpToSection(prevIndex);
+  }
+
   nextSection(): void {
     if (this.source !== 'file' && this.source !== 'synth') return;
     const index = this.position.sectionIndex + 1;
     if (index < this.timeline.sections.length) this.jumpToSection(index);
+  }
+
+  seekBySeconds(deltaSeconds: number): void {
+    if (!this.orientationFadeComplete || !Number.isFinite(deltaSeconds)) return;
+    const target = Math.max(0, this.playbackSeconds + deltaSeconds);
+    this.seekToSeconds(target);
+  }
+
+  /** Auto-resume after document/headset visibility restores; autoplay rejection stays paused with retry. */
+  resumeFromVisibility(): void {
+    if (this.disposed || this.visibilityBlocked || !this.attached) return;
+    if (this.wantsPlayback) return;
+    if (this.orientationFadeComplete && (this.source === 'file' || this.source === 'synth') && this.position.finished) return;
+    this.requestPlayback();
   }
 
   jumpToSection(index: number): void {
@@ -657,7 +713,7 @@ export class XrShowAudio {
     this.position = this.readPosition(0);
     this.metrics.demo = this.position;
 
-    if (autoplay && this.attached) {
+    if (autoplay && this.attached && !this.visibilityBlocked) {
       this.requestPlayback();
     }
   }
@@ -862,6 +918,7 @@ export class XrShowAudio {
     this.orientationElapsed = 0;
     this.retryNeeded = false;
     this.isMuted = false;
+    this.visibilityBlocked = false;
     this.lastAuthoredSyncMs = -Infinity;
     if (this.source === 'authored-file') {
       this.seekAuthored(0);

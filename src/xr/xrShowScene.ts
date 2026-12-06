@@ -19,7 +19,7 @@ import {
   stepGazeDwell,
   xrRayForward,
   xrRayUp,
-  XR_SHOW_CONCERT_CONTROL_ROW,
+  XR_SHOW_CONCERT_ACTS_ROW,
   XR_SHOW_CONTROL_ROWS,
   XR_SHOW_INTERMISSION_FADE_MS,
   XR_SHOW_INTERMISSION_WATCHDOG_MS,
@@ -64,12 +64,15 @@ interface XrShowSceneConfig {
   actions: {
     getStatus: () => Readonly<XrShowHudStatus>;
     playPause: () => void;
+    prevSection?: () => void;
     nextSection: () => void;
+    seekBySeconds?: (deltaSeconds: number) => void;
     prevLook: () => void;
     nextLook: () => void;
     cycleCrowdDance: () => void;
     prevAct?: () => void;
     nextAct?: () => void;
+    jumpToAct?: (index: number) => void;
     restart: () => void;
     mute: () => void;
     retryAudio: () => void;
@@ -99,14 +102,17 @@ const RING_SEGMENTS = 64;
 
 function buildControlButtons(concertMode: boolean): readonly XrShowButton[] {
   const rows = concertMode
-    ? [...XR_SHOW_CONTROL_ROWS.slice(0, 5), XR_SHOW_CONCERT_CONTROL_ROW]
+    ? [...XR_SHOW_CONTROL_ROWS.slice(0, 5), XR_SHOW_CONCERT_ACTS_ROW, XR_SHOW_CONTROL_ROWS[5]]
     : XR_SHOW_CONTROL_ROWS;
+  const startY = concertMode ? 150 : 168;
+  const rowStep = concertMode ? 62 : 70;
+  const rowHeight = concertMode ? 50 : 56;
   return rows.flatMap((row, rowIndex) => {
     const margin = 28;
-    const gutter = 12;
+    const gutter = row.length >= 7 ? 8 : 12;
     const width = (CANVAS_WIDTH - margin * 2 - gutter * (row.length - 1)) / row.length;
     return row.map((control, index) => ({
-      ...control, x: margin + index * (width + gutter), y: 168 + rowIndex * 70, width, height: 56,
+      ...control, x: margin + index * (width + gutter), y: startY + rowIndex * rowStep, width, height: rowHeight,
     }));
   });
 }
@@ -451,6 +457,14 @@ export class WebXrShowScene {
       }
       return;
     }
+    if (id.startsWith('act:')) {
+      const actNum = Number(id.slice(4));
+      if (Number.isInteger(actNum) && actNum >= 1 && actNum <= 7) {
+        this.config.actions.jumpToAct?.(actNum - 1);
+      }
+      this.dirty = true;
+      return;
+    }
     const actions = this.config.actions;
     switch (id) {
       case 'snap:left': this.yawOffset = snapYaw(this.yawOffset, -1); this.beginSnap(); break;
@@ -459,8 +473,11 @@ export class WebXrShowScene {
       case 'vignette': this.vignette.visible = !this.vignette.visible; break;
       case 'eye:seated': this.eyeMode = 'seated'; this.beginSnap(); break;
       case 'eye:standing': this.eyeMode = 'standing'; this.beginSnap(); break;
+      case 'prev-section': actions.prevSection?.(); break;
       case 'play-pause': actions.playPause(); break;
       case 'next-section': actions.nextSection(); break;
+      case 'seek:-15': actions.seekBySeconds?.(-15); break;
+      case 'seek:+15': actions.seekBySeconds?.(15); break;
       case 'prev-look': actions.prevLook(); break;
       case 'next-look': actions.nextLook(); break;
       case 'crowd-dance': actions.cycleCrowdDance(); break;
@@ -484,7 +501,8 @@ export class WebXrShowScene {
     const selected = button.id === `seat:${this.currentViewpoint.id}` || button.id === `eye:${this.eyeMode}`
       || button.id === 'vignette' && this.vignette.visible
       || button.id === 'spatial-audio' && Boolean(status.spatialAudioEnabled)
-      || button.id === 'crowd-bed' && Boolean(status.crowdBedEnabled);
+      || button.id === 'crowd-bed' && Boolean(status.crowdBedEnabled)
+      || (button.id.startsWith('act:') && status.actNumber !== undefined && button.id === `act:${status.actNumber}`);
     const blocked = this.blockedButtons.has(button.id);
     const retry = button.id === 'retry-audio';
     const label = button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')

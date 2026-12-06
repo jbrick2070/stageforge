@@ -203,6 +203,43 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   font-size: 0.75rem;
   font-weight: 650;
 }
+.xr-offline-concert {
+  margin: 10px 0 12px;
+}
+.xr-offline-concert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.xr-offline-concert-status {
+  color: #b7d7e8;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+.xr-offline-concert-status.is-ready {
+  color: #b3efdc;
+}
+.xr-offline-concert-error {
+  margin: 6px 0 0;
+  color: #ffd6a6;
+  font-size: 0.76rem;
+}
+.xr-offline-btn {
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid #445c75;
+  border-radius: 6px;
+  background: #132439;
+  color: #eef6ff;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.xr-offline-btn.is-primary {
+  border-color: #66e4f4;
+  background: #14374a;
+}
+.xr-offline-btn:hover { background: #20415b; }
 .xr-device { margin: 26px 0 12px; color: #eef6ff; font-weight: 650; }
 .xr-device small { display: block; margin-top: 4px; color: #bbc8da; font-weight: 400; }
 .xr-notice { color: #ffd6a6; line-height: 1.45; }

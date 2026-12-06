@@ -16,12 +16,27 @@ import { LED_ANGULAR_RESPONSE_GLSL } from './ledWallResponse';
 const glslFloat = (n: number) => (Number.isInteger(n) ? `${n}.0` : String(n));
 
 /**
+ * Zero-blackout-leak screen-space Interleaved Gradient Noise (IGN) dither (`<= +-0.5/255`,
+ * no time seed so stereo VR never shimmers, strictly gated on `luminance > 0` so exact
+ * blackout stays bit-for-bit `(0, 0, 0)`). Applied post-tonemapping & post-sRGB encoding.
+ */
+export const IGN_DITHER_TAIL_GLSL = /* glsl */ `
+{
+  float ignLuma = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
+  if (ignLuma > 0.0005) {
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb + (ign - 0.5) / 255.0);
+  }
+}
+`;
+
+/**
  * Pass-scoped direct-output tail for additive custom shaders (beams, lasers, pools, glare).
  * - Offscreen HDR targets (EffectComposer, linear cubemap captures): `TONE_MAPPING` is undefined
  *   and `outputColorSpace` is linear, so output stays straight linear RGB + alpha (exact HDR parity).
  * - Direct XR / default canvas targets (`material.toneMapped === true`): folds coverage alpha into
- *   linear RGB exactly once, applies Three.js r187 NeutralToneMapping (`toneMappingExposure`), and
- *   transfers linear -> sRGB while leaving exact black strictly black.
+ *   linear RGB exactly once, applies Three.js r187 NeutralToneMapping (`toneMappingExposure`),
+ *   transfers linear -> sRGB, and applies zero-blackout-leak screen-space IGN dither.
  */
 export const DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL = /* glsl */ `
 #if defined( TONE_MAPPING )
@@ -29,16 +44,22 @@ export const DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL = /* glsl */ `
 #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+#if defined( TONE_MAPPING )
+  ${IGN_DITHER_TAIL_GLSL}
+#endif
 `;
 
 /**
  * Pass-scoped direct-output tail for opaque or standard alpha-blended custom shaders (LED walls, vapor).
  * Leaves offscreen EffectComposer / linear capture targets linear and applies NeutralToneMapping +
- * sRGB transfer automatically on direct WebXR / canvas targets.
+ * sRGB transfer + zero-blackout-leak IGN dither automatically on direct WebXR / canvas targets.
  */
 export const DIRECT_OUTPUT_SURFACE_TAIL_GLSL = /* glsl */ `
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+#ifdef TONE_MAPPING
+  ${IGN_DITHER_TAIL_GLSL}
+#endif
 `;
 
 // Shared world-space haze keeps adjacent fixtures in the same moving air.

@@ -265,6 +265,20 @@ vHeightHazeWorld = hhWp.xyz;
 }
 #include <tonemapping_fragment>`,
           },
+          {
+            label: 'ffd',
+            anchor: '#include <colorspace_fragment>',
+            replacement: `#include <colorspace_fragment>
+#if defined( TONE_MAPPING ) && !defined( DITHERING )
+if (uHeightHazeEnabled > 0.5) {
+  float hhIgnLuma = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
+  if (hhIgnLuma > 0.0005) {
+    float hhIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb + (hhIgn - 0.5) / 255.0);
+  }
+}
+#endif`,
+          },
         ],
       });
     },

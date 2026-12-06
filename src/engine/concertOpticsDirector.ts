@@ -383,6 +383,19 @@ export const XR_BUDGET_FALLBACK_ORDER: readonly XrBudgetFallbackFeature[] = [
 
 export const XR_BUDGET_OVERLOAD_HYSTERESIS = 3;
 export const XR_BUDGET_SETTLE_FRAMES = 2;
+export const XR_BUDGET_RECOVERY_FRAMES = 600;
+export const XR_BUDGET_RECOVERY_THRESHOLD = 0.80;
+export const XR_BUDGET_RECOVERY_COOLDOWN_FRAMES = 1800;
+export const XR_BUDGET_ANTI_OSCILLATION_WINDOW_FRAMES = 300;
+
+const XR_FEATURE_RESTORE_ESTIMATES: Readonly<Record<XrBudgetFallbackFeature, { calls: number; triangles: number }>> = {
+  legacyBalladPhones: { calls: 1, triangles: 1500 },
+  mirrorSparkleFan: { calls: 1, triangles: 2000 },
+  mirrorBall: { calls: 2, triangles: 2500 },
+  glare: { calls: 1, triangles: 400 },
+  confetti: { calls: 1, triangles: 4000 },
+  curtainBlades: { calls: 2, triangles: 800 },
+};
 
 export function isXrBudgetFeatureAllowed(
   fallbackStep: number,
@@ -461,7 +474,13 @@ export class ConcertOpticsDirector {
   private xrBudgetFallbackStep = 0;
   private xrBudgetOverloadStreak = 0;
   private xrBudgetSettleCooldown = 0;
+  private xrBudgetVisibleFrames = 0;
+  private xrBudgetRecoveryStreak = 0;
+  private xrBudgetLastStepUpFrame = -XR_BUDGET_RECOVERY_COOLDOWN_FRAMES;
+  private xrBudgetLastStepUpTarget: XrBudgetFallbackFeature | 'confettiScale' | null = null;
+  private readonly xrBudgetLatchedDownFeatures = new Set<XrBudgetFallbackFeature>();
   private xrConfettiCapacityScale = 1.0;
+  private xrConfettiLatchedMaxScale = 1.0;
   private xrConfettiTriangleDisabled = false;
 
   private pixelFxModule: typeof import('./pixelFxEngine') | null = null;
@@ -553,57 +572,164 @@ export class ConcertOpticsDirector {
     return this.xrBudgetFallbackStep;
   }
 
+  private isFeatureAllowedInXr(feature: XrBudgetFallbackFeature): boolean {
+    if (feature === 'mirrorSparkleFan') return false;
+    return isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, feature)
+      && !this.xrBudgetLatchedDownFeatures.has(feature);
+  }
+
   public isGlareAllowedInCurrentMode(): boolean {
     const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
-    return !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'glare');
+    return !inXr || this.isFeatureAllowedInXr('glare');
   }
 
   public isCurtainBladesAllowedInCurrentMode(): boolean {
     const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
-    return !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'curtainBlades');
+    return !inXr || this.isFeatureAllowedInXr('curtainBlades');
   }
 
   public getXrConfettiCapacityScale(): number {
     return this.xrConfettiTriangleDisabled ? 0 : this.xrConfettiCapacityScale;
   }
 
+  public getXrBudgetRecoveryDiagnostics(): {
+    fallbackStep: number;
+    visibleFrames: number;
+    recoveryStreak: number;
+    lastStepUpFrame: number;
+    latchedDownFeatures: XrBudgetFallbackFeature[];
+    confettiCapacityScale: number;
+    confettiLatchedMaxScale: number;
+    confettiTriangleDisabled: boolean;
+  } {
+    return {
+      fallbackStep: this.xrBudgetFallbackStep,
+      visibleFrames: this.xrBudgetVisibleFrames,
+      recoveryStreak: this.xrBudgetRecoveryStreak,
+      lastStepUpFrame: this.xrBudgetLastStepUpFrame,
+      latchedDownFeatures: Array.from(this.xrBudgetLatchedDownFeatures),
+      confettiCapacityScale: this.xrConfettiCapacityScale,
+      confettiLatchedMaxScale: this.xrConfettiLatchedMaxScale,
+      confettiTriangleDisabled: this.xrConfettiTriangleDisabled,
+    };
+  }
+
+  private resetXrBudgetLadder(): void {
+    this.xrBudgetFallbackStep = 0;
+    this.xrBudgetOverloadStreak = 0;
+    this.xrBudgetSettleCooldown = 0;
+    this.xrBudgetVisibleFrames = 0;
+    this.xrBudgetRecoveryStreak = 0;
+    this.xrBudgetLastStepUpFrame = -XR_BUDGET_RECOVERY_COOLDOWN_FRAMES;
+    this.xrBudgetLastStepUpTarget = null;
+    this.xrBudgetLatchedDownFeatures.clear();
+    this.xrConfettiCapacityScale = 1.0;
+    this.xrConfettiLatchedMaxScale = 1.0;
+    this.xrConfettiTriangleDisabled = false;
+  }
+
+  private maybeLatchOscillatingStepUp(): void {
+    if (
+      this.xrBudgetLastStepUpTarget !== null &&
+      this.xrBudgetVisibleFrames - this.xrBudgetLastStepUpFrame <= XR_BUDGET_ANTI_OSCILLATION_WINDOW_FRAMES
+    ) {
+      if (this.xrBudgetLastStepUpTarget === 'confettiScale') {
+        const clampedMax = this.xrConfettiTriangleDisabled
+          ? 0
+          : this.xrConfettiCapacityScale;
+        this.xrConfettiLatchedMaxScale = Math.min(this.xrConfettiLatchedMaxScale, clampedMax);
+      } else {
+        this.xrBudgetLatchedDownFeatures.add(this.xrBudgetLastStepUpTarget);
+      }
+      this.xrBudgetLastStepUpTarget = null;
+    }
+  }
+
+  private tryStepUpXrBudget(calls: number, triangles: number, maxCalls: number, maxTriangles: number): boolean {
+    // 1. Restore confetti capacity one step at a time (0 -> 0.25 -> 0.5 -> 1.0) if below latched max.
+    if (
+      this.isFeatureAllowedInXr('confetti') &&
+      (this.xrConfettiTriangleDisabled || this.xrConfettiCapacityScale < this.xrConfettiLatchedMaxScale)
+    ) {
+      const nextScale = this.xrConfettiTriangleDisabled
+        ? 0.25
+        : Math.min(1.0, this.xrConfettiCapacityScale * 2);
+      if (nextScale <= this.xrConfettiLatchedMaxScale) {
+        const est = XR_FEATURE_RESTORE_ESTIMATES.confetti;
+        if (calls + est.calls <= maxCalls * 0.90 && triangles + est.triangles <= maxTriangles * 0.90) {
+          this.xrConfettiTriangleDisabled = false;
+          this.xrConfettiCapacityScale = nextScale;
+          this.xrBudgetLastStepUpFrame = this.xrBudgetVisibleFrames;
+          this.xrBudgetLastStepUpTarget = 'confettiScale';
+          this.xrBudgetRecoveryStreak = 0;
+          this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
+          return true;
+        }
+      }
+    }
+
+    // 2. Step up ONE feature in reverse withdrawal order, skipping prohibited XR sparkle fan and latched-down features.
+    if (this.xrBudgetFallbackStep <= 0) return false;
+    let candidateStep = this.xrBudgetFallbackStep;
+    while (candidateStep > 0) {
+      const feature = XR_BUDGET_FALLBACK_ORDER[candidateStep - 1];
+      if (feature === 'mirrorSparkleFan' || this.xrBudgetLatchedDownFeatures.has(feature)) {
+        candidateStep--;
+        continue;
+      }
+      const est = XR_FEATURE_RESTORE_ESTIMATES[feature];
+      if (calls + est.calls <= maxCalls * 0.90 && triangles + est.triangles <= maxTriangles * 0.90) {
+        this.xrBudgetFallbackStep = candidateStep - 1;
+        this.xrBudgetLastStepUpFrame = this.xrBudgetVisibleFrames;
+        this.xrBudgetLastStepUpTarget = feature;
+        this.xrBudgetRecoveryStreak = 0;
+        this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
   /**
    * Record measured per-frame XR draw/triangle counts with hysteresis (`XR_BUDGET_OVERLOAD_HYSTERESIS`
-   * consecutive over-budget frames) and a settling cooldown (`XR_BUDGET_SETTLE_FRAMES`) so single-frame
-   * spikes never cascade and newly shed optics have time to reflect in measured counts.
-   *
-   * Draw-call overload (`calls > maxCalls`) steps the fixed 6-step feature withdrawal ladder.
-   * Triangle-only pressure (`calls <= maxCalls && triangles > maxTriangles`) follows Sol's rule:
-   * halve confetti capacity (`1.0 -> 0.5 -> 0.25`, i.e., `800 -> 400 -> 200` XR ribbons) before
-   * disabling confetti under severe triangle excess (`> maxTriangles + 20_000`), without stepping
-   * the draw-call ladder or pre-killing inactive confetti.
+   * consecutive over-budget frames), settling cooldown (`XR_BUDGET_SETTLE_FRAMES`), and Wave C5
+   * hysteretic step-up (`600` visible frames `<= 80%`, `1,800`-frame cooldown, `300`-frame
+   * anti-oscillation session latch). Ignores hidden/blurred frames (`visible === false`).
    */
   public recordXrBudgetFrame(
     calls: number,
     triangles: number,
     maxCalls: number,
     maxTriangles: number,
+    visible = true,
   ): number {
+    if (!visible) return this.xrBudgetFallbackStep;
+    this.xrBudgetVisibleFrames++;
     if (this.xrBudgetSettleCooldown > 0) {
       this.xrBudgetSettleCooldown--;
       this.xrBudgetOverloadStreak = 0;
+      this.xrBudgetRecoveryStreak = 0;
       return this.xrBudgetFallbackStep;
     }
     const drawOver = calls > maxCalls;
     const triOver = triangles > maxTriangles;
     const confettiActive =
       (this.confettiEnabled || Boolean(this.timelineConfettiBurst?.active)) &&
-      isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'confetti') &&
+      this.isFeatureAllowedInXr('confetti') &&
       !this.xrConfettiTriangleDisabled;
 
     if (drawOver) {
+      this.xrBudgetRecoveryStreak = 0;
       this.xrBudgetOverloadStreak++;
       if (this.xrBudgetOverloadStreak >= XR_BUDGET_OVERLOAD_HYSTERESIS) {
         this.xrBudgetOverloadStreak = 0;
         this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
+        this.maybeLatchOscillatingStepUp();
         return this.escalateXrBudgetFallback();
       }
     } else if (triOver && confettiActive) {
+      this.xrBudgetRecoveryStreak = 0;
       this.xrBudgetOverloadStreak++;
       if (this.xrBudgetOverloadStreak >= XR_BUDGET_OVERLOAD_HYSTERESIS) {
         this.xrBudgetOverloadStreak = 0;
@@ -613,9 +739,27 @@ export class ConcertOpticsDirector {
         } else if (triangles > maxTriangles + 20_000) {
           this.xrConfettiTriangleDisabled = true;
         }
+        this.maybeLatchOscillatingStepUp();
       }
     } else {
       this.xrBudgetOverloadStreak = 0;
+      const underRecoveryCap =
+        calls <= maxCalls * XR_BUDGET_RECOVERY_THRESHOLD &&
+        triangles <= maxTriangles * XR_BUDGET_RECOVERY_THRESHOLD;
+      const canRecoverSomething =
+        this.xrBudgetFallbackStep > 0 ||
+        this.xrConfettiTriangleDisabled ||
+        this.xrConfettiCapacityScale < this.xrConfettiLatchedMaxScale;
+      if (underRecoveryCap && canRecoverSomething) {
+        this.xrBudgetRecoveryStreak++;
+        const cooldownElapsed =
+          this.xrBudgetVisibleFrames - this.xrBudgetLastStepUpFrame >= XR_BUDGET_RECOVERY_COOLDOWN_FRAMES;
+        if (this.xrBudgetRecoveryStreak >= XR_BUDGET_RECOVERY_FRAMES && cooldownElapsed) {
+          this.tryStepUpXrBudget(calls, triangles, maxCalls, maxTriangles);
+        }
+      } else {
+        this.xrBudgetRecoveryStreak = 0;
+      }
     }
     return this.xrBudgetFallbackStep;
   }
@@ -630,6 +774,7 @@ export class ConcertOpticsDirector {
     while (this.xrBudgetFallbackStep < XR_BUDGET_FALLBACK_ORDER.length) {
       const feature = XR_BUDGET_FALLBACK_ORDER[this.xrBudgetFallbackStep];
       this.xrBudgetFallbackStep++;
+      if (this.xrBudgetLatchedDownFeatures.has(feature)) continue;
       const featureWasActive =
         (feature === 'legacyBalladPhones' && this.balladPhonesEnabled && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid')) ||
         (feature === 'mirrorSparkleFan' && !inXr && this.mirrorBallEnabled && this.mirrorBallSparkleFan) ||
@@ -647,11 +792,7 @@ export class ConcertOpticsDirector {
    * probe BEFORE the first XR frame (including during a pending lease) and reset the fallback ladder.
    */
   public onWebXrEnter(): void {
-    this.xrBudgetFallbackStep = 0;
-    this.xrBudgetOverloadStreak = 0;
-    this.xrBudgetSettleCooldown = 0;
-    this.xrConfettiCapacityScale = 1.0;
-    this.xrConfettiTriangleDisabled = false;
+    this.resetXrBudgetLadder();
     this.reflectionSystem?.releaseStaticProbe();
   }
 
@@ -660,11 +801,7 @@ export class ConcertOpticsDirector {
    * reflection probe if mirror ball + static probe were active, without leaking geometries or textures.
    */
   public onWebXrExit(): void {
-    this.xrBudgetFallbackStep = 0;
-    this.xrBudgetOverloadStreak = 0;
-    this.xrBudgetSettleCooldown = 0;
-    this.xrConfettiCapacityScale = 1.0;
-    this.xrConfettiTriangleDisabled = false;
+    this.resetXrBudgetLadder();
     if (
       !this.mirrorBallEnabled ||
       this.host.isDisposed() ||
@@ -1444,11 +1581,7 @@ export class ConcertOpticsDirector {
 
   public onRigRebuilt(rig: RigConfig, roofY: number): void {
     // Switching venues/rigs starts fresh on the XR budget ladder so one heavy act never poisons later acts.
-    this.xrBudgetFallbackStep = 0;
-    this.xrBudgetOverloadStreak = 0;
-    this.xrBudgetSettleCooldown = 0;
-    this.xrConfettiCapacityScale = 1.0;
-    this.xrConfettiTriangleDisabled = false;
+    this.resetXrBudgetLadder();
     const mats = this.host.mats;
     if (this.opticalScenery) {
       this.opticalScenery.rebuild(rig, this.opticalSceneryPreset, mats.stageDeck);
@@ -1585,11 +1718,11 @@ export class ConcertOpticsDirector {
   public updateEnvironmentAndEmitters(input: EnvironmentEmittersFrameInput): void {
     this.lastFrameTimeSec = input.timeSec;
     const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
-    const legacyPhonesAllowedByBudget = !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'legacyBalladPhones');
-    const mirrorBallAllowed = !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'mirrorBall');
+    const legacyPhonesAllowedByBudget = !inXr || this.isFeatureAllowedInXr('legacyBalladPhones');
+    const mirrorBallAllowed = !inXr || this.isFeatureAllowedInXr('mirrorBall');
     // Keep mirror sparkle fan off in XR so XR mirror ball spends at most 1 draw/view and 1,472 tris/view.
     const sparkleFanAllowed = !inXr && isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'mirrorSparkleFan');
-    const confettiAllowed = !inXr || (isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'confetti') && !this.xrConfettiTriangleDisabled);
+    const confettiAllowed = !inXr || (this.isFeatureAllowedInXr('confetti') && !this.xrConfettiTriangleDisabled);
     if (this.heightHazeEnabled) {
       this.heightHazeUniforms.uHeightHazeTime.value = input.timeSec;
       this.heightHazeUniforms.uHeightHazeRho0.value = input.blackout ? 0.012 : (0.010 + input.effHaze * 0.024);

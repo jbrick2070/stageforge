@@ -113,4 +113,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)xrOpenBundle-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'concertMediaCache',
+    facadeSuffix: '/src/pwa/concertMediaCache.ts',
+    chunkPattern: /(?:^|\/)concertMediaCache-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

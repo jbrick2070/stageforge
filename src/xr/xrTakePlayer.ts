@@ -496,6 +496,25 @@ export class XrTakePlayer {
     this.seekMs(currentMs + deltaSeconds * 1000, nowMs);
   }
 
+  /** Jump to the previous cue marker in the take, or step back -15 s if no earlier cue marker exists. */
+  public prevMarkerOrStep(nowMs = this.now()): void {
+    if (this.disposed || !this.active) return;
+    const currentMs = this.transport.playhead(nowMs);
+    let prevCueAt: number | null = null;
+    for (let i = this.timeline.events.length - 1; i >= 0; i--) {
+      const ev = this.timeline.events[i];
+      if (ev.cueId !== undefined && ev.atMs < currentMs - 1500) {
+        prevCueAt = ev.atMs;
+        break;
+      }
+    }
+    if (prevCueAt !== null) {
+      this.seekMs(prevCueAt, nowMs);
+    } else {
+      this.seekMs(currentMs - 15_000, nowMs);
+    }
+  }
+
   /** Jump to the next cue marker in the take, or advance by +15 s if no later cue marker exists. */
   public nextMarkerOrStep(nowMs = this.now()): void {
     if (this.disposed || !this.active) return;

@@ -1,8 +1,23 @@
 export const PWA_CACHE_PREFIX = 'stageforge-pwa-';
+export const CONCERT_MEDIA_CACHE_NAME = 'stageforge-concert-media-v1';
 export const NETWORK_NAVIGATION_TIMEOUT_MS = 3000;
 export const XR_SHELL_PATH = 'xr-show.html';
 export const EDITOR_SHELL_PATH = 'index.html';
 export const XR_TRACK_PATH = 'demo/track.mp3';
+export const DETROIT_AUDIO_PATH_RE = /^demo\/detroit\/\d{2}-[a-z-]+\.mp3$/;
+
+export function isDetroitAudioAssetPath(assetPath: string): boolean {
+  return DETROIT_AUDIO_PATH_RE.test(assetPath);
+}
+
+export function matchesIfRange(cached: Response, ifRange: string | null): boolean {
+  if (!ifRange) return true;
+  const trimmed = ifRange.trim();
+  if (!trimmed || trimmed.startsWith('W/')) return false;
+  const etag = cached.headers.get('etag');
+  const lastModified = cached.headers.get('last-modified');
+  return (etag !== null && trimmed === etag) || (lastModified !== null && trimmed === lastModified);
+}
 
 export function isHtmlNavigation(request: Request): boolean {
   return request.mode === 'navigate' || /text\/html/i.test(request.headers.get('accept') ?? '');
@@ -68,4 +83,13 @@ export async function sliceAudioRange(response: Response, range: string): Promis
   headers.set('Content-Range', `bytes */${size}`);
   headers.set('Content-Length', '0');
   return new Response(null, { status: 416, headers });
+}
+
+/** Serve a full cached audio 200 or honor single-range + If-Range requests with 206 / 416. */
+export async function serveCachedAudioResponse(cached: Response, request: Request): Promise<Response> {
+  const range = request.headers.get('range');
+  if (!range) return cached;
+  const ifRange = request.headers.get('if-range');
+  if (!matchesIfRange(cached, ifRange)) return cached;
+  return sliceAudioRange(cached, range);
 }

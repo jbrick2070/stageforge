@@ -193,6 +193,9 @@ export function createSharedMaterials(options: SharedMaterialOptions = {}): Shar
   };
   for (const mat of Object.values(shared) as THREE.Material[]) {
     if (mat && mat.userData) mat.userData.sharedRigMaterial = true;
+    if (mat instanceof THREE.MeshStandardMaterial && !mat.transparent && mat.fog !== false) {
+      mat.dithering = true;
+    }
   }
   return shared;
 }
@@ -2155,6 +2158,15 @@ export function buildVenueArchitecture(
     crowdMesh = compatibilityBatch?.mesh ?? null;
     phonesMesh = crowdBatches.find(batch => batch.phonesMesh)?.phonesMesh ?? null;
   }
+
+  // Enable Three.js built-in dithering on FogExp2-affected opaque venue/stage materials to eliminate 8-bit banding.
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const mat = object.material;
+    if (mat instanceof THREE.MeshStandardMaterial && !mat.transparent && mat.fog !== false) {
+      mat.dithering = true;
+    }
+  });
 
   return {
     group, practicals, crowdMesh, phonesMesh, crowdBatches, placementBindings, resourceAdmission,

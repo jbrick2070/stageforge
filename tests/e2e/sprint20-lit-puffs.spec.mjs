@@ -593,6 +593,15 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
         gl_FragColor = vec4(baseCol + added, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        #ifdef TONE_MAPPING
+        {
+          float ignLuma = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
+          if (ignLuma > 0.0005) {
+            float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+            gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb + (ign - 0.5) / 255.0);
+          }
+        }
+        #endif
       }
     `;
     const compile = (type, src) => {

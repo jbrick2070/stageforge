@@ -1,5 +1,5 @@
 import { createLiveStore } from '../state/liveTelemetry.ts';
-import { PWA_CACHE_PREFIX } from './swLogic.ts';
+import { CONCERT_MEDIA_CACHE_NAME, PWA_CACHE_PREFIX } from './swLogic.ts';
 
 export type StageForgePwaStatus =
   'unsupported' | 'registering' | 'ready' | 'offline-cached' | 'updating' | 'disabled';
@@ -51,7 +51,11 @@ async function resetPwa(container: ServiceWorkerContainer, scope: string): Promi
   } finally {
     if ('caches' in window) {
       const names = await window.caches.keys();
-      await Promise.all(names.filter((name) => name.startsWith(PWA_CACHE_PREFIX)).map((name) => window.caches.delete(name)));
+      await Promise.all(
+        names
+          .filter((name) => name.startsWith(PWA_CACHE_PREFIX) || name === CONCERT_MEDIA_CACHE_NAME)
+          .map((name) => window.caches.delete(name)),
+      );
     }
   }
 }
