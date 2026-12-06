@@ -2,6 +2,7 @@ import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/sign
 import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
+import { createViewportNav3d, isNavFlightKey, type ViewportNavController } from './engine/viewportNav3d';
 import type { LuxOverlaySummary } from './engine/luxOverlayView';
 import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
 import type { DetailedHumanDisplay } from './engine/detailedHumans';
@@ -509,6 +510,7 @@ function syncDesktopViewerMode(active: boolean): Promise<boolean> {
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<StageEngine | null>(null);
+  const viewportNavRef = useRef<ViewportNavController | null>(null);
   const audioEngineRef = useRef<AudioEngine | null>(null);
 
   const [viewerMode, setViewerMode] = useState<boolean>(() => isViewerUrlSearch(window.location.search));
@@ -2996,6 +2998,8 @@ export const App: React.FC = () => {
       throw error;
     }
     engineRef.current = engine;
+    const viewportNav = createViewportNav3d(container, engine);
+    viewportNavRef.current = viewportNav;
     engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
     engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
@@ -3225,6 +3229,7 @@ export const App: React.FC = () => {
       setConcertArmLiftOverride: (lift: number | null) => engine.setConcertArmLiftOverride(lift),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
+      cameraPose: () => engine.getCameraPose(),
       redrawAndCapture: (options?: Parameters<StageEngine['redrawAndCapture']>[0]) => engine.redrawAndCapture(options),
       rebuildRig: () => engine.forceRebuildCurrentRig(),
       controlLoopHealth: () => engine.getControlLoopHealth(),
@@ -3261,6 +3266,8 @@ export const App: React.FC = () => {
       cancelReplayDemoLoad();
       if (probe) delete (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe;
       stopLiveWallRef.current();
+      viewportNav.dispose();
+      viewportNavRef.current = null;
       engine.dispose();
       audio.setOnDemoTrackEnded(null);
       audio.dispose();
@@ -3362,7 +3369,8 @@ export const App: React.FC = () => {
       }
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('select,[role=listbox],[role=combobox],#pro-tools-menu,#sound-settings')) return;
+      if (target?.closest('select,[role=listbox],[role=combobox],#pro-tools-menu,#sound-settings,#shows-picker-menu')) return;
+      if (viewportNavRef.current?.isNavigationButtonHeld() && isNavFlightKey(e.code)) return;
       if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'PageUp' || e.code === 'PageDown') &&
         target?.closest('input[type=range],[role=slider],[aria-label="Take markers"]')) return;
 
@@ -3674,7 +3682,7 @@ export const App: React.FC = () => {
     ) {
       return;
     }
-    if (concertActIndexRef.current === null && !preConcertStageSnapshotRef.current) {
+    if (concertActIndexRef.current === null) {
       preConcertStageSnapshotRef.current = {
         rig: structuredClone(rigRef.current),
         stage: nativeStage.current ? structuredClone(nativeStage.current) : undefined,
@@ -3820,6 +3828,9 @@ export const App: React.FC = () => {
     } finally {
       intent.prepared?.cleanup();
       if (demoPlayRef.current === intent) {
+        if (!committed && concertActIndexRef.current === null) {
+          preConcertStageSnapshotRef.current = null;
+        }
         if (isAutoAdvance && !committed) {
           concertAutoAdvancedRef.current = null;
           concertAutoAdvanceRetryAtRef.current = performance.now() + 3000;

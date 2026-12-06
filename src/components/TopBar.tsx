@@ -236,14 +236,23 @@ export const TopBar: React.FC<TopBarProps> = ({
     const closeOutside = (e: PointerEvent) => {
       if (e.target instanceof Node && !showsPanelRef.current?.contains(e.target)) setShowsOpen(false);
     };
+    const closeOnWindowEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        setShowsOpen(false);
+        showsButtonRef.current?.focus();
+      }
+    };
     const focusFrame = requestAnimationFrame(() => {
       const first = showsPanelRef.current?.querySelector<HTMLElement>('#shows-picker-menu button:not(:disabled), #shows-picker-menu a[href]');
       first?.focus();
     });
     window.addEventListener('pointerdown', closeOutside);
+    window.addEventListener('keydown', closeOnWindowEscape);
     return () => {
       cancelAnimationFrame(focusFrame);
       window.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('keydown', closeOnWindowEscape);
     };
   }, [showsOpen]);
 

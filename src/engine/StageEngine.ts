@@ -993,6 +993,8 @@ export class StageEngine {
   private stageTintScratch = new THREE.Color();
   private hoistWorldPosScratch = new THREE.Vector3();
   private cameraFwdScratch = new THREE.Vector3(0, -0.1, -0.995);
+  private navRightScratch = new THREE.Vector3(1, 0, 0);
+  private navMoveScratch = new THREE.Vector3();
   private particleLightingScratch: ParticleLightingUpdate = {
     beams: [],
     blackout: false,
@@ -1325,15 +1327,25 @@ export class StageEngine {
     this.scene.environment = this.environmentTarget.texture;
     this.scene.environmentIntensity = 0.55;
 
-    // Camera & OrbitControls
+    // Camera & OrbitControls (Planet Zoo / CAD-friendly 3D navigation: Middle/Left orbit, Right ground-plane pan, cursor zoom)
     this.camera = withExportRole(new THREE.PerspectiveCamera(CAMERA_FOV, width / height, 0.18, 220), 'preview');
     this.camera.position.copy(this.cameraTargetPos);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.maxPolarAngle = Math.PI * 0.495;
-    this.controls.minDistance = 4;
-    this.controls.maxDistance = 68;
+    this.controls.minDistance = 2;
+    this.controls.maxDistance = 95;
+    this.controls.screenSpacePanning = false;
+    this.controls.zoomToCursor = true;
+    this.controls.panSpeed = 1.15;
+    this.controls.rotateSpeed = 0.85;
+    this.controls.zoomSpeed = 1.1;
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN,
+    };
     this.controls.target.copy(this.cameraTargetLook);
     this.controls.addEventListener('start', () => this.beginManualOrbit());
 
@@ -4859,6 +4871,62 @@ export class StageEngine {
     this.orbitAuto = false;
   }
 
+  public isOrthoOrXrActive(): boolean {
+    return Boolean(this.orthoView || this.webXrLease || this.xrShowLighting || !this.controls.enabled);
+  }
+
+  public setOrbitDragModifiers(shiftLift: boolean) {
+    if (this.orthoView || this.webXrLease || this.xrShowLighting) return;
+    // Three.js OrbitControls swaps ROTATE<->PAN whenever event.shiftKey is held, so keeping
+    // MIDDLE=ROTATE and setting RIGHT=ROTATE while Shift is held routes both Shift+Middle and
+    // Shift+Right into vertical/screen-space PAN, while normal Middle=ORBIT and Right=floor PAN.
+    this.controls.mouseButtons.MIDDLE = THREE.MOUSE.ROTATE;
+    this.controls.mouseButtons.RIGHT = shiftLift ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+    this.controls.screenSpacePanning = shiftLift;
+  }
+
+  public flyCamera(forwardDelta: number, rightDelta: number, upDelta: number) {
+    if (this.isOrthoOrXrActive()) return;
+    if (!Number.isFinite(forwardDelta) || !Number.isFinite(rightDelta) || !Number.isFinite(upDelta)) return;
+    this.beginManualOrbit();
+    this.camera.getWorldDirection(this.cameraFwdScratch);
+    this.cameraFwdScratch.y = 0;
+    if (this.cameraFwdScratch.lengthSq() < 1e-6) this.cameraFwdScratch.set(0, 0, -1);
+    else this.cameraFwdScratch.normalize();
+    this.navRightScratch.set(-this.cameraFwdScratch.z, 0, this.cameraFwdScratch.x);
+    this.navMoveScratch
+      .copy(this.cameraFwdScratch)
+      .multiplyScalar(forwardDelta)
+      .addScaledVector(this.navRightScratch, rightDelta);
+    const minUp = Math.max(0.4 - this.camera.position.y, -this.controls.target.y);
+    const maxUp = Math.min(72 - this.camera.position.y, 65 - this.controls.target.y);
+    const clampedUp = minUp <= maxUp ? THREE.MathUtils.clamp(upDelta, minUp, maxUp) : 0;
+    this.navMoveScratch.y = clampedUp;
+    this.camera.position.add(this.navMoveScratch);
+    this.controls.target.add(this.navMoveScratch);
+    const targetDist = Math.hypot(this.controls.target.x, this.controls.target.z);
+    if (targetDist > 110) {
+      const pull = 110 / targetDist;
+      const dx = this.controls.target.x * (pull - 1);
+      const dz = this.controls.target.z * (pull - 1);
+      this.controls.target.x += dx;
+      this.controls.target.z += dz;
+      this.camera.position.x += dx;
+      this.camera.position.z += dz;
+    }
+    this.cameraTargetPos.copy(this.camera.position);
+    this.cameraTargetLook.copy(this.controls.target);
+    this.detailedHumans?.invalidate();
+    this.controls.update();
+  }
+
+  public getCameraPose(): { position: [number, number, number]; target: [number, number, number] } {
+    return {
+      position: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [this.controls.target.x, this.controls.target.y, this.controls.target.z],
+    };
+  }
+
   public orbitBy(horizontal: number, vertical: number) {
     if (this.orthoView) return;
     this.beginManualOrbit();
@@ -4926,13 +4994,13 @@ export class StageEngine {
             const frame = fitAuthoredFoh(subjects, this.ledWallMats, this.camera.aspect, eyeCeiling, rearLimit, CAMERA_FOV);
             this.cameraTargetPos.copy(frame.position);
             this.cameraTargetLook.copy(frame.target);
-            this.controls.maxDistance = Math.max(68, frame.distance * 1.2);
+            this.controls.maxDistance = Math.max(95, frame.distance * 1.2);
             this.camera.far = frame.far;
             this.camera.fov = frame.fov;
             this.camera.updateProjectionMatrix();
             return;
           }
-          this.controls.maxDistance = 68;
+          this.controls.maxDistance = 95;
           if (this.camera.far !== 220) {
             this.camera.far = 220;
             this.camera.updateProjectionMatrix();
@@ -7688,7 +7756,14 @@ export class StageEngine {
         this.detailedHumans.invalidate();
       }
     }
-    if (!this.webXrLease) this.controls.update();
+    if (!this.webXrLease) {
+      this.controls.update();
+      if (this.controls.target.y < 0) {
+        const lift = -this.controls.target.y;
+        this.controls.target.y = 0;
+        this.camera.position.y = Math.max(0.4, this.camera.position.y + lift);
+      }
+    }
   }
 
   private isViewportInStandby() {

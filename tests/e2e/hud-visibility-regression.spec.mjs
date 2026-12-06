@@ -366,3 +366,88 @@ test('Pitch Viewer exposes consistent Eye toggle & H shortcut on desktop and mob
 
   expect(errors).toEqual([]);
 });
+
+test('3D viewport supports standard Planet Zoo world navigation (middle-drag orbit, right-drag floor pan, Shift lift, and middle+WASD/E flight)', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = collectErrors(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/?probe&ui=focused');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.cameraPose), pollOptions).toBe('function');
+
+  // Set deterministic starting camera pose looking straight at the stage.
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 7, 26], [0, 4, 0]));
+  const canvas = page.locator('.stage-viewport canvas');
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // 1. Middle-mouse drag orbits camera horizontally around pivot without changing target.
+  const beforeOrbit = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(cx - 140, cy - 35, { steps: 8 });
+  await page.mouse.up({ button: 'middle' });
+  await expect.poll(async () => {
+    const after = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+    return Math.abs(after.position[0] - beforeOrbit.position[0]);
+  }, pollOptions).toBeGreaterThan(1.5);
+  const afterOrbit = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+  expect(Math.abs(afterOrbit.target[0] - beforeOrbit.target[0])).toBeLessThan(0.25);
+
+  // 2. Right-mouse drag pans horizontally across the venue floor (target X/Z shifts while target Y stays grounded).
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 7, 26], [0, 4, 0]));
+  const beforePan = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(cx + 150, cy + 80, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  await expect.poll(async () => {
+    const after = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+    return Math.hypot(after.target[0] - beforePan.target[0], after.target[2] - beforePan.target[2]);
+  }, pollOptions).toBeGreaterThan(1.0);
+  const afterPan = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+  expect(Math.abs(afterPan.target[1] - beforePan.target[1])).toBeLessThan(0.25);
+
+  // 2b. Shift + Right-mouse drag lifts camera & pivot vertically in screen space.
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 7, 26], [0, 4, 0]));
+  const beforeLift = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+  await page.keyboard.down('Shift');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(cx, cy + 120, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.up('Shift');
+  await expect.poll(async () => {
+    const after = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+    return Math.abs(after.target[1] - beforeLift.target[1]);
+  }, pollOptions).toBeGreaterThan(0.8);
+
+  // 3. Holding Middle mouse button + W & E flies camera forward & up smoothly without firing lighting hotkeys (e.g. S strobe).
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 7, 26], [0, 4, 0]));
+  const beforeFly = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: 'middle' });
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('KeyE');
+  await page.waitForTimeout(350);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.up('KeyE');
+  await page.keyboard.down('KeyS');
+  await page.waitForTimeout(150);
+  const bumpsWhileFlying = await page.locator('.bump-btn[aria-pressed="true"]').count();
+  await page.keyboard.up('KeyS');
+  await page.mouse.up({ button: 'middle' });
+  const afterFly = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+  expect(afterFly.position[2]).toBeLessThan(beforeFly.position[2] - 0.5);
+  expect(afterFly.position[1]).toBeGreaterThan(beforeFly.position[1] + 0.8);
+  expect(bumpsWhileFlying).toBe(0);
+
+  // Releasing the mouse button immediately restores normal lighting hotkeys (bare S triggers Strobe bump).
+  await page.keyboard.down('KeyS');
+  await expect(page.locator('.bump-btn[aria-pressed="true"]')).toHaveCount(1);
+  await page.keyboard.up('KeyS');
+  await expect(page.locator('.bump-btn[aria-pressed="true"]')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
