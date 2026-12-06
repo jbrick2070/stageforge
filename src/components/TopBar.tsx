@@ -12,14 +12,22 @@ import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './Disp
 import { DETROIT_CONCERT_ACTS, getConcertAct } from '../data/concertSetlist';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 
-// Popovers share the toolbar's bottom edge, even when its buttons wrap.
+// Popovers and floating stage banners share the toolbar's bottom edge, even when its buttons wrap.
 export function fitTransportPopovers(header: HTMLElement | null) {
   if (!header) return;
-  const measure = () => header.style.setProperty('--transport-height', `${header.offsetHeight}px`);
+  const workstation = header.closest<HTMLElement>('.stage-workstation');
+  const measure = () => {
+    const height = `${header.offsetHeight}px`;
+    header.style.setProperty('--transport-height', height);
+    workstation?.style.setProperty('--transport-height', height);
+  };
   measure();
   const observer = new ResizeObserver(measure);
   observer.observe(header, { box: 'border-box' });
-  return () => observer.disconnect();
+  return () => {
+    observer.disconnect();
+    workstation?.style.removeProperty('--transport-height');
+  };
 }
 
 export interface TempoControlProps {
@@ -228,23 +236,14 @@ export const TopBar: React.FC<TopBarProps> = ({
     const closeOutside = (e: PointerEvent) => {
       if (e.target instanceof Node && !showsPanelRef.current?.contains(e.target)) setShowsOpen(false);
     };
-    const closeOnEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.preventDefault();
-        setShowsOpen(false);
-        showsButtonRef.current?.focus();
-      }
-    };
     const focusFrame = requestAnimationFrame(() => {
       const first = showsPanelRef.current?.querySelector<HTMLElement>('#shows-picker-menu button:not(:disabled), #shows-picker-menu a[href]');
       first?.focus();
     });
     window.addEventListener('pointerdown', closeOutside);
-    window.addEventListener('keydown', closeOnEscape);
     return () => {
       cancelAnimationFrame(focusFrame);
       window.removeEventListener('pointerdown', closeOutside);
-      window.removeEventListener('keydown', closeOnEscape);
     };
   }, [showsOpen]);
 
@@ -269,10 +268,40 @@ export const TopBar: React.FC<TopBarProps> = ({
   );
 
   const xrHref = `${import.meta.env.BASE_URL}xr-show.html`;
+  const closeShowsMenu = (restoreFocus = true) => {
+    setShowsOpen(false);
+    if (restoreFocus) showsButtonRef.current?.focus();
+  };
   const showsPicker = (
     <div
       ref={showsPanelRef}
       className={`shows-picker-wrap${cinemaMode ? ' is-cinema' : ''}`}
+      onKeyDown={(e) => {
+        if (!showsOpen) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeShowsMenu(true);
+          return;
+        }
+        if (e.key === 'Tab') {
+          const dialog = showsPanelRef.current?.querySelector<HTMLElement>('#shows-picker-menu');
+          if (!dialog) return;
+          const focusables = Array.from(
+            dialog.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled)'),
+          );
+          if (focusables.length === 0) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }}
       onBlur={(e) => {
         if (!showsOpen) return;
         const next = e.relatedTarget as Node | null;
@@ -305,7 +334,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <section
           id="shows-picker-menu"
           role="dialog"
-          aria-label="Shows and demos"
+          aria-label="Shows and recorded demos"
           data-testid="shows-picker-menu"
           className={`audio-popover shows-picker-popover${cinemaMode ? ' is-cinema' : ''}`}
         >
@@ -330,7 +359,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   data-testid="shows-start-detroit"
                   disabled={concert.loading}
                   onClick={() => {
-                    setShowsOpen(false);
+                    closeShowsMenu(true);
                     concert.onStartAct(concert.activeActIndex ?? 0);
                   }}
                 >
@@ -344,7 +373,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     data-testid="shows-exit-detroit"
                     disabled={concert.loading}
                     onClick={() => {
-                      setShowsOpen(false);
+                      closeShowsMenu(true);
                       concert.onExitConcert?.();
                     }}
                   >
@@ -362,7 +391,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     disabled={concert.loading}
                     title={`Act ${act.actNumber}: ${act.title} (${act.venueLabel})`}
                     onClick={() => {
-                      setShowsOpen(false);
+                      closeShowsMenu(true);
                       concert.onStartAct(idx);
                     }}
                   >
@@ -400,7 +429,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   disabled={demoTrackLoading}
                   title={availableDemoTrackTitle}
                   onClick={() => {
-                    setShowsOpen(false);
+                    closeShowsMenu(true);
                     onStartDemoTrack();
                   }}
                 >
@@ -413,7 +442,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 className="transport-btn"
                 data-testid="shows-start-synth-demo"
                 onClick={() => {
-                  setShowsOpen(false);
+                  closeShowsMenu(true);
                   onStartDemo();
                 }}
               >

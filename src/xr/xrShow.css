@@ -414,4 +414,7 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   .xr-landing { padding-block: 16px; }
   .xr-panel h1 { font-size: clamp(3rem, 12vh, 5rem); }
   .xr-controls button { min-height: 28px; }
+  .xr-cinema { padding-top: max(8px, env(safe-area-inset-top)); }
+  .xr-hud-eye { min-width: 36px; min-height: 36px; padding: 5px 9px; }
+  .xr-hud-eye-label { display: none; }
 }

@@ -171,6 +171,14 @@ export function xrShowKeyboardAction(key: string): XrShowActionId | null {
   }
 }
 
+export function shouldHandleXrShowKey(
+  event: { key: string; repeat?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean },
+  mode: string,
+): XrShowActionId | null {
+  if (mode !== 'cinema' || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return null;
+  return xrShowKeyboardAction(event.key);
+}
+
 interface XrShowGamepadState {
   buttonsDown: number;
 }

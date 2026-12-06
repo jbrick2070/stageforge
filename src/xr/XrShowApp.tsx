@@ -47,7 +47,7 @@ import {
   clampCinemaPitch,
   createXrShowGamepadState,
   pollXrShowGamepads,
-  xrShowKeyboardAction,
+  shouldHandleXrShowKey,
   XR_SHOW_CONTROL_ROWS,
   XR_SHOW_INTERMISSION_FADE_MS,
   XR_SHOW_INTERMISSION_HOLD_MS,
@@ -1015,10 +1015,9 @@ export function XrShowApp() {
     };
 
     function onKey(event: KeyboardEvent) {
-      if (mode !== 'cinema' || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === ' ' && event.target instanceof HTMLButtonElement &&
           event.target.matches(':focus-visible')) return;
-      const id = xrShowKeyboardAction(event.key);
+      const id = shouldHandleXrShowKey(event, mode);
       if (!id) return;
       event.preventDefault();
       activate.current(id);
@@ -1438,7 +1437,6 @@ export function XrShowApp() {
               data-hud-state={view.hudOpen ? 'visible' : 'hidden'}
               data-testid={tidFor(view.hudOpen ? 'xr-hud-eye' : 'xr-show-tab')}
               aria-label={view.hudOpen ? 'Hide HUD' : XR_SHOW_SHOW_HUD_CONTROL.label}
-              aria-pressed={!view.hudOpen}
               title={view.hudOpen ? 'Hide HUD (H)' : 'Show HUD (H)'}
               onClick={(event) => {
                 if (event.detail > 0) event.currentTarget.blur();

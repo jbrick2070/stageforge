@@ -42,6 +42,7 @@ const { XrShowAudio, XR_ORIENTATION_FADE_S } = await loader.ssrLoadModule('/src/
 const {
   XR_SHOW_CONCERT_CONTROL_ROW,
   XR_SHOW_CONTROL_ROWS,
+  shouldHandleXrShowKey,
   xrShowKeyboardAction,
 } = await loader.ssrLoadModule('/src/xr/xrShowInput.ts');
 
@@ -256,6 +257,15 @@ test('concert keyboard bindings and XR HUD rows preserve Signal Tower defaults',
   assert.equal(xrShowKeyboardAction('n'), 'next-section');
   assert.equal(xrShowKeyboardAction('h'), 'hud:toggle');
   assert.equal(xrShowKeyboardAction('H'), 'hud:toggle');
+  // Keyboard guards: H toggles HUD only in cinema mode without modifier or repeat keys.
+  assert.equal(shouldHandleXrShowKey({ key: 'h' }, 'cinema'), 'hud:toggle');
+  assert.equal(shouldHandleXrShowKey({ key: 'H' }, 'cinema'), 'hud:toggle');
+  assert.equal(shouldHandleXrShowKey({ key: 'h', repeat: true }, 'cinema'), null);
+  assert.equal(shouldHandleXrShowKey({ key: 'h', ctrlKey: true }, 'cinema'), null);
+  assert.equal(shouldHandleXrShowKey({ key: 'h', altKey: true }, 'cinema'), null);
+  assert.equal(shouldHandleXrShowKey({ key: 'h', metaKey: true }, 'cinema'), null);
+  assert.equal(shouldHandleXrShowKey({ key: 'h' }, 'landing'), null);
+  assert.equal(shouldHandleXrShowKey({ key: 'h' }, 'xr'), null);
   // Signal Tower default HUD rows must remain unchanged.
   assert.equal(XR_SHOW_CONTROL_ROWS.length, 6);
   assert.deepEqual(XR_SHOW_CONTROL_ROWS[5].map((c) => c.id), ['hide-hud', 'exit']);

@@ -1183,7 +1183,8 @@ export const App: React.FC = () => {
   const concertPrefetchActIdRef = useRef<string | null>(null);
   const concertPrefetchFailedAtRef = useRef(new Map<string, number>());
   const concertFileCacheRef = useRef(new Map<string, { map: DemoTrackMap; file: File }>());
-  const startConcertActRef = useRef<(actIndex: number, isAutoAdvance?: boolean, skipConfirm?: boolean) => Promise<void>>(async () => {});
+  const startConcertActRef = useRef<(actIndex: number, isAutoAdvance?: boolean, skipConfirm?: boolean, fromUrlBoot?: boolean) => Promise<void>>(async () => {});
+  const preConcertStageSnapshotRef = useRef<{ rig: RigConfig; stage: NativeStage | undefined } | null>(null);
   const prefetchConcertActRef = useRef<(actIndex: number) => void>(() => {});
   const applyConcertStageRef = useRef<(bundle: ReturnType<typeof resolveConcertActStage>) => void>(() => {});
   const triggerConcertAutoAdvanceRef = useRef<(actIdx?: number | null) => void>(() => {});
@@ -1195,6 +1196,7 @@ export const App: React.FC = () => {
     concertAutoAdvancedRef.current = null;
     concertAutoAdvanceRetryAtRef.current = 0;
     concertActIndexRef.current = null;
+    preConcertStageSnapshotRef.current = null;
     setConcertActIndex(null);
     setDetroitRuntimeOverlay(null);
     void engineRef.current?.setDetroitActOpticalScenery(null, { skipCrowdRebuild });
@@ -3277,7 +3279,7 @@ export const App: React.FC = () => {
     if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
     const urlConcert = parseConcertUrlParams(window.location.search);
     if (urlConcert.showId !== DETROIT_CONCERT_ID) return;
-    void startConcertActRef.current(urlConcert.actIndex, false, true);
+    void startConcertActRef.current(urlConcert.actIndex, false, true, true);
   }, []);
 
   useEffect(() => {
@@ -3440,9 +3442,18 @@ export const App: React.FC = () => {
     engine?.setCameraPreset(cam);
   };
 
-  const restoreSignalTowerFromConcert = () => {
+  const restoreStageFromConcert = (preferSignalTower: boolean) => {
     if (concertActIndexRef.current === null) return;
+    const saved = preConcertStageSnapshotRef.current;
+    preConcertStageSnapshotRef.current = null;
     clearConcertSession(true);
+    if (!preferSignalTower && saved) {
+      applyConcertStageRef.current({
+        rig: structuredClone(saved.rig),
+        stage: saved.stage ? structuredClone(saved.stage) : undefined,
+      });
+      return;
+    }
     const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
     const nextStage = structuredClone(SIGNAL_TOWER_STAGE);
     applyConcertStageRef.current({ rig: nextRig, stage: nextStage });
@@ -3454,25 +3465,32 @@ export const App: React.FC = () => {
       showToast('Stop the active take or close Stage Designer before exiting Detroit Concert.');
       return;
     }
-    cancelDemoLoads();
+    cancelDemoTrackLoad(true);
+    cancelReplayDemoLoad();
     audioEngineRef.current?.stopAll();
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
     setBeatGridStatus({ state: 'idle' });
     expectedMusic.current = NO_MUSIC;
     setFollow(null);
-    restoreSignalTowerFromConcert();
+    const hadCustomPreConcert = Boolean(preConcertStageSnapshotRef.current);
+    restoreStageFromConcert(false);
     live.audio.set(EMPTY_AUDIO);
     setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
-    showToast('Returned to Signal Tower stage.');
+    showToast(hadCustomPreConcert ? 'Exited Detroit Concert and restored prior stage.' : 'Returned to Signal Tower stage.');
   };
 
   const startDemo = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
-    cancelDemoLoads();
-    restoreSignalTowerFromConcert();
+    if (concertActIndexRef.current !== null && (timelineRef.current.mode !== 'idle' || designerOpenRef.current)) {
+      showToast('Stop the active take or close Stage Designer before leaving Detroit Concert.');
+      return;
+    }
+    cancelDemoTrackLoad(true);
+    cancelReplayDemoLoad();
+    restoreStageFromConcert(true);
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
     setBeatGridStatus({ state: 'idle' });
@@ -3504,7 +3522,11 @@ export const App: React.FC = () => {
   const startDemoTrack = async (primary: boolean, requireSafeDemo = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit || demoPlayRef.current) return;
-    restoreSignalTowerFromConcert();
+    if (concertActIndexRef.current !== null && (timelineRef.current.mode !== 'idle' || designerOpenRef.current)) {
+      showToast('Stop the active take or close Stage Designer before leaving Detroit Concert.');
+      return;
+    }
+    restoreStageFromConcert(true);
     const epoch = sessionEpochRef.current;
     const abort = new AbortController();
     const intent: DemoPlayIntent = { abort };
@@ -3635,7 +3657,7 @@ export const App: React.FC = () => {
   };
   prefetchConcertActRef.current = prefetchConcertAct;
 
-  const startConcertAct = async (targetIndex: number, isAutoAdvance = false, skipConfirm = false) => {
+  const startConcertAct = async (targetIndex: number, isAutoAdvance = false, skipConfirm = false, fromUrlBoot = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit) return;
     if (timelineRef.current.mode !== 'idle' || designerOpenRef.current) {
@@ -3651,6 +3673,12 @@ export const App: React.FC = () => {
       && !window.confirm('Starting Detroit Concert will switch the stage across each Act venue (your saved design stays safe). Continue?')
     ) {
       return;
+    }
+    if (concertActIndexRef.current === null && !preConcertStageSnapshotRef.current) {
+      preConcertStageSnapshotRef.current = {
+        rig: structuredClone(rigRef.current),
+        stage: nativeStage.current ? structuredClone(nativeStage.current) : undefined,
+      };
     }
     const clamped = clampConcertActIndex(targetIndex);
     const act = getConcertAct(clamped);
@@ -3673,7 +3701,8 @@ export const App: React.FC = () => {
     try {
       // Reuse the already gesture-unlocked media element on automatic Act 1->7 transitions so
       // browsers (Safari/iOS/mobile/desktop) never autoplay-block the next act.
-      if (!isAutoAdvance) {
+      // Skip preparePlaybackGesture() during gesture-less URL boot so audio degrades cleanly to autoplay-blocked.
+      if (!isAutoAdvance && !fromUrlBoot) {
         intent.prepared = ae.preparePlaybackGesture();
       }
       ae.cancelPendingSource();
@@ -3749,6 +3778,17 @@ export const App: React.FC = () => {
       concertActIndexRef.current = clamped;
       setConcertActIndex(clamped);
       committed = true;
+      if (fromUrlBoot) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('concert') || params.has('show') || params.has('act')) {
+          params.delete('concert');
+          params.delete('show');
+          params.delete('act');
+          const qs = params.toString();
+          const cleanUrl = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
+          try { window.history.replaceState(null, '', cleanUrl); } catch { /* ignore */ }
+        }
+      }
       setActiveCueId(null);
       setShowState(opening);
       live.audio.set({
@@ -7429,7 +7469,7 @@ export const App: React.FC = () => {
             aria-label="Detroit 7-Act Concert playback"
             style={{
               position: 'fixed',
-              top: '64px',
+              top: 'calc(var(--transport-height, 64px) + 8px)',
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: 35,
