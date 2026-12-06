@@ -798,8 +798,8 @@ export function XrShowApp() {
         activeRig = SIGNAL_TOWER;
         activeStage = SIGNAL_TOWER_STAGE;
         engine.setXrCustomAmbience(undefined);
+        void engine.setDetroitActOpticalScenery(null, { skipCrowdRebuild: true });
         engine.rebuildRig(SIGNAL_TOWER, SIGNAL_TOWER_STAGE);
-        void engine.setDetroitActOpticalScenery(null);
         engine.previewRig();
         spatialGraph?.configureVenue(SIGNAL_TOWER, { isXr: false, authoredHangs: SIGNAL_TOWER_STAGE?.layout?.hangs });
         const { foh, obstacles } = engine.getWebXrViewpointContext();

@@ -1184,7 +1184,7 @@ export const App: React.FC = () => {
   const prefetchConcertActRef = useRef<(actIndex: number) => void>(() => {});
   const applyConcertStageRef = useRef<(bundle: ReturnType<typeof resolveConcertActStage>) => void>(() => {});
   const triggerConcertAutoAdvanceRef = useRef<(actIdx?: number | null) => void>(() => {});
-  const clearConcertSession = useCallback(() => {
+  const clearConcertSession = useCallback((skipCrowdRebuild = false) => {
     concertPrefetchAbortRef.current?.abort();
     concertPrefetchAbortRef.current = null;
     concertPrefetchActIdRef.current = null;
@@ -1194,7 +1194,7 @@ export const App: React.FC = () => {
     concertActIndexRef.current = null;
     setConcertActIndex(null);
     setDetroitRuntimeOverlay(null);
-    void engineRef.current?.setDetroitActOpticalScenery(null);
+    void engineRef.current?.setDetroitActOpticalScenery(null, { skipCrowdRebuild });
   }, [setDetroitRuntimeOverlay]);
   const cancelDemoTrackLoad = useCallback((includeConcert = false) => {
     const intent = demoPlayRef.current;
@@ -3665,9 +3665,19 @@ export const App: React.FC = () => {
         return;
       }
 
+      // Preload single-batch concert crowd before rebuilding so Detroit Act 1 builds once (not twice).
+      await engineRef.current?.prepareDetroitConcertCrowd();
+      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation)) {
+        if (concertActIndexRef.current === null) {
+          engineRef.current?.releaseDetroitOpticsOverride(false, { skipCrowdRebuild: true });
+        }
+        ae.stopSourceGeneration(loadResult.generation);
+        return;
+      }
+
       const bundle = resolveConcertActStage(act);
       applyConcertStageRef.current(bundle);
-      void engineRef.current?.setDetroitActOpticalScenery(act.id).then((applied) => {
+      void engineRef.current?.setDetroitActOpticalScenery(act.id, { skipCrowdRebuild: true }).then((applied) => {
         if (applied && concertActIndexRef.current === clamped) {
           setDetroitRuntimeOverlay(applied);
         }
@@ -7956,7 +7966,7 @@ export const App: React.FC = () => {
                   interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
                 }
                 if (replacing) {
-                  if (concertActIndexRef.current !== null) clearConcertSession();
+                  if (concertActIndexRef.current !== null) clearConcertSession(true);
                   updatePresetCues(current, next);
                   const stock = isPristinePreset(next);
                   const showcase = stock && isSignalTower(next);

@@ -1,4 +1,14 @@
 import type { RigConfig } from '../types/show';
+import {
+  EDITOR_VR_MAX_OWNED_TEXTURES,
+  EDITOR_VR_MAX_STEREO_CALLS,
+  EDITOR_VR_MAX_STEREO_TRIS,
+  EDITOR_VR_MAX_TEXTURES,
+  XR_SHOW_MAX_CALLS_PER_VIEW,
+  XR_SHOW_MAX_STEREO_CALLS,
+  XR_SHOW_MAX_STEREO_TRIS,
+  XR_SHOW_MAX_TRIS_PER_VIEW,
+} from './concertOptics';
 import { scenicPreset } from './stageProps';
 
 export interface TouringRigGroupAdmission {
@@ -59,16 +69,16 @@ export interface TouringRigAdmissionLedger {
     readonly extraCurtainBladeDrawsPerViewHigh: 1;
     readonly extraCurtainBladeDrawsPerViewLow: 0;
     readonly editorVrHardCeilings: {
-      readonly maxStereoCalls: 270;
-      readonly maxStereoTriangles: 760_000;
-      readonly maxTextures: 26;
-      readonly maxOwnedTextures: 1;
+      readonly maxStereoCalls: typeof EDITOR_VR_MAX_STEREO_CALLS;
+      readonly maxStereoTriangles: typeof EDITOR_VR_MAX_STEREO_TRIS;
+      readonly maxTextures: typeof EDITOR_VR_MAX_TEXTURES;
+      readonly maxOwnedTextures: typeof EDITOR_VR_MAX_OWNED_TEXTURES;
     };
     readonly xrShowHardCeilings: {
-      readonly maxStereoCalls: 320;
-      readonly maxPerViewCalls: 165;
-      readonly maxStereoTriangles: 820_000;
-      readonly maxPerViewTriangles: 420_000;
+      readonly maxStereoCalls: typeof XR_SHOW_MAX_STEREO_CALLS;
+      readonly maxPerViewCalls: typeof XR_SHOW_MAX_CALLS_PER_VIEW;
+      readonly maxStereoTriangles: typeof XR_SHOW_MAX_STEREO_TRIS;
+      readonly maxPerViewTriangles: typeof XR_SHOW_MAX_TRIS_PER_VIEW;
     };
   };
   readonly groups: readonly TouringRigGroupAdmission[];
@@ -475,16 +485,16 @@ function buildTouringRigAdmissionLedger(templateId: string, rig: RigConfig): Tou
       extraCurtainBladeDrawsPerViewHigh: 1 as const,
       extraCurtainBladeDrawsPerViewLow: 0 as const,
       editorVrHardCeilings: Object.freeze({
-        maxStereoCalls: 270 as const,
-        maxStereoTriangles: 760_000 as const,
-        maxTextures: 26 as const,
-        maxOwnedTextures: 1 as const,
+        maxStereoCalls: EDITOR_VR_MAX_STEREO_CALLS,
+        maxStereoTriangles: EDITOR_VR_MAX_STEREO_TRIS,
+        maxTextures: EDITOR_VR_MAX_TEXTURES,
+        maxOwnedTextures: EDITOR_VR_MAX_OWNED_TEXTURES,
       }),
       xrShowHardCeilings: Object.freeze({
-        maxStereoCalls: 320 as const,
-        maxPerViewCalls: 165 as const,
-        maxStereoTriangles: 820_000 as const,
-        maxPerViewTriangles: 420_000 as const,
+        maxStereoCalls: XR_SHOW_MAX_STEREO_CALLS,
+        maxPerViewCalls: XR_SHOW_MAX_CALLS_PER_VIEW,
+        maxStereoTriangles: XR_SHOW_MAX_STEREO_TRIS,
+        maxPerViewTriangles: XR_SHOW_MAX_TRIS_PER_VIEW,
       }),
     }),
     groups: Object.freeze(groups),

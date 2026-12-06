@@ -295,10 +295,12 @@ function nativeWallsStage(walls: NativeStage['walls']): NativeStage {
 }
 
 /**
- * Tag cloned Detroit concert fixture groups with verified touring catalog IDs so all 7 acts
- * showcase real beam profiles (Sharpy needles, MegaPointe hybrids, Aura XIP rings, Spiider hex,
- * JDC1 plates) and per-cell pixel FX at 0 extra draws and 0 DMX channel drift, without ever
- * mutating stock `RIG_TEMPLATES`.
+ * Visual-profile-only tagging for cloned Detroit concert fixture groups: assigns verified
+ * touring `catalogId`s so all 7 acts showcase real beam profiles (Sharpy needles, MegaPointe
+ * hybrids, Aura XIP rings, Spiider hex, JDC1 plates) and per-cell pixel FX at 0 extra draws,
+ * while intentionally preserving each stock venue's canonical `modelName` and U1-U2 DMX patch
+ * widths (omitting `dmxMode`/`dmxChannels` avoids catalog channel drift and keeps large
+ * festival/arena acts strictly inside 2 DMX universes with 0 overlaps). Never mutates `RIG_TEMPLATES`.
  */
 function tagDetroitRigProfiles(
   rig: RigConfig,

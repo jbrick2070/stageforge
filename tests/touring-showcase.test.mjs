@@ -94,6 +94,12 @@ describe('B5 Commit 1: Catalog-authored Arena Touring Rig & full admission ledge
     assert.equal(ledger.budgetAdmission.extraBeamDrawsPerView, 0);
     assert.equal(ledger.budgetAdmission.extraCurtainBladeDrawsPerViewHigh, 1);
     assert.equal(ledger.budgetAdmission.extraCurtainBladeDrawsPerViewLow, 0);
+    assert.equal(ledger.budgetAdmission.editorVrHardCeilings.maxStereoCalls, opticsMod.EDITOR_VR_MAX_STEREO_CALLS);
+    assert.equal(ledger.budgetAdmission.editorVrHardCeilings.maxStereoTriangles, opticsMod.EDITOR_VR_MAX_STEREO_TRIS);
+    assert.equal(ledger.budgetAdmission.xrShowHardCeilings.maxPerViewCalls, opticsMod.XR_SHOW_MAX_CALLS_PER_VIEW);
+    assert.equal(ledger.budgetAdmission.xrShowHardCeilings.maxStereoCalls, opticsMod.XR_SHOW_MAX_STEREO_CALLS);
+    assert.equal(ledger.budgetAdmission.xrShowHardCeilings.maxPerViewTriangles, opticsMod.XR_SHOW_MAX_TRIS_PER_VIEW);
+    assert.equal(ledger.budgetAdmission.xrShowHardCeilings.maxStereoTriangles, opticsMod.XR_SHOW_MAX_STEREO_TRIS);
 
     // Cross-check DMX footprint directly against buildDmxPatch.
     const patch = dmxPatchMod.buildDmxPatch(touring);
@@ -231,6 +237,18 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
       const patch = dmxPatchMod.buildDmxPatch(bundle.rig);
       const bad = patch.units.filter((u) => u.conflict || u.overflow);
       assert.equal(bad.length, 0, `${act.id} must have 0 DMX conflicts/overflows`);
+
+      // Visual-profile-only tagging preserves exact stock DMX widths/addresses & zero catalog channel drift.
+      const stockPatch = dmxPatchMod.buildDmxPatch(presetsMod.RIG_TEMPLATES[act.rigKey]);
+      assert.equal(patch.units.length, stockPatch.units.length, `${act.id} patch unit count matches stock`);
+      for (let i = 0; i < patch.units.length; i++) {
+        assert.equal(patch.units[i].universe, stockPatch.units[i].universe, `${act.id} unit ${i} universe unchanged`);
+        assert.equal(patch.units[i].start, stockPatch.units[i].start, `${act.id} unit ${i} start unchanged`);
+        assert.equal(patch.units[i].width, stockPatch.units[i].width, `${act.id} unit ${i} width unchanged`);
+      }
+      for (const grp of groups) {
+        assert.equal(equipmentCatalogMod.checkCatalogChannelDrift(grp), undefined, `${act.id} group ${grp.id} has 0 catalog channel drift`);
+      }
     }
 
     // Stock RIG_TEMPLATES (except signal_tower v7) remain strictly unmutated.
@@ -393,5 +411,44 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
 
     director.dispose();
     for (const m of Object.values(mats)) m.dispose();
+  });
+
+  it('invalidates an in-flight concert crowd preload when exiting Detroit before preload settles (no stale crowd flip or rebuild)', async () => {
+    const stageEngineMod = await vite.ssrLoadModule('/src/engine/StageEngine.ts');
+    let resolvePreload;
+    let rebuildCount = 0;
+    const fakeEngine = {
+      disposed: false,
+      crowdPresentation: 'library',
+      preDetroitCrowdPresentation: null,
+      crowdPresentationGen: 0,
+      lastRebuildSource: { name: 'mock' },
+      lastRebuildStage: undefined,
+      lastRebuildCrowd: undefined,
+      opticsDirector: {
+        getConcertCrowdModuleSync: () => null,
+        preloadConcertCrowd: () => new Promise((resolve) => { resolvePreload = resolve; }),
+        setDetroitActOpticalScenery: () => Promise.resolve(null),
+        releaseDetroitOpticsOverride: () => {},
+      },
+      preloadBeamProfileResolver: () => Promise.resolve(),
+      rebuildRig: () => { rebuildCount++; },
+      setCrowdPresentation: stageEngineMod.StageEngine.prototype.setCrowdPresentation,
+      setDetroitActOpticalScenery: stageEngineMod.StageEngine.prototype.setDetroitActOpticalScenery,
+      releaseDetroitOpticsOverride: stageEngineMod.StageEngine.prototype.releaseDetroitOpticsOverride,
+    };
+
+    // Enter Detroit -> kicks off async preloadConcertCrowd() while crowdPresentation is still 'library'.
+    const pendingConcert = fakeEngine.setCrowdPresentation('concert');
+    assert.equal(fakeEngine.crowdPresentation, 'library');
+
+    // Exit Detroit BEFORE preload resolves -> must bump crowdPresentationGen even on early return!
+    await fakeEngine.setCrowdPresentation('library', { skipRebuild: true });
+
+    // Now resolve the stale preload -> MUST NOT flip crowdPresentation to 'concert' or rebuild!
+    resolvePreload({ fake: true });
+    await pendingConcert;
+    assert.equal(fakeEngine.crowdPresentation, 'library', 'stale preload must not overwrite restored library presentation');
+    assert.equal(rebuildCount, 0, 'stale preload must not trigger a post-exit rig rebuild');
   });
 });

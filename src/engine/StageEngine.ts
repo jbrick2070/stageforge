@@ -1,3 +1,9 @@
+import {
+  EDITOR_VR_MAX_STEREO_CALLS,
+  EDITOR_VR_MAX_STEREO_TRIS,
+  XR_SHOW_MAX_CALLS_PER_VIEW,
+  XR_SHOW_MAX_TRIS_PER_VIEW,
+} from '../data/concertOptics';
 import { EMPTY_LAYER_VIEW, organizationView, trussOrganizationKey, type LayerView } from '../data/stageOrganization';
 import { linkedLayoutIds, linkedSelectionKey, linkedSelectionObjects, resolveLinkedSelection, type LinkedSelectionTarget } from '../data/linkedSelection';
 import { exportRoleOf, requiresExportRole, withExportRole } from './exportRole';
@@ -1889,26 +1895,40 @@ export class StageEngine {
    * exponential height haze, ballad phones (Acts 1/6/7), and mirror ball + static probe (Acts 1/3).
    * Passing `null`/`undefined` cleanly resets all session optics back to baseline (zero schema change).
    */
-  public setDetroitActOpticalScenery(actId: string | null | undefined) {
+  /**
+   * Preload and switch crowd presentation to `'concert'` BEFORE calling `rebuildRig` for a Detroit
+   * act so entry builds the venue once instead of rebuilding twice after async module load.
+   */
+  public async prepareDetroitConcertCrowd(): Promise<void> {
+    if (this.preDetroitCrowdPresentation === null) {
+      this.preDetroitCrowdPresentation = this.crowdPresentation;
+    }
+    await this.setCrowdPresentation('concert', { skipRebuild: true });
+  }
+
+  public setDetroitActOpticalScenery(
+    actId: string | null | undefined,
+    options?: { skipCrowdRebuild?: boolean },
+  ) {
     if (actId) {
       if (this.preDetroitCrowdPresentation === null) {
         this.preDetroitCrowdPresentation = this.crowdPresentation;
       }
       void this.preloadBeamProfileResolver();
-      void this.setCrowdPresentation('concert');
+      void this.setCrowdPresentation('concert', { skipRebuild: options?.skipCrowdRebuild });
     } else if (this.preDetroitCrowdPresentation !== null) {
       const restore = this.preDetroitCrowdPresentation;
       this.preDetroitCrowdPresentation = null;
-      void this.setCrowdPresentation(restore);
+      void this.setCrowdPresentation(restore, { skipRebuild: options?.skipCrowdRebuild });
     }
     return this.opticsDirector.setDetroitActOpticalScenery(actId);
   }
 
-  public releaseDetroitOpticsOverride(reapplyAuthored = true) {
+  public releaseDetroitOpticsOverride(reapplyAuthored = true, options?: { skipCrowdRebuild?: boolean }) {
     if (this.preDetroitCrowdPresentation !== null) {
       const restore = this.preDetroitCrowdPresentation;
       this.preDetroitCrowdPresentation = null;
-      void this.setCrowdPresentation(restore);
+      void this.setCrowdPresentation(restore, { skipRebuild: options?.skipCrowdRebuild });
     }
     this.opticsDirector.releaseDetroitOpticsOverride(reapplyAuthored);
   }
@@ -2180,8 +2200,8 @@ export class StageEngine {
           if (perViewTriangles > this.webXrPeakPerViewTriangles) this.webXrPeakPerViewTriangles = perViewTriangles;
           if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
           const xrViews = Math.max(1, this.webXrLastViews || 2);
-          const xrMaxCalls = this.xrShowLighting ? xrViews * 165 : 270;
-          const xrMaxTris = this.xrShowLighting ? xrViews * 420_000 : 760_000;
+          const xrMaxCalls = this.xrShowLighting ? xrViews * XR_SHOW_MAX_CALLS_PER_VIEW : EDITOR_VR_MAX_STEREO_CALLS;
+          const xrMaxTris = this.xrShowLighting ? xrViews * XR_SHOW_MAX_TRIS_PER_VIEW : EDITOR_VR_MAX_STEREO_TRIS;
           this.opticsDirector.recordXrBudgetFrame(
             this.webXrLastCalls,
             this.webXrLastTriangles,
@@ -5686,21 +5706,26 @@ export class StageEngine {
     return this.crowdPresentation;
   }
 
-  public async setCrowdPresentation(presentation: CrowdPresentation): Promise<void> {
+  public async setCrowdPresentation(
+    presentation: CrowdPresentation,
+    options?: { skipRebuild?: boolean },
+  ): Promise<void> {
+    // Always bump generation BEFORE any early return so a restore (e.g. leaving Detroit)
+    // immediately invalidates an in-flight async `preloadConcertCrowd()` load.
+    const gen = ++this.crowdPresentationGen;
     if (
       this.crowdPresentation === presentation &&
       (presentation !== 'concert' || Boolean(this.opticsDirector.getConcertCrowdModuleSync()))
     ) {
       return;
     }
-    const gen = ++this.crowdPresentationGen;
     if (presentation === 'concert') {
       await this.opticsDirector.preloadConcertCrowd();
       if (this.disposed || gen !== this.crowdPresentationGen) return;
     }
     const prev = this.crowdPresentation;
     this.crowdPresentation = presentation;
-    if (prev !== presentation && this.lastRebuildSource) {
+    if (!options?.skipRebuild && prev !== presentation && this.lastRebuildSource) {
       this.rebuildRig(this.lastRebuildSource, this.lastRebuildStage, this.lastRebuildCrowd);
     }
   }

@@ -6,6 +6,19 @@
  * Note: `glare` remains a session-local display preference and is intentionally excluded here.
  */
 
+/**
+ * Shared XR draw/triangle/texture budget ceilings used by both `StageEngine` runtime enforcement
+ * and `TOURING_RIG_ADMISSION_LEDGER` so admission docs and runtime enforcement never diverge.
+ */
+export const EDITOR_VR_MAX_STEREO_CALLS = 270 as const;
+export const EDITOR_VR_MAX_STEREO_TRIS = 760_000 as const;
+export const EDITOR_VR_MAX_TEXTURES = 26 as const;
+export const EDITOR_VR_MAX_OWNED_TEXTURES = 1 as const;
+export const XR_SHOW_MAX_CALLS_PER_VIEW = 165 as const;
+export const XR_SHOW_MAX_TRIS_PER_VIEW = 420_000 as const;
+export const XR_SHOW_MAX_STEREO_CALLS = 330 as const;
+export const XR_SHOW_MAX_STEREO_TRIS = 840_000 as const;
+
 export type ConcertSceneryPresetId =
   | 'none'
   | 'theatre-drapes'
