@@ -46,7 +46,7 @@ export interface CinemaLookInputOptions {
 export interface CinemaLookGamepadLike {
   readonly connected: boolean;
   readonly mapping: string;
-  readonly axes: readonly number[];
+  readonly axes?: readonly number[];
 }
 
 function isHudEventTarget(target: EventTarget | null): boolean {
@@ -172,7 +172,7 @@ export class CinemaLookInput {
     let stickY = 0;
     for (let i = 0; i < gamepads.length; i++) {
       const pad = gamepads[i];
-      if (!pad?.connected || pad.mapping !== 'standard' || pad.axes.length < 4) continue;
+      if (!pad?.connected || pad.mapping !== 'standard' || !pad.axes || pad.axes.length < 4) continue;
       const rx = applyStickDeadzone(pad.axes[2], this.deadzone);
       const ry = applyStickDeadzone(pad.axes[3], this.deadzone);
       if (Math.abs(rx) > Math.abs(stickX)) stickX = rx;

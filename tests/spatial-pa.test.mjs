@@ -380,6 +380,8 @@ it('B4 Commit 5: lazy CinemaLookInput bounds pitch [-42°, +52°], wraps yaw, ig
     assert.equal(lastYaw, 0);
     assert.equal(lastPitch, 0);
 
+    // Gamepad without axes array must fail safely without throwing.
+    assert.equal(controller.pollGamepads([{ connected: true, mapping: 'standard' }], 0.05), false);
     // Gamepad deadzone (< 0.16) produces zero motion; beyond deadzone produces smooth motion.
     const deadPad = [{ connected: true, mapping: 'standard', axes: [0, 0, 0.15, -0.15] }];
     assert.equal(controller.pollGamepads(deadPad, 0.05), false, 'within 0.16 deadzone ignored');
