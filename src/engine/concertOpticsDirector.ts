@@ -58,6 +58,16 @@ export interface OpticsLaserUnitLike {
   readonly sheetMat: THREE.ShaderMaterial;
 }
 
+export interface OpticsCrowdAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw?: number;
+  readonly scale?: number;
+  readonly concertTemplate?: true;
+  readonly embeddedPhone?: true;
+}
+
 export interface ConcertOpticsHost {
   readonly scene: THREE.Scene;
   readonly renderer: THREE.WebGLRenderer;
@@ -67,7 +77,7 @@ export interface ConcertOpticsHost {
   readonly isDisposed: () => boolean;
   readonly getCurrentRig: () => RigConfig | undefined;
   readonly getRoofY: () => number;
-  readonly getCrowdBaseTransforms: () => Parameters<BalladPhoneSystem['rebuildFromCrowd']>[0];
+  readonly getCrowdBaseTransforms: () => readonly OpticsCrowdAnchor[];
   readonly isMainAppWebXrActive: () => boolean;
   readonly hasWebXrLease: () => boolean;
   readonly getMovingFixtures: () => readonly OpticsMovingFixtureLike[];
@@ -166,6 +176,8 @@ export class ConcertOpticsDirector {
   private balladPhones: BalladPhoneSystem | null = null;
   private balladPhonesEnabled = false;
   private readonly concertPhoneGlowUniform = { value: 0 };
+  private phoneOwnerMode: 'none' | 'embedded' | 'legacy' | 'hybrid' = 'none';
+  private embeddedPhoneCount = 0;
 
   private reflectionModule: typeof import('./venueReflectionSystem') | null = null;
   private reflectionSystem: VenueReflectionSystem | null = null;
@@ -674,21 +686,66 @@ export class ConcertOpticsDirector {
     }
   }
 
-  public async setBalladPhonesEnabled(enabled: boolean): Promise<void> {
-    this.balladPhonesEnabled = Boolean(enabled);
+  /**
+   * Reconcile exclusive phone screen ownership between the concert template's embedded OLED screens
+   * (`uCrowdPhoneGlow`, zero accessory draw) and legacy `BalladPhoneSystem`.
+   * Always disables the outgoing owner BEFORE enabling the incoming owner, and filters mixed authored
+   * hybrids so concert-template occupants never receive a duplicate emitter.
+   */
+  public async reconcileBalladPhoneOwnership(): Promise<void> {
     if (!this.balladPhonesEnabled) {
+      this.concertPhoneGlowUniform.value = 0;
       this.balladPhones?.setEnabled(false);
+      this.phoneOwnerMode = 'none';
+      this.embeddedPhoneCount = 0;
       return;
     }
+    const transforms = this.host.getCrowdBaseTransforms();
+    let hasConcertTemplate = false;
+    let embeddedCount = 0;
+    const legacyAnchors: OpticsCrowdAnchor[] = [];
+    for (let i = 0; i < transforms.length; i++) {
+      const t = transforms[i];
+      if (t.concertTemplate) {
+        hasConcertTemplate = true;
+        if (t.embeddedPhone) embeddedCount++;
+      } else {
+        legacyAnchors.push(t);
+      }
+    }
+    this.embeddedPhoneCount = embeddedCount;
+
+    if (hasConcertTemplate && legacyAnchors.length === 0) {
+      // Pure concert template: disable legacy accessory batch FIRST, then enable embedded screens.
+      this.balladPhones?.setEnabled(false);
+      this.phoneOwnerMode = 'embedded';
+      return;
+    }
+
+    if (!hasConcertTemplate) {
+      // Pure legacy/library presentation: zero embedded screens FIRST, then enable legacy batch.
+      this.concertPhoneGlowUniform.value = 0;
+      this.phoneOwnerMode = 'legacy';
+    } else {
+      // Mixed authored hybrid: concert template owns its occupants; legacy batch receives ONLY non-concert anchors.
+      this.phoneOwnerMode = 'hybrid';
+    }
+
     if (!this.crowdArchetypesModule) {
       this.crowdArchetypesModule = await import('./concertCrowdArchetypes');
     }
     if (this.host.isDisposed() || !this.balladPhonesEnabled || !this.crowdArchetypesModule) return;
+    if (this.phoneOwnerMode !== 'legacy' && this.phoneOwnerMode !== 'hybrid') return;
     if (!this.balladPhones) {
       this.balladPhones = new this.crowdArchetypesModule.BalladPhoneSystem(this.host.scene);
     }
     this.balladPhones.setEnabled(true);
-    this.balladPhones.rebuildFromCrowd(this.host.getCrowdBaseTransforms());
+    this.balladPhones.rebuildFromCrowd(legacyAnchors);
+  }
+
+  public async setBalladPhonesEnabled(enabled: boolean): Promise<void> {
+    this.balladPhonesEnabled = Boolean(enabled);
+    await this.reconcileBalladPhoneOwnership();
   }
 
   private reflectionCaptureExclusions(): THREE.Object3D[] {
@@ -802,8 +859,8 @@ export class ConcertOpticsDirector {
     if (this.contactShadows) {
       this.contactShadows.rebuildFromRig(rig, this.venueGroundingEnabled);
     }
-    if (this.balladPhones && this.balladPhonesEnabled) {
-      this.balladPhones.rebuildFromCrowd(this.host.getCrowdBaseTransforms());
+    if (this.balladPhonesEnabled || this.balladPhones) {
+      void this.reconcileBalladPhoneOwnership();
     }
     this.heightHazeUniforms.uHeightHazeCeilY.value = Math.max(8, roofY);
     if (this.reflectionSystem && this.mirrorBallEnabled) {
@@ -845,6 +902,7 @@ export class ConcertOpticsDirector {
         blackout: true,
       });
     }
+    this.concertPhoneGlowUniform.value = 0;
     this.balladPhones?.update(lastPoolTime, 0, true, false);
     this.reflectionSystem?.update(0, [], 0, true, this.host.hasWebXrLease(), 0, false);
     this.curtainBladeBatch?.commit(true);
@@ -930,7 +988,16 @@ export class ConcertOpticsDirector {
         this.heightHazeUniforms.uHeightHazeLedTint.value.setRGB(0, 0, 0);
       }
     }
-    this.balladPhones?.update(input.timeSec, input.previewMaster, input.blackout, sprint5EmittersAllowed);
+    const embeddedActive =
+      this.balladPhonesEnabled &&
+      (this.phoneOwnerMode === 'embedded' || this.phoneOwnerMode === 'hybrid') &&
+      sprint5EmittersAllowed &&
+      !input.blackout &&
+      input.previewMaster > 0.001;
+    this.concertPhoneGlowUniform.value = embeddedActive ? Math.min(1.0, input.previewMaster * 0.92) : 0;
+    const legacyPhonesAllowed =
+      sprint5EmittersAllowed && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
+    this.balladPhones?.update(input.timeSec, input.previewMaster, input.blackout, legacyPhonesAllowed);
     if (this.reflectionSystem && this.mirrorBallEnabled) {
       this.mirrorBeamView.length = 0;
       const limit = Math.min(input.beams.length, this.mirrorBeamPool.length);
@@ -1000,7 +1067,9 @@ export class ConcertOpticsDirector {
       },
       balladPhones: {
         enabled: this.balladPhonesEnabled,
+        owner: this.phoneOwnerMode,
         activeCount: this.balladPhones?.getActiveCount() ?? 0,
+        embeddedCount: this.concertPhoneGlowUniform.value > 0.001 ? this.embeddedPhoneCount : 0,
       },
       mirrorBall: this.reflectionSystem?.getStats() ?? {
         active: false,

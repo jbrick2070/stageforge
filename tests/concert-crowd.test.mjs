@@ -12,6 +12,7 @@ let geometryMod;
 let filmCastMod;
 let danceMod;
 let lightingMod;
+let directorMod;
 
 before(async () => {
   server = await createServer({
@@ -29,6 +30,7 @@ before(async () => {
   filmCastMod = await server.ssrLoadModule('/src/data/crowdFilmCast.ts');
   danceMod = await server.ssrLoadModule('/src/engine/crowdDanceShader.ts');
   lightingMod = await server.ssrLoadModule('/src/engine/crowdLighting.ts');
+  directorMod = await server.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
 });
 
 after(async () => {
@@ -328,5 +330,85 @@ describe('B3 Commit 3: Shader hook composition (crowd-concert-surface order 20 +
     mesh.geometry.dispose();
     conMat.dispose();
     libMat.dispose();
+  });
+});
+
+describe('B3 Commit 4: Exclusive phone ownership across concert, library, and mixed hybrid crowds', () => {
+  it('disables legacy BalladPhoneSystem on pure concert crowd (0 accessory draw), filters mixed hybrids, and zeroes both owners on blackout', async () => {
+    const scene = new THREE.Scene();
+    const fog = new THREE.FogExp2(0x000000, 0.01);
+    const makeMat = () => new THREE.MeshStandardMaterial();
+    const mats = {
+      stageDeck: makeMat(), darkSteel: makeMat(), aluminumTruss: makeMat(),
+      fixtureBody: makeMat(), hardwareBody: makeMat(), speakerCabinet: makeMat(),
+      speakerGrille: makeMat(), chrome: makeMat(),
+    };
+
+    let currentTransforms = [
+      { x: -2, y: 0, z: 10 },
+      { x: 0, y: 0, z: 10 },
+      { x: 2, y: 0, z: 10 },
+      { x: 4, y: 0, z: 10 },
+      { x: -4, y: 0, z: 10 },
+    ];
+    const host = {
+      scene,
+      renderer: { xr: { isPresenting: false }, getContext: () => ({}) },
+      fog,
+      renderTier: 'high',
+      mats,
+      isDisposed: () => false,
+      getCurrentRig: () => undefined,
+      getRoofY: () => 12,
+      getCrowdBaseTransforms: () => currentTransforms,
+      isMainAppWebXrActive: () => false,
+      hasWebXrLease: () => false,
+      getMovingFixtures: () => [],
+      rebuildRigBatcher: () => {},
+      rebuildBeamPools: () => {},
+      getReflectionCaptureBaseExclusions: () => [],
+    };
+    const director = new directorMod.ConcertOpticsDirector(host);
+
+    // 1. Pure library crowd -> legacy BalladPhoneSystem owns screens; embedded uniform = 0.
+    await director.setBalladPhonesEnabled(true);
+    director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.0, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [] });
+    assert.equal(director.getDiagnostics().balladPhones.owner, 'legacy');
+    assert.equal(director.getConcertPhoneGlowUniform().value, 0);
+    assert.ok(director.getDiagnostics().balladPhones.activeCount > 0);
+
+    // 2. Switch to pure concert template crowd -> disables legacy BalladPhoneSystem FIRST (0 accessory draw), enables embedded screens!
+    currentTransforms = [
+      { x: -2, y: 0, z: 10, concertTemplate: true, embeddedPhone: true },
+      { x: 0, y: 0, z: 10, concertTemplate: true },
+      { x: 2, y: 0, z: 10, concertTemplate: true, embeddedPhone: true },
+    ];
+    await director.reconcileBalladPhoneOwnership();
+    director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.1, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [] });
+    assert.equal(director.getDiagnostics().balladPhones.owner, 'embedded');
+    assert.equal(director.getDiagnostics().balladPhones.activeCount, 0, 'legacy BalladPhoneSystem must emit 0 instances (0 accessory draw) on pure concert crowd');
+    assert.ok(director.getConcertPhoneGlowUniform().value > 0.5, 'embedded concert screen uniform must be active');
+    assert.equal(director.getDiagnostics().balladPhones.embeddedCount, 2);
+
+    // 3. Mixed hybrid crowd -> legacy BalladPhoneSystem receives ONLY non-concert anchors!
+    currentTransforms = [
+      { x: -2, y: 0, z: 10, concertTemplate: true, embeddedPhone: true },
+      { x: 0, y: 0, z: 10, concertTemplate: true, embeddedPhone: true },
+      { x: 5, y: 0, z: 12 }, // non-concert fox / seated / Steamboat occupant
+    ];
+    await director.reconcileBalladPhoneOwnership();
+    director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.2, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [] });
+    assert.equal(director.getDiagnostics().balladPhones.owner, 'hybrid');
+    assert.ok(director.getDiagnostics().balladPhones.activeCount <= 1, 'legacy BalladPhoneSystem must filter out concert-template occupants so zero occupants receive two screens');
+    assert.ok(director.getConcertPhoneGlowUniform().value > 0.5);
+
+    // 4. Blackout immediately zeroes BOTH embedded screen glow and legacy batch!
+    director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.3, effHaze: 0.4, previewMaster: 1.0, blackout: true, beams: [] });
+    assert.equal(director.getConcertPhoneGlowUniform().value, 0);
+    assert.equal(director.getDiagnostics().balladPhones.activeCount, 0);
+    assert.equal(director.getDiagnostics().balladPhones.embeddedCount, 0);
+
+    director.dispose();
+    for (const m of Object.values(mats)) m.dispose();
   });
 });
