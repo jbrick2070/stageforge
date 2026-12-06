@@ -287,6 +287,65 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
 .xr-controls button[aria-pressed="true"] { border-color: #80dbed; background: #1b445b; }
 .xr-retry, .xr-show-tab { padding: 6px 12px; font-size: 0.75rem; font-weight: 800; }
 .xr-retry { border-color: #ffd6a6; background: #38271f; color: #ffdfb7; }
+.xr-spatial-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: min(100%, 520px);
+  padding: 7px 10px;
+  border: 1px solid #66e4f4;
+  border-radius: 8px;
+  background: rgba(11, 31, 48, 0.94);
+  color: #dffbff;
+  font-size: 0.74rem;
+  font-weight: 650;
+  pointer-events: auto;
+}
+.xr-spatial-hint-actions {
+  display: flex;
+  gap: 6px;
+}
+.xr-spatial-hint button {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid #4c6b80;
+  border-radius: 5px;
+  background: #132439;
+  color: #f2f7ff;
+  font-size: 0.68rem;
+  font-weight: 750;
+}
+.xr-spatial-hint button[data-primary="true"] {
+  border-color: #80dbed;
+  background: #1b445b;
+}
+.xr-audio-extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.xr-audio-extras button {
+  flex: 1 1 0;
+  min-height: 30px;
+  padding: 4px 6px;
+  border: 1px solid #445c75;
+  border-radius: 6px;
+  background: #132439;
+  color: #f2f7ff;
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+.xr-audio-extras button[aria-pressed="true"] {
+  border-color: #80dbed;
+  background: #1b445b;
+}
+.xr-audio-extras button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 
 @media (max-height: 520px) {
   .xr-landing { padding-block: 16px; }

@@ -18,6 +18,7 @@ import {
   hitTestXrShowPointer,
   stepGazeDwell,
   xrRayForward,
+  xrRayUp,
   XR_SHOW_CONCERT_CONTROL_ROW,
   XR_SHOW_CONTROL_ROWS,
   XR_SHOW_INTERMISSION_FADE_MS,
@@ -26,6 +27,7 @@ import {
   XR_SHOW_SAFETY_LABEL,
   XR_SHOW_SNAP_FADE_MS,
   XR_SHOW_SHOW_HUD_CONTROL,
+  XR_SHOW_SPATIAL_HINT_LABEL,
   type XrShowControlId,
   type XrShowInputTier,
 } from './xrShowInput';
@@ -50,6 +52,8 @@ export interface XrShowHudStatus {
   actCount?: number;
   actTitle?: string;
   venueLabel?: string;
+  spatialAudioEnabled?: boolean;
+  spatialHintDismissed?: boolean;
 }
 
 interface XrShowSceneConfig {
@@ -68,6 +72,9 @@ interface XrShowSceneConfig {
     restart: () => void;
     mute: () => void;
     retryAudio: () => void;
+    toggleSpatialAudio?: () => void;
+    dismissSpatialHint?: () => void;
+    onHeadPose?: (pos: XrPoint3, forward: XrPoint3, up: XrPoint3, timeSeconds: number) => void;
     requestExit: () => void;
     onOrientationStart?: () => void;
   };
@@ -104,6 +111,8 @@ function buildControlButtons(concertMode: boolean): readonly XrShowButton[] {
 const defaultControls: readonly XrShowButton[] = buildControlButtons(false);
 const concertControls: readonly XrShowButton[] = buildControlButtons(true);
 const retryControl: XrShowButton = { ...XR_SHOW_RETRY_CONTROL, x: 28, y: 598, width: 968, height: 56 };
+const spatialHintEnableControl: XrShowButton = { id: 'spatial-audio', label: 'TURN ON', x: 656, y: 602, width: 170, height: 48 };
+const spatialHintDismissControl: XrShowButton = { id: 'dismiss-spatial-hint', label: 'DISMISS', x: 838, y: 602, width: 150, height: 48 };
 const showHudControl: XrShowButton = { ...XR_SHOW_SHOW_HUD_CONTROL, x: 400, y: 599, width: 224, height: 54 };
 const hiddenControls = [showHudControl];
 const panelBounds = [{ id: 'hud-panel', x: 0, y: 0, width: CANVAS_WIDTH, height: CANVAS_HEIGHT }];
@@ -154,6 +163,7 @@ export class WebXrShowScene {
   private readonly menuHitScratch: XrMenuHit = { id: '', pixelX: 0, pixelY: 0, distance: 0 };
   private readonly headOrigin = new THREE.Vector3();
   private readonly headDirection = new THREE.Vector3();
+  private readonly headUp = new THREE.Vector3(0, 1, 0);
   private readonly overlayPosition = new THREE.Vector3();
   private readonly pointerDirection = new THREE.Vector3();
   private readonly dwell = createGazeDwellState();
@@ -163,6 +173,7 @@ export class WebXrShowScene {
   private blockedButtons: ReadonlySet<string>;
   private openControls: readonly XrShowButton[];
   private openControlsWithRetry: readonly XrShowButton[];
+  private openControlsWithSpatialHint: readonly XrShowButton[];
   private referenceSpace: XRReferenceSpace;
   private currentViewpoint: XrShowViewpoint;
   private pendingViewpoint: XrShowViewpoint;
@@ -212,6 +223,7 @@ export class WebXrShowScene {
     this.blockedButtons = new Set(config.viewpoints.filter(view => view.blocked).map(view => `seat:${view.id}`));
     this.openControls = this.allControls.filter(button => !this.blockedButtons.has(button.id));
     this.openControlsWithRetry = [...this.openControls, retryControl];
+    this.openControlsWithSpatialHint = [...this.openControls, spatialHintEnableControl, spatialHintDismissControl];
 
     const canvas = document.createElement('canvas');
     canvas.width = CANVAS_WIDTH;
@@ -270,7 +282,10 @@ export class WebXrShowScene {
 
   private activeButtons(): readonly XrShowButton[] {
     if (!this.menuOpen) return hiddenControls;
-    return this.config.actions.getStatus().audioRetryNeeded ? this.openControlsWithRetry : this.openControls;
+    const status = this.config.actions.getStatus();
+    if (status.audioRetryNeeded) return this.openControlsWithRetry;
+    if (!status.spatialAudioEnabled && !status.spatialHintDismissed) return this.openControlsWithSpatialHint;
+    return this.openControls;
   }
 
   private readonly menuRayHit = (origin: XrPoint3, direction: XrPoint3): XrMenuHit | null => {
@@ -291,7 +306,7 @@ export class WebXrShowScene {
     this.inputTier = source.targetRayMode === 'tracked-pointer' ? 'tracked-pointer' : 'transient-pointer';
     finishGazeDwell(this.dwell, hit.id, nowMs);
     const id = hit.id as XrShowControlId;
-    if (id === 'retry-audio' || id === 'play-pause' || id === 'restart') {
+    if (id === 'retry-audio' || id === 'play-pause' || id === 'restart' || id === 'spatial-audio') {
       // WebXR grants transient user activation on the completed primary action.
       this.selectDown.set(source, id);
     } else {
@@ -352,6 +367,7 @@ export class WebXrShowScene {
     this.blockedButtons = new Set(nextViewpoints.filter(view => view.blocked).map(view => `seat:${view.id}`));
     this.openControls = this.allControls.filter(button => !this.blockedButtons.has(button.id));
     this.openControlsWithRetry = [...this.openControls, retryControl];
+    this.openControlsWithSpatialHint = [...this.openControls, spatialHintEnableControl, spatialHintDismissControl];
   }
 
   /**
@@ -446,6 +462,8 @@ export class WebXrShowScene {
       case 'restart': actions.restart(); break;
       case 'mute': actions.mute(); break;
       case 'retry-audio': actions.retryAudio(); break;
+      case 'spatial-audio': actions.toggleSpatialAudio?.(); break;
+      case 'dismiss-spatial-hint': actions.dismissSpatialHint?.(); break;
       case 'hide-hud': this.menuOpen = false; this.resetDwell(); break;
       case 'show-hud': this.menuOpen = true; this.resetDwell(); break;
       case 'exit': actions.requestExit(); break;
@@ -456,12 +474,15 @@ export class WebXrShowScene {
   private drawButton(button: XrShowButton, status: Readonly<XrShowHudStatus>) {
     const ctx = this.context;
     const selected = button.id === `seat:${this.currentViewpoint.id}` || button.id === `eye:${this.eyeMode}`
-      || button.id === 'vignette' && this.vignette.visible;
+      || button.id === 'vignette' && this.vignette.visible
+      || button.id === 'spatial-audio' && Boolean(status.spatialAudioEnabled);
     const blocked = this.blockedButtons.has(button.id);
     const retry = button.id === 'retry-audio';
     const label = button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')
       : button.id === 'mute' && status.muted ? 'UNMUTE'
       : button.id === 'crowd-dance' ? `CROWD: ${status.crowdDanceLabel.toUpperCase()}`
+      : button.id === 'spatial-audio' && button !== spatialHintEnableControl
+        ? (status.spatialAudioEnabled ? 'SPATIAL: ON' : 'SPATIAL: OFF')
       : button.label;
     ctx.fillStyle = retry ? '#503a1c' : selected ? '#144b61' : '#182535';
     ctx.strokeStyle = retry ? '#e8bd70' : selected ? '#66e4f4' : '#557485';
@@ -562,7 +583,22 @@ export class WebXrShowScene {
       ctx.fillStyle = '#70e1f4';
       ctx.fillRect(28, 134, 968 * status.sectionProgress, 5);
       for (let index = 0; index < this.allControls.length; index++) this.drawButton(this.allControls[index], status);
-      if (status.audioRetryNeeded) this.drawButton(retryControl, status);
+      if (status.audioRetryNeeded) {
+        this.drawButton(retryControl, status);
+      } else if (!status.spatialAudioEnabled && !status.spatialHintDismissed) {
+        ctx.fillStyle = '#0f2839';
+        ctx.strokeStyle = '#66e4f4';
+        ctx.lineWidth = 2;
+        ctx.fillRect(28, 594, 968, 64);
+        ctx.strokeRect(28, 594, 968, 64);
+        ctx.fillStyle = '#dffbff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 23px sans-serif';
+        ctx.fillText(XR_SHOW_SPATIAL_HINT_LABEL, 48, 626, 590);
+        this.drawButton(spatialHintEnableControl, status);
+        this.drawButton(spatialHintDismissControl, status);
+      }
     } else {
       this.drawButton(showHudControl, status);
     }
@@ -643,6 +679,8 @@ export class WebXrShowScene {
     }
     this.headOrigin.copy(head.position);
     xrRayForward(head.orientation, this.headDirection);
+    xrRayUp(head.orientation, this.headUp);
+    this.config.actions.onHeadPose?.(this.headOrigin, this.headDirection, this.headUp, timeSeconds);
     this.overlayPosition.copy(this.headOrigin).addScaledVector(this.headDirection, COMFORT_PLANE_M);
     this.fade.position.copy(this.overlayPosition);
     this.fade.quaternion.copy(head.orientation);

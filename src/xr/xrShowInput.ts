@@ -3,7 +3,8 @@ import type { XrPoint3, XrQuaternion } from './audienceExperience';
 export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony';
 export type XrShowInputTier = 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host';
 export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
-  | 'eye:seated' | 'eye:standing' | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
+  | 'eye:seated' | 'eye:standing' | 'spatial-audio' | 'crowd-bed' | 'dismiss-spatial-hint'
+  | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
   | 'prev-look' | 'next-look' | 'crowd-dance' | 'prev-act' | 'next-act' | 'hide-hud' | 'show-hud' | 'exit';
 export type XrShowActionId = XrShowControlId | 'viewpoint:previous' | 'viewpoint:next' | 'hud:toggle' | 'fullscreen';
 
@@ -28,6 +29,7 @@ export const XR_SHOW_CONTROL_ROWS: readonly (readonly XrShowControl[])[] = [
   [
     { id: 'eye:seated', label: 'SEATED 1.2 m' },
     { id: 'eye:standing', label: 'STANDING 1.6 m' },
+    { id: 'spatial-audio', label: 'SPATIAL AUDIO' },
   ],
   [
     { id: 'play-pause', label: 'PLAY / PAUSE' },
@@ -54,6 +56,7 @@ export const XR_SHOW_CONCERT_CONTROL_ROW: readonly XrShowControl[] = [
 export const XR_SHOW_RETRY_CONTROL: XrShowControl = { id: 'retry-audio', label: 'TAP TO UNMUTE / RETRY AUDIO' };
 export const XR_SHOW_SHOW_HUD_CONTROL: XrShowControl = { id: 'show-hud', label: 'SHOW HUD' };
 export const XR_SHOW_SAFETY_LABEL = 'SAFETY LIMIT ≤3/s ACTIVE';
+export const XR_SHOW_SPATIAL_HINT_LABEL = 'Headphones? Turn on Spatial Audio';
 
 export const XR_SHOW_DWELL_MS = 1200;
 // A complete fade-out and fade-in spans at least one flash governor interval.
@@ -109,6 +112,14 @@ export function xrRayForward(orientation: XrQuaternion, out: XrPoint3): XrPoint3
   out.x = -2 * (x * z + w * y);
   out.y = -2 * (y * z - w * x);
   out.z = 2 * (x * x + y * y) - 1;
+  return out;
+}
+
+export function xrRayUp(orientation: XrQuaternion, out: XrPoint3): XrPoint3 {
+  const { x, y, z, w } = orientation;
+  out.x = 2 * (x * y - w * z);
+  out.y = 1 - 2 * (x * x + z * z);
+  out.z = 2 * (y * z + w * x);
   return out;
 }
 

@@ -1974,6 +1974,30 @@ export class StageEngine {
     this.camera.updateMatrixWorld(true);
   }
 
+  /** Zero-allocation camera pose readout (position, forward -Z, up +Y) for spatial audio listener sync. */
+  public getCameraPoseForAudio(
+    posOut: { x: number; y: number; z: number },
+    fwdOut: { x: number; y: number; z: number },
+    upOut: { x: number; y: number; z: number },
+  ): void {
+    const p = this.camera.position;
+    posOut.x = p.x;
+    posOut.y = p.y;
+    posOut.z = p.z;
+    const e = this.camera.matrixWorld.elements;
+    // Column 2 negated = world forward (-Z); column 1 = world up (+Y).
+    const fx = -e[8], fy = -e[9], fz = -e[10];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fwdOut.x = fx / fl;
+    fwdOut.y = fy / fl;
+    fwdOut.z = fz / fl;
+    const ux = e[4], uy = e[5], uz = e[6];
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    upOut.x = ux / ul;
+    upOut.y = uy / ul;
+    upOut.z = uz / ul;
+  }
+
   /** Acquire the renderer's single animation-loop lease for an already-requested immersive session. */
   public async enterWebXrSession(session: XRSession, config: WebXrSessionConfig): Promise<void> {
     if (this.disposed || this.contextLost) throw new Error('The 3D renderer is unavailable.');

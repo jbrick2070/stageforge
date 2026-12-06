@@ -25,7 +25,10 @@ import { getDemoPosition } from '../data/demoShow';
 import { fetchDemoTrackAudio, probeDemoTrack } from '../data/demoTrack';
 import { stageForgePwaStatus } from '../pwa/register';
 import { useLive } from '../state/liveTelemetry';
+import type { NativeStage } from '../data/showFile';
 import type { AudioMetrics, RigConfig } from '../types/show';
+import type { CinemaLookInput } from './cinemaLookInput';
+import type { SpatialPaGraph } from './spatialPaGraph';
 import { loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
 import { loadCustomStageForXrWalk } from './xrHandoff';
@@ -51,12 +54,30 @@ import {
   XR_SHOW_SAFETY_LABEL,
   XR_SHOW_SNAP_FADE_MS,
   XR_SHOW_SHOW_HUD_CONTROL,
+  XR_SHOW_SPATIAL_HINT_LABEL,
   type XrShowActionId,
 } from './xrShowInput';
 import { WebXrShowScene } from './xrShowScene';
 
 const OPENING = getDemoPosition(0);
 const XR_MODEL_LOAD_ESCAPE_MS = 15_000;
+const SPATIAL_HINT_STORAGE_KEY = 'stageforge.xr.spatialHintDismissed';
+
+function readSpatialHintDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(SPATIAL_HINT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSpatialHintDismissed(): void {
+  try {
+    window.localStorage.setItem(SPATIAL_HINT_STORAGE_KEY, '1');
+  } catch {
+    // Ignore restricted/private storage errors.
+  }
+}
 const SILENT: AudioMetrics = {
   source: 'none', trackName: '', playing: false, energy: 0, bass: 0, mid: 0, high: 0,
   beat: false, beatPulse: 0, drop: false, spectrum: new Float32Array(32), demo: OPENING,
@@ -101,6 +122,7 @@ export function XrShowApp() {
     audioState: 'ready' as XrShowAudio['state'], audioRetryNeeded: false, muted: false,
     viewpoint: '', viewpointLabel: '', nextViewpointLabel: '', destinationLabel: '',
     crowdDanceMode: 'auto' as CrowdDanceMode, eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
+    spatialAudioEnabled: false, crowdBedEnabled: false, spatialHintDismissed: readSpatialHintDismissed(),
   });
 
   useEffect(() => {
@@ -117,6 +139,7 @@ export function XrShowApp() {
     let viewpoints: XrShowViewpoint[] = [];
     let currentViewpoint: XrShowViewpoint | undefined;
     let activeRig: RigConfig = SIGNAL_TOWER;
+    let activeStage: NativeStage | undefined = SIGNAL_TOWER_STAGE;
     let isCustom = false;
     let showId: ConcertShowId = 'signal-tower';
     let actIndex = 0;
@@ -147,6 +170,19 @@ export function XrShowApp() {
     let hudOpen = true;
     let fullscreenEntered = false;
     let yaw = 0;
+    let lookYaw = 0;
+    let lookPitch = 0;
+    let spatialAudioEnabled = false;
+    let crowdBedEnabled = false;
+    let spatialHintDismissed = readSpatialHintDismissed();
+    let spatialAudioGen = 0;
+    let spatialGraph: SpatialPaGraph | null = null;
+    let cinemaLookGen = 0;
+    let cinemaLook: CinemaLookInput | null = null;
+    let lastGamepadPollMs = performance.now();
+    const audioPosScratch = { x: 0, y: 0, z: 0 };
+    const audioFwdScratch = { x: 0, y: 0, z: -1 };
+    const audioUpScratch = { x: 0, y: 1, z: 0 };
     let blink: { start: number; apply: (() => void) | null; destinationLabel: string | null } | null = null;
     let intermission: {
       phase: 'out' | 'hold' | 'in';
@@ -167,7 +203,112 @@ export function XrShowApp() {
       orientationFadeProgress: 0, orientationFadeComplete: false,
       concertActive: false, actNumber: 1, actCount: DETROIT_CONCERT_ACTS.length,
       actTitle: DETROIT_CONCERT_ACTS[0].title, venueLabel: DETROIT_CONCERT_ACTS[0].venueLabel,
+      spatialAudioEnabled: false, spatialHintDismissed,
     };
+
+    function dismissSpatialHint() {
+      if (spatialHintDismissed) return;
+      spatialHintDismissed = true;
+      writeSpatialHintDismissed();
+      publish();
+    }
+
+    function detachSpatialAudio() {
+      spatialAudioGen++;
+      spatialAudioEnabled = false;
+      crowdBedEnabled = false;
+      audio?.attachOutputExtension(null);
+      spatialGraph?.dispose();
+      spatialGraph = null;
+    }
+
+    async function setSpatialAudioEnabled(enabled: boolean): Promise<boolean> {
+      const want = Boolean(enabled);
+      if (!want) {
+        detachSpatialAudio();
+        publish();
+        return false;
+      }
+      if (!spatialHintDismissed) {
+        spatialHintDismissed = true;
+        writeSpatialHintDismissed();
+      }
+      if (!audio) return false;
+      // Preserve user activation stack: unlock synchronously before lazy module import.
+      if (!audio.getAudioContext()) {
+        audio.unlock();
+      }
+      const gen = ++spatialAudioGen;
+      spatialAudioEnabled = true;
+      publish();
+
+      try {
+        const mod = await import('./spatialPaGraph');
+        if (abort.signal.aborted || gen !== spatialAudioGen || !spatialAudioEnabled || !audio) return false;
+        const ctx = audio.getAudioContext();
+        if (!ctx || abort.signal.aborted || gen !== spatialAudioGen || !spatialAudioEnabled) {
+          spatialAudioEnabled = false;
+          publish();
+          return false;
+        }
+        audio.attachOutputExtension(null);
+        spatialGraph?.dispose();
+        const graph = new mod.SpatialPaGraph(ctx, activeRig, {
+          isXr: mode === 'xr',
+          authoredHangs: activeStage?.layout?.hangs,
+          crowdBed: crowdBedEnabled,
+        });
+        audio.attachOutputExtension(graph);
+        spatialGraph = graph;
+        if (engine && mode !== 'xr') {
+          engine.getCameraPoseForAudio(audioPosScratch, audioFwdScratch, audioUpScratch);
+          graph.updateListenerPose(audioPosScratch, audioFwdScratch, audioUpScratch, performance.now());
+        }
+        publish();
+        return true;
+      } catch {
+        if (gen === spatialAudioGen && !abort.signal.aborted) {
+          detachSpatialAudio();
+          publish();
+        }
+        return false;
+      }
+    }
+
+    function setCrowdBedEnabled(enabled: boolean) {
+      crowdBedEnabled = Boolean(enabled) && spatialAudioEnabled;
+      spatialGraph?.setCrowdBedEnabled(crowdBedEnabled);
+      publish();
+    }
+
+    function disposeCinemaLook() {
+      cinemaLookGen++;
+      cinemaLook?.dispose();
+      cinemaLook = null;
+      lookYaw = 0;
+      lookPitch = 0;
+    }
+
+    function mountCinemaLook() {
+      disposeCinemaLook();
+      const gen = ++cinemaLookGen;
+      void import('./cinemaLookInput').then((mod) => {
+        if (abort.signal.aborted || gen !== cinemaLookGen || mode !== 'cinema') return;
+        cinemaLook = new mod.CinemaLookInput({
+          target: container,
+          isActive: () => mode === 'cinema' && phase !== 'exiting' && !intermission,
+          isXrActive: () => mode === 'xr' || Boolean(engine?.isWebXrSessionActive()),
+          basePitchRad: () => currentViewpoint?.pitchRad ?? 0,
+          onLookChange: (nextLookYaw, nextLookPitch) => {
+            lookYaw = nextLookYaw;
+            lookPitch = nextLookPitch;
+            setCinemaPose();
+          },
+        });
+      }).catch(() => {
+        // Keep Cinema usable even if optional look input fails to load.
+      });
+    }
 
     function putActCache(actId: string, track: PreparedTrack, keepAlsoId?: string) {
       actCache.set(actId, track);
@@ -193,16 +334,21 @@ export function XrShowApp() {
       if (!engine) return currentViewpoint;
       const bundle = resolveConcertActStage(act);
       activeRig = bundle.rig;
+      activeStage = bundle.stage;
       const ambience = isSignalTower(bundle.rig) ? undefined : deriveXrCustomAmbience(bundle.rig, true);
       engine.setXrCustomAmbience(ambience);
       engine.rebuildRig(bundle.rig, bundle.stage);
       void engine.setDetroitActOpticalScenery(act.id);
       engine.previewRig();
+      spatialGraph?.configureVenue(bundle.rig, { isXr: mode === 'xr', authoredHangs: bundle.stage?.layout?.hangs });
       const { foh, obstacles } = engine.getWebXrViewpointContext();
       viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(bundle.rig, foh, obstacles), bundle.rig, foh);
       const preferredId = preserveSeat ? (preferredOverride ?? currentViewpoint?.id) : 'foh';
       currentViewpoint = pickPreservedViewpoint(viewpoints, preferredId);
       yaw = 0;
+      lookYaw = 0;
+      lookPitch = 0;
+      cinemaLook?.reset(false);
       if (mode !== 'xr') setCinemaPose();
       return currentViewpoint;
     }
@@ -258,6 +404,8 @@ export function XrShowApp() {
       hudStatus.actCount = DETROIT_CONCERT_ACTS.length;
       hudStatus.actTitle = act.title;
       hudStatus.venueLabel = act.venueLabel;
+      hudStatus.spatialAudioEnabled = spatialAudioEnabled;
+      hudStatus.spatialHintDismissed = spatialHintDismissed;
       return hudStatus;
     }
 
@@ -279,12 +427,14 @@ export function XrShowApp() {
         destinationLabel: blink?.destinationLabel ?? '',
         crowdDanceMode,
         eyeMode, vignette, hudOpen,
+        spatialAudioEnabled, crowdBedEnabled, spatialHintDismissed,
       });
     }
 
     function setCinemaPose() {
       if (currentViewpoint) {
-        engine?.setXrShowCinemaView(viewpointHeadPose(currentViewpoint, eyeMode, yaw), currentViewpoint.pitchRad);
+        const clampedPitch = Math.max(-0.7330382858, Math.min(0.907571211, currentViewpoint.pitchRad + lookPitch));
+        engine?.setXrShowCinemaView(viewpointHeadPose(currentViewpoint, eyeMode, yaw + lookYaw), clampedPitch);
       }
     }
 
@@ -292,6 +442,8 @@ export function XrShowApp() {
       transitionGen++;
       abortActFetches();
       prefetchFailedAt.clear();
+      disposeCinemaLook();
+      detachSpatialAudio();
       scene?.cancelIntermission();
       intermission = null;
       autoAdvancedActIndex = -1;
@@ -407,6 +559,11 @@ export function XrShowApp() {
                 restart: () => audio?.restart(),
                 mute: () => audio?.toggleMute(),
                 retryAudio: () => audio?.retry(),
+                toggleSpatialAudio: () => { void setSpatialAudioEnabled(!spatialAudioEnabled); },
+                dismissSpatialHint,
+                onHeadPose: (pos, forward, up, timeSeconds) => {
+                  spatialGraph?.updateListenerPose(pos, forward, up, timeSeconds * 1000);
+                },
                 requestExit: () => void exit(),
                 onOrientationStart: beginOrientation,
               },
@@ -571,14 +728,19 @@ export function XrShowApp() {
       if (nextShowId === 'signal-tower') {
         title = 'Signal Tower';
         activeRig = SIGNAL_TOWER;
+        activeStage = SIGNAL_TOWER_STAGE;
         engine.setXrCustomAmbience(undefined);
         engine.rebuildRig(SIGNAL_TOWER, SIGNAL_TOWER_STAGE);
         void engine.setDetroitActOpticalScenery(null);
         engine.previewRig();
+        spatialGraph?.configureVenue(SIGNAL_TOWER, { isXr: false, authoredHangs: SIGNAL_TOWER_STAGE?.layout?.hangs });
         const { foh, obstacles } = engine.getWebXrViewpointContext();
         viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(SIGNAL_TOWER, foh, obstacles), SIGNAL_TOWER, foh);
         currentViewpoint = pickPreservedViewpoint(viewpoints, 'foh');
         yaw = 0;
+        lookYaw = 0;
+        lookPitch = 0;
+        cinemaLook?.reset(false);
         setCinemaPose();
         if (signalTowerLoaded) {
           actLoading = false;
@@ -662,6 +824,7 @@ export function XrShowApp() {
       autoAdvancedActIndex = -1;
       audio.unlock();
       if (requested === 'xr') {
+        disposeCinemaLook();
         try {
           void attachSession(requestAudienceSession());
         } catch (error) {
@@ -671,6 +834,7 @@ export function XrShowApp() {
       } else {
         fullscreen();
         curtain.style.opacity = '1';
+        mountCinemaLook();
         setCinemaPose();
         beginOrientation();
       }
@@ -690,6 +854,9 @@ export function XrShowApp() {
       manualSnap(() => {
         currentViewpoint = next;
         yaw = 0;
+        lookYaw = 0;
+        lookPitch = 0;
+        cinemaLook?.reset(false);
         setCinemaPose();
       }, next.label);
     }
@@ -698,6 +865,9 @@ export function XrShowApp() {
       if (mode !== 'cinema' || phase === 'exiting') return;
       if (id === 'exit') { void exit(); return; }
       if (id === 'retry-audio') { audio?.retry(); publish(); return; }
+      if (id === 'spatial-audio') { void setSpatialAudioEnabled(!spatialAudioEnabled); return; }
+      if (id === 'crowd-bed') { setCrowdBedEnabled(!crowdBedEnabled); return; }
+      if (id === 'dismiss-spatial-hint') { dismissSpatialHint(); return; }
       if (id === 'fullscreen') { fullscreen(); return; }
       if (id === 'hide-hud' || id === 'show-hud' || id === 'hud:toggle') {
         hudOpen = id === 'hud:toggle' ? !hudOpen : id === 'show-hud';
@@ -722,6 +892,9 @@ export function XrShowApp() {
         case 'reset':
           manualSnap(() => {
             yaw = id === 'reset' ? 0 : snapYaw(yaw, id === 'snap:right' ? 1 : -1);
+            lookYaw = 0;
+            lookPitch = 0;
+            cinemaLook?.reset(false);
             setCinemaPose();
           });
           break;
@@ -789,6 +962,10 @@ export function XrShowApp() {
         return;
       }
       const now = performance.now();
+      if (spatialGraph && engine) {
+        engine.getCameraPoseForAudio(audioPosScratch, audioFwdScratch, audioUpScratch);
+        spatialGraph.updateListenerPose(audioPosScratch, audioFwdScratch, audioUpScratch, now);
+      }
       let opacity = 1 - audio.orientationFadeProgress;
       if (intermission) {
         const elapsed = now - intermission.start;
@@ -845,7 +1022,14 @@ export function XrShowApp() {
     }
 
     function pollHostInput() {
-      if (mode === 'cinema' && navigator.getGamepads) pollXrShowGamepads(gamepads, navigator.getGamepads(), activate.current);
+      const now = performance.now();
+      const dtSec = Math.min(0.1, Math.max(0, (now - lastGamepadPollMs) / 1000));
+      lastGamepadPollMs = now;
+      if (mode === 'cinema' && navigator.getGamepads) {
+        const pads = navigator.getGamepads();
+        pollXrShowGamepads(gamepads, pads, activate.current);
+        cinemaLook?.pollGamepads(pads, dtSec);
+      }
       animationFrame = requestAnimationFrame(pollHostInput);
     }
 
@@ -862,6 +1046,7 @@ export function XrShowApp() {
         const initialStageBundle = initialAct ? resolveConcertActStage(initialAct) : null;
         activeRig = initialStageBundle ? initialStageBundle.rig : walk.rig;
         const initialStage = initialStageBundle ? initialStageBundle.stage : walk.stage;
+        activeStage = initialStage;
         title = bootDetroit ? DETROIT_CONCERT_TITLE : walk.title;
         if (walk.fallbackNotice) notice = walk.fallbackNotice;
         lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues);
@@ -1035,6 +1220,12 @@ export function XrShowApp() {
           renderStats: engine?.renderStats() ?? null,
           crowdDanceMode,
           crowdDance: engine?.crowdDanceForTest() ?? null,
+          spatialAudioEnabled,
+          crowdBedEnabled,
+          spatialHintDismissed,
+          spatialAudio: spatialGraph?.getStats() ?? null,
+          audioExtensionActive: audio?.hasOutputExtension() ?? false,
+          cinemaLook: { yawRad: lookYaw, pitchOffsetRad: lookPitch, loaded: cinemaLook !== null },
           userModels: engine?.userModelDiagnostics() ?? null,
           userModelStatus: engine?.userModelLoadStatus() ?? null,
           xr,
@@ -1048,6 +1239,9 @@ export function XrShowApp() {
       seekToSeconds: (seconds: number) => audio?.seekToSeconds(seconds),
       xrBudgetPeak: () => engine?.webXrDiagnostics().budgetPeak ?? null,
       resetXrBudgetPeak: () => engine?.resetWebXrBudgetPeak(),
+      setSpatialAudio: (enabled: boolean) => setSpatialAudioEnabled(enabled),
+      setCrowdBed: (enabled: boolean) => setCrowdBedEnabled(enabled),
+      dismissSpatialHint,
       preloadLazyOptics: async () => {
         if (!engine) return false;
         await Promise.all([
@@ -1072,6 +1266,8 @@ export function XrShowApp() {
     return () => {
       abort.abort();
       abortActFetches();
+      disposeCinemaLook();
+      detachSpatialAudio();
       cancelAnimationFrame(animationFrame);
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -1232,15 +1428,43 @@ export function XrShowApp() {
       {cinema && (
         <div className="xr-cinema">
           {view.audioRetryNeeded && (
-            <button type="button" className="xr-retry" onClick={(event) => {
+            <button type="button" className="xr-retry" data-xr-hud="true" onClick={(event) => {
               if (event.detail > 0) event.currentTarget.blur();
               activate.current(XR_SHOW_RETRY_CONTROL.id);
             }}>
               {XR_SHOW_RETRY_CONTROL.label}
             </button>
           )}
+          {!view.spatialAudioEnabled && !view.spatialHintDismissed && !view.audioRetryNeeded && (
+            <div className="xr-spatial-hint" role="status" data-xr-hud="true" data-testid="xr-spatial-hint">
+              <span>{XR_SHOW_SPATIAL_HINT_LABEL}</span>
+              <div className="xr-spatial-hint-actions">
+                <button
+                  type="button"
+                  data-primary="true"
+                  data-testid="xr-spatial-hint-enable"
+                  onClick={(event) => {
+                    if (event.detail > 0) event.currentTarget.blur();
+                    activate.current('spatial-audio');
+                  }}
+                >
+                  Turn On
+                </button>
+                <button
+                  type="button"
+                  data-testid="xr-spatial-hint-dismiss"
+                  onClick={(event) => {
+                    if (event.detail > 0) event.currentTarget.blur();
+                    activate.current('dismiss-spatial-hint');
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
           {view.hudOpen ? (
-            <section className="xr-hud" aria-label="Show controls">
+            <section className="xr-hud" aria-label="Show controls" data-xr-hud="true">
               <header>
                 <div>
                   <h2>
@@ -1313,6 +1537,7 @@ export function XrShowApp() {
                       aria-pressed={
                         id.startsWith('seat:') ? id === `seat:${view.viewpoint}` :
                         id.startsWith('eye:') ? id === `eye:${view.eyeMode}` :
+                        id === 'spatial-audio' ? view.spatialAudioEnabled :
                         id === 'vignette' ? view.vignette : id === 'mute' ? view.muted : undefined
                       }
                       onClick={(event) => {
@@ -1322,14 +1547,30 @@ export function XrShowApp() {
                     >
                       {id === 'play-pause' ? view.audioState === 'playing' ? 'PAUSE' : 'PLAY' :
                         id === 'mute' && view.muted ? 'UNMUTE' :
+                        id === 'spatial-audio' ? (view.spatialAudioEnabled ? 'SPATIAL: ON' : 'SPATIAL: OFF') :
                         id === 'crowd-dance' ? `CROWD: ${CROWD_DANCE_MODE_LABELS[view.crowdDanceMode].toUpperCase()}` : label}
                     </button>
                   ))}
                 </div>
               ))}
+              {view.spatialAudioEnabled && (
+                <div className="xr-audio-extras" role="group" aria-label="Spatial audio options">
+                  <button
+                    type="button"
+                    data-testid="xr-crowd-bed-toggle"
+                    aria-pressed={view.crowdBedEnabled}
+                    onClick={(event) => {
+                      if (event.detail > 0) event.currentTarget.blur();
+                      activate.current('crowd-bed');
+                    }}
+                  >
+                    {view.crowdBedEnabled ? 'CROWD BED: ON (≤−14 dB)' : 'CROWD BED: OFF'}
+                  </button>
+                </div>
+              )}
             </section>
           ) : (
-            <button type="button" className="xr-show-tab" onClick={(event) => {
+            <button type="button" className="xr-show-tab" data-xr-hud="true" onClick={(event) => {
               if (event.detail > 0) event.currentTarget.blur();
               activate.current(XR_SHOW_SHOW_HUD_CONTROL.id);
             }}>

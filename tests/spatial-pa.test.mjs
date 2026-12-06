@@ -242,3 +242,85 @@ describe('B4 Commits 1-2: XrShowAudio extension seam & lazy SpatialPaGraph', () 
     }
   });
 });
+
+it('B4 Commit 5: lazy CinemaLookInput bounds pitch [-42°, +52°], wraps yaw, ignores HUD pointerdown, polls right-stick with 0.16 deadzone, disables in XR, and disposes cleanly', async () => {
+  const lookMod = await server.ssrLoadModule('/src/xr/cinemaLookInput.ts');
+  {
+    const listeners = new Map();
+    const fakeTarget = {
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      setPointerCapture() {},
+      hasPointerCapture() { return false; },
+      releasePointerCapture() {},
+    };
+    const emit = (type, event) => {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    };
+
+    let active = true;
+    let xrActive = false;
+    let lastYaw = 0;
+    let lastPitch = 0;
+    let changes = 0;
+    const controller = new lookMod.CinemaLookInput({
+      target: fakeTarget,
+      isActive: () => active,
+      isXrActive: () => xrActive,
+      basePitchRad: () => 0.1,
+      onLookChange: (y, p) => {
+        lastYaw = y;
+        lastPitch = p;
+        changes++;
+      },
+    });
+
+    // Pointer down on HUD element is ignored.
+    const hudEl = { closest: (sel) => (sel.includes('[data-xr-hud]') ? {} : null) };
+    const stageEl = { closest: () => null };
+    emit('pointerdown', { pointerType: 'mouse', button: 0, pointerId: 1, clientX: 100, clientY: 100, target: hudEl });
+    emit('pointermove', { pointerType: 'mouse', button: 0, pointerId: 1, clientX: 250, clientY: 50, target: hudEl });
+    assert.equal(changes, 0, 'HUD pointer interactions must not drag cinema camera');
+
+    // Stage drag updates yaw and clamps total pitch within [-42°, +52°].
+    emit('pointerdown', { pointerType: 'mouse', button: 0, pointerId: 2, clientX: 100, clientY: 100, target: stageEl });
+    emit('pointermove', { pointerType: 'mouse', button: 0, pointerId: 2, clientX: 200, clientY: -2000, target: stageEl });
+    assert.ok(changes > 0, 'stage pointer drag updates look');
+    assert.ok(Math.abs((0.1 + lastPitch) - lookMod.CINEMA_LOOK_MAX_PITCH_RAD) < 1e-6, 'upward pitch clamped to +52°');
+    emit('pointermove', { pointerType: 'mouse', button: 0, pointerId: 2, clientX: 200, clientY: 5000, target: stageEl });
+    assert.ok(Math.abs((0.1 + lastPitch) - lookMod.CINEMA_LOOK_MIN_PITCH_RAD) < 1e-6, 'downward pitch clamped to -42°');
+    emit('pointerup', { pointerType: 'mouse', button: 0, pointerId: 2, clientX: 200, clientY: 5000, target: stageEl });
+    assert.equal(controller.isDragging(), false);
+
+    // Reset returns to (0, 0).
+    controller.reset();
+    assert.equal(lastYaw, 0);
+    assert.equal(lastPitch, 0);
+
+    // Gamepad deadzone (< 0.16) produces zero motion; beyond deadzone produces smooth motion.
+    const deadPad = [{ connected: true, mapping: 'standard', axes: [0, 0, 0.15, -0.15] }];
+    assert.equal(controller.pollGamepads(deadPad, 0.05), false, 'within 0.16 deadzone ignored');
+    const livePad = [{ connected: true, mapping: 'standard', axes: [0, 0, 0.8, -0.6] }];
+    assert.equal(controller.pollGamepads(livePad, 0.05), true, 'beyond deadzone moves look');
+    assert.ok(lastYaw < 0 && lastPitch > 0);
+
+    // WebXR active strictly disables both pointer drag and right-stick look.
+    xrActive = true;
+    const yawBeforeXr = lastYaw;
+    assert.equal(controller.pollGamepads(livePad, 0.05), false, 'gamepad look disabled in XR');
+    emit('pointerdown', { pointerType: 'mouse', button: 0, pointerId: 3, clientX: 100, clientY: 100, target: stageEl });
+    emit('pointermove', { pointerType: 'mouse', button: 0, pointerId: 3, clientX: 300, clientY: 100, target: stageEl });
+    assert.equal(lastYaw, yawBeforeXr, 'pointer drag disabled in XR');
+
+    // Dispose removes every listener cleanly.
+    controller.dispose();
+    for (const set of listeners.values()) {
+      assert.equal(set.size, 0, 'all pointer listeners removed on dispose');
+    }
+  }
+});
