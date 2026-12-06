@@ -15,6 +15,8 @@ let lightingMod;
 let directorMod;
 let showFileMod;
 let dmxPatchMod;
+let touringRigsMod;
+let rigImportMod;
 
 before(async () => {
   server = await createServer({
@@ -35,6 +37,8 @@ before(async () => {
   directorMod = await server.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
   showFileMod = await server.ssrLoadModule('/src/data/showFile.ts');
   dmxPatchMod = await server.ssrLoadModule('/src/data/dmxPatch.ts');
+  touringRigsMod = await server.ssrLoadModule('/src/data/touringRigs.ts');
+  rigImportMod = await server.ssrLoadModule('/src/data/rigImport.ts');
 });
 
 after(async () => {
@@ -418,14 +422,17 @@ describe('B3 Commit 4: Exclusive phone ownership across concert, library, and mi
 });
 
 describe('B3 Commit 6: Opt-in Arena Touring Stagecraft rig template & canonical Arena isolation', () => {
-  it('validates arena_touring_stagecraft via showFile + DMX patch with zero conflicts while leaving canonical arena_mainstage untouched', () => {
-    const touring = presetsMod.RIG_TEMPLATES.arena_touring_stagecraft;
+  it('validates arena_touring_stagecraft via parseRigJson, showFile, and DMX patch with zero conflicts while leaving canonical arena_mainstage untouched', () => {
+    const touring = touringRigsMod.TOURING_RIG_TEMPLATES.arena_touring_stagecraft;
     const canonical = presetsMod.RIG_TEMPLATES.arena_mainstage;
-    assert.ok(touring, 'arena_touring_stagecraft template must exist');
+    assert.ok(touring, 'arena_touring_stagecraft template must exist in TOURING_RIG_TEMPLATES');
+    assert.equal(presetsMod.RIG_TEMPLATES.arena_touring_stagecraft, undefined, 'kept separate from stock RIG_TEMPLATES');
     assert.equal(canonical.name, 'Arena World Tour Rig', 'canonical Arena template untouched');
     assert.equal(canonical.trussPods.length, 5, 'canonical Arena truss count untouched');
 
-    // Verify show file serialization/parse and DMX patch have zero collisions or errors.
+    // Verify rigImport parseRigJson + show file serialization/parse + DMX patch have zero collisions or errors.
+    const parsedRig = rigImportMod.parseRigJson(JSON.stringify(touring));
+    assert.equal(parsedRig.name, 'Arena Touring Stagecraft');
     const file = showFileMod.makeShowFile(structuredClone(touring), [], structuredClone(presetsMod.INITIAL_SHOW_STATE), null);
     const parsed = showFileMod.parseShowFile(JSON.stringify(file));
     assert.equal(parsed.rig.name, 'Arena Touring Stagecraft');

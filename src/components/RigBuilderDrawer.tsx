@@ -59,6 +59,7 @@ import {
   VENUE_TYPES,
 } from '../types/show';
 import { FIXTURE_CATALOG, FLOOR_FX_CATALOG, RIG_TEMPLATES } from '../data/presets';
+import { TOURING_RIG_TEMPLATES } from '../data/touringRigs';
 
 interface RigBuilderDrawerProps {
   open: boolean;
@@ -661,7 +662,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
             LOAD VENUE & RIG PRESET
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            {Object.entries(RIG_TEMPLATES).map(([key, tmpl]) => (
+            {Object.entries({ ...RIG_TEMPLATES, ...TOURING_RIG_TEMPLATES }).map(([key, tmpl]) => (
               <button
                 key={key}
                 onClick={() => onChangeRig(structuredClone(tmpl), true)}

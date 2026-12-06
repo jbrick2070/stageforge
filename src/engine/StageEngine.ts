@@ -5554,7 +5554,7 @@ export class StageEngine {
   }
 
   private defaultAudience(rig: RigConfig) {
-    const concertReady = this.crowdPresentation === 'concert' && Boolean(this.opticsDirector.getConcertCrowdModuleSync());
+    const concertReady = this.crowdPresentation === 'concert' && Boolean(this.opticsDirector?.getConcertCrowdModuleSync());
     const effectivePresentation: CrowdPresentation = concertReady ? 'concert' : 'library';
     const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier, effectivePresentation]);
     if (this.defaultAudienceCache?.key === key) return this.defaultAudienceCache.resolved;
@@ -5698,10 +5698,10 @@ export class StageEngine {
     this.geometryLayout = stage?.layout;
     const old = this.currentRig;
     const oldCrowd = this.currentCrowd;
-    const concertMod = this.opticsDirector.getConcertCrowdModuleSync();
+    const concertMod = this.opticsDirector?.getConcertCrowdModuleSync() ?? null;
     const effectivePresentation: CrowdPresentation =
       this.crowdPresentation === 'concert' && concertMod ? 'concert' : 'library';
-    const oldPresentation = this.lastBuiltCrowdPresentation;
+    const oldPresentation: CrowdPresentation = this.lastBuiltCrowdPresentation ?? 'library';
     this.currentRig = rig;
     this.signalTower = isSignalTower(rig);
     this.currentCrowd = crowd;
@@ -5770,7 +5770,7 @@ export class StageEngine {
     const legacyDensity = resolvedCrowd ? 0 : rig.audioRig.crowdDensity;
     const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier, effectivePresentation,
-      concertMod, this.opticsDirector.getConcertPhoneGlowUniform());
+      concertMod, this.opticsDirector?.getConcertPhoneGlowUniform());
     venueBuild.group.name = 'Venue';
     this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
