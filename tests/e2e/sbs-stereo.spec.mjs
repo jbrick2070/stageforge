@@ -75,6 +75,73 @@ test('B4: default-off Spatial Audio + dismissible hint, CinemaLookInput drag, Ha
   ).toBe(false);
   expect((await page.evaluate(() => window.stageforgeXrShowProbe.read())).spatialAudio).toBeNull();
 
+  // 1b. Real Chromium OfflineAudioContext DSP verification: Butterworth Q-in-dB response, unit-L2 reverb gain, and compressor headroom!
+  const dspCheck = await page.evaluate(async () => {
+    const mod = await window.stageforgeXrShowProbe.loadSpatialPaModule();
+    const sr = 48_000;
+    const offline = new OfflineAudioContext(2, sr, sr);
+    const lpf = offline.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.value = mod.SPATIAL_PA_CROSSOVER_HZ;
+    lpf.Q.value = mod.SPATIAL_PA_BUTTERWORTH_Q_DB;
+    const hpf = offline.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.value = mod.SPATIAL_PA_CROSSOVER_HZ;
+    hpf.Q.value = mod.SPATIAL_PA_BUTTERWORTH_Q_DB;
+    const freqs = new Float32Array([120]);
+    const lpMag = new Float32Array(1);
+    const hpMag = new Float32Array(1);
+    const phase = new Float32Array(1);
+    lpf.getFrequencyResponse(freqs, lpMag, phase);
+    hpf.getFrequencyResponse(freqs, hpMag, phase);
+
+    const rig = {
+      name: 'DSP Check', venue: 'arena', stageWidth: 22, stageDepth: 11, stageHeight: 1.5,
+      ledWall: { enabled: false, width: 10, height: 5, curved: false, sideWings: false },
+      audioRig: { lineArrays: true, subWall: true, subCount: 8, djBooth: false, crowdDensity: 0 },
+      trussPods: [], floorFx: [],
+    };
+    const graph = new mod.SpatialPaGraph(offline, rig, { isXr: true, crowdBed: false });
+    graph.updateListenerPose({ x: 0, y: 1.65, z: 18 }, { x: 0, y: 0, z: -1 }, { x: 0, y: 1, z: 0 }, 0);
+    const srcBuf = offline.createBuffer(2, Math.floor(sr * 0.5), sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = srcBuf.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) {
+        d[i] = 0.25 * Math.sin((2 * Math.PI * 440 * i) / sr) + 0.2 * Math.sin((2 * Math.PI * 80 * i) / sr);
+      }
+    }
+    const src = offline.createBufferSource();
+    src.buffer = srcBuf;
+    src.connect(graph.input);
+    graph.output.connect(offline.destination);
+    src.start(0);
+    const rendered = await offline.startRendering();
+    const outL = rendered.getChannelData(0);
+    const outR = rendered.getChannelData(1);
+    let peak = 0;
+    let bodySq = 0;
+    let tailSq = 0;
+    let nonFinite = 0;
+    for (let i = 0; i < outL.length; i++) {
+      const l = outL[i], r = outR[i];
+      if (!Number.isFinite(l) || !Number.isFinite(r)) { nonFinite++; continue; }
+      peak = Math.max(peak, Math.abs(l), Math.abs(r));
+      if (i >= 4800 && i < 20000) bodySq += l * l + r * r;
+      if (i >= 28000 && i < 44000) tailSq += l * l + r * r;
+    }
+    const bodyRms = Math.sqrt(bodySq / (2 * 15200));
+    const tailRms = Math.sqrt(tailSq / (2 * 16000));
+    graph.dispose();
+    return { lp120: lpMag[0], hp120: hpMag[0], peak, bodyRms, tailRms, nonFinite };
+  });
+  expect(dspCheck.nonFinite).toBe(0);
+  expect(dspCheck.lp120).toBeCloseTo(Math.SQRT1_2, 2);
+  expect(dspCheck.hp120).toBeCloseTo(Math.SQRT1_2, 2);
+  expect(dspCheck.peak).toBeGreaterThan(0.05);
+  expect(dspCheck.peak).toBeLessThan(0.85);
+  expect(dspCheck.tailRms).toBeGreaterThan(0.0005);
+  expect(dspCheck.tailRms).toBeLessThan(dspCheck.bodyRms * 0.65);
+
   // 2. Lazy CinemaLookInput: ignores drags starting inside HUD, updates look on open stage canvas drag, resets on RESET VIEW.
   await expect.poll(
     () => page.evaluate(() => window.stageforgeXrShowProbe.read().cinemaLook.loaded),
@@ -136,9 +203,14 @@ test('B4: default-off Spatial Audio + dismissible hint, CinemaLookInput drag, Ha
         }
         return dups;
       })(),
+      focusableInHiddenEye: Array.from(
+        document.querySelectorAll('[data-sbs-eye="right"] button'),
+      ).filter((el) => el.tabIndex >= 0).length,
     };
   });
   expect(halfSnap.duplicateIds).toEqual([]);
+  expect(halfSnap.focusableInHiddenEye).toBe(0);
+  expect(halfSnap.stats.withinBudget).toBe(true);
   expect(halfSnap.canvasWidth).toBe(1920);
   expect(halfSnap.canvasHeight).toBe(1080);
   expect(halfSnap.stats.mode).toBe('half');

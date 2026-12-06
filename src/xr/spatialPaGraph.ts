@@ -18,7 +18,9 @@ import type { XrAudioOutputExtension } from './xrShowAudio';
  */
 
 export const SPATIAL_PA_CROSSOVER_HZ = 120;
-export const SPATIAL_PA_BUTTERWORTH_Q = Math.SQRT1_2; // sqrt(0.5)
+export const SPATIAL_PA_BUTTERWORTH_Q = Math.SQRT1_2; // linear Q = sqrt(0.5)
+/** W3C Web Audio `BiquadFilterNode.Q` is expressed in dB for `lowpass`/`highpass`: 20*log10(sqrt(0.5)) = -3.0103 dB. */
+export const SPATIAL_PA_BUTTERWORTH_Q_DB = 20 * Math.log10(Math.SQRT1_2);
 export const SPATIAL_PA_MAX_IR_FRAMES = 76_800;
 export const SPATIAL_PA_MAX_IR_BYTES = SPATIAL_PA_MAX_IR_FRAMES * 2 * 4; // 614,400 B
 export const SPATIAL_PA_XR_MAX_RT60_S = 1.6;
@@ -128,8 +130,10 @@ export function resolveVenueRt60(venue: VenueType, isXr: boolean): number {
 /**
  * Generate one deterministic seeded stereo Float32 room impulse response:
  * - Frames `N = min(ceil(sampleRate * rt60), 76_800)` -> PCM storage strictly `<= 614,400 B`.
- * - Exponential decay `exp(-ln(1000) * t / RT60)` (-60 dB at RT60) with final 20 ms taper to 0.
- * - Explicitly RMS/peak normalized; never called inside a render tick.
+ * - Effective RT60 is bounded to `min(requestedRt60, N / sampleRate)` so sample rates > 48 kHz
+ *   still decay smoothly to -60 dB before the buffer ends and report accurate `rt60Seconds`.
+ * - Normalized to unit L2 convolution energy (`sqrt(sum(h^2)) <= 1.0`, `peak <= 0.9`) so
+ *   `convolver.normalize = false` yields 0 dB unity wet gain before `roomSend` attenuation.
  */
 export function generateDeterministicRoomIr(
   sampleRate: number,
@@ -138,20 +142,21 @@ export function generateDeterministicRoomIr(
   seed = 0x50a71a1,
 ): DeterministicRoomIrData {
   const sr = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 48_000;
-  const rt60 = resolveVenueRt60(venue, isXr);
-  const frames = Math.max(64, Math.min(Math.ceil(sr * rt60), SPATIAL_PA_MAX_IR_FRAMES));
+  const requestedRt60 = resolveVenueRt60(venue, isXr);
+  const frames = Math.max(64, Math.min(Math.ceil(sr * requestedRt60), SPATIAL_PA_MAX_IR_FRAMES));
+  const effectiveRt60 = Math.min(requestedRt60, frames / sr);
   const left = new Float32Array(frames);
   const right = new Float32Array(frames);
 
   const venueHash = venue.split('').reduce((acc, ch) => (Math.imul(acc, 31) + ch.charCodeAt(0)) >>> 0, seed);
   const rand = mulberry32(venueHash);
-  const decayK = Math.log(1000) / Math.max(0.1, rt60);
+  const decayK = Math.log(1000) / Math.max(0.05, effectiveRt60);
   const taperFrames = Math.min(frames, Math.max(1, Math.round(sr * SPATIAL_PA_IR_TAPER_S)));
   const taperStart = frames - taperFrames;
 
   let sumSq = 0;
   let peak = 0;
-  // Early reflections (deterministic subtle stage/wall bounce taps in first 35 ms) + diffuse tail.
+  // Early reflections (deterministic subtle stage/wall bounce taps) + diffuse tail.
   const preDelayFrames = Math.min(frames - 1, Math.round(sr * (venue === 'club' ? 0.008 : 0.015)));
 
   for (let i = 0; i < frames; i++) {
@@ -170,9 +175,10 @@ export function generateDeterministicRoomIr(
     if (p > peak) peak = p;
   }
 
-  // Explicit RMS + peak normalization so reverb energy stays bounded across venues and sample rates.
-  const rms = Math.sqrt(sumSq / Math.max(1, frames * 2));
-  const norm = rms > 1e-6 ? Math.min(0.28 / rms, 0.9 / Math.max(peak, 1e-6)) : 0;
+  // Unit L2-energy normalization per channel: convolution gain for stationary audio is 1.0 (0 dB)
+  // before `roomSend` scaling, preventing +19 dB wet blowup with `convolver.normalize = false`.
+  const meanChannelEnergyL2 = Math.sqrt(sumSq / 2);
+  const norm = meanChannelEnergyL2 > 1e-6 ? Math.min(1 / meanChannelEnergyL2, 0.9 / Math.max(peak, 1e-6)) : 0;
   if (norm > 0 && norm !== 1) {
     for (let i = 0; i < frames; i++) {
       left[i] *= norm;
@@ -186,7 +192,7 @@ export function generateDeterministicRoomIr(
   return {
     sampleRate: sr,
     frames,
-    rt60Seconds: rt60,
+    rt60Seconds: effectiveRt60,
     byteLength: frames * 2 * 4,
     left,
     right,
@@ -292,6 +298,7 @@ export class SpatialPaGraph implements XrAudioOutputExtension {
 
   // Optional unlocalized stereo crowd bed (strictly <= -14 dB, zero 3rd HRTF panner).
   private readonly crowdBedGain: GainNode;
+  private crowdBedBuffer: AudioBuffer | null = null;
   private crowdBedSource: AudioBufferSourceNode | null = null;
   private crowdBedEnabled = false;
 
@@ -327,19 +334,19 @@ export class SpatialPaGraph implements XrAudioOutputExtension {
     this.splitter = ctx.createChannelSplitter(2);
     this.input.connect(this.splitter);
 
-    // 2nd-order cascaded Butterworth 120 Hz HPF per L/R top hang (Q = sqrt(0.5)).
-    const makeFilter = (type: BiquadFilterType, freq: number, q: number): BiquadFilterNode => {
+    // 2nd-order cascaded Butterworth 120 Hz HPF per L/R top hang (Web Audio Q in dB = -3.0103 dB -> linear Q = sqrt(0.5)).
+    const makeFilter = (type: BiquadFilterType, freq: number, qDb: number): BiquadFilterNode => {
       const f = ctx.createBiquadFilter();
       f.type = type;
       f.frequency.value = freq;
-      f.Q.value = q;
+      f.Q.value = qDb;
       return f;
     };
 
-    this.hpfL1 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q);
-    this.hpfL2 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q);
-    this.hpfR1 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q);
-    this.hpfR2 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q);
+    this.hpfL1 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q_DB);
+    this.hpfL2 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q_DB);
+    this.hpfR1 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q_DB);
+    this.hpfR2 = makeFilter('highpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q_DB);
 
     const makePanner = (pos: Vec3Like): PannerNode => {
       const p = ctx.createPanner();
@@ -365,8 +372,8 @@ export class SpatialPaGraph implements XrAudioOutputExtension {
     this.subSumR = ctx.createGain();
     this.subSumL.gain.value = 0.5;
     this.subSumR.gain.value = 0.5;
-    this.lpfSub1 = makeFilter('lowpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q);
-    this.lpfSub2 = makeFilter('lowpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q);
+    this.lpfSub1 = makeFilter('lowpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q_DB);
+    this.lpfSub2 = makeFilter('lowpass', SPATIAL_PA_CROSSOVER_HZ, SPATIAL_PA_BUTTERWORTH_Q_DB);
 
     // Shared room send -> single stereo ConvolverNode.
     this.roomSend = ctx.createGain();
@@ -478,21 +485,34 @@ export class SpatialPaGraph implements XrAudioOutputExtension {
     setParamSmooth(this.crowdBedGain.gain, safeGain, this.ctx.currentTime, 0.08);
 
     if (want && !this.crowdBedSource) {
-      // Deterministic 2-second low-level filtered stereo murmur loop (unlocalized, zero HRTF cost).
-      const sr = Number.isFinite(this.ctx.sampleRate) && this.ctx.sampleRate > 0 ? this.ctx.sampleRate : 48_000;
-      const frames = Math.min(sr * 2, 65_536);
-      const buf = this.ctx.createBuffer(2, frames, sr);
-      const rand = mulberry32(0xc00db3d);
-      for (let ch = 0; ch < 2; ch++) {
-        const data = buf.getChannelData(ch);
-        let lp = 0;
-        for (let i = 0; i < frames; i++) {
-          lp = lp * 0.96 + (rand() * 2 - 1) * 0.04;
-          data[i] = lp * 0.45;
+      if (!this.crowdBedBuffer) {
+        // Deterministic seamless 2-second filtered stereo murmur loop (unlocalized, zero HRTF cost),
+        // crossfaded across the loop boundary and cached across toggles until disconnect().
+        const sr = Number.isFinite(this.ctx.sampleRate) && this.ctx.sampleRate > 0 ? this.ctx.sampleRate : 48_000;
+        const frames = Math.max(256, Math.min(Math.round(sr * 2), 96_000));
+        const xfade = Math.min(4096, Math.floor(frames / 8));
+        const buf = this.ctx.createBuffer(2, frames, sr);
+        const rand = mulberry32(0xc00db3d);
+        const total = frames + xfade;
+        for (let ch = 0; ch < 2; ch++) {
+          const data = buf.getChannelData(ch);
+          let lp = 0;
+          const tail = new Float32Array(xfade);
+          for (let i = 0; i < total; i++) {
+            lp = lp * 0.96 + (rand() * 2 - 1) * 0.04;
+            const sample = lp * 0.45;
+            if (i < frames) data[i] = sample;
+            else tail[i - frames] = sample;
+          }
+          for (let i = 0; i < xfade; i++) {
+            const t = i / Math.max(1, xfade);
+            data[i] = data[i] * t + tail[i] * (1 - t);
+          }
         }
+        this.crowdBedBuffer = buf;
       }
       const src = this.ctx.createBufferSource();
-      src.buffer = buf;
+      src.buffer = this.crowdBedBuffer;
       src.loop = true;
       src.connect(this.crowdBedGain);
       src.start();
@@ -565,6 +585,7 @@ export class SpatialPaGraph implements XrAudioOutputExtension {
       try { this.crowdBedSource.disconnect(); } catch { /* ignore */ }
       this.crowdBedSource = null;
     }
+    this.crowdBedBuffer = null;
     this.convolver.buffer = null;
     this.irFrames = 0;
     this.irBytes = 0;

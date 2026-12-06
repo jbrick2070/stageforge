@@ -2161,9 +2161,12 @@ export class StageEngine {
           if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
           const xrMaxCalls = this.xrShowLighting ? 320 : 270;
           const xrMaxTris = this.xrShowLighting ? 820_000 : 760_000;
-          if (this.webXrLastCalls > xrMaxCalls || this.webXrLastTriangles > xrMaxTris) {
-            this.opticsDirector.escalateXrBudgetFallback();
-          }
+          this.opticsDirector.recordXrBudgetFrame(
+            this.webXrLastCalls,
+            this.webXrLastTriangles,
+            xrMaxCalls,
+            xrMaxTris,
+          );
         }
       });
       await this.renderer.xr.setSession(session);

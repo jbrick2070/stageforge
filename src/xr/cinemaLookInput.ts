@@ -1,5 +1,10 @@
-export const CINEMA_LOOK_MIN_PITCH_RAD = (-42 * Math.PI) / 180;
-export const CINEMA_LOOK_MAX_PITCH_RAD = (52 * Math.PI) / 180;
+import {
+  CINEMA_LOOK_MAX_PITCH_RAD,
+  CINEMA_LOOK_MIN_PITCH_RAD,
+  clampCinemaPitch,
+} from './xrShowInput';
+
+export { CINEMA_LOOK_MAX_PITCH_RAD, CINEMA_LOOK_MIN_PITCH_RAD, clampCinemaPitch };
 export const CINEMA_LOOK_STICK_DEADZONE = 0.16;
 export const CINEMA_LOOK_YAW_RAD_PER_PX = 0.0042;
 export const CINEMA_LOOK_PITCH_RAD_PER_PX = 0.0036;
@@ -8,13 +13,6 @@ export const CINEMA_LOOK_STICK_PITCH_SPEED = 1.25;
 
 const IGNORED_HUD_SELECTOR =
   '[data-xr-hud], .xr-hud, .xr-landing, .xr-spatial-hint, .xr-show-tab, .xr-retry, button, a, input, select, textarea, [role="button"]';
-
-export function clampCinemaPitch(pitchRad: number): number {
-  if (!Number.isFinite(pitchRad)) return 0;
-  if (pitchRad < CINEMA_LOOK_MIN_PITCH_RAD) return CINEMA_LOOK_MIN_PITCH_RAD;
-  if (pitchRad > CINEMA_LOOK_MAX_PITCH_RAD) return CINEMA_LOOK_MAX_PITCH_RAD;
-  return pitchRad;
-}
 
 export function wrapCinemaYaw(yawRad: number): number {
   if (!Number.isFinite(yawRad)) return 0;

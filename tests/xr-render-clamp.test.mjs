@@ -307,8 +307,8 @@ test('B4 Commit 4: desktop mirror-ball static probe tears down at WebXR lease en
   }
 });
 
-test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixed order and resets on XR exit', async () => {
-  const { directorMod } = await loadModules();
+test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixed order with hysteresis, settling cooldown, inactive-sparkle skip, and exit reset', async () => {
+  const { directorMod, THREE } = await loadModules();
   assert.deepEqual(directorMod.XR_BUDGET_FALLBACK_ORDER, [
     'legacyBalladPhones',
     'mirrorSparkleFan',
@@ -325,4 +325,67 @@ test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixe
     assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'confetti'), step < 5);
     assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'curtainBlades'), step < 6);
   }
+
+  let xrLease = true;
+  const director = new directorMod.ConcertOpticsDirector({
+    scene: new THREE.Scene(),
+    renderer: {
+      coordinateSystem: THREE.WebGLCoordinateSystem,
+      xr: { isPresenting: true, enabled: true },
+      getContext: () => ({}),
+    },
+    fog: new THREE.FogExp2(0x05070c, 0.01),
+    renderTier: 'high',
+    mats: {
+      stageDeck: new THREE.MeshStandardMaterial(),
+      darkSteel: new THREE.MeshStandardMaterial(),
+      aluminumTruss: new THREE.MeshStandardMaterial(),
+      fixtureBody: new THREE.MeshStandardMaterial(),
+      hardwareBody: new THREE.MeshStandardMaterial(),
+      speakerCabinet: new THREE.MeshStandardMaterial(),
+      speakerGrille: new THREE.MeshStandardMaterial(),
+      chrome: new THREE.MeshStandardMaterial(),
+    },
+    isDisposed: () => false,
+    isContextLost: () => false,
+    getCurrentRig: () => ({ stageWidth: 22, stageDepth: 11, stageHeight: 1.5, audioRig: { subWall: false, subCount: 0, djBooth: false } }),
+    getRoofY: () => 12,
+    getCrowdBaseTransforms: () => [],
+    isMainAppWebXrActive: () => xrLease,
+    hasWebXrLease: () => xrLease,
+    getMovingFixtures: () => [],
+    rebuildRigBatcher: () => {},
+    rebuildBeamPools: () => {},
+    getReflectionCaptureBaseExclusions: () => [],
+  });
+  await director.setMirrorBallEnabled(true, { rpm: 1.5, aerialSparkleFan: true, staticProbe: false });
+  director.onWebXrEnter();
+
+  // 1-2 transient over-budget frames must NOT shed any optic.
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 0);
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 0);
+  // A healthy frame resets the overload streak cleanly.
+  assert.equal(director.recordXrBudgetFrame(250, 700_000, 270, 760_000), 0);
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 0);
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 0);
+
+  // 3rd consecutive over-budget frame escalates past inactive legacyPhones & XR-hidden mirrorSparkleFan directly to mirrorBall (step 3)!
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3, 'skips inactive legacyPhones & XR-suppressed sparkleFan directly to mirrorBall');
+  assert.equal(director.isGlareAllowedInCurrentMode(), true, 'glare stays on at step 3');
+
+  // Settling cooldown (2 frames) prevents cascade even if counts take 2 frames to drop.
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3, 'settle frame 1');
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3, 'settle frame 2');
+
+  // 3 more consecutive overload frames shed glare (step 4).
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3);
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3);
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 4, 'glare shed on sustained overload');
+  assert.equal(director.isGlareAllowedInCurrentMode(), false);
+
+  // XR exit resets fallback ladder completely.
+  xrLease = false;
+  director.onWebXrExit();
+  assert.equal(director.getXrBudgetFallbackStep(), 0);
+  director.dispose();
 });

@@ -144,6 +144,19 @@ export class XrShowAudio {
       return;
     }
     if (extension === this.outputExtension) return;
+    // Schedule a brief click-free gain dip/restore around synchronous graph rewiring when audio is audible.
+    const gainParam = this.gain.gain;
+    const curGain = Number.isFinite(gainParam.value) ? gainParam.value : 0;
+    const rampActive = this.ctx.state === 'running' && !this.isMuted && curGain > 1e-4
+      && typeof gainParam.setValueAtTime === 'function'
+      && typeof gainParam.linearRampToValueAtTime === 'function';
+    if (rampActive) {
+      const now = this.ctx.currentTime;
+      gainParam.cancelScheduledValues?.(now);
+      gainParam.setValueAtTime(curGain, now);
+      gainParam.linearRampToValueAtTime(0.0001, now + 0.004);
+      gainParam.linearRampToValueAtTime(curGain, now + 0.014);
+    }
     const prev = this.outputExtension;
     this.outputExtension = null;
     try {

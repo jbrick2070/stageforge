@@ -44,6 +44,7 @@ import {
 import { isSignalTower, SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck, type XrLookDeckState } from './xrShowLooks';
 import {
+  clampCinemaPitch,
   createXrShowGamepadState,
   pollXrShowGamepads,
   xrShowKeyboardAction,
@@ -178,6 +179,7 @@ export function XrShowApp() {
     let spatialAudioEnabled = false;
     let crowdBedEnabled = false;
     let sbsMode: SbsStereoMode = 'off';
+    let desiredSbsMode: SbsStereoMode = 'off';
     let spatialHintDismissed = readSpatialHintDismissed();
     let spatialAudioGen = 0;
     let spatialGraph: SpatialPaGraph | null = null;
@@ -207,7 +209,7 @@ export function XrShowApp() {
       orientationFadeProgress: 0, orientationFadeComplete: false,
       concertActive: false, actNumber: 1, actCount: DETROIT_CONCERT_ACTS.length,
       actTitle: DETROIT_CONCERT_ACTS[0].title, venueLabel: DETROIT_CONCERT_ACTS[0].venueLabel,
-      spatialAudioEnabled: false, spatialHintDismissed,
+      spatialAudioEnabled: false, crowdBedEnabled: false, spatialHintDismissed,
     };
 
     function dismissSpatialHint() {
@@ -238,9 +240,10 @@ export function XrShowApp() {
         writeSpatialHintDismissed();
       }
       if (!audio) return false;
-      // Preserve user activation stack: unlock synchronously before lazy module import.
-      if (!audio.getAudioContext()) {
-        audio.unlock();
+      // Preserve user activation stack: resume suspended AudioContext synchronously before lazy import.
+      const existingCtx = audio.getAudioContext();
+      if (existingCtx.state === 'suspended') {
+        void existingCtx.resume().catch(() => {});
       }
       const gen = ++spatialAudioGen;
       spatialAudioEnabled = true;
@@ -250,7 +253,7 @@ export function XrShowApp() {
         const mod = await import('./spatialPaGraph');
         if (abort.signal.aborted || gen !== spatialAudioGen || !spatialAudioEnabled || !audio) return false;
         const ctx = audio.getAudioContext();
-        if (!ctx || abort.signal.aborted || gen !== spatialAudioGen || !spatialAudioEnabled) {
+        if (abort.signal.aborted || gen !== spatialAudioGen || !spatialAudioEnabled) {
           spatialAudioEnabled = false;
           publish();
           return false;
@@ -286,7 +289,9 @@ export function XrShowApp() {
     }
 
     async function setSbsMode(next: SbsStereoMode): Promise<SbsStereoMode> {
+      desiredSbsMode = next;
       if (!engine || mode !== 'cinema') {
+        desiredSbsMode = 'off';
         sbsMode = 'off';
         if (engine && engine.getSbsMode() !== 'off') await engine.setSbsMode('off');
         publish();
@@ -295,12 +300,14 @@ export function XrShowApp() {
       const applied = await engine.setSbsMode(next);
       if (abort.signal.aborted) return 'off';
       sbsMode = applied;
+      if (applied === next) desiredSbsMode = applied;
       publish();
       return applied;
     }
 
     cycleSbsMode.current = () => {
-      const next: SbsStereoMode = sbsMode === 'off' ? 'half' : sbsMode === 'half' ? 'full' : 'off';
+      const next: SbsStereoMode = desiredSbsMode === 'off' ? 'half' : desiredSbsMode === 'half' ? 'full' : 'off';
+      desiredSbsMode = next;
       void setSbsMode(next);
     };
 
@@ -428,6 +435,7 @@ export function XrShowApp() {
       hudStatus.actTitle = act.title;
       hudStatus.venueLabel = act.venueLabel;
       hudStatus.spatialAudioEnabled = spatialAudioEnabled;
+      hudStatus.crowdBedEnabled = crowdBedEnabled;
       hudStatus.spatialHintDismissed = spatialHintDismissed;
       return hudStatus;
     }
@@ -457,8 +465,10 @@ export function XrShowApp() {
 
     function setCinemaPose() {
       if (currentViewpoint) {
-        const clampedPitch = Math.max(-0.7330382858, Math.min(0.907571211, currentViewpoint.pitchRad + lookPitch));
-        engine?.setXrShowCinemaView(viewpointHeadPose(currentViewpoint, eyeMode, yaw + lookYaw), clampedPitch);
+        const pitch = lookPitch === 0
+          ? currentViewpoint.pitchRad
+          : clampCinemaPitch(currentViewpoint.pitchRad + lookPitch);
+        engine?.setXrShowCinemaView(viewpointHeadPose(currentViewpoint, eyeMode, yaw + lookYaw), pitch);
       }
     }
 
@@ -468,6 +478,7 @@ export function XrShowApp() {
       prefetchFailedAt.clear();
       disposeCinemaLook();
       detachSpatialAudio();
+      desiredSbsMode = 'off';
       if (sbsMode !== 'off' || engine?.getSbsMode() !== 'off') {
         sbsMode = 'off';
         void engine?.setSbsMode('off');
@@ -548,18 +559,21 @@ export function XrShowApp() {
 
     async function attachSession(request: Promise<XRSession>) {
       let session: XRSession | undefined;
-      let handedToEngine = false;
+      let sessionEnded = false;
+      const onSessionEnd = () => { sessionEnded = true; };
+      const sceneModPromise = import('./xrShowScene');
+      // Prevent unhandled rejection if `request` fails before `sceneModPromise` is awaited.
+      sceneModPromise.catch(() => {});
       try {
-        const sceneModPromise = import('./xrShowScene');
         session = await request;
+        session.addEventListener('end', onSessionEnd, { once: true });
         const { WebXrShowScene } = await sceneModPromise;
         if (abort.signal.aborted || engine?.isContextLost()) {
           audio?.reset();
-          await endUnattachedSession(session);
+          if (!sessionEnded) await endUnattachedSession(session);
           if (!abort.signal.aborted) resetLanding('The 3D renderer is restoring. Try again when it is ready.');
           return;
         }
-        handedToEngine = true;
         await engine!.enterWebXrSession(session, {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
           ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
@@ -592,6 +606,7 @@ export function XrShowApp() {
                 mute: () => audio?.toggleMute(),
                 retryAudio: () => audio?.retry(),
                 toggleSpatialAudio: () => { void setSpatialAudioEnabled(!spatialAudioEnabled); },
+                toggleCrowdBed: () => { setCrowdBedEnabled(!crowdBedEnabled); },
                 dismissSpatialHint,
                 onHeadPose: (pos, forward, up, timeSeconds) => {
                   spatialGraph?.updateListenerPose(pos, forward, up, timeSeconds * 1000);
@@ -613,10 +628,11 @@ export function XrShowApp() {
           audio?.reset();
           return;
         }
-        // StageEngine ends sessions it has leased. A failure before handoff still needs an end.
-        if (session && !handedToEngine) await endUnattachedSession(session);
-        else if (session && !scene && engine?.isContextLost()) await endUnattachedSession(session);
+        // Any failure before StageEngine owns and ends the session must still close the granted XRSession.
+        if (session && !sessionEnded) await endUnattachedSession(session);
         resetLanding(webXrErrorMessage(error));
+      } finally {
+        session?.removeEventListener('end', onSessionEnd);
       }
     }
 
@@ -858,6 +874,7 @@ export function XrShowApp() {
       audio.unlock();
       if (requested === 'xr') {
         disposeCinemaLook();
+        desiredSbsMode = 'off';
         if (sbsMode !== 'off' || engine.getSbsMode() !== 'off') {
           sbsMode = 'off';
           void engine.setSbsMode('off');
@@ -1286,6 +1303,7 @@ export function XrShowApp() {
       setSbsIpd: (ipdM: number) => engine?.setSbsIpd(ipdM) ?? 0.063,
       sbsStats: () => engine?.getSbsStereoStats() ?? null,
       controlLoopSeq: () => engine?.getControlLoopSeq() ?? 0,
+      loadSpatialPaModule: () => import('./spatialPaGraph'),
       preloadLazyOptics: async () => {
         if (!engine) return false;
         await Promise.all([
@@ -1339,6 +1357,8 @@ export function XrShowApp() {
     const idFor = (base: string) => (eyeSuffix ? `${base}-sbs-${eyeSuffix}` : undefined);
     const tidFor = (base: string) => (eyeSuffix ? `${base}-sbs-${eyeSuffix}` : base);
     const isMirrorEye = eyeSuffix === 'r';
+    // Keep right-eye mirror non-focusable so keyboard Tab never enters an aria-hidden subtree.
+    const btnTabIndex = isMirrorEye ? -1 : undefined;
     return (
       <>
         {cinema && view.vignette && (
@@ -1371,7 +1391,7 @@ export function XrShowApp() {
         {cinema && (
           <div className="xr-cinema">
             {view.audioRetryNeeded && (
-              <button id={idFor('xr-retry')} type="button" className="xr-retry" data-xr-hud="true" onClick={(event) => {
+              <button id={idFor('xr-retry')} type="button" tabIndex={btnTabIndex} className="xr-retry" data-xr-hud="true" onClick={(event) => {
                 if (event.detail > 0) event.currentTarget.blur();
                 activate.current(XR_SHOW_RETRY_CONTROL.id);
               }}>
@@ -1391,6 +1411,7 @@ export function XrShowApp() {
                   <button
                     id={idFor('xr-spatial-hint-enable')}
                     type="button"
+                    tabIndex={btnTabIndex}
                     data-primary="true"
                     data-testid={tidFor('xr-spatial-hint-enable')}
                     onClick={(event) => {
@@ -1403,6 +1424,7 @@ export function XrShowApp() {
                   <button
                     id={idFor('xr-spatial-hint-dismiss')}
                     type="button"
+                    tabIndex={btnTabIndex}
                     data-testid={tidFor('xr-spatial-hint-dismiss')}
                     onClick={(event) => {
                       if (event.detail > 0) event.currentTarget.blur();
@@ -1443,6 +1465,7 @@ export function XrShowApp() {
                     <button
                       id={idFor('xr-prev-act')}
                       type="button"
+                      tabIndex={btnTabIndex}
                       disabled={view.actIndex <= 0 || Boolean(view.intermissionTitle)}
                       onClick={(event) => {
                         if (event.detail > 0) event.currentTarget.blur();
@@ -1457,6 +1480,7 @@ export function XrShowApp() {
                           key={act.id}
                           id={idFor(`xr-act-${act.actNumber}`)}
                           type="button"
+                          tabIndex={btnTabIndex}
                           aria-pressed={view.actIndex === idx}
                           title={`Act ${act.actNumber}: ${act.title} (${act.venueLabel})`}
                           disabled={Boolean(view.intermissionTitle)}
@@ -1472,6 +1496,7 @@ export function XrShowApp() {
                     <button
                       id={idFor('xr-next-act')}
                       type="button"
+                      tabIndex={btnTabIndex}
                       disabled={view.actIndex >= DETROIT_CONCERT_ACTS.length - 1 || Boolean(view.intermissionTitle)}
                       onClick={(event) => {
                         if (event.detail > 0) event.currentTarget.blur();
@@ -1489,6 +1514,7 @@ export function XrShowApp() {
                         key={id}
                         id={idFor(`xr-ctl-${id}`)}
                         type="button"
+                        tabIndex={btnTabIndex}
                         aria-pressed={
                           id.startsWith('seat:') ? id === `seat:${view.viewpoint}` :
                           id.startsWith('eye:') ? id === `eye:${view.eyeMode}` :
@@ -1512,6 +1538,7 @@ export function XrShowApp() {
                   <button
                     id={idFor('xr-sbs-toggle')}
                     type="button"
+                    tabIndex={btnTabIndex}
                     data-testid={tidFor('xr-sbs-toggle')}
                     aria-pressed={view.sbsMode !== 'off'}
                     onClick={(event) => {
@@ -1525,6 +1552,7 @@ export function XrShowApp() {
                     <button
                       id={idFor('xr-crowd-bed-toggle')}
                       type="button"
+                      tabIndex={btnTabIndex}
                       data-testid={tidFor('xr-crowd-bed-toggle')}
                       aria-pressed={view.crowdBedEnabled}
                       onClick={(event) => {
@@ -1538,7 +1566,7 @@ export function XrShowApp() {
                 </div>
               </section>
             ) : (
-              <button id={idFor('xr-show-tab')} type="button" className="xr-show-tab" data-xr-hud="true" data-testid={tidFor('xr-show-tab')} onClick={(event) => {
+              <button id={idFor('xr-show-tab')} type="button" tabIndex={btnTabIndex} className="xr-show-tab" data-xr-hud="true" data-testid={tidFor('xr-show-tab')} onClick={(event) => {
                 if (event.detail > 0) event.currentTarget.blur();
                 activate.current(XR_SHOW_SHOW_HUD_CONTROL.id);
               }}>
@@ -1552,7 +1580,7 @@ export function XrShowApp() {
   };
 
   return (
-    <main ref={shell} className="xr-show" aria-label="StageForge XR Show">
+    <main ref={shell} className={`xr-show${cinema ? ' is-cinema' : ''}`} aria-label="StageForge XR Show">
       <div ref={viewport} className="xr-viewport" aria-hidden="true" />
       <div ref={fade} className="xr-fade" aria-hidden="true" />
       {sbsActive ? (

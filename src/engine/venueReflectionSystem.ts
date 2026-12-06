@@ -743,8 +743,8 @@ export class VenueReflectionSystem {
   }
 
   /**
-   * Static-only 128x128 cubemap probe capture executed ONLY at rebuild outside any XR frame (Fable Edit 29).
-   * Preserves and restores XR enablement, render target, viewport, scissor, and hidden preview meshes in `finally`.
+   * Static-only 128x128 cubemap probe capture executed ONLY outside XR (Fable Edit 29).
+   * Preserves and restores render target, viewport, scissor, and hidden preview meshes in `finally`.
    */
   captureStaticProbe(renderer: THREE.WebGLRenderer, previewRootsToExclude: readonly THREE.Object3D[] = []): boolean {
     if (!this.active || !this.ballMesh || renderer.xr.isPresenting || renderer.xr.enabled) return false;
@@ -761,7 +761,6 @@ export class VenueReflectionSystem {
     }
     this.cubeCamera!.position.copy(this.roomDotUniforms.uMirrorBallCenter.value);
 
-    const prevXrEnabled = renderer.xr.enabled;
     const prevTarget = renderer.getRenderTarget();
     const prevViewport = new THREE.Vector4();
     const prevScissor = new THREE.Vector4();
@@ -786,7 +785,6 @@ export class VenueReflectionSystem {
     });
 
     try {
-      renderer.xr.enabled = false;
       this.cubeCamera!.update(renderer, this.scene);
       if (this.ballMesh) {
         this.ballMesh.material.uniforms.uEnvCube.value = this.cubeRenderTarget.texture;
@@ -799,7 +797,6 @@ export class VenueReflectionSystem {
       renderer.setViewport(prevViewport);
       renderer.setScissor(prevScissor);
       renderer.setScissorTest(prevScissorTest);
-      renderer.xr.enabled = prevXrEnabled;
     }
   }
 

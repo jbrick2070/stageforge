@@ -166,6 +166,9 @@ export const XR_BUDGET_FALLBACK_ORDER: readonly XrBudgetFallbackFeature[] = [
   'curtainBlades',
 ];
 
+export const XR_BUDGET_OVERLOAD_HYSTERESIS = 3;
+export const XR_BUDGET_SETTLE_FRAMES = 2;
+
 export function isXrBudgetFeatureAllowed(
   fallbackStep: number,
   feature: XrBudgetFallbackFeature,
@@ -241,6 +244,8 @@ export class ConcertOpticsDirector {
   private activeDetroitActId: string | null = null;
   private applyGen = 0;
   private xrBudgetFallbackStep = 0;
+  private xrBudgetOverloadStreak = 0;
+  private xrBudgetSettleCooldown = 0;
 
   private pixelFxModule: typeof import('./pixelFxEngine') | null = null;
   private pixelFxEngine: PixelFxEngine | null = null;
@@ -340,16 +345,47 @@ export class ConcertOpticsDirector {
   }
 
   /**
+   * Record measured per-frame XR draw/triangle counts with hysteresis (`XR_BUDGET_OVERLOAD_HYSTERESIS`
+   * consecutive over-budget frames) and a settling cooldown (`XR_BUDGET_SETTLE_FRAMES`) so single-frame
+   * spikes never cascade and newly shed optics have time to reflect in measured counts.
+   */
+  public recordXrBudgetFrame(
+    calls: number,
+    triangles: number,
+    maxCalls: number,
+    maxTriangles: number,
+  ): number {
+    if (this.xrBudgetSettleCooldown > 0) {
+      this.xrBudgetSettleCooldown--;
+      this.xrBudgetOverloadStreak = 0;
+      return this.xrBudgetFallbackStep;
+    }
+    if (calls > maxCalls || triangles > maxTriangles) {
+      this.xrBudgetOverloadStreak++;
+      if (this.xrBudgetOverloadStreak >= XR_BUDGET_OVERLOAD_HYSTERESIS) {
+        this.xrBudgetOverloadStreak = 0;
+        this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
+        return this.escalateXrBudgetFallback();
+      }
+    } else {
+      this.xrBudgetOverloadStreak = 0;
+    }
+    return this.xrBudgetFallbackStep;
+  }
+
+  /**
    * Escalate one step along the fixed 6-step XR budget fallback ladder when a rendered XR frame
-   * exceeds its draw/triangle ceiling. Skips already-inactive features so the next active optic sheds immediately.
+   * sustains overload. Skips inactive features (including mirror sparkle fan in XR, which is
+   * already suppressed at step 0) so each escalation sheds a real draw/triangle contributor.
    */
   public escalateXrBudgetFallback(): number {
+    const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
     while (this.xrBudgetFallbackStep < XR_BUDGET_FALLBACK_ORDER.length) {
       const feature = XR_BUDGET_FALLBACK_ORDER[this.xrBudgetFallbackStep];
       this.xrBudgetFallbackStep++;
       const featureWasActive =
         (feature === 'legacyBalladPhones' && this.balladPhonesEnabled && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid')) ||
-        (feature === 'mirrorSparkleFan' && this.mirrorBallEnabled && this.mirrorBallSparkleFan) ||
+        (feature === 'mirrorSparkleFan' && !inXr && this.mirrorBallEnabled && this.mirrorBallSparkleFan) ||
         (feature === 'mirrorBall' && this.mirrorBallEnabled) ||
         feature === 'glare' ||
         (feature === 'confetti' && (this.confettiEnabled || Boolean(this.timelineConfettiBurst?.active))) ||
@@ -365,6 +401,8 @@ export class ConcertOpticsDirector {
    */
   public onWebXrEnter(): void {
     this.xrBudgetFallbackStep = 0;
+    this.xrBudgetOverloadStreak = 0;
+    this.xrBudgetSettleCooldown = 0;
     this.reflectionSystem?.releaseStaticProbe();
   }
 
@@ -374,6 +412,8 @@ export class ConcertOpticsDirector {
    */
   public onWebXrExit(): void {
     this.xrBudgetFallbackStep = 0;
+    this.xrBudgetOverloadStreak = 0;
+    this.xrBudgetSettleCooldown = 0;
     if (
       !this.mirrorBallEnabled ||
       this.host.isDisposed() ||

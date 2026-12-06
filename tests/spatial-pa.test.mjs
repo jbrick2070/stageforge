@@ -113,7 +113,7 @@ function createMockAudioContext(options = { legacyListener: false, sampleRate: 4
 }
 
 describe('B4 Commits 1-2: XrShowAudio extension seam & lazy SpatialPaGraph', () => {
-  it('generates bounded deterministic stereo Float32 IRs (<= 76,800 frames, <= 614,400 B, RT60 <= 1.6s in XR, 20ms taper)', () => {
+  it('generates bounded deterministic stereo Float32 IRs with unit L2 energy, accurate effective RT60 above 48 kHz, and 20ms taper', () => {
     const a1 = spatialMod.generateDeterministicRoomIr(48_000, 'arena', true);
     const a2 = spatialMod.generateDeterministicRoomIr(48_000, 'arena', true);
     assert.deepEqual(a1.left, a2.left, 'IR must be bit-identical across seeded calls');
@@ -124,14 +124,66 @@ describe('B4 Commits 1-2: XrShowAudio extension seam & lazy SpatialPaGraph', () 
     assert.equal(a1.left[a1.frames - 1], 0, 'final 20 ms taper must end at exact 0');
     assert.equal(a1.right[a1.frames - 1], 0);
 
-    // High sample rate (96 kHz) still strictly respects 76,800 frame / 614,400 B cap!
+    // Every venue IR must be unit L2-energy normalized (0 dB stationary convolution gain, peak <= 0.9)
+    // so `convolver.normalize = false` + `roomSend <= 0.24` stays strictly below unity without pumping.
+    for (const venue of ['club', 'theatre', 'warehouse', 'arena', 'festival']) {
+      for (const sr of [48_000, 96_000]) {
+        const ir = spatialMod.generateDeterministicRoomIr(sr, venue, true);
+        assert.ok(ir.frames <= 76_800);
+        assert.ok(ir.byteLength <= 614_400);
+        assert.ok(ir.rt60Seconds <= Math.min(1.6, ir.frames / sr) + 1e-9, `${venue}@${sr}: effective RT60 matches buffer cap`);
+        let sumL = 0;
+        let sumR = 0;
+        let peak = 0;
+        for (let i = 0; i < ir.frames; i++) {
+          sumL += ir.left[i] * ir.left[i];
+          sumR += ir.right[i] * ir.right[i];
+          peak = Math.max(peak, Math.abs(ir.left[i]), Math.abs(ir.right[i]));
+        }
+        const meanL2 = Math.sqrt((sumL + sumR) / 2);
+        assert.ok(meanL2 > 0.95 && meanL2 <= 1.0001, `${venue}@${sr}: unit L2 energy (${meanL2})`);
+        assert.ok(peak <= 0.9001, `${venue}@${sr}: peak <= 0.9 (${peak})`);
+      }
+    }
+
+    // High sample rate (96 kHz) caps frames at 76,800 -> effective RT60 = 0.8s (reaches -60 dB before end).
     const hiSr = spatialMod.generateDeterministicRoomIr(96_000, 'arena', true);
-    assert.ok(hiSr.frames <= 76_800);
-    assert.ok(hiSr.byteLength <= 614_400);
+    assert.equal(hiSr.frames, 76_800);
+    assert.equal(hiSr.byteLength, 614_400);
+    assert.ok(Math.abs(hiSr.rt60Seconds - 0.8) < 1e-6);
 
     // Club 0.8s, Theatre 1.4s
     assert.equal(spatialMod.resolveVenueRt60('club', true), 0.8);
     assert.equal(spatialMod.resolveVenueRt60('theatre', true), 1.4);
+
+    // Web Audio BiquadFilterNode Q for Butterworth lowpass/highpass must be in dB (-3.0103 dB -> linear Q = sqrt(0.5)).
+    assert.ok(Math.abs(spatialMod.SPATIAL_PA_BUTTERWORTH_Q_DB - (-3.0102999566)) < 1e-6);
+    // Exact W3C Web Audio RBJ transfer-function check at 120 Hz: each 2nd-order section is -3.01 dB,
+    // and cascaded 4th-order LR4 HPF + LPF magnitude sum is flat 0 dB (1.0 +/- 0.01).
+    const evalW3cBiquadMag = (type, fHz, fcHz, qDb, sr = 48_000) => {
+      const w0 = (2 * Math.PI * fcHz) / sr;
+      const cosW0 = Math.cos(w0);
+      const alpha = Math.sin(w0) / (2 * Math.pow(10, qDb / 20));
+      let b0, b1, b2;
+      if (type === 'lowpass') {
+        b0 = (1 - cosW0) / 2; b1 = 1 - cosW0; b2 = (1 - cosW0) / 2;
+      } else {
+        b0 = (1 + cosW0) / 2; b1 = -(1 + cosW0); b2 = (1 + cosW0) / 2;
+      }
+      const a0 = 1 + alpha, a1 = -2 * cosW0, a2 = 1 - alpha;
+      const w = (2 * Math.PI * fHz) / sr;
+      const numRe = (b0 + b1 * Math.cos(w) + b2 * Math.cos(2 * w)) / a0;
+      const numIm = -(b1 * Math.sin(w) + b2 * Math.sin(2 * w)) / a0;
+      const denRe = 1 + (a1 * Math.cos(w) + a2 * Math.cos(2 * w)) / a0;
+      const denIm = -(a1 * Math.sin(w) + a2 * Math.sin(2 * w)) / a0;
+      return Math.hypot(numRe, numIm) / Math.hypot(denRe, denIm);
+    };
+    const lp120 = evalW3cBiquadMag('lowpass', 120, 120, spatialMod.SPATIAL_PA_BUTTERWORTH_Q_DB);
+    const hp120 = evalW3cBiquadMag('highpass', 120, 120, spatialMod.SPATIAL_PA_BUTTERWORTH_Q_DB);
+    assert.ok(Math.abs(lp120 - Math.SQRT1_2) < 0.005, `2nd-order LPF at 120 Hz must be -3.01 dB (got ${lp120})`);
+    assert.ok(Math.abs(hp120 - Math.SQRT1_2) < 0.005, `2nd-order HPF at 120 Hz must be -3.01 dB (got ${hp120})`);
+    // 4th-order LR4 cascaded sections are in phase at fc so magnitudes sum cleanly to 1.0 (0 dB).
+    assert.ok(Math.abs((lp120 * lp120 + hp120 * hp120) - 1.0) < 0.01, '4th-order LR4 crossover sums flat at 120 Hz');
   });
 
   it('routes crossover/panners/sub/reverb/crowd-bed strictly before master GainNode with zero dry duplicate, 30 Hz EQ, legacy fallbacks, and 10 clean toggle cycles', () => {
@@ -204,9 +256,27 @@ describe('B4 Commits 1-2: XrShowAudio extension seam & lazy SpatialPaGraph', () 
             assert.equal(p.channelCountMode, 'explicit');
           }
 
-          // Crowd bed strictly capped <= -14 dB (~0.19953).
+          // All 6 crossover biquad filters use exact Web Audio dB Butterworth Q (-3.0103 dB).
+          const xoverFilters = ctx.nodes.filter(
+            (n) => n.kind === 'biquad' && !n.disconnected && (n.type === 'highpass' || n.type === 'lowpass'),
+          );
+          assert.equal(xoverFilters.length, 6);
+          for (const f of xoverFilters) {
+            assert.equal(f.frequency.value, 120);
+            assert.ok(Math.abs(f.Q.value - spatialMod.SPATIAL_PA_BUTTERWORTH_Q_DB) < 1e-6);
+          }
+
+          // Crowd bed strictly capped <= -14 dB (~0.19953), exact 2s seamless loop, cached across toggles.
           graph.setCrowdBedEnabled(true, 1.0);
           assert.ok(graph.getStats().crowdBedGain <= spatialMod.SPATIAL_PA_CROWD_BED_MAX_GAIN + 1e-6);
+          const firstBedSrc = ctx.nodes.findLast((n) => n.kind === 'bufferSource');
+          assert.equal(firstBedSrc.buffer.length, 96_000, '2.0s crowd bed at 48 kHz');
+          const ch0 = firstBedSrc.buffer.getChannelData(0);
+          assert.ok(Math.abs(ch0[0] - ch0[ch0.length - 1]) < 0.02, 'crowd bed crossfaded seamlessly across loop boundary');
+          graph.setCrowdBedEnabled(false);
+          graph.setCrowdBedEnabled(true);
+          const secondBedSrc = ctx.nodes.findLast((n) => n.kind === 'bufferSource');
+          assert.equal(secondBedSrc.buffer, firstBedSrc.buffer, 'crowd bed buffer cached across toggles');
 
           // 30 Hz EQ throttling and zero IR regeneration during render ticks!
           const irCountBefore = graph.getStats().irGenerationCount;
@@ -295,6 +365,14 @@ it('B4 Commit 5: lazy CinemaLookInput bounds pitch [-42°, +52°], wraps yaw, ig
     emit('pointermove', { pointerType: 'mouse', button: 0, pointerId: 2, clientX: 200, clientY: 5000, target: stageEl });
     assert.ok(Math.abs((0.1 + lastPitch) - lookMod.CINEMA_LOOK_MIN_PITCH_RAD) < 1e-6, 'downward pitch clamped to -42°');
     emit('pointerup', { pointerType: 'mouse', button: 0, pointerId: 2, clientX: 200, clientY: 5000, target: stageEl });
+    assert.equal(controller.isDragging(), false);
+
+    // Touch drag (pointerType: 'touch') also drives look smoothly and clamps pitch.
+    controller.reset();
+    emit('pointerdown', { pointerType: 'touch', button: 0, pointerId: 11, clientX: 200, clientY: 200, target: stageEl });
+    emit('pointermove', { pointerType: 'touch', button: 0, pointerId: 11, clientX: 120, clientY: 160, target: stageEl });
+    assert.ok(lastYaw > 0 && lastPitch > 0, 'touch drag updates yaw and pitch');
+    emit('pointerup', { pointerType: 'touch', button: 0, pointerId: 11, clientX: 120, clientY: 160, target: stageEl });
     assert.equal(controller.isDragging(), false);
 
     // Reset returns to (0, 0).

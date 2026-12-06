@@ -57,6 +57,15 @@ export const XR_SHOW_RETRY_CONTROL: XrShowControl = { id: 'retry-audio', label: 
 export const XR_SHOW_SHOW_HUD_CONTROL: XrShowControl = { id: 'show-hud', label: 'SHOW HUD' };
 export const XR_SHOW_SAFETY_LABEL = 'SAFETY LIMIT ≤3/s ACTIVE';
 export const XR_SHOW_SPATIAL_HINT_LABEL = 'Headphones? Turn on Spatial Audio';
+export const CINEMA_LOOK_MIN_PITCH_RAD = (-42 * Math.PI) / 180;
+export const CINEMA_LOOK_MAX_PITCH_RAD = (52 * Math.PI) / 180;
+
+export function clampCinemaPitch(pitchRad: number): number {
+  if (!Number.isFinite(pitchRad)) return 0;
+  if (pitchRad < CINEMA_LOOK_MIN_PITCH_RAD) return CINEMA_LOOK_MIN_PITCH_RAD;
+  if (pitchRad > CINEMA_LOOK_MAX_PITCH_RAD) return CINEMA_LOOK_MAX_PITCH_RAD;
+  return pitchRad;
+}
 
 export const XR_SHOW_DWELL_MS = 1200;
 // A complete fade-out and fade-in spans at least one flash governor interval.

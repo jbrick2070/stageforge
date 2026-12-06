@@ -47,6 +47,7 @@ export interface SbsFrameStats {
   readonly clearFrames: number;
   readonly layerMaskL: number;
   readonly layerMaskR: number;
+  readonly withinBudget: boolean;
 }
 
 export function clampSbsIpd(ipdM: number): number {
@@ -97,9 +98,10 @@ export function computeSbsConvergenceFocus(
   const fz = -e[10];
   const fl = Math.hypot(fx, fy, fz);
   if (!(fl > 1e-6)) return clampSbsFocus(camera.focus || SBS_DEFAULT_FOCUS_M);
-  const dx = stageTarget.x - camera.position.x;
-  const dy = stageTarget.y - camera.position.y;
-  const dz = stageTarget.z - camera.position.z;
+  // Use world translation from matrixWorld so parented cameras compute exact world-space distance.
+  const dx = stageTarget.x - e[12];
+  const dy = stageTarget.y - e[13];
+  const dz = stageTarget.z - e[14];
   const proj = (dx * fx + dy * fy + dz * fz) / fl;
   if (!Number.isFinite(proj) || proj <= 0) {
     return clampSbsFocus(camera.focus || SBS_DEFAULT_FOCUS_M);
@@ -431,6 +433,11 @@ export class SbsStereoView {
       clearFrames: this.clearFrames,
       layerMaskL: this.stereo.cameraL.layers.mask,
       layerMaskR: this.stereo.cameraR.layers.mask,
+      withinBudget:
+        this.leftCalls <= SBS_MAX_CALLS_PER_VIEW &&
+        this.rightCalls <= SBS_MAX_CALLS_PER_VIEW &&
+        this.leftTriangles <= SBS_MAX_TRIS_PER_VIEW &&
+        this.rightTriangles <= SBS_MAX_TRIS_PER_VIEW,
     };
   }
 

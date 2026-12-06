@@ -149,6 +149,7 @@ describe('B4 Commit 6: Lazy SbsStereoView direct stereo rendering', () => {
       assert.equal(stats.rightTriangles, 318_500);
       assert.equal(stats.totalCalls, 249);
       assert.equal(stats.totalTriangles, 628_500);
+      assert.equal(stats.withinBudget, true, `${mode}: in-budget counts enforce SBS_MAX_CALLS_PER_VIEW / SBS_MAX_TRIS_PER_VIEW`);
 
       // Exact L/R viewports & scissors.
       assert.deepEqual(renderer._log.viewportsRendered[0].toArray(), [0, 0, expEyeW, 1080]);
@@ -189,10 +190,25 @@ describe('B4 Commit 6: Lazy SbsStereoView direct stereo rendering', () => {
       assert.equal(afterOff.height, 900);
     }
 
-    // Convergence focus clamps far target (>60m -> 60m), near target (<2m -> 2m), and facing-away fallback.
+    // Convergence focus clamps far target (>60m -> 60m), near target (<2m -> 2m), facing-away fallback, and parented camera world position.
     assert.equal(sbsMod.computeSbsConvergenceFocus(camera, { x: 0, y: 2.5, z: -200 }), 60);
     assert.equal(sbsMod.computeSbsConvergenceFocus(camera, { x: 0, y: 1.6, z: 19.5 }), 2);
     assert.equal(sbsMod.computeSbsConvergenceFocus(camera, { x: 0, y: 1.6, z: 40 }), 10, 'facing away uses bounded camera.focus (default 10)');
+    const rigParent = new THREE.Group();
+    rigParent.position.set(0, 0, 25);
+    const parentedCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.18, 250);
+    parentedCam.position.set(0, 1.6, 0);
+    rigParent.add(parentedCam);
+    rigParent.updateMatrixWorld(true);
+    assert.ok(Math.abs(sbsMod.computeSbsConvergenceFocus(parentedCam, { x: 0, y: 1.6, z: 0 }) - 25) < 1e-4, 'parented camera uses world matrix translation');
+
+    // Over-budget per-eye counts flip withinBudget to false.
+    const overRenderer = createMockWebGLRenderer({
+      perEyeCounts: [{ calls: 170, triangles: 200_000 }, { calls: 120, triangles: 200_000 }],
+    });
+    view.setMode('full', overRenderer);
+    assert.equal(view.renderPair(overRenderer, scene, camera, { x: 0, y: 2.5, z: 0 }).withinBudget, false);
+    view.setMode('off', overRenderer);
   });
 
   it('restores every renderer & camera field inside finally when an eye render throws, and handles single-tick clearPair blackouts', () => {
