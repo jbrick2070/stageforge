@@ -4898,9 +4898,16 @@ export class StageEngine {
       .copy(this.cameraFwdScratch)
       .multiplyScalar(forwardDelta)
       .addScaledVector(this.navRightScratch, rightDelta);
-    const minUp = Math.max(0.4 - this.camera.position.y, -this.controls.target.y);
-    const maxUp = Math.min(72 - this.camera.position.y, 65 - this.controls.target.y);
-    const clampedUp = minUp <= maxUp ? THREE.MathUtils.clamp(upDelta, minUp, maxUp) : 0;
+    // Clamp vertical motion only in the direction of travel so horizontal flight while zoomed
+    // high above the ceiling never snaps or teleports downward.
+    let clampedUp = 0;
+    if (upDelta > 0) {
+      const headroom = Math.min(72 - this.camera.position.y, 65 - this.controls.target.y);
+      clampedUp = headroom > 0 ? Math.min(upDelta, headroom) : 0;
+    } else if (upDelta < 0) {
+      const floorRoom = Math.max(0.4 - this.camera.position.y, -this.controls.target.y);
+      clampedUp = floorRoom < 0 ? Math.max(upDelta, floorRoom) : 0;
+    }
     this.navMoveScratch.y = clampedUp;
     this.camera.position.add(this.navMoveScratch);
     this.controls.target.add(this.navMoveScratch);

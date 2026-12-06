@@ -96,6 +96,7 @@ export function createViewportNav3d(
   let middleDown = false;
   let rightDown = false;
   let shiftDown = false;
+  let dragShiftLift = false;
   let disposed = false;
   let rafId = 0;
   let lastFrameMs = 0;
@@ -103,9 +104,10 @@ export function createViewportNav3d(
 
   const isNavActive = () => middleDown || rightDown;
 
-  const syncModifiers = () => {
+  const syncDragModifiers = (shiftLift: boolean) => {
+    dragShiftLift = shiftLift;
     if (disposed) return;
-    engine.setOrbitDragModifiers(shiftDown);
+    engine.setOrbitDragModifiers(shiftLift);
   };
 
   const stopFlightLoop = () => {
@@ -122,7 +124,7 @@ export function createViewportNav3d(
     shiftDown = false;
     heldKeys.clear();
     stopFlightLoop();
-    syncModifiers();
+    syncDragModifiers(false);
   };
 
   const stepFlight = (nowMs: number) => {
@@ -161,13 +163,16 @@ export function createViewportNav3d(
   };
 
   // Capture phase so OrbitControls sees updated mouseButtons & screenSpacePanning on the exact press.
+  // Lock dragShiftLift for the duration of the drag so pressing Shift mid-drag for flight sprint
+  // never switches an in-progress ground-plane pan into vertical screen-space motion.
   const onPointerDownCapture = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse' || engine.isOrthoOrXrActive()) return;
     if (e.button !== 1 && e.button !== 2) return;
+    const wasActive = isNavActive();
     if (e.button === 1) middleDown = true;
     if (e.button === 2) rightDown = true;
     shiftDown = e.shiftKey;
-    syncModifiers();
+    if (!wasActive) syncDragModifiers(e.shiftKey);
     ensureFlightLoop();
   };
 
@@ -179,7 +184,7 @@ export function createViewportNav3d(
       heldKeys.clear();
       stopFlightLoop();
       shiftDown = false;
-      syncModifiers();
+      if (dragShiftLift) syncDragModifiers(false);
     }
   };
 
@@ -190,7 +195,7 @@ export function createViewportNav3d(
       heldKeys.clear();
       stopFlightLoop();
       shiftDown = false;
-      syncModifiers();
+      if (dragShiftLift) syncDragModifiers(false);
     }
   };
 
@@ -204,7 +209,6 @@ export function createViewportNav3d(
     ) return;
     if (e.key === 'Shift') {
       shiftDown = true;
-      syncModifiers();
       return;
     }
     if (!isNavFlightKey(e.code) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -216,7 +220,6 @@ export function createViewportNav3d(
   const onKeyUp = (e: KeyboardEvent) => {
     if (e.key === 'Shift') {
       shiftDown = false;
-      syncModifiers();
     }
     if (heldKeys.delete(e.code) && heldKeys.size === 0) {
       stopFlightLoop();
