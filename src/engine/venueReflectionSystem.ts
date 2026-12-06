@@ -723,11 +723,31 @@ export class VenueReflectionSystem {
   }
 
   /**
+   * Immediately dispose and release any static desktop 128x128 cubemap probe and CubeCamera,
+   * clearing `uEnvCube` and `uHasEnvCube` on the mirror sphere material.
+   * Safe to invoke repeatedly, including during a pending WebXR lease prior to the first XR frame.
+   */
+  releaseStaticProbe(): boolean {
+    const hadProbe = this.cubeRenderTarget !== null || this.cubeCamera !== null;
+    if (this.cubeRenderTarget) {
+      this.cubeRenderTarget.dispose();
+      this.cubeRenderTarget = null;
+    }
+    this.cubeCamera = null;
+    if (this.ballMesh) {
+      const uniforms = this.ballMesh.material.uniforms;
+      if (uniforms.uEnvCube) uniforms.uEnvCube.value = null;
+      if (uniforms.uHasEnvCube) uniforms.uHasEnvCube.value = 0.0;
+    }
+    return hadProbe;
+  }
+
+  /**
    * Static-only 128x128 cubemap probe capture executed ONLY at rebuild outside any XR frame (Fable Edit 29).
    * Preserves and restores XR enablement, render target, viewport, scissor, and hidden preview meshes in `finally`.
    */
   captureStaticProbe(renderer: THREE.WebGLRenderer, previewRootsToExclude: readonly THREE.Object3D[] = []): boolean {
-    if (!this.active || !this.ballMesh || renderer.xr.isPresenting) return false;
+    if (!this.active || !this.ballMesh || renderer.xr.isPresenting || renderer.xr.enabled) return false;
     if (!this.cubeRenderTarget) {
       this.cubeRenderTarget = new THREE.WebGLCubeRenderTarget(128, {
         generateMipmaps: true,
@@ -791,6 +811,7 @@ export class VenueReflectionSystem {
     isXr: boolean,
     hazeLevel: number,
     allowedInCurrentXrMode: boolean,
+    allowSparkleFan = true,
   ): void {
     if (!this.active || !this.ballMesh) return;
     // Main-app VR gate (Fable Edit 24): hide the mirror ball group completely when disallowed.
@@ -843,7 +864,7 @@ export class VenueReflectionSystem {
     this.invRotMat3.setFromMatrix4(this.rotMat4);
 
     if (this.sparkleFan) {
-      const showFan = coupled.length > 0 && hazeLevel >= 0.15;
+      const showFan = allowSparkleFan && coupled.length > 0 && hazeLevel >= 0.15;
       this.sparkleFan.visible = showFan;
       if (showFan && totalW > 0.001) {
         this.sparkleFan.rotation.y = this.angleRad;

@@ -1,25 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import * as THREE from 'three';
 import { createServer } from 'vite';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
+let sharedServer = null;
+let sharedModules = null;
+
 async function loadModules() {
-  const server = await createServer({
+  if (sharedModules) return sharedModules;
+  sharedServer = await createServer({
     root: ROOT,
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true },
   });
-  try {
-    const clampMod = await server.ssrLoadModule('/src/engine/xrRenderClamp.ts');
-    const presetsMod = await server.ssrLoadModule('/src/data/presets.ts');
-    return { clampMod, presetsMod };
-  } finally {
-    await server.close();
-  }
+  const clampMod = await sharedServer.ssrLoadModule('/src/engine/xrRenderClamp.ts');
+  const presetsMod = await sharedServer.ssrLoadModule('/src/data/presets.ts');
+  const directorMod = await sharedServer.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
+  const reflectionMod = await sharedServer.ssrLoadModule('/src/engine/venueReflectionSystem.ts');
+  sharedModules = { clampMod, presetsMod, directorMod, reflectionMod, THREE };
+  return sharedModules;
 }
+
+test.after(async () => {
+  await sharedServer?.close();
+});
 
 test('clampXrRenderStateInto clamps all unsafe XR stimuli without mutating authored ShowState or leaking stale optional keys', async () => {
   const { clampMod, presetsMod } = await loadModules();
@@ -155,4 +163,166 @@ test('clampXrRenderBumpInto and scalar render clamps block bump and ArtNet/GDTF 
   assert.equal(clampMod.clampXrRenderCo2(true, false), true);
   assert.equal(clampMod.clampXrRenderLedSpeed(0.9, false), 0.9);
   assert.equal(clampMod.clampXrRenderLedMode('strobe_bars', false), 'strobe_bars');
+});
+
+test('B4 Commit 4: desktop mirror-ball static probe tears down at WebXR lease entry (even pending), blocks capture during XR, and leaks zero textures across 10 enter/exit cycles', async () => {
+  const { directorMod, THREE } = await loadModules();
+  const scene = new THREE.Scene();
+  const fog = new THREE.FogExp2(0x05070c, 0.01);
+  const stageDeck = new THREE.MeshStandardMaterial();
+  const darkSteel = new THREE.MeshStandardMaterial();
+
+  let xrLease = false;
+  let xrPresenting = false;
+  let xrEnabled = false;
+  let activeCubeTargets = 0;
+  let totalCubeTargetCreates = 0;
+  let totalCubeTargetDisposes = 0;
+
+  const OrigCubeRT = THREE.WebGLCubeRenderTarget;
+  const origDispose = OrigCubeRT.prototype.dispose;
+  let renderCalls = 0;
+
+  const mockRenderer = {
+    coordinateSystem: THREE.WebGLCoordinateSystem,
+    xr: {
+      get isPresenting() { return xrPresenting; },
+      get enabled() { return xrEnabled; },
+      set enabled(v) { xrEnabled = Boolean(v); },
+    },
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    getViewport: (v) => v.set(0, 0, 1280, 720),
+    setViewport: () => {},
+    getScissor: (v) => v.set(0, 0, 1280, 720),
+    setScissor: () => {},
+    getScissorTest: () => false,
+    setScissorTest: () => {},
+    render: () => { renderCalls++; },
+    getContext: () => ({}),
+  };
+
+  // Spy on CubeRenderTarget creation/disposal via CubeCamera.update + dispose hook.
+  const tracked = new WeakSet();
+  const origUpdate = THREE.CubeCamera.prototype.update;
+  THREE.CubeCamera.prototype.update = function patchedUpdate(renderer, _scene) {
+    if (!tracked.has(this.renderTarget)) {
+      tracked.add(this.renderTarget);
+      activeCubeTargets++;
+      totalCubeTargetCreates++;
+      const rt = this.renderTarget;
+      const origRtDispose = rt.dispose.bind(rt);
+      rt.dispose = () => {
+        if (tracked.has(rt)) {
+          tracked.delete(rt);
+          activeCubeTargets--;
+          totalCubeTargetDisposes++;
+        }
+        return origRtDispose();
+      };
+    }
+    renderer.render(_scene, this);
+  };
+
+  try {
+    const director = new directorMod.ConcertOpticsDirector({
+      scene,
+      renderer: mockRenderer,
+      fog,
+      renderTier: 'high',
+      mats: {
+        stageDeck,
+        darkSteel,
+        aluminumTruss: new THREE.MeshStandardMaterial(),
+        fixtureBody: new THREE.MeshStandardMaterial(),
+        hardwareBody: new THREE.MeshStandardMaterial(),
+        speakerCabinet: new THREE.MeshStandardMaterial(),
+        speakerGrille: new THREE.MeshStandardMaterial(),
+        chrome: new THREE.MeshStandardMaterial(),
+      },
+      isDisposed: () => false,
+      isContextLost: () => false,
+      getCurrentRig: () => ({ stageWidth: 22, stageDepth: 11, stageHeight: 1.5, audioRig: { subWall: false, subCount: 0, djBooth: false } }),
+      getRoofY: () => 12,
+      getCrowdBaseTransforms: () => [],
+      isMainAppWebXrActive: () => xrLease,
+      hasWebXrLease: () => xrLease,
+      getMovingFixtures: () => [],
+      rebuildRigBatcher: () => {},
+      rebuildBeamPools: () => {},
+      getReflectionCaptureBaseExclusions: () => [],
+    });
+
+    await director.setMirrorBallEnabled(true, { rpm: 1.5, aerialSparkleFan: true, staticProbe: true });
+    assert.equal(director.getDiagnostics().mirrorBall.hasStaticCubemap, true, 'desktop captures static cubemap');
+    assert.equal(activeCubeTargets, 1, 'exactly 1 desktop cubemap allocated');
+
+    // Run 10 WebXR enter/exit cycles (including pending-lease phase before xrPresenting flips true).
+    for (let cycle = 0; cycle < 10; cycle++) {
+      xrLease = true;
+      xrPresenting = false; // pending lease before session starts
+      director.onWebXrEnter();
+      assert.equal(director.getDiagnostics().mirrorBall.hasStaticCubemap, false, `cycle ${cycle}: probe released during pending lease`);
+      assert.equal(activeCubeTargets, 0, `cycle ${cycle}: zero live cubemap targets in XR`);
+
+      // Rebuilding rig or restoring context during pending lease MUST NOT capture a cubemap.
+      const beforeRenders = renderCalls;
+      director.configureMirrorBallForCurrentRig();
+      director.onContextRestored();
+      assert.equal(director.getDiagnostics().mirrorBall.hasStaticCubemap, false, `cycle ${cycle}: no capture during pending lease`);
+      assert.equal(renderCalls, beforeRenders, `cycle ${cycle}: zero probe renders during XR`);
+
+      // Active presenting frame: sparkle fan suppressed, mirror sphere stays active.
+      xrPresenting = true;
+      xrEnabled = true;
+      director.updateEnvironmentAndEmitters({
+        dt: 1 / 60,
+        timeSec: 1 + cycle,
+        effHaze: 0.5,
+        previewMaster: 1,
+        blackout: false,
+        beams: [],
+      });
+      assert.equal(director.getDiagnostics().mirrorBall.active, true, `cycle ${cycle}: mirror ball stays active in Editor-VR`);
+      assert.equal(director.getDiagnostics().mirrorBall.hasAerialSparkleFan, false, `cycle ${cycle}: sparkle fan stays off in XR`);
+
+      // Exit WebXR back to desktop.
+      xrLease = false;
+      xrPresenting = false;
+      xrEnabled = false;
+      director.onWebXrExit();
+      assert.equal(director.getDiagnostics().mirrorBall.hasStaticCubemap, true, `cycle ${cycle}: desktop probe restored on exit`);
+      assert.equal(activeCubeTargets, 1, `cycle ${cycle}: zero leaked cubemap targets after restore`);
+    }
+
+    assert.equal(totalCubeTargetCreates, 11, '1 initial + 10 clean restores');
+    assert.equal(totalCubeTargetDisposes, 10, '10 clean releases');
+    assert.equal(activeCubeTargets, 1, 'exact desktop baseline preserved after 10 cycles');
+
+    director.dispose();
+    assert.equal(activeCubeTargets, 0, 'final dispose releases remaining probe');
+  } finally {
+    THREE.CubeCamera.prototype.update = origUpdate;
+    OrigCubeRT.prototype.dispose = origDispose;
+  }
+});
+
+test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixed order and resets on XR exit', async () => {
+  const { directorMod } = await loadModules();
+  assert.deepEqual(directorMod.XR_BUDGET_FALLBACK_ORDER, [
+    'legacyBalladPhones',
+    'mirrorSparkleFan',
+    'mirrorBall',
+    'glare',
+    'confetti',
+    'curtainBlades',
+  ]);
+  for (let step = 0; step <= 6; step++) {
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'legacyBalladPhones'), step < 1);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'mirrorSparkleFan'), step < 2);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'mirrorBall'), step < 3);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'glare'), step < 4);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'confetti'), step < 5);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'curtainBlades'), step < 6);
+  }
 });

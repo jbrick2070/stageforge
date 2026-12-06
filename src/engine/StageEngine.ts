@@ -1375,6 +1375,7 @@ export class StageEngine {
       renderTier: this.renderTier,
       mats: this.mats,
       isDisposed: () => this.disposed,
+      isContextLost: () => this.contextLost,
       getCurrentRig: () => this.currentRig,
       getRoofY: () => this.roofY,
       getCrowdBaseTransforms: () => this.crowdBaseTransforms,
@@ -2014,6 +2015,7 @@ export class StageEngine {
       restored: false,
     };
     this.webXrLease = lease;
+    this.opticsDirector.onWebXrEnter();
     this.setLuxOverlayEnabled(false);
     try {
       session.addEventListener('end', lease.endListener);
@@ -2077,6 +2079,11 @@ export class StageEngine {
           if (this.webXrLastTriangles > this.webXrPeakTriangles) this.webXrPeakTriangles = this.webXrLastTriangles;
           if (perViewTriangles > this.webXrPeakPerViewTriangles) this.webXrPeakPerViewTriangles = perViewTriangles;
           if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
+          const xrMaxCalls = this.xrShowLighting ? 320 : 270;
+          const xrMaxTris = this.xrShowLighting ? 820_000 : 760_000;
+          if (this.webXrLastCalls > xrMaxCalls || this.webXrLastTriangles > xrMaxTris) {
+            this.opticsDirector.escalateXrBudgetFallback();
+          }
         }
       });
       await this.renderer.xr.setSession(session);
@@ -2200,9 +2207,7 @@ export class StageEngine {
       this.refreshCommittedFixtureWorldTransforms();
       this.particles.setLitPuffs(true, this.buildParticleLightingUpdate());
     }
-    if (this.opticsDirector.isMirrorBallEnabled()) {
-      this.opticsDirector.configureMirrorBallForCurrentRig();
-    }
+    this.opticsDirector.onWebXrExit();
     this.webXrVisibility = 'visible';
     this.webXrExits++;
     this.lastFrameTime = performance.now();
@@ -2299,7 +2304,7 @@ export class StageEngine {
    * Never affects physical DMX output buffers or AudioModulationState.
    */
   public setFullRateStrobePreview(enabled: boolean) {
-    this.effectiveFullRateStrobe = !this.xrShowLighting && !this.webXrLease && enabled;
+    this.effectiveFullRateStrobe = !this.xrShowLighting && enabled;
   }
 
   public getFullRateStrobePreview(): boolean {
@@ -8540,9 +8545,9 @@ export class StageEngine {
     );
     const deskPreviewBlinder = this.previewHasBlinders ? governedPreviewBlinder : 0;
     if (artNetPreview && this.blinderPreview.limited) previewFlash.activeLimiting = true;
-    // Main-app VR does not apply clampXrShowState (Fable Edit 24): gate glare off there, while
-    // desktop Studio and xr-show.html (which enforces strobe=0 & blinder<=0.55) render coronas.
-    const glareAllowed = this.glareUserEnabled && !(this.webXrLease !== null && !this.xrShowLighting);
+    // Both desktop Studio and XR (including Editor-VR, guarded by complete render-domain XR clamp
+    // in B4 Commit 3 and the 6-step XR budget fallback ladder) render coronas when enabled.
+    const glareAllowed = this.glareUserEnabled && this.opticsDirector.isGlareAllowedInCurrentMode();
     this.glareSystem.beginFrame();
 
     const blinderTintLevel = Math.pow(THREE.MathUtils.clamp(deskPreviewBlinder / 0.55, 0, 1), 0.65);
@@ -8856,7 +8861,7 @@ export class StageEngine {
       }
 
       // High-tier exclusive Aerial Curtain Blade for pixel bars (X4 Bar 20, PXL Bar 16).
-      if (fx.useCurtainBlade && curtainBatch && governedOut) {
+      if (fx.useCurtainBlade && curtainBatch && governedOut && this.opticsDirector.isCurtainBladesAllowedInCurrentMode()) {
         const bar = this.curtainBarScratch;
         const throwLen = fx.aerialSupport.length;
         bar.originX = fxCx;

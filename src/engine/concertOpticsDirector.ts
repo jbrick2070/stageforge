@@ -77,6 +77,7 @@ export interface ConcertOpticsHost {
   readonly renderTier: RenderTier;
   readonly mats: SharedMaterials;
   readonly isDisposed: () => boolean;
+  readonly isContextLost?: () => boolean;
   readonly getCurrentRig: () => RigConfig | undefined;
   readonly getRoofY: () => number;
   readonly getCrowdBaseTransforms: () => readonly OpticsCrowdAnchor[];
@@ -139,6 +140,41 @@ export interface EnvironmentEmittersFrameInput {
  * venue grounding, height haze, ballad phones, mirror ball + reflections) behind a narrow
  * host seam extracted cleanly from StageEngine.
  */
+export type XrBudgetFallbackFeature =
+  | 'legacyBalladPhones'
+  | 'mirrorSparkleFan'
+  | 'mirrorBall'
+  | 'glare'
+  | 'confetti'
+  | 'curtainBlades';
+
+/**
+ * Fixed 6-step XR budget withdrawal order (Sol Delta 17 / fallback ladder):
+ * 1. Separate legacy ballad-phone batch
+ * 2. Mirror sparkle fan
+ * 3. Mirror sphere and room dots
+ * 4. Glare
+ * 5. Confetti
+ * 6. Curtain blades
+ */
+export const XR_BUDGET_FALLBACK_ORDER: readonly XrBudgetFallbackFeature[] = [
+  'legacyBalladPhones',
+  'mirrorSparkleFan',
+  'mirrorBall',
+  'glare',
+  'confetti',
+  'curtainBlades',
+];
+
+export function isXrBudgetFeatureAllowed(
+  fallbackStep: number,
+  feature: XrBudgetFallbackFeature,
+): boolean {
+  const idx = XR_BUDGET_FALLBACK_ORDER.indexOf(feature);
+  if (idx < 0) return true;
+  return fallbackStep <= idx;
+}
+
 export class ConcertOpticsDirector {
   private readonly host: ConcertOpticsHost;
 
@@ -204,6 +240,7 @@ export class ConcertOpticsDirector {
   private forceAuthoredReapply = false;
   private activeDetroitActId: string | null = null;
   private applyGen = 0;
+  private xrBudgetFallbackStep = 0;
 
   private pixelFxModule: typeof import('./pixelFxEngine') | null = null;
   private pixelFxEngine: PixelFxEngine | null = null;
@@ -288,6 +325,73 @@ export class ConcertOpticsDirector {
     return this.activeDetroitActId !== null;
   }
 
+  public getXrBudgetFallbackStep(): number {
+    return this.xrBudgetFallbackStep;
+  }
+
+  public isGlareAllowedInCurrentMode(): boolean {
+    const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
+    return !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'glare');
+  }
+
+  public isCurtainBladesAllowedInCurrentMode(): boolean {
+    const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
+    return !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'curtainBlades');
+  }
+
+  /**
+   * Escalate one step along the fixed 6-step XR budget fallback ladder when a rendered XR frame
+   * exceeds its draw/triangle ceiling. Skips already-inactive features so the next active optic sheds immediately.
+   */
+  public escalateXrBudgetFallback(): number {
+    while (this.xrBudgetFallbackStep < XR_BUDGET_FALLBACK_ORDER.length) {
+      const feature = XR_BUDGET_FALLBACK_ORDER[this.xrBudgetFallbackStep];
+      this.xrBudgetFallbackStep++;
+      const featureWasActive =
+        (feature === 'legacyBalladPhones' && this.balladPhonesEnabled && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid')) ||
+        (feature === 'mirrorSparkleFan' && this.mirrorBallEnabled && this.mirrorBallSparkleFan) ||
+        (feature === 'mirrorBall' && this.mirrorBallEnabled) ||
+        feature === 'glare' ||
+        (feature === 'confetti' && (this.confettiEnabled || Boolean(this.timelineConfettiBurst?.active))) ||
+        (feature === 'curtainBlades' && this.curtainBladeBatch !== null);
+      if (featureWasActive) break;
+    }
+    return this.xrBudgetFallbackStep;
+  }
+
+  /**
+   * Explicit WebXR lease-entry policy: immediately release any desktop 128x128 static reflection
+   * probe BEFORE the first XR frame (including during a pending lease) and reset the fallback ladder.
+   */
+  public onWebXrEnter(): void {
+    this.xrBudgetFallbackStep = 0;
+    this.reflectionSystem?.releaseStaticProbe();
+  }
+
+  /**
+   * Explicit WebXR exit policy: reset the fallback ladder and cleanly restore the desktop static
+   * reflection probe if mirror ball + static probe were active, without leaking geometries or textures.
+   */
+  public onWebXrExit(): void {
+    this.xrBudgetFallbackStep = 0;
+    if (
+      !this.mirrorBallEnabled ||
+      this.host.isDisposed() ||
+      this.host.isContextLost?.() ||
+      this.host.hasWebXrLease() ||
+      this.host.renderer.xr.isPresenting
+    ) {
+      return;
+    }
+    if (this.reflectionSystem) {
+      if (!this.reflectionSystem.getStats().active) {
+        this.configureMirrorBallForCurrentRig();
+      } else if (this.mirrorBallStaticProbe) {
+        this.reflectionSystem.captureStaticProbe(this.host.renderer, this.reflectionCaptureExclusions());
+      }
+    }
+  }
+
   /**
    * Clear runtime Detroit act ownership (used when user takes manual optics control or undoes/redoes).
    * When `reapplyAuthored` is true (default), immediately reconciles subsystems to `lastAuthoredOptics`;
@@ -315,7 +419,6 @@ export class ConcertOpticsDirector {
     const gen = ++this.applyGen;
     const normalized = normalizeConcertOptics(optics);
     const isHigh = this.host.renderTier === 'high';
-    const xrPresenting = this.host.renderer.xr.isPresenting || this.host.hasWebXrLease();
 
     this.activePixelFx = { ...normalized.pixelFx };
     const prevConfetti = this.confettiEnabled;
@@ -340,7 +443,7 @@ export class ConcertOpticsDirector {
       wantTrim !== this.venueTrimSheetsEnabled;
 
     const wantSparkle = normalized.mirrorBall.enabled && isHigh;
-    const wantProbe = normalized.mirrorBall.enabled && isHigh && !xrPresenting;
+    const wantProbe = normalized.mirrorBall.enabled && isHigh;
     const mirrorChanged =
       normalized.mirrorBall.enabled !== this.mirrorBallEnabled ||
       Math.abs(normalized.mirrorBall.rpm - this.mirrorBallRpm) > 1e-4 ||
@@ -615,7 +718,7 @@ export class ConcertOpticsDirector {
     await this.setMirrorBallEnabled(wantsMirrorBall, {
       rpm: 1.5,
       aerialSparkleFan: wantsMirrorBall && isHigh,
-      staticProbe: wantsMirrorBall && isHigh && !this.host.renderer.xr.isPresenting,
+      staticProbe: wantsMirrorBall && isHigh,
     });
     if (this.host.isDisposed() || gen !== this.detroitOpticsGen) return null;
     return {
@@ -897,10 +1000,9 @@ export class ConcertOpticsDirector {
 
   public configureMirrorBallForCurrentRig(): void {
     if (!this.reflectionSystem || !this.mirrorBallEnabled) return;
-    // Main-app VR safety gate (Fable Edit 24): never render mirror ball when clampXrShowState is absent.
-    if (this.host.isMainAppWebXrActive()) {
-      this.reflectionSystem.configure(false);
-      return;
+    const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
+    if (inXr) {
+      this.reflectionSystem.releaseStaticProbe();
     }
     const rig = this.host.getCurrentRig();
     const ceiling = Math.min(this.host.getRoofY() - 1.4, (rig?.stageHeight ?? 1.5) + 6.4);
@@ -915,7 +1017,7 @@ export class ConcertOpticsDirector {
       aerialSparkleFan: this.mirrorBallSparkleFan,
       receivers: [mats.stageDeck, mats.darkSteel],
     });
-    if (this.mirrorBallStaticProbe && !this.host.renderer.xr.isPresenting) {
+    if (this.mirrorBallStaticProbe && !inXr && !this.host.isContextLost?.()) {
       this.reflectionSystem.captureStaticProbe(this.host.renderer, this.reflectionCaptureExclusions());
     }
   }
@@ -998,7 +1100,13 @@ export class ConcertOpticsDirector {
       this.archTrimPair.albedoRoughnessTex.needsUpdate = true;
       this.archTrimPair.normalCavityTex.needsUpdate = true;
     }
-    if (this.mirrorBallEnabled && this.mirrorBallStaticProbe && this.reflectionSystem && !this.host.renderer.xr.isPresenting) {
+    if (
+      this.mirrorBallEnabled &&
+      this.mirrorBallStaticProbe &&
+      this.reflectionSystem &&
+      !this.host.hasWebXrLease() &&
+      !this.host.renderer.xr.isPresenting
+    ) {
       this.reflectionSystem.captureStaticProbe(this.host.renderer, this.reflectionCaptureExclusions());
     }
     if (this.goboEnabled && this.goboAtlasModule) {
@@ -1096,7 +1204,12 @@ export class ConcertOpticsDirector {
 
   public updateEnvironmentAndEmitters(input: EnvironmentEmittersFrameInput): void {
     this.lastFrameTimeSec = input.timeSec;
-    const sprint5EmittersAllowed = !this.host.isMainAppWebXrActive();
+    const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
+    const legacyPhonesAllowedByBudget = !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'legacyBalladPhones');
+    const mirrorBallAllowed = !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'mirrorBall');
+    // Keep mirror sparkle fan off in XR so XR mirror ball spends at most 1 draw/view and 1,472 tris/view.
+    const sparkleFanAllowed = !inXr && isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'mirrorSparkleFan');
+    const confettiAllowed = !inXr || isXrBudgetFeatureAllowed(this.xrBudgetFallbackStep, 'confetti');
     if (this.heightHazeEnabled) {
       this.heightHazeUniforms.uHeightHazeTime.value = input.timeSec;
       this.heightHazeUniforms.uHeightHazeRho0.value = input.blackout ? 0.012 : (0.010 + input.effHaze * 0.024);
@@ -1115,12 +1228,11 @@ export class ConcertOpticsDirector {
     const embeddedActive =
       this.balladPhonesEnabled &&
       (this.phoneOwnerMode === 'embedded' || this.phoneOwnerMode === 'hybrid') &&
-      sprint5EmittersAllowed &&
       !input.blackout &&
       input.previewMaster > 0.001;
     this.concertPhoneGlowUniform.value = embeddedActive ? Math.min(1.0, input.previewMaster * 0.92) : 0;
     const legacyPhonesAllowed =
-      sprint5EmittersAllowed && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
+      legacyPhonesAllowedByBudget && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
     this.balladPhones?.update(input.timeSec, input.previewMaster, input.blackout, legacyPhonesAllowed);
     if (this.reflectionSystem && this.mirrorBallEnabled) {
       this.mirrorBeamView.length = 0;
@@ -1152,9 +1264,10 @@ export class ConcertOpticsDirector {
         this.mirrorBeamView,
         input.previewMaster,
         input.blackout,
-        this.host.hasWebXrLease(),
+        inXr,
         input.effHaze,
-        sprint5EmittersAllowed,
+        mirrorBallAllowed,
+        sparkleFanAllowed,
       );
     }
 
@@ -1178,7 +1291,7 @@ export class ConcertOpticsDirector {
       cf.ageSeconds = ageSeconds;
       cf.enabled = enabled;
       cf.blackout = input.blackout;
-      cf.allowedInCurrentXrMode = sprint5EmittersAllowed;
+      cf.allowedInCurrentXrMode = confettiAllowed;
       cf.stagePower = input.stagePower ?? input.previewMaster;
       cf.primaryR = input.primaryR ?? 1;
       cf.primaryG = input.primaryG ?? 1;
@@ -1187,7 +1300,7 @@ export class ConcertOpticsDirector {
       cf.accentG = input.accentG ?? 1;
       cf.accentB = input.accentB ?? 1;
       cf.ambientGain = input.ambientGain ?? input.previewMaster;
-      cf.activeTier = this.host.hasWebXrLease() ? 'xr' : this.host.renderTier;
+      cf.activeTier = inXr ? 'xr' : this.host.renderTier;
       this.confettiSystem.update(cf);
     }
   }
@@ -1259,6 +1372,7 @@ export class ConcertOpticsDirector {
         emissive: 0 as const,
         ageSeconds: 0,
       },
+      xrBudgetFallbackStep: this.xrBudgetFallbackStep,
     };
   }
 
