@@ -402,3 +402,72 @@ it('B4 Commit 5: lazy CinemaLookInput bounds pitch [-42°, +52°], wraps yaw, ig
     }
   }
 });
+
+it('B4 R2: XrShowAudio.attachOutputExtension preserves in-flight master gain ramps and defers rewiring to silence at steady state', async () => {
+  const origAC = globalThis.AudioContext;
+  const origAudio = globalThis.Audio;
+  const contexts = [];
+  globalThis.AudioContext = function MockAC() {
+    const c = createMockAudioContext({ sampleRate: 48_000 });
+    c.state = 'running';
+    contexts.push(c);
+    return c;
+  };
+  globalThis.Audio = function MockAudio() {
+    return {
+      paused: false, currentTime: 0, preload: 'auto', src: '',
+      addEventListener() {}, removeEventListener() {}, removeAttribute() {}, load() {},
+      play() { return Promise.resolve(); }, pause() {},
+    };
+  };
+  const demoShowMod = await server.ssrLoadModule('/src/data/demoShow.ts');
+  const origCreateObj = URL.createObjectURL;
+  const origRevokeObj = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:mock-track';
+  URL.revokeObjectURL = () => {};
+  try {
+    const showAudio = new audioMod.XrShowAudio({
+      file: new Blob([new Uint8Array(64)]),
+      map: {
+        title: 'Mock', bpm: 120, firstDownbeatMs: 0, durationMs: 120_000,
+        timeline: demoShowMod.DEFAULT_DEMO_TIMELINE,
+      },
+    });
+    const ctx = contexts[0];
+    const rig = presetsMod.RIG_TEMPLATES.arena_mainstage;
+    const masterGain = ctx.nodes.find((n) => n.kind === 'gain');
+    const analyser = ctx.nodes.find((n) => n.kind === 'analyser');
+
+    // Start orientation fade-in (`setGain(1, GAIN_RAMP_S)` -> ramp in flight for 0.25s).
+    showAudio.unlock();
+    showAudio.attach();
+    showAudio.tick(2.0); // finishes orientation -> schedules 0 -> 1 ramp over GAIN_RAMP_S (0.25s)
+    const rampScheduledLenBefore = masterGain.gain.scheduled.length;
+    const graph1 = new spatialMod.SpatialPaGraph(ctx, rig, { isXr: true });
+    // Mid-ramp attach MUST NOT cancel or overwrite the in-flight GAIN_RAMP_S ramp!
+    showAudio.attachOutputExtension(graph1);
+    assert.equal(masterGain.gain.scheduled.length, rampScheduledLenBefore, 'mid-ramp attach preserves master gain automation');
+    assert.equal(showAudio.hasOutputExtension(), true, 'mid-ramp attach commits synchronously');
+
+    // Advance clock past GAIN_RAMP_S into steady-state audible playback.
+    ctx.currentTime = 1.0;
+    masterGain.gain.value = 1.0;
+    showAudio.attachOutputExtension(null);
+    // Deferred until gain dips to 0 (~12 ms): still connected right after call, dip scheduled to 0.
+    assert.equal(showAudio.hasOutputExtension(), true, 'steady-state detach defers rewire until gain reaches 0');
+    assert.equal(masterGain.gain.scheduled.at(-1)[0], 'ramp');
+    assert.equal(masterGain.gain.scheduled.at(-1)[1], 0);
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(showAudio.hasOutputExtension(), false, 'rewire commits after silence dip');
+    assert.equal(analyser.connections[0].dest, masterGain);
+    assert.equal(masterGain.gain.scheduled.at(-1)[0], 'ramp');
+    assert.equal(masterGain.gain.scheduled.at(-1)[1], 1, 'gain restores cleanly to gainTarget (1.0)');
+    showAudio.dispose();
+  } finally {
+    URL.createObjectURL = origCreateObj;
+    URL.revokeObjectURL = origRevokeObj;
+    globalThis.AudioContext = origAC;
+    globalThis.Audio = origAudio;
+  }
+});

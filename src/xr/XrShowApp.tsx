@@ -180,6 +180,7 @@ export function XrShowApp() {
     let crowdBedEnabled = false;
     let sbsMode: SbsStereoMode = 'off';
     let desiredSbsMode: SbsStereoMode = 'off';
+    let sbsReqGen = 0;
     let spatialHintDismissed = readSpatialHintDismissed();
     let spatialAudioGen = 0;
     let spatialGraph: SpatialPaGraph | null = null;
@@ -223,8 +224,11 @@ export function XrShowApp() {
       spatialAudioGen++;
       spatialAudioEnabled = false;
       crowdBedEnabled = false;
-      audio?.attachOutputExtension(null);
-      spatialGraph?.dispose();
+      if (audio) {
+        audio.attachOutputExtension(null);
+      } else {
+        spatialGraph?.dispose();
+      }
       spatialGraph = null;
     }
 
@@ -258,8 +262,6 @@ export function XrShowApp() {
           publish();
           return false;
         }
-        audio.attachOutputExtension(null);
-        spatialGraph?.dispose();
         const graph = new mod.SpatialPaGraph(ctx, activeRig, {
           isXr: mode === 'xr',
           authoredHangs: activeStage?.layout?.hangs,
@@ -289,26 +291,42 @@ export function XrShowApp() {
     }
 
     async function setSbsMode(next: SbsStereoMode): Promise<SbsStereoMode> {
+      const gen = ++sbsReqGen;
       desiredSbsMode = next;
       if (!engine || mode !== 'cinema') {
         desiredSbsMode = 'off';
         sbsMode = 'off';
-        if (engine && engine.getSbsMode() !== 'off') await engine.setSbsMode('off');
+        if (engine && engine.getSbsMode() !== 'off') {
+          await engine.setSbsMode('off').catch(() => {});
+        }
         publish();
         return 'off';
       }
-      const applied = await engine.setSbsMode(next);
-      if (abort.signal.aborted) return 'off';
-      sbsMode = applied;
-      if (applied === next) desiredSbsMode = applied;
-      publish();
-      return applied;
+      try {
+        const applied = await engine.setSbsMode(next);
+        if (abort.signal.aborted) return 'off';
+        sbsMode = applied;
+        if (gen === sbsReqGen) {
+          desiredSbsMode = applied;
+        }
+        publish();
+        return applied;
+      } catch {
+        if (abort.signal.aborted) return 'off';
+        const current = engine.getSbsMode();
+        sbsMode = current;
+        if (gen === sbsReqGen) {
+          desiredSbsMode = current;
+        }
+        publish();
+        return current;
+      }
     }
 
     cycleSbsMode.current = () => {
       const next: SbsStereoMode = desiredSbsMode === 'off' ? 'half' : desiredSbsMode === 'half' ? 'full' : 'off';
       desiredSbsMode = next;
-      void setSbsMode(next);
+      void setSbsMode(next).catch(() => {});
     };
 
     function disposeCinemaLook() {
@@ -479,9 +497,10 @@ export function XrShowApp() {
       disposeCinemaLook();
       detachSpatialAudio();
       desiredSbsMode = 'off';
+      sbsReqGen++;
       if (sbsMode !== 'off' || engine?.getSbsMode() !== 'off') {
         sbsMode = 'off';
-        void engine?.setSbsMode('off');
+        void engine?.setSbsMode('off').catch(() => {});
       }
       scene?.cancelIntermission();
       intermission = null;
@@ -875,9 +894,10 @@ export function XrShowApp() {
       if (requested === 'xr') {
         disposeCinemaLook();
         desiredSbsMode = 'off';
+        sbsReqGen++;
         if (sbsMode !== 'off' || engine.getSbsMode() !== 'off') {
           sbsMode = 'off';
-          void engine.setSbsMode('off');
+          void engine.setSbsMode('off').catch(() => {});
         }
         try {
           void attachSession(requestAudienceSession());

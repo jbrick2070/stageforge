@@ -46,6 +46,10 @@ export class XrShowAudio {
   private readonly gain: GainNode;
   private readonly analyser: AnalyserNode;
   private outputExtension: XrAudioOutputExtension | null = null;
+  private pendingExtension: XrAudioOutputExtension | null | undefined = undefined;
+  private pendingExtensionTimer: ReturnType<typeof setTimeout> | null = null;
+  private gainTarget = 0;
+  private gainRampEndTime = 0;
   private media: HTMLAudioElement | null;
   private mediaNode: MediaElementAudioSourceNode | null;
   private mediaUrl: string | null;
@@ -133,30 +137,39 @@ export class XrShowAudio {
     return this.outputExtension !== null;
   }
 
-  /**
-   * Insert or remove an output processing extension strictly before the existing master `GainNode`.
-   * Default routing (`analyser -> gain -> destination`) is untouched until an extension is attached;
-   * passing `null` disconnects the extension and restores the single direct `analyser -> gain` edge.
-   */
-  attachOutputExtension(extension: XrAudioOutputExtension | null): void {
-    if (this.disposed) {
-      extension?.disconnect();
-      return;
+  private cancelPendingExtension(keepExtension?: XrAudioOutputExtension | null): void {
+    if (this.pendingExtensionTimer !== null) {
+      clearTimeout(this.pendingExtensionTimer);
+      this.pendingExtensionTimer = null;
     }
+    const pending = this.pendingExtension;
+    this.pendingExtension = undefined;
+    if (pending && pending !== keepExtension && pending !== this.outputExtension) {
+      try {
+        pending.disconnect();
+      } catch {
+        // Ignore teardown errors on superseded pending extension.
+      }
+    }
+  }
+
+  private flushPendingExtension(): void {
+    if (this.pendingExtensionTimer === null) return;
+    clearTimeout(this.pendingExtensionTimer);
+    this.pendingExtensionTimer = null;
+    const pending = this.pendingExtension;
+    this.pendingExtension = undefined;
+    if (pending !== undefined && !this.disposed) {
+      try {
+        this.commitOutputExtension(pending);
+      } catch {
+        // commitOutputExtension already restores the direct analyser -> gain path on error.
+      }
+    }
+  }
+
+  private commitOutputExtension(extension: XrAudioOutputExtension | null): void {
     if (extension === this.outputExtension) return;
-    // Schedule a brief click-free gain dip/restore around synchronous graph rewiring when audio is audible.
-    const gainParam = this.gain.gain;
-    const curGain = Number.isFinite(gainParam.value) ? gainParam.value : 0;
-    const rampActive = this.ctx.state === 'running' && !this.isMuted && curGain > 1e-4
-      && typeof gainParam.setValueAtTime === 'function'
-      && typeof gainParam.linearRampToValueAtTime === 'function';
-    if (rampActive) {
-      const now = this.ctx.currentTime;
-      gainParam.cancelScheduledValues?.(now);
-      gainParam.setValueAtTime(curGain, now);
-      gainParam.linearRampToValueAtTime(0.0001, now + 0.004);
-      gainParam.linearRampToValueAtTime(curGain, now + 0.014);
-    }
     const prev = this.outputExtension;
     this.outputExtension = null;
     try {
@@ -193,6 +206,72 @@ export class XrShowAudio {
       this.analyser.connect(this.gain);
       throw error;
     }
+  }
+
+  /**
+   * Insert or remove an output processing extension strictly before the existing master `GainNode`.
+   * Default routing (`analyser -> gain -> destination`) is untouched until an extension is attached;
+   * passing `null` disconnects the extension and restores the single direct `analyser -> gain` edge.
+   * When audio is running at steady-state outside an in-flight gain ramp, dips gain to 0 over 10 ms,
+   * defers rewiring until silence (~12 ms), and ramps cleanly back up to `gainTarget`.
+   */
+  attachOutputExtension(extension: XrAudioOutputExtension | null): void {
+    if (this.disposed) {
+      extension?.disconnect();
+      return;
+    }
+    if (this.pendingExtensionTimer === null && extension === this.outputExtension) return;
+    const hadPending = this.pendingExtensionTimer !== null;
+    this.cancelPendingExtension(extension);
+    if (hadPending && extension === this.outputExtension) {
+      if (!this.isMuted && this.gainTarget > 0) this.setGain(this.gainTarget, 0.012);
+      return;
+    }
+
+    const gainParam = this.gain.gain;
+    const now = this.ctx.currentTime;
+    const rampInFlight = now < this.gainRampEndTime - 1e-4;
+    const shouldDipAndDefer =
+      !rampInFlight &&
+      this.ctx.state === 'running' &&
+      !this.isMuted &&
+      this.gainTarget > 1e-4 &&
+      typeof gainParam.setValueAtTime === 'function' &&
+      typeof gainParam.linearRampToValueAtTime === 'function';
+
+    if (!shouldDipAndDefer) {
+      this.commitOutputExtension(extension);
+      return;
+    }
+
+    const dipSeconds = 0.01;
+    gainParam.cancelScheduledValues?.(now);
+    gainParam.setValueAtTime(this.gainTarget, now);
+    gainParam.linearRampToValueAtTime(0, now + dipSeconds);
+    this.pendingExtension = extension;
+    this.pendingExtensionTimer = setTimeout(() => {
+      this.pendingExtensionTimer = null;
+      const targetExt = this.pendingExtension;
+      this.pendingExtension = undefined;
+      if (this.disposed || targetExt === undefined) {
+        if (targetExt && targetExt !== this.outputExtension) {
+          try { targetExt.disconnect(); } catch { /* ignore */ }
+        }
+        return;
+      }
+      try {
+        this.commitOutputExtension(targetExt);
+      } finally {
+        if (!this.disposed && !this.isMuted && this.gainTarget > 0) {
+          const t = this.ctx.currentTime;
+          const gp = this.gain.gain;
+          gp.cancelScheduledValues?.(t);
+          gp.setValueAtTime(0, t);
+          gp.linearRampToValueAtTime(this.gainTarget, t + 0.012);
+          this.gainRampEndTime = t + 0.012;
+        }
+      }
+    }, 12);
   }
 
   get audioRetryNeeded(): boolean { return this.retryNeeded; }
@@ -277,7 +356,10 @@ export class XrShowAudio {
   }
 
   private setGain(value: number, rampSeconds = 0): void {
+    this.flushPendingExtension();
     const now = this.ctx.currentTime;
+    this.gainTarget = value;
+    this.gainRampEndTime = now + Math.max(0, rampSeconds);
     this.gain.gain.cancelScheduledValues(now);
     if (rampSeconds > 0) {
       this.gain.gain.setValueAtTime(this.gain.gain.value, now);
@@ -540,6 +622,7 @@ export class XrShowAudio {
       this.media.load();
       URL.revokeObjectURL(this.mediaUrl);
     }
+    this.cancelPendingExtension();
     if (this.outputExtension) {
       try {
         this.outputExtension.disconnect();
