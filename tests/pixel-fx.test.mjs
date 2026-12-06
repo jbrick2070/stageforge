@@ -437,5 +437,36 @@ describe('B2 Commit 5: PixelFxEngine, Float32 20-cell packing & Per-Cell RGB Fla
     for (let i = 0; i < 8; i++) {
       assert.equal(out.deliveredIntensity[i], 0);
     }
+
+    // Accent mode (red -> green blend): audio-meter at full energy has level = 1.0 across all cells
+    // while colorBlend sweeps 0 -> 1 (midpoint 0.5 has cr=0.5, cg=0.5). Per-cell peak normalization
+    // must keep deliveredIntensity === 1.0 across every cell with zero 50% midpoint dip.
+    const outAccent = pixelFxMod.createPixelFxEvalOutput(20);
+    engine.evaluateFixture({
+      fixtureKey: 'accent-no-dip',
+      cellCount: 20,
+      cellLayout: 'bar-20',
+      config: { effect: 'audio-meter', direction: 'forward', speedHz: 0.5, width: 1.0, colorMode: 'accent', target: 'all' },
+      timeSec: 0,
+      clockMs: 2000,
+      fixtureR: 1.0,
+      fixtureG: 0.0,
+      fixtureB: 0.0,
+      accentR: 0.0,
+      accentG: 1.0,
+      accentB: 0.0,
+      baseIntensity: 0.8,
+      audio: { energy: 1.0, bass: 1.0, mid: 1.0, high: 1.0 },
+      blackout: false,
+      isXr: false,
+      flashLimited: false,
+      sharedClock: clock,
+    }, outAccent);
+    for (let i = 0; i < 20; i++) {
+      assert.ok(
+        Math.abs(outAccent.deliveredIntensity[i] - 1.0) < 1e-5,
+        `accent midpoint cell ${i} sagged to ${outAccent.deliveredIntensity[i]} (expected 1.0)`,
+      );
+    }
   });
 });

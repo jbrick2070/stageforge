@@ -8690,6 +8690,8 @@ export class StageEngine {
 
       for (let c = 0; c < fx.localCells.length; c++) {
         const cell = fx.localCells[c];
+        const isAura = cell.group === 'aura';
+        const auraTrim = isAura ? 0.85 : 1.0;
         let cr: number;
         let cg: number;
         let cb: number;
@@ -8698,13 +8700,13 @@ export class StageEngine {
           cr = governedOut.deliveredRgb[c * 3];
           cg = governedOut.deliveredRgb[c * 3 + 1];
           cb = governedOut.deliveredRgb[c * 3 + 2];
-          gain = faceGain;
+          // `deliveredRgb` carries clamped `clamp01(lastPreviewIntensity)`; preserve >1.0 audio-boost headroom and aura trim.
+          gain = Math.max(1.0, fx.lastPreviewIntensity) * faceGain * auraTrim;
         } else {
-          const isAura = cell.group === 'aura';
           cr = isAura ? previewAccentColor.r : fx.lastPreviewR;
           cg = isAura ? previewAccentColor.g : fx.lastPreviewG;
           cb = isAura ? previewAccentColor.b : fx.lastPreviewB;
-          gain = fx.lastPreviewIntensity * faceGain * (isAura ? 0.85 : 1.0);
+          gain = fx.lastPreviewIntensity * faceGain * auraTrim;
         }
         this.multiCellFaces.pushCell(
           fx.localCellKeys[c],
@@ -8840,6 +8842,7 @@ export class StageEngine {
           cr = strobeOut.deliveredRgb[c * 3];
           cg = strobeOut.deliveredRgb[c * 3 + 1];
           cb = strobeOut.deliveredRgb[c * 3 + 2];
+          // `plateLevel` is pre-capped to <= 2.4 above, so `baseIntensity = plateLevel / 2.4 <= 1` and `deliveredRgb * 2.4 === color * plateLevel`.
           gain = 2.4;
         } else {
           gain = isTube ? tubeLevel : plateLevel;

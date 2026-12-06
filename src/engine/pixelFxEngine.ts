@@ -237,6 +237,7 @@ function hash01(seed: number): number {
 export class PixelFxEngine {
   private readonly governors = new Map<string, FixtureGovernorRecord>();
   private readonly desiredRgbScratch = new Float32Array(MAX_PIXEL_FX_CELLS * 3);
+  private readonly cellRefEmissionScratch = new Float32Array(MAX_PIXEL_FX_CELLS);
   private readonly hsvScratch = new Float32Array(3);
   private readonly stepScratch: RgbStepResult = { r: 0, g: 0, b: 0, limited: false };
 
@@ -417,6 +418,7 @@ export class PixelFxEngine {
         }
       }
 
+      this.cellRefEmissionScratch[i] = Math.max(cr, cg, cb) * baseInt;
       const scale = baseInt * clamp01(level);
       desired[i * 3] = cr * scale;
       desired[i * 3 + 1] = cg * scale;
@@ -515,17 +517,8 @@ export class PixelFxEngine {
     }
 
     // Compute normalized delivered aerial cell modulation & 4 macro-zones strictly from governed RGB.
-    // Normalizing by the active mode's exact peak-channel emission keeps aerial cones and curtain
-    // blades free of dimmer or color-peak squaring across all brightness levels (including dim fade tails).
-    const fxPeak = Math.max(fxR, fxG, fxB);
-    const usesRainbowColor = fxActive && (input.config.colorMode === 'rainbow' || effect === 'rainbow');
-    const refColorPeak = usesRainbowColor
-      ? 1.0
-      : (!fxActive || input.config.colorMode === 'fixture')
-        ? fxPeak
-        : Math.max(fxPeak, acR, acG, acB);
-    const refEmission = baseInt * refColorPeak;
-    const invRefEmission = refEmission > 1e-6 ? 1 / refEmission : 0;
+    // Normalizing each cell by its own blended peak-channel emission (`max(cr,cg,cb) * baseInt`) keeps
+    // aerial cones and curtain blades free of dimmer/color-peak squaring across dim tails and accent blends.
     out.deliveredZones.fill(0);
     let z0 = 0, z1 = 0, z2 = 0, z3 = 0;
     let c0 = 0, c1 = 0, c2 = 0, c3 = 0;
@@ -533,7 +526,8 @@ export class PixelFxEngine {
       const r = out.deliveredRgb[i * 3];
       const g = out.deliveredRgb[i * 3 + 1];
       const b = out.deliveredRgb[i * 3 + 2];
-      const intensity = input.blackout || invRefEmission === 0 ? 0 : clamp01(Math.max(r, g, b) * invRefEmission);
+      const cellRef = this.cellRefEmissionScratch[i];
+      const intensity = input.blackout || cellRef <= 1e-6 ? 0 : clamp01(Math.max(r, g, b) / cellRef);
       out.deliveredIntensity[i] = intensity;
       const bucket = Math.min(3, Math.floor((i * 4) / count));
       if (bucket === 0) { z0 += intensity; c0++; }
