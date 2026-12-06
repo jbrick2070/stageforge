@@ -31,6 +31,7 @@ import {
   planCrowdFigureBatches,
   type CrowdModelId,
   type CrowdPose,
+  type CrowdPresentation,
   type CrowdRenderTier,
   type CrowdResourceAdmission,
 } from '../data/crowdModels';
@@ -1202,6 +1203,8 @@ export interface CrowdBaseTransform {
   rotY: number;
   placementId?: string;
   phone?: boolean;
+  embeddedPhone?: true;
+  concertTemplate?: true;
   detailedVariant?: string;
   modelId?: CrowdModelId;
   pose?: CrowdPose;
@@ -1214,6 +1217,7 @@ export interface CrowdRenderBatch {
   modelId: CrowdModelId;
   modelIds: CrowdModelId[];
   packed: boolean;
+  concertTemplate?: boolean;
   batchIndex: number;
   mesh: THREE.InstancedMesh;
   phonesMesh: THREE.InstancedMesh | null;
@@ -1633,6 +1637,24 @@ function buildClubRoom(
  */
 export const LEGACY_CROWD_SEED = 249057;
 
+export interface ConcertCrowdTemplateHooks {
+  readonly buildConcertTemplateGeometry: () => THREE.BufferGeometry;
+  readonly validateConcertTemplateAdmission: (
+    geometry: THREE.BufferGeometry,
+    sourceModelIds: readonly CrowdModelId[],
+    maxScaleY?: number,
+  ) => unknown;
+  readonly populateConcertTemplateInstanceAttributes: (
+    geometry: THREE.BufferGeometry,
+    instances: readonly { id: string; phone?: boolean; paletteIndex?: number }[],
+    seed?: number,
+  ) => Uint8Array;
+  readonly attachConcertCrowdSurfaceHook?: (
+    material: THREE.MeshStandardMaterial,
+    phoneGlowUniform?: { value: number },
+  ) => void;
+}
+
 export function buildVenueArchitecture(
   venue: VenueType,
   crowdDensity: number,
@@ -1642,6 +1664,9 @@ export function buildVenueArchitecture(
   stageHeight = 1.8,
   authoredCrowd?: ResolvedCrowdLayout,
   crowdTier: CrowdRenderTier = 'high',
+  crowdPresentation: CrowdPresentation = 'library',
+  concertTemplateHooks?: ConcertCrowdTemplateHooks | null,
+  concertPhoneGlowUniform?: { value: number },
 ): {
   group: THREE.Group;
   crowdMesh: THREE.InstancedMesh | null;
@@ -1961,7 +1986,9 @@ export function buildVenueArchitecture(
       transforms: crowdBaseTransforms, placementIds: placementBindings.map(binding => binding.placementId),
     });
   } else if (maxCrowd > 0 && authoredPlacements) {
-    resourceAdmission = crowdResourceAdmission(authoredPlacements, crowdTier);
+    const effectivePresentation: CrowdPresentation =
+      crowdPresentation === 'concert' && concertTemplateHooks ? 'concert' : 'library';
+    resourceAdmission = crowdResourceAdmission(authoredPlacements, crowdTier, undefined, effectivePresentation);
     if (!resourceAdmission.admitted) {
       throw new Error(`Authored crowd exceeds Arena XR headroom: ${JSON.stringify(resourceAdmission.arenaDelta)}.`);
     }
@@ -2005,7 +2032,7 @@ export function buildVenueArchitecture(
     footprints.instanceMatrix.needsUpdate = true;
     group.add(footprints);
 
-    const figurePlans = planCrowdFigureBatches(authoredPlacements, crowdTier);
+    const figurePlans = planCrowdFigureBatches(authoredPlacements, crowdTier, effectivePresentation);
     for (const [batchIndex, plan] of figurePlans.entries()) {
       const { modelIds, placements } = plan;
       const modelId = modelIds[0];
@@ -2015,20 +2042,36 @@ export function buildVenueArchitecture(
       const sourceKeys = new Set(placements.map(sourceKey));
       const hasSupportedSeat = sourceKeys.has(SEATED_HUMAN_SOURCE);
       const directPose = !hasSupportedSeat ? 'ordinary' : sourceKeys.size === 1 ? 'supported' : 'mixed';
-      const packed = plan.packed
+      const isConcertBatch = Boolean(plan.concertTemplate && concertTemplateHooks);
+      const packed = !isConcertBatch && plan.packed
         ? buildPackedOriginalCrowd(modelIds, sourceKeys, plan.trianglesPerInstance, crowdTier, material) : null;
-      const geometry = packed?.geometry ?? buildDirectCrowdGeometry(modelId, directPose, crowdTier, material);
-      const mixedDirect = !packed && directPose === 'mixed';
-      const useVertexPalette = plan.packed || model.geometryKey === 'original-human-v2' || model.geometryKey === 'original-fox-v1';
+      let concertArchetypeCodes: Uint8Array | null = null;
+      let geometry: THREE.BufferGeometry;
+      if (isConcertBatch && concertTemplateHooks) {
+        const maxScaleY = placements.reduce((m, p) => Math.max(m, p.scaleY), 1.12);
+        geometry = concertTemplateHooks.buildConcertTemplateGeometry();
+        concertTemplateHooks.validateConcertTemplateAdmission(geometry, modelIds, maxScaleY);
+        concertArchetypeCodes = concertTemplateHooks.populateConcertTemplateInstanceAttributes(
+          geometry,
+          placements,
+          LEGACY_CROWD_SEED,
+        );
+        material.defines = { ...(material.defines ?? {}), CROWD_CONCERT_TEMPLATE: 1 };
+        concertTemplateHooks.attachConcertCrowdSurfaceHook?.(material, concertPhoneGlowUniform);
+      } else {
+        geometry = packed?.geometry ?? buildDirectCrowdGeometry(modelId, directPose, crowdTier, material);
+      }
+      const mixedDirect = !isConcertBatch && !packed && directPose === 'mixed';
+      const useVertexPalette = isConcertBatch || plan.packed || model.geometryKey === 'original-human-v2' || model.geometryKey === 'original-fox-v1';
       if (packed) {
         const slots = Float32Array.from(placements, person => packed.slots.get(sourceKey(person))!);
         geometry.setAttribute('crowdGeometrySlot', new THREE.InstancedBufferAttribute(slots, 1));
         setCrowdTintAttributes(geometry, placements);
         setPackedCrowdMaterial(material, packed.vertexTexture);
-      } else if (model.geometryKey === 'original-human-v2') {
+      } else if (!isConcertBatch && model.geometryKey === 'original-human-v2') {
         applyOriginalHumanColors(geometry, material, placements, mixedDirect);
       }
-      if (hasSupportedSeat) {
+      if (!isConcertBatch && hasSupportedSeat) {
         const turns = Float32Array.from(placements, person => supportedPeople.has(person) ? supportedHeadTurn(person.rotY) : 4);
         applySeatFacing(material, geometry, turns, packed ? 'packed' : mixedDirect ? 'mixed' : 'direct');
       }
@@ -2037,13 +2080,16 @@ export function buildVenueArchitecture(
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       const personTransform = new THREE.Mesh(geometry, material);
       const transforms: CrowdBaseTransform[] = [];
-      const posedBounds = packed || hasSupportedSeat ? new THREE.Box3() : null;
+      const posedBounds = isConcertBatch || packed || hasSupportedSeat ? new THREE.Box3() : null;
       const boundCorner = new THREE.Vector3();
       for (const [instanceIndex, person] of placements.entries()) {
         const pose = crowdModel(person.modelId).poses[person.pose];
+        const hasEmbeddedPhone = Boolean(concertArchetypeCodes && concertArchetypeCodes[instanceIndex] === 3);
         const transform: CrowdBaseTransform = {
           x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
           placementId: person.id, modelId: person.modelId, pose: person.pose, phone: person.phone,
+          ...(isConcertBatch ? { concertTemplate: true as const } : {}),
+          ...(hasEmbeddedPhone ? { embeddedPhone: true as const } : {}),
           ...(person.detailedVariant ? { detailedVariant: person.detailedVariant } : {}),
           pivot: pose.pivot,
           generatorVersion: authoredGeneratorVersion,
@@ -2054,7 +2100,7 @@ export function buildVenueArchitecture(
         placementBindings.push({
           placementId: person.id, modelId: person.modelId, batchIndex, instanceIndex, pose: person.pose, phase: person.phase,
         });
-        if (plan.morphTextures) {
+        if (!isConcertBatch && plan.morphTextures) {
           personTransform.morphTargetInfluences![0] = person.phone || (person.gesture > 0.64 && person.gesture < 0.85) ? 1 : 0;
           personTransform.morphTargetInfluences![1] = !person.phone && person.gesture >= 0.85 ? 1 : 0;
           mesh.setMorphAt(instanceIndex, personTransform);
@@ -2073,7 +2119,7 @@ export function buildVenueArchitecture(
         mesh.boundingBox = posedBounds;
         mesh.boundingSphere = posedBounds.getBoundingSphere(new THREE.Sphere());
       }
-      if (plan.morphTextures) {
+      if (!isConcertBatch && plan.morphTextures) {
         if (!mesh.morphTexture) throw new Error(`crowd model ${modelId} did not allocate its declared morph texture.`);
         mesh.morphTexture.needsUpdate = true;
       } else if (mesh.morphTexture) {
@@ -2082,7 +2128,7 @@ export function buildVenueArchitecture(
       mesh.instanceMatrix.needsUpdate = true;
       group.add(mesh);
 
-      const phoneCount = placements.filter(person => person.phone).length;
+      const phoneCount = isConcertBatch ? 0 : placements.filter(person => person.phone).length;
       let modelPhones: THREE.InstancedMesh | null = null;
       if (phoneCount > 0) {
         const socket = model.poses.standing.handset;
@@ -2101,7 +2147,7 @@ export function buildVenueArchitecture(
         group.add(modelPhones);
       }
       crowdBatches.push({
-        modelId, modelIds, packed: plan.packed, batchIndex, mesh, phonesMesh: modelPhones, transforms,
+        modelId, modelIds, packed: Boolean(packed), concertTemplate: isConcertBatch, batchIndex, mesh, phonesMesh: modelPhones, transforms,
         placementIds: placements.map(person => person.id),
       });
     }

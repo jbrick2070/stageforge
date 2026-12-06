@@ -6,6 +6,10 @@ import { createServer } from 'vite';
 let server;
 let archetypesMod;
 let modelsMod;
+let placementMod;
+let presetsMod;
+let geometryMod;
+let filmCastMod;
 
 before(async () => {
   server = await createServer({
@@ -17,6 +21,10 @@ before(async () => {
   });
   archetypesMod = await server.ssrLoadModule('/src/engine/concertCrowdArchetypes.ts');
   modelsMod = await server.ssrLoadModule('/src/data/crowdModels.ts');
+  placementMod = await server.ssrLoadModule('/src/data/crowdPlacement.ts');
+  presetsMod = await server.ssrLoadModule('/src/data/presets.ts');
+  geometryMod = await server.ssrLoadModule('/src/engine/geometryBuilders.ts');
+  filmCastMod = await server.ssrLoadModule('/src/data/crowdFilmCast.ts');
 });
 
 after(async () => {
@@ -137,6 +145,95 @@ describe('B3 Commit 1: Single-batch indexed 224-triangle concert crowd template 
       }
     } finally {
       geo.dispose();
+    }
+  });
+});
+
+describe('B3 Commit 2: CrowdPresentation render policy, admission, hybrid preservation, and deterministic unauthored crowd', () => {
+  it('preserves identical placement IDs, anchors, and count for unauthored standing crowds while merging into 1 concert batch (0 textures, -27,200 tris/view on 680)', () => {
+    const arena = structuredClone(presetsMod.RIG_TEMPLATES.arena_mainstage);
+    const libLayout = placementMod.defaultAudienceCrowd(arena, 'library');
+    const conLayout = placementMod.defaultAudienceCrowd(arena, 'concert');
+    const libResolved = placementMod.resolveCrowdLayout(arena, libLayout);
+    const conResolved = placementMod.resolveCrowdLayout(arena, conLayout);
+
+    assert.equal(conResolved.placed, libResolved.placed, 'headcount must stay identical across library and concert presentation');
+    assert.deepEqual(
+      conResolved.placements.map((p) => [p.id, p.x, p.y, p.z]),
+      libResolved.placements.map((p) => [p.id, p.x, p.y, p.z]),
+      'deterministic placement IDs and anchors must stay identical',
+    );
+
+    const libAdm = modelsMod.crowdResourceAdmission(libResolved.placements, 'xr', 2, 'library');
+    const conAdm = modelsMod.crowdResourceAdmission(conResolved.placements, 'xr', 2, 'concert');
+    assert.equal(conAdm.admitted, true);
+    assert.equal(conAdm.figureBatches, 1);
+    assert.equal(conAdm.footprintBatches, 1);
+    assert.equal(conAdm.phoneBatches, 0);
+    assert.equal(conAdm.sceneDraws, 2, '1 concert body batch + 1 stationary footprint batch = 2 draws/view (0 draw delta)');
+    assert.equal(conAdm.sceneDraws, libAdm.sceneDraws);
+    assert.equal(conAdm.rendererTextures, 0, 'concert template releases packed vertex texture (-1 texture)');
+    assert.ok(conAdm.sceneTriangles < libAdm.sceneTriangles, 'concert template saves submitted triangles per view');
+    // Verify exact arithmetic for a 680-person standing source (264 -> 224 = -40 tris/person = -27,200/view)
+    const standing680 = Array.from({ length: 680 }, () => ({ modelId: 'stageforge-human-v1', pose: 'standing', phone: false }));
+    const admLib680 = modelsMod.crowdResourceAdmission(standing680, 'xr', 2, 'library');
+    const admCon680 = modelsMod.crowdResourceAdmission(standing680, 'xr', 2, 'concert');
+    assert.equal(admLib680.sceneTriangles - admCon680.sceneTriangles, 27_200);
+    assert.equal(admLib680.submittedTriangles - admCon680.submittedTriangles, 54_400);
+  });
+
+  it('keeps nonhuman originals, Steamboat cast, seated sources, and explicit detailed variants on their library paths in hybrid crowds', () => {
+    const hybrid = [
+      { id: 'h1', modelId: 'stageforge-human-v1', pose: 'standing', phone: true },
+      { id: 'h2', modelId: 'stageforge-human-v2', pose: 'standing', phone: false },
+      { id: 'h-seated', modelId: 'stageforge-human-v2', pose: 'seated', phone: false },
+      { id: 'h-detailed', modelId: 'stageforge-human-v2', pose: 'standing', phone: false, detailedVariant: 'near-a' },
+      { id: 'fox', modelId: 'stageforge-fox-v1', pose: 'standing', phone: false },
+      { id: 'boat', modelId: filmCastMod.STEAMBOAT_MODEL_IDS[0], pose: 'standing', phone: false },
+    ];
+    const plans = modelsMod.planCrowdFigureBatches(hybrid, 'high', 'concert');
+    const concertBatch = plans.find((p) => p.concertTemplate);
+    assert.ok(concertBatch, 'eligible standing humans form one concert template batch');
+    assert.deepEqual(concertBatch.placements.map((p) => p.id), ['h1', 'h2']);
+    assert.equal(concertBatch.trianglesPerInstance, 224);
+
+    // Remaining 4 placements retain exact library/packed/seated/detailed paths!
+    const remainingIds = plans.filter((p) => !p.concertTemplate).flatMap((p) => p.placements.map((x) => x.id)).sort();
+    assert.deepEqual(remainingIds, ['boat', 'fox', 'h-detailed', 'h-seated']);
+  });
+
+  it('builds a real single-batch concert venue without separate handset mesh, allocates zero instanceColor/uv, and flags embedded phones for detailed-human exclusion', () => {
+    const arena = structuredClone(presetsMod.RIG_TEMPLATES.arena_mainstage);
+    const conLayout = placementMod.defaultAudienceCrowd(arena, 'concert');
+    const conResolved = placementMod.resolveCrowdLayout(arena, conLayout);
+    const mats = geometryMod.createSharedMaterials({ tier: 'high' });
+    const phoneGlow = { value: 0 };
+    const built = geometryMod.buildVenueArchitecture(
+      'arena',
+      0,
+      mats,
+      arena.stageWidth,
+      arena.stageDepth,
+      arena.stageHeight,
+      conResolved,
+      'high',
+      'concert',
+      archetypesMod,
+      phoneGlow,
+    );
+    try {
+      assert.equal(built.crowdBatches.length, 1);
+      const batch = built.crowdBatches[0];
+      assert.equal(batch.concertTemplate, true);
+      assert.equal(batch.phonesMesh, null, 'concert template embeds phone screen with zero separate handset draw');
+      assert.equal(batch.mesh.instanceColor, null, 'must not allocate unused instanceColor');
+      assert.equal(batch.mesh.geometry.getAttribute('uv'), undefined, 'must not allocate unused uv');
+      assert.equal(batch.mesh.geometry.getIndex().count / 3, 224);
+      assert.equal(batch.mesh.material.defines?.CROWD_CONCERT_TEMPLATE, 1);
+      const embeddedPhoneCount = batch.transforms.filter((t) => t.embeddedPhone).length;
+      assert.ok(embeddedPhoneCount > 0, 'concert template must flag embedded phone owners for detailed-human exclusion');
+    } finally {
+      geometryMod.disposeSharedMaterials(mats);
     }
   });
 });

@@ -165,6 +165,7 @@ export class ConcertOpticsDirector {
   private crowdArchetypesModule: typeof import('./concertCrowdArchetypes') | null = null;
   private balladPhones: BalladPhoneSystem | null = null;
   private balladPhonesEnabled = false;
+  private readonly concertPhoneGlowUniform = { value: 0 };
 
   private reflectionModule: typeof import('./venueReflectionSystem') | null = null;
   private reflectionSystem: VenueReflectionSystem | null = null;
@@ -575,6 +576,23 @@ export class ConcertOpticsDirector {
       venueGrounding: true,
       balladPhones: wantsPhones,
     };
+  }
+
+  public async preloadConcertCrowd(): Promise<typeof import('./concertCrowdArchetypes') | null> {
+    if (!this.crowdArchetypesModule) {
+      const mod = await import('./concertCrowdArchetypes');
+      if (this.host.isDisposed()) return null;
+      this.crowdArchetypesModule = mod;
+    }
+    return this.crowdArchetypesModule;
+  }
+
+  public getConcertCrowdModuleSync(): typeof import('./concertCrowdArchetypes') | null {
+    return this.crowdArchetypesModule;
+  }
+
+  public getConcertPhoneGlowUniform(): { value: number } {
+    return this.concertPhoneGlowUniform;
   }
 
   public async preloadSprint5Systems(): Promise<void> {

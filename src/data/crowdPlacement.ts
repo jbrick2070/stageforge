@@ -18,6 +18,7 @@ import {
   crowdResourceAdmission,
   type CrowdModelId,
   type CrowdPose,
+  type CrowdPresentation,
 } from './crowdModels';
 
 export const CROWD_GENERATOR_VERSION_1 = 1 as const;
@@ -941,15 +942,27 @@ export const DEFAULT_AUDIENCE_WEIGHTS: readonly CrowdModelWeight[] = [
   ...STEAMBOAT_MODEL_IDS.map(modelId => ({ modelId, weight: 0.1 })),
 ];
 
+/**
+ * Ephemeral render-only human weights for unauthored standing crowds under `presentation === 'concert'`.
+ * Preserves identical deterministic placement IDs, anchors, and headcount while merging all standing
+ * occupants into one 224-triangle concert template batch (0 textures). Never persisted to show files.
+ */
+export const CONCERT_DEFAULT_AUDIENCE_WEIGHTS: readonly CrowdModelWeight[] = [
+  { modelId: 'stageforge-human-v2', weight: 1 },
+];
+
 /** The pit a standing crowd gathers in on an open floor: this far either side of centre, this deep from the rail. */
 const DEFAULT_PIT_HALF_WIDTH_M = 16.5;
 const DEFAULT_PIT_DEPTH_M = 23.5;
 
-function defaultAudienceHouse(rig: CrowdPlannerRig): CrowdLayout {
+function defaultAudienceHouse(rig: CrowdPlannerRig, presentation: CrowdPresentation = 'library'): CrowdLayout {
   const house = baseCrowdLayout(rig);
   house.generatorVersion = CROWD_GENERATOR_VERSION_2;
   const zone = house.zones[0];
-  zone.modelWeights = DEFAULT_AUDIENCE_WEIGHTS.map(item => ({ ...item }));
+  const weights = presentation === 'concert' && rig.venue !== 'theatre'
+    ? CONCERT_DEFAULT_AUDIENCE_WEIGHTS
+    : DEFAULT_AUDIENCE_WEIGHTS;
+  zone.modelWeights = weights.map(item => ({ ...item }));
 
   let whole = zone.rect;
   if (rig.venue !== 'theatre') {
@@ -989,10 +1002,13 @@ function defaultAudienceHouse(rig: CrowdPlannerRig): CrowdLayout {
  * It is only ever drawn. It is not the show's crowd and is never stored, so a show with no crowd of its
  * own is saved exactly as before.
  */
-export function defaultAudienceCrowd(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>): CrowdLayout | undefined {
+export function defaultAudienceCrowd(
+  rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>,
+  presentation: CrowdPresentation = 'library',
+): CrowdLayout | undefined {
   const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity));
   if (!(density > 0)) return undefined;
-  const house = defaultAudienceHouse(rig);
+  const house = defaultAudienceHouse(rig, presentation);
   const zone = house.zones[0];
   const whole = zone.rect;
   if (whole.minX >= whole.maxX || whole.minZ >= whole.maxZ) return undefined;

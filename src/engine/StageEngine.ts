@@ -89,7 +89,7 @@ import {
   type CrowdPlacementBinding,
   type VenueRoom,
 } from './geometryBuilders';
-import { crowdModel, crowdResourceAdmission, type CrowdResourceAdmission } from '../data/crowdModels';
+import { crowdModel, crowdResourceAdmission, type CrowdPresentation, type CrowdResourceAdmission } from '../data/crowdModels';
 import { FixtureModelCache, type FixtureMotion } from './fixtureModels';
 import { detectRenderTier, maxPixelRatioForTier, type RenderTier } from './hardwareMaterials';
 import { FocusMark, PAN_LIMIT, TILT_LIMIT, aimAngles, aimTiltOnly, axisDmx, fixtureDefaultFocus, focusMarks, lookFocusPoint, reachablePan, type Vec3 } from './focusAim';
@@ -848,6 +848,9 @@ export class StageEngine {
   private crowdPlacementBindings: CrowdPlacementBinding[] = [];
   private crowdResourceAdmission: CrowdResourceAdmission | null = null;
   private crowdSeated = false;
+  private crowdPresentation: CrowdPresentation = 'library';
+  private lastBuiltCrowdPresentation: CrowdPresentation = 'library';
+  private crowdPresentationGen = 0;
   /** Interior of a small room (theatre, club); null for arena/warehouse/festival framing. */
   private room: VenueRoom | null = null;
   private crowdTransform = new THREE.Object3D();
@@ -5494,7 +5497,7 @@ export class StageEngine {
       return {
         id: person.placementId!, x: person.x, y: person.y, z: person.z, rotY: person.rotY,
         seated: pose === 'seated', standing: pose === 'standing', human: model.family === 'human', modelId: model.id,
-        phone: person.phone === true, detailedVariant: person.detailedVariant, proceduralRadius: model.poses[pose].clearanceRadiusM,
+        phone: person.phone === true || person.embeddedPhone === true, detailedVariant: person.detailedVariant, proceduralRadius: model.poses[pose].clearanceRadiusM,
       };
     });
     const wallInset = VENUE_WALL_THICKNESS[rig.venue] / 2;
@@ -5509,16 +5512,35 @@ export class StageEngine {
     }, front);
   }
 
+  public getCrowdPresentation(): CrowdPresentation {
+    return this.crowdPresentation;
+  }
+
+  public async setCrowdPresentation(presentation: CrowdPresentation): Promise<void> {
+    const gen = ++this.crowdPresentationGen;
+    if (presentation === 'concert') {
+      await this.opticsDirector.preloadConcertCrowd();
+      if (this.disposed || gen !== this.crowdPresentationGen) return;
+    }
+    const prev = this.crowdPresentation;
+    this.crowdPresentation = presentation;
+    if (prev !== presentation && this.lastRebuildSource) {
+      this.rebuildRig(this.lastRebuildSource, this.lastRebuildStage, this.lastRebuildCrowd);
+    }
+  }
+
   private defaultAudience(rig: RigConfig) {
-    const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier]);
+    const concertReady = this.crowdPresentation === 'concert' && Boolean(this.opticsDirector.getConcertCrowdModuleSync());
+    const effectivePresentation: CrowdPresentation = concertReady ? 'concert' : 'library';
+    const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier, effectivePresentation]);
     if (this.defaultAudienceCache?.key === key) return this.defaultAudienceCache.resolved;
     let resolved: ReturnType<typeof resolveCrowdLayout> | undefined;
     let layout: CrowdLayout | undefined;
     try {
-      layout = defaultAudienceCrowd(rig);
+      layout = defaultAudienceCrowd(rig, effectivePresentation);
       if (layout) {
         const candidate = resolveCrowdLayout(rig, layout);
-        if (crowdResourceAdmission(candidate.placements, this.renderTier).admitted) resolved = candidate;
+        if (crowdResourceAdmission(candidate.placements, this.renderTier, undefined, effectivePresentation).admitted) resolved = candidate;
       }
     } catch {
       // Some custom venue dimensions leave no valid space for a generated crowd.
@@ -5652,6 +5674,10 @@ export class StageEngine {
     this.geometryLayout = stage?.layout;
     const old = this.currentRig;
     const oldCrowd = this.currentCrowd;
+    const concertMod = this.opticsDirector.getConcertCrowdModuleSync();
+    const effectivePresentation: CrowdPresentation =
+      this.crowdPresentation === 'concert' && concertMod ? 'concert' : 'library';
+    const oldPresentation = this.lastBuiltCrowdPresentation;
     this.currentRig = rig;
     this.signalTower = isSignalTower(rig);
     this.currentCrowd = crowd;
@@ -5660,13 +5686,14 @@ export class StageEngine {
     this.userModels?.sync(rig, stage?.layout?.models ?? [], this.userModelBytesResolver);
     this.invalidateLuxScene();
     if (sameLayout && old && old.stageWidth === rig.stageWidth && old.stageHeight === rig.stageHeight &&
-      old.platforms === rig.platforms && oldCrowd === crowd &&
+      old.platforms === rig.platforms && oldCrowd === crowd && oldPresentation === effectivePresentation &&
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
       old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) {
       this.applyOrganizationView();
       this.setLinkedSelection(this.linkedSelection);
       return;
     }
+    this.lastBuiltCrowdPresentation = effectivePresentation;
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
     this.rigRebuildCount++;
     const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig);
@@ -5718,7 +5745,8 @@ export class StageEngine {
     // 1. Venue architecture + animated arena crowd
     const legacyDensity = resolvedCrowd ? 0 : rig.audioRig.crowdDensity;
     const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
-      rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier);
+      rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier, effectivePresentation,
+      concertMod, this.opticsDirector.getConcertPhoneGlowUniform());
     venueBuild.group.name = 'Venue';
     this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
