@@ -223,6 +223,24 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
 .xr-primary:hover { background: #d3fcff; }
 .xr-secondary { margin-top: 8px; }
 .xr-secondary:hover, .xr-controls button:hover, .xr-show-tab:hover { background: #20415b; }
+.xr-bundle-open { margin-top: 12px; }
+.xr-bundle-btn {
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+.xr-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .xr-back-link {
   display: inline-block;
   margin-top: 16px;

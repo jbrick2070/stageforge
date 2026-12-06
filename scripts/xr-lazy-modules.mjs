@@ -101,4 +101,16 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)userGlbLoader-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'xrTakePlayer',
+    facadeSuffix: '/src/xr/xrTakePlayer.ts',
+    chunkPattern: /(?:^|\/)xrTakePlayer-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'xrOpenBundle',
+    facadeSuffix: '/src/xr/xrOpenBundle.ts',
+    chunkPattern: /(?:^|\/)xrOpenBundle-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

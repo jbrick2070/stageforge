@@ -26,14 +26,15 @@ import { fetchDemoTrackAudio, probeDemoTrack } from '../data/demoTrack';
 import { stageForgePwaStatus } from '../pwa/register';
 import { useLive } from '../state/liveTelemetry';
 import type { NativeStage } from '../data/showFile';
-import type { AudioMetrics, RigConfig } from '../types/show';
+import type { AudioMetrics, RigConfig, ShowState } from '../types/show';
 import type { CinemaLookInput } from './cinemaLookInput';
 import type { SbsStereoMode } from './sbsStereoView';
 import type { SpatialPaGraph } from './spatialPaGraph';
 import { loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
 import { loadCustomStageForXrWalk } from './xrHandoff';
-import { prepareXrShowAudio, XrShowAudio, type PreparedTrack } from './xrShowAudio';
+import { XrShowAudio, type PreparedTrack } from './xrShowAudio';
+import type { XrTakePlayer } from './xrTakePlayer';
 import {
   deriveXrCustomAmbience,
   deriveXrShowViewpoints,
@@ -128,9 +129,13 @@ export function XrShowApp() {
   const jumpToAct = useRef<(targetIndex: number) => void>(() => {});
   const cycleSbsMode = useRef<() => void>(() => {});
   const continueWithPlaceholders = useRef<() => void>(() => {});
+  const openBundleFile = useRef<(file: File | null) => void>(() => {});
+  const bundleInputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, notice: '',
-    isCustom: false, title: 'Signal Tower', lookLabel: 'Auto Show', lookIndex: 0, lookCount: 1,
+    isCustom: false, hasTake: false, title: 'Signal Tower',
+    lookLabel: 'Auto Show', lookMode: 'auto' as 'take' | 'auto' | 'static', lookIndex: 0, lookCount: 1,
+    takeDurationSeconds: 0, bundleLoading: false,
     showId: 'signal-tower' as ConcertShowId, actIndex: 0, actLoading: false,
     actNumber: 1, actCount: DETROIT_CONCERT_ACTS.length,
     actTitle: DETROIT_CONCERT_ACTS[0].title, venueLabel: DETROIT_CONCERT_ACTS[0].venueLabel,
@@ -149,11 +154,18 @@ export function XrShowApp() {
     const canvasHost = viewport.current!;
     const curtain = fade.current!;
     const abort = new AbortController();
+    let unmounted = false;
     const gamepads = createXrShowGamepadState();
     const prefersReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const urlConcert = parseConcertUrlParams(location.search);
     let engine: StageEngine | undefined;
     let audio: XrShowAudio | undefined;
+    let takePlayer: XrTakePlayer | null = null;
+    let lastTakeAppliedLook: ShowState | null = null;
+    let settledStaticLookIndex: number | null = null;
+    let takeAutoElapsedSec = 0;
+    let hasTake = false;
+    let bundleLoading = false;
     let scene: WebXrShowScene | null = null;
     let viewpoints: XrShowViewpoint[] = [];
     let currentViewpoint: XrShowViewpoint | undefined;
@@ -455,21 +467,76 @@ export function XrShowApp() {
         });
     }
 
+    function isTakeModeActive(): boolean {
+      return Boolean(takePlayer && lookDeck && lookDeck.looks[lookDeck.index]?.mode === 'take');
+    }
+
+    function handleStepLook(delta: -1 | 1) {
+      if (!lookDeck) return;
+      const now = performance.now();
+      const prevMode = lookDeck.looks[lookDeck.index]?.mode;
+      if (prevMode === 'take' && takePlayer) {
+        const liveTakeLook = takePlayer.currentLook(now);
+        lookDeck.lastLevels = {
+          beamIntensity: liveTakeLook.beamIntensity,
+          washIntensity: liveTakeLook.washIntensity,
+        };
+      }
+      const nextEntry = stepXrLookDeck(lookDeck, delta, now);
+      settledStaticLookIndex = null;
+      if (takePlayer) {
+        if (prevMode === 'take' && nextEntry.mode !== 'take') {
+          takePlayer.deactivate(now);
+          lastTakeAppliedLook = null;
+        } else if (prevMode !== 'take' && nextEntry.mode === 'take') {
+          lastTakeAppliedLook = null;
+          takePlayer.activate(now);
+        }
+      }
+      publish();
+    }
+
+    function handlePlayPause() {
+      if (isTakeModeActive() && takePlayer) {
+        takePlayer.togglePlayback();
+      } else {
+        audio?.togglePlayback();
+      }
+    }
+
+    function handleNextSection() {
+      if (isTakeModeActive() && takePlayer) {
+        takePlayer.nextMarkerOrStep();
+      } else {
+        audio?.nextSection();
+      }
+    }
+
+    function handleRestart() {
+      if (isTakeModeActive() && takePlayer) {
+        takePlayer.restart();
+      } else {
+        audio?.restart();
+      }
+    }
+
     function status() {
       const position = audio?.position ?? OPENING;
       const concertActive = !isCustom && showId === DETROIT_CONCERT_ID;
       const act = getConcertAct(actIndex);
-      hudStatus.sectionLabel = position.label;
+      const takeActive = isTakeModeActive() && takePlayer !== null;
+      const takeSnap = takeActive ? takePlayer!.getStatus() : null;
+      hudStatus.sectionLabel = takeSnap ? takeSnap.label : position.label;
       hudStatus.lookIndex = lookDeck?.index ?? 0;
       hudStatus.lookLabel = lookDeck?.looks[lookDeck.index]?.label ?? 'Auto Show';
       hudStatus.crowdDanceLabel = CROWD_DANCE_MODE_LABELS[crowdDanceMode];
-      hudStatus.bar = position.bar + 1;
-      hudStatus.totalBars = position.totalBars;
-      hudStatus.timeSeconds = audio?.playbackSeconds ?? 0;
-      hudStatus.sectionProgress = position.sectionProgress;
-      hudStatus.audioState = audio?.state ?? 'ready';
+      hudStatus.bar = takeSnap ? 1 : position.bar + 1;
+      hudStatus.totalBars = takeSnap ? 1 : position.totalBars;
+      hudStatus.timeSeconds = takeSnap ? takeSnap.timeMs / 1000 : (audio?.playbackSeconds ?? 0);
+      hudStatus.sectionProgress = takeSnap ? takeSnap.progress : position.sectionProgress;
+      hudStatus.audioState = takeSnap ? takeSnap.state : (audio?.state ?? 'ready');
       hudStatus.audioRetryNeeded = audio?.audioRetryNeeded ?? false;
-      hudStatus.playing = hudStatus.audioState === 'playing';
+      hudStatus.playing = takeSnap ? takeSnap.playing : hudStatus.audioState === 'playing';
       hudStatus.muted = audio?.muted ?? false;
       hudStatus.orientationFadeProgress = audio?.orientationFadeProgress ?? 0;
       hudStatus.orientationFadeComplete = audio?.orientationFadeComplete ?? false;
@@ -485,11 +552,16 @@ export function XrShowApp() {
     }
 
     function publish() {
-      if (abort.signal.aborted) return;
+      if (unmounted) return;
       if (phase === 'orienting' && audio?.orientationFadeComplete) phase = 'running';
       const nextView = nextClearXrViewpoint(viewpoints, currentViewpoint?.id);
+      const activeLookEntry = lookDeck?.looks[lookDeck.index];
+      const takeDurationSeconds = takePlayer ? takePlayer.getStatus().durationMs / 1000 : 0;
       setView({
-        mode, phase, immersive, notice, isCustom, title,
+        mode, phase, immersive, notice, isCustom, hasTake, title,
+        lookMode: activeLookEntry?.mode ?? 'auto',
+        takeDurationSeconds,
+        bundleLoading,
         showId, actIndex, actLoading,
         intermissionKicker: intermission?.kicker ?? '',
         intermissionTitle: intermission?.title ?? '',
@@ -531,6 +603,16 @@ export function XrShowApp() {
       scene?.cancelIntermission();
       intermission = null;
       autoAdvancedActIndex = -1;
+      if (takePlayer) {
+        if (lookDeck) {
+          lookDeck.index = 0;
+          lookDeck.fade = null;
+        }
+        takePlayer.reset();
+        lastTakeAppliedLook = null;
+        settledStaticLookIndex = null;
+        takeAutoElapsedSec = 0;
+      }
       audio?.reset();
       scene = null;
       mode = 'landing';
@@ -555,7 +637,8 @@ export function XrShowApp() {
       phase = 'exiting';
       publish();
       if (mode === 'xr') {
-        if (audio?.state === 'playing') audio.togglePlayback();
+        if (isTakeModeActive() && takePlayer) takePlayer.pause();
+        else if (audio?.state === 'playing') audio.togglePlayback();
         await engine?.exitWebXrSession();
         if (engine?.isWebXrSessionActive()) {
           // Keep the lease if the platform has yet to confirm that the session ended.
@@ -636,10 +719,10 @@ export function XrShowApp() {
               concertMode: !isCustom && showId === DETROIT_CONCERT_ID,
               actions: {
                 getStatus: status,
-                playPause: () => audio?.togglePlayback(),
-                nextSection: () => audio?.nextSection(),
-                prevLook: () => { if (lookDeck) { stepXrLookDeck(lookDeck, -1, performance.now()); publish(); } },
-                nextLook: () => { if (lookDeck) { stepXrLookDeck(lookDeck, 1, performance.now()); publish(); } },
+                playPause: handlePlayPause,
+                nextSection: handleNextSection,
+                prevLook: () => handleStepLook(-1),
+                nextLook: () => handleStepLook(1),
                 cycleCrowdDance: () => {
                   crowdDanceMode = nextCrowdDanceMode(crowdDanceMode);
                   engine?.setCrowdDanceChoreography(crowdDanceMode);
@@ -647,7 +730,7 @@ export function XrShowApp() {
                 },
                 prevAct: () => { if (showId === DETROIT_CONCERT_ID && actIndex > 0) void transitionToAct(actIndex - 1, true); },
                 nextAct: () => { if (showId === DETROIT_CONCERT_ID && actIndex + 1 < DETROIT_CONCERT_ACTS.length) void transitionToAct(actIndex + 1, true); },
-                restart: () => audio?.restart(),
+                restart: handleRestart,
                 mute: () => audio?.toggleMute(),
                 retryAudio: () => audio?.retry(),
                 toggleSpatialAudio: () => { void setSpatialAudioEnabled(!spatialAudioEnabled); },
@@ -808,7 +891,7 @@ export function XrShowApp() {
     }
 
     selectShow.current = (nextShowId, nextActIndex = 0) => {
-      if (mode !== 'landing' || isCustom || !ready || !engine || !audio) return;
+      if (mode !== 'landing' || isCustom || !ready || bundleLoading || !engine || !audio) return;
       const clampedAct = clampConcertActIndex(nextActIndex);
       if (nextShowId === showId && (nextShowId === 'signal-tower' || clampedAct === actIndex) && !actLoading) return;
       const gen = ++transitionGen;
@@ -905,7 +988,7 @@ export function XrShowApp() {
     };
 
     enter.current = (requested) => {
-      if (phase !== 'ready' || actLoading || !audio || !engine || engine.isContextLost()) return;
+      if (phase !== 'ready' || actLoading || bundleLoading || !audio || !engine || engine.isContextLost()) return;
       notice = '';
       mode = requested;
       phase = 'entering';
@@ -1005,21 +1088,21 @@ export function XrShowApp() {
           break;
         }
         case 'vignette': vignette = !vignette; break;
-        case 'play-pause': audio.togglePlayback(); break;
-        case 'next-section': audio.nextSection(); break;
+        case 'play-pause': handlePlayPause(); break;
+        case 'next-section': handleNextSection(); break;
         case 'prev-act':
           if (!isCustom && showId === DETROIT_CONCERT_ID && actIndex > 0) void transitionToAct(actIndex - 1, true);
           break;
         case 'next-act':
           if (!isCustom && showId === DETROIT_CONCERT_ID && actIndex + 1 < DETROIT_CONCERT_ACTS.length) void transitionToAct(actIndex + 1, true);
           break;
-        case 'prev-look': if (lookDeck) stepXrLookDeck(lookDeck, -1, performance.now()); break;
-        case 'next-look': if (lookDeck) stepXrLookDeck(lookDeck, 1, performance.now()); break;
+        case 'prev-look': handleStepLook(-1); return;
+        case 'next-look': handleStepLook(1); return;
         case 'crowd-dance':
           crowdDanceMode = nextCrowdDanceMode(crowdDanceMode);
           engine?.setCrowdDanceChoreography(crowdDanceMode);
           break;
-        case 'restart': audio.restart(); break;
+        case 'restart': handleRestart(); break;
         case 'mute': audio.toggleMute(); break;
       }
       publish();
@@ -1132,12 +1215,52 @@ export function XrShowApp() {
       animationFrame = requestAnimationFrame(pollHostInput);
     }
 
+    openBundleFile.current = (file) => {
+      if (!file || mode !== 'landing' || bundleLoading) return;
+      bundleLoading = true;
+      notice = '';
+      publish();
+      void (async () => {
+        try {
+          const { openXrShowBundleFile } = await import('./xrOpenBundle');
+          const result = await openXrShowBundleFile(file);
+          if (unmounted) return;
+          // Never interrupt a show if the user somehow left landing while staging was in flight.
+          if (mode !== 'landing') {
+            bundleLoading = false;
+            publish();
+            return;
+          }
+          if (!result.ok) {
+            bundleLoading = false;
+            notice = result.error;
+            publish();
+            return;
+          }
+          const nextUrl = new URL(location.href);
+          const preserveProbe = nextUrl.searchParams.has('probe');
+          const preserveNoSw = nextUrl.searchParams.has('no-sw');
+          nextUrl.search = '';
+          nextUrl.searchParams.set('walk', result.walkId);
+          if (preserveProbe) nextUrl.searchParams.set('probe', '');
+          if (preserveNoSw) nextUrl.searchParams.set('no-sw', '');
+          location.replace(nextUrl.toString());
+        } catch (error) {
+          if (unmounted) return;
+          bundleLoading = false;
+          notice = error instanceof Error ? error.message : 'Could not open this StageForge bundle.';
+          publish();
+        }
+      })();
+    };
+
     async function prepare() {
       const vrReady = supportsImmersiveVr();
       try {
         const walk = await loadCustomStageForXrWalk(location.search);
         if (abort.signal.aborted) return;
         isCustom = walk.isCustom;
+        hasTake = Boolean(walk.isCustom && walk.timeline && (walk.timeline.events.length > 0 || walk.timeline.durationMs > 0));
         const bootDetroit = !walk.isCustom && urlConcert.showId === DETROIT_CONCERT_ID;
         showId = bootDetroit ? DETROIT_CONCERT_ID : 'signal-tower';
         actIndex = bootDetroit ? urlConcert.actIndex : 0;
@@ -1148,35 +1271,84 @@ export function XrShowApp() {
         activeStage = initialStage;
         title = bootDetroit ? DETROIT_CONCERT_TITLE : walk.title;
         if (walk.fallbackNotice) notice = walk.fallbackNotice;
-        lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues);
+        lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues, hasTake);
         publish();
         const activeDeck = lookDeck;
 
-        const audioReady = bootDetroit && initialAct
+        const audioReady = hasTake
           ? (async () => {
-            try {
-              const prepared = await fetchConcertActAudio(import.meta.env.BASE_URL, location.href, initialAct, abort.signal);
-              abort.signal.throwIfAborted();
-              putActCache(initialAct.id, prepared);
-              return new XrShowAudio(prepared);
-            } catch (error) {
-              if (abort.signal.aborted) throw error;
-              notice = `Audio unavailable for Act ${initialAct.actNumber} — playing visual lighting score.`;
-              return new XrShowAudio(null);
-            }
-          })()
-          : (async () => {
-            const track = await probeDemoTrack(import.meta.env.BASE_URL, location.href, abort.signal);
-            const file = track && await fetchDemoTrackAudio(track, abort.signal).catch(() => null);
+            const takeMod = await import('./xrTakePlayer');
             abort.signal.throwIfAborted();
-            signalTowerPrepared = track && file ? { map: track.map, file } : null;
-            signalTowerLoaded = true;
-            return new XrShowAudio(signalTowerPrepared);
-          })();
+            let demoTrack: PreparedTrack | null = null;
+            if (takeMod.takeExplicitlyUsesDemoMusic(walk.timeline, walk.media)) {
+              try {
+                const track = await probeDemoTrack(import.meta.env.BASE_URL, location.href, abort.signal);
+                const file = track && await fetchDemoTrackAudio(track, abort.signal).catch(() => null);
+                abort.signal.throwIfAborted();
+                demoTrack = track && file ? { map: track.map, file } : null;
+              } catch (error) {
+                if (abort.signal.aborted) throw error;
+                demoTrack = null;
+              }
+            }
+            const initialAudio = takeMod.resolveInitialTakeAudio(
+              walk.timeline!,
+              walk.media,
+              walk.showState,
+              walk.audioAssets,
+            );
+            const prepared = new XrShowAudio(initialAudio);
+            if (!abort.signal.aborted) {
+              takePlayer = new takeMod.XrTakePlayer({
+                timeline: walk.timeline!,
+                baseLook: walk.showState,
+                baseMedia: walk.media,
+                baseVolume: walk.controls?.volume,
+                baseCueId: walk.activeCueId,
+                cues: walk.cues,
+                audioAssets: walk.audioAssets,
+                audio: prepared,
+                demoTrack,
+                onApplyBump: (bump) => engine?.setBumpState(bump),
+                onStatusChange: () => publish(),
+                onNotice: (msg) => {
+                  if (!notice.includes(msg)) {
+                    notice = notice ? `${notice} ${msg}` : msg;
+                    publish();
+                  }
+                },
+              });
+            }
+            return prepared;
+          })()
+          : bootDetroit && initialAct
+            ? (async () => {
+              try {
+                const prepared = await fetchConcertActAudio(import.meta.env.BASE_URL, location.href, initialAct, abort.signal);
+                abort.signal.throwIfAborted();
+                putActCache(initialAct.id, prepared);
+                return new XrShowAudio(prepared);
+              } catch (error) {
+                if (abort.signal.aborted) throw error;
+                notice = `Audio unavailable for Act ${initialAct.actNumber} — playing visual lighting score.`;
+                return new XrShowAudio(null);
+              }
+            })()
+            : (async () => {
+              const track = await probeDemoTrack(import.meta.env.BASE_URL, location.href, abort.signal);
+              const file = track && await fetchDemoTrackAudio(track, abort.signal).catch(() => null);
+              abort.signal.throwIfAborted();
+              signalTowerPrepared = track && file ? { map: track.map, file } : null;
+              signalTowerLoaded = true;
+              return new XrShowAudio(signalTowerPrepared);
+            })();
         // Observe the audio result even if synchronous renderer construction fails.
         void audioReady.then((prepared) => {
-          if (abort.signal.aborted) prepared.dispose();
-          else {
+          if (abort.signal.aborted) {
+            takePlayer?.dispose();
+            takePlayer = null;
+            prepared.dispose();
+          } else {
             prepared.setOnTrackEnded(() => {
               if (mode === 'landing' || phase === 'exiting' || isCustom || showId !== DETROIT_CONCERT_ID) return;
               if (intermission || !prepared.orientationFadeComplete) return;
@@ -1198,7 +1370,41 @@ export function XrShowApp() {
         const xrAntialias = await vrReady;
         if (abort.signal.aborted) return;
         engine = new StageEngine(canvasHost, activeRig, walk.showState,
-          (dt) => audio?.getMetrics(dt) ?? SILENT, undefined, undefined, {
+          (dt) => {
+            const metrics = audio?.getMetrics(dt) ?? SILENT;
+            if (!takePlayer || !lookDeck) return metrics;
+            const activeLook = lookDeck.looks[lookDeck.index] ?? lookDeck.looks[0];
+            const now = performance.now();
+            if (activeLook.mode === 'take') {
+              settledStaticLookIndex = null;
+              if (mode !== 'landing' && phase !== 'exiting' && !intermission) {
+                takePlayer.tick(now);
+              }
+              const nextLook = takePlayer.currentLook(now);
+              if (engine && nextLook !== lastTakeAppliedLook) {
+                lastTakeAppliedLook = nextLook;
+                engine.setShowState(nextLook);
+              }
+              return metrics.demo ? { ...metrics, demo: undefined } : metrics;
+            }
+            if (activeLook.mode === 'auto') {
+              settledStaticLookIndex = null;
+              takeAutoElapsedSec += Math.max(0, dt);
+              const bpm = walk.showState.bpm || 122;
+              return { ...metrics, demo: getDemoPosition((takeAutoElapsedSec * bpm) / 15) };
+            }
+            if (lookDeck.fade !== null || settledStaticLookIndex !== lookDeck.index) {
+              const staticLook = evaluateXrLookDeck(lookDeck, walk.showState, OPENING, activeRig, now);
+              if (engine) {
+                lastTakeAppliedLook = staticLook;
+                engine.setShowState(staticLook);
+              }
+              if (lookDeck.fade === null) {
+                settledStaticLookIndex = lookDeck.index;
+              }
+            }
+            return metrics.demo ? { ...metrics, demo: undefined } : metrics;
+          }, undefined, undefined, {
             stage: initialStage,
             crowd: walk.crowd,
             xrAntialias,
@@ -1206,10 +1412,11 @@ export function XrShowApp() {
             renderSettings: { detailedHumans: false },
             xrShowLighting: (state, pos, signalTower) => evaluateXrLookDeck(
               activeDeck,
-              state,
+              takePlayer ? walk.showState : state,
               pos,
               signalTower ? true : activeRig,
               performance.now(),
+              takePlayer?.currentLook(),
             ),
             xrCustomAmbience: customAmbience,
             prefersReducedMotion,
@@ -1292,7 +1499,13 @@ export function XrShowApp() {
           }
         }
         const postAdmissionStatus = engine.userModelLoadStatus();
-        if (postAdmissionStatus.loaded > 0) {
+        if (takePlayer) {
+          const openingLook = takePlayer.currentLook();
+          lastTakeAppliedLook = openingLook;
+          engine.setShowState(openingLook);
+          engine.setBumpState(takePlayer.currentBump());
+          engine.previewRig();
+        } else if (postAdmissionStatus.loaded > 0) {
           engine.previewRig();
         }
         immersive = supported && xrAdmissionAllowed;
@@ -1300,11 +1513,15 @@ export function XrShowApp() {
         phase = 'ready';
         publish();
       } catch {
-        if (abort.signal.aborted) return;
+        if (unmounted) return;
         abort.abort();
+        takePlayer?.dispose();
+        takePlayer = null;
         engine?.dispose();
         audio?.dispose();
-        setView((current) => ({ ...current, phase: 'unavailable', notice: `${title} could not load in this browser.` }));
+        phase = 'unavailable';
+        notice = `${title} could not load in this browser.`;
+        publish();
       }
     }
 
@@ -1314,7 +1531,7 @@ export function XrShowApp() {
         const xr = engine?.webXrDiagnostics() ?? null;
         const hud = scene?.diagnostics();
         return {
-          ready, mode, phase, isCustom, title, notice,
+          ready, mode, phase, isCustom, hasTake, title, notice,
           showId, actIndex, actLoading,
           rigVenue: activeRig.venue,
           rigName: activeRig.name,
@@ -1322,6 +1539,8 @@ export function XrShowApp() {
           intermissionPhase: hud?.intermission ?? intermission?.phase ?? null,
           intermissionTitle: intermission?.title ?? null,
           lookCount: lookDeck?.looks.length ?? 1,
+          lookMode: lookDeck?.looks[lookDeck.index]?.mode ?? 'auto',
+          take: takePlayer ? takePlayer.getStatus() : null,
           ...status(),
           pwaStatus: stageForgePwaStatus.get(),
           sectionIndex: audio?.position.sectionIndex ?? 0,
@@ -1360,7 +1579,10 @@ export function XrShowApp() {
       jumpToSection: (index: number) => audio?.jumpToSection(index),
       selectShow: (nextShowId: ConcertShowId, nextActIndex?: number) => selectShow.current(nextShowId, nextActIndex),
       jumpToAct: (index: number) => jumpToAct.current(index),
-      seekToSeconds: (seconds: number) => audio?.seekToSeconds(seconds),
+      seekToSeconds: (seconds: number) => {
+        if (isTakeModeActive() && takePlayer) takePlayer.seekMs(seconds * 1000);
+        else audio?.seekToSeconds(seconds);
+      },
       selectViewpoint: (id: string) => selectViewpoint(id),
       opticsDiagnostics: () => engine?.getRenderDiagnostics() ?? null,
       xrBudgetPeak: () => engine?.webXrDiagnostics().budgetPeak ?? null,
@@ -1399,6 +1621,7 @@ export function XrShowApp() {
     void prepare();
 
     return () => {
+      unmounted = true;
       abort.abort();
       abortActFetches();
       disposeCinemaLook();
@@ -1407,6 +1630,8 @@ export function XrShowApp() {
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       if (document.fullscreenElement === container) void document.exitFullscreen().catch(() => {});
+      takePlayer?.dispose();
+      takePlayer = null;
       engine?.dispose();
       audio?.dispose();
       Reflect.deleteProperty(window, 'stageforgeXrShowProbe');
@@ -1420,6 +1645,8 @@ export function XrShowApp() {
   const activeAct = getConcertAct(view.actIndex);
   const time = Math.floor(view.timeSeconds);
   const clock = `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
+  const takeTotal = Math.floor(view.takeDurationSeconds);
+  const takeTotalClock = `${Math.floor(takeTotal / 60)}:${String(takeTotal % 60).padStart(2, '0')}`;
   const sbsLabel = view.sbsMode === 'full' ? '3D SBS: FULL (3840×1080)' : view.sbsMode === 'half' ? '3D SBS: HALF (1920×1080)' : '3D SBS: OFF';
 
   const renderCinemaOverlays = (eyeSuffix: '' | 'l' | 'r') => {
@@ -1529,16 +1756,22 @@ export function XrShowApp() {
                 <header>
                   <div>
                     <h2>
-                      {view.lookIndex > 0
-                        ? view.lookLabel
-                        : concertActive
-                          ? `Act ${activeAct.actNumber}/7 · ${activeAct.title}`
-                          : view.sectionLabel}
+                      {view.lookMode === 'take'
+                        ? view.sectionLabel
+                        : view.lookIndex > 0
+                          ? view.lookLabel
+                          : concertActive
+                            ? `Act ${activeAct.actNumber}/7 · ${activeAct.title}`
+                            : view.sectionLabel}
                     </h2>
                     <p>
                       {concertActive ? `${activeAct.venueLabel} · ${view.sectionLabel} · ` : ''}
-                      {view.lookIndex > 0 ? `Look ${view.lookIndex}/${view.lookCount - 1}` : `Bar ${view.bar}/${view.totalBars}`}
-                      {' · '}{clock}{' · '}{view.destinationLabel ? `Moving to ${view.destinationLabel}` : view.viewpointLabel}
+                      {view.lookMode === 'take'
+                        ? `Take ${clock}/${takeTotalClock}`
+                        : view.lookIndex > 0
+                          ? `Look ${view.lookIndex}/${view.lookCount - 1} · ${clock}`
+                          : `Bar ${view.bar}/${view.totalBars} · ${clock}`}
+                      {' · '}{view.destinationLabel ? `Moving to ${view.destinationLabel}` : view.viewpointLabel}
                       {!view.destinationLabel && view.nextViewpointLabel ? ` · Next: ${view.nextViewpointLabel}` : ''}
                     </p>
                   </div>
@@ -1680,6 +1913,7 @@ export function XrShowApp() {
                 <button
                   type="button"
                   aria-pressed={!concertActive}
+                  disabled={view.bundleLoading}
                   onClick={() => selectShow.current('signal-tower')}
                 >
                   Signal Tower
@@ -1687,6 +1921,7 @@ export function XrShowApp() {
                 <button
                   type="button"
                   aria-pressed={concertActive}
+                  disabled={view.bundleLoading}
                   onClick={() => selectShow.current(DETROIT_CONCERT_ID, view.actIndex)}
                 >
                   {DETROIT_CONCERT_TITLE} · {DETROIT_CONCERT_SUBTITLE}
@@ -1695,7 +1930,9 @@ export function XrShowApp() {
             )}
             <p className="xr-kicker">
               {view.isCustom
-                ? 'STAGEFORGE 3D · CUSTOM STAGE VR'
+                ? view.hasTake
+                  ? 'STAGEFORGE 3D · RECORDED TAKE VR'
+                  : 'STAGEFORGE 3D · CUSTOM STAGE VR'
                 : concertActive
                   ? 'STAGEFORGE 3D · 7-ACT VR CONCERT'
                   : 'STAGEFORGE 3D · LDI HEADLINER'}
@@ -1705,7 +1942,9 @@ export function XrShowApp() {
             </h1>
             <p className="xr-description">
               {view.isCustom
-                ? 'Walk your custom stage in 360° VR or fullscreen cinema. Switch viewpoints and cycle looks at your own pace.'
+                ? view.hasTake
+                  ? 'Watch your recorded lighting take and synced audio in 360° VR or fullscreen cinema, or step through Auto Show and saved cues.'
+                  : 'Walk your custom stage in 360° VR or fullscreen cinema. Switch viewpoints and cycle looks at your own pace.'
                 : concertActive
                   ? 'Seven original tracks across iconic Detroit venues — Grand Fox Theatre, Russell Industrial Warehouse, St. Andrew’s Club, Signal Tower, Hart Plaza Waterfront, and Detroit Ballpark Field. Autoplays with blackout intermissions, or jump to any Act.'
                   : 'A synchronized 360° lighting and laser simulation. Choose a viewpoint and experience the arena at your own pace.'}
@@ -1746,7 +1985,7 @@ export function XrShowApp() {
                 <button
                   type="button"
                   className="xr-primary"
-                  disabled={view.actLoading}
+                  disabled={view.actLoading || view.bundleLoading}
                   onClick={() => enter.current(view.immersive ? 'xr' : 'cinema')}
                 >
                   {view.actLoading
@@ -1757,7 +1996,7 @@ export function XrShowApp() {
                   <button
                     type="button"
                     className="xr-secondary"
-                    disabled={view.actLoading}
+                    disabled={view.actLoading || view.bundleLoading}
                     onClick={() => enter.current('cinema')}
                   >
                     360° Cinema Mode
@@ -1784,6 +2023,33 @@ export function XrShowApp() {
               </>
             )}
             {view.notice && <p role="status" className="xr-notice">{view.notice}</p>}
+            {(view.phase === 'ready' || view.phase === 'unavailable') && (
+              <div className="xr-bundle-open">
+                <input
+                  ref={bundleInputRef}
+                  type="file"
+                  accept=".zip,.stageforge.zip,application/zip"
+                  className="xr-visually-hidden"
+                  aria-label="Open .stageforge.zip bundle"
+                  data-testid="xr-open-bundle-input"
+                  disabled={view.bundleLoading}
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0] ?? null;
+                    event.currentTarget.value = '';
+                    openBundleFile.current(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="xr-secondary xr-bundle-btn"
+                  data-testid="xr-open-bundle-button"
+                  disabled={view.bundleLoading}
+                  onClick={() => bundleInputRef.current?.click()}
+                >
+                  {view.bundleLoading ? 'Opening bundle…' : 'Open .stageforge.zip'}
+                </button>
+              </div>
+            )}
             <a
               className="xr-back-link"
               href={concertActive ? `${import.meta.env.BASE_URL}?concert=detroit&act=${view.actIndex + 1}` : `${import.meta.env.BASE_URL}`}

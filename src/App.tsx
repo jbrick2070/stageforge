@@ -6086,6 +6086,7 @@ export const App: React.FC = () => {
       const saved = await saveCustomStageForXrWalk({
         showFile: file,
         resolveModelBytes: digest => activeBundleAssets.current?.read('venue-prop-glb', digest),
+        resolveAudioFile: name => assets.current.get('file:' + name)?.file,
       });
       if (!saved.ok || !saved.id) {
         showToast(saved.reason ?? 'Could not prepare custom stage VR handoff.');

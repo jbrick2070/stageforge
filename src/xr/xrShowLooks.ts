@@ -1,6 +1,7 @@
 import { evaluateCueFade, makeCueFadeDescriptor, type CueFadeDescriptor } from '../data/cueFade';
 import { cueLook } from '../data/cueLook';
 import { clampXrShowState } from '../data/demoLooks';
+import { LIVE_WALL_URL } from '../data/liveWall';
 import type { DemoPosition } from '../data/demoShow';
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
 import { applyXrShowChoreography } from './xrShowChoreography';
@@ -8,7 +9,7 @@ import { applyXrShowChoreography } from './xrShowChoreography';
 export interface XrLookEntry {
   id: string;
   label: string;
-  mode: 'auto' | 'static';
+  mode: 'take' | 'auto' | 'static';
   state?: ShowState;
   fadeMs: number;
 }
@@ -21,7 +22,27 @@ export interface XrLookDeckState {
 }
 
 /**
+ * Strip custom/live LED media URLs (remapping `custom` / `LIVE_WALL_URL` to procedural `spectrum`
+ * while preserving non-custom procedural LED modes) and enforce `clampXrShowState`.
+ */
+export function sanitizeXrLookState(state: ShowState): ShowState {
+  const usesCustomOrLive = state.led.visualMode === 'custom'
+    || state.led.customMediaUrl === LIVE_WALL_URL;
+  return clampXrShowState({
+    ...state,
+    led: {
+      ...state.led,
+      visualMode: usesCustomOrLive ? 'spectrum' : state.led.visualMode,
+      customMediaUrl: null,
+      customMediaType: null,
+    },
+  });
+}
+
+/**
  * Build the ordered list of looks available inside the XR / 360° Cinema walkthrough.
+ * When `hasTake` is true, places `Recorded take` at index `0` followed by `Auto Show`,
+ * `Stage Look` (if custom), and all serialized cues. Without a take, deck order is unchanged.
  * Every static/user cue is passed through `clampXrShowState` immediately AND again on evaluation
  * so strobe, audience scan, CO2, and high blinders can never bypass XR comfort caps.
  */
@@ -29,19 +50,19 @@ export function buildXrLookDeck(
   isCustom: boolean,
   initialState: ShowState,
   cues: readonly ShowCue[],
+  hasTake = false,
 ): XrLookEntry[] {
-  const looks: XrLookEntry[] = [
-    { id: 'auto', label: 'Auto Show', mode: 'auto', fadeMs: 900 },
-  ];
+  const looks: XrLookEntry[] = [];
+  if (hasTake) {
+    looks.push({ id: 'recorded-take', label: 'Recorded take', mode: 'take', fadeMs: 300 });
+  }
+  looks.push({ id: 'auto', label: 'Auto Show', mode: 'auto', fadeMs: 900 });
   if (isCustom) {
     looks.push({
       id: 'stage-look',
       label: 'Stage Look',
       mode: 'static',
-      state: clampXrShowState({
-        ...initialState,
-        led: { ...initialState.led, customMediaUrl: null, customMediaType: null },
-      }),
+      state: sanitizeXrLookState(initialState),
       fadeMs: 900,
     });
   }
@@ -52,10 +73,7 @@ export function buildXrLookDeck(
       id: cue.id,
       label: cue.name?.trim() || 'Cue Look',
       mode: 'static',
-      state: clampXrShowState({
-        ...merged,
-        led: { ...merged.led, customMediaUrl: null, customMediaType: null },
-      }),
+      state: sanitizeXrLookState(merged),
       fadeMs,
     });
   }
@@ -66,8 +84,9 @@ export function createXrLookDeckState(
   isCustom: boolean,
   initialState: ShowState,
   cues: readonly ShowCue[],
+  hasTake = false,
 ): XrLookDeckState {
-  const looks = buildXrLookDeck(isCustom, initialState, cues);
+  const looks = buildXrLookDeck(isCustom, initialState, cues, hasTake);
   return {
     looks,
     index: 0,
@@ -88,10 +107,12 @@ export function stepXrLookDeck(deck: XrLookDeckState, delta: -1 | 1, nowMs: numb
     ? { beamIntensity: target.state.beamIntensity, washIntensity: target.state.washIntensity }
     : { beamIntensity: 0.72, washIntensity: 0.55 };
   deck.index = nextIndex;
-  deck.fade = {
-    descriptor: makeCueFadeDescriptor(deck.lastLevels, toLevels, target.fadeMs),
-    startedAtMs: nowMs,
-  };
+  deck.fade = target.mode === 'take'
+    ? null
+    : {
+        descriptor: makeCueFadeDescriptor(deck.lastLevels, toLevels, target.fadeMs),
+        startedAtMs: nowMs,
+      };
   return target;
 }
 
@@ -105,19 +126,19 @@ export function evaluateXrLookDeck(
   pos: DemoPosition,
   signalTowerOrRig: boolean | RigConfig,
   nowMs: number,
+  takeState?: ShowState,
 ): ShowState {
   const active = deck.looks[deck.index] ?? deck.looks[0];
   let evaluated: ShowState;
-  if (active.mode === 'static' && active.state) {
-    evaluated = clampXrShowState({
-      ...active.state,
-      led: { ...active.state.led, customMediaUrl: null, customMediaType: null },
-    });
+  if (active.mode === 'take') {
+    evaluated = sanitizeXrLookState(takeState ?? baseState);
+  } else if (active.mode === 'static' && active.state) {
+    evaluated = sanitizeXrLookState(active.state);
   } else {
     evaluated = applyXrShowChoreography(baseState, pos, signalTowerOrRig);
   }
 
-  if (deck.fade) {
+  if (deck.fade && active.mode !== 'take') {
     const elapsed = Math.max(0, nowMs - deck.fade.startedAtMs);
     const levels = evaluateCueFade(deck.fade.descriptor, elapsed);
     if (elapsed >= deck.fade.descriptor.durationMs) {

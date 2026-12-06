@@ -15,12 +15,43 @@ const FILE_SECTION_SEEK_OFFSET_MS = 5;
 const FALLBACK_BPM = 122;
 const SCHEDULE_AHEAD_S = 0.15;
 const SCHEDULE_INTERVAL_MS = 25;
+const AUTHORED_DRIFT_THRESHOLD_S = 0.08;
+const AUTHORED_DRIFT_COOLDOWN_MS = 1000;
 
 export type XrShowAudioState = 'ready' | 'orienting' | 'playing' | 'paused' | 'retry-needed' | 'ended';
+export type XrShowAudioSource = 'file' | 'synth' | 'authored-file' | 'silent';
 
 export interface PreparedTrack {
   readonly map: DemoTrackMap;
   readonly file: Blob;
+}
+
+export interface PreparedAuthoredAudio {
+  readonly kind: 'authored-file';
+  readonly name: string;
+  readonly file: Blob;
+  readonly bpm?: number;
+  readonly durationSec?: number;
+  readonly loop?: boolean;
+}
+
+export interface PreparedSilentAudio {
+  readonly kind: 'silent';
+  readonly title?: string;
+  readonly bpm?: number;
+  readonly durationSec?: number;
+  /** Pre-wire the reusable `HTMLAudioElement` when authored file audio starts later in the take. */
+  readonly preloadMediaElement?: boolean;
+}
+
+export type XrShowAudioInit = PreparedTrack | PreparedAuthoredAudio | PreparedSilentAudio | null;
+
+function isPreparedAuthoredAudio(value: XrShowAudioInit): value is PreparedAuthoredAudio {
+  return Boolean(value && 'kind' in value && value.kind === 'authored-file');
+}
+
+function isPreparedSilentAudio(value: XrShowAudioInit): value is PreparedSilentAudio {
+  return Boolean(value && 'kind' in value && value.kind === 'silent');
 }
 
 /**
@@ -57,6 +88,15 @@ export class XrShowAudio {
   private timeline;
   private bpm: number;
   private stepSeconds: number;
+  private authoredName: string | null = null;
+  private authoredDurationSec = 0;
+  private authoredVolume = 1;
+  private authoredLoop = false;
+  private authoredInitialOffsetSec = 0;
+  private authoredWantsPlayingAfterOrientation = true;
+  private pendingAuthoredSeekSec: number | null = null;
+  private lastAuthoredSyncMs = -Infinity;
+  private authoredElapsedSec = 0;
   private readonly frequency = new Uint8Array(256);
   private readonly metrics: AudioMetrics;
   private readonly clock: NonNullable<AudioMetrics['musicClock']>;
@@ -77,34 +117,63 @@ export class XrShowAudio {
   private heldSeconds = 0;
   private onTrackEnded: (() => void) | null = null;
   private readonly handleMediaEnded = () => {
-    if (this.disposed || !this.attached || this.source !== 'file') return;
-    this.position = this.readPosition(this.playbackSeconds);
-    if (this.wantsPlayback) this.pause();
-    this.onTrackEnded?.();
+    if (this.disposed || !this.attached) return;
+    if (this.source === 'file') {
+      this.position = this.readPosition(this.playbackSeconds);
+      if (this.wantsPlayback) this.pause();
+      this.onTrackEnded?.();
+    } else if (this.source === 'authored-file') {
+      // Authored audio ended before or with the take; stop audio without cancelling lighting take clock.
+      this.heldSeconds = this.playbackSeconds;
+      this.wantsPlayback = false;
+      this.setGain(0);
+    }
+  };
+  private readonly handleLoadedMetadata = () => {
+    if (this.disposed || this.source !== 'authored-file' || !this.media) return;
+    if (Number.isFinite(this.media.duration) && this.media.duration > 0) {
+      this.authoredDurationSec = this.media.duration;
+    }
+    if (this.pendingAuthoredSeekSec !== null) {
+      const target = this.clampAuthoredOffset(this.pendingAuthoredSeekSec);
+      this.pendingAuthoredSeekSec = null;
+      this.media.currentTime = target;
+      this.heldSeconds = target;
+    }
   };
 
-  source: 'file' | 'synth';
+  source: XrShowAudioSource;
   trackBytes: number;
   position: DemoPosition;
 
-  constructor(track: PreparedTrack | null) {
-    this.map = track?.map ?? null;
+  constructor(init: XrShowAudioInit) {
+    const authored = isPreparedAuthoredAudio(init) ? init : null;
+    const silent = isPreparedSilentAudio(init) ? init : null;
+    const demoTrack: PreparedTrack | null = init && !isPreparedAuthoredAudio(init) && !isPreparedSilentAudio(init)
+      ? init
+      : null;
+
+    this.map = demoTrack?.map ?? null;
     this.timeline = this.map?.timeline ?? DEFAULT_DEMO_TIMELINE;
-    this.source = track ? 'file' : 'synth';
-    this.trackBytes = track?.file.size ?? 0;
-    this.bpm = this.map?.bpm ?? FALLBACK_BPM;
+    this.source = authored ? 'authored-file' : silent ? 'silent' : demoTrack ? 'file' : 'synth';
+    this.trackBytes = authored ? authored.file.size : demoTrack ? demoTrack.file.size : 0;
+    this.bpm = authored?.bpm ?? silent?.bpm ?? this.map?.bpm ?? FALLBACK_BPM;
     this.stepSeconds = 15 / this.bpm;
+    this.authoredName = authored?.name ?? null;
+    this.authoredDurationSec = authored?.durationSec ?? silent?.durationSec ?? 0;
+    this.authoredLoop = Boolean(authored?.loop);
     this.position = this.readPosition(0);
     this.clock = { beat: 0, bpm: this.bpm, revision: 0 };
     this.metrics = {
-      source: this.source,
-      trackName: this.map?.title ?? 'StageForge synth score',
+      source: this.metricsSourceFor(this.source),
+      trackName: authored?.name ?? silent?.title ?? this.map?.title ?? 'StageForge synth score',
       demoTrackTitle: this.map?.title,
       energy: 0, bass: 0, mid: 0, high: 0,
-      playing: false, beat: false, beatPulse: 0, drop: false, gridDrivenBeat: true,
+      playing: false, beat: false, beatPulse: 0, drop: false,
+      gridDrivenBeat: this.source === 'file' || this.source === 'synth',
       spectrum: new Float32Array(32),
       musicClock: this.clock,
-      demo: this.position,
+      demo: this.source === 'file' || this.source === 'synth' ? this.position : undefined,
     };
     this.ctx = new AudioContext();
     this.gain = this.ctx.createGain();
@@ -114,15 +183,47 @@ export class XrShowAudio {
     this.analyser.fftSize = this.frequency.length * 2;
     this.analyser.smoothingTimeConstant = 0.78;
     this.analyser.connect(this.gain);
-    this.media = track ? new Audio() : null;
+
+    const initialBlob = authored?.file ?? demoTrack?.file ?? null;
+    this.media = initialBlob || silent?.preloadMediaElement ? new Audio() : null;
     this.mediaNode = this.media ? this.ctx.createMediaElementSource(this.media) : null;
     this.mediaNode?.connect(this.analyser);
-    this.mediaUrl = track ? URL.createObjectURL(track.file) : null;
-    if (this.media && this.mediaUrl) {
+    this.mediaUrl = initialBlob ? URL.createObjectURL(initialBlob) : null;
+    if (this.media) {
       this.media.addEventListener?.('ended', this.handleMediaEnded);
+      this.media.addEventListener?.('loadedmetadata', this.handleLoadedMetadata);
       this.media.preload = 'auto';
-      this.media.src = this.mediaUrl;
+      this.media.loop = this.source === 'authored-file' ? this.authoredLoop : false;
+      if (this.mediaUrl) {
+        this.media.src = this.mediaUrl;
+      }
     }
+  }
+
+  private metricsSourceFor(src: XrShowAudioSource): AudioMetrics['source'] {
+    if (src === 'file' || src === 'authored-file') return 'file';
+    if (src === 'synth') return 'synth';
+    return 'none';
+  }
+
+  private activeGainTarget(): number {
+    if (this.isMuted || this.source === 'silent') return 0;
+    return this.source === 'authored-file' ? this.authoredVolume : 1;
+  }
+
+  private usesMediaElement(): boolean {
+    return this.source === 'file' || this.source === 'authored-file';
+  }
+
+  private clampAuthoredOffset(seconds: number): number {
+    const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+    const mediaDur = this.media && Number.isFinite(this.media.duration) && this.media.duration > 0
+      ? this.media.duration
+      : 0;
+    const dur = mediaDur || this.authoredDurationSec;
+    if (!dur || !Number.isFinite(dur) || dur <= 0) return safe;
+    if (this.authoredLoop) return ((safe % dur) + dur) % dur;
+    return Math.max(0, Math.min(dur, safe));
   }
 
   setOnTrackEnded(cb: (() => void) | null): void {
@@ -131,6 +232,17 @@ export class XrShowAudio {
 
   getAudioContext(): AudioContext {
     return this.ctx;
+  }
+
+  get authoredTrackName(): string | null {
+    return this.authoredName;
+  }
+
+  get authoredDurationSeconds(): number {
+    if (this.source === 'authored-file' && this.media && Number.isFinite(this.media.duration) && this.media.duration > 0) {
+      return this.media.duration;
+    }
+    return this.authoredDurationSec;
   }
 
   hasOutputExtension(): boolean {
@@ -280,7 +392,8 @@ export class XrShowAudio {
   get orientationFadeComplete(): boolean { return this.orientationElapsed >= XR_ORIENTATION_FADE_S; }
   get playbackSeconds(): number {
     if (!this.orientationFadeComplete) return 0;
-    if (this.source === 'file' && this.media) return this.media.currentTime;
+    if (this.usesMediaElement() && this.media) return this.media.currentTime;
+    if (this.source === 'silent') return this.heldSeconds;
     if (!this.score) return this.heldSeconds;
     return Math.min(this.timeline.totalSteps * this.stepSeconds,
       this.scoreOffset + Math.max(0, this.outputTime() - this.scoreStart));
@@ -289,7 +402,7 @@ export class XrShowAudio {
     if (this.retryNeeded) return 'retry-needed';
     if (!this.attached) return 'ready';
     if (!this.orientationFadeComplete) return 'orienting';
-    if (this.position.finished) return 'ended';
+    if ((this.source === 'file' || this.source === 'synth') && this.position.finished) return 'ended';
     return this.wantsPlayback ? 'playing' : 'paused';
   }
 
@@ -308,6 +421,17 @@ export class XrShowAudio {
   private requestPlayback(): void {
     this.wantsPlayback = true;
     this.retryNeeded = false;
+    if (this.source === 'silent') {
+      // Best-effort context unlock so later authored-file events can play, without false retry banners.
+      this.resuming = false;
+      try {
+        void this.ctx.resume().catch(() => {});
+      } catch {
+        // Ignore silent-mode resume errors.
+      }
+      this.setGain(0);
+      return;
+    }
     this.resuming = true;
     const attempt = ++this.attempt;
     let activationFailed = false;
@@ -318,13 +442,14 @@ export class XrShowAudio {
       this.setGain(0);
     };
     const recoverPendingActivation = () => {
-      const fileMedia = this.source === 'file' ? this.media : null;
+      const fileMedia = this.usesMediaElement() ? this.media : null;
       if (attempt !== this.attempt || activationFailed || !this.retryNeeded ||
           fileMedia?.paused || fileMedia?.error || this.ctx.state !== 'running') return;
       this.retryNeeded = false;
       if (this.orientationFadeComplete) {
         this.startSynth();
-        if (!this.isMuted) this.setGain(1, GAIN_RAMP_S);
+        const target = this.activeGainTarget();
+        if (target > 0) this.setGain(target, GAIN_RAMP_S);
       }
     };
     const resumed = () => {
@@ -340,7 +465,7 @@ export class XrShowAudio {
     }
     this.setGain(0);
     try {
-      void (this.source === 'file' ? this.media : null)?.play().then(() => {
+      void (this.usesMediaElement() ? this.media : null)?.play().then(() => {
         // A late result from an earlier entry or prior act must never interfere with newer playback.
         if (!this.wantsPlayback) this.media?.pause();
         if (attempt !== this.attempt) return;
@@ -351,7 +476,8 @@ export class XrShowAudio {
     }
     if (this.orientationFadeComplete && !this.retryNeeded) {
       this.startSynth();
-      if (!this.isMuted) this.setGain(1, GAIN_RAMP_S);
+      const target = this.activeGainTarget();
+      if (target > 0) this.setGain(target, GAIN_RAMP_S);
     }
   }
 
@@ -370,7 +496,8 @@ export class XrShowAudio {
   }
 
   private checkInterruption(): void {
-    const fileMedia = this.source === 'file' ? this.media : null;
+    if (this.source === 'silent') return;
+    const fileMedia = this.usesMediaElement() ? this.media : null;
     if (!this.wantsPlayback || this.retryNeeded || fileMedia?.ended) return;
     const contextBlocked = this.ctx.state !== 'running' && (!this.resuming || this.orientationFadeComplete);
     if (fileMedia?.paused || fileMedia?.error || contextBlocked) {
@@ -381,10 +508,27 @@ export class XrShowAudio {
 
   private finishOrientation(): void {
     this.checkInterruption();
+    if (this.source === 'authored-file') {
+      this.seekAuthored(this.authoredInitialOffsetSec);
+      if (!this.authoredWantsPlayingAfterOrientation) {
+        this.pause();
+        return;
+      }
+      if (!this.wantsPlayback || this.retryNeeded) return;
+      const target = this.activeGainTarget();
+      if (target > 0) this.setGain(target, GAIN_RAMP_S);
+      return;
+    }
+    if (this.source === 'silent') {
+      this.heldSeconds = 0;
+      this.setGain(0);
+      return;
+    }
     this.seek(0);
     if (!this.wantsPlayback || this.retryNeeded) return;
     this.startSynth();
-    if (!this.isMuted) this.setGain(1, GAIN_RAMP_S);
+    const target = this.activeGainTarget();
+    if (target > 0) this.setGain(target, GAIN_RAMP_S);
   }
 
   retry(): void {
@@ -399,7 +543,7 @@ export class XrShowAudio {
     } else if (this.wantsPlayback) {
       this.pause();
     } else {
-      if (this.position.finished) this.seek(0);
+      if ((this.source === 'file' || this.source === 'synth') && this.position.finished) this.seek(0);
       this.requestPlayback();
     }
   }
@@ -407,16 +551,25 @@ export class XrShowAudio {
   toggleMute(): void {
     this.isMuted = !this.isMuted;
     if (this.orientationFadeComplete && this.wantsPlayback && !this.retryNeeded) {
-      this.setGain(this.isMuted ? 0 : 1, 0.04);
+      this.setGain(this.activeGainTarget(), 0.04);
+    }
+  }
+
+  setAuthoredVolume(volume: number): void {
+    this.authoredVolume = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1;
+    if (this.source === 'authored-file' && this.orientationFadeComplete && this.wantsPlayback && !this.retryNeeded) {
+      this.setGain(this.activeGainTarget(), 0.04);
     }
   }
 
   nextSection(): void {
+    if (this.source !== 'file' && this.source !== 'synth') return;
     const index = this.position.sectionIndex + 1;
     if (index < this.timeline.sections.length) this.jumpToSection(index);
   }
 
   jumpToSection(index: number): void {
+    if (this.source !== 'file' && this.source !== 'synth') return;
     if (!this.orientationFadeComplete || !Number.isInteger(index)) return;
     const section = this.timeline.sections[index];
     if (!section) return;
@@ -430,14 +583,40 @@ export class XrShowAudio {
 
   restart(): void {
     if (!this.orientationFadeComplete) return;
-    this.seek(0);
+    if (this.source === 'authored-file') {
+      this.seekAuthored(0);
+    } else {
+      this.seek(0);
+    }
     this.requestPlayback();
   }
 
-  /** Pause cleanly during a multi-act blackout intermission without resetting orientation or audio unlock. */
+  /** Pause cleanly during a multi-act blackout intermission or look switch without resetting orientation or audio unlock. */
   pauseForIntermission(): void {
     if (this.disposed) return;
     this.pause();
+  }
+
+  private ensureMediaElement(): HTMLAudioElement {
+    if (!this.media) {
+      this.media = new Audio();
+      this.media.addEventListener?.('ended', this.handleMediaEnded);
+      this.media.addEventListener?.('loadedmetadata', this.handleLoadedMetadata);
+      this.mediaNode = this.ctx.createMediaElementSource(this.media);
+      this.mediaNode.connect(this.analyser);
+    }
+    return this.media;
+  }
+
+  private clearMediaSource(): void {
+    const oldUrl = this.mediaUrl;
+    this.mediaUrl = null;
+    this.pendingAuthoredSeekSec = null;
+    if (this.media) {
+      this.media.removeAttribute('src');
+      this.media.load();
+    }
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
   }
 
   /** Swap the loaded track on the single gesture-unlocked media element + AudioContext (multi-act concerts). */
@@ -445,37 +624,30 @@ export class XrShowAudio {
     if (this.disposed) return;
     this.pause();
     this.retryNeeded = false;
-
-    const oldUrl = this.mediaUrl;
-    this.mediaUrl = null;
-    if (this.media) {
-      this.media.removeAttribute('src');
-      this.media.load();
-    }
-    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    this.clearMediaSource();
 
     this.map = track?.map ?? null;
     this.timeline = this.map?.timeline ?? DEFAULT_DEMO_TIMELINE;
     this.source = track ? 'file' : 'synth';
+    this.authoredName = null;
+    this.authoredDurationSec = 0;
+    this.authoredLoop = false;
     this.trackBytes = track?.file.size ?? 0;
     this.bpm = this.map?.bpm ?? FALLBACK_BPM;
     this.stepSeconds = 15 / this.bpm;
     this.clock.bpm = this.bpm;
-    this.metrics.source = this.source;
+    this.metrics.source = this.metricsSourceFor(this.source);
     this.metrics.trackName = this.map?.title ?? 'StageForge synth score';
     this.metrics.demoTrackTitle = this.map?.title;
+    this.metrics.gridDrivenBeat = true;
 
     if (track) {
-      if (!this.media) {
-        this.media = new Audio();
-        this.media.addEventListener?.('ended', this.handleMediaEnded);
-        this.mediaNode = this.ctx.createMediaElementSource(this.media);
-        this.mediaNode.connect(this.analyser);
-      }
+      const media = this.ensureMediaElement();
       this.mediaUrl = URL.createObjectURL(track.file);
-      this.media.preload = 'auto';
-      this.media.src = this.mediaUrl;
-      if (this.media.readyState > 0) this.media.currentTime = 0;
+      media.preload = 'auto';
+      media.loop = false;
+      media.src = this.mediaUrl;
+      if (media.readyState > 0) media.currentTime = 0;
     }
 
     this.heldSeconds = 0;
@@ -483,15 +655,181 @@ export class XrShowAudio {
     this.metrics.beatPulse = 0;
     this.clock.revision++;
     this.position = this.readPosition(0);
+    this.metrics.demo = this.position;
 
     if (autoplay && this.attached) {
       this.requestPlayback();
     }
   }
 
-  /** Seek playback position in seconds (used by automated concert verification). */
+  /**
+   * Load an authored audio file or switch to explicit silent playback for an XR recorded take.
+   * Preserves the single gesture-unlocked AudioContext, media element, and Spatial PA extension.
+   */
+  loadAuthoredAudio(
+    init: PreparedAuthoredAudio | PreparedSilentAudio,
+    options?: { offsetSeconds?: number; playing?: boolean; volume?: number },
+  ): void {
+    if (this.disposed) return;
+    this.pause();
+    this.retryNeeded = false;
+    this.clearMediaSource();
+    this.map = null;
+
+    if (options?.volume !== undefined) {
+      this.authoredVolume = Number.isFinite(options.volume) ? Math.max(0, Math.min(1, options.volume)) : 1;
+    }
+
+    const offset = Math.max(0, Number.isFinite(options?.offsetSeconds) ? options!.offsetSeconds! : 0);
+    const shouldPlay = Boolean(options?.playing);
+    this.authoredInitialOffsetSec = offset;
+    this.authoredWantsPlayingAfterOrientation = shouldPlay;
+    this.lastAuthoredSyncMs = -Infinity;
+
+    if (init.kind === 'silent') {
+      this.source = 'silent';
+      this.authoredName = null;
+      this.authoredDurationSec = init.durationSec ?? 0;
+      this.authoredLoop = false;
+      this.trackBytes = 0;
+      this.bpm = init.bpm ?? FALLBACK_BPM;
+      this.stepSeconds = 15 / this.bpm;
+      this.clock.bpm = this.bpm;
+      this.metrics.source = 'none';
+      this.metrics.trackName = init.title ?? 'Silent lighting take';
+      this.metrics.demoTrackTitle = undefined;
+      this.metrics.gridDrivenBeat = false;
+      this.metrics.demo = undefined;
+      this.heldSeconds = offset;
+      this.authoredElapsedSec = offset;
+      this.wantsPlayback = shouldPlay;
+      this.setGain(0);
+      return;
+    }
+
+    this.source = 'authored-file';
+    this.authoredName = init.name;
+    this.authoredDurationSec = init.durationSec ?? 0;
+    this.authoredLoop = Boolean(init.loop);
+    this.trackBytes = init.file.size;
+    this.bpm = init.bpm ?? FALLBACK_BPM;
+    this.stepSeconds = 15 / this.bpm;
+    this.clock.bpm = this.bpm;
+    this.metrics.source = 'file';
+    this.metrics.trackName = init.name;
+    this.metrics.demoTrackTitle = undefined;
+    this.metrics.gridDrivenBeat = false;
+    this.metrics.demo = undefined;
+
+    const media = this.ensureMediaElement();
+    this.mediaUrl = URL.createObjectURL(init.file);
+    media.preload = 'auto';
+    media.loop = this.authoredLoop;
+    media.src = this.mediaUrl;
+    this.seekAuthored(offset);
+
+    this.lastBeat = -1;
+    this.metrics.beatPulse = 0;
+    this.clock.revision++;
+
+    if (shouldPlay && this.attached && this.orientationFadeComplete) {
+      this.requestPlayback();
+    }
+  }
+
+  /** Update play/pause/offset/volume on an already-loaded authored audio file without reloading its blob URL. */
+  setAuthoredTransport(options: { playing: boolean; offsetSeconds?: number; volume?: number }): void {
+    if (this.disposed) return;
+    if (options.volume !== undefined) {
+      this.setAuthoredVolume(options.volume);
+    }
+    this.authoredWantsPlayingAfterOrientation = options.playing;
+    if (this.source === 'silent') {
+      if (options.offsetSeconds !== undefined) {
+        this.heldSeconds = Math.max(0, options.offsetSeconds);
+        this.authoredElapsedSec = this.heldSeconds;
+      }
+      this.wantsPlayback = options.playing;
+      return;
+    }
+    if (this.source !== 'authored-file') return;
+
+    if (options.offsetSeconds !== undefined) {
+      this.authoredInitialOffsetSec = Math.max(0, options.offsetSeconds);
+      this.seekAuthored(options.offsetSeconds);
+    }
+
+    if (!this.attached || !this.orientationFadeComplete) return;
+    if (options.playing) {
+      const clampedOffset = options.offsetSeconds !== undefined ? this.clampAuthoredOffset(options.offsetSeconds) : this.playbackSeconds;
+      const dur = this.authoredDurationSeconds;
+      if (!this.authoredLoop && dur > 0 && clampedOffset >= dur - 0.01) {
+        this.pause();
+        return;
+      }
+      if (!this.wantsPlayback || this.media?.paused) {
+        this.requestPlayback();
+      } else if (!this.retryNeeded) {
+        this.setGain(this.activeGainTarget(), 0.04);
+      }
+    } else if (this.wantsPlayback || (this.media && !this.media.paused)) {
+      this.pause();
+    }
+  }
+
+  /**
+   * Drift-correct the playing authored audio file against the take's authoritative wall-clock offset.
+   * Mirrors Studio C1 L2: threshold `> 80 ms`, `1,000 ms` minimum cooldown, non-looping clamp.
+   */
+  syncAuthoredTime(expectedSeconds: number, nowMs = performance.now()): void {
+    if (this.disposed || this.source !== 'authored-file' || !this.media) return;
+    if (!this.attached || !this.orientationFadeComplete || !this.wantsPlayback || this.retryNeeded) return;
+    if (!Number.isFinite(expectedSeconds) || expectedSeconds < 0) return;
+    if (this.media.readyState < 3 || this.media.paused || this.media.seeking || this.media.ended) return;
+    if (nowMs - this.lastAuthoredSyncMs < AUTHORED_DRIFT_COOLDOWN_MS) return;
+
+    const target = this.clampAuthoredOffset(expectedSeconds);
+    const current = this.media.currentTime;
+    const dur = this.authoredDurationSeconds;
+    let drift = Math.abs(current - target);
+    if (this.authoredLoop && dur > 0) {
+      drift = Math.min(drift, Math.abs(dur - drift));
+    }
+    if (drift <= AUTHORED_DRIFT_THRESHOLD_S) return;
+    this.lastAuthoredSyncMs = nowMs;
+    this.media.currentTime = target;
+    this.heldSeconds = target;
+  }
+
+  private seekAuthored(seconds: number): void {
+    const target = this.clampAuthoredOffset(seconds);
+    this.heldSeconds = target;
+    this.authoredElapsedSec = target;
+    if (this.media) {
+      if (this.media.readyState > 0) {
+        this.pendingAuthoredSeekSec = null;
+        this.media.currentTime = target;
+      } else {
+        this.pendingAuthoredSeekSec = target;
+      }
+    }
+    this.lastBeat = -1;
+    this.metrics.beatPulse = 0;
+    this.clock.revision++;
+  }
+
+  /** Seek playback position in seconds (used by automated concert verification & authored seek). */
   seekToSeconds(seconds: number): void {
     if (!this.orientationFadeComplete || !Number.isFinite(seconds) || seconds < 0) return;
+    if (this.source === 'authored-file') {
+      this.seekAuthored(seconds);
+      return;
+    }
+    if (this.source === 'silent') {
+      this.heldSeconds = Math.max(0, seconds);
+      this.authoredElapsedSec = this.heldSeconds;
+      return;
+    }
     const maxSeconds = this.timeline.totalSteps * this.stepSeconds + (this.map?.firstDownbeatMs ?? 0) / 1000;
     this.seek(Math.min(maxSeconds, seconds));
     if (this.wantsPlayback && !this.retryNeeded) this.startSynth();
@@ -524,7 +862,15 @@ export class XrShowAudio {
     this.orientationElapsed = 0;
     this.retryNeeded = false;
     this.isMuted = false;
-    this.seek(0);
+    this.lastAuthoredSyncMs = -Infinity;
+    if (this.source === 'authored-file') {
+      this.seekAuthored(0);
+    } else if (this.source === 'silent') {
+      this.heldSeconds = 0;
+      this.authoredElapsedSec = 0;
+    } else {
+      this.seek(0);
+    }
   }
 
   private startSynth(): void {
@@ -576,6 +922,19 @@ export class XrShowAudio {
       if (this.orientationFadeComplete) this.finishOrientation();
       return;
     }
+    if (this.source === 'authored-file') {
+      if (this.wantsPlayback && !this.retryNeeded && this.media && !this.media.paused && !this.media.ended) {
+        this.authoredElapsedSec = this.media.currentTime;
+      }
+      return;
+    }
+    if (this.source === 'silent') {
+      if (this.wantsPlayback) {
+        this.heldSeconds += Math.max(0, dt);
+        this.authoredElapsedSec = this.heldSeconds;
+      }
+      return;
+    }
     this.position = this.readPosition(this.playbackSeconds);
     if (this.position.finished && this.wantsPlayback) this.pause();
   }
@@ -583,6 +942,44 @@ export class XrShowAudio {
   getMetrics(dt: number): AudioMetrics {
     this.tick(dt);
     const metrics = this.metrics;
+    if (this.source === 'silent') {
+      metrics.demo = undefined;
+      metrics.playing = false;
+      metrics.beat = false;
+      metrics.drop = false;
+      metrics.bass = metrics.mid = metrics.high = metrics.energy = metrics.beatPulse = 0;
+      metrics.spectrum.fill(0);
+      return metrics;
+    }
+    if (this.source === 'authored-file') {
+      const playing = this.orientationFadeComplete && this.wantsPlayback && !this.retryNeeded
+        && Boolean(this.media && !this.media.paused && !this.media.ended);
+      metrics.demo = undefined;
+      metrics.playing = playing;
+      metrics.beat = false;
+      metrics.drop = false;
+      const playSec = this.playbackSeconds;
+      this.clock.beat = playSec * (this.bpm / 60);
+      if (!playing) {
+        metrics.bass = metrics.mid = metrics.high = metrics.energy = metrics.beatPulse = 0;
+        metrics.spectrum.fill(0);
+        return metrics;
+      }
+      this.analyser.getByteFrequencyData(this.frequency);
+      metrics.bass = averageBand(this.frequency, 0, 9);
+      metrics.mid = averageBand(this.frequency, 9, 48);
+      metrics.high = averageBand(this.frequency, 48, 150);
+      metrics.energy = metrics.bass * 0.5 + metrics.mid * 0.35 + metrics.high * 0.15;
+      for (let band = 0; band < metrics.spectrum.length; band++) {
+        metrics.spectrum[band] = averageBand(this.frequency, band * 4, (band + 1) * 4);
+      }
+      const beat = Math.floor(this.clock.beat);
+      metrics.beat = beat !== this.lastBeat;
+      this.lastBeat = beat;
+      metrics.beatPulse = metrics.beat ? Math.min(1, 0.24 + metrics.bass * 0.7) : Math.max(0, metrics.beatPulse - dt * 3.8);
+      return metrics;
+    }
+
     const playing = this.orientationFadeComplete && this.wantsPlayback && !this.retryNeeded;
     metrics.demo = this.position;
     metrics.playing = playing;
@@ -616,6 +1013,7 @@ export class XrShowAudio {
     this.disposed = true;
     this.onTrackEnded = null;
     this.media?.removeEventListener?.('ended', this.handleMediaEnded);
+    this.media?.removeEventListener?.('loadedmetadata', this.handleLoadedMetadata);
     this.mediaNode?.disconnect();
     if (this.media && this.mediaUrl) {
       this.media.removeAttribute('src');

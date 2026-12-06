@@ -13,11 +13,19 @@ export interface CachedAssetRecord {
   storedAt: number;
 }
 
+export interface XrHandoffAudioAsset {
+  name: string;
+  sha256: string;
+  bytes: number;
+  mime: string;
+}
+
 export interface XrHandoffRecord {
   id: string;
   showJson: string;
   showSha256: string;
   assetDigests: string[];
+  audioAssets?: XrHandoffAudioAsset[];
   createdAt: number;
 }
 
@@ -182,22 +190,27 @@ export async function deleteXrHandoff(id: string): Promise<void> {
 }
 
 /** Remove stale XR handoff records older than `maxAgeMs` so IndexedDB stays bounded. */
-export async function pruneXrHandoffs(maxAgeMs = 24 * 60 * 60 * 1000): Promise<void> {
+export async function pruneXrHandoffs(maxAgeMs = 24 * 60 * 60 * 1000): Promise<string[]> {
   const db = await openCacheDb();
-  if (!db) return;
+  if (!db) return [];
   const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  const removedIds: string[] = [];
   try {
     const tx = db.transaction(XR_HANDOFF_STORE, 'readwrite');
     const store = tx.objectStore(XR_HANDOFF_STORE);
     const all = await requestResult<XrHandoffRecord[]>(store.getAll());
     for (const rec of all) {
       if (!rec || typeof rec.createdAt !== 'number' || rec.createdAt < cutoff) {
-        if (rec?.id) store.delete(rec.id);
+        if (rec?.id) {
+          store.delete(rec.id);
+          removedIds.push(rec.id);
+        }
       }
     }
     await transactionDone(tx);
+    return removedIds;
   } catch {
-    // Ignore pruning errors.
+    return [];
   } finally {
     db.close();
   }

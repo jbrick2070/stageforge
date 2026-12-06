@@ -19,7 +19,33 @@ export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
 const MAX_META = MAX_SHOW_JSON_BYTES;
 const DIGEST_STUB = '0'.repeat(64);
 const LOOSE_FORMAT = 'stageforge-loose-bundle';
-const sizeError = () => new Error('This show exceeds the 512 MiB in-memory bundle limit.');
+
+export interface BundleLimitsPolicy {
+  readonly maxArchiveBytes?: number;
+  readonly maxInflatedBytes?: number;
+  readonly maxAudioFileBytes?: number;
+  readonly maxMetaBytes?: number;
+}
+
+export interface OpenShowBundleOptions extends BundleAssetBudgetOptions {
+  readonly limits?: BundleLimitsPolicy;
+}
+
+/** Strict XR standalone `.stageforge.zip` limits enforced during ZIP directory indexing before extraction. */
+export const XR_BUNDLE_LIMITS: Readonly<Required<BundleLimitsPolicy>> = Object.freeze({
+  maxArchiveBytes: 64 * 1024 * 1024,
+  maxInflatedBytes: 64 * 1024 * 1024,
+  maxAudioFileBytes: 16 * 1024 * 1024,
+  maxMetaBytes: 4 * 1024 * 1024,
+});
+
+function formatLimitMiB(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  return Number.isInteger(mib) ? `${mib} MiB` : `${mib.toFixed(1)} MiB`;
+}
+
+const sizeError = (limitBytes = MAX_BUNDLE_BYTES) =>
+  new Error(`This show exceeds the ${formatLimitMiB(limitBytes)} in-memory bundle limit.`);
 
 function keyParts(key: string) {
   const split = key.indexOf(':');
@@ -134,14 +160,18 @@ type ZipEntry = { bytes: number; compression: number; start: number; end: number
 const badZip = () => new Error('Cannot read this StageForge bundle archive.');
 
 /** Inspect the entire central directory before allocating any uncompressed buffers. */
-function indexBundleArchive(archive: Uint8Array): Map<string, ZipEntry> {
-  if (archive.length > MAX_BUNDLE_BYTES) throw sizeError();
+function indexBundleArchive(archive: Uint8Array, limits?: BundleLimitsPolicy): Map<string, ZipEntry> {
+  const maxArchiveBytes = limits?.maxArchiveBytes ?? MAX_BUNDLE_BYTES;
+  const maxInflatedBytes = limits?.maxInflatedBytes ?? MAX_BUNDLE_BYTES;
+  const maxMetaBytes = limits?.maxMetaBytes ?? MAX_META;
+  const maxAudioFileBytes = limits?.maxAudioFileBytes;
+  if (archive.length > maxArchiveBytes) throw sizeError(maxArchiveBytes);
   const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
   const u16 = (offset: number) => view.getUint16(offset, true);
   const u32 = (offset: number) => view.getUint32(offset, true);
   const u64 = (offset: number) => {
     const value = Number(view.getBigUint64(offset, true));
-    if (!Number.isSafeInteger(value)) throw sizeError();
+    if (!Number.isSafeInteger(value)) throw sizeError(maxInflatedBytes);
     return value;
   };
   let footer = archive.length - 22;
@@ -205,8 +235,13 @@ function indexBundleArchive(archive: Uint8Array): Map<string, ZipEntry> {
     const typed = elements.length === 2 && elements[0] === 'assets' && isBundleDigest(elements[1]);
     if (!meta && !folder && !media && !typed) throw new Error(`Unexpected path in bundle: ${name}`);
     total += bytes;
-    if (total > MAX_BUNDLE_BYTES) throw sizeError();
-    if (meta && bytes > MAX_META) throw new Error('Bundle metadata exceeds the 32 MiB limit.');
+    if (total > maxInflatedBytes) throw sizeError(maxInflatedBytes);
+    if (meta && bytes > maxMetaBytes) {
+      throw new Error(`Bundle metadata exceeds the ${formatLimitMiB(maxMetaBytes)} limit.`);
+    }
+    if (maxAudioFileBytes !== undefined && media && elements[1] === 'file' && bytes > maxAudioFileBytes) {
+      throw new Error(`Audio file "${elements[2]}" exceeds the ${formatLimitMiB(maxAudioFileBytes)} limit.`);
+    }
     if (compression === 0 && compressed !== bytes) throw new Error(`Corrupt bundle entry size: ${name}`);
     if (local + 30 > directory || u32(local) !== 0x04034b50 || u16(local + 6) !== flags || u16(local + 8) !== compression) throw badZip();
     const localNameEnd = local + 30 + u16(local + 26);
@@ -230,8 +265,8 @@ function isIntegrityEntry(value: unknown): value is { bytes: number; sha256: str
   return typeof value.bytes === 'number' && Number.isSafeInteger(value.bytes) && value.bytes >= 0 && isBundleDigest(value.sha256);
 }
 
-export async function openShowBundle(archive: Uint8Array, options?: BundleAssetBudgetOptions) {
-  const entries = indexBundleArchive(archive);
+export async function openShowBundle(archive: Uint8Array, options?: OpenShowBundleOptions) {
+  const entries = indexBundleArchive(archive, options?.limits);
   if (!entries.has('manifest.json') || !entries.has('show.json')) throw new Error('Choose a StageForge bundle containing manifest.json and show.json.');
   const extract = (path: string): Uint8Array | undefined => {
     const entry = entries.get(path);
