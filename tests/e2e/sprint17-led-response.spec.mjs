@@ -509,6 +509,9 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
     const probe = window.stageforgeProbe;
     const gp = probe.graphicsProbe();
     const [cx, cy, cz] = gp.ledWalls.primaryCenter;
+    // Use Performance (1.0x emissive gain) so cybergrid's 1.4x sun stays below the NeutralToneMapping
+    // shoulder when verifying fractional-DPR linear angular attenuation.
+    probe.setQualityPreset('performance');
     probe.setRenderSettings({ bloom: 'off', ledAngularResponse: false });
     probe.patchShowState({
       autoDirector: false,

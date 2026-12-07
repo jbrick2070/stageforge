@@ -489,6 +489,7 @@ export const LASER_CONE_FRAG = /* glsl */ `
 
 export const LED_WALL_VERT = /* glsl */ `
   #include <clipping_planes_pars_vertex>
+  #include <fog_pars_vertex>
   varying vec2 vUv;
 #ifdef LED_ANGULAR_RESPONSE
   varying vec3 vViewNormal;
@@ -510,15 +511,18 @@ export const LED_WALL_VERT = /* glsl */ `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 #endif
     #include <clipping_planes_vertex>
+    #include <fog_vertex>
   }
 `;
 
 export const LED_WALL_FRAG = /* glsl */ `
   #include <clipping_planes_pars_fragment>
+  #include <fog_pars_fragment>
   uniform float uTime;
   uniform float uPhaseOffset;
   uniform float uMode; // 0=tunnel, 1=cybergrid, 2=spectrum, 3=plasma, 4=strobe_bars, 5=mandala, 6=tour_text, 7=custom
   uniform float uBrightness;
+  uniform float uEmissiveGain;
   uniform float uSpeed;
   uniform vec3 uColorA;
   uniform vec3 uColorB;
@@ -709,12 +713,13 @@ export const LED_WALL_FRAG = /* glsl */ `
     vec2 seam = abs(fract(cabinet + 0.5) - 0.5);
     vec2 seamWidth = max(fwidth(cabinet), vec2(0.001));
     vec2 gap = (1.0 - smoothstep(vec2(0.003), vec2(0.003) + seamWidth, seam)) * min(vec2(1.0), 0.014 / seamWidth);
-    vec3 outRgb = max(col, vec3(0.0)) * diodeMask * (1.0 - 0.20 * max(gap.x, gap.y)) * uBrightness * 0.78;
+    vec3 outRgb = max(col, vec3(0.0)) * diodeMask * (1.0 - 0.20 * max(gap.x, gap.y)) * uBrightness * 0.78 * uEmissiveGain;
 #ifdef LED_ANGULAR_RESPONSE
     outRgb *= evaluateLedAngularGainFromView(vViewNormal, vViewDir, gl_FrontFacing);
 #endif
     #include <clipping_planes_fragment>
     gl_FragColor = vec4(outRgb, 1.0);
+    #include <fog_fragment>
     ${DIRECT_OUTPUT_SURFACE_TAIL_GLSL}
   }
 `;

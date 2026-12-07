@@ -5,6 +5,7 @@ import { DetailedHumans } from './detailedHumans';
 import { createEnginePostPipeline } from './enginePost';
 import { exportStageGlb } from './stageGlb';
 import { computeFrameLuminanceGrid } from './renderProbe';
+import { surfaceLightingRuntime } from './surfaceLighting';
 import type { StageEngineRuntime, ViewControlsLike } from './engineRuntime';
 
 /**
@@ -24,5 +25,6 @@ export function createStudioEngineRuntime(): StageEngineRuntime {
       new DetailedHumans(onDisplay, onRestoreProcedural, onBindLighting, MAX_DETAILED_TEXTURE_BYTES, crowdDance),
     exportStageGlb,
     computeFrameLuminanceGrid,
+    surfaceLighting: surfaceLightingRuntime,
   };
 }

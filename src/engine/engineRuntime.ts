@@ -7,6 +7,7 @@ import type { DetailedHumans, DetailedHumanDisplay } from './detailedHumans';
 import type { CrowdDanceUniforms } from './crowdDanceShader';
 import type { computeFrameLuminanceGrid } from './renderProbe';
 import type { humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
+import type { SurfaceLightingRuntime } from './surfaceLighting';
 
 /** Minimal camera controls contract satisfied by Three.js OrbitControls and XR null-controls. */
 export interface ViewControlsLike {
@@ -100,4 +101,5 @@ export interface StageEngineRuntime {
     authoredProp?: AuthoredPropTransformLike,
   ) => Promise<Blob>;
   readonly computeFrameLuminanceGrid?: typeof computeFrameLuminanceGrid;
+  readonly surfaceLighting?: SurfaceLightingRuntime;
 }

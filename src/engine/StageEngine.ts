@@ -133,6 +133,13 @@ import type { LitPuffsStats } from './litPuffs';
 import { laserGeometry } from './laserGeometry';
 import { BakedIldaClip, type IldaRenderMode } from './ildaRenderer';
 import { ildaScanEnergyBudget, type IldaScanEnergyProjector } from './ildaScanEnergy';
+import type { QualityPresentationExtras } from './qualityPolicy';
+import type {
+  MutableFixtureProxySpotParams,
+  MutableShowCoupledFillOutput,
+  ShowCoupledFillEnvelope,
+  SurfaceLightingRuntime,
+} from './surfaceLighting';
 import type { IldaClip } from '../data/ilda';
 import { getCatalogEntry, getCatalogMode, type CatalogDmxMode, type CatalogLaserSpec } from '../data/equipmentCatalog';
 import { encodeLaserDmxChannels, ildaScanTangents, LASER_ILDA_ROLL_SCALE, LASER_SHEET_ROLL_SCALE, laserPitch, laserPowerPresence } from '../data/laserAim';
@@ -787,6 +794,21 @@ export class StageEngine {
   private deckTrim: THREE.MeshBasicMaterial | null = null;
   private scenicKey: THREE.SpotLight;
   private sideFills: THREE.SpotLight[] = [];
+  private readonly surfaceLightingRuntime: SurfaceLightingRuntime | null;
+  private qualityPresentation: QualityPresentationExtras = {
+    fixtureProxies: false,
+    showCoupledFill: false,
+    ledHdrGain: false,
+    contactGrounding: false,
+  };
+  private boundFixtureProxies: Array<MovingFixtureInstance | null> = [null, null];
+  private boundFixtureProxyIds: string[] = [];
+  private readonly proxySpotScratch: MutableFixtureProxySpotParams | null;
+  private readonly showFillEnvelope: ShowCoupledFillEnvelope | null;
+  private readonly showFillOut: MutableShowCoupledFillOutput | null;
+  private legacySideFillPoses: Array<{ pos: [number, number, number]; target: [number, number, number] }> = [];
+  private fixtureProxiesApplied = false;
+  private lastWorkLightEnvIntensity = 0;
   private activeView: CameraPreset = 'foh';
 
   // Dynamic rig root so rebuilding templates is clean & leak-free
@@ -1178,6 +1200,7 @@ export class StageEngine {
     private onMediaError?: (message: string) => void,
     options?: {
       renderSettings?: Partial<RenderSettings>;
+      qualityPresentation?: QualityPresentationExtras;
       xrAntialias?: boolean;
       fullRateStrobePreview?: boolean;
       xrShowLighting?: typeof applyDemoLighting;
@@ -1204,6 +1227,13 @@ export class StageEngine {
   ) {
     this.container = container;
     this.runtime = options?.runtime ?? null;
+    this.surfaceLightingRuntime = this.runtime?.surfaceLighting ?? null;
+    this.proxySpotScratch = this.surfaceLightingRuntime?.createMutableFixtureProxySpotParams() ?? null;
+    this.showFillEnvelope = this.surfaceLightingRuntime?.createShowCoupledFillEnvelope() ?? null;
+    this.showFillOut = this.surfaceLightingRuntime?.createMutableShowCoupledFillOutput() ?? null;
+    this.qualityPresentation = options?.qualityPresentation
+      ? { ...options.qualityPresentation }
+      : { fixtureProxies: false, showCoupledFill: false, ledHdrGain: false, contactGrounding: false };
     this.currentState = initialState;
     this.xrRenderStateScratch = createXrRenderStateScratch(initialState);
     this.operatorBlackout = Boolean(options?.operatorBlackout);
@@ -1502,6 +1532,7 @@ export class StageEngine {
     this.scene.add(this.particles.group);
 
     this.rebuildRig(initialRig, options?.stage, options?.crowd);
+    this.syncQualityPresentation();
     if (this.renderTier !== 'low') {
       void this.preloadBeamProfileResolver();
     }
@@ -1604,7 +1635,146 @@ export class StageEngine {
     if (prev.lookNeonFrame !== next.lookNeonFrame || prev.trueColour !== next.trueColour) {
       this.neonFrame.setPolicy(next.lookNeonFrame, next.trueColour);
     }
+    this.syncQualityPresentation();
     if (this.webXrLease) this.applyWebXrVisualSuppression();
+  }
+
+  /** Wave D3: Apply device-local quality presentation extras without mutating authored ShowState. */
+  public setQualityPresentation(presentation: QualityPresentationExtras) {
+    this.qualityPresentation = {
+      fixtureProxies: Boolean(presentation.fixtureProxies),
+      showCoupledFill: Boolean(presentation.showCoupledFill),
+      ledHdrGain: Boolean(presentation.ledHdrGain),
+      contactGrounding: Boolean(presentation.contactGrounding),
+    };
+    this.syncQualityPresentation();
+  }
+
+  private getEffectiveLedEmissiveGain(): number {
+    if (!this.surfaceLightingRuntime) return 1.0;
+    return this.surfaceLightingRuntime.resolveLedEmissiveGain({
+      ledHdrGain: this.qualityPresentation.ledHdrGain,
+      tier: this.renderTier,
+      xrActive: this.webXrLease !== null || Boolean(this.xrShowLighting),
+      trueColour: this.renderSettings.trueColour,
+      reducedEffects: this.renderSettings.reducedEffects,
+      prefersReducedMotion: this.prefersReducedMotion,
+    });
+  }
+
+  private isFixtureProxiesEffective(): boolean {
+    return (
+      this.surfaceLightingRuntime !== null &&
+      this.qualityPresentation.fixtureProxies &&
+      this.renderTier === 'high' &&
+      this.webXrLease === null &&
+      !this.xrShowLighting &&
+      !this.renderSettings.trueColour
+    );
+  }
+
+  private isShowCoupledFillEffective(): boolean {
+    return (
+      this.surfaceLightingRuntime !== null &&
+      this.qualityPresentation.showCoupledFill &&
+      this.renderTier === 'high' &&
+      this.webXrLease === null &&
+      !this.xrShowLighting &&
+      !this.renderSettings.trueColour
+    );
+  }
+
+  private isPresetContactGroundingEffective(): boolean {
+    return (
+      this.surfaceLightingRuntime !== null &&
+      this.qualityPresentation.contactGrounding &&
+      this.renderTier === 'high' &&
+      this.webXrLease === null &&
+      !this.xrShowLighting &&
+      !this.renderSettings.trueColour
+    );
+  }
+
+  private syncQualityPresentation() {
+    const gain = this.getEffectiveLedEmissiveGain();
+    for (const mat of this.allLedMaterials) {
+      if (mat.uniforms.uEmissiveGain) {
+        mat.uniforms.uEmissiveGain.value = gain;
+      }
+    }
+    if (!this.isFixtureProxiesEffective() && this.fixtureProxiesApplied) {
+      this.restoreLegacySideFills();
+    }
+    if (this.surfaceLightingRuntime) {
+      void this.opticsDirector.setDesktopPresetContactGrounding(this.isPresetContactGroundingEffective());
+    }
+  }
+
+  private restoreSingleLegacySideFill(index: number) {
+    const light = this.sideFills[index];
+    const pose = this.legacySideFillPoses[index];
+    if (!light) return;
+    if (pose) {
+      light.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+      light.target.position.set(pose.target[0], pose.target[1], pose.target[2]);
+      light.target.updateMatrixWorld();
+    }
+    light.color.setHex(0xffdad0);
+    light.distance = 27;
+    light.angle = 0.68;
+    light.penumbra = 0.85;
+    light.decay = 1.55;
+  }
+
+  private restoreLegacySideFills() {
+    for (let i = 0; i < this.sideFills.length; i++) {
+      this.restoreSingleLegacySideFill(i);
+    }
+    this.fixtureProxiesApplied = false;
+  }
+
+  private bindStableFixtureProxies() {
+    if (!this.surfaceLightingRuntime) {
+      this.boundFixtureProxyIds = [];
+      this.boundFixtureProxies = [null, null];
+      return;
+    }
+    this.rigGroup.updateMatrixWorld(true);
+    const candidates = this.movingFixtures.map((fx) => {
+      const he = fx.head.matrixWorld.elements;
+      return {
+        unitId: fx.unitId,
+        x: he[12],
+        y: he[13],
+        z: he[14],
+        isFloor: fx.isFloor,
+        type: fx.type,
+        motion: fx.motion,
+      };
+    });
+    const selectedIds = this.surfaceLightingRuntime.selectStableFixtureProxies(candidates);
+    this.boundFixtureProxyIds = selectedIds;
+    this.boundFixtureProxies = [null, null];
+    for (let i = 0; i < selectedIds.length && i < this.sideFills.length; i++) {
+      const fx = this.movingFixtures.find((candidate) => candidate.unitId === selectedIds[i]) ?? null;
+      this.boundFixtureProxies[i] = fx;
+      if (fx) {
+        fx.head.updateWorldMatrix(true, false);
+        const he = fx.head.matrixWorld.elements;
+        const sign = fx.isFloor ? 1 : -1;
+        const ax = he[4] * sign;
+        const ay = he[5] * sign;
+        const az = he[6] * sign;
+        const lenSq = ax * ax + ay * ay + az * az;
+        const invLen = lenSq > 1e-12 ? 1 / Math.sqrt(lenSq) : 0;
+        fx.lastWorldX = he[12];
+        fx.lastWorldY = he[13];
+        fx.lastWorldZ = he[14];
+        fx.lastAimX = invLen > 0 ? ax * invLen : 0;
+        fx.lastAimY = invLen > 0 ? ay * invLen : -1;
+        fx.lastAimZ = invLen > 0 ? az * invLen : 0;
+      }
+    }
   }
 
   /** Update the system accessibility signal without changing the stored device preference. */
@@ -1614,6 +1784,7 @@ export class StageEngine {
     this.prefersReducedMotion = next;
     this.syncCrowdDanceStrength();
     this.syncAtmospherePolicy();
+    this.syncQualityPresentation();
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.applyOutputPipeline(w, h, this.renderer.getPixelRatio(), this.currentState.bloomStrength);
@@ -1752,8 +1923,10 @@ export class StageEngine {
     // while keeping low-tier standalone XR suppressed for mobile GPU fill-rate headroom.
     this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
     this.syncAtmospherePolicy();
-    // XR surface restriction (Wave D DL5): release desktop deckSheen textures while WebXR owns the renderer.
+    // XR surface restriction (Wave D DL5/D3): release desktop deckSheen textures and disable
+    // desktop presentation extras while WebXR owns the renderer.
     this.deckSheen.apply(this.mats.stageDeck, false);
+    this.syncQualityPresentation();
     setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
     const allowXrLitPuffs = this.renderSettings.litPuffs && this.renderTier === 'high';
     this.particles.setXrPuffCap(allowXrLitPuffs ? 24 : null);
@@ -2375,6 +2548,7 @@ export class StageEngine {
       this.particles.setLitPuffs(true, this.buildParticleLightingUpdate());
     }
     this.opticsDirector.onWebXrExit();
+    this.syncQualityPresentation();
     if (!this.xrShowLighting) {
       this.userModels.clearXrAdmission();
     }
@@ -2598,6 +2772,7 @@ export class StageEngine {
     const playback = idle ? this.framePacingBypass?.() : undefined;
     const workLight = idle && playback !== 'replay' && playback !== 'recording';
     if (!ortho && !this.sectionPlane && !workLight) {
+      this.lastWorkLightEnvIntensity = 0;
       if (this.post) this.post.render(deltaTime);
       else this.renderer.render(this.scene, this.viewportCamera);
       return;
@@ -2607,12 +2782,17 @@ export class StageEngine {
     const previousFog = this.scene.fog;
     const ambientIntensity = this.houseAmbient.intensity;
     const scenicIntensity = this.scenicKey.intensity;
+    const envIntensity = this.scene.environmentIntensity;
     const venueWasVisible = venue?.visible;
     if (venue) venue.visible = false;
     if (ortho) this.scene.fog = null;
     if (workLight) {
       this.houseAmbient.intensity = Math.max(ambientIntensity, 1.4);
       this.scenicKey.intensity = Math.max(scenicIntensity, 320);
+      this.scene.environmentIntensity = Math.max(envIntensity, 0.55);
+      this.lastWorkLightEnvIntensity = this.scene.environmentIntensity;
+    } else {
+      this.lastWorkLightEnvIntensity = 0;
     }
     if (this.sectionPlane) this.renderer.clippingPlanes = this.viewportClippingPlanes;
     try {
@@ -2623,6 +2803,7 @@ export class StageEngine {
       this.scene.fog = previousFog;
       this.houseAmbient.intensity = ambientIntensity;
       this.scenicKey.intensity = scenicIntensity;
+      this.scene.environmentIntensity = envIntensity;
       if (venue) venue.visible = venueWasVisible!;
     }
   }
@@ -3544,6 +3725,8 @@ export class StageEngine {
         (count, m) => count + ((m.uniforms.uCustomTexDecode?.value ?? 0) > 0.5 ? 1 : 0),
         0,
       ),
+      emissiveGain: this.getEffectiveLedEmissiveGain(),
+      fogEnabled: this.allLedMaterials.length > 0 && this.allLedMaterials.every((m) => m.fog === true),
       primaryCenter,
     };
     const deckSheen: DeckSheenStats = this.deckSheen.getStats();
@@ -3611,6 +3794,19 @@ export class StageEngine {
         fog: [this.fog.color.r, this.fog.color.g, this.fog.color.b] as [number, number, number],
         density: this.fog.density,
         sceneOwnsFog: this.scene.fog === this.fog,
+      },
+      surfaceLighting: {
+        shadowMapEnabled: this.renderer.shadowMap.enabled,
+        spotLightCount: 1 + this.sideFills.length,
+        fixtureProxiesActive: this.isFixtureProxiesEffective() && this.boundFixtureProxyIds.length > 0,
+        boundProxyUnitIds: [...this.boundFixtureProxyIds],
+        showCoupledFillActive: this.showFillOut?.active ?? false,
+        showCoupledFillEnvelope: this.showFillOut?.envelope ?? 1,
+        houseAmbientIntensity: this.houseAmbient.intensity,
+        environmentIntensity: this.scene.environmentIntensity,
+        workLightEnvironmentIntensity: this.lastWorkLightEnvIntensity,
+        ledEmissiveGain: this.getEffectiveLedEmissiveGain(),
+        contactGroundingPresetRequested: this.isPresetContactGroundingEffective(),
       },
       crowd,
       detailedHumans: this.detailedHumanDiagnostics(),
@@ -4092,6 +4288,7 @@ export class StageEngine {
     this.motorPhaseOffset = 0;
     this.lastDemoPrimary = '';
     this.lastDemoAccent = '';
+    this.showFillEnvelope?.reset();
     this.setShowState(opening);
     // The XR frame clears the layer once Three binds its target for that frame.
     if (!this.webXrLease) this.clearStage();
@@ -6270,11 +6467,22 @@ export class StageEngine {
         : 16;
     this.beamBackWallPlane.set(0, 0, 1, backWallOffset);
     this.opticsDirector.onRigRebuilt(rig, this.roofY);
+    this.legacySideFillPoses = [];
     this.sideFills.forEach((light, i) => {
       const x = (i === 0 ? -1 : 1) * (rig.stageWidth / 2 + 1.35);
-      light.position.set(x * 0.82, 8.0, rig.stageDepth / 2 + 8.5);
-      light.target.position.set(x, Math.min(this.roofY - 2.3, 8.1), rig.stageDepth / 2);
+      const pos: [number, number, number] = [x * 0.82, 8.0, rig.stageDepth / 2 + 8.5];
+      const target: [number, number, number] = [x, Math.min(this.roofY - 2.3, 8.1), rig.stageDepth / 2];
+      this.legacySideFillPoses.push({ pos, target });
+      light.position.set(pos[0], pos[1], pos[2]);
+      light.target.position.set(target[0], target[1], target[2]);
+      light.target.updateMatrixWorld();
+      light.color.setHex(0xffdad0);
+      light.distance = 27;
+      light.angle = 0.68;
+      light.penumbra = 0.85;
+      light.decay = 1.55;
     });
+    this.fixtureProxiesApplied = false;
 
     // 2. Main Concert Stage Deck + Stairs + Edge Trim
     const stageGroup = new THREE.Group();
@@ -6814,6 +7022,7 @@ export class StageEngine {
     });
     this.applyOrganizationView(true);
     this.initializeFixtureFocus();
+    this.bindStableFixtureProxies();
     this.reconcileGdtfPreview();
     this.reconcileBlinderPreview();
     this.demoRigCaps = computeDemoRigCapabilities(rig);
@@ -6844,6 +7053,7 @@ export class StageEngine {
     if (this.crowdLighting?.isActive()) {
       this.syncCrowdLightingFromCommittedState();
     }
+    this.syncQualityPresentation();
     } finally {
       this.modelCache.endRebuild();
     }
@@ -6919,14 +7129,17 @@ export class StageEngine {
     const material = new THREE.ShaderMaterial({
       name: LED_DISPLAY_MATERIAL_NAME,
       clipping: true,
+      fog: true,
       defines: this.renderSettings.ledAngularResponse ? { [LED_ANGULAR_DEFINE]: 1 } : {},
       vertexShader: LED_WALL_VERT,
       fragmentShader: LED_WALL_FRAG,
       uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uTime: { value: 0 },
         uPhaseOffset: { value: 0 },
         uMode: { value: 0 },
         uBrightness: { value: 0.85 },
+        uEmissiveGain: { value: this.getEffectiveLedEmissiveGain() },
         uSpeed: { value: 0.5 },
         uColorA: { value: new THREE.Color(0x00f0ff) },
         uColorB: { value: new THREE.Color(0xff00aa) },
@@ -8000,6 +8213,7 @@ export class StageEngine {
       this.multiCellFaces.beginFrame();
       this.multiCellFaces.commit();
       this.opticsDirector.updateStandby(this.lastPoolTime, this.whiteColor);
+      this.showFillEnvelope?.reset();
       resetTungstenFilamentState(this.blinderTungsten);
       return false;
     }
@@ -8075,8 +8289,6 @@ export class StageEngine {
     this.neonFrame.setBlackout(blackoutActive || darkOpening);
     this.neonFrame.setMasterDimmer(master * demoScenicGain);
     const ambientGain = amb ? amb.ambientGain : 1;
-    this.houseAmbient.intensity = 0.36 * roomGain * ambientGain;
-    this.scene.environmentIntensity = 0.55 * roomGain * ambientGain;
     (this.scene.background as THREE.Color).copy(this.backgroundColor).multiplyScalar(roomGain);
     this.fog.color.copy(this.fogColor).multiplyScalar(roomGain);
     for (const lamp of this.houseColors) lamp.color.copy(lamp.full).multiplyScalar(roomGain);
@@ -9538,8 +9750,83 @@ export class StageEngine {
     this.ledSpillLight.color.copy(previewPrimaryColor).lerp(previewAccentColor, 0.5);
     this.ledSpillLight.intensity = this.previewHasMainWall && this.ledWallMats.length ? previewLedBright * (16 + previewFlash.beatPulse * 10) : 0;
     const customKeyFloor = amb && !blackoutActive && !darkOpening ? amb.keyFloor * roomGain * previewMaster : 0;
-    this.scenicKey.intensity = Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
-    for (const light of this.sideFills) light.intensity = activeLightPower * 113 + previewBlinder * 70;
+    const isShowDark = blackoutActive || darkOpening || previewMaster <= 0.001;
+    this.scenicKey.intensity = isShowDark ? 0 : Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
+
+    // Wave D3 DL19: Show-coupled ambient & IBL fill preserving clear-only true blackouts (no 0.06 floor).
+    if (this.showFillEnvelope && this.showFillOut) {
+      this.showFillEnvelope.step({
+        dt,
+        enabled: this.isShowCoupledFillEffective(),
+        blackout: blackoutActive || darkOpening,
+        previewMaster,
+        activeLightPower,
+        previewLedBright: this.previewHasMainWall && this.ledWallMats.length ? previewLedBright : 0,
+        previewBlinder,
+        previewStrobeBarBright: Math.max(this.previewHasStrobes && hasDeskStrobe ? previewStrobeBarBright : 0, gdtfStrobe * 3.8),
+        roomGain,
+        ambientGain,
+        hasCustomAmbience: Boolean(amb),
+      }, this.showFillOut);
+      this.houseAmbient.intensity = this.showFillOut.ambientIntensity;
+      this.scene.environmentIntensity = this.showFillOut.environmentIntensity;
+    } else {
+      const legacyScale = isShowDark && !amb ? 0 : roomGain * ambientGain;
+      this.houseAmbient.intensity = 0.36 * legacyScale;
+      this.scene.environmentIntensity = 0.55 * legacyScale;
+    }
+
+    // Wave D3 DL2: Rig-stable non-shadowing fixture proxies reusing the 2 existing side-fill SpotLights (0 added lights).
+    const slRuntime = this.surfaceLightingRuntime;
+    const spotScratch = this.proxySpotScratch;
+    if (slRuntime && spotScratch && this.isFixtureProxiesEffective() && this.boundFixtureProxyIds.length > 0) {
+      this.fixtureProxiesApplied = true;
+      for (let i = 0; i < this.sideFills.length; i++) {
+        const light = this.sideFills[i];
+        const fx = this.boundFixtureProxies[i] ?? null;
+        if (!fx || !fx.root.visible || fx.lastPreviewIntensity <= 0.001) {
+          this.restoreSingleLegacySideFill(i);
+          light.intensity = isShowDark ? 0 : (fx ? previewBlinder * 70 * roomGain : activeLightPower * 113 + previewBlinder * 70);
+          continue;
+        }
+        slRuntime.computeFixtureProxySpotParams({
+          visible: fx.root.visible,
+          type: fx.type,
+          worldX: fx.lastWorldX,
+          worldY: fx.lastWorldY,
+          worldZ: fx.lastWorldZ,
+          aimX: fx.lastAimX,
+          aimY: fx.lastAimY,
+          aimZ: fx.lastAimZ,
+          lensOffsetY: fx.lensOffsetY,
+          opticsLength: fx.optics.length,
+          opticsFarRadius: fx.optics.farRadius,
+          fluxRatio: fx.optics.fluxRatio,
+          zoomScale: fx.lastZoomScale,
+          previewR: fx.lastPreviewR,
+          previewG: fx.lastPreviewG,
+          previewB: fx.lastPreviewB,
+          previewIntensity: fx.lastPreviewIntensity,
+          previewMaster,
+          previewBlinder,
+          roomGain,
+          blackout: blackoutActive || darkOpening,
+        }, spotScratch);
+        light.position.set(spotScratch.posX, spotScratch.posY, spotScratch.posZ);
+        light.target.position.set(spotScratch.targetX, spotScratch.targetY, spotScratch.targetZ);
+        light.target.updateMatrixWorld();
+        light.color.setRGB(spotScratch.r, spotScratch.g, spotScratch.b);
+        light.angle = spotScratch.angle;
+        light.penumbra = spotScratch.penumbra;
+        light.distance = spotScratch.distance;
+        light.decay = spotScratch.decay;
+        light.intensity = spotScratch.intensity;
+      }
+    } else {
+      if (this.fixtureProxiesApplied) this.restoreLegacySideFills();
+      const legacySideInt = isShowDark ? 0 : activeLightPower * 113 + previewBlinder * 70;
+      for (const light of this.sideFills) light.intensity = legacySideInt;
+    }
     this.deckTrim?.color.copy(previewAccentColor).multiplyScalar(previewMaster * roomGain * demoScenicGain * 0.42);
 
     if (this.djStripMat) {

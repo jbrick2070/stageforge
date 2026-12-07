@@ -589,11 +589,9 @@ export const App: React.FC = () => {
       : false,
   );
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
-  prefersReducedMotionRef.current = prefersReducedMotion;
   const [detailedHumanDisplay, setDetailedHumanDisplay] = useState<DetailedHumanDisplay>({ suppression: 'tier', warning: false });
   const [qualityState, setQualityState] = useState<QualityPolicyState>(() => loadInitialQualityState());
   const qualityStateRef = useRef(qualityState);
-  qualityStateRef.current = qualityState;
   const resolvedQuality = useMemo(
     () => resolveEffectiveQuality({
       preset: qualityState.preset,
@@ -606,10 +604,8 @@ export const App: React.FC = () => {
     [qualityState, renderTier, prefersReducedMotion],
   );
   const resolvedQualityRef = useRef(resolvedQuality);
-  resolvedQualityRef.current = resolvedQuality;
   const renderSettings = resolvedQuality.effectiveSettings;
   const renderSettingsRef = useRef(renderSettings);
-  renderSettingsRef.current = renderSettings;
   const showBalancedOffer = shouldOfferBalancedUpgrade(qualityState, renderTier);
   const [crowdCastMode, setCrowdCastMode] = useState<CrowdCastMode>(() => loadCrowdCastMode());
   const crowdCastModeRef = useRef(crowdCastMode);
@@ -660,21 +656,35 @@ export const App: React.FC = () => {
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
   const [webglContextLost, setWebglContextLost] = useState(false);
 
+  const applyPrefersReducedMotion = useCallback((matches: boolean) => {
+    const next = Boolean(matches);
+    prefersReducedMotionRef.current = next;
+    const nextResolved = resolveEffectiveQuality({
+      preset: qualityStateRef.current.preset,
+      baseSettings: qualityStateRef.current.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion: next,
+      xrSurface: false,
+      presentationBase: qualityStateRef.current.presentationBase,
+    });
+    resolvedQualityRef.current = nextResolved;
+    renderSettingsRef.current = nextResolved.effectiveSettings;
+    if (next) {
+      engineRef.current?.setFullRateStrobePreview(false);
+    }
+    engineRef.current?.setPrefersReducedMotion(next);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation);
+    setPrefersReducedMotion(next);
+  }, [renderTier]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (e: MediaQueryListEvent) => {
-      prefersReducedMotionRef.current = e.matches;
-      if (e.matches) {
-        engineRef.current?.setFullRateStrobePreview(false);
-      }
-      setPrefersReducedMotion(e.matches);
-    };
-    prefersReducedMotionRef.current = mql.matches;
-    setPrefersReducedMotion(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => applyPrefersReducedMotion(e.matches);
+    applyPrefersReducedMotion(mql.matches);
     mql.addEventListener('change', onChange);
     return () => mql.removeEventListener('change', onChange);
-  }, []);
+  }, [applyPrefersReducedMotion]);
 
   const webXrOutputBlocked = webXrPageInterlocked || webXrBlocksPhysicalOutput(webXrPhase);
   const effectiveFullRateStrobe = resolveEffectiveFullRateStrobe({
@@ -748,6 +758,7 @@ export const App: React.FC = () => {
       saveQualityRecord(nextState);
     }
     engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation);
     setQualityState(nextState);
   }, [renderTier]);
 
@@ -769,6 +780,7 @@ export const App: React.FC = () => {
       saveQualityRecord(nextState);
     }
     engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation);
     setQualityState(nextState);
   }, [renderTier]);
 
@@ -3185,6 +3197,7 @@ export const App: React.FC = () => {
         showToast,
         {
           renderSettings: renderSettingsRef.current,
+          qualityPresentation: resolvedQualityRef.current.presentation,
           fullRateStrobePreview: effectiveFullRateStrobeRef.current,
           prefersReducedMotion,
           operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
@@ -3369,7 +3382,7 @@ export const App: React.FC = () => {
         engine.measureFrames(options),
       setRenderSettings: (patch: Partial<RenderSettings>) => updateRenderSettings(patch, false),
       setQualityPreset: (preset: QualityPreset, persist = false) => handleSelectQualityPreset(preset, persist),
-      setPrefersReducedMotion: (enabled: boolean) => engine.setPrefersReducedMotion(Boolean(enabled)),
+      setPrefersReducedMotion: (enabled: boolean) => applyPrefersReducedMotion(Boolean(enabled)),
       setFullRateStrobePreview: (enabled: boolean) => {
         const nextOptIn = Boolean(enabled);
         setFullRateStrobeOptIn(nextOptIn);

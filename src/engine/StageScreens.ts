@@ -213,7 +213,9 @@ export class WallPlayer {
       brightness: this.material?.uniforms.uBrightness.value ?? 0,
       mode: this.material?.uniforms.uMode.value ?? null,
       audio: ['uBass', 'uMid', 'uHigh', 'uBeatPulse'].map(name => this.material?.uniforms[name].value ?? 0),
-      videoSrgbDecode: (this.material?.uniforms.uCustomTexDecode?.value ?? 0) > 0.5 };
+      videoSrgbDecode: (this.material?.uniforms.uCustomTexDecode?.value ?? 0) > 0.5,
+      emissiveGain: this.material?.uniforms.uEmissiveGain?.value ?? 1,
+      fog: Boolean(this.material?.fog) };
   }
 
   hasLinkedTexture() {

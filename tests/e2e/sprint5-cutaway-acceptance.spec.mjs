@@ -15,9 +15,12 @@ test('Sprint 5: Integrated Concert Cutaway scene (all lanes), single haze owner,
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-  // 1. Default Arena baseline: zero Sprint 5 textures/effects active, scene owns standard FogExp2.
+  // 1. Default Arena baseline on desktop Auto -> Balanced (Wave D3 DL3): device-local contact
+  // grounding is active with 0 trim sheets and authoredEnabled=false; Performance disables it cleanly.
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().venueGrounding.contactShadows)).toBeGreaterThan(10);
   const base = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
-  expect(base.venueGrounding.enabled).toBe(false);
+  expect(base.venueGrounding.enabled).toBe(true);
+  expect(base.venueGrounding.authoredEnabled).toBe(false);
   expect(base.venueGrounding.trimSheetsAllocated).toBe(false);
   expect(base.heightHaze.enabled).toBe(false);
   expect(base.heightHaze.singleHazeOwner).toBe(true);

@@ -444,7 +444,8 @@ export class ConcertOpticsDirector {
   private venueGroundingModule: typeof import('./venueGrounding') | null = null;
   private contactShadows: ContactShadowSystem | null = null;
   private archTrimPair: ArchTrimTexturePair | null = null;
-  private venueGroundingEnabled = false;
+  private authoredVenueGroundingEnabled = false;
+  private desktopPresetContactGrounding = false;
   private venueTrimSheetsEnabled = false;
 
   private readonly heightHazeUniforms = createHeightHazeUniforms();
@@ -795,6 +796,9 @@ export class ConcertOpticsDirector {
   public onWebXrEnter(): void {
     this.resetXrBudgetLadder();
     this.reflectionSystem?.releaseStaticProbe();
+    if (this.desktopPresetContactGrounding && !this.authoredVenueGroundingEnabled) {
+      void this.syncVenueGrounding();
+    }
   }
 
   /**
@@ -803,6 +807,9 @@ export class ConcertOpticsDirector {
    */
   public onWebXrExit(): void {
     this.resetXrBudgetLadder();
+    if (!this.host.isDisposed() && !this.host.hasWebXrLease() && this.desktopPresetContactGrounding && !this.authoredVenueGroundingEnabled) {
+      void this.syncVenueGrounding();
+    }
     if (
       !this.mirrorBallEnabled ||
       this.host.isDisposed() ||
@@ -869,7 +876,7 @@ export class ConcertOpticsDirector {
 
     const wantTrim = normalized.venueGrounding.enabled && normalized.venueGrounding.trimSheets && isHigh;
     const groundingChanged =
-      normalized.venueGrounding.enabled !== this.venueGroundingEnabled ||
+      normalized.venueGrounding.enabled !== this.authoredVenueGroundingEnabled ||
       wantTrim !== this.venueTrimSheetsEnabled;
 
     const wantSparkle = normalized.mirrorBall.enabled && isHigh;
@@ -1348,11 +1355,31 @@ export class ConcertOpticsDirector {
     this.confettiModule = cf;
   }
 
+  private isEffectiveVenueGroundingEnabled(): boolean {
+    return this.authoredVenueGroundingEnabled || (this.desktopPresetContactGrounding && !this.host.hasWebXrLease());
+  }
+
+  /**
+   * Wave D DL3: Device-local desktop preset contact grounding (single contact-shadow batch only,
+   * 0 trim-sheet textures, suppressed during WebXR). Never mutates authored `ShowState.concertOptics`.
+   */
+  public setDesktopPresetContactGrounding(enabled: boolean): Promise<void> {
+    const next = Boolean(enabled);
+    if (next === this.desktopPresetContactGrounding) return Promise.resolve();
+    this.desktopPresetContactGrounding = next;
+    return this.syncVenueGrounding();
+  }
+
   public async setVenueGroundingEnabled(enabled: boolean, withTrimSheets = false): Promise<void> {
-    this.venueGroundingEnabled = Boolean(enabled);
+    this.authoredVenueGroundingEnabled = Boolean(enabled);
     this.venueTrimSheetsEnabled = Boolean(enabled && withTrimSheets);
+    return this.syncVenueGrounding();
+  }
+
+  private async syncVenueGrounding(): Promise<void> {
+    const effective = this.isEffectiveVenueGroundingEnabled();
     const mats = this.host.mats;
-    if (!this.venueGroundingEnabled) {
+    if (!effective) {
       this.contactShadows?.rebuildFromRig(
         this.host.getCurrentRig() ?? ({ stageWidth: 20, stageDepth: 10, stageHeight: 1.5, audioRig: { subWall: false, subCount: 0, djBooth: false } } as RigConfig),
         false,
@@ -1367,7 +1394,7 @@ export class ConcertOpticsDirector {
     if (!this.venueGroundingModule) {
       this.venueGroundingModule = await import('./venueGrounding');
     }
-    if (this.host.isDisposed() || !this.venueGroundingEnabled || !this.venueGroundingModule) return;
+    if (this.host.isDisposed() || !this.isEffectiveVenueGroundingEnabled() || !this.venueGroundingModule) return;
     if (!this.contactShadows) {
       this.contactShadows = new this.venueGroundingModule.ContactShadowSystem(this.host.scene);
     }
@@ -1376,7 +1403,8 @@ export class ConcertOpticsDirector {
       this.contactShadows.rebuildFromRig(rig, true);
     }
     const latestMats = this.host.mats;
-    if (this.venueTrimSheetsEnabled) {
+    const latestTrim = this.authoredVenueGroundingEnabled && this.venueTrimSheetsEnabled;
+    if (latestTrim) {
       if (!this.archTrimPair) {
         this.archTrimPair = this.venueGroundingModule.createArchitecturalTrimSheets();
       }
@@ -1593,7 +1621,7 @@ export class ConcertOpticsDirector {
     }
     this.syncScrimBlockerUniforms();
     if (this.contactShadows) {
-      this.contactShadows.rebuildFromRig(rig, this.venueGroundingEnabled);
+      this.contactShadows.rebuildFromRig(rig, this.isEffectiveVenueGroundingEnabled());
     }
     if (this.balladPhonesEnabled || this.balladPhones) {
       void this.reconcileBalladPhoneOwnership();
@@ -1852,7 +1880,9 @@ export class ConcertOpticsDirector {
         spillGain: 0,
       },
       venueGrounding: {
-        enabled: this.venueGroundingEnabled,
+        enabled: this.isEffectiveVenueGroundingEnabled(),
+        authoredEnabled: this.authoredVenueGroundingEnabled,
+        presetRequested: this.desktopPresetContactGrounding,
         contactShadows: this.contactShadows?.getActiveCount() ?? 0,
         trimSheetsAllocated: this.archTrimPair !== null,
       },
