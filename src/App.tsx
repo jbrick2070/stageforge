@@ -3,7 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
 import { createStudioEngineRuntime } from './engine/engineStudioKit';
-import type { StageEngineRuntime } from './engine/engineRuntime';
+import type { EnginePostPipelineLike, StageEngineRuntime } from './engine/engineRuntime';
 import { createViewportNav3d, isNavFlightKey, type ViewportNavController } from './engine/viewportNav3d';
 import type { LuxOverlaySummary } from './engine/luxOverlayView';
 import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
@@ -709,6 +709,7 @@ export const App: React.FC = () => {
   const [captureInterlockActive, setCaptureInterlockActive] = useState(false);
   const captureInterlockRef = useRef(false);
   const studioRuntimeRef = useRef<StageEngineRuntime | null>(null);
+  const studioPostRef = useRef<EnginePostPipelineLike | null>(null);
 
   const applyPrefersReducedMotion = useCallback((matches: boolean) => {
     const next = Boolean(matches);
@@ -851,7 +852,12 @@ export const App: React.FC = () => {
   }, []);
 
   const getDisplayDiagnostics = useCallback(() => {
-    return engineRef.current?.getDisplayDiagnostics() ?? null;
+    const diag = engineRef.current?.getDisplayDiagnostics() ?? null;
+    if (!diag) return null;
+    return {
+      ...diag,
+      cinematic: studioPostRef.current?.getCinematicDiagnostics?.() ?? null,
+    };
   }, []);
 
   // Clear the session-only full-rate opt-in whenever reduced-motion turns on or Pitch Viewer is entered
@@ -1957,6 +1963,19 @@ export const App: React.FC = () => {
       const quality = webXrQualityProfileRef.current ?? mod.loadXrQualityProfile();
       webXrQualityProfileRef.current = quality;
       const qualitySettings = mod.xrSessionQuality(quality);
+      // EL7 / EL12: Synchronously disable Cinematic shadows/depthFx and precompile non-shadow shaders
+      // BEFORE StageEngine attaches the XR session (0 B added to StageEngine / xr-show.html).
+      await studioPostRef.current?.prepareForXrEntry?.();
+      if (
+        generation !== webXrRequestGenerationRef.current
+        || requestOwner.isDisposed()
+        || liveDmxRef.current.armed || liveDmxRef.current.isLive
+        || !renderSettingsRef.current.webxrAudience
+      ) {
+        studioPostRef.current?.restoreAfterXrExit?.();
+        if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
+        return;
+      }
       const entering = requestOwner.enterWebXrSession(session, {
         referenceSpaceType: mod.WEBXR_REFERENCE_SPACE,
         framebufferScale: qualitySettings.framebufferScale,
@@ -1967,6 +1986,7 @@ export const App: React.FC = () => {
           actions: webXrAudienceActionsRef.current,
         },
         onEnded: (reason) => {
+          studioPostRef.current?.restoreAfterXrExit?.();
           if (reason !== 'dispose') releaseWebXrPageLatch(pageLatchToken, session);
           requestOwner.setFullRateStrobePreview(false);
           restoreIdle();
@@ -1986,6 +2006,7 @@ export const App: React.FC = () => {
       setWebXrPhase('active');
     }).catch(async (error) => {
       if (!rendererOwnsSession && !requestOwner.isDisposed()) {
+        studioPostRef.current?.restoreAfterXrExit?.();
         requestOwner.clearXrModelBudgetAdmission();
       }
       if (!endSessionBeforeAttach) {
@@ -3361,7 +3382,11 @@ export const App: React.FC = () => {
             }
           },
           runtime: (() => {
-            const rt = createStudioEngineRuntime();
+            const rt = createStudioEngineRuntime({
+              onPostPipelineCreated: (pipeline) => {
+                studioPostRef.current = pipeline;
+              },
+            });
             studioRuntimeRef.current = rt;
             return rt;
           })(),
@@ -3691,6 +3716,7 @@ export const App: React.FC = () => {
       viewportNav.dispose();
       viewportNavRef.current = null;
       engine.dispose();
+      studioPostRef.current = null;
       audio.setOnDemoTrackEnded(null);
       audio.dispose();
       engineRef.current = null;
@@ -7296,29 +7322,41 @@ export const App: React.FC = () => {
     };
   }, [viewerMode]);
 
-  // DL17: Push sanitized renderer graphics/timer diagnostics to desktop main process for Help -> Copy Diagnostics Report.
-  useEffect(() => {
+  // DL17 / EL13: Push sanitized renderer graphics/timer/Cinematic diagnostics to desktop main process for Help -> Copy Diagnostics Report.
+  const flushDesktopDiagnosticsSnapshot = useCallback(async () => {
     const bridge = window.stageforgeDesktop;
     if (!bridge?.desktopDiagnostics) return;
-    const pushSnapshot = () => {
-      const diag = engineRef.current?.getDisplayDiagnostics() ?? null;
-      void bridge.desktopDiagnostics({
-        type: 'updateRendererSnapshot',
-        snapshot: {
-          qualityPreset: qualityStateRef.current.preset,
-          effectiveQualityPreset: resolvedQualityRef.current.effectivePreset,
-          renderTier,
-          gpuTimerStatus: diag?.gpuTimerStatus ?? 'unavailable',
-          gpuMs: typeof diag?.lastGpuMs === 'number' && Number.isFinite(diag.lastGpuMs) ? diag.lastGpuMs : null,
-        },
-      }).catch(() => {});
-    };
-    pushSnapshot();
+    const diag = getDisplayDiagnostics();
+    const cin = diag?.cinematic ?? null;
+    await bridge.desktopDiagnostics({
+      type: 'updateRendererSnapshot',
+      snapshot: {
+        qualityPreset: qualityStateRef.current.preset,
+        effectiveQualityPreset: resolvedQualityRef.current.effectivePreset,
+        renderTier,
+        gpuTimerStatus: diag?.gpuTimerStatus ?? 'unavailable',
+        gpuMs: typeof diag?.lastGpuMs === 'number' && Number.isFinite(diag.lastGpuMs) ? diag.lastGpuMs : null,
+        cinematic: cin ? {
+          active: cin.active,
+          depthFxActive: cin.depthFxActive,
+          contactAoActive: cin.contactAoActive,
+          heroShadowsActive: cin.heroShadowsActive,
+          fxObjectCount: cin.fxObjectCount,
+          estimatedRtBytes: cin.estimatedRtBytes,
+          passTimingsMs: cin.passTimingsMs,
+        } : null,
+      },
+    }).catch(() => {});
+  }, [getDisplayDiagnostics, renderTier]);
+
+  useEffect(() => {
+    if (!window.stageforgeDesktop?.desktopDiagnostics) return;
+    void flushDesktopDiagnosticsSnapshot();
     const timer = window.setInterval(() => {
-      if (!document.hidden) pushSnapshot();
+      if (!document.hidden) void flushDesktopDiagnosticsSnapshot();
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [qualityState.preset, resolvedQuality.effectivePreset, renderTier]);
+  }, [flushDesktopDiagnosticsSnapshot, qualityState.preset, resolvedQuality.effectivePreset, resolvedQuality.cinematic]);
 
   // DL14: Safe Editor window drag-and-drop for `.sfshow`, `.stageforge.zip`, `.stageforge.*json`, and `.mvr`.
   const openDroppedFile = React.useEffectEvent(async (file: File) => {
@@ -9165,10 +9203,12 @@ export const App: React.FC = () => {
             onChangeCrowdCastMode: handleChangeCrowdCastMode,
             qualityPreset: qualityState.preset,
             effectiveQualityPreset: resolvedQuality.effectivePreset,
+            cinematicFlags: resolvedQuality.cinematic,
             renderTier,
             showBalancedOffer: false,
             onSelectQualityPreset: (preset) => handleSelectQualityPreset(preset, false),
             getDisplayDiagnostics,
+            onFlushDesktopDiagnostics: flushDesktopDiagnosticsSnapshot,
           }}
         />
       ) : (
@@ -9357,11 +9397,13 @@ export const App: React.FC = () => {
           onChangeCrowdCastMode: handleChangeCrowdCastMode,
           qualityPreset: qualityState.preset,
           effectiveQualityPreset: resolvedQuality.effectivePreset,
+          cinematicFlags: resolvedQuality.cinematic,
           renderTier,
           showBalancedOffer,
           onSelectQualityPreset: (preset) => handleSelectQualityPreset(preset, true),
           onDismissBalancedOffer: handleDismissBalancedOffer,
           getDisplayDiagnostics,
+          onFlushDesktopDiagnostics: flushDesktopDiagnosticsSnapshot,
           concertOptics: {
             state: concertOpticsState,
             onChange: handleChangeConcertOptics,

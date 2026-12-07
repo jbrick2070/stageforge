@@ -561,3 +561,44 @@ export function formatGpuDiagnosticsBadge(input: {
   }
   return 'GPU timer ready';
 }
+
+export interface CinematicDiagnosticsReportInput {
+  readonly active: boolean;
+  readonly depthFxActive: boolean;
+  readonly contactAoActive: boolean;
+  readonly heroShadowsActive: boolean;
+  readonly fxObjectCount: number;
+  readonly estimatedRtBytes: number;
+  readonly passTimingsMs?: {
+    readonly opaqueMs: number | null;
+    readonly depthAoMs: number | null;
+    readonly fxMs: number | null;
+    readonly shadowsMs: number | null;
+    readonly postMs: number | null;
+    readonly source: 'gpu' | 'cpu' | 'none';
+  } | null;
+}
+
+function fmtPassMs(ms: number | null | undefined): string {
+  return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? `${ms.toFixed(2)} ms` : 'n/a';
+}
+
+/** Pure EL13 formatter for Cinematic depth diagnostics appended to Copy Diagnostics Report. */
+export function formatCinematicDiagnosticsLines(
+  cinematic: CinematicDiagnosticsReportInput | null | undefined,
+): string[] {
+  if (!cinematic || !cinematic.active) {
+    return ['Cinematic Depth: off'];
+  }
+  const rtMib = (Math.max(0, cinematic.estimatedRtBytes) / (1024 * 1024)).toFixed(1);
+  const lines = [
+    `Cinematic Depth: active (depthFx=${cinematic.depthFxActive ? 'on' : 'off'}, contactAo=${cinematic.contactAoActive ? 'on' : 'off'}, heroShadows=${cinematic.heroShadowsActive ? 'on' : 'off'}) · RT Ledger: ${rtMib} MiB · FX Split: ${Math.max(0, Math.round(cinematic.fxObjectCount))} meshes`,
+  ];
+  const t = cinematic.passTimingsMs;
+  if (t && t.source !== 'none') {
+    lines.push(
+      `Cinematic Passes (${t.source}): opaque=${fmtPassMs(t.opaqueMs)}, depth/AO=${fmtPassMs(t.depthAoMs)}, fx=${fmtPassMs(t.fxMs)}, shadows=${fmtPassMs(t.shadowsMs)}, post=${fmtPassMs(t.postMs)}`,
+    );
+  }
+  return lines;
+}

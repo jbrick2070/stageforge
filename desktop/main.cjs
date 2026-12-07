@@ -265,6 +265,10 @@ function restoreBackgroundThrottling(wcId) {
   }
 }
 
+function formatPassMs(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? `${value.toFixed(2)} ms` : 'n/a';
+}
+
 function formatDiagnosticsReport(wcId) {
   const rendererSnap = (typeof wcId === 'number' ? rendererDiagnosticsByWindow.get(wcId) : null) || {};
   const lines = [
@@ -274,8 +278,25 @@ function formatDiagnosticsReport(wcId) {
     `Electron: ${process.versions.electron} · Chromium: ${process.versions.chrome} · Node: ${process.versions.node}`,
     `Quality Preset: ${rendererSnap.qualityPreset || 'unknown'} (effective: ${rendererSnap.effectiveQualityPreset || 'unknown'}, tier: ${rendererSnap.renderTier || 'unknown'})`,
     `GPU Timer: ${rendererSnap.gpuTimerStatus || 'unknown'}${typeof rendererSnap.gpuMs === 'number' ? ` (${rendererSnap.gpuMs.toFixed(2)} ms)` : ''}`,
-    `Native Services: DMX=${dmx?.active ? 'active' : 'off'}, ShowControl=${showControl?.active ? 'active' : 'off'}, ArtNetRx=${artnetInput?.active ? 'active' : 'off'}, PSN=${psnInput?.active ? 'active' : 'off'}, MVRx=${mvrXchange?.active ? 'active' : 'off'}, AIBridge=${aiBridge?.active ? 'active' : 'off'}`,
   ];
+  const cin = rendererSnap.cinematic;
+  if (cin && cin.active) {
+    const rtMib = (Math.max(0, cin.estimatedRtBytes || 0) / (1024 * 1024)).toFixed(1);
+    lines.push(
+      `Cinematic Depth: active (depthFx=${cin.depthFxActive ? 'on' : 'off'}, contactAo=${cin.contactAoActive ? 'on' : 'off'}, heroShadows=${cin.heroShadowsActive ? 'on' : 'off'}) · RT Ledger: ${rtMib} MiB · FX Split: ${Math.max(0, Math.round(cin.fxObjectCount || 0))} meshes`,
+    );
+    const t = cin.passTimingsMs;
+    if (t && t.source && t.source !== 'none') {
+      lines.push(
+        `Cinematic Passes (${t.source}): opaque=${formatPassMs(t.opaqueMs)}, depth/AO=${formatPassMs(t.depthAoMs)}, fx=${formatPassMs(t.fxMs)}, shadows=${formatPassMs(t.shadowsMs)}, post=${formatPassMs(t.postMs)}`,
+      );
+    }
+  } else {
+    lines.push('Cinematic Depth: off');
+  }
+  lines.push(
+    `Native Services: DMX=${dmx?.active ? 'active' : 'off'}, ShowControl=${showControl?.active ? 'active' : 'off'}, ArtNetRx=${artnetInput?.active ? 'active' : 'off'}, PSN=${psnInput?.active ? 'active' : 'off'}, MVRx=${mvrXchange?.active ? 'active' : 'off'}, AIBridge=${aiBridge?.active ? 'active' : 'off'}`,
+  );
   return lines.join('\n') + '\n';
 }
 
@@ -870,12 +891,36 @@ function registerDesktopIpc() {
     if (!command || typeof command !== 'object') throw new Error('Invalid diagnostics command.');
     if (command.type === 'updateRendererSnapshot') {
       const snap = command.snapshot && typeof command.snapshot === 'object' ? command.snapshot : {};
+      const rawCin = snap.cinematic && typeof snap.cinematic === 'object' ? snap.cinematic : null;
+      const safeNum = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e9 ? v : null);
+      const rawTimings = rawCin && rawCin.passTimingsMs && typeof rawCin.passTimingsMs === 'object'
+        ? rawCin.passTimingsMs
+        : null;
+      const safeSource = rawTimings && (rawTimings.source === 'gpu' || rawTimings.source === 'cpu')
+        ? rawTimings.source
+        : 'none';
       rendererDiagnosticsByWindow.set(wcId, {
         qualityPreset: typeof snap.qualityPreset === 'string' ? snap.qualityPreset.slice(0, 32) : 'unknown',
         effectiveQualityPreset: typeof snap.effectiveQualityPreset === 'string' ? snap.effectiveQualityPreset.slice(0, 32) : 'unknown',
         renderTier: typeof snap.renderTier === 'string' ? snap.renderTier.slice(0, 16) : 'unknown',
         gpuTimerStatus: typeof snap.gpuTimerStatus === 'string' ? snap.gpuTimerStatus.slice(0, 32) : 'unknown',
         gpuMs: typeof snap.gpuMs === 'number' && Number.isFinite(snap.gpuMs) ? snap.gpuMs : null,
+        cinematic: rawCin ? {
+          active: Boolean(rawCin.active),
+          depthFxActive: Boolean(rawCin.depthFxActive),
+          contactAoActive: Boolean(rawCin.contactAoActive),
+          heroShadowsActive: Boolean(rawCin.heroShadowsActive),
+          fxObjectCount: safeNum(rawCin.fxObjectCount) ?? 0,
+          estimatedRtBytes: safeNum(rawCin.estimatedRtBytes) ?? 0,
+          passTimingsMs: {
+            opaqueMs: safeNum(rawTimings?.opaqueMs),
+            depthAoMs: safeNum(rawTimings?.depthAoMs),
+            fxMs: safeNum(rawTimings?.fxMs),
+            shadowsMs: safeNum(rawTimings?.shadowsMs),
+            postMs: safeNum(rawTimings?.postMs),
+            source: safeSource,
+          },
+        } : null,
       });
       return { ok: true };
     }

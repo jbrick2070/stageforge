@@ -49,6 +49,26 @@ export interface CinematicEngineBindings {
   readonly sideFills: readonly THREE.SpotLight[];
 }
 
+export interface CinematicPassTimingsMs {
+  readonly opaqueMs: number | null;
+  readonly depthAoMs: number | null;
+  readonly fxMs: number | null;
+  readonly shadowsMs: number | null;
+  readonly postMs: number | null;
+  readonly source: 'gpu' | 'cpu' | 'none';
+}
+
+export interface HeroShadowDiagnostics {
+  readonly active: boolean;
+  readonly casterCount: number;
+  readonly receiverCount: number;
+  readonly renderedFrames: number;
+  readonly skippedDarkFrames: number;
+  readonly analyticDimmedCount: number;
+  readonly mapSize: number;
+  readonly shadowMapType: 'PCFShadowMap';
+}
+
 export interface CinematicPipelineDiagnostics {
   readonly active: boolean;
   readonly loading: boolean;
@@ -60,6 +80,8 @@ export interface CinematicPipelineDiagnostics {
   readonly hookedMaterialCount: number;
   readonly estimatedRtBytes: number;
   readonly downgradeNotices: readonly string[];
+  readonly passTimingsMs: CinematicPassTimingsMs;
+  readonly shadowStats: HeroShadowDiagnostics | null;
 }
 
 export interface PostPipelineCreateOptions {
@@ -84,6 +106,8 @@ export interface EnginePostPipelineLike {
   ): void;
   setCinematicFlags?(flags: CinematicDepthFlags): void;
   getCinematicDiagnostics?(): CinematicPipelineDiagnostics;
+  prepareForXrEntry?(): Promise<void>;
+  restoreAfterXrExit?(): void;
   estimateRenderTargetBytes?(
     drawingWidth: number,
     drawingHeight: number,

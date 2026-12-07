@@ -6,11 +6,14 @@ import type { AaMode, BloomMode, CrowdDanceMode, CrowdWaveRate, PhoneFrameRate, 
 import type { RenderTier } from '../engine/hardwareMaterials';
 import type { GpuTimerStatus } from '../engine/renderProbe';
 import {
+  formatCinematicDiagnosticsLines,
   formatGpuDiagnosticsBadge,
   formatQualityReadout,
+  type CinematicDepthFlags,
   type ConcreteQualityPreset,
   type QualityPreset,
 } from '../engine/qualityPolicy';
+import type { CinematicPipelineDiagnostics } from '../engine/engineRuntime';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import type { UiDensity } from '../data/uiDensity';
 import type {
@@ -76,11 +79,19 @@ export interface DisplaySettingsPopoverProps {
   onChangeCrowdCastMode?: (mode: CrowdCastMode) => void;
   qualityPreset?: QualityPreset;
   effectiveQualityPreset?: ConcreteQualityPreset;
+  cinematicFlags?: CinematicDepthFlags;
   renderTier?: RenderTier;
   showBalancedOffer?: boolean;
   onSelectQualityPreset?: (preset: QualityPreset) => void;
   onDismissBalancedOffer?: () => void;
-  getDisplayDiagnostics?: () => { tier: RenderTier; gpuTimerStatus: GpuTimerStatus; lastGpuMs: number | null; disjoint?: boolean } | null;
+  getDisplayDiagnostics?: () => {
+    tier: RenderTier;
+    gpuTimerStatus: GpuTimerStatus;
+    lastGpuMs: number | null;
+    disjoint?: boolean;
+    cinematic?: CinematicPipelineDiagnostics | null;
+  } | null;
+  onFlushDesktopDiagnostics?: () => Promise<void>;
   concertOptics?: ConcertOpticsControlProps;
 }
 
@@ -108,16 +119,25 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
   onChangeCrowdCastMode,
   qualityPreset,
   effectiveQualityPreset,
+  cinematicFlags,
   renderTier,
   showBalancedOffer,
   onSelectQualityPreset,
   onDismissBalancedOffer,
   getDisplayDiagnostics,
+  onFlushDesktopDiagnostics,
   concertOptics,
 }) => {
   const [open, setOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [diagnostics, setDiagnostics] = useState<{ tier: RenderTier; gpuTimerStatus: GpuTimerStatus; lastGpuMs: number | null; disjoint?: boolean } | null>(null);
+  const [diagnostics, setDiagnostics] = useState<{
+    tier: RenderTier;
+    gpuTimerStatus: GpuTimerStatus;
+    lastGpuMs: number | null;
+    disjoint?: boolean;
+    cinematic?: CinematicPipelineDiagnostics | null;
+  } | null>(null);
+  const [diagCopied, setDiagCopied] = useState(false);
   const viewportRes = useViewportResolution();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -139,7 +159,25 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
     if (getDisplayDiagnostics) {
       setDiagnostics(getDisplayDiagnostics());
     }
-  }, [open, viewportRes.width, viewportRes.height, getDisplayDiagnostics, qualityPreset, effectiveQualityPreset]);
+  }, [
+    open,
+    viewportRes.width,
+    viewportRes.height,
+    getDisplayDiagnostics,
+    qualityPreset,
+    effectiveQualityPreset,
+    cinematicFlags?.depthFx,
+    cinematicFlags?.contactAo,
+    cinematicFlags?.heroShadows,
+  ]);
+
+  useEffect(() => {
+    if (!open || !getDisplayDiagnostics) return;
+    const id = window.setInterval(() => {
+      setDiagnostics(getDisplayDiagnostics());
+    }, 400);
+    return () => window.clearInterval(id);
+  }, [open, getDisplayDiagnostics]);
 
   useEffect(() => {
     if (!open) return;
@@ -192,6 +230,39 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
     : viewerMode
       ? 'Disabled in read-only Pitch Viewer.'
       : null;
+
+  const effectiveTier = diagnostics?.tier ?? renderTier ?? 'high';
+  const cinematicSuppressed = effectiveTier !== 'high' || settings.trueColour || effectiveReducedEffects;
+  const cinematicSuppressedReason = effectiveTier !== 'high'
+    ? 'Needs a high-tier desktop GPU.'
+    : settings.trueColour
+      ? 'Disabled while True colour is active.'
+      : effectiveReducedEffects
+        ? 'Disabled while Reduced effects is active.'
+        : null;
+
+  const handleCopyDiagnosticsReport = async () => {
+    const fresh = getDisplayDiagnostics ? getDisplayDiagnostics() : diagnostics;
+    if (fresh) setDiagnostics(fresh);
+    try {
+      if (window.stageforgeDesktop?.desktopDiagnostics) {
+        await onFlushDesktopDiagnostics?.();
+        await window.stageforgeDesktop.desktopDiagnostics({ type: 'copyReport' });
+      } else {
+        const lines = [
+          'StageForge 3D — Diagnostics Report',
+          `Quality Preset: ${qualityPreset ?? 'unknown'} (effective: ${effectiveQualityPreset ?? 'unknown'}, tier: ${fresh?.tier ?? renderTier ?? 'unknown'})`,
+          `GPU Timer: ${fresh?.gpuTimerStatus ?? 'unknown'}${typeof fresh?.lastGpuMs === 'number' ? ` (${fresh.lastGpuMs.toFixed(2)} ms)` : ''}`,
+          ...formatCinematicDiagnosticsLines(fresh?.cinematic ?? null),
+        ];
+        await navigator.clipboard?.writeText(lines.join('\n') + '\n');
+      }
+      setDiagCopied(true);
+      window.setTimeout(() => setDiagCopied(false), 1800);
+    } catch {
+      // Ignore clipboard denials in sandboxed contexts.
+    }
+  };
 
   return (
     <div ref={rootRef} className="display-settings">
@@ -512,6 +583,9 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
 
             <details
               data-testid="display-advanced-details"
+              onToggle={() => {
+                if (getDisplayDiagnostics) setDiagnostics(getDisplayDiagnostics());
+              }}
               className="rounded border border-white/10 bg-black/35 px-2 py-1.5"
             >
               <summary
@@ -669,6 +743,81 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                     ILDA laser scan-energy ribbons <span className="text-zinc-400">(Cinematic)</span>
                   </span>
                 </label>
+
+                <div
+                  data-testid="cinematic-depth-section"
+                  className="border-t border-white/10 pt-2 space-y-1.5"
+                >
+                  <div className="font-mono-tech text-[10px] uppercase tracking-wider text-cyan-300/90">
+                    Cinematic depth
+                  </div>
+
+                  <label className={`flex items-center gap-2 min-h-[40px] text-zinc-200 ${cinematicSuppressed ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                    <input
+                      type="checkbox"
+                      data-testid="render-depth-fx-checkbox"
+                      checked={Boolean(cinematicFlags?.depthFx) && !cinematicSuppressed}
+                      disabled={cinematicSuppressed}
+                      onChange={(e) => onChangeSettings({ depthFx: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>
+                      Depth-aware beams &amp; smoke <span className="text-zinc-400">(Cinematic)</span>
+                    </span>
+                  </label>
+
+                  <label className={`flex items-center gap-2 min-h-[40px] text-zinc-200 ${cinematicSuppressed ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                    <input
+                      type="checkbox"
+                      data-testid="render-contact-ao-checkbox"
+                      checked={Boolean(cinematicFlags?.contactAo) && !cinematicSuppressed}
+                      disabled={cinematicSuppressed}
+                      onChange={(e) => onChangeSettings({ contactAo: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>
+                      Contact AO <span className="text-zinc-400">(Cinematic)</span>
+                    </span>
+                  </label>
+
+                  <label className={`flex items-center gap-2 min-h-[40px] text-zinc-200 ${cinematicSuppressed ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                    <input
+                      type="checkbox"
+                      data-testid="render-hero-shadows-checkbox"
+                      checked={Boolean(cinematicFlags?.heroShadows) && !cinematicSuppressed}
+                      disabled={cinematicSuppressed}
+                      onChange={(e) => onChangeSettings({ heroShadows: e.target.checked })}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                    <span>
+                      Hero shadows <span className="text-zinc-400">(Cinematic, 2 proxy spots)</span>
+                    </span>
+                  </label>
+
+                  {cinematicSuppressedReason && (
+                    <p className="text-[10px] text-zinc-400 font-mono-tech">{cinematicSuppressedReason}</p>
+                  )}
+
+                  {diagnostics?.cinematic?.active && (
+                    <div
+                      data-testid="cinematic-diagnostics-readout"
+                      className="rounded border border-white/10 bg-black/50 px-2 py-1.5 font-mono-tech text-[10px] text-zinc-300 space-y-0.5"
+                    >
+                      {formatCinematicDiagnosticsLines(diagnostics.cinematic).map((line, i) => (
+                        <div key={i}>{line}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="copy-display-diagnostics-btn"
+                    onClick={() => { void handleCopyDiagnosticsReport(); }}
+                    className="mt-1 w-full rounded border border-white/15 bg-white/5 hover:bg-white/10 px-2 py-1.5 font-mono-tech text-[10px] text-zinc-200 cursor-pointer"
+                  >
+                    {diagCopied ? 'Diagnostics copied' : 'Copy diagnostics report'}
+                  </button>
+                </div>
               </div>
             </details>
 

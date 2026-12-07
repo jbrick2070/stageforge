@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
-import { playSynthDemo } from '../support/play-synth-demo.mjs';
 
 const waitFrames = (page, count = 4) =>
   page.evaluate((n) => new Promise((resolve) => {
@@ -11,7 +10,7 @@ const waitFrames = (page, count = 4) =>
 
 test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M1/R2-M2)', () => {
   test('Cinematic preserves opaque stage under MSAA 2x (with fxRT) and FXAA, survives WebGL context loss/restore, draws Pass D beams on top, keeps 0 batcher releases, and holds blackout at 0.00', async ({ page }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (msg) => {
@@ -24,9 +23,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
     await page.goto('/?probe&no-sw');
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
     await openLegacyArena(page);
-    await playSynthDemo(page);
     await page.getByRole('button', { name: /Arena Rock/ }).first().click();
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await waitFrames(page, 4);
 
     // 1. Auto/Balanced must NOT activate Cinematic depth pipeline
@@ -53,7 +50,8 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
         atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false },
         led: { enabled: true, brightness: 0.95, visualMode: 'tour_text', tourText: 'STAGEFORGE // DEPTH' },
       });
-      const res = p.stepAndReadLuminance(50);
+      p.stepAndReadLuminance(250);
+      const res = p.stepAndReadLuminance(250);
       return {
         wholeY: res.grid.whole.y,
         maxCellY: Math.max(...res.grid.cells.map((c) => c.y)),
@@ -87,7 +85,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
     });
     expect(cinematicOpaqueMsaa.samples).toBe(2);
     expect(cinematicOpaqueMsaa.fxRTActive).toBe(true);
-    expect(cinematicOpaqueMsaa.heroShadowsActive).toBe(false);
+    expect(cinematicOpaqueMsaa.heroShadowsActive).toBe(true);
     expect(cinematicOpaqueMsaa.wholeY).toBeGreaterThan(balancedOpaque.wholeY * 0.65);
     expect(cinematicOpaqueMsaa.wholeY).toBeLessThan(balancedOpaque.wholeY * 1.45);
     expect(cinematicOpaqueMsaa.brightCells).toBeGreaterThanOrEqual(Math.max(2, balancedOpaque.brightCells - 2));
@@ -150,9 +148,9 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
     expect(cinematicOpaqueFxaa.wholeY).toBeLessThan(balancedOpaque.wholeY * 1.45);
 
     // 6. R2-L6: Unconfounded Pass D FX-on-top check!
-    //    Keep opaque lighting IDENTICAL (`washIntensity: 0`, `blinderLevel: 0.7`, `led: 0.95`) and turn ON
-    //    only Pass D volumetric laser fan + haze (`laser.enabled: true`, `beamIntensity: 0`, so D3 fixture proxy
-    //    SpotLights stay dark and cannot confound opaque illumination!) — proves Pass D additive FX renders on top!
+    //    Keep opaque lighting AND haze fog IDENTICAL (`hazeLevel: 0.85`, `beamIntensity: 0`, `washIntensity: 0`,
+    //    `blinderLevel: 0.7`, `led: 0.95`) and toggle ONLY Pass D volumetric laser fan ON — proves Pass D
+    //    additive FX renders cleanly on top without fog or fixture-proxy confounding!
     await page.evaluate(() => {
       const p = window.stageforgeProbe;
       p.setQualityPreset('cinematic', false);
@@ -161,15 +159,29 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
         washIntensity: 0,
         blinderLevel: 0.7,
         atmo: { hazeLevel: 0.85, smokeOutput: 0, co2Active: false },
+        laser: { enabled: false, intensity: 0 },
+      });
+    });
+    await waitFrames(page, 6);
+    const beforeLaserFx = await page.evaluate(() => {
+      const p = window.stageforgeProbe;
+      p.stepAndReadLuminance(250);
+      const res = p.stepAndReadLuminance(250);
+      return { wholeY: res.grid.whole.y };
+    });
+    await page.evaluate(() => {
+      window.stageforgeProbe.patchShowState({
         laser: { enabled: true, intensity: 1.0, pattern: 'liquid_sky', beamCount: 20, spreadX: 0.95, spreadY: 0.8 },
       });
     });
     await waitFrames(page, 6);
     const cinematicLaserFxOnly = await page.evaluate(() => {
-      const res = window.stageforgeProbe.stepAndReadLuminance(50);
+      const p = window.stageforgeProbe;
+      p.stepAndReadLuminance(250);
+      const res = p.stepAndReadLuminance(250);
       return { wholeY: res.grid.whole.y };
     });
-    expect(cinematicLaserFxOnly.wholeY).toBeGreaterThan(cinematicOpaqueMsaa.wholeY + 0.002);
+    expect(cinematicLaserFxOnly.wholeY).toBeGreaterThan(beforeLaserFx.wholeY + 0.002);
 
     // 7. Full lit show with beams + puffs across 100 real WebGL Cinematic frames -> 0 batcher releases (T3)
     await page.evaluate(() => {

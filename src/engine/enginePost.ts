@@ -297,6 +297,7 @@ export class SwitchablePostPipeline implements EnginePostPipelineLike {
   private cinematicMod: typeof import('./cinematicPipeline') | null = null;
   private cinematicLoadPromise: Promise<void> | null = null;
   private cinematicUnsupported = false;
+  private xrSuppressed = false;
   private baseTargetsReleased = false;
   private cinematicFlags: CinematicDepthFlags = {
     depthFx: false,
@@ -331,9 +332,9 @@ export class SwitchablePostPipeline implements EnginePostPipelineLike {
   }
 
   private wantsCinematicPipeline(settings?: RenderSettings): boolean {
-    if (this.cinematicUnsupported) return false;
+    if (this.xrSuppressed || this.cinematicUnsupported) return false;
     const flags = this.effectiveCinematicFlags(settings);
-    return flags.depthFx || flags.contactAo;
+    return flags.depthFx || flags.contactAo || flags.heroShadows;
   }
 
   private isCinematicActive(): boolean {
@@ -442,7 +443,7 @@ export class SwitchablePostPipeline implements EnginePostPipelineLike {
       heroShadows: Boolean(flags.heroShadows),
     };
     const effective = this.effectiveCinematicFlags(this.lastApply?.renderSettings);
-    const wantCin = !this.cinematicUnsupported && (effective.depthFx || effective.contactAo);
+    const wantCin = !this.xrSuppressed && !this.cinematicUnsupported && (effective.depthFx || effective.contactAo || effective.heroShadows);
     if (wantCin) {
       this.ensureCinematicLoaded();
     } else {
@@ -498,7 +499,7 @@ export class SwitchablePostPipeline implements EnginePostPipelineLike {
     };
     this.lastBloomStrength = null;
     const effective = this.effectiveCinematicFlags(renderSettings);
-    const wantCin = !this.cinematicUnsupported && (effective.depthFx || effective.contactAo);
+    const wantCin = !this.xrSuppressed && !this.cinematicUnsupported && (effective.depthFx || effective.contactAo || effective.heroShadows);
     if (wantCin) {
       this.ensureCinematicLoaded();
     } else {
@@ -587,13 +588,57 @@ export class SwitchablePostPipeline implements EnginePostPipelineLike {
     });
   }
 
+  /**
+   * EL7 / EL12: Synchronously disable Cinematic shadows/depthFx/AO and await `compileAsync`
+   * BEFORE `renderer.xr.setSession` so XR frame 0 never runs shadow passes or exceeds XR draw ceilings.
+   */
+  public async prepareForXrEntry(): Promise<void> {
+    this.xrSuppressed = true;
+    const hadCinematic = this.cinematic !== null;
+    const hadShadowMap = Boolean(this.renderer.shadowMap?.enabled);
+    this.releaseCinematicTargets();
+    if (!hadCinematic && !hadShadowMap) return;
+    const compileAsync = (this.renderer as THREE.WebGLRenderer & {
+      compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
+    }).compileAsync;
+    if (typeof compileAsync === 'function' && !this.disposed) {
+      try {
+        await compileAsync.call(this.renderer, this.scene, this.activeCamera);
+      } catch {
+        // Ignore compileAsync rejection if context lost or disposed during XR handoff.
+      }
+    }
+  }
+
+  /** Restore desktop Cinematic pipeline state after exiting an XR session. */
+  public restoreAfterXrExit(): void {
+    if (!this.xrSuppressed) return;
+    this.xrSuppressed = false;
+    if (this.disposed) return;
+    if (this.lastApply) {
+      const a = this.lastApply;
+      this.applySettings(
+        a.width,
+        a.height,
+        a.dpr,
+        a.renderSettings,
+        a.renderTier,
+        a.prefersReducedMotion,
+        a.bloomStrength,
+      );
+      if (this.lastBloomStrength !== null) {
+        this.setBloomStrength(this.lastBloomStrength);
+      }
+    }
+  }
+
   public getCinematicDiagnostics(): CinematicPipelineDiagnostics {
     if (this.isCinematicActive()) {
       return this.cinematic!.getDiagnostics();
     }
     return {
       active: false,
-      loading: this.cinematicLoadPromise !== null,
+      loading: !this.xrSuppressed && this.cinematicLoadPromise !== null,
       depthFxActive: false,
       contactAoActive: false,
       heroShadowsActive: false,
@@ -602,6 +647,15 @@ export class SwitchablePostPipeline implements EnginePostPipelineLike {
       hookedMaterialCount: 0,
       estimatedRtBytes: 0,
       downgradeNotices: [],
+      passTimingsMs: {
+        opaqueMs: null,
+        depthAoMs: null,
+        fxMs: null,
+        shadowsMs: null,
+        postMs: null,
+        source: 'none',
+      },
+      shadowStats: null,
     };
   }
 

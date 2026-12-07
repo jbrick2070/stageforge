@@ -1912,6 +1912,7 @@ export function buildVenueArchitecture(
     footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
     const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
     const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
+    footprints.name = 'Crowd footprints';
     let seed = LEGACY_CROWD_SEED;
     const random = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -2009,6 +2010,7 @@ export function buildVenueArchitecture(
       footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
       const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
       const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
+      footprints.name = 'Crowd footprints';
       const footprintDummy = new THREE.Object3D();
       for (const [index, person] of [...authoredPlacements].sort((a, b) => a.id.localeCompare(b.id)).entries()) {
         const transform: CrowdBaseTransform = {

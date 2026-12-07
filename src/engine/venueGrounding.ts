@@ -302,6 +302,7 @@ const CONTACT_SHADOW_VERT = /* glsl */ `
 
 const CONTACT_SHADOW_FRAG = /* glsl */ `
   #include <clipping_planes_pars_fragment>
+  uniform float uHeroShadowDim;
   varying vec2 vLocal;
   varying float vOpacity;
   void main() {
@@ -309,7 +310,7 @@ const CONTACT_SHADOW_FRAG = /* glsl */ `
     float r2 = dot(vLocal, vLocal);
     if (r2 >= 1.0) discard;
     float falloff = exp(-4.5 * r2) * (1.0 - smoothstep(0.68, 1.0, sqrt(r2)));
-    gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(falloff * vOpacity, 0.0, 0.85));
+    gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(falloff * vOpacity * uHeroShadowDim, 0.0, 0.85));
   }
 `;
 
@@ -355,6 +356,9 @@ export class ContactShadowSystem {
 
     const mat = new THREE.ShaderMaterial({
       clipping: true,
+      uniforms: {
+        uHeroShadowDim: { value: 1.0 },
+      },
       vertexShader: CONTACT_SHADOW_VERT,
       fragmentShader: CONTACT_SHADOW_FRAG,
       transparent: true,

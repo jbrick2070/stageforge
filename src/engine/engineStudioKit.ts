@@ -6,7 +6,11 @@ import { createEnginePostPipeline } from './enginePost';
 import { exportStageGlb } from './stageGlb';
 import { computeFrameLuminanceGrid } from './renderProbe';
 import { surfaceLightingRuntime } from './surfaceLighting';
-import type { StageEngineRuntime, ViewControlsLike } from './engineRuntime';
+import type { EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
+
+export interface StudioEngineRuntimeOptions {
+  readonly onPostPipelineCreated?: (pipeline: EnginePostPipelineLike) => void;
+}
 
 /**
  * Synchronous runtime kit for Studio and Pitch Viewer.
@@ -14,9 +18,13 @@ import type { StageEngineRuntime, ViewControlsLike } from './engineRuntime';
  * synchronous GLB snapshots, and luminance probe helpers immediately available on frame 0
  * while keeping them completely out of `xr-show.html`'s static startup graph.
  */
-export function createStudioEngineRuntime(): StageEngineRuntime {
+export function createStudioEngineRuntime(options?: StudioEngineRuntimeOptions): StageEngineRuntime {
   return {
-    createPostPipeline: createEnginePostPipeline,
+    createPostPipeline: (renderer, scene, camera, dpr, postOptions) => {
+      const pipeline = createEnginePostPipeline(renderer, scene, camera, dpr, postOptions);
+      options?.onPostPipelineCreated?.(pipeline);
+      return pipeline;
+    },
     createOrbitControls: (camera: THREE.Camera, domElement?: HTMLElement): ViewControlsLike =>
       new OrbitControls(camera, domElement) as unknown as ViewControlsLike,
     readHumanRenderer,

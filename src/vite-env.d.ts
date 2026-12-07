@@ -322,6 +322,22 @@ type DesktopDiagnosticsCommandBridge =
         renderTier: string;
         gpuTimerStatus: string;
         gpuMs: number | null;
+        cinematic?: {
+          active: boolean;
+          depthFxActive: boolean;
+          contactAoActive: boolean;
+          heroShadowsActive: boolean;
+          fxObjectCount: number;
+          estimatedRtBytes: number;
+          passTimingsMs: {
+            opaqueMs: number | null;
+            depthAoMs: number | null;
+            fxMs: number | null;
+            shadowsMs: number | null;
+            postMs: number | null;
+            source: 'gpu' | 'cpu' | 'none';
+          };
+        } | null;
       };
     };
 

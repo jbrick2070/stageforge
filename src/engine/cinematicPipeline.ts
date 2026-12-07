@@ -12,6 +12,7 @@ import {
 } from './renderSettings';
 import type {
   CinematicEngineBindings,
+  CinematicPassTimingsMs,
   CinematicPipelineDiagnostics,
   PostPipelineCreateOptions,
 } from './engineRuntime';
@@ -22,14 +23,21 @@ import {
   syncDepthFxMaterials,
   updateDepthFxUniforms,
 } from './depthAwareFx';
+import { ContactAoPass } from './contactAoPass';
+import { HeroShadowsController } from './heroShadows';
+import { activeGpuTimerContexts } from './gpuTimer';
 
 /** Sentinel checked by `scripts/check-bundle.mjs` to enforce 100% lazy loading (0 B in startup closures). */
 export const CINEMATIC_PIPELINE_SENTINEL = 'stageforge.cinematic.pipeline.v1';
 
 /** Unified EL8 offscreen render-target memory cap (256 MiB). */
 export const CINEMATIC_MAX_RT_BYTES = 256 * 1024 * 1024;
-/** Two 2048x2048 32-bit depth shadow maps for Hero Shadows (`sideFills[0..1]`). */
-export const HERO_SHADOWS_MAP_BYTES = 2 * 2048 * 2048 * 4;
+/**
+ * Two 2048x2048 Three.js r187 WebGLShadowMap targets for Hero Shadows (`sideFills[0..1]`).
+ * H1: Each r187 SpotLight shadow map allocates an RGBA8 WebGLRenderTarget (4 B/px) plus a
+ * 32-bit DepthTexture (4 B/px) = 8 B/px -> 64 MiB total for 2 maps (1-to-1 with real VRAM).
+ */
+export const HERO_SHADOWS_MAP_BYTES = 2 * 2048 * 2048 * 8;
 
 export interface CinematicLedgerInput {
   readonly samples: number;
@@ -157,7 +165,7 @@ export function resolveCinematicMemoryPlan(
   let fxaaActive = requested.fxaaActive ?? (samples === 0);
   let depthFx = Boolean(requested.depthFx);
   let contactAo = Boolean(requested.contactAo);
-  const heroShadows = Boolean(requested.heroShadows);
+  let heroShadows = Boolean(requested.heroShadows);
   let bloomScale: 1 | 0.5 | 0 = requested.bloomAllocated ? requested.bloomScale : 0;
   const notices: string[] = [];
 
@@ -194,6 +202,10 @@ export function resolveCinematicMemoryPlan(
     bloomScale = 0;
     notices.push('Rendered without bloom (256 MiB VRAM cap)');
   }
+  if (measure() > capBytes && heroShadows) {
+    heroShadows = false;
+    notices.push('Rendered without Hero Shadows (256 MiB VRAM cap)');
+  }
 
   return {
     width: w,
@@ -223,7 +235,243 @@ export interface ContactAoStageLike {
     camera: THREE.Camera,
     targetRT: THREE.WebGLRenderTarget,
   ): void;
+  releaseLostContextBindings?(): void;
   dispose(): void;
+}
+
+type CinematicPassKey = 'opaque' | 'depthAo' | 'fx' | 'shadows' | 'post';
+
+interface DisjointTimerExtLike {
+  readonly TIME_ELAPSED_EXT: number;
+  readonly GPU_DISJOINT_EXT: number;
+}
+
+interface PendingPassQuery {
+  readonly key: CinematicPassKey;
+  readonly query: WebGLQuery;
+}
+
+const MAX_PENDING_PASS_QUERIES = 20;
+/** L2: Sample GPU per-pass timer queries on frame 0 and 1-in-30 frames (~2 Hz at 60 fps) to avoid steady-state query churn. */
+const PASS_TIMER_GPU_SAMPLE_STRIDE = 30;
+
+/**
+ * Non-overlapping per-pass GPU / CPU timer for Cinematic Depth (EL7 / EL13 / L1 / L2).
+ * Coordinates with `gpuTimer.ts`'s context lock so it never collides with whole-frame
+ * `measureFrames()` GPU queries or clears `GPU_DISJOINT_EXT` while `GpuTimerRing` owns the context.
+ */
+class CinematicPassTimer {
+  private gl: WebGL2RenderingContext | null = null;
+  private ext: DisjointTimerExtLike | null = null;
+  private readonly pending: PendingPassQuery[] = [];
+  private activeKey: CinematicPassKey | null = null;
+  private activeCpuStart = 0;
+  private activeUsesGpu = false;
+  private frameCounter = 0;
+  private sampleGpuThisFrame = false;
+  private gpuSuspended = false;
+  private hasGpuSamples = false;
+  private hasCpuSamples = false;
+  private readonly gpuMs: Record<CinematicPassKey, number | null> = {
+    opaque: null,
+    depthAo: null,
+    fx: null,
+    shadows: null,
+    post: null,
+  };
+  private readonly cpuMs: Record<CinematicPassKey, number | null> = {
+    opaque: null,
+    depthAo: null,
+    fx: null,
+    shadows: null,
+    post: null,
+  };
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.attachContext(renderer);
+  }
+
+  public attachContext(renderer: THREE.WebGLRenderer): void {
+    const rawGl = typeof renderer.getContext === 'function' ? renderer.getContext() : null;
+    if (!rawGl || typeof (rawGl as WebGL2RenderingContext).createQuery !== 'function') {
+      this.gl = null;
+      this.ext = null;
+      return;
+    }
+    const gl2 = rawGl as WebGL2RenderingContext;
+    const ext = gl2.getExtension('EXT_disjoint_timer_query_webgl2') as DisjointTimerExtLike | null;
+    this.gl = ext ? gl2 : null;
+    this.ext = ext;
+  }
+
+  public beginFrame(): void {
+    const gl = this.gl;
+    const busy = Boolean(gl && activeGpuTimerContexts.has(gl));
+    if (busy) {
+      // L1: Never read GPU_DISJOINT_EXT or issue queries while StageEngine's measureFrames() holds the timer.
+      if (this.pending.length > 0) this.discardPending();
+      this.gpuSuspended = true;
+      this.sampleGpuThisFrame = false;
+      return;
+    }
+    this.poll();
+    // L2: Sample GPU queries on frame 0 and once every PASS_TIMER_GPU_SAMPLE_STRIDE frames.
+    this.sampleGpuThisFrame = (this.frameCounter % PASS_TIMER_GPU_SAMPLE_STRIDE) === 0;
+    this.frameCounter++;
+  }
+
+  public poll(): void {
+    const gl = this.gl;
+    const ext = this.ext;
+    if (!gl || !ext || this.pending.length === 0) return;
+    if (activeGpuTimerContexts.has(gl)) {
+      this.gpuSuspended = true;
+      return;
+    }
+    if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+      this.onContextLost();
+      return;
+    }
+    if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+      this.discardPending();
+      return;
+    }
+    while (this.pending.length > 0) {
+      const head = this.pending[0];
+      if (!gl.getQueryParameter(head.query, gl.QUERY_RESULT_AVAILABLE)) break;
+      this.pending.shift();
+      const ns = Number(gl.getQueryParameter(head.query, gl.QUERY_RESULT));
+      gl.deleteQuery(head.query);
+      if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+        this.discardPending();
+        break;
+      }
+      if (Number.isFinite(ns) && ns >= 0) {
+        this.gpuMs[head.key] = ns / 1e6;
+        this.hasGpuSamples = true;
+        this.gpuSuspended = false;
+      }
+    }
+  }
+
+  public begin(key: CinematicPassKey): void {
+    this.activeKey = key;
+    this.activeCpuStart = typeof performance !== 'undefined' ? performance.now() : 0;
+    this.activeUsesGpu = false;
+    const gl = this.gl;
+    const ext = this.ext;
+    if (
+      !this.sampleGpuThisFrame
+      || !gl
+      || !ext
+      || this.pending.length >= MAX_PENDING_PASS_QUERIES
+      || activeGpuTimerContexts.has(gl)
+      || (typeof gl.isContextLost === 'function' && gl.isContextLost())
+    ) {
+      if (gl && activeGpuTimerContexts.has(gl)) this.gpuSuspended = true;
+      return;
+    }
+    const query = gl.createQuery();
+    if (!query) {
+      return;
+    }
+    activeGpuTimerContexts.add(gl);
+    gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+    this.pending.push({ key, query });
+    this.activeUsesGpu = true;
+  }
+
+  public end(key: CinematicPassKey): void {
+    if (this.activeKey !== key) return;
+    const cpuElapsed = typeof performance !== 'undefined' ? Math.max(0, performance.now() - this.activeCpuStart) : 0;
+    this.cpuMs[key] = cpuElapsed;
+    this.hasCpuSamples = true;
+    this.activeKey = null;
+
+    if (this.activeUsesGpu && this.gl && this.ext) {
+      const gl = this.gl;
+      const ext = this.ext;
+      this.activeUsesGpu = false;
+      activeGpuTimerContexts.delete(gl);
+      if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+        this.onContextLost();
+      } else {
+        gl.endQuery(ext.TIME_ELAPSED_EXT);
+      }
+    }
+  }
+
+  public clearPass(key: CinematicPassKey): void {
+    this.gpuMs[key] = null;
+    this.cpuMs[key] = null;
+  }
+
+  public snapshot(): CinematicPassTimingsMs {
+    if (this.hasGpuSamples && !this.gpuSuspended) {
+      return {
+        opaqueMs: this.gpuMs.opaque,
+        depthAoMs: this.gpuMs.depthAo,
+        fxMs: this.gpuMs.fx,
+        shadowsMs: this.gpuMs.shadows,
+        postMs: this.gpuMs.post,
+        source: 'gpu',
+      };
+    }
+    if (this.hasCpuSamples) {
+      return {
+        opaqueMs: this.cpuMs.opaque,
+        depthAoMs: this.cpuMs.depthAo,
+        fxMs: this.cpuMs.fx,
+        shadowsMs: this.cpuMs.shadows,
+        postMs: this.cpuMs.post,
+        source: 'cpu',
+      };
+    }
+    return {
+      opaqueMs: null,
+      depthAoMs: null,
+      fxMs: null,
+      shadowsMs: null,
+      postMs: null,
+      source: 'none',
+    };
+  }
+
+  private discardPending(): void {
+    const gl = this.gl;
+    if (gl && !(typeof gl.isContextLost === 'function' && gl.isContextLost())) {
+      for (const item of this.pending) {
+        try { gl.deleteQuery(item.query); } catch { /* ignore */ }
+      }
+    }
+    this.pending.length = 0;
+  }
+
+  public onContextLost(): void {
+    if (this.activeUsesGpu) {
+      this.activeUsesGpu = false;
+      if (this.gl) activeGpuTimerContexts.delete(this.gl);
+    }
+    this.activeKey = null;
+    this.pending.length = 0;
+    this.gl = null;
+    this.ext = null;
+  }
+
+  public dispose(): void {
+    const gl = this.gl;
+    const ext = this.ext;
+    const lost = !gl || (typeof gl.isContextLost === 'function' && gl.isContextLost());
+    if (this.activeUsesGpu && gl && ext && !lost) {
+      try { gl.endQuery(ext.TIME_ELAPSED_EXT); } catch { /* ignore */ }
+    }
+    this.activeUsesGpu = false;
+    this.activeKey = null;
+    if (gl) activeGpuTimerContexts.delete(gl);
+    this.discardPending();
+    this.gl = null;
+    this.ext = null;
+  }
 }
 
 const DEPTH_LINEAR_VERT = /* glsl */ `
@@ -307,10 +555,13 @@ export class CinematicPostPipeline {
   private readonly options: PostPipelineCreateOptions;
 
   private readonly splitter = new FxLayerSplitter();
+  private readonly heroShadows = new HeroShadowsController();
+  private readonly passTimer: CinematicPassTimer;
   private sceneRT: THREE.WebGLRenderTarget;
   /** Single-sample resolved FX target sharing `sceneRT.depthTexture`, allocated ONLY when `samples > 0` (H1). */
   private fxRT: THREE.WebGLRenderTarget | null = null;
-  private linDepthRT: THREE.WebGLRenderTarget;
+  /** Half-res R16F linear depth target, allocated ONLY when `depthFx || contactAo` is active. */
+  private linDepthRT: THREE.WebGLRenderTarget | null = null;
   /** Single depth-less RGBA16F post target allocated ONLY when FXAA follows OutputPass (R2-M1). */
   private postPingRT: THREE.WebGLRenderTarget | null = null;
 
@@ -323,7 +574,8 @@ export class CinematicPostPipeline {
   private readonly outputPass: OutputPass;
   private fxaaPass: ShaderPass | null = null;
   private contactAoStage: ContactAoStageLike | null = null;
-  private heroShadowsStageActive = false;
+  private customContactAoStage = false;
+  private heroShadowsOverride: boolean | null = null;
 
   private drawWidth: number;
   private drawHeight: number;
@@ -341,6 +593,7 @@ export class CinematicPostPipeline {
   /** R2-H1: Set true on WebGL context loss so first post-restore render recreates sceneRT + fxRT + linDepthRT + postPingRT. */
   private needsTargetRebuild = false;
   private precompileInFlight = false;
+  private precompileRerunQueued = false;
   private precompileToastShown = false;
   private disposed = false;
 
@@ -359,9 +612,10 @@ export class CinematicPostPipeline {
     this.drawWidth = Math.max(2, renderer.domElement.width || Math.round(1280 * dpr));
     this.drawHeight = Math.max(2, renderer.domElement.height || Math.round(720 * dpr));
 
+    this.passTimer = new CinematicPassTimer(renderer);
     this.sceneRT = this.createSceneRT(this.drawWidth, this.drawHeight, 0);
     this.fxRT = null;
-    this.linDepthRT = this.createLinDepthRT(this.drawWidth, this.drawHeight);
+    this.linDepthRT = null;
     this.postPingRT = null;
 
     this.depthLinearMaterial = new THREE.ShaderMaterial({
@@ -494,17 +748,18 @@ export class CinematicPostPipeline {
       this.contactAoStage.dispose();
     }
     this.contactAoStage = stage;
+    this.customContactAoStage = stage !== null;
     if (stage) {
       stage.setSize(this.drawWidth, this.drawHeight);
     }
     this.reapplyLastSettings();
   }
 
-  /** E2 hook: marks whether real Hero Shadow maps are allocated and active, refreshing the memory plan (R2-L5). */
+  /** E2 hook: allows overriding Hero Shadows availability in unit tests; null uses renderer.shadowMap capability. */
   public setHeroShadowsActive(active: boolean): void {
     const next = Boolean(active);
-    if (next === this.heroShadowsStageActive) return;
-    this.heroShadowsStageActive = next;
+    if (next === this.heroShadowsOverride) return;
+    this.heroShadowsOverride = next;
     this.reapplyLastSettings();
   }
 
@@ -529,6 +784,7 @@ export class CinematicPostPipeline {
 
   public markSceneDirty(): void {
     this.splitter.markDirty();
+    this.heroShadows.markDirty();
   }
 
   public updateFxaaResolution(): void {
@@ -569,13 +825,15 @@ export class CinematicPostPipeline {
 
     const requestedSamples = effectiveAa === 'msaa' ? 2 : 0;
     const requestedFxaa = effectiveAa === 'fxaa';
-    // M2: Only charge shadow-map memory when Hero Shadows stage is actually wired & active (E2).
+    const heroShadowsSupported = this.heroShadowsOverride !== null
+      ? this.heroShadowsOverride
+      : Boolean(this.renderer.shadowMap);
     const plan = resolveCinematicMemoryPlan(drawW, drawH, {
       samples: requestedSamples,
       fxaaActive: requestedFxaa,
       depthFx: cinematicFlags.depthFx,
-      contactAo: cinematicFlags.contactAo && this.contactAoStage !== null,
-      heroShadows: cinematicFlags.heroShadows && this.heroShadowsStageActive,
+      contactAo: cinematicFlags.contactAo,
+      heroShadows: cinematicFlags.heroShadows && heroShadowsSupported,
       bloomScale: rawBloomScale,
       bloomAllocated: rawBloomScale > 0,
     });
@@ -588,6 +846,7 @@ export class CinematicPostPipeline {
     this.lastEstimatedRtBytes = plan.estimatedBytes;
     this.samplesRequested = plan.samples;
     this.splitter.markDirty();
+    this.heroShadows.markDirty();
 
     // M3: Surface EL8 downgrade notices directly to the user (deduplicated per notice set).
     if (plan.downgradeNotices.length > 0) {
@@ -600,12 +859,15 @@ export class CinematicPostPipeline {
       this.lastToastedDowngradeKey = '';
     }
 
+    const needLinDepth = plan.depthFx || plan.contactAo;
     const targetsNeedRebuild =
       this.needsTargetRebuild
       || drawW !== this.drawWidth
       || drawH !== this.drawHeight
       || this.sceneRT.samples !== plan.samples
       || (plan.samples > 0 && this.fxRT === null)
+      || (needLinDepth && this.linDepthRT === null)
+      || (!needLinDepth && this.linDepthRT !== null)
       || (plan.fxaaActive && this.postPingRT === null)
       || (!plan.fxaaActive && this.postPingRT !== null);
 
@@ -613,10 +875,40 @@ export class CinematicPostPipeline {
       this.drawWidth = drawW;
       this.drawHeight = drawH;
       this.needsTargetRebuild = false;
-      this.rebuildTargets(drawW, drawH, plan.samples, plan.fxaaActive);
+      this.rebuildTargets(drawW, drawH, plan.samples, plan.fxaaActive, needLinDepth);
     }
 
-    this.contactAoStage?.setSize(drawW, drawH);
+    // E2 EL6: Lazily allocate owned ContactAoPass only when effectiveContactAo is active (0 B when off).
+    if (this.effectiveContactAo) {
+      if (!this.contactAoStage) {
+        this.contactAoStage = new ContactAoPass(drawW, drawH);
+        this.customContactAoStage = false;
+      } else {
+        this.contactAoStage.setSize(drawW, drawH);
+      }
+    } else if (this.contactAoStage && !this.customContactAoStage) {
+      this.contactAoStage.dispose();
+      this.contactAoStage = null;
+    }
+
+    // E2 EL7 / L4: Configure Hero Shadows only on inactive->active transition (avoiding full-scene re-walks on resize).
+    const bindings = this.options.getCinematicBindings?.() ?? null;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.effectiveHeroShadows && this.renderer.shadowMap) {
+      if (!this.heroShadows.isActive) {
+        this.heroShadows.enable(
+          this.renderer,
+          this.scene,
+          bindings?.sideFills ?? [],
+          bindings?.batchGroup ?? null,
+          nowMs,
+        );
+        this.triggerAsyncPrecompile(this.activeCamera);
+      }
+    } else if (this.heroShadows.isActive) {
+      this.heroShadows.disableAndRelease(this.renderer, this.scene, bindings?.sideFills);
+      this.passTimer.clearPass('shadows');
+    }
 
     if (plan.bloomScale === 0) {
       if (this.bloomPass) {
@@ -657,7 +949,13 @@ export class CinematicPostPipeline {
     }
   }
 
-  private rebuildTargets(drawW: number, drawH: number, samples: number, fxaaActive: boolean): void {
+  private rebuildTargets(
+    drawW: number,
+    drawH: number,
+    samples: number,
+    fxaaActive: boolean,
+    needLinDepth = this.effectiveDepthFx || this.effectiveContactAo,
+  ): void {
     this.disposeFxRT();
     this.disposePostPingRT();
     const oldScene = this.sceneRT;
@@ -668,13 +966,13 @@ export class CinematicPostPipeline {
     this.fxRT = samples > 0 && this.sceneRT.depthTexture
       ? this.createFxRT(drawW, drawH, this.sceneRT.depthTexture)
       : null;
-    this.linDepthRT = this.createLinDepthRT(drawW, drawH);
+    this.linDepthRT = needLinDepth ? this.createLinDepthRT(drawW, drawH) : null;
     this.postPingRT = fxaaActive ? this.createPostPingRT(drawW, drawH) : null;
     this.depthLinearMaterial.uniforms.tDepth.value = this.sceneRT.depthTexture;
 
     oldDepth?.dispose();
     oldScene.dispose();
-    oldLin.dispose();
+    oldLin?.dispose();
   }
 
   public setBloomStrength(strength: number): void {
@@ -707,13 +1005,19 @@ export class CinematicPostPipeline {
   }
 
   private triggerAsyncPrecompile(camera: THREE.Camera): void {
-    if (this.precompileInFlight || this.disposed) return;
+    if (this.disposed) return;
+    if (this.precompileInFlight) {
+      // M1: Queue a follow-up compileAsync pass when new depth-FX hooks arrive while shadows precompile is in flight.
+      this.precompileRerunQueued = true;
+      return;
+    }
     const compileAsync = (this.renderer as THREE.WebGLRenderer & {
       compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
     }).compileAsync;
     if (typeof compileAsync !== 'function') return;
 
     this.precompileInFlight = true;
+    this.precompileRerunQueued = false;
     if (!this.precompileToastShown) {
       this.precompileToastShown = true;
       this.options.onToast?.('Preparing cinematic shaders…');
@@ -722,23 +1026,34 @@ export class CinematicPostPipeline {
       .catch(() => { /* ignore compileAsync cancellation during disposal/context loss */ })
       .finally(() => {
         this.precompileInFlight = false;
+        if (this.precompileRerunQueued && !this.disposed) {
+          this.precompileRerunQueued = false;
+          this.triggerAsyncPrecompile(this.activeCamera);
+        }
       });
   }
 
   public render(deltaTime?: number): void {
     if (this.disposed) return;
-    // R2-H1: Recreate sceneRT, fxRT (if MSAA > 0), linDepthRT, and postPingRT on first frame after WebGL context restore.
+    const needLinDepth = this.effectiveDepthFx || this.effectiveContactAo;
+    // R2-H1: Recreate sceneRT, fxRT (if MSAA > 0), linDepthRT (if needed), and postPingRT on first frame after WebGL context restore.
     if (
       this.needsTargetRebuild
       || (this.samplesRequested > 0 && !this.fxRT)
+      || (needLinDepth && !this.linDepthRT)
       || (this.effectiveFxaa && !this.postPingRT)
     ) {
       this.needsTargetRebuild = false;
-      this.rebuildTargets(this.drawWidth, this.drawHeight, this.samplesRequested, this.effectiveFxaa);
+      this.passTimer.attachContext(this.renderer);
+      this.rebuildTargets(this.drawWidth, this.drawHeight, this.samplesRequested, this.effectiveFxaa, needLinDepth);
+      this.contactAoStage?.setSize(this.drawWidth, this.drawHeight);
     }
+
+    this.passTimer.beginFrame();
 
     const bindings: CinematicEngineBindings | null = this.options.getCinematicBindings?.() ?? null;
     const batchGroup = bindings?.batchGroup ?? null;
+    const sideFills = bindings?.sideFills ?? [];
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.splitter.refreshIfNeeded(this.scene, batchGroup, nowMs);
 
@@ -754,7 +1069,7 @@ export class CinematicPostPipeline {
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     const prevBackground = this.scene.background;
-    const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+    const prevShadowAutoUpdate = renderer.shadowMap ? renderer.shadowMap.autoUpdate : true;
     const cam = this.activeCamera;
     const isOrtho = 'isOrthographicCamera' in cam && Boolean((cam as THREE.OrthographicCamera).isOrthographicCamera);
     const typedCam = cam as THREE.PerspectiveCamera | THREE.OrthographicCamera;
@@ -766,35 +1081,90 @@ export class CinematicPostPipeline {
       this.splitter.withSplitLayers(
         cam,
         () => {
-          // Pass A: Opaque (L0 only) -> sceneRT (resolves both color & depthTexture when switching away).
+          // Pass 0 + Pass A: Hero Shadows (EL7, skipped on dark/blackout) + Opaque (L0 only -> sceneRT).
+          // Run shadowMap.render inside WebGLRenderer.render so currentRenderState, RenderBatcher.sync(),
+          // and clipping.beginShadows()/endShadows() stay 100% native, while timing shadows & opaque separately.
+          const activeShadowLights = this.effectiveHeroShadows && this.heroShadows.isActive
+            ? this.heroShadows.prepareFrame(renderer, this.scene, sideFills, batchGroup, nowMs)
+            : null;
+          const willRenderShadows = Boolean(
+            activeShadowLights
+            && activeShadowLights.length > 0
+            && renderer.shadowMap
+            && typeof renderer.shadowMap.render === 'function',
+          );
+          if (!willRenderShadows) {
+            this.passTimer.clearPass('shadows');
+          }
+
           this.sceneRT.resolveDepthBuffer = true;
           renderer.autoClear = true;
           renderer.setRenderTarget(this.sceneRT);
-          renderer.render(this.scene, cam);
 
-          // Pass B: Linearize sceneRT.depthTexture -> 1/2-res R16F linDepthRT (resolves MSAA sceneRT ONCE; 0 feedback loop).
-          if (this.effectiveDepthFx || this.effectiveContactAo) {
-            this.depthLinearMaterial.uniforms.tDepth.value = this.sceneRT.depthTexture;
-            (this.depthLinearMaterial.uniforms.uCamParams.value as THREE.Vector3).set(near, far, isOrtho ? 1 : 0);
-            renderer.autoClear = true;
-            renderer.setRenderTarget(this.linDepthRT);
-            this.depthLinearQuad.render(renderer);
+          if (willRenderShadows && renderer.shadowMap) {
+            const shadowMap = renderer.shadowMap;
+            const origShadowRender = shadowMap.render;
+            let opaqueStarted = false;
+            shadowMap.render = (lights, s, c) => {
+              this.passTimer.begin('shadows');
+              try {
+                origShadowRender.call(shadowMap, lights, s, c);
+              } finally {
+                this.passTimer.end('shadows');
+              }
+              this.passTimer.begin('opaque');
+              opaqueStarted = true;
+            };
+            try {
+              renderer.render(this.scene, cam);
+            } finally {
+              shadowMap.render = origShadowRender;
+              if (opaqueStarted) {
+                this.passTimer.end('opaque');
+              }
+            }
+          } else {
+            this.passTimer.begin('opaque');
+            try {
+              renderer.render(this.scene, cam);
+            } finally {
+              this.passTimer.end('opaque');
+            }
           }
 
-          // H1: When MSAA is active, Three.js invalidated the multisampled FBO during Pass A resolve.
-          // Copy the resolved antialiased opaque texture into single-sample `fxRT` (which shares
-          // `sceneRT.depthTexture`) with depthTest/Write=false so both color & depth survive cleanly.
-          if (this.fxRT) {
-            this.opaqueCopyMaterial.uniforms.tScene.value = this.sceneRT.texture;
-            renderer.autoClear = false;
-            renderer.setRenderTarget(this.fxRT);
-            this.opaqueCopyQuad.render(renderer);
-          }
+          // Pass B + OpaqueCopy + Pass C (Linear depth -> optional MSAA copy -> Contact AO BEFORE Pass D).
+          const runDepthOrAo = Boolean((this.effectiveDepthFx || this.effectiveContactAo) && this.linDepthRT);
+          if (runDepthOrAo || this.fxRT) {
+            this.passTimer.begin('depthAo');
+            try {
+              if (runDepthOrAo && this.linDepthRT) {
+                this.depthLinearMaterial.uniforms.tDepth.value = this.sceneRT.depthTexture;
+                (this.depthLinearMaterial.uniforms.uCamParams.value as THREE.Vector3).set(near, far, isOrtho ? 1 : 0);
+                renderer.autoClear = true;
+                renderer.setRenderTarget(this.linDepthRT);
+                this.depthLinearQuad.render(renderer);
+              }
 
-          // Pass C: Contact AO (E2 plug-in slot; pure no-op in E1). Applied onto single-sample
-          // `activeSceneRT` BEFORE Pass D so Contact AO never darkens volumetric beams (EL6).
-          if (this.effectiveContactAo && this.contactAoStage) {
-            this.contactAoStage.renderAndApply(renderer, this.linDepthRT.texture, cam, activeSceneRT);
+              // H1: When MSAA is active, Three.js invalidated the multisampled FBO during Pass A resolve.
+              // Copy the resolved antialiased opaque texture into single-sample `fxRT` (which shares
+              // `sceneRT.depthTexture`) with depthTest/Write=false so both color & depth survive cleanly.
+              if (this.fxRT) {
+                this.opaqueCopyMaterial.uniforms.tScene.value = this.sceneRT.texture;
+                renderer.autoClear = false;
+                renderer.setRenderTarget(this.fxRT);
+                this.opaqueCopyQuad.render(renderer);
+              }
+
+              // Pass C (E2 EL6): Depth-only Contact AO applied multiplicatively onto single-sample
+              // `activeSceneRT` BEFORE Pass D so Contact AO never darkens volumetric beams (EL6).
+              if (this.effectiveContactAo && this.contactAoStage && this.linDepthRT) {
+                this.contactAoStage.renderAndApply(renderer, this.linDepthRT.texture, cam, activeSceneRT);
+              }
+            } finally {
+              this.passTimer.end('depthAo');
+            }
+          } else {
+            this.passTimer.clearPass('depthAo');
           }
         },
         () => {
@@ -804,21 +1174,23 @@ export class CinematicPostPipeline {
           // force-clear opaque colour & depth when `scene.background` is a solid Color!
           // R2-L3: Disable shadowMap.autoUpdate during Pass D so E2 Hero Shadows never re-render with FX-only casters.
           updateDepthFxUniforms({
-            enabled: this.effectiveDepthFx,
-            linDepthTexture: this.effectiveDepthFx ? this.linDepthRT.texture : null,
+            enabled: this.effectiveDepthFx && this.linDepthRT !== null,
+            linDepthTexture: this.effectiveDepthFx && this.linDepthRT ? this.linDepthRT.texture : null,
             drawWidth: this.drawWidth,
             drawHeight: this.drawHeight,
             camera: cam,
           });
           this.scene.background = null;
-          renderer.shadowMap.autoUpdate = false;
+          if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
           renderer.autoClear = false;
           renderer.setRenderTarget(activeSceneRT);
+          this.passTimer.begin('fx');
           try {
             renderer.render(this.scene, cam);
           } finally {
+            this.passTimer.end('fx');
             this.scene.background = prevBackground;
-            renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+            if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
             disableDepthFxUniforms();
           }
         },
@@ -826,23 +1198,28 @@ export class CinematicPostPipeline {
 
       // Pass E (R2-M1): Direct post chain using AT MOST ONE depth-less `postPingRT` (only when FXAA is active).
       renderer.autoClear = prevAutoClear;
-      if (this.bloomPass && this.bloomPass.enabled) {
-        this.bloomPass.renderToScreen = false;
-        this.bloomPass.render(renderer, activeSceneRT, activeSceneRT, deltaTime ?? 0, false);
-      }
+      this.passTimer.begin('post');
+      try {
+        if (this.bloomPass && this.bloomPass.enabled) {
+          this.bloomPass.renderToScreen = false;
+          this.bloomPass.render(renderer, activeSceneRT, activeSceneRT, deltaTime ?? 0, false);
+        }
 
-      if (this.fxaaPass && this.fxaaPass.enabled && this.postPingRT) {
-        this.outputPass.renderToScreen = false;
-        this.outputPass.render(renderer, this.postPingRT, activeSceneRT, deltaTime ?? 0, false);
-        this.fxaaPass.renderToScreen = true;
-        this.fxaaPass.render(renderer, this.postPingRT, this.postPingRT, deltaTime ?? 0, false);
-      } else {
-        this.outputPass.renderToScreen = true;
-        this.outputPass.render(renderer, activeSceneRT, activeSceneRT, deltaTime ?? 0, false);
+        if (this.fxaaPass && this.fxaaPass.enabled && this.postPingRT) {
+          this.outputPass.renderToScreen = false;
+          this.outputPass.render(renderer, this.postPingRT, activeSceneRT, deltaTime ?? 0, false);
+          this.fxaaPass.renderToScreen = true;
+          this.fxaaPass.render(renderer, this.postPingRT, this.postPingRT, deltaTime ?? 0, false);
+        } else {
+          this.outputPass.renderToScreen = true;
+          this.outputPass.render(renderer, activeSceneRT, activeSceneRT, deltaTime ?? 0, false);
+        }
+      } finally {
+        this.passTimer.end('post');
       }
     } finally {
       this.scene.background = prevBackground;
-      renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+      if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
       disableDepthFxUniforms();
       renderer.autoClear = prevAutoClear;
       renderer.setRenderTarget(prevTarget);
@@ -850,7 +1227,9 @@ export class CinematicPostPipeline {
   }
 
   public activePassNames(): string[] {
-    const active: string[] = ['CinematicOpaquePass'];
+    const active: string[] = [];
+    if (this.effectiveHeroShadows && this.heroShadows.isActive) active.push('HeroShadowsPass');
+    active.push('CinematicOpaquePass');
     if (this.effectiveDepthFx || this.effectiveContactAo) active.push('DepthLinearPass');
     if (this.effectiveContactAo && this.contactAoStage) active.push('ContactAOPass');
     active.push('CinematicFxPass');
@@ -862,6 +1241,7 @@ export class CinematicPostPipeline {
 
   public describePasses(): { name: string; enabled: boolean }[] {
     const passes: { name: string; enabled: boolean }[] = [
+      { name: 'HeroShadowsPass', enabled: this.effectiveHeroShadows && this.heroShadows.isActive },
       { name: 'CinematicOpaquePass', enabled: true },
       { name: 'DepthLinearPass', enabled: this.effectiveDepthFx || this.effectiveContactAo },
       { name: 'ContactAOPass', enabled: this.effectiveContactAo && this.contactAoStage !== null },
@@ -901,23 +1281,29 @@ export class CinematicPostPipeline {
       loading: false,
       depthFxActive: this.effectiveDepthFx,
       contactAoActive: this.effectiveContactAo && this.contactAoStage !== null,
-      heroShadowsActive: this.effectiveHeroShadows,
+      heroShadowsActive: this.effectiveHeroShadows && this.heroShadows.isActive,
       fxRTActive: this.fxRT !== null,
       fxObjectCount: this.splitter.count,
       hookedMaterialCount: this.hookedMaterialCount,
       estimatedRtBytes: this.lastEstimatedRtBytes,
       downgradeNotices: this.lastDowngradeNotices,
+      passTimingsMs: this.passTimer.snapshot(),
+      shadowStats: this.heroShadows.getStats(),
     };
   }
 
   public releaseLostContextBindings(): void {
     disableDepthFxUniforms();
+    this.passTimer.onContextLost();
+    this.heroShadows.releaseLostContextBindings();
+    this.contactAoStage?.releaseLostContextBindings?.();
     this.needsTargetRebuild = true;
     this.disposeFxRT();
     this.disposePostPingRT();
     this.sceneRT.depthTexture?.dispose();
     this.sceneRT.dispose();
-    this.linDepthRT.dispose();
+    this.linDepthRT?.dispose();
+    this.linDepthRT = null;
     if (this.bloomPass) {
       this.bloomPass.renderTargetBright.dispose();
       this.bloomPass.renderTargetsHorizontal.forEach((target) => target.dispose());
@@ -928,14 +1314,19 @@ export class CinematicPostPipeline {
   public dispose(): void {
     this.disposed = true;
     disableDepthFxUniforms();
+    this.passTimer.dispose();
+    const bindings = this.options.getCinematicBindings?.() ?? null;
+    this.heroShadows.disableAndRelease(this.renderer, this.scene, bindings?.sideFills);
     this.splitter.clear();
     this.contactAoStage?.dispose();
     this.contactAoStage = null;
+    this.customContactAoStage = false;
     this.disposeFxRT();
     this.disposePostPingRT();
     this.sceneRT.depthTexture?.dispose();
     this.sceneRT.dispose();
-    this.linDepthRT.dispose();
+    this.linDepthRT?.dispose();
+    this.linDepthRT = null;
     this.depthLinearMaterial.dispose();
     this.depthLinearQuad.dispose();
     this.opaqueCopyMaterial.dispose();
