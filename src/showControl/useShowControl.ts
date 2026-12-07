@@ -702,6 +702,7 @@ export function useShowControl(
 
   const setOscTxEnabled = useCallback(async (nextEnabled: boolean) => {
     if (!enabledRef.current) return;
+    if (nextEnabled && suspendOutboundRef.current) return;
     const nextFlags = { ...flagsRef.current, oscTxActive: nextEnabled };
     flagsRef.current = nextFlags;
     setOscTxActive(nextEnabled);
@@ -718,6 +719,7 @@ export function useShowControl(
 
   const setArtnetTcTxEnabled = useCallback(async (nextEnabled: boolean) => {
     if (!enabledRef.current) return;
+    if (nextEnabled && suspendOutboundRef.current) return;
     const nextFlags = { ...flagsRef.current, artnetTcTxEnabled: nextEnabled };
     flagsRef.current = nextFlags;
     setArtnetTcTxState(nextEnabled);
@@ -759,6 +761,7 @@ export function useShowControl(
 
   const setMidiMtcTxEnabled = useCallback((nextEnabled: boolean) => {
     if (!enabledRef.current) return;
+    if (nextEnabled && suspendOutboundRef.current) return;
     setMidiMtcTxState(nextEnabled);
   }, []);
 

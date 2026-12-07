@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
 import { createStudioEngineRuntime } from './engine/engineStudioKit';
+import type { StageEngineRuntime } from './engine/engineRuntime';
 import { createViewportNav3d, isNavFlightKey, type ViewportNavController } from './engine/viewportNav3d';
 import type { LuxOverlaySummary } from './engine/luxOverlayView';
 import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
@@ -240,6 +241,7 @@ const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOv
 const LuxOverlayLegend = deferredComponent(() => import('./components/LuxOverlayLegend').then((m) => m.LuxOverlayLegend));
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
+const CaptureExportModal = deferredComponent(() => import('./components/CaptureExportModal').then((m) => m.CaptureExportModal));
 import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
@@ -304,6 +306,17 @@ function shouldOpenLdiSplashOnBoot(): boolean {
   } catch {
     return true;
   }
+}
+
+function deriveShowShotDocumentId(rig: RigConfig): string {
+  if (isSignalTower(rig)) return 'workspace:signal-tower';
+  const signature = `${rig.venue}|${rig.name.trim().toLowerCase() || 'untitled'}`;
+  let hash = 2166136261;
+  for (let i = 0; i < signature.length; i++) {
+    hash ^= signature.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `show:${rig.venue}:${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 const EMPTY_AUDIO: AudioMetrics = {
@@ -655,6 +668,13 @@ export const App: React.FC = () => {
   // warning-acknowledged, non-persistent override and clears it on hide/exit.
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
   const [webglContextLost, setWebglContextLost] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureRecordingActive, setCaptureRecordingActive] = useState(false);
+  const captureRecordingActiveRef = useRef(false);
+  captureRecordingActiveRef.current = captureRecordingActive;
+  const [captureInterlockActive, setCaptureInterlockActive] = useState(false);
+  const captureInterlockRef = useRef(false);
+  const studioRuntimeRef = useRef<StageEngineRuntime | null>(null);
 
   const applyPrefersReducedMotion = useCallback((matches: boolean) => {
     const next = Boolean(matches);
@@ -688,9 +708,9 @@ export const App: React.FC = () => {
 
   const webXrOutputBlocked = webXrPageInterlocked || webXrBlocksPhysicalOutput(webXrPhase);
   const effectiveFullRateStrobe = resolveEffectiveFullRateStrobe({
-    userOptIn: fullRateStrobeOptIn,
+    userOptIn: fullRateStrobeOptIn && !captureInterlockActive,
     prefersReducedMotion,
-    xrPresenting: webXrOutputBlocked,
+    xrPresenting: webXrOutputBlocked || captureInterlockActive,
     viewerMode,
   });
   const effectiveFullRateStrobeRef = useRef(effectiveFullRateStrobe);
@@ -800,13 +820,13 @@ export const App: React.FC = () => {
   // Clear the session-only full-rate opt-in whenever reduced-motion turns on or Pitch Viewer is entered
   // so leaving Pitch Viewer or disabling reduced-motion never silently re-arms full-rate flashing.
   useEffect(() => {
-    if (prefersReducedMotion || viewerMode || webXrOutputBlocked) {
+    if (prefersReducedMotion || viewerMode || webXrOutputBlocked || captureInterlockActive) {
       setFullRateStrobeOptIn(false);
     }
-    if (prefersReducedMotion) {
+    if (prefersReducedMotion || captureInterlockActive) {
       engineRef.current?.setFullRateStrobePreview(false);
     }
-  }, [prefersReducedMotion, viewerMode, webXrOutputBlocked]);
+  }, [prefersReducedMotion, viewerMode, webXrOutputBlocked, captureInterlockActive]);
 
   useEffect(() => {
     engineRef.current?.setFullRateStrobePreview(effectiveFullRateStrobe);
@@ -1591,6 +1611,11 @@ export const App: React.FC = () => {
       ? crypto.randomUUID()
       : `doc-${Date.now()}`,
   );
+  // Stable per-show Saved Camera Shots key: invariant across cue/rig edits, browser restarts, and
+  // save/reopen cycles (and carries shots forward lazily if the rig is renamed in-place).
+  const [shotDocumentId, setShotDocumentId] = useState<string>(() => deriveShowShotDocumentId(rig));
+  const shotDocumentIdRef = useRef(shotDocumentId);
+  shotDocumentIdRef.current = shotDocumentId;
   const ownedSessionDocIdsRef = useRef<Set<string>>(new Set([sessionDocIdRef.current]));
   const sessionRevisionRef = useRef(0);
   const sessionDirtyMutationRevRef = useRef(0);
@@ -1720,6 +1745,15 @@ export const App: React.FC = () => {
     clearAllBumps,
     () => {
       if (
+        captureInterlockRef.current ||
+        engineRef.current?.isCapturePhysicalOutputInterlocked()
+      ) {
+        return {
+          allowed: false,
+          reason: 'Live DMX output is locked while capture or recording is active.',
+        };
+      }
+      if (
         webXrPageInterlocked || webXrBlocksPhysicalOutput(webXrPhaseRef.current) ||
         engineRef.current?.isWebXrPhysicalOutputInterlocked()
       ) {
@@ -1757,6 +1791,10 @@ export const App: React.FC = () => {
   }, [invalidateArtNetDocument, invalidatePsnDocument, clearDiscovery]);
 
   const beginWebXrRequest = useCallback((mod: WebXrModule) => {
+    if (captureInterlockRef.current) {
+      showToast('Stop capture or recording before entering VR.');
+      return;
+    }
     const dmx = liveDmxRef.current;
     if (dmx.armed || dmx.isLive) {
       showToast('VR is blocked while physical output is armed or live.');
@@ -3038,7 +3076,7 @@ export const App: React.FC = () => {
       }
     },
     onToast: showToast,
-  }, capabilities.showControl, aiBridgeSuspendOutbound);
+  }, capabilities.showControl, aiBridgeSuspendOutbound || captureInterlockActive);
   const showControlRef = useRef(showControl);
   showControlRef.current = showControl;
   clockModeRef.current = showControl.clockMode;
@@ -3231,6 +3269,7 @@ export const App: React.FC = () => {
           framePacingBypass: () => {
             if (liveDmxRef.current.isLive) return 'physical-output';
             if (timelineRef.current.isRecording()) return 'recording';
+            if (captureRecordingActiveRef.current) return 'capture';
             if (replaying.current || timelineRef.current.isPlaying()) return 'replay';
             if (preflightOpenRef.current) return 'preflight';
           },
@@ -3243,7 +3282,11 @@ export const App: React.FC = () => {
               showToast('Graphics context restored');
             }
           },
-          runtime: createStudioEngineRuntime(),
+          runtime: (() => {
+            const rt = createStudioEngineRuntime();
+            studioRuntimeRef.current = rt;
+            return rt;
+          })(),
         },
       );
     } catch (error) {
@@ -3384,19 +3427,54 @@ export const App: React.FC = () => {
       setQualityPreset: (preset: QualityPreset, persist = false) => handleSelectQualityPreset(preset, persist),
       setPrefersReducedMotion: (enabled: boolean) => applyPrefersReducedMotion(Boolean(enabled)),
       setFullRateStrobePreview: (enabled: boolean) => {
-        const nextOptIn = Boolean(enabled);
+        const nextOptIn = Boolean(enabled) && !captureInterlockRef.current;
         setFullRateStrobeOptIn(nextOptIn);
         const eff = resolveEffectiveFullRateStrobe({
           userOptIn: nextOptIn,
           prefersReducedMotion: typeof window !== 'undefined' && typeof window.matchMedia === 'function'
             ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
             : false,
-          xrPresenting: isWebXrPageInterlocked() || webXrBlocksPhysicalOutput(webXrPhaseRef.current),
+          xrPresenting: isWebXrPageInterlocked() || webXrBlocksPhysicalOutput(webXrPhaseRef.current) || captureInterlockRef.current,
           viewerMode: viewerModeRef.current,
         });
         effectiveFullRateStrobeRef.current = eff;
         engine.setFullRateStrobePreview(eff);
       },
+      getFullRateStrobePreview: () => engine.getFullRateStrobePreview(),
+      openCapture: () => setCaptureOpen(true),
+      captureInterlockActive: () => captureInterlockRef.current,
+      getCameraShotPose: () => {
+        const b = engine.getCaptureBindings();
+        const ortho = b.getOrthoView();
+        const cam = ortho?.camera ?? b.perspectiveCamera;
+        const target = (ortho?.controls ?? b.perspectiveControls).target;
+        return {
+          position: [cam.position.x, cam.position.y, cam.position.z],
+          target: [target.x, target.y, target.z],
+          fov: b.perspectiveCamera.fov,
+          projection: ortho ? 'orthographic' : 'perspective',
+          viewMode: ortho ? b.getViewMode() : 'perspective',
+          zoom: cam.zoom,
+        };
+      },
+      setCaptureViewMode: (mode: LinkedViewMode) => {
+        setViewMode(mode);
+        engine.setViewMode(mode);
+      },
+      setOrthoZoomForTest: (zoom: number) => {
+        const ortho = engine.getCaptureBindings().getOrthoView();
+        if (ortho) {
+          ortho.camera.zoom = zoom;
+          ortho.camera.updateProjectionMatrix();
+        }
+      },
+      dmxArmAttempt: () => liveDmxRef.current.arm(),
+      showControlOutboundTx: () => ({
+        midiMtcTxEnabled: showControlRef.current.runtime.midiMtcTxEnabled,
+        artnetTcTxEnabled: showControlRef.current.runtime.artnetTcTxEnabled,
+        oscTxActive: showControlRef.current.runtime.oscTxActive,
+      }),
+      setMidiMtcTxEnabled: (enabled: boolean) => showControlRef.current.setMidiMtcTxEnabled(enabled),
       resetParticles: (seed?: number) => engine.resetParticles(seed),
       stepAndReadLuminance: (dtMs: number, audioFrame?: AudioMetrics) => import.meta.env.DEV
         ? engine.stepAndReadLuminance(dtMs, audioFrame)
@@ -5087,6 +5165,18 @@ export const App: React.FC = () => {
     const replacing = mode === 'document' || mode === 'preset' || mode === 'replace' || mode === 'concert';
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
     if (replacing) advanceInputDocument();
+    const nextShotDocId = deriveShowShotDocumentId(next);
+    if (mode === 'preset' || mode === 'replace') {
+      shotDocumentIdRef.current = nextShotDocId;
+      setShotDocumentId(nextShotDocId);
+    } else if (mode === 'edit' && nextShotDocId !== shotDocumentIdRef.current) {
+      const prevShotDocId = shotDocumentIdRef.current;
+      shotDocumentIdRef.current = nextShotDocId;
+      setShotDocumentId(nextShotDocId);
+      void import('./data/savedShots')
+        .then((m) => m.migrateSavedShotsDocumentKey(prevShotDocId, nextShotDocId))
+        .catch(() => {});
+    }
     if (mode !== 'concert') cancelDemoTrackLoad();
     if (mode !== 'document' && mode !== 'transient') {
       const keys = retainUnits ? laserReferenceTransition(rigRef.current, next) : new Map<string, string>();
@@ -5832,6 +5922,9 @@ export const App: React.FC = () => {
       clearAllBumps();
       expectedMusic.current = file.media?.music ?? NO_MUSIC;
       applyRig(nextRig, false, 'document');
+      const openedShotDocId = deriveShowShotDocumentId(nextRig);
+      shotDocumentIdRef.current = openedShotDocId;
+      setShotDocumentId(openedShotDocId);
       installCues(file.cues); setActiveCueId(file.activeCueId);
       setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
       setShowState(look); autoDirRef.current = look.autoDirector;
@@ -7293,8 +7386,8 @@ export const App: React.FC = () => {
 
   const demoOpeningBlack = showState.autoDirector && audioDiscrete.openingBlack;
   useEffect(() => {
-    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen || ldiSplashOpen)) clearAllBumps();
-  }, [cinemaMode, designerRig, costModalOpen, helpOpen, ldiSplashOpen, viewerMode, clearAllBumps]);
+    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen || ldiSplashOpen || captureOpen)) clearAllBumps();
+  }, [cinemaMode, designerRig, costModalOpen, helpOpen, ldiSplashOpen, captureOpen, viewerMode, clearAllBumps]);
   // Every cue the take fires; the console draws them all as scrubber markers.
   const takeCues = useMemo(() => (timeline.timeline?.events ?? [])
     .filter((e): e is TimelineEvent & { cueId: string } => typeof e.cueId === 'string')
@@ -8823,6 +8916,9 @@ export const App: React.FC = () => {
         onOpenPreflight={() => setPreflightOpen(true)}
         helpOpen={helpOpen}
         onToggleHelp={toggleHelp}
+        captureOpen={captureOpen}
+        captureRecording={captureRecordingActive}
+        onToggleCapture={() => setCaptureOpen((v) => !v)}
         audioOpenRequest={audioOpenRequest}
         uiDensity={uiDensity}
         onChangeUiDensity={handleChangeUiDensity}
@@ -8851,7 +8947,10 @@ export const App: React.FC = () => {
           showWebXrSetting: !window.stageforgeDesktop,
           effectiveReducedEffects: effectiveLookOutput.reducedEffects,
           reducedEffectsReason: effectiveLookOutput.reducedReason,
-          onSetFullRateOptIn: setFullRateStrobeOptIn,
+          onSetFullRateOptIn: (enabled: boolean) => {
+            if (captureInterlockRef.current) return;
+            setFullRateStrobeOptIn(enabled);
+          },
           uiDensity,
           onChangeUiDensity: handleChangeUiDensity,
           crowdCastMode,
@@ -9639,6 +9738,64 @@ export const App: React.FC = () => {
         <ShortcutOverlay
           viewerMode={viewerMode}
           onClose={() => setShortcutsOpen(false)}
+        />
+      )}
+
+      {!viewerMode && (captureOpen || captureRecordingActive) && (
+        <CaptureExportModal
+          documentId={concertActIndex !== null ? `detroit:${getConcertAct(concertActIndex).id}` : shotDocumentId}
+          showTitle={concertActIndex !== null ? getConcertAct(concertActIndex).title : (rig.name || 'StageForge Show')}
+          minimized={!captureOpen && captureRecordingActive}
+          onMinimize={() => setCaptureOpen(false)}
+          onExpand={() => setCaptureOpen(true)}
+          onClose={() => setCaptureOpen(false)}
+          onRecordingActiveChange={(active) => {
+            captureRecordingActiveRef.current = active;
+            setCaptureRecordingActive(active);
+          }}
+          onToast={showToast}
+          getEngineBindings={() => {
+            const b = engineRef.current?.getCaptureBindings();
+            if (!b) return null;
+            return {
+              ...b,
+              setViewMode: (mode) => {
+                setViewMode(mode);
+                b.setViewMode(mode);
+              },
+            };
+          }}
+          wakeStageForCapture={previewRig}
+          setFrameObserver={(observer) => engineRef.current?.setCaptureFrameObserver(observer)}
+          getProgramAudioTap={() => audioEngineRef.current?.getProgramAudioTap() ?? null}
+          interlock={{
+            acquireCaptureInterlock: async () => {
+              captureInterlockRef.current = true;
+              setCaptureInterlockActive(true);
+              setFullRateStrobeOptIn(false);
+              effectiveFullRateStrobeRef.current = false;
+              engineRef.current?.setCaptureOutputInterlock(true);
+              engineRef.current?.setFullRateStrobePreview(false);
+              // H2: Explicitly disarm all outbound network & timecode transmit toggles so they never auto-rearm afterward.
+              showControlRef.current.setMidiMtcTxEnabled(false);
+              await Promise.all([
+                liveDmxRef.current.disable(),
+                showControlRef.current.setArtnetTcTxEnabled(false),
+                showControlRef.current.setOscTxEnabled(false),
+              ]);
+              liveDmxRef.current.disarm();
+            },
+            releaseCaptureInterlock: () => {
+              captureInterlockRef.current = false;
+              setCaptureInterlockActive(false);
+              engineRef.current?.setCaptureOutputInterlock(false);
+            },
+          }}
+          loadCaptureSession={() => (
+            studioRuntimeRef.current?.loadCaptureSession
+              ? studioRuntimeRef.current.loadCaptureSession()
+              : import('./capture/captureSession')
+          )}
         />
       )}
 

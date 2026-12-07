@@ -1258,6 +1258,13 @@ export class AudioEngine {
     };
   }
 
+  /** DL12: Expose running program-audio master gain (never mic/system) for lazy capture tap. */
+  public getProgramAudioTap(): { readonly ctx: AudioContext; readonly gain: GainNode } | null {
+    return this.source !== 'mic' && this.ctx && this.masterGain && this.ctx.state === 'running'
+      ? { ctx: this.ctx, gain: this.masterGain }
+      : null;
+  }
+
   public dispose() {
     this.liveBpmEnabled = false;
     this.detachLiveBpm();

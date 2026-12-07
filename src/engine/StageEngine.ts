@@ -300,6 +300,7 @@ import {
   type XrRenderStateScratch,
 } from './xrRenderClamp';
 import type { SbsFrameStats, SbsStereoMode, SbsStereoView } from '../xr/sbsStereoView';
+import type { StillCaptureHost } from '../capture/stillCapture';
 import type { ArtNetPreviewLevels } from '../dmx/artNetPreviewLevels';
 import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
 import { createGdtfReadout, evaluateCompiledGdtfChannels, GdtfAttributeMask, type GdtfReadout } from '../dmx/gdtfEval';
@@ -1157,6 +1158,9 @@ export class StageEngine {
     readonly keyFloor: number;
   };
   private webXrPhysicalOutputInterlock = false;
+  private capturePhysicalOutputInterlock = false;
+  private captureFrameObserver: ((canvas: HTMLCanvasElement) => void) | null = null;
+  private lastFrameRenderedScene = true;
   private webXrVisibility: XRVisibilityState = 'visible';
   private webXrEntries = 0;
   private webXrExits = 0;
@@ -2659,12 +2663,80 @@ export class StageEngine {
     }
   }
 
+  public isCapturePhysicalOutputInterlocked(): boolean {
+    return this.capturePhysicalOutputInterlock;
+  }
+
+  public setCaptureOutputInterlock(active: boolean) {
+    if (!active && this.disposed) return;
+    this.capturePhysicalOutputInterlock = active;
+    if (active) {
+      this.effectiveFullRateStrobe = false;
+      this.dmxFrameListener = undefined;
+      this.stopControlFallbackTimer();
+    }
+  }
+
+  public setCaptureFrameObserver(observer: ((canvas: HTMLCanvasElement) => void) | null) {
+    this.captureFrameObserver = observer;
+  }
+
+  public getCaptureBindings(): {
+    readonly stillHost: StillCaptureHost;
+    readonly perspectiveCamera: THREE.PerspectiveCamera;
+    readonly perspectiveControls: ViewControlsLike;
+    readonly getOrthoView: () => { readonly camera: THREE.OrthographicCamera; readonly controls: ViewControlsLike } | undefined;
+    readonly getViewMode: () => LinkedViewMode;
+    readonly setViewMode: (mode: LinkedViewMode) => void;
+    readonly setPose: (pos: [number, number, number], target: [number, number, number]) => void;
+    readonly isLocked: () => boolean;
+  } {
+    const redraw = () => {
+      if (this.disposed || this.isContextLost() || this.isViewportInStandby()) return;
+      if (this.lastFrameRenderedScene) this.renderViewport(0);
+      else this.clearStage();
+    };
+    return {
+      stillHost: {
+        renderer: this.renderer,
+        scene: this.scene,
+        camera: this.viewportCamera,
+        post: this.post,
+        container: this.container,
+        getRenderSettings: () => this.renderSettings,
+        getRenderTier: () => this.renderTier,
+        getPrefersReducedMotion: () => this.prefersReducedMotion,
+        getBloomStrength: () => this.currentState.bloomStrength,
+        isViewportInStandby: () => this.isViewportInStandby(),
+        isContextLost: () => this.isContextLost(),
+        getCaptureBlockedReason: () => (
+          this.webXrLease
+            ? 'Capture is unavailable while VR is active.'
+            : this.sbsMode !== 'off'
+              ? 'Exit Side-by-Side 3D stereo mode before capturing.'
+              : null
+        ),
+        getLinkedHighlight: () => this.linkedHighlight ?? null,
+        setViewportHeight: (h: number) => this.neonFrame.setViewportHeight(h),
+        renderCurrentFrame: redraw,
+        restoreViewport: () => this.handleResize(),
+      },
+      perspectiveCamera: this.camera,
+      perspectiveControls: this.controls,
+      getOrthoView: () => this.orthoView,
+      getViewMode: () => this.linkedView.viewMode,
+      setViewMode: (m) => this.setViewMode(m),
+      setPose: (pos, target) => this.setProbeCameraPose(pos, target),
+      isLocked: () => this.disposed || Boolean(this.webXrLease),
+    };
+  }
+
   /**
    * Toggle preview-only full-rate strobe opt-in (already policy-resolved against reduced-motion / viewer / XR).
    * Never affects physical DMX output buffers or AudioModulationState.
    */
   public setFullRateStrobePreview(enabled: boolean) {
-    this.effectiveFullRateStrobe = !this.xrShowLighting && enabled;
+    this.effectiveFullRateStrobe = !this.xrShowLighting && !this.capturePhysicalOutputInterlock && enabled;
   }
 
   public getFullRateStrobePreview(): boolean {
@@ -2766,45 +2838,52 @@ export class StageEngine {
 
   private renderViewport(deltaTime?: number) {
     this.refreshLinkedHighlight();
-    const ortho = this.orthoView;
-    const idle = this.isLinkedViewportDrawing() && this.lastCrowdFrameInputs.master < 0.05 &&
-      !this.operatorBlackout && !this.currentState.blackout && !this.linkedAudioPlaying && !this.dmxFrameListener;
-    const playback = idle ? this.framePacingBypass?.() : undefined;
-    const workLight = idle && playback !== 'replay' && playback !== 'recording';
-    if (!ortho && !this.sectionPlane && !workLight) {
-      this.lastWorkLightEnvIntensity = 0;
-      if (this.post) this.post.render(deltaTime);
-      else this.renderer.render(this.scene, this.viewportCamera);
-      return;
-    }
-    const previousPlanes = this.renderer.clippingPlanes;
-    const venue = ortho && this.venueRoot;
-    const previousFog = this.scene.fog;
-    const ambientIntensity = this.houseAmbient.intensity;
-    const scenicIntensity = this.scenicKey.intensity;
-    const envIntensity = this.scene.environmentIntensity;
-    const venueWasVisible = venue?.visible;
-    if (venue) venue.visible = false;
-    if (ortho) this.scene.fog = null;
-    if (workLight) {
-      this.houseAmbient.intensity = Math.max(ambientIntensity, 1.4);
-      this.scenicKey.intensity = Math.max(scenicIntensity, 320);
-      this.scene.environmentIntensity = Math.max(envIntensity, 0.55);
-      this.lastWorkLightEnvIntensity = this.scene.environmentIntensity;
-    } else {
-      this.lastWorkLightEnvIntensity = 0;
-    }
-    if (this.sectionPlane) this.renderer.clippingPlanes = this.viewportClippingPlanes;
+    const hl = this.captureFrameObserver ? this.linkedHighlight : undefined;
+    const hlv = hl?.visible;
+    if (hl) hl.visible = false;
     try {
-      if (this.post) this.post.render(deltaTime);
-      else this.renderer.render(this.scene, this.viewportCamera);
+      const ortho = this.orthoView;
+      const idle = this.isLinkedViewportDrawing() && this.lastCrowdFrameInputs.master < 0.05 &&
+        !this.operatorBlackout && !this.currentState.blackout && !this.linkedAudioPlaying && !this.dmxFrameListener;
+      const playback = idle ? this.framePacingBypass?.() : undefined;
+      const workLight = idle && playback !== 'replay' && playback !== 'recording';
+      if (!ortho && !this.sectionPlane && !workLight) {
+        this.lastWorkLightEnvIntensity = 0;
+        if (this.post) this.post.render(deltaTime);
+        else this.renderer.render(this.scene, this.viewportCamera);
+        return;
+      }
+      const previousPlanes = this.renderer.clippingPlanes;
+      const venue = ortho && this.venueRoot;
+      const previousFog = this.scene.fog;
+      const ambientIntensity = this.houseAmbient.intensity;
+      const scenicIntensity = this.scenicKey.intensity;
+      const envIntensity = this.scene.environmentIntensity;
+      const venueWasVisible = venue?.visible;
+      if (venue) venue.visible = false;
+      if (ortho) this.scene.fog = null;
+      if (workLight) {
+        this.houseAmbient.intensity = Math.max(ambientIntensity, 1.4);
+        this.scenicKey.intensity = Math.max(scenicIntensity, 320);
+        this.scene.environmentIntensity = Math.max(envIntensity, 0.55);
+        this.lastWorkLightEnvIntensity = this.scene.environmentIntensity;
+      } else {
+        this.lastWorkLightEnvIntensity = 0;
+      }
+      if (this.sectionPlane) this.renderer.clippingPlanes = this.viewportClippingPlanes;
+      try {
+        if (this.post) this.post.render(deltaTime);
+        else this.renderer.render(this.scene, this.viewportCamera);
+      } finally {
+        this.renderer.clippingPlanes = previousPlanes;
+        this.scene.fog = previousFog;
+        this.houseAmbient.intensity = ambientIntensity;
+        this.scenicKey.intensity = scenicIntensity;
+        this.scene.environmentIntensity = envIntensity;
+        if (venue) venue.visible = venueWasVisible!;
+      }
     } finally {
-      this.renderer.clippingPlanes = previousPlanes;
-      this.scene.fog = previousFog;
-      this.houseAmbient.intensity = ambientIntensity;
-      this.scenicKey.intensity = scenicIntensity;
-      this.scene.environmentIntensity = envIntensity;
-      if (venue) venue.visible = venueWasVisible!;
+      if (hl && hlv !== undefined) hl.visible = hlv;
     }
   }
 
@@ -7939,6 +8018,12 @@ export class StageEngine {
       this.stopControlFallbackTimer();
       return;
     }
+    if (listener && this.capturePhysicalOutputInterlock) {
+      // DL13: never emit physical DMX frames while capture or recording holds the interlock.
+      this.dmxFrameListener = undefined;
+      this.stopControlFallbackTimer();
+      return;
+    }
     if (listener) this.clearPreviewSpotlight();
     this.dmxFrameListener = listener;
     if (listener) this.framePacing.forceFull(performance.now(), 'physical-output');
@@ -7966,7 +8051,7 @@ export class StageEngine {
 
   private pushDmxFrame(dt: number) {
     const listener = this.dmxFrameListener;
-    if (!listener || this.webXrPhysicalOutputInterlock) return;
+    if (!listener || this.webXrPhysicalOutputInterlock || this.capturePhysicalOutputInterlock) return;
     const period = 1 / 44;
     this.dmxAccum = Math.min(period * 2, this.dmxAccum + dt);
     if (this.dmxAccum < period) return;
@@ -8083,6 +8168,7 @@ export class StageEngine {
     if (allowRender) {
       const renderStart = prof ? performance.now() : 0;
       const gpuStarted = recordGpu && shouldRenderScene ? (this.gpuTimer?.beginFrame() ?? false) : false;
+      this.lastFrameRenderedScene = shouldRenderScene;
       try {
         if (shouldRenderScene) {
           if (renderMode === 'xr') this.renderer.render(this.scene, this.camera);
@@ -8107,6 +8193,7 @@ export class StageEngine {
         prof.curUploadBytes += this.particles.getStats().uploadBytes;
       }
       this.onFrameRendered?.();
+      this.captureFrameObserver?.(this.renderer.domElement);
     }
 
     this.telemetryAccum += dt;
@@ -10045,6 +10132,7 @@ export class StageEngine {
       this.webXrPhysicalOutputInterlock = true;
     }
     this.stopControlFallbackTimer();
+    this.captureFrameObserver = null;
     this.dmxFrameListener = undefined;
     for (const player of this.secondaryPlayers.values()) player.dispose();
     this.secondaryPlayers.clear();

@@ -20,6 +20,7 @@ function deskControls(page) {
     header.getByRole('button', { name: /^Pre-flight status: / }),
     button(header, 'Gear, cost and crew'),
     button(header, 'Show control'),
+    button(header, 'Capture and saved shots'),
     button(header, 'Display and safety settings'),
     button(header, 'Cinema mode'),
     button(header, 'Help and tutorial'),

@@ -1333,6 +1333,12 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .transport-brand { flex: none; }
   .transport-tools { margin-left: auto; }
 }
+@media (max-width: 1199px) {
+  .stage-transport .display-settings { position: static; }
+  .stage-transport .display-settings-panel {
+    top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 128px) - 12px);
+  }
+}
 @media (max-width: 560px) {
   .transport-tools .tool-name-detail { display: none; }
   .display-settings { position: static; }

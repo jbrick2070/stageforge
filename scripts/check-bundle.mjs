@@ -42,10 +42,21 @@ const XR_STARTUP_MAX_RAW_BYTES = 1_870_000;
 
 const SCHEMA_MARKER_RE = /(?:["']?\$defs["']?\s*:|show-v\d+\.schema\.json)/;
 
+const D4_FORBIDDEN_MARKERS = [
+  { label: 'D4 Saved Shots storage key', pattern: /stageforge\.shots\.v1/ },
+  { label: 'D4 Real-Time Recording probe', pattern: /video\/mp4;codecs=avc1\.42E01E,mp4a\.40\.2/ },
+  { label: 'D4 Still Capture module', pattern: /Exceeds GPU MAX_TEXTURE_SIZE/ },
+  { label: 'D4 Realtime Recorder module', pattern: /Stage viewport is not ready for recording/ },
+  { label: 'D4 Capture Session coordinator', pattern: /Another capture or recording is already active/ },
+];
+
 const FORBIDDEN_MARKERS = [
   { label: 'JSON Schema ($defs / show-v*.schema.json)', pattern: SCHEMA_MARKER_RE },
   { label: 'TransformControls addon', pattern: /\bTransformControls\b/ },
+  ...D4_FORBIDDEN_MARKERS,
 ];
+
+const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
 
 function extractHtmlAssetRefs(html) {
   const refs = [];
@@ -287,6 +298,46 @@ if (totalRaw > XR_STARTUP_MAX_RAW_BYTES) {
   violations.push(
     `XR static startup raw size ${totalRaw.toLocaleString('en-US')} B exceeds budget ${XR_STARTUP_MAX_RAW_BYTES.toLocaleString('en-US')} B.`,
   );
+}
+
+// DL13: Verify D4 capture / saved-shots code stays 100% lazy (0 B in both index.html and xr-show.html static startup closures).
+if (existsSync(INDEX_HTML_PATH)) {
+  const idxHtml = readFileSync(INDEX_HTML_PATH, 'utf8');
+  const idxQueue = [];
+  const idxVisited = new Set();
+  for (const ref of extractHtmlAssetRefs(idxHtml)) {
+    const rel = normalizeDistAssetPath(ref);
+    if (rel && !idxVisited.has(rel)) {
+      idxVisited.add(rel);
+      idxQueue.push(rel);
+    }
+  }
+  while (idxQueue.length > 0) {
+    const rel = idxQueue.shift();
+    if (D4_LAZY_CHUNK_RE.test(rel)) {
+      violations.push(`D4 lazy capture/shots chunk leaked into index.html static startup closure: ${rel}`);
+    }
+    const abs = join(DIST_DIR, rel);
+    if (!existsSync(abs) || !rel.endsWith('.js')) continue;
+    const text = readFileSync(abs, 'utf8');
+    for (const marker of D4_FORBIDDEN_MARKERS) {
+      if (marker.pattern.test(text)) {
+        violations.push(`${marker.label} leaked into index.html static startup chunk: ${rel}`);
+      }
+    }
+    for (const spec of extractStaticJsImports(text)) {
+      const targetRel = join(dirname(rel), spec).replace(/\\/g, '/');
+      if (!idxVisited.has(targetRel)) {
+        idxVisited.add(targetRel);
+        idxQueue.push(targetRel);
+      }
+    }
+  }
+}
+for (const rel of visited) {
+  if (D4_LAZY_CHUNK_RE.test(rel)) {
+    violations.push(`D4 lazy capture/shots chunk leaked into xr-show.html static startup closure: ${rel}`);
+  }
 }
 
 if (expectBase !== null) {

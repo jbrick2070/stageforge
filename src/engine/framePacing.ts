@@ -8,7 +8,7 @@ const STEADY_CPU_LIMIT_MS = 0.4 * 33;
 const LONG_DRAW_MS = DRAW_INTERVAL_MS * 1.2;
 const DISPLAY_HITCH_FACTOR = 1.5;
 
-export type FramePacingBypass = 'always-full-rate' | 'physical-output' | 'recording' | 'replay' | 'preflight' | 'inactive';
+export type FramePacingBypass = 'always-full-rate' | 'physical-output' | 'recording' | 'capture' | 'replay' | 'preflight' | 'inactive';
 type SwitchReason = FramePacingBypass | 'render-tier' | 'slow-display' | 'uneven-display' | 'headroom';
 type Pacing = 'full' | 'steady30';
 

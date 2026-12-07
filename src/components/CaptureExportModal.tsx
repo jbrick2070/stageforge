@@ -1,0 +1,950 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  ShieldAlert,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  addSavedShot,
+  deleteSavedShot,
+  loadSavedShots,
+  MAX_SAVED_SHOTS,
+  renameSavedShot,
+  saveSavedShots,
+  type SavedShot,
+  type ShotViewMode,
+} from '../data/savedShots';
+import type {
+  CaptureInterlockController,
+  CaptureSessionCoordinator,
+  EngineCaptureBindingsLike,
+} from '../capture/captureSession';
+import type { RecordingCapabilityResult } from '../capture/recordingCapabilities';
+import type {
+  ActiveRealtimeRecorder,
+  RealtimeRecordingProgress,
+} from '../capture/realtimeRecorder';
+import type {
+  StillCapabilityReport,
+  StillResolutionPreset,
+} from '../capture/stillCapture';
+
+export interface CaptureExportModalProps {
+  readonly documentId: string;
+  readonly showTitle: string;
+  readonly minimized: boolean;
+  readonly onMinimize: () => void;
+  readonly onExpand: () => void;
+  readonly onClose: () => void;
+  readonly onRecordingActiveChange: (active: boolean) => void;
+  readonly onToast: (msg: string) => void;
+  readonly getEngineBindings: () => EngineCaptureBindingsLike | null;
+  readonly wakeStageForCapture: () => void;
+  readonly setFrameObserver: (observer: ((canvas: HTMLCanvasElement) => void) | null) => void;
+  readonly getProgramAudioTap: () => { readonly ctx: AudioContext; readonly gain: GainNode } | null;
+  readonly interlock: CaptureInterlockController;
+  readonly loadCaptureSession: () => Promise<typeof import('../capture/captureSession')>;
+}
+
+function formatDurationClock(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${Math.max(0, Math.round(bytes))} B`;
+}
+
+function formatShotViewSummary(shot: SavedShot): string {
+  if (shot.viewMode === 'ortho-top') return `Ortho Top · ${shot.zoom.toFixed(1)}×`;
+  if (shot.viewMode === 'ortho-front') return `Ortho Front · ${shot.zoom.toFixed(1)}×`;
+  if (shot.viewMode === 'ortho-side') return `Ortho Side · ${shot.zoom.toFixed(1)}×`;
+  return `FOV ${shot.fov}°`;
+}
+
+const STILL_PRESETS: readonly { readonly id: StillResolutionPreset; readonly label: string }[] = [
+  { id: 'current', label: 'Current viewport' },
+  { id: '1080p', label: '1080p (1920×1080)' },
+  { id: '4k', label: '4K (3840×2160)' },
+];
+
+export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
+  documentId,
+  showTitle,
+  minimized,
+  onMinimize,
+  onExpand,
+  onClose,
+  onRecordingActiveChange,
+  onToast,
+  getEngineBindings,
+  wakeStageForCapture,
+  setFrameObserver,
+  getProgramAudioTap,
+  interlock,
+  loadCaptureSession,
+}) => {
+  // Saved camera shots (bound to current documentId, up to 12 local poses).
+  const [shots, setShots] = useState<SavedShot[]>(() => loadSavedShots(documentId));
+  const [newShotName, setNewShotName] = useState('');
+  const [editingShotId, setEditingShotId] = useState<string | null>(null);
+  const [editingShotName, setEditingShotName] = useState('');
+  const [shotError, setShotError] = useState<string | null>(null);
+
+  // Lazy capture session module & coordinator.
+  const captureModRef = useRef<typeof import('../capture/captureSession') | null>(null);
+  const coordinatorRef = useRef<CaptureSessionCoordinator | null>(null);
+  const activeRecorderRef = useRef<ActiveRealtimeRecorder | null>(null);
+  const mountedRef = useRef(true);
+  const stillBusyRef = useRef(false);
+  const startingRecordingRef = useRef(false);
+
+  // Accessible focus management refs (M6).
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const pillStopBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const [stillPreset, setStillPreset] = useState<StillResolutionPreset>('1080p');
+  const [stillCaps, setStillCaps] = useState<Partial<Record<StillResolutionPreset, StillCapabilityReport>>>({});
+  const [stillBusy, setStillBusy] = useState(false);
+  const [stillResult, setStillResult] = useState<string | null>(null);
+  const [stillError, setStillError] = useState<string | null>(null);
+
+  const [captureBlockedReason, setCaptureBlockedReason] = useState<string | null>(null);
+  const [videoCap, setVideoCap] = useState<RecordingCapabilityResult | null>(null);
+  const [probingVideo, setProbingVideo] = useState(true);
+  const [startingRecording, setStartingRecording] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordingProgress, setRecordingProgress] = useState<RealtimeRecordingProgress | null>(null);
+  const [videoResult, setVideoResult] = useState<string | null>(null);
+  const [videoError, setVideoError] = useState<string | null>(null);
+
+  // Keep latest callbacks accessible without ever re-running mount probe or cancelling an active recording.
+  const interlockRef = useRef(interlock);
+  interlockRef.current = interlock;
+  const loadCaptureSessionRef = useRef(loadCaptureSession);
+  loadCaptureSessionRef.current = loadCaptureSession;
+  const getEngineBindingsRef = useRef(getEngineBindings);
+  getEngineBindingsRef.current = getEngineBindings;
+  const wakeStageRef = useRef(wakeStageForCapture);
+  wakeStageRef.current = wakeStageForCapture;
+  const setFrameObserverRef = useRef(setFrameObserver);
+  setFrameObserverRef.current = setFrameObserver;
+  const getProgramAudioTapRef = useRef(getProgramAudioTap);
+  getProgramAudioTapRef.current = getProgramAudioTap;
+  const onRecordingActiveChangeRef = useRef(onRecordingActiveChange);
+  onRecordingActiveChangeRef.current = onRecordingActiveChange;
+
+  const ensureSession = useCallback(async () => {
+    let mod = captureModRef.current;
+    if (!mod) {
+      mod = await loadCaptureSessionRef.current();
+      captureModRef.current = mod;
+    }
+    if (!coordinatorRef.current) {
+      coordinatorRef.current = new mod.CaptureSessionCoordinator({
+        acquireCaptureInterlock: () => interlockRef.current.acquireCaptureInterlock(),
+        releaseCaptureInterlock: () => interlockRef.current.releaseCaptureInterlock(),
+      });
+    }
+    return { mod, coordinator: coordinatorRef.current };
+  }, []);
+
+  // Reload Saved Camera Shots whenever the active show document changes.
+  useEffect(() => {
+    setShots(loadSavedShots(documentId));
+    setEditingShotId(null);
+    setShotError(null);
+  }, [documentId]);
+
+  // Capture trigger focus on mount, restore focus on unmount, and cancel any active recording safely.
+  useEffect(() => {
+    mountedRef.current = true;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      mountedRef.current = false;
+      activeRecorderRef.current?.cancel();
+      activeRecorderRef.current = null;
+      coordinatorRef.current?.cancelActiveRecording();
+      onRecordingActiveChangeRef.current(false);
+      const returnTarget = previousFocusRef.current?.isConnected
+        ? previousFocusRef.current
+        : document.querySelector<HTMLElement>('[data-testid="topbar-capture-toggle"]');
+      returnTarget?.focus();
+    };
+  }, []);
+
+  // Move focus cleanly into dialog on open/expand, or to REC pill on minimize (M6).
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (minimized && recording) {
+        pillStopBtnRef.current?.focus();
+        return;
+      }
+      if (!minimized && dialogRef.current) {
+        const first = dialogRef.current.querySelector<HTMLElement>(
+          'input:not(:disabled), button:not(:disabled)',
+        );
+        first?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [minimized, recording]);
+
+  // Inspect still capabilities + probe Real-Time Recording capability lazily once on open.
+  useEffect(() => {
+    let cancelled = false;
+    setProbingVideo(true);
+    void ensureSession()
+      .then(async ({ coordinator }) => {
+        if (cancelled) return;
+        const bindings = getEngineBindingsRef.current();
+        const stillHost = bindings?.stillHost ?? null;
+        if (stillHost) {
+          setCaptureBlockedReason(stillHost.getCaptureBlockedReason?.() ?? null);
+          const caps: Partial<Record<StillResolutionPreset, StillCapabilityReport>> = {
+            current: coordinator.inspectStillCapability(stillHost, 'current'),
+            '1080p': coordinator.inspectStillCapability(stillHost, '1080p'),
+            '4k': coordinator.inspectStillCapability(stillHost, '4k'),
+          };
+          setStillCaps(caps);
+          if (caps['1080p'] && !caps['1080p'].allowed) {
+            setStillPreset('current');
+          }
+        }
+        const cap = await coordinator.probeVideoCapability();
+        if (!cancelled) {
+          setVideoCap(cap);
+          setProbingVideo(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setProbingVideo(false);
+          setVideoCap({
+            available: false,
+            tier: 'unavailable',
+            mimeType: '',
+            extension: '',
+            label: 'Unavailable',
+            reason: err instanceof Error ? err.message : 'Capability probe failed. PNG stills remain available.',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ensureSession]);
+
+  // Escape closes when idle, minimizes when recording, and is blocked while starting/exporting (H1).
+  useEffect(() => {
+    if (minimized) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (editingShotId) {
+        e.preventDefault();
+        setEditingShotId(null);
+        return;
+      }
+      e.preventDefault();
+      if (stillBusy || startingRecording) return;
+      if (recording) onMinimize();
+      else onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [minimized, editingShotId, recording, stillBusy, startingRecording, onMinimize, onClose]);
+
+  const handleDialogKeyDown = useCallback((e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Tab' || !dialogRef.current) return;
+    const focusables = Array.from(
+      dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }, []);
+
+  const handleSaveCurrentShot = useCallback(() => {
+    setShotError(null);
+    const bindings = getEngineBindingsRef.current();
+    const mod = captureModRef.current;
+    if (!bindings) {
+      setShotError('Camera view is not ready yet.');
+      return;
+    }
+    const pose = mod
+      ? mod.readEngineCameraShotPose(bindings)
+      : (() => {
+          const viewMode = bindings.getViewMode() as ShotViewMode;
+          const ortho = bindings.getOrthoView();
+          const cam = ortho?.camera ?? bindings.perspectiveCamera;
+          const target = (ortho?.controls ?? bindings.perspectiveControls).target;
+          return {
+            position: [cam.position.x, cam.position.y, cam.position.z] as [number, number, number],
+            target: [target.x, target.y, target.z] as [number, number, number],
+            fov: bindings.perspectiveCamera.fov,
+            projection: (ortho ? 'orthographic' : 'perspective') as 'perspective' | 'orthographic',
+            viewMode: (ortho ? viewMode : 'perspective') as ShotViewMode,
+            zoom: cam.zoom,
+          };
+        })();
+    const res = addSavedShot(shots, {
+      name: newShotName || undefined,
+      position: pose.position,
+      target: pose.target,
+      fov: pose.fov,
+      projection: pose.projection,
+      viewMode: pose.viewMode,
+      zoom: pose.zoom,
+    });
+    if (!res.ok) {
+      setShotError(res.error);
+      return;
+    }
+    const saved = saveSavedShots(documentId, res.shots);
+    setShots(res.shots);
+    setNewShotName('');
+    onToast(saved ? `Saved shot "${res.added.name}"` : `Saved shot "${res.added.name}" (session only — storage unavailable)`);
+  }, [shots, newShotName, documentId, onToast]);
+
+  const handleJumpShot = useCallback((shot: SavedShot) => {
+    const bindings = getEngineBindingsRef.current();
+    if (!bindings) return;
+    wakeStageRef.current();
+    void ensureSession().then(({ mod }) => {
+      const applied = mod.applyEngineCameraShotPose(bindings, {
+        position: shot.position,
+        target: shot.target,
+        fov: shot.fov,
+        projection: shot.projection,
+        viewMode: shot.viewMode,
+        zoom: shot.zoom,
+      });
+      if (applied) {
+        onToast(`Jumped to shot "${shot.name}"`);
+      } else {
+        onToast('Camera jump is unavailable while VR is active.');
+      }
+    });
+  }, [ensureSession, onToast]);
+
+  const handleCommitRename = useCallback(() => {
+    if (!editingShotId) return;
+    const next = renameSavedShot(shots, editingShotId, editingShotName);
+    saveSavedShots(documentId, next);
+    setShots(next);
+    setEditingShotId(null);
+    setEditingShotName('');
+  }, [editingShotId, editingShotName, shots, documentId]);
+
+  const handleDeleteShot = useCallback((shot: SavedShot) => {
+    const next = deleteSavedShot(shots, shot.id);
+    saveSavedShots(documentId, next);
+    setShots(next);
+    setShotError(null);
+    if (editingShotId === shot.id) setEditingShotId(null);
+    onToast(`Deleted shot "${shot.name}"`);
+  }, [shots, documentId, editingShotId, onToast]);
+
+  const handleExportStill = useCallback(async () => {
+    if (stillBusyRef.current || stillBusy || recording || startingRecordingRef.current) return;
+    setStillError(null);
+    setStillResult(null);
+    const bindings = getEngineBindingsRef.current();
+    const host = bindings?.stillHost ?? null;
+    if (!host) {
+      setStillError('Stage renderer is unavailable.');
+      return;
+    }
+    const blocked = host.getCaptureBlockedReason?.() ?? null;
+    setCaptureBlockedReason(blocked);
+    if (blocked) {
+      setStillError(blocked);
+      return;
+    }
+    stillBusyRef.current = true;
+    setStillBusy(true);
+    try {
+      wakeStageRef.current();
+      const { mod, coordinator } = await ensureSession();
+      const cap = coordinator.inspectStillCapability(host, stillPreset);
+      setStillCaps((prev) => ({ ...prev, [stillPreset]: cap }));
+      if (!cap.allowed) {
+        setStillError(cap.reason ?? 'Selected still resolution exceeds this GPU limit.');
+        return;
+      }
+      const res = await coordinator.runStillCapture(host, stillPreset);
+      const base = mod.sanitizeCaptureFilenameBase(showTitle);
+      const filename = `${base}-${res.width}x${res.height}.png`;
+      mod.triggerBlobDownload(res.blob, filename);
+      const summary = `Exported ${res.width}×${res.height} PNG · ${formatByteSize(res.byteLength)}`;
+      if (mountedRef.current) setStillResult(summary);
+      onToast(summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'PNG still export failed.';
+      if (mountedRef.current) setStillError(msg);
+      onToast(msg);
+    } finally {
+      stillBusyRef.current = false;
+      if (mountedRef.current) setStillBusy(false);
+    }
+  }, [stillBusy, recording, ensureSession, stillPreset, showTitle, onToast]);
+
+  const handleStartRecording = useCallback(async () => {
+    if (recording || stillBusy || startingRecordingRef.current) return;
+    setVideoError(null);
+    setVideoResult(null);
+    const bindings = getEngineBindingsRef.current();
+    if (!bindings) {
+      setVideoError('Stage viewport is not ready for recording.');
+      return;
+    }
+    const blocked = bindings.stillHost.getCaptureBlockedReason?.() ?? null;
+    setCaptureBlockedReason(blocked);
+    if (blocked) {
+      setVideoError(blocked);
+      return;
+    }
+    startingRecordingRef.current = true;
+    setStartingRecording(true);
+    try {
+      wakeStageRef.current();
+      const { mod, coordinator } = await ensureSession();
+      const rec = await coordinator.beginRealtimeRecording(
+        {
+          getSourceCanvas: () => bindings.stillHost.renderer.domElement,
+          setFrameObserver: (observer) => setFrameObserverRef.current(observer),
+          acquireProgramAudioStream: () => mod.acquireProgramAudioTapStream(getProgramAudioTapRef.current()),
+          redrawOnce: () => bindings.stillHost.renderCurrentFrame(),
+          getCaptureBlockedReason: () => bindings.stillHost.getCaptureBlockedReason?.() ?? null,
+          getLinkedHighlight: () => bindings.stillHost.getLinkedHighlight(),
+        },
+        {
+          onProgress: (progress) => {
+            if (mountedRef.current) setRecordingProgress(progress);
+          },
+        },
+      );
+      // H1: If modal unmounted while start was awaiting interlock, cancel cleanly immediately.
+      if (!mountedRef.current) {
+        rec.cancel();
+        onRecordingActiveChangeRef.current(false);
+        return;
+      }
+      activeRecorderRef.current = rec;
+      setRecording(true);
+      onRecordingActiveChangeRef.current(true);
+      setRecordingProgress({
+        elapsedMs: 0,
+        encodedBytes: 0,
+        width: rec.width,
+        height: rec.height,
+        hasAudio: rec.hasAudio,
+      });
+      onToast(`Real-Time Recording started (${rec.width}×${rec.height} · live DMX locked)`);
+
+      void rec.finished.then((result) => {
+        if (activeRecorderRef.current === rec) activeRecorderRef.current = null;
+        // H1: Always clear parent recording flag even if modal was unmounted before finish.
+        onRecordingActiveChangeRef.current(false);
+        if (!mountedRef.current) return;
+        setRecording(false);
+        setRecordingProgress(null);
+        if (result.cancelled || !result.blob || result.byteLength <= 0) {
+          if (result.reason === 'error') {
+            setVideoError('Real-Time Recording stopped due to an encoder error.');
+            onToast('Real-Time Recording failed.');
+          } else {
+            setVideoResult('Recording cancelled (nothing saved).');
+            onToast('Real-Time Recording cancelled.');
+          }
+          return;
+        }
+        const base = mod.sanitizeCaptureFilenameBase(showTitle);
+        const filename = `${base}-realtime-${result.width}x${result.height}.${result.extension}`;
+        mod.triggerBlobDownload(result.blob, filename);
+        const capReason = result.reason === 'max-duration'
+          ? ' · 2 min cap reached'
+          : result.reason === 'max-bytes'
+            ? ' · 256 MiB cap reached'
+            : '';
+        const summary = `Saved ${result.width}×${result.height} ${result.extension.toUpperCase()} · ${formatByteSize(result.byteLength)} (${(result.durationMs / 1000).toFixed(1)} s)${capReason}`;
+        setVideoResult(summary);
+        onToast(summary);
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to start Real-Time Recording.';
+      if (mountedRef.current) {
+        setVideoError(msg);
+        setRecording(false);
+      }
+      onRecordingActiveChangeRef.current(false);
+      onToast(msg);
+    } finally {
+      startingRecordingRef.current = false;
+      if (mountedRef.current) setStartingRecording(false);
+    }
+  }, [recording, stillBusy, ensureSession, showTitle, onToast]);
+
+  const handleStopRecording = useCallback(() => {
+    activeRecorderRef.current?.stop();
+  }, []);
+
+  const handleCancelRecording = useCallback(() => {
+    activeRecorderRef.current?.cancel();
+  }, []);
+
+  if (minimized && recording) {
+    return (
+      <div
+        role="region"
+        aria-label="Active Real-Time Recording"
+        data-testid="capture-rec-pill"
+        className="fixed top-16 right-4 z-[60] flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-950/92 border border-rose-500/60 shadow-[0_6px_28px_rgba(0,0,0,0.65)] text-xs font-mono-tech text-zinc-100"
+      >
+        <span className="inline-block w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
+        <span className="font-semibold text-rose-200">
+          REC {formatDurationClock(recordingProgress?.elapsedMs ?? 0)}
+        </span>
+        <span className="text-zinc-400">
+          {formatByteSize(recordingProgress?.encodedBytes ?? 0)}
+        </span>
+        <button
+          ref={pillStopBtnRef}
+          type="button"
+          data-testid="capture-pill-stop"
+          className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer"
+          onClick={handleStopRecording}
+        >
+          Stop &amp; Save
+        </button>
+        <button
+          type="button"
+          data-testid="capture-pill-cancel"
+          className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer"
+          onClick={handleCancelRecording}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          data-testid="capture-expand-pill"
+          aria-label="Expand capture window"
+          className="p-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer"
+          onClick={onExpand}
+        >
+          <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
+  const selectedStillCap = stillCaps[stillPreset];
+  const transitionLocked = stillBusy || startingRecording;
+
+  return (
+    <div
+      className="fixed inset-0 z-[58] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !transitionLocked) {
+          if (recording) onMinimize();
+          else onClose();
+        }
+      }}
+    >
+      <section
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Capture and saved shots"
+        data-testid="capture-export-modal"
+        onKeyDown={handleDialogKeyDown}
+        className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-zinc-950/96 border border-white/15 shadow-2xl text-zinc-100 p-5 space-y-5"
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+          <div>
+            <h2 className="text-base font-semibold tracking-tight flex items-center gap-2">
+              <Camera className="w-4 h-4 text-cyan-400" aria-hidden="true" />
+              Capture &amp; Saved Camera Shots
+            </h2>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Save up to {MAX_SAVED_SHOTS} local camera poses for this show, export single-frame PNG stills, or capture a Real-Time Recording.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {recording && (
+              <button
+                type="button"
+                data-testid="capture-minimize-recording"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-200 cursor-pointer"
+                onClick={onMinimize}
+              >
+                <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Minimize to REC bar
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="capture-close"
+              aria-label={recording ? 'Minimize capture window to recording bar' : 'Close capture window'}
+              disabled={transitionLocked}
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 text-zinc-200 cursor-pointer"
+              onClick={() => (recording ? onMinimize() : onClose())}
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        {captureBlockedReason && (
+          <div
+            role="alert"
+            data-testid="capture-blocked-banner"
+            className="flex items-center gap-2 rounded-lg bg-rose-950/60 border border-rose-500/40 px-3 py-2 text-xs text-rose-200"
+          >
+            <ShieldAlert className="w-4 h-4 shrink-0 text-rose-300" aria-hidden="true" />
+            <span>{captureBlockedReason}</span>
+          </div>
+        )}
+
+        <div className="flex items-start gap-2 rounded-lg bg-amber-500/10 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-200/95">
+          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" aria-hidden="true" />
+          <span>
+            Safety interlock: exporting a PNG still or starting a Real-Time Recording disarms live DMX, Art-Net/MIDI timecode, and OSC outputs (and keeps them disarmed afterward), and forces the ≤ 3 Hz preview flash governor on.
+          </span>
+        </div>
+
+        {/* Section 1: Saved Camera Shots */}
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+              <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+              Saved Camera Shots
+            </h3>
+            <span className="text-[11px] font-mono-tech text-zinc-400" data-testid="capture-shot-count">
+              {shots.length} / {MAX_SAVED_SHOTS}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              aria-label="New camera shot name"
+              data-testid="capture-shot-name-input"
+              maxLength={48}
+              placeholder={`Shot ${shots.length + 1} (e.g. FOH Wide, Stage Left)`}
+              value={newShotName}
+              onChange={(e) => setNewShotName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSaveCurrentShot();
+                }
+              }}
+              className="flex-1 min-w-[180px] rounded-lg bg-black/50 border border-white/15 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-cyan-400"
+            />
+            <button
+              type="button"
+              data-testid="capture-save-shot"
+              disabled={shots.length >= MAX_SAVED_SHOTS}
+              onClick={handleSaveCurrentShot}
+              className="px-3 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/50 disabled:opacity-40 text-xs font-medium text-cyan-100 cursor-pointer"
+            >
+              Save current view
+            </button>
+          </div>
+
+          {shotError && (
+            <p className="text-xs text-amber-300" role="alert">
+              {shotError}
+            </p>
+          )}
+
+          {shots.length === 0 ? (
+            <p className="text-xs text-zinc-400">
+              No saved camera shots for this show yet. Frame a view and click <strong>Save current view</strong>.
+            </p>
+          ) : (
+            <ul className="space-y-1.5 max-h-44 overflow-y-auto pr-1" data-testid="capture-shot-list">
+              {shots.map((shot) => {
+                const isEditing = editingShotId === shot.id;
+                return (
+                  <li
+                    key={shot.id}
+                    data-testid="capture-shot-item"
+                    className="flex items-center justify-between gap-2 rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs"
+                  >
+                    {isEditing ? (
+                      <div className="flex-1 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          aria-label="Rename camera shot"
+                          data-testid="capture-shot-rename-input"
+                          maxLength={48}
+                          value={editingShotName}
+                          autoFocus
+                          onChange={(e) => setEditingShotName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleCommitRename();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditingShotId(null);
+                            }
+                          }}
+                          className="flex-1 rounded bg-zinc-900 border border-cyan-400/60 px-2 py-0.5 text-xs text-white focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          data-testid="capture-shot-rename-confirm"
+                          aria-label="Confirm rename"
+                          className="p-1 rounded bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 cursor-pointer"
+                          onClick={handleCommitRename}
+                        >
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-zinc-100 truncate">{shot.name}</div>
+                        <div className="text-[10px] font-mono-tech text-zinc-400">
+                          {formatShotViewSummary(shot)} · ({shot.position[0].toFixed(1)}, {shot.position[1].toFixed(1)}, {shot.position[2].toFixed(1)})
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="capture-shot-jump"
+                        className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-zinc-100 cursor-pointer"
+                        onClick={() => handleJumpShot(shot)}
+                      >
+                        Jump
+                      </button>
+                      {!isEditing && (
+                        <>
+                          <button
+                            type="button"
+                            data-testid="capture-shot-rename"
+                            aria-label={`Rename ${shot.name}`}
+                            className="p-1 rounded bg-white/10 hover:bg-white/20 text-zinc-300 cursor-pointer"
+                            onClick={() => {
+                              setEditingShotId(shot.id);
+                              setEditingShotName(shot.name);
+                            }}
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="capture-shot-delete"
+                            aria-label={`Delete ${shot.name}`}
+                            className="p-1 rounded bg-white/10 hover:bg-rose-500/30 text-zinc-300 hover:text-rose-200 cursor-pointer"
+                            onClick={() => handleDeleteShot(shot)}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* Section 2: Single-Frame PNG Still Export */}
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+              PNG Still Export
+            </h3>
+            <span className="text-[11px] font-mono-tech text-zinc-400">
+              Single committed frame · ≤ 256 MiB RT cap
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="PNG still resolution">
+            {STILL_PRESETS.map((opt) => {
+              const cap = stillCaps[opt.id];
+              const disabled = Boolean(cap && !cap.allowed);
+              const selected = stillPreset === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={disabled || transitionLocked || recording || Boolean(captureBlockedReason)}
+                  data-testid={`capture-still-preset-${opt.id}`}
+                  onClick={() => setStillPreset(opt.id)}
+                  className={`rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    selected
+                      ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
+                      : 'border-white/10 bg-black/40 text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="font-medium">{opt.label}</div>
+                  <div className="text-[10px] font-mono-tech text-zinc-400 mt-0.5">
+                    {cap
+                      ? cap.allowed
+                        ? opt.id === 'current'
+                          ? `${cap.width}×${cap.height} · live buffers`
+                          : `${cap.width}×${cap.height} · ~${Math.max(1, Math.round(cap.estimatedRtBytes / (1024 * 1024)))} MiB`
+                        : 'Unsupported on GPU'
+                      : 'Checking GPU…'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedStillCap && !selectedStillCap.allowed && selectedStillCap.reason && (
+            <p className="text-xs text-amber-300">{selectedStillCap.reason}</p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-zinc-400">
+              {stillPreset === 'current'
+                ? 'Captures one committed frame at the active viewport resolution and display pipeline.'
+                : `Single committed frame using FXAA (samples = 0)${selectedStillCap?.bloomMode === 'half' ? ' + half-resolution bloom' : ' (bloom off to stay within 256 MiB)'} with automatic viewport restoration.`}
+            </p>
+            <button
+              type="button"
+              data-testid="capture-export-still"
+              disabled={transitionLocked || recording || Boolean(captureBlockedReason) || Boolean(selectedStillCap && !selectedStillCap.allowed)}
+              onClick={() => { void handleExportStill(); }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/50 disabled:opacity-40 text-xs font-medium text-cyan-100 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              {stillBusy ? 'Exporting PNG…' : 'Export PNG still'}
+            </button>
+          </div>
+
+          {stillError && (
+            <p className="text-xs text-rose-300" role="alert" data-testid="capture-still-error">
+              {stillError}
+            </p>
+          )}
+          {stillResult && (
+            <p className="text-xs text-emerald-300 font-mono-tech" data-testid="capture-still-result">
+              {stillResult}
+            </p>
+          )}
+        </div>
+
+        {/* Section 3: Honest Real-Time Recording */}
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+              <Film className="w-3.5 h-3.5" aria-hidden="true" />
+              Real-Time Recording
+            </h3>
+            <span
+              data-testid="capture-video-capability"
+              className="text-[11px] font-mono-tech text-zinc-300"
+            >
+              {probingVideo ? 'Probing encoder…' : videoCap?.label ?? 'Unavailable'}
+            </span>
+          </div>
+
+          <p className="text-xs text-zinc-400">
+            Records live playback in real time (not offline/frame-accurate): up to <strong>1080p · 30 fps · 2 min / 256 MiB</strong>, capturing the StageForge canvas and program audio mix only (microphone and system audio are excluded; program audio follows deck volume).
+          </p>
+
+          {!probingVideo && videoCap && !videoCap.available && (
+            <p className="text-xs text-amber-300" data-testid="capture-video-unavailable">
+              {videoCap.reason ?? 'Real-Time Recording is unavailable in this runtime. PNG stills remain available.'}
+            </p>
+          )}
+
+          {recording ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-950/50 border border-rose-500/40 px-3 py-2">
+              <div
+                className="flex items-center gap-2 text-xs font-mono-tech text-rose-100"
+                data-testid="capture-recording-status"
+              >
+                <span className="inline-block w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
+                <span>
+                  REC {formatDurationClock(recordingProgress?.elapsedMs ?? 0)} / 02:00 ·{' '}
+                  {formatByteSize(recordingProgress?.encodedBytes ?? 0)} ·{' '}
+                  {recordingProgress ? `${recordingProgress.width}×${recordingProgress.height}` : '1080p max'}
+                  {recordingProgress?.hasAudio ? ' · Program audio' : ' · Video only'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="capture-stop-recording"
+                  onClick={handleStopRecording}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  Stop &amp; Save
+                </button>
+                <button
+                  type="button"
+                  data-testid="capture-cancel-recording"
+                  onClick={handleCancelRecording}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                data-testid="capture-start-recording"
+                disabled={probingVideo || transitionLocked || Boolean(captureBlockedReason) || !videoCap?.available}
+                onClick={() => { void handleStartRecording(); }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600/85 hover:bg-rose-500 disabled:opacity-40 text-xs font-semibold text-white cursor-pointer"
+              >
+                <Film className="w-3.5 h-3.5" aria-hidden="true" />
+                {startingRecording ? 'Starting…' : 'Start Real-Time Recording'}
+              </button>
+            </div>
+          )}
+
+          {videoError && (
+            <p className="text-xs text-rose-300" role="alert" data-testid="capture-video-error">
+              {videoError}
+            </p>
+          )}
+          {videoResult && (
+            <p className="text-xs text-emerald-300 font-mono-tech" data-testid="capture-video-result">
+              {videoResult}
+            </p>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Glasses, Layers, ListVideo, Mic, Monitor, Music2, Pause,
+  AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Film, Glasses, Layers, ListVideo, Mic, Monitor, Music2, Pause,
   Play, Radio, Redo2, RotateCcw, Undo2, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen, LocateFixed,
 } from 'lucide-react';
 import { AudioMetrics, CameraPreset, MusicRef } from '../types/show';
@@ -136,6 +136,9 @@ interface TopBarProps {
   onOpenPreflight?: () => void;
   helpOpen?: boolean;
   onToggleHelp?: (trigger?: HTMLButtonElement | null) => void;
+  captureOpen?: boolean;
+  captureRecording?: boolean;
+  onToggleCapture?: () => void;
   audioOpenRequest?: number;
   displaySettings?: DisplaySettingsPopoverProps;
   uiDensity?: UiDensity;
@@ -166,7 +169,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert, recordedTake, onNavigateVrLink, takeTransport,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
-  onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, audioOpenRequest, displaySettings,
+  onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, captureOpen = false, captureRecording = false, onToggleCapture, audioOpenRequest, displaySettings,
   uiDensity = 'full', onChangeUiDensity, studioMode = 'light', onSelectLightMode, onWalkInVr,
 }) => {
   const fps = useLive(fpsStore);
@@ -585,6 +588,28 @@ export const TopBar: React.FC<TopBarProps> = ({
       : null;
 
   const anyProActive = rigDrawerOpen || dmxDrawerOpen || Boolean(psnPanelOpen) || showControlOpen || costModalOpen || measureEnabled;
+
+  const captureButton = onToggleCapture ? (
+    <button
+      type="button"
+      className={`transport-btn${captureRecording ? ' preflight-status-btn' : ''}`}
+      data-testid="topbar-capture-toggle"
+      aria-label={captureRecording ? 'Capture and saved shots (recording active)' : 'Capture and saved shots'}
+      aria-expanded={captureOpen}
+      title="Saved camera shots, 1080p/4K PNG stills & Real-Time Recording"
+      onClick={onToggleCapture}
+    >
+      <Film aria-hidden="true" />
+      {captureRecording && (
+        <span
+          className="preflight-status-dot"
+          style={{ background: '#f43f5e' }}
+          aria-hidden="true"
+        />
+      )}
+      <span className="tool-name-detail">{captureRecording ? 'REC' : 'Capture'}</span>
+    </button>
+  ) : null;
 
   const helpButton = onToggleHelp ? (
     <button
@@ -1092,6 +1117,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </section>
               )}
             </div>
+            {captureButton}
             {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
             <button
               type="button"
@@ -1142,6 +1168,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
             <button className="transport-btn" aria-label="Gear, cost and crew" aria-expanded={costModalOpen} title={`Gear, inventory & cost · ${oneNightCostLabel}`} onClick={onToggleCostModal}><DollarSign /><span>Gear<span className="tool-name-detail"> &amp; cost</span></span></button>
             <button className="transport-btn" aria-label="Show control" aria-expanded={showControlOpen} title={`Show control · ${clockMode}`} onClick={onToggleShowControl}><Clock /><span>Sync</span></button>
+            {captureButton}
             {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
             <button
               type="button"

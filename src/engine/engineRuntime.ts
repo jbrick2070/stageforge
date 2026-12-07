@@ -102,4 +102,6 @@ export interface StageEngineRuntime {
   ) => Promise<Blob>;
   readonly computeFrameLuminanceGrid?: typeof computeFrameLuminanceGrid;
   readonly surfaceLighting?: SurfaceLightingRuntime;
+  /** DL13: 100% lazy capture session loader (0 B in main startup and xr-show.html). */
+  readonly loadCaptureSession?: () => Promise<typeof import('../capture/captureSession')>;
 }

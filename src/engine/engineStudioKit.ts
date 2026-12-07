@@ -26,5 +26,6 @@ export function createStudioEngineRuntime(): StageEngineRuntime {
     exportStageGlb,
     computeFrameLuminanceGrid,
     surfaceLighting: surfaceLightingRuntime,
+    loadCaptureSession: () => import('../capture/captureSession'),
   };
 }
