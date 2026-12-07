@@ -7,13 +7,20 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import type { RenderTier } from './hardwareMaterials';
+import type { CinematicDepthFlags } from './qualityPolicy';
 import {
+  estimateRenderTargetBytes,
   resolveEffectiveAa,
   resolveEffectiveBloomScale,
   resolveEffectiveLookOutput,
   type RenderSettings,
 } from './renderSettings';
-import type { EnginePostPipelineLike } from './engineRuntime';
+import type {
+  CinematicPipelineDiagnostics,
+  EnginePostPipelineLike,
+  PostPipelineCreateOptions,
+} from './engineRuntime';
+import type { CinematicPostPipeline } from './cinematicPipeline';
 
 /**
  * Clean HLSL-warning-free FXAA shader derived from Three's FXAAShader:
@@ -22,7 +29,7 @@ import type { EnginePostPipelineLike } from './engineRuntime';
  * - Uses a single exit return in `ApplyFXAA` so ANGLE D3D11 never emits warning X4000
  *   ("use of potentially uninitialized variable (f_ApplyFXAA)"), without double-fetching edge pixels.
  */
-const STAGEFORGE_FXAA_SHADER = {
+export const STAGEFORGE_FXAA_SHADER = {
   ...FXAAShader,
   fragmentShader: FXAAShader.fragmentShader
     .replace('return texture( tex2D, uv );', 'return textureLod( tex2D, uv, 0.0 );')
@@ -231,6 +238,17 @@ export class EnginePostPipeline implements EnginePostPipelineLike {
     }));
   }
 
+  /** R2-M2: Release offscreen GPU render targets when Cinematic takes over so both pipelines never co-exist in VRAM. */
+  public releaseRenderTargets(): void {
+    this.composer.renderTarget1.dispose();
+    this.composer.renderTarget2.dispose();
+    if (this.bloomPass) {
+      this.composer.removePass(this.bloomPass);
+      this.bloomPass.dispose();
+      this.bloomPass = null;
+    }
+  }
+
   public releaseLostContextBindings(): void {
     this.composer.renderTarget1.dispose();
     this.composer.renderTarget2.dispose();
@@ -251,11 +269,361 @@ export class EnginePostPipeline implements EnginePostPipelineLike {
   }
 }
 
+interface CachedApplySettings {
+  width: number;
+  height: number;
+  dpr: number;
+  renderSettings: RenderSettings;
+  renderTier: RenderTier;
+  prefersReducedMotion: boolean;
+  bloomStrength: number;
+}
+
+/**
+ * Wave E EL2 switchable desktop post pipeline (0 XR bytes).
+ * Wraps the synchronous `EnginePostPipeline` and lazily imports `./cinematicPipeline` ONLY when
+ * Cinematic depth features (`depthFx` or `contactAo`) are enabled, keeping Balanced/Performance
+ * startup cost at 0 B and guaranteeing zero blank frames while the chunk resolves.
+ */
+export class SwitchablePostPipeline implements EnginePostPipelineLike {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private activeCamera: THREE.Camera;
+  private dpr: number;
+  private readonly options: PostPipelineCreateOptions;
+  private readonly base: EnginePostPipeline;
+
+  private cinematic: CinematicPostPipeline | null = null;
+  private cinematicMod: typeof import('./cinematicPipeline') | null = null;
+  private cinematicLoadPromise: Promise<void> | null = null;
+  private cinematicUnsupported = false;
+  private baseTargetsReleased = false;
+  private cinematicFlags: CinematicDepthFlags = {
+    depthFx: false,
+    contactAo: false,
+    heroShadows: false,
+  };
+  private lastApply: CachedApplySettings | null = null;
+  private lastBloomStrength: number | null = null;
+  private disposed = false;
+
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    dpr: number,
+    options: PostPipelineCreateOptions = {},
+  ) {
+    this.renderer = renderer;
+    this.scene = scene;
+    this.activeCamera = camera;
+    this.dpr = dpr;
+    this.options = options;
+    this.base = new EnginePostPipeline(renderer, scene, camera, dpr);
+  }
+
+  private effectiveCinematicFlags(settings?: RenderSettings): CinematicDepthFlags {
+    return {
+      depthFx: typeof settings?.depthFx === 'boolean' ? settings.depthFx : this.cinematicFlags.depthFx,
+      contactAo: typeof settings?.contactAo === 'boolean' ? settings.contactAo : this.cinematicFlags.contactAo,
+      heroShadows: typeof settings?.heroShadows === 'boolean' ? settings.heroShadows : this.cinematicFlags.heroShadows,
+    };
+  }
+
+  private wantsCinematicPipeline(settings?: RenderSettings): boolean {
+    if (this.cinematicUnsupported) return false;
+    const flags = this.effectiveCinematicFlags(settings);
+    return flags.depthFx || flags.contactAo;
+  }
+
+  private isCinematicActive(): boolean {
+    return this.cinematic !== null && this.wantsCinematicPipeline(this.lastApply?.renderSettings);
+  }
+
+  private releaseBaseTargetsOnce(): void {
+    if (this.baseTargetsReleased) return;
+    this.baseTargetsReleased = true;
+    this.base.releaseRenderTargets();
+  }
+
+  private instantiateCinematicFromCache(): void {
+    if (this.cinematic || !this.cinematicMod || this.cinematicUnsupported || this.disposed) return;
+    const created = this.cinematicMod.createCinematicPostPipeline(
+      this.renderer,
+      this.scene,
+      this.activeCamera,
+      this.dpr,
+      this.options,
+    );
+    if (!created) {
+      this.cinematicUnsupported = true;
+      return;
+    }
+    this.cinematic = created;
+    this.cinematic.camera = this.activeCamera;
+    // R2-M2: Free Balanced/base composer targets immediately so both pipelines never occupy VRAM simultaneously.
+    this.releaseBaseTargetsOnce();
+    if (this.lastApply) {
+      const a = this.lastApply;
+      const flags = this.effectiveCinematicFlags(a.renderSettings);
+      this.cinematic.applySettings(
+        a.width,
+        a.height,
+        a.dpr,
+        a.renderSettings,
+        a.renderTier,
+        a.prefersReducedMotion,
+        a.bloomStrength,
+        flags,
+      );
+      if (this.lastBloomStrength !== null) {
+        this.cinematic.setBloomStrength(this.lastBloomStrength);
+      }
+    }
+  }
+
+  /** L1: Free Cinematic GPU render targets immediately when returning to Balanced/Performance. */
+  private releaseCinematicTargets(): void {
+    if (!this.cinematic) return;
+    this.cinematic.dispose();
+    this.cinematic = null;
+  }
+
+  private ensureCinematicLoaded(): void {
+    if (this.cinematic || this.cinematicUnsupported || this.disposed) return;
+    if (this.cinematicMod) {
+      this.instantiateCinematicFromCache();
+      return;
+    }
+    if (this.cinematicLoadPromise) return;
+    this.cinematicLoadPromise = import('./cinematicPipeline')
+      .then((mod) => {
+        if (this.disposed) return;
+        this.cinematicMod = mod;
+        // Only allocate targets if Cinematic is still requested when the chunk resolves.
+        if (this.wantsCinematicPipeline(this.lastApply?.renderSettings)) {
+          this.instantiateCinematicFromCache();
+        }
+      })
+      .catch(() => {
+        // L2: Transient chunk load failures stay retryable instead of permanently disabling Cinematic.
+      })
+      .finally(() => {
+        this.cinematicLoadPromise = null;
+      });
+  }
+
+  public get camera(): THREE.Camera {
+    return this.activeCamera;
+  }
+
+  public set camera(cam: THREE.Camera) {
+    this.activeCamera = cam;
+    this.base.camera = cam;
+    if (this.cinematic) this.cinematic.camera = cam;
+  }
+
+  public get samples(): number {
+    return this.isCinematicActive() ? this.cinematic!.samples : this.base.samples;
+  }
+
+  public get bloomAllocated(): boolean {
+    return this.isCinematicActive() ? this.cinematic!.bloomAllocated : this.base.bloomAllocated;
+  }
+
+  public get bloomActive(): boolean {
+    return this.isCinematicActive() ? this.cinematic!.bloomActive : this.base.bloomActive;
+  }
+
+  public setCinematicFlags(flags: CinematicDepthFlags): void {
+    this.cinematicFlags = {
+      depthFx: Boolean(flags.depthFx),
+      contactAo: Boolean(flags.contactAo),
+      heroShadows: Boolean(flags.heroShadows),
+    };
+    const effective = this.effectiveCinematicFlags(this.lastApply?.renderSettings);
+    const wantCin = !this.cinematicUnsupported && (effective.depthFx || effective.contactAo);
+    if (wantCin) {
+      this.ensureCinematicLoaded();
+    } else {
+      this.releaseCinematicTargets();
+    }
+    if (this.lastApply) {
+      const a = this.lastApply;
+      if (this.cinematic && wantCin) {
+        this.releaseBaseTargetsOnce();
+        this.cinematic.applySettings(
+          a.width,
+          a.height,
+          a.dpr,
+          a.renderSettings,
+          a.renderTier,
+          a.prefersReducedMotion,
+          a.bloomStrength,
+          effective,
+        );
+      } else {
+        this.baseTargetsReleased = false;
+        this.base.applySettings(
+          a.width,
+          a.height,
+          a.dpr,
+          a.renderSettings,
+          a.renderTier,
+          a.prefersReducedMotion,
+          a.bloomStrength,
+        );
+      }
+    }
+  }
+
+  public applySettings(
+    width: number,
+    height: number,
+    dpr: number,
+    renderSettings: RenderSettings,
+    renderTier: RenderTier,
+    prefersReducedMotion: boolean,
+    bloomStrength: number,
+  ): void {
+    this.dpr = dpr;
+    this.lastApply = {
+      width,
+      height,
+      dpr,
+      renderSettings,
+      renderTier,
+      prefersReducedMotion,
+      bloomStrength,
+    };
+    this.lastBloomStrength = null;
+    const effective = this.effectiveCinematicFlags(renderSettings);
+    const wantCin = !this.cinematicUnsupported && (effective.depthFx || effective.contactAo);
+    if (wantCin) {
+      this.ensureCinematicLoaded();
+    } else {
+      this.releaseCinematicTargets();
+    }
+    if (wantCin && this.cinematic) {
+      this.releaseBaseTargetsOnce();
+      this.cinematic.applySettings(
+        width,
+        height,
+        dpr,
+        renderSettings,
+        renderTier,
+        prefersReducedMotion,
+        bloomStrength,
+        effective,
+      );
+    } else {
+      this.baseTargetsReleased = false;
+      this.base.applySettings(
+        width,
+        height,
+        dpr,
+        renderSettings,
+        renderTier,
+        prefersReducedMotion,
+        bloomStrength,
+      );
+    }
+  }
+
+  public setBloomStrength(strength: number): void {
+    this.lastBloomStrength = strength;
+    this.base.setBloomStrength(strength);
+    this.cinematic?.setBloomStrength(strength);
+  }
+
+  public setSize(width: number, height: number, dpr: number): void {
+    this.dpr = dpr;
+    if (this.lastApply) {
+      this.lastApply.width = width;
+      this.lastApply.height = height;
+      this.lastApply.dpr = dpr;
+    }
+    this.base.setSize(width, height, dpr);
+    this.cinematic?.setSize(width, height, dpr);
+  }
+
+  public updateFxaaResolution(): void {
+    this.base.updateFxaaResolution();
+    this.cinematic?.updateFxaaResolution();
+  }
+
+  public render(deltaTime?: number): void {
+    if (this.isCinematicActive()) {
+      this.cinematic!.render(deltaTime);
+    } else {
+      this.baseTargetsReleased = false;
+      this.base.render(deltaTime);
+    }
+  }
+
+  public activePassNames(): string[] {
+    return this.isCinematicActive() ? this.cinematic!.activePassNames() : this.base.activePassNames();
+  }
+
+  public describePasses(): { name: string; enabled: boolean }[] {
+    return this.isCinematicActive() ? this.cinematic!.describePasses() : this.base.describePasses();
+  }
+
+  public estimateRenderTargetBytes(
+    drawingWidth: number,
+    drawingHeight: number,
+    bloomScale: 1 | 0.5 | 0,
+    bloomAllocated: boolean,
+  ): number {
+    if (this.isCinematicActive()) {
+      return this.cinematic!.estimateRenderTargetBytes(drawingWidth, drawingHeight, bloomScale, bloomAllocated);
+    }
+    return estimateRenderTargetBytes({
+      drawingWidth,
+      drawingHeight,
+      samples: this.base.samples,
+      bloomScale,
+      bloomAllocated,
+    });
+  }
+
+  public getCinematicDiagnostics(): CinematicPipelineDiagnostics {
+    if (this.isCinematicActive()) {
+      return this.cinematic!.getDiagnostics();
+    }
+    return {
+      active: false,
+      loading: this.cinematicLoadPromise !== null,
+      depthFxActive: false,
+      contactAoActive: false,
+      heroShadowsActive: false,
+      fxRTActive: false,
+      fxObjectCount: 0,
+      hookedMaterialCount: 0,
+      estimatedRtBytes: 0,
+      downgradeNotices: [],
+    };
+  }
+
+  public releaseLostContextBindings(): void {
+    this.base.releaseLostContextBindings();
+    this.cinematic?.releaseLostContextBindings();
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.cinematic?.dispose();
+    this.cinematic = null;
+    this.base.dispose();
+  }
+}
+
 export function createEnginePostPipeline(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.Camera,
   dpr: number,
+  options?: PostPipelineCreateOptions,
 ): EnginePostPipelineLike {
-  return new EnginePostPipeline(renderer, scene, camera, dpr);
+  return new SwitchablePostPipeline(renderer, scene, camera, dpr, options);
 }

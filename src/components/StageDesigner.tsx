@@ -80,7 +80,7 @@ import { GRID_HEIGHT } from '../data/stageEquipment';
 import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { placeFixtures } from '../data/fixturePlacement';
 import { computeReachMap, computeVenueBounds, evaluateLaserZones } from '../data/measure';
-import { INITIAL_SHOW_STATE } from '../data/presets';
+import { INITIAL_SHOW_STATE } from '../data/showSeed';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
 import {
   createSecondaryWall,

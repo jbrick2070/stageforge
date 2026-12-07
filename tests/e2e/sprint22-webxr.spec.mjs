@@ -487,7 +487,8 @@ test('stock venues keep stage-front and floor XR landings clear with a packed de
   await boot(page);
   const shows = await page.evaluate(async () => {
     const { makeShowFile } = await import('/src/data/showFile.ts');
-    const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     return Object.entries(RIG_TEMPLATES).map(([name, rig]) => [name, makeShowFile(
       { ...rig, audioRig: { ...rig.audioRig, crowdDensity: 1 } }, [], INITIAL_SHOW_STATE, null,
     )]);
@@ -961,7 +962,8 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
 async function stereoLandmarkFixture(page, venue) {
   return page.evaluate(async venue => {
     const { makeShowFile, parseShowFile } = await import('/src/data/showFile.ts');
-    const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const { deriveAudienceViewpoints } = await import('/src/xr/audienceExperience.ts');
     const { resolveCrowdLayout, theatreSeatAnchors } = await import('/src/data/crowdPlacement.ts');
     const { stageSurfaceHeight } = await import('/src/data/stageDesign.ts');

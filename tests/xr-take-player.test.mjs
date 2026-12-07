@@ -12,7 +12,7 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 
-const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { LIVE_WALL_URL } = await compiler.ssrLoadModule('/src/data/liveWall.ts');
 const { EMPTY_BUMP_STATE } = await compiler.ssrLoadModule('/src/input/bumpLedger.ts');
 const { MediaPool, createMemoryMediaPoolBackend } = await compiler.ssrLoadModule('/src/data/mediaPool.ts');

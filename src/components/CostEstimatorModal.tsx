@@ -16,7 +16,7 @@ import {
   type PreflightAcknowledgementState,
   type PreflightReport,
 } from '../data/preflight';
-import { INITIAL_SHOW_STATE } from '../data/presets';
+import { INITIAL_SHOW_STATE } from '../data/showSeed';
 import { loadTitleBlock, saveTitleBlock, type PlotTitleBlockState } from '../data/plotPlan';
 import { CostCrewPanel } from './CostCrewPanel';
 import { InventoryPanel } from './InventoryPanel';

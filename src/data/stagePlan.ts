@@ -2,7 +2,7 @@ import type { NativeStage } from './showFile';
 import { makeShowFile } from './showFile';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { GRID_HEIGHT } from './stageEquipment';
-import { INITIAL_SHOW_STATE } from './presets';
+import { INITIAL_SHOW_STATE } from './showSeed';
 import { modelPlanFootprint } from './stageModels';
 import {
   defaultSpeakerHangs,

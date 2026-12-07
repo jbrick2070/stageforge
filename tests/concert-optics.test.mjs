@@ -52,7 +52,7 @@ before(async () => {
   });
   opticsMod = await server.ssrLoadModule('/src/data/concertOptics.ts');
   showFileMod = await server.ssrLoadModule('/src/data/showFile.ts');
-  presetsMod = await server.ssrLoadModule('/src/data/presets.ts');
+  presetsMod = { ...(await server.ssrLoadModule('/src/data/presets.ts')), ...(await server.ssrLoadModule('/src/data/showSeed.ts')) };
   aiProtocolMod = await server.ssrLoadModule('/src/aiBridge/aiBridgeProtocol.ts');
   cueLookMod = await server.ssrLoadModule('/src/data/cueLook.ts');
   showClockMod = await server.ssrLoadModule('/src/data/showClock.ts');

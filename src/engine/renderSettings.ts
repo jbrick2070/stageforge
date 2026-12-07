@@ -50,6 +50,10 @@ export interface RenderSettings {
   crowdDanceMode: CrowdDanceMode;
   /** Preset spatial wave frequency for L->R Wave and Circular Ripple crowd dance modes. */
   crowdWaveRate: CrowdWaveRate;
+  /** Wave E Cinematic depth flags (type-level passthrough only; parsed & persisted in `qualityPolicy.ts`, 0 B XR). */
+  depthFx?: boolean;
+  contactAo?: boolean;
+  heroShadows?: boolean;
 }
 
 export const RENDER_SETTINGS_STORAGE_KEY = 'stageforge.render.v1';

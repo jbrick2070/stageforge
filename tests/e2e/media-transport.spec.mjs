@@ -57,7 +57,8 @@ test('LED video seeks before metadata, freezes off screen, resumes on reveal and
   await page.route('**/transport.webm', route => route.fulfill({ contentType: 'video/webm', body: video }));
   const values = await page.evaluate(async () => {
     const { StageEngine } = await import('/src/engine/StageEngine.ts');
-    const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const url = URL.createObjectURL(await (await fetch('/transport.webm')).blob());
     const state = structuredClone(INITIAL_SHOW_STATE);

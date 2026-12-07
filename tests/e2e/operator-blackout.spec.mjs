@@ -145,7 +145,8 @@ test('first held control tick and immediate re-arm deliver dark ETC intensity to
   await page.goto('/operator-dmx-test');
   const output = await page.evaluate(async () => {
     const { StageEngine } = await import('/src/engine/StageEngine.ts');
-    const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const rig = structuredClone(RIG_TEMPLATES.club_stage);
     const etc = dmxUniverse => ({
       id: `etc-${dmxUniverse}`, modelName: 'ETC ColorSource PAR', type: 'wash', count: 1,

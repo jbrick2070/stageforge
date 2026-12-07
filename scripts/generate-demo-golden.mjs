@@ -33,7 +33,7 @@ try {
   const showSrc = gitShow('src/data/demoShow.ts');
   const lightingSrc = gitShow('src/data/demoLighting.ts');
   const typesSrc = gitShow('src/types/show.ts');
-  const presetsMod = await vite.ssrLoadModule('/src/data/presets.ts');
+  const presetsMod = await vite.ssrLoadModule('/src/data/showSeed.ts');
 
   const tmpShowPath = path.join(tmpDir, 'demoShow.ts');
   const tmpLightingPath = path.join(tmpDir, 'demoLighting.ts');

@@ -9,7 +9,7 @@ import {
 } from '../data/assetCache';
 import { isBundleDigest, sha256 } from '../data/bundleAssets';
 import type { MediaPool } from '../data/mediaPool';
-import { INITIAL_SHOW_STATE, SHOW_CUES } from '../data/presets';
+import { INITIAL_SHOW_STATE, SHOW_CUES } from '../data/showSeed';
 import type { NativeStage, ShowControls, ShowMedia, ShowTimeline, StageForgeShowFile } from '../data/showFile';
 import { SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import type { CrowdLayout } from '../data/crowdPlacement';

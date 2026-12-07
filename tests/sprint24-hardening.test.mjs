@@ -31,7 +31,7 @@ before(async () => {
   renderProbe = await server.ssrLoadModule('/src/engine/renderProbe.ts');
   physicalDmx = await server.ssrLoadModule('/src/dmx/physicalDmx.ts');
   preflight = await server.ssrLoadModule('/src/data/preflight.ts');
-  presets = await server.ssrLoadModule('/src/data/presets.ts');
+  presets = { ...(await server.ssrLoadModule('/src/data/presets.ts')), ...(await server.ssrLoadModule('/src/data/showSeed.ts')) };
 });
 
 after(async () => {

@@ -14,7 +14,8 @@ const THREE = await compiler.ssrLoadModule('three');
 const plan = await compiler.ssrLoadModule('/src/data/stagePlan.ts');
 const { resolveStudioGeometry, resolveWallFrame, isCustomMainWall } = await compiler.ssrLoadModule('/src/data/studioGeometry.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
-const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
 const arena = () => structuredClone(RIG_TEMPLATES.arena_mainstage);

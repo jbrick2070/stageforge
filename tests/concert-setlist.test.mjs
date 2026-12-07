@@ -24,7 +24,8 @@ const {
   resolveConcertActStage,
 } = await loader.ssrLoadModule('/src/data/concertSetlist.ts');
 const { DEMO_TRACK_AUDIO_MAX_BYTES, demoTrackMsForStep, getDemoTrackPosition } = await loader.ssrLoadModule('/src/data/demoTrack.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await loader.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await loader.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await loader.ssrLoadModule('/src/data/showSeed.ts');
 const {
   DETROIT_CONCERT_LIGHTING_PROFILES,
   resolveActiveDemoPhrase,

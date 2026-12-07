@@ -12,6 +12,12 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     requireDeferredSchema: true,
   }),
   Object.freeze({
+    id: 'xrHandoff',
+    facadeSuffix: '/src/xr/xrHandoff.ts',
+    chunkPattern: /(?:^|\/)xrHandoff-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
     id: 'goboAtlas',
     facadeSuffix: '/src/engine/goboAtlas.ts',
     chunkPattern: /(?:^|\/)goboAtlas-[^/]+\.js$/,

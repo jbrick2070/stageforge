@@ -13,7 +13,8 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 const { parseShowFile, makeShowFile, SHOW_SCHEMA_URL, V4_SCHEMA_URL, V5_SCHEMA_URL, V6_SCHEMA_URL, V7_SCHEMA_URL, V8_SCHEMA_URL, V9_SCHEMA_URL, V13_SCHEMA_URL, V14_SCHEMA_URL } = await compiler.ssrLoadModule('/src/data/showFile.ts');
-const { RIG_TEMPLATES, INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { cueLook, differsFromCue } = await compiler.ssrLoadModule('/src/data/cueLook.ts');
 const { frameDelta } = await compiler.ssrLoadModule('/src/input/useShowTimeline.ts');
 const { laserProjectors } = await compiler.ssrLoadModule('/src/data/laserProjectors.ts');

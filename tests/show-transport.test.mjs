@@ -14,7 +14,7 @@ const {
   RECORD_COALESCE_WINDOW_MS,
   AUDIO_DRIFT_CHECK_INTERVAL_MS,
 } = await server.ssrLoadModule('/src/input/showTransport.ts');
-const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/showSeed.ts');
 const { EMPTY_BUMP_STATE } = await server.ssrLoadModule('/src/input/bumpLedger.ts');
 const { DocumentHistory } = await server.ssrLoadModule('/src/data/documentHistory.ts');
 const { normalizeMediaOffset, mediaDriftSeconds } = await server.ssrLoadModule('/src/audio/AudioEngine.ts');

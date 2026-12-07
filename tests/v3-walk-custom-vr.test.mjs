@@ -12,7 +12,8 @@ after(() => compiler.close());
 
 const { sha256 } = await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
 const { getDemoPosition } = await compiler.ssrLoadModule('/src/data/demoShow.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { createStageModel, upsertStageModel } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
 const { MAX_XR_HANDOFF_SHOW_BYTES, XR_HANDOFF_TTL_MS, XR_HANDOFF_MAX_FUTURE_SKEW_MS, verifyXrHandoffEnvelope } = await compiler.ssrLoadModule('/src/xr/xrHandoff.ts');

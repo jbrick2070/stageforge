@@ -34,7 +34,6 @@ import type { SbsStereoMode } from './sbsStereoView';
 import type { SpatialPaGraph } from './spatialPaGraph';
 import { loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
-import { loadCustomStageForXrWalk } from './xrHandoff';
 import { XrShowAudio, type PreparedTrack } from './xrShowAudio';
 import type { XrTakePlayer } from './xrTakePlayer';
 import { XrVisibilityPauseController, type XrVisibilityBlockReason } from './xrVisibility';
@@ -1513,6 +1512,8 @@ export function XrShowApp() {
     async function prepare() {
       const vrReady = supportsImmersiveVr();
       try {
+        const { loadCustomStageForXrWalk } = await import('./xrHandoff');
+        if (abort.signal.aborted) return;
         const walk = await loadCustomStageForXrWalk(location.search);
         if (abort.signal.aborted) return;
         isCustom = walk.isCustom;

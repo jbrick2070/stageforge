@@ -33,6 +33,7 @@ export default async function setupBrowserSources() {
             'src/data/demoShow.ts',
             'src/data/measure.ts',
             'src/data/presets.ts',
+            'src/data/showSeed.ts',
             'src/data/showFile.ts',
             'src/data/stageDesign.ts',
             'src/data/stagePlan.ts',

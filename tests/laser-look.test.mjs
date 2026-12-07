@@ -5,7 +5,8 @@ import { createServer } from 'vite';
 const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false },
   appType: 'custom', optimizeDeps: { noDiscovery: true } });
 after(() => vite.close());
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await vite.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await vite.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
 const { makeShowFile, parseShowFile } = await vite.ssrLoadModule('/src/data/showFile.ts');
 const { cueLook } = await vite.ssrLoadModule('/src/data/cueLook.ts');
 const { applyDemoLighting } = await vite.ssrLoadModule('/src/data/demoLighting.ts');

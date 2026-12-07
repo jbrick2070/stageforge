@@ -92,7 +92,8 @@ test('projector settings drive individual WebGL surfaces, color uniforms and sim
   await page.goto('/laser-check');
   const result = await page.evaluate(async ({ floor, first, second }) => {
     const { StageEngine } = await import('/src/engine/StageEngine.ts');
-    const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const rig = structuredClone(RIG_TEMPLATES.club_stage);
     rig.floorFx = [floor]; rig.trussPods = []; rig.audioRig.crowdDensity = 0;
     const state = structuredClone(INITIAL_SHOW_STATE);

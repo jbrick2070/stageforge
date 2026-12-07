@@ -6,7 +6,7 @@ const server = await createServer({ configFile: false, server: { middlewareMode:
 after(() => server.close());
 const load = name => server.ssrLoadModule('/src/' + name + '.ts');
 const { createBlankDesign } = await load('data/stageDesign');
-const { INITIAL_SHOW_STATE } = await load('data/presets');
+const { INITIAL_SHOW_STATE } = await load('data/showSeed');
 const { identifyStageLayout, layoutObjects, setAuthoredHangs } = await load('data/studioGeometry');
 const { setHangs, setLayoutProps, setLayoutTrusses } = await load('data/stagePlan');
 const { makeShowFile, parseShowFile, pruneRemovedLayoutInterchange, V18_SCHEMA_URL } = await load('data/showFile');

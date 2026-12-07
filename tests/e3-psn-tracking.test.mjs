@@ -14,7 +14,8 @@ const { PsnPreviewController, createPsnCalibration, PSN_AXIS_PRESETS } = await l
 const { makeShowFile, parseShowFile } = await load('data/showFile');
 const { evaluateRigLoads } = await load('data/rigLoads');
 const { buildPhysicalUniverses } = await load('dmx/physicalDmx');
-const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await load('data/presets');
+const { RIG_TEMPLATES } = await load('data/presets');
+const { INITIAL_SHOW_STATE } = await load('data/showSeed');
 const require = createRequire(import.meta.url);
 const { acquirePsnInput, createPsnInput } = require('../desktop/psn-input.cjs');
 

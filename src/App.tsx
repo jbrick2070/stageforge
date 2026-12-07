@@ -244,7 +244,8 @@ const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutor
 const CaptureExportModal = deferredComponent(() => import('./components/CaptureExportModal').then((m) => m.CaptureExportModal));
 import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
-import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
+import { RIG_TEMPLATES } from './data/presets';
+import { INITIAL_SHOW_STATE, SHOW_CUES } from './data/showSeed';
 import {
   clampConcertActIndex,
   DETROIT_CONCERT_ACTS,
@@ -645,6 +646,7 @@ export const App: React.FC = () => {
       prefersReducedMotion,
       xrSurface: false,
       presentationBase: qualityState.presentationBase,
+      cinematicFlags: qualityState.cinematicFlags,
     }),
     [qualityState, renderTier, prefersReducedMotion],
   );
@@ -718,6 +720,7 @@ export const App: React.FC = () => {
       prefersReducedMotion: next,
       xrSurface: false,
       presentationBase: qualityStateRef.current.presentationBase,
+      cinematicFlags: qualityStateRef.current.cinematicFlags,
     });
     resolvedQualityRef.current = nextResolved;
     renderSettingsRef.current = nextResolved.effectiveSettings;
@@ -725,7 +728,7 @@ export const App: React.FC = () => {
       engineRef.current?.setFullRateStrobePreview(false);
     }
     engineRef.current?.setPrefersReducedMotion(next);
-    engineRef.current?.setQualityPresentation(nextResolved.presentation);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation, nextResolved.cinematic);
     setPrefersReducedMotion(next);
   }, [renderTier]);
 
@@ -800,6 +803,7 @@ export const App: React.FC = () => {
       prefersReducedMotion: prefersReducedMotionRef.current,
       xrSurface: false,
       presentationBase: nextState.presentationBase,
+      cinematicFlags: nextState.cinematicFlags,
     });
     qualityStateRef.current = nextState;
     resolvedQualityRef.current = nextResolved;
@@ -810,7 +814,7 @@ export const App: React.FC = () => {
       saveQualityRecord(nextState);
     }
     engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
-    engineRef.current?.setQualityPresentation(nextResolved.presentation);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation, nextResolved.cinematic);
     setQualityState(nextState);
   }, [renderTier]);
 
@@ -823,6 +827,7 @@ export const App: React.FC = () => {
       prefersReducedMotion: prefersReducedMotionRef.current,
       xrSurface: false,
       presentationBase: nextState.presentationBase,
+      cinematicFlags: nextState.cinematicFlags,
     });
     qualityStateRef.current = nextState;
     resolvedQualityRef.current = nextResolved;
@@ -832,7 +837,7 @@ export const App: React.FC = () => {
       saveQualityRecord(nextState);
     }
     engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
-    engineRef.current?.setQualityPresentation(nextResolved.presentation);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation, nextResolved.cinematic);
     setQualityState(nextState);
   }, [renderTier]);
 
@@ -3308,6 +3313,7 @@ export const App: React.FC = () => {
         {
           renderSettings: renderSettingsRef.current,
           qualityPresentation: resolvedQualityRef.current.presentation,
+          cinematicFlags: resolvedQualityRef.current.cinematic,
           fullRateStrobePreview: effectiveFullRateStrobeRef.current,
           prefersReducedMotion,
           operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
@@ -3491,6 +3497,7 @@ export const App: React.FC = () => {
           migratedFromLegacy: qualityStateRef.current.migratedFromLegacy,
           showBalancedOffer: shouldOfferBalancedUpgrade(qualityStateRef.current, renderTier),
           presentation: { ...resolvedQualityRef.current.presentation },
+          cinematic: { ...resolvedQualityRef.current.cinematic },
         },
       }),
       measureFrames: (options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }) =>

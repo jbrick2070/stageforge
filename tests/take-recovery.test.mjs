@@ -20,7 +20,7 @@ const {
   MAX_RECOVERY_ENVELOPE_BYTES,
   TAKE_RECOVERY_TTL_MS,
 } = await server.ssrLoadModule('/src/data/takeRecovery.ts');
-const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/showSeed.ts');
 const { EMPTY_BUMP_STATE } = await server.ssrLoadModule('/src/input/bumpLedger.ts');
 
 test('MediaPool evicts unpinned entries oldest-first, protects pinned items, and enforces audio file cap', async () => {

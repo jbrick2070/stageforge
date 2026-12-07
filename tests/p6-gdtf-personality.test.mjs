@@ -21,7 +21,7 @@ const { BundleAssetStore, createBundleAsset, sha256 } = await load('data/bundleA
 const { createShowBundle, openShowBundle } = await load('data/showBundle');
 const { makeShowFile } = await load('data/showFile');
 const { createBlankDesign } = await load('data/stageDesign');
-const { INITIAL_SHOW_STATE } = await load('data/presets');
+const { INITIAL_SHOW_STATE } = await load('data/showSeed');
 const { fixtureInterchangeKey, fixtureScope } = await load('data/dmxPatch');
 const { classifyPhysicalGroup, buildPhysicalUniverses, summarizePhysicalDrive, writePhysicalUnitBytes } = await load('dmx/physicalDmx');
 

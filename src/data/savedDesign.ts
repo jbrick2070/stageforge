@@ -1,6 +1,6 @@
 import { parseRigJson } from './rigImport';
 import { makeShowFile, parseDesignContent, type DesignContent } from './showFile';
-import { INITIAL_SHOW_STATE } from './presets';
+import { INITIAL_SHOW_STATE } from './showSeed';
 import { cloneConcertOptics, isDefaultConcertOptics, normalizeConcertOptics } from './concertOptics';
 import { layoutObjects } from './studioGeometry';
 import { fixtureUnitOverrideLevel } from './fixturePlacement';

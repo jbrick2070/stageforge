@@ -14,7 +14,8 @@ const THREE = await compiler.ssrLoadModule('three');
 const { aimAngles, focusMarks, focusPoint, HEAD_OFFSET, TILT_LIMIT, PAN_LIMIT, reachablePan, axisDmx, YOKE_OFFSET, FOCUS_NUDGE_RANGE } =
   await compiler.ssrLoadModule('/src/engine/focusAim.ts');
 const { createBlankDesign, withPlatforms } = await compiler.ssrLoadModule('/src/data/stageDesign.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
 
 test('audience focus uses the full DMX travel and pans continuously across 180 degrees', () => {

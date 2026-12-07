@@ -6,7 +6,7 @@ const server = await createServer({ configFile: false, server: { middlewareMode:
 after(() => server.close());
 const load = path => server.ssrLoadModule('/src/' + path + '.ts');
 const { createBlankDesign, withPlatforms } = await load('data/stageDesign');
-const { INITIAL_SHOW_STATE } = await load('data/presets');
+const { INITIAL_SHOW_STATE } = await load('data/showSeed');
 const { buildDmxPatch, fixtureScope, repatchGroupUniverse, repatchGroup } = await load('data/dmxPatch');
 const { placeFixtures, editFixtureUnit, localFixturePose, removeLastFixtureUnit } = await load('data/fixturePlacement');
 const { makeShowFile, parseShowFile, pruneRemovedFixtureInterchange, retireSupersededFixtureFocus } = await load('data/showFile');

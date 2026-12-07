@@ -18,7 +18,7 @@ async function loadModules() {
     optimizeDeps: { noDiscovery: true },
   });
   const clampMod = await sharedServer.ssrLoadModule('/src/engine/xrRenderClamp.ts');
-  const presetsMod = await sharedServer.ssrLoadModule('/src/data/presets.ts');
+  const presetsMod = { ...(await sharedServer.ssrLoadModule('/src/data/presets.ts')), ...(await sharedServer.ssrLoadModule('/src/data/showSeed.ts')) };
   const directorMod = await sharedServer.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
   const reflectionMod = await sharedServer.ssrLoadModule('/src/engine/venueReflectionSystem.ts');
   sharedModules = { clampMod, presetsMod, directorMod, reflectionMod, THREE };

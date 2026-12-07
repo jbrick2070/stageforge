@@ -10,7 +10,8 @@ const server = await createServer({
 after(() => server.close());
 
 const { trimTake, trimShowTake, MIN_TRIMMED_TAKE_MS } = await server.ssrLoadModule('/src/data/takeEdit.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await server.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await server.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/showSeed.ts');
 const { EMPTY_BUMP_STATE } = await server.ssrLoadModule('/src/input/bumpLedger.ts');
 const { cloneConcertOptics, DEFAULT_CONCERT_OPTICS } = await server.ssrLoadModule('/src/data/concertOptics.ts');
 const { makeShowFile, parseShowFile } = await server.ssrLoadModule('/src/data/showFile.ts');

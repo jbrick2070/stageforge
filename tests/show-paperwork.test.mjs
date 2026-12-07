@@ -11,7 +11,8 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 
-const { RIG_TEMPLATES, SHOW_CUES, INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { SHOW_CUES, INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const TEMPLATE_LIST = Object.values(RIG_TEMPLATES);
 const { formatDmxLabel } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 const { patchCsv } = await compiler.ssrLoadModule('/src/data/patchCsv.ts');

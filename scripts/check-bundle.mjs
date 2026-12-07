@@ -50,13 +50,29 @@ const D4_FORBIDDEN_MARKERS = [
   { label: 'D4 Capture Session coordinator', pattern: /Another capture or recording is already active/ },
 ];
 
+// EL1: Wave E lazy modules (Cinematic depth pipeline, Contact AO, Hero Shadows, Offline Exporter, Camera Track UI)
+// must stay strictly out of BOTH `xr-show.html` and `index.html` static startup closures.
+const E_FORBIDDEN_MARKERS = [
+  { label: 'Wave E Cinematic Pipeline sentinel', pattern: /stageforge\.cinematic\.pipeline\.v1/ },
+  { label: 'Wave E Depth-Aware FX hook', pattern: /sf\.depthfx/ },
+  { label: 'Wave E Contact AO sentinel', pattern: /stageforge\.contactAo\.v1/ },
+  { label: 'Wave E Hero Shadows sentinel', pattern: /stageforge\.heroShadows\.v1/ },
+  { label: 'Wave E WebCodecs VideoEncoder', pattern: /\bVideoEncoder\b/ },
+  { label: 'Wave E WebCodecs AudioEncoder', pattern: /\bAudioEncoder\b/ },
+  { label: 'Wave E Offline Audio analyzer sentinel', pattern: /stageforge\.offlineAudio\.v1/ },
+  { label: 'Wave E Vendored Muxer sentinel', pattern: /stageforge\.vendor\.(?:mp4|webm)Muxer/ },
+];
+
 const FORBIDDEN_MARKERS = [
   { label: 'JSON Schema ($defs / show-v*.schema.json)', pattern: SCHEMA_MARKER_RE },
   { label: 'TransformControls addon', pattern: /\bTransformControls\b/ },
+  { label: 'Wave E OfflineAudioContext (XR closure)', pattern: /\bOfflineAudioContext\b/ },
   ...D4_FORBIDDEN_MARKERS,
+  ...E_FORBIDDEN_MARKERS,
 ];
 
 const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
+const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
 
 function extractHtmlAssetRefs(html) {
   const refs = [];
@@ -317,10 +333,13 @@ if (existsSync(INDEX_HTML_PATH)) {
     if (D4_LAZY_CHUNK_RE.test(rel)) {
       violations.push(`D4 lazy capture/shots chunk leaked into index.html static startup closure: ${rel}`);
     }
+    if (E_LAZY_CHUNK_RE.test(rel)) {
+      violations.push(`Wave E lazy chunk leaked into index.html static startup closure: ${rel}`);
+    }
     const abs = join(DIST_DIR, rel);
     if (!existsSync(abs) || !rel.endsWith('.js')) continue;
     const text = readFileSync(abs, 'utf8');
-    for (const marker of D4_FORBIDDEN_MARKERS) {
+    for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS]) {
       if (marker.pattern.test(text)) {
         violations.push(`${marker.label} leaked into index.html static startup chunk: ${rel}`);
       }
@@ -337,6 +356,9 @@ if (existsSync(INDEX_HTML_PATH)) {
 for (const rel of visited) {
   if (D4_LAZY_CHUNK_RE.test(rel)) {
     violations.push(`D4 lazy capture/shots chunk leaked into xr-show.html static startup closure: ${rel}`);
+  }
+  if (E_LAZY_CHUNK_RE.test(rel)) {
+    violations.push(`Wave E lazy chunk leaked into xr-show.html static startup closure: ${rel}`);
   }
 }
 

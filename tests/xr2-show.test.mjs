@@ -11,7 +11,8 @@ const loader = await createServer({
 });
 
 const { applyXrShowChoreography, clampXrShowState, deriveXrShowViewpoints } = await loader.ssrLoadModule('/src/xr/xrShowChoreography.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await loader.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await loader.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await loader.ssrLoadModule('/src/data/showSeed.ts');
 const { SIGNAL_TOWER } = await loader.ssrLoadModule('/src/data/signalTower.ts');
 const { demoTrackMsForStep, getDemoTrackPosition, parseDemoTrackMap } = await loader.ssrLoadModule('/src/data/demoTrack.ts');
 const { floorFixturePose } = await loader.ssrLoadModule('/src/data/fixturePlacement.ts');

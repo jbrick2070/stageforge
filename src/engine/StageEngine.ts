@@ -15,7 +15,7 @@ import {
   LinkedViewState, sectionClipPlane,
   type LinkedViewMode, type OrthoViewMode, type PerspectiveCameraPose, type SectionClipState,
 } from './linkedViewState';
-import type { EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
+import type { CinematicEngineBindings, EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
 
 import {
   AudioMetrics,
@@ -133,7 +133,7 @@ import type { LitPuffsStats } from './litPuffs';
 import { laserGeometry } from './laserGeometry';
 import { BakedIldaClip, type IldaRenderMode } from './ildaRenderer';
 import { ildaScanEnergyBudget, type IldaScanEnergyProjector } from './ildaScanEnergy';
-import type { QualityPresentationExtras } from './qualityPolicy';
+import type { CinematicDepthFlags, QualityPresentationExtras } from './qualityPolicy';
 import type {
   MutableFixtureProxySpotParams,
   MutableShowCoupledFillOutput,
@@ -1205,6 +1205,7 @@ export class StageEngine {
     options?: {
       renderSettings?: Partial<RenderSettings>;
       qualityPresentation?: QualityPresentationExtras;
+      cinematicFlags?: CinematicDepthFlags;
       xrAntialias?: boolean;
       fullRateStrobePreview?: boolean;
       xrShowLighting?: typeof applyDemoLighting;
@@ -1428,8 +1429,14 @@ export class StageEngine {
 
     // Post-processing: injected by desktop Studio kit; xr-show omits it and renders direct hardware-MSAA output.
     this.post = this.runtime?.createPostPipeline
-      ? this.runtime.createPostPipeline(this.renderer, this.scene, this.camera, dpr)
+      ? this.runtime.createPostPipeline(this.renderer, this.scene, this.camera, dpr, {
+          getCinematicBindings: () => this.getCinematicBindings(),
+          onToast: this.onMediaError,
+        })
       : null;
+    if (options?.cinematicFlags) {
+      this.post?.setCinematicFlags?.(options.cinematicFlags);
+    }
     this.applyOutputPipeline(width, height, dpr, initialState.bloomStrength);
 
     // Subtle ambient fill + dramatic real-time stage lights
@@ -1643,14 +1650,25 @@ export class StageEngine {
     if (this.webXrLease) this.applyWebXrVisualSuppression();
   }
 
-  /** Wave D3: Apply device-local quality presentation extras without mutating authored ShowState. */
-  public setQualityPresentation(presentation: QualityPresentationExtras) {
+  /** Wave E1/E2: Minimal read-only bindings exposed to the desktop Cinematic pipeline (~60 B). */
+  public getCinematicBindings(): CinematicEngineBindings {
+    return {
+      batchGroup: this.batcher?.group ?? null,
+      sideFills: this.sideFills,
+    };
+  }
+
+  /** Wave D3/E1: Apply device-local quality presentation extras without mutating authored ShowState. */
+  public setQualityPresentation(presentation: QualityPresentationExtras, cinematic?: CinematicDepthFlags) {
     this.qualityPresentation = {
       fixtureProxies: Boolean(presentation.fixtureProxies),
       showCoupledFill: Boolean(presentation.showCoupledFill),
       ledHdrGain: Boolean(presentation.ledHdrGain),
       contactGrounding: Boolean(presentation.contactGrounding),
     };
+    if (cinematic) {
+      this.post?.setCinematicFlags?.(cinematic);
+    }
     this.syncQualityPresentation();
   }
 
@@ -3773,13 +3791,15 @@ export class StageEngine {
       extraBufferBytes: 0,
       uploadBytes: 0,
     };
-    const renderTargetBytesEstimate = estimateRenderTargetBytes({
-      drawingWidth: drawW,
-      drawingHeight: drawH,
-      samples: effectiveSamples,
-      bloomScale: bloomAllocated ? bloomScale : 0,
-      bloomAllocated,
-    });
+    const renderTargetBytesEstimate = this.post?.estimateRenderTargetBytes
+      ? this.post.estimateRenderTargetBytes(drawW, drawH, bloomAllocated ? bloomScale : 0, bloomAllocated)
+      : estimateRenderTargetBytes({
+          drawingWidth: drawW,
+          drawingHeight: drawH,
+          samples: effectiveSamples,
+          bloomScale: bloomAllocated ? bloomScale : 0,
+          bloomAllocated,
+        });
     const authoredMainScreen = this.screenLayout?.find((s) => s.id === 'main-led');
     let primaryCenter: [number, number, number] | null = null;
     if (this.currentRig) {
@@ -3868,6 +3888,8 @@ export class StageEngine {
         luminance: this.blinderTungsten.luminance,
       },
       venueMerge: this.batcher?.venueMergeStats() ?? { batches: 0, sources: 0, drawsSaved: 0 },
+      batcher: this.batcher?.stats() ?? { batches: 0, instances: 0, released: 0, proxied: 0 },
+      cinematic: this.post?.getCinematicDiagnostics?.() ?? null,
       atmosphere: {
         ...atmosphere,
         fog: [this.fog.color.r, this.fog.color.g, this.fog.color.b] as [number, number, number],

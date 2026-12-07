@@ -26,7 +26,7 @@ before(async () => {
     logLevel: 'error',
   });
   touringRigsMod = await vite.ssrLoadModule('/src/data/touringRigs.ts');
-  presetsMod = await vite.ssrLoadModule('/src/data/presets.ts');
+  presetsMod = { ...(await vite.ssrLoadModule('/src/data/presets.ts')), ...(await vite.ssrLoadModule('/src/data/showSeed.ts')) };
   rigImportMod = await vite.ssrLoadModule('/src/data/rigImport.ts');
   showFileMod = await vite.ssrLoadModule('/src/data/showFile.ts');
   dmxPatchMod = await vite.ssrLoadModule('/src/data/dmxPatch.ts');

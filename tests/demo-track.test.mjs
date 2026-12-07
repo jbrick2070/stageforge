@@ -15,7 +15,7 @@ const demoShowMod = await vite.ssrLoadModule('/src/data/demoShow.ts');
 const demoLightingMod = await vite.ssrLoadModule('/src/data/demoLighting.ts');
 const demoLooksMod = await vite.ssrLoadModule('/src/data/demoLooks.ts');
 const demoTrackMod = await vite.ssrLoadModule('/src/data/demoTrack.ts');
-const presetsMod = await vite.ssrLoadModule('/src/data/presets.ts');
+const presetsMod = { ...(await vite.ssrLoadModule('/src/data/presets.ts')), ...(await vite.ssrLoadModule('/src/data/showSeed.ts')) };
 
 const {
   DEFAULT_DEMO_SECTIONS,

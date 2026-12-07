@@ -22,7 +22,8 @@ const {
   wrapRadiansSigned,
 } = await compiler.ssrLoadModule('/src/data/viewportTransform.ts');
 const { linkedSelectionObjects } = await compiler.ssrLoadModule('/src/data/linkedSelection.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { PROP_CATALOG } = await compiler.ssrLoadModule('/src/data/stageProps.ts');
 const { createStageModel, upsertStageModel } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
 const { buildDmxPatch } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');

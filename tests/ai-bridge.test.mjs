@@ -29,7 +29,7 @@ after(() => compiler.close());
 
 const protocol = await compiler.ssrLoadModule('/src/aiBridge/aiBridgeProtocol.ts');
 const clockOwner = await compiler.ssrLoadModule('/src/showControl/clockOwner.ts');
-const presets = await compiler.ssrLoadModule('/src/data/presets.ts');
+const presets = { ...(await compiler.ssrLoadModule('/src/data/presets.ts')), ...(await compiler.ssrLoadModule('/src/data/showSeed.ts')) };
 const preflightMod = await compiler.ssrLoadModule('/src/data/preflight.ts');
 const showFileMod = await compiler.ssrLoadModule('/src/data/showFile.ts');
 

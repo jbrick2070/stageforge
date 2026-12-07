@@ -36,7 +36,7 @@ import {
 import type { LiveStore } from '../state/liveTelemetry';
 import { AudioMappingSection, type AudioModulationTelemetry } from './AudioMappingSection';
 import { headLook } from '../data/movingGroups';
-import { COLOR_PALETTES } from '../data/presets';
+import { COLOR_PALETTES } from '../data/showSeed';
 import { FOCUS_NUDGE_RANGE, focusMarks } from '../engine/focusAim';
 import { LaserProjectorControls } from './LaserProjectorControls';
 import { LaserSafetyChip, LaserSafetyPanel } from './LaserSafetyPanel';

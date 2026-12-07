@@ -21,7 +21,7 @@ before(async () => {
   confettiMod = await server.ssrLoadModule('/src/engine/confettiSystem.ts');
   directorMod = await server.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
   showClockMod = await server.ssrLoadModule('/src/data/showClock.ts');
-  presetsMod = await server.ssrLoadModule('/src/data/presets.ts');
+  presetsMod = { ...(await server.ssrLoadModule('/src/data/presets.ts')), ...(await server.ssrLoadModule('/src/data/showSeed.ts')) };
   opticsMod = await server.ssrLoadModule('/src/data/concertOptics.ts');
 });
 

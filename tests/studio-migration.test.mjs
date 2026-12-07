@@ -27,7 +27,8 @@ const {
 const { makeShowFile, parseShowFile, referencedFiles } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { exportStageDxf } = await compiler.ssrLoadModule('/src/data/stageDxf.ts');
 const { calculateProductionEstimate } = await compiler.ssrLoadModule('/src/data/productionEstimator.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { ledPlacement } = await compiler.ssrLoadModule('/src/data/stageEquipment.ts');
 
 const nativeV3 = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));

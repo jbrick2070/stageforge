@@ -27,12 +27,30 @@ export interface QualityPresentationExtras {
   contactGrounding: boolean;
 }
 
+/**
+ * Wave E Cinematic depth & shadow flags (EL2).
+ * Parsed, defaulted, and persisted exclusively inside `stageforge.quality.v1` (0 B in XR startup).
+ * Never serialized into show files.
+ */
+export interface CinematicDepthFlags {
+  depthFx: boolean;
+  contactAo: boolean;
+  heroShadows: boolean;
+}
+
+export const DEFAULT_CINEMATIC_DEPTH_FLAGS: Readonly<CinematicDepthFlags> = Object.freeze({
+  depthFx: false,
+  contactAo: false,
+  heroShadows: false,
+});
+
 export interface PersistedQualityRecord {
   version: 1;
   preset: QualityPreset;
   migratedFromLegacy?: boolean;
   dismissedBalancedOffer: boolean;
   presentationBase: QualityPresentationBase;
+  cinematicFlags?: CinematicDepthFlags;
 }
 
 export interface QualityPolicyState {
@@ -41,6 +59,7 @@ export interface QualityPolicyState {
   dismissedBalancedOffer: boolean;
   presentationBase: QualityPresentationBase;
   baseSettings: RenderSettings;
+  cinematicFlags?: CinematicDepthFlags;
 }
 
 export interface EffectiveQualityResolution {
@@ -48,6 +67,7 @@ export interface EffectiveQualityResolution {
   effectivePreset: ConcreteQualityPreset;
   effectiveSettings: RenderSettings;
   presentation: QualityPresentationExtras;
+  cinematic: CinematicDepthFlags;
   tier: RenderTier;
   xrSurface: boolean;
 }
@@ -60,7 +80,10 @@ export type QualityPresetManagedKey =
   | 'crowdLighting'
   | 'prismPools'
   | 'litPuffs'
-  | 'ildaScanEnergy';
+  | 'ildaScanEnergy'
+  | 'depthFx'
+  | 'contactAo'
+  | 'heroShadows';
 
 export const QUALITY_PRESET_MANAGED_KEYS: readonly QualityPresetManagedKey[] = Object.freeze([
   'bloom',
@@ -71,6 +94,9 @@ export const QUALITY_PRESET_MANAGED_KEYS: readonly QualityPresetManagedKey[] = O
   'prismPools',
   'litPuffs',
   'ildaScanEnergy',
+  'depthFx',
+  'contactAo',
+  'heroShadows',
 ]);
 
 const MANAGED_KEY_SET: ReadonlySet<string> = new Set(QUALITY_PRESET_MANAGED_KEYS);
@@ -130,6 +156,24 @@ export const QUALITY_PRESET_MATRIX: Readonly<Record<'performance' | 'balanced' |
   }),
 });
 
+export const QUALITY_PRESET_CINEMATIC_MATRIX: Readonly<Record<'performance' | 'balanced' | 'cinematic', Readonly<CinematicDepthFlags>>> = Object.freeze({
+  performance: Object.freeze({ depthFx: false, contactAo: false, heroShadows: false }),
+  balanced: Object.freeze({ depthFx: false, contactAo: false, heroShadows: false }),
+  cinematic: Object.freeze({ depthFx: true, contactAo: true, heroShadows: true }),
+});
+
+export function parseCinematicDepthFlags(raw: unknown): CinematicDepthFlags {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_CINEMATIC_DEPTH_FLAGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    depthFx: Object.hasOwn(obj, 'depthFx') && typeof obj.depthFx === 'boolean' ? obj.depthFx : false,
+    contactAo: Object.hasOwn(obj, 'contactAo') && typeof obj.contactAo === 'boolean' ? obj.contactAo : false,
+    heroShadows: Object.hasOwn(obj, 'heroShadows') && typeof obj.heroShadows === 'boolean' ? obj.heroShadows : false,
+  };
+}
+
 export function resolveAutoQualityPreset(tier: RenderTier): 'performance' | 'balanced' {
   // DL5: Auto resolves to Balanced on high tier and Performance on low tier (never auto-Cinematic).
   return tier === 'high' ? 'balanced' : 'performance';
@@ -170,12 +214,16 @@ export function parseQualityRecord(raw: unknown): PersistedQualityRecord | null 
         : preset === 'balanced' || preset === 'cinematic' || preset === 'auto'
           ? 'balanced'
           : 'performance';
+  const cinematicFlags = Object.hasOwn(obj, 'cinematicFlags')
+    ? parseCinematicDepthFlags(obj.cinematicFlags)
+    : { ...DEFAULT_CINEMATIC_DEPTH_FLAGS };
   return {
     version: 1,
     preset,
     migratedFromLegacy,
     dismissedBalancedOffer,
     presentationBase,
+    cinematicFlags,
   };
 }
 
@@ -241,6 +289,7 @@ export function loadInitialQualityState(
       dismissedBalancedOffer: parsedQuality.dismissedBalancedOffer,
       presentationBase: parsedQuality.presentationBase,
       baseSettings,
+      cinematicFlags: parseCinematicDepthFlags(parsedQuality.cinematicFlags),
     };
   }
 
@@ -251,6 +300,7 @@ export function loadInitialQualityState(
       dismissedBalancedOffer: false,
       presentationBase: 'performance',
       baseSettings,
+      cinematicFlags: { ...DEFAULT_CINEMATIC_DEPTH_FLAGS },
     };
   }
 
@@ -260,11 +310,12 @@ export function loadInitialQualityState(
     dismissedBalancedOffer: false,
     presentationBase: 'balanced',
     baseSettings,
+    cinematicFlags: { ...DEFAULT_CINEMATIC_DEPTH_FLAGS },
   };
 }
 
 export function saveQualityRecord(
-  state: Pick<QualityPolicyState, 'preset' | 'migratedFromLegacy' | 'dismissedBalancedOffer' | 'presentationBase'>,
+  state: Pick<QualityPolicyState, 'preset' | 'migratedFromLegacy' | 'dismissedBalancedOffer' | 'presentationBase' | 'cinematicFlags'>,
   storage?: Pick<Storage, 'setItem'> | null,
 ): void {
   const store = storage === undefined
@@ -273,12 +324,15 @@ export function saveQualityRecord(
   if (!store) return;
   try {
     const safePreset: QualityPreset = VALID_PRESETS.has(state.preset) ? state.preset : 'auto';
+    const cin = parseCinematicDepthFlags(state.cinematicFlags);
+    const hasCustomCinematic = safePreset === 'custom' && (cin.depthFx || cin.contactAo || cin.heroShadows);
     const payload: PersistedQualityRecord = {
       version: 1,
       preset: safePreset,
       ...(state.migratedFromLegacy && safePreset === 'custom' ? { migratedFromLegacy: true } : {}),
       dismissedBalancedOffer: Boolean(state.dismissedBalancedOffer),
       presentationBase: state.presentationBase === 'balanced' ? 'balanced' : 'performance',
+      ...(hasCustomCinematic ? { cinematicFlags: cin } : {}),
     };
     store.setItem(QUALITY_PRESET_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -308,6 +362,7 @@ export function resolveEffectiveQuality(input: {
   prefersReducedMotion: boolean;
   xrSurface?: boolean;
   presentationBase?: QualityPresentationBase;
+  cinematicFlags?: CinematicDepthFlags;
 }): EffectiveQualityResolution {
   const { preset, baseSettings, tier, prefersReducedMotion, xrSurface = false } = input;
   const effectivePreset = resolveConcretePreset(preset, tier);
@@ -342,13 +397,37 @@ export function resolveEffectiveQuality(input: {
     contactGrounding: allowDesktopExtras,
   };
 
+  // EL2 / DL5: Wave E Cinematic depth features resolve strictly AFTER accessibility & XR gates.
+  const rawCinematic = effectivePreset === 'custom'
+    ? parseCinematicDepthFlags(input.cinematicFlags)
+    : QUALITY_PRESET_CINEMATIC_MATRIX[effectivePreset];
+  const allowCinematic = tier === 'high' && !xrSurface && !lookOutput.trueColour && !lookOutput.reducedEffects;
+  const cinematic: CinematicDepthFlags = {
+    depthFx: allowCinematic && rawCinematic.depthFx,
+    contactAo: allowCinematic && rawCinematic.contactAo,
+    heroShadows: allowCinematic && rawCinematic.heroShadows,
+  };
+
   return {
     preset,
     effectivePreset,
     effectiveSettings,
     presentation,
+    cinematic,
     tier,
     xrSurface,
+  };
+}
+
+function mergeCinematicPatch(
+  base: CinematicDepthFlags | undefined,
+  patch: Partial<RenderSettings>,
+): CinematicDepthFlags {
+  const cur = parseCinematicDepthFlags(base);
+  return {
+    depthFx: typeof patch.depthFx === 'boolean' ? patch.depthFx : cur.depthFx,
+    contactAo: typeof patch.contactAo === 'boolean' ? patch.contactAo : cur.contactAo,
+    heroShadows: typeof patch.heroShadows === 'boolean' ? patch.heroShadows : cur.heroShadows,
   };
 }
 
@@ -373,26 +452,31 @@ export function applyQualityRenderEdit(
       prefersReducedMotion: false,
       xrSurface: false,
       presentationBase: state.presentationBase,
+      cinematicFlags: state.cinematicFlags,
     });
     const nextBase = parseRenderSettings({
       ...resolved.effectiveSettings,
       ...patch,
     });
+    const nextCinematic = mergeCinematicPatch(resolved.cinematic, patch);
     return {
       preset: 'custom',
       migratedFromLegacy: false,
       dismissedBalancedOffer: true,
       presentationBase: resolved.effectivePreset === 'performance' ? 'performance' : 'balanced',
       baseSettings: nextBase,
+      cinematicFlags: nextCinematic,
     };
   }
   const nextBase = parseRenderSettings({
     ...state.baseSettings,
     ...patch,
   });
+  const nextCinematic = mergeCinematicPatch(state.cinematicFlags, patch);
   return {
     ...state,
     baseSettings: nextBase,
+    cinematicFlags: nextCinematic,
   };
 }
 
@@ -410,6 +494,7 @@ export function selectQualityPreset(
       prefersReducedMotion: false,
       xrSurface: false,
       presentationBase: state.presentationBase,
+      cinematicFlags: state.cinematicFlags,
     });
     return {
       preset: 'custom',
@@ -417,6 +502,7 @@ export function selectQualityPreset(
       dismissedBalancedOffer: true,
       presentationBase: resolved.effectivePreset === 'performance' ? 'performance' : 'balanced',
       baseSettings: resolved.effectiveSettings,
+      cinematicFlags: { ...resolved.cinematic },
     };
   }
   return {
@@ -425,6 +511,7 @@ export function selectQualityPreset(
     dismissedBalancedOffer: true,
     presentationBase: safePreset === 'performance' ? 'performance' : 'balanced',
     baseSettings: state.baseSettings,
+    cinematicFlags: state.cinematicFlags ? { ...state.cinematicFlags } : { ...DEFAULT_CINEMATIC_DEPTH_FLAGS },
   };
 }
 

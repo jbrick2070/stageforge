@@ -13,7 +13,7 @@ const { crowdModel, crowdResourceAdmission } = await compiler.ssrLoadModule('/sr
 const { STEAMBOAT_MODEL_IDS } = await compiler.ssrLoadModule('/src/data/crowdFilmCast.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
-const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 
 const withDensity = (rig, crowdDensity) => ({ ...rig, audioRig: { ...rig.audioRig, crowdDensity } });
 

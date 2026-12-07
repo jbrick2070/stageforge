@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { SHOW_CUES } from '../data/presets';
+import { SHOW_CUES } from '../data/showSeed';
 import type { ShowCue } from '../types/show';
 import { DeskDialog } from './ShowFiles';
 

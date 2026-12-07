@@ -13,7 +13,7 @@ const vite = await createServer({
 const mod = await vite.ssrLoadModule('/src/viewer/capabilities.ts');
 const parseMod = await vite.ssrLoadModule('/src/viewer/parseViewer.ts');
 const showFileMod = await vite.ssrLoadModule('/src/data/showFile.ts');
-const presetsMod = await vite.ssrLoadModule('/src/data/presets.ts');
+const presetsMod = { ...(await vite.ssrLoadModule('/src/data/presets.ts')), ...(await vite.ssrLoadModule('/src/data/showSeed.ts')) };
 const {
   EDITOR_CAPABILITIES,
   VIEWER_CAPABILITIES,

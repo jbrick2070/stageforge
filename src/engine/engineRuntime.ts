@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { RenderTier } from './hardwareMaterials';
 import type { RenderSettings } from './renderSettings';
+import type { CinematicDepthFlags } from './qualityPolicy';
 import type { SharedMaterials } from './geometryBuilders';
 import type { RigConfig } from '../types/show';
 import type { DetailedHumans, DetailedHumanDisplay } from './detailedHumans';
@@ -42,6 +43,30 @@ export interface ViewControlsLike {
   dispose(): void;
 }
 
+/** Wave E1/E2: Minimal read-only bindings exposed by StageEngine to the desktop Cinematic pipeline. */
+export interface CinematicEngineBindings {
+  readonly batchGroup: THREE.Group | null;
+  readonly sideFills: readonly THREE.SpotLight[];
+}
+
+export interface CinematicPipelineDiagnostics {
+  readonly active: boolean;
+  readonly loading: boolean;
+  readonly depthFxActive: boolean;
+  readonly contactAoActive: boolean;
+  readonly heroShadowsActive: boolean;
+  readonly fxRTActive: boolean;
+  readonly fxObjectCount: number;
+  readonly hookedMaterialCount: number;
+  readonly estimatedRtBytes: number;
+  readonly downgradeNotices: readonly string[];
+}
+
+export interface PostPipelineCreateOptions {
+  readonly getCinematicBindings?: () => CinematicEngineBindings;
+  readonly onToast?: (message: string) => void;
+}
+
 /** Optional desktop post-processing chain injected by Studio (`xr-show` runs direct hardware MSAA). */
 export interface EnginePostPipelineLike {
   camera: THREE.Camera;
@@ -57,6 +82,14 @@ export interface EnginePostPipelineLike {
     prefersReducedMotion: boolean,
     bloomStrength: number,
   ): void;
+  setCinematicFlags?(flags: CinematicDepthFlags): void;
+  getCinematicDiagnostics?(): CinematicPipelineDiagnostics;
+  estimateRenderTargetBytes?(
+    drawingWidth: number,
+    drawingHeight: number,
+    bloomScale: 1 | 0.5 | 0,
+    bloomAllocated: boolean,
+  ): number;
   setBloomStrength(strength: number): void;
   setSize(width: number, height: number, dpr: number): void;
   updateFxaaResolution(): void;
@@ -84,6 +117,7 @@ export interface StageEngineRuntime {
     scene: THREE.Scene,
     camera: THREE.Camera,
     dpr: number,
+    options?: PostPipelineCreateOptions,
   ) => EnginePostPipelineLike;
   readonly createOrbitControls?: (camera: THREE.Camera, domElement?: HTMLElement) => ViewControlsLike;
   readonly readHumanRenderer?: typeof readHumanRenderer;
