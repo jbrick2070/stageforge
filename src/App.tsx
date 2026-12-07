@@ -137,6 +137,24 @@ import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
 import { GdtfPlayback, type GdtfAttachment, type GdtfProfileRead } from './dmx/gdtfPlayback';
 import { BUNDLED_GDTF_PROFILES } from './dmx/gdtfPersonality';
 import { BottomConsole } from './components/BottomConsole';
+import type { CameraTrackPanelProps } from './components/CameraTrackPanel';
+import {
+  promoteLocalShotToShowShot,
+  type CameraShotBinding,
+  type ShowCameraShot,
+} from './data/cameraShotTypes';
+import {
+  addShowCameraShot,
+  bindCueCameraShot,
+  hasAuthoredCameraTrack,
+  removeShowCameraShot,
+  setTimelineCameraShotAt,
+} from './data/cameraTrack';
+import {
+  CameraDirector,
+  type DirectorCameraBindings,
+  type DirectorViewStatus,
+} from './engine/cameraDirector';
 import { EMPTY_AUDIO_MOD_TELEMETRY, type AudioModulationTelemetry } from './components/AudioMappingSection';
 import { allowsNegativeAmount } from './engine/audioModulation';
 import type { DmxSnapshot } from './components/DmxMonitorDrawer';
@@ -521,6 +539,7 @@ type AuthoredDocument = {
   wallMedia?: WallMediaSlot & { fileId?: number };
   mvrReport: MvrReportRecord | null;
   cues: ShowCue[];
+  cameraShots?: ShowCameraShot[];
   takeSnapshot?: TakeSnapshot;
   look?: ShowState;
   screen?: ScreenRef;
@@ -539,6 +558,7 @@ interface DeskSessionSnapshot {
   interchange?: ShowInterchange;
   bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
+  cameraShots: ShowCameraShot[];
   activeCueId: string | null;
   cueModified: boolean;
   showState: ShowState;
@@ -1208,6 +1228,33 @@ export const App: React.FC = () => {
     if (bumpExpiryTimerRef.current !== null) window.clearTimeout(bumpExpiryTimerRef.current);
   }, []);
   const [cues, setCues] = useState<ShowCue[]>(() => presetCues(rig));
+  const [cameraShots, setCameraShots] = useState<ShowCameraShot[]>([]);
+  const cameraShotsRef = useRef<ShowCameraShot[]>(cameraShots);
+  cameraShotsRef.current = cameraShots;
+  const [directorStatus, setDirectorStatus] = useState<DirectorViewStatus>({
+    enabled: false,
+    pausedByOrbit: false,
+    activeShotId: null,
+  });
+  const cameraDirectorRef = useRef<CameraDirector | null>(null);
+  if (!cameraDirectorRef.current) {
+    cameraDirectorRef.current = new CameraDirector((status) => {
+      setDirectorStatus(status);
+    });
+  }
+  // Cached once per StageEngine lifetime + reusable scratch objects for 0-alloc per-frame ticks (M2).
+  const directorBindingsRef = useRef<DirectorCameraBindings | null>(null);
+  const directorShowRef = useRef<{
+    cameraShots: readonly ShowCameraShot[];
+    timeline: ShowTimeline | undefined;
+    cues: readonly ShowCue[];
+  }>({ cameraShots: [], timeline: undefined, cues: [] });
+  const directorTickOptsRef = useRef<{ useTimeline: boolean; timelineMs: number; nowMs: number }>({
+    useTimeline: false,
+    timelineMs: 0,
+    nowMs: 0,
+  });
+  const handleToggleDirectorViewRef = useRef<(enabled: boolean) => void>(() => {});
   const [activeCueId, setActiveCueId] = useState<string | null>(null);
   const [cueModified, setCueModified] = useState(false);
 
@@ -1220,7 +1267,7 @@ export const App: React.FC = () => {
   const activeCameraRef = useRef(activeCamera);
   const demoCameraManual = useRef(false);
   const updateDemoCamera = (position: ReturnType<typeof getDemoPosition>, engine: StageEngine | null, restart = false) => {
-    if (demoCameraManual.current || !isSignalTower(rigRef.current)) return;
+    if (demoCameraManual.current || cameraDirectorRef.current?.isEnabled() || !isSignalTower(rigRef.current)) return;
     const camera = signalTowerCamera(position);
     if (!restart && camera === activeCameraRef.current) return;
     activeCameraRef.current = camera;
@@ -2531,7 +2578,18 @@ export const App: React.FC = () => {
         }
       }
       if (event.look || bump !== undefined) syncLiveBump();
-      if (event.camera) { setActiveCamera(event.camera); engine?.setCameraPreset(event.camera); }
+      if (event.camera) {
+        setActiveCamera(event.camera);
+        const directorOwnsCamera = Boolean(
+          cameraDirectorRef.current?.isEnabled()
+          && hasAuthoredCameraTrack({
+            cameraShots: cameraShotsRef.current,
+            timeline: timelineRef.current.read(),
+            cues: cuesRef.current,
+          }),
+        );
+        if (!directorOwnsCamera) engine?.setCameraPreset(event.camera);
+      }
       if (event.volume !== undefined) { setVolume(event.volume); ae?.setVolume(event.volume); }
     },
     (preserveLiveBumps) => {
@@ -2817,6 +2875,14 @@ export const App: React.FC = () => {
     engineRef.current?.setShowState(target);
     if (descriptor && descriptor.durationMs > 0) installCuePreview(descriptor, 0, true);
     else clearCuePreview();
+    if (!timelineRef.current.isPlaying() && cue.shot && cameraDirectorRef.current?.isEnabled()) {
+      cameraDirectorRef.current.triggerCueShot(
+        directorBindingsRef.current,
+        cue.shot,
+        cameraShotsRef.current,
+        performance.now(),
+      );
+    }
   }, [cancelDemoTrackLoad, clearCuePreview, currentCuePreviewLevels, installCuePreview, previewRig, showToast]);
   const currentIndex = cues.findIndex(c => c.id === activeCueId);
   const followingCue = cues[currentIndex + 1];
@@ -3341,7 +3407,10 @@ export const App: React.FC = () => {
           stage: studioStage,
           crowd: studioCrowd,
           onPreviewRig: () => setHasPreviewedRig(true),
-          onManualOrbit: () => { demoCameraManual.current = true; },
+          onManualOrbit: () => {
+            demoCameraManual.current = true;
+            cameraDirectorRef.current?.onManualOrbit();
+          },
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
           onFrameRendered: () => {
@@ -3351,6 +3420,24 @@ export const App: React.FC = () => {
                 timelineRef.current.tick();
               } catch (err) {
                 console.error('StageForge timeline tick error:', err);
+              }
+            }
+            const director = cameraDirectorRef.current;
+            if (director?.isEnabled()) {
+              const playing = timelineRef.current.isPlaying();
+              if (playing || director.isAnimating()) {
+                const bindings = directorBindingsRef.current;
+                if (bindings) {
+                  const showScratch = directorShowRef.current;
+                  showScratch.cameraShots = cameraShotsRef.current;
+                  showScratch.timeline = timelineRef.current.read();
+                  showScratch.cues = cuesRef.current;
+                  const optsScratch = directorTickOptsRef.current;
+                  optsScratch.useTimeline = playing;
+                  optsScratch.timelineMs = playing ? timelineRef.current.playhead() : 0;
+                  optsScratch.nowMs = performance.now();
+                  director.tick(bindings, showScratch, optsScratch);
+                }
               }
             }
           },
@@ -3370,6 +3457,7 @@ export const App: React.FC = () => {
             if (timelineRef.current.isRecording()) return 'recording';
             if (captureRecordingActiveRef.current) return 'capture';
             if (replaying.current || timelineRef.current.isPlaying()) return 'replay';
+            if (cameraDirectorRef.current?.isAnimating()) return 'replay';
             if (preflightOpenRef.current) return 'preflight';
           },
           onContextLossChange: (lost) => {
@@ -3398,6 +3486,18 @@ export const App: React.FC = () => {
       throw error;
     }
     engineRef.current = engine;
+    const rawDirectorBindings = engine.getCaptureBindings();
+    directorBindingsRef.current = {
+      perspectiveCamera: rawDirectorBindings.perspectiveCamera,
+      perspectiveControls: rawDirectorBindings.perspectiveControls,
+      getViewMode: rawDirectorBindings.getViewMode,
+      setViewMode: (mode) => {
+        setViewMode(mode);
+        rawDirectorBindings.setViewMode(mode);
+      },
+      setPose: rawDirectorBindings.setPose,
+      isLocked: rawDirectorBindings.isLocked,
+    };
     const viewportNav = createViewportNav3d(container, engine);
     viewportNavRef.current = viewportNav;
     engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
@@ -3640,8 +3740,30 @@ export const App: React.FC = () => {
       dmxArmed: () => liveDmxRef.current.armed,
       authoredDocument: () => structuredClone({
         stage: nativeStage.current, cues: cuesRef.current, timeline: timelineRef.current.read(),
-        interchange: interchangeRef.current,
+        interchange: interchangeRef.current, cameraShots: cameraShotsRef.current,
       }),
+      cameraTrackState: () => {
+        const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
+        const serialized = makeShowFile(
+          rigRef.current,
+          cuesRef.current,
+          showStateRef.current,
+          validActiveCue,
+          { camera: activeCameraRef.current, volume: volumeRef.current },
+          timelineRef.current.read(),
+          { music: readMusic(), screen: readScreen() },
+          stageWithExportedIds(nativeStage.current),
+          interchangeRef.current,
+          crowdRef.current,
+          cameraShotsRef.current,
+        );
+        return structuredClone({
+          shots: cameraShotsRef.current,
+          director: cameraDirectorRef.current?.getStatus() ?? { enabled: false, pausedByOrbit: false, activeShotId: null },
+          version: serialized.version,
+        });
+      },
+      setDirectorView: (enabled: boolean) => handleToggleDirectorViewRef.current(Boolean(enabled)),
       showControlActive: () => {
         const sc = showControlRef.current;
         return (
@@ -3716,6 +3838,7 @@ export const App: React.FC = () => {
       viewportNav.dispose();
       viewportNavRef.current = null;
       engine.dispose();
+      directorBindingsRef.current = null;
       studioPostRef.current = null;
       audio.setOnDemoTrackEnded(null);
       audio.dispose();
@@ -3921,6 +4044,7 @@ export const App: React.FC = () => {
   const handleCamera = (cam: CameraPreset) => {
     setViewMode('perspective');
     demoCameraManual.current = true;
+    cameraDirectorRef.current?.onManualOrbit();
     previewRig();
     setActiveCamera(cam);
     const engine = engineRef.current;
@@ -5007,6 +5131,175 @@ export const App: React.FC = () => {
     cuesRef.current = next;
     setCues(next);
   };
+  const installCameraShots = (next: readonly ShowCameraShot[]) => {
+    const copy = structuredClone([...next]);
+    cameraShotsRef.current = copy;
+    setCameraShots(copy);
+  };
+  const getDirectorBindings = (): DirectorCameraBindings | null => directorBindingsRef.current;
+  const syncDirectorImmediately = () => {
+    const director = cameraDirectorRef.current;
+    const bindings = getDirectorBindings();
+    if (!director || !director.isEnabled() || !bindings) return;
+    const tl = timelineRef.current.read();
+    if (timelineRef.current.isPlaying() || (tl && (tl.events.length > 0 || tl.durationMs > 0) && playbackTarget === 'take')) {
+      director.scrubToTimeline(
+        bindings,
+        { cameraShots: cameraShotsRef.current, timeline: tl, cues: cuesRef.current },
+        timelineRef.current.playhead(),
+      );
+      return;
+    }
+    const activeCue = activeCueIdRef.current
+      ? cuesRef.current.find(c => c.id === activeCueIdRef.current)
+      : undefined;
+    if (activeCue?.shot) {
+      director.triggerCueShot(bindings, activeCue.shot, cameraShotsRef.current, performance.now());
+    }
+  };
+  const handleToggleDirectorView = (enabled: boolean) => {
+    const director = cameraDirectorRef.current;
+    if (!director) return;
+    const bindings = getDirectorBindings();
+    director.setEnabled(enabled, bindings);
+    if (enabled) {
+      demoCameraManual.current = true;
+      syncDirectorImmediately();
+      showToast('Director View ON — drag viewport anytime to take manual control.');
+    } else {
+      showToast('Director View OFF');
+    }
+  };
+  handleToggleDirectorViewRef.current = handleToggleDirectorView;
+  const handleResumeDirectorView = () => {
+    const director = cameraDirectorRef.current;
+    if (!director) return;
+    const bindings = getDirectorBindings();
+    director.resume(bindings);
+    demoCameraManual.current = true;
+    syncDirectorImmediately();
+    showToast('Director View resumed');
+  };
+  const handleCaptureShowCameraShot = (name: string) => {
+    if (!capabilitiesRef.current.edit) return;
+    const bindings = getDirectorBindings();
+    if (!bindings) {
+      showToast('Camera view is not ready yet.');
+      return;
+    }
+    if (bindings.getViewMode() !== 'perspective') {
+      showToast('Switch to Perspective view to save a show camera shot.');
+      return;
+    }
+    const p = bindings.perspectiveCamera.position;
+    const t = bindings.perspectiveControls.target;
+    const res = addShowCameraShot(cameraShotsRef.current, {
+      name,
+      position: [p.x, p.y, p.z],
+      target: [t.x, t.y, t.z],
+      fov: bindings.perspectiveCamera.fov,
+      zoom: bindings.perspectiveCamera.zoom,
+    });
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    applyDocumentEdit('Added show camera shot', () => {
+      installCameraShots(res.shots);
+    });
+    showToast(`Saved show camera shot "${res.added.name}" (v23)`);
+  };
+  const handlePromoteLocalShotToShow = (shot: {
+    readonly name: string;
+    readonly position: readonly [number, number, number];
+    readonly target: readonly [number, number, number];
+    readonly fov: number;
+    readonly zoom?: number;
+    readonly projection: 'perspective' | 'orthographic';
+  }): { readonly ok: boolean; readonly error?: string; readonly name?: string } => {
+    if (!capabilitiesRef.current.edit) {
+      return { ok: false, error: 'Show editing is disabled in read-only mode.' };
+    }
+    const res = promoteLocalShotToShowShot(cameraShotsRef.current, shot);
+    if (!res.ok) return { ok: false, error: res.error };
+    applyDocumentEdit('Added show camera shot', () => {
+      installCameraShots(res.shots);
+    });
+    return { ok: true, name: res.added.name };
+  };
+  const handleJumpShowCameraShot = (shot: ShowCameraShot) => {
+    const bindings = getDirectorBindings();
+    if (!bindings) return;
+    demoCameraManual.current = true;
+    previewRig();
+    const ok = cameraDirectorRef.current?.jumpToShot(bindings, shot) ?? false;
+    showToast(ok ? `Jumped to "${shot.name}"` : 'Camera jump is unavailable while VR is active.');
+  };
+  const handleDeleteShowCameraShot = (shotId: string) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Stop take recording or playback before deleting a show camera shot.');
+      return;
+    }
+    const existing = cameraShotsRef.current.find(s => s.id === shotId);
+    if (!existing) return;
+    const currentTimeline = timelineRef.current.read();
+    const pruned = removeShowCameraShot(cameraShotsRef.current, cuesRef.current, currentTimeline, shotId);
+    applyDocumentEdit('Removed show camera shot', () => {
+      installCameraShots(pruned.shots);
+      installCues(pruned.cues);
+      if (pruned.timeline !== currentTimeline) timelineRef.current.replace(pruned.timeline, 'keep');
+    });
+    showToast(`Removed show camera shot "${existing.name}"`);
+  };
+  const handleBindCueCameraShot = (cueId: string, binding: CameraShotBinding | null) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (binding && !cameraShotsRef.current.some(s => s.id === binding.id)) {
+      showToast('Selected camera shot no longer exists.');
+      return;
+    }
+    const nextCues = bindCueCameraShot(cuesRef.current, cueId, binding);
+    applyDocumentEdit('Updated cue camera shot', () => {
+      installCues(nextCues);
+    });
+    const cue = nextCues.find(c => c.id === cueId);
+    if (binding) {
+      const shotName = cameraShotsRef.current.find(s => s.id === binding.id)?.name ?? binding.id;
+      showToast(`Bound "${shotName}" to ${cue?.name ?? 'cue'}`);
+    } else {
+      showToast(`Unbound camera shot from ${cue?.name ?? 'cue'}`);
+    }
+  };
+  const handleSetTimelineCameraShot = (atMs: number, binding: CameraShotBinding | null) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Pause or stop take playback before editing camera markers.');
+      return;
+    }
+    const currentTimeline = timelineRef.current.read();
+    if (!currentTimeline || currentTimeline.events.length === 0) {
+      showToast('Record or open a take before placing timeline camera markers.');
+      return;
+    }
+    if (binding && !cameraShotsRef.current.some(s => s.id === binding.id)) {
+      showToast('Selected camera shot no longer exists.');
+      return;
+    }
+    const clampedAtMs = Math.max(0, Math.min(currentTimeline.durationMs, Math.round(atMs)));
+    const nextTimeline = setTimelineCameraShotAt(currentTimeline, clampedAtMs, binding);
+    applyDocumentEdit('Updated camera track marker', () => {
+      timelineRef.current.replace(nextTimeline, 'keep');
+      if (clampedAtMs > 0) timelineRef.current.seek(clampedAtMs);
+    }, { takeOnly: true });
+    if (binding && cameraDirectorRef.current?.isEnabled()) {
+      cameraDirectorRef.current.scrubToTimeline(
+        getDirectorBindings(),
+        { cameraShots: cameraShotsRef.current, timeline: nextTimeline, cues: cuesRef.current },
+        clampedAtMs,
+      );
+    }
+    showToast(binding ? `Placed camera marker at ${(clampedAtMs / 1000).toFixed(1)}s` : 'Removed camera marker');
+  };
   const readAuthoredDocument = (media?: WallMediaSlot, replaceLook = false, resetShowcaseLook = false): AuthoredDocument => ({
     rig: rigRef.current,
     stage: stageWithExportedIds(nativeStage.current),
@@ -5019,6 +5312,7 @@ export const App: React.FC = () => {
     },
     mvrReport: lastMvrReportRef.current,
     cues: cuesRef.current,
+    cameraShots: cameraShotsRef.current,
     takeSnapshot: timelineRef.current.readTakeSnapshot(),
     ...(resetShowcaseLook ? { showcaseLookDefaults: {
       tilt: showStateRef.current.laser.tilt,
@@ -5144,6 +5438,9 @@ export const App: React.FC = () => {
             setCueModified(false);
           }
           setFollow(null);
+        }
+        if (change.cameraShots) {
+          installCameraShots(change.cameraShots);
         }
         if ('takeSnapshot' in change) {
           const nextSnap = change.takeSnapshot ?? {};
@@ -5554,6 +5851,7 @@ export const App: React.FC = () => {
       interchange: interchangeRef.current ? structuredClone(interchangeRef.current) : undefined,
       bundleAssets: activeBundleAssets.current?.retain(),
       cues: structuredClone(cuesRef.current),
+      cameraShots: structuredClone(cameraShotsRef.current),
       activeCueId: activeCueIdRef.current,
       cueModified: liveDesk.cueModified,
       showState: structuredClone(showStateRef.current),
@@ -5604,6 +5902,8 @@ export const App: React.FC = () => {
     clearAllBumps();
     setRig(snap.rig);
     setCues(snap.cues);
+    installCameraShots(snap.cameraShots);
+    cameraDirectorRef.current?.resetForNewDocument();
     setActiveCueId(snap.activeCueId);
     setCueModified(snap.cueModified);
     setShowState(deskLook);
@@ -5672,6 +5972,8 @@ export const App: React.FC = () => {
       wallClock.set(0, false);
       setRig(doc.rig);
       setCues([]);
+      installCameraShots([]);
+      cameraDirectorRef.current?.resetForNewDocument();
       setActiveCueId(null);
       setCueModified(false);
       setShowState(look);
@@ -5713,6 +6015,8 @@ export const App: React.FC = () => {
     replayMusicClock.current = 0;
     setRig(nextRig);
     setCues(file.cues);
+    installCameraShots(file.cameraShots ?? []);
+    cameraDirectorRef.current?.resetForNewDocument();
     setActiveCueId(file.activeCueId);
     setCueModified(false);
     setShowState(look);
@@ -5899,6 +6203,8 @@ export const App: React.FC = () => {
     clearAllBumps();
     setRig(nextRig);
     setCues(presetCues(nextRig));
+    installCameraShots([]);
+    cameraDirectorRef.current?.resetForNewDocument();
     setActiveCueId(null);
     setCueModified(false);
     setShowState(freshLook);
@@ -6037,6 +6343,8 @@ export const App: React.FC = () => {
       shotDocumentIdRef.current = openedShotDocId;
       setShotDocumentId(openedShotDocId);
       installCues(file.cues); setActiveCueId(file.activeCueId);
+      installCameraShots(file.cameraShots ?? []);
+      cameraDirectorRef.current?.resetForNewDocument();
       setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
       setShowState(look); autoDirRef.current = look.autoDirector;
       setScreen(wall); setCaptureVideoPosition(false); setVolume(file.controls?.volume ?? 0.72); setActiveCamera(file.controls?.camera ?? 'foh');
@@ -6426,6 +6734,7 @@ export const App: React.FC = () => {
       stageWithExportedIds(nativeStage.current),
       interchangeRef.current,
       crowdRef.current,
+      cameraShotsRef.current,
     );
     const referenced = referencedFiles(showFile.media, showFile.cues, showFile.timeline, showFile.stage);
     const mediaFiles: { kind: 'file' | 'image' | 'video'; file: File }[] = [];
@@ -6578,6 +6887,7 @@ export const App: React.FC = () => {
         stageWithExportedIds(nativeStage.current),
         interchangeRef.current,
         crowdRef.current,
+        cameraShotsRef.current,
       );
       showJson = JSON.stringify(showFile);
     } catch (err) {
@@ -6846,6 +7156,7 @@ export const App: React.FC = () => {
         stageWithExportedIds(nativeStage.current),
         interchangeRef.current,
         crowdRef.current,
+        cameraShotsRef.current,
       );
       const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
       const saved = await saveCustomStageForXrWalk({
@@ -6868,7 +7179,7 @@ export const App: React.FC = () => {
   const serializeCurrentShow = async (format: 'sfshow' | 'bundle' | 'show' | 'loose-show') => {
     const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
     const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
-      { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current);
+      { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current, cameraShotsRef.current);
     if (format === 'sfshow' || format === 'bundle') {
       const reference = activeBundleAssets.current?.retain();
       const bundledMedia = new Map(assets.current);
@@ -7006,7 +7317,7 @@ export const App: React.FC = () => {
       const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
       const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
       const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
-        { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current);
+        { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current, cameraShotsRef.current);
       if (hasDesktopConfirm) {
         pendingDesktopSaveRevRef.current = saveStartRev;
       }
@@ -7866,6 +8177,13 @@ export const App: React.FC = () => {
     engineRef.current?.releaseDirector(false); previewRig();
     timeline.seek(clamped);
     wallClock.set(clamped, keepPlaying, endMs);
+    if (cameraDirectorRef.current?.isEnabled()) {
+      cameraDirectorRef.current.scrubToTimeline(
+        getDirectorBindings(),
+        { cameraShots: cameraShotsRef.current, timeline: timelineRef.current.read(), cues: cuesRef.current },
+        clamped,
+      );
+    }
   };
   const stopTakeTransport = () => {
     const take = timelineRef.current;
@@ -7932,7 +8250,7 @@ export const App: React.FC = () => {
     };
     let trimmed: ReturnType<typeof trimShowTake>;
     try {
-      trimmed = trimShowTake(snap.timeline, nativeStage.current, startMs, endMs, fallbackBase);
+      trimmed = trimShowTake(snap.timeline, nativeStage.current, startMs, endMs, fallbackBase, cuesRef.current);
       const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
       const candidateShow = makeShowFile(
         rigRef.current,
@@ -7945,6 +8263,7 @@ export const App: React.FC = () => {
         stageWithExportedIds(trimmed.stage),
         interchangeRef.current,
         crowdRef.current,
+        cameraShotsRef.current,
       );
       parseShowFile(JSON.stringify(candidateShow));
     } catch (error) {
@@ -8058,6 +8377,8 @@ export const App: React.FC = () => {
         applyRig(nextRig, false, 'transient');
         activeCueIdRef.current = file.activeCueId;
         installCues(file.cues);
+        installCameraShots(file.cameraShots ?? []);
+        cameraDirectorRef.current?.resetForNewDocument();
         setActiveCueId(file.activeCueId);
         setCueModified(differsFromCue(look, file.cues.find((c) => c.id === file.activeCueId), wall));
         showStateRef.current = look;
@@ -8210,6 +8531,8 @@ export const App: React.FC = () => {
       cuesRef.current = nextCues;
       activeCueIdRef.current = snap.activeCueId;
       setCues(nextCues);
+      installCameraShots(snap.cameraShots ?? []);
+      cameraDirectorRef.current?.resetForNewDocument();
       setActiveCueId(snap.activeCueId);
       setCueModified(false);
       showStateRef.current = nextLook;
@@ -8246,6 +8569,7 @@ export const App: React.FC = () => {
       interchange: interchangeRef.current,
       bundleAssets: activeBundleAssets.current,
       cues: cur.cues,
+      cameraShots: cameraShotsRef.current,
       look: cur.showState,
       operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
       activeCueId: cur.activeCueId,
@@ -9287,7 +9611,11 @@ export const App: React.FC = () => {
         onJumpDemoSection={handleJumpDemoSection}
         layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} />}
         linkedViews={linkedDesk && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled} luxEnabled={luxEnabled}
-          onMode={mode => { setViewMode(mode); setNarrowPane('stage'); }}
+          onMode={mode => {
+        if (mode !== 'perspective') cameraDirectorRef.current?.onManualOrbit();
+        setViewMode(mode);
+        setNarrowPane('stage');
+      }}
           onSection={next => setSections(value => ({ ...value, [viewMode]: next }))}
           onToggleLinked={() => {
             if (linkedEnabled) setLinkedTarget(null);
@@ -10256,6 +10584,23 @@ export const App: React.FC = () => {
           }}
           measureEnabled={isMeasureOverlayActive(measureOptions)}
           onToggleMeasure={toggleMeasureOverlay}
+          cameraTrack={capabilities.edit ? ({
+            shots: cameraShots,
+            cues,
+            activeCueId,
+            timeline: timeline.timeline,
+            takeTimeMs: timeline.timeMs,
+            hasTake,
+            director: directorStatus,
+            onToggleDirector: handleToggleDirectorView,
+            onResumeDirector: handleResumeDirectorView,
+            onCaptureShot: handleCaptureShowCameraShot,
+            onJumpShot: handleJumpShowCameraShot,
+            onDeleteShot: handleDeleteShowCameraShot,
+            onBindCueShot: handleBindCueCameraShot,
+            onSetTimelineShot: handleSetTimelineCameraShot,
+            onSeekTake: seekTake,
+          } satisfies CameraTrackPanelProps) : undefined}
         />
       )}
       </>
@@ -10325,6 +10670,7 @@ export const App: React.FC = () => {
               ? studioRuntimeRef.current.loadCaptureSession()
               : import('./capture/captureSession')
           )}
+          onPromoteShotToShow={handlePromoteLocalShotToShow}
         />
       )}
 

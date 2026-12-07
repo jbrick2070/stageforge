@@ -1,3 +1,8 @@
+import {
+  promoteLocalShotToShowShot,
+  type ShowCameraShot,
+} from './cameraShotTypes';
+
 export const SAVED_SHOTS_STORAGE_KEY = 'stageforge.shots.v1';
 export const MAX_SAVED_SHOTS = 12;
 export const MAX_SAVED_SHOT_DOCUMENTS = 16;
@@ -253,4 +258,19 @@ export function migrateSavedShotsDocumentKey(
   const target = loadSavedShots(toDocumentId, storage);
   if (target.length > 0) return false;
   return saveSavedShots(toDocumentId, existing, storage);
+}
+
+/** Wave E3 (EL9): One-click promote hook from a local D4 SavedShot into show-embedded v23 `cameraShots[]`. */
+export function promoteSavedShotToShow(
+  existingShowShots: readonly ShowCameraShot[],
+  shot: SavedShot,
+) {
+  return promoteLocalShotToShowShot(existingShowShots, {
+    name: shot.name,
+    position: shot.position,
+    target: shot.target,
+    fov: shot.fov,
+    zoom: shot.zoom,
+    projection: shot.projection,
+  });
 }

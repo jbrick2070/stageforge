@@ -17,6 +17,8 @@ import {
   Check,
   Ruler,
   Ellipsis,
+  Camera,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AudioMapConfig,
@@ -48,6 +50,7 @@ import { evaluateLaserScan } from '../data/laserScan';
 import { getCatalogEntry } from '../data/equipmentCatalog';
 import { laserProjectors } from '../data/laserProjectors';
 import { SecondaryScreenCues } from './SecondaryScreenCues';
+import type { CameraTrackPanelProps } from './CameraTrackPanel';
 import type { TempoControlProps } from './TopBar';
 import type { ClockMode } from '../showControl/clockOwner';
 import type { NativeStage, ScreenRef } from '../data/showFile';
@@ -64,7 +67,9 @@ import {
   type TakeTick,
 } from '../data/transportGlance';
 
-type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx';
+const LazyCameraTrackPanel = React.lazy(() => import('./CameraTrackPanel'));
+
+type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx' | 'cameras';
 
 interface BottomConsoleProps {
   phone: boolean;
@@ -144,6 +149,7 @@ interface BottomConsoleProps {
   onSetBump: (key: keyof BumpState, active: boolean) => void;
   measureEnabled?: boolean;
   onToggleMeasure?: () => void;
+  cameraTrack?: CameraTrackPanelProps;
 }
 
 const MOVEMENT_MODES: { id: MovementMode; label: string }[] = [
@@ -322,7 +328,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   onUploadScreen, liveVideo, liveVideoOpening, onLiveVideo, liveCameras, liveCameraId, onLiveCamera, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
   stage, mainScreen, missingMedia, onApplyWallCue, onRemoveWallCue, take,
   clockMode, tempo, audioStore, audioModStore, onToggleAudioReactive, onChangeAudioMap, onUploadAudio, onToggleMic, ilda,
-  onSetBump, measureEnabled = false, onToggleMeasure,
+  onSetBump, measureEnabled = false, onToggleMeasure, cameraTrack,
 }) => {
   const [tab, setTab] = useState<ConsoleTab>('show');
   // Coalesce scrubber drags to one seek per frame; each seek re-resolves the whole desk.
@@ -529,10 +535,34 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
           <TabBtn active={tab === 'dmx'} onClick={() => selectTab('dmx')} icon={<Sliders className="w-3.5 h-3.5" />} label="Lighting" shortLabel="Lights" phone={phone} accent="purple" />
           <TabBtn active={tab === 'laser'} onClick={() => selectTab('laser')} icon={<Zap className="w-3.5 h-3.5" />} label="Lasers" shortLabel="Lasers" phone={phone} accent="emerald" />
           <TabBtn active={tab === 'motors_fx'} onClick={() => selectTab('motors_fx')} icon={<Wind className="w-3.5 h-3.5" />} label="Motors & FX" shortLabel="Motors" phone={phone} accent="amber" />
+          {cameraTrack && (
+            <TabBtn
+              testId="console-tab-cameras"
+              active={tab === 'cameras'}
+              onClick={() => selectTab('cameras')}
+              icon={<Camera className="w-3.5 h-3.5" />}
+              label={cameraTrack.shots.length > 0 ? `Cameras (${cameraTrack.shots.length})` : 'Cameras'}
+              shortLabel="Cam"
+              phone={phone}
+              accent="sky"
+            />
+          )}
           {phone && measureButton}
         </div>
 
         <div className="flex items-center gap-2">
+          {cameraTrack?.director.pausedByOrbit && (
+            <button
+              type="button"
+              data-testid="console-resume-director"
+              onClick={cameraTrack.onResumeDirector}
+              title="Resume Director View after manual camera orbit"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono-tech border border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 cursor-pointer transition"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span>Resume Director</span>
+            </button>
+          )}
           {!phone && measureButton}
           <button
             onClick={() => setCollapsed((v) => !v)}
@@ -1325,6 +1355,18 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                 </div>
               </div>
             )}
+
+            {tab === 'cameras' && cameraTrack && (
+              <React.Suspense
+                fallback={
+                  <div className="p-3 font-mono-tech text-[11px] text-zinc-400">
+                    Loading camera track…
+                  </div>
+                }
+              >
+                <LazyCameraTrackPanel {...cameraTrack} />
+              </React.Suspense>
+            )}
           </div>
 
           {/* RIGHT WORKSPACE: Always-Live Momentary Flash / Bump Bank */}
@@ -1418,17 +1460,20 @@ const TabBtn: React.FC<{
   label: string;
   shortLabel: string;
   phone: boolean;
-  accent: 'cyan' | 'purple' | 'emerald' | 'amber';
-}> = ({ active, onClick, icon, label, shortLabel, phone, accent }) => {
+  accent: 'cyan' | 'purple' | 'emerald' | 'amber' | 'sky';
+  testId?: string;
+}> = ({ active, onClick, icon, label, shortLabel, phone, accent, testId }) => {
   const styles = {
     cyan: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60',
     purple: 'bg-purple-500/20 text-purple-200 border-purple-400/60',
     emerald: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60',
     amber: 'bg-amber-500/20 text-amber-200 border-amber-400/60',
+    sky: 'bg-sky-500/20 text-sky-200 border-sky-400/60',
   }[accent];
 
   return (
     <button
+      data-testid={testId}
       onClick={onClick}
       aria-pressed={active}
       aria-label={label}

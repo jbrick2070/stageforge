@@ -117,13 +117,13 @@ for (const viewport of sizes) {
       if (capture || !portrait) await screenshot(page, info, 'desk');
 
       const row = dock.locator('.desk-tabs-scroll');
-      await expect(row.getByRole('button')).toHaveText(['Cues', 'Lights', 'Lasers', 'Motors', 'Measure']);
+      await expect(row.getByRole('button')).toHaveText(['Cues', 'Lights', 'Lasers', 'Motors', 'Cam', 'Measure']);
       const collapse = dock.getByRole('button', { name: /^(Expand|Minimize) console$/ });
       const collapseBounds = await collapse.boundingBox();
       expect(collapseBounds.width).toBeGreaterThanOrEqual(44);
       expect(collapseBounds.height).toBeGreaterThanOrEqual(44);
 
-      for (const tab of ['Show cues', 'Lighting', 'Lasers', 'Motors & FX']) {
+      for (const tab of ['Show cues', 'Lighting', 'Lasers', 'Motors & FX', 'Cameras']) {
         const active = button(row, tab);
         await active.tap();
         await expect(active).toHaveAttribute('aria-pressed', 'true');
@@ -132,7 +132,7 @@ for (const viewport of sizes) {
           const rail = node.getBoundingClientRect();
           return rect.left >= rail.left - 1 && rect.right <= rail.right + 1;
         }));
-        expect(fit, `All five dock items fit with ${tab} selected`).toBe(true);
+        expect(fit, `All six dock items fit with ${tab} selected`).toBe(true);
         await auditControls(workstation, tab);
 
         if (tab === 'Show cues') {
@@ -230,7 +230,7 @@ for (const viewport of sizes) {
       await expect(midi).toBeInViewport({ ratio: 1 });
       await auditControls(workstation, 'APC40 final section');
       await closeDesk.tap();
-      await expect(button(dock, 'Motors & FX')).toHaveAttribute('aria-pressed', 'true');
+      await expect(button(dock, 'Cameras')).toHaveAttribute('aria-pressed', 'true');
 
       await button(page, 'Rig builder').tap();
       const sheet = page.getByRole('dialog', { name: 'Rig Builder' });

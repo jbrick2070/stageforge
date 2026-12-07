@@ -1,10 +1,10 @@
 export const SHOW_SCHEMA_VERSIONS = [
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-  11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+  11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
 ] as const;
 
 export type ShowSchemaVersion = typeof SHOW_SCHEMA_VERSIONS[number];
-export const LATEST_SHOW_SCHEMA_VERSION = 22 satisfies ShowSchemaVersion;
+export const LATEST_SHOW_SCHEMA_VERSION = 23 satisfies ShowSchemaVersion;
 export const SHOW_SCHEMA_BASE_URL = 'https://jbrick2070.github.io/stageforge/schemas/';
 
 export function showSchemaFile<Version extends ShowSchemaVersion>(version: Version) {

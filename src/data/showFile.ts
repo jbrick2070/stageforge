@@ -23,6 +23,12 @@ import schemaV19 from '../schemas/show-v19.schema.json';
 import schemaV20 from '../schemas/show-v20.schema.json';
 import schemaV21 from '../schemas/show-v21.schema.json';
 import schemaV22 from '../schemas/show-v22.schema.json';
+import schemaV23 from '../schemas/show-v23.schema.json';
+import {
+  hasNonZeroCameraLookVector,
+  type CameraShotBinding,
+  type ShowCameraShot,
+} from './cameraShotTypes';
 import { isDefaultConcertOptics, normalizeConcertOptics } from './concertOptics';
 import { isFullLookSnapshot } from './cueLook';
 import type { ModelBounds, ModelSourceUnit } from './userGlb';
@@ -66,6 +72,7 @@ export const V19_SCHEMA_URL = showSchemaUrl(19);
 export const V20_SCHEMA_URL = showSchemaUrl(20);
 export const V21_SCHEMA_URL = showSchemaUrl(21);
 export const V22_SCHEMA_URL = showSchemaUrl(22);
+export const V23_SCHEMA_URL = showSchemaUrl(23);
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -134,6 +141,7 @@ export interface TimelineEvent {
   cueFade?: CueFadeDescriptor;
   cueId?: string | null;
   camera?: CameraPreset;
+  shot?: CameraShotBinding;
   volume?: number;
   bump?: BumpState;
   music?: MusicRef;
@@ -178,6 +186,7 @@ export interface StageForgeShowFile {
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
+  cameraShots?: ShowCameraShot[];
 }
 
 // The public schema also supplies the reader's field allowlist and value bounds.
@@ -230,6 +239,7 @@ const versions: Record<ShowSchemaVersion, ShowSchema> = {
   20: schemaV20 as ShowSchema,
   21: schemaV21 as ShowSchema,
   22: schemaV22 as ShowSchema,
+  23: schemaV23 as ShowSchema,
 };
 const compiledPatterns = new Map<string, RegExp>();
 
@@ -651,7 +661,7 @@ export interface DesignContent {
 }
 
 export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
-  schemaVersion: 18 | 19 | 20 | 21 | 22;
+  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23;
   unitOverrideLevel: number;
 }): DesignContent {
   const allowedKeys = schemaVersion >= 22 ? ['rig', 'stage', 'crowd', 'look'] : ['rig', 'stage', 'crowd'];
@@ -691,11 +701,24 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
   const rig = parseRigJson(JSON.stringify(show.rig), version >= 15 ? MAX_LOGICAL_DMX_UNIVERSE : 2, version >= 18 ? 2 : version >= 17 ? 1 : 0);
   show.rig = read(rig, schema.$defs.rig, 'show.rig', false, schema) as RigConfig;
   const refs = rigReferences(show.rig);
+  const shotIds = new Set<string>();
+  if (show.cameraShots) {
+    show.cameraShots.forEach((shot, i) => {
+      if (shotIds.has(shot.id)) invalid('show.cameraShots[' + i + '].id', 'duplicates another camera shot');
+      shotIds.add(shot.id);
+      if (!hasNonZeroCameraLookVector(shot.position, shot.target)) {
+        invalid('show.cameraShots[' + i + ']', 'must have distinct position and target coordinates');
+      }
+    });
+  }
   const ids = new Set<string>();
   show.cues.forEach((cue, i) => {
     if (ids.has(cue.id)) invalid('show.cues[' + i + '].id', 'duplicates another cue');
     ids.add(cue.id);
     checkLook(cue.state, refs, 'show.cues[' + i + '].state');
+    if (cue.shot && !shotIds.has(cue.shot.id)) {
+      invalid('show.cues[' + i + '].shot.id', 'does not identify a camera shot');
+    }
   });
   if (show.activeCueId !== null && !ids.has(show.activeCueId)) invalid('show.activeCueId', 'does not identify a cue');
   checkLook(show.look, refs, 'show.look');
@@ -705,6 +728,9 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
       const path = 'show.timeline.events[' + index + ']';
       if (event.atMs < last || event.atMs > show.timeline.durationMs) invalid(path + '.atMs', 'falls outside the ordered timeline');
       if (event.look) checkLook(event.look, refs, path + '.look');
+      if (event.shot && !shotIds.has(event.shot.id)) {
+        invalid(path + '.shot.id', 'does not identify a camera shot');
+      }
       last = event.atMs;
     }
   }
@@ -736,6 +762,7 @@ function requiredShowVersions(features: {
   organization: boolean;
   models: boolean;
   concertOptics: boolean;
+  cameraTrack: boolean;
 }): ShowSchemaVersion[] {
   const required: ShowSchemaVersion[] = [2];
   if (features.stage) required.push(3);
@@ -753,6 +780,7 @@ function requiredShowVersions(features: {
   if (features.organization) required.push(20);
   if (features.models) required.push(21);
   if (features.concertOptics) required.push(22);
+  if (features.cameraTrack) required.push(23);
   return required;
 }
 
@@ -761,6 +789,7 @@ export function makeShowFile(
   controls?: ShowControls, timeline?: ShowTimeline, media?: ShowMedia, stage?: NativeStage,
   interchange?: ShowInterchange,
   crowd?: CrowdLayout,
+  cameraShots?: readonly ShowCameraShot[],
 ): StageForgeShowFile {
   const refs = rigReferences(rig);
   const cleanInterchange = normalizeInterchange(pruneRemovedLayoutInterchange(interchange, rig, stage));
@@ -823,6 +852,20 @@ export function makeShowFile(
     hasConcertOpticsField(cleanLook) ||
     cleanCues.some((c) => hasConcertOpticsField(c.state)) ||
     (cleanTimeline?.events.some((e) => hasConcertOpticsField(e.look)) ?? false);
+  const cleanCameraShots: ShowCameraShot[] | undefined =
+    cameraShots && cameraShots.length > 0
+      ? cameraShots.map((shot) => ({
+          id: shot.id,
+          name: shot.name,
+          position: [shot.position[0], shot.position[1], shot.position[2]],
+          target: [shot.target[0], shot.target[1], shot.target[2]],
+          fov: shot.fov,
+        }))
+      : undefined;
+  const hasV23 =
+    (cleanCameraShots !== undefined && cleanCameraShots.length > 0) ||
+    cleanCues.some((c) => c.shot !== undefined) ||
+    (cleanTimeline?.events.some((e) => e.shot !== undefined) ?? false);
   const version = Math.max(...requiredShowVersions({
     stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
@@ -830,10 +873,12 @@ export function makeShowFile(
     organization: stage?.organization !== undefined,
     models: hasModels,
     concertOptics: hasV22,
+    cameraTrack: hasV23,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
   const show = decode({
     $schema, format: 'stageforge-show', version, rig, stage, crowd, interchange: cleanInterchange,
+    ...(cleanCameraShots ? { cameraShots: cleanCameraShots } : {}),
     cues: cleanCues,
     look: cleanLook, activeCueId, controls,
     timeline: cleanTimeline,
@@ -884,15 +929,24 @@ export function validateFullLookForRig(value: unknown, rig: RigConfig, path = 'l
   return parsed;
 }
 
-export function validateCueListForRig(value: unknown, rig: RigConfig, path = 'cues'): ShowCue[] {
+export function validateCueListForRig(
+  value: unknown,
+  rig: RigConfig,
+  path = 'cues',
+  cameraShots?: readonly ShowCameraShot[],
+): ShowCue[] {
   const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, { type: 'array', maxItems: 500, items: { $ref: '#/$defs/cue' } }, path, false, schema) as ShowCue[];
   const refs = rigReferences(rig);
   const ids = new Set<string>();
+  const shotIds = new Set((cameraShots ?? []).map((s) => s.id));
   parsed.forEach((cue, i) => {
     if (ids.has(cue.id)) invalid(`${path}[${i}].id`, 'duplicates another cue');
     ids.add(cue.id);
     checkLook(cue.state, refs, `${path}[${i}].state`);
+    if (cue.shot && !shotIds.has(cue.shot.id)) {
+      invalid(`${path}[${i}].shot.id`, `references unknown camera shot "${cue.shot.id}"`);
+    }
   });
   return parsed;
 }
@@ -902,15 +956,20 @@ export function validateTimelineForRig(
   rig: RigConfig,
   stage?: NativeStage,
   path = 'timeline',
+  cameraShots?: readonly ShowCameraShot[],
 ): ShowTimeline {
   const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, schema.$defs.timeline, path, false, schema) as ShowTimeline;
   const refs = rigReferences(rig);
+  const shotIds = new Set((cameraShots ?? []).map((s) => s.id));
   let last = 0;
   for (const [index, event] of parsed.events.entries()) {
     const ep = `${path}.events[${index}]`;
     if (event.atMs < last || event.atMs > parsed.durationMs) invalid(`${ep}.atMs`, 'falls outside the ordered timeline');
     if (event.look) checkLook(event.look, refs, `${ep}.look`);
+    if (event.shot && !shotIds.has(event.shot.id)) {
+      invalid(`${ep}.shot.id`, `references unknown camera shot "${event.shot.id}"`);
+    }
     last = event.atMs;
   }
   const stageEnd = stage?.screenEvents.at(-1)?.atMs ?? 0;

@@ -2,7 +2,7 @@ import type { NativeStage, ShowTimeline, TimelineEvent } from './showFile';
 import { resolveTakeFrame, type TransportFrame } from './showClock';
 import { makeCueFadeDescriptor } from './cueFade';
 import { cloneConcertOptics, DEFAULT_CONCERT_OPTICS } from './concertOptics';
-import type { ShowState } from '../types/show';
+import type { ShowCue, ShowState } from '../types/show';
 
 export const MIN_TRIMMED_TAKE_MS = 250;
 
@@ -40,6 +40,7 @@ export function trimTake(
   requestedStartMs: number,
   requestedEndMs: number,
   base: TransportFrame,
+  cues?: readonly ShowCue[],
 ): TrimTakeResult {
   if (!Number.isFinite(requestedStartMs) || !Number.isFinite(requestedEndMs)) {
     throw new Error('Trim boundaries must be finite numbers.');
@@ -85,6 +86,31 @@ export function trimTake(
       )
     : undefined;
 
+  // Match `resolveCameraPose` precedence (`ev.shot ?? cue.shot`) so cue-bound shots at `<= startMs`
+  // are never shadowed by an earlier direct shot or turned into an unwanted sweep at `t = 0` (M1/L3).
+  let cueShotById: Map<string, NonNullable<TimelineEvent['shot']>> | undefined;
+  if (cues && cues.length > 0) {
+    for (const cue of cues) {
+      if (cue.shot) {
+        if (!cueShotById) cueShotById = new Map();
+        cueShotById.set(cue.id, cue.shot);
+      }
+    }
+  }
+  let latestShot: { binding: NonNullable<TimelineEvent['shot']>; atMs: number } | undefined;
+  for (const raw of timeline.events) {
+    if (raw.atMs > startMs) break;
+    const binding = raw.shot ?? (raw.cueId ? cueShotById?.get(raw.cueId) : undefined);
+    if (binding) {
+      latestShot = { binding, atMs: raw.atMs };
+    }
+  }
+  const settledShot: TimelineEvent['shot'] = latestShot
+    ? (latestShot.atMs === startMs
+        ? { id: latestShot.binding.id, moveMs: latestShot.binding.moveMs, ease: latestShot.binding.ease }
+        : { id: latestShot.binding.id, moveMs: 0, ease: 'cut' })
+    : undefined;
+
   const event0: TimelineEvent = {
     atMs: 0,
     look: startLook,
@@ -95,6 +121,7 @@ export function trimTake(
     music: structuredClone(resolved.music ?? base.music),
     screen: structuredClone(resolved.screen ?? base.screen),
     ...(splitFade ? { cueFade: splitFade } : {}),
+    ...(settledShot ? { shot: settledShot } : {}),
   };
 
   const nextBase: TransportFrame = {
@@ -208,11 +235,12 @@ export function trimShowTake(
   requestedStartMs: number,
   requestedEndMs: number,
   base: TransportFrame,
+  cues?: readonly ShowCue[],
 ): TrimShowTakeResult {
   const duration = Math.max(0, Math.round(timeline.durationMs));
   const startMs = Math.max(0, Math.min(duration, Math.round(requestedStartMs)));
   const endMs = Math.max(0, Math.min(duration, Math.round(requestedEndMs)));
-  const result = trimTake(timeline, startMs, endMs, base);
+  const result = trimTake(timeline, startMs, endMs, base, cues);
   const nextStage = trimStageScreenEvents(stage, startMs, endMs);
   return {
     ...result,

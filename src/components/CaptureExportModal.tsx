@@ -53,6 +53,7 @@ export interface CaptureExportModalProps {
   readonly getProgramAudioTap: () => { readonly ctx: AudioContext; readonly gain: GainNode } | null;
   readonly interlock: CaptureInterlockController;
   readonly loadCaptureSession: () => Promise<typeof import('../capture/captureSession')>;
+  readonly onPromoteShotToShow?: (shot: SavedShot) => { readonly ok: boolean; readonly error?: string; readonly name?: string };
 }
 
 function formatDurationClock(ms: number): string {
@@ -96,6 +97,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   getProgramAudioTap,
   interlock,
   loadCaptureSession,
+  onPromoteShotToShow,
 }) => {
   // Saved camera shots (bound to current documentId, up to 12 local poses).
   const [shots, setShots] = useState<SavedShot[]>(() => loadSavedShots(documentId));
@@ -368,6 +370,17 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     if (editingShotId === shot.id) setEditingShotId(null);
     onToast(`Deleted shot "${shot.name}"`);
   }, [shots, documentId, editingShotId, onToast]);
+
+  const handlePromoteShot = useCallback((shot: SavedShot) => {
+    if (!onPromoteShotToShow) return;
+    const res = onPromoteShotToShow(shot);
+    if (!res.ok) {
+      setShotError(res.error ?? 'Could not add shot to show camera track.');
+      return;
+    }
+    setShotError(null);
+    onToast(`Added "${res.name ?? shot.name}" to show camera track (v23)`);
+  }, [onPromoteShotToShow, onToast]);
 
   const handleExportStill = useCallback(async () => {
     if (stillBusyRef.current || stillBusy || recording || startingRecordingRef.current) return;
@@ -745,6 +758,26 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                       >
                         Jump
                       </button>
+                      {!isEditing && onPromoteShotToShow && (
+                        <button
+                          type="button"
+                          data-testid="capture-shot-promote"
+                          aria-label={`Add ${shot.name} to show camera track`}
+                          title={
+                            shot.projection === 'orthographic'
+                              ? 'Show camera tracks support perspective shots only'
+                              : 'Add this local shot to the show file camera track (v23)'
+                          }
+                          className={`px-2 py-1 rounded border cursor-pointer ${
+                            shot.projection === 'orthographic'
+                              ? 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10'
+                              : 'border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-100'
+                          }`}
+                          onClick={() => handlePromoteShot(shot)}
+                        >
+                          Add to show
+                        </button>
+                      )}
                       {!isEditing && (
                         <>
                           <button

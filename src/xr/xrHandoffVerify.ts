@@ -91,7 +91,7 @@ function collectUnsupportedNotices(
  * Validate a raw `XrHandoffRecord` end-to-end: envelope checks (shape, TTL, future-date skew,
  * size cap, required SHA-256 digest, asset/audio digest syntax) followed by full canonical
  * `parseShowFile` validation. Lives in a dynamically imported module so default Signal Tower
- * XR startup never parses the 21 show schemas.
+ * XR startup never parses the frozen show schemas.
  */
 export async function verifyXrHandoffRecord(
   record: XrHandoffRecord,

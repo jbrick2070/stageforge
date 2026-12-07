@@ -2,6 +2,7 @@ import type { SpeakerProfileId } from '../data/speakerProfiles';
 import type { DemoPosition } from '../data/demoShow';
 import type { LogicalDmxUniverse } from '../data/dmxUniverses';
 import type { ConcertOptics } from '../data/concertOptics';
+import type { CameraShotBinding } from '../data/cameraShotTypes';
 
 export type VenueType = 'arena' | 'warehouse' | 'festival' | 'theatre' | 'club';
 
@@ -410,6 +411,7 @@ export interface ShowCue {
   fadeSeconds?: number; // Destination-cue preview fade. Omit or use 0 for a cut.
   followSeconds?: number; // Omit for a manual hold.
   screen?: ScreenRef;
+  shot?: CameraShotBinding; // Optional authored camera-shot binding (Show v23).
   state: Partial<ShowState>;
 }
 
