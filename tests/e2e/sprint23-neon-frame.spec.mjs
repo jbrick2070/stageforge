@@ -210,6 +210,7 @@ test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle',
   expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).activePasses).toEqual(activePasses);
 
   await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('display-advanced-summary').click();
   const neonCheckbox = page.getByTestId('render-neon-frame-checkbox');
   await expect(neonCheckbox).toBeVisible();
   await expect(neonCheckbox).toBeChecked();

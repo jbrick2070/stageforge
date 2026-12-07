@@ -9,13 +9,22 @@ import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState 
 import type { DetailedHumanDisplay } from './engine/detailedHumans';
 import type { SecondaryScreenState } from './engine/StageScreens';
 import {
-  loadRenderSettings,
-  parseRenderSettings,
   resolveEffectiveFullRateStrobe,
   resolveEffectiveLookOutput,
   saveRenderSettings,
   type RenderSettings,
 } from './engine/renderSettings';
+import {
+  applyQualityRenderEdit,
+  dismissBalancedUpgradeOffer,
+  loadInitialQualityState,
+  resolveEffectiveQuality,
+  saveQualityRecord,
+  selectQualityPreset,
+  shouldOfferBalancedUpgrade,
+  type QualityPolicyState,
+  type QualityPreset,
+} from './engine/qualityPolicy';
 import { detectRenderTier } from './engine/hardwareMaterials';
 import type { XrAudienceActions } from './xr/audienceScene';
 import type { XrQualityProfile } from './xr/audienceExperience';
@@ -572,11 +581,36 @@ export const App: React.FC = () => {
     setMvrXchangeOpen(false);
   };
 
-  // Device-local renderer preferences (Sprint 15: never serialized into show files)
+  // Device-local renderer & quality preset preferences (Sprint 15 + Wave D DL4-DL6: never serialized into show files)
+  const renderTier = useMemo(() => detectRenderTier(), []);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+  const prefersReducedMotionRef = useRef(prefersReducedMotion);
+  prefersReducedMotionRef.current = prefersReducedMotion;
   const [detailedHumanDisplay, setDetailedHumanDisplay] = useState<DetailedHumanDisplay>({ suppression: 'tier', warning: false });
-  const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => loadRenderSettings());
+  const [qualityState, setQualityState] = useState<QualityPolicyState>(() => loadInitialQualityState());
+  const qualityStateRef = useRef(qualityState);
+  qualityStateRef.current = qualityState;
+  const resolvedQuality = useMemo(
+    () => resolveEffectiveQuality({
+      preset: qualityState.preset,
+      baseSettings: qualityState.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion,
+      xrSurface: false,
+      presentationBase: qualityState.presentationBase,
+    }),
+    [qualityState, renderTier, prefersReducedMotion],
+  );
+  const resolvedQualityRef = useRef(resolvedQuality);
+  resolvedQualityRef.current = resolvedQuality;
+  const renderSettings = resolvedQuality.effectiveSettings;
   const renderSettingsRef = useRef(renderSettings);
   renderSettingsRef.current = renderSettings;
+  const showBalancedOffer = shouldOfferBalancedUpgrade(qualityState, renderTier);
   const [crowdCastMode, setCrowdCastMode] = useState<CrowdCastMode>(() => loadCrowdCastMode());
   const crowdCastModeRef = useRef(crowdCastMode);
   crowdCastModeRef.current = crowdCastMode;
@@ -621,17 +655,9 @@ export const App: React.FC = () => {
       preflightLabel: 'Not checked', laserLabel: 'Lasers: simulated visualization only',
     }),
   });
-  const renderTier = useMemo(() => detectRenderTier(), []);
   // Desktop session-only opt-in. XR entry forces this off; the in-world menu owns a separate
   // warning-acknowledged, non-persistent override and clears it on hide/exit.
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false,
-  );
-  const prefersReducedMotionRef = useRef(prefersReducedMotion);
-  prefersReducedMotionRef.current = prefersReducedMotion;
   const [webglContextLost, setWebglContextLost] = useState(false);
 
   useEffect(() => {
@@ -704,12 +730,59 @@ export const App: React.FC = () => {
   }, [renderSettings.webxrAudience, viewerMode]);
 
   const updateRenderSettings = useCallback((patch: Partial<RenderSettings>, persist = true) => {
-    const next = parseRenderSettings({ ...renderSettingsRef.current, ...patch });
-    renderSettingsRef.current = next;
+    const nextState = applyQualityRenderEdit(qualityStateRef.current, patch, renderTier);
+    const nextResolved = resolveEffectiveQuality({
+      preset: nextState.preset,
+      baseSettings: nextState.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion: prefersReducedMotionRef.current,
+      xrSurface: false,
+      presentationBase: nextState.presentationBase,
+    });
+    qualityStateRef.current = nextState;
+    resolvedQualityRef.current = nextResolved;
+    renderSettingsRef.current = nextResolved.effectiveSettings;
     // Never write localStorage in read-only Pitch Viewer mode or from `?probe` test helpers.
-    if (persist && !viewerModeRef.current) saveRenderSettings(next);
-    engineRef.current?.setRenderSettings(next);
-    setRenderSettings(next);
+    if (persist && !viewerModeRef.current) {
+      saveRenderSettings(nextState.baseSettings);
+      saveQualityRecord(nextState);
+    }
+    engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
+    setQualityState(nextState);
+  }, [renderTier]);
+
+  const handleSelectQualityPreset = useCallback((preset: QualityPreset, persist = true) => {
+    const nextState = selectQualityPreset(qualityStateRef.current, preset, renderTier);
+    const nextResolved = resolveEffectiveQuality({
+      preset: nextState.preset,
+      baseSettings: nextState.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion: prefersReducedMotionRef.current,
+      xrSurface: false,
+      presentationBase: nextState.presentationBase,
+    });
+    qualityStateRef.current = nextState;
+    resolvedQualityRef.current = nextResolved;
+    renderSettingsRef.current = nextResolved.effectiveSettings;
+    if (persist && !viewerModeRef.current) {
+      if (nextState.preset === 'custom') saveRenderSettings(nextState.baseSettings);
+      saveQualityRecord(nextState);
+    }
+    engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
+    setQualityState(nextState);
+  }, [renderTier]);
+
+  const handleDismissBalancedOffer = useCallback(() => {
+    const nextState = dismissBalancedUpgradeOffer(qualityStateRef.current);
+    qualityStateRef.current = nextState;
+    if (!viewerModeRef.current) {
+      saveQualityRecord(nextState);
+    }
+    setQualityState(nextState);
+  }, []);
+
+  const getDisplayDiagnostics = useCallback(() => {
+    return engineRef.current?.getDisplayDiagnostics() ?? null;
   }, []);
 
   // Clear the session-only full-rate opt-in whenever reduced-motion turns on or Pitch Viewer is entered
@@ -3282,10 +3355,20 @@ export const App: React.FC = () => {
       detailedHumanMatrices: () => engine.detailedHumanMatricesForTest(),
       renderStats: () => engine.renderStats(),
       missingExportRoles: () => engine.missingExportRolesForTest(),
-      graphicsProbe: () => engine.getRenderDiagnostics(),
+      graphicsProbe: () => ({
+        ...engine.getRenderDiagnostics(),
+        quality: {
+          preset: qualityStateRef.current.preset,
+          effectivePreset: resolvedQualityRef.current.effectivePreset,
+          migratedFromLegacy: qualityStateRef.current.migratedFromLegacy,
+          showBalancedOffer: shouldOfferBalancedUpgrade(qualityStateRef.current, renderTier),
+          presentation: { ...resolvedQualityRef.current.presentation },
+        },
+      }),
       measureFrames: (options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }) =>
         engine.measureFrames(options),
       setRenderSettings: (patch: Partial<RenderSettings>) => updateRenderSettings(patch, false),
+      setQualityPreset: (preset: QualityPreset, persist = false) => handleSelectQualityPreset(preset, persist),
       setPrefersReducedMotion: (enabled: boolean) => engine.setPrefersReducedMotion(Boolean(enabled)),
       setFullRateStrobePreview: (enabled: boolean) => {
         const nextOptIn = Boolean(enabled);
@@ -8574,6 +8657,12 @@ export const App: React.FC = () => {
             onSetFullRateOptIn: setFullRateStrobeOptIn,
             crowdCastMode,
             onChangeCrowdCastMode: handleChangeCrowdCastMode,
+            qualityPreset: qualityState.preset,
+            effectiveQualityPreset: resolvedQuality.effectivePreset,
+            renderTier,
+            showBalancedOffer: false,
+            onSelectQualityPreset: (preset) => handleSelectQualityPreset(preset, false),
+            getDisplayDiagnostics,
           }}
         />
       ) : (
@@ -8754,6 +8843,13 @@ export const App: React.FC = () => {
           onChangeUiDensity: handleChangeUiDensity,
           crowdCastMode,
           onChangeCrowdCastMode: handleChangeCrowdCastMode,
+          qualityPreset: qualityState.preset,
+          effectiveQualityPreset: resolvedQuality.effectivePreset,
+          renderTier,
+          showBalancedOffer,
+          onSelectQualityPreset: (preset) => handleSelectQualityPreset(preset, true),
+          onDismissBalancedOffer: handleDismissBalancedOffer,
+          getDisplayDiagnostics,
           concertOptics: {
             state: concertOpticsState,
             onChange: handleChangeConcertOptics,

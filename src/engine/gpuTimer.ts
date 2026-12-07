@@ -19,6 +19,7 @@ export class GpuTimerRing {
   private active = false;
   private disposed = false;
   public discarded = 0;
+  public disjointEvents = 0;
   public skipped = 0;
 
   constructor(gl: WebGLRenderingContext | WebGL2RenderingContext | null | undefined) {
@@ -59,6 +60,7 @@ export class GpuTimerRing {
 
     const disjoint = Boolean(gl.getParameter(ext.GPU_DISJOINT_EXT));
     if (disjoint) {
+      this.disjointEvents++;
       for (const q of this.pending) {
         gl.deleteQuery(q);
         this.discarded++;
@@ -76,6 +78,7 @@ export class GpuTimerRing {
       gl.deleteQuery(q);
       // Re-check disjoint after reading the result per EXT_disjoint_timer_query_webgl2 spec.
       if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+        this.disjointEvents++;
         this.discarded++;
         for (const rem of this.pending) {
           gl.deleteQuery(rem);

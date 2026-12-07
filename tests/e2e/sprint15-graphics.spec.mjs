@@ -467,8 +467,9 @@ test('Sprint 15: post-bloom rendered luminance rolling 1-second flash limiter, p
   expect(probeWroteStorage).toBeNull();
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ fallingCo2: false }));
 
-  // Toggle fallingCo2 through the real Display popover to verify device persistence across reload.
+  // Toggle fallingCo2 through the real Display popover (inside collapsed Advanced) to verify device persistence across reload.
   await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('display-advanced-summary').click();
   await page.getByTestId('render-falling-co2-checkbox').check();
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');

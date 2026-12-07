@@ -15,6 +15,41 @@ import {
 } from './renderSettings';
 import type { EnginePostPipelineLike } from './engineRuntime';
 
+/**
+ * Clean HLSL-warning-free FXAA shader derived from Three's FXAAShader:
+ * - Uses `textureLod(..., 0.0)` so edge-search loops never emit ANGLE D3D11 warning X3595
+ *   ("gradient instruction used in a loop with varying iteration").
+ * - Uses a single exit return in `ApplyFXAA` so ANGLE D3D11 never emits warning X4000
+ *   ("use of potentially uninitialized variable (f_ApplyFXAA)"), without double-fetching edge pixels.
+ */
+const STAGEFORGE_FXAA_SHADER = {
+  ...FXAAShader,
+  fragmentShader: FXAAShader.fragmentShader
+    .replace('return texture( tex2D, uv );', 'return textureLod( tex2D, uv, 0.0 );')
+    .replace(
+      /vec4 ApplyFXAA\([\s\S]*?\n\t\t\}/,
+      `vec4 ApplyFXAA( sampler2D tex2D, vec2 texSize, vec2 uv ) {
+			vec4 result;
+			LuminanceData luminance = SampleLuminanceNeighborhood( tex2D, texSize, uv );
+			if ( ShouldSkipPixel( luminance ) ) {
+				result = Sample( tex2D, uv );
+			} else {
+				float pixelBlend = DeterminePixelBlendFactor( luminance );
+				EdgeData edge = DetermineEdge( texSize, luminance );
+				float edgeBlend = DetermineEdgeBlendFactor( tex2D, texSize, luminance, edge, uv );
+				float finalBlend = max( pixelBlend, edgeBlend );
+				if ( edge.isHorizontal ) {
+					uv.y += edge.pixelStep * finalBlend;
+				} else {
+					uv.x += edge.pixelStep * finalBlend;
+				}
+				result = Sample( tex2D, uv );
+			}
+			return result;
+		}`,
+    ),
+};
+
 /** UnrealBloomPass with an independent resolution scale factor (1 or 0.5) so only bloom internal targets scale. */
 export class ScaledBloomPass extends UnrealBloomPass {
   private scaleFactor: 1 | 0.5;
@@ -148,7 +183,7 @@ export class EnginePostPipeline implements EnginePostPipelineLike {
     // FXAA strictly follows OutputPass (operates on tone-mapped sRGB values) and never stacks with MSAA.
     if (effectiveAa === 'fxaa') {
       if (!this.fxaaPass) {
-        this.fxaaPass = new ShaderPass(FXAAShader);
+        this.fxaaPass = new ShaderPass(STAGEFORGE_FXAA_SHADER);
         this.composer.addPass(this.fxaaPass);
       }
       this.fxaaPass.enabled = true;

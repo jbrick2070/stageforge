@@ -372,6 +372,7 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
     expect(limited).toBe(true);
 
     await page.getByRole('button', { name: 'Display and safety settings' }).click();
+    await page.getByTestId('display-advanced-summary').click();
     const checkbox = page.getByTestId('render-ilda-scan-energy-checkbox');
     await expect(checkbox).toBeChecked();
     const box = await checkbox.locator('..').boundingBox();

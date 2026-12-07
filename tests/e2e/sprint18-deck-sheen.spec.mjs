@@ -134,6 +134,8 @@ test('Sprint 18: default-off parity, close grazing & far FOH specular response, 
 
     const probe = window.stageforgeProbe;
     const initialProbe = probe.graphicsProbe();
+    probe.setRenderSettings({ deckSheen: false });
+    const disabledDeckSheen = probe.graphicsProbe().deckSheen;
     const rig = probe.rig();
     const deckY = rig.stageHeight;
 
@@ -205,6 +207,7 @@ test('Sprint 18: default-off parity, close grazing & far FOH specular response, 
     probe.setRenderSettings({ bloom: 'auto', deckSheen: false });
     return {
       initialDeckSheen: initialProbe.deckSheen,
+      disabledDeckSheen,
       gpOff: {
         calls: gpOff.stats.calls,
         triangles: gpOff.stats.triangles,
@@ -250,11 +253,13 @@ test('Sprint 18: default-off parity, close grazing & far FOH specular response, 
     ]);
   }
 
-  // Default-off & deterministic non-wall-clock resource invariants
-  expect(deckAnalysis.initialDeckSheen.requested).toBe(false);
-  expect(deckAnalysis.initialDeckSheen.active).toBe(false);
-  expect(deckAnalysis.initialDeckSheen.extraTextureCount).toBe(0);
-  expect(deckAnalysis.initialDeckSheen.extraTextureBytes).toBe(0);
+  // Wave D2: desktop Auto resolves to Balanced (deckSheen ON); disabling releases textures to exact 0 bytes.
+  expect(deckAnalysis.initialDeckSheen.requested).toBe(true);
+  expect(deckAnalysis.initialDeckSheen.active).toBe(true);
+  expect(deckAnalysis.disabledDeckSheen.requested).toBe(false);
+  expect(deckAnalysis.disabledDeckSheen.active).toBe(false);
+  expect(deckAnalysis.disabledDeckSheen.extraTextureCount).toBe(0);
+  expect(deckAnalysis.disabledDeckSheen.extraTextureBytes).toBe(0);
 
   // High-tier structural & VRAM invariants
   expect(deckAnalysis.gpOn.calls).toBe(deckAnalysis.gpOff.calls);
@@ -616,6 +621,7 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   expect(panelBox).not.toBeNull();
   expect(panelBox.x).toBeGreaterThanOrEqual(0);
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
+  await page.getByTestId('display-advanced-summary').click();
   await page.getByTestId('render-deck-sheen-checkbox').check();
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');

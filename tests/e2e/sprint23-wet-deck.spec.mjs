@@ -48,6 +48,9 @@ async function loadMode(page, enabled, width = 1280, height = 720) {
     led: { enabled: true, brightness: 0.62, visualMode: 'custom', customMediaUrl: null, customMediaType: null, speed: 0 },
     laser: { enabled: false, intensity: 0, strobe: 0 },
   }));
+  await page.evaluate(() => {
+    for (let i = 0; i < 8; i++) window.stageforgeProbe.stepAndReadLuminance(120);
+  });
   await waitFrames(page, 8);
 }
 

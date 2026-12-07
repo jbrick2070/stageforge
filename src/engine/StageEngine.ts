@@ -690,6 +690,9 @@ export class StageEngine {
   private handleContextLostBound?: (event: Event) => void;
   private handleContextRestoredBound?: () => void;
   private gpuTimer: GpuTimerRing | null = null;
+  private lastGpuSampleMs: number | null = null;
+  private lastGpuDisjointCount = 0;
+  private lastGpuWasDisjoint = false;
   private profiler: FrameProfilerSession | null = null;
   private profilerLoading = false;
   private profilerUseGpu = true;
@@ -1302,6 +1305,8 @@ export class StageEngine {
       }
       this.stopControlFallbackTimer();
       this.gpuTimer?.onContextLost();
+      this.lastGpuSampleMs = null;
+      this.lastGpuWasDisjoint = false;
       if (this.profiler) {
         const p = this.profiler;
         this.profiler = null;
@@ -1456,7 +1461,7 @@ export class StageEngine {
       this.renderTier,
       this.renderer.capabilities.getMaxAnisotropy(),
     );
-    if (this.renderSettings.deckSheen) {
+    if (this.renderSettings.deckSheen && !this.xrShowLighting) {
       this.deckSheen.apply(this.mats.stageDeck, true);
     }
     setWetDeckMaterial(
@@ -1571,7 +1576,7 @@ export class StageEngine {
     if (prev.ledAngularResponse !== next.ledAngularResponse) {
       this.applyLedAngularResponse(next.ledAngularResponse);
     }
-    if (prev.deckSheen !== next.deckSheen) {
+    if (prev.deckSheen !== next.deckSheen && !this.webXrLease && !this.xrShowLighting) {
       this.deckSheen.apply(this.mats.stageDeck, next.deckSheen);
     }
     if (prev.lookWetDeck !== next.lookWetDeck) {
@@ -1747,6 +1752,8 @@ export class StageEngine {
     // while keeping low-tier standalone XR suppressed for mobile GPU fill-rate headroom.
     this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
     this.syncAtmospherePolicy();
+    // XR surface restriction (Wave D DL5): release desktop deckSheen textures while WebXR owns the renderer.
+    this.deckSheen.apply(this.mats.stageDeck, false);
     setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
     const allowXrLitPuffs = this.renderSettings.litPuffs && this.renderTier === 'high';
     this.particles.setXrPuffCap(allowXrLitPuffs ? 24 : null);
@@ -2352,6 +2359,9 @@ export class StageEngine {
     this.neonFrame.setViewportHeight(this.renderer.domElement.height);
     this.neonFrame.setPolicy(this.renderSettings.lookNeonFrame, this.renderSettings.trueColour);
     this.syncAtmospherePolicy();
+    if (!this.xrShowLighting) {
+      this.deckSheen.apply(this.mats.stageDeck, this.renderSettings.deckSheen);
+    }
     setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
     if (
       !this.contextLost && this.renderSettings.lookWetDeck && this.renderTier === 'high' &&
@@ -3638,6 +3648,31 @@ export class StageEngine {
       gpuTimerPending: this.gpuTimer?.pendingCount() ?? 0,
       contextLost: this.contextLost,
       debugRenderer,
+    };
+  }
+
+  /** Lightweight read-only display diagnostics for the Display Settings popover (Wave D DL6). */
+  public getDisplayDiagnostics(): {
+    tier: RenderTier;
+    gpuTimerStatus: import('./renderProbe').GpuTimerStatus;
+    lastGpuMs: number | null;
+    disjoint: boolean;
+  } {
+    const gl = this.renderer.getContext();
+    const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    const gpuTimerStatus: import('./renderProbe').GpuTimerStatus = this.contextLost
+      ? 'lost'
+      : (this.gpuTimer?.getStatus()
+        ?? (isWebGL2 ? (gl.getExtension('EXT_disjoint_timer_query_webgl2') ? 'ok' : 'unsupported') : 'unsupported'));
+    const disjoint = this.lastGpuWasDisjoint;
+    const lastGpuMs = gpuTimerStatus === 'ok' && !disjoint && typeof this.lastGpuSampleMs === 'number' && Number.isFinite(this.lastGpuSampleMs) && this.lastGpuSampleMs > 0
+      ? this.lastGpuSampleMs
+      : null;
+    return {
+      tier: this.renderTier,
+      gpuTimerStatus,
+      lastGpuMs,
+      disjoint,
     };
   }
 
@@ -7532,6 +7567,8 @@ export class StageEngine {
       }
       this.stopControlFallbackTimer();
       this.gpuTimer?.onContextLost();
+      this.lastGpuSampleMs = null;
+      this.lastGpuWasDisjoint = false;
       if (this.profiler) {
         const p = this.profiler;
         this.profiler = null;
@@ -7782,8 +7819,20 @@ export class StageEngine {
     const recordGpu = Boolean(prof && this.profilerUseGpu && prof.isRecording());
     if (prof) {
       prof.beginFrame(performance.now());
-      if (this.profilerUseGpu) {
-        this.gpuTimer?.poll((gpuMs) => prof.recordGpuSample(gpuMs));
+      if (this.profilerUseGpu && this.gpuTimer) {
+        const beforeDisjoint = this.gpuTimer.disjointEvents;
+        this.gpuTimer.poll((gpuMs) => {
+          if (Number.isFinite(gpuMs) && gpuMs > 0) {
+            this.lastGpuSampleMs = gpuMs;
+            this.lastGpuWasDisjoint = false;
+          }
+          prof.recordGpuSample(gpuMs);
+        });
+        if (this.gpuTimer.disjointEvents > beforeDisjoint || this.gpuTimer.disjointEvents > this.lastGpuDisjointCount) {
+          this.lastGpuDisjointCount = this.gpuTimer.disjointEvents;
+          this.lastGpuSampleMs = null;
+          this.lastGpuWasDisjoint = true;
+        }
       }
     }
 

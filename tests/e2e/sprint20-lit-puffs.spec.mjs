@@ -740,6 +740,7 @@ test('Sprint 20: Desktop & 390x844 phone-like warmed A/B benchmarks, low-tier ca
   await page.getByTestId('display-settings-toggle').click();
   const panel = page.getByTestId('display-settings-panel');
   await expect(panel).toBeVisible();
+  await page.getByTestId('display-advanced-summary').click();
 
   const checkbox = page.getByTestId('render-lit-puffs-checkbox');
   await checkbox.scrollIntoViewIfNeeded();

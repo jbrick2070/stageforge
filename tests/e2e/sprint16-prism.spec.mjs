@@ -477,6 +477,7 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   expect(panelBox).not.toBeNull();
   expect(panelBox.x).toBeGreaterThanOrEqual(0);
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
+  await page.getByTestId('display-advanced-summary').click();
   await page.getByTestId('render-prism-pools-checkbox').check();
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');

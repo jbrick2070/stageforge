@@ -3,6 +3,14 @@ import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
 import type { DetailedHumanDisplay } from '../engine/detailedHumans';
 import type { CrowdCastMode } from '../data/crowdPlacement';
 import type { AaMode, BloomMode, CrowdDanceMode, CrowdWaveRate, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
+import type { RenderTier } from '../engine/hardwareMaterials';
+import type { GpuTimerStatus } from '../engine/renderProbe';
+import {
+  formatGpuDiagnosticsBadge,
+  formatQualityReadout,
+  type ConcreteQualityPreset,
+  type QualityPreset,
+} from '../engine/qualityPolicy';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import type { UiDensity } from '../data/uiDensity';
 import type {
@@ -66,6 +74,13 @@ export interface DisplaySettingsPopoverProps {
   onChangeUiDensity?: (density: UiDensity) => void;
   crowdCastMode?: CrowdCastMode;
   onChangeCrowdCastMode?: (mode: CrowdCastMode) => void;
+  qualityPreset?: QualityPreset;
+  effectiveQualityPreset?: ConcreteQualityPreset;
+  renderTier?: RenderTier;
+  showBalancedOffer?: boolean;
+  onSelectQualityPreset?: (preset: QualityPreset) => void;
+  onDismissBalancedOffer?: () => void;
+  getDisplayDiagnostics?: () => { tier: RenderTier; gpuTimerStatus: GpuTimerStatus; lastGpuMs: number | null; disjoint?: boolean } | null;
   concertOptics?: ConcertOpticsControlProps;
 }
 
@@ -91,16 +106,25 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
   onChangeUiDensity,
   crowdCastMode,
   onChangeCrowdCastMode,
+  qualityPreset,
+  effectiveQualityPreset,
+  renderTier,
+  showBalancedOffer,
+  onSelectQualityPreset,
+  onDismissBalancedOffer,
+  getDisplayDiagnostics,
   concertOptics,
 }) => {
   const [open, setOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<{ tier: RenderTier; gpuTimerStatus: GpuTimerStatus; lastGpuMs: number | null; disjoint?: boolean } | null>(null);
   const viewportRes = useViewportResolution();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const fullRateCheckboxRef = useRef<HTMLInputElement>(null);
   const cancelConfirmRef = useRef<HTMLButtonElement>(null);
   const enableConfirmRef = useRef<HTMLButtonElement>(null);
+  const presetBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const warningId = useId();
   const panelId = useId();
 
@@ -112,7 +136,10 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
     if (header) {
       header.style.setProperty('--transport-height', `${header.offsetHeight}px`);
     }
-  }, [open, viewportRes.width, viewportRes.height]);
+    if (getDisplayDiagnostics) {
+      setDiagnostics(getDisplayDiagnostics());
+    }
+  }, [open, viewportRes.width, viewportRes.height, getDisplayDiagnostics, qualityPreset, effectiveQualityPreset]);
 
   useEffect(() => {
     if (!open) return;
@@ -196,6 +223,133 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
             <span className="text-[10px] font-mono-tech text-zinc-400">Device only</span>
           </div>
 
+          {qualityPreset && effectiveQualityPreset && onSelectQualityPreset && (
+            <div className="mb-2.5 rounded border border-white/10 bg-black/45 p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono-tech uppercase tracking-wider text-zinc-300">
+                  Graphics quality
+                </span>
+                {qualityPreset === 'custom' && (
+                  <span
+                    data-testid="quality-preset-custom-badge"
+                    className="rounded border border-cyan-400/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono-tech text-[10px] text-cyan-200"
+                  >
+                    Custom
+                  </span>
+                )}
+              </div>
+
+              {(() => {
+                const presetOptions = [
+                  ['auto', 'Auto'],
+                  ['performance', 'Perf'],
+                  ['balanced', 'Balanced'],
+                  ['cinematic', 'Cinematic'],
+                ] as const;
+                const activeIdx = presetOptions.findIndex(([id]) => id === qualityPreset);
+                const focusIdx = activeIdx >= 0 ? activeIdx : 0;
+                const handleGroupKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+                  const len = presetOptions.length;
+                  let nextIdx: number | null = null;
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    nextIdx = (focusIdx + 1) % len;
+                  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    nextIdx = (focusIdx - 1 + len) % len;
+                  } else if (e.key === 'Home') {
+                    nextIdx = 0;
+                  } else if (e.key === 'End') {
+                    nextIdx = len - 1;
+                  }
+                  if (nextIdx === null) return;
+                  e.preventDefault();
+                  const [nextId] = presetOptions[nextIdx];
+                  onSelectQualityPreset(nextId);
+                  presetBtnRefs.current[nextIdx]?.focus();
+                };
+                return (
+                  <div
+                    role="radiogroup"
+                    aria-label="Graphics quality preset"
+                    data-testid="quality-preset-bar"
+                    onKeyDown={handleGroupKeyDown}
+                    className="grid grid-cols-4 gap-1"
+                  >
+                    {presetOptions.map(([id, label], idx) => {
+                      const selected = qualityPreset === id;
+                      return (
+                        <button
+                          key={id}
+                          ref={(el) => { presetBtnRefs.current[idx] = el; }}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          tabIndex={idx === focusIdx ? 0 : -1}
+                          data-testid={`quality-preset-${id}`}
+                          onClick={() => onSelectQualityPreset(id)}
+                          className={`min-h-[34px] rounded border px-1.5 py-1 font-mono-tech text-[10px] transition cursor-pointer ${
+                            selected
+                              ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100 font-bold'
+                              : 'border-white/15 bg-black/50 text-zinc-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] font-mono-tech">
+                <span data-testid="quality-effective-readout" className="text-cyan-200">
+                  {formatQualityReadout({
+                    preset: qualityPreset,
+                    effectivePreset: effectiveQualityPreset,
+                    tier: diagnostics?.tier ?? renderTier ?? 'high',
+                  })}
+                </span>
+                {diagnostics && (
+                  <span data-testid="quality-gpu-diagnostics" className="text-zinc-400">
+                    {formatGpuDiagnosticsBadge({
+                      status: diagnostics.gpuTimerStatus,
+                      lastGpuMs: diagnostics.lastGpuMs,
+                      disjoint: diagnostics.disjoint,
+                    })}
+                  </span>
+                )}
+              </div>
+
+              {showBalancedOffer && (
+                <div
+                  data-testid="quality-try-balanced-banner"
+                  className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded border border-cyan-400/40 bg-cyan-950/50 px-2 py-1.5 text-[10px] text-cyan-100"
+                >
+                  <span>Your previous render flags were kept in Custom.</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="quality-try-balanced-btn"
+                      onClick={() => onSelectQualityPreset('balanced')}
+                      className="rounded border border-cyan-300/60 bg-cyan-500/25 px-2 py-1 font-mono-tech font-semibold text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
+                    >
+                      Try Balanced graphics
+                    </button>
+                    {onDismissBalancedOffer && (
+                      <button
+                        type="button"
+                        data-testid="quality-dismiss-balanced-btn"
+                        onClick={onDismissBalancedOffer}
+                        className="rounded border border-white/15 bg-white/5 px-1.5 py-1 font-mono-tech text-zinc-300 hover:bg-white/15 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div
             data-testid="display-resolution-readout"
             className="mb-2 flex items-center justify-between gap-2 rounded border border-white/10 bg-black/40 px-2 py-1 font-mono-tech text-[10px] text-zinc-300"
@@ -219,6 +373,33 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                 True colour <span className="text-zinc-400">(bypasses cosmetic effects and bloom)</span>
               </span>
             </label>
+
+            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+              <input
+                type="checkbox"
+                data-testid="render-reduced-effects-checkbox"
+                checked={settings.reducedEffects}
+                onChange={(e) => onChangeSettings({ reducedEffects: e.target.checked })}
+                className="h-4 w-4 accent-cyan-400"
+              />
+              <span>
+                Reduced effects <span className="text-zinc-400">(less bloom and decorative motion)</span>
+              </span>
+            </label>
+
+            <div className="sr-only" role="status" aria-live="polite" data-testid="look-accessibility-status">
+              {settings.trueColour
+                ? 'True colour active. Cosmetic effects and bloom are bypassed.'
+                : 'True colour inactive.'}
+              {' '}
+              {effectiveReducedEffects
+                ? `Reduced effects active${reducedEffectsReason === 'low-tier'
+                  ? ' automatically for this low-tier device.'
+                  : reducedEffectsReason === 'reduced-motion'
+                    ? ' automatically because reduced motion is enabled.'
+                    : ' by device preference.'}`
+                : 'Reduced effects inactive.'}
+            </div>
 
             <label className="flex items-center gap-2 min-h-[44px] text-zinc-200">
               <input
@@ -253,46 +434,6 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
               </label>
             )}
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-atmosphere-checkbox"
-                checked={settings.lookAtmosphere}
-                onChange={(e) => onChangeSettings({ lookAtmosphere: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Coloured atmospheric depth <span className="text-zinc-400">(default)</span>
-              </span>
-            </label>
-
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-reduced-effects-checkbox"
-                checked={settings.reducedEffects}
-                onChange={(e) => onChangeSettings({ reducedEffects: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Reduced effects <span className="text-zinc-400">(less bloom and decorative motion)</span>
-              </span>
-            </label>
-
-            <div className="sr-only" role="status" aria-live="polite" data-testid="look-accessibility-status">
-              {settings.trueColour
-                ? 'True colour active. Cosmetic effects and bloom are bypassed.'
-                : 'True colour inactive.'}
-              {' '}
-              {effectiveReducedEffects
-                ? `Reduced effects active${reducedEffectsReason === 'low-tier'
-                  ? ' automatically for this low-tier device.'
-                  : reducedEffectsReason === 'reduced-motion'
-                    ? ' automatically because reduced motion is enabled.'
-                    : ' by device preference.'}`
-                : 'Reduced effects inactive.'}
-            </div>
-
             {!viewerMode && uiDensity && onChangeUiDensity && (
               <label className="flex items-center justify-between gap-2 min-h-[36px]">
                 <span className="text-zinc-300 font-mono-tech">Studio toolbar</span>
@@ -308,50 +449,6 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                 </select>
               </label>
             )}
-
-            <label className="flex items-center justify-between gap-2 min-h-[36px]">
-              <span className="text-zinc-300 font-mono-tech">Phone frame rate</span>
-              <select
-                value={settings.phoneFrameRate}
-                onChange={(e) => onChangeSettings({ phoneFrameRate: e.target.value as PhoneFrameRate })}
-                className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
-              >
-                <option value="auto">Automatic</option>
-                <option value="full">Always full rate</option>
-              </select>
-            </label>
-
-            <label className="flex items-center justify-between gap-2 min-h-[36px]">
-              <span className="text-zinc-300 font-mono-tech">Bloom</span>
-              <select
-                aria-label="Bloom quality"
-                data-testid="render-bloom-select"
-                value={settings.bloom}
-                onChange={(e) => onChangeSettings({ bloom: e.target.value as BloomMode })}
-                className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
-              >
-                <option value="auto">Auto (default)</option>
-                <option value="full">Full resolution</option>
-                <option value="half">Half resolution</option>
-                <option value="off">Off (bypass)</option>
-              </select>
-            </label>
-
-            <label className="flex items-center justify-between gap-2 min-h-[36px]">
-              <span className="text-zinc-300 font-mono-tech">Antialiasing</span>
-              <select
-                aria-label="Antialiasing mode"
-                data-testid="render-aa-select"
-                value={settings.aa}
-                onChange={(e) => onChangeSettings({ aa: e.target.value as AaMode })}
-                className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
-              >
-                <option value="auto">Auto (MSAA 2×)</option>
-                <option value="msaa">MSAA 2×</option>
-                <option value="fxaa">FXAA (post-output)</option>
-                <option value="none">Off</option>
-              </select>
-            </label>
 
             <label className="flex items-center justify-between gap-2 min-h-[36px]">
               <span className="text-zinc-300 font-mono-tech">Crowd motion</span>
@@ -401,109 +498,179 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
               </label>
             )}
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-neon-frame-checkbox"
-                checked={settings.lookNeonFrame}
-                onChange={(e) => onChangeSettings({ lookNeonFrame: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Neon architectural framing <span className="text-zinc-400">(default)</span>
-              </span>
+            <label className="flex items-center justify-between gap-2 min-h-[36px]">
+              <span className="text-zinc-300 font-mono-tech">Phone frame rate</span>
+              <select
+                value={settings.phoneFrameRate}
+                onChange={(e) => onChangeSettings({ phoneFrameRate: e.target.value as PhoneFrameRate })}
+                className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+              >
+                <option value="auto">Automatic</option>
+                <option value="full">Always full rate</option>
+              </select>
             </label>
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-falling-co2-checkbox"
-                checked={settings.fallingCo2}
-                onChange={(e) => onChangeSettings({ fallingCo2: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Falling CO2 plume <span className="text-zinc-400">(stylised approximation)</span>
-              </span>
-            </label>
+            <details
+              data-testid="display-advanced-details"
+              className="rounded border border-white/10 bg-black/35 px-2 py-1.5"
+            >
+              <summary
+                data-testid="display-advanced-summary"
+                className="cursor-pointer select-none font-mono-tech text-[11px] font-semibold text-zinc-200"
+              >
+                Advanced <span className="font-normal text-zinc-400">(bloom, AA &amp; experimental optics)</span>
+              </summary>
+              <div className="mt-2 space-y-2">
+                <label className="flex items-center justify-between gap-2 min-h-[36px]">
+                  <span className="text-zinc-300 font-mono-tech">Bloom</span>
+                  <select
+                    aria-label="Bloom quality"
+                    data-testid="render-bloom-select"
+                    value={settings.bloom}
+                    onChange={(e) => onChangeSettings({ bloom: e.target.value as BloomMode })}
+                    className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+                  >
+                    <option value="auto">Auto (default)</option>
+                    <option value="full">Full resolution</option>
+                    <option value="half">Half resolution</option>
+                    <option value="off">Off (bypass)</option>
+                  </select>
+                </label>
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-prism-pools-checkbox"
-                checked={settings.prismPools}
-                onChange={(e) => onChangeSettings({ prismPools: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Prism floor projections <span className="text-zinc-400">(experimental)</span>
-              </span>
-            </label>
+                <label className="flex items-center justify-between gap-2 min-h-[36px]">
+                  <span className="text-zinc-300 font-mono-tech">Antialiasing</span>
+                  <select
+                    aria-label="Antialiasing mode"
+                    data-testid="render-aa-select"
+                    value={settings.aa}
+                    onChange={(e) => onChangeSettings({ aa: e.target.value as AaMode })}
+                    className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+                  >
+                    <option value="auto">Auto (MSAA 2×)</option>
+                    <option value="msaa">MSAA 2×</option>
+                    <option value="fxaa">FXAA (post-output)</option>
+                    <option value="none">Off</option>
+                  </select>
+                </label>
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-led-angular-checkbox"
-                checked={settings.ledAngularResponse}
-                onChange={(e) => onChangeSettings({ ledAngularResponse: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                LED wall viewing-angle response <span className="text-zinc-400">(experimental)</span>
-              </span>
-            </label>
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-atmosphere-checkbox"
+                    checked={settings.lookAtmosphere}
+                    onChange={(e) => onChangeSettings({ lookAtmosphere: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    Coloured atmospheric depth <span className="text-zinc-400">(default)</span>
+                  </span>
+                </label>
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-deck-sheen-checkbox"
-                checked={settings.deckSheen}
-                onChange={(e) => onChangeSettings({ deckSheen: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Deck sheen response <span className="text-zinc-400">(experimental)</span>
-              </span>
-            </label>
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-neon-frame-checkbox"
+                    checked={settings.lookNeonFrame}
+                    onChange={(e) => onChangeSettings({ lookNeonFrame: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    Neon architectural framing <span className="text-zinc-400">(default)</span>
+                  </span>
+                </label>
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-crowd-lighting-checkbox"
-                checked={settings.crowdLighting}
-                onChange={(e) => onChangeSettings({ crowdLighting: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Crowd show-light response <span className="text-zinc-400">(experimental)</span>
-              </span>
-            </label>
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-falling-co2-checkbox"
+                    checked={settings.fallingCo2}
+                    onChange={(e) => onChangeSettings({ fallingCo2: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    Falling CO2 plume <span className="text-zinc-400">(stylised approximation)</span>
+                  </span>
+                </label>
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-lit-puffs-checkbox"
-                checked={settings.litPuffs}
-                onChange={(e) => onChangeSettings({ litPuffs: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                Locally beam-lit smoke &amp; CO2 puffs <span className="text-zinc-400">(experimental)</span>
-              </span>
-            </label>
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-prism-pools-checkbox"
+                    checked={settings.prismPools}
+                    onChange={(e) => onChangeSettings({ prismPools: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    Prism floor projections <span className="text-zinc-400">(Cinematic)</span>
+                  </span>
+                </label>
 
-            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
-              <input
-                type="checkbox"
-                data-testid="render-ilda-scan-energy-checkbox"
-                checked={settings.ildaScanEnergy}
-                onChange={(e) => onChangeSettings({ ildaScanEnergy: e.target.checked })}
-                className="h-4 w-4 accent-cyan-400"
-              />
-              <span>
-                ILDA laser scan-energy ribbons <span className="text-zinc-400">(experimental)</span>
-              </span>
-            </label>
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-led-angular-checkbox"
+                    checked={settings.ledAngularResponse}
+                    onChange={(e) => onChangeSettings({ ledAngularResponse: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    LED wall viewing-angle response <span className="text-zinc-400">(Balanced+)</span>
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-deck-sheen-checkbox"
+                    checked={settings.deckSheen}
+                    onChange={(e) => onChangeSettings({ deckSheen: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    Deck sheen response <span className="text-zinc-400">(Balanced+)</span>
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-crowd-lighting-checkbox"
+                    checked={settings.crowdLighting}
+                    onChange={(e) => onChangeSettings({ crowdLighting: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    Crowd show-light response <span className="text-zinc-400">(Balanced+)</span>
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-lit-puffs-checkbox"
+                    checked={settings.litPuffs}
+                    onChange={(e) => onChangeSettings({ litPuffs: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    Locally beam-lit smoke &amp; CO2 puffs <span className="text-zinc-400">(Cinematic)</span>
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    data-testid="render-ilda-scan-energy-checkbox"
+                    checked={settings.ildaScanEnergy}
+                    onChange={(e) => onChangeSettings({ ildaScanEnergy: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>
+                    ILDA laser scan-energy ribbons <span className="text-zinc-400">(Cinematic)</span>
+                  </span>
+                </label>
+              </div>
+            </details>
 
             {!viewerMode && concertOptics && (
               <details
