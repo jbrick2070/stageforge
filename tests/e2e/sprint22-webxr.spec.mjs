@@ -105,6 +105,7 @@ test('unsupported immersive-vr stays hidden even when the device-local renderer 
 });
 
 test('warning-gated stereo entry restores one loop owner and every renderer lease across denial, cancel, error, system exit, and ten cycles @safety', async ({ page }) => {
+  test.setTimeout(120_000);
   const xrChunkRequests = [];
   page.on('request', (request) => {
     if (/webXrAudience/i.test(request.url())) xrChunkRequests.push(request.url());

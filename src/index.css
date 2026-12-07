@@ -443,7 +443,61 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .live-camera-select option { background: #202226; }
 .stage-show-hud { --progress-bottom: 48px; --progress-width: 238px; position: relative; grid-area: stage; z-index: 12; pointer-events: none; min-width: 0; min-height: 0; container-type: size; }
 .stage-workstation[data-demo-blackout="true"] .stage-show-hud .demo-progress,
-.stage-workstation[data-demo-blackout="true"] .stage-show-hud .controller-guide { visibility: hidden; }
+.stage-workstation[data-demo-blackout="true"] .stage-show-hud .controller-guide,
+.stage-workstation[data-demo-blackout="true"] .stage-show-hud .studio-nav-hint { visibility: hidden; }
+.studio-nav-hint {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 260px);
+  padding: 4px 7px 4px 9px;
+  border-radius: 999px;
+  background: rgba(16, 20, 24, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+  font-size: 11px;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+.studio-nav-hint-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio-nav-hint-btn,
+.studio-nav-hint-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.12);
+  color: #e0f2fe;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.studio-nav-hint-btn:hover { background: rgba(56, 189, 248, 0.24); }
+.studio-nav-hint-close {
+  padding: 2px 5px;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: #94a3b8;
+}
+.studio-nav-hint-close:hover { background: rgba(255, 255, 255, 0.12); color: #f8fafc; }
+@container (max-width: 1120px) {
+  .studio-nav-hint-text { display: none; }
+}
+.stage-show-hud:has(> .concert-dock) .studio-nav-hint-text { display: none; }
+@media (max-width: 640px), (max-width: 820px) and (pointer: coarse) {
+  .studio-nav-hint { display: none; }
+}
 .concert-dock {
   position: absolute;
   left: 50%;

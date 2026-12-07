@@ -124,7 +124,7 @@ import { getPlatforms, stageSurfaceHeight } from '../data/stageDesign';
 import type { RigLoadsReport } from '../data/rigLoads';
 import type { MvrInterchange, NativeStage } from '../data/showFile';
 import type { PsnPreviewController, PsnResolvedPose } from '../tracking/psnPreview';
-import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdLayout } from '../data/crowdPlacement';
+import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdCastMode, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
 import { ledPlacement, monitorPositions, stageBayWidth, type LedSurface } from '../data/stageEquipment';
@@ -767,6 +767,8 @@ export class StageEngine {
   private lastRebuildStage?: NativeStage;
   private lastRebuildCrowd?: CrowdLayout;
   private currentCrowd?: CrowdLayout;
+  private crowdCastMode: CrowdCastMode = 'mixed';
+  private lastBuiltCrowdCastMode: CrowdCastMode = 'mixed';
   private defaultAudienceCache?: { key: string; layout?: CrowdLayout; resolved: ReturnType<typeof resolveCrowdLayout> | undefined };
   private beamPools?: BeamPools;
   private lastPoolTime = 0;
@@ -1790,16 +1792,17 @@ export class StageEngine {
   public async preloadPixelFxSystems(): Promise<void> {
     await this.opticsDirector.preloadPixelFxSystems();
     if (!this.disposed) {
-      this.syncCurtainBladeMode();
+      this.syncCurtainBladeMode(!this.webXrLease);
     }
   }
 
   /**
    * Synchronize exclusive blade/cone ownership for multi-cell pixel bars (`X4 Bar 20`, `PXL Bar 16`).
-   * Structurally removes hidden cones from `RenderBatcher` ONLY when mode changes (never per frame).
-   * On low tier or beyond capacity 64, bars remain on normal cones using 4 governed macro-zones.
+   * Structurally excludes hidden cones from `RenderBatcher` ONLY on rig build or initial PixelFX load;
+   * mid-WebXR budget step-down suppresses `CurtainBladeBatch` directly via
+   * `isCurtainBladesAllowedInCurrentMode()` without rebuilding the batcher or recompiling shaders.
    */
-  private syncCurtainBladeMode(): void {
+  private syncCurtainBladeMode(rebuildBatcher = true): void {
     const batch = this.opticsDirector.getCurtainBladeBatch();
     const allowBlades =
       this.renderTier === 'high' &&
@@ -1822,7 +1825,7 @@ export class StageEngine {
     if (batch) {
       batch.syncVenueBounds(this.beamFloorY, this.beamDeckBounds, this.beamDeckY, this.beamBackWallPlane);
     }
-    if (changed) {
+    if (changed && rebuildBatcher) {
       this.batcher?.rebuild(this.rigGroup);
     }
   }
@@ -2133,7 +2136,6 @@ export class StageEngine {
     };
     this.webXrLease = lease;
     this.opticsDirector.onWebXrEnter();
-    this.syncCurtainBladeMode();
     this.setLuxOverlayEnabled(false);
     try {
       session.addEventListener('end', lease.endListener);
@@ -2224,7 +2226,6 @@ export class StageEngine {
           if (perViewTriangles > this.webXrPeakPerViewTriangles) this.webXrPeakPerViewTriangles = perViewTriangles;
           if (textures > this.webXrPeakTextures) this.webXrPeakTextures = textures;
           const visibleFrame = this.webXrVisibility === 'visible';
-          const prevBladesAllowed = this.opticsDirector.isCurtainBladesAllowedInCurrentMode();
           if (this.xrShowLighting) {
             this.opticsDirector.recordXrBudgetFrame(
               maxEyeCalls,
@@ -2241,9 +2242,6 @@ export class StageEngine {
               EDITOR_VR_MAX_STEREO_TRIS,
               visibleFrame,
             );
-          }
-          if (prevBladesAllowed !== this.opticsDirector.isCurtainBladesAllowedInCurrentMode()) {
-            this.syncCurtainBladeMode();
           }
         }
       });
@@ -2370,7 +2368,6 @@ export class StageEngine {
     if (!this.xrShowLighting) {
       this.userModels.clearXrAdmission();
     }
-    this.syncCurtainBladeMode();
     this.webXrVisibility = 'visible';
     this.webXrExits++;
     this.lastFrameTime = performance.now();
@@ -5952,15 +5949,30 @@ export class StageEngine {
     }
   }
 
+  public getCrowdCastMode(): CrowdCastMode {
+    return this.crowdCastMode;
+  }
+
+  public setCrowdCastMode(mode: CrowdCastMode): void {
+    const next: CrowdCastMode = mode === 'humans-only' ? 'humans-only' : 'mixed';
+    if (this.crowdCastMode === next) return;
+    this.crowdCastMode = next;
+    this.defaultAudienceCache = undefined;
+    if (this.lastRebuildSource) {
+      this.rebuildRig(this.lastRebuildSource, this.lastRebuildStage, this.lastRebuildCrowd);
+    }
+  }
+
   private defaultAudience(rig: RigConfig) {
     const concertReady = this.crowdPresentation === 'concert' && Boolean(this.opticsDirector?.getConcertCrowdModuleSync());
     const effectivePresentation: CrowdPresentation = concertReady ? 'concert' : 'library';
-    const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier, effectivePresentation]);
+    const castMode = this.crowdCastMode;
+    const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier, effectivePresentation, castMode]);
     if (this.defaultAudienceCache?.key === key) return this.defaultAudienceCache.resolved;
     let resolved: ReturnType<typeof resolveCrowdLayout> | undefined;
     let layout: CrowdLayout | undefined;
     try {
-      layout = defaultAudienceCrowd(rig, effectivePresentation);
+      layout = defaultAudienceCrowd(rig, effectivePresentation, castMode);
       if (layout) {
         const candidate = resolveCrowdLayout(rig, layout);
         if (crowdResourceAdmission(candidate.placements, this.renderTier, undefined, effectivePresentation).admitted) resolved = candidate;
@@ -6111,6 +6123,7 @@ export class StageEngine {
     this.invalidateLuxScene();
     if (sameLayout && old && old.stageWidth === rig.stageWidth && old.stageHeight === rig.stageHeight &&
       old.platforms === rig.platforms && oldCrowd === crowd && oldPresentation === effectivePresentation &&
+      this.lastBuiltCrowdCastMode === this.crowdCastMode &&
       old.stageDepth === rig.stageDepth && old.venue === rig.venue && old.audioRig === rig.audioRig &&
       old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) {
       this.applyOrganizationView();
@@ -6118,6 +6131,7 @@ export class StageEngine {
       return;
     }
     this.lastBuiltCrowdPresentation = effectivePresentation;
+    this.lastBuiltCrowdCastMode = this.crowdCastMode;
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
     this.rigRebuildCount++;
     const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig);
@@ -6168,9 +6182,12 @@ export class StageEngine {
 
     // 1. Venue architecture + animated arena crowd
     const legacyDensity = resolvedCrowd ? 0 : rig.audioRig.crowdDensity;
+    const omitConcertFootprints = Boolean(
+      this.xrShowLighting && effectivePresentation === 'concert' && this.crowdCastMode === 'mixed',
+    );
     const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier, effectivePresentation,
-      concertMod, this.opticsDirector?.getConcertPhoneGlowUniform());
+      concertMod, this.opticsDirector?.getConcertPhoneGlowUniform(), omitConcertFootprints);
     venueBuild.group.name = 'Venue';
     this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
@@ -6777,7 +6794,7 @@ export class StageEngine {
     }
     // Prepare exclusive blade/cone assignment before rebuilding the rig batcher, and kick off
     // lazy Pixel FX + Curtain Blade preload whenever the rig contains multi-cell fixtures.
-    this.syncCurtainBladeMode();
+    this.syncCurtainBladeMode(false);
     this.batcher?.rebuild(this.rigGroup);
     if (
       this.movingFixtures.some((fx) => fx.localCells.length > 0) ||

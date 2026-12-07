@@ -86,6 +86,7 @@ interface BottomConsoleProps {
   onSetPodMotor: (podId: string, height: number, tilt: number) => void;
   onTriggerCue: (cue: ShowCue) => void;
   onSaveCue: (cueId: string) => void;
+  onStoreNextCue?: () => void;
   onUploadScreen: (file: File) => void;
   /** The live picture on the wall, if one is up: a shared window or a camera. */
   liveVideo: LiveWallSource | null;
@@ -316,6 +317,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   onSetPodMotor,
   onTriggerCue,
   onSaveCue,
+  onStoreNextCue,
   captureVideoPosition, onCaptureVideoPosition,
   onUploadScreen, liveVideo, liveVideoOpening, onLiveVideo, liveCameras, liveCameraId, onLiveCamera, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
   stage, mainScreen, missingMedia, onApplyWallCue, onRemoveWallCue, take,
@@ -704,6 +706,23 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     </div>
                   )}
                   {(take.mode !== 'idle' || take.hasTake) && <ScreenBadges glances={glances} />}
+                  {storeMode && onStoreNextCue && (
+                    <div className="mb-1.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="store-next-cue-btn"
+                        disabled={take.mode === 'playing' || clockMode === 'chase'}
+                        onClick={() => {
+                          onStoreNextCue();
+                          setStoreMode(false);
+                        }}
+                        className="px-2.5 py-1 rounded bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/60 text-[11px] font-mono-tech text-cyan-100 cursor-pointer"
+                      >
+                        + Store as next cue ({cues.length + 1})
+                      </button>
+                      <span className="text-[10px] font-mono-tech text-zinc-400">or click a cue below to overwrite</span>
+                    </div>
+                  )}
                   <ol className="cue-list" aria-label="Numbered cue list">
                     {cues.map((cue, idx) => {
                       const isActive = activeCueId === cue.id;
@@ -1337,7 +1356,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               />
               <BumpButton
                 label="STROBE"
-                hotkey="S"
+                hotkey="SHIFT+S"
                 active={bump.strobe}
                 accent="white"
                 icon={<Zap className="w-3.5 h-3.5" />}
@@ -1377,7 +1396,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               <BumpButton
                 label="RIG DROP"
                 disabledReason={!hasMotorizedPods ? 'This stage has no motorized trusses.' : undefined}
-                hotkey="D"
+                hotkey="SHIFT+D"
                 active={bump.motorDrop}
                 accent="fuchsia"
                 icon={<ArrowDown className="w-3.5 h-3.5" />}

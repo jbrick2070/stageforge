@@ -357,20 +357,46 @@ export function evaluateCrowdDance(person: CrowdDancer, frame: CrowdDanceFrame) 
   const bandNodBias = 1 + (person.band === 2 ? 0.34 : person.band === 1 ? 0.10 : 0) * uniqueW;
 
   // Rhythm subdivisions: 0 = on-beat (1x), 1 = double-beat (2x), 2 = half-time (0.5x).
+  // In organic mode (Auto / H/M/L), widen natural reaction timing (+-140 ms) and stagger Mid/High bounces
+  // and FFT-band jump slots across the 4-beat bar so pockets jump on different beats & FFT transients instead
+  // of rising in robotic unison. Sync mode (organicW === 0) preserves exact beat-locked unison.
+  const organicTimeSpread = person.offsetMs * frame.beatsPerMs * 2.5 * organicW;
+  const bandBounceShift = (person.band === 1 ? 0.22 : person.band === 2 ? 0.44 : 0) * organicW;
+  const bounceBeat = beat - organicTimeSpread - bandBounceShift;
+
   const pulse1 = dancePulse(beat, 1, DANCE.beatWidth);
   const pulse2 = dancePulse(beat, 0.5, DANCE.doubleBeatWidth) * 0.78 + pulse1 * 0.22;
   const pulseHalf = dancePulse(beat, 2, DANCE.beatWidth);
   const rhythmSplit = clamp01(organicW + (waveLrW + rippleW) * 0.35);
   const targetPulse = person.rhythm === 1 ? pulse2 : person.rhythm === 2 ? pulseHalf : pulse1;
   const beatPulse = pulse1 + (targetPulse - pulse1) * rhythmSplit;
+
+  const hopPulse1 = dancePulse(bounceBeat, 1, DANCE.beatWidth);
+  const hopPulse2 = dancePulse(bounceBeat, 0.5, DANCE.doubleBeatWidth) * 0.78 + hopPulse1 * 0.22;
+  const hopPulseHalf = dancePulse(bounceBeat, 2, DANCE.beatWidth);
+  const hopTargetPulse = person.rhythm === 1 ? hopPulse2 : person.rhythm === 2 ? hopPulseHalf : hopPulse1;
+  const hopBeatPulse = hopPulse1 + (hopTargetPulse - hopPulse1) * rhythmSplit;
   const waveCrest = 1 + 0.16 * (waveLrW + rippleW) * pulse1;
 
+  // FFT-band-staggered jump beat slot + spatial neighborhood pocket + human anticipation/follow jitter.
+  const jumpSlot = person.band === 0
+    ? (variation < 0.5 ? 0 : 2)
+    : person.band === 1
+      ? (variation < 0.5 ? 1 : 3)
+      : (Math.floor(variation * 4) % 4) + 0.5;
+  const pocketShift = Math.sin(person.x * 0.43 + person.z * 0.31) * 0.16;
+  const jumpJitter = (variation - 0.5) * 0.42;
+  const jumpBeat = beat - organicTimeSpread - (jumpSlot + jumpJitter + pocketShift) * organicW;
+  const jumpPeriod = 4 + ((person.band === 2 ? 2 : 4) - 4) * organicW;
+  const jumpWidth = DANCE.barWidth + ((person.band === 2 ? 0.42 : 0.52) - DANCE.barWidth) * organicW;
+  const effectiveJumpEnergy = clamp01(energy + (bandLevel - energy) * 0.55 * organicW);
+
   const bounce = smooth((energy - DANCE.bounceStart) / (DANCE.bounceFull - DANCE.bounceStart));
-  const jump = smooth((energy - DANCE.jumpStart - variation * DANCE.jumpVariation +
+  const jump = smooth((effectiveJumpEnergy - DANCE.jumpStart - variation * DANCE.jumpVariation +
     (style === 2 ? DANCE.jumperBoost : 0)) / DANCE.jumpBlend);
   const bounceStyle = DANCE.bounceStyles[style];
-  const hop = drive < 0 ? 0 : (DANCE.bounceM * bounce * bounceStyle * (1 - jump * DANCE.jumpBounceReduction) * beatPulse
-    + DANCE.jumpM * jump * dancePulse(beat, 4, DANCE.barWidth)) * bandScale * bandHopBias * waveCrest * drive * frame.strength * frame.musicMix;
+  const hop = drive < 0 ? 0 : (DANCE.bounceM * bounce * bounceStyle * (1 - jump * DANCE.jumpBounceReduction) * hopBeatPulse
+    + DANCE.jumpM * jump * dancePulse(jumpBeat, jumpPeriod, jumpWidth)) * bandScale * bandHopBias * waveCrest * drive * frame.strength * frame.musicMix;
 
   const swayDir = 1 + (person.swaySign - 1) * uniqueW;
   const halfSwayGain = 1 + (person.rhythm === 2 ? 0.22 : 0) * rhythmSplit;

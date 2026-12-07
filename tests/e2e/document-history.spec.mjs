@@ -102,6 +102,8 @@ test('one drag makes one draft edit, Apply makes one document edit, and Cancel p
   await designer.getByLabel('Plan objects').selectOption('w:side-led');
   await designer.getByRole('button', { name: 'Delete screen' }).click();
   await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await designer.getByTestId('stage-designer-discard-confirm').getByRole('button', { name: 'Discard', exact: true }).click();
+  await expect(designer).toBeHidden();
   await expect.poll(() => documentState(page)).toEqual(before);
   await expect(undo(page)).toBeDisabled();
   await redo(page).click();

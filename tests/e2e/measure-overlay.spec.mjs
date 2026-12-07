@@ -32,11 +32,17 @@ async function freezeArenaMovement(page) {
     window.stageforgeProbe.patchShowState({
       autoDirector: false,
       audioReactive: false,
+      blackout: false,
+      masterDimmer: 1,
+      beamIntensity: 0.85,
+      washIntensity: 0.7,
       strobeRate: 0,
       movementMode: 'manual',
       manualPan: 0,
       manualTilt: 0.35,
+      atmo: { hazeLevel: 0.55 },
     });
+    for (let i = 0; i < 6; i++) window.stageforgeProbe.stepAndReadLuminance(120);
   });
 }
 

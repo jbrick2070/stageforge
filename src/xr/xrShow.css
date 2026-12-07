@@ -465,6 +465,14 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   width: min(100%, 420px);
 }
 
+.xr-nav-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #9bb8c8;
+  text-align: center;
+}
+
 @media (max-height: 520px) {
   .xr-landing { padding-block: 16px; }
   .xr-panel h1 { font-size: clamp(3rem, 12vh, 5rem); }

@@ -55,12 +55,22 @@ vec3 crowdMotion(vec2 dancerXZ) {
   float bandSwayBias = 1.0 + (band > 0.5 && band < 1.5 ? 0.28 : band < 0.5 ? -0.08 : 0.08) * uniqueW;
   float bandNodBias = 1.0 + (band > 1.5 ? 0.34 : band > 0.5 ? 0.10 : 0.0) * uniqueW;
 
+  float organicTimeSpread = crowdDancer.y * uCrowdDance.y * 2.5 * organicW;
+  float bandBounceShift = (band > 1.5 ? 0.44 : band > 0.5 ? 0.22 : 0.0) * organicW;
+  float bounceBeat = beat - organicTimeSpread - bandBounceShift;
+
   float pulse1 = crowdDancePulse(beat, 1.0, ${f(DANCE.beatWidth)});
   float pulse2 = crowdDancePulse(beat, 0.5, ${f(DANCE.doubleBeatWidth)}) * 0.78 + pulse1 * 0.22;
   float pulseHalf = crowdDancePulse(beat, 2.0, ${f(DANCE.beatWidth)});
   float rhythmSplit = clamp(organicW + (waveLrW + rippleW) * 0.35, 0.0, 1.0);
   float targetPulse = rhythm > 0.5 && rhythm < 1.5 ? pulse2 : rhythm > 1.5 ? pulseHalf : pulse1;
   float beatPulse = mix(pulse1, targetPulse, rhythmSplit);
+
+  float hopPulse1 = crowdDancePulse(bounceBeat, 1.0, ${f(DANCE.beatWidth)});
+  float hopPulse2 = crowdDancePulse(bounceBeat, 0.5, ${f(DANCE.doubleBeatWidth)}) * 0.78 + hopPulse1 * 0.22;
+  float hopPulseHalf = crowdDancePulse(bounceBeat, 2.0, ${f(DANCE.beatWidth)});
+  float hopTargetPulse = rhythm > 0.5 && rhythm < 1.5 ? hopPulse2 : rhythm > 1.5 ? hopPulseHalf : hopPulse1;
+  float hopBeatPulse = mix(hopPulse1, hopTargetPulse, rhythmSplit);
   float waveCrest = 1.0 + 0.16 * (waveLrW + rippleW) * pulse1;
 
   float swayDir = mix(1.0, swaySign, uniqueW);
@@ -75,13 +85,24 @@ vec3 crowdMotion(vec2 dancerXZ) {
     nod = mix(cos(idlePhase), nod, motionMix);
   }
   float hop = 0.0;
-  if (crowdDancer.z > 0.0 && energy > ${f(DANCE.bounceStart)}) {
+  float effectiveJumpEnergy = clamp(energy + (bandLevel - energy) * 0.55 * organicW, 0.0, 1.0);
+  if (crowdDancer.z > 0.0 && max(energy, effectiveJumpEnergy) > ${f(DANCE.bounceStart)}) {
+    float jumpSlot = band < 0.5
+      ? (crowdDancer.w < 0.5 ? 0.0 : 2.0)
+      : band < 1.5
+        ? (crowdDancer.w < 0.5 ? 1.0 : 3.0)
+        : mod(floor(crowdDancer.w * 4.0), 4.0) + 0.5;
+    float pocketShift = sin(dancerXZ.x * 0.43 + dancerXZ.y * 0.31) * 0.16;
+    float jumpJitter = (crowdDancer.w - 0.5) * 0.42;
+    float jumpBeat = beat - organicTimeSpread - (jumpSlot + jumpJitter + pocketShift) * organicW;
+    float jumpPeriod = mix(4.0, band > 1.5 ? 2.0 : 4.0, organicW);
+    float jumpWidth = mix(${f(DANCE.barWidth)}, band > 1.5 ? 0.42 : 0.52, organicW);
     float bounce = smoothstep(${f(DANCE.bounceStart)}, ${f(DANCE.bounceFull)}, energy);
-    float jump = smoothstep(0.0, ${f(DANCE.jumpBlend)}, energy - ${f(DANCE.jumpStart)}
+    float jump = smoothstep(0.0, ${f(DANCE.jumpBlend)}, effectiveJumpEnergy - ${f(DANCE.jumpStart)}
       - crowdDancer.w * ${f(DANCE.jumpVariation)} + (style == 2.0 ? ${f(DANCE.jumperBoost)} : 0.0));
     float bounceStyle = style == 0.0 ? ${f(DANCE.bounceStyles[0])} : style == 2.0 ? ${f(DANCE.bounceStyles[2])} : ${f(DANCE.bounceStyles[1])};
-    hop = (${f(DANCE.bounceM)} * bounce * bounceStyle * (1.0 - jump * ${f(DANCE.jumpBounceReduction)}) * beatPulse
-      + ${f(DANCE.jumpM)} * jump * crowdDancePulse(beat, 4.0, ${f(DANCE.barWidth)}))
+    hop = (${f(DANCE.bounceM)} * bounce * bounceStyle * (1.0 - jump * ${f(DANCE.jumpBounceReduction)}) * hopBeatPulse
+      + ${f(DANCE.jumpM)} * jump * crowdDancePulse(jumpBeat, jumpPeriod, jumpWidth))
       * bandScale * bandHopBias * waveCrest;
   }
   return vec3(sway * swayScale, nod * nodScale, hop * music) * drive;

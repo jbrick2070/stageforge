@@ -77,7 +77,7 @@ import {
   type LayerViewAction,
 } from './data/stageOrganization';
 import { makeShowFile, MAX_SHOW_JSON_BYTES, normalizeInterchange, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
-import { crowdLayoutResizeError, type CrowdLayout } from './data/crowdPlacement';
+import { crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
 import { summarizePhysicalDrive } from './dmx/physicalDmx';
@@ -108,6 +108,19 @@ import type { PlaybackTarget } from './input/showTransport';
 import type { TransportFrame } from './data/showClock';
 import { trimShowTake } from './data/takeEdit';
 import { defaultTakeRecoveryStore, type TakeRecoveryEnvelope } from './data/takeRecovery';
+import {
+  defaultSessionRecoveryStore,
+  loadCrowdCastMode,
+  saveCrowdCastMode,
+  type SessionRecoveryEnvelope,
+  type SessionRecoveryMediaMeta,
+} from './data/sessionRecovery';
+import {
+  createPhysicalBumpTracker,
+  isInteractiveControlTarget,
+  resolveStageForgeHotkey,
+} from './input/hotkeyPolicy';
+import { ShortcutOverlay } from './components/ShortcutOverlay';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
 import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
@@ -165,7 +178,6 @@ import {
   CapabilitiesProvider,
   capabilitiesForMode,
   isViewerUrlSearch,
-  resolveGlobalHotkey,
   VIEWER_CAPABILITIES,
   EDITOR_CAPABILITIES,
 } from './viewer/capabilities';
@@ -565,6 +577,31 @@ export const App: React.FC = () => {
   const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => loadRenderSettings());
   const renderSettingsRef = useRef(renderSettings);
   renderSettingsRef.current = renderSettings;
+  const [crowdCastMode, setCrowdCastMode] = useState<CrowdCastMode>(() => loadCrowdCastMode());
+  const crowdCastModeRef = useRef(crowdCastMode);
+  crowdCastModeRef.current = crowdCastMode;
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [navHintDismissed, setNavHintDismissed] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('stageforge.navHintDismissed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const dismissNavHint = useCallback(() => {
+    setNavHintDismissed(true);
+    try {
+      localStorage.setItem('stageforge.navHintDismissed.v1', '1');
+    } catch {
+      // Ignore storage errors in restricted browsing modes.
+    }
+  }, []);
+  const handleChangeCrowdCastMode = useCallback((mode: CrowdCastMode) => {
+    crowdCastModeRef.current = mode;
+    if (!viewerModeRef.current) saveCrowdCastMode(mode);
+    engineRef.current?.setCrowdCastMode(mode);
+    setCrowdCastMode(mode);
+  }, []);
   const [webXrPhase, setWebXrPhase] = useState<WebXrPhase>('disabled');
   const webXrPhaseRef = useRef<WebXrPhase>('disabled');
   webXrPhaseRef.current = webXrPhase;
@@ -1446,18 +1483,68 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!dmxDrawerOpen || cinemaMode) setDmxPane('dmx');
   }, [dmxDrawerOpen, cinemaMode]);
-  const [toast, setToast] = useState<{ message: string; action?: { label: string; onClick: () => void }; durationMs?: number } | null>(null);
+  type ToastEntry = { id: number; message: string; action?: { label: string; onClick: () => void }; durationMs?: number };
+  const [toasts, setToasts] = useState<ToastEntry[]>([]);
+  const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
   const [recoverableTake, setRecoverableTake] = useState<TakeRecoveryEnvelope | null>(null);
+  const [recoverableSession, setRecoverableSession] = useState<SessionRecoveryEnvelope | null>(null);
+  const recoverableSessionRef = useRef<SessionRecoveryEnvelope | null>(null);
+  recoverableSessionRef.current = recoverableSession;
+  const [fileDirty, setFileDirty] = useState(false);
+  const fileDirtyRef = useRef(false);
+  fileDirtyRef.current = fileDirty;
+  const [sessionStatus, setSessionStatus] = useState<'idle' | 'saving' | 'saved' | 'conflict' | 'failed'>('idle');
+  const [sessionStatusMsg, setSessionStatusMsg] = useState<string | null>(null);
+  const sessionTabIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const sessionDocIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `doc-${Date.now()}`,
+  );
+  const ownedSessionDocIdsRef = useRef<Set<string>>(new Set([sessionDocIdRef.current]));
+  const sessionRevisionRef = useRef(0);
+  const sessionDirtyMutationRevRef = useRef(0);
+  const pendingDesktopSaveRevRef = useRef<number | null>(null);
+  const sessionTimerRef = useRef<number | undefined>(undefined);
+  const sessionRecoveryEpochRef = useRef(0);
+  const physicalBumpTrackerRef = useRef(createPhysicalBumpTracker());
   const recoveryTimerRef = useRef<number | undefined>(undefined);
   const recoveryEpochRef = useRef(0);
   const draftSaveInFlightRef = useRef(false);
   const historyEditRevisionRef = useRef(0);
   const replacedPriorTakeRef = useRef(false);
+  const clearToasts = useCallback(() => {
+    for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
+    toastTimersRef.current.clear();
+    setToasts([]);
+  }, []);
+  const clearActionToasts = useCallback(() => {
+    setToasts(prev => {
+      const next: ToastEntry[] = [];
+      for (const item of prev) {
+        if (item.action) {
+          const timer = toastTimersRef.current.get(item.id);
+          if (timer !== undefined) {
+            window.clearTimeout(timer);
+            toastTimersRef.current.delete(item.id);
+          }
+        } else {
+          next.push(item);
+        }
+      }
+      return next;
+    });
+  }, []);
   const markHistoryMutated = useCallback((dismissRecovery: boolean) => {
     historyEditRevisionRef.current += 1;
-    setToast(prev => (prev?.action ? null : prev));
+    clearActionToasts();
     if (dismissRecovery) setRecoverableTake(null);
-  }, []);
+  }, [clearActionToasts]);
 
   const dmxOpenRef = useRef(false);
   dmxOpenRef.current = dmxDrawerOpen;
@@ -1500,7 +1587,37 @@ export const App: React.FC = () => {
   }, [publishDmxMonitor]);
 
   const showToast = useCallback((message: string, action?: { label: string; onClick: () => void }, durationMs?: number) => {
-    setToast({ message, ...(action ? { action } : {}), ...(durationMs !== undefined ? { durationMs } : {}) });
+    const id = ++toastSeqRef.current;
+    const ttl = durationMs ?? (action ? 6000 : 2200);
+    setToasts(prev => {
+      const deduped: ToastEntry[] = [];
+      for (const item of prev) {
+        if (item.message === message) {
+          const existingTimer = toastTimersRef.current.get(item.id);
+          if (existingTimer !== undefined) {
+            window.clearTimeout(existingTimer);
+            toastTimersRef.current.delete(item.id);
+          }
+        } else {
+          deduped.push(item);
+        }
+      }
+      const next = [...deduped, { id, message, ...(action ? { action } : {}), ...(durationMs !== undefined ? { durationMs } : {}) }];
+      while (next.length > 3) {
+        const evicted = next.shift()!;
+        const evictedTimer = toastTimersRef.current.get(evicted.id);
+        if (evictedTimer !== undefined) {
+          window.clearTimeout(evictedTimer);
+          toastTimersRef.current.delete(evicted.id);
+        }
+      }
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts(prev => prev.filter(item => item.id !== id));
+    }, ttl);
+    toastTimersRef.current.set(id, timer);
   }, []);
 
   const preflightRef = useRef<(() => ReturnType<typeof evaluatePreflight>) | null>(null);
@@ -2056,7 +2173,7 @@ export const App: React.FC = () => {
     if (previous?.url) {
       // Keep the main LED wall on the replacement file instead of a soon-revoked URL.
       if (kind !== 'file' && screenRef.current.kind === kind && screenRef.current.name === file.name)
-        editDeskLook(s => s.led.customMediaUrl === previous.url ? { ...s, led: { ...s.led, customMediaUrl: url! } } : s);
+        editDeskLook(s => s.led.customMediaUrl === previous.url ? { ...s, led: { ...s.led, customMediaUrl: url! } } : s, false);
       releaseUrl(previous.url);
     }
     setLinkedVersion(v => v + 1);
@@ -2399,11 +2516,10 @@ export const App: React.FC = () => {
     };
   }, [flushDesign]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), toast.durationMs ?? (toast.action ? 6000 : 2200));
-    return () => window.clearTimeout(id);
-  }, [toast]);
+  useEffect(() => () => {
+    for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
+    toastTimersRef.current.clear();
+  }, []);
 
   const followInitiatedByAiRef = useRef(false);
 
@@ -3060,6 +3176,7 @@ export const App: React.FC = () => {
     if (isWebXrPageInterlocked()) engine.setWebXrPhysicalOutputInterlock(true);
     // Apply initial safety and overlay bindings immediately after engine construction.
     engine.setLayerView(currentLayerView.current);
+    engine.setCrowdCastMode(crowdCastModeRef.current);
     engine.setInhibitedLasers(effectiveInhibitedLasersRef.current);
     engine.setMeasureOverlay(measureOptionsRef.current, preflightLoads);
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
@@ -3398,12 +3515,16 @@ export const App: React.FC = () => {
     back: () => void;
     camera: (cam: CameraPreset) => void;
     toggleGizmo: (mode: GizmoMode) => void;
+    fitStage: () => void;
+    toggleShortcuts: () => void;
   }>({
     toggleViewerPlay: () => {},
     go: () => {},
     back: () => {},
     camera: () => {},
     toggleGizmo: () => {},
+    fitStage: () => {},
+    toggleShortcuts: () => {},
   });
 
   useEffect(() => {
@@ -3420,26 +3541,35 @@ export const App: React.FC = () => {
         return;
       }
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('select,[role=listbox],[role=combobox],#pro-tools-menu,#sound-settings,#shows-picker-menu')) return;
       if (viewportNavRef.current?.isNavigationButtonHeld() && isNavFlightKey(e.code)) return;
-      if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'PageUp' || e.code === 'PageDown') &&
-        target?.closest('input[type=range],[role=slider],[aria-label="Take markers"]')) return;
 
-      const action = resolveGlobalHotkey(e.code, capabilitiesRef.current);
+      const action = resolveStageForgeHotkey({
+        code: e.code,
+        key: e.key,
+        shiftKey: e.shiftKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        repeat: e.repeat,
+      }, capabilitiesRef.current);
       if (!action || (e.repeat && action.type !== 'blackout')) return;
-      if (e.code === 'Space') {
-        if (action.type === 'blackout' && e.shiftKey) return;
-        const control = target?.closest('button,[role=button],summary,input[type=button],input[type=color],input[type=checkbox],a');
-        if (control && !(action.type === 'blackout' && control.matches('button[data-editor-blackout-space]'))) return;
-      }
+      if (isInteractiveControlTarget(e.target, e.code, action.type)) return;
 
       switch (action.type) {
+        case 'toggleShortcuts':
+          e.preventDefault();
+          hotkeyHandlerRef.current.toggleShortcuts();
+          break;
+        case 'fitStage':
+          e.preventDefault();
+          hotkeyHandlerRef.current.fitStage();
+          break;
         case 'blackout':
           e.preventDefault();
           if (!e.repeat) applyOperatorBlackout();
           break;
         case 'bump':
+          physicalBumpTrackerRef.current.press(e.code, action.key);
           setSourceBump('keyboard', 'local', action.key, true);
           break;
         case 'tapTempo':
@@ -3448,11 +3578,10 @@ export const App: React.FC = () => {
         case 'measure':
           toggleMeasureOverlay();
           break;
-        case 'gizmo': {
+        case 'gizmo':
           if (e.shiftKey || e.repeat) break;
           hotkeyHandlerRef.current.toggleGizmo(action.mode);
           break;
-        }
         case 'cinema':
           setCinemaMode((v) => !v);
           break;
@@ -3475,22 +3604,40 @@ export const App: React.FC = () => {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      const action = resolveGlobalHotkey(e.code, capabilitiesRef.current);
-      if (action?.type === 'bump') {
-        setSourceBump('keyboard', 'local', action.key, false);
+      const released = physicalBumpTrackerRef.current.releaseCode(e.code);
+      if (released) {
+        setSourceBump('keyboard', 'local', released, false);
       }
+    };
+
+    const releaseKeyboardBumps = () => {
+      for (const key of physicalBumpTrackerRef.current.releaseAll()) {
+        setSourceBump('keyboard', 'local', key, false);
+      }
+      clearAllBumps();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) releaseKeyboardBumps();
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    const releaseBumps = () => clearAllBumps();
-    window.addEventListener('blur', releaseBumps);
+    window.addEventListener('blur', releaseKeyboardBumps);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', releaseBumps);
+      window.removeEventListener('blur', releaseKeyboardBumps);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [applyOperatorBlackout, clearAllBumps, handleTapTempo, setSourceBump, toggleMeasureOverlay]);
+
+  // Release any held keyboard bumps cleanly on mode transitions (DL18).
+  useEffect(() => {
+    for (const key of physicalBumpTrackerRef.current.releaseAll()) {
+      setSourceBump('keyboard', 'local', key, false);
+    }
+  }, [viewerMode, cinemaMode, setSourceBump]);
 
   const handleCamera = (cam: CameraPreset) => {
     setViewMode('perspective');
@@ -3589,7 +3736,7 @@ export const App: React.FC = () => {
       openingBeforeDownbeat: false,
     });
     if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
-    setToast(null);
+    clearToasts();
   };
 
   const startDemoTrack = async (primary: boolean, requireSafeDemo = false) => {
@@ -3680,7 +3827,8 @@ export const App: React.FC = () => {
         openingTotalBars: openingBlack && !openingBeforeDownbeat ? demo.openingBlackoutBars : undefined,
         openingBeforeDownbeat,
       });
-      setToast(loadResult.autoplayBlocked ? { message: 'Demo track ready — tap Play track to start.' } : null);
+      if (loadResult.autoplayBlocked) showToast('Demo track ready — tap Play track to start.');
+      else clearToasts();
     } catch (error) {
       if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
       const reason = error instanceof Error ? error.message : 'Could not load demo track.';
@@ -4454,6 +4602,8 @@ export const App: React.FC = () => {
 
   const handleSaveCue = (cueId: string) => {
     if (!capabilitiesRef.current.edit) return;
+    const targetIndex = cuesRef.current.findIndex(c => c.id === cueId);
+    const targetName = targetIndex >= 0 ? cuesRef.current[targetIndex].name : 'Cue';
     applyDocumentEdit('Cue list changed', () => {
       previewRig();
       installCues(cuesRef.current.map(c => c.id === cueId ? {
@@ -4463,7 +4613,38 @@ export const App: React.FC = () => {
     setActiveCueId(cueId);
     setCueModified(false);
     if (cueId !== activeCueId) setFollow(null);
-    showToast(`Saved current rig look to cue pad!`);
+    showToast(
+      targetIndex >= 0
+        ? `Stored → Cue ${targetIndex + 1} "${targetName}"`
+        : `Stored → "${targetName}"`,
+    );
+  };
+
+  const handleStoreNextCue = () => {
+    if (!capabilitiesRef.current.edit) return;
+    const liveLook = showStateRef.current;
+    const existingNames = new Set(cuesRef.current.map(c => c.name));
+    let num = cuesRef.current.length + 1;
+    while (existingNames.has(`Cue ${num}`)) num += 1;
+    const nextNumber = cuesRef.current.length + 1;
+    const nextCueEntry: ShowCue = {
+      id: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `cue-${Date.now()}-${nextNumber}`,
+      name: `Cue ${num}`,
+      tag: 'USER',
+      accent: liveLook.primaryColor,
+      state: structuredClone(liveLook),
+      screen: cueScreen(),
+    };
+    applyDocumentEdit('Cue list changed', () => {
+      previewRig();
+      installCues([...cuesRef.current, nextCueEntry]);
+    });
+    setActiveCueId(nextCueEntry.id);
+    setCueModified(false);
+    setFollow(null);
+    showToast(`Stored → Cue ${nextNumber} "${nextCueEntry.name}"`);
   };
 
   const counts = useMemo(() => {
@@ -4522,9 +4703,12 @@ export const App: React.FC = () => {
     showToast(next ? 'Auto-LD on' : 'Manual lighting control');
   };
   // Keep the event-time look current for MIDI holds arriving before React renders.
-  const editDeskLook = (update: (state: ShowState) => ShowState) => {
+  const editDeskLook = (update: (state: ShowState) => ShowState, markDirty = true) => {
     showStateRef.current = update(showStateRef.current);
     setShowState(update);
+    if (markDirty && capabilitiesRef.current.edit && !viewerModeRef.current) {
+      markSessionDirtyRef.current();
+    }
   };
   const takeDesk = () => {
     if (!capabilitiesRef.current.edit) return;
@@ -4601,6 +4785,9 @@ export const App: React.FC = () => {
         documentHistory.clear();
         capturedAiProbe.current?.reference.release();
         capturedAiProbe.current = undefined;
+        resetSessionForSwitchRef.current();
+      } else {
+        markSessionDirtyRef.current();
       }
       markHistoryMutated(mode === 'edit');
       if (before) {
@@ -5496,7 +5683,7 @@ export const App: React.FC = () => {
   };
   const installShowDocument = (file: ReturnType<typeof parseShowFile>, bundledMedia: BundleAsset[] = [],
     reference?: AssetBundleReference, warnings: string[] = [],
-    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame },
+    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame; preserveSession?: boolean },
   ) => {
     const nextRig = normalizeDesign(file.rig);
     const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
@@ -5522,6 +5709,17 @@ export const App: React.FC = () => {
         recoveryEpochRef.current += 1;
         setRecoverableTake(null);
         void defaultTakeRecoveryStore.clear();
+      }
+      if (!options?.preserveSession) {
+        if (recoverableSessionRef.current) {
+          // Replacing an undecided boot recovery offer via file open / take restore acts as explicit Dismiss (QA M1)
+          // so the old foreign checkpoint is cleared before any subsequent autosave runs.
+          recoverableSessionRef.current = null;
+          setRecoverableSession(null);
+          void defaultSessionRecoveryStore.clear();
+        } else {
+          setRecoverableSession(null);
+        }
       }
       installStage(file.stage);
       installCrowd(file.crowd);
@@ -6034,15 +6232,257 @@ export const App: React.FC = () => {
     void defaultTakeRecoveryStore.clear();
   }, []);
 
+  // --- Wave D DL7-DL9: Transactional IndexedDB session recovery (stageforge.session.v1) ---
+  // Assigned on every render (no stale closure over readScreen / activeCamera / volume, QA H3).
+  const saveSessionCheckpointNow = async (forceOverwrite = false) => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    // Re-check undecided boot recovery offer before any non-forced write (QA L1).
+    if (!forceOverwrite && recoverableSessionRef.current) return;
+    const epoch = sessionRecoveryEpochRef.current;
+    const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
+    let showJson: string;
+    try {
+      const showFile = makeShowFile(
+        rigRef.current,
+        cuesRef.current,
+        showStateRef.current,
+        validActiveCue,
+        { camera: activeCamera, volume },
+        timelineRef.current.read(),
+        { music: readMusic(), screen: readScreen() },
+        stageWithExportedIds(nativeStage.current),
+        interchangeRef.current,
+        crowdRef.current,
+      );
+      showJson = JSON.stringify(showFile);
+    } catch (err) {
+      if (epoch !== sessionRecoveryEpochRef.current) return;
+      setSessionStatus('failed');
+      setSessionStatusMsg(err instanceof Error ? err.message : 'Unable to serialize local recovery snapshot.');
+      return;
+    }
+    const mediaMeta: SessionRecoveryMediaMeta[] = [];
+    for (const [key, item] of assets.current.entries()) {
+      const colon = key.indexOf(':');
+      const kind = colon > 0 ? key.slice(0, colon) : '';
+      const name = colon > 0 ? key.slice(colon + 1) : key;
+      if ((kind === 'file' || kind === 'image' || kind === 'video') && name) {
+        mediaMeta.push({ kind, name, byteLength: item.file.size });
+      }
+    }
+    const expectedRevision = sessionRevisionRef.current;
+    const nextRevision = expectedRevision + 1;
+    setSessionStatus('saving');
+    const result = await defaultSessionRecoveryStore.save({
+      documentId: sessionDocIdRef.current,
+      ownerTabId: sessionTabIdRef.current,
+      ownedDocumentIds: ownedSessionDocIdsRef.current,
+      expectedRevision,
+      nextRevision,
+      rigName: rigRef.current.name,
+      cueCount: cuesRef.current.length,
+      showJson,
+      mediaMeta,
+      forceOverwrite,
+    });
+    if (epoch !== sessionRecoveryEpochRef.current) return;
+    if (result.ok) {
+      ownedSessionDocIdsRef.current.add(result.envelope.documentId);
+      sessionRevisionRef.current = result.envelope.revision;
+      setSessionStatus('saved');
+      setSessionStatusMsg(null);
+    } else if (result.reason === 'conflict' || result.reason === 'incompatible') {
+      setSessionStatus('conflict');
+      setSessionStatusMsg(result.message);
+    } else {
+      setSessionStatus('failed');
+      setSessionStatusMsg(result.message);
+    }
+  };
+
+  const saveSessionCheckpointNowRef = useRef(saveSessionCheckpointNow);
+  saveSessionCheckpointNowRef.current = saveSessionCheckpointNow;
+
+  const scheduleSessionCheckpoint = useCallback(() => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    // Pause checkpoint writes while an undecided boot recovery offer is still displayed (QA H2)
+    // so stray edits never hide or clobber the crash checkpoint before Restore/Dismiss.
+    if (recoverableSessionRef.current) return;
+    window.clearTimeout(sessionTimerRef.current);
+    sessionTimerRef.current = window.setTimeout(() => {
+      void saveSessionCheckpointNowRef.current(false);
+    }, 750);
+  }, []);
+
+  const markSessionDirty = useCallback(() => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    sessionDirtyMutationRevRef.current += 1;
+    pendingDesktopSaveRevRef.current = null;
+    fileDirtyRef.current = true;
+    setFileDirty(true);
+    scheduleSessionCheckpoint();
+  }, [scheduleSessionCheckpoint]);
+  const markSessionDirtyRef = useRef(markSessionDirty);
+  markSessionDirtyRef.current = markSessionDirty;
+
+  const markConfirmedDiskSave = useCallback(() => {
+    window.clearTimeout(sessionTimerRef.current);
+    sessionRecoveryEpochRef.current += 1;
+    pendingDesktopSaveRevRef.current = null;
+    fileDirtyRef.current = false;
+    setFileDirty(false);
+    setSessionStatus('idle');
+    setSessionStatusMsg(null);
+    void defaultSessionRecoveryStore.clear();
+  }, []);
+
+  const flushSessionCheckpoint = useCallback(async (timeoutMs = 1500) => {
+    window.clearTimeout(sessionTimerRef.current);
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    if (!fileDirtyRef.current || recoverableSessionRef.current) return;
+    const work = saveSessionCheckpointNowRef.current(false);
+    await Promise.race([
+      work,
+      new Promise<void>(resolve => window.setTimeout(resolve, timeoutMs)),
+    ]);
+  }, []);
+
+  const resetSessionForSwitch = useCallback(() => {
+    window.clearTimeout(sessionTimerRef.current);
+    sessionRecoveryEpochRef.current += 1;
+    const nextDocId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `doc-${Date.now()}`;
+    sessionDocIdRef.current = nextDocId;
+    ownedSessionDocIdsRef.current.add(nextDocId);
+    sessionRevisionRef.current = 0;
+    pendingDesktopSaveRevRef.current = null;
+    fileDirtyRef.current = false;
+    setFileDirty(false);
+    setSessionStatus('idle');
+    setSessionStatusMsg(null);
+  }, []);
+  const resetSessionForSwitchRef = useRef(resetSessionForSwitch);
+  resetSessionForSwitchRef.current = resetSessionForSwitch;
+
+  // Check once on mount for an unsaved local session checkpoint (never auto-applied, DL8).
+  useEffect(() => {
+    if (!capabilities.edit || viewerMode) return;
+    let cancelled = false;
+    const startEpoch = sessionRecoveryEpochRef.current;
+    void defaultSessionRecoveryStore.load().then(result => {
+      if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
+      if (result.warning) showToast(result.warning);
+      if (!result.current) return;
+      try {
+        parseShowFile(result.current.showJson);
+      } catch {
+        showToast('Ignored corrupt local session checkpoint.');
+        return;
+      }
+      recoverableSessionRef.current = result.current;
+      setRecoverableSession(result.current);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [capabilities.edit, viewerMode, showToast]);
+
+  useEffect(() => () => {
+    window.clearTimeout(sessionTimerRef.current);
+  }, []);
+
+  // Browser dirty-close warning (editor only; never Pitch Viewer, DL9).
+  useEffect(() => {
+    if (!fileDirty || viewerMode || !capabilities.edit || window.stageforgeDesktop) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [fileDirty, viewerMode, capabilities.edit]);
+
+  // Desktop dirty-close coordination via IPC (main process prompts before stopping inputs/admissions, DL9).
+  useEffect(() => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.setDocumentDirty) return;
+    const isDirty = Boolean(fileDirty && !viewerMode && capabilities.edit);
+    bridge.setDocumentDirty(isDirty);
+    return () => {
+      bridge.setDocumentDirty(false);
+    };
+  }, [fileDirty, viewerMode, capabilities.edit]);
+
+  // Desktop confirmed-save signal: only clear dirty state & checkpoint when Electron reports `completed`
+  // for a show/bundle file and no newer edits occurred while the Save dialog was open (QA High-1 / DL9).
+  useEffect(() => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.onSaveDownloadDone) return;
+    return bridge.onSaveDownloadDone(({ filename, state }) => {
+      const isShowArchive = /\.(?:stageforge\.show\.json|stageforge\.loose\.json|stageforge\.zip|sfshow)$/i.test(filename);
+      if (!isShowArchive) return;
+      const pendingRev = pendingDesktopSaveRevRef.current;
+      pendingDesktopSaveRevRef.current = null;
+      if (state === 'completed' && pendingRev !== null && pendingRev === sessionDirtyMutationRevRef.current) {
+        markConfirmedDiskSave();
+      }
+    });
+  }, [markConfirmedDiskSave]);
+
+  const handleRestoreRecoveredSession = useCallback(() => {
+    const env = recoverableSessionRef.current;
+    if (!env || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    try {
+      const parsed = parseShowFile(env.showJson);
+      recoverableSessionRef.current = null;
+      setRecoverableSession(null);
+      installShowDocumentRef.current(parsed, [], undefined, [], {
+        preserveRecovery: true,
+        preserveSession: true,
+      });
+      // Adopt recovered document identity & revision under this tab's ownership; file remains dirty until saved to disk (DL9).
+      sessionDocIdRef.current = env.documentId;
+      ownedSessionDocIdsRef.current.add(env.documentId);
+      sessionRevisionRef.current = env.revision;
+      fileDirtyRef.current = true;
+      setFileDirty(true);
+      setSessionStatus('saved');
+      setSessionStatusMsg(null);
+      const missingMediaNames = env.mediaMeta
+        .filter(m => !assets.current.has(`${m.kind}:${m.name}`))
+        .map(m => m.name);
+      const mediaNote = missingMediaNames.length
+        ? ` · Relink media: ${missingMediaNames.slice(0, 3).join(', ')}${missingMediaNames.length > 3 ? ` (+${missingMediaNames.length - 3})` : ''}`
+        : '';
+      showToast(`Recovered unsaved session (${parsed.cues.length} cues${mediaNote}).`);
+    } catch {
+      recoverableSessionRef.current = null;
+      setRecoverableSession(null);
+      void defaultSessionRecoveryStore.clear();
+      showToast('Recovered session data was invalid and could not be restored.');
+    }
+  }, [showToast]);
+
+  const handleDismissRecoveredSession = useCallback(() => {
+    window.clearTimeout(sessionTimerRef.current);
+    sessionRecoveryEpochRef.current += 1;
+    recoverableSessionRef.current = null;
+    setRecoverableSession(null);
+    void defaultSessionRecoveryStore.clear().then(() => {
+      if (fileDirtyRef.current && capabilitiesRef.current.edit && !viewerModeRef.current) {
+        scheduleSessionCheckpoint();
+      }
+    });
+  }, [scheduleSessionCheckpoint]);
+
   const handleNavigateVrLink = useCallback((href: string) => {
     if (timelineRef.current.isRecording()) {
       showToast('Stop recording first.');
       return;
     }
-    void flushTakeRecovery(1500).finally(() => {
+    void Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]).finally(() => {
       window.location.assign(href);
     });
-  }, [flushTakeRecovery, showToast]);
+  }, [flushTakeRecovery, flushSessionCheckpoint, showToast]);
 
   const handleWalkInVr = useCallback(async (options?: { preferRecordedTake?: boolean }) => {
     if (walkInVrBusyRef.current) return;
@@ -6062,7 +6502,7 @@ export const App: React.FC = () => {
     }
     walkInVrBusyRef.current = true;
     try {
-      await flushTakeRecovery(1500);
+      await Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]);
       if (concertActIndexRef.current !== null && !options?.preferRecordedTake) {
         window.location.assign(
           `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
@@ -6098,15 +6538,20 @@ export const App: React.FC = () => {
     } finally {
       walkInVrBusyRef.current = false;
     }
-  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery]);
+  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
 
   const saveDocument = async (action: FileAction) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
     if (action === 'show' || action === 'loose-show' || action === 'bundle') {
+      const saveStartRev = sessionDirtyMutationRevRef.current;
+      const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
       const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
       const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
         { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current);
+      if (hasDesktopConfirm) {
+        pendingDesktopSaveRevRef.current = saveStartRev;
+      }
       if (action === 'bundle') {
         const reference = activeBundleAssets.current?.retain();
         const bundledMedia = new Map(assets.current);
@@ -6126,6 +6571,11 @@ export const App: React.FC = () => {
         if (file.stage?.layout?.models?.length) {
           showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.stageforge.zip).');
         }
+      }
+      // On desktop, wait for Electron's `will-download` `done` state === 'completed' so canceling the Save dialog
+      // never wipes dirty state or the local checkpoint (QA High-1 / DL9). On web, clear only if no edits raced.
+      if (!hasDesktopConfirm && sessionDirtyMutationRevRef.current === saveStartRev) {
+        markConfirmedDiskSave();
       }
     } else if (action === 'glb') {
       if (!engineRef.current) throw new Error('The 3D stage is still loading.');
@@ -6831,7 +7281,7 @@ export const App: React.FC = () => {
           showToast('Take replaced', {
             label: 'Undo',
             onClick: () => {
-              setToast(null);
+              clearToasts();
               if (historyEditRevisionRef.current === expectedRev) {
                 stepDocumentHistory('undo');
               }
@@ -6919,7 +7369,7 @@ export const App: React.FC = () => {
       showToast('Take trimmed', {
         label: 'Undo',
         onClick: () => {
-          setToast(null);
+          clearToasts();
           if (historyEditRevisionRef.current === expectedRev) {
             stepDocumentHistory('undo');
           }
@@ -7414,6 +7864,8 @@ export const App: React.FC = () => {
     back: () => { if (timeline.mode !== 'playing' && previousCue) triggerCue(previousCue); },
     camera: handleCamera,
     toggleGizmo: handleToggleGizmoMode,
+    fitStage: () => frameLinkedView(),
+    toggleShortcuts: () => setShortcutsOpen(v => !v),
   };
 
   const showApc = capabilities.controllers && !cinemaMode && apcRig.recognized;
@@ -7747,24 +8199,78 @@ export const App: React.FC = () => {
       }}
     />
   );
-  const toastStatus = (toast || recoverableTake) && (
+  const showSessionProblemBanner = !viewerMode && (sessionStatus === 'conflict' || sessionStatus === 'failed');
+  const toastStatus = (toasts.length > 0 || recoverableTake || recoverableSession || showSessionProblemBanner) && (
     <div className="stage-top-center z-[39] flex flex-col items-center gap-1.5 pointer-events-none">
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg flex items-center gap-2 ${toast.action ? 'pointer-events-auto' : 'pointer-events-none'}`}
-        >
-          <span>{toast.message}</span>
-          {toast.action && (
-            <button
-              type="button"
-              onClick={toast.action.onClick}
-              className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/60 text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
+      {toasts.length > 0 && (
+        <div role="status" aria-live="polite" data-testid="toast-queue" className="flex flex-col items-center gap-1">
+          {toasts.map(item => (
+            <div
+              key={item.id}
+              data-testid="toast-item"
+              className={`glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg flex items-center gap-2 ${item.action ? 'pointer-events-auto' : 'pointer-events-none'}`}
             >
-              {toast.action.label}
-            </button>
-          )}
+              <span>{item.message}</span>
+              {item.action && (
+                <button
+                  type="button"
+                  onClick={item.action.onClick}
+                  className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/60 text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
+                >
+                  {item.action.label}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {showSessionProblemBanner && (
+        <div
+          role="alert"
+          data-testid="session-recovery-alert"
+          className="glass-panel px-3.5 py-1.5 rounded-full text-xs font-mono-tech text-rose-100 border-rose-400/50 shadow-lg flex items-center gap-2 pointer-events-auto"
+        >
+          <span>{sessionStatusMsg ?? (sessionStatus === 'conflict' ? 'Another tab updated local session recovery.' : 'Local session recovery failed.')}</span>
+          <button
+            type="button"
+            onClick={() => { void saveSessionCheckpointNow(sessionStatus === 'conflict'); }}
+            className="px-2 py-0.5 rounded bg-rose-500/25 border border-rose-300/60 text-rose-100 hover:bg-rose-500/40 cursor-pointer"
+          >
+            {sessionStatus === 'conflict' ? 'Overwrite checkpoint' : 'Retry'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilesOpen(true)}
+            className="px-2 py-0.5 rounded bg-white/10 border border-white/25 text-zinc-100 hover:bg-white/20 cursor-pointer"
+          >
+            Save file
+          </button>
+        </div>
+      )}
+      {recoverableSession && !viewerMode && timeline.mode === 'idle' && (
+        <div
+          role="region"
+          aria-label="Recovered session available"
+          data-testid="session-recovery-banner"
+          className="glass-panel px-3.5 py-1.5 rounded-full text-xs font-mono-tech text-cyan-100 border-cyan-400/50 shadow-lg flex items-center gap-2 pointer-events-auto"
+        >
+          <span>
+            Recovered unsaved session ({recoverableSession.rigName} · {recoverableSession.cueCount} cues)
+          </span>
+          <button
+            type="button"
+            onClick={handleRestoreRecoveredSession}
+            className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/60 text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
+          >
+            Restore session
+          </button>
+          <button
+            type="button"
+            onClick={handleDismissRecoveredSession}
+            className="px-2 py-0.5 rounded bg-white/5 border border-white/20 text-zinc-300 hover:bg-white/15 cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
       {recoverableTake && !viewerMode && timeline.mode === 'idle' && (
@@ -7800,7 +8306,7 @@ export const App: React.FC = () => {
   };
   return (
     <CapabilitiesProvider value={capabilities}>
-    <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
+    <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} data-file-dirty={fileDirty} data-session-recovery={sessionStatus} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
       <div className="linked-workspace" data-layout={workspaceLayout}>
         {linkedWorkspaceActive && linkedViewportWidth < LINKED_SPLIT_MIN_WIDTH && (
           <div className="linked-pane-switch" role="group" aria-label="Linked workspace pane">
@@ -7978,6 +8484,11 @@ export const App: React.FC = () => {
         controller={controller}
         cinema={cinemaMode}
         showControllerGuide={capabilities.controllers}
+        navHint={!viewerMode && !navHintDismissed && !phone && !isMeasureOverlayActive(measureOptions) ? {
+          onFitStage: frameLinkedView,
+          onOpenShortcuts: () => setShortcutsOpen(true),
+          onDismiss: dismissNavHint,
+        } : undefined}
         concertNav={concertActIndex !== null && !viewerMode ? {
           activeActIndex: concertActIndex,
           loading: demoTrackLoading,
@@ -8061,6 +8572,8 @@ export const App: React.FC = () => {
             effectiveReducedEffects: effectiveLookOutput.reducedEffects,
             reducedEffectsReason: effectiveLookOutput.reducedReason,
             onSetFullRateOptIn: setFullRateStrobeOptIn,
+            crowdCastMode,
+            onChangeCrowdCastMode: handleChangeCrowdCastMode,
           }}
         />
       ) : (
@@ -8239,6 +8752,8 @@ export const App: React.FC = () => {
           onSetFullRateOptIn: setFullRateStrobeOptIn,
           uiDensity,
           onChangeUiDensity: handleChangeUiDensity,
+          crowdCastMode,
+          onChangeCrowdCastMode: handleChangeCrowdCastMode,
           concertOptics: {
             state: concertOpticsState,
             onChange: handleChangeConcertOptics,
@@ -8872,6 +9387,7 @@ export const App: React.FC = () => {
             if (!wasDirected) showToast(`Cue Triggered: ${cue.name}`);
           }}
           onSaveCue={handleSaveCue}
+          onStoreNextCue={handleStoreNextCue}
           onUploadScreen={file => {
             if (!capabilitiesRef.current.edit) return;
             const kind = file.type.startsWith('video/') || (!file.type && VIDEO_EXT.test(file.name)) ? 'video' : 'image';
@@ -9009,6 +9525,27 @@ export const App: React.FC = () => {
       )}
 
       {rigSheetStatus ? createPortal(<>{outputBadge}{toastStatus}</>, rigSheetStatus) : toastStatus}
+
+      {shortcutsOpen && (
+        <ShortcutOverlay
+          viewerMode={viewerMode}
+          onClose={() => setShortcutsOpen(false)}
+        />
+      )}
+
+      {!viewerMode && !cinemaMode && fileDirty && (recoverableSession || sessionStatus === 'saving' || sessionStatus === 'saved') && (
+        <div
+          aria-live="off"
+          data-testid="session-recovery-status"
+          className="fixed bottom-12 right-3 z-[15] pointer-events-none px-2 py-0.5 rounded-full bg-black/65 border border-white/15 font-mono-tech text-[10px] text-zinc-300"
+        >
+          {recoverableSession
+            ? 'Unsaved · Checkpoint paused (decide recovery above)'
+            : sessionStatus === 'saving'
+              ? 'Saving local checkpoint…'
+              : 'Unsaved · Recoverable locally'}
+        </div>
+      )}
 
       {effectiveBlackout && (!demoOpeningBlack || (!viewerMode && operatorBlackout)) && (
         <div role="alert" className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none px-5 py-2 rounded-xl bg-rose-950/80 border border-rose-500/70 font-mono-tech text-sm tracking-widest text-rose-200 shadow-[0_0_30px_rgba(244,63,94,0.45)]">

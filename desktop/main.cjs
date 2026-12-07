@@ -90,8 +90,30 @@ const viewerTracker = createViewerModeTracker();
 // Serial device grants live only in memory for this session (never persisted across launches).
 const grantedSerialDevices = new Map();
 const extendedPatchWindows = new Set();
+const dirtyWindows = new Set();
+const confirmedCloseWindows = new Set();
 const psnBlockedWindows = new Set();
 const mvrBlockedWindows = new Set();
+
+function confirmCloseWindowIfDirty(win) {
+  if (!win || win.isDestroyed()) return true;
+  const id = win.webContents?.id;
+  if (typeof id !== 'number' || !dirtyWindows.has(id) || confirmedCloseWindows.has(id)) return true;
+  const choice = dialog.showMessageBoxSync(win, {
+    type: 'warning',
+    buttons: ['Keep editing', 'Discard & close'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Unsaved show changes',
+    message: 'You have unsaved show changes in StageForge.',
+    detail: 'Save your show to disk first, or discard and close (local session recovery remains available).',
+  });
+  if (choice === 1) {
+    confirmedCloseWindows.add(id);
+    return true;
+  }
+  return false;
+}
 
 const isViewerUrl = (url) => URL.canParse(url) && new URL(url).searchParams.has('view');
 const isSimulationPage = (url) => isAppPage(url) && !isEditorPage(url);
@@ -174,6 +196,8 @@ function createWindow() {
       replacingRenderer = true;
       mvrBlockedWindows.add(wcId);
       extendedPatchWindows.delete(wcId);
+      dirtyWindows.delete(wcId);
+      confirmedCloseWindows.delete(wcId);
       viewerTracker.clearWindow(wcId);
       syncMenuForWindow();
       // Keep a closing native serial claim until the old renderer releases it or is replaced.
@@ -201,6 +225,8 @@ function createWindow() {
     psnBlockedWindows.add(wcId);
     mvrBlockedWindows.add(wcId);
     extendedPatchWindows.delete(wcId);
+    dirtyWindows.delete(wcId);
+    confirmedCloseWindows.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
@@ -219,6 +245,8 @@ function createWindow() {
     psnBlockedWindows.delete(wcId);
     mvrBlockedWindows.delete(wcId);
     extendedPatchWindows.delete(wcId);
+    dirtyWindows.delete(wcId);
+    confirmedCloseWindows.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
@@ -227,12 +255,25 @@ function createWindow() {
     if (showControl && showControl.ownerId === wcId) void showControl.shutdown();
     if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('window-destroyed', { skipQuiesceWait: true });
   });
-  win.on('close', () => {
+  win.on('close', (event) => {
+    // Prompt before closing a dirty editor window and BEFORE blocking or stopping admissions (DL9).
+    if (!confirmCloseWindowIfDirty(win)) {
+      event.preventDefault();
+      return;
+    }
     mvrBlockedWindows.add(wcId);
     void stopDesktopInputs(wcId);
     psnBlockedWindows.add(wcId);
   });
+  wc.on('will-prevent-unload', () => {
+    // If close is prevented, restore blocked window admissions so the open session remains usable.
+    mvrBlockedWindows.delete(wcId);
+    psnBlockedWindows.delete(wcId);
+    confirmedCloseWindows.delete(wcId);
+  });
   win.on('closed', () => {
+    dirtyWindows.delete(wcId);
+    confirmedCloseWindows.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
@@ -365,6 +406,16 @@ function registerDmxIpc() {
     else extendedPatchWindows.delete(event.sender.id);
     syncMenuForWindow();
   });
+  ipcMain.on('stageforge:document-dirty', (event, dirty) => {
+    if (!isAuthorizedDmxSender(event) || typeof dirty !== 'boolean') return;
+    if (dirty) {
+      dirtyWindows.add(event.sender.id);
+      confirmedCloseWindows.delete(event.sender.id);
+    } else {
+      dirtyWindows.delete(event.sender.id);
+      confirmedCloseWindows.delete(event.sender.id);
+    }
+  });
   const { onControl: onShowControl } = createShowControlIpcHandlers(() => showControl, {
     isRestricted,
     interlock: outputInterlock,
@@ -413,6 +464,15 @@ if (!hasLock) {
   });
 
   app.on('before-quit', createQuitDrain({
+    canProceed: () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!confirmCloseWindowIfDirty(win)) {
+          confirmedCloseWindows.clear();
+          return false;
+        }
+      }
+      return true;
+    },
     closeAdmissions: () => {
       outputInterlock?.closeAdmissions();
       psnInput?.closeAdmissions();
@@ -556,8 +616,12 @@ if (!hasLock) {
         defaultPath: path.join(app.getPath('downloads'), path.basename(item.getFilename())),
       });
       item.once('done', (_e, state) => {
+        const filename = path.basename(item.getFilename());
         if (state === 'interrupted') {
-          dialog.showErrorBox('Could not save file', `Saving ${path.basename(item.getFilename())} was interrupted.`);
+          dialog.showErrorBox('Could not save file', `Saving ${filename} was interrupted.`);
+        }
+        if (!contents.isDestroyed() && isEditorPage(contents.getURL()) && !viewerTracker.isViewerWindow(contents.id)) {
+          contents.send('stageforge:save-download-done', { filename, state });
         }
       });
     });

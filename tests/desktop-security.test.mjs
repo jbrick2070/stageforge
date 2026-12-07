@@ -194,6 +194,8 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     'onAiBridgeRequest',
     'replyAiBridgeRequest',
     'outputClaim',
+    'setDocumentDirty',
+    'onSaveDownloadDone',
   ]);
   const fire = ipcHandlers.get('stageforge:rig-command');
   const fireStatus = ipcHandlers.get('stageforge:dmx-status');

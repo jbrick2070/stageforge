@@ -511,9 +511,15 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   });
   expect(Math.abs(afterInput.position[2] - beforeInput.position[2])).toBeLessThan(0.2);
 
-  // Releasing the mouse button immediately restores normal lighting hotkeys (bare S triggers Strobe bump).
+  // Releasing the mouse button immediately restores normal lighting hotkeys:
+  // under DL18, bare S does not fire strobe, while Shift+S triggers Strobe bump (and releases cleanly even if Shift lifts first).
+  await page.keyboard.down('KeyS');
+  await expect(page.locator('.bump-btn[aria-pressed="true"]')).toHaveCount(0);
+  await page.keyboard.up('KeyS');
+  await page.keyboard.down('Shift');
   await page.keyboard.down('KeyS');
   await expect(page.locator('.bump-btn[aria-pressed="true"]')).toHaveCount(1);
+  await page.keyboard.up('Shift');
   await page.keyboard.up('KeyS');
   await expect(page.locator('.bump-btn[aria-pressed="true"]')).toHaveCount(0);
 

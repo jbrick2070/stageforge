@@ -17,7 +17,14 @@ test('Cancel recording, undoable overwrite toast, Trim take, Shows picker Record
   // 2. Start recording a new take (no blocking window.confirm!) for >1.1s so a draft checkpoint writes,
   //    then Cancel recording -> restores Take #1 untouched and discards the draft from recovery!
   let dialogSeen = false;
-  page.on('dialog', () => { dialogSeen = true; });
+  page.on('dialog', (dialog) => {
+    if (dialog.type() === 'beforeunload') {
+      void dialog.accept();
+      return;
+    }
+    dialogSeen = true;
+    void dialog.dismiss();
+  });
   await page.getByRole('button', { name: 'Record new take', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Cancel recording', exact: true })).toBeVisible();
   await page.waitForTimeout(1200);

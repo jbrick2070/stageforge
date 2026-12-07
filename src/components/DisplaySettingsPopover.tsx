@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, Monitor, ShieldAlert } from 'lucide-react';
 import type { DetailedHumanDisplay } from '../engine/detailedHumans';
+import type { CrowdCastMode } from '../data/crowdPlacement';
 import type { AaMode, BloomMode, CrowdDanceMode, CrowdWaveRate, PhoneFrameRate, RenderSettings } from '../engine/renderSettings';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import type { UiDensity } from '../data/uiDensity';
@@ -63,6 +64,8 @@ export interface DisplaySettingsPopoverProps {
   onSetFullRateOptIn: (enabled: boolean) => void;
   uiDensity?: UiDensity;
   onChangeUiDensity?: (density: UiDensity) => void;
+  crowdCastMode?: CrowdCastMode;
+  onChangeCrowdCastMode?: (mode: CrowdCastMode) => void;
   concertOptics?: ConcertOpticsControlProps;
 }
 
@@ -86,6 +89,8 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
   onSetFullRateOptIn,
   uiDensity,
   onChangeUiDensity,
+  crowdCastMode,
+  onChangeCrowdCastMode,
   concertOptics,
 }) => {
   const [open, setOpen] = useState(false);
@@ -379,6 +384,22 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                 <option value="fast">Fast</option>
               </select>
             </label>
+
+            {crowdCastMode && onChangeCrowdCastMode && (
+              <label className="flex items-center justify-between gap-2 min-h-[36px]">
+                <span className="text-zinc-300 font-mono-tech">Crowd cast</span>
+                <select
+                  aria-label="Crowd cast mode"
+                  data-testid="render-crowd-cast-select"
+                  value={crowdCastMode}
+                  onChange={(e) => onChangeCrowdCastMode(e.target.value as CrowdCastMode)}
+                  className="rounded border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-zinc-100"
+                >
+                  <option value="mixed">Characters + Steamboat Willie</option>
+                  <option value="humans-only">Realistic humans only</option>
+                </select>
+              </label>
+            )}
 
             <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
               <input

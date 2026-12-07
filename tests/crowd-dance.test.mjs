@@ -76,6 +76,9 @@ test('demo energies blend across section boundaries and jump on the first drop d
 
 test('transport preserves pose at a seek and fades across pause, resume and a new source', () => {
   const transport = new CrowdDanceTransport();
+  transport.frame.pattern.mode = 'sync';
+  transport.frame.pattern.activePattern = 'sync';
+  transport.frame.pattern.organicWeight = 0;
   const pose = () => evaluateCrowdDance(people[2], transport.frame);
   transport.frame.strength = 1;
   const playingDrop = { beat: 0, bpm: 120, sectionEnergy: 0.94, revision: 1 };
@@ -225,7 +228,7 @@ test('dance updates normals and morphed positions and composes with crowd lighti
   }
   dance.update(frame);
   assert.equal(shader.uniforms.uCrowdDance.value.z, frame.energy);
-  assert.ok(shader.vertexShader.includes('crowdDancer.z > 0.0 && energy'));
+  assert.ok(shader.vertexShader.includes('crowdDancer.z > 0.0 && max(energy, effectiveJumpEnergy)'));
   assert.ok(shader.vertexShader.includes('max(0.0, transformed.y - dancePivot)'));
   dance.update({ ...frame, strength: 0 });
   assert.equal(shader.uniforms.uCrowdBlend.value.x, 0);
@@ -372,4 +375,86 @@ test('left-to-right offset wave and circular radial ripple produce ordered spati
   assert.equal(parseRenderSettings({ crowdDanceMode: 'ripple', crowdWaveRate: 'fast' }).crowdWaveRate, 'fast');
   assert.equal(parseRenderSettings({ crowdDanceMode: 'invalid', crowdWaveRate: 'warp' }).crowdDanceMode, 'auto');
   assert.equal(parseRenderSettings({ crowdDanceMode: 'invalid', crowdWaveRate: 'warp' }).crowdWaveRate, 'medium');
+});
+
+test('DL0b: organic mode staggers jump timing across FFT bands (low/mid/high) and human pockets instead of jumping in unison', () => {
+  const dropOrganic = (barBeat, bands = { low: 0.85, mid: 0.85, high: 0.85 }) => ({
+    barBeat,
+    beatsPerMs: 122 / 60000,
+    energy: 0.88,
+    idleCycle: 0,
+    strength: 1,
+    musicMix: 1,
+    pattern: {
+      mode: 'organic',
+      activePattern: 'organic',
+      waveRate: 'medium',
+      organicWeight: 1,
+      waveLrWeight: 0,
+      rippleWeight: 0,
+      spatialFreq: CROWD_WAVE_RATE_FREQ.medium,
+      ...bands,
+      stageFrontZ: 5,
+    },
+  });
+
+  const sampleApex = (dancer, bands) => {
+    let bestBeat = 0;
+    let bestHop = -1;
+    for (let step = 0; step < 64; step++) {
+      const b = step / 16;
+      const h = evaluateCrowdDance(dancer, dropOrganic(b, bands)).hop;
+      if (h > bestHop) { bestHop = h; bestBeat = b; }
+    }
+    return { bestBeat, bestHop };
+  };
+
+  const lowDancer = { style: 2, offsetMs: -15, drive: 1, variation: 0.2, band: 0, rhythm: 0, swaySign: 1, x: -3, z: 10 };
+  const midDancer = { style: 2, offsetMs: 10, drive: 1, variation: 0.2, band: 1, rhythm: 0, swaySign: -1, x: 2, z: 11 };
+  const highDancer = { style: 2, offsetMs: 20, drive: 1, variation: 0.2, band: 2, rhythm: 1, swaySign: 1, x: 4, z: 12 };
+
+  const lowApex = sampleApex(lowDancer);
+  const midApex = sampleApex(midDancer);
+  const highApex = sampleApex(highDancer);
+  assert.ok(lowApex.bestHop > 0.15 && midApex.bestHop > 0.15 && highApex.bestHop > 0.15);
+  // Low, Mid, and High bands must NOT all peak on the same beat!
+  assert.ok(Math.abs(lowApex.bestBeat - midApex.bestBeat) > 0.4, `low (${lowApex.bestBeat}) and mid (${midApex.bestBeat}) must jump at distinct times`);
+  assert.ok(Math.abs(midApex.bestBeat - highApex.bestBeat) > 0.25, `mid (${midApex.bestBeat}) and high (${highApex.bestBeat}) must jump at distinct times`);
+
+  // FFT-band jump triggering: when bass surges during a mid-energy groove, low-band dancers jump higher than high-band dancers.
+  const grooveBassSurge = { low: 0.95, mid: 0.15, high: 0.15 };
+  const grooveHighSurge = { low: 0.15, mid: 0.15, high: 0.95 };
+  const lowUnderBass = sampleApex(lowDancer, grooveBassSurge).bestHop;
+  const highUnderBass = sampleApex(highDancer, grooveBassSurge).bestHop;
+  const highUnderHigh = sampleApex(highDancer, grooveHighSurge).bestHop;
+  assert.ok(lowUnderBass > highUnderBass * 1.4, 'bass FFT surge must pop low-band jumpers significantly higher');
+  assert.ok(highUnderHigh > highUnderBass * 1.4, 'high FFT surge must lift high-band jumpers');
+
+  // QA M4 parity: low overall energy (0.16 == bounceStart) with a band spike (1.0) must jump on BOTH CPU and GPU!
+  const lowEnergySpike = {
+    ...dropOrganic(0, { low: 1.0, mid: 0.1, high: 0.1 }),
+    energy: DANCE.bounceStart,
+  };
+  const spikeDancer = { style: 2, offsetMs: 0, drive: 1, variation: 0, band: 0, rhythm: 0, swaySign: 1, x: 0, z: 0 };
+  let maxLowEnergyHop = 0;
+  for (let step = 0; step < 64; step++) {
+    const h = evaluateCrowdDance(spikeDancer, { ...lowEnergySpike, barBeat: step / 16 }).hop;
+    if (h > maxLowEnergyHop) maxLowEnergyHop = h;
+  }
+  assert.ok(maxLowEnergyHop > 0.05, `CPU must jump on low energy (${DANCE.bounceStart}) + band spike 1.0, got ${maxLowEnergyHop}`);
+  // Verify GPU shader uses max(energy, effectiveJumpEnergy) > bounceStart so CPU and GPU agree at low overall energy.
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true });
+  const uniforms = new CrowdDanceUniforms();
+  uniforms.bind(mat);
+  const compiled = {
+    uniforms: {},
+    vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+  };
+  mat.onBeforeCompile(compiled, {});
+  assert.ok(
+    compiled.vertexShader.includes('max(energy, effectiveJumpEnergy) >'),
+    'GPU crowdDanceShader must gate on max(energy, effectiveJumpEnergy) > bounceStart to match CPU',
+  );
+  mat.dispose();
 });

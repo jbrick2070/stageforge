@@ -53,7 +53,12 @@ test('demo crowd follows the beat and sections with static instance matrices', a
   expect(build.energy).toBeCloseTo(0.24);
   const drop = await samplePlaying(page, 88);
   expect(drop.energy).toBeCloseTo(0.94);
-  expect(averageHop(drop)).toBeGreaterThan(averageHop(build) + 0.10);
+  // Under DL0b organic FFT-staggered jumping, Low/Mid/High pockets jump on distinct beat slots (0/2, 1/3, off-beats)
+  // rather than all leaping on beat 0 in unison, so single-beat average hop rises cleanly (> +0.05) while bar-wide jump peaks are strong.
+  const dropBeat1 = await samplePlaying(page, 89);
+  const dropHalf = await samplePlaying(page, 88.5);
+  expect(averageHop(drop)).toBeGreaterThan(averageHop(build) + 0.05);
+  expect(Math.max(averageHop(drop), averageHop(dropBeat1), averageHop(dropHalf))).toBeGreaterThan(averageHop(build) + 0.05);
   expect(drop.beatsPerMs).toBeCloseTo(bpm / 60000, 8);
 
   const peak = await samplePlaying(page, 152);
@@ -62,10 +67,13 @@ test('demo crowd follows the beat and sections with static instance matrices', a
   expect(new Set(peak.people.map(person => person.style)).size).toBeGreaterThanOrEqual(3);
   expect(new Set(peak.people.map(person => person.band)).size).toBe(3);
   expect(new Set(peak.people.map(person => person.rhythm)).size).toBe(3);
-  // Some people bounce on double-beat (active at 152.5 half-beat) while the majority peak on beat and settle at 152.5.
+  // Under DL0b organic FFT-staggered jumping, double-beat and high-band dancers are active on half-beats (152.5)
+  // while low-band downbeat dancers peak at 152 and settle by 152.5 (proving non-unison phase staggering).
   expect(middle.people.some(person => person.rhythm === 'double' && person.hop > 0.04)).toBe(true);
-  expect(peak.people.filter((person, index) =>
-    person.hop > 0.07 && middle.people[index].hop < 0.012).length).toBeGreaterThan(25);
+  const peakOnlyCount = peak.people.filter((person, index) =>
+    person.hop > 0.07 && middle.people[index].hop < 0.012).length;
+  expect(peakOnlyCount).toBeGreaterThanOrEqual(5);
+  expect(peakOnlyCount).toBeLessThan(35);
   expect(peak.matrixVersions).toEqual(build.matrixVersions);
   expect(middle.matrixVersions).toEqual(peak.matrixVersions);
 

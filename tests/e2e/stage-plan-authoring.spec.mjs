@@ -46,6 +46,7 @@ test('Cancel leaves the live rig, screens and hangs untouched', async ({ page })
   await dragBy(page, designer.locator('[data-item="wall"][data-id="side-led"] > polygon:not(.sd-hit)'), 120, 40);
   await dragBy(page, designer.locator('[data-item="hang"][data-id="1"] > polygon'), -80, 0);
   await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await designer.getByTestId('stage-designer-discard-confirm').getByRole('button', { name: 'Discard', exact: true }).click();
   await expect(designer).toBeHidden();
   expect(await page.evaluate(() => window.stageforgeProbe.hangs())).toEqual(before);
   expect(await page.evaluate(() => window.stageforgeProbe.screens().map(s => s.id))).toEqual(screensBefore);
@@ -236,6 +237,8 @@ test('authored crowd drafts cancel, apply, save offline, and stay isolated throu
   await designer.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(designer.getByTestId('crowd-editor')).toContainText('0 exclusions');
   await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await designer.getByTestId('stage-designer-discard-confirm').getByRole('button', { name: 'Discard', exact: true }).click();
+  await expect(designer).toBeHidden();
   expect(await page.evaluate(() => window.stageforgeProbe.crowd().authored)).toBe(false);
 
   designer = await openDesigner(page);

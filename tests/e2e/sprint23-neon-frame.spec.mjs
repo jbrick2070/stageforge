@@ -98,6 +98,8 @@ async function openNeonArena(page) {
       led: { enabled: true, brightness: 0.62, visualMode: 'custom', customMediaUrl: null, customMediaType: null, speed: 0 },
       laser: { enabled: false, intensity: 0, strobe: 0 },
     });
+    // Settle moving-head pan/tilt damping deterministically on high-FPS hardware GPUs as well as SwiftShader.
+    for (let i = 0; i < 8; i++) p.stepAndReadLuminance(120);
   });
   await waitFrames(page, 8);
 }

@@ -1208,6 +1208,7 @@ export interface CrowdBaseTransform {
   phone?: boolean;
   embeddedPhone?: true;
   concertTemplate?: true;
+  packedNonPhone?: true;
   detailedVariant?: string;
   modelId?: CrowdModelId;
   pose?: CrowdPose;
@@ -1670,6 +1671,7 @@ export function buildVenueArchitecture(
   crowdPresentation: CrowdPresentation = 'library',
   concertTemplateHooks?: ConcertCrowdTemplateHooks | null,
   concertPhoneGlowUniform?: { value: number },
+  omitConcertFootprints = false,
 ): {
   group: THREE.Group;
   crowdMesh: THREE.InstancedMesh | null;
@@ -1996,44 +1998,46 @@ export function buildVenueArchitecture(
       throw new Error(`Authored crowd exceeds Arena XR headroom: ${JSON.stringify(resourceAdmission.arenaDelta)}.`);
     }
     const colors = [0x5c6579, 0x5e5156, 0x87939e, 0x858079, 0x666e62, 0x755d64, 0x688491];
-    const footprint = new THREE.CircleGeometry(1, 10);
-    if ((footprint.getIndex()?.count ?? 0) / 3 !== CROWD_FOOTPRINT_TRIANGLES) {
-      throw new Error('crowd footprint geometry no longer matches resource admission.');
-    }
-    footprint.rotateX(-Math.PI / 2).scale(footprintRadiusM, 1, 0.32).translate(0, 0.012, 0);
-    const opacity = new Float32Array(footprint.attributes.position.count * 4);
-    opacity[3] = 0.68;
-    footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
-    const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
-    const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
-    const footprintDummy = new THREE.Object3D();
-    for (const [index, person] of [...authoredPlacements].sort((a, b) => a.id.localeCompare(b.id)).entries()) {
-      const transform: CrowdBaseTransform = {
-        x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
-        placementId: person.id, modelId: person.modelId, pose: person.pose,
-        pivot: crowdModel(person.modelId).poses[person.pose].pivot,
-        generatorVersion: authoredGeneratorVersion,
-      };
-      setCrowdObjectMatrix(footprintDummy, transform);
-      if (supportedPeople.has(person)) {
-        // The existing patch sits beneath both shoes in the theatre chair frame.
-        footprintDummy.position.set(person.x, person.y, person.z - 0.149);
-        footprintDummy.rotation.set(0, Math.PI, 0);
-        footprintDummy.scale.set(0.110 / footprintRadiusM, 1, 0.053 / 0.32);
-        footprintDummy.updateMatrix();
-      } else if (authoredGeneratorVersion === 2) {
-        // Keep this static patch centred on its seat or floor anchor even when the
-        // figure has a nonzero pivot or the patch is wider than the figure.
-        const clearanceM = crowdModel(person.modelId).poses[person.pose].clearanceRadiusM;
-        const scaleXZ = Math.min(footprintDummy.scale.x, clearanceM / footprintRadiusM);
-        footprintDummy.position.set(person.x, person.y, person.z);
-        footprintDummy.scale.set(scaleXZ, footprintDummy.scale.y, scaleXZ);
-        footprintDummy.updateMatrix();
+    if (!omitConcertFootprints) {
+      const footprint = new THREE.CircleGeometry(1, 10);
+      if ((footprint.getIndex()?.count ?? 0) / 3 !== CROWD_FOOTPRINT_TRIANGLES) {
+        throw new Error('crowd footprint geometry no longer matches resource admission.');
       }
-      footprints.setMatrixAt(index, footprintDummy.matrix);
+      footprint.rotateX(-Math.PI / 2).scale(footprintRadiusM, 1, 0.32).translate(0, 0.012, 0);
+      const opacity = new Float32Array(footprint.attributes.position.count * 4);
+      opacity[3] = 0.68;
+      footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
+      const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+      const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
+      const footprintDummy = new THREE.Object3D();
+      for (const [index, person] of [...authoredPlacements].sort((a, b) => a.id.localeCompare(b.id)).entries()) {
+        const transform: CrowdBaseTransform = {
+          x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
+          placementId: person.id, modelId: person.modelId, pose: person.pose,
+          pivot: crowdModel(person.modelId).poses[person.pose].pivot,
+          generatorVersion: authoredGeneratorVersion,
+        };
+        setCrowdObjectMatrix(footprintDummy, transform);
+        if (supportedPeople.has(person)) {
+          // The existing patch sits beneath both shoes in the theatre chair frame.
+          footprintDummy.position.set(person.x, person.y, person.z - 0.149);
+          footprintDummy.rotation.set(0, Math.PI, 0);
+          footprintDummy.scale.set(0.110 / footprintRadiusM, 1, 0.053 / 0.32);
+          footprintDummy.updateMatrix();
+        } else if (authoredGeneratorVersion === 2) {
+          // Keep this static patch centred on its seat or floor anchor even when the
+          // figure has a nonzero pivot or the patch is wider than the figure.
+          const clearanceM = crowdModel(person.modelId).poses[person.pose].clearanceRadiusM;
+          const scaleXZ = Math.min(footprintDummy.scale.x, clearanceM / footprintRadiusM);
+          footprintDummy.position.set(person.x, person.y, person.z);
+          footprintDummy.scale.set(scaleXZ, footprintDummy.scale.y, scaleXZ);
+          footprintDummy.updateMatrix();
+        }
+        footprints.setMatrixAt(index, footprintDummy.matrix);
+      }
+      footprints.instanceMatrix.needsUpdate = true;
+      group.add(footprints);
     }
-    footprints.instanceMatrix.needsUpdate = true;
-    group.add(footprints);
 
     const figurePlans = planCrowdFigureBatches(authoredPlacements, crowdTier, effectivePresentation);
     for (const [batchIndex, plan] of figurePlans.entries()) {
@@ -2093,6 +2097,7 @@ export function buildVenueArchitecture(
           placementId: person.id, modelId: person.modelId, pose: person.pose, phone: person.phone,
           ...(isConcertBatch ? { concertTemplate: true as const } : {}),
           ...(hasEmbeddedPhone ? { embeddedPhone: true as const } : {}),
+          ...(packed && !isConcertBatch ? { packedNonPhone: true as const } : {}),
           ...(person.detailedVariant ? { detailedVariant: person.detailedVariant } : {}),
           pivot: pose.pivot,
           generatorVersion: authoredGeneratorVersion,

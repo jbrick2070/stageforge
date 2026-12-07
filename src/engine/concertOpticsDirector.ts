@@ -68,6 +68,7 @@ export interface OpticsCrowdAnchor {
   readonly scale?: number;
   readonly concertTemplate?: true;
   readonly embeddedPhone?: true;
+  readonly packedNonPhone?: true;
 }
 
 export interface ConcertOpticsHost {
@@ -1433,6 +1434,7 @@ export class ConcertOpticsDirector {
     let hasConcertTemplate = false;
     let embeddedCount = 0;
     const legacyAnchors: OpticsCrowdAnchor[] = [];
+    const nonPackedLegacyAnchors: OpticsCrowdAnchor[] = [];
     for (let i = 0; i < transforms.length; i++) {
       const t = transforms[i];
       if (t.concertTemplate) {
@@ -1440,12 +1442,15 @@ export class ConcertOpticsDirector {
         if (t.embeddedPhone) embeddedCount++;
       } else {
         legacyAnchors.push(t);
+        if (!t.packedNonPhone) nonPackedLegacyAnchors.push(t);
       }
     }
     this.embeddedPhoneCount = embeddedCount;
 
-    if (hasConcertTemplate && legacyAnchors.length === 0) {
-      // Pure concert template: disable legacy accessory batch FIRST, then enable embedded screens.
+    const activeLegacyAnchors = hasConcertTemplate ? nonPackedLegacyAnchors : legacyAnchors;
+    if (hasConcertTemplate && activeLegacyAnchors.length === 0) {
+      // Concert template owns all phone emitters (packed character figures like Steamboat Willie do not hold smartphones):
+      // disable legacy accessory batch FIRST (0 accessory draws), then enable embedded screens.
       this.balladPhones?.setEnabled(false);
       this.phoneOwnerMode = 'embedded';
       return;
@@ -1456,7 +1461,7 @@ export class ConcertOpticsDirector {
       this.concertPhoneGlowUniform.value = 0;
       this.phoneOwnerMode = 'legacy';
     } else {
-      // Mixed authored hybrid: concert template owns its occupants; legacy batch receives ONLY non-concert anchors.
+      // Mixed authored hybrid: concert template owns its occupants; legacy batch receives ONLY eligible non-concert anchors.
       this.phoneOwnerMode = 'hybrid';
     }
 
@@ -1469,7 +1474,7 @@ export class ConcertOpticsDirector {
       this.balladPhones = new this.crowdArchetypesModule.BalladPhoneSystem(this.host.scene);
     }
     this.balladPhones.setEnabled(true);
-    this.balladPhones.rebuildFromCrowd(legacyAnchors);
+    this.balladPhones.rebuildFromCrowd(activeLegacyAnchors);
   }
 
   public async setBalladPhonesEnabled(enabled: boolean): Promise<void> {

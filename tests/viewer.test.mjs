@@ -78,18 +78,19 @@ test('resolveGlobalHotkey enforces the viewer allow-list and preserves all edito
     ['KeyH', { type: 'cinema' }, { type: 'cinema' }],
     // Space: blackout in editor, play/pause in viewer (never blackout in viewer)
     ['Space', { type: 'blackout' }, { type: 'playPause' }],
-    // Cue navigation: viewer allow-list only
-    ['ArrowRight', null, { type: 'go' }],
-    ['PageDown', null, { type: 'go' }],
-    ['ArrowLeft', null, { type: 'back' }],
-    ['PageUp', null, { type: 'back' }],
-    // Mutating hotkeys: allowed in editor, strictly blocked (null) in viewer
+    // Cue navigation (DL18): Enter/ArrowRight/PageDown = GO, ArrowLeft/PageUp = Back in both modes
+    ['Enter', { type: 'go' }, { type: 'go' }],
+    ['ArrowRight', { type: 'go' }, { type: 'go' }],
+    ['PageDown', { type: 'go' }, { type: 'go' }],
+    ['ArrowLeft', { type: 'back' }, { type: 'back' }],
+    ['PageUp', { type: 'back' }, { type: 'back' }],
+    // Mutating hotkeys: allowed in editor (with S/D Shift-gated), strictly blocked (null) in viewer
     ['KeyB', { type: 'bump', key: 'blinder' }, null],
-    ['KeyS', { type: 'bump', key: 'strobe' }, null],
+    ['KeyS', null, null],
     ['KeyC', { type: 'bump', key: 'co2' }, null],
     ['KeyF', { type: 'bump', key: 'smoke' }, null],
     ['KeyL', { type: 'bump', key: 'laser' }, null],
-    ['KeyD', { type: 'bump', key: 'motorDrop' }, null],
+    ['KeyD', null, null],
     ['KeyT', { type: 'tapTempo' }, null],
     ['KeyM', { type: 'measure' }, null],
     // Unmapped & prototype-property keys: null in both modes
@@ -97,7 +98,6 @@ test('resolveGlobalHotkey enforces the viewer allow-list and preserves all edito
     ['KeyZ', null, null],
     ['Delete', null, null],
     ['Backspace', null, null],
-    ['Enter', null, null],
     ['Escape', null, null],
     ['__proto__', null, null],
     ['constructor', null, null],
@@ -116,6 +116,12 @@ test('resolveGlobalHotkey enforces the viewer allow-list and preserves all edito
       `viewer hotkey mismatch for ${code}`,
     );
   }
+
+  // DL18: Shift+S (strobe) and Shift+D (motorDrop) work in editor and stay blocked in viewer
+  assert.deepEqual(resolveGlobalHotkey('KeyS', EDITOR_CAPABILITIES, { shiftKey: true }), { type: 'bump', key: 'strobe' });
+  assert.deepEqual(resolveGlobalHotkey('KeyD', EDITOR_CAPABILITIES, { shiftKey: true }), { type: 'bump', key: 'motorDrop' });
+  assert.equal(resolveGlobalHotkey('KeyS', VIEWER_CAPABILITIES, { shiftKey: true }), null);
+  assert.equal(resolveGlobalHotkey('KeyD', VIEWER_CAPABILITIES, { shiftKey: true }), null);
 });
 
 test('parseViewerJson loads v1-v7 shows and rig-only JSON purely and rejects corrupt or oversized input', async () => {

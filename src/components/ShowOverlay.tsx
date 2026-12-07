@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Gamepad2, Glasses } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Focus, Gamepad2, Glasses, Keyboard, X } from 'lucide-react';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
 import type { ControllerConnection, ControllerFamily } from '../input/useShowGamepad';
 import type { AudioMetrics } from '../types/show';
@@ -15,12 +15,19 @@ export interface ConcertNavProps {
   onLeaveConcert: () => void;
 }
 
+export interface StudioNavHintProps {
+  onFitStage: () => void;
+  onOpenShortcuts: () => void;
+  onDismiss: () => void;
+}
+
 interface Props {
   audioStore: LiveStore<AudioMetrics>;
   controller: ControllerConnection;
   cinema: boolean;
   showControllerGuide?: boolean;
   concertNav?: ConcertNavProps;
+  navHint?: StudioNavHintProps;
 }
 
 // Labels follow standard Gamepad API positions 0–10.
@@ -47,7 +54,7 @@ function isAppleMobile() {
     (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 }
 
-export function ShowOverlay({ audioStore, controller, cinema, showControllerGuide = true, concertNav }: Props) {
+export function ShowOverlay({ audioStore, controller, cinema, showControllerGuide = true, concertNav, navHint }: Props) {
   const [preferredFamily, setPreferredFamily] = useState(savedFamily);
   const [actsOpen, setActsOpen] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -136,6 +143,47 @@ export function ShowOverlay({ audioStore, controller, cinema, showControllerGuid
   const showConcertDock = Boolean(concertNav && activeAct && !cinema);
 
   return <div className="stage-show-hud">
+    {!cinema && navHint && (
+      <div
+        className="studio-nav-hint"
+        role="region"
+        aria-label="3D navigation shortcuts"
+        data-testid="studio-nav-hint"
+      >
+        <span className="studio-nav-hint-text">
+          Drag orbit · Right-drag pan · Hold+WASD fly
+        </span>
+        <button
+          type="button"
+          className="studio-nav-hint-btn"
+          data-testid="studio-fit-stage-btn"
+          title="Fit stage or frame selection (Shift+F)"
+          onClick={navHint.onFitStage}
+        >
+          <Focus size={12} aria-hidden="true" />
+          <span>Fit stage</span>
+        </button>
+        <button
+          type="button"
+          className="studio-nav-hint-btn"
+          data-testid="studio-shortcuts-btn"
+          title="Keyboard & 3D navigation shortcuts (?)"
+          onClick={navHint.onOpenShortcuts}
+        >
+          <Keyboard size={12} aria-hidden="true" />
+          <span>? Keys</span>
+        </button>
+        <button
+          type="button"
+          className="studio-nav-hint-close"
+          aria-label="Dismiss navigation hint"
+          title="Dismiss hint"
+          onClick={navHint.onDismiss}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      </div>
+    )}
     {showConcertDock && concertNav && activeAct && (
       <div
         ref={concertDockRef}

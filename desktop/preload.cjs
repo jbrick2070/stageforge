@@ -15,6 +15,8 @@ const artNetInputBatchListeners = new Set();
 const psnInputStatusListeners = new Set();
 const psnInputBatchListeners = new Set();
 const mvrXchangeListeners = new Set();
+const saveDownloadDoneListeners = new Set();
+const DOWNLOAD_STATES = new Set(['completed', 'cancelled', 'interrupted']);
 let pending;
 let latestDmxStatus;
 let latestShowControlStatus;
@@ -110,6 +112,15 @@ function isMvrXchangeEvent(event) {
   return exact(event, [...transfer, 'bytes', 'digestSha256']) && mvrBytes(event.bytes) &&
     typeof event.digestSha256 === 'string' && /^[0-9a-f]{64}$/.test(event.digestSha256);
 }
+
+ipcRenderer.on('stageforge:save-download-done', (_event, payload) => {
+  if (
+    !payload || typeof payload !== 'object' || Array.isArray(payload) ||
+    typeof payload.filename !== 'string' || !DOWNLOAD_STATES.has(payload.state)
+  ) return;
+  const result = { filename: payload.filename, state: payload.state };
+  saveDownloadDoneListeners.forEach(listener => deliver(listener, [result]));
+});
 
 ipcRenderer.on('stageforge:rig-command', (_event, command, rawSource) => {
   // Hand the renderer a Uint8Array: contextBridge copies typed arrays reliably.
@@ -343,5 +354,14 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
       return Promise.reject(new TypeError('Expected a valid output claim command'));
     }
     return ipcRenderer.invoke('stageforge:output-claim', command);
+  },
+  setDocumentDirty(dirty) {
+    if (typeof dirty !== 'boolean') throw new TypeError('Expected a boolean dirty flag');
+    ipcRenderer.send('stageforge:document-dirty', dirty);
+  },
+  onSaveDownloadDone(listener) {
+    if (typeof listener !== 'function') throw new TypeError('Expected a save download listener');
+    saveDownloadDoneListeners.add(listener);
+    return () => saveDownloadDoneListeners.delete(listener);
   },
 });

@@ -21,13 +21,15 @@ import {
   nextCrowdDanceMode,
   type CrowdDanceMode,
 } from '../data/crowdDance';
+import { loadCrowdCastMode } from '../data/crowdPlacement';
 import { getDemoPosition } from '../data/demoShow';
 import { fetchDemoTrackAudio, probeDemoTrack } from '../data/demoTrack';
 import { stageForgePwaStatus } from '../pwa/register';
 import { useLive } from '../state/liveTelemetry';
 import type { NativeStage } from '../data/showFile';
 import type { AudioMetrics, RigConfig, ShowState } from '../types/show';
-import type { CinemaLookInput } from './cinemaLookInput';
+import { computeVenueBounds } from '../data/venueBounds';
+import type { CinemaLookInput, CinemaWalkOffset } from './cinemaLookInput';
 import type { SbsStereoMode } from './sbsStereoView';
 import type { SpatialPaGraph } from './spatialPaGraph';
 import { loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
@@ -231,6 +233,7 @@ export function XrShowApp() {
     let yaw = 0;
     let lookYaw = 0;
     let lookPitch = 0;
+    let walkOffset: CinemaWalkOffset = { x: 0, y: 0, z: 0 };
     let spatialAudioEnabled = false;
     let crowdBedEnabled = false;
     let sbsMode: SbsStereoMode = 'off';
@@ -391,6 +394,25 @@ export function XrShowApp() {
       cinemaLook = null;
       lookYaw = 0;
       lookPitch = 0;
+      walkOffset = { x: 0, y: 0, z: 0 };
+    }
+
+    function clampCinemaWalkOffset(next: CinemaWalkOffset): CinemaWalkOffset {
+      if (!currentViewpoint) return { x: 0, y: 0, z: 0 };
+      const base = viewpointHeadPose(currentViewpoint, eyeMode, yaw + lookYaw).position;
+      const bounds = computeVenueBounds(activeRig);
+      const maxX = Math.max(12, bounds.halfWidth - 1.0);
+      const minZ = -Math.max(12, activeRig.stageDepth * 0.5 + 8);
+      const maxZ = Math.max(24, bounds.rearZ - 1.0);
+      const maxY = bounds.ceilingY !== null ? Math.max(8, bounds.ceilingY - 1.2) : 28;
+      const worldX = Math.max(-maxX, Math.min(maxX, base.x + next.x));
+      const worldY = Math.max(0.65, Math.min(maxY, base.y + next.y));
+      const worldZ = Math.max(minZ, Math.min(maxZ, base.z + next.z));
+      return {
+        x: worldX - base.x,
+        y: worldY - base.y,
+        z: worldZ - base.z,
+      };
     }
 
     function mountCinemaLook() {
@@ -403,11 +425,18 @@ export function XrShowApp() {
           isActive: () => mode === 'cinema' && phase !== 'exiting' && !intermission,
           isXrActive: () => mode === 'xr' || Boolean(engine?.isWebXrSessionActive()),
           basePitchRad: () => currentViewpoint?.pitchRad ?? 0,
+          getYawRad: () => (currentViewpoint?.yawRad ?? 0) + yaw + lookYaw,
+          clampOffset: clampCinemaWalkOffset,
           onLookChange: (nextLookYaw, nextLookPitch) => {
             lookYaw = nextLookYaw;
             lookPitch = nextLookPitch;
             setCinemaPose();
           },
+          onMoveChange: (nextMove) => {
+            walkOffset = nextMove;
+            setCinemaPose();
+          },
+          onResetView: () => activate.current('reset'),
         });
       }).catch(() => {
         // Keep Cinema usable even if optional look input fails to load.
@@ -452,6 +481,7 @@ export function XrShowApp() {
       yaw = 0;
       lookYaw = 0;
       lookPitch = 0;
+      walkOffset = { x: 0, y: 0, z: 0 };
       cinemaLook?.reset(false);
       if (mode !== 'xr') setCinemaPose();
       return currentViewpoint;
@@ -760,7 +790,21 @@ export function XrShowApp() {
         const pitch = lookPitch === 0
           ? currentViewpoint.pitchRad
           : clampCinemaPitch(currentViewpoint.pitchRad + lookPitch);
-        engine?.setXrShowCinemaView(viewpointHeadPose(currentViewpoint, eyeMode, yaw + lookYaw), pitch);
+        const base = viewpointHeadPose(currentViewpoint, eyeMode, yaw + lookYaw);
+        const offset = (walkOffset.x !== 0 || walkOffset.y !== 0 || walkOffset.z !== 0)
+          ? clampCinemaWalkOffset(walkOffset)
+          : walkOffset;
+        const pose = offset.x === 0 && offset.y === 0 && offset.z === 0
+          ? base
+          : {
+              position: {
+                x: base.position.x + offset.x,
+                y: base.position.y + offset.y,
+                z: base.position.z + offset.z,
+              },
+              orientation: base.orientation,
+            };
+        engine?.setXrShowCinemaView(pose, pitch);
       }
     }
 
@@ -1239,6 +1283,7 @@ export function XrShowApp() {
         yaw = 0;
         lookYaw = 0;
         lookPitch = 0;
+        walkOffset = { x: 0, y: 0, z: 0 };
         cinemaLook?.reset(false);
         setCinemaPose();
       }, next.label);
@@ -1277,7 +1322,12 @@ export function XrShowApp() {
             yaw = id === 'reset' ? 0 : snapYaw(yaw, id === 'snap:right' ? 1 : -1);
             lookYaw = 0;
             lookPitch = 0;
-            cinemaLook?.reset(false);
+            if (id === 'reset') {
+              walkOffset = { x: 0, y: 0, z: 0 };
+              cinemaLook?.reset(false);
+            } else {
+              cinemaLook?.setOffsets(0, 0, false);
+            }
             setCinemaPose();
           });
           break;
@@ -1410,10 +1460,13 @@ export function XrShowApp() {
       const now = performance.now();
       const dtSec = Math.min(0.1, Math.max(0, (now - lastGamepadPollMs) / 1000));
       lastGamepadPollMs = now;
-      if (mode === 'cinema' && navigator.getGamepads) {
-        const pads = navigator.getGamepads();
-        pollXrShowGamepads(gamepads, pads, activate.current);
-        cinemaLook?.pollGamepads(pads, dtSec);
+      if (mode === 'cinema') {
+        cinemaLook?.stepWalk(dtSec);
+        if (navigator.getGamepads) {
+          const pads = navigator.getGamepads();
+          pollXrShowGamepads(gamepads, pads, activate.current);
+          cinemaLook?.pollGamepads(pads, dtSec);
+        }
       }
       animationFrame = requestAnimationFrame(pollHostInput);
     }
@@ -1635,6 +1688,7 @@ export function XrShowApp() {
             prefersReducedMotion,
             onFrameRendered: () => { markRendered(); onFrame(); },
           });
+        engine.setCrowdCastMode(loadCrowdCastMode());
         if (walk.cachedModels.size > 0) {
           engine.setUserModelBytesResolver(digest => walk.cachedModels.get(digest));
         }
@@ -1780,7 +1834,7 @@ export function XrShowApp() {
           sbsMode,
           sbsStats: engine?.getSbsStereoStats() ?? null,
           controlLoopSeq: engine?.getControlLoopSeq() ?? 0,
-          cinemaLook: { yawRad: lookYaw, pitchOffsetRad: lookPitch, loaded: cinemaLook !== null },
+          cinemaLook: { yawRad: lookYaw, pitchOffsetRad: lookPitch, walkOffset: { ...walkOffset }, loaded: cinemaLook !== null },
           userModels: engine?.userModelDiagnostics() ?? null,
           userModelStatus: engine?.userModelLoadStatus() ?? null,
           xrAdmission: xrAdmissionDecision,
@@ -2115,6 +2169,7 @@ export function XrShowApp() {
                     </button>
                   )}
                 </div>
+                <p className="xr-nav-hint">Drag look · WASD / Scroll / Pinch walk · Right-drag pan · Q/E height · R reset · H hide HUD</p>
               </section>
             )}
           </div>

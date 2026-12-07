@@ -44,12 +44,26 @@ test('B3 hardware WebGL: single-batch 224-tri concert crowd + composed shaders, 
   }));
   expect(libStats.crowd.count).toBeGreaterThan(400);
 
-  // 2. Enable balladPhones and switch to concert crowd presentation (224-tri single batch, 0 textures).
+  // 2. Enable balladPhones and switch to concert crowd presentation:
+  //    First verify default 'mixed' cast (with Steamboat Willie + original characters) keeps embedded phones with 0 legacy phones,
+  //    then switch Crowd cast to 'humans-only' to verify pure 224-tri single-batch admission (0 textures, 2 sceneDraws).
   await page.evaluate(async () => {
     await window.stageforgeProbe.setBalladPhonesEnabled(true);
     await window.stageforgeProbe.setCrowdPresentation('concert');
     window.stageforgeProbe.setConcertArmLiftOverride(0.85);
   });
+  await waitFrames(page, 8);
+  const mixedConcertStats = await page.evaluate(() => ({
+    optics: window.stageforgeProbe.graphicsProbe(),
+    crowd: window.stageforgeProbe.crowd(),
+  }));
+  expect(mixedConcertStats.optics.balladPhones.owner).toBe('embedded');
+  expect(mixedConcertStats.optics.balladPhones.activeCount).toBe(0);
+  expect(mixedConcertStats.crowd.batches.length).toBe(2);
+
+  await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('render-crowd-cast-select').selectOption('humans-only');
+  await page.keyboard.press('Escape');
   await waitFrames(page, 10);
 
   const concertStats = await page.evaluate(() => ({

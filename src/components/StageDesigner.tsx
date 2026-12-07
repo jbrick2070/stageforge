@@ -541,6 +541,21 @@ export function StageDesigner({
   const placementFilm = crowdModel(crowdCharacter).filmReference;
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const unappliedChangeCount = history.past.length;
+  const requestClose = () => {
+    if (unappliedChangeCount > 0) {
+      setConfirmDiscardOpen(true);
+    } else {
+      onClose();
+    }
+  };
+  useEffect(() => {
+    if (confirmDiscardOpen) {
+      keepEditingRef.current?.focus();
+    }
+  }, [confirmDiscardOpen]);
   const [selection, setSelected] = useState<Selection | undefined>(() => designerSelection(initialLinkedTarget, rig, linkedSourceStage ?? stage));
   const [selectionFilter, setSelectionFilter] = useState<SelectionFilterCategory>('all');
   const [displayUnit, setDisplayUnit] = useState<'m' | 'ft'>('m');
@@ -1238,11 +1253,16 @@ export function StageDesigner({
     const editing = /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName);
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (confirmDiscardOpen) {
+        setConfirmDiscardOpen(false);
+        return;
+      }
       if (drag || tool !== 'select') {
         choose('select');
-      } else onClose();
+      } else requestClose();
       return;
     }
+    if (confirmDiscardOpen) return;
     if (editing) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -1491,8 +1511,13 @@ export function StageDesigner({
       onKeyDown={handleKey}
       onCancel={(e) => {
         e.preventDefault();
-        if (tool !== 'select' || drag) choose('select');
-        else onClose();
+        if (confirmDiscardOpen) {
+          setConfirmDiscardOpen(false);
+        } else if (tool !== 'select' || drag) {
+          choose('select');
+        } else {
+          requestClose();
+        }
       }}
     >
       <div className="sd-shell">
@@ -1528,7 +1553,7 @@ export function StageDesigner({
               <Redo2 />
             </button>
           </div>
-          <button className="sd-close" title="Close designer" aria-label="Close designer" onClick={onClose}>
+          <button className="sd-close" title="Close designer" aria-label="Close designer" onClick={requestClose}>
             <X />
           </button>
         </header>
@@ -2595,12 +2620,50 @@ export function StageDesigner({
         </div>
         <footer className="sd-footer">
           <p role="status">{message || context}</p>
-          <button onClick={onClose}>Cancel</button>
+          <button onClick={requestClose}>Cancel</button>
           <button className="sd-apply" disabled={!!drag || points.length > 0} onClick={apply}>
             <Check />
             Apply design
           </button>
         </footer>
+        {confirmDiscardOpen && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="sd-discard-title"
+            data-testid="stage-designer-discard-confirm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+          >
+            <div className="w-full max-w-sm rounded-xl border border-amber-400/45 bg-[#0e131e] p-4 shadow-2xl text-zinc-100">
+              <h3 id="sd-discard-title" className="text-sm font-semibold text-white mb-1.5">
+                Discard {unappliedChangeCount} unapplied stage {unappliedChangeCount === 1 ? 'change' : 'changes'}?
+              </h3>
+              <p className="text-xs text-zinc-300 mb-4">
+                Your edits in Stage Designer have not been applied to the live stage yet.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  ref={keepEditingRef}
+                  type="button"
+                  onClick={() => setConfirmDiscardOpen(false)}
+                  className="px-3 py-1.5 rounded-md bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/60 text-xs font-mono-tech text-cyan-100 cursor-pointer"
+                >
+                  Keep editing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDiscardOpen(false);
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-rose-600/80 hover:bg-rose-600 border border-rose-400/60 text-xs font-mono-tech text-white cursor-pointer"
+                >
+                  Discard
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </dialog>
   );

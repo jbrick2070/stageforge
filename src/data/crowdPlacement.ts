@@ -942,26 +942,70 @@ export const DEFAULT_AUDIENCE_WEIGHTS: readonly CrowdModelWeight[] = [
   ...STEAMBOAT_MODEL_IDS.map(modelId => ({ modelId, weight: 0.1 })),
 ];
 
+export type CrowdCastMode = 'mixed' | 'humans-only';
+
+export const CROWD_CAST_STORAGE_KEY = 'stageforge.crowdCast.v1';
+
+export function loadCrowdCastMode(): CrowdCastMode {
+  try {
+    if (typeof localStorage === 'undefined') return 'mixed';
+    const raw = localStorage.getItem(CROWD_CAST_STORAGE_KEY);
+    return raw === 'humans-only' ? 'humans-only' : 'mixed';
+  } catch {
+    return 'mixed';
+  }
+}
+
+export function saveCrowdCastMode(mode: CrowdCastMode): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(CROWD_CAST_STORAGE_KEY, mode === 'humans-only' ? 'humans-only' : 'mixed');
+  } catch {
+    // Ignore storage errors in private browsing modes.
+  }
+}
+
 /**
- * Ephemeral render-only human weights for unauthored standing crowds under `presentation === 'concert'`.
- * Preserves identical deterministic placement IDs, anchors, and headcount while merging all standing
- * occupants into one 224-triangle concert template batch (0 textures). Never persisted to show files.
+ * Ephemeral render-only human weights for unauthored standing crowds under `presentation === 'concert'`
+ * when `castMode === 'humans-only'` (pure single-batch concert template, 224 tris/person, 0 textures).
  */
 export const CONCERT_DEFAULT_AUDIENCE_WEIGHTS: readonly CrowdModelWeight[] = [
   { modelId: 'stageforge-human-v2', weight: 1 },
+];
+
+/**
+ * Default hybrid concert crowd weights (`castMode === 'mixed'`) so Steamboat Willie (all 16 1928 figures),
+ * Fox, Moth, and Ticket Taker remain visibly scattered across every Detroit and concert scene alongside
+ * the 224-triangle concert human batch (+1 shared packed figure batch, 0 textures, strictly within XR <=420k).
+ */
+export const CONCERT_MIXED_AUDIENCE_WEIGHTS: readonly CrowdModelWeight[] = [
+  { modelId: 'stageforge-human-v2', weight: 16.0 },
+  { modelId: 'stageforge-fox-v1', weight: 0.30 },
+  { modelId: 'stageforge-moth-v1', weight: 0.30 },
+  { modelId: 'stageforge-ticket-taker-v1', weight: 0.30 },
+  ...STEAMBOAT_MODEL_IDS.map(modelId => ({ modelId, weight: 0.05 })),
 ];
 
 /** The pit a standing crowd gathers in on an open floor: this far either side of centre, this deep from the rail. */
 const DEFAULT_PIT_HALF_WIDTH_M = 16.5;
 const DEFAULT_PIT_DEPTH_M = 23.5;
 
-function defaultAudienceHouse(rig: CrowdPlannerRig, presentation: CrowdPresentation = 'library'): CrowdLayout {
+function defaultAudienceHouse(
+  rig: CrowdPlannerRig,
+  presentation: CrowdPresentation = 'library',
+  castMode?: CrowdCastMode,
+): CrowdLayout {
   const house = baseCrowdLayout(rig);
   house.generatorVersion = CROWD_GENERATOR_VERSION_2;
   const zone = house.zones[0];
-  const weights = presentation === 'concert' && rig.venue !== 'theatre'
-    ? CONCERT_DEFAULT_AUDIENCE_WEIGHTS
-    : DEFAULT_AUDIENCE_WEIGHTS;
+  let weights: readonly CrowdModelWeight[];
+  if (castMode === 'humans-only') {
+    weights = CONCERT_DEFAULT_AUDIENCE_WEIGHTS;
+  } else if (presentation === 'concert' && rig.venue !== 'theatre') {
+    weights = castMode === 'mixed' ? CONCERT_MIXED_AUDIENCE_WEIGHTS : CONCERT_DEFAULT_AUDIENCE_WEIGHTS;
+  } else {
+    weights = DEFAULT_AUDIENCE_WEIGHTS;
+  }
   zone.modelWeights = weights.map(item => ({ ...item }));
 
   let whole = zone.rect;
@@ -1005,10 +1049,11 @@ function defaultAudienceHouse(rig: CrowdPlannerRig, presentation: CrowdPresentat
 export function defaultAudienceCrowd(
   rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>,
   presentation: CrowdPresentation = 'library',
+  castMode?: CrowdCastMode,
 ): CrowdLayout | undefined {
   const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity));
   if (!(density > 0)) return undefined;
-  const house = defaultAudienceHouse(rig, presentation);
+  const house = defaultAudienceHouse(rig, presentation, castMode);
   const zone = house.zones[0];
   const whole = zone.rect;
   if (whole.minX >= whole.maxX || whole.minZ >= whole.maxZ) return undefined;

@@ -170,6 +170,7 @@ test.beforeAll(async () => {
       return state.nextOpen ? { canceled: false, filePaths: [state.nextOpen] } : { canceled: true, filePaths: [] };
     };
     dialog.showErrorBox = (title, content) => { state.errorBox = `${title}: ${content}`; };
+    dialog.showMessageBoxSync = () => 1;
   });
   await page.waitForLoadState('domcontentloaded');
 });
@@ -288,6 +289,8 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'onAiBridgeRequest',
       'replyAiBridgeRequest',
       'outputClaim',
+      'setDocumentDirty',
+      'onSaveDownloadDone',
     ],
     node: 'undefined/undefined',
     secure: true,
@@ -1692,7 +1695,23 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
     ).rejects.toThrow();
 
     expect(aiProblems, 'desktop AI bridge errors').toEqual([]);
+
+    // 8. Wave D1 (DL9): closing a dirty desktop window prompts Keep editing / Discard & close,
+    // and canceling keeps the window open and usable without stranding admissions.
+    const closePromptCount = await aiApp.evaluate(({ BrowserWindow, dialog }) => {
+      let prompts = 0;
+      dialog.showMessageBoxSync = (_win, opts) => {
+        prompts += 1;
+        return opts?.buttons?.[0] === 'Keep editing' && prompts === 1 ? 0 : 1;
+      };
+      const win = BrowserWindow.getAllWindows()[0];
+      win.close();
+      return { prompts, stillOpen: !win.isDestroyed() };
+    });
+    expect(closePromptCount.prompts).toBe(1);
+    expect(closePromptCount.stillOpen).toBe(true);
   } finally {
+    await aiApp?.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
     await aiApp?.close().catch(() => {});
     await rm(aiTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

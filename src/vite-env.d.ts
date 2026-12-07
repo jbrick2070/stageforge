@@ -303,5 +303,7 @@ interface Window {
     onAiBridgeRequest(listener: (request: AiBridgeRequestBridge) => void): () => void;
     replyAiBridgeRequest(reply: AiBridgeReplyBridge): Promise<boolean>;
     outputClaim(command: OutputClaimCommandBridge): Promise<OutputClaimResultBridge>;
+    setDocumentDirty(dirty: boolean): void;
+    onSaveDownloadDone(listener: (result: { filename: string; state: 'completed' | 'cancelled' | 'interrupted' }) => void): () => void;
   };
 }
