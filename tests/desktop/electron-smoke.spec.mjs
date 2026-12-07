@@ -291,6 +291,9 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'outputClaim',
       'setDocumentDirty',
       'onSaveDownloadDone',
+      'documentAction',
+      'onRecentFiles',
+      'desktopDiagnostics',
     ],
     node: 'undefined/undefined',
     secure: true,
@@ -340,7 +343,7 @@ test('File → Open with a .stageforge.show.json sends the text over IPC and loa
   ]);
   const options = await app.evaluate(() => globalThis.__stageforgeTest.openOptions.at(-1));
   expect(options).toMatchObject({ title: 'Open show or rig', properties: ['openFile'] });
-  expect(options.filters[0].extensions).toEqual(['json', 'zip', 'mvr']);
+  expect(options.filters[0].extensions).toEqual(['sfshow', 'json', 'zip', 'mvr']);
   await expectShowLoaded({ missing: 3 });
   expectNoProblems();
 });
@@ -435,7 +438,7 @@ test('File → Export → MVR scene writes a conforming .mvr that reopens throug
   await watchRendererCommands();
   await openThroughMenu(target);
   const options = await app.evaluate(() => globalThis.__stageforgeTest.openOptions.at(-1));
-  expect(options.filters[0].extensions).toEqual(['json', 'zip', 'mvr']);
+  expect(options.filters[0].extensions).toEqual(['sfshow', 'json', 'zip', 'mvr']);
   await expect.poll(received).toContainEqual(expect.objectContaining({
     command: 'openMvr', type: '[object Uint8Array]', mainWorldUint8Array: true, length: bytes.length,
   }));

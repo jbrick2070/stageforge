@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import Module, { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -196,6 +196,9 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     'outputClaim',
     'setDocumentDirty',
     'onSaveDownloadDone',
+    'documentAction',
+    'onRecentFiles',
+    'desktopDiagnostics',
   ]);
   const fire = ipcHandlers.get('stageforge:rig-command');
   const fireStatus = ipcHandlers.get('stageforge:dmx-status');
@@ -779,4 +782,274 @@ test('prepare.mjs validates SPDX licences, resolves nested node_modules and skip
   assert.match(realNotices, /three/);
   assert.match(realNotices, /@modelcontextprotocol\/sdk/);
   assert.match(realNotices, /json-schema-typed/);
+});
+
+test('DL14-DL15: document-files validates .sfshow/.mvr magic bytes, argv extraction, atomic save, and ack-gated Recent Files', async () => {
+  const {
+    hasZipMagic,
+    hasJsonObjectMagic,
+    classifyDocumentSuffix,
+    extractOpenPathFromArgv,
+    normalizeSaveTargetPath,
+    readValidatedDocumentFile,
+    writeFileAtomic,
+    createDocumentSessionManager,
+  } = require(path.join(root, 'desktop', 'document-files.cjs'));
+
+  assert.equal(hasZipMagic(Buffer.from([0x50, 0x4b, 0x03, 0x04])), true);
+  assert.equal(hasZipMagic(Buffer.from('not a zip')), false);
+  assert.equal(hasJsonObjectMagic(Buffer.from('  \n\t{"ok":true}')), true);
+  assert.equal(hasJsonObjectMagic(Buffer.from([0xef, 0xbb, 0xbf, 0x7b, 0x7d])), true);
+  assert.equal(hasJsonObjectMagic(Buffer.from('[1,2,3]')), false);
+
+  // Strict OS suffix classification: .sfshow & .mvr allowed, generic .zip/.json rejected unless dialog flag set.
+  assert.equal(classifyDocumentSuffix('concert.sfshow')?.kind, 'sfshow');
+  assert.equal(classifyDocumentSuffix('concert.sfshow')?.canDirectSave, true);
+  assert.equal(classifyDocumentSuffix('concert.mvr')?.kind, 'mvr');
+  assert.equal(classifyDocumentSuffix('concert.mvr')?.canDirectSave, false);
+  assert.equal(classifyDocumentSuffix('rig.stageforge.json')?.canDirectSave, false);
+  assert.equal(classifyDocumentSuffix('plain.zip', { allowGenericDialogExt: false }), null);
+  assert.equal(classifyDocumentSuffix('plain.json', { allowGenericDialogExt: false }), null);
+  assert.equal(classifyDocumentSuffix('plain.zip', { allowGenericDialogExt: true })?.kind, 'bundle');
+
+  // Argv extraction ignores flags, executable, and generic .zip/.json; picks first StageForge file.
+  assert.equal(extractOpenPathFromArgv(['StageForge.exe', '--user-data-dir=foo', 'plain.zip', 'notes.json']), null);
+  const picked = extractOpenPathFromArgv(['StageForge.exe', '--flag', 'demo/live.sfshow', 'other.mvr']);
+  assert.ok(picked && picked.endsWith(path.join('demo', 'live.sfshow')));
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'sf-docfiles-'));
+  try {
+    const sfshowPath = path.join(tmp, 'gig.sfshow');
+    const badSfshowPath = path.join(tmp, 'fake.sfshow');
+    const mvrPath = path.join(tmp, 'rig.mvr');
+    const jsonPath = path.join(tmp, 'custom.json');
+    const zipBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+    await writeFileAtomic(sfshowPath, new Uint8Array(zipBytes));
+    await writeFileAtomic(badSfshowPath, 'not actually a zip archive');
+    await writeFileAtomic(mvrPath, new Uint8Array(zipBytes));
+    await writeFileAtomic(jsonPath, '{"name":"Custom Rig"}');
+
+    // Atomic save leaves no temporary files behind.
+    const names = await readdir(tmp);
+    assert.equal(names.some((n) => n.startsWith('.stageforge-tmp-')), false);
+
+    const validSfshow = await readValidatedDocumentFile(sfshowPath, { allowGenericDialogExt: false });
+    assert.equal(validSfshow.command, 'openBundle');
+    assert.equal(validSfshow.canDirectSave, true);
+    assert.equal(validSfshow.saveFormat, 'sfshow');
+
+    // Spoofed .sfshow without ZIP magic is rejected before handing to renderer.
+    await assert.rejects(
+      () => readValidatedDocumentFile(badSfshowPath, { allowGenericDialogExt: false }),
+      /not a valid ZIP archive/,
+    );
+    // Viewer rejects .mvr cleanly.
+    await assert.rejects(
+      () => readValidatedDocumentFile(mvrPath, { viewerOnly: true, allowGenericDialogExt: true }),
+      /Pitch viewer opens StageForge shows/,
+    );
+
+    const updates = [];
+    const session = createDocumentSessionManager({
+      userDataDir: tmp,
+      onRecentChanged: (list) => updates.push(list),
+    });
+    await session.loadRecent();
+
+    // Failed renderer ack MUST NOT add file to Recent or set currentDocument (DL15).
+    const badToken = session.issueOpenToken(1, validSfshow);
+    const badAck = await session.ackOpen(1, { openToken: badToken, ok: false });
+    assert.equal(badAck.accepted, false);
+    assert.equal(session.listPublicRecent().length, 0);
+    assert.equal(session.getCurrentDocument(1), null);
+
+    // Valid renderer ack updates currentDocument and Recent Files with opaque IDs only (no filePath).
+    const goodToken = session.issueOpenToken(1, validSfshow);
+    const goodAck = await session.ackOpen(1, { openToken: goodToken, ok: true, title: 'My Gig' });
+    assert.equal(goodAck.accepted, true);
+    assert.equal(goodAck.canDirectSave, true);
+    const pubRecent = session.listPublicRecent();
+    assert.equal(pubRecent.length, 1);
+    assert.equal(pubRecent[0].title, 'My Gig');
+    assert.equal(pubRecent[0].displayName, 'gig.sfshow');
+    assert.equal('filePath' in pubRecent[0], false, 'Renderer must never receive raw filesystem paths');
+    assert.equal(session.resolveRecentPath(pubRecent[0].id), path.resolve(sfshowPath));
+
+    // Generic .json rig file downgraded via restrictDirectSave: true requires Save As.
+    const validJson = await readValidatedDocumentFile(jsonPath, { allowGenericDialogExt: true });
+    const rigToken = session.issueOpenToken(1, validJson);
+    const rigAck = await session.ackOpen(1, { openToken: rigToken, ok: true, title: 'Custom Rig', restrictDirectSave: true });
+    assert.equal(rigAck.accepted, true);
+    assert.equal(rigAck.canDirectSave, false);
+    assert.equal(rigAck.saveFormat, null);
+    assert.equal(session.getCurrentDocument(1)?.canDirectSave, false);
+
+    // M4: Issuing a new openToken for the same window supersedes earlier un-acked tokens (no out-of-order clobber).
+    const olderTok = session.issueOpenToken(1, validSfshow);
+    const newerTok = session.issueOpenToken(1, validJson);
+    const staleAck = await session.ackOpen(1, { openToken: olderTok, ok: true, title: 'Stale' });
+    assert.equal(staleAck.accepted, false);
+    // M5: Loose-show opened from generic .json preserves 'loose-show' saveFormat when resolvedSaveFormat is supplied.
+    const looseAck = await session.ackOpen(1, { openToken: newerTok, ok: true, title: 'Loose Show', resolvedSaveFormat: 'loose-show' });
+    assert.equal(looseAck.accepted, true);
+    assert.equal(looseAck.saveFormat, 'loose-show');
+    assert.ok(typeof looseAck.docGeneration === 'string' && looseAck.docGeneration.startsWith('doc-gen-'));
+
+    // M2: normalizeSaveTargetPath blocks cross-format overwrites and appends default extension when omitted.
+    assert.ok(normalizeSaveTargetPath(path.join(tmp, 'myshow'), 'sfshow').endsWith('myshow.sfshow'));
+    assert.ok(normalizeSaveTargetPath(path.join(tmp, 'myshow.sfshow'), 'sfshow').endsWith('myshow.sfshow'));
+    assert.throws(() => normalizeSaveTargetPath(path.join(tmp, 'oops.mvr'), 'sfshow'), /requires a \.sfshow/);
+    assert.throws(() => normalizeSaveTargetPath(path.join(tmp, 'oops.json'), 'sfshow'), /requires a \.sfshow/);
+    assert.throws(() => normalizeSaveTargetPath(path.join(tmp, 'rig.stageforge.json'), 'show'), /requires a \.stageforge\.show\.json/);
+    // M2: commitSavedPath on a non-direct-saveable path clears prior currentDocument rather than keeping it stale.
+    const cleared = await session.commitSavedPath(1, { filePath: mvrPath, title: 'MVR' });
+    assert.equal(cleared, null);
+    assert.equal(session.getCurrentDocument(1), null);
+
+    // M1 Round 2: commitSavedPath with stale expectedWindowEpoch (another show opened while save ran) MUST NOT clobber currentDocs.
+    const epochBeforeOpen = session.getWindowEpoch(1);
+    const showBTok = session.issueOpenToken(1, validSfshow);
+    const showBAck = await session.ackOpen(1, { openToken: showBTok, ok: true, title: 'Show B' });
+    assert.equal(showBAck.accepted, true);
+    const staleCommit = await session.commitSavedPath(1, {
+      filePath: jsonPath,
+      title: 'Stale Show A',
+      format: 'show',
+      expectedWindowEpoch: epochBeforeOpen,
+    });
+    assert.equal(staleCommit.stale, true);
+    assert.equal(session.getCurrentDocument(1)?.displayName, 'gig.sfshow', 'Show B must remain currentDocument');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('DL17: window-state clamps off-screen/unplugged monitor bounds onto active display workArea', async () => {
+  const { clampWindowBounds, loadWindowBounds, saveWindowBounds } = require(path.join(root, 'desktop', 'window-state.cjs'));
+  const displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }];
+
+  // Window previously on an unplugged secondary monitor at x=3000 gets clamped back inside primary workArea.
+  const clamped = clampWindowBounds({ x: 3000, y: 200, width: 1440, height: 900, maximized: false }, displays);
+  assert.ok(clamped.x >= 0 && clamped.x + clamped.width <= 1920);
+  assert.ok(clamped.y >= 0 && clamped.y + clamped.height <= 1040);
+
+  // Oversized window shrinks to fit workArea without losing minimum usability.
+  const shrunk = clampWindowBounds({ x: -200, y: -200, width: 4000, height: 3000, maximized: true }, displays);
+  assert.equal(shrunk.width, 1920);
+  assert.equal(shrunk.height, 1040);
+  assert.equal(shrunk.x, 0);
+  assert.equal(shrunk.y, 0);
+  assert.equal(shrunk.maximized, true);
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'sf-winbounds-'));
+  try {
+    await saveWindowBounds(tmp, { x: 120, y: 80, width: 1280, height: 760, maximized: false });
+    const loaded = await loadWindowBounds(tmp, displays);
+    assert.deepEqual(loaded, { x: 120, y: 80, width: 1280, height: 760, maximized: false });
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('DL17: release-check validates semver, strict GitHub release URLs, and manual check responses', async () => {
+  const { compareSemver, isAllowedReleaseUrl, checkLatestGithubRelease } = require(path.join(root, 'desktop', 'release-check.cjs'));
+
+  assert.equal(compareSemver('1.4.0', '1.3.0'), 1);
+  assert.equal(compareSemver('v1.4.0', '1.4.0'), 0);
+  assert.equal(compareSemver('1.3.9', '1.4.0'), -1);
+  // L4: SemVer 2.0.0 numeric pre-release ordering (rc.10 > rc.9).
+  assert.equal(compareSemver('1.4.0-rc.10', '1.4.0-rc.9'), 1);
+  assert.equal(compareSemver('1.4.0-rc.2', '1.4.0-rc.10'), -1);
+
+  assert.equal(isAllowedReleaseUrl('https://github.com/jbrick2070/stageforge/releases'), true);
+  assert.equal(isAllowedReleaseUrl('https://github.com/jbrick2070/stageforge/releases/tag/v1.5.0'), true);
+  assert.equal(isAllowedReleaseUrl('https://github.com/jbrick2070/stageforge/releases-spoof/v1.5.0'), false);
+  assert.equal(isAllowedReleaseUrl('https://github.com/evil/stageforge/releases/tag/v1.5.0'), false);
+  assert.equal(isAllowedReleaseUrl('http://github.com/jbrick2070/stageforge/releases/tag/v1.5.0'), false);
+  assert.equal(isAllowedReleaseUrl('javascript:alert(1)'), false);
+
+  const newer = await checkLatestGithubRelease({
+    currentVersion: '1.4.0',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v1.5.0',
+        name: 'StageForge 1.5.0',
+        html_url: 'https://github.com/jbrick2070/stageforge/releases/tag/v1.5.0',
+        published_at: '2026-12-20T00:00:00Z',
+      }),
+    }),
+  });
+  assert.equal(newer.status, 'update-available');
+  assert.equal(newer.latestVersion, '1.5.0');
+
+  const current = await checkLatestGithubRelease({
+    currentVersion: '1.4.0',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v1.4.0',
+        html_url: 'https://github.com/jbrick2070/stageforge/releases/tag/v1.4.0',
+      }),
+    }),
+  });
+  assert.equal(current.status, 'up-to-date');
+
+  const noneYet = await checkLatestGithubRelease({
+    currentVersion: '1.4.0',
+    fetchImpl: async () => ({ ok: false, status: 404 }),
+  });
+  assert.equal(noneYet.status, 'up-to-date');
+
+  const offline = await checkLatestGithubRelease({
+    currentVersion: '1.4.0',
+    fetchImpl: async () => { throw new Error('network down'); },
+  });
+  assert.equal(offline.status, 'error');
+});
+
+test('DL14 & DL16: desktop/builder.cjs registers .sfshow/.mvr only, configures Win+Mac targets & privacy, and fails closed in signed mode', () => {
+  const builderPath = path.join(root, 'desktop', 'builder.cjs');
+  const prevSigned = process.env.STAGEFORGE_RELEASE_SIGNED;
+  const prevPlatform = process.env.STAGEFORGE_TARGET_PLATFORM;
+  try {
+    delete process.env.STAGEFORGE_RELEASE_SIGNED;
+    delete process.env.STAGEFORGE_TARGET_PLATFORM;
+    delete require.cache[builderPath];
+    const cfg = require(builderPath);
+
+    // File associations: .sfshow (Owner) and .mvr (Alternate) ONLY — never .zip or .json.
+    const exts = cfg.fileAssociations.map((a) => a.ext);
+    assert.deepEqual(exts, ['sfshow', 'mvr']);
+    assert.equal(cfg.fileAssociations[0].rank, 'Owner');
+    assert.equal(cfg.fileAssociations[1].rank, 'Alternate');
+
+    // Targets: Win NSIS + portable (x64); Mac DMG + ZIP (arm64, x64).
+    assert.deepEqual(cfg.win.target.map((t) => t.target).sort(), ['nsis', 'portable']);
+    assert.deepEqual(cfg.mac.target.map((t) => t.target).sort(), ['dmg', 'zip']);
+    for (const t of cfg.mac.target) {
+      assert.deepEqual([...t.arch].sort(), ['arm64', 'x64']);
+    }
+    assert.ok(cfg.mac.extendInfo.NSLocalNetworkUsageDescription.includes('Art-Net'));
+    assert.ok(cfg.mac.extendInfo.NSLocalNetworkUsageDescription.includes('sACN'));
+    assert.ok(cfg.mac.extendInfo.NSMicrophoneUsageDescription.length > 10);
+    assert.equal(cfg.mac.entitlements, 'desktop/entitlements.mac.plist');
+
+    // Fail-closed signed release lane refuses to build without signing credentials.
+    process.env.STAGEFORGE_RELEASE_SIGNED = '1';
+    delete require.cache[builderPath];
+    if (process.platform === 'win32') {
+      assert.throws(() => require(builderPath), /STAGEFORGE_RELEASE_SIGNED=1 on Windows requires/);
+    } else if (process.platform === 'darwin') {
+      assert.throws(() => require(builderPath), /STAGEFORGE_RELEASE_SIGNED=1 on macOS requires/);
+    }
+  } finally {
+    if (prevSigned === undefined) delete process.env.STAGEFORGE_RELEASE_SIGNED;
+    else process.env.STAGEFORGE_RELEASE_SIGNED = prevSigned;
+    if (prevPlatform === undefined) delete process.env.STAGEFORGE_TARGET_PLATFORM;
+    else process.env.STAGEFORGE_TARGET_PLATFORM = prevPlatform;
+    delete require.cache[builderPath];
+  }
 });

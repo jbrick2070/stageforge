@@ -2378,9 +2378,9 @@ export function XrShowApp() {
                 <input
                   ref={bundleInputRef}
                   type="file"
-                  accept=".zip,.stageforge.zip,application/zip"
+                  accept=".sfshow,.zip,.stageforge.zip,application/zip"
                   className="xr-visually-hidden"
-                  aria-label="Open .stageforge.zip bundle"
+                  aria-label="Open .sfshow or .stageforge.zip bundle"
                   data-testid="xr-open-bundle-input"
                   disabled={view.bundleLoading}
                   onChange={(event) => {

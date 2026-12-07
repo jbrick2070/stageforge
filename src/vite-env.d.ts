@@ -250,6 +250,81 @@ interface OutputClaimResultBridge {
   reason: string | null;
 }
 
+interface DesktopRecentFileBridge {
+  id: string;
+  displayName: string;
+  title: string;
+  kind: string;
+  updatedAt: number;
+}
+
+interface DesktopOpenMetaBridge {
+  openToken: string;
+  displayName: string;
+  kind: string;
+  canDirectSave: boolean;
+  saveFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' | null;
+}
+
+interface DesktopDocumentStateBridge {
+  hasFile: boolean;
+  docGeneration?: string | null;
+  hasPendingOpen?: boolean;
+  displayName: string | null;
+  canDirectSave: boolean;
+  saveFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' | null;
+  recent: DesktopRecentFileBridge[];
+}
+
+interface DesktopSaveResultBridge {
+  saved: boolean;
+  cancelled?: boolean;
+  stale?: boolean;
+  docGeneration?: string | null;
+  displayName?: string;
+  canDirectSave?: boolean;
+  saveFormat?: 'sfshow' | 'bundle' | 'show' | 'loose-show' | null;
+}
+
+type DesktopDocumentActionBridge =
+  | { type: 'getState' }
+  | { type: 'openDialog' }
+  | { type: 'openMvrDialog' }
+  | { type: 'openRecent'; recentId: string }
+  | { type: 'clearRecent' }
+  | { type: 'markUntitled' }
+  | {
+      type: 'ackOpen';
+      openToken: string;
+      ok: boolean;
+      title?: string;
+      restrictDirectSave?: boolean;
+      resolvedSaveFormat?: 'sfshow' | 'bundle' | 'show' | 'loose-show';
+    }
+  | {
+      type: 'saveCurrent' | 'saveAs';
+      format: 'sfshow' | 'bundle' | 'show' | 'loose-show';
+      suggestedName: string;
+      title?: string;
+      expectedDocGeneration?: string | null;
+      bytes?: Uint8Array;
+      text?: string;
+    };
+
+type DesktopDiagnosticsCommandBridge =
+  | { type: 'copyReport' }
+  | { type: 'checkUpdates' }
+  | {
+      type: 'updateRendererSnapshot';
+      snapshot: {
+        qualityPreset: string;
+        effectiveQualityPreset: string;
+        renderTier: string;
+        gpuTimerStatus: string;
+        gpuMs: number | null;
+      };
+    };
+
 interface Window {
   stageforgeReactProbe?: {
     unmountApp(): void;
@@ -260,7 +335,7 @@ interface Window {
     setRigExportState(hasExtendedPatch: boolean): void;
     setDmxEligibility(command: { authority: DmxAuthorityBridge; eligible: boolean }): Promise<boolean>;
     onDmxAuthorityRevoked(listener: (authority: DmxAuthorityBridge, reason: string) => void): () => void;
-    onRigCommand(listener: (command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'export' | 'show' | 'bundle' | 'dxf' | 'glb' | 'csv' | 'mvr', source?: string | Uint8Array) => void): () => void;
+    onRigCommand(listener: (command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'newShow' | 'save' | 'sfshow' | 'export' | 'show' | 'bundle' | 'dxf' | 'glb' | 'csv' | 'mvr', source?: string | Uint8Array, meta?: DesktopOpenMetaBridge) => void): () => void;
     sendDmxFrame(universe: 1 | 2, data: Uint8Array, authority: DmxAuthorityBridge): boolean;
     sendDmxHeartbeat(authority: DmxAuthorityBridge): boolean;
     dmxControl(command: { type: 'listInterfaces' }): Promise<DmxNetworkInterfaceBridge[]>;
@@ -305,5 +380,11 @@ interface Window {
     outputClaim(command: OutputClaimCommandBridge): Promise<OutputClaimResultBridge>;
     setDocumentDirty(dirty: boolean): void;
     onSaveDownloadDone(listener: (result: { filename: string; state: 'completed' | 'cancelled' | 'interrupted' }) => void): () => void;
+    documentAction(command: { type: 'getState' }): Promise<DesktopDocumentStateBridge>;
+    documentAction(command: { type: 'saveCurrent' | 'saveAs'; format: 'sfshow' | 'bundle' | 'show' | 'loose-show'; suggestedName: string; title?: string; expectedDocGeneration?: string | null; bytes?: Uint8Array; text?: string }): Promise<DesktopSaveResultBridge>;
+    documentAction(command: DesktopDocumentActionBridge): Promise<unknown>;
+    onRecentFiles(listener: (recent: DesktopRecentFileBridge[]) => void): () => void;
+    desktopDiagnostics(command: { type: 'copyReport' }): Promise<{ ok: boolean; report: string }>;
+    desktopDiagnostics(command: DesktopDiagnosticsCommandBridge): Promise<unknown>;
   };
 }

@@ -180,7 +180,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
         ref={openInputRef}
         type="file"
         hidden
-        accept=".json,.zip,application/json,application/zip"
+        accept=".sfshow,.json,.zip,application/json,application/zip"
         aria-label="Open show in viewer"
         onChange={(e) => {
           const f = e.target.files?.[0];

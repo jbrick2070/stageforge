@@ -18,7 +18,7 @@ export async function openXrShowBundleFile(
   options?: { mediaPool?: MediaPool },
 ): Promise<OpenXrBundleResult> {
   if (!file) {
-    return { ok: false, error: 'Choose a StageForge bundle (.stageforge.zip) file.' };
+    return { ok: false, error: 'Choose a StageForge show (.sfshow) or bundle (.stageforge.zip) file.' };
   }
   if (file.size > XR_BUNDLE_LIMITS.maxArchiveBytes) {
     return {

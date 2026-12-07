@@ -1,5 +1,20 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, protocol, session, shell, systemPreferences, webContents } = require('electron');
-const { open: openFileHandle } = require('node:fs/promises');
+const {
+  app,
+  BrowserWindow,
+  clipboard,
+  crashReporter,
+  dialog,
+  ipcMain,
+  Menu,
+  net,
+  powerMonitor,
+  protocol,
+  screen,
+  session,
+  shell,
+  systemPreferences,
+  webContents,
+} = require('electron');
 const path = require('node:path');
 const { isAppPage, isEditorPage, createRendererHandler, serialDeviceKey, selectVisibleSerialPorts } = require('./protocol.cjs');
 const { createArtNetRxMux } = require('./artnet-rx.cjs');
@@ -18,21 +33,36 @@ const { createOutputInterlock, sameAuthority } = require('./output-interlock.cjs
 const { createAiBridgeService } = require('./ai-bridge-service.cjs');
 const { createAiBridgeIpcHandlers } = require('./ai-bridge-ipc.cjs');
 const { formatShowSchemaRange } = require('./schema-registry.cjs');
+const {
+  createDocumentSessionManager,
+  extractOpenPathFromArgv,
+  normalizeSaveTargetPath,
+  readValidatedDocumentFile,
+  writeFileAtomic,
+} = require('./document-files.cjs');
+const { loadWindowBounds, saveWindowBounds } = require('./window-state.cjs');
+const { checkLatestGithubRelease, isAllowedReleaseUrl, RELEASES_PAGE_PREFIX } = require('./release-check.cjs');
 
 const startUrl = 'stageforge://app/';
 const rendererRoot = path.join(__dirname, 'renderer');
 const isMac = process.platform === 'darwin';
-const MAX_TEXT_BYTES = 32 * 1024 * 1024;
-const MAX_BINARY_BYTES = 512 * 1024 * 1024;
 const showSchemaRange = formatShowSchemaRange();
 const rigFilters = [{ name: 'StageForge rig', extensions: ['json'] }];
 const showFilters = [{ name: `StageForge show JSON (${showSchemaRange})`, extensions: ['json'] }];
 const bundleFilters = [{ name: 'StageForge show bundle', extensions: ['zip'] }];
-const openFilters = [{ name: `StageForge shows (${showSchemaRange}), bundles, rigs and MVR scenes`, extensions: ['json', 'zip', 'mvr'] }];
-const viewerOpenFilters = [{ name: `StageForge shows (${showSchemaRange}) and bundles`, extensions: ['json', 'zip'] }];
+const sfshowFilters = [
+  { name: 'StageForge Show (.sfshow)', extensions: ['sfshow'] },
+  { name: 'StageForge show bundle (.stageforge.zip)', extensions: ['zip'] },
+];
+const openFilters = [
+  { name: `StageForge shows (${showSchemaRange}), bundles, rigs and MVR scenes`, extensions: ['sfshow', 'json', 'zip', 'mvr'] },
+];
+const mvrOnlyFilters = [{ name: 'MVR scene (DIN SPEC 15801)', extensions: ['mvr'] }];
+const viewerOpenFilters = [{ name: `StageForge shows (${showSchemaRange}) and bundles`, extensions: ['sfshow', 'json', 'zip'] }];
 const exportsBySuffix = [
+  ['.sfshow', 'Save show (.sfshow)', sfshowFilters],
   ['.stageforge.zip', 'Save show bundle', bundleFilters],
-  ['.mvr', 'Export MVR scene', [{ name: 'MVR scene (DIN SPEC 15801)', extensions: ['mvr'] }]],
+  ['.mvr', 'Export MVR scene', mvrOnlyFilters],
   ['.stageforge.show.json', 'Save show', showFilters],
   ['.stageforge.loose.json', 'Save loose show manifest', showFilters],
   ['.stageforge.json', 'Export rig', rigFilters],
@@ -48,6 +78,18 @@ const exportsBySuffix = [
   ['.rigging-power.csv', 'Export rigging and power report', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.point-loads.csv', 'Export support reactions', [{ name: 'CSV table', extensions: ['csv'] }]],
 ];
+
+// DL17: Local-only crash reporter (never uploads telemetry or minidumps over the network).
+try {
+  crashReporter.start({
+    productName: 'StageForge',
+    companyName: 'StageForge',
+    uploadToServer: false,
+    compress: false,
+  });
+} catch {
+  // Ignore crashReporter init errors in restricted CI sandboxes.
+}
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'stageforge',
@@ -86,14 +128,33 @@ let mvrXchange = null;
 let showControl = null;
 let outputInterlock = null;
 let aiBridge = null;
+let docSession = null;
+let appReady = false;
+const preReadyOpenPaths = [];
+const rendererDiagnosticsByWindow = new Map();
+
 const viewerTracker = createViewerModeTracker();
 // Serial device grants live only in memory for this session (never persisted across launches).
 const grantedSerialDevices = new Map();
 const extendedPatchWindows = new Set();
 const dirtyWindows = new Set();
 const confirmedCloseWindows = new Set();
+const confirmedOpenDiscardWindows = new Set();
+const loadedWebContents = new Set();
 const psnBlockedWindows = new Set();
 const mvrBlockedWindows = new Set();
+
+// DL15: Capture cold-start OS file path from process.argv and register macOS open-file BEFORE ready.
+const startupArgvPath = extractOpenPathFromArgv(process.argv);
+if (startupArgvPath) {
+  preReadyOpenPaths.push({ filePath: startupArgvPath, origin: 'startup-argv' });
+}
+
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  if (typeof filePath !== 'string' || !filePath.trim()) return;
+  void enqueueAndDrainOpen(filePath, 'mac-open-file', { allowGenericDialogExt: false });
+});
 
 function confirmCloseWindowIfDirty(win) {
   if (!win || win.isDestroyed()) return true;
@@ -110,6 +171,26 @@ function confirmCloseWindowIfDirty(win) {
   });
   if (choice === 1) {
     confirmedCloseWindows.add(id);
+    return true;
+  }
+  return false;
+}
+
+function confirmDiscardBeforeOpen(win, displayName) {
+  if (!win || win.isDestroyed()) return true;
+  const id = win.webContents?.id;
+  if (typeof id !== 'number' || !dirtyWindows.has(id) || confirmedOpenDiscardWindows.has(id)) return true;
+  const choice = dialog.showMessageBoxSync(win, {
+    type: 'warning',
+    buttons: ['Keep editing', 'Discard & open'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Unsaved show changes',
+    message: `Open "${displayName}" and discard unsaved changes?`,
+    detail: 'Save your current show first, or discard unsaved edits to open the selected file.',
+  });
+  if (choice === 1) {
+    confirmedOpenDiscardWindows.add(id);
     return true;
   }
   return false;
@@ -145,6 +226,17 @@ function stopDesktopInputs(wcId, forget = false) {
   ]);
 }
 
+function broadcastRecentFiles(list) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    const wc = win.webContents;
+    if (wc && !wc.isDestroyed() && isEditorPage(wc.getURL())) {
+      wc.send('stageforge:recent-files', list);
+    }
+  }
+  rebuildApplicationMenu();
+}
+
 function syncMenuForWindow(win) {
   const menu = Menu.getApplicationMenu();
   if (!menu) return;
@@ -173,15 +265,235 @@ function restoreBackgroundThrottling(wcId) {
   }
 }
 
-function createWindow() {
+function formatDiagnosticsReport(wcId) {
+  const rendererSnap = (typeof wcId === 'number' ? rendererDiagnosticsByWindow.get(wcId) : null) || {};
+  const lines = [
+    'StageForge 3D — Diagnostics Report',
+    `App Version: ${app.getVersion()} (${app.isPackaged ? 'packaged' : 'development'})`,
+    `Platform: ${process.platform} ${process.arch}`,
+    `Electron: ${process.versions.electron} · Chromium: ${process.versions.chrome} · Node: ${process.versions.node}`,
+    `Quality Preset: ${rendererSnap.qualityPreset || 'unknown'} (effective: ${rendererSnap.effectiveQualityPreset || 'unknown'}, tier: ${rendererSnap.renderTier || 'unknown'})`,
+    `GPU Timer: ${rendererSnap.gpuTimerStatus || 'unknown'}${typeof rendererSnap.gpuMs === 'number' ? ` (${rendererSnap.gpuMs.toFixed(2)} ms)` : ''}`,
+    `Native Services: DMX=${dmx?.active ? 'active' : 'off'}, ShowControl=${showControl?.active ? 'active' : 'off'}, ArtNetRx=${artnetInput?.active ? 'active' : 'off'}, PSN=${psnInput?.active ? 'active' : 'off'}, MVRx=${mvrXchange?.active ? 'active' : 'off'}, AIBridge=${aiBridge?.active ? 'active' : 'off'}`,
+  ];
+  return lines.join('\n') + '\n';
+}
+
+async function handleCheckForUpdates(win) {
+  const target = win && !win.isDestroyed() ? win : (BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || undefined);
+  const result = await checkLatestGithubRelease({ currentVersion: app.getVersion() });
+  if (result.status === 'update-available') {
+    const { response } = await dialog.showMessageBox(target, {
+      type: 'info',
+      title: 'Update available',
+      message: `${result.releaseName || `StageForge ${result.latestVersion}`} is available.`,
+      detail: `You are currently running StageForge v${result.currentVersion}. Download the latest Windows or macOS installer from GitHub Releases.`,
+      buttons: ['Open release page', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 0 && isAllowedReleaseUrl(result.releaseUrl)) {
+      await shell.openExternal(result.releaseUrl).catch(() => {});
+    }
+    return result;
+  }
+  if (result.status === 'up-to-date') {
+    await dialog.showMessageBox(target, {
+      type: 'info',
+      title: 'StageForge is up to date',
+      message: `You are running StageForge v${result.currentVersion}.`,
+      detail: result.note || `Latest published release: v${result.latestVersion}.`,
+      buttons: ['OK'],
+      defaultId: 0,
+      noLink: true,
+    });
+    return result;
+  }
+  await dialog.showMessageBox(target, {
+    type: 'warning',
+    title: 'Could not check for updates',
+    message: 'StageForge could not reach GitHub Releases.',
+    detail: result.error || 'Check your internet connection and try again.',
+    buttons: ['Open releases page', 'Close'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  }).then(async ({ response }) => {
+    if (response === 0) {
+      await shell.openExternal(RELEASES_PAGE_PREFIX).catch(() => {});
+    }
+  });
+  return result;
+}
+
+function handleAboutDialog(win) {
+  const target = win && !win.isDestroyed() ? win : (BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || undefined);
+  void dialog.showMessageBox(target, {
+    type: 'info',
+    title: 'About StageForge',
+    message: `StageForge 3D v${app.getVersion()}`,
+    detail: [
+      'Concert stage, lighting, laser & 360° VR show designer.',
+      `Platform: ${process.platform} (${process.arch})`,
+      `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
+      'Physical DMX/laser outputs default OFF on every launch.',
+    ].join('\n'),
+    buttons: ['Copy Diagnostics', 'OK'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  }).then(({ response }) => {
+    if (response === 0) {
+      clipboard.writeText(formatDiagnosticsReport(target?.webContents?.id));
+    }
+  });
+}
+
+function getOrCreateEditorWindow() {
+  const existing = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  if (existing && !existing.isDestroyed()) return existing;
+  return createWindow();
+}
+
+function sendWhenLoaded(win, fn) {
+  if (!win || win.isDestroyed()) return;
+  const contents = win.webContents;
+  if (loadedWebContents.has(contents.id) || !contents.isLoadingMainFrame()) {
+    fn(contents);
+  } else {
+    contents.once('did-finish-load', () => {
+      if (!win.isDestroyed() && !contents.isDestroyed()) fn(contents);
+    });
+  }
+}
+
+/**
+ * DL15: Single queued `openPath` pipeline shared by File -> Open, startup argv,
+ * second-instance argv, macOS open-file, and Recent files.
+ */
+async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog', allowGenericDialogExt = true, recentId } = {}) {
+  const win = getOrCreateEditorWindow();
+  if (!win || win.isDestroyed()) return false;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+
+  const waitUrl = () => new Promise((resolve) => {
+    sendWhenLoaded(win, (contents) => resolve(contents));
+  });
+  const contents = await waitUrl();
+  if (!contents || contents.isDestroyed() || isSimulationPage(contents.getURL())) return false;
+  if (!viewerOnly && viewerTracker.isViewerWindow(contents.id)) {
+    dialog.showErrorBox('Pitch viewer active', 'Exit pitch viewer mode before opening a show in the editor.');
+    return false;
+  }
+
+  // Dirty guard for OS/Recent/menu opens so unsaved edits are never silently clobbered (DL9 + DL15).
+  if (!viewerOnly && !confirmDiscardBeforeOpen(win, path.basename(filePath))) {
+    return false;
+  }
+
+  let doc;
+  try {
+    doc = await readValidatedDocumentFile(filePath, { viewerOnly, allowGenericDialogExt });
+  } catch (error) {
+    if (recentId && error && error.code === 'ENOENT') {
+      await docSession?.removeRecentById(recentId);
+    }
+    dialog.showErrorBox('Could not open file', error instanceof Error ? error.message : 'Could not read this file.');
+    return false;
+  }
+
+  if (win.isDestroyed() || contents.isDestroyed() || !isEditorPage(contents.getURL())) return false;
+  if (!viewerOnly && viewerTracker.isViewerWindow(contents.id)) return false;
+
+  if (viewerOnly) {
+    contents.send('stageforge:rig-command', 'openViewer', doc.source);
+    return true;
+  }
+
+  const openToken = docSession.issueOpenToken(contents.id, doc);
+  contents.send('stageforge:rig-command', doc.command, doc.source, {
+    openToken,
+    displayName: doc.displayName,
+    kind: doc.kind,
+    canDirectSave: doc.canDirectSave,
+    saveFormat: doc.saveFormat,
+  });
+  return true;
+}
+
+async function drainQueuedOpens() {
+  if (!docSession || !appReady) return;
+  try {
+    await docSession.drainOpenQueue(async (item) => {
+      return await openPathInWindow(item.filePath, {
+        viewerOnly: item.viewerOnly,
+        origin: item.origin,
+        allowGenericDialogExt: item.allowGenericDialogExt,
+        recentId: item.recentId,
+      });
+    });
+  } finally {
+    confirmedOpenDiscardWindows.clear();
+  }
+}
+
+function enqueueAndDrainOpen(filePath, origin, extraOptions = {}) {
+  if (!docSession || !appReady) {
+    preReadyOpenPaths.push({ filePath, origin, ...extraOptions });
+    return Promise.resolve(false);
+  }
+  const promise = docSession.enqueueOpenPath(filePath, origin, extraOptions);
+  void drainQueuedOpens();
+  return promise;
+}
+
+function createWindow(initialBounds) {
+  const bounds = initialBounds || { width: 1440, height: 900, maximized: false };
   const win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 540, minHeight: 420,
-    title: 'StageForge', backgroundColor: '#000000', icon: path.join(__dirname, 'icon.png'),
+    width: bounds.width,
+    height: bounds.height,
+    ...(Number.isFinite(bounds.x) && Number.isFinite(bounds.y) ? { x: bounds.x, y: bounds.y } : {}),
+    minWidth: 540,
+    minHeight: 420,
+    title: 'StageForge',
+    backgroundColor: '#000000',
+    icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
+  if (bounds.maximized) {
+    win.maximize();
+  }
+
+  let boundsSaveTimer = null;
+  let lastNormalBounds = win.getNormalBounds();
+  const persistCurrentBounds = () => {
+    if (win.isDestroyed()) return;
+    if (!win.isMinimized() && !win.isMaximized()) {
+      lastNormalBounds = win.getNormalBounds();
+    }
+    const toSave = {
+      ...lastNormalBounds,
+      maximized: win.isMaximized(),
+    };
+    void saveWindowBounds(app.getPath('userData'), toSave);
+  };
+  const scheduleBoundsSave = () => {
+    if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+    boundsSaveTimer = setTimeout(() => {
+      boundsSaveTimer = null;
+      persistCurrentBounds();
+    }, 350);
+  };
+  win.on('resize', scheduleBoundsSave);
+  win.on('move', scheduleBoundsSave);
+  win.on('maximize', scheduleBoundsSave);
+  win.on('unmaximize', scheduleBoundsSave);
+
   const wc = win.webContents;
   const wcId = wc.id;
   let replacingRenderer = false;
@@ -194,10 +506,13 @@ function createWindow() {
         new URL(details.url).searchParams.has('view')) void psnInput?.stopForWindow(wcId);
     if (details && details.isMainFrame && !details.isSameDocument) {
       replacingRenderer = true;
+      loadedWebContents.delete(wcId);
       mvrBlockedWindows.add(wcId);
       extendedPatchWindows.delete(wcId);
       dirtyWindows.delete(wcId);
       confirmedCloseWindows.delete(wcId);
+      docSession?.clearWindow(wcId);
+      rendererDiagnosticsByWindow.delete(wcId);
       viewerTracker.clearWindow(wcId);
       syncMenuForWindow();
       // Keep a closing native serial claim until the old renderer releases it or is replaced.
@@ -214,26 +529,68 @@ function createWindow() {
     if (isMainFrame && isViewerUrl(url)) void mvrXchange?.stopForWindow();
   });
   wc.on('did-finish-load', () => {
+    loadedWebContents.add(wcId);
     syncMenuForWindow(win);
-    if (!replacingRenderer) return;
-    replacingRenderer = false;
-    psnBlockedWindows.delete(wcId);
-    mvrBlockedWindows.delete(wcId);
-    outputInterlock?.clearWindowClaims(wcId);
+    if (docSession && isEditorPage(wc.getURL())) {
+      wc.send('stageforge:recent-files', docSession.listPublicRecent());
+    }
+    if (replacingRenderer) {
+      replacingRenderer = false;
+      psnBlockedWindows.delete(wcId);
+      mvrBlockedWindows.delete(wcId);
+      outputInterlock?.clearWindowClaims(wcId);
+    }
+    if (docSession && docSession.queuedCount() > 0 && isEditorPage(wc.getURL())) {
+      setImmediate(() => { void drainQueuedOpens(); });
+    }
   });
-  wc.on('render-process-gone', () => {
+  wc.on('render-process-gone', (_event, details) => {
+    // DL17: Run ALL physical output & native service safe-shutdowns STRICTLY BEFORE crash recovery dialog.
+    loadedWebContents.delete(wcId);
     psnBlockedWindows.add(wcId);
     mvrBlockedWindows.add(wcId);
     extendedPatchWindows.delete(wcId);
     dirtyWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
+    docSession?.clearWindow(wcId);
+    rendererDiagnosticsByWindow.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
-    void stopDesktopInputs(wcId, true);
-    if (dmx && dmx.ownerId === wcId) void dmx.shutdown('renderer-crash');
-    if (showControl && showControl.ownerId === wcId) void showControl.shutdown();
-    if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('renderer-crash', { skipQuiesceWait: true });
+    const shutdowns = [
+      stopDesktopInputs(wcId, true),
+      dmx && dmx.ownerId === wcId ? dmx.shutdown('renderer-crash') : Promise.resolve(),
+      showControl && showControl.ownerId === wcId ? showControl.shutdown() : Promise.resolve(),
+      aiBridge && aiBridge.ownerId === wcId ? aiBridge.disable('renderer-crash', { skipQuiesceWait: true }) : Promise.resolve(),
+    ];
+    const reason = details?.reason || 'crashed';
+    const unexpected = reason !== 'clean-exit' && reason !== 'killed';
+    if (!unexpected) return;
+    void Promise.allSettled(shutdowns).then(async () => {
+      if (win.isDestroyed()) return;
+      try {
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'error',
+          title: 'StageForge window recovered safely',
+          message: 'The StageForge display process stopped unexpectedly.',
+          detail: 'All live DMX and network outputs have been safely shut down and disarmed. Reload StageForge to continue (any local session checkpoint will be offered for recovery).',
+          buttons: ['Reload StageForge', 'Close window'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        });
+        if (win.isDestroyed()) return;
+        if (response === 0) {
+          psnBlockedWindows.delete(wcId);
+          mvrBlockedWindows.delete(wcId);
+          void win.loadURL(startUrl);
+        } else {
+          win.destroy();
+        }
+      } catch {
+        // Ignore dialog errors during shutdown.
+      }
+    });
   });
   win.on('unresponsive', () => {
     outputInterlock?.revokeWindowDmxEligibility(wcId,
@@ -242,11 +599,18 @@ function createWindow() {
     if (dmx && dmx.ownerId === wcId && dmx.active) void dmx.shutdown('heartbeat-timeout');
   });
   wc.on('destroyed', () => {
+    loadedWebContents.delete(wcId);
+    if (boundsSaveTimer) {
+      clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = null;
+    }
     psnBlockedWindows.delete(wcId);
     mvrBlockedWindows.delete(wcId);
     extendedPatchWindows.delete(wcId);
     dirtyWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
+    docSession?.clearWindow(wcId);
+    rendererDiagnosticsByWindow.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
@@ -261,6 +625,11 @@ function createWindow() {
       event.preventDefault();
       return;
     }
+    if (boundsSaveTimer) {
+      clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = null;
+    }
+    persistCurrentBounds();
     mvrBlockedWindows.add(wcId);
     void stopDesktopInputs(wcId);
     psnBlockedWindows.add(wcId);
@@ -272,8 +641,11 @@ function createWindow() {
     confirmedCloseWindows.delete(wcId);
   });
   win.on('closed', () => {
+    loadedWebContents.delete(wcId);
     dirtyWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
+    docSession?.clearWindow(wcId);
+    rendererDiagnosticsByWindow.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
@@ -292,10 +664,11 @@ function createWindow() {
   });
   wc.setWindowOpenHandler(({ url }) => {
     // The rig drawer links to the speaker manufacturer's product specifications,
-    // and the show format / experimental DMX note link to this repository.
+    // and the show format / experimental DMX note / releases link to this repository.
     if (URL.canParse(url) && (new URL(url).origin === 'https://www.l-acoustics.com' ||
         url === 'https://github.com/jbrick2070/stageforge' ||
-        url === 'https://github.com/jbrick2070/stageforge/blob/main/docs/show-format.md')) {
+        url === 'https://github.com/jbrick2070/stageforge/blob/main/docs/show-format.md' ||
+        isAllowedReleaseUrl(url))) {
       void shell.openExternal(url).catch(() => {});
     }
     return { action: 'deny' };
@@ -304,83 +677,56 @@ function createWindow() {
   return win;
 }
 
-async function readBoundedFile(filename, binary) {
-  const fh = await openFileHandle(filename, 'r');
-  try {
-    const info = await fh.stat();
-    if (!info.isFile()) throw new Error('Choose a regular file.');
-    const limit = binary ? MAX_BINARY_BYTES : MAX_TEXT_BYTES;
-    if (info.size > limit) {
-      throw new Error(binary
-        ? 'This show exceeds the 512 MiB in-memory bundle limit.'
-        : 'This JSON file exceeds the 32 MiB limit.');
-    }
-    const buf = await fh.readFile();
-    if (buf.byteLength > limit) {
-      throw new Error(binary
-        ? 'This show exceeds the 512 MiB in-memory bundle limit.'
-        : 'This JSON file exceeds the 32 MiB limit.');
-    }
-    if (binary) {
-      // View the Buffer's own bytes without making an extra copy before IPC structured clone.
-      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-    }
-    const text = buf.toString('utf8');
-    return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  } finally {
-    await fh.close();
-  }
-}
-
 async function runRigCommand(command) {
-  const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || createWindow();
+  const win = getOrCreateEditorWindow();
   if (win.isDestroyed() || isSimulationPage(win.webContents.getURL())) return;
   const wcId = win.webContents.id;
   // Never dispatch mutating/export commands to a window currently in read-only pitch viewer mode.
   if (command !== 'openViewer' && viewerTracker.isViewerWindow(wcId)) return;
-  let source;
-  if (command === 'open' || command === 'openViewer') {
+  if (command === 'open' || command === 'openViewer' || command === 'openMvrDialog') {
     const isViewer = command === 'openViewer';
+    const isMvrOnly = command === 'openMvrDialog';
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-      title: isViewer ? 'Open show in pitch viewer' : 'Open show or rig',
-      filters: isViewer ? viewerOpenFilters : openFilters,
+      title: isViewer ? 'Open show in pitch viewer' : isMvrOnly ? 'Import MVR scene' : 'Open show or rig',
+      filters: isViewer ? viewerOpenFilters : isMvrOnly ? mvrOnlyFilters : openFilters,
       properties: ['openFile'],
     });
     if (canceled || !filePaths.length) return;
-    try {
-      const filename = filePaths[0];
-      const lower = filename.toLowerCase();
-      if (isViewer) {
-        if (lower.endsWith('.zip')) {
-          source = await readBoundedFile(filename, true);
-        } else if (lower.endsWith('.json')) {
-          source = await readBoundedFile(filename, false);
-        } else {
-          throw new Error('Pitch viewer opens StageForge shows (.stageforge.show.json) and bundles (.stageforge.zip).');
-        }
-      } else if (lower.endsWith('.zip') || lower.endsWith('.mvr')) {
-        source = await readBoundedFile(filename, true);
-        command = lower.endsWith('.mvr') ? 'openMvr' : 'openBundle';
-      } else {
-        source = await readBoundedFile(filename, false);
-      }
-    } catch (error) {
-      dialog.showErrorBox('Could not open file', error instanceof Error ? error.message : 'Could not read this file.');
-      return;
-    }
+    await enqueueAndDrainOpen(filePaths[0], 'dialog', {
+      viewerOnly: isViewer,
+      allowGenericDialogExt: true,
+    });
+    return;
   }
-  if (win.isDestroyed()) return;
-  const contents = win.webContents;
-  const send = () => {
+  sendWhenLoaded(win, (contents) => {
     if (contents.isDestroyed() || !isEditorPage(contents.getURL())) return;
     if (command !== 'openViewer' && viewerTracker.isViewerWindow(contents.id)) return;
-    contents.send('stageforge:rig-command', command, source);
-  };
-  if (contents.isLoadingMainFrame()) contents.once('did-finish-load', send);
-  else send();
+    contents.send('stageforge:rig-command', command);
+  });
 }
 
-function registerDmxIpc() {
+function buildSaveDialogConfig(format, suggestedName) {
+  const safeBase = (typeof suggestedName === 'string' && suggestedName.trim()
+    ? path.basename(suggestedName.trim())
+    : 'stageforge-show');
+  if (format === 'show') {
+    const name = safeBase.toLowerCase().endsWith('.json') ? safeBase : `${safeBase}.stageforge.show.json`;
+    return { title: 'Save show JSON', defaultName: name, filters: showFilters };
+  }
+  if (format === 'loose-show') {
+    const name = safeBase.toLowerCase().endsWith('.json') ? safeBase : `${safeBase}.stageforge.loose.json`;
+    return { title: 'Save loose show manifest', defaultName: name, filters: showFilters };
+  }
+  if (format === 'bundle') {
+    const name = safeBase.toLowerCase().endsWith('.zip') ? safeBase : `${safeBase}.stageforge.zip`;
+    return { title: 'Save show bundle', defaultName: name, filters: bundleFilters };
+  }
+  // DL14: Desktop-native Save As default is `.sfshow`.
+  const name = safeBase.toLowerCase().endsWith('.sfshow') ? safeBase : `${safeBase}.sfshow`;
+  return { title: 'Save show', defaultName: name, filters: sfshowFilters };
+}
+
+function registerDesktopIpc() {
   const isRestricted = (wcId) => {
     const contents = webContents.fromId(wcId);
     return viewerTracker.isViewerWindow(wcId) ||
@@ -408,6 +754,7 @@ function registerDmxIpc() {
   });
   ipcMain.on('stageforge:document-dirty', (event, dirty) => {
     if (!isAuthorizedDmxSender(event) || typeof dirty !== 'boolean') return;
+    confirmedOpenDiscardWindows.delete(event.sender.id);
     if (dirty) {
       dirtyWindows.add(event.sender.id);
       confirmedCloseWindows.delete(event.sender.id);
@@ -416,6 +763,133 @@ function registerDmxIpc() {
       confirmedCloseWindows.delete(event.sender.id);
     }
   });
+
+  // DL14-DL15: Main-owned document session IPC (never accepts arbitrary paths from renderer).
+  ipcMain.handle('stageforge:document-action', async (event, command) => {
+    if (!isAuthorizedDmxSender(event)) throw new Error('Unauthorized document action.');
+    const wcId = event.sender.id;
+    if (isRestricted(wcId)) throw new Error('Document actions are disabled in viewer mode.');
+    const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow();
+    if (!command || typeof command !== 'object') throw new Error('Invalid document action.');
+
+    switch (command.type) {
+      case 'getState':
+        return {
+          ...docSession.getPublicDocumentState(wcId),
+          hasPendingOpen: docSession.queuedCount() > 0 || docSession.hasPendingOpens(wcId),
+          recent: docSession.listPublicRecent(),
+        };
+      case 'openDialog':
+        await runRigCommand('open');
+        return { ok: true };
+      case 'openMvrDialog':
+        await runRigCommand('openMvrDialog');
+        return { ok: true };
+      case 'openRecent': {
+        const targetPath = docSession.resolveRecentPath(command.recentId);
+        if (!targetPath) return { ok: false, error: 'That recent file is no longer listed.' };
+        const opened = await enqueueAndDrainOpen(targetPath, 'recent', {
+          viewerOnly: false,
+          allowGenericDialogExt: true,
+          recentId: command.recentId,
+        });
+        return { ok: opened };
+      }
+      case 'clearRecent':
+        await docSession.clearRecent();
+        return { ok: true };
+      case 'markUntitled':
+        docSession.clearWindow(wcId);
+        return { ok: true };
+      case 'ackOpen':
+        return await docSession.ackOpen(wcId, {
+          openToken: command.openToken,
+          ok: Boolean(command.ok),
+          title: typeof command.title === 'string' ? command.title : undefined,
+          restrictDirectSave: command.restrictDirectSave === true,
+          resolvedSaveFormat: typeof command.resolvedSaveFormat === 'string' ? command.resolvedSaveFormat : undefined,
+        });
+      case 'saveCurrent':
+      case 'saveAs': {
+        const payload = command.bytes ?? command.text;
+        const startWindowEpoch = docSession.getWindowEpoch(wcId);
+        const current = command.type === 'saveCurrent' ? docSession.getCurrentDocument(wcId) : null;
+        let targetPath = null;
+        if (command.type === 'saveCurrent' && command.expectedDocGeneration) {
+          // M1: Fail closed if the active document changed while the renderer was serializing.
+          if (!current || current.docGeneration !== command.expectedDocGeneration || docSession.hasPendingOpens(wcId)) {
+            return { saved: false, stale: true };
+          }
+          if (current.canDirectSave && current.filePath && current.saveFormat === command.format) {
+            targetPath = current.filePath;
+          }
+        }
+        if (!targetPath) {
+          const cfg = buildSaveDialogConfig(command.format, command.suggestedName);
+          const { canceled, filePath } = await dialog.showSaveDialog(win, {
+            title: cfg.title,
+            filters: cfg.filters,
+            defaultPath: path.join(app.getPath('documents'), cfg.defaultName),
+          });
+          if (canceled || !filePath) {
+            return { saved: false, cancelled: true };
+          }
+          // Re-check after async Save As dialog: abort before writing if another show opened in the meantime.
+          if (docSession.getWindowEpoch(wcId) !== startWindowEpoch || docSession.hasPendingOpens(wcId)) {
+            return { saved: false, stale: true };
+          }
+          // M2: Validate & normalize target suffix against the serialized payload format before writing.
+          targetPath = normalizeSaveTargetPath(filePath, command.format);
+        }
+        await writeFileAtomic(targetPath, payload);
+        const committed = await docSession.commitSavedPath(wcId, {
+          filePath: targetPath,
+          title: typeof command.title === 'string' ? command.title : undefined,
+          format: command.format,
+          expectedWindowEpoch: startWindowEpoch,
+        });
+        return {
+          saved: true,
+          stale: Boolean(committed?.stale),
+          docGeneration: committed?.docGeneration ?? null,
+          displayName: committed?.displayName ?? path.basename(targetPath),
+          canDirectSave: Boolean(committed?.canDirectSave),
+          saveFormat: committed?.saveFormat ?? (committed?.stale ? null : command.format),
+        };
+      }
+      default:
+        throw new Error('Unsupported document action.');
+    }
+  });
+
+  // DL17: Diagnostics snapshot, clipboard report, and manual release check.
+  ipcMain.handle('stageforge:desktop-diagnostics', async (event, command) => {
+    if (!isAuthorizedDmxSender(event)) throw new Error('Unauthorized diagnostics request.');
+    const wcId = event.sender.id;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!command || typeof command !== 'object') throw new Error('Invalid diagnostics command.');
+    if (command.type === 'updateRendererSnapshot') {
+      const snap = command.snapshot && typeof command.snapshot === 'object' ? command.snapshot : {};
+      rendererDiagnosticsByWindow.set(wcId, {
+        qualityPreset: typeof snap.qualityPreset === 'string' ? snap.qualityPreset.slice(0, 32) : 'unknown',
+        effectiveQualityPreset: typeof snap.effectiveQualityPreset === 'string' ? snap.effectiveQualityPreset.slice(0, 32) : 'unknown',
+        renderTier: typeof snap.renderTier === 'string' ? snap.renderTier.slice(0, 16) : 'unknown',
+        gpuTimerStatus: typeof snap.gpuTimerStatus === 'string' ? snap.gpuTimerStatus.slice(0, 32) : 'unknown',
+        gpuMs: typeof snap.gpuMs === 'number' && Number.isFinite(snap.gpuMs) ? snap.gpuMs : null,
+      });
+      return { ok: true };
+    }
+    if (command.type === 'copyReport') {
+      const report = formatDiagnosticsReport(wcId);
+      clipboard.writeText(report);
+      return { ok: true, report };
+    }
+    if (command.type === 'checkUpdates') {
+      return await handleCheckForUpdates(win);
+    }
+    throw new Error('Unsupported diagnostics command.');
+  });
+
   const { onControl: onShowControl } = createShowControlIpcHandlers(() => showControl, {
     isRestricted,
     interlock: outputInterlock,
@@ -451,15 +925,89 @@ function registerDmxIpc() {
   ipcMain.handle('stageforge:viewer-mode', onSetViewerMode);
 }
 
+function rebuildApplicationMenu() {
+  const run = (cmd) => { void runRigCommand(cmd).catch(() => {}); };
+  const recentList = docSession ? docSession.listPublicRecent() : [];
+  const recentSubmenu = recentList.length
+    ? [
+      ...recentList.map((item) => ({
+        label: item.displayName,
+        click: () => {
+          const target = docSession.resolveRecentPath(item.id);
+          if (target) {
+            void enqueueAndDrainOpen(target, 'recent', {
+              viewerOnly: false,
+              allowGenericDialogExt: true,
+              recentId: item.id,
+            }).catch(() => {});
+          }
+        },
+      })),
+      { type: 'separator' },
+      { label: 'Clear Recently Opened', click: () => { void docSession?.clearRecent(); } },
+    ]
+    : [{ label: 'No recent files', enabled: false }];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    { id: 'file-menu', label: 'File', submenu: [
+      { id: 'file-new', label: 'New show', accelerator: 'CmdOrCtrl+N', click: () => run('newShow') },
+      { id: 'file-open', label: 'Open show or rig…', accelerator: 'CmdOrCtrl+O', click: () => run('open') },
+      { id: 'file-open-recent', label: 'Open Recent', submenu: recentSubmenu },
+      { id: 'file-open-viewer', label: 'Open in viewer…', accelerator: 'CmdOrCtrl+Shift+O', click: () => run('openViewer') },
+      { type: 'separator' },
+      { id: 'file-save', label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => run('save') },
+      { id: 'file-save-sfshow', label: 'Save As (.sfshow)…', accelerator: 'CmdOrCtrl+Shift+S', click: () => run('sfshow') },
+      { id: 'file-save-show', label: 'Save show as…', click: () => run('show') },
+      { id: 'file-save-bundle', label: 'Save show bundle…', click: () => run('bundle') },
+      { id: 'file-export-rig', label: 'Export rig…', click: () => run('export') },
+      { id: 'file-export-submenu', label: 'Export', submenu: [
+        { id: 'file-export-mvr', label: 'MVR scene for consoles and visualizers…', click: () => run('mvr') },
+        { id: 'file-export-dxf', label: 'CAD plan (DXF)…', click: () => run('dxf') },
+        { id: 'file-export-glb', label: '3D scene (GLB)…', click: () => run('glb') },
+        { id: 'file-export-csv', label: 'DMX channel patch (CSV)…', click: () => run('csv') },
+      ] },
+      { type: 'separator' }, { role: isMac ? 'close' : 'quit' },
+    ] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [{ role: 'togglefullscreen' }, { type: 'separator' },
+      { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
+    { role: 'windowMenu' },
+    {
+      id: 'help-menu',
+      label: 'Help',
+      submenu: [
+        { id: 'help-about', label: 'About StageForge', click: () => handleAboutDialog() },
+        {
+          id: 'help-copy-diagnostics',
+          label: 'Copy Diagnostics Report',
+          click: () => {
+            const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+            clipboard.writeText(formatDiagnosticsReport(win?.webContents?.id));
+          },
+        },
+        { type: 'separator' },
+        { id: 'help-check-updates', label: 'Check for updates…', click: () => { void handleCheckForUpdates(); } },
+      ],
+    },
+  ]));
+  syncMenuForWindow();
+}
+
 const hasLock = app.requestSingleInstanceLock();
 if (!hasLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
+    }
+    const targetPath = extractOpenPathFromArgv(argv);
+    if (targetPath) {
+      // L2: Buffer pre-ready second-instance opens if docSession is not yet initialized.
+      void enqueueAndDrainOpen(targetPath, 'second-instance', { allowGenericDialogExt: false });
     }
   });
 
@@ -490,13 +1038,20 @@ if (!hasLock) {
     quit: () => app.quit(),
   }));
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     protocol.handle('stageforge', serveRenderer);
+
+    const userDataDir = app.getPath('userData');
+    docSession = createDocumentSessionManager({
+      userDataDir,
+      onRecentChanged: (list) => broadcastRecentFiles(list),
+    });
+    await docSession.loadRecent();
 
     const testPorts = resolveTestPorts();
     artnetRx = createArtNetRxMux();
     dmx = createDmxController({
-      userDataDir: app.getPath('userData'),
+      userDataDir,
       testPorts,
       artnetRx,
       onStatus: (status, targetOwnerId) => {
@@ -583,7 +1138,7 @@ if (!hasLock) {
         return Boolean(wc && !wc.isDestroyed() && isAppPage(wc.getURL()));
       },
     });
-    registerDmxIpc();
+    registerDesktopIpc();
 
     powerMonitor.on('suspend', () => {
       revokeDesktopInputsForLifecycle('the computer suspended');
@@ -725,33 +1280,19 @@ if (!hasLock) {
       } else callback(true);
     });
 
-    const run = (cmd) => { void runRigCommand(cmd).catch(() => {}); };
-    Menu.setApplicationMenu(Menu.buildFromTemplate([
-      ...(isMac ? [{ role: 'appMenu' }] : []),
-      { id: 'file-menu', label: 'File', submenu: [
-        { id: 'file-open', label: 'Open show or rig…', accelerator: 'CmdOrCtrl+O', click: () => run('open') },
-        { id: 'file-open-viewer', label: 'Open in viewer…', accelerator: 'CmdOrCtrl+Shift+O', click: () => run('openViewer') },
-        { type: 'separator' },
-        { id: 'file-save-show', label: 'Save show as…', accelerator: 'CmdOrCtrl+S', click: () => run('show') },
-        { id: 'file-save-bundle', label: 'Save show bundle…', click: () => run('bundle') },
-        { id: 'file-export-rig', label: 'Export rig…', accelerator: 'CmdOrCtrl+Shift+S', click: () => run('export') },
-        { id: 'file-export-submenu', label: 'Export', submenu: [
-          { id: 'file-export-mvr', label: 'MVR scene for consoles and visualizers…', click: () => run('mvr') },
-          { id: 'file-export-dxf', label: 'CAD plan (DXF)…', click: () => run('dxf') },
-          { id: 'file-export-glb', label: '3D scene (GLB)…', click: () => run('glb') },
-          { id: 'file-export-csv', label: 'DMX channel patch (CSV)…', click: () => run('csv') },
-        ] },
-        { type: 'separator' }, { role: isMac ? 'close' : 'quit' },
-      ] },
-      { role: 'editMenu' },
-      { label: 'View', submenu: [{ role: 'togglefullscreen' }, { type: 'separator' },
-        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
-      { role: 'windowMenu' },
-    ]));
+    // L1: Create initial window BEFORE marking appReady so pre-ready macOS open-file events never spawn a duplicate window.
+    const initialBounds = await loadWindowBounds(userDataDir, screen.getAllDisplays());
+    for (const item of preReadyOpenPaths.splice(0)) {
+      void docSession.enqueueOpenPath(item.filePath, item.origin, item);
+    }
+    rebuildApplicationMenu();
     app.on('browser-window-focus', (_event, win) => syncMenuForWindow(win));
-    createWindow();
+    createWindow(initialBounds);
+    appReady = true;
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (BrowserWindow.getAllWindows().length === 0) {
+        void loadWindowBounds(userDataDir, screen.getAllDisplays()).then((b) => createWindow(b));
+      }
     });
   });
 

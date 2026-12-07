@@ -1,0 +1,404 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Clock,
+  FilePlus2,
+  FolderOpen,
+  Glasses,
+  Import,
+  Play,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
+
+export interface StartPanelRecentFile {
+  id: string;
+  displayName: string;
+  title: string;
+  kind: string;
+  updatedAt: number;
+}
+
+export interface StartPanelProps {
+  fixtureCount: number;
+  laserCount: number;
+  canPlayDemo: boolean;
+  canPlayDetroit?: boolean;
+  isDesktop: boolean;
+  recentFiles: readonly StartPanelRecentFile[];
+  initialDontShowOnStartup: boolean;
+  onChangeDontShowOnStartup: (dontShow: boolean) => void;
+  onWatchDetroit: () => void;
+  onPlaySignalTower: () => void;
+  onNewShow: () => void;
+  onOpenShow: (file?: File) => Promise<void> | void;
+  onImportMvr: (file?: File) => Promise<void> | void;
+  onOpenRecent: (recentId: string) => Promise<void> | void;
+  onClearRecent: () => Promise<void> | void;
+  onOpenHelp: () => void;
+  onOpenLdiBoard: () => void;
+  onEnterStage: () => void;
+}
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function formatKindBadge(kind: string): string {
+  if (kind === 'sfshow') return '.sfshow';
+  if (kind === 'bundle') return '.zip';
+  if (kind === 'mvr') return '.mvr';
+  if (kind === 'loose-json') return 'loose';
+  if (kind === 'rig-json') return 'rig';
+  return 'show';
+}
+
+export const StartPanel: React.FC<StartPanelProps> = ({
+  fixtureCount,
+  laserCount,
+  canPlayDemo,
+  canPlayDetroit = false,
+  isDesktop,
+  recentFiles,
+  initialDontShowOnStartup,
+  onChangeDontShowOnStartup,
+  onWatchDetroit,
+  onPlaySignalTower,
+  onNewShow,
+  onOpenShow,
+  onImportMvr,
+  onOpenRecent,
+  onClearRecent,
+  onOpenHelp,
+  onOpenLdiBoard,
+  onEnterStage,
+}) => {
+  const res = useViewportResolution();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const primaryBtnRef = useRef<HTMLButtonElement>(null);
+  const openInputRef = useRef<HTMLInputElement>(null);
+  const mvrInputRef = useRef<HTMLInputElement>(null);
+  const onEnterRef = useRef(onEnterStage);
+  onEnterRef.current = onEnterStage;
+  const [dontShow, setDontShow] = useState(initialDontShowOnStartup);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    primaryBtnRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onEnterRef.current();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const nodes = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+          (el) => el.getClientRects().length > 0,
+        );
+        if (!nodes.length) return;
+        const first = nodes[0];
+        const last = nodes[nodes.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !dialogRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !dialogRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (prevActive && prevActive.isConnected && prevActive.getClientRects().length > 0) {
+        prevActive.focus();
+      }
+    };
+  }, []);
+
+  const runAsync = async (fn: () => Promise<void> | void) => {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : 'Could not complete that action.');
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="ldi-splash-backdrop start-panel-backdrop"
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onEnterStage();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="start-panel-title"
+        data-testid="start-panel"
+        className="start-panel-modal"
+      >
+        <div className="start-panel-content">
+          <div className="start-panel-topbar">
+            <div className="start-panel-brand">
+              <span className="start-panel-kicker">STAGEFORGE 3D STUDIO</span>
+              <h2 id="start-panel-title">Start a Show</h2>
+            </div>
+            <button
+              type="button"
+              className="ldi-skip-btn"
+              aria-label="Enter live stage"
+              disabled={busy}
+              onClick={onEnterStage}
+            >
+              <X size={15} aria-hidden="true" />
+              <span>Close</span>
+            </button>
+          </div>
+
+          <p className="start-panel-subtitle">
+            Design 2D→3D stages, program real-time lighting &amp; lasers, walk in 360° VR, or save portable{' '}
+            <code>.sfshow</code> bundles. Physical DMX/laser outputs default OFF on every launch.
+          </p>
+
+          {/* Featured Live Shows */}
+          <div className="start-panel-hero-grid" role="group" aria-label="Featured live shows">
+            {canPlayDetroit && (
+              <button
+                ref={primaryBtnRef}
+                type="button"
+                className="start-hero-card is-detroit"
+                data-testid="start-watch-detroit"
+                disabled={busy}
+                onClick={onWatchDetroit}
+              >
+                <span className="start-hero-badge">7-ACT LIVE CONCERT</span>
+                <strong>
+                  <Play size={16} aria-hidden="true" />
+                  <span>Watch Detroit</span>
+                </strong>
+                <small>Auto-playing tour across 6 iconic Detroit venues with synchronized music &amp; crowd</small>
+              </button>
+            )}
+            <button
+              ref={!canPlayDetroit ? primaryBtnRef : undefined}
+              type="button"
+              className="start-hero-card is-signal"
+              data-testid="start-play-signal-tower"
+              disabled={busy || !canPlayDemo}
+              onClick={canPlayDemo ? onPlaySignalTower : onEnterStage}
+            >
+              <span className="start-hero-badge">FLAGSHIP ARENA</span>
+              <strong>
+                <Sparkles size={16} aria-hidden="true" />
+                <span>Play Signal Tower</span>
+              </strong>
+              <small>Synchronized lighting, volumetric lasers &amp; arena demo track</small>
+            </button>
+          </div>
+
+          {/* Workspace & File Actions */}
+          <div className="start-panel-actions-grid" role="group" aria-label="Show workspace actions">
+            <button
+              type="button"
+              className="start-action-tile"
+              data-testid="start-new-show"
+              disabled={busy}
+              onClick={onNewShow}
+            >
+              <FilePlus2 size={18} aria-hidden="true" />
+              <span>New Show</span>
+              <small>Clean stage &amp; desk</small>
+            </button>
+            <button
+              type="button"
+              className="start-action-tile"
+              data-testid="start-open-show"
+              disabled={busy}
+              onClick={() => {
+                if (isDesktop) {
+                  void runAsync(() => onOpenShow());
+                } else {
+                  openInputRef.current?.click();
+                }
+              }}
+            >
+              <FolderOpen size={18} aria-hidden="true" />
+              <span>Open Show…</span>
+              <small>.sfshow, .zip, .json</small>
+            </button>
+            <button
+              type="button"
+              className="start-action-tile"
+              data-testid="start-import-mvr"
+              disabled={busy}
+              onClick={() => {
+                if (isDesktop) {
+                  void runAsync(() => onImportMvr());
+                } else {
+                  mvrInputRef.current?.click();
+                }
+              }}
+            >
+              <Import size={18} aria-hidden="true" />
+              <span>Import MVR…</span>
+              <small>DIN SPEC 15801 .mvr</small>
+            </button>
+            <a
+              className="start-action-tile is-xr"
+              href={`${import.meta.env.BASE_URL}xr-show.html`}
+            >
+              <Glasses size={18} aria-hidden="true" />
+              <span>One-Tap XR Show</span>
+              <small>360° VR / Cinema</small>
+            </a>
+          </div>
+
+          {!isDesktop && (
+            <>
+              <input
+                ref={openInputRef}
+                type="file"
+                hidden
+                accept=".sfshow,.json,.zip,.mvr,application/json,application/zip"
+                aria-label="Open show from Start Panel"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void runAsync(() => onOpenShow(file));
+                }}
+              />
+              <input
+                ref={mvrInputRef}
+                type="file"
+                hidden
+                accept=".mvr"
+                aria-label="Import MVR from Start Panel"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void runAsync(() => onImportMvr(file));
+                }}
+              />
+            </>
+          )}
+
+          {/* Desktop Recent Shows (opaque IDs only — main process owns file paths) */}
+          {(isDesktop || recentFiles.length > 0) && (
+            <section className="start-recent-section" aria-label="Recent shows">
+              <div className="start-recent-head">
+                <h3>
+                  <Clock size={14} aria-hidden="true" />
+                  <span>Recent Shows</span>
+                </h3>
+                {recentFiles.length > 0 && (
+                  <button
+                    type="button"
+                    className="start-recent-clear"
+                    disabled={busy}
+                    onClick={() => void runAsync(() => onClearRecent())}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+              {recentFiles.length > 0 ? (
+                <ul className="start-recent-list">
+                  {recentFiles.slice(0, 6).map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className="start-recent-item"
+                        disabled={busy}
+                        onClick={() => void runAsync(() => onOpenRecent(item.id))}
+                      >
+                        <span className="start-recent-title">{item.title || item.displayName}</span>
+                        <span className="start-recent-file">{item.displayName}</span>
+                        <span className="start-recent-kind">{formatKindBadge(item.kind)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="start-recent-empty">
+                  Shows you open or save as <code>.sfshow</code> appear here for one-click reopen.
+                </p>
+              )}
+            </section>
+          )}
+
+          {error && <p className="start-panel-error" role="alert">{error}</p>}
+
+          <div className="ldi-telemetry-strip">
+            <span>Rig ready: <strong>{fixtureCount} fixtures</strong> (incl. {laserCount} lasers)</span>
+            <span aria-hidden="true">·</span>
+            <span data-testid="splash-resolution-indicator">
+              UI: <strong>{res.width}×{res.height}</strong> ({res.renderWidth}×{res.renderHeight} @ {formatDprLabel(res.dpr)})
+            </span>
+          </div>
+
+          <footer className="start-panel-footer">
+            <label className="start-panel-checkbox">
+              <input
+                type="checkbox"
+                checked={dontShow}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setDontShow(checked);
+                  onChangeDontShowOnStartup(checked);
+                }}
+              />
+              <span>Don&apos;t show on startup</span>
+            </label>
+            <div className="start-panel-footer-actions">
+              <button
+                type="button"
+                className="start-footer-link"
+                disabled={busy}
+                onClick={onOpenHelp}
+              >
+                <BookOpen size={14} aria-hidden="true" />
+                <span>Interactive Guide</span>
+              </button>
+              <button
+                type="button"
+                className="start-footer-link"
+                disabled={busy}
+                onClick={onOpenLdiBoard}
+              >
+                <span>LDI Vegas Board</span>
+              </button>
+              <button
+                type="button"
+                className="ldi-btn is-vegas-primary start-enter-btn"
+                disabled={busy}
+                onClick={onEnterStage}
+              >
+                <span>Enter Live Stage</span>
+              </button>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </div>
+  );
+};

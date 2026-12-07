@@ -37,7 +37,9 @@ export function parseViewerJson(rawJson: string, bundledMedia: BundleAsset[] = [
  * Bundles run full manifest + SHA-256 verification before returning.
  */
 export async function parseViewerSource(source: File | string | Uint8Array, options?: BundleAssetBudgetOptions): Promise<ParsedViewerDocument> {
-  if (source instanceof Uint8Array || typeof source !== 'string' && source.name.toLowerCase().endsWith('.zip')) {
+  const isZipBundleFile = typeof source !== 'string' && !(source instanceof Uint8Array)
+    && (source.name.toLowerCase().endsWith('.zip') || source.name.toLowerCase().endsWith('.sfshow'));
+  if (source instanceof Uint8Array || isZipBundleFile) {
     const { MAX_BUNDLE_BYTES, openShowBundle } = await import('../data/showBundle');
     if ((source instanceof Uint8Array ? source.byteLength : source.size) > MAX_BUNDLE_BYTES) {
       throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
@@ -51,7 +53,7 @@ export async function parseViewerSource(source: File | string | Uint8Array, opti
     const lower = source.name.toLowerCase();
     if (!lower.endsWith('.json')) {
       const mvr = lower.endsWith('.mvr') ? ' Exit viewer to import MVR files.' : '';
-      throw new Error('Pitch viewer opens StageForge shows (.stageforge.show.json) and bundles (.stageforge.zip).' + mvr);
+      throw new Error('Pitch viewer opens StageForge shows (.sfshow, .stageforge.show.json) and bundles (.stageforge.zip).' + mvr);
     }
     if (source.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
   }

@@ -1,6 +1,6 @@
 {
   "name": "stageforge-3d",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -20,9 +20,10 @@
     "desktop:prepare:built": "npm run build:desktop-renderer && node desktop/prepare.mjs",
     "desktop:prepare": "npm run typecheck && npm run desktop:prepare:built",
     "desktop:start": "npm run desktop:prepare && electron desktop/build/app",
-    "desktop:win:package": "electron-builder --config desktop/builder.cjs --win portable --x64 --publish never",
+    "desktop:win:package": "electron-builder --config desktop/builder.cjs --win nsis portable --x64 --publish never",
     "desktop:win": "npm run desktop:prepare && npm run desktop:win:package",
-    "desktop:mac:package": "electron-builder --config desktop/builder.cjs --mac zip --arm64 --publish never",
+    "desktop:mac:package": "electron-builder --config desktop/builder.cjs --mac dmg zip --arm64 --publish never",
+    "desktop:mac:x64:package": "electron-builder --config desktop/builder.cjs --mac dmg zip --x64 --publish never",
     "desktop:mac": "npm run desktop:prepare && npm run desktop:mac:package",
     "verify:humans": "node scripts/verify-humans.mjs"
   },

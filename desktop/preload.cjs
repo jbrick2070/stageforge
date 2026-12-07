@@ -16,11 +16,13 @@ const psnInputStatusListeners = new Set();
 const psnInputBatchListeners = new Set();
 const mvrXchangeListeners = new Set();
 const saveDownloadDoneListeners = new Set();
+const recentFilesListeners = new Set();
 const DOWNLOAD_STATES = new Set(['completed', 'cancelled', 'interrupted']);
-let pending;
+const pendingCommands = [];
 let latestDmxStatus;
 let latestShowControlStatus;
 let latestAiBridgeStatus;
+let latestRecentFiles;
 
 // Realm-independent checks: IPC values are created in the preload's isolated world.
 const isBytes = value => ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]';
@@ -37,6 +39,20 @@ const SHOW_CONTROL_TYPES = new Set(['getStatus', 'configure', 'stop', 'send']);
 const AI_BRIDGE_CONTROL_TYPES = new Set(['getStatus', 'enable', 'disable', 'quiesced']);
 const OUTPUT_CLAIM_TYPES = new Set(['claim', 'release']);
 const OUTPUT_CLAIM_KINDS = new Set(['armed', 'serial']);
+const DOC_ACTION_TYPES = new Set([
+  'getState',
+  'openDialog',
+  'openMvrDialog',
+  'openRecent',
+  'clearRecent',
+  'ackOpen',
+  'saveCurrent',
+  'saveAs',
+  'markUntitled',
+]);
+const DOC_SAVE_FORMATS = new Set(['sfshow', 'bundle', 'show', 'loose-show']);
+const DIAGNOSTICS_TYPES = new Set(['copyReport', 'checkUpdates', 'updateRendererSnapshot']);
+const MAX_SAVE_IPC_BYTES = 512 * 1024 * 1024;
 
 function deliver(listener, args) {
   try {
@@ -113,6 +129,87 @@ function isMvrXchangeEvent(event) {
     typeof event.digestSha256 === 'string' && /^[0-9a-f]{64}$/.test(event.digestSha256);
 }
 
+function sanitizeRecentEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  if (
+    !textWithin(entry.id, 64) || !entry.id ||
+    !textWithin(entry.displayName, 255) || !entry.displayName ||
+    !textWithin(entry.title, 128) ||
+    !textWithin(entry.kind, 32) ||
+    !Number.isFinite(entry.updatedAt)
+  ) return null;
+  return {
+    id: entry.id,
+    displayName: entry.displayName,
+    title: entry.title,
+    kind: entry.kind,
+    updatedAt: entry.updatedAt,
+  };
+}
+
+function sanitizeOpenMeta(meta) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  if (
+    !textWithin(meta.openToken, 64) || !meta.openToken ||
+    !textWithin(meta.displayName, 255) || !meta.displayName ||
+    !textWithin(meta.kind, 32) ||
+    typeof meta.canDirectSave !== 'boolean'
+  ) return null;
+  return {
+    openToken: meta.openToken,
+    displayName: meta.displayName,
+    kind: meta.kind,
+    canDirectSave: meta.canDirectSave,
+    saveFormat: typeof meta.saveFormat === 'string' && meta.saveFormat.length <= 32 ? meta.saveFormat : null,
+  };
+}
+
+function isValidDocumentAction(command) {
+  if (!command || typeof command !== 'object' || Array.isArray(command) || !DOC_ACTION_TYPES.has(command.type)) {
+    return false;
+  }
+  switch (command.type) {
+    case 'getState':
+    case 'openDialog':
+    case 'openMvrDialog':
+    case 'clearRecent':
+    case 'markUntitled':
+      return exact(command, ['type']);
+    case 'openRecent':
+      return exact(command, ['type', 'recentId']) && textWithin(command.recentId, 64) && command.recentId.length > 0;
+    case 'ackOpen':
+      return (
+        typeof command.openToken === 'string' && command.openToken.length > 0 && command.openToken.length <= 64 &&
+        typeof command.ok === 'boolean' &&
+        (command.title === undefined || textWithin(command.title, 128)) &&
+        (command.restrictDirectSave === undefined || typeof command.restrictDirectSave === 'boolean') &&
+        (command.resolvedSaveFormat === undefined || DOC_SAVE_FORMATS.has(command.resolvedSaveFormat))
+      );
+    case 'saveCurrent':
+    case 'saveAs': {
+      const validData =
+        (isBytes(command.bytes) && command.bytes.byteLength > 0 && command.bytes.byteLength <= MAX_SAVE_IPC_BYTES) ||
+        (typeof command.text === 'string' && command.text.length > 0 && command.text.length <= 32 * 1024 * 1024);
+      return (
+        validData &&
+        DOC_SAVE_FORMATS.has(command.format) &&
+        textWithin(command.suggestedName, 255) &&
+        (command.title === undefined || textWithin(command.title, 128)) &&
+        (command.expectedDocGeneration === undefined || command.expectedDocGeneration === null || textWithin(command.expectedDocGeneration, 64))
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+ipcRenderer.on('stageforge:recent-files', (_event, list) => {
+  if (!Array.isArray(list)) return;
+  const clean = list.slice(0, 10).map(sanitizeRecentEntry).filter(Boolean);
+  latestRecentFiles = clean;
+  for (const listener of [...recentFilesListeners]) deliver(listener, [clean]);
+});
+
 ipcRenderer.on('stageforge:save-download-done', (_event, payload) => {
   if (
     !payload || typeof payload !== 'object' || Array.isArray(payload) ||
@@ -122,7 +219,7 @@ ipcRenderer.on('stageforge:save-download-done', (_event, payload) => {
   saveDownloadDoneListeners.forEach(listener => deliver(listener, [result]));
 });
 
-ipcRenderer.on('stageforge:rig-command', (_event, command, rawSource) => {
+ipcRenderer.on('stageforge:rig-command', (_event, command, rawSource, rawMeta) => {
   // Hand the renderer a Uint8Array: contextBridge copies typed arrays reliably.
   const binary = command === 'openBundle' || command === 'openMvr';
   const source = (binary || command === 'openViewer') && isBuffer(rawSource)
@@ -132,10 +229,15 @@ ipcRenderer.on('stageforge:rig-command', (_event, command, rawSource) => {
     (command === 'open' && typeof source === 'string') ||
     (binary && isBytes(source)) ||
     (command === 'openViewer' && (typeof source === 'string' || isBytes(source)));
-  if (!opening && !['export', 'show', 'bundle', 'dxf', 'glb', 'csv', 'mvr'].includes(command)) return;
-  const args = opening ? [command, source] : [command];
-  if (!listeners.size) pending = args;
-  else for (const listener of [...listeners]) deliver(listener, args);
+  if (!opening && !['newShow', 'save', 'sfshow', 'export', 'show', 'bundle', 'dxf', 'glb', 'csv', 'mvr'].includes(command)) return;
+  const meta = opening ? sanitizeOpenMeta(rawMeta) : null;
+  const args = opening ? (meta ? [command, source, meta] : [command, source]) : [command];
+  if (!listeners.size) {
+    if (pendingCommands.length >= 16) pendingCommands.shift();
+    pendingCommands.push(args);
+  } else {
+    for (const listener of [...listeners]) deliver(listener, args);
+  }
 });
 
 ipcRenderer.on('stageforge:dmx-status', (_event, status) => {
@@ -217,10 +319,9 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
   onRigCommand(listener) {
     if (typeof listener !== 'function') throw new TypeError('Expected a rig command listener');
     listeners.add(listener);
-    if (pending) {
-      const args = pending;
-      pending = undefined;
-      deliver(listener, args);
+    if (pendingCommands.length) {
+      const queued = pendingCommands.splice(0);
+      for (const args of queued) deliver(listener, args);
     }
     return () => listeners.delete(listener);
   },
@@ -363,5 +464,28 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
     if (typeof listener !== 'function') throw new TypeError('Expected a save download listener');
     saveDownloadDoneListeners.add(listener);
     return () => saveDownloadDoneListeners.delete(listener);
+  },
+  documentAction(command) {
+    if (!isValidDocumentAction(command)) {
+      return Promise.reject(new TypeError('Expected a valid document action'));
+    }
+    return ipcRenderer.invoke('stageforge:document-action', command);
+  },
+  onRecentFiles(listener) {
+    if (typeof listener !== 'function') throw new TypeError('Expected a recent files listener');
+    recentFilesListeners.add(listener);
+    if (latestRecentFiles) deliver(listener, [latestRecentFiles]);
+    return () => recentFilesListeners.delete(listener);
+  },
+  desktopDiagnostics(command) {
+    if (
+      !command ||
+      typeof command !== 'object' ||
+      Array.isArray(command) ||
+      !DIAGNOSTICS_TYPES.has(command.type)
+    ) {
+      return Promise.reject(new TypeError('Expected a valid desktop diagnostics command'));
+    }
+    return ipcRenderer.invoke('stageforge:desktop-diagnostics', command);
   },
 });

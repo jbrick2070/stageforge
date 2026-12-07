@@ -285,27 +285,58 @@ import {
   ShowState,
 } from './types/show';
 
+const StartPanel = deferredComponent(() => import('./components/StartPanel').then((m) => m.StartPanel));
 const LdiVegasSplash = deferredComponent(() => import('./components/LdiVegasSplash').then((m) => m.LdiVegasSplash));
 const LDI_SPLASH_DISMISSED_KEY = 'stageforge.ldiSplashDismissed.v1';
+const START_PANEL_DISMISSED_KEY = 'stageforge.startPanelDismissed.v1';
+
+function readStartPanelDontShow(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(START_PANEL_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function shouldOpenLdiSplashOnBoot(): boolean {
   if (typeof window === 'undefined') return false;
   const params = new URLSearchParams(window.location.search);
-  if (params.has('ldi')) return !isViewerUrlSearch(window.location.search);
+  return params.has('ldi') && !isViewerUrlSearch(window.location.search);
+}
+
+function shouldOpenStartPanelOnBoot(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
   if (
-    params.has('probe')
+    params.has('ldi')
+    || params.has('probe')
     || parseConcertUrlParams(window.location.search).showId === DETROIT_CONCERT_ID
     || isViewerUrlSearch(window.location.search)
-    || Boolean(window.stageforgeDesktop)
     || Boolean(typeof navigator !== 'undefined' && navigator.webdriver)
   ) {
     return false;
   }
   try {
-    return window.sessionStorage.getItem(LDI_SPLASH_DISMISSED_KEY) !== '1';
+    if (window.localStorage.getItem(START_PANEL_DISMISSED_KEY) === '1') return false;
+    if (window.sessionStorage.getItem(START_PANEL_DISMISSED_KEY) === '1') return false;
+    if (window.sessionStorage.getItem(LDI_SPLASH_DISMISSED_KEY) === '1') return false;
+    return true;
   } catch {
     return true;
   }
+}
+
+function hasZipContainerMagic(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 4) return false;
+  return (
+    bytes[0] === 0x50
+    && bytes[1] === 0x4b
+    && (
+      (bytes[2] === 0x03 && bytes[3] === 0x04)
+      || (bytes[2] === 0x05 && bytes[3] === 0x06)
+      || (bytes[2] === 0x07 && bytes[3] === 0x08)
+    )
+  );
 }
 
 function deriveShowShotDocumentId(rig: RigConfig): string {
@@ -477,6 +508,7 @@ type BundleAssetSelection = Pick<AssetBundleReference, 'entries' | 'availableDig
 type PendingMvr = {
   result: Omit<MvrImport, 'resources'>; bundleAssets?: AssetBundleReference; normalized: RigConfig; request: number; fileName: string;
   gdtf?: { reads: ReadonlyMap<string, GdtfProfileRead>; budget: { remaining: number; opsRemaining: number }; parseCount: number };
+  desktopOpenToken?: string;
 };
 
 type AuthoredDocument = {
@@ -1197,6 +1229,9 @@ export const App: React.FC = () => {
   const [costModalRetry, setCostModalRetry] = useState(0);
   const [showFilesFocusAction, setShowFilesFocusAction] = useState<'open' | undefined>(undefined);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [startPanelOpen, setStartPanelOpen] = useState<boolean>(shouldOpenStartPanelOnBoot);
+  const [startPanelDontShow, setStartPanelDontShow] = useState<boolean>(readStartPanelDontShow);
+  const [desktopRecentFiles, setDesktopRecentFiles] = useState<DesktopRecentFileBridge[]>([]);
   const [ldiSplashOpen, setLdiSplashOpen] = useState<boolean>(shouldOpenLdiSplashOnBoot);
   const [uiDensity, setUiDensity] = useState<UiDensity>(() => resolveInitialUiDensity(
     typeof window !== 'undefined' ? window.location.search : '',
@@ -1389,16 +1424,53 @@ export const App: React.FC = () => {
   const [filesOpen, setFilesOpen] = useState(false);
   const [pendingMvr, setPendingMvrState] = useState<PendingMvr | null>(null);
   const pendingMvrRef = useRef<PendingMvr | null>(null);
+  const desktopDocEpochRef = useRef(0);
+  const detachDesktopDocument = useCallback(() => {
+    desktopDocEpochRef.current += 1;
+    void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
+  }, []);
+  const ackDesktopOpen = useCallback((
+    openToken: string | undefined,
+    ok: boolean,
+    title?: string,
+    restrictDirectSave?: boolean,
+    resolvedSaveFormat?: 'sfshow' | 'bundle' | 'show' | 'loose-show',
+  ) => {
+    if (!openToken) return;
+    if (ok) desktopDocEpochRef.current += 1;
+    void window.stageforgeDesktop?.documentAction?.({
+      type: 'ackOpen',
+      openToken,
+      ok,
+      ...(title ? { title: title.slice(0, 128) } : {}),
+      ...(restrictDirectSave ? { restrictDirectSave: true } : {}),
+      ...(resolvedSaveFormat ? { resolvedSaveFormat } : {}),
+    })?.catch(() => {});
+  }, []);
   const setPendingMvr = (next: PendingMvr | null) => {
-    pendingMvrRef.current?.bundleAssets?.release();
+    const prev = pendingMvrRef.current;
+    if (prev && prev !== next && prev.desktopOpenToken) {
+      ackDesktopOpen(prev.desktopOpenToken, false);
+    }
+    prev?.bundleAssets?.release();
     pendingMvrRef.current = next;
     setPendingMvrState(next);
   };
-  const [pendingLooseShow, setPendingLooseShow] = useState<{
+  const [pendingLooseShow, setPendingLooseShowState] = useState<{
     show: ReturnType<typeof parseShowFile>;
     entries: readonly BundleAssetManifestEntry[];
     request: number;
+    desktopOpenToken?: string;
   } | null>(null);
+  const pendingLooseShowRef = useRef(pendingLooseShow);
+  const setPendingLooseShow = (next: typeof pendingLooseShow) => {
+    const prev = pendingLooseShowRef.current;
+    if (prev && prev !== next && prev.desktopOpenToken) {
+      ackDesktopOpen(prev.desktopOpenToken, false);
+    }
+    pendingLooseShowRef.current = next;
+    setPendingLooseShowState(next);
+  };
   const [lastMvrReport, setLastMvrReport] = useState<MvrReportRecord | null>(null);
   const lastMvrReportRef = useRef(lastMvrReport);
   const [viewingMvrReport, setViewingMvrReport] = useState(false);
@@ -5693,6 +5765,7 @@ export const App: React.FC = () => {
       setShowFilesFocusAction(undefined);
       helpLaunchEpochRef.current += 1;
       setHelpOpen(false);
+      setStartPanelOpen(false);
       setLdiSplashOpen(false);
       setPreflightOpen(false);
       setMeasureOptions(DEFAULT_MEASURE_OVERLAY_OPTIONS);
@@ -5832,8 +5905,8 @@ export const App: React.FC = () => {
     tourText: INITIAL_SHOW_STATE.led.tourText,
   });
 
-  const openDocument = (rawJson: string, bundledMedia: BundleAsset[] = []) => {
-    if (!capabilitiesRef.current.edit) return;
+  const openDocument = (rawJson: string, bundledMedia: BundleAsset[] = [], fromDesktopPipeline = false): 'rig' | 'show' | null => {
+    if (!capabilitiesRef.current.edit) return null;
     const json = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;
     if (json.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(json).length > MAX_SHOW_JSON_BYTES) {
       throw new Error('This JSON file exceeds the 32 MiB limit.');
@@ -5844,6 +5917,7 @@ export const App: React.FC = () => {
       const next = normalizeDesign(parseRigJson(json));
       const current = rigRef.current;
       const resetShowcaseLook = isSignalTower(current) && !isSignalTower(next);
+      if (!fromDesktopPipeline) detachDesktopDocument();
       applyDocumentEdit('Imported a rig', () => {
         resetMvrDocument();
         cancelDemoLoads();
@@ -5862,18 +5936,22 @@ export const App: React.FC = () => {
         if (resetShowcaseLook) clearShowcaseLookDefaults();
         previewRig(); showToast(`Opened ${next.name}.`);
       }, { resetShowcaseLook });
-      return;
+      return 'rig';
     }
     // Parse and normalize everything fallible before mutating any live desk state or assets.
-    installShowDocument(parseShowFile(json), bundledMedia);
+    installShowDocument(parseShowFile(json), bundledMedia, undefined, [], { fromDesktopPipeline });
+    return 'show';
   };
   const installShowDocument = (file: ReturnType<typeof parseShowFile>, bundledMedia: BundleAsset[] = [],
     reference?: AssetBundleReference, warnings: string[] = [],
-    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame; preserveSession?: boolean },
+    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame; preserveSession?: boolean; fromDesktopPipeline?: boolean },
   ) => {
     const nextRig = normalizeDesign(file.rig);
     const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
     const wall = file.media?.screen ?? NO_SCREEN;
+    // H1: Any document open outside the desktop main-process openToken pipeline (drag-drop, file input,
+    // example, restore, recovery, New Show) MUST detach main's prior file path so Ctrl+S never overwrites it.
+    if (!options?.fromDesktopPipeline) detachDesktopDocument();
 
     applyDocumentEdit('Opened a show file', () => {
       cancelDemoLoads();
@@ -5941,37 +6019,43 @@ export const App: React.FC = () => {
   };
   const installShowDocumentRef = useRef(installShowDocument);
   installShowDocumentRef.current = installShowDocument;
-  const openBundleBytes = async (bytes: Uint8Array, request?: number) => {
-    if (!capabilitiesRef.current.edit) return;
+  const openBundleBytes = async (bytes: Uint8Array, request?: number, fromDesktopPipeline = false): Promise<boolean> => {
+    if (!capabilitiesRef.current.edit) return false;
     const epoch = sessionEpochRef.current;
     const { MAX_BUNDLE_BYTES, openShowBundle } = await import('./data/showBundle');
     if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
+    if (!hasZipContainerMagic(bytes)) throw new Error('This StageForge show file is not a valid ZIP archive.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
     const bundle = await openShowBundle(bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
-    if (request !== undefined && request !== openRequestRef.current) return;
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return false;
+    if (request !== undefined && request !== openRequestRef.current) return false;
+    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
     const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
     for (const asset of bundle.assets) {
       if (asset.entry.role === 'venue-prop-glb' && asset.data) {
         void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
       }
     }
-    try { installShowDocument(bundle.show, bundle.files, reference, bundle.warnings); }
+    try { installShowDocument(bundle.show, bundle.files, reference, bundle.warnings, { fromDesktopPipeline }); }
     finally { reference?.release(); }
+    return true;
   };
-  const openLooseOrDocument = async (text: string, request: number, epoch: number) => {
+  const openLooseOrDocument = async (text: string, request: number, epoch: number, desktopOpenToken?: string): Promise<'show' | 'loose' | 'rig' | 'pending-loose' | 'cancelled'> => {
     const { parseLooseShow } = await import('./data/showBundle');
-    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
+    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return 'cancelled';
     if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
+    const fromDesktopPipeline = Boolean(desktopOpenToken);
     const loose = parseLooseShow(text);
     if (loose?.entries.length) {
-      setPendingLooseShow({ ...loose, request });
+      setPendingLooseShow({ ...loose, request, desktopOpenToken });
       setFilesOpen(false);
+      return 'pending-loose';
     } else if (loose) {
-      installShowDocument(loose.show);
+      installShowDocument(loose.show, [], undefined, [], { fromDesktopPipeline });
+      return 'loose';
     } else {
-      openDocument(text);
+      const kind = openDocument(text, [], fromDesktopPipeline);
+      return kind ?? 'cancelled';
     }
   };
   const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
@@ -5985,9 +6069,13 @@ export const App: React.FC = () => {
         void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
       }
     }
-    try { installShowDocument(pending.show, [], reference, linked.warnings); }
+    const token = pending.desktopOpenToken;
+    pending.desktopOpenToken = undefined;
+    try { installShowDocument(pending.show, [], reference, linked.warnings, { fromDesktopPipeline: Boolean(token) }); }
     finally { reference.release(); }
     setPendingLooseShow(null);
+    // M5: Tell main this document is a loose-show manifest so Ctrl+S preserves its attached asset entries.
+    ackDesktopOpen(token, true, pending.show.rig.name, false, 'loose-show');
   };
   const restoreLocalDesign = (which: 'current' | 'previous') => {
     if (!capabilitiesRef.current.edit || designerOpenRef.current) return false;
@@ -6171,6 +6259,8 @@ export const App: React.FC = () => {
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     const { rig: next, stage, interchange, report } = pending.result;
     const reference = pending.bundleAssets?.retain();
+    const openToken = pending.desktopOpenToken;
+    pending.desktopOpenToken = undefined;
     try {
       applyDocumentEdit('Imported an MVR scene', () => {
         resetMvrDocument();
@@ -6200,15 +6290,22 @@ export const App: React.FC = () => {
     } finally {
       reference?.release();
     }
+    if (openToken) {
+      ackDesktopOpen(openToken, true, pending.normalized.name, true);
+    } else {
+      // H1: Renderer-side MVR import (drag-drop / ShowFiles file picker) detaches any prior desktop save path.
+      detachDesktopDocument();
+    }
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     // Keep the toast readable: a hostile or huge file can produce long names and many notes.
     const notes = report.notes.join(' ');
     const brief = notes.length > 240 ? `${[...notes].slice(0, 239).join('').trimEnd()}…` : notes;
     showToast(`Opened ${next.name} from MVR · ${count(report.fixtures, 'fixture', 'fixtures')} · ${count(report.trusses, 'truss', 'trusses')}${brief ? ' · ' + brief : ''}`);
   };
-  const openMvrBytes = async (bytes: Uint8Array, request?: number, fileName = 'scene.mvr') => {
-    if (!capabilitiesRef.current.edit) return;
+  const openMvrBytes = async (bytes: Uint8Array, request?: number, fileName = 'scene.mvr', desktopOpenToken?: string): Promise<'committed' | 'pending' | 'cancelled'> => {
+    if (!capabilitiesRef.current.edit) return 'cancelled';
     const epoch = sessionEpochRef.current;
+    if (!hasZipContainerMagic(bytes)) throw new Error('This .mvr file is not a valid ZIP archive.');
     const { importMvr } = await import('./interchange/mvr/importMvr');
     let gdtf: PendingMvr['gdtf'];
     const { resources, ...result } = importMvr(bytes, {
@@ -6217,18 +6314,19 @@ export const App: React.FC = () => {
     const normalized = normalizeDesign(result.rig);
     const assets = await mvrBundleAssets(resources, fileName, undefined, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     const req = request ?? openRequestRef.current;
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
-    if (request !== undefined && request !== openRequestRef.current) return;
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return 'cancelled';
+    if (request !== undefined && request !== openRequestRef.current) return 'cancelled';
+    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return 'cancelled'; }
     const bundleAssets = assets.length ? bundleAssetStore.retain(assets) : undefined;
-    const pending = { result, bundleAssets, normalized, request: req, fileName, gdtf };
+    const pending: PendingMvr = { result, bundleAssets, normalized, request: req, fileName, gdtf, desktopOpenToken };
     if (result.report.source === 'stageforge' && result.report.findings.length === 0) {
       try { commitMvr(pending); }
       finally { bundleAssets?.release(); }
-      return;
+      return 'committed';
     }
     setViewingMvrReport(false);
     setPendingMvr(pending);
+    return 'pending';
   };
   const openFile = async (file: File) => {
     if (!capabilitiesRef.current.edit) return;
@@ -6245,21 +6343,26 @@ export const App: React.FC = () => {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
         if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-        return await openMvrBytes(bytes, request, file.name);
+        await openMvrBytes(bytes, request, file.name);
+        return;
       }
-      if (!lower.endsWith('.zip')) {
-        if (file.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
-        const text = await file.text();
+      if (lower.endsWith('.zip') || lower.endsWith('.sfshow')) {
+        const { MAX_BUNDLE_BYTES } = await import('./data/showBundle');
+        if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
+        const bytes = new Uint8Array(await file.arrayBuffer());
         if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
         if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-        return await openLooseOrDocument(text, request, epoch);
+        await openBundleBytes(bytes, request);
+        return;
       }
-      const { MAX_BUNDLE_BYTES } = await import('./data/showBundle');
-      if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!lower.endsWith('.json')) {
+        throw new Error('Choose a StageForge show (.sfshow, .stageforge.zip, .stageforge.show.json), rig (.stageforge.json), or MVR scene (.mvr).');
+      }
+      if (file.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
+      const text = await file.text();
       if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
       if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-      await openBundleBytes(bytes, request);
+      await openLooseOrDocument(text, request, epoch);
     } finally {
       finishApcDocumentRequest(request);
     }
@@ -6729,9 +6832,142 @@ export const App: React.FC = () => {
     }
   }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
 
+  const serializeCurrentShow = async (format: 'sfshow' | 'bundle' | 'show' | 'loose-show') => {
+    const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
+    const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
+      { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current);
+    if (format === 'sfshow' || format === 'bundle') {
+      const reference = activeBundleAssets.current?.retain();
+      const bundledMedia = new Map(assets.current);
+      try {
+        const { createShowBundle } = await import('./data/showBundle');
+        const blob = await createShowBundle(file, bundledMedia, reference);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        return { file, blob, bytes };
+      } finally {
+        reference?.release();
+      }
+    }
+    if (format === 'loose-show') {
+      const entries = activeBundleAssets.current?.entries ?? [];
+      const text = entries.length
+        ? (await import('./data/showBundle')).serializeLooseShow(file, entries)
+        : JSON.stringify(file, null, 2) + '\n';
+      return { file, text };
+    }
+    return { file, text: JSON.stringify(file, null, 2) + '\n' };
+  };
+
+  const handleDesktopSave = async () => {
+    if (!capabilitiesRef.current.save) return;
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.documentAction) {
+      await saveDocument('sfshow');
+      return;
+    }
+    const saveStartRev = sessionDirtyMutationRevRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const docState = await bridge.documentAction({ type: 'getState' });
+    const targetFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' =
+      docState.canDirectSave && docState.saveFormat ? docState.saveFormat : 'sfshow';
+    const serialized = await serializeCurrentShow(targetFormat);
+    // M1: Fail closed if another document opened/detached while bundle serialization was running.
+    if (desktopDocEpochRef.current !== startDocEpoch) {
+      showToast('The active show changed while saving; save again.');
+      return;
+    }
+    const res = await bridge.documentAction({
+      type: 'saveCurrent',
+      format: targetFormat,
+      suggestedName: rig.name,
+      title: rig.name,
+      expectedDocGeneration: docState.canDirectSave ? (docState.docGeneration ?? null) : null,
+      ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
+    });
+    if (res.stale && !res.saved) {
+      showToast('The active show changed while saving; save again.');
+      return;
+    }
+    if (res.saved) {
+      if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
+        markConfirmedDiskSave();
+      }
+      showToast(`Saved ${res.displayName || rig.name}.`);
+    }
+  };
+
+  const handleNewShow = () => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    if (designerOpenRef.current) {
+      showToast('Apply or cancel the open stage plan before starting a new show.');
+      return;
+    }
+    if (captureRecordingActiveRef.current) {
+      showToast('Stop recording before starting a new show.');
+      return;
+    }
+    if (fileDirtyRef.current && !window.confirm('Discard unsaved changes and start a new show?')) {
+      return;
+    }
+    stopLiveOutputBeforeStructuralChange('Started a new show');
+    clearConcertSession(true);
+    const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
+    const nextStage = structuredClone(SIGNAL_TOWER_STAGE);
+    const nextLook: ShowState = {
+      ...structuredClone(INITIAL_SHOW_STATE),
+      laser: signalTowerLaser(INITIAL_SHOW_STATE.laser),
+      led: { ...INITIAL_SHOW_STATE.led, tourText: 'SIGNAL TOWER // LIVE FEED' },
+    };
+    const fresh = makeShowFile(
+      nextRig,
+      presetCues(nextRig),
+      nextLook,
+      null,
+      { camera: 'foh', volume: 0.72 },
+      undefined,
+      { music: NO_MUSIC, screen: NO_SCREEN },
+      nextStage,
+    );
+    installShowDocument(fresh, [], undefined, []);
+    markConfirmedDiskSave();
+    void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
+    showToast('Started a new show.');
+  };
+
   const saveDocument = async (action: FileAction) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
+    if (action === 'sfshow') {
+      const saveStartRev = sessionDirtyMutationRevRef.current;
+      const serialized = await serializeCurrentShow('sfshow');
+      const bridge = window.stageforgeDesktop;
+      if (bridge?.documentAction) {
+        const startDocEpoch = desktopDocEpochRef.current;
+        const res = await bridge.documentAction({
+          type: 'saveAs',
+          format: 'sfshow',
+          suggestedName: rig.name,
+          title: rig.name,
+          bytes: serialized.bytes,
+        });
+        if (res.stale && !res.saved) {
+          showToast('The active show changed while saving; save again.');
+          return;
+        }
+        if (res.saved) {
+          if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
+            markConfirmedDiskSave();
+          }
+          showToast(`Saved ${res.displayName || `${rig.name}.sfshow`}.`);
+        }
+        return;
+      }
+      downloadStageFile(rig.name, 'sfshow', serialized.blob!);
+      if (sessionDirtyMutationRevRef.current === saveStartRev) {
+        markConfirmedDiskSave();
+      }
+      return;
+    }
     if (action === 'show' || action === 'loose-show' || action === 'bundle') {
       const saveStartRev = sessionDirtyMutationRevRef.current;
       const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
@@ -6758,7 +6994,7 @@ export const App: React.FC = () => {
       } else {
         downloadStageFile(rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' }));
         if (file.stage?.layout?.models?.length) {
-          showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.stageforge.zip).');
+          showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).');
         }
       }
       // On desktop, wait for Electron's `will-download` `done` state === 'completed' so canceling the Save dialog
@@ -6955,9 +7191,14 @@ export const App: React.FC = () => {
       });
     } finally { reference?.release(); }
   };
-  const fileCommand = React.useEffectEvent(async (command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'export' | FileAction, source?: string | Uint8Array) => {
+  const fileCommand = React.useEffectEvent(async (
+    command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'newShow' | 'save' | 'export' | FileAction,
+    source?: string | Uint8Array,
+    meta?: DesktopOpenMetaBridge,
+  ) => {
     if (command === 'openViewer') {
       if (source === undefined) return;
+      setStartPanelOpen(false);
       if (designerOpenRef.current) {
         window.alert('Apply or cancel the open stage plan before opening a show in the viewer.');
         return;
@@ -6970,16 +7211,33 @@ export const App: React.FC = () => {
       return;
     }
     // Ignore all mutating/saving/exporting desktop menu commands while in pitch viewer mode.
-    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) {
+      ackDesktopOpen(meta?.openToken, false);
+      return;
+    }
     if (designerOpenRef.current) {
+      ackDesktopOpen(meta?.openToken, false);
       window.alert('Apply or cancel the open stage plan before opening or exporting a rig.');
+      return;
+    }
+    if (command === 'newShow') {
+      setStartPanelOpen(false);
+      handleNewShow();
+      return;
+    }
+    if (command === 'save') {
+      void handleDesktopSave().catch(e => window.alert(e instanceof Error ? e.message : 'Could not save this show.'));
       return;
     }
     if (command !== 'open' && command !== 'openBundle' && command !== 'openMvr') {
       void saveDocument(command === 'export' ? 'rig' : command).catch(e => window.alert(e.message));
       return;
     }
-    if (source === undefined) return;
+    if (source === undefined) {
+      ackDesktopOpen(meta?.openToken, false);
+      return;
+    }
+    setStartPanelOpen(false);
     const request = ++openRequestRef.current;
     beginApcDocumentRequest(request);
     setPendingMvr(null);
@@ -6987,11 +7245,22 @@ export const App: React.FC = () => {
     try {
       if (command === 'openMvr' && typeof source !== 'string') {
         setFilesOpen(false);
-        await openMvrBytes(source, request, 'MVR scene');
+        const outcome = await openMvrBytes(source, request, meta?.displayName || 'MVR scene', meta?.openToken);
+        if (outcome === 'cancelled') ackDesktopOpen(meta?.openToken, false);
+      } else if (command === 'openBundle' && typeof source !== 'string') {
+        const ok = await openBundleBytes(source, request, Boolean(meta?.openToken));
+        ackDesktopOpen(meta?.openToken, ok, ok ? rigRef.current.name : undefined);
+      } else if (typeof source === 'string') {
+        const outcome = await openLooseOrDocument(source, request, sessionEpochRef.current, meta?.openToken);
+        if (outcome === 'show') ackDesktopOpen(meta?.openToken, true, rigRef.current.name);
+        else if (outcome === 'loose') ackDesktopOpen(meta?.openToken, true, rigRef.current.name, false, 'loose-show');
+        else if (outcome === 'rig') ackDesktopOpen(meta?.openToken, true, rigRef.current.name, true);
+        else if (outcome === 'cancelled') ackDesktopOpen(meta?.openToken, false);
+      } else {
+        ackDesktopOpen(meta?.openToken, false);
       }
-      else if (command === 'openBundle' && typeof source !== 'string') await openBundleBytes(source, request);
-      else if (typeof source === 'string') await openLooseOrDocument(source, request, sessionEpochRef.current);
     } catch (error) {
+      ackDesktopOpen(meta?.openToken, false);
       if (request === openRequestRef.current) {
         window.alert(error instanceof Error ? error.message : 'Could not open this StageForge rig.');
       }
@@ -7000,6 +7269,106 @@ export const App: React.FC = () => {
     }
   });
   useEffect(() => window.stageforgeDesktop?.onRigCommand(fileCommand), []);
+
+  // DL15: Subscribe to desktop Recent Files (opaque IDs only) and auto-close StartPanel when an OS file open is queued.
+  useEffect(() => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge || viewerMode) return;
+    let active = true;
+    const unsub = bridge.onRecentFiles?.((list) => {
+      if (active) setDesktopRecentFiles(list);
+    });
+    void bridge.documentAction?.({ type: 'getState' })?.then((state) => {
+      if (!active) return;
+      if (Array.isArray(state.recent)) setDesktopRecentFiles(state.recent);
+      if (state.hasPendingOpen || state.hasFile) setStartPanelOpen(false);
+    })?.catch(() => {});
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [viewerMode]);
+
+  // DL17: Push sanitized renderer graphics/timer diagnostics to desktop main process for Help -> Copy Diagnostics Report.
+  useEffect(() => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.desktopDiagnostics) return;
+    const pushSnapshot = () => {
+      const diag = engineRef.current?.getDisplayDiagnostics() ?? null;
+      void bridge.desktopDiagnostics({
+        type: 'updateRendererSnapshot',
+        snapshot: {
+          qualityPreset: qualityStateRef.current.preset,
+          effectiveQualityPreset: resolvedQualityRef.current.effectivePreset,
+          renderTier,
+          gpuTimerStatus: diag?.gpuTimerStatus ?? 'unavailable',
+          gpuMs: typeof diag?.lastGpuMs === 'number' && Number.isFinite(diag.lastGpuMs) ? diag.lastGpuMs : null,
+        },
+      }).catch(() => {});
+    };
+    pushSnapshot();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) pushSnapshot();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [qualityState.preset, resolvedQuality.effectivePreset, renderTier]);
+
+  // DL14: Safe Editor window drag-and-drop for `.sfshow`, `.stageforge.zip`, `.stageforge.*json`, and `.mvr`.
+  const openDroppedFile = React.useEffectEvent(async (file: File) => {
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
+    if (designerOpenRef.current || captureRecordingActiveRef.current) return;
+    if (filesOpen || captureOpen || pendingMvrRef.current || pendingLooseShowRef.current) return;
+    const lower = file.name.toLowerCase();
+    const isStageForgeDrop =
+      lower.endsWith('.sfshow')
+      || lower.endsWith('.stageforge.zip')
+      || lower.endsWith('.stageforge.show.json')
+      || lower.endsWith('.stageforge.loose.json')
+      || lower.endsWith('.stageforge.json')
+      || lower.endsWith('.mvr');
+    if (!isStageForgeDrop) return;
+    // M3: Require explicit confirmation before drag-drop replaces unsaved changes.
+    if (fileDirtyRef.current && !window.confirm(`Open "${file.name}" and discard unsaved changes?`)) {
+      return;
+    }
+    setStartPanelOpen(false);
+    try {
+      await openFile(file);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not open the dropped file.');
+    }
+  });
+  useEffect(() => {
+    if (viewerMode) return;
+    const onDragOver = (e: DragEvent) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      if (designerOpenRef.current || captureRecordingActiveRef.current) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (e: DragEvent) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (
+        lower.endsWith('.sfshow')
+        || lower.endsWith('.stageforge.zip')
+        || lower.endsWith('.stageforge.show.json')
+        || lower.endsWith('.stageforge.loose.json')
+        || lower.endsWith('.stageforge.json')
+        || lower.endsWith('.mvr')
+      ) {
+        e.preventDefault();
+        void openDroppedFile(file);
+      }
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [viewerMode]);
 
   const apcRig = useMemo(() => resolveApcRig(resolveStudioGeometry(rig, studioStage?.layout).rig), [rig, studioStage?.layout]);
   const apcSessionEpoch = sessionEpochRef.current;
@@ -7329,7 +7698,7 @@ export const App: React.FC = () => {
   useEffect(() => { apcRearm.current(); }, [activeCueId, showControl.clockMode, timeline.mode]);
 
   const controller = useShowGamepad({
-    enabled: capabilities.controllers && !apcModalRef.current && !helpOpen && !ldiSplashOpen && timeline.mode !== 'playing',
+    enabled: capabilities.controllers && !apcModalRef.current && !helpOpen && !ldiSplashOpen && !startPanelOpen && timeline.mode !== 'playing',
     command: action => {
       if (!capabilitiesRef.current.controllers) return;
       switch (action) {
@@ -7386,8 +7755,8 @@ export const App: React.FC = () => {
 
   const demoOpeningBlack = showState.autoDirector && audioDiscrete.openingBlack;
   useEffect(() => {
-    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen || ldiSplashOpen || captureOpen)) clearAllBumps();
-  }, [cinemaMode, designerRig, costModalOpen, helpOpen, ldiSplashOpen, captureOpen, viewerMode, clearAllBumps]);
+    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen || ldiSplashOpen || startPanelOpen || captureOpen)) clearAllBumps();
+  }, [cinemaMode, designerRig, costModalOpen, helpOpen, ldiSplashOpen, startPanelOpen, captureOpen, viewerMode, clearAllBumps]);
   // Every cue the take fires; the console draws them all as scrubber markers.
   const takeCues = useMemo(() => (timeline.timeline?.events ?? [])
     .filter((e): e is TimelineEvent & { cueId: string } => typeof e.cueId === 'string')
@@ -8150,6 +8519,25 @@ export const App: React.FC = () => {
     }
   };
 
+  const dismissStartPanel = () => {
+    setStartPanelOpen(false);
+    try {
+      window.sessionStorage.setItem(START_PANEL_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  };
+
+  const handleChangeStartPanelDontShow = (dontShow: boolean) => {
+    setStartPanelDontShow(dontShow);
+    try {
+      if (dontShow) window.localStorage.setItem(START_PANEL_DISMISSED_KEY, '1');
+      else window.localStorage.removeItem(START_PANEL_DISMISSED_KEY);
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  };
+
   const dismissHelp = () => {
     helpLaunchEpochRef.current += 1;
     setHelpOpen(false);
@@ -8170,6 +8558,7 @@ export const App: React.FC = () => {
     }
     helpTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : null);
     helpLaunchEpochRef.current += 1;
+    setStartPanelOpen(false);
     setLdiSplashOpen(false);
     setHelpOpen(true);
   };
@@ -8201,6 +8590,7 @@ export const App: React.FC = () => {
     if (target === 'playDemo') {
       helpLaunchEpochRef.current += 1;
       setHelpOpen(false);
+      setStartPanelOpen(false);
       setLdiSplashOpen(false);
       void startDemoTrack(false, true);
       requestAnimationFrame(() => {
@@ -8240,6 +8630,7 @@ export const App: React.FC = () => {
 
       helpLaunchEpochRef.current += 1;
       setHelpOpen(false);
+      setStartPanelOpen(false);
       setLdiSplashOpen(false);
 
       if (target === 'enterCinema') {
@@ -8363,6 +8754,7 @@ export const App: React.FC = () => {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
         }
+        setStartPanelOpen(false);
         setLdiSplashOpen(false);
         if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
@@ -8379,6 +8771,7 @@ export const App: React.FC = () => {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
         }
+        setStartPanelOpen(false);
         setLdiSplashOpen(false);
         if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
@@ -8983,6 +9376,11 @@ export const App: React.FC = () => {
         onViewMvrReport={() => setViewingMvrReport(true)}
         onOpenMvrXchange={mvrXchange.available ? () => { setFilesOpen(false); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
         focusAction={showFilesFocusAction}
+        recentFiles={window.stageforgeDesktop?.documentAction ? desktopRecentFiles : undefined}
+        onOpenRecent={window.stageforgeDesktop?.documentAction ? async (recentId) => {
+          const res = await window.stageforgeDesktop?.documentAction?.({ type: 'openRecent', recentId }) as { ok?: boolean; error?: string } | undefined;
+          if (res && res.ok === false && res.error) throw new Error(res.error);
+        } : undefined}
         onOpen={openFile} onOpenInViewer={openViewerPayload} onWalkInVr={handleWalkInVr} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => { setShowFilesFocusAction(undefined); setFilesOpen(false); }}/></ErrorBoundary>}
       {mvrXchange.available && mvrXchangeOpen && !remoteMvr && <ErrorBoundary label="MVR-xchange" onReset={() => setMvrXchangeOpen(false)} {...recoveryExports}>
         <MvrXchangePanel exchange={mvrXchange} showId={mvrShowId} onOffer={offerRemoteMvr} onClose={() => setMvrXchangeOpen(false)} />
@@ -9457,6 +9855,88 @@ export const App: React.FC = () => {
               setLdiSplashOpen(true);
             }}
             onDismiss={dismissHelp}
+          />
+        </ErrorBoundary>
+      )}
+      {startPanelOpen && !ldiSplashOpen && !helpOpen && !helpOutputActive && !viewerMode && (
+        <ErrorBoundary
+          label="Start StageForge"
+          onReset={dismissStartPanel}
+          {...recoveryExports}
+        >
+          <StartPanel
+            fixtureCount={counts.fixtures}
+            laserCount={counts.lasers}
+            canPlayDemo={helpDemoEligible}
+            canPlayDetroit={capabilities.edit && timeline.mode === 'idle'}
+            isDesktop={Boolean(window.stageforgeDesktop)}
+            recentFiles={desktopRecentFiles}
+            initialDontShowOnStartup={startPanelDontShow}
+            onChangeDontShowOnStartup={handleChangeStartPanelDontShow}
+            onWatchDetroit={() => {
+              dismissStartPanel();
+              if (capabilities.edit && timeline.mode === 'idle') {
+                setConcertAutoAdvance(true);
+                concertAutoAdvanceRef.current = true;
+                void startConcertAct(0, false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onPlaySignalTower={() => {
+              dismissStartPanel();
+              if (helpDemoEligible) {
+                void startDemoTrack(false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onNewShow={() => {
+              dismissStartPanel();
+              handleNewShow();
+            }}
+            onOpenShow={async (file) => {
+              if (file) {
+                await openFile(file);
+                dismissStartPanel();
+              } else if (window.stageforgeDesktop?.documentAction) {
+                await window.stageforgeDesktop.documentAction({ type: 'openDialog' });
+              }
+            }}
+            onImportMvr={async (file) => {
+              if (file) {
+                await openFile(file);
+                dismissStartPanel();
+              } else if (window.stageforgeDesktop?.documentAction) {
+                await window.stageforgeDesktop.documentAction({ type: 'openMvrDialog' });
+              }
+            }}
+            onOpenRecent={async (recentId) => {
+              if (!window.stageforgeDesktop?.documentAction) return;
+              const res = await window.stageforgeDesktop.documentAction({ type: 'openRecent', recentId }) as { ok?: boolean; error?: string } | undefined;
+              if (res && res.ok === false && res.error) throw new Error(res.error);
+              if (res?.ok) dismissStartPanel();
+            }}
+            onClearRecent={async () => {
+              await window.stageforgeDesktop?.documentAction?.({ type: 'clearRecent' });
+            }}
+            onOpenHelp={() => {
+              dismissStartPanel();
+              helpLaunchEpochRef.current += 1;
+              setHelpOpen(true);
+            }}
+            onOpenLdiBoard={() => {
+              dismissStartPanel();
+              setLdiSplashOpen(true);
+            }}
+            onEnterStage={() => {
+              dismissStartPanel();
+              requestAnimationFrame(() => {
+                document.querySelector<HTMLElement>('[data-help-play="true"], [data-help-trigger]')?.focus();
+              });
+            }}
           />
         </ErrorBoundary>
       )}

@@ -121,8 +121,14 @@ export function stageForgePwa(htmlAssetReferences) {
         for (const file of publicPaths(config.publicDir, 'icons')) xrPaths.add(file);
 
         const xrPrecache = [...xrPaths].sort();
-        // The editor's first-visit splash is lazy, but must still render on its offline fallback.
-        const editorPrecache = [...shellPaths(bundle, config.base, 'index.html', htmlAssetReferences, '/src/components/LdiVegasSplash.tsx')]
+        // The editor's first-visit StartPanel and legacy ?ldi splash are lazy, but both must render offline.
+        const editorPrecache = [...shellPaths(
+          bundle,
+          config.base,
+          'index.html',
+          htmlAssetReferences,
+          ['/src/components/StartPanel.tsx', '/src/components/LdiVegasSplash.tsx'],
+        )]
           .filter((file) => !xrPaths.has(file)).sort();
         const code = await compileWorker();
         const hash = createHash('sha256').update(code).update('\0');
