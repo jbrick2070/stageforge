@@ -18,7 +18,13 @@ import {
   type RealtimeRecordingResult,
 } from './realtimeRecorder';
 
-export type CaptureSessionMode = 'idle' | 'still' | 'video';
+import type {
+  OfflineExportHost,
+  OfflineExportOptions,
+  OfflineExportResult,
+} from './offlineExport';
+
+export type CaptureSessionMode = 'idle' | 'still' | 'video' | 'offline';
 
 export interface CaptureInterlockController {
   /**
@@ -41,6 +47,7 @@ export interface CaptureInterlockController {
 export class CaptureSessionCoordinator {
   private mode: CaptureSessionMode = 'idle';
   private activeRecorder: ActiveRealtimeRecorder | null = null;
+  private activeOfflineAbort: AbortController | null = null;
   private cachedCapability: RecordingCapabilityResult | null = null;
 
   constructor(private readonly interlock: CaptureInterlockController) {}
@@ -153,6 +160,62 @@ export class CaptureSessionCoordinator {
 
   public cancelActiveRecording(): void {
     this.activeRecorder?.cancel();
+  }
+
+  /**
+   * Wave E4b (`EL10`): Exclusive deterministic offline video export under the real capture interlock.
+   * Dynamically imports `offlineExport.ts` so WebCodecs & vendored MIT muxers stay strictly lazy.
+   */
+  public async runOfflineExport(
+    host: OfflineExportHost,
+    options: OfflineExportOptions,
+  ): Promise<OfflineExportResult> {
+    if (this.mode !== 'idle') {
+      if (options.webWritableStream) {
+        await options.webWritableStream.abort().catch(() => {});
+      }
+      throw new Error('Another capture or recording is already active.');
+    }
+    // Refuse active live inputs before acquiring the interlock so a blocked click never disarms live DMX (`L1`).
+    const liveBlock = host.getLiveInputBlockingReason();
+    if (liveBlock) {
+      if (options.webWritableStream) {
+        await options.webWritableStream.abort().catch(() => {});
+      }
+      throw new Error(liveBlock);
+    }
+    this.mode = 'offline';
+    const abort = new AbortController();
+    this.activeOfflineAbort = abort;
+    const onExternalAbort = () => abort.abort();
+    options.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    let acquireAttempted = false;
+    let delegated = false;
+    try {
+      acquireAttempted = true;
+      await this.acquireInterlockBounded();
+      const { runOfflineExport } = await import('./offlineExport');
+      delegated = true;
+      return await runOfflineExport(host, { ...options, signal: abort.signal });
+    } catch (err) {
+      if (!delegated && options.webWritableStream) {
+        await options.webWritableStream.abort().catch(() => {});
+      }
+      throw err;
+    } finally {
+      options.signal?.removeEventListener('abort', onExternalAbort);
+      if (this.activeOfflineAbort === abort) {
+        this.activeOfflineAbort = null;
+      }
+      this.mode = 'idle';
+      if (acquireAttempted) {
+        this.interlock.releaseCaptureInterlock();
+      }
+    }
+  }
+
+  public cancelActiveOfflineExport(): void {
+    this.activeOfflineAbort?.abort();
   }
 }
 

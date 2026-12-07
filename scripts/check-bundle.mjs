@@ -372,6 +372,14 @@ if (expectBase !== null) {
   }
 }
 
+// Verify vendored MIT muxer manifest & SHA-256 pins on every web build too (`EL10`/`EL14`).
+try {
+  const { verifyVendoredLicenses } = await import('../desktop/prepare.mjs');
+  await verifyVendoredLicenses(process.cwd());
+} catch (err) {
+  violations.push(`Vendored license gate failed: ${err instanceof Error ? err.message : String(err)}`);
+}
+
 if (violations.length > 0) {
   for (const v of violations) console.error(`ERROR: ${v}`);
   process.exit(1);

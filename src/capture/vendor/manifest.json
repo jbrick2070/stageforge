@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "name": "mp4-muxer",
+      "version": "5.2.2",
+      "license": "MIT",
+      "sourceUrl": "https://registry.npmjs.org/mp4-muxer/-/mp4-muxer-5.2.2.tgz",
+      "modifications": "Appended exported STAGEFORGE_VENDOR_MP4_MUXER_SENTINEL constant to build/mp4-muxer.mjs and build/mp4-muxer.d.ts for bundle isolation checks.",
+      "licenseFile": "LICENSE.mp4-muxer.txt",
+      "licenseSha256": "75c54aae7ef6ad652f684f9dd3b71e4dcef86ccebd88cf441ceed7f5eec037c5",
+      "files": [
+        {
+          "path": "mp4Muxer.mjs",
+          "sha256": "771c55cd478193d96ce1fc4036aa0539bc968a251e1581f81af4c5d160df8c88"
+        },
+        {
+          "path": "mp4Muxer.d.mts",
+          "sha256": "4a359e2c3cc6c4947a04365a677ac38737bcd4d6f881f14228b129de94c00f10"
+        }
+      ]
+    },
+    {
+      "name": "webm-muxer",
+      "version": "5.1.4",
+      "license": "MIT",
+      "sourceUrl": "https://registry.npmjs.org/webm-muxer/-/webm-muxer-5.1.4.tgz",
+      "modifications": "Appended exported STAGEFORGE_VENDOR_WEBM_MUXER_SENTINEL constant to build/webm-muxer.mjs and build/webm-muxer.d.ts for bundle isolation checks.",
+      "licenseFile": "LICENSE.webm-muxer.txt",
+      "licenseSha256": "1619f937fa43f768d38d2bfb35d228258e0dffe1f71c4202b338df20e68ff680",
+      "files": [
+        {
+          "path": "webmMuxer.mjs",
+          "sha256": "c265b53f73289379f689efdb42086524a7f9df7b27bd050946567ca86854cc62"
+        },
+        {
+          "path": "webmMuxer.d.mts",
+          "sha256": "ca1a04176a20c8d63955bbfe361aa528d36eb7154244089e907300a0f083ef00"
+        }
+      ]
+    }
+  ]
+}

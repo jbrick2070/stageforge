@@ -1145,6 +1145,34 @@ export class AudioEngine {
       : null;
   }
 
+  /** Wave E4b (`EL10`): Expose active program audio metadata & file handle for deterministic offline export (0 B XR). */
+  public getOfflineAudioInfo(): {
+    readonly source: 'none' | 'synth' | 'file' | 'mic';
+    readonly liveInput: 'mic' | 'system' | null;
+    readonly trackName: string;
+    readonly bpm: number;
+    readonly volume: number;
+    readonly sampleRate: number;
+    readonly file: File | null;
+    readonly durationSec: number | undefined;
+    readonly beatGrid: BeatGrid | null;
+    readonly demoTrackMap: DemoTrackMap | null;
+  } {
+    const dur = this.activeFile?.element.duration;
+    return {
+      source: this.source,
+      liveInput: this.source === 'mic' ? this.liveInput : null,
+      trackName: this.trackName,
+      bpm: this.bpm,
+      volume: this.volume,
+      sampleRate: this.getSampleRate(),
+      file: this.source === 'file' ? (this.activeFile?.file ?? null) : null,
+      durationSec: typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? dur : undefined,
+      beatGrid: this.source === 'file' ? this.beatGrid : null,
+      demoTrackMap: this.source === 'file' ? (this.activeFile?.demoTrack ?? null) : null,
+    };
+  }
+
   public dispose() {
     this.liveBpmEnabled = false;
     this.detachLiveBpm();

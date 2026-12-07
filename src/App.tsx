@@ -57,7 +57,8 @@ import { useShowControl } from './showControl/useShowControl';
 import { useShowGamepad } from './input/useShowGamepad';
 import { BumpLedger, EMPTY_BUMP_STATE as EMPTY_BUMP, sameBumpState, type BumpSourceClass } from './input/bumpLedger';
 import { applyTimelineLookPatch, cueLook, differsFromCue, isFullLookSnapshot } from './data/cueLook';
-import type { ResolvedTakeFrame } from './data/showClock';
+import { resolveTakeFrame, type ResolvedTakeFrame } from './data/showClock';
+import type { OfflineExportHost, OfflineExportOptions } from './capture/offlineExport';
 import {
   cueFadeLevels,
   evaluateCueFade,
@@ -3817,6 +3818,19 @@ export const App: React.FC = () => {
         import('./capture/offlineAudio'),
         import('./capture/offlineSession'),
       ]).then(([clock, audio, session]) => ({ clock, audio, session })),
+      loadOfflineExportKit: () => Promise.all([
+        import('./capture/codecProbe'),
+        import('./capture/offlineExport'),
+        import('./capture/captureSession'),
+      ]).then(([codecProbe, offlineExport, captureSession]) => ({ codecProbe, offlineExport, captureSession })),
+      runOfflineExportForTest: async (
+        options: OfflineExportOptions,
+        hostOverrides?: Partial<OfflineExportHost>,
+      ) => {
+        const { CaptureSessionCoordinator } = await import('./capture/captureSession');
+        const coord = new CaptureSessionCoordinator(createCaptureInterlock());
+        return await coord.runOfflineExport(createOfflineExportHost(hostOverrides), options);
+      },
       redrawAndCapture: (options?: Parameters<StageEngine['redrawAndCapture']>[0]) => engine.redrawAndCapture(options),
       rebuildRig: () => engine.forceRebuildCurrentRig(),
       controlLoopHealth: () => engine.getControlLoopHealth(),
@@ -5227,6 +5241,130 @@ export const App: React.FC = () => {
     });
     showToast(`Saved show camera shot "${res.added.name}" (v23)`);
   };
+  function createCaptureInterlock() {
+    return {
+      acquireCaptureInterlock: async () => {
+        captureInterlockRef.current = true;
+        setCaptureInterlockActive(true);
+        setFullRateStrobeOptIn(false);
+        effectiveFullRateStrobeRef.current = false;
+        engineRef.current?.setCaptureOutputInterlock(true);
+        engineRef.current?.setFullRateStrobePreview(false);
+        // H2: Explicitly disarm all outbound network & timecode transmit toggles so they never auto-rearm afterward.
+        showControlRef.current.setMidiMtcTxEnabled(false);
+        await Promise.all([
+          liveDmxRef.current.disable(),
+          showControlRef.current.setArtnetTcTxEnabled(false),
+          showControlRef.current.setOscTxEnabled(false),
+        ]);
+        liveDmxRef.current.disarm();
+      },
+      releaseCaptureInterlock: () => {
+        captureInterlockRef.current = false;
+        setCaptureInterlockActive(false);
+        engineRef.current?.setCaptureOutputInterlock(false);
+      },
+    };
+  }
+
+  function createOfflineExportHost(overrides?: Partial<OfflineExportHost>): OfflineExportHost {
+    let baseLookSnapshot: ShowState | null = null;
+    return {
+      getOfflineSessionHost: () => engineRef.current?.getOfflineSessionHost() ?? null,
+      getStillHost: () => engineRef.current?.getCaptureBindings().stillHost ?? null,
+      getCameraBindings: () => {
+        const b = engineRef.current?.getCaptureBindings();
+        if (!b) return null;
+        return {
+          ...b,
+          setViewMode: (mode) => {
+            setViewMode(mode);
+            b.setViewMode(mode);
+          },
+        };
+      },
+      getCameraTrack: () => ({
+        cameraShots: cameraShotsRef.current,
+        cues: cuesRef.current,
+        timeline: timelineRef.current.read(),
+      }),
+      getLiveInputBlockingReason: () => {
+        if (webXrPhaseRef.current !== 'disabled') {
+          return 'Exit VR before starting offline video export.';
+        }
+        const info = audioEngineRef.current?.getOfflineAudioInfo();
+        if (info?.source === 'mic') {
+          return 'Offline video export cannot run while live microphone or system audio input is active. Switch to a loaded audio file or built-in synth first.';
+        }
+        if (
+          showStateRef.current.led.enabled
+          && showStateRef.current.led.visualMode === 'custom'
+          && showStateRef.current.led.customMediaUrl === LIVE_WALL_URL
+        ) {
+          return 'Offline video export cannot run while a live camera feed is assigned to the LED wall. Switch to a video file or visual mode first.';
+        }
+        return null;
+      },
+      getAudioSourceSpec: () => {
+        const info = audioEngineRef.current?.getOfflineAudioInfo();
+        if (info?.source === 'file' && info.file) {
+          return {
+            kind: 'file',
+            source: info.file,
+            trackName: info.trackName,
+            bpm: info.bpm,
+            volume: info.volume,
+            beatGrid: info.beatGrid,
+            trackMap: info.demoTrackMap,
+            expectedDurationSec: info.durationSec,
+          };
+        }
+        if (info?.source === 'synth') {
+          return { kind: 'demo', bpm: info.bpm, volume: info.volume, trackName: info.trackName };
+        }
+        if (showStateRef.current.autoDirector) {
+          return { kind: 'demo', bpm: showStateRef.current.bpm || 128, volume: info?.volume ?? 0.72, trackName: 'Arena Anthem' };
+        }
+        return { kind: 'none' };
+      },
+      applyShowStateAtMs: (nowMs) => {
+        const eng = engineRef.current;
+        const take = timelineRef.current.read();
+        if (!eng || !take || take.events.length === 0) return;
+        if (!baseLookSnapshot) baseLookSnapshot = structuredClone(showStateRef.current);
+        const resolved = resolveTakeFrame(
+          take,
+          nowMs,
+          {
+            cueId: '',
+            camera: 'foh',
+            volume: 0.72,
+            bump: EMPTY_BUMP,
+            look: baseLookSnapshot,
+            music: { kind: 'none', name: '', playing: false },
+            screen: { target: 'main-led', kind: 'none', name: '', playing: false, offsetSeconds: 0 },
+          },
+          true,
+        );
+        if (resolved.look) eng.setShowState(applyTimelineLookPatch(baseLookSnapshot, resolved.look));
+        eng.setBumpState(resolved.bump);
+      },
+      restoreShowStateAfterExport: () => {
+        baseLookSnapshot = null;
+        const eng = engineRef.current;
+        if (!eng) return;
+        eng.setShowState(showStateRef.current);
+        eng.setBumpState(EMPTY_BUMP);
+      },
+      getLedVideoElement: () => engineRef.current?.getOfflineSessionHost().customVideoEl ?? null,
+      markLedVideoTextureDirty: () => {
+        const eng = engineRef.current as unknown as { customTex?: { needsUpdate: boolean } | null } | null;
+        if (eng?.customTex) eng.customTex.needsUpdate = true;
+      },
+      ...overrides,
+    };
+  }
+
   const handlePromoteLocalShotToShow = (shot: {
     readonly name: string;
     readonly position: readonly [number, number, number];
@@ -10660,35 +10798,33 @@ export const App: React.FC = () => {
           wakeStageForCapture={previewRig}
           setFrameObserver={(observer) => engineRef.current?.setCaptureFrameObserver(observer)}
           getProgramAudioTap={() => audioEngineRef.current?.getProgramAudioTap() ?? null}
-          interlock={{
-            acquireCaptureInterlock: async () => {
-              captureInterlockRef.current = true;
-              setCaptureInterlockActive(true);
-              setFullRateStrobeOptIn(false);
-              effectiveFullRateStrobeRef.current = false;
-              engineRef.current?.setCaptureOutputInterlock(true);
-              engineRef.current?.setFullRateStrobePreview(false);
-              // H2: Explicitly disarm all outbound network & timecode transmit toggles so they never auto-rearm afterward.
-              showControlRef.current.setMidiMtcTxEnabled(false);
-              await Promise.all([
-                liveDmxRef.current.disable(),
-                showControlRef.current.setArtnetTcTxEnabled(false),
-                showControlRef.current.setOscTxEnabled(false),
-              ]);
-              liveDmxRef.current.disarm();
-            },
-            releaseCaptureInterlock: () => {
-              captureInterlockRef.current = false;
-              setCaptureInterlockActive(false);
-              engineRef.current?.setCaptureOutputInterlock(false);
-            },
-          }}
+          interlock={createCaptureInterlock()}
           loadCaptureSession={() => (
             studioRuntimeRef.current?.loadCaptureSession
               ? studioRuntimeRef.current.loadCaptureSession()
               : import('./capture/captureSession')
           )}
           onPromoteShotToShow={handlePromoteLocalShotToShow}
+          defaultOfflineDurationSec={(() => {
+            const takeMs = timelineRef.current.read()?.durationMs;
+            if (takeMs && takeMs >= 500) return Math.round(takeMs / 1000);
+            const audioDur = audioEngineRef.current?.getOfflineAudioInfo().durationSec;
+            if (audioDur && audioDur >= 1) return Math.min(600, Math.round(audioDur));
+            return 10;
+          })()}
+          hasShowCameraTrack={hasAuthoredCameraTrack({
+            cameraShots: cameraShotsRef.current,
+            cues: cuesRef.current,
+            timeline: timelineRef.current.read(),
+          })}
+          offlineAudioSummary={(() => {
+            const info = audioEngineRef.current?.getOfflineAudioInfo();
+            if (info?.source === 'mic') return 'Live input active (blocked)';
+            if (info?.source === 'file' && info.file) return info.trackName;
+            if (info?.source === 'synth' || showStateRef.current.autoDirector) return 'Arena Anthem synth';
+            return 'Silent (no audio loaded)';
+          })()}
+          offlineExportHost={createOfflineExportHost()}
         />
       )}
 

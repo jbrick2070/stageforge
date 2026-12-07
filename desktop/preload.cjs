@@ -52,6 +52,9 @@ const DOC_ACTION_TYPES = new Set([
 ]);
 const DOC_SAVE_FORMATS = new Set(['sfshow', 'bundle', 'show', 'loose-show']);
 const DIAGNOSTICS_TYPES = new Set(['copyReport', 'checkUpdates', 'updateRendererSnapshot']);
+const EXPORT_STREAM_TYPES = new Set(['open', 'writeAt', 'finalize', 'abort']);
+const EXPORT_STREAM_EXTS = new Set(['mp4', 'webm', 'wav']);
+const MAX_EXPORT_CHUNK_BYTES = 16 * 1024 * 1024;
 const MAX_SAVE_IPC_BYTES = 512 * 1024 * 1024;
 
 function deliver(listener, args) {
@@ -162,6 +165,32 @@ function sanitizeOpenMeta(meta) {
     canDirectSave: meta.canDirectSave,
     saveFormat: typeof meta.saveFormat === 'string' && meta.saveFormat.length <= 32 ? meta.saveFormat : null,
   };
+}
+
+function isValidExportStreamCommand(command) {
+  if (!command || typeof command !== 'object' || Array.isArray(command) || !EXPORT_STREAM_TYPES.has(command.type)) {
+    return false;
+  }
+  switch (command.type) {
+    case 'open':
+      return (
+        typeof command.extension === 'string' && EXPORT_STREAM_EXTS.has(command.extension.trim().toLowerCase().replace(/^\./, '')) &&
+        textWithin(command.suggestedName ?? '', 180) &&
+        (command.title === undefined || textWithin(command.title, 120)) &&
+        (command.testTargetPath === undefined || (typeof command.testTargetPath === 'string' && command.testTargetPath.length > 0 && command.testTargetPath.length <= 512))
+      );
+    case 'writeAt':
+      return (
+        typeof command.handleId === 'string' && command.handleId.length > 0 && command.handleId.length <= 64 &&
+        Number.isSafeInteger(command.offset) && command.offset >= 0 &&
+        isBytes(command.chunk) && command.chunk.byteLength > 0 && command.chunk.byteLength <= MAX_EXPORT_CHUNK_BYTES
+      );
+    case 'finalize':
+    case 'abort':
+      return typeof command.handleId === 'string' && command.handleId.length > 0 && command.handleId.length <= 64;
+    default:
+      return false;
+  }
 }
 
 function isValidDocumentAction(command) {
@@ -487,5 +516,11 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
       return Promise.reject(new TypeError('Expected a valid desktop diagnostics command'));
     }
     return ipcRenderer.invoke('stageforge:desktop-diagnostics', command);
+  },
+  exportStream(command) {
+    if (!isValidExportStreamCommand(command)) {
+      return Promise.reject(new TypeError('Expected a valid export stream command'));
+    }
+    return ipcRenderer.invoke('stageforge:export-stream', command);
   },
 });

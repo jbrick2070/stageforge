@@ -42,6 +42,7 @@ const {
 } = require('./document-files.cjs');
 const { loadWindowBounds, saveWindowBounds } = require('./window-state.cjs');
 const { checkLatestGithubRelease, isAllowedReleaseUrl, RELEASES_PAGE_PREFIX } = require('./release-check.cjs');
+const { createExportStreamManager } = require('./export-stream.cjs');
 
 const startUrl = 'stageforge://app/';
 const rendererRoot = path.join(__dirname, 'renderer');
@@ -129,6 +130,7 @@ let showControl = null;
 let outputInterlock = null;
 let aiBridge = null;
 let docSession = null;
+let exportStream = null;
 let appReady = false;
 const preReadyOpenPaths = [];
 const rendererDiagnosticsByWindow = new Map();
@@ -580,6 +582,7 @@ function createWindow(initialBounds) {
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
     const shutdowns = [
       stopDesktopInputs(wcId, true),
+      exportStream ? exportStream.abortWindow(wcId) : Promise.resolve(),
       dmx && dmx.ownerId === wcId ? dmx.shutdown('renderer-crash') : Promise.resolve(),
       showControl && showControl.ownerId === wcId ? showControl.shutdown() : Promise.resolve(),
       aiBridge && aiBridge.ownerId === wcId ? aiBridge.disable('renderer-crash', { skipQuiesceWait: true }) : Promise.resolve(),
@@ -666,6 +669,7 @@ function createWindow(initialBounds) {
     dirtyWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
     docSession?.clearWindow(wcId);
+    void exportStream?.abortWindow(wcId);
     rendererDiagnosticsByWindow.delete(wcId);
     viewerTracker.clearWindow(wcId);
     syncMenuForWindow();
@@ -679,6 +683,7 @@ function createWindow(initialBounds) {
     psnInput?.closeAdmissions();
     mvrXchange?.closeAdmissions();
     revokeDesktopInputsForLifecycle('desktop session ended');
+    void exportStream?.abortAll();
     if (dmx && dmx.active) void dmx.shutdown('session-end');
     if (showControl && showControl.active) void showControl.shutdown();
     if (aiBridge && aiBridge.active) void aiBridge.disable('session-end', { skipQuiesceWait: true });
@@ -883,6 +888,22 @@ function registerDesktopIpc() {
     }
   });
 
+  // Wave E4b (EL10): Bounded positional-write streaming disk IPC for offline video exports.
+  exportStream = createExportStreamManager({
+    showSaveDialog: (win, options) => (win && !win.isDestroyed() ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)),
+    getWindowForWebContents: (wcId) => {
+      const contents = webContents.fromId(wcId);
+      return contents && !contents.isDestroyed() ? BrowserWindow.fromWebContents(contents) : undefined;
+    },
+    testSandboxDir: () => (app.isPackaged ? undefined : (process.env.STAGEFORGE_TEST_EXPORT_DIR || undefined)),
+  });
+  ipcMain.handle('stageforge:export-stream', async (event, command) => {
+    if (!isAuthorizedDmxSender(event)) throw new Error('Unauthorized export stream request.');
+    const wcId = event.sender.id;
+    if (isRestricted(wcId)) throw new Error('Video export is disabled in viewer mode.');
+    return await exportStream.handleCommand(wcId, command);
+  });
+
   // DL17: Diagnostics snapshot, clipboard report, and manual release check.
   ipcMain.handle('stageforge:desktop-diagnostics', async (event, command) => {
     if (!isAuthorizedDmxSender(event)) throw new Error('Unauthorized diagnostics request.');
@@ -1072,9 +1093,10 @@ if (!hasLock) {
       mvrXchange?.closeAdmissions();
     },
     hasWork: () => Boolean(artnetInput?.active || psnInput?.active || mvrXchange?.active ||
-      dmx?.discovering || dmx?.active || showControl?.active || aiBridge?.active),
+      dmx?.discovering || dmx?.active || showControl?.active || aiBridge?.active || exportStream?.activeCount()),
     drain: () => Promise.allSettled([
       stopDesktopInputs(),
+      exportStream?.abortAll(),
       dmx?.active ? dmx.shutdown('quit') : undefined,
       showControl?.active ? showControl.shutdown() : undefined,
       aiBridge?.active ? aiBridge.disable('quit', { skipQuiesceWait: true }) : undefined,

@@ -402,5 +402,26 @@ interface Window {
     onRecentFiles(listener: (recent: DesktopRecentFileBridge[]) => void): () => void;
     desktopDiagnostics(command: { type: 'copyReport' }): Promise<{ ok: boolean; report: string }>;
     desktopDiagnostics(command: DesktopDiagnosticsCommandBridge): Promise<unknown>;
+    exportStream(command: {
+      type: 'open';
+      extension: 'mp4' | 'webm' | 'wav';
+      suggestedName: string;
+      title?: string;
+      testTargetPath?: string;
+    }): Promise<{ canceled: true } | { canceled: false; handleId: string; displayName: string }>;
+    exportStream(command: {
+      type: 'writeAt';
+      handleId: string;
+      offset: number;
+      chunk: Uint8Array;
+    }): Promise<{ ok: true; bytesWritten: number }>;
+    exportStream(command: {
+      type: 'finalize';
+      handleId: string;
+    }): Promise<{ ok: true; displayName: string; totalBytes: number }>;
+    exportStream(command: {
+      type: 'abort';
+      handleId: string;
+    }): Promise<{ ok: true }>;
   };
 }

@@ -294,6 +294,7 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'documentAction',
       'onRecentFiles',
       'desktopDiagnostics',
+      'exportStream',
     ],
     node: 'undefined/undefined',
     secure: true,
