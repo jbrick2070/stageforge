@@ -301,6 +301,7 @@ import {
 } from './xrRenderClamp';
 import type { SbsFrameStats, SbsStereoMode, SbsStereoView } from '../xr/sbsStereoView';
 import type { StillCaptureHost } from '../capture/stillCapture';
+import type { OfflineSessionHost } from '../capture/offlineSession';
 import type { ArtNetPreviewLevels } from '../dmx/artNetPreviewLevels';
 import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
 import { createGdtfReadout, evaluateCompiledGdtfChannels, GdtfAttributeMask, type GdtfReadout } from '../dmx/gdtfEval';
@@ -1120,6 +1121,8 @@ export class StageEngine {
   private framePacing = new FramePacing();
   private framePacingBypass?: () => FramePacingBypass | undefined;
   private lastFrameTime = 0;
+  private offlineAudio: AudioMetrics | null = null;
+  private offlineSession = false;
   private deferredSceneTime = 0;
   private pendingPreviewBeat: AudioMetrics | null = null;
   private elapsed = 0;
@@ -5733,6 +5736,11 @@ export class StageEngine {
   private syncScreenPlayback(now = performance.now()) {
     const video = this.customVideoEl;
     if (!video) return;
+    if (this.offlineSession || this.offlineAudio) {
+      if (!video.paused) video.pause();
+      this.videoPlayRequest = undefined;
+      return;
+    }
     if (this.pendingScreenOffset !== undefined && this.screenRunning) {
       this.pendingScreenOffset += (now - this.screenSeekClock) / 1000;
     }
@@ -8111,31 +8119,37 @@ export class StageEngine {
     mode: 'draw' | 'paced-skip' | 'output-only',
     renderMode: 'composer' | 'xr' | 'sbs' = 'composer',
     pacingStartedAt?: number,
+    offlineDtSec?: number,
   ) {
     if (this.disposed || this.isContextLost()) return;
+    const offline = Boolean(this.offlineAudio);
     const allowRender = mode === 'draw';
-    const elapsed = this.lastFrameTime ? Math.max(0, (now - this.lastFrameTime) / 1000) : 1 / 60;
-    this.lastFrameTime = now;
+    const elapsed = offline
+      ? Math.max(0, offlineDtSec!)
+      : (this.lastFrameTime ? Math.max(0, (now - this.lastFrameTime) / 1000) : 1 / 60);
+    if (!offline) this.lastFrameTime = now;
     const dt = Math.min(0.08, elapsed);
     // Audio analysis, envelopes, and the <= 3/s flash timer track real elapsed time (capped at 0.5 s across tab stalls).
     const audioDt = Math.min(0.5, Math.max(0, elapsed));
     this.elapsed += dt;
 
-    if (mode === 'output-only' || elapsed >= 0.5) {
-      this.fpsAccum = 0;
-      this.frameCounter = 0;
-    }
-    if (mode !== 'output-only') this.fpsAccum += elapsed >= 0.5 ? 1 / 60 : elapsed;
-    if (allowRender) {
-      this.frameCounter++;
-      if (this.fpsAccum >= 0.5) {
-        this.currentFps = Math.round(this.frameCounter / this.fpsAccum);
-        this.frameCounter = 0;
+    if (!offline) {
+      if (mode === 'output-only' || elapsed >= 0.5) {
         this.fpsAccum = 0;
+        this.frameCounter = 0;
+      }
+      if (mode !== 'output-only') this.fpsAccum += elapsed >= 0.5 ? 1 / 60 : elapsed;
+      if (allowRender) {
+        this.frameCounter++;
+        if (this.fpsAccum >= 0.5) {
+          this.currentFps = Math.round(this.frameCounter / this.fpsAccum);
+          this.frameCounter = 0;
+          this.fpsAccum = 0;
+        }
       }
     }
 
-    const prof = allowRender ? this.profiler : null;
+    const prof = allowRender && !offline ? this.profiler : null;
     const recordGpu = Boolean(prof && this.profilerUseGpu && prof.isRecording());
     if (prof) {
       prof.beginFrame(performance.now());
@@ -8156,7 +8170,7 @@ export class StageEngine {
       }
     }
 
-    const audio = this.audioGetter(audioDt);
+    const audio = this.offlineAudio ?? this.audioGetter(audioDt);
     let shouldRenderScene = false;
     if (mode === 'paced-skip') {
       this.deferredSceneTime += elapsed;
@@ -8173,7 +8187,7 @@ export class StageEngine {
       this.deferredSceneTime = 0;
       const sceneAudio = carryBeat && !audio.beat ? { ...audio, beat: true } : audio;
       const simStart = prof ? performance.now() : 0;
-      shouldRenderScene = this.updateScene(Math.min(0.08, sceneElapsed), sceneAudio, Math.min(0.5, sceneElapsed));
+      shouldRenderScene = this.updateScene(Math.min(0.08, sceneElapsed), sceneAudio, Math.min(0.5, sceneElapsed), now);
       if (prof) {
         // Subtract crowd and particle sub-phases so simMs does not double-count them.
         prof.curSimMs = Math.max(0, performance.now() - simStart - prof.curCrowdMs - prof.curParticlesMs);
@@ -8181,7 +8195,7 @@ export class StageEngine {
     }
 
     // Control-loop liveness & DMX emission run independently of WebGL rendering and dark/blackout scenes.
-    if (!this.standby && !this.disposed && !this.isContextLost()) {
+    if (!offline && !this.standby && !this.disposed && !this.isContextLost()) {
       this.controlLoopSeq++;
       this.lastControlTickMs = performance.now();
       this.pushDmxFrame(dt);
@@ -8214,14 +8228,18 @@ export class StageEngine {
         prof.curRenderSubmitMs = Math.max(0, performance.now() - renderStart - prof.curBatchSyncMs);
         prof.curUploadBytes += this.particles.getStats().uploadBytes;
       }
-      this.onFrameRendered?.();
-      this.captureFrameObserver?.(this.renderer.domElement);
+      if (!offline) {
+        this.onFrameRendered?.();
+        this.captureFrameObserver?.(this.renderer.domElement);
+      }
     }
 
-    this.telemetryAccum += dt;
-    if (this.onFrameTelemetry && this.telemetryAccum >= 0.05) {
-      this.telemetryAccum = 0;
-      this.onFrameTelemetry(audio, this.currentFps);
+    if (!offline) {
+      this.telemetryAccum += dt;
+      if (this.onFrameTelemetry && this.telemetryAccum >= 0.05) {
+        this.telemetryAccum = 0;
+        this.onFrameTelemetry(audio, this.currentFps);
+      }
     }
 
     if (prof || pacingStartedAt !== undefined) {
@@ -8240,6 +8258,30 @@ export class StageEngine {
         if (this.profilerUseGpu) this.gpuTimer?.clearPending();
       }
     }
+  }
+
+  /**
+   * Wave E4a (`EL10`): Render a single deterministic offline frame at media clock `nowMs` with
+   * externally analyzed `audio`, locking the `<= 3 Hz` flash governor to media time without
+   * mutating live `standby` or emitting DMX/live observers.
+   */
+  public renderOfflineFrame(nowMs: number, audio: AudioMetrics, dtSec = 1 / 60): boolean {
+    if (this.disposed || this.webXrLease || !Number.isFinite(nowMs) || this.isContextLost()) return false;
+    const prevStandby = this.standby;
+    this.standby = false;
+    this.offlineAudio = audio;
+    try {
+      this.runControlTick(nowMs, 'draw', 'composer', undefined, dtSec);
+      return this.lastFrameRenderedScene;
+    } finally {
+      this.offlineAudio = null;
+      this.standby = prevStandby;
+    }
+  }
+
+  /** Wave E4a (`EL10`): Compact host bridge for lazy `offlineSession.ts` (keeps XR static closure <= +1.5 KiB). */
+  public getOfflineSessionHost(): OfflineSessionHost {
+    return this as unknown as OfflineSessionHost;
   }
 
   private startLoop() {
@@ -8312,9 +8354,10 @@ export class StageEngine {
       (!!this.linkedView && this.linkedView.viewMode !== 'perspective') || !!this.sectionPlane);
   }
 
-  private updateScene(dt: number, audio: AudioMetrics, audioDt = dt) {
+  private updateScene(dt: number, audio: AudioMetrics, audioDt = dt, nowMs = performance.now()) {
+    const offline = Boolean(this.offlineAudio);
     this.linkedAudioPlaying = audio.playing;
-    if (this.psnPreview?.propId || this.activePsnProp) this.updatePsnProp(dt);
+    if (!offline && (this.psnPreview?.propId || this.activePsnProp)) this.updatePsnProp(dt);
     const spotlight = this.currentPreviewSpotlight();
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
     if (this.isViewportInStandby()) {
@@ -8444,7 +8487,7 @@ export class StageEngine {
     // Preview-only flash governor (Sprint 15 + Sprint 24 hardening): caps visual strobe, laser blanking,
     // laser on/off/bump/color flips, ILDA shimmer, LED strobe_bars & spectrum/audio bands, blinder mashing,
     // blackout recovery, and rapid cue/group-color/ramp flips at <= 3/s by default without touching DMX buffers.
-    const previewLimited = xrRenderClampActive || !this.effectiveFullRateStrobe;
+    const previewLimited = xrRenderClampActive || offline || !this.effectiveFullRateStrobe;
     const rawEffBlinder = clampXrRenderBlinder(
       (b.blinder ? 1.0 : (mod.active && mod.blinder.mapped ? mod.blinder.dimmer : s.blinderLevel)) * master,
       xrRenderClampActive,
@@ -8465,8 +8508,8 @@ export class StageEngine {
     const rawLedBass = s.audioReactive && audio.playing ? audio.bass : 0.35 + 0.2 * Math.sin(t * 3.1);
     const rawLedMid = s.audioReactive && audio.playing ? audio.mid : 0.35 + 0.2 * Math.cos(t * 2.4);
     const rawLedHigh = s.audioReactive && audio.playing ? audio.high : 0.28 + 0.2 * Math.sin(t * 4.5);
-    const artNetPreview = this.artNetPreview;
-    if (this.gdtfUnits.length) this.evaluateGdtfPreview(artNetPreview, performance.now());
+    const artNetPreview = offline ? null : this.artNetPreview;
+    if (this.gdtfUnits.length) this.evaluateGdtfPreview(artNetPreview, nowMs);
     const deskBlinderVisible = artNetPreview ? this.blinderPreview.prepare(artNetPreview, this.previewFlashState,
       this.previewFlashState.clockMs + audioDt * 1000, previewLimited) : true;
     const previewFlash = evaluatePreviewFlash(
@@ -9315,7 +9358,7 @@ export class StageEngine {
     }
     const governedPreviewBlinder = clampXrRenderBlinder(
       artNetPreview
-        ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, performance.now(),
+        ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, nowMs,
           previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited)
         : previewFlash.blinder,
       xrRenderClampActive,
@@ -10005,7 +10048,7 @@ export class StageEngine {
     if (this.crowdBatches.length > 0) {
       this.updateCrowdDance(audio, audioDt);
       if (this.renderTier === 'high' && this.detailedHumans) {
-        const previous = this.detailedHumans.evaluate(performance.now(), this.camera.position);
+        const previous = this.detailedHumans.evaluate(nowMs, this.camera.position);
         if (previous) {
           for (const batch of this.crowdBatches) {
             batch.transforms.forEach((person, index) => {

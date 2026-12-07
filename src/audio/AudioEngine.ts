@@ -1,11 +1,15 @@
 import type { AudioMetrics, MusicRef } from '../types/show';
-import { demoDanceEnergy } from '../data/crowdDance';
-import { DEFAULT_DEMO_TIMELINE, DEMO_TOTAL_STEPS, getDemoPosition } from '../data/demoShow';
+import { DEMO_TOTAL_STEPS, getDemoPosition } from '../data/demoShow';
 import { demoTrackStepAtMs, getDemoTrackPosition, type DemoTrackMap } from '../data/demoTrack';
+import {
+  analyserSmoothingForDt,
+  computeAudioMetrics,
+  createAudioMetricsState,
+  resetAudioMetricsState,
+  type AudioMetricsState,
+} from './audioMetrics';
 import { DemoScore } from './demoScore';
 import {
-  beatGridPhase,
-  beatGridPosition,
   createLiveBpmHandle,
   type BeatGrid,
   type LiveBpmHandle,
@@ -156,30 +160,25 @@ export class AudioEngine {
   private nextStepTime = 0;
   private scheduled: ScheduledStep[] = [];
   private heldStep = 0;
-  private lastDemoBeat = -1;
   private pendingSuspend: Promise<void> | null = null;
   private bpm = 128;
-  private liveTempoAnchorSec = 0;
-  private liveTempoAligned = false;
-  private livePhaseCorrection = 0;
-  private livePhaseTime = 0;
   private fileTempoOffsetMs = 0;
-  private musicClockRevision = 0;
 
   private source: 'none' | 'synth' | 'file' | 'mic' = 'none';
   private playing = false;
   private trackName = 'No Audio Loaded';
   private volume = 0.72;
 
-  // Beat detection state
-  private bassHistory: number[] = [];
-  private lastBeatTime = 0;
-  private beatPulse = 0;
-  private spectrum32 = new Float32Array(32);
+  // Shared pure audio metrics & beat/tempo accumulator (EL10)
+  private readonly ms: AudioMetricsState = createAudioMetricsState();
+
+  private get lastBeatTime(): number { return this.ms.lastBeatTimeMs; }
+  private set lastBeatTime(v: number) { this.ms.lastBeatTimeMs = v; }
+  private get bassHistory(): number[] { return this.ms.bassHistory; }
+  private set bassHistory(v: number[]) { this.ms.bassHistory = v; }
 
   // Offline beat grid (loaded file path only) & live BPM analyzer
   private beatGrid: BeatGrid | null = null;
-  private lastGridBeatIndex: number | null = null;
   private liveBpmEnabled = false;
   private liveBpmGen = 0;
   private liveBpmHandle: LiveBpmHandle | null = null;
@@ -190,8 +189,6 @@ export class AudioEngine {
   } | null = null;
 
   public getMetrics(dt: number): AudioMetrics {
-    this.beatPulse = Math.max(0, this.beatPulse - dt * 3.8);
-
     const audibleStep = this.source === 'synth' ? this.currentDemoStep() : undefined;
     if (audibleStep === DEMO_TOTAL_STEPS && this.playing) this.finishDemo();
     const trackMap = this.source === 'file' ? this.activeFile?.demoTrack : undefined;
@@ -201,152 +198,39 @@ export class AudioEngine {
       : trackMap && this.activeFile
         ? getDemoTrackPosition(trackMap, playbackMs, this.activeFile.element.ended)
         : undefined;
-    const demoTrackTitle = trackMap?.title;
 
-    if (!this.analyser || !this.playing) {
-      this.spectrum32.fill(0);
-      return {
-        playing: false,
-        demo,
-        demoTrackTitle,
-        source: this.source,
-        liveInput: this.source === 'mic' ? this.liveInput : undefined,
-        trackName: this.trackName,
-        energy: 0,
-        bass: 0,
-        mid: 0,
-        high: 0,
-        beat: false,
-        beatPulse: this.beatPulse,
-        drop: false,
-        spectrum: this.spectrum32,
-      };
-    }
-
-    // Keep AnalyserNode decay consistent in real time across variable frame rates (exact 0.78 at 60 fps).
-    const smoothFrames = Number.isFinite(dt) && dt > 0 ? Math.max(0.5, dt * 60) : 1;
-    this.analyser.smoothingTimeConstant = Math.max(0.05, Math.min(0.9, Math.pow(0.78, smoothFrames)));
-    this.analyser.getByteFrequencyData(this.freqData);
-    const len = this.freqData.length;
-
-    let bassSum = 0;
-    const bassEnd = Math.min(10, len);
-    for (let i = 0; i < bassEnd; i++) bassSum += this.freqData[i];
-    const bass = bassSum / (bassEnd * 255);
-
-    let midSum = 0;
-    const midEnd = Math.min(55, len);
-    for (let i = bassEnd; i < midEnd; i++) midSum += this.freqData[i];
-    const mid = midSum / (Math.max(1, midEnd - bassEnd) * 255);
-
-    let highSum = 0;
-    const highEnd = Math.min(150, len);
-    for (let i = midEnd; i < highEnd; i++) highSum += this.freqData[i];
-    const high = highSum / (Math.max(1, highEnd - midEnd) * 255);
-
-    const energy = bass * 0.5 + mid * 0.35 + high * 0.15;
-
-    // 32-band spectrum downsampling
-    const step = Math.max(1, Math.floor(128 / 32));
-    for (let b = 0; b < 32; b++) {
-      let acc = 0;
-      for (let j = 0; j < step; j++) {
-        acc += this.freqData[b * step + j] || 0;
-      }
-      this.spectrum32[b] = acc / (step * 255);
-    }
-
-    let beat = false;
-    let drop = false;
-    let gridDrivenBeat = false;
-    if (demo && audibleStep !== undefined) {
-      const beatIndex = Math.floor(audibleStep / 4);
-      const started = this.scheduled.length > 0 && this.outputTime() >= this.scheduled[0].time;
-      beat = started && beatIndex !== this.lastDemoBeat;
-      if (beat) {
-        this.lastDemoBeat = beatIndex;
-        // Keep the musical pulse even on a soft opening; let louder attacks carry more light.
-        this.beatPulse = Math.min(1, 0.22 + bass * 1.15);
-      }
-      drop = (demo.sectionId === 'drop' || demo.sectionId === 'finale') &&
-        demo.barInSection === 0 && demo.stepInBar < 4;
-    } else if (this.source === 'file' && this.activeFile && this.beatGrid) {
-      gridDrivenBeat = true;
-      // Phase-locked beat pulse driven by the analyzed / nudged offline beat grid or authoritative track map.
-      if (demo?.beforeDownbeat) {
-        this.lastGridBeatIndex = null;
-        beat = false;
-        drop = false;
-      } else {
-        const { beatIndex, isDownbeat } = beatGridPhase(this.beatGrid, playbackMs);
-        if (this.lastGridBeatIndex !== null && beatIndex !== this.lastGridBeatIndex) {
-          beat = true;
-          this.beatPulse = isDownbeat ? 1 : Math.min(1, 0.55 + bass * 0.45);
-        }
-        this.lastGridBeatIndex = beatIndex;
-        drop = demo
-          ? (demo.sectionId === 'drop' || demo.sectionId === 'finale') && demo.barInSection === 0 && demo.stepInBar < 4
-          : bass > 0.72 && energy > 0.52;
-      }
-    } else {
-      this.bassHistory.push(bass);
-      if (this.bassHistory.length > 42) this.bassHistory.shift();
-      const avgBass = this.bassHistory.reduce((a, b) => a + b, 0) / this.bassHistory.length;
-      const now = performance.now();
-      if (bass > 0.36 && bass > avgBass * 1.24 && now - this.lastBeatTime > 260) {
-        beat = true;
-        this.lastBeatTime = now;
-        this.beatPulse = 1;
-      }
-      drop = bass > 0.72 && energy > 0.52;
+    let bins: Uint8Array | null = null;
+    if (this.analyser && this.playing) {
+      this.analyser.smoothingTimeConstant = analyserSmoothingForDt(dt);
+      this.analyser.getByteFrequencyData(this.freqData);
+      bins = this.freqData;
     }
 
     const grid = this.source === 'file' ? this.beatGrid : null;
     const bpm = trackMap?.bpm ?? grid?.bpm ?? this.bpm;
-    const liveClock = this.ctx?.currentTime ?? 0;
-    if (this.source === 'mic') {
-      const elapsedBeats = Math.max(0, liveClock - this.livePhaseTime) * bpm / 60;
-      this.livePhaseTime = liveClock;
-      const correction = Math.sign(this.livePhaseCorrection) *
-        Math.min(Math.abs(this.livePhaseCorrection), elapsedBeats * 0.5);
-      this.liveTempoAnchorSec += correction * 60 / bpm;
-      this.livePhaseCorrection -= correction;
-      if (beat) {
-        if (this.liveTempoAligned) {
-          const predicted = (liveClock - this.liveTempoAnchorSec) * bpm / 60;
-          // Slew toward the nearest beat without resetting the bar count.
-          this.livePhaseCorrection = (predicted - Math.round(predicted)) * 0.75;
-        } else {
-          this.liveTempoAnchorSec = liveClock;
-          this.liveTempoAligned = true;
-          this.musicClockRevision++;
-        }
-      }
-    }
-    const beatPosition = audibleStep !== undefined ? audibleStep / 4
-      : this.source === 'mic' ? (liveClock - this.liveTempoAnchorSec) * bpm / 60
-      : beatGridPosition(bpm, trackMap?.firstDownbeatMs ?? grid?.offsetMs ?? this.fileTempoOffsetMs, playbackMs);
-    const timeline = trackMap?.timeline ?? DEFAULT_DEMO_TIMELINE;
-    const sectionEnergy = demo && demoDanceEnergy(demo, timeline);
+    const demoStarted = audibleStep !== undefined
+      ? this.scheduled.length > 0 && this.outputTime() >= this.scheduled[0].time
+      : undefined;
 
-    return {
+    return computeAudioMetrics(bins, dt, this.ms, performance.now(), {
       playing: this.playing,
-      musicClock: { beat: beatPosition, bpm, sectionEnergy, revision: this.musicClockRevision },
-      demo,
-      demoTrackTitle,
       source: this.source,
       liveInput: this.source === 'mic' ? this.liveInput : undefined,
       trackName: this.trackName,
-      energy,
-      bass,
-      mid,
-      high,
-      beat,
-      beatPulse: this.beatPulse,
-      gridDrivenBeat,
-      drop,
-      spectrum: this.spectrum32,
-    };
+      bpm,
+      playbackMs,
+      demo,
+      trackMap,
+      audibleStep,
+      demoStarted,
+      beatGrid: this.source === 'file' && this.activeFile ? this.beatGrid : null,
+      fileTempoOffsetMs: this.fileTempoOffsetMs,
+      liveClockSec: this.ctx?.currentTime ?? 0,
+    });
+  }
+
+  public getSampleRate(): number {
+    return this.ctx?.sampleRate ?? 48_000;
   }
 
   private ensureContext(resume = true): AudioContext {
@@ -387,7 +271,7 @@ export class AudioEngine {
     const next = Math.max(70, Math.min(180, bpm));
     if (this.source === 'mic' && this.ctx && next !== this.bpm) {
       const now = this.ctx.currentTime;
-      this.liveTempoAnchorSec = now - (now - this.liveTempoAnchorSec) * this.bpm / next;
+      this.ms.liveTempoAnchorSec = now - (now - this.ms.liveTempoAnchorSec) * this.bpm / next;
     } else if (this.source === 'file' && this.activeFile && !this.activeFile.demoTrack && !this.beatGrid && next !== this.bpm) {
       const now = this.getPlaybackMs();
       this.fileTempoOffsetMs = now - (now - this.fileTempoOffsetMs) * this.bpm / next;
@@ -421,19 +305,15 @@ export class AudioEngine {
     const wasLive = this.source === 'mic';
     this.detachLiveBpm();
     this.activeSourceGeneration = null;
-    this.musicClockRevision++;
+    this.ms.musicClockRevision++;
     this.fileTempoOffsetMs = 0;
     this.playing = false;
     this.source = 'none';
     this.trackName = 'No Audio Loaded';
-    this.bassHistory.length = 0;
-    this.lastBeatTime = 0;
-    this.beatPulse = 0;
+    resetAudioMetricsState(this.ms);
     this.beatGrid = null;
-    this.lastGridBeatIndex = null;
     this.releaseScore();
     this.heldStep = 0;
-    this.lastDemoBeat = -1;
     if (this.activeFile) releaseFile(this.activeFile);
     this.activeFile = null;
     if (this.micSrc) {
@@ -531,7 +411,7 @@ export class AudioEngine {
   private finishDemo() {
     this.playing = false;
     this.heldStep = DEMO_TOTAL_STEPS;
-    this.beatPulse = 0;
+    this.ms.beatPulse = 0;
     this.releaseScore();
   }
 
@@ -641,7 +521,7 @@ export class AudioEngine {
     element.addEventListener('ended', () => {
       if (this.activeFile === active) {
         this.playing = false;
-        this.beatPulse = 0;
+        this.ms.beatPulse = 0;
         this.onDemoTrackEnded?.();
       }
     }, { signal: active.abort.signal });
@@ -723,7 +603,7 @@ export class AudioEngine {
       element.addEventListener('ended', () => {
         if (this.activeFile === candidate) {
           this.playing = false;
-          this.beatPulse = 0;
+          this.ms.beatPulse = 0;
           this.onDemoTrackEnded?.();
         }
       }, { signal: candidate.abort.signal });
@@ -814,8 +694,8 @@ export class AudioEngine {
       this.fileTempoOffsetMs = now - (now - this.beatGrid.offsetMs) * this.beatGrid.bpm / this.bpm;
     }
     this.beatGrid = grid;
-    this.musicClockRevision++;
-    this.lastGridBeatIndex = null;
+    this.ms.musicClockRevision++;
+    this.ms.lastGridBeatIndex = null;
   }
 
   public getBeatGrid(): BeatGrid | null {
@@ -898,8 +778,8 @@ export class AudioEngine {
   public seekTrack(seconds: number) {
     if (this.activeFile && Number.isFinite(seconds)) {
       this.activeFile.element.currentTime = Math.max(0, Math.min(seconds, this.trackDuration()));
-      this.musicClockRevision++;
-      this.lastGridBeatIndex = null;
+      this.ms.musicClockRevision++;
+      this.ms.lastGridBeatIndex = null;
     }
   }
 
@@ -1006,7 +886,7 @@ export class AudioEngine {
       if (Math.abs(element.currentTime - duration) > 0.015) element.currentTime = duration;
       this.playing = false;
       this.lastDriftCorrectMs = now;
-      this.musicClockRevision++;
+      this.ms.musicClockRevision++;
       return true;
     }
     const drift = mediaDriftSeconds(element.currentTime, expectedSeconds, duration, element.loop);
@@ -1014,7 +894,7 @@ export class AudioEngine {
     const target = normalizeMediaOffset(expectedSeconds, duration, element.loop);
     element.currentTime = target;
     this.lastDriftCorrectMs = now;
-    this.musicClockRevision++;
+    this.ms.musicClockRevision++;
     return true;
   }
 
@@ -1027,7 +907,7 @@ export class AudioEngine {
       if (this.playing) {
         this.heldStep = this.currentDemoStep();
         this.playing = false;
-        this.beatPulse = 0;
+        this.ms.beatPulse = 0;
         this.stopPump();
         // Suspending keeps sustained chords, delay tails and pre-scheduled attacks in place.
         const suspended = this.ctx!.suspend().catch(() => {});
@@ -1054,7 +934,7 @@ export class AudioEngine {
       } else {
         if (element.ended || (demoTrack && demoTrackStepAtMs(demoTrack, element.currentTime * 1000) >= demoTrack.timeline.totalSteps)) {
           element.currentTime = 0;
-          this.lastGridBeatIndex = null;
+          this.ms.lastGridBeatIndex = null;
         }
         this.ensureContext();
         this.playing = true;
@@ -1080,7 +960,7 @@ export class AudioEngine {
     if (this.source === 'synth' && this.playing) {
       this.heldStep = this.currentDemoStep();
       this.playing = false;
-      this.beatPulse = 0;
+      this.ms.beatPulse = 0;
       this.stopPump();
       const suspended = this.ctx?.suspend().catch(() => {}) ?? null;
       if (suspended) {
@@ -1094,7 +974,7 @@ export class AudioEngine {
     if (this.source === 'file' && this.activeFile) {
       this.activeFile.element.pause();
       this.playing = false;
-      this.beatPulse = 0;
+      this.ms.beatPulse = 0;
     }
   }
 
@@ -1231,10 +1111,10 @@ export class AudioEngine {
     this.liveInput = input;
     this.trackName = name;
     this.playing = true;
-    this.liveTempoAnchorSec = this.ensureContext().currentTime;
-    this.liveTempoAligned = false;
-    this.livePhaseCorrection = 0;
-    this.livePhaseTime = this.liveTempoAnchorSec;
+    this.ms.liveTempoAnchorSec = this.ensureContext().currentTime;
+    this.ms.liveTempoAligned = false;
+    this.ms.livePhaseCorrection = 0;
+    this.ms.livePhaseTime = this.ms.liveTempoAnchorSec;
     this.onLiveInputChange?.({ source: this.source, playing: this.playing, trackName: name, liveInput: input });
     if (this.liveBpmEnabled) void this.attachLiveBpm();
     return generation;

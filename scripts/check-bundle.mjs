@@ -60,6 +60,7 @@ const E_FORBIDDEN_MARKERS = [
   { label: 'Wave E WebCodecs VideoEncoder', pattern: /\bVideoEncoder\b/ },
   { label: 'Wave E WebCodecs AudioEncoder', pattern: /\bAudioEncoder\b/ },
   { label: 'Wave E Offline Audio analyzer sentinel', pattern: /stageforge\.offlineAudio\.v1/ },
+  { label: 'Wave E Offline Session sentinel', pattern: /stageforge\.offlineSession\.v1/ },
   { label: 'Wave E Vendored Muxer sentinel', pattern: /stageforge\.vendor\.(?:mp4|webm)Muxer/ },
 ];
 
@@ -72,7 +73,7 @@ const FORBIDDEN_MARKERS = [
 ];
 
 const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
-const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
+const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|offlineAudio|offlineClock|offlineSession|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
 
 function extractHtmlAssetRefs(html) {
   const refs = [];

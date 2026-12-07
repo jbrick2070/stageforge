@@ -3799,6 +3799,24 @@ export const App: React.FC = () => {
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
       cameraPose: () => engine.getCameraPose(),
+      renderOfflineFrame: (nowMs: number, audioMetrics: AudioMetrics, dtSec?: number) =>
+        engine.renderOfflineFrame(nowMs, audioMetrics, dtSec),
+      getOfflineSessionHost: () => engine.getOfflineSessionHost(),
+      setFullRateStrobeForTest: (enabled: boolean) => engine.setFullRateStrobePreview(enabled),
+      getFullRateStrobeForTest: () => engine.getFullRateStrobePreview(),
+      armMockDmxListenerForTest: () => {
+        let count = 0;
+        engine.setDmxFrameListener(() => { count++; });
+        return {
+          getCount: () => count,
+          clear: () => engine.setDmxFrameListener(undefined),
+        };
+      },
+      loadOfflineAudioKit: () => Promise.all([
+        import('./capture/offlineClock'),
+        import('./capture/offlineAudio'),
+        import('./capture/offlineSession'),
+      ]).then(([clock, audio, session]) => ({ clock, audio, session })),
       redrawAndCapture: (options?: Parameters<StageEngine['redrawAndCapture']>[0]) => engine.redrawAndCapture(options),
       rebuildRig: () => engine.forceRebuildCurrentRig(),
       controlLoopHealth: () => engine.getControlLoopHealth(),
