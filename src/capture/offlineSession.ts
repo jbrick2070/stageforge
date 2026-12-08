@@ -40,6 +40,11 @@ export interface OfflineSpectacleSessionHook {
   snapshotSession(): unknown;
   beginOfflineSession(): void;
   restoreSession(snapshot: unknown): void;
+  /** F2 (`L5`): optional offline export hooks, typed here instead of an unchecked cast at the call site. */
+  ready?(): Promise<void>;
+  prepareAudio?(pcm: import('./offlineAudio').OfflinePcmTrack): Promise<void> | void;
+  resolveShowTimeMs?(nowMs: number): number;
+  prewarmGovernor?(rangeStartMs: number, fps: number): void;
 }
 
 export interface OfflineSessionHost {

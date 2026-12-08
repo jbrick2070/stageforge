@@ -723,7 +723,8 @@ test('M5: the engine-side adapters hand the runtime / panel narrow frozen facade
   };
   const bridge = hostMod.createSpectacleHostBridge(fakeEngine);
   assert.ok(Object.isFrozen(bridge));
-  assert.deepEqual(Object.keys(bridge).sort(), ['camera', 'offlineSession', 'previewFlashState', 'renderTier', 'scene', 'showPlayheadMs', 'spectacleMaster', 'webXrLease', 'xrPerEyeStats']);
+  // F2 adds three READ-ONLY getters: the take timeline, the cue list and the RX-only live DMX input slot reader.
+  assert.deepEqual(Object.keys(bridge).sort(), ['camera', 'cues', 'offlineSession', 'previewFlashState', 'readPreviewDmxSlot', 'renderTier', 'scene', 'showPlayheadMs', 'spectacleMaster', 'timeline', 'webXrLease', 'xrPerEyeStats']);
   assert.equal(bridge.renderer, undefined);
   assert.equal(bridge.setOperatorBlackout, undefined);
   assert.equal(bridge.webXrLease, false, 'L3: webXrLease exposes a strict boolean');
@@ -749,7 +750,7 @@ test('M5: the engine-side adapters hand the runtime / panel narrow frozen facade
   };
   const panel = panelMod.createSpectaclePanelEngine({ current: mockPanelEngine });
   assert.ok(Object.isFrozen(panel));
-  assert.deepEqual(Object.keys(panel).sort(), ['detachTransformGizmoIfTarget', 'getSpectacleMarkerAt', 'getSpectacleMaster', 'getSpectacleStats', 'setSpectacleMaster', 'setTransformGizmo']);
+  assert.deepEqual(Object.keys(panel).sort(), ['detachTransformGizmoIfTarget', 'getSpectacleMarkerAt', 'getSpectacleMaster', 'getSpectacleStats', 'isRxPreviewEnabled', 'setRxPreviewEnabled', 'setSpectacleMaster', 'setTransformGizmo', 'triggerPreviewProgram', 'triggerPreviewPulse']);
   panel.detachTransformGizmoIfTarget('spectacle:flame:flame-1');
   assert.equal(detachedCalls, 0, 'L1: does not detach an App gizmo targeting another object');
   activeKey = 'spectacle:flame:flame-1';

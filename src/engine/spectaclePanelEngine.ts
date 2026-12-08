@@ -1,5 +1,5 @@
 import type { GizmoCapabilities, GizmoMode, GizmoStartPose } from '../data/viewportTransform';
-import type { SpectacleFixtureRef, SpectaclePanelEngine, SpectaclePanelStats } from '../types/spectacleTypes';
+import type { SpectacleDanceStyle, SpectacleFixtureRef, SpectaclePanelEngine, SpectaclePanelStats } from '../types/spectacleTypes';
 
 /**
  * Wave F engine-side facade for the lazy Spectacle builder tab (`FL1`, `M5`). Built inside the lazy console-panel
@@ -12,6 +12,10 @@ interface EnginePanelFields {
   readonly spectacle?: {
     getStats(): { active: boolean; fixtures: number; markers: number; governorGain: number };
     pickMarker(ndcX: number, ndcY: number): SpectacleFixtureRef | null;
+    triggerPreviewProgram?(programId: string | null): void;
+    triggerPreviewPulse?(kind: 'flame' | 'fountain', targetId?: string, style?: SpectacleDanceStyle): void;
+    setRxPreviewEnabled?(enabled: boolean): void;
+    isRxPreviewEnabled?(): boolean;
   };
   readonly renderer: { readonly domElement: HTMLCanvasElement };
   gizmoDiagnostics(): { targetKey: string | null };
@@ -55,5 +59,15 @@ export function createSpectaclePanelEngine(ref: { readonly current: object | nul
       if (Math.abs(x) > 1 || Math.abs(y) > 1) return null;
       return e.spectacle.pickMarker(x, y);
     },
+    // F2 Studio preview triggers (virtual preview only; the runtime clears them on blackout and offline export).
+    triggerPreviewProgram: (programId: string | null) => engine()?.spectacle?.triggerPreviewProgram?.(programId),
+    triggerPreviewPulse: (kind: 'flame' | 'fountain', targetId?: string, style?: SpectacleDanceStyle) =>
+      engine()?.spectacle?.triggerPreviewPulse?.(kind, targetId, style),
+    setRxPreviewEnabled: (enabled: boolean) => {
+      const s = engine()?.spectacle;
+      s?.setRxPreviewEnabled?.(Boolean(enabled));
+      return s?.isRxPreviewEnabled?.() ?? false;
+    },
+    isRxPreviewEnabled: () => engine()?.spectacle?.isRxPreviewEnabled?.() ?? false,
   });
 }

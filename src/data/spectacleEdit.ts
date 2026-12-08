@@ -9,12 +9,16 @@ import type {
   SpectacleFixtureRef,
   SpectacleFlame,
   SpectacleFountain,
+  SpectacleFountainPattern,
+  SpectacleLevelKey,
+  SpectaclePreviewBinding,
   SpectacleProgram,
   SpectacleQuaternion,
   SpectacleRack,
   SpectacleRgbw,
   SpectacleVec3,
   SpectacleWaterLight,
+  SpectacleWaterLightKey,
 } from '../types/spectacleTypes';
 import type { ShowTimeline, TimelineEvent } from './showFile';
 import { normalizeSpectacleBinding, SPECTACLE_LIMITS, validateSpectacleSemantics } from './spectacleSemantics';
@@ -727,4 +731,200 @@ export function listSpectacleFixtures(doc: SpectacleDocument | undefined): Spect
 
 export function sameFixtureRef(a: SpectacleFixtureRef | null | undefined, b: SpectacleFixtureRef | null | undefined): boolean {
   return Boolean(a && b && a.kind === b.kind && a.id === b.id);
+}
+
+// ---------- Wave F2: flame bursts, fountain dance patterns, underwater RGBW keys, RX preview bindings ----------
+
+export const F2_DEFAULT_BURST_MS = 600;
+/** `L4`: shown for an unset fountain `valveLagMs`; equals the runtime's `FOUNTAIN_DEFAULT_VALVE_LAG_MS` (tested). */
+export const DEFAULT_FOUNTAIN_VALVE_LAG_MS = 0;
+
+function requireProgram(doc: SpectacleDocument, programId: string): SpectacleProgram {
+  const program = (doc.programs ?? []).find((p) => p.id === programId);
+  if (!program) fail(`Spectacle program "${programId}" no longer exists.`);
+  return program;
+}
+
+export interface SpectacleFlameBurst {
+  startMs: number;
+  endMs: number;
+  /** Level of the burst's first key. */
+  level: number;
+  /** `M5`: later `level > 0` keys inside the burst (level changes), preserved verbatim across burst edits. */
+  interior?: SpectacleLevelKey[];
+  /** `false` when the run has no closing 0 key (holds to the program end); a rewrite then adds none. */
+  closed?: boolean;
+}
+
+/** Bursts (consecutive `level > 0` keys, step interpolation) of one flame track. */
+export function listFlameBursts(program: SpectacleProgram | undefined, flameId: string): SpectacleFlameBurst[] {
+  const keys = program?.flameTracks?.find((t) => t.flameId === flameId)?.keys ?? [];
+  const out: SpectacleFlameBurst[] = [];
+  let open: SpectacleFlameBurst | null = null;
+  for (const key of keys) {
+    if (key.level > 0.001 && !open) {
+      out.push((open = { startMs: key.atMs, endMs: program!.durationMs, level: key.level, closed: false }));
+    } else if (key.level > 0.001 && open) {
+      (open.interior ??= []).push({ atMs: key.atMs, level: key.level });
+    } else if (key.level <= 0.001 && open) {
+      open.endMs = key.atMs;
+      delete open.closed;
+      open = null;
+    }
+  }
+  return out;
+}
+
+function burstsToKeys(bursts: readonly SpectacleFlameBurst[], durationMs: number): SpectacleLevelKey[] {
+  const keys: SpectacleLevelKey[] = [];
+  for (const b of [...bursts].sort((x, y) => x.startMs - y.startMs)) {
+    const start = Math.round(clamp(b.startMs, 0, durationMs));
+    const end = Math.round(clamp(b.endMs, start + 1, durationMs));
+    const last = keys[keys.length - 1];
+    // `M4`: a burst starting exactly where the previous one closes replaces that closing 0 key (back-to-back bursts).
+    if (last && last.atMs === start && last.level <= 0.001) keys.pop();
+    else if (last && last.atMs >= start) continue; // overlapping bursts merge into the earlier one
+    keys.push({ atMs: start, level: round3(clamp(b.level, 0.001, 1)) });
+    for (const k of b.interior ?? []) if (k.atMs > start && k.atMs < end && k.level > 0.001) keys.push({ atMs: k.atMs, level: k.level });
+    if (b.closed !== false && end > start && end <= durationMs) keys.push({ atMs: end, level: 0 });
+  }
+  return keys;
+}
+
+/** Split an existing burst around `[start, end)` so keys outside the edited range are preserved (`M5-R`). */
+function splitBurstAroundRange(
+  b: SpectacleFlameBurst, start: number, end: number, durationMs: number,
+): SpectacleFlameBurst[] {
+  if (b.endMs <= start || b.startMs >= end) return [b];
+  const out: SpectacleFlameBurst[] = [];
+  if (b.startMs < start) {
+    const before = (b.interior ?? []).filter((k) => k.atMs < start);
+    out.push({ startMs: b.startMs, endMs: start, level: b.level, ...(before.length ? { interior: before } : {}) });
+  }
+  const hasRemainder = b.endMs > end || (b.closed === false && end < durationMs);
+  if (hasRemainder && end < durationMs) {
+    let resumeLevel = b.level;
+    for (const k of b.interior ?? []) if (k.atMs <= end) resumeLevel = k.level;
+    const after = (b.interior ?? []).filter((k) => k.atMs > end);
+    out.push({
+      startMs: end,
+      endMs: b.endMs,
+      level: resumeLevel,
+      ...(after.length ? { interior: after } : {}),
+      ...(b.closed === false ? { closed: false } : {}),
+    });
+  }
+  return out;
+}
+
+/** Add one closed-form flame burst (`level` for `durMs`) to a program's flame track (one undoable edit). */
+export function addFlameBurst(
+  doc: SpectacleDocument, programId: string, flameId: string, atMs: number, durMs = F2_DEFAULT_BURST_MS, level = 1,
+): SpectacleDocument {
+  const program = requireProgram(doc, programId);
+  if (!(doc.flames ?? []).some((f) => f.id === flameId)) fail(`Flame "${flameId}" no longer exists.`);
+  const start = Math.round(clamp(atMs, 0, program.durationMs - 1));
+  const end = Math.min(program.durationMs, start + Math.max(50, Math.round(durMs)));
+  // Split any overlapping burst around [start, end) so authored keys outside the edited range are never lost (`M5-R`).
+  const bursts = listFlameBursts(program, flameId).flatMap((b) => splitBurstAroundRange(b, start, end, program.durationMs));
+  bursts.push({ startMs: start, endMs: end, level });
+  const keys = burstsToKeys(bursts, program.durationMs);
+  const tracks = (program.flameTracks ?? []).filter((t) => t.flameId !== flameId);
+  return upsertSpectacleProgram(doc, { ...program, flameTracks: [...tracks, { flameId, keys }] });
+}
+
+export function removeFlameBurst(doc: SpectacleDocument, programId: string, flameId: string, startMs: number): SpectacleDocument {
+  const program = requireProgram(doc, programId);
+  const bursts = listFlameBursts(program, flameId).filter((b) => b.startMs !== startMs);
+  const tracks = (program.flameTracks ?? []).filter((t) => t.flameId !== flameId);
+  const keys = burstsToKeys(bursts, program.durationMs);
+  return upsertSpectacleProgram(doc, { ...program, flameTracks: keys.length ? [...tracks, { flameId, keys }] : tracks });
+}
+
+export function nextFountainPatternId(program: SpectacleProgram | undefined): string {
+  return nextId(new Set((program?.fountainPatterns ?? []).map((p) => p.id)), 'pattern');
+}
+
+/** Insert / replace one fountain dance pattern (clamped into the program; frozen v24 pattern kinds only). */
+export function upsertFountainPattern(doc: SpectacleDocument, programId: string, pattern: SpectacleFountainPattern): SpectacleDocument {
+  const program = requireProgram(doc, programId);
+  const startMs = Math.round(clamp(pattern.startMs, 0, program.durationMs - 1));
+  const clean: SpectacleFountainPattern = {
+    ...pattern,
+    fountainIds: [...new Set(pattern.fountainIds)],
+    startMs,
+    durationMs: Math.round(clamp(pattern.durationMs, 1, program.durationMs - startMs)),
+    periodMs: Math.round(clamp(pattern.periodMs, 100, 60000)),
+    level: round3(clamp(pattern.level, 0, 1)),
+  };
+  const list = program.fountainPatterns ?? [];
+  const index = list.findIndex((p) => p.id === clean.id);
+  const next = index < 0 ? [...list, clean] : list.map((p, i) => (i === index ? clean : p));
+  return upsertSpectacleProgram(doc, { ...program, fountainPatterns: next });
+}
+
+export function removeFountainPattern(doc: SpectacleDocument, programId: string, patternId: string): SpectacleDocument {
+  const program = requireProgram(doc, programId);
+  return upsertSpectacleProgram(doc, { ...program, fountainPatterns: (program.fountainPatterns ?? []).filter((p) => p.id !== patternId) });
+}
+
+/** Add (or replace at the same time) one underwater RGBW key on a program's light track. */
+export function addWaterLightKey(doc: SpectacleDocument, programId: string, waterLightId: string, key: SpectacleWaterLightKey): SpectacleDocument {
+  const program = requireProgram(doc, programId);
+  if (!(doc.waterLights ?? []).some((l) => l.id === waterLightId)) fail(`Underwater light "${waterLightId}" no longer exists.`);
+  const atMs = Math.round(clamp(key.atMs, 0, program.durationMs));
+  const clean: SpectacleWaterLightKey = {
+    atMs,
+    rgbw: key.rgbw.map((c) => round3(clamp(c, 0, 1))) as SpectacleRgbw,
+    intensity: round3(clamp(key.intensity, 0, 1)),
+  };
+  const tracks = program.waterLightTracks ?? [];
+  const track = tracks.find((t) => t.waterLightId === waterLightId);
+  const keys = [...(track?.keys ?? []).filter((k) => k.atMs !== atMs), clean].sort((a, b) => a.atMs - b.atMs);
+  return upsertSpectacleProgram(doc, {
+    ...program,
+    waterLightTracks: [...tracks.filter((t) => t.waterLightId !== waterLightId), { waterLightId, keys }],
+  });
+}
+
+export function removeWaterLightKey(doc: SpectacleDocument, programId: string, waterLightId: string, atMs: number): SpectacleDocument {
+  const program = requireProgram(doc, programId);
+  const tracks = (program.waterLightTracks ?? []).map((t) => (t.waterLightId === waterLightId ? { ...t, keys: t.keys.filter((k) => k.atMs !== atMs) } : t))
+    .filter((t) => t.keys.length > 0);
+  return upsertSpectacleProgram(doc, { ...program, waterLightTracks: tracks });
+}
+
+export function nextPreviewBindingId(doc: SpectacleDocument | undefined): string {
+  return nextId(new Set((doc?.previewBindings ?? []).map((b) => b.id)), 'rx');
+}
+
+/**
+ * Insert / replace one RX-ONLY preview binding (read-only DMX/sACN input → virtual preview; never transmits).
+ * `flameFire` requires a distinct `armSlot` (two-channel arm + fire interlock).
+ */
+export function upsertPreviewBinding(doc: SpectacleDocument, binding: SpectaclePreviewBinding): SpectacleDocument {
+  const clean: SpectaclePreviewBinding = {
+    id: binding.id,
+    parameter: binding.parameter,
+    targetId: binding.targetId,
+    universe: Math.round(clamp(binding.universe, 1, 64000)),
+    slot: Math.round(clamp(binding.slot, 1, binding.parameter === 'waterLightRgbw' ? SPECTACLE_LIMITS.waterLightRgbwMaxSlot : 512)),
+    threshold: round3(clamp(binding.threshold, 0, 1)),
+    hysteresis: round3(clamp(binding.hysteresis, 0, 0.5)),
+  };
+  if (binding.parameter === 'flameFire') {
+    if (binding.armSlot === undefined || Math.round(binding.armSlot) === clean.slot) fail('Flame fire bindings need a separate arm slot (two-channel interlock).');
+    clean.armSlot = Math.round(clamp(binding.armSlot, 1, 512));
+  }
+  const list = doc.previewBindings ?? [];
+  const index = list.findIndex((b) => b.id === clean.id);
+  const next = index < 0 ? [...list, clean] : list.map((b, i) => (i === index ? clean : b));
+  return checked({ ...doc, previewBindings: next });
+}
+
+export function deletePreviewBinding(doc: SpectacleDocument, bindingId: string): SpectacleDocument {
+  const next = (doc.previewBindings ?? []).filter((b) => b.id !== bindingId);
+  const out: SpectacleDocument = { ...doc, previewBindings: next };
+  if (next.length === 0) delete out.previewBindings;
+  return checked(out);
 }

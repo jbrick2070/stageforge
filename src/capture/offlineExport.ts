@@ -17,7 +17,7 @@ import {
   type OfflinePcmTrack,
 } from './offlineAudio';
 import { OFFLINE_FPS_PRESETS, OfflineClock, type OfflineFpsPresetId } from './offlineClock';
-import { beginOfflineRenderSession, type OfflineSessionHost } from './offlineSession';
+import { beginOfflineRenderSession, type OfflineSessionHost, type OfflineSpectacleSessionHook } from './offlineSession';
 import {
   OFFLINE_RESOLUTION_DIMENSIONS,
   OFFLINE_WEB_BLOB_MAX_DURATION_MS,
@@ -177,11 +177,15 @@ export interface OfflineExportHost {
    * await spectacle readiness, analyze program audio (LTC), then prewarm the room flash governor.
    */
   readonly prepareSpectacleReady?: () => Promise<void> | undefined;
-  readonly prepareSpectacleAudio?: (pcm: OfflinePcmTrack) => Promise<void> | void;
-  /** Map media time to authoritative show time (LTC chase / range offsets). Identity when absent. */
-  readonly resolveShowTimeMs?: (nowMs: number) => number | undefined;
-  readonly prewarmSpectacleGovernor?: (rangeStartMs: number, fps: number) => void;
 }
+
+/**
+ * The spectacle runtime surface the offline exporter drives (a structural subset of `SpectacleRuntime`), read from
+ * the offline session host's `spectacle` (the engine's lazy runtime): LTC audio prep, the media → authoritative
+ * show-time map (identity when absent) and the room flash governor prewarm. Reading it here instead of through App
+ * callbacks keeps the startup App glue minimal (Wave F2 startup budget).
+ */
+export type OfflineSpectacleHooks = Required<Pick<OfflineSpectacleSessionHook, 'prepareAudio' | 'resolveShowTimeMs' | 'prewarmGovernor'>>;
 
 export interface OfflineResolutionLedgerCheck {
   readonly allowed: boolean;
@@ -1012,10 +1016,12 @@ export async function runOfflineExport(
     await host.prepareSpectacleReady?.();
     // Start isolated deterministic session (stops live rAF, resets clocks/governors/pods/fixtures/particles/spectacle).
     offlineSession = beginOfflineRenderSession(sessionHost);
-    if (pcmTrack) await host.prepareSpectacleAudio?.(pcmTrack);
+    const spectacle = () => sessionHost.spectacle;
+    if (pcmTrack) await spectacle()?.prepareAudio?.(pcmTrack);
     // Prewarm ends exactly at the export range start (first exported frame's media time, mapped to show time).
     const rangeStartMs = clock.nowMs;
-    host.prewarmSpectacleGovernor?.(host.resolveShowTimeMs?.(rangeStartMs) ?? rangeStartMs, fpsSpec.num / fpsSpec.den);
+    const showTimeMs = (ms: number) => spectacle()?.resolveShowTimeMs?.(ms) ?? ms;
+    spectacle()?.prewarmGovernor?.(showTimeMs(rangeStartMs), fpsSpec.num / fpsSpec.den);
 
     const cameraTrack = options.useShowCameraTrack ? host.getCameraTrack?.() ?? null : null;
     const useCameraTrack = Boolean(cameraTrack && camBindings && hasAuthoredCameraTrack(cameraTrack));
@@ -1102,7 +1108,7 @@ export async function runOfflineExport(
       await activeSink.waitBackpressure(signal);
 
       // Evaluate show state / timeline at exact media time.
-      host.applyShowStateAtMs?.(host.resolveShowTimeMs?.(tick.nowMs) ?? tick.nowMs, tick.dtSec);
+      host.applyShowStateAtMs?.(showTimeMs(tick.nowMs), tick.dtSec);
 
       // Seek LED-wall video element if present.
       const ledVideo = host.getLedVideoElement?.() ?? null;

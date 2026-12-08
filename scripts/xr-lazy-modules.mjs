@@ -133,4 +133,18 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)spectacleHost-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    // F2 stage flames subsystem (auto-loaded by the spectacle runtime only when the document has flames).
+    id: 'flameSystem',
+    facadeSuffix: '/src/spectacle/flames/flameSystem.ts',
+    chunkPattern: /(?:^|\/)flameSystem-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    // F2 dancing fountains + underwater RGBW lights (auto-loaded only when the document has fountains / lights).
+    id: 'fountainSystem',
+    facadeSuffix: '/src/spectacle/fountains/fountainSystem.ts',
+    chunkPattern: /(?:^|\/)fountainSystem-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

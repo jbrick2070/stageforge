@@ -86,7 +86,7 @@ const FORBIDDEN_MARKERS = [
 const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
 const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|offlineAudio|offlineClock|offlineSession|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
 // `consolePanels` is the shared lazy chunk for the Camera Track + Spectacle builder console tabs.
-const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcHostClock)/i;
+const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcHostClock|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor)/i;
 const INDEX_SCHEMA_CHUNK_RE = /(?:^|\/)showFile-[^/]+\.js$/;
 
 // Worker / worklet URLs are not static imports, so scan for them explicitly

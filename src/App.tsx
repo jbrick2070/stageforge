@@ -3511,6 +3511,7 @@ export const App: React.FC = () => {
     }
     engineRef.current = engine;
     engine.spectacleShowClock = timelineRef;
+    engine.spectacleCues = cuesRef;
     const rawDirectorBindings = engine.getCaptureBindings();
     directorBindingsRef.current = {
       perspectiveCamera: rawDirectorBindings.perspectiveCamera,
@@ -5176,7 +5177,6 @@ export const App: React.FC = () => {
   };
   // The spectacle runtime always gets the latest document AND the active bundle assets (drone trajectories).
   const syncSpectacle = () => engineRef.current?.setSpectacleDocument(fxRef.current.spectacle, activeBundleAssets.current);
-  const spectacleRuntime = () => engineRef.current?.spectacle;
   const installFx = (next?: SpectacleShowFields) => {
     fxRef.current = { spectacle: next?.spectacle, audioLtc: next?.audioLtc };
     void syncSpectacle();
@@ -5387,9 +5387,6 @@ export const App: React.FC = () => {
       },
       // Wave F (FL11/FL15): runtime ready with the latest doc, LTC audio prep, governor prewarm, show-time map.
       prepareSpectacleReady: syncSpectacle,
-      prepareSpectacleAudio: (pcm) => spectacleRuntime()?.prepareAudio(pcm),
-      prewarmSpectacleGovernor: (ms, fps) => spectacleRuntime()?.prewarmGovernor(ms, fps),
-      resolveShowTimeMs: (ms) => spectacleRuntime()?.resolveShowTimeMs(ms),
       ...overrides,
     };
   }

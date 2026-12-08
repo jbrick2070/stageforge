@@ -4,6 +4,8 @@ import type { PreviewFlashState } from './previewFlash';
 import { createSpectacleRuntime } from '../spectacle/core/spectacleRuntime';
 import type { SpectacleHostBridge, SpectacleRuntime, SpectacleXrEyeStats } from '../spectacle/core/spectacleTypes';
 import type { SpectacleDocument } from '../types/spectacleTypes';
+import type { ShowTimeline } from '../data/showFile';
+import type { ShowCue } from '../types/show';
 
 /**
  * Wave F engine-side spectacle adapter (lazy, `0 B` in the startup closures; loaded by
@@ -25,10 +27,16 @@ interface EngineSpectacleFields {
   readonly webXrMaxEyeCalls?: number;
   readonly webXrMaxEyeTriangles?: number;
   spectacleMaster?: number;
-  spectacleShowClock?: { readonly current: { playhead(): number } };
+  spectacleShowClock?: { readonly current: { playhead(): number; readonly timeline?: ShowTimeline } };
+  /** F2: App's cue-list ref (read-only; `cue.spectacle` bindings fired by timeline events). */
+  readonly spectacleCues?: { readonly current: readonly ShowCue[] };
+  /** F2: the EXISTING live DMX RX monitor (renderer-only preview levels). Read via `read()` only — never written. */
+  readonly artNetPreview?: { read(universe: number, now: number): { readonly data: Uint8Array } | null } | null;
   spectacle?: SpectacleRuntime;
   spectacleInput?: [SpectacleDocument | null | undefined, AssetBundleReference | null | undefined];
 }
+
+const NO_CUES: readonly ShowCue[] = Object.freeze([]);
 
 /** Build the frozen read-only host facade handed to `createSpectacleRuntime`. */
 export function createSpectacleHostBridge(engine: object): SpectacleHostBridge {
@@ -50,6 +58,17 @@ export function createSpectacleHostBridge(engine: object): SpectacleHostBridge {
     get showPlayheadMs() {
       const ms = e.spectacleShowClock?.current.playhead() ?? 0;
       return Number.isFinite(ms) ? ms : 0;
+    },
+    get timeline() { return e.spectacleShowClock?.current.timeline; },
+    get cues() { return e.spectacleCues?.current ?? NO_CUES; },
+    /**
+     * F2 RX-ONLY preview read of one slot (`1..512`) of the live DMX input monitor, `0..1`. Never writes, never sends;
+     * the runtime calls it only while RX preview is enabled (off by default).
+     */
+    readPreviewDmxSlot(universe: number, slot: number): number {
+      if (!Number.isInteger(universe) || !Number.isInteger(slot) || slot < 1 || slot > 512) return 0;
+      const v = e.artNetPreview?.read(universe, performance.now())?.data[slot - 1];
+      return typeof v === 'number' ? v / 255 : 0;
     },
   });
 }

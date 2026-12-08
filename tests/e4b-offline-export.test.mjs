@@ -523,9 +523,9 @@ describe('Sprint E4b: Desktop positional-write export stream manager security & 
       });
       // Inject a write failure by triggering an invalid/huge offset that fails inside write, OR monkeypatching fsync/write:
       // Use a second handle closed mid-flight? Even cleaner: write a valid chunk, then force a short-write error via FileHandle prototype.
-      const origWrite = Object.getPrototypeOf(await fs.open(path.join(tmpDir, 'probe.tmp'), 'w')).write;
-      const probeFd = await fs.open(path.join(tmpDir, 'probe2.tmp'), 'w');
+      const probeFd = await fs.open(path.join(tmpDir, 'probe.tmp'), 'w');
       const fhProto = Object.getPrototypeOf(probeFd);
+      const origWrite = fhProto.write;
       await probeFd.close();
       fhProto.write = async () => { throw new Error('ENOSPC: simulated disk full'); };
       try {

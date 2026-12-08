@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import type { AssetBundleReference } from '../../data/bundleAssets';
 import type { OfflinePcmTrack } from '../../capture/offlineAudio';
+import type { CrowdSpillLobe } from '../../engine/crowdLighting';
 import { withExportRole } from '../../engine/exportRole';
 import type { SpectacleDocument, SpectacleFixtureKind, SpectacleFixtureRef, SpectacleVec3 } from '../../types/spectacleTypes';
 import { enforceSpectacleBlackout, isSpectacleBlackedOut } from './blackoutGate';
+import { resolveActivePrograms } from './programScheduler';
 import {
   clearRoomFlashChannels,
   createRoomFlashChannels,
@@ -12,11 +14,14 @@ import {
   type RoomFlashChannels,
 } from './roomFlashGovernor';
 import type {
+  FountainDanceStyle,
   SpectacleAudioPrepHook,
   SpectacleFlashRequest,
   SpectacleFrame,
   SpectacleHostBridge,
+  SpectaclePreviewState,
   SpectacleRuntime,
+  SpectacleScheduleView,
   SpectacleSessionSnapshot,
   SpectacleStats,
   SpectacleSubsystem,
@@ -37,6 +42,11 @@ import { XrAdmissionGuard, xrLevelCost } from './xrAdmission';
 export const SPECTACLE_RUNTIME_SENTINEL = 'stageforge.spectacle.runtime.v1';
 
 const PREWARM_MS = 2000;
+/** F2 Studio preview pulses expire after this long on the preview clock (flame burst ≈ 1 s, fountain dance 8 s). */
+const PREVIEW_PULSE_TTL_MS = 10_000;
+/** F2 auto-loaded subsystems (lazy chunks, imported only when the document places flames / fountains / lights). */
+const AUTO_FLAMES = 'flames';
+const AUTO_FOUNTAINS = 'fountains';
 export const SPECTACLE_FAR_CLIP_DEFAULT_M = 220;
 export const SPECTACLE_FAR_CLIP_MAX_M = 1500;
 
@@ -193,6 +203,15 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   private savedFarClipM: number | null = null;
   /** `FL3`: pre-draw XR admission done for this lease / document (re-armed by `prepare` and XR exit). */
   private xrAdmitted = false;
+  /** F2: ids of subsystems the runtime auto-loaded for the document (removed again when the document drops them). */
+  private readonly autoIds = new Set<string>();
+  /** F2: Studio preview triggers on the preview clock (auto-cleared on blackout and offline export). */
+  private readonly preview: SpectaclePreviewState = { program: null, pulses: [] };
+  private rxPreview = false;
+  private schedule: SpectacleScheduleView | null = null;
+  /** `[left, right]` governed spill lobes `[x,y,z,r,g,b]`, preallocated once (crowd lighting spreads them per frame). */
+  private readonly crowdSpill: [number, number, number, number, number, number][] = [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
+  private crowdSpillLive = false;
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
 
@@ -221,13 +240,19 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     if (this.disposed) return this.pending;
     // New content during XR is re-admitted against the measured base scene before it draws (`FL3`).
     this.xrAdmitted = false;
+    if (doc !== this.doc) {
+      // `M2`/`M3`: a new document drops RX interlock state; a different show (or none) also switches RX preview off.
+      if (!doc || !this.doc || doc.seed !== this.doc.seed) this.rxPreview = false;
+      this.clearSubsystemRx();
+    }
     this.doc = doc;
     this.assets = assets;
     this.applyFarClip(doc?.environment?.farClipM);
     this.rebuildMarkers();
-    const subsystems = [...this.subsystems.values()];
     const run = async () => {
-      if (doc) for (const subsystem of subsystems) await subsystem.prepare?.(doc, assets);
+      await this.syncAutoSubsystems(doc);
+      if (this.disposed) return;
+      if (doc) for (const subsystem of [...this.subsystems.values()]) await subsystem.prepare?.(doc, assets);
       this.prepared++;
     };
     this.pending = this.pending.then(run, run);
@@ -236,6 +261,34 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
 
   ready(): Promise<void> {
     return this.pending;
+  }
+
+  /**
+   * F2: lazily import the flame / fountain subsystems ONLY when the document places them (dynamic `import()` keeps
+   * every F2 renderer, shader and pattern out of the startup closures), and drop them when the document no longer does.
+   */
+  private async syncAutoSubsystems(doc: SpectacleDocument | null): Promise<void> {
+    const wantFlames = Boolean(doc?.flames?.length);
+    const wantFountains = Boolean(doc?.fountains?.length || doc?.waterLights?.length);
+    if (wantFlames && !this.subsystems.has(AUTO_FLAMES)) {
+      const { createFlameSystem } = await import('../flames/flameSystem');
+      if (!this.disposed && !this.subsystems.has(AUTO_FLAMES)) this.attachAuto(createFlameSystem());
+    } else if (!wantFlames && this.autoIds.has(AUTO_FLAMES)) {
+      this.unregisterSubsystem(AUTO_FLAMES);
+    }
+    if (wantFountains && !this.subsystems.has(AUTO_FOUNTAINS)) {
+      const { createFountainSystem } = await import('../fountains/fountainSystem');
+      if (!this.disposed && !this.subsystems.has(AUTO_FOUNTAINS)) this.attachAuto(createFountainSystem());
+    } else if (!wantFountains && this.autoIds.has(AUTO_FOUNTAINS)) {
+      this.unregisterSubsystem(AUTO_FOUNTAINS);
+    }
+  }
+
+  /** Attach without queueing a separate prepare (the running `prepare` pass prepares it with the same document). */
+  private attachAuto(subsystem: SpectacleSubsystem): void {
+    this.subsystems.set(subsystem.id, subsystem);
+    this.autoIds.add(subsystem.id);
+    this.root.add(subsystem.group);
   }
 
   /**
@@ -321,6 +374,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     const existing = this.subsystems.get(id);
     if (!existing) return;
     this.subsystems.delete(id);
+    this.autoIds.delete(id);
     this.root.remove(existing.group);
     existing.dispose();
   }
@@ -363,6 +417,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     frame.blackedOut = isSpectacleBlackedOut(dark, false, master);
     this.blackedOut = frame.blackedOut;
     this.evaluations++;
+    this.prepareFrameSchedule(frame);
 
     if (xr) {
       // `FL3`: the engine records the PREVIOUS XR frame's per-eye maximum (before `renderer.info.reset()`), which is
@@ -389,7 +444,9 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
 
     const suppressed = frame.blackedOut || (xr && frame.xrLevel === 'suppressed');
     enforceSpectacleBlackout(suppressed, this.subsystems.values(), this.markerGroup, !xr && !offline);
+    if (suppressed || offline) this.clearPreview(frame.blackedOut || offline);
     if (suppressed) {
+      this.crowdSpillLive = false;
       // Record the instant fall on the shared clock so the next rise still honours the refractory window.
       clearRoomFlashChannels(this.channels);
       this.governor.step(host.previewFlashState, this.channels, true);
@@ -409,6 +466,108 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     }
     const result = this.governor.step(host.previewFlashState, this.channels, false);
     for (const subsystem of this.subsystems.values()) subsystem.applyGain(result.gain);
+    this.collectCrowdSpill();
+  }
+
+  /** F2: resolve programs at `frame.showMs`, publish the schedule view, preview triggers and the RX reader. */
+  private prepareFrameSchedule(frame: SpectacleFrame): void {
+    const doc = this.doc;
+    const host = this.host;
+    const programs = doc?.programs ?? [];
+    const timeline = host.timeline;
+    const cues = host.cues ?? [];
+    const s = this.schedule;
+    if (!programs.length || !timeline) {
+      this.schedule = null;
+    } else if (!s || s.timeline !== timeline || s.cues !== cues || s.programs !== programs) {
+      this.schedule = Object.freeze({ timeline, cues, programs });
+    }
+    frame.schedule = this.schedule;
+    frame.programs = this.schedule ? resolveActivePrograms(frame.showMs, timeline, cues, programs) : [];
+    // Expire finished preview triggers on the preview clock (pure bookkeeping, no wall clock).
+    const clock = host.previewFlashState.clockMs;
+    const preview = this.preview;
+    if (preview.pulses.length) preview.pulses = preview.pulses.filter((p) => clock - p.startClockMs < PREVIEW_PULSE_TTL_MS && clock >= p.startClockMs);
+    if (preview.program) {
+      const duration = programs.find((p) => p.id === preview.program!.programId)?.durationMs ?? 0;
+      if (clock - preview.program.startClockMs >= duration + 1000 || clock < preview.program.startClockMs) preview.program = null;
+    }
+    frame.preview = preview.program || preview.pulses.length ? preview : null;
+    const reader = host.readPreviewDmxSlot;
+    frame.readDmx = this.rxPreview && !frame.offline && reader ? (universe: number, slot: number) => reader.call(host, universe, slot) : null;
+  }
+
+  private clearPreview(all: boolean): void {
+    if (!all) return;
+    this.preview.program = null;
+    if (this.preview.pulses.length) this.preview.pulses = [];
+    this.frame.preview = null;
+  }
+
+  /** F2: sum every subsystem's governed 12-float warm spill lobes (flames) into the `[left, right]` crowd lobes. */
+  private collectCrowdSpill(): void {
+    const [left, right] = this.crowdSpill;
+    let live = false;
+    let wl = 0;
+    let wr = 0;
+    left.fill(0);
+    right.fill(0);
+    for (const subsystem of this.subsystems.values()) {
+      const lobes = subsystem.getWarmSpillLobes?.();
+      if (!lobes) continue;
+      for (let side = 0; side < 2; side++) {
+        const o = side * 6;
+        const out = side ? right : left;
+        const w = Math.max(lobes[o + 3], lobes[o + 4], lobes[o + 5]);
+        if (!(w > 1e-6)) continue;
+        live = true;
+        for (let c = 0; c < 3; c++) out[c] += lobes[o + c] * w;
+        for (let c = 3; c < 6; c++) out[c] += lobes[o + c];
+        if (side) wr += w;
+        else wl += w;
+      }
+    }
+    if (wl > 1e-9) for (let c = 0; c < 3; c++) left[c] /= wl;
+    if (wr > 1e-9) for (let c = 0; c < 3; c++) right[c] /= wr;
+    this.crowdSpillLive = live;
+  }
+
+  getCrowdSpill(): readonly CrowdSpillLobe[] | null {
+    return this.crowdSpillLive && !this.blackedOut && !this.disposed ? this.crowdSpill : null;
+  }
+
+  triggerPreviewProgram(programId: string | null): void {
+    if (this.disposed || this.host.offlineSession) return;
+    const known = programId !== null && (this.doc?.programs ?? []).some((p) => p.id === programId);
+    this.preview.program = known ? { programId: programId!, startClockMs: this.host.previewFlashState.clockMs } : null;
+  }
+
+  triggerPreviewPulse(kind: 'flame' | 'fountain', targetId?: string, style: FountainDanceStyle = 'wave'): void {
+    if (this.disposed || this.host.offlineSession || (kind !== 'flame' && kind !== 'fountain')) return;
+    const startClockMs = this.host.previewFlashState.clockMs;
+    const id = typeof targetId === 'string' && targetId ? targetId : null;
+    this.preview.pulses = [
+      ...this.preview.pulses.filter((p) => !(p.kind === kind && p.targetId === id)),
+      { kind, targetId: id, startClockMs, style },
+    ].slice(-16);
+  }
+
+  setRxPreviewEnabled(enabled: boolean): void {
+    this.rxPreview = Boolean(enabled);
+    // `M2`: toggling never fires on an edge nobody observed — every subsystem restarts from fresh RX state.
+    this.clearSubsystemRx();
+  }
+
+  private clearSubsystemRx(): void {
+    for (const subsystem of this.subsystems.values()) subsystem.clearRx?.();
+  }
+
+  isRxPreviewEnabled(): boolean {
+    return this.rxPreview;
+  }
+
+  getSubsystem(id: string): SpectacleSubsystem | undefined {
+    return this.subsystems.get(id);
   }
 
   prewarmGovernor(rangeStartMs: number, fps: number): void {
@@ -419,6 +578,12 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     const req: SpectacleFlashRequest = { channel: 'flames', r: 0, g: 0, b: 0 };
     const flash = this.host.previewFlashState;
     const master = this.master();
+    // F2: hand subsystems the current schedule view so `sampleRaw` resolves programs before frame 0. `L1`: the frame
+    // is marked offline first so prewarm never publishes the live RX reader or live preview triggers.
+    this.frame.offline = true;
+    this.frame.showMs = start;
+    this.prepareFrameSchedule(this.frame);
+    for (const subsystem of this.subsystems.values()) subsystem.setSchedule?.(this.schedule);
     // Offline sessions start the preview clock at 0; prewarm ticks land at negative times ending just before frame 0.
     this.governor.prewarm(ticks, stepMs, (tMs, channels) => {
       for (const subsystem of this.subsystems.values()) {
@@ -445,6 +610,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     this.xrGuard.reset(0);
     this.xrAdmitted = false;
     this.markerGroup.visible = false;
+    this.clearPreview(true);
     for (const subsystem of this.subsystems.values()) subsystem.reset?.();
   }
 

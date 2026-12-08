@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { SPECTACLE_UI } from './spectacleUi';
 import type { SpectacleEditResult } from '../../data/spectacleEdit';
 import type {
   SpectacleDocument,
@@ -32,43 +33,43 @@ export const SPECTACLE_PANEL_SLOTS = Object.freeze([
 
 const GIZMO_CAPS: GizmoCapabilities = { supported: true, translate: true, rotate: true, axes: { x: true, y: true, z: true } };
 
-const S = {
-  root: { display: 'flex', flexDirection: 'column', gap: 8, padding: 8, fontSize: 11, color: '#d4d4d8' },
-  banner: {
-    padding: '4px 8px', borderRadius: 4, border: '1px solid rgba(251,191,36,0.7)', background: 'rgba(245,158,11,0.18)',
-    color: '#fde68a', fontWeight: 700, letterSpacing: '0.06em', textAlign: 'center',
-  },
-  row: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-  cols: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)', gap: 8 },
-  box: { border: '1px solid rgba(255,255,255,0.1)', borderRadius: 4, padding: 6, minWidth: 0 },
-  head: { fontWeight: 700, color: '#a1a1aa', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' },
-  btn: {
-    padding: '2px 6px', borderRadius: 3, border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(255,255,255,0.06)',
-    color: '#e4e4e7', cursor: 'pointer', fontSize: 11,
-  },
-  // Full `border` shorthand (never `borderColor`): React warns when a toggled longhand mixes with the base shorthand.
-  on: { border: '1px solid rgba(251,191,36,0.8)', background: 'rgba(245,158,11,0.25)' },
-  item: { display: 'block', width: '100%', textAlign: 'left', padding: '2px 4px', borderRadius: 3, cursor: 'pointer', background: 'transparent', color: 'inherit', border: '1px solid transparent' },
-  num: { width: 58, background: 'rgba(0,0,0,0.35)', color: '#e4e4e7', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 3, padding: '1px 3px', fontSize: 11 },
-  text: { width: '100%', background: 'rgba(0,0,0,0.35)', color: '#e4e4e7', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 3, padding: '1px 3px', fontSize: 11 },
-  dim: { color: '#71717a' },
-  err: { color: '#fca5a5' },
-} satisfies Record<string, React.CSSProperties>;
+const C = SPECTACLE_UI;
+const FlameFountainEditor = React.lazy(() => import('./FlameFountainEditor'));
+
+/** `L7`: a failed lazy load / render of the F2 editor stays inside its slot (Retry remounts it). */
+class EditorBoundary extends React.Component<{ className: string; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.error('[StageForge:f2-editor]', error);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className={this.props.className} data-testid="f2-editor-error">
+        Flame &amp; fountain editor failed to load.{' '}
+        <button type="button" className="underline" onClick={() => this.setState({ failed: false })}>Retry</button>
+      </div>
+    );
+  }
+}
 
 const round = (v: number) => Math.round(v * 100) / 100;
 const keyOf = (ref: SpectacleFixtureRef) => `spectacle:${ref.kind}:${ref.id}`;
 
 function NumField({ label, value, onCommit, testId }: { label: string; value: number; onCommit: (v: number) => void; testId?: string }) {
   return (
-    <label style={{ display: 'inline-flex', gap: 3, alignItems: 'center' }}>
-      <span style={S.dim}>{label}</span>
+    <label className={C.label}>
+      <span className={C.dim}>{label}</span>
       <input
         key={value}
         type="number"
         step="0.1"
         defaultValue={round(value)}
         data-testid={testId}
-        style={S.num}
+        className={C.num}
         onBlur={(e) => {
           const v = Number(e.currentTarget.value);
           if (Number.isFinite(v) && v !== round(value)) onCommit(v);
@@ -98,8 +99,8 @@ export default function SpectacleBuilderPanel({ host }: { host: SpectaclePanelHo
   }, []);
   if (api) return <SpectacleBuilder host={host} api={api} />;
   return (
-    <div style={S.root} data-testid="spectacle-panel-loading">
-      <div style={S.banner} role="note">{SPECTACLE_PREVIEW_BANNER}</div>
+    <div className={C.root} data-testid="spectacle-panel-loading">
+      <div className={C.banner} role="note">{SPECTACLE_PREVIEW_BANNER}</div>
     </div>
   );
 }
@@ -298,47 +299,47 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
   };
 
   return (
-    <div style={S.root} data-testid="spectacle-panel">
-      <div style={S.banner} role="note" data-testid="spectacle-preview-banner">{SPECTACLE_PREVIEW_BANNER}</div>
+    <div className={C.root} data-testid="spectacle-panel">
+      <div className={C.banner} role="note" data-testid="spectacle-preview-banner">{SPECTACLE_PREVIEW_BANNER}</div>
 
-      <div style={S.row}>
+      <div className={C.row}>
         {palette.map((p) => (
-          <button key={p.testId} type="button" style={S.btn} data-testid={p.testId} onClick={() => run(`Spectacle ${p.label.slice(2)} placed`, p.add)}>
-            {p.label}{p.count && <span style={S.dim}> {p.count}</span>}
+          <button key={p.testId} type="button" className={C.btn} data-testid={p.testId} onClick={() => run(`Spectacle ${p.label.slice(2)} placed`, p.add)}>
+            {p.label}{p.count && <span className={C.dim}>{p.count}</span>}
           </button>
         ))}
-        <span style={{ marginLeft: 'auto' }} data-testid="spectacle-badge">
+        <span className="ml-auto font-mono-tech text-[10px] text-zinc-400" data-testid="spectacle-badge">
           {stats ? `${stats.fixtures} fixtures · ${stats.markers} markers · gain ${stats.governorGain.toFixed(2)}` : `${fixtures.length} fixtures`}
         </span>
       </div>
-      {error && <div style={S.err} role="alert" data-testid="spectacle-error">{error}</div>}
+      {error && <div className={C.err} role="alert" data-testid="spectacle-error">{error}</div>}
 
-      <div style={S.cols}>
-        <div style={S.box}>
-          <div style={S.head}>Fixtures ({fixtures.length})</div>
-          <div style={{ maxHeight: 160, overflowY: 'auto' }} data-testid="spectacle-fixture-list">
-            {fixtures.length === 0 && <div style={S.dim}>Place fixtures from the palette — on any venue.</div>}
+      <div className={C.cols}>
+        <div className={C.card}>
+          <div className={C.head}>Fixtures ({fixtures.length})</div>
+          <div className="max-h-40 overflow-y-auto" data-testid="spectacle-fixture-list">
+            {fixtures.length === 0 && <div className={C.dim}>Place fixtures from the palette — on any venue.</div>}
             {fixtures.map((f) => (
               <button
                 key={keyOf(f.ref)}
                 type="button"
                 data-testid={`spectacle-fixture-${f.ref.id}`}
-                style={{ ...S.item, ...(sameFixtureRef(f.ref, selected) ? S.on : null) }}
+                className={sameFixtureRef(f.ref, selected) ? C.itemOn : C.item}
                 onClick={() => setSelected(f.ref)}
               >
-                {f.label} <span style={S.dim}>{f.variant}</span>
+                {f.label} <span className={C.dim}>{f.variant}</span>
               </button>
             ))}
           </div>
         </div>
 
-        <div style={S.box} data-testid="spectacle-inspector">
-          <div style={S.head}>Inspector</div>
-          {!selectedFixture || !ref ? <div style={S.dim}>Select a fixture.</div> : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div className={C.card} data-testid="spectacle-inspector">
+          <div className={C.head}>Inspector</div>
+          {!selectedFixture || !ref ? <div className={C.dim}>Select a fixture.</div> : (
+            <div className="flex flex-col gap-1">
               <input
                 key={`${keyOf(ref)}:${selectedFixture.label}`}
-                style={S.text}
+                className={C.text}
                 defaultValue={selectedFixture.label}
                 aria-label="Fixture label"
                 onBlur={(e) => {
@@ -346,7 +347,7 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
                   if (label && label !== selectedFixture.label) run('Spectacle fixture renamed', (d) => updateSpectacleFixture(d, ref, { label }));
                 }}
               />
-              <div style={S.row}>
+              <div className={C.row}>
                 {(['X', 'Y', 'Z'] as const).map((axis, i) => (
                   <NumField
                     key={axis}
@@ -362,13 +363,13 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
                 ))}
                 <NumField label="Yaw°" value={selectedFixture.yawDeg} onCommit={(v) => run('Spectacle fixture rotated', (d) => transformSpectacleFixture(d, ref, selectedFixture.positionM, v))} />
               </div>
-              <div style={S.row}>
-                <button type="button" style={{ ...S.btn, ...(gizmoMode === 'translate' ? S.on : null) }} data-testid="spectacle-gizmo-move" onClick={() => setGizmoMode((m) => (m === 'translate' ? null : 'translate'))}>Move gizmo</button>
-                <button type="button" style={{ ...S.btn, ...(gizmoMode === 'rotate' ? S.on : null) }} data-testid="spectacle-gizmo-rotate" onClick={() => setGizmoMode((m) => (m === 'rotate' ? null : 'rotate'))}>Rotate gizmo</button>
-                <button type="button" style={S.btn} data-testid="spectacle-duplicate" onClick={() => run('Spectacle fixture duplicated', (d) => duplicateSpectacleFixture(d, ref))}>Duplicate</button>
+              <div className={C.row}>
+                <button type="button" className={gizmoMode === 'translate' ? C.btnOn : C.btn} data-testid="spectacle-gizmo-move" onClick={() => setGizmoMode((m) => (m === 'translate' ? null : 'translate'))}>Move gizmo</button>
+                <button type="button" className={gizmoMode === 'rotate' ? C.btnOn : C.btn} data-testid="spectacle-gizmo-rotate" onClick={() => setGizmoMode((m) => (m === 'rotate' ? null : 'rotate'))}>Rotate gizmo</button>
+                <button type="button" className={C.btn} data-testid="spectacle-duplicate" onClick={() => run('Spectacle fixture duplicated', (d) => duplicateSpectacleFixture(d, ref))}>Duplicate</button>
                 <button
                   type="button"
-                  style={S.btn}
+                  className={C.btn}
                   data-testid="spectacle-delete"
                   onClick={() => { run('Spectacle fixture deleted', (d) => deleteSpectacleFixture(d, ref)); setSelected(null); }}
                 >
@@ -379,12 +380,12 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
           )}
         </div>
 
-        <div style={S.box} data-testid="spectacle-programs">
-          <div style={S.head}>Programs ({programs.length})</div>
-          <div style={S.row}>
+        <div className={C.card} data-testid="spectacle-programs">
+          <div className={C.head}>Programs ({programs.length})</div>
+          <div className={C.row}>
             <button
               type="button"
-              style={S.btn}
+              className={C.btn}
               data-testid="spectacle-add-program"
               onClick={() => {
                 const id = nextSpectacleProgramId(doc);
@@ -396,72 +397,72 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
               + Program
             </button>
             {programs.map((p) => (
-              <button key={p.id} type="button" style={{ ...S.btn, ...(p.id === programId ? S.on : null) }} onClick={() => setProgramId(p.id)}>{p.label ?? p.id}</button>
+              <button key={p.id} type="button" className={p.id === programId ? C.btnOn : C.btn} onClick={() => setProgramId(p.id)}>{p.label ?? p.id}</button>
             ))}
           </div>
           {program && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
-              <div style={S.row}>
+            <div className="mt-1 flex flex-col gap-1">
+              <div className={C.row}>
                 <NumField
                   label="Length s"
                   value={program.durationMs / 1000}
                   onCommit={(v) => run('Spectacle program length', (d) => upsertSpectacleProgram(d, { ...program, durationMs: Math.round(v * 1000) }))}
                 />
-                <button type="button" style={S.btn} onClick={removeProgram}>Delete program</button>
+                <button type="button" className={C.btn} onClick={removeProgram}>Delete program</button>
               </div>
-              <div style={S.row}>
-                <select value={cueId} onChange={(e) => setCueId(e.currentTarget.value)} style={S.num} aria-label="Cue">
+              <div className={C.row}>
+                <select value={cueId} onChange={(e) => setCueId(e.currentTarget.value)} className={C.num} aria-label="Cue">
                   <option value="">Cue…</option>
                   {host.cues.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
-                <button type="button" style={S.btn} disabled={!cueId} onClick={() => bindCue('start')}>Start on cue</button>
-                <button type="button" style={S.btn} disabled={!cueId} onClick={() => bindCue('stop')}>Stop on cue</button>
-                <button type="button" style={S.btn} disabled={!cueId} onClick={() => bindCue('remove')}>Unbind</button>
+                <button type="button" className={C.btn} disabled={!cueId} onClick={() => bindCue('start')}>Start on cue</button>
+                <button type="button" className={C.btn} disabled={!cueId} onClick={() => bindCue('stop')}>Stop on cue</button>
+                <button type="button" className={C.btn} disabled={!cueId} onClick={() => bindCue('remove')}>Unbind</button>
               </div>
-              <div style={S.row}>
-                <button type="button" style={S.btn} data-testid="spectacle-start-playhead" onClick={() => bindTake('start')}>
+              <div className={C.row}>
+                <button type="button" className={C.btn} data-testid="spectacle-start-playhead" onClick={() => bindTake('start')}>
                   Start at playhead {formatSequencerTime(take.timeMs)}
                 </button>
-                <button type="button" style={S.btn} data-testid="spectacle-stop-playhead" onClick={() => bindTake('stop')}>Stop at playhead</button>
-                <button type="button" style={S.btn} onClick={() => bindTake('remove')}>Unbind at playhead</button>
+                <button type="button" className={C.btn} data-testid="spectacle-stop-playhead" onClick={() => bindTake('stop')}>Stop at playhead</button>
+                <button type="button" className={C.btn} onClick={() => bindTake('remove')}>Unbind at playhead</button>
               </div>
-              <div style={S.row}>
-                <label style={{ display: 'inline-flex', gap: 3, alignItems: 'center' }}>
-                  <span style={S.dim}>At (s)</span>
+              <div className={C.row}>
+                <label className={C.label}>
+                  <span className={C.dim}>At (s)</span>
                   <input
                     type="number"
                     min={0}
                     step="0.1"
                     value={atSec}
-                    style={S.num}
+                    className={C.num}
                     data-testid="spectacle-at-seconds"
                     onChange={(e) => setAtSec(e.currentTarget.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') addAt(); }}
                   />
                 </label>
-                <button type="button" style={S.btn} data-testid="spectacle-add-to-timeline" onClick={addAt}>Add to timeline</button>
+                <button type="button" className={C.btn} data-testid="spectacle-add-to-timeline" onClick={addAt}>Add to timeline</button>
               </div>
             </div>
           )}
-          <div style={{ ...S.head, marginTop: 6 }}>Timeline Sequencer ({sequence.length})</div>
-          <div style={{ maxHeight: 120, overflowY: 'auto' }} data-testid="spectacle-sequencer">
-            {sequence.length === 0 && <div style={S.dim}>No program cues yet — pick a program and add it at a time, even on a blank timeline.</div>}
+          <div className={`${C.head} mt-1.5`}>Timeline Sequencer ({sequence.length})</div>
+          <div className="max-h-32 overflow-y-auto" data-testid="spectacle-sequencer">
+            {sequence.length === 0 && <div className={C.dim}>No program cues yet — pick a program and add it at a time, even on a blank timeline.</div>}
             {sequence.map((entry) => (
-              <div key={entry.atMs} style={S.row} data-testid={`spectacle-seq-${entry.atMs}`}>
-                <span style={{ fontFamily: 'monospace' }}>{formatSequencerTime(entry.atMs)}</span>
-                <span style={{ flex: 1, minWidth: 0 }}>
+              <div key={entry.atMs} className={C.row} data-testid={`spectacle-seq-${entry.atMs}`}>
+                <span className="font-mono-tech">{formatSequencerTime(entry.atMs)}</span>
+                <span className="min-w-0 flex-1">
                   {entry.starts.map((s) => `▶ ${programLabel(s.programId)}`).concat(entry.stops.map((id) => `■ ${programLabel(id)}`)).join(' · ')}
                 </span>
-                <button type="button" style={S.btn} title="Jump the playhead here" onClick={() => take.seek(entry.atMs)}>Jump</button>
-                <button type="button" style={S.btn} title="Remove these program cues" onClick={() => unbindAt(entry.atMs)}>Unbind</button>
+                <button type="button" className={C.btn} title="Jump the playhead here" onClick={() => take.seek(entry.atMs)}>Jump</button>
+                <button type="button" className={C.btn} title="Remove these program cues" onClick={() => unbindAt(entry.atMs)}>Unbind</button>
               </div>
             ))}
           </div>
         </div>
       </div>
 
-      <div style={S.row}>
-        <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+      <div className={C.row}>
+        <label className={C.label}>
           <span>Spectacle master</span>
           <input
             type="range"
@@ -472,11 +473,29 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
             data-testid="spectacle-master"
             onChange={(e) => setMasterLevel(Number(e.currentTarget.value))}
           />
-          <span style={S.dim}>{Math.round(master * 100)}%</span>
+          <span className={C.dim}>{Math.round(master * 100)}%</span>
         </label>
-        {SPECTACLE_PANEL_SLOTS.map((slot) => (
-          <span key={slot.id} data-spectacle-slot={slot.id} style={{ ...S.box, ...S.dim, padding: '2px 6px' }}>{slot.label}</span>
+        {SPECTACLE_PANEL_SLOTS.slice(1).map((slot) => (
+          <span key={slot.id} data-spectacle-slot={slot.id} className={`${C.card} ${C.dim} px-1.5 py-0.5`}>{slot.label}</span>
         ))}
+      </div>
+
+      <div className={C.card} data-spectacle-slot={SPECTACLE_PANEL_SLOTS[0].id}>
+        <div className={C.head}>{SPECTACLE_PANEL_SLOTS[0].label}</div>
+        <EditorBoundary className={C.err}>
+        <Suspense fallback={<div className={C.dim} data-testid="f2-editor-loading">Loading flame &amp; fountain editor…</div>}>
+          <FlameFountainEditor
+            api={api}
+            ui={C}
+            doc={doc}
+            selected={selectedFixture?.ref ?? null}
+            program={program}
+            engine={host.engine}
+            run={run}
+            onError={setError}
+          />
+        </Suspense>
+        </EditorBoundary>
       </div>
     </div>
   );

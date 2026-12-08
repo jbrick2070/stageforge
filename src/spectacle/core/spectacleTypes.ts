@@ -2,7 +2,10 @@ import type * as THREE from 'three';
 import type { AssetBundleReference } from '../../data/bundleAssets';
 import type { OfflinePcmTrack } from '../../capture/offlineAudio';
 import type { PreviewFlashState } from '../../engine/previewFlash';
-import type { SpectacleDocument, SpectacleFixtureRef } from '../../types/spectacleTypes';
+import type { ShowTimeline } from '../../data/showFile';
+import type { ShowCue } from '../../types/show';
+import type { SpectacleDocument, SpectacleFixtureRef, SpectacleProgram } from '../../types/spectacleTypes';
+import type { ActiveSpectacleProgram } from './programScheduler';
 
 /**
  * Wave F shared lazy spectacle core contracts (`src/spectacle/core/**`, `0 B` in startup closures).
@@ -24,6 +27,34 @@ export interface SpectacleFlashRequest {
   b: number;
 }
 
+/** F2: the seven fountain dance styles (schema `unison` maps to `all-high`; the rest are Studio preview styles). */
+export type FountainDanceStyle = 'wave' | 'chase' | 'pulse' | 'breathe' | 'shoot' | 'fan-sweep' | 'all-high';
+
+/** F2 Studio test-fire pulse, anchored on the engine preview clock (`frame.flash.clockMs`), never wall-clock. */
+export interface SpectaclePreviewPulse {
+  kind: 'flame' | 'fountain';
+  /** `null` = every flame / fountain. */
+  targetId: string | null;
+  startClockMs: number;
+  style: FountainDanceStyle;
+}
+
+/** F2 Studio preview triggers (auto-cleared on blackout and offline export). */
+export interface SpectaclePreviewState {
+  program: { programId: string; startClockMs: number } | null;
+  pulses: SpectaclePreviewPulse[];
+}
+
+/** F2 read-only schedule view so subsystems can resolve programs at OTHER show times (valve-lag history). */
+export interface SpectacleScheduleView {
+  readonly timeline: ShowTimeline | undefined;
+  readonly cues: readonly ShowCue[];
+  readonly programs: readonly SpectacleProgram[];
+}
+
+/** F2 read-only DMX/sACN RX preview reader (`0..1`); `null` when RX preview is off (the default). ZERO TX. */
+export type SpectacleDmxSlotReader = (universe: number, slot: number) => number;
+
 export interface SpectacleFrame {
   /** Authoritative show clock the engine feeds (live: take playhead; offline: exact media time). */
   nowMs: number;
@@ -39,6 +70,14 @@ export interface SpectacleFrame {
   offline: boolean;
   xr: boolean;
   xrLevel: SpectacleXrLevel;
+  /** F2: programs running at `showMs` (`resolveActivePrograms` over the take timeline + cue bindings). */
+  programs?: readonly ActiveSpectacleProgram[];
+  /** F2: schedule view for resolving programs at other show times (`null` when no timeline / programs). */
+  schedule?: SpectacleScheduleView | null;
+  /** F2: Studio preview triggers (`null` during offline export and blackout). */
+  preview?: SpectaclePreviewState | null;
+  /** F2: read-only RX preview reader, present ONLY when RX preview is enabled. */
+  readDmx?: SpectacleDmxSlotReader | null;
 }
 
 export interface SpectacleCost {
@@ -64,6 +103,12 @@ export interface SpectacleSubsystem {
   snapshot?(): unknown;
   restore?(snapshot: unknown): void;
   reset?(): void;
+  /** F2 (`M2`): drop RX preview interlock / history state (RX toggled, new document). */
+  clearRx?(): void;
+  /** F2: schedule view for `sampleRaw` (offline governor prewarm runs before the first evaluated frame). */
+  setSchedule?(schedule: SpectacleScheduleView | null): void;
+  /** F2 (`FL12`): governed `[lx,ly,lz,lr,lg,lb, rx,ry,rz,rr,rg,rb]` warm spill lobes for crowd lighting, or `null`. */
+  getWarmSpillLobes?(): readonly number[] | null;
   dispose(): void;
 }
 
@@ -97,6 +142,15 @@ export interface SpectacleHostBridge {
   readonly xrPerEyeStats?: SpectacleXrEyeStats;
   /** Authoritative live show playhead (`FL6`); 0 when no take is loaded. */
   readonly showPlayheadMs?: number;
+  /** F2: the take timeline (read-only) the program scheduler resolves against. */
+  readonly timeline?: ShowTimeline;
+  /** F2: the cue list (read-only) whose `cue.spectacle` bindings timeline events fire. */
+  readonly cues?: readonly ShowCue[];
+  /**
+   * F2: read ONE slot (`1..512`) of the EXISTING live DMX RX input buffer as `0..1` (0 when no live input). Read-only:
+   * it never writes any buffer and never transmits; the runtime calls it only while RX preview is enabled.
+   */
+  readPreviewDmxSlot?(universe: number, slot: number): number;
 }
 
 /** F5 hook: analyze program audio (for example an LTC channel) before offline frame 0. */
@@ -164,5 +218,16 @@ export interface SpectacleRuntime {
   /** Raycast the visible Studio placement markers at normalized device coordinates (`-1..1`). */
   pickMarker(ndcX: number, ndcY: number): SpectacleFixtureRef | null;
   registerTestStubEmitter(options?: SpectacleTestStubOptions): SpectacleTestStub;
+  /** F2 (`FL12`): governed left/right warm flame spill for `crowdLighting` (`null` when nothing emits / blackout). */
+  getCrowdSpill(): readonly import('../../engine/crowdLighting').CrowdSpillLobe[] | null;
+  /** F2: Studio test-run a program from its start on the preview clock (`null` stops it). */
+  triggerPreviewProgram(programId: string | null): void;
+  /** F2: Studio test-fire a flame burst / fountain dance (all targets when `targetId` is omitted). */
+  triggerPreviewPulse(kind: 'flame' | 'fountain', targetId?: string, style?: FountainDanceStyle): void;
+  /** F2: enable the read-only DMX/sACN RX preview bindings (OFF by default; ZERO TX). */
+  setRxPreviewEnabled(enabled: boolean): void;
+  isRxPreviewEnabled(): boolean;
+  /** F2 diagnostics: a registered subsystem by id (tests / Studio). */
+  getSubsystem(id: string): SpectacleSubsystem | undefined;
   dispose(): void;
 }

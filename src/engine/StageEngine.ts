@@ -1134,6 +1134,8 @@ export class StageEngine {
   public declare spectacleMaster?: number;
   /** Authoritative live show clock (App: its take ref; read via `.current.playhead()`). Offline frames use media time (`FL6`). */
   public declare spectacleShowClock?: { readonly current: { playhead(): number } };
+  /** F2: App's cue-list ref; the lazy adapter reads `cue.spectacle` bindings through it (read-only, 0 B emitted). */
+  public declare spectacleCues?: { readonly current: readonly import('../types/show').ShowCue[] };
   /** Latest `[document, bundle assets]` the lazy adapter prepares (a load in flight always picks up the newest). */
   private declare spectacleInput?: [SpectacleDocument | null | undefined, AssetBundleReference | null | undefined];
   private deferredSceneTime = 0;
@@ -10073,6 +10075,7 @@ export class StageEngine {
     });
     // `FL6`: the spectacle runs on the AUTHORITATIVE show clock (take playhead live, media time offline), never wall-clock.
     this.spectacle?.evaluate(offline ? nowMs : this.spectacleShowClock?.current.playhead() ?? 0, dt, blackoutActive || darkOpening);
+    cf.spectacleSpill = this.spectacle?.getCrowdSpill(); // F2 warm flame spill → existing crowd light slots (0 new lights)
 
     // Let preset transitions catch up when rendering runs below the simulation rate.
     this.advancePreviewCamera(dt, t, audioDt);

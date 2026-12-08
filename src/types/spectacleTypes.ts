@@ -275,7 +275,8 @@ export interface SpectaclePanelStats {
 
 /**
  * NARROW frozen engine facade the lazy Spectacle tab drives (`FL1`), built by `src/engine/spectaclePanelEngine.ts`.
- * Exactly these five calls; the panel never holds the engine (or its output senders).
+ * Exactly these calls (F1 five + F2 preview triggers / RX preview toggle); the panel never holds the engine (or its
+ * output senders).
  */
 export interface SpectaclePanelEngine {
   getSpectacleMaster(): number;
@@ -291,7 +292,18 @@ export interface SpectaclePanelEngine {
   detachTransformGizmoIfTarget(organizationKey: string): void;
   /** Pick a placed fixture's Studio marker under a viewport client point (`null` = nothing / outside canvas). */
   getSpectacleMarkerAt(clientX: number, clientY: number): SpectacleFixtureRef | null;
+  /** F2: Studio test-run a program from its start on the preview clock (`null` stops). Preview only. */
+  triggerPreviewProgram(programId: string | null): void;
+  /** F2: Studio test-fire a flame burst / preview a fountain dance style (all targets when `targetId` is omitted). */
+  triggerPreviewPulse(kind: 'flame' | 'fountain', targetId?: string, style?: SpectacleDanceStyle): void;
+  /** F2: toggle the READ-ONLY DMX/sACN RX preview bindings (off by default; zero TX). Returns the new state. */
+  setRxPreviewEnabled(enabled: boolean): boolean;
+  /** F2 (`M3`): the runtime's current RX preview flag (the editor checkbox mirrors it). */
+  isRxPreviewEnabled(): boolean;
 }
+
+/** F2 fountain dance styles (schema `unison` = `all-high`; `breathe` / `shoot` / `fan-sweep` are preview styles). */
+export type SpectacleDanceStyle = 'wave' | 'chase' | 'pulse' | 'breathe' | 'shoot' | 'fan-sweep' | 'all-high';
 
 /** Gizmo commit App offers the Spectacle tab first; `true` = committed as a spectacle edit, else App handles it. */
 export interface SpectacleGizmoCommit {

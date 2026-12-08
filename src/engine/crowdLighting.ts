@@ -74,7 +74,12 @@ export interface CrowdFrameInputs {
   stageDepth: number;
   /** Optional Sprint 4/5 4x2 linear RGB LED illumination zones for horizontal left/right bounce. */
   ledZones?: readonly THREE.Vector3[] | null;
+  /** Optional Wave F2 governed warm flame spill: `[left, right]` lobes of `[x,y,z,r,g,b]`, or null. */
+  spectacleSpill?: readonly CrowdSpillLobe[] | null;
 }
+
+/** One governed warm spill lobe `[x, y, z, r, g, b]` (stable, preallocated by the spectacle runtime). */
+export type CrowdSpillLobe = readonly [number, number, number, number, number, number];
 
 export interface CrowdShowLightState {
   slotCount: 1 | 2;
@@ -370,6 +375,10 @@ export function evaluateCrowdShowLights(
     addSource(-stageW * 0.18, 7.5, 0, pR * lzE, pG * lzE, pB * lzE, 0);
     addSource(stageW * 0.18, 7.5, 0, aR * lzE, aG * lzE, aB * lzE, 1);
   }
+
+  // 6. Wave F2 flame warm spill (already room-governed): left / right lobes through the same two slots (FL12).
+  // Spreading a stable preallocated array is V8's allocation-free CallWithSpread fast path (no slice, no temp array).
+  for (let i = 0, s = frame.spectacleSpill; s && i < 2; i++) addSource(...s[i], i);
 
   // Shared pre-compression scale across total energy so 1-slot low tier and 2-slot high tier match total radiance.
   const totR = colLr + colRr;
