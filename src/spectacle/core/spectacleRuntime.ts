@@ -13,9 +13,12 @@ import {
   SPECTACLE_EDGE_THRESHOLD,
   type RoomFlashChannels,
 } from './roomFlashGovernor';
+import type { BoomAudioPrepOptions, BoomMixReport, LiveBoomAudioContext, LiveBoomScheduler, PlannedBoom } from '../audio/boomMix';
+import type { FireworkSystem } from '../fireworks/fireworkSystem';
 import type {
   FountainDanceStyle,
   SpectacleAudioPrepHook,
+  SpectacleFireworkPreviewOptions,
   SpectacleFlashRequest,
   SpectacleFrame,
   SpectacleHostBridge,
@@ -47,6 +50,13 @@ const PREVIEW_PULSE_TTL_MS = 10_000;
 /** F2 auto-loaded subsystems (lazy chunks, imported only when the document places flames / fountains / lights). */
 const AUTO_FLAMES = 'flames';
 const AUTO_FOUNTAINS = 'fountains';
+/** F3 sky fireworks (lazy chunk, imported only when the document places racks or authors firework events). */
+const AUTO_FIREWORKS = 'fireworks';
+/** F3 Test Launch shells expire after this long on the preview clock (lift ≤ ~10 s + willow ≤ 6 s). */
+const PREVIEW_FIREWORK_TTL_MS = 20_000;
+const PREVIEW_FIREWORK_MAX = 12;
+const FIREWORK_FAMILY_SET = new Set(['peony', 'chrysanthemum', 'willow', 'brocade', 'crossette', 'mine', 'comet', 'ring', 'palm']);
+type BoomModule = typeof import('../audio/boomMix');
 export const SPECTACLE_FAR_CLIP_DEFAULT_M = 220;
 export const SPECTACLE_FAR_CLIP_MAX_M = 1500;
 
@@ -214,6 +224,15 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   private crowdSpillLive = false;
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
+  /** F3 acoustics: the lazily loaded boom mixer (only while `doc.acoustics.enabled`) and its offline audio-prep hook. */
+  private boomMod: BoomModule | null = null;
+  private acousticHook: ((pcm: OfflinePcmTrack, options?: BoomAudioPrepOptions) => BoomMixReport) | null = null;
+  /** `H1`: summary of the last offline boom mix (`droppedOutOfRange` = booms outside the exported track). */
+  private boomReport: BoomMixReport | null = null;
+  /** F3 live boom scheduler on a user-gesture `AudioContext` (never offline / XR / blackout). */
+  private liveContext: LiveBoomAudioContext | null = null;
+  private liveBooms: LiveBoomScheduler | null = null;
+  private livePlan: { bursts: unknown; plan: PlannedBoom[] } | null = null;
 
   constructor(private readonly host: SpectacleHostBridge) {
     this.root.name = 'stageforge-spectacle';
@@ -282,6 +301,73 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     } else if (!wantFountains && this.autoIds.has(AUTO_FOUNTAINS)) {
       this.unregisterSubsystem(AUTO_FOUNTAINS);
     }
+    const wantFireworks = Boolean(doc?.fireworkRacks?.length || doc?.programs?.some((p) => p.fireworkEvents?.length));
+    if (wantFireworks && !this.subsystems.has(AUTO_FIREWORKS)) {
+      const { createFireworkSystem } = await import('../fireworks/fireworkSystem');
+      if (!this.disposed && !this.subsystems.has(AUTO_FIREWORKS)) this.attachAuto(createFireworkSystem());
+    } else if (!wantFireworks && this.autoIds.has(AUTO_FIREWORKS)) {
+      this.unregisterSubsystem(AUTO_FIREWORKS);
+    }
+    await this.syncAcoustics(doc);
+  }
+
+  /**
+   * F3: load the boom mixer ONLY while `doc.acoustics.enabled`; it becomes the runtime's acoustic audio-prep hook, so
+   * Wave E's offline exporter (`prepareAudio`) mixes the speed-of-sound delayed booms into the exported audio.
+   */
+  private async syncAcoustics(doc: SpectacleDocument | null): Promise<void> {
+    if (!doc?.acoustics?.enabled) {
+      this.acousticHook = null;
+      this.liveBooms?.dispose();
+      this.liveBooms = null;
+      this.livePlan = null;
+      return;
+    }
+    if (!this.boomMod) this.boomMod = await import('../audio/boomMix');
+    if (this.disposed) return;
+    const host = this.host;
+    this.acousticHook ??= this.boomMod.createBoomAudioHook(
+      () => this.doc,
+      () => ({ timeline: host.timeline, cues: host.cues ?? [] }),
+      (showMs, pcmDurationMs) => this.showToMediaMs(showMs, pcmDurationMs),
+      (report) => { this.boomReport = report; },
+    );
+    if (this.liveContext && !this.liveBooms) this.liveBooms = new this.boomMod.LiveBoomScheduler(this.liveContext);
+  }
+
+  /**
+   * `H1`: inverse of `resolveShowTimeMs` — identity without a time-map hook, otherwise a monotonic bisection over
+   * `[0, pcmDurationMs]` (`NaN` when the show time lies outside the track).
+   */
+  showToMediaMs(showMs: number, pcmDurationMs: number): number {
+    if (!this.timeHook) return showMs;
+    const mod = this.boomMod;
+    if (!mod) return NaN;
+    return mod.invertShowTimeMap((mediaMs) => this.resolveShowTimeMs(mediaMs), showMs, pcmDurationMs);
+  }
+
+  /** Last offline acoustic boom mix summary (`null` before any export with acoustics on). */
+  getBoomMixReport(): BoomMixReport | null {
+    return this.boomReport ? { ...this.boomReport } : null;
+  }
+
+  private fireworks(): FireworkSystem | undefined {
+    return this.subsystems.get(AUTO_FIREWORKS) as FireworkSystem | undefined;
+  }
+
+  /** F3: advance the live boom scheduler on the authoritative show clock (silent unless a running context exists). */
+  private updateLiveBooms(gated: boolean, showMs: number): void {
+    const live = this.liveBooms;
+    if (!live) return;
+    const fireworks = this.fireworks();
+    if (gated || !fireworks || !this.boomMod || !this.doc?.acoustics?.enabled) {
+      live.update({ showMs, gated: true });
+      return;
+    }
+    const bursts = fireworks.getShowBursts(this.schedule);
+    if (!this.livePlan || this.livePlan.bursts !== bursts) this.livePlan = { bursts, plan: this.boomMod.planBooms(bursts, this.doc) };
+    live.setPlan(this.livePlan.plan);
+    live.update({ showMs, gated: false, master: this.frame.master });
   }
 
   /** Attach without queueing a separate prepare (the running `prepare` pass prepares it with the same document). */
@@ -387,8 +473,11 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     this.timeHook = hook;
   }
 
-  async prepareAudio(pcm: OfflinePcmTrack): Promise<void> {
+  async prepareAudio(pcm: OfflinePcmTrack, options: BoomAudioPrepOptions = {}): Promise<void> {
     await this.audioHook?.(pcm);
+    // F3: acoustic booms are mixed AFTER any analysis hook (LTC decode sees the untouched program audio), at the
+    // track time of each boom's show time (`H1`: inverse time map + audio offset).
+    if (this.doc?.acoustics?.enabled) this.acousticHook?.(pcm, options);
   }
 
   resolveShowTimeMs(nowMs: number): number {
@@ -445,6 +534,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     const suppressed = frame.blackedOut || (xr && frame.xrLevel === 'suppressed');
     enforceSpectacleBlackout(suppressed, this.subsystems.values(), this.markerGroup, !xr && !offline);
     if (suppressed || offline) this.clearPreview(frame.blackedOut || offline);
+    this.updateLiveBooms(suppressed || offline || xr, frame.showMs);
     if (suppressed) {
       this.crowdSpillLive = false;
       // Record the instant fall on the shared clock so the next rise still honours the refractory window.
@@ -488,11 +578,14 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     const clock = host.previewFlashState.clockMs;
     const preview = this.preview;
     if (preview.pulses.length) preview.pulses = preview.pulses.filter((p) => clock - p.startClockMs < PREVIEW_PULSE_TTL_MS && clock >= p.startClockMs);
+    if (preview.fireworks?.length) {
+      preview.fireworks = preview.fireworks.filter((p) => clock - p.startClockMs < PREVIEW_FIREWORK_TTL_MS && clock >= p.startClockMs);
+    }
     if (preview.program) {
       const duration = programs.find((p) => p.id === preview.program!.programId)?.durationMs ?? 0;
       if (clock - preview.program.startClockMs >= duration + 1000 || clock < preview.program.startClockMs) preview.program = null;
     }
-    frame.preview = preview.program || preview.pulses.length ? preview : null;
+    frame.preview = preview.program || preview.pulses.length || preview.fireworks?.length ? preview : null;
     const reader = host.readPreviewDmxSlot;
     frame.readDmx = this.rxPreview && !frame.offline && reader ? (universe: number, slot: number) => reader.call(host, universe, slot) : null;
   }
@@ -501,6 +594,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     if (!all) return;
     this.preview.program = null;
     if (this.preview.pulses.length) this.preview.pulses = [];
+    if (this.preview.fireworks?.length) this.preview.fireworks = [];
     this.frame.preview = null;
   }
 
@@ -550,6 +644,60 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       ...this.preview.pulses.filter((p) => !(p.kind === kind && p.targetId === id)),
       { kind, targetId: id, startClockMs, style },
     ].slice(-16);
+  }
+
+  triggerPreviewFirework(rackId: string, options: SpectacleFireworkPreviewOptions = {}): boolean {
+    // `L7`: refused during blackout (the shell would never be shown, so the click must not report success).
+    if (this.disposed || this.host.offlineSession || this.blackedOut) return false;
+    const rack = this.doc?.fireworkRacks?.find((r) => r.id === rackId);
+    if (!rack) return false;
+    const num = (v: number | undefined, lo: number, hi: number, fallback: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+    const family = options.family && FIREWORK_FAMILY_SET.has(options.family) ? options.family : 'peony';
+    const rgb = (options.rgb ?? [1, 1, 1]).slice(0, 3).map((c) => num(c, 0, 1, 1)) as [number, number, number];
+    const shot = {
+      rackId, family, rgb,
+      heightM: num(options.heightM, 5, 400, 90),
+      caliberMm: num(options.caliberMm, 25, 300, 100),
+      startClockMs: this.host.previewFlashState.clockMs,
+    };
+    this.preview.fireworks = [...(this.preview.fireworks ?? []), shot].slice(-PREVIEW_FIREWORK_MAX);
+    this.schedulePreviewBoom(shot);
+    return true;
+  }
+
+  /**
+   * F3: the Test Launch boom, heard after lift + the speed-of-sound delay (live context only; audio only). `L7`: the
+   * burst point, lift and caliber come from the SAME compiled preview shell the visual system draws (rack quaternion
+   * and caliber rounding included).
+   */
+  private schedulePreviewBoom(shot: { rackId: string; family: string; rgb: [number, number, number]; heightM: number; caliberMm: number; startClockMs: number }): void {
+    const mod = this.boomMod;
+    const live = this.liveBooms;
+    const doc = this.doc;
+    const fireworks = this.fireworks();
+    if (!mod || !live || !fireworks || !doc?.acoustics?.enabled || this.blackedOut || this.host.webXrLease) return;
+    const burst = fireworks.previewBurst(shot as Parameters<FireworkSystem['previewBurst']>[0]);
+    if (!burst) return;
+    const listener = mod.listeningPosition(doc);
+    const p = burst.burstM;
+    const d = Math.hypot(p[0] - listener[0], p[1] - listener[1], p[2] - listener[2]);
+    live.schedulePreview(
+      mod.grainIndexFor(burst.family, burst.sizeM, burst.seed),
+      mod.acousticGain(d),
+      (burst.liftMs + mod.acousticDelayMs(d, doc.acoustics?.speedOfSoundMps)) / 1000,
+      this.master(),
+    );
+  }
+
+  setLiveAudioContext(context: unknown): void {
+    const ctx = context && typeof context === 'object' && 'createBufferSource' in context ? (context as LiveBoomAudioContext) : null;
+    if (ctx === this.liveContext) return;
+    this.liveBooms?.dispose();
+    this.liveBooms = null;
+    this.livePlan = null;
+    this.liveContext = ctx;
+    if (ctx && this.boomMod && this.doc?.acoustics?.enabled) this.liveBooms = new this.boomMod.LiveBoomScheduler(ctx);
   }
 
   setRxPreviewEnabled(enabled: boolean): void {
@@ -672,6 +820,9 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    // `M3`: detach the (shared, page-level) AudioContext so this runtime never holds it after teardown.
+    this.setLiveAudioContext(null);
+    this.acousticHook = null;
     for (const id of [...this.subsystems.keys()]) this.unregisterSubsystem(id);
     this.applyFarClip(undefined);
     this.root.removeFromParent();

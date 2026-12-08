@@ -4,7 +4,7 @@ import type { OfflinePcmTrack } from '../../capture/offlineAudio';
 import type { PreviewFlashState } from '../../engine/previewFlash';
 import type { ShowTimeline } from '../../data/showFile';
 import type { ShowCue } from '../../types/show';
-import type { SpectacleDocument, SpectacleFixtureRef, SpectacleProgram } from '../../types/spectacleTypes';
+import type { FireworkFamily, SpectacleDocument, SpectacleFixtureRef, SpectacleProgram, SpectacleRgb } from '../../types/spectacleTypes';
 import type { ActiveSpectacleProgram } from './programScheduler';
 
 /**
@@ -39,10 +39,30 @@ export interface SpectaclePreviewPulse {
   style: FountainDanceStyle;
 }
 
+/** F3 Studio "Test Launch" shell on a rack, anchored on the preview clock (never wall-clock). */
+export interface SpectacleFireworkPreviewShot {
+  rackId: string;
+  family: FireworkFamily;
+  rgb: SpectacleRgb;
+  heightM: number;
+  caliberMm: number;
+  startClockMs: number;
+}
+
+/** F3 Test Launch options (defaults: peony, white, 90 m, 100 mm). */
+export interface SpectacleFireworkPreviewOptions {
+  family?: FireworkFamily;
+  rgb?: SpectacleRgb;
+  heightM?: number;
+  caliberMm?: number;
+}
+
 /** F2 Studio preview triggers (auto-cleared on blackout and offline export). */
 export interface SpectaclePreviewState {
   program: { programId: string; startClockMs: number } | null;
   pulses: SpectaclePreviewPulse[];
+  /** F3 Test Launch shells (auto-cleared on blackout and offline export). */
+  fireworks?: SpectacleFireworkPreviewShot[];
 }
 
 /** F2 read-only schedule view so subsystems can resolve programs at OTHER show times (valve-lag history). */
@@ -206,7 +226,8 @@ export interface SpectacleRuntime {
   unregisterSubsystem(id: string): void;
   setAudioPrepHook(hook: SpectacleAudioPrepHook | null): void;
   setTimeMapHook(hook: SpectacleTimeMapHook | null): void;
-  prepareAudio(pcm: OfflinePcmTrack): Promise<void>;
+  /** `H1`: `audioOffsetMs` = track time − media time (the offline analyzer's convention, default 0). */
+  prepareAudio(pcm: OfflinePcmTrack, options?: { audioOffsetMs?: number }): Promise<void>;
   resolveShowTimeMs(nowMs: number): number;
   prewarmGovernor(rangeStartMs: number, fps: number): void;
   snapshotSession(): SpectacleSessionSnapshot;
@@ -227,6 +248,13 @@ export interface SpectacleRuntime {
   /** F2: enable the read-only DMX/sACN RX preview bindings (OFF by default; ZERO TX). */
   setRxPreviewEnabled(enabled: boolean): void;
   isRxPreviewEnabled(): boolean;
+  /** F3: Studio "Test Launch" one shell from a rack on the preview clock (`false` when the rack is unknown). */
+  triggerPreviewFirework(rackId: string, options?: SpectacleFireworkPreviewOptions): boolean;
+  /**
+   * F3: hand the runtime a user-gesture-created `AudioContext` for the live acoustic boom scheduler (`null` detaches).
+   * Booms only ever play on a running context and never on blackout, offline export or in XR.
+   */
+  setLiveAudioContext(context: unknown): void;
   /** F2 diagnostics: a registered subsystem by id (tests / Studio). */
   getSubsystem(id: string): SpectacleSubsystem | undefined;
   dispose(): void;

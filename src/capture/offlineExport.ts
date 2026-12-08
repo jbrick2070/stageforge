@@ -1017,7 +1017,11 @@ export async function runOfflineExport(
     // Start isolated deterministic session (stops live rAF, resets clocks/governors/pods/fixtures/particles/spectacle).
     offlineSession = beginOfflineRenderSession(sessionHost);
     const spectacle = () => sessionHost.spectacle;
-    if (pcmTrack) await spectacle()?.prepareAudio?.(pcmTrack);
+    if (pcmTrack) {
+      // F3 `H1`: the acoustic boom mix maps show time back to track time (media time + the analyzer's audio offset).
+      const trackOffsetMs = audioSpec.kind === 'file' || audioSpec.kind === 'pcm' ? (audioSpec.audioOffsetMs ?? 0) : 0;
+      await spectacle()?.prepareAudio?.(pcmTrack, { audioOffsetMs: trackOffsetMs });
+    }
     // Prewarm ends exactly at the export range start (first exported frame's media time, mapped to show time).
     const rangeStartMs = clock.nowMs;
     const showTimeMs = (ms: number) => spectacle()?.resolveShowTimeMs?.(ms) ?? ms;

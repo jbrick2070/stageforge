@@ -72,6 +72,9 @@ const F_FORBIDDEN_MARKERS = [
   { label: 'Wave F spectacle edit sentinel', pattern: /stageforge\.spectacle\.edit\.v1/ },
   { label: 'Wave F CSV importer sentinel', pattern: /stageforge\.import\.csv\.v1/ },
   { label: 'Wave F Spectacle builder banner', pattern: /NOT A FIRING \/ FLIGHT SYSTEM/ },
+  { label: 'Wave F3 fireworks sentinel', pattern: /stageforge\.spectacle\.fireworks\.v1/ },
+  { label: 'Wave F3 Finale3D importer sentinel', pattern: /stageforge\.import\.finale3d\.v1/ },
+  { label: 'Wave F3 acoustics sentinel', pattern: /stageforge\.spectacle\.acoustics\.v1/ },
 ];
 
 const FORBIDDEN_MARKERS = [
@@ -86,7 +89,7 @@ const FORBIDDEN_MARKERS = [
 const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
 const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|offlineAudio|offlineClock|offlineSession|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
 // `consolePanels` is the shared lazy chunk for the Camera Track + Spectacle builder console tabs.
-const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcHostClock|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor)/i;
+const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcHostClock|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor|fireworkSystem|fireworkShader|shellCompiler|effectLibrary|finale3dImport|boomBank|boomMix|FireworksEditor)/i;
 const INDEX_SCHEMA_CHUNK_RE = /(?:^|\/)showFile-[^/]+\.js$/;
 
 // Worker / worklet URLs are not static imports, so scan for them explicitly

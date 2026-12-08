@@ -750,7 +750,7 @@ test('M5: the engine-side adapters hand the runtime / panel narrow frozen facade
   };
   const panel = panelMod.createSpectaclePanelEngine({ current: mockPanelEngine });
   assert.ok(Object.isFrozen(panel));
-  assert.deepEqual(Object.keys(panel).sort(), ['detachTransformGizmoIfTarget', 'getSpectacleMarkerAt', 'getSpectacleMaster', 'getSpectacleStats', 'isRxPreviewEnabled', 'setRxPreviewEnabled', 'setSpectacleMaster', 'setTransformGizmo', 'triggerPreviewProgram', 'triggerPreviewPulse']);
+  assert.deepEqual(Object.keys(panel).sort(), ['armLiveBoomAudio', 'detachTransformGizmoIfTarget', 'getSpectacleMarkerAt', 'getSpectacleMaster', 'getSpectacleStats', 'isRxPreviewEnabled', 'setRxPreviewEnabled', 'setSpectacleMaster', 'setTransformGizmo', 'triggerPreviewFirework', 'triggerPreviewProgram', 'triggerPreviewPulse']);
   panel.detachTransformGizmoIfTarget('spectacle:flame:flame-1');
   assert.equal(detachedCalls, 0, 'L1: does not detach an App gizmo targeting another object');
   activeKey = 'spectacle:flame:flame-1';

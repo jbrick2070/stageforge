@@ -1,5 +1,12 @@
 import type { GizmoCapabilities, GizmoMode, GizmoStartPose } from '../data/viewportTransform';
-import type { SpectacleDanceStyle, SpectacleFixtureRef, SpectaclePanelEngine, SpectaclePanelStats } from '../types/spectacleTypes';
+import type {
+  FireworkFamily,
+  SpectacleDanceStyle,
+  SpectacleFixtureRef,
+  SpectaclePanelEngine,
+  SpectaclePanelStats,
+  SpectacleRgb,
+} from '../types/spectacleTypes';
 
 /**
  * Wave F engine-side facade for the lazy Spectacle builder tab (`FL1`, `M5`). Built inside the lazy console-panel
@@ -16,12 +23,31 @@ interface EnginePanelFields {
     triggerPreviewPulse?(kind: 'flame' | 'fountain', targetId?: string, style?: SpectacleDanceStyle): void;
     setRxPreviewEnabled?(enabled: boolean): void;
     isRxPreviewEnabled?(): boolean;
+    triggerPreviewFirework?(rackId: string, options?: { family?: FireworkFamily; rgb?: SpectacleRgb; heightM?: number; caliberMm?: number }): boolean;
+    setLiveAudioContext?(context: unknown): void;
   };
   readonly renderer: { readonly domElement: HTMLCanvasElement };
   gizmoDiagnostics(): { targetKey: string | null };
   setTransformGizmo(
     mode: GizmoMode | null, pose: GizmoStartPose | null, caps: GizmoCapabilities | null, docRevision: number,
   ): boolean;
+}
+
+/** Minimal `AudioContext` surface the facade creates inside a user gesture for the live acoustic booms (F3). */
+interface LiveAudioContextLike {
+  readonly state: string;
+  resume(): Promise<void>;
+}
+
+/**
+ * `M3`: ONE page-level live boom AudioContext shared by every facade instance (the panel facade is rebuilt on each
+ * Spectacle tab mount), so remounting never allocates another context (browsers cap how many may exist).
+ */
+let sharedLiveAudio: LiveAudioContextLike | null = null;
+
+/** Test seam: the shared context currently held (never exposed to the panel). */
+export function getSharedLiveBoomAudioContextForTests(): unknown {
+  return sharedLiveAudio;
 }
 
 export function createSpectaclePanelEngine(ref: { readonly current: object | null }): SpectaclePanelEngine {
@@ -69,5 +95,26 @@ export function createSpectaclePanelEngine(ref: { readonly current: object | nul
       return s?.isRxPreviewEnabled?.() ?? false;
     },
     isRxPreviewEnabled: () => engine()?.spectacle?.isRxPreviewEnabled?.() ?? false,
+    // F3 Studio Test Launch (virtual preview only; the runtime clears it on blackout and offline export).
+    triggerPreviewFirework: (rackId: string, family: FireworkFamily, rgb: SpectacleRgb, heightM?: number, caliberMm?: number) =>
+      engine()?.spectacle?.triggerPreviewFirework?.(rackId, { family, rgb, heightM, caliberMm }) ?? false,
+    /**
+     * F3: create / resume the live boom AudioContext. Called ONLY from a user click (Test Launch / acoustics toggle), so
+     * browsers allow it to run; local speaker output only — no network, device or desktop path.
+     */
+    armLiveBoomAudio: () => {
+      const s = engine()?.spectacle;
+      const Ctor = (globalThis as { AudioContext?: new () => LiveAudioContextLike }).AudioContext;
+      if (!s?.setLiveAudioContext || !Ctor) return false;
+      try {
+        if (!sharedLiveAudio || sharedLiveAudio.state === 'closed') sharedLiveAudio = new Ctor();
+        const audio = sharedLiveAudio;
+        if (audio.state === 'suspended') void audio.resume().catch(() => undefined);
+        s.setLiveAudioContext(audio);
+        return audio.state === 'running';
+      } catch {
+        return false;
+      }
+    },
   });
 }

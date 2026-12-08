@@ -300,6 +300,10 @@ export interface SpectaclePanelEngine {
   setRxPreviewEnabled(enabled: boolean): boolean;
   /** F2 (`M3`): the runtime's current RX preview flag (the editor checkbox mirrors it). */
   isRxPreviewEnabled(): boolean;
+  /** F3: Studio "Test Launch" one shell from a rack (virtual preview only; cleared on blackout / offline export). */
+  triggerPreviewFirework(rackId: string, family: FireworkFamily, rgb: SpectacleRgb, heightM?: number, caliberMm?: number): boolean;
+  /** F3: create / resume the live boom `AudioContext` inside a user gesture (returns whether it is running). */
+  armLiveBoomAudio(): boolean;
 }
 
 /** F2 fountain dance styles (schema `unison` = `all-high`; `breathe` / `shoot` / `fan-sweep` are preview styles). */

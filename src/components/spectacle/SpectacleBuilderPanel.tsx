@@ -35,21 +35,22 @@ const GIZMO_CAPS: GizmoCapabilities = { supported: true, translate: true, rotate
 
 const C = SPECTACLE_UI;
 const FlameFountainEditor = React.lazy(() => import('./FlameFountainEditor'));
+const FireworksEditor = React.lazy(() => import('./FireworksEditor'));
 
 /** `L7`: a failed lazy load / render of the F2 editor stays inside its slot (Retry remounts it). */
-class EditorBoundary extends React.Component<{ className: string; children: React.ReactNode }, { failed: boolean }> {
+class EditorBoundary extends React.Component<{ className: string; children: React.ReactNode; name?: string; testId?: string }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
   componentDidCatch(error: unknown) {
-    console.error('[StageForge:f2-editor]', error);
+    console.error(`[StageForge:${this.props.testId ?? 'f2-editor-error'}]`, error);
   }
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className={this.props.className} data-testid="f2-editor-error">
-        Flame &amp; fountain editor failed to load.{' '}
+      <div className={this.props.className} data-testid={this.props.testId ?? "f2-editor-error"}>
+        {this.props.name ?? 'Flame & fountain'} editor failed to load.{' '}
         <button type="button" className="underline" onClick={() => this.setState({ failed: false })}>Retry</button>
       </div>
     );
@@ -475,7 +476,7 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
           />
           <span className={C.dim}>{Math.round(master * 100)}%</span>
         </label>
-        {SPECTACLE_PANEL_SLOTS.slice(1).map((slot) => (
+        {SPECTACLE_PANEL_SLOTS.slice(2).map((slot) => (
           <span key={slot.id} data-spectacle-slot={slot.id} className={`${C.card} ${C.dim} px-1.5 py-0.5`}>{slot.label}</span>
         ))}
       </div>
@@ -493,6 +494,25 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
             engine={host.engine}
             run={run}
             onError={setError}
+          />
+        </Suspense>
+        </EditorBoundary>
+      </div>
+
+      <div className={C.card} data-spectacle-slot={SPECTACLE_PANEL_SLOTS[1].id}>
+        <div className={C.head}>{SPECTACLE_PANEL_SLOTS[1].label}</div>
+        <EditorBoundary className={C.err} name="Fireworks" testId="f3-editor-error">
+        <Suspense fallback={<div className={C.dim} data-testid="f3-editor-loading">Loading fireworks editor…</div>}>
+          <FireworksEditor
+            api={api}
+            ui={C}
+            doc={doc}
+            selected={selectedFixture?.ref ?? null}
+            program={program}
+            engine={host.engine}
+            run={run}
+            onError={setError}
+            onSelectProgram={setProgramId}
           />
         </Suspense>
         </EditorBoundary>

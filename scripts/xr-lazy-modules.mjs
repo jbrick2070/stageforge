@@ -147,4 +147,11 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)fountainSystem-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    // F3 outdoor sky fireworks (auto-loaded only when the document has firework racks / shell events).
+    id: 'fireworkSystem',
+    facadeSuffix: '/src/spectacle/fireworks/fireworkSystem.ts',
+    chunkPattern: /(?:^|\/)fireworkSystem-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);
