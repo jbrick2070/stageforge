@@ -481,6 +481,23 @@ export class AudioEngine {
     return { ...result, autoplayBlocked: !result.playing };
   }
 
+  private rFile(n: MediaElementAudioSourceNode, f: File, d?: number) {
+    if (this.fileRoute && this.ctx && this.masterGain) this.fileRoute(this.ctx, n, this.masterGain, f, d);
+  }
+
+  private commitFileState(generation: number, trackName: string, playing: boolean, demoTrack?: DemoTrackMap) {
+    this.activeSourceGeneration = generation;
+    this.source = 'file';
+    this.trackName = trackName;
+    this.playing = playing;
+    if (demoTrack) {
+      this.setBpm(demoTrack.bpm);
+      this.setBeatGrid({ bpm: demoTrack.bpm, offsetMs: demoTrack.firstDownbeatMs, source: 'manual' });
+    }
+    if (playing) this.ensureContext();
+    if (this.liveBpmEnabled) void this.attachLiveBpm();
+  }
+
   /**
    * Swap the next multi-act concert track onto the already gesture-unlocked HTMLAudioElement
    * so automatic Act 1 -> Act 7 transitions never hit browser autoplay blocks on mobile/Safari/desktop.
@@ -518,8 +535,7 @@ export class AudioEngine {
     element.preload = 'auto';
     element.src = nextUrl;
     URL.revokeObjectURL(oldUrl);
-    const r = (d: number) => this.ctx && this.masterGain && this.fileRoute?.(this.ctx, active.node, this.masterGain, file, d);
-    r(NaN);
+    this.rFile(active.node, file, NaN);
 
     element.addEventListener('ended', () => {
       if (this.activeFile === active) {
@@ -545,15 +561,8 @@ export class AudioEngine {
       element.pause();
       throw new DOMException('Source changed', 'AbortError');
     }
-    r(element.duration);
-    this.activeSourceGeneration = generation;
-    this.source = 'file';
-    this.trackName = demoTrack.title;
-    this.playing = actuallyPlaying;
-    this.setBpm(demoTrack.bpm);
-    this.setBeatGrid({ bpm: demoTrack.bpm, offsetMs: demoTrack.firstDownbeatMs, source: 'manual' });
-    if (actuallyPlaying) this.ensureContext();
-    if (this.liveBpmEnabled) void this.attachLiveBpm();
+    this.rFile(active.node, file, element.duration);
+    this.commitFileState(generation, demoTrack.title, actuallyPlaying, demoTrack);
     return {
       generation,
       playing: actuallyPlaying,
@@ -667,7 +676,7 @@ export class AudioEngine {
       }
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
       if (options?.beforeCommit && !options.beforeCommit()) throw new DOMException('Source changed', 'AbortError');
-      if (this.fileRoute) this.fileRoute(ctx, node, this.masterGain!, file, element.duration);
+      if (this.fileRoute) this.rFile(node, file, element.duration);
       else node.connect(this.masterGain!);
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
     } catch (error) {
@@ -681,16 +690,7 @@ export class AudioEngine {
     this.pendingFile = null;
     this.releaseActiveSource();
     this.activeFile = candidate;
-    this.activeSourceGeneration = generation;
-    this.source = 'file';
-    this.trackName = demoTrack ? demoTrack.title : file.name.replace(/\.[^/.]+$/, '');
-    this.playing = actuallyPlaying;
-    if (demoTrack) {
-      this.setBpm(demoTrack.bpm);
-      this.setBeatGrid({ bpm: demoTrack.bpm, offsetMs: demoTrack.firstDownbeatMs, source: 'manual' });
-    }
-    if (actuallyPlaying) this.ensureContext();
-    if (this.liveBpmEnabled) void this.attachLiveBpm();
+    this.commitFileState(generation, demoTrack ? demoTrack.title : file.name.replace(/\.[^/.]+$/, ''), actuallyPlaying, demoTrack);
     return { trackName: this.trackName, playing: actuallyPlaying, generation };
   }
 
