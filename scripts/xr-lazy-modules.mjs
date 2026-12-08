@@ -154,4 +154,11 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)fireworkSystem-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    // F4 drone swarm (auto-loaded only when the document places drone groups).
+    id: 'droneSwarm',
+    facadeSuffix: '/src/spectacle/drones/droneSwarm.ts',
+    chunkPattern: /(?:^|\/)droneSwarm-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

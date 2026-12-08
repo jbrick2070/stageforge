@@ -63,6 +63,8 @@ export interface SpectaclePreviewState {
   pulses: SpectaclePreviewPulse[];
   /** F3 Test Launch shells (auto-cleared on blackout and offline export). */
   fireworks?: SpectacleFireworkPreviewShot[];
+  /** F4 "Preview Swarm": a group (`null` = every group) flies its trajectory from 0 on the preview clock. */
+  drones?: { groupId: string | null; startClockMs: number } | null;
 }
 
 /** F2 read-only schedule view so subsystems can resolve programs at OTHER show times (valve-lag history). */
@@ -109,7 +111,8 @@ export interface SpectacleSubsystem {
   readonly id: string;
   readonly channel: SpectacleFlashChannel;
   readonly group: THREE.Object3D;
-  prepare?(doc: SpectacleDocument, assets: AssetBundleReference | null): Promise<void> | void;
+  /** `options.xr`: the host is inside a WebXR session (F4 `M4`: oversize assets are not decoded). */
+  prepare?(doc: SpectacleDocument, assets: AssetBundleReference | null, options?: { xr?: boolean }): Promise<void> | void;
   /** Write this frame's raw linear-RGB room contribution into `out` (before the room governor). */
   evaluate(frame: SpectacleFrame, out: SpectacleFlashRequest): void;
   /** Deterministic raw contribution at a show time (offline governor prewarm). */
@@ -250,6 +253,10 @@ export interface SpectacleRuntime {
   isRxPreviewEnabled(): boolean;
   /** F3: Studio "Test Launch" one shell from a rack on the preview clock (`false` when the rack is unknown). */
   triggerPreviewFirework(rackId: string, options?: SpectacleFireworkPreviewOptions): boolean;
+  /** F4: Studio "Preview Swarm" — fly a drone group (all groups when omitted) from 0 on the preview clock. */
+  triggerPreviewDroneSwarm?(groupId?: string): boolean;
+  /** F4 (`M6`): diagnostics of one drone group (`null` when unknown / drones not loaded). */
+  getDroneGroupInfo?(groupId: string): import('../../types/spectacleTypes').SpectacleDroneGroupInfo | null;
   /**
    * F3: hand the runtime a user-gesture-created `AudioContext` for the live acoustic boom scheduler (`null` detaches).
    * Booms only ever play on a running context and never on blackout, offline export or in XR.

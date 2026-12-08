@@ -304,6 +304,32 @@ export interface SpectaclePanelEngine {
   triggerPreviewFirework(rackId: string, family: FireworkFamily, rgb: SpectacleRgb, heightM?: number, caliberMm?: number): boolean;
   /** F3: create / resume the live boom `AudioContext` inside a user gesture (returns whether it is running). */
   armLiveBoomAudio(): boolean;
+  /** F4: Studio "Preview Swarm" — fly one drone group (all when omitted) on the preview clock; cleared on blackout / offline. */
+  triggerPreviewDroneSwarm?(groupId?: string): void;
+  /** F4 (`M6`): planner warnings, compile error, remaining violations and the compiled trajectory of one drone group. */
+  getDroneGroupInfo?(groupId: string): SpectacleDroneGroupInfo | null;
+}
+
+/** F4 (`M6`) runtime diagnostics of one drone group (read-only snapshot; `trajectory` is shared, never mutate it). */
+export interface SpectacleDroneGroupInfo {
+  id: string;
+  source: 'procedural' | 'asset';
+  count: number;
+  /** A trajectory is compiled / decoded and flying. */
+  ready: boolean;
+  durationMs: number;
+  /** Planner / decode warnings (extended transitions, late keys, spread slots, dark drones…). */
+  warnings: string[];
+  /** Compile or decode failure (`null` when none). */
+  error: string | null;
+  /** Drone pairs still closer than the group clearance after the planner's repair (0 = clean). */
+  remainingViolations: number;
+  /** `formationCacheKey` the trajectory was compiled for (procedural groups; `null` otherwise). */
+  cacheKey: string | null;
+  /** The compiled / decoded trajectory (Clearance QA reuses it instead of recompiling on the UI thread). */
+  trajectory: import('../spectacle/drones/sfTrajectory').SfTrajectory | null;
+  /** Asset byte length (asset groups; 0 for procedural). */
+  compiledBytes: number;
 }
 
 /** F2 fountain dance styles (schema `unison` = `all-high`; `breathe` / `shoot` / `fan-sweep` are preview styles). */
@@ -338,6 +364,8 @@ export interface SpectacleAppHost {
   apply(reason: string, mutate: () => void): unknown;
   setFx(next: SpectacleShowFields): void;
   setCues(next: import('./show').ShowCue[]): void;
+  /** F4: merge bundle assets (imported drone trajectories) into the show bundle inside the same `apply` (Undo/Redo). */
+  addAssets?(inputs: readonly import('../data/bundleAssets').BundleAssetInput[]): void;
 }
 
 /**

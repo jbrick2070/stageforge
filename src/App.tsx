@@ -1046,6 +1046,14 @@ export const App: React.FC = () => {
       entries: next.entries, availableDigests: next.availableDigests, corruptDigests: next.corruptDigests,
     };
     engineRef.current?.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
+    syncSpectacle();
+  };
+  const mergeBundleAssets = (list: readonly BundleAssetInput[]) => {
+    const old = activeBundleAssets.current?.readAll() ?? [], key = (i: BundleAssetInput) => `${i.entry.role}:${i.entry.id}`;
+    const add = list.filter(i => !old.some(o => key(o) == key(i)));
+    if (!add.length) return;
+    const held = bundleAssetStore.retain([...old, ...add]);
+    try { installBundleAssets(held); } finally { held.release(); }
   };
   const installInterchange = (interchange?: ShowInterchange, reference?: AssetBundleReference) => {
     installBundleAssets(reference);
@@ -1711,14 +1719,7 @@ export const App: React.FC = () => {
           if (cached) inputs.push(await createModelGlbBundleAsset(cached.name, cached.bytes, digest));
         }
         if (cancelled || epoch !== sessionEpochRef.current || !inputs.length) return;
-        const existing = activeBundleAssets.current?.readAll() ?? [];
-        const seen = new Set(existing.map(item => `${item.entry.role}:${item.entry.id}`));
-        const toAdd = inputs.filter(item => !seen.has(`${item.entry.role}:${item.entry.id}`));
-        if (!toAdd.length) return;
-        const merged = [...existing, ...toAdd];
-        const reference = bundleAssetStore.retain(merged);
-        try { installBundleAssets(reference); }
-        finally { reference.release(); }
+        mergeBundleAssets(inputs);
       } catch {
         // Leave IndexedDB fallback active if storage or retained bundle budget fails.
       }
@@ -10726,7 +10727,7 @@ export const App: React.FC = () => {
             onSeekTake: seekTake,
           } satisfies CameraTrackPanelProps) : undefined}
           spectacle={capabilities.edit ? {
-            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues,
+            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues, addAssets: mergeBundleAssets,
           } : undefined}
         />
       )}

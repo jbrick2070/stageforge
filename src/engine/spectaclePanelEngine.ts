@@ -2,6 +2,7 @@ import type { GizmoCapabilities, GizmoMode, GizmoStartPose } from '../data/viewp
 import type {
   FireworkFamily,
   SpectacleDanceStyle,
+  SpectacleDroneGroupInfo,
   SpectacleFixtureRef,
   SpectaclePanelEngine,
   SpectaclePanelStats,
@@ -25,6 +26,8 @@ interface EnginePanelFields {
     isRxPreviewEnabled?(): boolean;
     triggerPreviewFirework?(rackId: string, options?: { family?: FireworkFamily; rgb?: SpectacleRgb; heightM?: number; caliberMm?: number }): boolean;
     setLiveAudioContext?(context: unknown): void;
+    triggerPreviewDroneSwarm?(groupId?: string): boolean;
+    getDroneGroupInfo?(groupId: string): SpectacleDroneGroupInfo | null;
   };
   readonly renderer: { readonly domElement: HTMLCanvasElement };
   gizmoDiagnostics(): { targetKey: string | null };
@@ -98,6 +101,10 @@ export function createSpectaclePanelEngine(ref: { readonly current: object | nul
     // F3 Studio Test Launch (virtual preview only; the runtime clears it on blackout and offline export).
     triggerPreviewFirework: (rackId: string, family: FireworkFamily, rgb: SpectacleRgb, heightM?: number, caliberMm?: number) =>
       engine()?.spectacle?.triggerPreviewFirework?.(rackId, { family, rgb, heightM, caliberMm }) ?? false,
+    // F4 Studio Preview Swarm (virtual preview only; the runtime clears it on blackout and offline export).
+    triggerPreviewDroneSwarm: (groupId?: string) => { engine()?.spectacle?.triggerPreviewDroneSwarm?.(groupId); },
+    // F4 (`M6`) read-only drone group diagnostics (planner warnings / errors / violations, compiled trajectory for QA).
+    getDroneGroupInfo: (groupId: string) => engine()?.spectacle?.getDroneGroupInfo?.(String(groupId)) ?? null,
     /**
      * F3: create / resume the live boom AudioContext. Called ONLY from a user click (Test Launch / acoustics toggle), so
      * browsers allow it to run; local speaker output only — no network, device or desktop path.

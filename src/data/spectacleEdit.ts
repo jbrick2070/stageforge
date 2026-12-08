@@ -8,6 +8,7 @@ import type {
   SpectacleDocument,
   SpectacleDroneGroup,
   SpectacleFixtureKind,
+  SpectacleFormationKey,
   SpectacleFireworkEvent,
   SpectacleFixtureRef,
   SpectacleFlame,
@@ -20,6 +21,7 @@ import type {
   SpectacleRack,
   SpectacleRgb,
   SpectacleRgbw,
+  SpectacleTrajectoryAsset,
   SpectacleVec3,
   SpectacleWaterLight,
   SpectacleWaterLightKey,
@@ -339,6 +341,183 @@ export function addDroneGroup(
     };
   }
   return { doc: checked({ ...doc, droneGroups: [...groups, group] }), refs: [{ kind: 'droneGroup', id }] };
+}
+
+/** v24 drone caps: groups per show, trajectory assets per show, formation keys per group. */
+export const DRONE_GROUP_MAX = 16;
+export const DRONE_ASSET_MAX = 16;
+export const DRONE_FORMATION_KEY_MAX = 128;
+export const DRONE_TEXT_PATTERN = /^[A-Z0-9 ]{1,24}$/;
+const FORMATION_SHAPES = new Set(['grid', 'ring', 'sphere', 'heart', 'star', 'arch', 'text']);
+
+/** Formation text as the planner accepts it: upper-case `A–Z 0–9 space`, 1–24 characters (`null` when nothing is left). */
+export function normalizeFormationText(text: string | undefined): string | null {
+  const t = (text ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').slice(0, 24);
+  return DRONE_TEXT_PATTERN.test(t) && t.trim() ? t : null;
+}
+
+function requireDroneGroup(doc: SpectacleDocument, groupId: string): SpectacleDroneGroup {
+  return doc.droneGroups?.find((g) => g.id === groupId) ?? fail(`Unknown drone group "${groupId}".`);
+}
+
+function withDroneGroup(doc: SpectacleDocument, group: SpectacleDroneGroup): SpectacleDocument {
+  return checked({ ...doc, droneGroups: (doc.droneGroups ?? []).map((g) => (g.id === group.id ? group : g)) });
+}
+
+function sanitizeFormationKey(key: SpectacleFormationKey): SpectacleFormationKey {
+  const shape = FORMATION_SHAPES.has(key.shape) ? key.shape : 'grid';
+  const out: SpectacleFormationKey = {
+    atMs: Math.round(clamp(key.atMs, 0, 3600000)),
+    shape,
+    centerM: vec3(key.centerM),
+    sizeM: round3(clamp(key.sizeM, 1, 500)),
+    yawDeg: wrapDeg(key.yawDeg),
+    transitionMs: Math.round(clamp(key.transitionMs, 500, 60000)),
+    rgb: [0, 1, 2].map((i) => Math.round(clamp(key.rgb?.[i] ?? 1, 0, 1) * 10000) / 10000) as SpectacleRgb,
+  };
+  if (shape === 'text') out.text = normalizeFormationText(key.text) ?? fail('Formation text must be 1–24 characters A–Z, 0–9 or space.');
+  return out;
+}
+
+/**
+ * Sort keys by time (stable), nudging collisions 20 ms later; `index` is where input key `track` ended up. Keys pushed
+ * past the 1 h cap are walked BACKWARD from 3,600,000 ms so times always stay strictly increasing (`L8`).
+ */
+function orderedKeys(keys: SpectacleFormationKey[], track = -1): { keys: SpectacleFormationKey[]; index: number } {
+  const order = keys.map((k, i) => ({ k, i })).sort((a, b) => a.k.atMs - b.k.atMs || a.i - b.i);
+  const sorted = order.map(({ k }) => k);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].atMs <= sorted[i - 1].atMs) sorted[i] = { ...sorted[i], atMs: sorted[i - 1].atMs + 20 };
+  }
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const cap = i === sorted.length - 1 ? 3600000 : sorted[i + 1].atMs - 20;
+    if (sorted[i].atMs > cap) sorted[i] = { ...sorted[i], atMs: Math.max(0, cap) };
+  }
+  return { keys: sorted, index: Math.max(0, order.findIndex(({ i }) => i === track)) };
+}
+
+/** Drone-group inspector patch (count, origin, yaw, scale, clearance, start, label); re-validated as a whole. */
+export function updateDroneGroup(
+  doc: SpectacleDocument, groupId: string,
+  patch: Partial<Pick<SpectacleDroneGroup, 'label' | 'count' | 'originM' | 'yawDeg' | 'scale' | 'minClearanceM' | 'startMs'>>,
+): SpectacleDocument {
+  requireDroneGroup(doc, groupId);
+  return updateSpectacleFixture(doc, { kind: 'droneGroup', id: groupId }, patch);
+}
+
+/** Append a formation key (defaults continue from the last key 10 s later); returns the new key's sorted index. */
+export function addFormationKey(
+  doc: SpectacleDocument, groupId: string, key: Partial<SpectacleFormationKey> = {},
+): { doc: SpectacleDocument; index: number } {
+  const group = requireDroneGroup(doc, groupId);
+  if (group.source !== 'procedural' || !group.formation) fail('Formation keys belong to procedural drone groups.');
+  const keys = group.formation.keys;
+  if (keys.length >= DRONE_FORMATION_KEY_MAX) fail(`Drone formations are limited to ${DRONE_FORMATION_KEY_MAX} keys.`);
+  const last = keys[keys.length - 1];
+  const base: SpectacleFormationKey = last
+    ? { ...structuredClone(last), atMs: last.atMs + 10000 }
+    : { atMs: 0, shape: 'grid', centerM: vec3([group.originM[0], group.originM[1] + 60, group.originM[2]]), sizeM: 40, yawDeg: 0, transitionMs: 2000, rgb: [1, 1, 1] };
+  const next = sanitizeFormationKey({ ...base, ...key, ...(key.shape === 'text' && key.text === undefined ? { text: 'HELLO' } : {}) } as SpectacleFormationKey);
+  if (next.shape !== 'text') delete next.text;
+  const { keys: ordered, index } = orderedKeys([...keys, next], keys.length);
+  return { doc: withDroneGroup(doc, { ...group, formation: { ...group.formation, keys: ordered } }), index };
+}
+
+/** Patch formation key `index` (sorted order); returns the document and the key's new index after re-sorting. */
+export function updateFormationKey(
+  doc: SpectacleDocument, groupId: string, index: number, patch: Partial<SpectacleFormationKey>,
+): { doc: SpectacleDocument; index: number } {
+  const group = requireDroneGroup(doc, groupId);
+  const keys = group.formation?.keys ?? [];
+  const current = keys[index] ?? fail(`Formation key ${index + 1} does not exist.`);
+  const merged = { ...current, ...patch } as SpectacleFormationKey;
+  if (merged.shape === 'text' && merged.text === undefined) merged.text = 'HELLO';
+  const next = sanitizeFormationKey(merged);
+  if (next.shape !== 'text') delete next.text;
+  const list = keys.map((k, i) => (i === index ? next : k));
+  const { keys: ordered, index: at } = orderedKeys(list, index);
+  return { doc: withDroneGroup(doc, { ...group, formation: { ...group.formation!, keys: ordered } }), index: at };
+}
+
+/** Delete formation key `index` (a procedural group always keeps at least one key). */
+export function removeFormationKey(doc: SpectacleDocument, groupId: string, index: number): SpectacleDocument {
+  const group = requireDroneGroup(doc, groupId);
+  const keys = group.formation?.keys ?? [];
+  if (!keys[index]) fail(`Formation key ${index + 1} does not exist.`);
+  if (keys.length <= 1) fail('A procedural drone swarm needs at least one formation key.');
+  return withDroneGroup(doc, { ...group, formation: { ...group.formation!, keys: keys.filter((_, i) => i !== index) } });
+}
+
+/** Spectacle half of a drone import (`importDroneFile(...).spectaclePatch`). */
+export interface DroneImportPatch {
+  droneGroups: readonly SpectacleDroneGroup[];
+  assets: readonly SpectacleTrajectoryAsset[];
+  programs?: readonly SpectacleProgram[];
+}
+
+/** Show-level caps a drone import must fit (total drones, groups, assets) — `null` when it fits. */
+export function droneImportCapProblem(doc: SpectacleDocument | undefined, droneCount: number, groups = 1, assets = 1): string | null {
+  const drones = (doc?.droneGroups ?? []).reduce((n, g) => n + g.count, 0);
+  if (drones + droneCount > SPECTACLE_LIMITS.drones) {
+    return `Import needs ${droneCount} drone(s) but only ${Math.max(0, SPECTACLE_LIMITS.drones - drones)} of ${SPECTACLE_LIMITS.drones} are free.`;
+  }
+  if ((doc?.droneGroups?.length ?? 0) + groups > DRONE_GROUP_MAX) return `Drone groups are limited to ${DRONE_GROUP_MAX}.`;
+  if ((doc?.assets?.length ?? 0) + assets > DRONE_ASSET_MAX) return `Trajectory assets are limited to ${DRONE_ASSET_MAX}.`;
+  return null;
+}
+
+/**
+ * Merge a drone import ATOMICALLY: groups get fresh unique fixture IDs, an asset whose id + SHA-256 already exist is
+ * reused, a colliding id with different bytes gets a fresh id, programs are re-keyed, and the whole document is
+ * re-validated (throws, leaving the input untouched, on any cap or semantic failure). `assetIds` maps import asset
+ * ids to the ids stored in the show (the bundle entries must use the mapped ids).
+ */
+export function applyDroneImport(
+  doc: SpectacleDocument, patch: DroneImportPatch,
+): SpectacleEditResult & { assetIds: Map<string, string>; groupIds: string[] } {
+  const existingAssets = doc.assets ?? [];
+  const assetIds = new Map<string, string>();
+  const newAssets: SpectacleTrajectoryAsset[] = [];
+  const takenAssets = new Set(existingAssets.map((a) => a.id));
+  for (const asset of patch.assets) {
+    const same = existingAssets.find((a) => a.id === asset.id && a.sha256 === asset.sha256)
+      ?? newAssets.find((a) => a.sha256 === asset.sha256);
+    if (same) { assetIds.set(asset.id, same.id); continue; }
+    const id = takenAssets.has(asset.id) ? nextId(takenAssets, asset.id.slice(0, 56)) : (takenAssets.add(asset.id), asset.id);
+    assetIds.set(asset.id, id);
+    newAssets.push({ ...structuredClone(asset), id });
+  }
+  const added = patch.droneGroups.reduce((n, g) => n + g.count, 0);
+  const capProblem = droneImportCapProblem(doc, added, patch.droneGroups.length, newAssets.length);
+  if (capProblem) fail(capProblem);
+  const taken = allFixtureIds(doc);
+  const groupMap = new Map<string, string>();
+  const groups = doc.droneGroups ?? [];
+  const imported: SpectacleDroneGroup[] = patch.droneGroups.map((g, i) => {
+    const id = taken.has(g.id) ? nextId(taken, 'drones') : (taken.add(g.id), g.id);
+    groupMap.set(g.id, id);
+    const copy = sanitizeFixture('droneGroup', { ...structuredClone(g), id, label: (g.label ?? `Imported Swarm ${groups.length + i + 1}`).slice(0, 128) }) as SpectacleDroneGroup;
+    if (copy.assetId !== undefined) copy.assetId = assetIds.get(copy.assetId) ?? fail(`Imported group "${g.id}" references unknown asset "${copy.assetId}".`);
+    return copy;
+  });
+  const programs = [...(doc.programs ?? [])];
+  for (const source of patch.programs ?? []) {
+    if (programs.length >= SPECTACLE_FIXTURE_CAPS.programs) fail(`Spectacle programs are limited to ${SPECTACLE_FIXTURE_CAPS.programs}.`);
+    const id = programs.some((p) => p.id === source.id) ? nextSpectacleProgramId({ ...doc, programs }) : source.id;
+    const droneTracks = (source.droneTracks ?? []).map((t) => ({
+      ...structuredClone(t),
+      droneGroupId: groupMap.get(t.droneGroupId) ?? fail(`Imported track references unknown group "${t.droneGroupId}".`),
+      ...(t.trajectoryAssetId !== undefined ? { trajectoryAssetId: assetIds.get(t.trajectoryAssetId) ?? t.trajectoryAssetId } : {}),
+    }));
+    programs.push(dropEmptyProgramLists({ ...structuredClone(source), id, droneTracks }));
+  }
+  const next = checked({
+    ...doc,
+    droneGroups: [...groups, ...imported],
+    assets: [...existingAssets, ...newAssets],
+    ...(programs.length ? { programs } : {}),
+  });
+  return { doc: next, refs: imported.map((g) => ({ kind: 'droneGroup' as const, id: g.id })), assetIds, groupIds: imported.map((g) => g.id) };
 }
 
 // ---------- Generic fixture CRUD ----------

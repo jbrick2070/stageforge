@@ -3,7 +3,7 @@ import type { AssetBundleReference } from '../../data/bundleAssets';
 import type { OfflinePcmTrack } from '../../capture/offlineAudio';
 import type { CrowdSpillLobe } from '../../engine/crowdLighting';
 import { withExportRole } from '../../engine/exportRole';
-import type { SpectacleDocument, SpectacleFixtureKind, SpectacleFixtureRef, SpectacleVec3 } from '../../types/spectacleTypes';
+import type { SpectacleDocument, SpectacleDroneGroupInfo, SpectacleFixtureKind, SpectacleFixtureRef, SpectacleVec3 } from '../../types/spectacleTypes';
 import { enforceSpectacleBlackout, isSpectacleBlackedOut } from './blackoutGate';
 import { resolveActivePrograms } from './programScheduler';
 import {
@@ -15,6 +15,7 @@ import {
 } from './roomFlashGovernor';
 import type { BoomAudioPrepOptions, BoomMixReport, LiveBoomAudioContext, LiveBoomScheduler, PlannedBoom } from '../audio/boomMix';
 import type { FireworkSystem } from '../fireworks/fireworkSystem';
+import type { DroneSwarmSystem } from '../drones/droneSwarm';
 import type {
   FountainDanceStyle,
   SpectacleAudioPrepHook,
@@ -55,6 +56,8 @@ const AUTO_FIREWORKS = 'fireworks';
 /** F3 Test Launch shells expire after this long on the preview clock (lift ≤ ~10 s + willow ≤ 6 s). */
 const PREVIEW_FIREWORK_TTL_MS = 20_000;
 const PREVIEW_FIREWORK_MAX = 12;
+/** F4 drone swarm (lazy chunk, imported only when the document places drone groups). */
+const AUTO_DRONES = 'drones';
 const FIREWORK_FAMILY_SET = new Set(['peony', 'chrysanthemum', 'willow', 'brocade', 'crossette', 'mine', 'comet', 'ring', 'palm']);
 type BoomModule = typeof import('../audio/boomMix');
 export const SPECTACLE_FAR_CLIP_DEFAULT_M = 220;
@@ -265,13 +268,25 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       this.clearSubsystemRx();
     }
     this.doc = doc;
-    this.assets = assets;
+    // `M3`: the runtime OWNS a retained copy of the bundle reference for as long as it prepares / renders from it, so a
+    // caller releasing its own reference mid-`prepare()` (e.g. App's `installBundleAssets`) can never invalidate the
+    // reads. The previous copy is released when the next queued pass starts (or on dispose), never while in use.
+    const held = assets?.retain() ?? null;
     this.applyFarClip(doc?.environment?.farClipM);
     this.rebuildMarkers();
     const run = async () => {
+      if (this.disposed) {
+        held?.release();
+        return;
+      }
+      if (this.assets !== held) {
+        this.assets?.release();
+        this.assets = held;
+      }
       await this.syncAutoSubsystems(doc);
       if (this.disposed) return;
-      if (doc) for (const subsystem of [...this.subsystems.values()]) await subsystem.prepare?.(doc, assets);
+      const options = { xr: Boolean(this.host.webXrLease) };
+      if (doc) for (const subsystem of [...this.subsystems.values()]) await subsystem.prepare?.(doc, held, options);
       this.prepared++;
     };
     this.pending = this.pending.then(run, run);
@@ -307,6 +322,13 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       if (!this.disposed && !this.subsystems.has(AUTO_FIREWORKS)) this.attachAuto(createFireworkSystem());
     } else if (!wantFireworks && this.autoIds.has(AUTO_FIREWORKS)) {
       this.unregisterSubsystem(AUTO_FIREWORKS);
+    }
+    const wantDrones = Boolean(doc?.droneGroups?.length);
+    if (wantDrones && !this.subsystems.has(AUTO_DRONES)) {
+      const { createDroneSwarmSystem } = await import('../drones/droneSwarm');
+      if (!this.disposed && !this.subsystems.has(AUTO_DRONES)) this.attachAuto(createDroneSwarmSystem());
+    } else if (!wantDrones && this.autoIds.has(AUTO_DRONES)) {
+      this.unregisterSubsystem(AUTO_DRONES);
     }
     await this.syncAcoustics(doc);
   }
@@ -451,7 +473,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     this.root.add(subsystem.group);
     if (this.doc) {
       const doc = this.doc;
-      const run = async () => { await subsystem.prepare?.(doc, this.assets); };
+      const run = async () => { await subsystem.prepare?.(doc, this.assets, { xr: Boolean(this.host.webXrLease) }); };
       this.pending = this.pending.then(run, run);
     }
   }
@@ -585,7 +607,12 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       const duration = programs.find((p) => p.id === preview.program!.programId)?.durationMs ?? 0;
       if (clock - preview.program.startClockMs >= duration + 1000 || clock < preview.program.startClockMs) preview.program = null;
     }
-    frame.preview = preview.program || preview.pulses.length || preview.fireworks?.length ? preview : null;
+    if (preview.drones) {
+      const swarm = this.subsystems.get(AUTO_DRONES) as DroneSwarmSystem | undefined;
+      const duration = swarm?.previewDurationMs(preview.drones.groupId) ?? 0;
+      if (clock - preview.drones.startClockMs >= duration + 1000 || clock < preview.drones.startClockMs) preview.drones = null;
+    }
+    frame.preview = preview.program || preview.pulses.length || preview.fireworks?.length || preview.drones ? preview : null;
     const reader = host.readPreviewDmxSlot;
     frame.readDmx = this.rxPreview && !frame.offline && reader ? (universe: number, slot: number) => reader.call(host, universe, slot) : null;
   }
@@ -595,6 +622,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     this.preview.program = null;
     if (this.preview.pulses.length) this.preview.pulses = [];
     if (this.preview.fireworks?.length) this.preview.fireworks = [];
+    this.preview.drones = null;
     this.frame.preview = null;
   }
 
@@ -644,6 +672,21 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       ...this.preview.pulses.filter((p) => !(p.kind === kind && p.targetId === id)),
       { kind, targetId: id, startClockMs, style },
     ].slice(-16);
+  }
+
+  triggerPreviewDroneSwarm(groupId?: string): boolean {
+    // Refused during blackout / offline export, like Test Launch (the swarm would never be shown).
+    if (this.disposed || this.host.offlineSession || this.blackedOut) return false;
+    const id = typeof groupId === 'string' && groupId ? groupId : null;
+    const groups = this.doc?.droneGroups ?? [];
+    if (!groups.length || (id !== null && !groups.some((g) => g.id === id))) return false;
+    this.preview.drones = { groupId: id, startClockMs: this.host.previewFlashState.clockMs };
+    return true;
+  }
+
+  getDroneGroupInfo(groupId: string): SpectacleDroneGroupInfo | null {
+    if (this.disposed || typeof groupId !== 'string') return null;
+    return (this.subsystems.get(AUTO_DRONES) as DroneSwarmSystem | undefined)?.getDroneGroupInfo(groupId) ?? null;
   }
 
   triggerPreviewFirework(rackId: string, options: SpectacleFireworkPreviewOptions = {}): boolean {
@@ -830,6 +873,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     for (const material of Object.values(this.markerKit.material)) material.dispose();
     this.markerGroup.clear();
     this.doc = null;
+    this.assets?.release();
     this.assets = null;
   }
 }

@@ -36,6 +36,7 @@ const GIZMO_CAPS: GizmoCapabilities = { supported: true, translate: true, rotate
 const C = SPECTACLE_UI;
 const FlameFountainEditor = React.lazy(() => import('./FlameFountainEditor'));
 const FireworksEditor = React.lazy(() => import('./FireworksEditor'));
+const DroneEditor = React.lazy(() => import('./DroneEditor'));
 
 /** `L7`: a failed lazy load / render of the F2 editor stays inside its slot (Retry remounts it). */
 class EditorBoundary extends React.Component<{ className: string; children: React.ReactNode; name?: string; testId?: string }, { failed: boolean }> {
@@ -149,6 +150,23 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
       const next = 'refs' in out ? out.doc : out;
       commit(label, { fx: { ...host.fx, spectacle: next } });
       if ('refs' in out && out.refs.length > 0) setSelected(out.refs[out.refs.length - 1]);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  };
+  /** F4: imported trajectory bundle assets + the spectacle patch in ONE undoable edit (atomic: assets first). */
+  const commitWithAssets = (label: string, mutate: (base: SpectacleDocument) => SpectacleEditResult, assets: readonly import('../../data/bundleAssets').BundleAssetInput[]): boolean => {
+    try {
+      const out = mutate(doc ?? createEmptySpectacle());
+      if (assets.length && !host.addAssets) throw new Error('This view cannot store imported drone trajectories.');
+      host.apply(label, () => {
+        if (assets.length) host.addAssets!(assets);
+        host.setFx({ ...host.fx, spectacle: out.doc });
+      });
+      setError(null);
+      if (out.refs.length > 0) setSelected(out.refs[out.refs.length - 1]);
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -476,7 +494,7 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
           />
           <span className={C.dim}>{Math.round(master * 100)}%</span>
         </label>
-        {SPECTACLE_PANEL_SLOTS.slice(2).map((slot) => (
+        {SPECTACLE_PANEL_SLOTS.slice(3).map((slot) => (
           <span key={slot.id} data-spectacle-slot={slot.id} className={`${C.card} ${C.dim} px-1.5 py-0.5`}>{slot.label}</span>
         ))}
       </div>
@@ -513,6 +531,24 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
             run={run}
             onError={setError}
             onSelectProgram={setProgramId}
+          />
+        </Suspense>
+        </EditorBoundary>
+      </div>
+
+      <div className={C.card} data-spectacle-slot={SPECTACLE_PANEL_SLOTS[2].id}>
+        <div className={C.head}>{SPECTACLE_PANEL_SLOTS[2].label}</div>
+        <EditorBoundary className={C.err} name="Drone swarm" testId="f4-editor-error">
+        <Suspense fallback={<div className={C.dim} data-testid="f4-editor-loading">Loading drone swarm editor…</div>}>
+          <DroneEditor
+            api={api}
+            ui={C}
+            doc={doc}
+            selected={selectedFixture?.ref ?? null}
+            engine={host.engine}
+            run={run}
+            commitWithAssets={commitWithAssets}
+            onError={setError}
           />
         </Suspense>
         </EditorBoundary>
