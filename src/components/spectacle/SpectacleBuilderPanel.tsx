@@ -34,6 +34,7 @@ export const SPECTACLE_PANEL_SLOTS = Object.freeze([
 const GIZMO_CAPS: GizmoCapabilities = { supported: true, translate: true, rotate: true, axes: { x: true, y: true, z: true } };
 
 const C = SPECTACLE_UI;
+import LtcEditor from './LtcEditor';
 const FlameFountainEditor = React.lazy(() => import('./FlameFountainEditor'));
 const FireworksEditor = React.lazy(() => import('./FireworksEditor'));
 const DroneEditor = React.lazy(() => import('./DroneEditor'));
@@ -494,9 +495,6 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
           />
           <span className={C.dim}>{Math.round(master * 100)}%</span>
         </label>
-        {SPECTACLE_PANEL_SLOTS.slice(3).map((slot) => (
-          <span key={slot.id} data-spectacle-slot={slot.id} className={`${C.card} ${C.dim} px-1.5 py-0.5`}>{slot.label}</span>
-        ))}
       </div>
 
       <div className={C.card} data-spectacle-slot={SPECTACLE_PANEL_SLOTS[0].id}>
@@ -552,6 +550,15 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
           />
         </Suspense>
         </EditorBoundary>
+      </div>
+
+      <div className={C.card} data-spectacle-slot={SPECTACLE_PANEL_SLOTS[3].id}>
+        <div className={C.head}>{SPECTACLE_PANEL_SLOTS[3].label}</div>
+        <LtcEditor
+          ui={C}
+          audioLtc={host.fx.audioLtc}
+          onChange={(label, next) => commit(label, { fx: { ...host.fx, audioLtc: next } })}
+        />
       </div>
     </div>
   );

@@ -43,6 +43,7 @@ const files = [
   ...walk(join(ROOT, 'src', 'spectacle')),
   ...walk(join(ROOT, 'src', 'importers')),
   ...walk(join(ROOT, 'src', 'components', 'spectacle')),
+  ...walk(join(ROOT, 'src', 'showControl', 'ltc')),
   join(ROOT, 'src', 'data', 'spectacleSemantics.ts'),
   join(ROOT, 'src', 'data', 'spectacleEdit.ts'),
 ];
@@ -59,6 +60,8 @@ test('Wave F scanned set is non-empty and covers core, importers, semantics and 
     'src/data/spectacleEdit.ts',
     'src/spectacle/core/programScheduler.ts',
     'src/components/spectacle/SpectacleBuilderPanel.tsx',
+    'src/showControl/ltc/ltcDecoder.ts',
+    'src/showControl/ltc/ltcTrackMap.ts',
   ]) assert.ok(rel.includes(required), `${required} is scanned`);
 });
 

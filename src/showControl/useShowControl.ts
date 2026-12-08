@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BumpState, ShowCue } from '../types/show';
+import type { LtcLiveController, LtcLiveUiState } from './ltc/ltcHostClock';
 import { createLiveStore, type LiveStore } from '../state/liveTelemetry';
 import {
   allows,
@@ -50,7 +51,7 @@ export interface TimecodeReadout {
   ms: number;
   fps: SmpteFrameRate;
   lockState: ChaseLockState;
-  source: 'none' | 'mtc' | 'artnetTC' | 'internal';
+  source: 'none' | 'mtc' | 'artnetTC' | 'ltc' | 'internal';
 }
 
 export interface ShowControlLogEntry {
@@ -72,6 +73,7 @@ export interface ShowControlRuntime {
   midiMtcTxEnabled: boolean;
   artnetTcRxEnabled: boolean;
   artnetTcTxEnabled: boolean;
+  ltc: LtcLiveUiState | null;
   desktopStatus: ShowControlStatusBridge | null;
   midiStatus: MidiStatus;
 }
@@ -187,6 +189,13 @@ export interface ShowControlApi {
   setMidiMtcRxEnabled: (enabled: boolean) => void;
   setMidiMscRxEnabled: (enabled: boolean) => void;
   setMidiMtcTxEnabled: (enabled: boolean) => void;
+  /** Wave F5 lazy LTC bridge tuple `[ctrlRef, isEnabled, onTimecode, onState]`. */
+  ltc: readonly [
+    { current: LtcLiveController | null },
+    () => boolean,
+    (event: TimecodeEvent) => void,
+    (state: LtcLiveUiState | null) => void,
+  ];
   sendFeedback: (payload: { cue?: string; timecode?: string; bpm?: number; clock?: ClockMode }) => void;
   syncFromShowTimeline: (meta?: { frameRate?: SmpteFrameRate; timecodeOffsetMs?: number }) => void;
 }
@@ -243,6 +252,7 @@ export function useShowControl(
   const [oscTxActive, setOscTxActive] = useState(false);
   const [artnetTcRxEnabled, setArtnetTcRxState] = useState(false);
   const [artnetTcTxEnabled, setArtnetTcTxState] = useState(false);
+  const [ltcState, setLtcState] = useState<LtcLiveUiState | null>(null);
   const [desktopStatus, setDesktopStatus] = useState<ShowControlStatusBridge | null>(null);
 
   const [oscWsState, setOscWsState] = useState<OscWsState>('disconnected');
@@ -271,6 +281,7 @@ export function useShowControl(
   const oscWsRef = useRef<OscWebSocketClient | null>(null);
   const oscWsConnGenRef = useRef(0);
   const midiRef = useRef<MidiShowControlClient | null>(null);
+  const ltcCtrlRef = useRef<LtcLiveController | null>(null);
   const flagsRef = useRef({ oscRxEnabled, oscTxActive, artnetTcRxEnabled, artnetTcTxEnabled });
   flagsRef.current = { oscRxEnabled, oscTxActive, artnetTcRxEnabled, artnetTcTxEnabled };
 
@@ -303,7 +314,7 @@ export function useShowControl(
         source: event.source,
         locate: event.locate,
         reverse: event.reverse,
-      }, performance.now());
+      }, event.hostMs ?? performance.now());
       syncLockState(step.lockState);
       tcStore.set({
         formatted: formatSmpte(msToSmpte(step.rawTcMs, step.fps)),
@@ -499,6 +510,7 @@ export function useShowControl(
       setOscTxActive(false);
       setArtnetTcRxState(false);
       setArtnetTcTxState(false);
+      setLtcState(null);
       setMidiMtcRxState(false);
       setMidiMscRxState(false);
       setMidiMtcTxState(false);
@@ -540,6 +552,7 @@ export function useShowControl(
     midiRef.current = midiClient;
     return () => {
       oscWsConnGenRef.current++;
+      void ltcCtrlRef.current?.stop();
       wsClient.disconnect();
       midiClient.dispose();
       oscWsRef.current = null;
@@ -814,6 +827,7 @@ export function useShowControl(
       midiMtcTxEnabled: enabled && midiMtcTxEnabled,
       artnetTcRxEnabled: enabled && artnetTcRxEnabled,
       artnetTcTxEnabled: enabled && artnetTcTxEnabled,
+      ltc: enabled ? ltcState : null,
       desktopStatus: enabled ? desktopStatus : null,
       midiStatus,
     },
@@ -829,6 +843,7 @@ export function useShowControl(
     setMidiMtcRxEnabled,
     setMidiMscRxEnabled,
     setMidiMtcTxEnabled,
+    ltc: [ltcCtrlRef, () => enabledRef.current, handleIncomingEvent, setLtcState] as const,
     sendFeedback,
     syncFromShowTimeline,
   };

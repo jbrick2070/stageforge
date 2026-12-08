@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { AudioMetrics } from '../types/show';
+import type { AudioLtcConfig } from '../types/spectacleTypes';
 import type { BeatGrid } from '../audio/tempoEngine';
 import type { DemoTrackMap } from '../data/demoTrack';
 import {
@@ -42,6 +43,7 @@ import {
   type EngineCaptureBindingsLike,
 } from './captureSession';
 import type { RenderSettings } from '../engine/renderSettings';
+import { buildOfflineLtcTrackMap, stripLtcChannelFromPcm } from '../showControl/ltc/ltcTrackMap';
 import * as Mp4Muxer from './vendor/mp4Muxer.mjs';
 import * as WebmMuxer from './vendor/webmMuxer.mjs';
 
@@ -177,6 +179,12 @@ export interface OfflineExportHost {
    * await spectacle readiness, analyze program audio (LTC), then prewarm the room flash governor.
    */
   readonly prepareSpectacleReady?: () => Promise<void> | undefined;
+  /** Wave F5: optional persisted show Audio LTC & chase-timecode settings for deterministic offline LTC mapping. */
+  readonly getOfflineLtc?: () => {
+    readonly config?: AudioLtcConfig;
+    readonly timecodeOffsetMs?: number;
+    readonly freewheelMs?: number;
+  } | undefined;
 }
 
 /**
@@ -604,6 +612,8 @@ export async function runOfflineExport(
   let videoEncoder: VideoEncoder | null = null;
   let audioEncoder: AudioEncoder | null = null;
   let offlineSession: ReturnType<typeof beginOfflineRenderSession> | null = null;
+  let ltcSessionHostRef: OfflineSessionHost | null = null;
+  let ltcTimeMapInstalled = false;
   let viewportResized = false;
 
   // Restoration snapshots populated once stillHost is validated and before viewport resize.
@@ -672,11 +682,22 @@ export async function runOfflineExport(
     notices = [...ledger.notices];
 
     // 3. Probe WebCodecs via `isConfigSupported` (`EL10`, zero UA sniffing).
-    const audioSpec = options.includeAudio === false ? { kind: 'none' as const } : host.getAudioSourceSpec();
+    const rawAudioSpec = host.getAudioSourceSpec();
+    const includeAudio = options.includeAudio !== false;
+    const audioSpec = includeAudio ? rawAudioSpec : { kind: 'none' as const };
+    const ltcCfg = host.getOfflineLtc?.();
+    const audioLtc = ltcCfg?.config;
+    // Decode program-audio LTC whenever configured on a file/PCM source — even for video-only (`includeAudio: false`) exports!
+    const useOfflineProgramLtc = Boolean(
+      audioLtc
+      && audioLtc.source === 'program-audio-channel'
+      && (rawAudioSpec.kind === 'file' || rawAudioSpec.kind === 'pcm'),
+    );
     const wantAudio = audioSpec.kind !== 'none';
-    const probeSampleRate = audioSpec.kind === 'pcm' ? audioSpec.track.sampleRate : OFFLINE_DEFAULT_SAMPLE_RATE;
-    const probeChannels = audioSpec.kind === 'pcm'
-      ? Math.max(1, Math.min(2, audioSpec.track.numberOfChannels))
+    const probeSampleRate = rawAudioSpec.kind === 'pcm' ? rawAudioSpec.track.sampleRate : OFFLINE_DEFAULT_SAMPLE_RATE;
+    const rawPcmChannels = rawAudioSpec.kind === 'pcm' ? rawAudioSpec.track.numberOfChannels : 2;
+    const probeChannels = rawAudioSpec.kind === 'pcm'
+      ? Math.max(1, Math.min(2, useOfflineProgramLtc ? Math.max(1, rawPcmChannels - 1) : rawPcmChannels))
       : 2;
     const codecCap = await probeOfflineExportCodecs({
       width: ledger.width,
@@ -684,7 +705,7 @@ export async function runOfflineExport(
       fpsPreset: options.fpsPreset,
       includeAudio: wantAudio,
       sampleRate: probeSampleRate,
-      strictSampleRate: audioSpec.kind === 'pcm',
+      strictSampleRate: rawAudioSpec.kind === 'pcm',
       numberOfChannels: probeChannels,
     });
     if (!codecCap.available || !codecCap.container || !codecCap.videoCodec || !codecCap.muxerVideoCodec) {
@@ -811,6 +832,7 @@ export async function runOfflineExport(
 
     let pcmTrack: OfflinePcmTrack | null = null;
     let audioAnalyzer: OfflineAudioAnalyzer | null = null;
+    let ltcResolveShowTimeMs: ((mediaMs: number) => number) | null = null;
     let encoderFatalError: Error | null = null;
 
     // Snapshot viewport, renderer, post, camera, and highlight state inside try for guaranteed restoration in `finally`.
@@ -848,30 +870,52 @@ export async function runOfflineExport(
     };
 
     // 5. Prepare deterministic program audio (`E4a` `offlineAudio.ts`, `<= 256 MiB` PCM cap).
-    if (audioSpec.kind !== 'none') {
-      emitProgress('preparing', 0, 0, 'Preparing deterministic audio PCM…');
+    // Note: when program-audio LTC is configured on a file/PCM source, decode it EVEN for video-only (`includeAudio: false`)
+    // exports so the LTC show-time map stays identical whether or not audio is muxed, then discard PCM if audio is excluded.
+    const decodeSource = wantAudio ? audioSpec : (useOfflineProgramLtc ? rawAudioSpec : { kind: 'none' as const });
+    if (decodeSource.kind !== 'none') {
+      emitProgress('preparing', 0, 0, wantAudio ? 'Preparing deterministic audio PCM…' : 'Decoding offline Audio LTC track…');
       throwIfAborted(signal);
       const targetSampleRate = codecCap.audioSampleRate || OFFLINE_DEFAULT_SAMPLE_RATE;
-      if (audioSpec.kind === 'pcm') {
-        pcmTrack = audioSpec.track;
-      } else if (audioSpec.kind === 'demo') {
+      if (decodeSource.kind === 'pcm') {
+        pcmTrack = decodeSource.track;
+      } else if (decodeSource.kind === 'demo') {
         pcmTrack = await renderDemoScoreOffline({
           durationMs,
-          bpm: audioSpec.bpm,
-          startStep: audioSpec.startStep ?? 0,
-          volume: audioSpec.volume ?? 0.72,
+          bpm: decodeSource.bpm,
+          startStep: decodeSource.startStep ?? 0,
+          volume: decodeSource.volume ?? 0.72,
           sampleRate: targetSampleRate,
           maxBytes: OFFLINE_PCM_MAX_BYTES,
         });
-      } else if (audioSpec.kind === 'file') {
-        pcmTrack = await decodeAudioBytesToPcm(audioSpec.source, {
+      } else if (decodeSource.kind === 'file') {
+        pcmTrack = await decodeAudioBytesToPcm(decodeSource.source, {
           sampleRate: targetSampleRate,
           maxBytes: OFFLINE_PCM_MAX_BYTES,
-          expectedDurationSec: audioSpec.expectedDurationSec,
+          expectedDurationSec: decodeSource.expectedDurationSec,
           expectedChannels: 2,
         });
       }
-      if (pcmTrack) {
+      // Wave F5: decode program-audio LTC ONCE before frame 0 and strip the LTC channel BEFORE FFT, booms, or muxing.
+      if (pcmTrack && useOfflineProgramLtc && audioLtc) {
+        emitProgress('preparing', 0, 0, 'Decoding offline Audio LTC track…');
+        throwIfAborted(signal);
+        const trackOffsetMs = decodeSource.kind === 'file' || decodeSource.kind === 'pcm' ? (decodeSource.audioOffsetMs ?? 0) : 0;
+        const ltcMap = buildOfflineLtcTrackMap(pcmTrack, audioLtc, {
+          timecodeOffsetMs: ltcCfg?.timecodeOffsetMs,
+          freewheelMs: ltcCfg?.freewheelMs,
+          audioOffsetMs: trackOffsetMs,
+        });
+        if (ltcMap.locked) {
+          ltcResolveShowTimeMs = ltcMap.resolveShowTimeMs;
+        } else {
+          notices.push(`Audio LTC configured on channel ${audioLtc.channel}, but no SMPTE LTC lock was found; exported using media clock.`);
+        }
+        pcmTrack = wantAudio ? stripLtcChannelFromPcm(pcmTrack, audioLtc.channel) : null;
+      } else if (!wantAudio) {
+        pcmTrack = null;
+      }
+      if (pcmTrack && wantAudio) {
         audioAnalyzer = new OfflineAudioAnalyzer(pcmTrack);
       }
     }
@@ -879,9 +923,39 @@ export async function runOfflineExport(
     throwIfAborted(signal);
 
     // 6. Initialize vendored MIT muxer + WebCodecs VideoEncoder (& optional AudioEncoder).
-    const useMuxedAudio = Boolean(pcmTrack && (codecCap.audioMode === 'aac' || codecCap.audioMode === 'opus'));
     const audioChannels = pcmTrack ? Math.max(1, Math.min(2, pcmTrack.numberOfChannels)) : 2;
     const audioSampleRate = pcmTrack ? pcmTrack.sampleRate : codecCap.audioSampleRate;
+    let activeAudioMode = codecCap.audioMode;
+    let activeAudioCodec = codecCap.audioCodec;
+    let activeAudioBitrate = codecCap.audioBitrate;
+    if (pcmTrack && (audioChannels !== probeChannels || audioSampleRate !== codecCap.audioSampleRate) && (activeAudioMode === 'aac' || activeAudioMode === 'opus')) {
+      const reprobed = await probeOfflineExportCodecs({
+        width: ledger.width,
+        height: ledger.height,
+        fpsPreset: options.fpsPreset,
+        includeAudio: true,
+        sampleRate: audioSampleRate,
+        strictSampleRate: true,
+        numberOfChannels: audioChannels,
+      });
+      if (reprobed.available && reprobed.container === codecCap.container) {
+        activeAudioMode = reprobed.audioMode;
+        activeAudioCodec = reprobed.audioCodec;
+        activeAudioBitrate = reprobed.audioBitrate;
+        audioModeForCancel = activeAudioMode;
+        if (reprobed.audioNotice) notices.push(reprobed.audioNotice);
+      } else {
+        // Never retain an audio codec rejected for the stripped PCM channel count / sample rate;
+        // keep the already-opened video container and fall back cleanly to a synchronized WAV sidecar.
+        activeAudioMode = 'wav-sidecar';
+        activeAudioCodec = null;
+        audioModeForCancel = activeAudioMode;
+        notices.push(
+          `Muxed ${codecCap.audioMode.toUpperCase()} (${audioChannels} ch @ ${audioSampleRate} Hz) is unavailable after stripping the LTC channel; saving synchronized WAV sidecar.`,
+        );
+      }
+    }
+    const useMuxedAudio = Boolean(pcmTrack && (activeAudioMode === 'aac' || activeAudioMode === 'opus'));
 
     let addVideoChunk: (chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata) => void;
     let addAudioChunk: (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => void;
@@ -961,7 +1035,7 @@ export async function runOfflineExport(
     };
     videoEncoder.configure(videoConfig);
 
-    if (useMuxedAudio && codecCap.audioCodec) {
+    if (useMuxedAudio && activeAudioCodec) {
       audioEncoder = new AudioEncoder({
         output: (chunk, meta) => {
           try {
@@ -975,10 +1049,10 @@ export async function runOfflineExport(
         },
       });
       audioEncoder.configure({
-        codec: codecCap.audioCodec,
+        codec: activeAudioCodec,
         sampleRate: audioSampleRate,
         numberOfChannels: audioChannels,
-        bitrate: codecCap.audioBitrate,
+        bitrate: activeAudioBitrate,
       });
     }
 
@@ -1016,7 +1090,12 @@ export async function runOfflineExport(
     await host.prepareSpectacleReady?.();
     // Start isolated deterministic session (stops live rAF, resets clocks/governors/pods/fixtures/particles/spectacle).
     offlineSession = beginOfflineRenderSession(sessionHost);
+    ltcSessionHostRef = sessionHost;
     const spectacle = () => sessionHost.spectacle;
+    if (ltcResolveShowTimeMs) {
+      spectacle()?.setTimeMapHook?.(ltcResolveShowTimeMs);
+      ltcTimeMapInstalled = true;
+    }
     if (pcmTrack) {
       // F3 `H1`: the acoustic boom mix maps show time back to track time (media time + the analyzer's audio offset).
       const trackOffsetMs = audioSpec.kind === 'file' || audioSpec.kind === 'pcm' ? (audioSpec.audioOffsetMs ?? 0) : 0;
@@ -1024,7 +1103,7 @@ export async function runOfflineExport(
     }
     // Prewarm ends exactly at the export range start (first exported frame's media time, mapped to show time).
     const rangeStartMs = clock.nowMs;
-    const showTimeMs = (ms: number) => spectacle()?.resolveShowTimeMs?.(ms) ?? ms;
+    const showTimeMs = (ms: number) => (ltcResolveShowTimeMs ? ltcResolveShowTimeMs(ms) : (spectacle()?.resolveShowTimeMs?.(ms) ?? ms));
     spectacle()?.prewarmGovernor?.(showTimeMs(rangeStartMs), fpsSpec.num / fpsSpec.den);
 
     const cameraTrack = options.useShowCameraTrack ? host.getCameraTrack?.() ?? null : null;
@@ -1121,9 +1200,9 @@ export async function runOfflineExport(
         host.markLedVideoTextureDirty?.();
       }
 
-      // Apply v23 Show Camera Track pose if enabled and authored.
+      // Apply v23 Show Camera Track pose if enabled and authored (synced to LTC show time when active).
       if (useCameraTrack && cameraTrack && camBindings) {
-        const pose = resolveCameraPose(tick.nowMs, cameraTrack, cameraOutScratch, fallbackPose);
+        const pose = resolveCameraPose(showTimeMs(tick.nowMs), cameraTrack, cameraOutScratch, fallbackPose);
         if (pose.hasPose) {
           applyEngineCameraShotPose(camBindings, {
             position: pose.position,
@@ -1223,7 +1302,7 @@ export async function runOfflineExport(
     // Optional WAV sidecar when WebCodecs audio encoder was unavailable (`EL10`, `M4`).
     let wavSidecarBlob: Blob | undefined;
     let wavSidecarDisplayName: string | undefined;
-    if (codecCap.audioMode === 'wav-sidecar' && pcmTrack) {
+    if (activeAudioMode === 'wav-sidecar' && pcmTrack) {
       const wavBytes = encodePcmTrackToWavBytes(pcmTrack, durationMs);
       const suggestedWavName = activeSink.displayName.replace(/\.(mp4|webm)$/i, '') + '.wav';
       if (desktopBridge) {
@@ -1266,7 +1345,7 @@ export async function runOfflineExport(
       frameCount: totalFrames,
       durationMs,
       videoCodec: codecCap.videoCodec,
-      audioMode: codecCap.audioMode,
+      audioMode: activeAudioMode,
       totalBytes: finalSink.totalBytes,
       displayName: activeSink.displayName,
       destination: activeSink.kind,
@@ -1310,6 +1389,9 @@ export async function runOfflineExport(
     }
     if (sink && !finalizedOk) {
       await sink.abort().catch(() => {});
+    }
+    if (ltcTimeMapInstalled) {
+      try { ltcSessionHostRef?.spectacle?.setTimeMapHook?.(null); } catch { /* ignore */ }
     }
     if (offlineSession?.active) {
       try { offlineSession.end(); } catch { /* ignore */ }

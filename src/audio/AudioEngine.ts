@@ -142,6 +142,7 @@ export class AudioEngine {
 
   private activeFile: FileSource | null = null;
   private pendingFile: FileSource | null = null;
+  private fileRoute: ((ctx: AudioContext, node: MediaElementAudioSourceNode, master: GainNode, file: File, durationSec?: number) => void) | null = null;
   private shareOnNextClick = false;
   private requestedLoopbackPermission = false;
   private loopbackPermissionProbe: MediaStream | null = null;
@@ -517,6 +518,8 @@ export class AudioEngine {
     element.preload = 'auto';
     element.src = nextUrl;
     URL.revokeObjectURL(oldUrl);
+    const r = (d: number) => this.ctx && this.masterGain && this.fileRoute?.(this.ctx, active.node, this.masterGain, file, d);
+    r(NaN);
 
     element.addEventListener('ended', () => {
       if (this.activeFile === active) {
@@ -537,10 +540,12 @@ export class AudioEngine {
         throw playErr;
       }
     }
+    if (!(element.duration > 0)) await fileMetadata(active).catch(() => {});
     if (signal?.aborted || generation !== this.sourceGeneration || (beforeCommit && !beforeCommit())) {
       element.pause();
       throw new DOMException('Source changed', 'AbortError');
     }
+    r(element.duration);
     this.activeSourceGeneration = generation;
     this.source = 'file';
     this.trackName = demoTrack.title;
@@ -662,7 +667,8 @@ export class AudioEngine {
       }
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
       if (options?.beforeCommit && !options.beforeCommit()) throw new DOMException('Source changed', 'AbortError');
-      node.connect(this.masterGain!);
+      if (this.fileRoute) this.fileRoute(ctx, node, this.masterGain!, file, element.duration);
+      else node.connect(this.masterGain!);
       if (!stillPending()) throw new DOMException('Source changed', 'AbortError');
     } catch (error) {
       const current = stillPending();
@@ -1154,11 +1160,23 @@ export class AudioEngine {
     readonly volume: number;
     readonly sampleRate: number;
     readonly file: File | null;
+    readonly ltcGraph: {
+      readonly ctx: AudioContext;
+      readonly node: AudioNode;
+      readonly masterGain: AudioNode;
+      readonly file: File;
+      readonly durationSec?: number;
+      readonly setRoute: (fn: ((ctx: AudioContext, node: MediaElementAudioSourceNode, master: GainNode, file: File, durationSec?: number) => void) | null) => void;
+    } | null;
     readonly durationSec: number | undefined;
     readonly beatGrid: BeatGrid | null;
     readonly demoTrackMap: DemoTrackMap | null;
   } {
-    const dur = this.activeFile?.element.duration;
+    const f = this.source === 'file' ? this.activeFile : null;
+    const c = this.ctx;
+    const m = this.masterGain;
+    const raw = f?.element.duration;
+    const d = raw && raw > 0 && Number.isFinite(raw) ? raw : undefined;
     return {
       source: this.source,
       liveInput: this.source === 'mic' ? this.liveInput : null,
@@ -1166,10 +1184,13 @@ export class AudioEngine {
       bpm: this.bpm,
       volume: this.volume,
       sampleRate: this.getSampleRate(),
-      file: this.source === 'file' ? (this.activeFile?.file ?? null) : null,
-      durationSec: typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? dur : undefined,
-      beatGrid: this.source === 'file' ? this.beatGrid : null,
-      demoTrackMap: this.source === 'file' ? (this.activeFile?.demoTrack ?? null) : null,
+      file: f?.file ?? null,
+      ltcGraph: f && c && m
+        ? { ctx: c, node: f.node, masterGain: m, file: f.file, durationSec: raw, setRoute: (fn) => { this.fileRoute = fn; } }
+        : null,
+      durationSec: d,
+      beatGrid: f ? this.beatGrid : null,
+      demoTrackMap: f?.demoTrack ?? null,
     };
   }
 
@@ -1177,6 +1198,7 @@ export class AudioEngine {
     this.liveBpmEnabled = false;
     this.detachLiveBpm();
     this.stopAll();
+    this.fileRoute = null;
     this.masterGain?.disconnect();
     this.masterGain = null;
     this.analyser?.disconnect();

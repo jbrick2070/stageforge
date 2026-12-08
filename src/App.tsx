@@ -2553,6 +2553,7 @@ export const App: React.FC = () => {
       }
     });
   };
+  const isLtcAudioMaster = () => Boolean(showControlRef.current.runtime.ltc?.audioMaster);
   const timeline = useShowTimeline(
     () => ({ look: showState, cueId: activeCueId, cueModified: !!activeCueId && cueModified,
       camera: activeCamera, volume, bump: liveBump, music: readMusic(), screen: readScreen() }),
@@ -2581,7 +2582,7 @@ export const App: React.FC = () => {
       else if (event.cueFade) installCuePreview(event.cueFade, lateMs, true);
       else if (event.look) clearCuePreview();
       if (event.screen) engine?.restoreScreenTransport(event.screen.playing, replayScreenOffset());
-      if (event.music) {
+      if (event.music && !isLtcAudioMaster()) {
         expectedMusic.current = event.music;
         replayMusicClock.current = performance.now() - lateMs;
         restoreReplayMusic(event.music, lateMs);
@@ -2638,7 +2639,7 @@ export const App: React.FC = () => {
     },
     () => nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0,
     (expectedOffsetSeconds, trackName) => {
-      if (replaying.current) {
+      if (replaying.current && !isLtcAudioMaster()) {
         audioEngineRef.current?.syncTimelineFile(expectedOffsetSeconds, trackName);
       }
     },
@@ -3099,6 +3100,7 @@ export const App: React.FC = () => {
     setWallClock: (posMs, running, endMs) => wallClock.set(posMs, running, endMs),
     getWallClockPos: () => wallClock.position(),
     clearReplayBumps,
+    isAudioClockMaster: isLtcAudioMaster,
   });
 
   const stopDeskPlayback = () => {
@@ -5317,6 +5319,9 @@ export const App: React.FC = () => {
         if (webXrPhaseRef.current !== 'disabled') {
           return 'Exit VR before starting offline video export.';
         }
+        if (showControlRef.current.runtime.ltc?.busy) {
+          return 'Stop live Audio LTC before export.';
+        }
         const info = audioEngineRef.current?.getOfflineAudioInfo();
         if (info?.source === 'mic') {
           return 'Offline video export cannot run while live microphone or system audio input is active. Switch to a loaded audio file or built-in synth first.';
@@ -5388,6 +5393,7 @@ export const App: React.FC = () => {
       },
       // Wave F (FL11/FL15): runtime ready with the latest doc, LTC audio prep, governor prewarm, show-time map.
       prepareSpectacleReady: syncSpectacle,
+      getOfflineLtc: () => ({ config: fxRef.current.audioLtc, ...showControlRef.current.settings }),
       ...overrides,
     };
   }
@@ -10240,6 +10246,8 @@ export const App: React.FC = () => {
             open={showControlOpen}
             control={showControl}
             aiBridge={aiBridge}
+            audioLtc={fxRef.current.audioLtc}
+            audioGraph={() => audioEngineRef.current?.getOfflineAudioInfo().ltcGraph ?? null}
             focusRequest={showControlFocusRequest}
             onClose={() => setShowControlOpen(false)}
           />

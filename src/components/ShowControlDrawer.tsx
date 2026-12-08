@@ -4,24 +4,28 @@ import { useLive } from '../state/liveTelemetry';
 import type { ClockMode } from '../showControl/clockOwner';
 import { formatSmpte, msToSmpte, parseSmpteString, SMPTE_RATES, type SmpteFrameRate } from '../showControl/timecode';
 import type { ShowControlApi } from '../showControl/useShowControl';
+import { createLtcLiveController, type ProgramAudioGraphRef } from '../showControl/ltc/ltcHostClock';
 import type { AiBridgeApi } from '../aiBridge/useAiBridge';
+import type { AudioLtcConfig } from '../types/spectacleTypes';
 import { AiBridgeSection } from './AiBridgeSection';
 
 interface ShowControlDrawerProps {
   open: boolean;
   control: ShowControlApi;
   aiBridge?: AiBridgeApi;
+  audioLtc?: AudioLtcConfig;
+  audioGraph?: () => ProgramAudioGraphRef | null;
   focusRequest?: number;
   onClose: () => void;
 }
 
 const CLOCK_MODES: Array<{ id: ClockMode; label: string; desc: string }> = [
   { id: 'master', label: 'Master', desc: 'StageForge owns cues, follows, Auto-LD & takes (optional TC/OSC out).' },
-  { id: 'chase', label: 'Chase TC', desc: 'External MTC or Art-Net TC drives the take. Follows & Auto-LD suppressed.' },
+  { id: 'chase', label: 'Chase TC', desc: 'External MTC, Art-Net TC, or Audio LTC drives the take. Follows & Auto-LD suppressed.' },
   { id: 'caller', label: 'Cue Caller', desc: 'External OSC or MIDI MSC calls cues. Follows & Auto-LD suppressed.' },
 ];
 
-export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, control, aiBridge, focusRequest, onClose }) => {
+export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, control, aiBridge, audioLtc, audioGraph, focusRequest, onClose }) => {
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (open && focusRequest) closeBtnRef.current?.focus();
@@ -39,6 +43,11 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
   const [midiDeviceIdDraft, setMidiDeviceIdDraft] = useState(() => String(control.settings.midiDeviceId));
   const [dropoutDraft, setDropoutDraft] = useState(() => String(control.settings.dropoutMs));
   const [freewheelDraft, setFreewheelDraft] = useState(() => String(control.settings.freewheelMs));
+  const activeLtcCfg = control.runtime.ltc?.busy ? control.runtime.ltc.config : null;
+  const [ltcSourceDraft, setLtcSourceDraft] = useState<AudioLtcConfig['source']>(() => activeLtcCfg?.source ?? audioLtc?.source ?? 'external-input');
+  const [ltcChannelDraft, setLtcChannelDraft] = useState(() => String(activeLtcCfg?.channel ?? audioLtc?.channel ?? 0));
+  const [ltcRateDraft, setLtcRateDraft] = useState<SmpteFrameRate>(() => activeLtcCfg?.frameRate ?? audioLtc?.frameRate ?? control.settings.frameRate);
+  const [ltcLatencyDraft, setLtcLatencyDraft] = useState(() => String(activeLtcCfg?.latencyCompensationMs ?? audioLtc?.latencyCompensationMs ?? 0));
 
   useEffect(() => {
     if (!open) return;
@@ -63,6 +72,17 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
     control.settings.dropoutMs,
     control.settings.freewheelMs,
   ]);
+
+  // Keep Audio LTC draft inputs synced to the ACTIVE live receiver config when armed/starting,
+  // and synced to persisted `audioLtc` (or clean defaults when cleared) while disarmed.
+  useEffect(() => {
+    if (!open) return;
+    const cfg = control.runtime.ltc?.busy ? control.runtime.ltc.config : audioLtc;
+    setLtcSourceDraft(cfg?.source ?? 'external-input');
+    setLtcChannelDraft(String(cfg?.channel ?? 0));
+    setLtcRateDraft(cfg?.frameRate ?? control.settings.frameRate);
+    setLtcLatencyDraft(String(cfg?.latencyCompensationMs ?? 0));
+  }, [open, control.runtime.ltc?.busy, control.runtime.ltc?.config, audioLtc, control.settings.frameRate]);
 
   if (!open) return null;
 
@@ -123,6 +143,29 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
     setOffsetDraft(formatSmpte(msToSmpte(parsed, fps)));
   };
 
+  const [ltcCtrlRef, ltcIsEnabled, ltcOnTimecode, ltcOnState] = control.ltc;
+  const ltcRx = runtime.ltc;
+  const commitLtcRx = async (nextEnabled: boolean, override?: Partial<AudioLtcConfig>) => {
+    let ctrl = ltcCtrlRef.current;
+    if (!ctrl) {
+      if (!nextEnabled) return;
+      ctrl = createLtcLiveController({
+        isShowControlEnabled: ltcIsEnabled,
+        getDefaultFrameRate: () => control.settings.frameRate,
+        onTimecode: ltcOnTimecode,
+        onState: ltcOnState,
+      });
+      ltcCtrlRef.current = ctrl;
+    }
+    const channel = Math.max(0, Math.min(31, Math.floor(Number(ltcChannelDraft) || 0)));
+    const latency = Math.max(-1000, Math.min(1000, Number(ltcLatencyDraft) || 0));
+    await ctrl.setEnabled(
+      nextEnabled,
+      { source: ltcSourceDraft, channel, frameRate: ltcRateDraft, latencyCompensationMs: latency, ...override },
+      { programAudioGraph: audioGraph?.() ?? null },
+    );
+  };
+
   return (
     <aside
       aria-label="Show control"
@@ -136,7 +179,7 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
             SHOW CONTROL &amp; SYNC
           </h2>
           <p className="font-mono-tech text-[9px] text-zinc-400">
-            OSC · WEB MIDI (MTC / MSC) · ART-NET TIMECODE
+            OSC · WEB MIDI (MTC / MSC) · ART-NET TC · AUDIO LTC
           </p>
         </div>
         <button
@@ -530,6 +573,128 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
             )}
           </section>
         )}
+
+        {/* Audio LTC (Receive Only, Session Only) */}
+        <section aria-label="Audio LTC receive" data-testid="sc-ltc-section" className="rounded-lg border border-white/10 bg-black/45 p-2.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">Audio LTC (RX Only)</span>
+            <span className="text-[9px] text-zinc-400" data-testid="sc-ltc-status">
+              {ltcRx?.phase === 'starting'
+                ? 'Starting…'
+                : ltcRx?.phase === 'stopping'
+                  ? 'Stopping…'
+                  : ltcRx?.enabled
+                    ? (ltcRx.signalDb !== null ? `Armed (${ltcRx.signalDb} dBFS)` : 'Armed (listening)')
+                    : 'Off (session only)'}
+            </span>
+          </div>
+          <label className="flex items-center gap-1.5 text-zinc-200 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="sc-ltc-rx-toggle"
+              checked={Boolean(ltcRx?.enabled || ltcRx?.phase === 'starting')}
+              onChange={(e) => { void commitLtcRx(e.target.checked); }}
+            />
+            Arm Audio LTC RX (never monitored to speakers)
+          </label>
+          {ltcRx?.busy && ltcRx.config && audioLtc && (
+            audioLtc.source !== ltcRx.config.source
+            || audioLtc.channel !== ltcRx.config.channel
+            || audioLtc.frameRate !== ltcRx.config.frameRate
+            || (audioLtc.latencyCompensationMs ?? 0) !== (ltcRx.config.latencyCompensationMs ?? 0)
+          ) && (
+            <div className="flex items-center justify-between gap-2 text-[9px] text-amber-300">
+              <span>Session override active (show default: ch {audioLtc.channel} · {audioLtc.frameRate}fps)</span>
+              <button
+                type="button"
+                className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 text-zinc-100 cursor-pointer"
+                onClick={() => { void commitLtcRx(true, audioLtc); }}
+              >
+                Apply show
+              </button>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[9px] text-zinc-400">LTC source</span>
+              <select
+                aria-label="Audio LTC source"
+                data-testid="sc-ltc-source"
+                disabled={ltcRx?.phase === 'starting' || ltcRx?.phase === 'stopping'}
+                value={ltcSourceDraft}
+                onChange={(e) => {
+                  const nextSrc = e.target.value as AudioLtcConfig['source'];
+                  setLtcSourceDraft(nextSrc);
+                  if (ltcRx?.enabled) void commitLtcRx(true, { source: nextSrc });
+                }}
+                className="bg-black/70 border border-white/15 rounded px-1.5 py-0.5 text-white"
+              >
+                <option value="external-input">External audio input</option>
+                <option value="program-audio-channel">Program audio channel</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[9px] text-zinc-400">LTC frame rate</span>
+              <select
+                aria-label="Audio LTC frame rate"
+                data-testid="sc-ltc-rate"
+                value={ltcRateDraft}
+                onChange={(e) => {
+                  const nextRate = Number(e.target.value) as SmpteFrameRate;
+                  setLtcRateDraft(nextRate);
+                  ltcCtrlRef.current?.configure({ frameRate: nextRate });
+                }}
+                className="bg-black/70 border border-white/15 rounded px-1.5 py-0.5 text-white"
+              >
+                {SMPTE_RATES.map((r) => (
+                  <option key={r} value={r}>{r === 29.97 ? '29.97 DF' : `${r} fps`}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[9px] text-zinc-400">Channel (0–31)</span>
+              <input
+                type="number"
+                min={0}
+                max={31}
+                aria-label="Audio LTC channel"
+                data-testid="sc-ltc-channel"
+                value={ltcChannelDraft}
+                onChange={(e) => setLtcChannelDraft(e.target.value)}
+                onBlur={() => {
+                  const ch = Math.max(0, Math.min(31, Math.floor(Number(ltcChannelDraft) || 0)));
+                  setLtcChannelDraft(String(ch));
+                  ltcCtrlRef.current?.configure({ channel: ch });
+                }}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="bg-black/70 border border-white/15 rounded px-1.5 py-0.5 text-white"
+              />
+            </label>
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[9px] text-zinc-400">Latency comp (ms)</span>
+              <input
+                type="number"
+                min={-1000}
+                max={1000}
+                aria-label="Audio LTC latency compensation"
+                data-testid="sc-ltc-latency"
+                value={ltcLatencyDraft}
+                onChange={(e) => setLtcLatencyDraft(e.target.value)}
+                onBlur={() => {
+                  const lat = Math.max(-1000, Math.min(1000, Math.round(Number(ltcLatencyDraft) || 0)));
+                  setLtcLatencyDraft(String(lat));
+                  ltcCtrlRef.current?.configure({ latencyCompensationMs: lat });
+                }}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="bg-black/70 border border-white/15 rounded px-1.5 py-0.5 text-white"
+              />
+            </label>
+          </div>
+          <p className="text-[9px] text-zinc-500 leading-snug">
+            Receive-only SMPTE 12M LTC (never persisted or auto-armed). Switch Clock Owner to Chase TC to lock.
+          </p>
+          {ltcRx?.error && <p role="alert" className="text-[9px] text-rose-300">{ltcRx.error}</p>}
+        </section>
 
         {/* AI Bridge (Local MCP) */}
         {aiBridge && <AiBridgeSection bridge={aiBridge} />}
