@@ -63,3 +63,46 @@ Loading with `?probe` exposes measurement hooks and `?probe`-only test harness c
 - `?probe`-only test controls (`setRenderSettings` in-memory without writing `localStorage`, `setFullRateStrobePreview`, `setCameraPose`, `resetParticles`, `stepAndReadLuminance`, `patchShowState`, `setProbeBump`, `loadIldaClip`) drive automated regression benchmarks without altering persisted device preferences.
 
 Keep SwiftShader correctness runs, 4× CPU-throttled desktop runs, laptop hardware runs, and real phone measurements separate; CPU throttling in headless Chrome does not emulate a phone GPU.
+
+## Wave E Cinematic Depth Pipeline & 3-Machine GPU Performance Matrix (`v1.5.0`)
+
+The device-local **Cinematic** display preset (`src/engine/cinematicPipeline.ts`, `src/engine/contactAoPass.ts`, `src/engine/heroShadows.ts`, `src/engine/depthAwareFx.ts`, `src/engine/fxLayerSplit.ts`) is strictly lazy-loaded (`0 B` in `xr-show.html` and `index.html` static startup closures) and bounded by a unified **256 MiB render-target memory ledger (`EL8`)**:
+- **Depth-Aware FX (`depthFx`):** Splits volumetric beams and smoke/CO2 puffs onto Layer 30 and reads the opaque half-res linear depth target (`R16F`) to soften beam/stage and puff/scenery intersections with zero silhouette haloing.
+- **Depth-Only ½-Res Contact AO (`contactAo`):** Screen-space horizon/contact occlusion with Interleaved Gradient Noise (IGN) dither and separable bilateral blur composited strictly **before** additive FX (`0.00` luminance lift on blackout/dark frames).
+- **Hero Shadows (`heroShadows`):** `THREE.PCFShadowMap` (`2048×2048`) on the two hero side-fill spotlights (`sideFills[0..1]`), with post-batch caster tagging, analytic contact-shadow dimming, dark-frame/blackout shadow-update skipping, and synchronous pre-entry downgrade + `compileAsync` when entering WebXR from Studio (`<= 165` calls / `<= 420k` tris per eye on frame 0).
+- **Deterministic VRAM Cap (`<= 256 MiB`):** Automatically steps down in locked order (`Contact AO → Depth-Aware FX → MSAA → FXAA → Bloom half → Bloom off → Hero Shadows`) with explicit diagnostics notices.
+
+### Real Hardware GPU Matrix (`docs/receipts/wave-e-gpu-matrix.json`, Arena World Tour Rig / Arena Rock)
+
+Measured at **exact WebGL `drawingBufferSize`** (`1920×1080`, `2560×1440`, `3840×2160`, verified post-resize) after a 90-frame 1080p Cinematic GPU clock warmup, using **ABBA paired ordering** (`Balanced → Cinematic → Cinematic → Balanced`) at each resolution with fixed camera (`[0, 7.5, 22] → [0, 3.8, 0]`) and fixed particle seed (`42`):
+- **Whole-frame `Frame p50` / `GPU p50` / `CPU p50`:** Median across the two ABBA runs (`measureFrames`, 25 warmup + 45 sampled frames per run, single `EXT_disjoint_timer_query_webgl2` bracket around the full frame).
+- **Per-pass GPU breakdown (`n = 6` spaced query windows):** Median of `6` steady-state per-pass `EXT_disjoint_timer_query_webgl2` snapshots (`3` per ABBA half, spaced `34` animation frames apart `> PASS_TIMER_GPU_SAMPLE_STRIDE = 30`) collected after `measureFrames` releases the timer lock. Because bracketing individual passes inserts query barriers that serialize overlapping GPU work, the sum of individual pass medians is an upper-bound breakdown alongside whole-frame `GPU p50`.
+- **Headless Chromium `Frame p50` pacing note:** Even with `--disable-gpu-vsync`, headless Chromium's `requestAnimationFrame` (`BeginMainFrame`) remains paced by the host compositor/platform timer (`~16.5 ms` on the RTX 5080 and Apple M6 hosts; `~9.8 ms` on the RTX 4060 host; rising to `~20.9 ms` at 4K on the RTX 5080 host, ~4.4 ms above its 1080p/1440p cadence even though GPU work is `3.20–4.33 ms`). Compare `GPU p50` rather than `Frame p50` across Windows GPUs.
+- **macOS Metal ANGLE GPU timer caveat:** On Apple Silicon Metal ANGLE, `EXT_disjoint_timer_query_webgl2` reports `GPU p50` exceeding `Frame p50` on 1080p, 1440p, and 4K Balanced (e.g., `18.39–19.05 ms` GPU p50 while 1080p/1440p frames stay paced at `15.55–16.25 ms`, and `27.57 ms` vs `19.10 ms` at 4K Balanced; 4K Cinematic drops to `11.62 ms` GPU p50 / `16.45 ms` Frame p50 after EL8 downgrades). Treat `Frame p50` and `CPU p50` as primary pacing metrics on macOS Metal rather than comparing Metal ANGLE timer queries directly against Windows D3D11 ms.
+- **Why 1440p/4K Cinematic GPU times can drop below Balanced:** Under the locked `256 MiB` `EL8` ledger, exact `2560×1440` Cinematic steps down Contact AO, Depth-Aware FX, and MSAA→FXAA (keeping Hero Shadows + Bloom at `188.2 MiB`), and exact `3840×2160` Cinematic steps down Contact AO, Depth-Aware FX, MSAA→FXAA, Bloom, and Hero Shadows (`221.5 MiB`), whereas Balanced keeps MSAA + Bloom enabled (non-Cinematic RT ledger shown as `—`).
+
+| Hardware / Backend | Exact Canvas | Mode | Frame p50 (ms) | GPU p50 (ms) | CPU p50 (ms) | Calls | RT Ledger (MiB) | Active E Features & Per-Pass GPU Median (`n=6`, `opq / ao / fx / shd / post` ms) |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| **RTX 5080 Laptop GPU** (Windows D3D11) | `1920×1080` | Balanced | 16.55 | 1.29 | 2.00 | 212 | — | — |
+| **RTX 5080 Laptop GPU** (Windows D3D11) | `1920×1080` | Cinematic | 16.50 | 1.43 | 2.65 | 254 | 183.3 | Depth+AO+Shadows (`1.06 / 0.10 / 0.45 / 0.04 / 0.09`) |
+| **RTX 5080 Laptop GPU** (Windows D3D11) | `2560×1440` | Balanced | 16.55 | 1.99 | 2.05 | 212 | — | — |
+| **RTX 5080 Laptop GPU** (Windows D3D11) | `2560×1440` | Cinematic* | 16.60 | 1.81 | 2.70 | 250 | 188.2 | Shadows+FXAA (`1.54 / — / 0.73 / 0.05 / 0.22`) |
+| **RTX 5080 Laptop GPU** (Windows D3D11) | `3840×2160` | Balanced | 20.90 | 4.33 | 2.35 | 212 | — | — |
+| **RTX 5080 Laptop GPU** (Windows D3D11) | `3840×2160` | Cinematic** | 20.95 | 3.20 | 2.80 | 200 | 221.5 | FXAA/No-Bloom cap (`1.34 / — / 1.60 / — / 0.31`) |
+| **RTX 4060 Laptop GPU** (Windows D3D11) | `1920×1080` | Balanced | 9.75 | 3.10 | 2.00 | 212 | — | — |
+| **RTX 4060 Laptop GPU** (Windows D3D11) | `1920×1080` | Cinematic | 9.75 | 3.39 | 2.70 | 254 | 183.3 | Depth+AO+Shadows (`2.68 / 0.27 / 1.23 / 0.12 / 0.19`) |
+| **RTX 4060 Laptop GPU** (Windows D3D11) | `2560×1440` | Balanced | 9.70 | 5.11 | 1.95 | 212 | — | — |
+| **RTX 4060 Laptop GPU** (Windows D3D11) | `2560×1440` | Cinematic* | 9.90 | 4.50 | 2.50 | 249 | 188.2 | Shadows+FXAA (`2.82 / — / 1.69 / 0.13 / 0.59`) |
+| **RTX 4060 Laptop GPU** (Windows D3D11) | `3840×2160` | Balanced | 11.40 | 11.37 | 2.15 | 212 | — | — |
+| **RTX 4060 Laptop GPU** (Windows D3D11) | `3840×2160` | Cinematic** | 9.80 | 9.22 | 2.35 | 200 | 221.5 | FXAA/No-Bloom cap (`3.50 / — / 4.35 / — / 0.86`) |
+| **Apple M6** (macOS Metal ANGLE)† | `1920×1080` | Balanced | 15.95 | 18.39† | 3.05 | 212 | — | — |
+| **Apple M6** (macOS Metal ANGLE)† | `1920×1080` | Cinematic | 15.55 | 18.53† | 3.50 | 254 | 183.3 | Depth+AO+Shadows (`5.01 / 4.08 / 8.17 / 0.32 / 8.22`) |
+| **Apple M6** (macOS Metal ANGLE)† | `2560×1440` | Balanced | 16.20 | 18.44† | 2.75 | 212 | — | — |
+| **Apple M6** (macOS Metal ANGLE)† | `2560×1440` | Cinematic* | 16.25 | 19.05† | 3.40 | 249 | 188.2 | Shadows+FXAA (`3.90 / — / 7.06 / 0.33 / 7.66`) |
+| **Apple M6** (macOS Metal ANGLE)† | `3840×2160` | Balanced | 19.10 | 27.57† | 3.25 | 212 | — | — |
+| **Apple M6** (macOS Metal ANGLE)† | `3840×2160` | Cinematic** | 16.45 | 11.62† | 3.50 | 200 | 221.5 | FXAA/No-Bloom cap (`4.13 / — / 8.79 / — / 9.38`) |
+
+*\*`2560×1440` Cinematic (`EL8` `<= 256 MiB`): auto-downgrades Contact AO, Depth-Aware FX, and MSAA→FXAA while keeping Hero Shadows & Bloom active (`188.2 MiB`).*
+*\*\*`3840×2160` Cinematic (`EL8` `<= 256 MiB`): auto-downgrades Contact AO, Depth-Aware FX, MSAA→FXAA, Bloom, and Hero Shadows (`221.5 MiB`), explaining the lower GPU cost vs 4K Balanced (MSAA + Bloom).*
+*†Apple Silicon Metal ANGLE `EXT_disjoint_timer_query_webgl2` timer values exceed `Frame p50` on 5 of 6 rows (1080p, 1440p, and 4K Balanced) even while 1080p/1440p and 4K Cinematic stay paced at `15.55–16.45 ms` (`~60 fps`); use `Frame p50` and `CPU p50` as primary pacing metrics on macOS Metal.*
+

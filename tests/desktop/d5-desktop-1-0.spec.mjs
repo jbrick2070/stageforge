@@ -201,9 +201,10 @@ test.describe('Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic 
       expect(Buffer.compare(await readFile(mvrBeforeSaveTarget), savedMvrSfshowBeforeExample)).toBe(0);
 
       // 8. Copy Diagnostics Report returns version, effective quality preset, GPU timer, native services
+      const pkgVersion = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
       const diag = await page.evaluate(() => window.stageforgeDesktop.desktopDiagnostics({ type: 'copyReport' }));
       expect(diag.ok).toBe(true);
-      expect(diag.report).toContain('App Version: 1.4.0');
+      expect(diag.report).toContain(`App Version: ${pkgVersion}`);
       expect(diag.report).toContain('Quality Preset:');
       expect(diag.report).toContain('GPU Timer:');
       expect(diag.report).toContain('Native Services:');

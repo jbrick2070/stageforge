@@ -202,7 +202,13 @@ test.describe('Wave E2 — Contact AO, Hero Shadows, UI Controls & XR Pre-Entry 
     await expect(measureBtn).toBeVisible();
     await measureBtn.click();
     await waitFrames(page, 6);
-    const withMeasure = await page.evaluate(() => window.stageforgeProbe.stepAndReadLuminance(50));
+    const withMeasure = await page.evaluate(() => {
+      const p = window.stageforgeProbe;
+      // Advance deterministic ticks so ramps out of Step 4 dark state settle identically on 75+ fps hardware GPUs and SwiftShader.
+      p.stepAndReadLuminance(200);
+      p.stepAndReadLuminance(200);
+      return p.stepAndReadLuminance(50);
+    });
     expect(withMeasure.grid.whole.y).toBeGreaterThan(0.01);
     await measureBtn.click();
 

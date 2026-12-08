@@ -77,7 +77,7 @@ async function checkLatestGithubRelease({ currentVersion, fetchImpl = globalThis
       method: 'GET',
       headers: {
         Accept: 'application/vnd.github+json',
-        'User-Agent': `StageForge/${currentVersion || '1.4.0'}`,
+        'User-Agent': `StageForge/${currentVersion || 'unknown'}`,
       },
       ...(controller ? { signal: controller.signal } : {}),
     });

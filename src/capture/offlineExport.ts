@@ -221,13 +221,13 @@ export function evaluateOfflineResolutionLedger(
     };
   }
 
-  if (origSettings.aa === 'msaa') {
-    notices.push(`${preset.toUpperCase()} export uses FXAA (MSAA off) to stay within the 256 MiB VRAM cap.`);
-  }
   if (is4k) {
-    // At 4K, base composer + default framebuffer consumes ~253 MiB; step down Contact AO & Depth FX per EL8.
+    // EL8 locked downgrade order: Contact AO & Depth FX first, then MSAA -> FXAA, then Bloom.
     disableCinematicDepth = true;
     notices.push('4K export stepped down: Contact AO & Depth FX off to stay within the 256 MiB VRAM cap.');
+  }
+  if (origSettings.aa === 'msaa') {
+    notices.push(`${preset.toUpperCase()} export uses FXAA (MSAA off) to stay within the 256 MiB VRAM cap.`);
   }
   if (limits.bloomActive && report.bloomMode === 'off') {
     notices.push(`${preset.toUpperCase()} export stepped down: Bloom off to stay within the 256 MiB VRAM cap.`);
