@@ -215,6 +215,9 @@ import { computeDraggedFixturePose, type FixtureWorldPose } from '../data/fixtur
 import { localFixturePose, type FixturePlacement } from '../data/fixturePlacement';
 import type { LinkedSelectionObject } from '../data/linkedSelection';
 import type { GizmoCapabilities, GizmoMode, GizmoStartPose } from '../data/viewportTransform';
+import type { SpectacleRuntime } from '../spectacle/core/spectacleTypes';
+import type { SpectacleDocument } from '../types/spectacleTypes';
+import type { AssetBundleReference } from '../data/bundleAssets';
 import type {
   GizmoCommitPayload,
   GizmoDiagnosticsSnapshot,
@@ -1123,6 +1126,16 @@ export class StageEngine {
   private lastFrameTime = 0;
   private offlineAudio: AudioMetrics | null = null;
   private offlineSession = false;
+  // Wave F: lazy spectacle runtime (`src/spectacle/core`, 0 B in startup closures). See setSpectacleDocument.
+  // `declare` (no emitted initializers): these cost 0 B in the startup closures until a spectacle is installed.
+  /** Loaded runtime (read-only for callers; tests and the Spectacle panel read stats through it). */
+  public declare spectacle?: SpectacleRuntime;
+  /** Spectacle master fader `0..1`; unset means 1 (clamped by the runtime each frame). */
+  public declare spectacleMaster?: number;
+  /** Authoritative live show clock (App: its take ref; read via `.current.playhead()`). Offline frames use media time (`FL6`). */
+  public declare spectacleShowClock?: { readonly current: { playhead(): number } };
+  /** Latest `[document, bundle assets]` the lazy adapter prepares (a load in flight always picks up the newest). */
+  private declare spectacleInput?: [SpectacleDocument | null | undefined, AssetBundleReference | null | undefined];
   private deferredSceneTime = 0;
   private pendingPreviewBeat: AudioMetrics | null = null;
   private elapsed = 0;
@@ -8284,6 +8297,17 @@ export class StageEngine {
     return this as unknown as OfflineSessionHost;
   }
 
+  /**
+   * Wave F: install the preview-only spectacle layer. `null` with no runtime loaded is a pure no-op (zero lazy load).
+   * The lazy engine-side adapter creates the runtime with a NARROW frozen facade (never `this`) and always prepares
+   * the LATEST document/assets. No-op after dispose.
+   */
+  public async setSpectacleDocument(doc?: SpectacleDocument | null, assets?: AssetBundleReference | null): Promise<void> {
+    if (this.disposed) return;
+    this.spectacleInput = [doc, assets];
+    if (doc || this.spectacle) await import('./spectacleHost').then((m) => m.default(this));
+  }
+
   private startLoop() {
     if (this.webXrLease || this.rafId !== null || this.disposed) return;
     const animate = (now: number) => {
@@ -8416,6 +8440,10 @@ export class StageEngine {
     // Effective master blackout / dimmer
     const blackoutActive = this.operatorBlackout || Boolean(s.blackout);
     const darkOpening = !this.xrShowLighting && isDemoOpeningBlack(demo);
+    const spectacleActive = !!this.spectacle?.isActive();
+    // `M1`: fixture units join the shared room budget clock ONLY while Wave F actually emits light (an unlit placed
+    // marker never couples per-fixture rainbow/chase phases onto the global clock).
+    const spectacleEmitting = spectacleActive && this.spectacle!.isEmitting();
     const master = blackoutActive || darkOpening ? 0 : s.masterDimmer;
     const encodePhysical = !this.standby && !this.xrShowLighting && !this.webXrLease;
     // Clear physical buffers before encoding so repatched, generic, or simulation-only ranges always stay neutral 0.
@@ -8488,6 +8516,9 @@ export class StageEngine {
     // laser on/off/bump/color flips, ILDA shimmer, LED strobe_bars & spectrum/audio bands, blinder mashing,
     // blackout recovery, and rapid cue/group-color/ramp flips at <= 3/s by default without touching DMX buffers.
     const previewLimited = xrRenderClampActive || offline || !this.effectiveFullRateStrobe;
+    // Wave F (`FL5`): while a spectacle is active, full-rate strobe is blocked for EVERY room source (global flash,
+    // LED wall, blinders, lasers, desk blinder preview, fixtures) so all rises register on the shared budget clock.
+    const roomLimited = previewLimited || spectacleActive;
     const rawEffBlinder = clampXrRenderBlinder(
       (b.blinder ? 1.0 : (mod.active && mod.blinder.mapped ? mod.blinder.dimmer : s.blinderLevel)) * master,
       xrRenderClampActive,
@@ -8511,13 +8542,13 @@ export class StageEngine {
     const artNetPreview = offline ? null : this.artNetPreview;
     if (this.gdtfUnits.length) this.evaluateGdtfPreview(artNetPreview, nowMs);
     const deskBlinderVisible = artNetPreview ? this.blinderPreview.prepare(artNetPreview, this.previewFlashState,
-      this.previewFlashState.clockMs + audioDt * 1000, previewLimited) : true;
+      this.previewFlashState.clockMs + audioDt * 1000, roomLimited) : true;
     const previewFlash = evaluatePreviewFlash(
       this.previewFlashState,
       {
         dtSec: audioDt,
         tSec: t,
-        limited: previewLimited,
+        limited: roomLimited,
         blackout: blackoutActive || darkOpening,
         master,
         blinder: rawEffBlinder,
@@ -8545,8 +8576,8 @@ export class StageEngine {
     const previewMaster = previewFlash.master;
     const previewPrimaryColor = previewFlash.primaryColor;
     const previewAccentColor = previewFlash.accentColor;
-    const rawPreviewFlashOn = !previewLimited && effectiveStrobe > 0.03 ? rawManualStrobeOscillator(effectiveStrobe, t) : strobeFlashOn;
-    const previewStrobeGate = !previewLimited && effectiveStrobe > 0.03 ? (rawPreviewFlashOn ? 1.35 : 0.06) : strobeGate;
+    const rawPreviewFlashOn = !roomLimited && effectiveStrobe > 0.03 ? rawManualStrobeOscillator(effectiveStrobe, t) : strobeFlashOn;
+    const previewStrobeGate = !roomLimited && effectiveStrobe > 0.03 ? (rawPreviewFlashOn ? 1.35 : 0.06) : strobeGate;
 
     // 1. Update Kinetic Chain Hoist Motors & Truss Positions
     const mSpeed = 0.45 + s.motors.speed * 2.2;
@@ -8658,7 +8689,7 @@ export class StageEngine {
         ? (rawComposedBright > 1e-6 ? deliveredComposedBright / rawComposedBright : 0)
         : 1;
       const groupDmxStrobe = strobeMapped || b.strobe ? 0 : Math.round(effectiveStrobe * 255);
-      const rawPreviewGroupStrobeGate = previewLimited
+      const rawPreviewGroupStrobeGate = roomLimited
         ? groupStrobeGate
         : (strobeMapped ? (b.strobe ? previewStrobeGate : groupStrobeGate) : previewStrobeGate);
       const previewGroupStrobeGate = stepPreviewDeliveredGate(
@@ -8666,7 +8697,7 @@ export class StageEngine {
         kind,
         rawPreviewGroupStrobeGate,
         blackoutActive || darkOpening,
-        previewLimited,
+        roomLimited,
       );
       const groupPrimary = kind === 'beam' ? rawBeamPrimary : rawWashPrimary;
       const groupAccent = kind === 'beam' ? rawBeamAccent : rawWashAccent;
@@ -8879,17 +8910,18 @@ export class StageEngine {
       const previewLevel = applyPreviewDimmerCurve(previewDimmer * previewMaster, fx.squareLawPreviewDimmer);
       const rawPreviewFinalInt =
         Math.min(1.6, previewLevel * previewGroupStrobeGate * (1.0 + audioBoost * 0.48)) *
-        (previewLimited ? composedBrightScale : 1);
+        (roomLimited ? composedBrightScale : 1);
       const previewFinalInt = gdtf
         ? this.gdtfLight(gdtf, previewTempCol, previewMaster, blackoutActive || darkOpening)
         : stepPreviewFixtureUnit(
         this.previewFlashState,
         fx.previewRgbGov,
-        previewLimited,
+        roomLimited,
         blackoutActive || darkOpening,
         rawPreviewFinalInt,
         previewTempCol,
         previewTempCol,
+        spectacleEmitting,
       );
       if (gdtf) {
         gdtfFlux += fx.optics.fluxRatio;
@@ -9125,7 +9157,7 @@ export class StageEngine {
       // `b.laser`, `s.laser.intensity` ramps, and custom/preset `colorA/B` flips to <= 3/s while keeping off/blackout instant.
       const previewLaserEnabled = (s.laser.enabled || b.laser) && previewMaster > 0.01;
       const previewLaserGate =
-        previewLimited && !lMod?.strobe.mapped && !b.laser ? previewFlash.laserStrobeMultiplier : 1;
+        roomLimited && !lMod?.strobe.mapped && !b.laser ? previewFlash.laserStrobeMultiplier : 1;
       const rawPreviewUnitBaseLaserInt = previewLaserEnabled
         ? Math.min(1.5, (b.laser ? 1.0 : unitEffIntBase) * previewMaster * (1.0 + audioBoost * 0.38) * unitStrobeGate * previewLaserGate)
         : 0;
@@ -9171,7 +9203,7 @@ export class StageEngine {
       const governedLaser = stepPreviewLaserUnit(
         this.previewFlashState,
         l.previewLaserGov,
-        previewLimited,
+        roomLimited,
         blackoutActive || darkOpening || gdtfExternal,
         gdtfExternal ? 0 : rawPreviewUnitInt,
         this.governedLaserColorA,
@@ -9199,7 +9231,7 @@ export class StageEngine {
         const dr = this.bakedIlda.drawRangeFor(ildaFrameIdx, effectiveMode, this.ildaDrawRangeScratch);
         const frameRange = this.bakedIlda.frameRanges[ildaFrameIdx];
         const refreshHz = laserRefreshHz(l.laserSpec?.scanSpeedKpps, frameRange.sourcePointCount);
-        const flicker = flickerIntensityMultiplier(refreshHz, t, previewLimited);
+        const flicker = flickerIntensityMultiplier(refreshHz, t, roomLimited);
 
         l.ildaMesh.geometry.setDrawRange(dr.start, dr.count);
         const tangents = ildaScanTangents(l.laserSpec?.maxScanAngleDeg, effSpreadX, effSpreadY);
@@ -9343,7 +9375,7 @@ export class StageEngine {
         }
       }
     }
-    const laserInt = this.laserUnits.length ? maxPreviewLaserInt : (previewLimited ? 0 : baseLaserInt);
+    const laserInt = this.laserUnits.length ? maxPreviewLaserInt : (roomLimited ? 0 : baseLaserInt);
 
     // 4. Update Audience Blinders & LED Strobes (governed via stepDeliveredBrightness for review-06 R3)
     const effBlinder = stepDeliveredBrightness(
@@ -9359,7 +9391,7 @@ export class StageEngine {
     const governedPreviewBlinder = clampXrRenderBlinder(
       artNetPreview
         ? this.blinderPreview.deliver(artNetPreview, this.previewFlashState, nowMs,
-          previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, previewLimited)
+          previewFlash.blinder, rawEffBlinder, previewMaster, blackoutActive || darkOpening, roomLimited)
         : previewFlash.blinder,
       xrRenderClampActive,
     );
@@ -9466,19 +9498,19 @@ export class StageEngine {
     const previewBarDeliveredGate = stepPreviewDeliveredGate(
       this.previewFlashState,
       'bar',
-      previewLimited ? deliveredBarGate : (effectiveStrobe > 0.03 ? (rawPreviewFlashOn ? 1.0 : 0.06) : deliveredBarGate),
+      roomLimited ? deliveredBarGate : (effectiveStrobe > 0.03 ? (rawPreviewFlashOn ? 1.0 : 0.06) : deliveredBarGate),
       blackoutActive || darkOpening,
-      previewLimited,
+      roomLimited,
     );
-    const previewBarSuppressed = previewLimited && previewBarDeliveredGate < 0.5 && deliveredBarGate >= 0.5;
+    const previewBarSuppressed = roomLimited && previewBarDeliveredGate < 0.5 && deliveredBarGate >= 0.5;
     const previewStrobeBarFlash = xrRenderClampActive
       ? false
-      : previewLimited
+      : roomLimited
         ? (!previewBarSuppressed && strobeBarFlash && strobeBarBright > 0.01)
         : (strobeBarAudioMapped ? (b.strobe ? rawPreviewFlashOn : strobeBarFlash) : (effectiveStrobe > 0.03 && rawPreviewFlashOn));
     const previewStrobeBarBright = xrRenderClampActive
       ? 0
-      : previewLimited
+      : roomLimited
         ? ((barGateLimited || previewBarSuppressed) ? 0 : (master > 1e-4 ? strobeBarBright * (previewMaster / master) : 0))
         : (effectiveStrobe > 0.03
             ? (rawPreviewFlashOn ? 3.8 * previewMaster : 0)
@@ -9496,7 +9528,7 @@ export class StageEngine {
         ps.blackout = blackoutActive;
         if (encodePhysical) writePhysicalUnitBytes(st.physBuffer, st.buffer, st.start, w, st.physicalClass, ps, this.physicalDmxScratch);
       }
-      const strobeLensWhite = previewLimited
+      const strobeLensWhite = roomLimited
         ? (strobeBarAudioMapped
             ? (b.strobe && strobeFlashOn) || (mod.strobeBar.strobe.mapped && mod.strobeBar.strobe.gateOn)
             : strobeFlashOn)
@@ -9571,7 +9603,7 @@ export class StageEngine {
     pxIn.accentB = previewAccentColor.b;
     pxIn.blackout = multiCellBlackout;
     pxIn.isXr = isXrSession;
-    pxIn.flashLimited = previewLimited;
+    pxIn.flashLimited = roomLimited;
     pxIn.sharedClock = this.previewFlashState.budgetClock;
 
     for (let i = 0; i < this.movingFixtures.length; i++) {
@@ -9882,7 +9914,7 @@ export class StageEngine {
     const effWashIntSpill = this.previewHasWash
       ? Math.max(previewFlash.washIntensity, demoFallback?.wash ?? 0) * demoWashSpillMask
       : 0;
-    const spillStrobeGate = previewLimited
+    const spillStrobeGate = roomLimited
       ? (!b.strobe && mod.active && (mod.strobeBar.strobe.mapped || mod.strobeBar.dimmerMapped || (mod.beam.strobe.mapped && mod.wash.strobe.mapped))
           ? (mod.strobeBar.strobe.mapped
               ? (previewStrobeBarFlash ? 1.35 : 0.06)
@@ -10039,6 +10071,8 @@ export class StageEngine {
       accentB: previewAccentColor.b,
       ambientGain: roomGain * previewMaster,
     });
+    // `FL6`: the spectacle runs on the AUTHORITATIVE show clock (take playhead live, media time offline), never wall-clock.
+    this.spectacle?.evaluate(offline ? nowMs : this.spectacleShowClock?.current.playhead() ?? 0, dt, blackoutActive || darkOpening);
 
     // Let preset transitions catch up when rendering runs below the simulation rate.
     this.advancePreviewCamera(dt, t, audioDt);
@@ -10166,12 +10200,13 @@ export class StageEngine {
 
     this.refreshMeasureOverlayAndSnapshot(performance.now());
     if (this.luxOverlay) this.refreshLuxOverlay(performance.now());
-    return previewMaster > 0 || Boolean(this.xrShowLighting && this.webXrLease?.audience) || this.isLinkedViewportDrawing();
+    return previewMaster > 0 || (spectacleActive && !(blackoutActive || darkOpening) && (this.spectacleMaster ?? 1) > 0.001) || Boolean(this.xrShowLighting && this.webXrLease?.audience) || this.isLinkedViewportDrawing();
   }
 
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.spectacle?.dispose();
     this.setLuxOverlayEnabled(false);
     this.luxListener = undefined;
     this.endFixtureDrag3D(false);

@@ -51,6 +51,7 @@ import { getCatalogEntry } from '../data/equipmentCatalog';
 import { laserProjectors } from '../data/laserProjectors';
 import { SecondaryScreenCues } from './SecondaryScreenCues';
 import type { CameraTrackPanelProps } from './CameraTrackPanel';
+import type { SpectacleAppHost } from '../types/spectacleTypes';
 import type { TempoControlProps } from './TopBar';
 import type { ClockMode } from '../showControl/clockOwner';
 import type { NativeStage, ScreenRef } from '../data/showFile';
@@ -67,9 +68,10 @@ import {
   type TakeTick,
 } from '../data/transportGlance';
 
-const LazyCameraTrackPanel = React.lazy(() => import('./CameraTrackPanel'));
+// ONE lazy chunk for the Camera Track and Spectacle tabs (its default export picks the panel from its props).
+const LazyConsolePanel = React.lazy(() => import('./consolePanels'));
 
-type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx' | 'cameras';
+type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx' | 'cameras' | 'spectacle';
 
 interface BottomConsoleProps {
   phone: boolean;
@@ -150,6 +152,8 @@ interface BottomConsoleProps {
   measureEnabled?: boolean;
   onToggleMeasure?: () => void;
   cameraTrack?: CameraTrackPanelProps;
+  /** Wave F lazy Spectacle builder host (edit-capable desks only). */
+  spectacle?: SpectacleAppHost;
 }
 
 const MOVEMENT_MODES: { id: MovementMode; label: string }[] = [
@@ -328,7 +332,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   onUploadScreen, liveVideo, liveVideoOpening, onLiveVideo, liveCameras, liveCameraId, onLiveCamera, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
   stage, mainScreen, missingMedia, onApplyWallCue, onRemoveWallCue, take,
   clockMode, tempo, audioStore, audioModStore, onToggleAudioReactive, onChangeAudioMap, onUploadAudio, onToggleMic, ilda,
-  onSetBump, measureEnabled = false, onToggleMeasure, cameraTrack,
+  onSetBump, measureEnabled = false, onToggleMeasure, cameraTrack, spectacle,
 }) => {
   const [tab, setTab] = useState<ConsoleTab>('show');
   // Coalesce scrubber drags to one seek per frame; each seek re-resolves the whole desk.
@@ -547,6 +551,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               accent="sky"
             />
           )}
+          {spectacle && <TabBtn active={tab === 'spectacle'} onClick={() => selectTab('spectacle')} icon={<Flame size={14} />} label="Spectacle" shortLabel="FX" phone={phone} accent="amber" />}
           {phone && measureButton}
         </div>
 
@@ -1364,9 +1369,11 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                   </div>
                 }
               >
-                <LazyCameraTrackPanel {...cameraTrack} />
+                <LazyConsolePanel {...cameraTrack} />
               </React.Suspense>
             )}
+
+            {tab === 'spectacle' && spectacle && <React.Suspense><LazyConsolePanel spectacle={spectacle} /></React.Suspense>}
           </div>
 
           {/* RIGHT WORKSPACE: Always-Live Momentary Flash / Bump Bank */}

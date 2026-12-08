@@ -72,12 +72,20 @@ describe('Wave E1: XR Diet, Cinematic Depth Core & Guards (EL1-EL5, EL8)', () =>
       assert.ok(closure.totalRawBytes <= 1_870_000, `XR closure ${closure.totalRawBytes} exceeded 1,870,000 B`);
       // L6: Exact 8 KiB (8,192 B) headroom gate
       assert.ok(closure.headroomBytes >= 8_192, `Expected >= 8,192 B (8 KiB) headroom after E1 diet, got ${closure.headroomBytes} B`);
-      // L6: Hard EL1 Wave E net XR add <= 1,500 B over post-diet baseline (1,853,888 B)
+      // L6: Hard EL1 Wave E net XR add <= 1,500 B over post-diet baseline (1,853,888 B). Wave E closed at the v1.5.0
+      // XR closure frozen in the Wave F receipt; bytes after that belong to Wave F's own gate (`FL13`, <= 1,536 B).
       const POST_DIET_BASELINE_BYTES = 1_853_888;
-      const waveENetXrAdd = closure.totalRawBytes - POST_DIET_BASELINE_BYTES;
+      const waveF = JSON.parse(readFileSync(join(REPO_ROOT, 'docs', 'receipts', 'wave-f-bundle-baseline.json'), 'utf8'));
+      const waveEEndBytes = Math.min(closure.totalRawBytes, waveF.xr.totalRawBytes);
+      const waveENetXrAdd = waveEEndBytes - POST_DIET_BASELINE_BYTES;
       assert.ok(
         waveENetXrAdd <= 1_500,
-        `Wave E net XR add (${waveENetXrAdd} B) exceeded 1,500 B cap (total ${closure.totalRawBytes} B vs post-diet baseline ${POST_DIET_BASELINE_BYTES} B)`,
+        `Wave E net XR add (${waveENetXrAdd} B) exceeded 1,500 B cap (Wave E end ${waveEEndBytes} B vs post-diet baseline ${POST_DIET_BASELINE_BYTES} B)`,
+      );
+      const waveFNetXrAdd = closure.totalRawBytes - waveF.xr.totalRawBytes;
+      assert.ok(
+        waveFNetXrAdd <= waveF.maxDeltaBytes,
+        `Wave F net XR add (${waveFNetXrAdd} B) exceeded ${waveF.maxDeltaBytes} B (total ${closure.totalRawBytes} B vs v1.5.0 ${waveF.xr.totalRawBytes} B)`,
       );
 
       const swText = readFileSync(join(DIST_DIR, 'sw.js'), 'utf8');

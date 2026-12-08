@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { XR_LAZY_PRECACHE_MODULES } from './xr-lazy-modules.mjs';
 
@@ -64,16 +65,53 @@ const E_FORBIDDEN_MARKERS = [
   { label: 'Wave E Vendored Muxer sentinel', pattern: /stageforge\.vendor\.(?:mp4|webm)Muxer/ },
 ];
 
+// FL2/FL13: Wave F spectacle core, authoring API, importers and the Spectacle builder UI are lazy: 0 B of their code
+// (and no worker/worklet URL pointing at them) may appear in EITHER the xr-show.html or the index.html startup closure.
+const F_FORBIDDEN_MARKERS = [
+  { label: 'Wave F spectacle runtime sentinel', pattern: /stageforge\.spectacle\.runtime\.v1/ },
+  { label: 'Wave F spectacle edit sentinel', pattern: /stageforge\.spectacle\.edit\.v1/ },
+  { label: 'Wave F CSV importer sentinel', pattern: /stageforge\.import\.csv\.v1/ },
+  { label: 'Wave F Spectacle builder banner', pattern: /NOT A FIRING \/ FLIGHT SYSTEM/ },
+];
+
 const FORBIDDEN_MARKERS = [
   { label: 'JSON Schema ($defs / show-v*.schema.json)', pattern: SCHEMA_MARKER_RE },
   { label: 'TransformControls addon', pattern: /\bTransformControls\b/ },
   { label: 'Wave E OfflineAudioContext (XR closure)', pattern: /\bOfflineAudioContext\b/ },
   ...D4_FORBIDDEN_MARKERS,
   ...E_FORBIDDEN_MARKERS,
+  ...F_FORBIDDEN_MARKERS,
 ];
 
 const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
 const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|offlineAudio|offlineClock|offlineSession|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
+// `consolePanels` is the shared lazy chunk for the Camera Track + Spectacle builder console tabs.
+const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcHostClock)/i;
+const INDEX_SCHEMA_CHUNK_RE = /(?:^|\/)showFile-[^/]+\.js$/;
+
+// Worker / worklet URLs are not static imports, so scan for them explicitly
+// (`new URL("./x.js", import.meta.url)`, `new Worker("x.js")`, `audioWorklet.addModule("x.js")`).
+function extractWorkerUrls(code) {
+  const urls = [];
+  const res = [
+    /new\s+URL\(\s*["'`]([^"'`]+\.js)["'`]\s*,\s*import\.meta\.url\s*\)/g,
+    /new\s+(?:Shared)?Worker\(\s*["'`]([^"'`]+\.js)["'`]/g,
+    /\baddModule\(\s*["'`]([^"'`]+\.js)["'`]/g,
+  ];
+  for (const re of res) {
+    let match;
+    while ((match = re.exec(code)) !== null) urls.push(match[1]);
+  }
+  return urls;
+}
+
+function checkWaveFWorkerUrls(text, rel, closureLabel, violations) {
+  for (const url of extractWorkerUrls(text)) {
+    if (F_LAZY_CHUNK_RE.test(url)) {
+      violations.push(`Wave F worker/worklet URL (${url}) referenced from ${closureLabel} static startup chunk: ${rel}`);
+    }
+  }
+}
 
 function extractHtmlAssetRefs(html) {
   const refs = [];
@@ -216,6 +254,7 @@ while (queue.length > 0) {
         violations.push(`Forbidden marker (${marker.label}) found in XR static startup chunk: ${rel}`);
       }
     }
+    checkWaveFWorkerUrls(text, rel, 'xr-show.html', violations);
     for (const spec of extractStaticJsImports(text)) {
       const targetRel = join(dirname(rel), spec).replace(/\\/g, '/');
       if (!visited.has(targetRel)) {
@@ -318,7 +357,14 @@ if (totalRaw > XR_STARTUP_MAX_RAW_BYTES) {
 }
 
 // DL13: Verify D4 capture / saved-shots code stays 100% lazy (0 B in both index.html and xr-show.html static startup closures).
+let indexTotalRaw = null;
+let indexNonSchemaRaw = null;
+/** Deferred show-schema chunk(s) (`assets/showFile-*.js`) in the index closure; gated separately (M7). */
+let indexSchemaRaw = null;
 if (existsSync(INDEX_HTML_PATH)) {
+  indexTotalRaw = 0;
+  indexNonSchemaRaw = 0;
+  indexSchemaRaw = 0;
   const idxHtml = readFileSync(INDEX_HTML_PATH, 'utf8');
   const idxQueue = [];
   const idxVisited = new Set();
@@ -337,14 +383,26 @@ if (existsSync(INDEX_HTML_PATH)) {
     if (E_LAZY_CHUNK_RE.test(rel)) {
       violations.push(`Wave E lazy chunk leaked into index.html static startup closure: ${rel}`);
     }
+    if (F_LAZY_CHUNK_RE.test(rel)) {
+      violations.push(`Wave F lazy chunk leaked into index.html static startup closure: ${rel}`);
+    }
     const abs = join(DIST_DIR, rel);
-    if (!existsSync(abs) || !rel.endsWith('.js')) continue;
-    const text = readFileSync(abs, 'utf8');
-    for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS]) {
+    if (!existsSync(abs)) {
+      violations.push(`Missing index.html startup asset on disk: ${rel}`);
+      continue;
+    }
+    const buf = readFileSync(abs);
+    indexTotalRaw += buf.byteLength;
+    if (INDEX_SCHEMA_CHUNK_RE.test(rel)) indexSchemaRaw += buf.byteLength;
+    else indexNonSchemaRaw += buf.byteLength;
+    if (!rel.endsWith('.js')) continue;
+    const text = buf.toString('utf8');
+    for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS, ...F_FORBIDDEN_MARKERS]) {
       if (marker.pattern.test(text)) {
         violations.push(`${marker.label} leaked into index.html static startup chunk: ${rel}`);
       }
     }
+    checkWaveFWorkerUrls(text, rel, 'index.html', violations);
     for (const spec of extractStaticJsImports(text)) {
       const targetRel = join(dirname(rel), spec).replace(/\\/g, '/');
       if (!idxVisited.has(targetRel)) {
@@ -361,6 +419,57 @@ for (const rel of visited) {
   if (E_LAZY_CHUNK_RE.test(rel)) {
     violations.push(`Wave E lazy chunk leaked into xr-show.html static startup closure: ${rel}`);
   }
+  if (F_LAZY_CHUNK_RE.test(rel)) {
+    violations.push(`Wave F lazy chunk leaked into xr-show.html static startup closure: ${rel}`);
+  }
+}
+
+// FL13: Wave F startup delta gate against the v1.5.0 receipt (xr total raw AND index non-schema raw).
+const F_BASELINE_PATH = fileURLToPath(new URL('../docs/receipts/wave-f-bundle-baseline.json', import.meta.url));
+if (!existsSync(F_BASELINE_PATH)) {
+  violations.push(`Missing Wave F bundle baseline receipt: ${F_BASELINE_PATH}`);
+} else {
+  const baseline = JSON.parse(readFileSync(F_BASELINE_PATH, 'utf8'));
+  const maxDelta = baseline.maxDeltaBytes;
+  const warnDelta = baseline.warnDeltaBytes;
+  const gates = [
+    { label: 'xr-show.html total raw', current: totalRaw, base: baseline.xr.totalRawBytes },
+    { label: 'index.html non-schema raw', current: indexNonSchemaRaw, base: baseline.index.nonSchemaRawBytes },
+  ].filter((gate) => gate.current !== null); // synthetic guard dists may ship only xr-show.html (same rule as the D4/E index checks)
+  for (const gate of gates) {
+    const delta = gate.current - gate.base;
+    const line = `Wave F startup delta (${gate.label}): ${delta >= 0 ? '+' : ''}${delta.toLocaleString('en-US')} B `
+      + `(${gate.current.toLocaleString('en-US')} vs baseline ${gate.base.toLocaleString('en-US')}; `
+      + `warn > ${warnDelta} B, fail > ${maxDelta} B)`;
+    console.log(line);
+    if (delta > maxDelta) {
+      violations.push(`Wave F startup delta gate exceeded: ${gate.label} grew ${delta} B (> ${maxDelta} B).`);
+    } else if (delta > warnDelta) {
+      console.warn(`WARNING: Wave F startup delta for ${gate.label} is ${delta} B (> ${warnDelta} B warning threshold).`);
+    }
+  }
+  // M7: the deferred show-schema chunk (v24 schema + validator) has its own recorded baseline and hard cap, so a
+  // schema bloat can never hide behind the non-schema startup gate.
+  if (indexSchemaRaw !== null) {
+    const schemaBase = baseline.index.schemaChunkRawBytes;
+    const schemaCap = baseline.index.maxSchemaDeltaBytes;
+    if (!Number.isFinite(schemaBase) || !Number.isFinite(schemaCap)) {
+      violations.push('Wave F bundle baseline is missing index.schemaChunkRawBytes / index.maxSchemaDeltaBytes.');
+    } else {
+      const schemaDelta = indexSchemaRaw - schemaBase;
+      console.log(`Wave F show-schema chunk delta (showFile-*.js raw): ${schemaDelta >= 0 ? '+' : ''}${schemaDelta.toLocaleString('en-US')} B `
+        + `(${indexSchemaRaw.toLocaleString('en-US')} vs baseline ${schemaBase.toLocaleString('en-US')}; fail > ${schemaCap.toLocaleString('en-US')} B)`);
+      if (schemaDelta > schemaCap) {
+        violations.push(`Wave F show-schema chunk gate exceeded: showFile-*.js grew ${schemaDelta} B (> ${schemaCap} B).`);
+      }
+    }
+  }
+  if (indexTotalRaw !== null) {
+    const totalDelta = indexTotalRaw - baseline.index.totalRawBytes;
+    console.log(`index.html total startup closure: ${indexTotalRaw.toLocaleString('en-US')} B raw (${totalDelta >= 0 ? '+' : ''}${totalDelta.toLocaleString('en-US')} B incl. deferred show schemas; informational)`);
+  }
+  const gzipDelta = totalGzip - baseline.xr.totalGzipBytes;
+  console.log(`xr-show.html gzip: ${totalGzip.toLocaleString('en-US')} B (${gzipDelta >= 0 ? '+' : ''}${gzipDelta.toLocaleString('en-US')} B; informational)`);
 }
 
 if (expectBase !== null) {

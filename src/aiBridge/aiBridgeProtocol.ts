@@ -22,6 +22,7 @@ import {
   type StageForgeShowFile,
 } from '../data/showFile';
 import type { ShowCameraShot } from '../data/cameraShotTypes';
+import type { AudioLtcConfig, SpectacleDocument } from '../types/spectacleTypes';
 import {
   catalogLedPanels,
   EQUIPMENT_CATALOG,
@@ -88,6 +89,9 @@ export interface AiDeskSnapshot {
   bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
   cameraShots?: ShowCameraShot[];
+  /** Show v24 preview-only spectacle layer (fixtures, programs). Preserved verbatim across proposals. */
+  spectacle?: SpectacleDocument;
+  audioLtc?: AudioLtcConfig;
   look: ShowState;
   /** Runtime status for get_state. Authored looks and revert snapshots exclude the hold. */
   operatorBlackout?: boolean;
@@ -118,6 +122,8 @@ export interface AiRevertSnapshot {
   bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
   cameraShots?: ShowCameraShot[];
+  spectacle?: SpectacleDocument;
+  audioLtc?: AudioLtcConfig;
   look: ShowState;
   activeCueId: string | null;
   timeline?: ShowTimeline;
@@ -140,6 +146,9 @@ export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.n
     mvrResources: desk.mvrResources,
     cues: structuredClone(desk.cues),
     cameraShots: desk.cameraShots ? structuredClone(desk.cameraShots) : undefined,
+    // Spectacle documents are replaced immutably by every edit, so the revert snapshot can share them.
+    spectacle: desk.spectacle,
+    audioLtc: desk.audioLtc,
     look: structuredClone(desk.look),
     activeCueId: desk.activeCueId,
     timeline: desk.timeline ? structuredClone(desk.timeline) : undefined,
@@ -319,7 +328,7 @@ function stableStringify(value: unknown): string {
  */
 export function computeAuthoredRevision(desk: Pick<
   AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline' | 'cameraShots'
+  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline' | 'cameraShots' | 'spectacle'
 >): string {
   const payload = stableStringify({
     rig: desk.rig,
@@ -328,6 +337,9 @@ export function computeAuthoredRevision(desk: Pick<
     interchange: desk.interchange ?? null,
     cues: desk.cues,
     cameraShots: desk.cameraShots ?? null,
+    // Show v24: stableStringify skips undefined, so documents without a spectacle keep their revision. (`audioLtc`
+    // only changes by opening a file, which already changes the revision.)
+    spectacle: desk.spectacle,
     timeline: desk.timeline ?? null,
   });
   return `doc-${fnv1aHex(payload)}-${payload.length}`;
@@ -339,7 +351,7 @@ export function computeAuthoredRevision(desk: Pick<
  */
 export function computeDeskRevision(desk: Pick<
   AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'look' | 'activeCueId' | 'timeline' | 'cameraShots'
+  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'look' | 'activeCueId' | 'timeline' | 'cameraShots' | 'spectacle'
 >): string {
   const payload = stableStringify({
     rig: desk.rig,
@@ -348,6 +360,9 @@ export function computeDeskRevision(desk: Pick<
     interchange: desk.interchange ?? null,
     cues: desk.cues,
     cameraShots: desk.cameraShots ?? null,
+    // Show v24: stableStringify skips undefined, so documents without a spectacle keep their revision. (`audioLtc`
+    // only changes by opening a file, which already changes the revision.)
+    spectacle: desk.spectacle,
     look: desk.look,
     activeCueId: desk.activeCueId,
     timeline: desk.timeline ?? null,
@@ -517,6 +532,10 @@ export function compileLookProposal(
   };
 }
 
+/** Cue-list validation against the desk's rig, camera shots and v24 spectacle programs. */
+const validateDeskCues = (cues: unknown[], desk: AiDeskSnapshot) =>
+  validateCueListForRig(cues, desk.rig, 'cues', desk.cameraShots, desk.spectacle);
+
 export function compileCueProposal(
   args: {
     action: 'create' | 'edit' | 'remove' | 'reorder';
@@ -541,7 +560,7 @@ export function compileCueProposal(
       ? Math.max(0, Math.min(nextCues.length, args.insertIndex))
       : nextCues.length;
     nextCues.splice(idx, 0, rawCue);
-    const validated = validateCueListForRig(nextCues, desk.rig, 'cues', desk.cameraShots);
+    const validated = validateDeskCues(nextCues, desk);
     assertNoAudienceScan(validated[idx]);
     autoSummary = `Create cue "${validated[idx].name}" (#${idx + 1})`;
     diffLines.push(`+ Cue #${idx + 1}: "${validated[idx].name}" (id: ${validated[idx].id})`);
@@ -571,7 +590,7 @@ export function compileCueProposal(
       };
     }
     nextCues[idx] = updated as unknown as ShowCue;
-    const validated = validateCueListForRig(nextCues, desk.rig, 'cues', desk.cameraShots);
+    const validated = validateDeskCues(nextCues, desk);
     if (validated[idx].state.laser?.audienceScan === true && existing.state.laser?.audienceScan !== true) {
       throw new Error(AUDIENCE_SCAN_ERROR);
     }
@@ -590,7 +609,7 @@ export function compileCueProposal(
     if (idx < 0) throw new Error(`Cue "${args.cueId}" does not exist.`);
     const [removed] = nextCues.splice(idx, 1);
     if (nextActiveCueId === removed.id) nextActiveCueId = null;
-    const validated = validateCueListForRig(nextCues, desk.rig, 'cues', desk.cameraShots);
+    const validated = validateDeskCues(nextCues, desk);
     autoSummary = `Remove cue "${removed.name}"`;
     diffLines.push(`- Cue #${idx + 1}: "${removed.name}" (id: ${removed.id})`);
     return {
@@ -615,7 +634,7 @@ export function compileCueProposal(
       seen.add(id);
       reordered.push(byId.get(id)!);
     }
-    const validated = validateCueListForRig(reordered, desk.rig, 'cues', desk.cameraShots);
+    const validated = validateDeskCues(reordered, desk);
     autoSummary = `Reorder ${validated.length} cues`;
     diffLines.push(`Order: ${validated.map((c) => c.name).join(' → ')}`);
     return {
@@ -634,7 +653,7 @@ export function compileTakeProposal(
   desk: AiDeskSnapshot,
 ): { summary: string; diffLines: string[]; candidate: AiProposalCandidate } {
   assertNoAudienceScan(rawTimeline);
-  const validated = validateTimelineForRig(rawTimeline, desk.rig, desk.stage, 'timeline', desk.cameraShots);
+  const validated = validateTimelineForRig(rawTimeline, desk.rig, desk.stage, 'timeline', desk.cameraShots, desk.spectacle);
   assertNoAudienceScan(validated);
   const diffLines = [
     `Events: ${desk.timeline?.events.length ?? 0} → ${validated.events.length}`,

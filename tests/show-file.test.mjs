@@ -297,6 +297,7 @@ test('legacy fixtures load cleanly and published show schema hashes stay pinned'
     21: '0bfbf33a79cd904ac140fef26986ea13582907c63e9e66296ff4d5883fe604c6',
     22: 'ca6248c3c37f78cc6a5ea3628ccd5a2ddd2a412dbd3c6099256e4ab4d202ab87',
     23: '2ed571cd9b924a8550b8c9b622fcaf6e0cbbaf06427316a4e93a205540fd5bf5',
+    24: '1afc3979e8abf8232c3c3226f6b6ec2c5251a11cc6f890342d0c41a33cbbb1e8',
   };
   assert.deepEqual(Object.keys(expectedHashes).map(Number), SHOW_SCHEMA_VERSIONS);
   for (const [ver, hash] of Object.entries(expectedHashes)) {
@@ -911,4 +912,116 @@ test('legacy live wall markers load without media in a show, cue and take', () =
   assert.deepEqual(restored.cues[0].state.led, expected);
   assert.deepEqual(restored.timeline.events[0].look.led, expected);
   assert.equal(JSON.stringify(write(restored)).includes('stageforge-live'), false);
+});
+
+// ---------- Wave F: show v24 (spectacle, preview only) ----------
+
+const spectacleEdit = await compiler.ssrLoadModule('/src/data/spectacleEdit.ts');
+const { V23_SCHEMA_URL, V24_SCHEMA_URL } = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const writeAll = (show, fields) => makeShowFile(show.rig, show.cues, show.look, show.activeCueId, show.controls, show.timeline,
+  show.media, show.stage, show.interchange, show.crowd, show.cameraShots, fields);
+const stamp = (doc, v) => ({ ...doc, version: v, $schema: `https://jbrick2070.github.io/stageforge/schemas/show-v${v}.schema.json` });
+
+test('Wave F write-lowest: v1..v23 documents re-save byte-identically to the v1.5.0 writer', async () => {
+  const golden = JSON.parse(await readFile(new URL('./fixtures/wave-f-resave-golden.json', import.meta.url), 'utf8')).docs;
+  const sources = {
+    amber: '../public/examples/amber-walk-on.stageforge.show.json',
+    deepHouse: '../public/examples/deep-house.stageforge.show.json',
+    splitRig: '../public/examples/split-rig.stageforge.show.json',
+    steamboat: '../public/examples/steamboat-willie.stageforge.show.json',
+    legacyV1: './fixtures/legacy-v1.stageforge.show.json',
+    legacyV2: './fixtures/legacy-v2.stageforge.show.json',
+    nativeV3: './fixtures/native-authoring-v3.stageforge.show.json',
+  };
+  const loaded = {};
+  for (const [name, rel] of Object.entries(sources)) loaded[name] = JSON.parse(await readFile(new URL(rel, import.meta.url), 'utf8'));
+  const covered = new Set();
+  const empty = spectacleEdit.createEmptySpectacle(7);
+  for (const [key, expected] of Object.entries(golden)) {
+    const [, name, v] = /^(\w+)@v(\d+)$/.exec(key);
+    const stamped = stamp(loaded[name], Number(v));
+    if (Number(v) === 4 && !stamped.interchange) stamped.interchange = { mvr: { uuids: {} } };
+    const parsed = parse(stamped);
+    for (const fields of [undefined, {}, { spectacle: empty }, { spectacle: { ...empty, programs: [], flames: [] } }]) {
+      const json = JSON.stringify(writeAll(parsed, fields), null, 2);
+      assert.equal(createHash('sha256').update(json).digest('hex'), expected.sha256, `${key} re-save (${JSON.stringify(fields)?.slice(0, 40)})`);
+      assert.equal(JSON.parse(json).version, expected.version);
+      assert.ok(JSON.parse(json).version < 24, `${key} never forced to v24`);
+    }
+    covered.add(Number(v));
+  }
+  for (let v = 1; v <= 23; v++) assert.ok(covered.has(v), `golden covers a v${v} document`);
+});
+
+function buildSpectacleShow() {
+  const show = parse(example);
+  let doc = spectacleEdit.createEmptySpectacle(42);
+  doc = spectacleEdit.addFlameRow(doc, 4, 8, 3, 0).doc;
+  doc = spectacleEdit.addFountainRow(doc, 3, 6, 6, 0).doc;
+  doc = spectacleEdit.addWaterLightFixture(doc, [0, -0.2, 6]).doc;
+  const rack = spectacleEdit.addFireworkRack(doc, [0, 0, -12]);
+  doc = rack.doc;
+  doc = spectacleEdit.addDroneGroup(doc, [0, 40, -30], 64).doc;
+  doc = spectacleEdit.upsertSpectacleProgram(doc, {
+    id: 'program-1',
+    label: 'Finale',
+    durationMs: 20000,
+    fireworkEvents: [{
+      id: 'shell-1', rackId: rack.refs[0].id, family: 'peony', launchMs: 1000, burstMs: 3000,
+      direction: [0, 1, 0], burstHeightM: 120, sizeM: 60, rgb: [1, 0.6, 0.2],
+    }],
+  });
+  const cues = spectacleEdit.bindProgramToCue(show.cues, show.cues[0].id, 'program-1', 'start', 250);
+  const timeline = spectacleEdit.bindProgramToTimelineEvent(show.timeline, 0, 'program-1', 'start');
+  return { show: { ...show, cues, timeline }, spectacle: doc };
+}
+
+test('show v24 spectacle + audio LTC round-trip byte-identically and only then write v24', () => {
+  const { show, spectacle } = buildSpectacleShow();
+  const audioLtc = { source: 'program-audio-channel', channel: 1, frameRate: 30 };
+  const written = writeAll(show, { spectacle, audioLtc });
+  assert.equal(written.version, 24);
+  assert.equal(written.$schema, V24_SCHEMA_URL);
+  const restored = parse(written);
+  assert.deepEqual(restored.spectacle, spectacle);
+  assert.deepEqual(restored.audioLtc, audioLtc);
+  assert.deepEqual(restored.cues[0].spectacle, { starts: [{ programId: 'program-1', offsetMs: 250 }] });
+  assert.deepEqual(restored.timeline.events[0].spectacle, { starts: [{ programId: 'program-1', offsetMs: 0 }] });
+  const again = writeAll(restored, { spectacle: restored.spectacle, audioLtc: restored.audioLtc });
+  assert.equal(JSON.stringify(again, null, 2), JSON.stringify(written, null, 2));
+
+  // Bindings without their programs never force v24: dangling bindings are pruned on write.
+  const unbound = writeAll(show, {});
+  assert.ok(unbound.version < 24);
+  assert.equal(unbound.cues[0].spectacle, undefined);
+  assert.equal(unbound.timeline.events[0].spectacle, undefined);
+  // audioLtc alone is meaningful and requires v24.
+  assert.equal(writeAll(parse(example), { audioLtc }).version, 24);
+});
+
+test('show v24 rejects semantic spectacle violations with readable errors and frozen v23 rejects v24 fields', () => {
+  const { show, spectacle } = buildSpectacleShow();
+  const good = writeAll(show, { spectacle });
+  const mutate = (fn) => {
+    const copy = structuredClone(good);
+    fn(copy);
+    return copy;
+  };
+  const cases = [
+    ['duplicate fixture id across kinds', (f) => { f.spectacle.fountains[0].id = f.spectacle.flames[0].id; }],
+    ['dangling cue binding', (f) => { f.cues[0].spectacle = { starts: [{ programId: 'missing', offsetMs: 0 }] }; }],
+    ['dangling timeline binding', (f) => { f.timeline.events[0].spectacle = { stops: ['missing'] }; }],
+    ['firework event on a missing rack', (f) => { f.spectacle.programs[0].fireworkEvents[0].rackId = 'rack-404'; }],
+    ['burst before launch', (f) => { f.spectacle.programs[0].fireworkEvents[0].burstMs = 500; }],
+    ['zero firework direction', (f) => { f.spectacle.programs[0].fireworkEvents[0].direction = [0, 0, 0]; }],
+    ['drone total above 2048', (f) => { f.spectacle.droneGroups[0].count = 2049; }],
+    ['unknown spectacle field', (f) => { f.spectacle.ignition = true; }],
+    ['not preview-only', (f) => { f.spectacle.mode = 'live'; }],
+  ];
+  for (const [label, fn] of cases) {
+    assert.throws(() => parse(mutate(fn)), isReadableError, label);
+  }
+  assert.throws(() => parse({ ...good, version: 23, $schema: V23_SCHEMA_URL }), isReadableError, 'frozen v23 rejects spectacle');
+  const ltcOnly = writeAll(parse(example), { audioLtc: { source: 'program-audio-channel', channel: 1, frameRate: 25 } });
+  assert.throws(() => parse({ ...ltcOnly, version: 23, $schema: V23_SCHEMA_URL }), isReadableError, 'frozen v23 rejects audioLtc');
 });

@@ -5,7 +5,7 @@ import { resolveTakeFrame, type ResolvedTakeFrame, type TransportFrame } from '.
 import { isFullLookSnapshot } from '../data/cueLook';
 import type { CueFadeDescriptor } from '../data/cueFade';
 
-export type DeskFrame = Required<Omit<TimelineEvent, 'atMs' | 'look' | 'cueFade' | 'shot'>> & {
+export type DeskFrame = Required<Omit<TimelineEvent, 'atMs' | 'look' | 'cueFade' | 'shot' | 'spectacle'>> & {
   look: ShowState;
   cueModified: boolean;
 };

@@ -112,6 +112,7 @@ import { getCachedAsset, putCachedAsset } from './data/assetCache';
 import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
 import { commitGizmoPose, gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from './data/viewportTransform';
 import type { GizmoCommitPayload } from './engine/ViewportTransformController';
+import type { SpectacleGizmoCommit, SpectacleShowFields } from './types/spectacleTypes';
 import { matchesSelectionFilter, type SelectionFilterCategory } from './data/selectionFilter';
 import { createModelGlbBundleAsset } from './data/stageModels';
 import { useShowTimeline, type TakeSnapshot } from './input/useShowTimeline';
@@ -541,6 +542,7 @@ type AuthoredDocument = {
   mvrReport: MvrReportRecord | null;
   cues: ShowCue[];
   cameraShots?: ShowCameraShot[];
+  fx?: SpectacleShowFields;
   takeSnapshot?: TakeSnapshot;
   look?: ShowState;
   screen?: ScreenRef;
@@ -560,6 +562,9 @@ interface DeskSessionSnapshot {
   bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
   cameraShots: ShowCameraShot[];
+  /** Show v24 spectacle fields (spread, like the AI desk snapshot). */
+  spectacle?: SpectacleShowFields['spectacle'];
+  audioLtc?: SpectacleShowFields['audioLtc'];
   activeCueId: string | null;
   cueModified: boolean;
   showState: ShowState;
@@ -1231,6 +1236,10 @@ export const App: React.FC = () => {
   const [cues, setCues] = useState<ShowCue[]>(() => presetCues(rig));
   const [cameraShots, setCameraShots] = useState<ShowCameraShot[]>([]);
   const cameraShotsRef = useRef<ShowCameraShot[]>(cameraShots);
+  // Show v24 preview-only spectacle layer, authored in the lazy Spectacle console tab.
+  // Ref only: every path that replaces it (panel edits via applyDocumentEdit, undo/redo, open/restore) re-renders App.
+  const fxRef = useRef<SpectacleShowFields>({});
+  const spectacleGizmoRef = useRef<((commit: SpectacleGizmoCommit) => boolean) | null>(null);
   cameraShotsRef.current = cameraShots;
   const [directorStatus, setDirectorStatus] = useState<DirectorViewStatus>({
     enabled: false,
@@ -2480,6 +2489,20 @@ export const App: React.FC = () => {
     const transport = engineRef.current?.screenTransport(true);
     return { ...screen, ...transport, playing: !!(active && transport?.playing) };
   };
+  /**
+   * ONE desk show-file builder for every save / export / validation path: the shared document layers (exported stage
+   * ids, interchange, crowd, camera shots and the Wave F spectacle fields) are attached here and nowhere else.
+   */
+  // It also drops a dangling active cue id and defaults the desk camera/volume controls (every caller did both).
+  type ShowFileArgs = Parameters<typeof makeShowFile>;
+  const deskShowFile = (
+    rig: ShowFileArgs[0], cues: ShowFileArgs[1], look: ShowFileArgs[2], activeCueId: ShowFileArgs[3],
+    take: ShowFileArgs[5], media: ShowFileArgs[6] = { music: readMusic(), screen: readScreen() },
+    stage = nativeStage.current, controls: ShowFileArgs[4] = { camera: activeCamera, volume },
+  ) => makeShowFile(
+    rig, cues, look, cues.some((c) => c.id === activeCueId) ? activeCueId : null, controls, take, media,
+    stageWithExportedIds(stage), interchangeRef.current, crowdRef.current, cameraShotsRef.current, fxRef.current,
+  );
   const cueScreen = (): ScreenRef => {
     const ref = readScreen();
     return ref.kind === 'video' && !captureVideoPosition ? { ...ref, offsetSeconds: 0 } : ref;
@@ -3487,6 +3510,7 @@ export const App: React.FC = () => {
       throw error;
     }
     engineRef.current = engine;
+    engine.spectacleShowClock = timelineRef;
     const rawDirectorBindings = engine.getCaptureBindings();
     directorBindingsRef.current = {
       perspectiveCamera: rawDirectorBindings.perspectiveCamera,
@@ -3744,20 +3768,7 @@ export const App: React.FC = () => {
         interchange: interchangeRef.current, cameraShots: cameraShotsRef.current,
       }),
       cameraTrackState: () => {
-        const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
-        const serialized = makeShowFile(
-          rigRef.current,
-          cuesRef.current,
-          showStateRef.current,
-          validActiveCue,
-          { camera: activeCameraRef.current, volume: volumeRef.current },
-          timelineRef.current.read(),
-          { music: readMusic(), screen: readScreen() },
-          stageWithExportedIds(nativeStage.current),
-          interchangeRef.current,
-          crowdRef.current,
-          cameraShotsRef.current,
-        );
+        const serialized = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read(), undefined, undefined, { camera: activeCameraRef.current, volume: volumeRef.current });
         return structuredClone({
           shots: cameraShotsRef.current,
           director: cameraDirectorRef.current?.getStatus() ?? { enabled: false, pausedByOrbit: false, activeShotId: null },
@@ -5163,6 +5174,19 @@ export const App: React.FC = () => {
     cuesRef.current = next;
     setCues(next);
   };
+  // The spectacle runtime always gets the latest document AND the active bundle assets (drone trajectories).
+  const syncSpectacle = () => engineRef.current?.setSpectacleDocument(fxRef.current.spectacle, activeBundleAssets.current);
+  const spectacleRuntime = () => engineRef.current?.spectacle;
+  const installFx = (next?: SpectacleShowFields) => {
+    fxRef.current = { spectacle: next?.spectacle, audioLtc: next?.audioLtc };
+    void syncSpectacle();
+  };
+  /** New/opened/restored document: camera shots + Wave F spectacle fields, then a fresh camera director. */
+  const installDocLayers = (doc?: { cameraShots?: readonly ShowCameraShot[] } & SpectacleShowFields) => {
+    installCameraShots(doc?.cameraShots ?? []);
+    installFx(doc);
+    cameraDirectorRef.current?.resetForNewDocument();
+  };
   const installCameraShots = (next: readonly ShowCameraShot[]) => {
     const copy = structuredClone([...next]);
     cameraShotsRef.current = copy;
@@ -5361,6 +5385,11 @@ export const App: React.FC = () => {
         const eng = engineRef.current as unknown as { customTex?: { needsUpdate: boolean } | null } | null;
         if (eng?.customTex) eng.customTex.needsUpdate = true;
       },
+      // Wave F (FL11/FL15): runtime ready with the latest doc, LTC audio prep, governor prewarm, show-time map.
+      prepareSpectacleReady: syncSpectacle,
+      prepareSpectacleAudio: (pcm) => spectacleRuntime()?.prepareAudio(pcm),
+      prewarmSpectacleGovernor: (ms, fps) => spectacleRuntime()?.prewarmGovernor(ms, fps),
+      resolveShowTimeMs: (ms) => spectacleRuntime()?.resolveShowTimeMs(ms),
       ...overrides,
     };
   }
@@ -5469,6 +5498,7 @@ export const App: React.FC = () => {
     mvrReport: lastMvrReportRef.current,
     cues: cuesRef.current,
     cameraShots: cameraShotsRef.current,
+    fx: fxRef.current,
     takeSnapshot: timelineRef.current.readTakeSnapshot(),
     ...(resetShowcaseLook ? { showcaseLookDefaults: {
       tilt: showStateRef.current.laser.tilt,
@@ -5598,6 +5628,7 @@ export const App: React.FC = () => {
         if (change.cameraShots) {
           installCameraShots(change.cameraShots);
         }
+        if ('fx' in change) installFx(change.fx);
         if ('takeSnapshot' in change) {
           const nextSnap = change.takeSnapshot ?? {};
           timelineRef.current.replaceTakeSnapshot(nextSnap);
@@ -5835,6 +5866,7 @@ export const App: React.FC = () => {
           setGizmoMode((prev) => (prev === null ? prev : null));
           return false;
         }
+        if (spectacleGizmoRef.current?.(payload)) return true;
         if (payload.docRevision !== state.gizmoDocRevision) {
           engine.cancelTransformGizmo(true);
           setGizmoMode((prev) => (prev === null ? prev : null));
@@ -6008,6 +6040,7 @@ export const App: React.FC = () => {
       bundleAssets: activeBundleAssets.current?.retain(),
       cues: structuredClone(cuesRef.current),
       cameraShots: structuredClone(cameraShotsRef.current),
+      ...fxRef.current,
       activeCueId: activeCueIdRef.current,
       cueModified: liveDesk.cueModified,
       showState: structuredClone(showStateRef.current),
@@ -6058,8 +6091,7 @@ export const App: React.FC = () => {
     clearAllBumps();
     setRig(snap.rig);
     setCues(snap.cues);
-    installCameraShots(snap.cameraShots);
-    cameraDirectorRef.current?.resetForNewDocument();
+    installDocLayers(snap);
     setActiveCueId(snap.activeCueId);
     setCueModified(snap.cueModified);
     setShowState(deskLook);
@@ -6128,8 +6160,7 @@ export const App: React.FC = () => {
       wallClock.set(0, false);
       setRig(doc.rig);
       setCues([]);
-      installCameraShots([]);
-      cameraDirectorRef.current?.resetForNewDocument();
+      installDocLayers();
       setActiveCueId(null);
       setCueModified(false);
       setShowState(look);
@@ -6171,8 +6202,7 @@ export const App: React.FC = () => {
     replayMusicClock.current = 0;
     setRig(nextRig);
     setCues(file.cues);
-    installCameraShots(file.cameraShots ?? []);
-    cameraDirectorRef.current?.resetForNewDocument();
+    installDocLayers(file);
     setActiveCueId(file.activeCueId);
     setCueModified(false);
     setShowState(look);
@@ -6359,8 +6389,7 @@ export const App: React.FC = () => {
     clearAllBumps();
     setRig(nextRig);
     setCues(presetCues(nextRig));
-    installCameraShots([]);
-    cameraDirectorRef.current?.resetForNewDocument();
+    installDocLayers();
     setActiveCueId(null);
     setCueModified(false);
     setShowState(freshLook);
@@ -6499,8 +6528,7 @@ export const App: React.FC = () => {
       shotDocumentIdRef.current = openedShotDocId;
       setShotDocumentId(openedShotDocId);
       installCues(file.cues); setActiveCueId(file.activeCueId);
-      installCameraShots(file.cameraShots ?? []);
-      cameraDirectorRef.current?.resetForNewDocument();
+      installDocLayers(file);
       setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
       setShowState(look); autoDirRef.current = look.autoDirector;
       setScreen(wall); setCaptureVideoPosition(false); setVolume(file.controls?.volume ?? 0.72); setActiveCamera(file.controls?.camera ?? 'foh');
@@ -6876,22 +6904,9 @@ export const App: React.FC = () => {
       }
       return;
     }
-    const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
     const musicRef = readMusic();
     const screenRefVal = readScreen();
-    const showFile = makeShowFile(
-      rigRef.current,
-      cuesRef.current,
-      showStateRef.current,
-      validActiveCue,
-      { camera: activeCamera, volume },
-      take,
-      { music: musicRef, screen: screenRefVal },
-      stageWithExportedIds(nativeStage.current),
-      interchangeRef.current,
-      crowdRef.current,
-      cameraShotsRef.current,
-    );
+    const showFile = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, take, { music: musicRef, screen: screenRefVal });
     const referenced = referencedFiles(showFile.media, showFile.cues, showFile.timeline, showFile.stage);
     const mediaFiles: { kind: 'file' | 'image' | 'video'; file: File }[] = [];
     for (const key of referenced) {
@@ -7029,22 +7044,9 @@ export const App: React.FC = () => {
     // Re-check undecided boot recovery offer before any non-forced write (QA L1).
     if (!forceOverwrite && recoverableSessionRef.current) return;
     const epoch = sessionRecoveryEpochRef.current;
-    const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
     let showJson: string;
     try {
-      const showFile = makeShowFile(
-        rigRef.current,
-        cuesRef.current,
-        showStateRef.current,
-        validActiveCue,
-        { camera: activeCamera, volume },
-        timelineRef.current.read(),
-        { music: readMusic(), screen: readScreen() },
-        stageWithExportedIds(nativeStage.current),
-        interchangeRef.current,
-        crowdRef.current,
-        cameraShotsRef.current,
-      );
+      const showFile = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
       showJson = JSON.stringify(showFile);
     } catch (err) {
       if (epoch !== sessionRecoveryEpochRef.current) return;
@@ -7300,20 +7302,7 @@ export const App: React.FC = () => {
         );
         return;
       }
-      const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
-      const file = makeShowFile(
-        rig,
-        cues,
-        showState,
-        validActiveCue,
-        { camera: activeCamera, volume },
-        timeline.snapshot(),
-        { music: readMusic(), screen: readScreen() },
-        stageWithExportedIds(nativeStage.current),
-        interchangeRef.current,
-        crowdRef.current,
-        cameraShotsRef.current,
-      );
+      const file = deskShowFile(rig, cues, showState, activeCueId, timeline.snapshot());
       const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
       const saved = await saveCustomStageForXrWalk({
         showFile: file,
@@ -7333,9 +7322,7 @@ export const App: React.FC = () => {
   }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
 
   const serializeCurrentShow = async (format: 'sfshow' | 'bundle' | 'show' | 'loose-show') => {
-    const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
-    const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
-      { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current, cameraShotsRef.current);
+    const file = deskShowFile(rig, cues, showState, activeCueId, timeline.snapshot());
     if (format === 'sfshow' || format === 'bundle') {
       const reference = activeBundleAssets.current?.retain();
       const bundledMedia = new Map(assets.current);
@@ -7471,9 +7458,7 @@ export const App: React.FC = () => {
     if (action === 'show' || action === 'loose-show' || action === 'bundle') {
       const saveStartRev = sessionDirtyMutationRevRef.current;
       const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
-      const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
-      const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
-        { music: readMusic(), screen: readScreen() }, stageWithExportedIds(nativeStage.current), interchangeRef.current, crowdRef.current, cameraShotsRef.current);
+      const file = deskShowFile(rig, cues, showState, activeCueId, timeline.snapshot());
       if (hasDesktopConfirm) {
         pendingDesktopSaveRevRef.current = saveStartRev;
       }
@@ -8406,21 +8391,8 @@ export const App: React.FC = () => {
     };
     let trimmed: ReturnType<typeof trimShowTake>;
     try {
-      trimmed = trimShowTake(snap.timeline, nativeStage.current, startMs, endMs, fallbackBase, cuesRef.current);
-      const validActiveCue = cuesRef.current.some(c => c.id === activeCueIdRef.current) ? activeCueIdRef.current : null;
-      const candidateShow = makeShowFile(
-        rigRef.current,
-        cuesRef.current,
-        showStateRef.current,
-        validActiveCue,
-        { camera: activeCamera, volume },
-        trimmed.timeline,
-        { music: readMusic(), screen: readScreen() },
-        stageWithExportedIds(trimmed.stage),
-        interchangeRef.current,
-        crowdRef.current,
-        cameraShotsRef.current,
-      );
+      trimmed = trimShowTake(snap.timeline, nativeStage.current, startMs, endMs, fallbackBase, cuesRef.current, fxRef.current.spectacle?.programs);
+      const candidateShow = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, trimmed.timeline, undefined, trimmed.stage);
       parseShowFile(JSON.stringify(candidateShow));
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not trim take.');
@@ -8533,8 +8505,7 @@ export const App: React.FC = () => {
         applyRig(nextRig, false, 'transient');
         activeCueIdRef.current = file.activeCueId;
         installCues(file.cues);
-        installCameraShots(file.cameraShots ?? []);
-        cameraDirectorRef.current?.resetForNewDocument();
+        installDocLayers(file);
         setActiveCueId(file.activeCueId);
         setCueModified(differsFromCue(look, file.cues.find((c) => c.id === file.activeCueId), wall));
         showStateRef.current = look;
@@ -8687,8 +8658,7 @@ export const App: React.FC = () => {
       cuesRef.current = nextCues;
       activeCueIdRef.current = snap.activeCueId;
       setCues(nextCues);
-      installCameraShots(snap.cameraShots ?? []);
-      cameraDirectorRef.current?.resetForNewDocument();
+      installDocLayers(snap);
       setActiveCueId(snap.activeCueId);
       setCueModified(false);
       showStateRef.current = nextLook;
@@ -8726,6 +8696,7 @@ export const App: React.FC = () => {
       bundleAssets: activeBundleAssets.current,
       cues: cur.cues,
       cameraShots: cameraShotsRef.current,
+      ...fxRef.current,
       look: cur.showState,
       operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
       activeCueId: cur.activeCueId,
@@ -10757,6 +10728,9 @@ export const App: React.FC = () => {
             onSetTimelineShot: handleSetTimelineCameraShot,
             onSeekTake: seekTake,
           } satisfies CameraTrackPanelProps) : undefined}
+          spectacle={capabilities.edit ? {
+            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues,
+          } : undefined}
         />
       )}
       </>

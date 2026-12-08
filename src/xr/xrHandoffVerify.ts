@@ -9,6 +9,7 @@ import { clampXrShowState } from '../data/demoLooks';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import { defaultMediaPool, type MediaPool } from '../data/mediaPool';
 import { parseShowFile, type StageForgeShowFile } from '../data/showFile';
+import { hasMeaningfulSpectacle } from '../data/spectacleSemantics';
 import {
   defaultSignalTowerWalk,
   verifyXrHandoffEnvelope,
@@ -20,6 +21,8 @@ import {
 export const XR_MISSING_AUDIO_NOTICE = 'Recorded audio unavailable; playing the lighting take silently.';
 export const XR_LIVE_AUDIO_NOTICE = 'Live audio is disabled in VR; playing silently.';
 export const XR_CUSTOM_WALL_NOTICE = 'Image, video, and live LED walls play as procedural spectrum in VR.';
+export const XR_AUDIO_LTC_NOTICE = 'Audio LTC chase is Studio/Desktop only and inactive in VR.';
+export const XR_SPECTACLE_NOTICE = 'Spectacle effects use XR-lite preview caps in VR.';
 
 const SAFE_AUDIO_MIME_RE = /^audio\/[\w.+-]+$/i;
 
@@ -84,6 +87,8 @@ function collectUnsupportedNotices(
   if (hasMissingTakeAudio) notices.push(XR_MISSING_AUDIO_NOTICE);
   if (hasLiveAudio) notices.push(XR_LIVE_AUDIO_NOTICE);
   if (hasCustomWall) notices.push(XR_CUSTOM_WALL_NOTICE);
+  if (parsed.audioLtc) notices.push(XR_AUDIO_LTC_NOTICE);
+  if (hasMeaningfulSpectacle(parsed.spectacle)) notices.push(XR_SPECTACLE_NOTICE);
   return notices;
 }
 

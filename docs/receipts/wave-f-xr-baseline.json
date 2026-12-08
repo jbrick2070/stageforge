@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "kind": "wave-f-xr-baseline",
+  "source": "docs/receipts/xr-budget-C5.json",
+  "baseHeadSha": "74ae970",
+  "note": "Per-eye XR budget headroom available to Wave F spectacle subsystems (XR-lite admission, src/spectacle/core/xrAdmission.ts). Figures are C5 session peaks per eye.",
+  "budget": {
+    "maxCallsPerEye": 165,
+    "maxTrianglesPerEye": 420000
+  },
+  "scenes": {
+    "signalTower": {
+      "peakCallsPerEye": 149,
+      "peakTrianglesPerEye": 415130,
+      "headroomCalls": 16,
+      "headroomTriangles": 4870
+    },
+    "detroit": {
+      "peakCallsPerEye": 149,
+      "peakTrianglesPerEye": 416798,
+      "headroomCalls": 16,
+      "headroomTriangles": 3202
+    },
+    "lagoon": {
+      "targetMaxCallsPerEye": 155,
+      "targetMaxTrianglesPerEye": 400000,
+      "note": "Wave F spectacle showcase venue target (leaves admission room for XR-lite L0)."
+    }
+  },
+  "xrLite": {
+    "L0": {
+      "drawCalls": 4,
+      "triangles": 1920
+    }
+  }
+}

@@ -170,6 +170,8 @@ export function useShowTimeline(
       stopDrivers();
     },
     readTakeSnapshot: (): TakeSnapshot => transport.readTakeSnapshot(),
+    /** Current desk frame (the record sampler); seeds Event 0 when binding on a blank take. */
+    sample,
     replaceTakeSnapshot: (next: TakeSnapshot) => {
       transport.replaceTakeSnapshot(next);
       stopDrivers();

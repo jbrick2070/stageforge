@@ -3,6 +3,7 @@ import { resolveTakeFrame, type TransportFrame } from './showClock';
 import { makeCueFadeDescriptor } from './cueFade';
 import { cloneConcertOptics, DEFAULT_CONCERT_OPTICS } from './concertOptics';
 import type { ShowCue, ShowState } from '../types/show';
+import { carrySpectacleStartsAcrossTrim } from './spectacleSemantics';
 
 export const MIN_TRIMMED_TAKE_MS = 250;
 
@@ -41,6 +42,8 @@ export function trimTake(
   requestedEndMs: number,
   base: TransportFrame,
   cues?: readonly ShowCue[],
+  /** Spectacle programs (id + duration) so still-running starts carry across the cut (`M8`). */
+  programs?: readonly { id: string; durationMs: number }[],
 ): TrimTakeResult {
   if (!Number.isFinite(requestedStartMs) || !Number.isFinite(requestedEndMs)) {
     throw new Error('Trim boundaries must be finite numbers.');
@@ -98,6 +101,9 @@ export function trimTake(
     }
   }
   let latestShot: { binding: NonNullable<TimelineEvent['shot']>; atMs: number } | undefined;
+  // Show v24 (`M8`/`N1`): carry still-running programs (including cue-started ones) onto Event 0 and suppress
+  // Event 0 cue re-starts for programs that already stopped or ended before the cut.
+  const settledSpectacle = carrySpectacleStartsAcrossTrim(timeline.events, startMs, programs, cues, resolved.cueId);
   for (const raw of timeline.events) {
     if (raw.atMs > startMs) break;
     const binding = raw.shot ?? (raw.cueId ? cueShotById?.get(raw.cueId) : undefined);
@@ -122,6 +128,7 @@ export function trimTake(
     screen: structuredClone(resolved.screen ?? base.screen),
     ...(splitFade ? { cueFade: splitFade } : {}),
     ...(settledShot ? { shot: settledShot } : {}),
+    ...(settledSpectacle ? { spectacle: settledSpectacle } : {}),
   };
 
   const nextBase: TransportFrame = {
@@ -236,11 +243,12 @@ export function trimShowTake(
   requestedEndMs: number,
   base: TransportFrame,
   cues?: readonly ShowCue[],
+  programs?: readonly { id: string; durationMs: number }[],
 ): TrimShowTakeResult {
   const duration = Math.max(0, Math.round(timeline.durationMs));
   const startMs = Math.max(0, Math.min(duration, Math.round(requestedStartMs)));
   const endMs = Math.max(0, Math.min(duration, Math.round(requestedEndMs)));
-  const result = trimTake(timeline, startMs, endMs, base, cues);
+  const result = trimTake(timeline, startMs, endMs, base, cues, programs);
   const nextStage = trimStageScreenEvents(stage, startMs, endMs);
   return {
     ...result,

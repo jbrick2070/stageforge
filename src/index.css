@@ -1408,16 +1408,16 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .rig-builder-header button { display: grid; place-items: center; }
 
   .stage-dock[hidden], .cue-options[hidden] { display: none; }
-  .desk-tabs { padding: 0 6px; gap: 6px; }
-  .desk-tabs-scroll { flex: 1; gap: 4px; scrollbar-width: none; }
+  .desk-tabs { padding: 0 4px; gap: 4px; }
+  .desk-tabs-scroll { flex: 1; gap: 2px; scrollbar-width: none; }
   .desk-tabs-scroll[data-more-left="true"] { mask-image: linear-gradient(to right, transparent, #000 10px); }
   .desk-tabs-scroll[data-more-right="true"] { mask-image: linear-gradient(to left, transparent, #000 10px); }
   .desk-tabs-scroll[data-more-left="true"][data-more-right="true"] {
     mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
   }
   :is(.desk-tab, .desk-measure) {
-    flex: 1 0 44px; min-height: 44px; flex-direction: column; justify-content: center;
-    font-size: 10px; padding-inline: 3px; gap: 4px;
+    flex: 1 0 38px; min-height: 44px; flex-direction: column; justify-content: center;
+    font-size: 10px; padding-inline: 2px; gap: 4px;
   }
   :is(.desk-tab, .desk-measure) svg { display: block; width: 13px; height: 13px; }
   .desk-collapse { display: grid; place-items: center; width: 44px; height: 44px; }

@@ -125,4 +125,12 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)concertMediaCache-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    // Wave F lazy engine-side spectacle adapter + runtime (loaded by StageEngine only for a non-empty v24
+    // spectacle; 0 B at startup). The runtime is reached only through this adapter's narrow frozen facade.
+    id: 'spectacleHost',
+    facadeSuffix: '/src/engine/spectacleHost.ts',
+    chunkPattern: /(?:^|\/)spectacleHost-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

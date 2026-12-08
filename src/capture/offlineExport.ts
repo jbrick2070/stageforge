@@ -172,6 +172,15 @@ export interface OfflineExportHost {
   readonly restoreShowStateAfterExport?: () => void;
   readonly getLedVideoElement?: () => HTMLVideoElement | null;
   readonly markLedVideoTextureDirty?: () => void;
+  /**
+   * Wave F1 hook points (`FL11`), called in this order before frame 0 and pure no-ops when absent:
+   * await spectacle readiness, analyze program audio (LTC), then prewarm the room flash governor.
+   */
+  readonly prepareSpectacleReady?: () => Promise<void> | undefined;
+  readonly prepareSpectacleAudio?: (pcm: OfflinePcmTrack) => Promise<void> | void;
+  /** Map media time to authoritative show time (LTC chase / range offsets). Identity when absent. */
+  readonly resolveShowTimeMs?: (nowMs: number) => number | undefined;
+  readonly prewarmSpectacleGovernor?: (rangeStartMs: number, fps: number) => void;
 }
 
 export interface OfflineResolutionLedgerCheck {
@@ -999,8 +1008,14 @@ export async function runOfflineExport(
     }
     stillHost.setViewportHeight(codecCap.height);
 
-    // Start isolated deterministic session (stops live rAF, resets clocks/governors/pods/fixtures/particles).
+    // Prepare any lazy spectacle runtime BEFORE beginOfflineRenderSession so snapshot/reset captures it cleanly (`L8`).
+    await host.prepareSpectacleReady?.();
+    // Start isolated deterministic session (stops live rAF, resets clocks/governors/pods/fixtures/particles/spectacle).
     offlineSession = beginOfflineRenderSession(sessionHost);
+    if (pcmTrack) await host.prepareSpectacleAudio?.(pcmTrack);
+    // Prewarm ends exactly at the export range start (first exported frame's media time, mapped to show time).
+    const rangeStartMs = clock.nowMs;
+    host.prewarmSpectacleGovernor?.(host.resolveShowTimeMs?.(rangeStartMs) ?? rangeStartMs, fpsSpec.num / fpsSpec.den);
 
     const cameraTrack = options.useShowCameraTrack ? host.getCameraTrack?.() ?? null : null;
     const useCameraTrack = Boolean(cameraTrack && camBindings && hasAuthoredCameraTrack(cameraTrack));
@@ -1087,7 +1102,7 @@ export async function runOfflineExport(
       await activeSink.waitBackpressure(signal);
 
       // Evaluate show state / timeline at exact media time.
-      host.applyShowStateAtMs?.(tick.nowMs, tick.dtSec);
+      host.applyShowStateAtMs?.(host.resolveShowTimeMs?.(tick.nowMs) ?? tick.nowMs, tick.dtSec);
 
       // Seek LED-wall video element if present.
       const ledVideo = host.getLedVideoElement?.() ?? null;

@@ -32,6 +32,16 @@ export const OFFLINE_SESSION_SENTINEL = 'stageforge.offlineSession.v1';
  * Kept as a direct bridge so `StageEngine.ts` pays only ~35 bytes in `xr-show.html` while
  * `offlineSession.ts` validates every property upfront at session start (0 B in XR).
  */
+/**
+ * Wave F (`FL11`) optional spectacle hook (satisfied by the lazy `SpectacleRuntime` the engine holds in
+ * `spectacle`). Snapshotted, reset and restored alongside the preview flash state; absent → no-op.
+ */
+export interface OfflineSpectacleSessionHook {
+  snapshotSession(): unknown;
+  beginOfflineSession(): void;
+  restoreSession(snapshot: unknown): void;
+}
+
 export interface OfflineSessionHost {
   readonly disposed: boolean;
   readonly webXrLease: unknown;
@@ -57,6 +67,7 @@ export interface OfflineSessionHost {
   blinderTungsten: TungstenFilamentState;
   crowdDanceTransport?: CrowdDanceTransport;
   particles?: { reset(): void } | null;
+  spectacle?: OfflineSpectacleSessionHook | null;
   showFillEnvelope?: { reset(): void; value?: number } | null;
   manualFadeStart?: number;
   directedStep?: number;
@@ -276,6 +287,7 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
   let savedLaserSpeed: number[];
   let savedLaserRot: number[];
   let savedPreviewFlash: PreviewFlashState;
+  let savedSpectacle: unknown = null;
   let savedAudioMod: AudioModulationState;
   let savedTungsten: TungstenFilamentState;
   let savedCrowd: unknown;
@@ -321,6 +333,7 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     savedLaserSpeed = [...host.laserSpeedPhaseOffsets];
     savedLaserRot = [...host.laserRotPhaseOffsets];
     savedPreviewFlash = structuredClone(host.previewFlashState);
+    savedSpectacle = host.spectacle ? host.spectacle.snapshotSession() : null;
     savedAudioMod = structuredClone(host.audioModState);
     savedTungsten = structuredClone(host.blinderTungsten);
     savedCrowd = host.crowdDanceTransport ? structuredClone(host.crowdDanceTransport) : null;
@@ -379,6 +392,7 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     host.laserRotPhaseOffsets.fill(0);
     resetTungstenFilamentState(host.blinderTungsten);
     resetPreviewFlashInPlace(host.previewFlashState);
+    host.spectacle?.beginOfflineSession();
     resetAudioModInPlace(host.audioModState);
     if (host.crowdDanceTransport) {
       copyStateInPlace(host.crowdDanceTransport, new CrowdDanceTransport());
@@ -444,6 +458,7 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
       }
       copyStateInPlace(host.blinderTungsten, savedTungsten);
       copyStateInPlace(host.previewFlashState, savedPreviewFlash, true);
+      if (savedSpectacle !== null) host.spectacle?.restoreSession(savedSpectacle);
       copyStateInPlace(host.audioModState, savedAudioMod, true);
       if (host.crowdDanceTransport && savedCrowd) {
         copyStateInPlace(host.crowdDanceTransport, savedCrowd);

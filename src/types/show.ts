@@ -3,6 +3,7 @@ import type { DemoPosition } from '../data/demoShow';
 import type { LogicalDmxUniverse } from '../data/dmxUniverses';
 import type { ConcertOptics } from '../data/concertOptics';
 import type { CameraShotBinding } from '../data/cameraShotTypes';
+import type { SpectacleBinding } from './spectacleTypes';
 
 export type VenueType = 'arena' | 'warehouse' | 'festival' | 'theatre' | 'club';
 
@@ -412,7 +413,14 @@ export interface ShowCue {
   followSeconds?: number; // Omit for a manual hold.
   screen?: ScreenRef;
   shot?: CameraShotBinding; // Optional authored camera-shot binding (Show v23).
+  spectacle?: SpectacleBinding; // Optional preview-only spectacle program starts/stops (Show v24).
   state: Partial<ShowState>;
+}
+
+/** Spectacle surface shared by timeline events (`TimelineEvent` in showFile.ts extends the same shape). */
+export interface ShowTimelineEvent {
+  atMs: number;
+  spectacle?: SpectacleBinding; // Optional preview-only spectacle program starts/stops (Show v24).
 }
 
 export interface AudioMetrics {

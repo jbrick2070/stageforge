@@ -1,7 +1,7 @@
 export const MAX_RETAINED_BUNDLE_ASSET_BYTES = 256 * 1024 * 1024;
 export const MAX_BUNDLE_ENTRIES = 8192;
 
-const ASSET_ROLES = ['mvr-resource', 'gdtf-profile', 'equipment-pack', 'reference-dxf', 'venue-prop-glb', 'paperwork-template', 'media'] as const;
+const ASSET_ROLES = ['mvr-resource', 'gdtf-profile', 'equipment-pack', 'reference-dxf', 'venue-prop-glb', 'paperwork-template', 'media', 'drone-trajectory'] as const;
 export type BundleAssetRole = typeof ASSET_ROLES[number];
 
 export type BundleAssetProvenance = Readonly<{

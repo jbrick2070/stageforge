@@ -352,6 +352,7 @@ export function stepPreviewFixtureUnit(
   rawIntensity: number,
   rawColor: THREE.Color,
   outColor: THREE.Color,
+  useSharedClock = false,
 ): number {
   const safeInt = Number.isFinite(rawIntensity) && rawIntensity > 0 ? rawIntensity : 0;
   const gov =
@@ -371,7 +372,7 @@ export function stepPreviewFixtureUnit(
   const eb = rawColor.b * safeInt;
   const res = stepGovernedRgb(
     gov,
-    null,
+    useSharedClock ? state.budgetClock : null,
     state.clockMs,
     er,
     eg,
@@ -383,6 +384,8 @@ export function stepPreviewFixtureUnit(
     PREVIEW_REFRACTORY_MS,
     RGB_OUT_SCRATCH,
   );
+  // Wave F (`FL5`): while a spectacle is active, fixture units share the room budget clock with it.
+  if (useSharedClock) syncPreviewClockEdges(state);
   if (res.limited) {
     state.limitedUntilMs = Math.max(state.limitedUntilMs, state.clockMs + PREVIEW_FLASH_LIMITED_HOLD_MS);
   }

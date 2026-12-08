@@ -24,6 +24,18 @@ import schemaV20 from '../schemas/show-v20.schema.json';
 import schemaV21 from '../schemas/show-v21.schema.json';
 import schemaV22 from '../schemas/show-v22.schema.json';
 import schemaV23 from '../schemas/show-v23.schema.json';
+import schemaV24 from '../schemas/show-v24.schema.json';
+import type { AudioLtcConfig, SpectacleBinding, SpectacleDocument, SpectacleShowFields } from '../types/spectacleTypes';
+import {
+  cloneAudioLtc,
+  hasMeaningfulAudioLtc,
+  hasMeaningfulSpectacleBinding,
+  normalizeSpectacle,
+  normalizeSpectacleBinding,
+  spectacleProgramIds,
+  validateSpectacleSemantics,
+  type SpectacleBindingSite,
+} from './spectacleSemantics';
 import {
   hasNonZeroCameraLookVector,
   type CameraShotBinding,
@@ -73,6 +85,7 @@ export const V20_SCHEMA_URL = showSchemaUrl(20);
 export const V21_SCHEMA_URL = showSchemaUrl(21);
 export const V22_SCHEMA_URL = showSchemaUrl(22);
 export const V23_SCHEMA_URL = showSchemaUrl(23);
+export const V24_SCHEMA_URL = showSchemaUrl(24);
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -146,6 +159,8 @@ export interface TimelineEvent {
   bump?: BumpState;
   music?: MusicRef;
   screen?: ScreenRef;
+  /** Optional preview-only spectacle program starts/stops (Show v24). */
+  spectacle?: SpectacleBinding;
 }
 
 export interface ShowTimeline {
@@ -187,6 +202,10 @@ export interface StageForgeShowFile {
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
   cameraShots?: ShowCameraShot[];
+  /** Optional preview-only spectacle layer (Show v24). Never a firing or flight system. */
+  spectacle?: SpectacleDocument;
+  /** Optional audio LTC chase settings (Show v24, Studio/Desktop only). */
+  audioLtc?: AudioLtcConfig;
 }
 
 // The public schema also supplies the reader's field allowlist and value bounds.
@@ -240,6 +259,7 @@ const versions: Record<ShowSchemaVersion, ShowSchema> = {
   21: schemaV21 as ShowSchema,
   22: schemaV22 as ShowSchema,
   23: schemaV23 as ShowSchema,
+  24: schemaV24 as ShowSchema,
 };
 const compiledPatterns = new Map<string, RegExp>();
 
@@ -661,7 +681,7 @@ export interface DesignContent {
 }
 
 export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
-  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23;
+  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24;
   unitOverrideLevel: number;
 }): DesignContent {
   const allowedKeys = schemaVersion >= 22 ? ['rig', 'stage', 'crowd', 'look'] : ['rig', 'stage', 'crowd'];
@@ -744,7 +764,25 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
       invalid('show.crowd', error instanceof Error ? error.message : 'is invalid');
     }
   }
+  if (version >= 24) {
+    validateSpectacleSemantics(
+      { spectacle: show.spectacle, audioLtc: show.audioLtc, bindings: spectacleBindingSites(show.cues, show.timeline) },
+      invalid,
+      'show',
+    );
+  }
   return show;
+}
+
+function spectacleBindingSites(cues: readonly ShowCue[], timeline?: ShowTimeline): SpectacleBindingSite[] {
+  const sites: SpectacleBindingSite[] = [];
+  cues.forEach((cue, i) => {
+    if (cue.spectacle) sites.push({ path: `show.cues[${i}].spectacle`, binding: cue.spectacle });
+  });
+  timeline?.events.forEach((event, i) => {
+    if (event.spectacle) sites.push({ path: `show.timeline.events[${i}].spectacle`, binding: event.spectacle });
+  });
+  return sites;
 }
 
 function requiredShowVersions(features: {
@@ -763,6 +801,7 @@ function requiredShowVersions(features: {
   models: boolean;
   concertOptics: boolean;
   cameraTrack: boolean;
+  spectacle?: boolean;
 }): ShowSchemaVersion[] {
   const required: ShowSchemaVersion[] = [2];
   if (features.stage) required.push(3);
@@ -781,7 +820,14 @@ function requiredShowVersions(features: {
   if (features.models) required.push(21);
   if (features.concertOptics) required.push(22);
   if (features.cameraTrack) required.push(23);
+  if (features.spectacle) required.push(24);
   return required;
+}
+
+/** An event keeps at least one field besides `atMs` (schema `minProperties: 2`), so a pruned binding-only event is
+ * dropped rather than written invalid (`L4`; a bare Event 0 only when it is the sole event: a valid empty take). */
+function eventHasContent(event: TimelineEvent) {
+  return Object.entries(event).some(([key, value]) => key !== 'atMs' && value !== undefined);
 }
 
 export function makeShowFile(
@@ -790,7 +836,12 @@ export function makeShowFile(
   interchange?: ShowInterchange,
   crowd?: CrowdLayout,
   cameraShots?: readonly ShowCameraShot[],
+  spectacleFields?: SpectacleShowFields,
 ): StageForgeShowFile {
+  // Write-lowest (FL10): empty spectacle containers and dangling program bindings never force v24.
+  const cleanSpectacle = normalizeSpectacle(spectacleFields?.spectacle);
+  const cleanAudioLtc = hasMeaningfulAudioLtc(spectacleFields?.audioLtc) ? cloneAudioLtc(spectacleFields.audioLtc) : undefined;
+  const programIds = spectacleProgramIds(cleanSpectacle);
   const refs = rigReferences(rig);
   const cleanInterchange = normalizeInterchange(pruneRemovedLayoutInterchange(interchange, rig, stage));
   // A browser take may end before a secondary wall's last native event.
@@ -806,6 +857,7 @@ export function makeShowFile(
   }
   const cleanCues = cues.map(cue => ({
     ...cue, state: portableLook(cue.state, refs, true), screen: cue.screen && portableMedia(cue.screen),
+    spectacle: normalizeSpectacleBinding(cue.spectacle, programIds),
   }));
   const cleanLook = portableLook(look, refs, false);
   const cleanTimeline = timeline && {
@@ -815,7 +867,8 @@ export function makeShowFile(
     events: timeline.events.map(event => ({
       ...event, look: event.look && portableLook(event.look, refs, true),
       music: event.music && portableMedia(event.music), screen: event.screen && portableMedia(event.screen),
-    })),
+      spectacle: normalizeSpectacleBinding(event.spectacle, programIds),
+    })).filter((event, index, all) => !timeline.events[index].spectacle || eventHasContent(event) || (index === 0 && all.length > 1)),
   };
   const hasAudioMapField = (s?: Partial<ShowState>) => s?.audioMap !== undefined;
   const hasV9 =
@@ -866,6 +919,9 @@ export function makeShowFile(
     (cleanCameraShots !== undefined && cleanCameraShots.length > 0) ||
     cleanCues.some((c) => c.shot !== undefined) ||
     (cleanTimeline?.events.some((e) => e.shot !== undefined) ?? false);
+  const hasV24 = cleanSpectacle !== undefined || cleanAudioLtc !== undefined ||
+    cleanCues.some((c) => hasMeaningfulSpectacleBinding(c.spectacle)) ||
+    (cleanTimeline?.events.some((e) => hasMeaningfulSpectacleBinding(e.spectacle)) ?? false);
   const version = Math.max(...requiredShowVersions({
     stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
@@ -874,11 +930,14 @@ export function makeShowFile(
     models: hasModels,
     concertOptics: hasV22,
     cameraTrack: hasV23,
+    spectacle: hasV24,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
   const show = decode({
     $schema, format: 'stageforge-show', version, rig, stage, crowd, interchange: cleanInterchange,
     ...(cleanCameraShots ? { cameraShots: cleanCameraShots } : {}),
+    ...(cleanSpectacle ? { spectacle: cleanSpectacle } : {}),
+    ...(cleanAudioLtc ? { audioLtc: cleanAudioLtc } : {}),
     cues: cleanCues,
     look: cleanLook, activeCueId, controls,
     timeline: cleanTimeline,
@@ -934,6 +993,7 @@ export function validateCueListForRig(
   rig: RigConfig,
   path = 'cues',
   cameraShots?: readonly ShowCameraShot[],
+  spectacle?: SpectacleDocument,
 ): ShowCue[] {
   const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, { type: 'array', maxItems: 500, items: { $ref: '#/$defs/cue' } }, path, false, schema) as ShowCue[];
@@ -948,7 +1008,15 @@ export function validateCueListForRig(
       invalid(`${path}[${i}].shot.id`, `references unknown camera shot "${cue.shot.id}"`);
     }
   });
+  validateBindingsOnly(spectacle, parsed.map((cue, i) => ({ path: `${path}[${i}].spectacle`, binding: cue.spectacle })));
   return parsed;
+}
+
+/** Strict proposal check: every cue/event program binding must resolve against the current spectacle programs. */
+function validateBindingsOnly(spectacle: SpectacleDocument | undefined, sites: SpectacleBindingSite[]) {
+  if (!sites.some((site) => site.binding)) return;
+  const programs = { mode: 'preview-only', version: 1, seed: 0, programs: spectacle?.programs } as SpectacleDocument;
+  validateSpectacleSemantics({ spectacle: programs, bindings: sites }, invalid, '');
 }
 
 export function validateTimelineForRig(
@@ -957,6 +1025,7 @@ export function validateTimelineForRig(
   stage?: NativeStage,
   path = 'timeline',
   cameraShots?: readonly ShowCameraShot[],
+  spectacle?: SpectacleDocument,
 ): ShowTimeline {
   const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, schema.$defs.timeline, path, false, schema) as ShowTimeline;
@@ -976,6 +1045,7 @@ export function validateTimelineForRig(
   if (stageEnd > parsed.durationMs) {
     invalid(`${path}.durationMs`, `must be at least ${stageEnd} ms to cover existing secondary wall cues`);
   }
+  validateBindingsOnly(spectacle, parsed.events.map((event, i) => ({ path: `${path}.events[${i}].spectacle`, binding: event.spectacle })));
   return parsed;
 }
 

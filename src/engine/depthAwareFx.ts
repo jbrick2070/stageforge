@@ -19,7 +19,32 @@ export const DEPTH_FX_DECL_ANCHOR = '#include <clipping_planes_pars_fragment>';
 export const DEPTH_FX_BEAM_FADE_ANCHOR = 'float clipFade = floorFade * deckFade * wallFade * scrimAtten;';
 export const DEPTH_FX_VAPOR_FADE_ANCHOR = 'float alpha = density * cloud.a;';
 
-export type DepthFxMaterialKind = 'beam' | 'vapor';
+export type DepthFxMaterialKind = 'beam' | 'vapor' | 'emitter';
+
+/**
+ * Wave F (`FL15`) third depth-FX kind for spectacle emitters (flame sheets, water mist, firework stars).
+ * A subsystem registers ONE descriptor; a material opts in only with `userData.sfDepthFxKind === 'emitter'`
+ * AND a fragment shader containing both `DEPTH_FX_DECL_ANCHOR` and the descriptor's `fadeAnchor`.
+ */
+export interface DepthFxEmitterDescriptor {
+  fadeAnchor: string;
+  softRangeM: number;
+  hook: ShaderHookDescriptor;
+}
+
+let emitterDescriptor: DepthFxEmitterDescriptor | null = null;
+
+export function registerDepthFxEmitterKind(descriptor: DepthFxEmitterDescriptor | null): void {
+  if (descriptor && (!descriptor.fadeAnchor || !descriptor.hook || !(descriptor.softRangeM > 0))) {
+    throw new Error('Depth FX emitter descriptor needs a fade anchor, a shader hook and a positive soft range.');
+  }
+  emitterDescriptor = descriptor ? Object.freeze({ ...descriptor }) : null;
+  nonTargetMaterials = new WeakSet<THREE.Material>();
+}
+
+export function getDepthFxEmitterKind(): DepthFxEmitterDescriptor | null {
+  return emitterDescriptor;
+}
 
 export interface DepthFxSharedUniforms {
   uSfDepthFxOn: THREE.IUniform<number>;
@@ -140,6 +165,9 @@ export function classifyDepthFxMaterial(material: THREE.Material | null | undefi
   if (!shader.isShaderMaterial || typeof shader.fragmentShader !== 'string') return null;
   const frag = shader.fragmentShader;
   if (!frag.includes(DEPTH_FX_DECL_ANCHOR)) return null;
+  if (shader.userData?.sfDepthFxKind === 'emitter') {
+    return emitterDescriptor && frag.includes(emitterDescriptor.fadeAnchor) ? 'emitter' : null;
+  }
   if (
     shader.blending === THREE.AdditiveBlending
     && !shader.depthWrite
@@ -169,12 +197,16 @@ export function attachDepthFxHook(material: THREE.Material): boolean {
   // Bind shared singleton uniforms directly on the material before registering the hook.
   Object.assign(shaderMat.uniforms, DEPTH_FX_UNIFORM_RECORD);
   if (hasShaderHook(shaderMat, DEPTH_FX_HOOK_ID)) return false;
-  const descriptor = kind === 'beam' ? BEAM_HOOK_DESCRIPTOR : VAPOR_HOOK_DESCRIPTOR;
-  return registerShaderHook(shaderMat, descriptor);
+  const descriptor = kind === 'emitter' ? emitterDescriptor?.hook : kind === 'beam' ? BEAM_HOOK_DESCRIPTOR : VAPOR_HOOK_DESCRIPTOR;
+  return descriptor ? registerShaderHook(shaderMat, descriptor) : false;
 }
 
-/** O(1) WeakSet cache for non-target materials so steady-state frames avoid scanning GLSL strings (L4). */
-const nonTargetMaterials = new WeakSet<THREE.Material>();
+/**
+ * O(1) WeakSet cache for non-target materials so steady-state frames avoid scanning GLSL strings (L4). Replaced
+ * whenever the emitter kind (re)registers, and never caches opted-in emitter materials (`M4`), so a material seen
+ * before its subsystem registered the descriptor is still hooked later.
+ */
+let nonTargetMaterials = new WeakSet<THREE.Material>();
 
 /**
  * Ensure all active rendered FX objects (never `BATCH_HIDDEN_MASK` originals!) have `sf.depthfx`
@@ -204,7 +236,7 @@ export function syncDepthFxMaterials(fxObjects: readonly THREE.Object3D[]): {
       }
       if (nonTargetMaterials.has(mat)) continue;
       if (!classifyDepthFxMaterial(mat)) {
-        nonTargetMaterials.add(mat);
+        if (mat.userData?.sfDepthFxKind !== 'emitter') nonTargetMaterials.add(mat);
         continue;
       }
       if (attachDepthFxHook(mat)) {
@@ -262,6 +294,14 @@ export function testApplyDepthFxPatch(kind: DepthFxMaterialKind, fragmentShader:
     fragmentShader,
     uniforms: {} as Record<string, THREE.IUniform>,
   } as unknown as THREE.WebGLProgramParametersWithUniforms;
+  if (kind === 'emitter') {
+    const emitter = emitterDescriptor;
+    if (!emitter || !fragmentShader.includes(DEPTH_FX_DECL_ANCHOR) || !fragmentShader.includes(emitter.fadeAnchor)) {
+      return { applied: false, fragmentShader };
+    }
+    emitter.hook.patch(mockShader, {} as THREE.WebGLRenderer);
+    return { applied: mockShader.fragmentShader !== fragmentShader, fragmentShader: mockShader.fragmentShader };
+  }
   const descriptor = kind === 'beam' ? BEAM_HOOK_DESCRIPTOR : VAPOR_HOOK_DESCRIPTOR;
   descriptor.patch(mockShader, {} as THREE.WebGLRenderer);
   const applied = mockShader.fragmentShader !== fragmentShader;
