@@ -9,6 +9,7 @@ import {
   acousticGain,
   BOOM_BANK_BYTES,
   BOOM_BANK_SEED,
+  BOOM_GRAIN_SECONDS,
   clampSpeedOfSound,
   DEFAULT_LISTENING_POSITION_M,
   grainIndexFor,
@@ -98,9 +99,18 @@ export interface BoomMixOptions {
    * plus the analyzer's audio offset. A non-finite result means "outside the track" (counted, never mixed).
    */
   showToPcmMs?: (showMs: number) => number;
+  /**
+   * `R8-M3`: maps a boom's show time (ms) to ALL matching PCM-relative times (ms) across piecewise LTC cues
+   * (empty when unplayed across a jump; multiple entries if repeated across backward cuts).
+   */
+  showToPcmMsAll?: (showMs: number) => readonly number[];
   bankSeed?: number;
   /** Reuse an already synthesized bank (tests). */
   bank?: BoomBank;
+  /** R12-M4: Additional live caller-owned PCM bytes already resident alongside `pcm`, enforced in the 256 MiB preflight. */
+  reservedPcmBytes?: number;
+  /** R12-L1: Exported PCM sample interval `[fromSample, toSample)` so booms whose entire tail falls outside the excerpt are never mixed or counted. */
+  sampleWindow?: readonly [number, number];
 }
 
 export interface BoomMixReport {
@@ -119,9 +129,11 @@ export class BoomMixBudgetError extends Error {
   }
 }
 
-/** `FL13` preflight: throws BEFORE any allocation when `pcmBytes + bank > 256 MiB`. */
-export function preflightBoomMix(pcmBytes: number): number {
-  const required = Math.max(0, Number.isFinite(pcmBytes) ? pcmBytes : Infinity) + BOOM_BANK_BYTES;
+/** `FL13` / `R12-M4` preflight: throws BEFORE any allocation when `pcmBytes + reservedBytes + bank > 256 MiB`. */
+export function preflightBoomMix(pcmBytes: number, reservedBytes = 0): number {
+  const base = Math.max(0, Number.isFinite(pcmBytes) ? pcmBytes : Infinity);
+  const extra = Math.max(0, Number.isFinite(reservedBytes) ? reservedBytes : Infinity);
+  const required = base + extra + BOOM_BANK_BYTES;
   if (!(required <= BOOM_MIX_MAX_BYTES)) throw new BoomMixBudgetError(required);
   return required;
 }
@@ -141,52 +153,56 @@ const disabledReport = (): BoomMixReport => ({ enabled: false, booms: 0, mixed: 
  * (channels 0 and 1, `L9`); centre / LFE / surround channels (`>= 2`) are never touched. Mono tracks get L+R / 2.
  */
 export function mixBoomsIntoPcm(pcm: OfflinePcmTrack, booms: readonly PlannedBoom[], options: BoomMixOptions = {}): BoomMixReport {
-  preflightBoomMix(pcm.byteLength);
+  preflightBoomMix(pcm.byteLength, options.reservedPcmBytes);
   if (booms.length === 0) return { enabled: true, booms: 0, mixed: 0, droppedOutOfRange: 0, bankBytes: 0 };
   const bank = options.bank ?? synthesizeBoomBank(options.bankSeed ?? BOOM_BANK_SEED);
   const sr = pcm.sampleRate;
   const ratio = bank.sampleRate / sr;
   const offset = options.pcmOffsetMs ?? 0;
   const toPcmMs = options.showToPcmMs ?? ((showMs: number) => showMs - offset);
+  const toPcmMsAll = options.showToPcmMsAll;
   const channels = pcm.channels;
   const mixChannels = Math.min(2, channels.length);
   const mono = channels.length === 1;
   const length = pcm.length;
+  const winFrom = options.sampleWindow ? Math.max(0, Math.min(length, options.sampleWindow[0])) : 0;
+  const winTo = options.sampleWindow ? Math.max(winFrom, Math.min(length, options.sampleWindow[1])) : length;
   const touched: Array<[number, number]> = [];
   let mixed = 0;
   let droppedOutOfRange = 0;
   for (const boom of booms) {
     const grain = bank.grains[boom.grain];
     if (!grain) continue;
-    const pcmMs = toPcmMs(boom.soundShowMs);
-    if (!Number.isFinite(pcmMs)) {
-      droppedOutOfRange++;
-      continue;
-    }
-    const start = Math.round((pcmMs / 1000) * sr);
-    const frames = Math.floor((grain.left.length - 1) / ratio);
-    const from = Math.max(0, start);
-    const to = Math.min(length, start + frames);
-    if (to <= from) {
-      droppedOutOfRange++;
-      continue;
-    }
-    const amp = boom.gain * BOOM_MIX_LEVEL;
-    for (let c = 0; c < mixChannels; c++) {
-      const ch = channels[c];
-      const src = c === 0 ? grain.left : grain.right;
-      for (let i = from; i < to; i++) {
-        const pos = (i - start) * ratio;
-        const j = Math.floor(pos);
-        const f = pos - j;
-        const s = mono
-          ? 0.5 * ((grain.left[j] + grain.right[j]) * (1 - f) + (grain.left[j + 1] + grain.right[j + 1]) * f)
-          : src[j] * (1 - f) + src[j + 1] * f;
-        ch[i] += s * amp;
+    const pcmTimes = toPcmMsAll ? toPcmMsAll(boom.soundShowMs) : [toPcmMs(boom.soundShowMs)];
+    let mixedAny = false;
+    for (const pcmMs of pcmTimes) {
+      if (!Number.isFinite(pcmMs)) continue;
+      // R5-L1: Align onset to `round(showSample) - round(cutSample)` so range cuts at non-integer-sample
+      // boundaries (e.g. 44.1 kHz at 284,005 ms) match a literal slice of the full-show mix bit-for-bit.
+      const start = Math.round((boom.soundShowMs / 1000) * sr) - Math.round(((boom.soundShowMs - pcmMs) / 1000) * sr);
+      const frames = Math.floor((grain.left.length - 1) / ratio);
+      const from = Math.max(winFrom, start);
+      const to = Math.min(winTo, start + frames);
+      if (to <= from) continue;
+      const amp = boom.gain * BOOM_MIX_LEVEL;
+      for (let c = 0; c < mixChannels; c++) {
+        const ch = channels[c];
+        const src = c === 0 ? grain.left : grain.right;
+        for (let i = from; i < to; i++) {
+          const pos = (i - start) * ratio;
+          const j = Math.floor(pos);
+          const f = pos - j;
+          const s = mono
+            ? 0.5 * ((grain.left[j] + grain.right[j]) * (1 - f) + (grain.left[j + 1] + grain.right[j + 1]) * f)
+            : src[j] * (1 - f) + src[j + 1] * f;
+          ch[i] += s * amp;
+        }
       }
+      touched.push([from, to]);
+      mixed++;
+      mixedAny = true;
     }
-    touched.push([from, to]);
-    mixed++;
+    if (!mixedAny) droppedOutOfRange++;
   }
   // Soft-saturate every touched sample of the mixed channels once (merged ranges).
   touched.sort((a, b) => a[0] - b[0]);
@@ -217,23 +233,41 @@ export function mixFireworkBoomsIntoPcm(
   cues: readonly ShowCue[] = [], options: BoomMixOptions = {},
 ): BoomMixReport {
   if (!doc?.acoustics?.enabled) return disabledReport();
-  preflightBoomMix(pcm.byteLength);
+  preflightBoomMix(pcm.byteLength, options.reservedPcmBytes);
   return mixBoomsIntoPcm(pcm, planDocumentBooms(doc, timeline, cues), options);
 }
 
-/** Show time → media time (ms) inside `[0, pcmDurationMs]`; non-finite when the show time is outside the track. */
-export type ShowToMediaMs = (showMs: number, pcmDurationMs: number) => number;
+/** Monotonic piecewise time-map segment attached to composite LTC hooks (`R8-M3`/`R9-M2`/`R9-M3`). */
+export interface ShowTimeMapSegment {
+  readonly mediaStartMs: number;
+  readonly mediaEndMs: number;
+  readonly resolve: (mediaMs: number) => number;
+  /** R9-M3: When `false`, segment 0 does not extrapolate backward before `mediaStartMs` into unplayed pre-cut time. */
+  readonly allowPreRoll?: boolean;
+}
 
-/**
- * `H1`: invert a monotonic (non-decreasing) media → show map by fixed-iteration bisection over `[0, pcmDurationMs]`.
- * Returns `NaN` when `showMs` lies outside `[map(0), map(pcmDurationMs)]`. Deterministic (≤ 64 iterations, then one
- * linear refinement inside the final bracket — exact for piecewise-linear LTC / time maps).
- */
-export function invertShowTimeMap(map: (mediaMs: number) => number, showMs: number, pcmDurationMs: number): number {
-  const hiMs = Number.isFinite(pcmDurationMs) ? Math.max(0, pcmDurationMs) : 0;
-  if (!Number.isFinite(showMs)) return NaN;
-  if (!(showMs >= map(0) && showMs <= map(hiMs))) return NaN;
-  let lo = 0;
+export type PiecewiseShowTimeMap = ((mediaMs: number) => number) & {
+  readonly segments?: readonly ShowTimeMapSegment[];
+};
+
+/** Show time → media time (ms) inside `[minMediaMs, pcmDurationMs]`; non-finite when the show time is outside the window. */
+export type ShowToMediaMs = (showMs: number, pcmDurationMs: number, minMediaMs?: number) => number;
+/** Show time → ALL matching media times (ms) across piecewise LTC segments (`R8-M3`). */
+export type ShowToMediaMsAll = (showMs: number, pcmDurationMs: number, minMediaMs?: number) => readonly number[];
+
+/** Invert a monotonic continuous map over an arbitrary finite interval `[loMs, hiMs]`, rejecting jump discontinuities (`R8-M3`). */
+function invertMonotonicRange(
+  map: (mediaMs: number) => number,
+  showMs: number,
+  loMs: number,
+  hiMs: number,
+): number {
+  if (!Number.isFinite(showMs) || !Number.isFinite(loMs) || !Number.isFinite(hiMs) || hiMs < loMs) return NaN;
+  const fLo = map(loMs);
+  const fHi = map(hiMs);
+  if (!(showMs >= fLo && showMs <= fHi)) return NaN;
+  if (hiMs === loMs) return Math.abs(fLo - showMs) <= 1 ? loMs : NaN;
+  let lo = loMs;
   let hi = hiMs;
   for (let i = 0; i < 64 && hi - lo > 1e-9; i++) {
     const mid = (lo + hi) / 2;
@@ -242,12 +276,72 @@ export function invertShowTimeMap(map: (mediaMs: number) => number, showMs: numb
   }
   const a = map(lo);
   const b = map(hi);
+  // R8-M3: Reject jump discontinuities where `showMs` sits in an unplayed gap skipped by a sudden cue cut or re-lock jump.
+  if (Math.min(Math.abs(a - showMs), Math.abs(b - showMs)) > 1) return NaN;
+  if (hi > lo && (b - a) / (hi - lo) > 10) return NaN;
   return b > a ? lo + ((showMs - a) / (b - a)) * (hi - lo) : hi;
+}
+
+/**
+ * `H1` / `R4-M3` / `R8-M3`: invert a media → show map over `[minMediaMs, pcmDurationMs]`, returning ALL matching
+ * media times across piecewise monotonic segments (empty when unplayed; handles both forward jumps and backward cuts).
+ */
+export function invertShowTimeMapAll(
+  map: PiecewiseShowTimeMap,
+  showMs: number,
+  pcmDurationMs: number,
+  minMediaMs = 0,
+): number[] {
+  const hiMs = Number.isFinite(pcmDurationMs) ? Math.max(0, pcmDurationMs) : 0;
+  const loMs = Number.isFinite(minMediaMs) ? Math.min(0, minMediaMs) : 0;
+  if (!Number.isFinite(showMs)) return [];
+  const segs = map.segments;
+  if (segs && segs.length > 0) {
+    const out: number[] = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      // R9-M3: Only extrapolate segment 0 backward into `loMs` when it is continuous across `mediaMs = 0` (`allowPreRoll !== false`).
+      const segLo = (i === 0 && seg.mediaStartMs === 0 && seg.allowPreRoll !== false)
+        ? loMs
+        : Math.max(loMs, seg.mediaStartMs);
+      const segHi = Math.min(hiMs, seg.mediaEndMs);
+      if (segHi < segLo) continue;
+      const t = invertMonotonicRange(seg.resolve, showMs, segLo, segHi);
+      if (Number.isFinite(t)) {
+        // R9-M2 / R10-L1: Every segment has half-open domain `[mediaStartMs, mediaEndMs)` and strictly `< hiMs` so
+        // booms at an excluded cue cut or the exact export end never fire or spill past the exported window.
+        if (t >= seg.mediaEndMs - 1e-6 || t >= hiMs - 1e-6) continue;
+        if (out.length === 0 || Math.abs(t - out[out.length - 1]) > 1e-3) out.push(t);
+      }
+    }
+    return out;
+  }
+  const single = invertMonotonicRange(map, showMs, loMs, hiMs);
+  return Number.isFinite(single) && single < hiMs - 1e-6 ? [single] : [];
+}
+
+/**
+ * `H1` / `R4-M3` / `R8-M3`: invert a media → show map over `[minMediaMs, pcmDurationMs]` (default `minMediaMs = 0`;
+ * negative `minMediaMs` preserves pre-cut boom tails whose audio decays across the range start). Returns `NaN` when
+ * `showMs` lies outside played segments or inside an unplayed jump discontinuity.
+ */
+export function invertShowTimeMap(
+  map: PiecewiseShowTimeMap,
+  showMs: number,
+  pcmDurationMs: number,
+  minMediaMs = 0,
+): number {
+  const matches = invertShowTimeMapAll(map, showMs, pcmDurationMs, minMediaMs);
+  return matches.length > 0 ? matches[0] : NaN;
 }
 
 export interface BoomAudioPrepOptions {
   /** Track time = media time + `audioOffsetMs` (the offline analyzer's convention). */
   audioOffsetMs?: number;
+  /** Requested export window duration in ms (`R11-L1`: upper half-open bound so booms after the excerpt are excluded). */
+  exportDurationMs?: number;
+  /** R12-M4: Additional live caller-owned PCM bytes already resident alongside `pcm`. */
+  reservedPcmBytes?: number;
 }
 
 /**
@@ -258,18 +352,45 @@ export interface BoomAudioPrepOptions {
 export function createBoomAudioHook(
   getDoc: () => SpectacleDocument | null,
   getSchedule: () => { timeline: ShowTimeline | undefined; cues: readonly ShowCue[] },
-  showToMediaMs: ShowToMediaMs = (showMs) => showMs,
+  showToMediaMs: ShowToMediaMs = (showMs, maxMs = Infinity, minMs = 0) => (showMs >= minMs && showMs < maxMs ? showMs : NaN),
   onReport?: (report: BoomMixReport) => void,
+  showToMediaMsAll?: ShowToMediaMsAll,
 ): (pcm: OfflinePcmTrack, options?: BoomAudioPrepOptions) => BoomMixReport {
-  const mixedTracks = new WeakSet<object>();
+  // R5-L2: Cache the report per mixed PCM buffer (`L9`: never double-mix, yet still publish the report on re-export).
+  const mixedReports = new WeakMap<object, BoomMixReport>();
   return (pcm: OfflinePcmTrack, options: BoomAudioPrepOptions = {}) => {
-    if (mixedTracks.has(pcm.channels)) return disabledReport();
+    const existing = mixedReports.get(pcm.channels);
+    if (existing) {
+      onReport?.(existing);
+      return existing;
+    }
     const { timeline, cues } = getSchedule();
     const offset = typeof options.audioOffsetMs === 'number' && Number.isFinite(options.audioOffsetMs) ? options.audioOffsetMs : 0;
-    const report = mixFireworkBoomsIntoPcm(pcm, getDoc(), timeline, cues, {
-      showToPcmMs: (showMs) => showToMediaMs(showMs, pcm.durationMs) + offset,
-    });
-    if (report.enabled) mixedTracks.add(pcm.channels);
+    // R11-L1 / R12-L1: Bound boom search AND sample mixing strictly to the exported `[offset, offset + maxMediaMs)` window
+    // so booms whose entire tail precedes the excerpt (or start at/after the excerpt end) are neither mixed nor counted.
+    const maxMediaMs = typeof options.exportDurationMs === 'number' && Number.isFinite(options.exportDurationMs) && options.exportDurationMs > 0
+      ? options.exportDurationMs
+      : Math.max(0, pcm.durationMs - offset);
+    const minMediaMs = -(BOOM_GRAIN_SECONDS * 1000);
+    // R13-L1: Compute sample window as `[rawFrom, rawFrom + round(maxMediaMs * sr))` matching the offline audio
+    // encoder's separate rounding of `sampleShift` and `totalAudioSamples` so boundary samples stay bit-exact at 44.1 kHz.
+    const rawFrom = Math.round((offset / 1000) * pcm.sampleRate);
+    const winFrom = Math.max(0, rawFrom);
+    const winTo = Math.min(pcm.length, Math.max(winFrom, rawFrom + Math.round((maxMediaMs / 1000) * pcm.sampleRate)));
+    const sampleWindow: readonly [number, number] = [winFrom, winTo];
+    const reservedPcmBytes = options.reservedPcmBytes;
+    const report = mixFireworkBoomsIntoPcm(pcm, getDoc(), timeline, cues, showToMediaMsAll
+      ? {
+          showToPcmMsAll: (showMs) => showToMediaMsAll(showMs, maxMediaMs, minMediaMs).map((m) => m + offset),
+          sampleWindow,
+          reservedPcmBytes,
+        }
+      : {
+          showToPcmMs: (showMs) => showToMediaMs(showMs, maxMediaMs, minMediaMs) + offset,
+          sampleWindow,
+          reservedPcmBytes,
+        });
+    if (report.enabled) mixedReports.set(pcm.channels, report);
     onReport?.(report);
     return report;
   };

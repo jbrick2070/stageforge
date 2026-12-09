@@ -1,0 +1,795 @@
+{
+  "schema": "stageforge.wave-f.gpu-matrix.v2",
+  "version": "1.6.0",
+  "generatedAt": "2026-12-09T09:49:16.954Z",
+  "distManifestSha256": "d4d2508e8f82d9d57f28938e0f3b214e7d406c350dc85805bc515a341d1edade",
+  "servedEntrySha256": "bd7bc40af006baa82a5d65874620f172e897337e129e019d4d4e95e5b71430dc",
+  "scene": "Lagoon Nocturne — Act 5 Grand Finale (320 s authored cue-act5-grand-finale: starburst 16-beam lasers, tunnel LED wall, prog-act5-grand-finale; Lagoon waterfront venue + 48 moving heads + 6 lasers + 3 LED surfaces [1 main + 2 side wings] + 48 flames + 64 fountains + 32 underwater lights + 600-shell fireworks + 1,000 drones; deterministic camera [0, 14, 48] -> [0, 18, -42], farClipM 690 m, particle seed 42)",
+  "methodology": "Exact WebGL gl.drawingBufferWidth/Height (1920x1080, 2560x1440, 3840x2160) verified on every individual ABBA run alongside cinematic.active mode checks after 90-frame 1080p Cinematic GPU clock warmup; ABBA paired ordering (Balanced -> Cinematic -> Cinematic -> Balanced) per resolution; whole-frame Frame/GPU/CPU p50 via measureFrames(25 warmup, 45 sample, EXT_disjoint_timer_query_webgl2); per-pass Cinematic GPU medians across n=6 spaced query windows (3 per ABBA half, spaced 34 frames apart > PASS_TIMER_GPU_SAMPLE_STRIDE=30). Render-target memory uses the maximum measured bytes across paired runs (`cinematic-el8` vs `legacy-effect-composer`); the EL8 <= 256 MiB budget applies strictly to the Cinematic pipeline (`el8BudgetApplicable: true`), and Wave F venue geometry stays <= 8 MiB.",
+  "budgets": {
+    "el8MaxRenderTargetBytes": 268435456,
+    "waveFMaxGpuLedgerBytes": 8388608
+  },
+  "machines": [
+    {
+      "machine": "RTX 5080 Laptop GPU (Windows D3D11)",
+      "platform": "win32/x64",
+      "browserChannel": "chrome",
+      "debugRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "servedEntrySha256": "bd7bc40af006baa82a5d65874620f172e897337e129e019d4d4e95e5b71430dc",
+      "measuredAt": "2026-12-09T09:49:15.823Z",
+      "verifiedAct5": {
+        "activeCueId": "cue-act5-grand-finale",
+        "laserPattern": "starburst",
+        "laserBeamCount": 16,
+        "ledVisualMode": "tunnel",
+        "activePrograms": [
+          "prog-act5-grand-finale"
+        ]
+      },
+      "spectacle": {
+        "subsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act5-grand-finale"
+        ],
+        "fixtures": 108,
+        "spectacleDrawCalls": 21,
+        "spectacleTriangles": 89530,
+        "venueGeometryBytes": 308116,
+        "farClipM": 690
+      },
+      "rows": [
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.5,
+          "cpuTotalP50Ms": 2.45,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 0.985,
+          "meanCalls": 271,
+          "meanTriangles": 466495,
+          "rtBytes": 147907200,
+          "rtMiB": 141.1,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.55,
+          "cpuTotalP50Ms": 3.05,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 1.045,
+          "meanCalls": 328,
+          "meanTriangles": 639759,
+          "rtBytes": 192206464,
+          "rtMiB": 183.3,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": true,
+            "contactAoActive": true,
+            "heroShadowsActive": true,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 1.118,
+              "depthAoMs": 0.083,
+              "fxMs": 0.307,
+              "shadowsMs": 0.131,
+              "postMs": 0.089
+            },
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.6,
+          "cpuTotalP50Ms": 2.35,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 1.811,
+          "meanCalls": 271,
+          "meanTriangles": 466487,
+          "rtBytes": 262944000,
+          "rtMiB": 250.8,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.7,
+          "cpuTotalP50Ms": 2.95,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 1.496,
+          "meanCalls": 327,
+          "meanTriangles": 639267,
+          "rtBytes": 197342464,
+          "rtMiB": 188.2,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": true,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 1.194,
+              "depthAoMs": null,
+              "fxMs": 0.667,
+              "shadowsMs": 0.133,
+              "postMs": 0.221
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)"
+            ]
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 21.7,
+          "cpuTotalP50Ms": 2.55,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 3.397,
+          "meanCalls": 271,
+          "meanTriangles": 466491,
+          "rtBytes": 591624960,
+          "rtMiB": 564.2,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 21.7,
+          "cpuTotalP50Ms": 2.85,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 2.087,
+          "meanCalls": 259,
+          "meanTriangles": 466480,
+          "rtBytes": 232243200,
+          "rtMiB": 221.5,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 0.728,
+              "depthAoMs": null,
+              "fxMs": 1.167,
+              "shadowsMs": null,
+              "postMs": 0.292
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)",
+              "Stepped bloom down to half resolution (256 MiB VRAM cap)",
+              "Rendered without bloom (256 MiB VRAM cap)",
+              "Rendered without Hero Shadows (256 MiB VRAM cap)"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "machine": "RTX 4060 Laptop GPU (Windows D3D11)",
+      "platform": "win32/x64",
+      "browserChannel": "chrome",
+      "debugRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "servedEntrySha256": "bd7bc40af006baa82a5d65874620f172e897337e129e019d4d4e95e5b71430dc",
+      "measuredAt": "2026-12-09T09:49:07.832Z",
+      "verifiedAct5": {
+        "activeCueId": "cue-act5-grand-finale",
+        "laserPattern": "starburst",
+        "laserBeamCount": 16,
+        "ledVisualMode": "tunnel",
+        "activePrograms": [
+          "prog-act5-grand-finale"
+        ]
+      },
+      "spectacle": {
+        "subsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act5-grand-finale"
+        ],
+        "fixtures": 108,
+        "spectacleDrawCalls": 21,
+        "spectacleTriangles": 89530,
+        "venueGeometryBytes": 308116,
+        "farClipM": 690
+      },
+      "rows": [
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.85,
+          "cpuTotalP50Ms": 2.35,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 2.246,
+          "meanCalls": 271,
+          "meanTriangles": 466492,
+          "rtBytes": 147907200,
+          "rtMiB": 141.1,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.9,
+          "cpuTotalP50Ms": 2.85,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 2.576,
+          "meanCalls": 332,
+          "meanTriangles": 640895,
+          "rtBytes": 192206464,
+          "rtMiB": 183.3,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": true,
+            "contactAoActive": true,
+            "heroShadowsActive": true,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 1.754,
+              "depthAoMs": 0.209,
+              "fxMs": 0.885,
+              "shadowsMs": 0.394,
+              "postMs": 0.187
+            },
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.9,
+          "cpuTotalP50Ms": 2.2,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 3.466,
+          "meanCalls": 271,
+          "meanTriangles": 466494,
+          "rtBytes": 262944000,
+          "rtMiB": 250.8,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.75,
+          "cpuTotalP50Ms": 2.75,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 2.962,
+          "meanCalls": 329,
+          "meanTriangles": 642346,
+          "rtBytes": 197342464,
+          "rtMiB": 188.2,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": true,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 2.591,
+              "depthAoMs": null,
+              "fxMs": 1.178,
+              "shadowsMs": 0.378,
+              "postMs": 0.608
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)"
+            ]
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.9,
+          "cpuTotalP50Ms": 2.15,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 8.755,
+          "meanCalls": 271,
+          "meanTriangles": 466494,
+          "rtBytes": 591624960,
+          "rtMiB": 564.2,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.9,
+          "cpuTotalP50Ms": 2.35,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 5.826,
+          "meanCalls": 259,
+          "meanTriangles": 466477,
+          "rtBytes": 232243200,
+          "rtMiB": 221.5,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 1.814,
+              "depthAoMs": null,
+              "fxMs": 3.801,
+              "shadowsMs": null,
+              "postMs": 0.769
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)",
+              "Stepped bloom down to half resolution (256 MiB VRAM cap)",
+              "Rendered without bloom (256 MiB VRAM cap)",
+              "Rendered without Hero Shadows (256 MiB VRAM cap)"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "machine": "Apple M6 (macOS Metal ANGLE)",
+      "platform": "darwin/arm64",
+      "browserChannel": "chrome",
+      "debugRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+      "servedEntrySha256": "bd7bc40af006baa82a5d65874620f172e897337e129e019d4d4e95e5b71430dc",
+      "measuredAt": "2026-12-09T09:49:11.102Z",
+      "verifiedAct5": {
+        "activeCueId": "cue-act5-grand-finale",
+        "laserPattern": "starburst",
+        "laserBeamCount": 16,
+        "ledVisualMode": "tunnel",
+        "activePrograms": [
+          "prog-act5-grand-finale"
+        ]
+      },
+      "spectacle": {
+        "subsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act5-grand-finale"
+        ],
+        "fixtures": 108,
+        "spectacleDrawCalls": 21,
+        "spectacleTriangles": 89530,
+        "venueGeometryBytes": 308116,
+        "farClipM": 690
+      },
+      "rows": [
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.5,
+          "cpuTotalP50Ms": 4.2,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 13.908,
+          "meanCalls": 271,
+          "meanTriangles": 466495,
+          "rtBytes": 147907200,
+          "rtMiB": 141.1,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.55,
+          "cpuTotalP50Ms": 4.75,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 12.263,
+          "meanCalls": 328,
+          "meanTriangles": 639473,
+          "rtBytes": 192206464,
+          "rtMiB": 183.3,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": true,
+            "contactAoActive": true,
+            "heroShadowsActive": true,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 2.325,
+              "depthAoMs": 2.316,
+              "fxMs": 4.832,
+              "shadowsMs": 0.736,
+              "postMs": 4.859
+            },
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.2,
+          "cpuTotalP50Ms": 3.7,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 16.848,
+          "meanCalls": 271,
+          "meanTriangles": 466488,
+          "rtBytes": 262944000,
+          "rtMiB": 250.8,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.25,
+          "cpuTotalP50Ms": 4.3,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 15.272,
+          "meanCalls": 328,
+          "meanTriangles": 641989,
+          "rtBytes": 197342464,
+          "rtMiB": 188.2,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": true,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 2.769,
+              "depthAoMs": null,
+              "fxMs": 6.555,
+              "shadowsMs": 0.721,
+              "postMs": 7.934
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)"
+            ]
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.3,
+          "cpuTotalP50Ms": 3.4,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 18.741,
+          "meanCalls": 271,
+          "meanTriangles": 466488,
+          "rtBytes": 591624960,
+          "rtMiB": 564.2,
+          "rtPipeline": "legacy-effect-composer",
+          "el8BudgetApplicable": false,
+          "el8Pass": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.35,
+          "cpuTotalP50Ms": 4,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 9.972,
+          "meanCalls": 259,
+          "meanTriangles": 466473,
+          "rtBytes": 232243200,
+          "rtMiB": 221.5,
+          "rtPipeline": "cinematic-el8",
+          "el8BudgetApplicable": true,
+          "el8Pass": true,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 171,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 3.224,
+              "depthAoMs": null,
+              "fxMs": 7.191,
+              "shadowsMs": null,
+              "postMs": 7.799
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)",
+              "Stepped bloom down to half resolution (256 MiB VRAM cap)",
+              "Rendered without bloom (256 MiB VRAM cap)",
+              "Rendered without Hero Shadows (256 MiB VRAM cap)"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

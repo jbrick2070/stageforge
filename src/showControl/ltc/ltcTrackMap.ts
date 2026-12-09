@@ -42,6 +42,12 @@ export interface OfflineLtcMapOptions {
   readonly freewheelMs?: number;
   /** Audio track offset (`trackTimeMs = mediaMs + audioOffsetMs`), default `0`. */
   readonly audioOffsetMs?: number;
+  /** R8-M4: Optional pre-decoded LTC frames for reusing one full-channel decode across repeated cue segments. */
+  readonly predecodedFrames?: readonly LtcDecodedFrame[];
+  /** R9-M1: Optional inclusive lower bound (export-window mediaMs) of played source interval. */
+  readonly windowStartMs?: number;
+  /** R9-M1: Optional exclusive upper bound (export-window mediaMs) of played source interval. */
+  readonly windowEndMs?: number;
 }
 
 const DEFAULT_FREEWHEEL_MS = 1000;
@@ -90,7 +96,7 @@ export function stripLtcChannelFromPcm(pcm: OfflinePcmTrack, ltcChannel: number)
     durationMs: pcm.durationMs,
     channels,
     mono,
-    byteLength: channels.length * pcm.length * Float32Array.BYTES_PER_ELEMENT,
+    byteLength: (channels.length > 1 ? channels.length + 1 : 1) * pcm.length * Float32Array.BYTES_PER_ELEMENT,
   };
 }
 
@@ -113,11 +119,23 @@ export function buildOfflineLtcTrackMap(
   const audioOffsetMs = Number.isFinite(options.audioOffsetMs) ? options.audioOffsetMs! : 0;
   const latencyCompMs = Number.isFinite(config.latencyCompensationMs) ? config.latencyCompensationMs! : 0;
 
-  const rawFrames = decodeLtcChannel(pcm.channels[ch], pcm.sampleRate, config.frameRate);
+  const rawFrames = options.predecodedFrames ?? decodeLtcChannel(pcm.channels[ch], pcm.sampleRate, config.frameRate);
   const frameMs = frameDurationMs(config.frameRate);
   const dayMs = smpteDayDurationMs(config.frameRate);
-  // Forward frames only (filter out accidental reverse matches)
-  const forwardFrames: LtcDecodedFrame[] = rawFrames.filter((f) => !f.reverse);
+  const winStart = typeof options.windowStartMs === 'number' && Number.isFinite(options.windowStartMs)
+    ? options.windowStartMs
+    : -Infinity;
+  const winEnd = typeof options.windowEndMs === 'number' && Number.isFinite(options.windowEndMs)
+    ? options.windowEndMs
+    : Infinity;
+  // Forward frames only, scoped strictly to frames whose full 80-bit span lies inside `[windowStartMs, windowEndMs]`
+  // (`R9-M1`/`R10-M1`) so a cue never locks using samples past its cut boundary.
+  const forwardFrames: LtcDecodedFrame[] = rawFrames.filter((f) => {
+    if (f.reverse) return false;
+    const frameStartMs = (f.frameStartSample / pcm.sampleRate) * 1000 - audioOffsetMs;
+    const frameEndMs = (f.frameEndSample / pcm.sampleRate) * 1000 - audioOffsetMs;
+    return frameStartMs >= winStart - 1e-3 && frameEndMs <= winEnd + 1e-3;
+  });
 
   const anchors: LtcAnchorPoint[] = [];
   let rolloverOffset = 0;
@@ -254,14 +272,15 @@ export function buildOfflineLtcTrackMap(
     });
   }
 
+  const leadInOriginMs = Number.isFinite(winStart) ? winStart : 0;
   const resolveShowTimeMs = (mediaMs: number): number => {
     if (!Number.isFinite(mediaMs)) return 0;
     if (!lockedEver || anchors.length === 0) return Math.max(0, mediaMs);
     const first = anchors[0];
     if (mediaMs <= first.mediaMs) {
-      // Strictly monotonic lead-in: if LTC locked right at track start (within <= 4.5 frames), extrapolate smoothly
-      // back to mediaMs = 0 at validated speed; if there was longer leading silence before LTC started, hold flat.
-      if (first.mediaMs <= lastFrameMediaMs * 4.5) {
+      // Strictly monotonic lead-in: if LTC locked right at cue start (within <= 4.5 frames of window origin),
+      // extrapolate smoothly back at validated speed; if there was longer leading silence before lock, hold flat.
+      if (first.mediaMs - leadInOriginMs <= lastFrameMediaMs * 4.5) {
         return Math.max(0, first.showMs - (first.mediaMs - mediaMs) * speedRatio);
       }
       return first.showMs;

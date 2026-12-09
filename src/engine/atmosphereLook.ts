@@ -139,6 +139,16 @@ export class AtmosphereLookController {
   getAppliedG() { return this.appliedG; }
   getAppliedB() { return this.appliedB; }
 
+  /** Reset exponential smoothing & accumulators back to base fog colour (preserving current policy). */
+  reset() {
+    this.sumR = this.sumG = this.sumB = this.sumWeight = 0;
+    this.paletteR = this.paletteG = this.paletteB = 0;
+    this.targetR = this.currentR = this.appliedR = this.baseR;
+    this.targetG = this.currentG = this.appliedG = this.baseG;
+    this.targetB = this.currentB = this.appliedB = this.baseB;
+    this.suppressedReason = this.policy.suppressedReason;
+  }
+
   getStats(): AtmosphereLookStats {
     return {
       requested: this.policy.requested,

@@ -326,9 +326,66 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-black/40 p-2 space-y-1">
-          <div className="font-mono-tech text-[10px] uppercase tracking-wider text-zinc-400">
-            Timeline camera markers ({timelineMarkers.length})
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-mono-tech text-[10px] uppercase tracking-wider text-zinc-400">
+              Timeline camera markers ({timelineMarkers.length})
+            </div>
+            {hasTake && (
+              <div className="font-mono-tech text-[10px] text-zinc-400">
+                Playhead {formatMs(takeTimeMs)}
+                {(timeline?.durationMs ?? 0) > 0 ? ` / ${formatMs(timeline!.durationMs)}` : ''}
+              </div>
+            )}
           </div>
+          {timelineMarkers.length > 0 && (() => {
+            const spanMs = Math.max(1000, timeline?.durationMs ?? 0, timelineMarkers[timelineMarkers.length - 1].atMs, takeTimeMs);
+            return (
+              <div
+                aria-label="Camera timeline overview"
+                style={{
+                  position: 'relative',
+                  height: 14,
+                  borderRadius: 4,
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    width: 2,
+                    background: '#99edd8',
+                    left: `${Math.min(100, Math.max(0, (takeTimeMs / spanMs) * 100))}%`,
+                  }}
+                />
+                {timelineMarkers.map((marker) => {
+                  const pct = Math.min(99, Math.max(1, (marker.atMs / spanMs) * 100));
+                  return (
+                    <button
+                      key={`cam-bar-${marker.eventIndex}-${marker.atMs}`}
+                      type="button"
+                      title={`${formatMs(marker.atMs)} → ${shotById.get(marker.shot.id)?.name ?? marker.shot.id}`}
+                      onClick={() => onSeekTake?.(marker.atMs)}
+                      style={{
+                        position: 'absolute',
+                        top: 2,
+                        width: 9,
+                        height: 9,
+                        borderRadius: '9999px',
+                        left: `calc(${pct}% - 4.5px)`,
+                        background: '#22d3ee',
+                        border: '1px solid rgba(0,0,0,0.6)',
+                        cursor: 'pointer',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })()}
           {timelineMarkers.length === 0 ? (
             <div className="text-[10px] text-zinc-500">
               {hasTake

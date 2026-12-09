@@ -31,9 +31,20 @@ export async function openXrShowBundleFile(
     const bundle = await openShowBundle(bytes, { limits: XR_BUNDLE_LIMITS });
 
     const modelByDigest = new Map<string, Uint8Array>();
+    const trajectoryByDigest = new Map<string, Uint8Array>();
     for (const asset of bundle.assets) {
-      if (asset.entry.role === 'venue-prop-glb' && hasBundleAssetData(asset) && asset.data) {
-        modelByDigest.set(asset.entry.sha256, asset.data);
+      if (!hasBundleAssetData(asset)) continue;
+      if (asset.entry.role === 'venue-prop-glb') {
+        if (!modelByDigest.has(asset.entry.sha256)) {
+          const data = asset.data;
+          if (data) modelByDigest.set(asset.entry.sha256, data);
+        }
+      } else if (asset.entry.role === 'drone-trajectory') {
+        // R4-M6: Deduplicate copying `asset.data` getter by SHA-256 digest so aliases never multiply RAM.
+        if (!trajectoryByDigest.has(asset.entry.sha256)) {
+          const data = asset.data;
+          if (data) trajectoryByDigest.set(asset.entry.sha256, data);
+        }
       }
     }
 
@@ -47,6 +58,7 @@ export async function openXrShowBundleFile(
     const saved = await saveCustomStageForXrWalk({
       showFile: bundle.show,
       resolveModelBytes: (digest) => modelByDigest.get(digest),
+      resolveTrajectoryBytes: (_id, digest) => trajectoryByDigest.get(digest),
       resolveAudioFile: (name) => audioByName.get(name),
       mediaPool: options?.mediaPool,
     });

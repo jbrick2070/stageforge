@@ -95,7 +95,7 @@ function Pick<T extends string>({ label, value, options, onPick, testId }: {
   return (
     <label className={C.label}>
       <span className={C.dim}>{label}</span>
-      <select value={value} data-testid={testId} className={C.num} onChange={(e) => onPick(e.currentTarget.value as T)}>
+      <select value={value} data-testid={testId} className={C.select} onChange={(e) => onPick(e.currentTarget.value as T)}>
         {options.map((o) => <option key={o} value={o}>{o}</option>)}
       </select>
     </label>
@@ -122,6 +122,7 @@ function Slider({ label, value, min, max, step, onCommit, testId }: {
         max={max}
         step={step}
         value={shown}
+        className="console-slider w-20"
         data-testid={testId}
         onChange={(e) => setLive(Number(e.currentTarget.value))}
         onPointerUp={(e) => done(Number(e.currentTarget.value))}
@@ -188,7 +189,7 @@ function FlameEditor({ api, program, engine, run, flame }: FlameFountainEditorPr
         <Pick label="Palette" value={flame.palette} options={FLAME_PALETTES} testId="f2-flame-palette" onPick={(palette) => set('palette', { palette })} />
         <Num label="Kelvin" step={50} value={flame.kelvin ?? 1800} testId="f2-flame-kelvin" onCommit={(kelvin) => set('kelvin', { kelvin })} />
         <button type="button" className={C.amber} data-testid="f2-test-flame" onClick={() => engine.triggerPreviewPulse('flame', flame.id)}>
-          🔥 Test Flame Burst
+          ▶ Test Flame Burst
         </button>
       </div>
       <div className={`${C.head} mt-1.5`}>Bursts {program ? `in “${program.label ?? program.id}”` : ''} ({bursts.length})</div>
@@ -203,7 +204,7 @@ function FlameEditor({ api, program, engine, run, flame }: FlameFountainEditorPr
             </label>
             <button
               type="button"
-              className={C.btn}
+              className={C.btnPrimary}
               data-testid="f2-add-burst"
               onClick={() => run('Flame burst added', (d) => api.addFlameBurst(d, program.id, flame.id, fromSec(atSec, 0), fromSec(durSec, api.F2_DEFAULT_BURST_MS)))}
             >
@@ -215,7 +216,7 @@ function FlameEditor({ api, program, engine, run, flame }: FlameFountainEditorPr
               <div key={b.startMs} className={C.row} data-testid={`f2-burst-${b.startMs}`}>
                 <span className="font-mono-tech">{toSec(b.startMs)}s → {toSec(b.endMs)}s</span>
                 <span className={C.dim}>level {r2(b.level)}</span>
-                <button type="button" className={C.btn} aria-label={`Remove flame burst at ${toSec(b.startMs)} s`} onClick={() => run('Flame burst removed', (d) => api.removeFlameBurst(d, program.id, flame.id, b.startMs))}>Remove</button>
+                <button type="button" className={`${C.btnDanger} ml-auto`} aria-label={`Remove flame burst at ${toSec(b.startMs)} s`} onClick={() => run('Flame burst removed', (d) => api.removeFlameBurst(d, program.id, flame.id, b.startMs))}>Remove</button>
               </div>
             ))}
           </div>
@@ -279,7 +280,7 @@ function FountainEditor({ api, doc, program, engine, run, onError, fountain }: F
       <div className={`${C.row} mt-1`}>
         <Pick label="Dance" value={style} options={DANCE_STYLES} testId="f2-dance-style" onPick={setStyle} />
         <button type="button" className={C.amber} data-testid="f2-preview-fountain" onClick={() => engine.triggerPreviewPulse('fountain', fountain.id, style)}>
-          💧 Preview Fountain Dance
+          ▶ Preview Fountain Dance
         </button>
       </div>
       <div className={`${C.head} mt-1.5`}>Dance patterns {program ? `in “${program.label ?? program.id}”` : ''} ({patterns.length})</div>
@@ -296,14 +297,14 @@ function FountainEditor({ api, doc, program, engine, run, onError, fountain }: F
             <label className={C.label}><span className={C.dim}>Dur s</span>
               <input type="number" min={0.1} step="0.1" value={durSec} className={C.num} data-testid="f2-pattern-dur" onChange={(e) => setDurSec(e.currentTarget.value)} />
             </label>
-            <button type="button" className={C.btn} data-testid="f2-add-pattern" onClick={addPattern}>+ Pattern</button>
+            <button type="button" className={C.btnPrimary} data-testid="f2-add-pattern" onClick={addPattern}>+ Pattern</button>
           </div>
           <div className="max-h-24 overflow-y-auto" data-testid="f2-pattern-list">
             {patterns.map((p) => (
               <div key={p.id} className={C.row} data-testid={`f2-pattern-${p.id}`}>
                 <span className="font-mono-tech">{p.pattern}</span>
                 <span className={C.dim}>{Math.round(60000 / p.periodMs)} BPM · {toSec(p.startMs)}s +{toSec(p.durationMs)}s</span>
-                <button type="button" className={C.btn} aria-label={`Remove ${p.pattern} pattern ${p.id}`} onClick={() => run('Fountain pattern removed', (d) => api.removeFountainPattern(d, program.id, p.id))}>Remove</button>
+                <button type="button" className={`${C.btnDanger} ml-auto`} aria-label={`Remove ${p.pattern} pattern ${p.id}`} onClick={() => run('Fountain pattern removed', (d) => api.removeFountainPattern(d, program.id, p.id))}>Remove</button>
               </div>
             ))}
           </div>
@@ -348,7 +349,7 @@ function WaterLightEditor({ api, program, run, light }: FlameFountainEditorProps
             </label>
             <button
               type="button"
-              className={C.btn}
+              className={C.btnPrimary}
               data-testid="f2-add-light-key"
               onClick={() => run('Underwater light key added', (d) => api.addWaterLightKey(d, program.id, light.id, { atMs: fromSec(atSec, 0), rgbw: [...light.rgbw] as SpectacleRgbw, intensity: light.intensity }))}
             >
@@ -360,7 +361,7 @@ function WaterLightEditor({ api, program, run, light }: FlameFountainEditorProps
               <div key={k.atMs} className={C.row} data-testid={`f2-light-key-${k.atMs}`}>
                 <span className="font-mono-tech">{toSec(k.atMs)}s</span>
                 <span className={C.dim}>RGBW {k.rgbw.map(r2).join(' / ')} · I {r2(k.intensity)}</span>
-                <button type="button" className={C.btn} aria-label={`Remove colour key at ${toSec(k.atMs)} s`} onClick={() => run('Underwater light key removed', (d) => api.removeWaterLightKey(d, program.id, light.id, k.atMs))}>Remove</button>
+                <button type="button" className={`${C.btnDanger} ml-auto`} aria-label={`Remove colour key at ${toSec(k.atMs)} s`} onClick={() => run('Underwater light key removed', (d) => api.removeWaterLightKey(d, program.id, light.id, k.atMs))}>Remove</button>
               </div>
             ))}
           </div>

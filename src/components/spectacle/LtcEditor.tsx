@@ -56,7 +56,7 @@ export default function LtcEditor({ ui: C, audioLtc, onChange }: LtcEditorProps)
             <select
               aria-label="Show Audio LTC source"
               data-testid="f5-ltc-source"
-              className={C.num}
+              className={C.select}
               value={audioLtc.source}
               onChange={(e) => setField('Audio LTC source changed', 'source', e.currentTarget.value as AudioLtcConfig['source'])}
             >
@@ -88,7 +88,7 @@ export default function LtcEditor({ ui: C, audioLtc, onChange }: LtcEditorProps)
             <select
               aria-label="Show Audio LTC frame rate"
               data-testid="f5-ltc-rate"
-              className={C.num}
+              className={C.select}
               value={audioLtc.frameRate}
               onChange={(e) => setField('Audio LTC frame rate changed', 'frameRate', Number(e.currentTarget.value) as AudioLtcConfig['frameRate'])}
             >

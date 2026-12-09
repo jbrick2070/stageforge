@@ -1131,7 +1131,7 @@ test('F5 QA-R1 #3/#4: video-only export still applies LTC show-time map, and rej
     // #4: 2-ch file (initial probe assumes 2ch stereo AAC -> MP4) strips to 1-ch mono where mono AAC is rejected:
     // MUST NOT configure rejected mono AAC; falls back cleanly to wav-sidecar inside MP4!
     const h2 = makeHosts();
-    const fakeFile = new Uint8Array([1, 2, 3, 4]);
+    const fakeFile = new Uint8Array(await makeWavBlob(2, sr, twoChPcm.length).arrayBuffer());
     const savedOac = globalThis.OfflineAudioContext;
     globalThis.OfflineAudioContext = class {
       async decodeAudioData() {

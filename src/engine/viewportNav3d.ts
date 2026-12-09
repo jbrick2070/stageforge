@@ -5,14 +5,18 @@
  * so the XR startup bundle stays lean.
  *
  * Controls over the 3D stage viewport:
+ *  - Direct keyboard flight (no mouse button required): WASD or Up/Down arrows glide forward,
+ *    back, left, and right across the venue; Q / E move straight down / straight up in 3D space;
+ *    Shift boosts speed 2.5x (while keeping Shift+S Strobe, Shift+D Motor Drop, and Left/Right
+ *    arrow cue navigation untouched when no mouse nav button is held).
  *  - Middle-mouse drag: free 3D orbit (yaw + pitch) around the look pivot (auto-scroll suppressed).
  *  - Shift + Middle-mouse drag: screen-space vertical/horizontal pan (elevation lift).
  *  - Right-mouse drag: horizontal ground-plane pan across the venue floor.
  *  - Shift + Right-mouse drag: vertical/screen-space elevation pan.
  *  - Scroll wheel: zoom toward cursor (`OrbitControls.zoomToCursor`).
  *  - Left-mouse drag: classic orbit (preserved for touch/trackpad & existing workflows).
- *  - While holding Middle or Right mouse button: WASD / Arrow keys glide horizontally across
- *    the venue, Q / E glide down / up in altitude, and Shift boosts flight speed 2.5x.
+ *  - Holding Middle or Right mouse button also unlocks Left/Right arrow strafing and
+ *    Shift+S / Shift+D sprint flight.
  */
 
 export interface ViewportNavEngine {
@@ -30,7 +34,8 @@ const BASE_FLY_SPEED_MPS = 16;
 const SPRINT_MULTIPLIER = 2.5;
 const MAX_FRAME_DT_S = 0.05;
 
-const NAV_FLIGHT_CODES = new Set([
+/** Keys that glide the 3D camera directly without holding a mouse button. */
+const DIRECT_FLIGHT_CODES = new Set([
   'KeyW',
   'KeyA',
   'KeyS',
@@ -39,12 +44,16 @@ const NAV_FLIGHT_CODES = new Set([
   'KeyE',
   'ArrowUp',
   'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
 ]);
 
 export function isNavFlightKey(code: string): boolean {
-  return NAV_FLIGHT_CODES.has(code);
+  return DIRECT_FLIGHT_CODES.has(code) || code === 'ArrowLeft' || code === 'ArrowRight';
+}
+
+export function isDirectFlightKey(code: string, shiftKey: boolean): boolean {
+  if (!DIRECT_FLIGHT_CODES.has(code)) return false;
+  // Shift+S (Strobe) and Shift+D (Motor Drop) stay reserved for DL18 live bumps unless holding mouse nav.
+  return !(shiftKey && (code === 'KeyS' || code === 'KeyD'));
 }
 
 export interface FlyVelocity {
@@ -82,10 +91,23 @@ export function computeFlyVelocity(heldCodes: ReadonlySet<string>, shiftHeld: bo
   };
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  return typeof HTMLElement !== 'undefined' && target instanceof HTMLElement && (
-    target.isContentEditable
-    || Boolean(target.closest('textarea,input:not([type=button]),select,[role=textbox]'))
+const DIALOG_SELECTOR = 'dialog[open],[role=dialog],[aria-modal=true]';
+const MOUSE_BLOCKED_SELECTOR = `textarea,input:not([type=button]),select,[role=textbox],${DIALOG_SELECTOR}`;
+const DIRECT_BLOCKED_SELECTOR =
+  `textarea,input:not([type=range]):not([type=color]):not([type=checkbox]):not([type=button]),select,[role=textbox],[role=listbox],[role=combobox],[role=menu],[role=menuitem],[role=tree],${DIALOG_SELECTOR},#pro-tools-menu,#sound-settings,#shows-picker-menu`;
+const ARROW_BLOCKED_SELECTOR = 'input[type=range],[role=slider],[role=tab],[role=tablist]';
+
+function hasBlockingDialog(): boolean {
+  return typeof document !== 'undefined' && typeof document.querySelector === 'function' && Boolean(document.querySelector(DIALOG_SELECTOR));
+}
+
+function isBlockedNavTarget(target: EventTarget | null, code: string, navMouseHeld: boolean): boolean {
+  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (navMouseHeld) return Boolean(target.closest(MOUSE_BLOCKED_SELECTOR));
+  return Boolean(
+    target.closest(DIRECT_BLOCKED_SELECTOR)
+    || ((code === 'ArrowUp' || code === 'ArrowDown') && target.closest(ARROW_BLOCKED_SELECTOR)),
   );
 }
 
@@ -118,18 +140,38 @@ export function createViewportNav3d(
     lastFrameMs = 0;
   };
 
+  const stopKeys = () => {
+    heldKeys.clear();
+    stopFlightLoop();
+  };
+
   const clearState = () => {
     middleDown = false;
     rightDown = false;
     shiftDown = false;
-    heldKeys.clear();
-    stopFlightLoop();
+    stopKeys();
     syncDragModifiers(false);
+  };
+
+  const pruneBlockedKeys = (target: EventTarget | null) => {
+    if (heldKeys.size === 0) return;
+    if (hasBlockingDialog()) {
+      stopKeys();
+      return;
+    }
+    const navMouseHeld = isNavActive();
+    for (const code of [...heldKeys]) {
+      if (isBlockedNavTarget(target, code, navMouseHeld)) heldKeys.delete(code);
+    }
+    if (heldKeys.size === 0) stopFlightLoop();
   };
 
   const stepFlight = (nowMs: number) => {
     rafId = 0;
-    if (disposed || !isNavActive() || heldKeys.size === 0 || engine.isOrthoOrXrActive()) {
+    const activeTarget = typeof document !== 'undefined' ? (document.activeElement ?? null) : null;
+    pruneBlockedKeys(activeTarget);
+    if (disposed || heldKeys.size === 0 || engine.isOrthoOrXrActive()) {
+      heldKeys.clear();
       lastFrameMs = 0;
       return;
     }
@@ -145,21 +187,26 @@ export function createViewportNav3d(
   };
 
   const ensureFlightLoop = () => {
-    if (disposed || rafId || !isNavActive() || heldKeys.size === 0 || engine.isOrthoOrXrActive()) return;
+    if (disposed || rafId || heldKeys.size === 0 || engine.isOrthoOrXrActive()) return;
     lastFrameMs = performance.now();
     rafId = requestAnimationFrame(stepFlight);
   };
 
-  // Prevent Windows/Chromium middle-button auto-scroll icon from hijacking middle-drag orbit.
-  const onMouseDown = (e: MouseEvent) => {
-    if (e.button === 1 && !engine.isOrthoOrXrActive()) {
-      e.preventDefault();
+  const releaseMouseNav = () => {
+    if (!isNavActive()) {
+      heldKeys.delete('ArrowLeft');
+      heldKeys.delete('ArrowRight');
+      if (heldKeys.size === 0) {
+        stopFlightLoop();
+        shiftDown = false;
+      }
+      if (dragShiftLift) syncDragModifiers(false);
     }
   };
-  const onAuxClick = (e: MouseEvent) => {
-    if (e.button === 1 && !engine.isOrthoOrXrActive()) {
-      e.preventDefault();
-    }
+
+  // Prevent Windows/Chromium middle-button auto-scroll icon from hijacking middle-drag orbit.
+  const preventMiddle = (e: MouseEvent) => {
+    if (e.button === 1 && !engine.isOrthoOrXrActive()) e.preventDefault();
   };
 
   // Capture phase so OrbitControls sees updated mouseButtons & screenSpacePanning on the exact press.
@@ -180,41 +227,42 @@ export function createViewportNav3d(
     if (e.pointerType !== 'mouse') return;
     if (e.button === 1) middleDown = false;
     if (e.button === 2) rightDown = false;
-    if (!isNavActive()) {
-      heldKeys.clear();
-      stopFlightLoop();
-      shiftDown = false;
-      if (dragShiftLift) syncDragModifiers(false);
-    }
+    releaseMouseNav();
   };
 
   const onWindowMouseUp = (e: MouseEvent) => {
     if (e.button === 1) middleDown = false;
     if (e.button === 2) rightDown = false;
-    if (!isNavActive()) {
-      heldKeys.clear();
-      stopFlightLoop();
-      shiftDown = false;
-      if (dragShiftLift) syncDragModifiers(false);
-    }
+    releaseMouseNav();
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (
-      disposed
-      || !isNavActive()
-      || engine.isOrthoOrXrActive()
-      || isEditableTarget(e.target)
-      || (typeof document !== 'undefined' && typeof document.querySelector === 'function' && Boolean(document.querySelector('dialog[open],[aria-modal=true]')))
-    ) return;
+    if (disposed || engine.isOrthoOrXrActive() || hasBlockingDialog()) {
+      if (heldKeys.size > 0) stopKeys();
+      return;
+    }
     if (e.key === 'Shift') {
       shiftDown = true;
       return;
     }
-    if (!isNavFlightKey(e.code) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    // R11-M6: Admit flight keys ONLY on their initial non-repeat press so holding Shift+S / Shift+D
+    // and releasing Shift first never steals ownership from an active Strobe or Motor Drop bump.
+    if (e.repeat) {
+      if (heldKeys.has(e.code)) e.preventDefault();
+      return;
+    }
+    const navMouseHeld = isNavActive();
+    const accepted = navMouseHeld ? isNavFlightKey(e.code) : isDirectFlightKey(e.code, e.shiftKey);
+    if (!accepted || isBlockedNavTarget(e.target, e.code, navMouseHeld)) return;
     e.preventDefault();
+    shiftDown = Boolean(e.shiftKey);
     heldKeys.add(e.code);
     ensureFlightLoop();
+  };
+
+  const onFocusIn = (e: FocusEvent) => {
+    pruneBlockedKeys(e.target);
   };
 
   const onKeyUp = (e: KeyboardEvent) => {
@@ -230,32 +278,27 @@ export function createViewportNav3d(
     if (document.hidden) clearState();
   };
 
-  container.addEventListener('mousedown', onMouseDown);
-  container.addEventListener('auxclick', onAuxClick);
-  container.addEventListener('pointerdown', onPointerDownCapture, true);
-  window.addEventListener('pointerup', onWindowPointerUp);
-  window.addEventListener('pointercancel', clearState);
-  window.addEventListener('mouseup', onWindowMouseUp);
-  window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', clearState);
-  document.addEventListener('visibilitychange', onVisibilityChange);
+  const listeners: ReadonlyArray<readonly [EventTarget, string, EventListener, boolean?]> = [
+    [container, 'mousedown', preventMiddle as EventListener],
+    [container, 'auxclick', preventMiddle as EventListener],
+    [container, 'pointerdown', onPointerDownCapture as EventListener, true],
+    [window, 'pointerup', onWindowPointerUp as EventListener],
+    [window, 'pointercancel', clearState],
+    [window, 'mouseup', onWindowMouseUp as EventListener],
+    [window, 'keydown', onKeyDown as EventListener, true],
+    [window, 'keyup', onKeyUp as EventListener],
+    [window, 'blur', clearState],
+    [document, 'focusin', onFocusIn as EventListener],
+    [document, 'visibilitychange', onVisibilityChange],
+  ];
+  for (const [el, ev, fn, cap] of listeners) el.addEventListener(ev, fn, cap);
 
   return {
     isNavigationButtonHeld: () => !disposed && isNavActive() && !engine.isOrthoOrXrActive(),
     dispose() {
       disposed = true;
       clearState();
-      container.removeEventListener('mousedown', onMouseDown);
-      container.removeEventListener('auxclick', onAuxClick);
-      container.removeEventListener('pointerdown', onPointerDownCapture, true);
-      window.removeEventListener('pointerup', onWindowPointerUp);
-      window.removeEventListener('pointercancel', clearState);
-      window.removeEventListener('mouseup', onWindowMouseUp);
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', clearState);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      for (const [el, ev, fn, cap] of listeners) el.removeEventListener(ev, fn, cap);
     },
   };
 }

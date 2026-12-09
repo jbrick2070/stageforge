@@ -151,7 +151,7 @@ export function ShowOverlay({ audioStore, controller, cinema, showControllerGuid
         data-testid="studio-nav-hint"
       >
         <span className="studio-nav-hint-text">
-          Drag orbit · Right-drag pan · Hold+WASD fly
+          WASD move · Q down · E up · Drag orbit · Right-drag pan
         </span>
         <button
           type="button"

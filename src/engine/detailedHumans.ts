@@ -100,6 +100,9 @@ export class DetailedHumans {
   private clearance: HumanClearance = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, ceiling: 0, exclusions: [] };
   private suppression: DetailedHumanDisplay['suppression'] = 'tier';
   private enabled = false;
+  private offlineSuspended = false;
+  /** M4: re-suppress preserved live promotions on the first live frame after offline export without re-running hysteresis. */
+  private resumeSync = false;
   private warning = false;
   private lastEval = -Infinity;
   private promotion = new Map<string, HumanPromotion>();
@@ -171,11 +174,31 @@ export class DetailedHumans {
     this.promotion.clear();
     this.members.clear();
     this.summary = null;
+    this.resumeSync = false;
     this.invalidate();
   }
 
   public invalidate() {
     this.lastEval = -Infinity;
+  }
+
+  /** Suspend detailed humans during offline export while preserving live promotions/hysteresis (`M4`). */
+  public beginOfflineSuspend() {
+    if (this.offlineSuspended) return;
+    // Restore procedural crowd matrices BEFORE setting offlineSuspended so restoreProceduralCrowd() sees live promotions.
+    this.unbindLighting();
+    this.offlineSuspended = true;
+    for (const v of this.versions.values()) if (v.mesh) v.mesh.visible = false;
+  }
+
+  /** Resume live detailed-human LOD streaming & restore exact pre-capture promotions/hysteresis (`M4`). */
+  public endOfflineSuspend() {
+    if (!this.offlineSuspended) return;
+    this.offlineSuspended = false;
+    for (const v of this.versions.values()) if (v.mesh) v.mesh.visible = v.mesh.count > 0;
+    this.resumeSync = this.promotion.size > 0;
+    this.rebindLighting();
+    this.lastEval = 0;
   }
 
   private startIfEligible() {
@@ -397,7 +420,7 @@ export class DetailedHumans {
       version.atlas = atlas;
       version.state = 'ready';
       scene = undefined;
-      this.rebindLighting();
+      if (!this.offlineSuspended) this.rebindLighting();
       this.invalidate();
     } catch {
       if (!signal.aborted) {
@@ -470,6 +493,12 @@ export class DetailedHumans {
   }
 
   public evaluate(now: number, camera: THREE.Vector3) {
+    if (this.offlineSuspended) return;
+    if (this.resumeSync) {
+      this.resumeSync = false;
+      this.lastEval = now;
+      return new Map<string, HumanPromotion>();
+    }
     if (!this.enabled || !this.group || now - this.lastEval < DETAILED_EVAL_INTERVAL_MS) return;
     this.lastEval = now;
     if (this.suppression) {
@@ -525,11 +554,11 @@ export class DetailedHumans {
   }
 
   public hasPromotions() {
-    return this.promotion.size > 0;
+    return !this.offlineSuspended && this.promotion.size > 0;
   }
 
   public isPromoted(id: string | undefined) {
-    return id !== undefined && this.promotion.has(id);
+    return !this.offlineSuspended && id !== undefined && this.promotion.has(id);
   }
 
   public matricesForTest() {

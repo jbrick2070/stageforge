@@ -120,12 +120,6 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     requireDeferredSchema: false,
   }),
   Object.freeze({
-    id: 'concertMediaCache',
-    facadeSuffix: '/src/pwa/concertMediaCache.ts',
-    chunkPattern: /(?:^|\/)concertMediaCache-[^/]+\.js$/,
-    requireDeferredSchema: false,
-  }),
-  Object.freeze({
     // Wave F lazy engine-side spectacle adapter + runtime (loaded by StageEngine only for a non-empty v24
     // spectacle; 0 B at startup). The runtime is reached only through this adapter's narrow frozen facade.
     id: 'spectacleHost',
@@ -159,6 +153,13 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     id: 'droneSwarm',
     facadeSuffix: '/src/spectacle/drones/droneSwarm.ts',
     chunkPattern: /(?:^|\/)droneSwarm-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    // F6 outdoor Lagoon waterfront venue (auto-loaded only when spectacle.environment.kind === 'lagoon-night').
+    id: 'lagoonVenue',
+    facadeSuffix: '/src/spectacle/venue/lagoonVenue.ts',
+    chunkPattern: /(?:^|\/)lagoonVenue-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
 ]);

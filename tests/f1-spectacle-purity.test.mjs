@@ -62,6 +62,8 @@ test('Wave F scanned set is non-empty and covers core, importers, semantics and 
     'src/components/spectacle/SpectacleBuilderPanel.tsx',
     'src/showControl/ltc/ltcDecoder.ts',
     'src/showControl/ltc/ltcTrackMap.ts',
+    'src/spectacle/venue/lagoonVenue.ts',
+    'src/spectacle/shows/lagoonNocturne/lagoonShow.ts',
   ]) assert.ok(rel.includes(required), `${required} is scanned`);
 });
 

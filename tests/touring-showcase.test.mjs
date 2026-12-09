@@ -239,17 +239,34 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
       const bad = patch.units.filter((u) => u.conflict || u.overflow);
       assert.equal(bad.length, 0, `${act.id} must have 0 DMX conflicts/overflows`);
 
-      // Visual-profile-only tagging preserves exact stock DMX widths/addresses & zero catalog channel drift.
+      // Valid catalog metadata (catalogId + dmxMode + dmxChannels), exact unit count, 0 drift,
+      // and full parseRigJson + makeShowFile + parseShowFile roundtrip across all 7 Detroit acts.
       const stockPatch = dmxPatchMod.buildDmxPatch(presetsMod.RIG_TEMPLATES[act.rigKey]);
       assert.equal(patch.units.length, stockPatch.units.length, `${act.id} patch unit count matches stock`);
-      for (let i = 0; i < patch.units.length; i++) {
-        assert.equal(patch.units[i].universe, stockPatch.units[i].universe, `${act.id} unit ${i} universe unchanged`);
-        assert.equal(patch.units[i].start, stockPatch.units[i].start, `${act.id} unit ${i} start unchanged`);
-        assert.equal(patch.units[i].width, stockPatch.units[i].width, `${act.id} unit ${i} width unchanged`);
-      }
       for (const grp of groups) {
+        if (grp.catalogId !== undefined) {
+          assert.ok(typeof grp.dmxMode === 'string' && grp.dmxMode.length > 0, `${act.id} group ${grp.id} has dmxMode`);
+          assert.ok(typeof grp.dmxChannels === 'number' && grp.dmxChannels >= 1, `${act.id} group ${grp.id} has dmxChannels`);
+        }
         assert.equal(equipmentCatalogMod.checkCatalogChannelDrift(grp), undefined, `${act.id} group ${grp.id} has 0 catalog channel drift`);
       }
+      assert.equal(rigImportMod.standaloneRigExportIssue(bundle.rig), undefined, `${act.id} must fit U1-U2 standalone export`);
+      assert.doesNotThrow(
+        () => rigImportMod.parseRigJson(JSON.stringify(bundle.rig)),
+        `${act.id} rig must pass default 2-universe parseRigJson`,
+      );
+      const saved = showFileMod.makeShowFile(
+        bundle.rig,
+        [{ id: 'c1', name: 'Act Cue', tag: 'A', accent: '#00f0ff', state: presetsMod.INITIAL_SHOW_STATE }],
+        presetsMod.INITIAL_SHOW_STATE,
+        'c1',
+        undefined,
+        undefined,
+        undefined,
+        bundle.stage,
+      );
+      const reparsed = showFileMod.parseShowFile(JSON.stringify(saved));
+      assert.equal(reparsed.rig.name, bundle.rig.name, `${act.id} show roundtrips cleanly`);
     }
 
     // Stock RIG_TEMPLATES (except signal_tower v7) remain strictly unmutated.

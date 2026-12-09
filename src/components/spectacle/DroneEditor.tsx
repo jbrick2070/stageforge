@@ -42,6 +42,7 @@ export interface DroneEditorProps {
   /** Bundle assets + document change in ONE undoable edit (`false` when rejected). */
   commitWithAssets(label: string, mutate: (base: SpectacleDocument) => SpectacleEditResult, assets: readonly BundleAssetInput[]): boolean;
   onError(message: string | null): void;
+  onSelectFixture?: (ref: SpectacleFixtureRef) => void;
 }
 
 const SHAPES: readonly DroneFormationShape[] = ['grid', 'ring', 'sphere', 'heart', 'star', 'arch', 'text'];
@@ -113,7 +114,17 @@ export default function DroneEditor(props: DroneEditorProps) {
     <div className="flex flex-col gap-2" data-testid="f4-editor">
       <div className={C.row}>
         <span className={C.dim}>Swarm</span>
-        <select value={group?.id ?? ''} className={C.num} data-testid="f4-group-pick" disabled={groups.length === 0} onChange={(e) => setPick(e.currentTarget.value)}>
+        <select
+          value={group?.id ?? ''}
+          className={C.select}
+          data-testid="f4-group-pick"
+          disabled={groups.length === 0}
+          onChange={(e) => {
+            const id = e.currentTarget.value;
+            setPick(id);
+            if (id) props.onSelectFixture?.({ kind: 'droneGroup', id });
+          }}
+        >
           {groups.map((g) => <option key={g.id} value={g.id}>{g.label ?? g.id}</option>)}
         </select>
         <span className={C.dim} data-testid="f4-group-count">
@@ -178,7 +189,7 @@ function GroupInspector({ api, run, engine, group, doc, onError }: DroneEditorPr
             onError(engine.triggerPreviewDroneSwarm ? null : 'Preview Swarm is unavailable in this view.');
           }}
         >
-          ✈ Preview Swarm
+          ▶ Preview Swarm
         </button>
         <span className={C.dim}>Flies the swarm from its first key on the preview clock (stops on blackout).</span>
       </div>
@@ -231,7 +242,7 @@ function FormationSequencer({ api, run, group }: DroneEditorProps & { group: Spe
       <div className={C.row}>
         <label className={C.label}>
           <span className={C.dim}>Shape</span>
-          <select value={shape} data-testid="f4-key-shape" className={C.num} onChange={(e) => setShape(e.currentTarget.value as DroneFormationShape)}>
+          <select value={shape} data-testid="f4-key-shape" className={C.select} onChange={(e) => setShape(e.currentTarget.value as DroneFormationShape)}>
             {SHAPES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>
@@ -252,7 +263,7 @@ function FormationSequencer({ api, run, group }: DroneEditorProps & { group: Spe
           <span className={C.dim}>Color</span>
           <input type="color" value={color} data-testid="f4-key-color" className="inline-block h-4 w-4 rounded border border-white/15" onChange={(e) => setColor(e.currentTarget.value)} />
         </label>
-        <button type="button" className={C.btn} disabled={!textOk || keys.length >= api.DRONE_FORMATION_KEY_MAX} data-testid="f4-add-key" onClick={add}>+ Add Key</button>
+        <button type="button" className={C.btnPrimary} disabled={!textOk || keys.length >= api.DRONE_FORMATION_KEY_MAX} data-testid="f4-add-key" onClick={add}>+ Add Key</button>
       </div>
       {!textOk && <div className={C.err} data-testid="f4-text-warning">Text must be 1–24 characters A–Z, 0–9 or space.</div>}
       <div className="max-h-24 overflow-y-auto" data-testid="f4-key-list">
@@ -264,7 +275,7 @@ function FormationSequencer({ api, run, group }: DroneEditorProps & { group: Spe
             <span className={C.dim}>@ {k.centerM.map(r2).join(', ')} · yaw {r2(k.yawDeg)}° · {(k.transitionMs / 1000).toFixed(1)}s move</span>
             <button
               type="button"
-              className={`${C.btn} ml-auto`}
+              className={`${C.btnDanger} ml-auto`}
               data-testid={`f4-remove-key-${i}`}
               disabled={keys.length <= 1}
               aria-label={`Remove ${k.shape} key at ${(k.atMs / 1000).toFixed(2)}s`}
@@ -468,7 +479,7 @@ function DroneImporter({ api, doc, commitWithAssets }: DroneEditorProps) {
   const report = result?.report;
   return (
     <div className={C.card} data-testid="f4-importer">
-      <div className={C.head}>Import · Skybrush .skyc / .skyb · Skybrush CSV ZIP · drone CSV</div>
+      <div className={C.head}>Import Asset · Skybrush (.skyc / .skyb / CSV ZIP) &amp; Drone CSV (max 64 MiB)</div>
       <div className={C.row}>
         <input
           type="file"

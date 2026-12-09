@@ -117,6 +117,8 @@ export interface DroneImportOptions {
   label?: string;
   minClearanceM?: number;
   signal?: AbortSignal;
+  /** Optional cooperative event-loop yield hook used in inline fallback so FL9 timeout timers fire & abort (`R6-M10`/`R12-L5`). Pass `false` to disable yielding explicitly. */
+  yieldTurn?: (() => Promise<void>) | false;
 }
 
 /** One imported segment in ABSOLUTE StageForge metres (`points` = `(degree + 1) × 3`, P0 first). */
@@ -158,6 +160,15 @@ export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DroneImportError('Drone import was cancelled.', 'aborted');
 }
 
+export interface InlineYieldCounter {
+  ops: number;
+}
+
+export async function yieldIfInline(options: DroneImportOptions): Promise<void> {
+  if (options.yieldTurn) await options.yieldTurn();
+  throwIfAborted(options.signal);
+}
+
 async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) throw new DroneImportError('Hashing the trajectory needs a secure context (https, localhost or the desktop app).', 'value');
@@ -186,11 +197,18 @@ export async function finishDroneImport(drones: RawDrone[], report: DroneImportR
   }
   let durationMs = 0;
   let lightTotal = 0;
-  const cleaned = sorted.map((d) => {
+  const cleaned: Array<{ d: RawDrone; segs: SfTrajectorySegmentInput[]; lights: RawDroneLightKey[] }> = [];
+  let normOps = 0;
+  for (let di = 0; di < sorted.length; di++) {
+    if (options.yieldTurn && di > 0 && (di & 31) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
+    const d = sorted[di];
     const segs: SfTrajectorySegmentInput[] = [];
     let dropped = 0;
     let lastEnd = -1;
-    for (const s of d.segments) {
+    for (let si = 0; si < d.segments.length; si++) {
+      if (options.yieldTurn && (++normOps & 4095) === 0) await yieldIfInline(options);
+      const s = d.segments[si];
       if (!finite(s.t0Ms) || !finite(s.t1Ms) || s.points.some((v) => !finite(v))) throw new DroneImportError(`Drone ${d.id} has a non-finite trajectory value.`, 'value');
       const t0 = Math.max(0, Math.round(s.t0Ms));
       const t1 = Math.round(s.t1Ms);
@@ -208,7 +226,9 @@ export async function finishDroneImport(drones: RawDrone[], report: DroneImportR
     durationMs = Math.max(durationMs, end);
     const keys = new Map<number, RawDroneLightKey>();
     let snapped = false;
-    for (const k of d.lights) {
+    for (let ki = 0; ki < d.lights.length; ki++) {
+      if (options.yieldTurn && (++normOps & 4095) === 0) await yieldIfInline(options);
+      const k = d.lights[ki];
       if (!finite(k.tMs) || k.rgb.some((v) => !finite(v))) throw new DroneImportError(`Drone ${d.id} has a non-finite light key.`, 'value');
       const t = Math.max(0, Math.round(k.tMs / SFTJ_LIGHT_QUANTUM_MS) * SFTJ_LIGHT_QUANTUM_MS);
       if (t !== k.tMs) snapped = true;
@@ -219,14 +239,22 @@ export async function finishDroneImport(drones: RawDrone[], report: DroneImportR
     lightTotal += lights.length;
     if (lightTotal > DRONE_IMPORT_MAX_LIGHT_KEYS) throw new DroneImportError(`More than ${DRONE_IMPORT_MAX_LIGHT_KEYS} light keys.`, 'limit');
     if (lights.length) durationMs = Math.max(durationMs, lights[lights.length - 1].tMs);
-    return { d, segs, lights };
-  });
+    cleaned.push({ d, segs, lights });
+  }
   durationMs = Math.max(SFTJ_LIGHT_QUANTUM_MS, durationMs);
   if (durationMs > SFTJ_MAX_DURATION_MS) throw new DroneImportError(`The show runs ${durationMs} ms (limit ${SFTJ_MAX_DURATION_MS} ms = 1 h).`, 'limit');
-  throwIfAborted(options.signal);
-  const inputs: SfTrajectoryDroneInput[] = cleaned.map(({ d, segs, lights }) => {
+  if (options.yieldTurn) await yieldIfInline(options);
+  else throwIfAborted(options.signal);
+  const inputs: SfTrajectoryDroneInput[] = [];
+  let boxOps = 0;
+  for (let ci = 0; ci < cleaned.length; ci++) {
+    if (options.yieldTurn && ci > 0 && (ci & 31) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
+    const { d, segs, lights } = cleaned[ci];
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (const s of segs) {
+    for (let si = 0; si < segs.length; si++) {
+      if (options.yieldTurn && (++boxOps & 4095) === 0) await yieldIfInline(options);
+      const s = segs[si];
       for (let p = 0; p <= s.degree; p++) {
         const x = s.points[p * 3], y = s.points[p * 3 + 1], z = s.points[p * 3 + 2];
         if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -235,12 +263,16 @@ export async function finishDroneImport(drones: RawDrone[], report: DroneImportR
       }
     }
     const mid = (lo: number, hi: number) => Math.round(((lo + hi) / 2) * 100) / 100;
-    return { id: d.id, originM: [mid(minX, maxX), mid(minY, maxY), mid(minZ, maxZ)], segments: segs, lights };
-  });
+    inputs.push({ id: d.id, originM: [mid(minX, maxX), mid(minY, maxY), mid(minZ, maxZ)], segments: segs, lights });
+  }
+  if (options.yieldTurn) await yieldIfInline(options);
+  else throwIfAborted(options.signal);
   let trajectory: SfTrajectory;
   let bytes: Uint8Array<ArrayBuffer>;
   try {
     trajectory = buildSfTrajectory(inputs, durationMs);
+    if (options.yieldTurn) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
     bytes = encodeSfTrajectory(trajectory);
   } catch (error) {
     if (error instanceof SfTrajectoryError) {

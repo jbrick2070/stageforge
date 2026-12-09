@@ -151,7 +151,17 @@ test('F3 Spectacle tab: place rack, author shell, import Finale CSV with report,
   await page.getByTestId('f3-remove-shell-1').click();
   await expect(page.getByTestId('f3-shell-list').locator('[data-testid^="f3-shell-shell-"]')).toHaveCount(5, POLL);
 
-  // Finale Generic CSV import: paste → report (dialect, discarded firing fields, approximations) → atomic commit.
+  // Finale Generic CSV import: paste → report → edit invalidates Commit (R12-H1/R12-M6) → Load sample → atomic commit.
+  await page.getByTestId('f3-csv-sample').click();
+  await expect(page.getByTestId('f3-csv-text')).toHaveValue(/RACK HEADER/, POLL);
+  await page.getByTestId('f3-csv-analyze').click();
+  await expect(page.getByTestId('f3-import-report')).toBeVisible(POLL);
+  await expect(page.getByTestId('f3-csv-commit')).toBeEnabled();
+  // Editing analyzed CSV text MUST clear the report and disable Commit immediately.
+  await page.getByTestId('f3-csv-text').fill('edited-stale-csv');
+  await expect(page.getByTestId('f3-csv-commit')).toBeDisabled(POLL);
+  await expect(page.getByTestId('f3-import-report')).toHaveCount(0);
+  // Load sample again and complete full analyze + commit flow.
   await page.getByTestId('f3-csv-sample').click();
   await expect(page.getByTestId('f3-csv-text')).toHaveValue(/RACK HEADER/, POLL);
   await page.getByTestId('f3-csv-analyze').click();

@@ -14,6 +14,7 @@ import {
 import { createPreviewFlashState, type PreviewFlashState } from '../engine/previewFlash';
 import { resetTungstenFilamentState, type TungstenFilamentState } from '../engine/fixtureOpticsModel';
 import { CrowdDanceTransport } from '../data/crowdDance';
+import type { AtmosphereLookController } from '../engine/atmosphereLook';
 
 /**
  * Wave E4a (`EL10` / QA H2, M1, L6): Isolated, deterministic offline render session controller.
@@ -42,7 +43,8 @@ export interface OfflineSpectacleSessionHook {
   restoreSession(snapshot: unknown): void;
   /** F2 (`L5`): optional offline export hooks, typed here instead of an unchecked cast at the call site. */
   ready?(): Promise<void>;
-  prepareAudio?(pcm: import('./offlineAudio').OfflinePcmTrack, options?: { audioOffsetMs?: number }): Promise<void> | void;
+  isActive?(): boolean;
+  prepareAudio?(pcm: import('./offlineAudio').OfflinePcmTrack, options?: { audioOffsetMs?: number; exportDurationMs?: number; reservedPcmBytes?: number }): Promise<void> | void;
   setTimeMapHook?(hook: ((nowMs: number) => number) | null): void;
   resolveShowTimeMs?(nowMs: number): number;
   prewarmGovernor?(rangeStartMs: number, fps: number): void;
@@ -72,6 +74,9 @@ export interface OfflineSessionHost {
   audioModState: AudioModulationState;
   blinderTungsten: TungstenFilamentState;
   crowdDanceTransport?: CrowdDanceTransport;
+  detailedHumans?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } | null;
+  atmosphereLook?: AtmosphereLookController | null;
+  fog?: { color: { setRGB(r: number, g: number, b: number): unknown } } | null;
   particles?: { reset(): void } | null;
   spectacle?: OfflineSpectacleSessionHook | null;
   showFillEnvelope?: { reset(): void; value?: number } | null;
@@ -81,6 +86,11 @@ export interface OfflineSessionHost {
   lastDemoScenicGain?: number;
   lastPoolTime?: number;
   ildaPlayTime?: number;
+  cameraLerpActive?: boolean;
+  orbitAuto?: boolean;
+  fitFohOnResize?: boolean;
+  cameraTargetPos?: { x: number; y: number; z: number; set?(x: number, y: number, z: number): unknown };
+  cameraTargetLook?: { x: number; y: number; z: number; set?(x: number, y: number, z: number): unknown };
   movingFixtures?: Array<{
     currentPan: number;
     currentTilt: number;
@@ -262,7 +272,15 @@ const activeHosts = new WeakSet<OfflineSessionHost>();
  *   so repeated exports produce identical output regardless of prior live uptime.
  * - Restores all snapshotted live state on `end()` without ever re-arming DMX.
  */
-export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRenderSession {
+export interface OfflineRenderSessionOptions {
+  /** Initial show-time elapsed seconds for range/LTC exports (`R4-M10`), default `0`. */
+  readonly initialElapsedSec?: number;
+}
+
+export function beginOfflineRenderSession(
+  host: OfflineSessionHost,
+  options?: OfflineRenderSessionOptions,
+): OfflineRenderSession {
   validateOfflineSessionHost(host);
   if (isHostBlocked(host)) {
     throw new Error('Offline rendering is unavailable while VR is active or the viewport is disposed/lost.');
@@ -272,6 +290,7 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
   }
   let rafWasRunning = false;
   let interlockEngaged = false;
+  let detailedSuspended = false;
   let ended = false;
   let lastNowMs: number | null = null;
 
@@ -297,7 +316,8 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
   let savedAudioMod: AudioModulationState;
   let savedTungsten: TungstenFilamentState;
   let savedCrowd: unknown;
-  let savedScreen: { playing: boolean; offsetSeconds: number } | null;
+  let savedAtmosphere: unknown = null;
+  let savedScreen: { playing: boolean; offsetSeconds: number } | null = null;
   let savedShowFillValue: number | undefined;
   let savedFadeState: {
     manualFadeStart: number | undefined;
@@ -306,6 +326,11 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     lastDemoScenicGain: number | undefined;
     lastPoolTime: number | undefined;
     ildaPlayTime: number | undefined;
+    cameraLerpActive: boolean | undefined;
+    orbitAuto: boolean | undefined;
+    fitFohOnResize: boolean | undefined;
+    cameraTargetPos: [number, number, number] | null;
+    cameraTargetLook: [number, number, number] | null;
   };
   let savedFixtures: Array<{
     currentPan: number;
@@ -318,6 +343,116 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     currentTiltZ: number;
     currentTiltX: number;
   }> | null;
+
+  let stateSnapshotted = false;
+
+  const restoreAllState = (): void => {
+    if (!stateSnapshotted) return;
+    host.elapsed = savedScalars.elapsed;
+    host.standby = savedScalars.standby;
+    host.lastFrameTime = savedScalars.lastFrameTime;
+    host.deferredSceneTime = savedScalars.deferredSceneTime;
+    host.lightingBeatPulse = savedScalars.lightingBeatPulse;
+    host.lightClockOffsetMs = savedScalars.lightClockOffsetMs;
+    host.beamPhaseOffset = savedScalars.beamPhaseOffset;
+    host.washPhaseOffset = savedScalars.washPhaseOffset;
+    host.motorPhaseOffset = savedScalars.motorPhaseOffset;
+    host.ledPhaseOffset = savedScalars.ledPhaseOffset;
+    host.pendingPreviewBeat = savedScalars.pendingPreviewBeat;
+    copyStateInPlace(host.beamPhaseState, savedBeamPhase);
+    copyStateInPlace(host.washPhaseState, savedWashPhase);
+    for (let i = 0; i < host.laserSpeedPhaseOffsets.length && i < savedLaserSpeed.length; i++) {
+      host.laserSpeedPhaseOffsets[i] = savedLaserSpeed[i];
+    }
+    for (let i = 0; i < host.laserRotPhaseOffsets.length && i < savedLaserRot.length; i++) {
+      host.laserRotPhaseOffsets[i] = savedLaserRot[i];
+    }
+    copyStateInPlace(host.blinderTungsten, savedTungsten);
+    copyStateInPlace(host.previewFlashState, savedPreviewFlash, true);
+    if (savedSpectacle !== null) host.spectacle?.restoreSession(savedSpectacle);
+    copyStateInPlace(host.audioModState, savedAudioMod, true);
+    if (host.crowdDanceTransport && savedCrowd) {
+      copyStateInPlace(host.crowdDanceTransport, savedCrowd);
+    }
+    if (detailedSuspended) {
+      host.detailedHumans?.endOfflineSuspend();
+      detailedSuspended = false;
+    }
+    if (host.atmosphereLook && savedAtmosphere) {
+      copyStateInPlace(host.atmosphereLook, savedAtmosphere);
+      host.fog?.color.setRGB(
+        host.atmosphereLook.getAppliedR(),
+        host.atmosphereLook.getAppliedG(),
+        host.atmosphereLook.getAppliedB(),
+      );
+    }
+    if (host.showFillEnvelope && savedShowFillValue !== undefined) {
+      (host.showFillEnvelope as { value?: number }).value = savedShowFillValue;
+    }
+    if ('manualFadeStart' in host) host.manualFadeStart = savedFadeState.manualFadeStart;
+    if ('directedStep' in host) host.directedStep = savedFadeState.directedStep;
+    if ('lastDemoRoomGain' in host && savedFadeState.lastDemoRoomGain !== undefined) {
+      host.lastDemoRoomGain = savedFadeState.lastDemoRoomGain;
+    }
+    if ('lastDemoScenicGain' in host && savedFadeState.lastDemoScenicGain !== undefined) {
+      host.lastDemoScenicGain = savedFadeState.lastDemoScenicGain;
+    }
+    if ('lastPoolTime' in host && savedFadeState.lastPoolTime !== undefined) {
+      host.lastPoolTime = savedFadeState.lastPoolTime;
+    }
+    if ('ildaPlayTime' in host && savedFadeState.ildaPlayTime !== undefined) {
+      host.ildaPlayTime = savedFadeState.ildaPlayTime;
+    }
+    if (host.cameraTargetPos && savedFadeState.cameraTargetPos) {
+      if (typeof host.cameraTargetPos.set === 'function') {
+        host.cameraTargetPos.set(...savedFadeState.cameraTargetPos);
+      } else {
+        host.cameraTargetPos.x = savedFadeState.cameraTargetPos[0];
+        host.cameraTargetPos.y = savedFadeState.cameraTargetPos[1];
+        host.cameraTargetPos.z = savedFadeState.cameraTargetPos[2];
+      }
+    }
+    if (host.cameraTargetLook && savedFadeState.cameraTargetLook) {
+      if (typeof host.cameraTargetLook.set === 'function') {
+        host.cameraTargetLook.set(...savedFadeState.cameraTargetLook);
+      } else {
+        host.cameraTargetLook.x = savedFadeState.cameraTargetLook[0];
+        host.cameraTargetLook.y = savedFadeState.cameraTargetLook[1];
+        host.cameraTargetLook.z = savedFadeState.cameraTargetLook[2];
+      }
+    }
+    if ('cameraLerpActive' in host && savedFadeState.cameraLerpActive !== undefined) {
+      host.cameraLerpActive = savedFadeState.cameraLerpActive;
+    }
+    if ('orbitAuto' in host && savedFadeState.orbitAuto !== undefined) {
+      host.orbitAuto = savedFadeState.orbitAuto;
+    }
+    if ('fitFohOnResize' in host && savedFadeState.fitFohOnResize !== undefined) {
+      host.fitFohOnResize = savedFadeState.fitFohOnResize;
+    }
+    if (host.movingFixtures && savedFixtures) {
+      const count = Math.min(host.movingFixtures.length, savedFixtures.length);
+      for (let i = 0; i < count; i++) {
+        host.movingFixtures[i].currentPan = savedFixtures[i].currentPan;
+        host.movingFixtures[i].currentTilt = savedFixtures[i].currentTilt;
+        host.movingFixtures[i].directedDimmer = savedFixtures[i].directedDimmer;
+        copyStateInPlace(host.movingFixtures[i].headMotion, savedFixtures[i].headMotion);
+      }
+    }
+    if (host.trussPods && savedPods) {
+      const count = Math.min(host.trussPods.length, savedPods.length);
+      for (let i = 0; i < count; i++) {
+        const pod = host.trussPods[i];
+        pod.currentY = savedPods[i].currentY;
+        pod.currentTiltZ = savedPods[i].currentTiltZ;
+        pod.currentTiltX = savedPods[i].currentTiltX;
+        pod.group.position.y = pod.currentY;
+        pod.group.rotation.z = pod.currentTiltZ;
+        pod.group.rotation.x = pod.currentTiltX;
+      }
+    }
+    try { host.particles?.reset(); } catch { /* ignore on rollback */ }
+  };
 
   activeHosts.add(host);
   try {
@@ -343,6 +478,7 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     savedAudioMod = structuredClone(host.audioModState);
     savedTungsten = structuredClone(host.blinderTungsten);
     savedCrowd = host.crowdDanceTransport ? structuredClone(host.crowdDanceTransport) : null;
+    savedAtmosphere = host.atmosphereLook ? structuredClone(host.atmosphereLook) : null;
     savedScreen = host.customVideoEl && host.screenTransport ? host.screenTransport(false) : null;
     savedShowFillValue = host.showFillEnvelope ? (host.showFillEnvelope as { value?: number }).value : undefined;
     savedFadeState = {
@@ -352,6 +488,15 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
       lastDemoScenicGain: host.lastDemoScenicGain,
       lastPoolTime: host.lastPoolTime,
       ildaPlayTime: host.ildaPlayTime,
+      cameraLerpActive: host.cameraLerpActive,
+      orbitAuto: host.orbitAuto,
+      fitFohOnResize: host.fitFohOnResize,
+      cameraTargetPos: host.cameraTargetPos
+        ? [host.cameraTargetPos.x, host.cameraTargetPos.y, host.cameraTargetPos.z]
+        : null,
+      cameraTargetLook: host.cameraTargetLook
+        ? [host.cameraTargetLook.x, host.cameraTargetLook.y, host.cameraTargetLook.z]
+        : null,
     };
     savedFixtures = host.movingFixtures
       ? host.movingFixtures.map((fx) => ({
@@ -368,6 +513,7 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
         currentTiltX: pod.currentTiltX,
       }))
       : null;
+    stateSnapshotted = true;
 
     host.offlineSession = true;
     rafWasRunning = host.rafId !== null;
@@ -381,8 +527,11 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     host.setCaptureOutputInterlock(true);
     interlockEngaged = true;
 
-    // Reset simulation & governor state to deterministic t = 0 without firing live `previewRig()` callbacks (H2/M1).
-    host.elapsed = 0;
+    // Reset simulation & governor state to deterministic `initialElapsedSec` (0 for full shows, range start for range exports, H2/M1/R4-M10) without firing live `previewRig()` callbacks.
+    const initialElapsed = options?.initialElapsedSec !== undefined && Number.isFinite(options.initialElapsedSec) && options.initialElapsedSec > 0
+      ? options.initialElapsedSec
+      : 0;
+    host.elapsed = initialElapsed;
     host.standby = false;
     host.deferredSceneTime = 0;
     host.lightingBeatPulse = 0;
@@ -403,13 +552,28 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     if (host.crowdDanceTransport) {
       copyStateInPlace(host.crowdDanceTransport, new CrowdDanceTransport());
     }
+    if (host.detailedHumans) {
+      host.detailedHumans.beginOfflineSuspend();
+      detailedSuspended = true;
+    }
+    if (host.atmosphereLook) {
+      host.atmosphereLook.reset();
+      host.fog?.color.setRGB(
+        host.atmosphereLook.getAppliedR(),
+        host.atmosphereLook.getAppliedG(),
+        host.atmosphereLook.getAppliedB(),
+      );
+    }
     host.showFillEnvelope?.reset();
     if ('manualFadeStart' in host) host.manualFadeStart = undefined;
     if ('directedStep' in host) host.directedStep = undefined;
     if ('lastDemoRoomGain' in host) host.lastDemoRoomGain = 1;
     if ('lastDemoScenicGain' in host) host.lastDemoScenicGain = 1;
-    if ('lastPoolTime' in host) host.lastPoolTime = 0;
-    if ('ildaPlayTime' in host) host.ildaPlayTime = 0;
+    if ('lastPoolTime' in host) host.lastPoolTime = initialElapsed;
+    if ('ildaPlayTime' in host) host.ildaPlayTime = initialElapsed;
+    if ('cameraLerpActive' in host) host.cameraLerpActive = false;
+    if ('orbitAuto' in host) host.orbitAuto = false;
+    if ('fitFohOnResize' in host) host.fitFohOnResize = false;
     if (host.movingFixtures) {
       const freshHead = createHeadMotionState(0, 0);
       for (const fx of host.movingFixtures) {
@@ -431,9 +595,22 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     }
     host.particles?.reset();
   } catch (err) {
+    // M1: Roll back ALL snapshotted fields on partial startup failure so live state is never left corrupted.
+    try { restoreAllState(); } catch { /* ignore secondary rollback error */ }
+    if (detailedSuspended) {
+      try { host.detailedHumans?.endOfflineSuspend(); } catch { /* ignore */ }
+      detailedSuspended = false;
+    }
     host.offlineSession = false;
-    if (interlockEngaged) host.setCaptureOutputInterlock(false);
-    if (rafWasRunning && !isHostBlocked(host)) host.startLoop();
+    if (interlockEngaged) {
+      try { host.setCaptureOutputInterlock(false); } catch { /* ignore */ }
+    }
+    if (savedScreen && host.restoreScreenTransport) {
+      try { host.restoreScreenTransport(savedScreen.playing, savedScreen.offsetSeconds); } catch { /* ignore */ }
+    }
+    if (rafWasRunning && !isHostBlocked(host)) {
+      try { host.startLoop(); } catch { /* ignore */ }
+    }
     activeHosts.delete(host);
     throw err;
   }
@@ -443,76 +620,16 @@ export function beginOfflineRenderSession(host: OfflineSessionHost): OfflineRend
     ended = true;
     activeHosts.delete(host);
     try {
-      host.elapsed = savedScalars.elapsed;
-      host.standby = savedScalars.standby;
-      host.lastFrameTime = savedScalars.lastFrameTime;
-      host.deferredSceneTime = savedScalars.deferredSceneTime;
-      host.lightingBeatPulse = savedScalars.lightingBeatPulse;
-      host.lightClockOffsetMs = savedScalars.lightClockOffsetMs;
-      host.beamPhaseOffset = savedScalars.beamPhaseOffset;
-      host.washPhaseOffset = savedScalars.washPhaseOffset;
-      host.motorPhaseOffset = savedScalars.motorPhaseOffset;
-      host.ledPhaseOffset = savedScalars.ledPhaseOffset;
-      host.pendingPreviewBeat = savedScalars.pendingPreviewBeat;
-      copyStateInPlace(host.beamPhaseState, savedBeamPhase);
-      copyStateInPlace(host.washPhaseState, savedWashPhase);
-      for (let i = 0; i < host.laserSpeedPhaseOffsets.length && i < savedLaserSpeed.length; i++) {
-        host.laserSpeedPhaseOffsets[i] = savedLaserSpeed[i];
-      }
-      for (let i = 0; i < host.laserRotPhaseOffsets.length && i < savedLaserRot.length; i++) {
-        host.laserRotPhaseOffsets[i] = savedLaserRot[i];
-      }
-      copyStateInPlace(host.blinderTungsten, savedTungsten);
-      copyStateInPlace(host.previewFlashState, savedPreviewFlash, true);
-      if (savedSpectacle !== null) host.spectacle?.restoreSession(savedSpectacle);
-      copyStateInPlace(host.audioModState, savedAudioMod, true);
-      if (host.crowdDanceTransport && savedCrowd) {
-        copyStateInPlace(host.crowdDanceTransport, savedCrowd);
-      }
-      if (host.showFillEnvelope && savedShowFillValue !== undefined) {
-        (host.showFillEnvelope as { value?: number }).value = savedShowFillValue;
-      }
-      if ('manualFadeStart' in host) host.manualFadeStart = savedFadeState.manualFadeStart;
-      if ('directedStep' in host) host.directedStep = savedFadeState.directedStep;
-      if ('lastDemoRoomGain' in host && savedFadeState.lastDemoRoomGain !== undefined) {
-        host.lastDemoRoomGain = savedFadeState.lastDemoRoomGain;
-      }
-      if ('lastDemoScenicGain' in host && savedFadeState.lastDemoScenicGain !== undefined) {
-        host.lastDemoScenicGain = savedFadeState.lastDemoScenicGain;
-      }
-      if ('lastPoolTime' in host && savedFadeState.lastPoolTime !== undefined) {
-        host.lastPoolTime = savedFadeState.lastPoolTime;
-      }
-      if ('ildaPlayTime' in host && savedFadeState.ildaPlayTime !== undefined) {
-        host.ildaPlayTime = savedFadeState.ildaPlayTime;
-      }
-      if (host.movingFixtures && savedFixtures) {
-        const count = Math.min(host.movingFixtures.length, savedFixtures.length);
-        for (let i = 0; i < count; i++) {
-          host.movingFixtures[i].currentPan = savedFixtures[i].currentPan;
-          host.movingFixtures[i].currentTilt = savedFixtures[i].currentTilt;
-          host.movingFixtures[i].directedDimmer = savedFixtures[i].directedDimmer;
-          copyStateInPlace(host.movingFixtures[i].headMotion, savedFixtures[i].headMotion);
-        }
-      }
-      if (host.trussPods && savedPods) {
-        const count = Math.min(host.trussPods.length, savedPods.length);
-        for (let i = 0; i < count; i++) {
-          const pod = host.trussPods[i];
-          pod.currentY = savedPods[i].currentY;
-          pod.currentTiltZ = savedPods[i].currentTiltZ;
-          pod.currentTiltX = savedPods[i].currentTiltX;
-          pod.group.position.y = pod.currentY;
-          pod.group.rotation.z = pod.currentTiltZ;
-          pod.group.rotation.x = pod.currentTiltX;
-        }
-      }
-      host.particles?.reset();
+      restoreAllState();
       host.offlineSession = false;
       if (savedScreen && host.restoreScreenTransport) {
         host.restoreScreenTransport(savedScreen.playing, savedScreen.offsetSeconds);
       }
     } finally {
+      if (detailedSuspended) {
+        try { host.detailedHumans?.endOfflineSuspend(); } catch { /* ignore */ }
+        detailedSuspended = false;
+      }
       host.offlineSession = false;
       host.setCaptureOutputInterlock(false);
       if (rafWasRunning && !isHostBlocked(host)) {

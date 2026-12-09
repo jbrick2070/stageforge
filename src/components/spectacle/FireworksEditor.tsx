@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useRef, useState } from 'react';
 import type { SpectacleEditResult } from '../../data/spectacleEdit';
 import type {
   FireworkFamily,
@@ -38,6 +38,7 @@ export interface FireworksEditorProps {
   run(label: string, mutate: (base: SpectacleDocument) => SpectacleDocument | SpectacleEditResult): boolean;
   onError(message: string | null): void;
   onSelectProgram(programId: string): void;
+  onSelectFixture?: (ref: SpectacleFixtureRef) => void;
 }
 
 const FAMILIES = FIREWORK_FAMILIES as readonly FireworkFamily[];
@@ -95,7 +96,7 @@ function FamilyPick({ value, onPick, testId }: { value: FireworkFamily; onPick: 
   return (
     <label className={C.label}>
       <span className={C.dim}>Family</span>
-      <select value={value} data-testid={testId} className={C.num} onChange={(e) => onPick(e.currentTarget.value as FireworkFamily)}>
+      <select value={value} data-testid={testId} className={C.select} onChange={(e) => onPick(e.currentTarget.value as FireworkFamily)}>
         {FAMILIES.map((f) => <option key={f} value={f}>{f}</option>)}
       </select>
     </label>
@@ -124,7 +125,17 @@ export default function FireworksEditor(props: FireworksEditorProps) {
     <div className="flex flex-col gap-2" data-testid="f3-editor">
       <div className={C.row}>
         <span className={C.dim}>Rack</span>
-        <select value={rack?.id ?? ''} className={C.num} data-testid="f3-rack-pick" disabled={racks.length === 0} onChange={(e) => setRackPick(e.currentTarget.value)}>
+        <select
+          value={rack?.id ?? ''}
+          className={C.select}
+          data-testid="f3-rack-pick"
+          disabled={racks.length === 0}
+          onChange={(e) => {
+            const id = e.currentTarget.value;
+            setRackPick(id);
+            if (id) props.onSelectFixture?.({ kind: 'fireworkRack', id });
+          }}
+        >
           {racks.map((r) => <option key={r.id} value={r.id}>{r.label ?? r.id}</option>)}
         </select>
         <span className={C.dim}>{racks.length === 0 ? 'Place a firework rack from the palette to start.' : `${racks.length} rack(s)`}</span>
@@ -171,7 +182,7 @@ function RackInspector({ api, engine, run, rack, onError }: FireworksEditorProps
             onError(engine.triggerPreviewFirework(rack.id, family, fromHex(color)) ? null : 'Test Launch is unavailable (blackout, offline render or no rack).');
           }}
         >
-          🎆 Test Launch
+          ▶ Test Launch
         </button>
       </div>
     </div>
@@ -223,10 +234,10 @@ function ShellSequencer({ api, program, run, rack, onSelectProgram, doc }: Firew
         <ColorPick value={color} onPick={setColor} testId="f3-shell-color" />
       </div>
       <div className={`${C.row} mt-1`}>
-        <button type="button" className={C.btn} data-testid="f3-add-shell" onClick={() => author('Firework shell added', (d, id) => api.addFireworkShellEvent(d, id, input()))}>
+        <button type="button" className={C.btnPrimary} data-testid="f3-add-shell" onClick={() => author('Firework shell added', (d, id) => api.addFireworkShellEvent(d, id, input()))}>
           + Add Shell
         </button>
-        <button type="button" className={C.btn} data-testid="f3-add-volley" onClick={() => author('Firework volley added', (d, id) => api.addFireworkVolley(d, id, input()))}>
+        <button type="button" className={C.btnPrimary} data-testid="f3-add-volley" onClick={() => author('Firework volley added', (d, id) => api.addFireworkVolley(d, id, input()))}>
           + Add 5-Shell Fan Volley
         </button>
         <span className={C.dim}>Launch = break − lift (solved from height & caliber).</span>
@@ -246,7 +257,7 @@ function ShellSequencer({ api, program, run, rack, onSelectProgram, doc }: Firew
               <span className={C.dim}>{rackLabel(s.rackId)} · lift {((s.burstMs - s.launchMs) / 1000).toFixed(2)}s</span>
               <button
                 type="button"
-                className={`${C.btn} ml-auto`}
+                className={`${C.btnDanger} ml-auto`}
                 data-testid={`f3-remove-${s.id}`}
                 aria-label={`Remove ${s.family} shell at ${(s.burstMs / 1000).toFixed(2)}s`}
                 title="Remove shell"
@@ -268,9 +279,15 @@ function CsvImporter({ api, run, doc, onSelectProgram }: FireworksEditorProps) {
   const [fileName, setFileName] = useState<string | null>(null);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
   const [result, setResult] = useState<FireworkImportResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const inputRevRef = useRef(0);
+  const analysisRevRef = useRef(0);
   const analyze = async (input: string | Uint8Array) => {
+    if (loadingSample) return;
+    const inRev = inputRevRef.current;
+    const rev = ++analysisRevRef.current;
     setBusy(true);
     setProblem(null);
     setResult(null);
@@ -278,22 +295,39 @@ function CsvImporter({ api, run, doc, onSelectProgram }: FireworksEditorProps) {
       const mod = await import('../../importers/finale3d/finale3dImport');
       const free = api.SPECTACLE_FIXTURE_CAPS.racks - (doc?.fireworkRacks?.length ?? 0);
       const res = await mod.importFireworkCsv(input, { maxRacks: Math.max(0, free) });
+      if (analysisRevRef.current !== rev || inputRevRef.current !== inRev) return;
       // `L2`: the show-level SPECTACLE_LIMITS caps are checked here, not only at Commit.
       const capProblem = api.fireworkImportCapProblem(doc, res.racks.length, res.events.length);
       if (capProblem) setProblem(capProblem);
       else setResult(res);
     } catch (err) {
+      if (analysisRevRef.current !== rev || inputRevRef.current !== inRev) return;
       setProblem(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      if (analysisRevRef.current === rev) setBusy(false);
     }
   };
   const loadSample = async () => {
-    const mod = await import('../../importers/finale3d/finale3dImport');
-    setText(mod.FINALE_GENERIC_SAMPLE_CSV);
-    setResult(null);
+    const rev = ++inputRevRef.current;
+    analysisRevRef.current += 1;
+    setBusy(false);
+    setLoadingSample(true);
+    // R12-M6: Clear prior CSV & analysis BEFORE awaiting the lazy module so Analyze/Commit can never act on stale input.
+    setText('');
     setBytes(null);
     setFileName(null);
+    setResult(null);
+    setProblem(null);
+    try {
+      const mod = await import('../../importers/finale3d/finale3dImport');
+      if (inputRevRef.current !== rev) return;
+      setText(mod.FINALE_GENERIC_SAMPLE_CSV);
+    } catch (err) {
+      if (inputRevRef.current !== rev) return;
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (inputRevRef.current === rev) setLoadingSample(false);
+    }
   };
   const commit = () => {
     if (!result) return;
@@ -311,7 +345,7 @@ function CsvImporter({ api, run, doc, onSelectProgram }: FireworksEditorProps) {
   const report = result?.report;
   return (
     <div className={C.card} data-testid="f3-csv-importer">
-      <div className={C.head}>CSV Import · StageForge Simple / Finale 3D Generic</div>
+      <div className={C.head}>Import Asset · StageForge Simple / Finale 3D CSV (max 8 MiB)</div>
       <div className={C.row}>
         <input
           type="file"
@@ -320,18 +354,24 @@ function CsvImporter({ api, run, doc, onSelectProgram }: FireworksEditorProps) {
           onChange={async (e) => {
             const file = e.currentTarget.files?.[0];
             if (!file) return;
+            const rev = ++inputRevRef.current;
+            analysisRevRef.current += 1;
+            setBusy(false);
+            setLoadingSample(false);
             setResult(null);
             setText('');
+            setBytes(null);
             // `L1`: reject oversize files BEFORE reading a single byte into memory.
             if (file.size > CSV_MAX_BYTES) {
-              setBytes(null);
               setFileName(null);
               setProblem(`${file.name} is ${file.size} bytes; the limit is ${CSV_MAX_BYTES} bytes (8 MiB).`);
               return;
             }
             setProblem(null);
             setFileName(file.name);
-            setBytes(new Uint8Array(await file.arrayBuffer()));
+            const buf = new Uint8Array(await file.arrayBuffer());
+            if (inputRevRef.current !== rev) return;
+            setBytes(buf);
           }}
         />
         <button type="button" className={C.btn} data-testid="f3-csv-sample" onClick={loadSample}>Load sample</button>
@@ -342,19 +382,29 @@ function CsvImporter({ api, run, doc, onSelectProgram }: FireworksEditorProps) {
         placeholder="…or paste CSV text here"
         className={`${C.text} font-mono-tech mt-1`}
         data-testid="f3-csv-text"
-        onChange={(e) => { setText(e.currentTarget.value); setBytes(null); setFileName(null); setResult(null); }}
+        onChange={(e) => {
+          inputRevRef.current += 1;
+          analysisRevRef.current += 1;
+          setBusy(false);
+          setLoadingSample(false);
+          setText(e.currentTarget.value);
+          setBytes(null);
+          setFileName(null);
+          setResult(null);
+          setProblem(null);
+        }}
       />
       <div className={`${C.row} mt-1`}>
         <button
           type="button"
           className={C.btn}
-          disabled={busy || (!bytes && !text.trim())}
+          disabled={busy || loadingSample || (!bytes && !text.trim())}
           data-testid="f3-csv-analyze"
           onClick={() => void analyze(bytes ?? text)}
         >
-          {busy ? 'Reading…' : `Analyze ${fileName ?? 'pasted CSV'}`}
+          {busy ? 'Reading…' : loadingSample ? 'Loading sample…' : `Analyze ${fileName ?? 'pasted CSV'}`}
         </button>
-        <button type="button" className={C.amber} disabled={!result} data-testid="f3-csv-commit" onClick={commit}>
+        <button type="button" className={C.amber} disabled={!result || loadingSample} data-testid="f3-csv-commit" onClick={commit}>
           ✓ Commit to Show
         </button>
       </div>
@@ -410,6 +460,7 @@ function Acoustics({ api, doc, run, engine }: FireworksEditorProps) {
             step={1}
             value={speed}
             disabled={!acoustics.enabled}
+            className="console-slider w-20"
             data-testid="f3-acoustics-speed"
             onChange={(e) => setLive(Number(e.currentTarget.value))}
             onPointerUp={(e) => commit(Number(e.currentTarget.value))}

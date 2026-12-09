@@ -723,8 +723,8 @@ test('M5: the engine-side adapters hand the runtime / panel narrow frozen facade
   };
   const bridge = hostMod.createSpectacleHostBridge(fakeEngine);
   assert.ok(Object.isFrozen(bridge));
-  // F2 adds three READ-ONLY getters: the take timeline, the cue list and the RX-only live DMX input slot reader.
-  assert.deepEqual(Object.keys(bridge).sort(), ['camera', 'cues', 'offlineSession', 'previewFlashState', 'readPreviewDmxSlot', 'renderTier', 'scene', 'showPlayheadMs', 'spectacleMaster', 'timeline', 'webXrLease', 'xrPerEyeStats']);
+  // F2 adds read-only getters (timeline, cues, RX DMX slot reader); F6 adds xrShowMode so XR skips unused boomMix.
+  assert.deepEqual(Object.keys(bridge).sort(), ['camera', 'cues', 'offlineSession', 'previewFlashState', 'readPreviewDmxSlot', 'renderTier', 'scene', 'showPlayheadMs', 'spectacleMaster', 'timeline', 'webXrLease', 'xrPerEyeStats', 'xrShowMode']);
   assert.equal(bridge.renderer, undefined);
   assert.equal(bridge.setOperatorBlackout, undefined);
   assert.equal(bridge.webXrLease, false, 'L3: webXrLease exposes a strict boolean');

@@ -126,7 +126,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
   onOpenMvrXchange?: () => void;
-  onOpen: (file: File) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onWalkInVr?: () => void | Promise<void>; onSave: (action: FileAction) => Promise<void>;
+  onOpen: (file: File | (() => Promise<File>)) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onWalkInVr?: () => void | Promise<void>; onSave: (action: FileAction) => Promise<void>;
   onExample: (name: ShowExample) => Promise<void>;
   onRelink: (files: File[]) => string; onError?: (message: string) => void; onClose: () => void;
   rigExportIssue?: string;
@@ -237,6 +237,14 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       <button disabled={busy} onClick={() => void job(async () => { await onExample('split-rig'); onClose(); })}>Open Split Rig rehearsal</button>
       <button disabled={busy} onClick={() => void job(async () => { await onExample('steamboat-willie'); onClose(); })}>Open Steamboat Willie example</button>
       <button disabled={busy} onClick={() => void job(async () => { await onExample('deep-house'); onClose(); })}>Open Deep House rehearsal</button>
+      <button disabled={busy} data-testid="show-files-open-lagoon-nocturne" onClick={() => void job(async () => {
+        await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('lagoon-nocturne')));
+        onClose();
+      })}>Open Lagoon Nocturne (360 s flagship)</button>
+      <button disabled={busy} data-testid="show-files-open-blank-lagoon" onClick={() => void job(async () => {
+        await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('blank-lagoon')));
+        onClose();
+      })}>Open Blank Lagoon Canvas</button>
       <a href="https://github.com/jbrick2070/stageforge/blob/main/docs/show-format.md" target="_blank" rel="noreferrer">Format &amp; source</a>
     </div>
     <h3>Media</h3>

@@ -8,6 +8,8 @@ import {
   type DemoTrackMap,
 } from './demoTrack';
 import type { DemoSection } from './demoShow';
+import { getCatalogEntry } from './equipmentCatalog';
+import { groupFootprint } from './dmxPatch';
 import { RIG_TEMPLATES } from './presets';
 import type { NativeStage } from './showFile';
 import { SIGNAL_TOWER_STAGE } from './signalTower';
@@ -295,28 +297,44 @@ function nativeWallsStage(walls: NativeStage['walls']): NativeStage {
 }
 
 /**
- * Visual-profile-only tagging for cloned Detroit concert fixture groups: assigns verified
- * touring `catalogId`s so all 7 acts showcase real beam profiles (Sharpy needles, MegaPointe
- * hybrids, Aura XIP rings, Spiider hex, JDC1 plates) and per-cell pixel FX at 0 extra draws,
- * while intentionally preserving each stock venue's canonical `modelName` and U1-U2 DMX patch
- * widths (omitting `dmxMode`/`dmxChannels` avoids catalog channel drift and keeps large
- * festival/arena acts strictly inside 2 DMX universes with 0 overlaps). Never mutates `RIG_TEMPLATES`.
+ * Tag cloned Detroit concert fixture groups with verified touring `catalogId`s plus their
+ * compact `dmxMode`/`dmxChannels`, then sequentially pack DMX addresses across universes so
+ * all 7 acts pass `parseRigJson`, `makeShowFile`, and JSON Schema validation with 0 DMX
+ * conflicts/overflows and 0 catalog channel drift. Never mutates `RIG_TEMPLATES`.
  */
+const DETROIT_FESTIVAL_TAGS: Readonly<Record<string, string>> = {
+  beam: 'claypaky-sharpy',
+  floor_beam: 'claypaky-sharpy',
+  strobe: 'glp-jdc1',
+  laser: 'kvant-clubmax',
+  floor_laser: 'kvant-clubmax',
+};
+
 function tagDetroitRigProfiles(
   rig: RigConfig,
   overrides: Readonly<Record<string, string>>,
 ): void {
-  for (const pod of rig.trussPods) {
-    for (const fx of pod.fixtures) {
-      if (!fx.catalogId && overrides[fx.type]) {
-        fx.catalogId = overrides[fx.type];
-      }
-    }
+  const groups = [...rig.trussPods.flatMap((p) => p.fixtures), ...rig.floorFx];
+  let repatched = false;
+  for (const fx of groups) {
+    const id = !fx.catalogId ? overrides[fx.type] : undefined;
+    const mode = id && getCatalogEntry(id)?.modes.reduce((a, b) => (b.channels < a.channels ? b : a));
+    if (!mode) continue;
+    fx.catalogId = id;
+    fx.dmxMode = mode.name;
+    fx.dmxChannels = mode.channels;
+    repatched = true;
   }
-  for (const fx of rig.floorFx) {
-    if (!fx.catalogId && overrides[fx.type]) {
-      fx.catalogId = overrides[fx.type];
-    }
+  if (!repatched) return;
+  const spanOf = (fx: (typeof groups)[number]) => groupFootprint(fx) * fx.count;
+  const used = [0];
+  for (const fx of [...groups].sort((a, b) => spanOf(b) - spanOf(a))) {
+    const span = spanOf(fx);
+    let ui = used.findIndex((c) => c + span <= 512);
+    if (ui < 0) ui = used.push(0) - 1;
+    fx.dmxUniverse = (ui + 1) as typeof fx.dmxUniverse;
+    fx.dmxStartChannel = used[ui] + 1;
+    used[ui] += span;
   }
 }
 
@@ -376,7 +394,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
 
     case 'detroit-act-5':
       rig.name = 'Hart Plaza Waterfront Festival Rig';
-      tagDetroitRigProfiles(rig, { beam: 'claypaky-sharpy', floor_beam: 'robe-megapointe', strobe: 'glp-jdc1' });
+      tagDetroitRigProfiles(rig, DETROIT_FESTIVAL_TAGS);
       rig.platforms = [
         { id: 'hart-main', name: 'Riverfront Amphitheater Deck', x: 0, z: -0.4, width: 28, depth: 12.2, height: 2.2 },
         { id: 'hart-fountain', name: 'Plaza Center Monolith Terrace', x: 0, z: -4.4, width: 14, depth: 3.6, height: 3.2 },
@@ -403,12 +421,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
 
     case 'detroit-act-6':
       rig.name = 'Detroit Ballpark Outfield Stage Rig';
-      tagDetroitRigProfiles(rig, {
-        beam: 'claypaky-sharpy',
-        floor_beam: 'robe-megapointe',
-        wash: 'martin-mac-aura-xip',
-        strobe: 'glp-jdc1',
-      });
+      tagDetroitRigProfiles(rig, { ...DETROIT_FESTIVAL_TAGS, wash: 'martin-mac-aura-xip' });
       rig.platforms = [
         { id: 'ballpark-main', name: 'Outfield Main Turf Deck', x: 0, z: -0.4, width: 22, depth: 10.2, height: 1.8 },
         { id: 'ballpark-scoreboard', name: 'Center-Field Scoreboard Terrace', x: 0, z: -3.9, width: 17, depth: 2.8, height: 2.6 },

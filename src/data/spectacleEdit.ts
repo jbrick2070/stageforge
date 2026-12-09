@@ -7,6 +7,7 @@ import type {
   SpectacleBinding,
   SpectacleDocument,
   SpectacleDroneGroup,
+  SpectacleEnvironment,
   SpectacleFixtureKind,
   SpectacleFormationKey,
   SpectacleFireworkEvent,
@@ -1345,4 +1346,27 @@ export function updateSpectacleAcoustics(doc: SpectacleDocument, patch: Partial<
     speedOfSoundMps: round3(clamp(patch.speedOfSoundMps ?? prev.speedOfSoundMps, 330, 350)),
   };
   return checked({ ...doc, acoustics });
+}
+
+/** F6: Enable, update, or clear the outdoor Lagoon waterfront environment (one undoable edit). */
+export function setSpectacleEnvironment(
+  doc: SpectacleDocument,
+  next: Partial<SpectacleEnvironment> | null,
+): SpectacleDocument {
+  if (next === null) {
+    const out = { ...doc };
+    delete out.environment;
+    return checked(out);
+  }
+  const prev = doc.environment;
+  const environment: SpectacleEnvironment = {
+    kind: 'lagoon-night',
+    seed: next.seed ?? prev?.seed ?? doc.seed,
+    widthM: round3(clamp(next.widthM ?? prev?.widthM ?? 180, 20, 500)),
+    depthM: round3(clamp(next.depthM ?? prev?.depthM ?? 120, 20, 500)),
+    waterLevelM: round3(clamp(next.waterLevelM ?? prev?.waterLevelM ?? -0.2, -10, 10)),
+    listeningPositionM: next.listeningPositionM ?? prev?.listeningPositionM ?? [0, 2, 26],
+    farClipM: round3(clamp(next.farClipM ?? prev?.farClipM ?? 690, 220, 1500)),
+  };
+  return checked({ ...doc, environment });
 }

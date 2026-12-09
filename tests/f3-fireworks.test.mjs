@@ -696,9 +696,11 @@ test('H1: 1-hour LTC / time-map offset — booms land at the exact media sample;
   mix.mixFireworkBoomsIntoPcm(refShifted, doc, tlRef, [], { pcmOffsetMs: -250 });
   assert.equal(trackSha(shifted), trackSha(refShifted), 'audio offset honoured');
 
-  // Without a time map the mapper is the identity.
+  // Without a time map the mapper is the identity over half-open `[0, pcmDurationMs)` (`R11-L1`/`R12-H1`).
   runtime.setTimeMapHook(null);
-  assert.equal(runtime.showToMediaMs(1234.5, 10), 1234.5);
+  assert.equal(runtime.showToMediaMs(5, 10), 5);
+  assert.ok(Number.isNaN(runtime.showToMediaMs(10, 10)), 'half-open upper bound excludes exact end');
+  assert.ok(Number.isNaN(runtime.showToMediaMs(1234.5, 10)), 'values past durationMs return NaN');
   const none = mix.mixBoomsIntoPcm(makeTrack(1000), plan, { showToPcmMs: () => NaN });
   assert.deepEqual([none.mixed, none.droppedOutOfRange], [0, 9]);
   runtime.dispose();
@@ -1103,7 +1105,10 @@ test('L1 / L2 / L6 / L11: editor size pre-check, stale report cleared, lift warn
   const editor = src('src/components/spectacle/FireworksEditor.tsx');
   const sizeAt = editor.indexOf('file.size > CSV_MAX_BYTES');
   assert.ok(sizeAt > 0 && sizeAt < editor.indexOf('file.arrayBuffer()'), 'L1: size checked before reading');
-  assert.match(editor, /setText\(e\.currentTarget\.value\); setBytes\(null\); setFileName\(null\); setResult\(null\);/, 'L2: editing clears the stale report');
+  assert.match(editor, /onChange=\{\(e\) => \{[\s\S]*?inputRevRef\.current \+= 1;[\s\S]*?analysisRevRef\.current \+= 1;[\s\S]*?setText\(e\.currentTarget\.value\);[\s\S]*?setBytes\(null\);[\s\S]*?setFileName\(null\);[\s\S]*?setResult\(null\);/, 'L2/R11-M9: editing invalidates revisions and clears stale report');
+  assert.match(editor, /const loadSample = async \(\) => \{[\s\S]*?setLoadingSample\(true\);[\s\S]*?setText\(''\);[\s\S]*?setResult\(null\);[\s\S]*?await import\(/, 'R12-M6: Load sample clears prior CSV & result and locks controls before await');
+  assert.match(editor, /disabled=\{busy \|\| loadingSample \|\| \(!bytes && !text\.trim\(\)\)\}/, 'R12-M6: Analyze disabled while sample is loading');
+  assert.match(editor, /disabled=\{!result \|\| loadingSample\}/, 'R12-M6: Commit disabled while sample is loading');
   assert.match(editor, /api\.fireworkImportCapProblem\(doc, res\.racks\.length, res\.events\.length\)/, 'L2: Analyze pre-checks SPECTACLE_LIMITS');
   assert.match(editor, /data-testid="f3-lift-warning"/, 'L6: lift-shortened warning');
   assert.match(editor, /aria-label=\{`Remove \$\{s\.family\} shell/, 'L11: aria-label on ✕');

@@ -366,6 +366,10 @@ export interface SpectacleAppHost {
   setCues(next: import('./show').ShowCue[]): void;
   /** F4: merge bundle assets (imported drone trajectories) into the show bundle inside the same `apply` (Undo/Redo). */
   addAssets?(inputs: readonly import('../data/bundleAssets').BundleAssetInput[]): void;
+  /** F6: open a generated `.stageforge.show.json` File or lazy loader (reserves App's open-request token synchronously). */
+  openShowFile?(file: File | (() => Promise<File>)): Promise<void>;
+  /** F6 (`M6`): Studio full seek callback (updates take playhead, LED wall clock, and Director View camera). */
+  seekTake?(ms: number): void;
 }
 
 /**

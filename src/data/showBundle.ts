@@ -25,6 +25,8 @@ export interface BundleLimitsPolicy {
   readonly maxInflatedBytes?: number;
   readonly maxAudioFileBytes?: number;
   readonly maxMetaBytes?: number;
+  /** Optional per-asset cap for `drone-trajectory` entries (M8: skips inflating oversized trajectories pre-extraction). */
+  readonly maxTrajectoryBytes?: number;
 }
 
 export interface OpenShowBundleOptions extends BundleAssetBudgetOptions {
@@ -37,6 +39,7 @@ export const XR_BUNDLE_LIMITS: Readonly<Required<BundleLimitsPolicy>> = Object.f
   maxInflatedBytes: 64 * 1024 * 1024,
   maxAudioFileBytes: 16 * 1024 * 1024,
   maxMetaBytes: 4 * 1024 * 1024,
+  maxTrajectoryBytes: 16 * 1024 * 1024,
 });
 
 function formatLimitMiB(bytes: number): string {
@@ -336,14 +339,27 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
     if (!needed.delete(entry.kind + ':' + entry.name)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
   }
   if (needed.size) throw new Error('The bundle does not match all media referenced by its show.');
-  const assets = await verifyBundleAssetInputs(typed, entry => {
+  const maxTrajBytes = options?.limits?.maxTrajectoryBytes;
+  const skippedTrajWarnings: string[] = [];
+  const typedToExtract: BundleAssetManifestEntry[] = [];
+  for (const entry of typed) {
+    if (maxTrajBytes !== undefined && entry.role === 'drone-trajectory' && entry.bytes > maxTrajBytes) {
+      skippedTrajWarnings.push(`Drone trajectory “${entry.id}” exceeds the ${formatLimitMiB(maxTrajBytes)} limit and was skipped.`);
+      continue;
+    }
+    typedToExtract.push(entry);
+  }
+  const assets = await verifyBundleAssetInputs(typedToExtract, entry => {
     const asset = entries.get(entry.path);
     if (asset && asset.bytes !== entry.bytes) throw corruptBundleAssetError(entry);
     return extract(entry.path);
   }, recoverable);
-  const warnings = assets.flatMap(asset => asset.corrupt
-    ? [`${corruptBundleAssetError(asset.entry).message} Relink the GDTF profile to resume preview.`]
-    : hasBundleAssetData(asset) ? [] : [optionalBundleAssetWarning(asset.entry)]);
+  const warnings = [
+    ...skippedTrajWarnings,
+    ...assets.flatMap(asset => asset.corrupt
+      ? [`${corruptBundleAssetError(asset.entry).message} Relink the GDTF profile to resume preview.`]
+      : hasBundleAssetData(asset) ? [] : [optionalBundleAssetWarning(asset.entry)]),
+  ];
   const files: BundleAsset[] = [];
   for (const entry of manifest.media) {
     const bytes = new Uint8Array(extract(entry.path)!);

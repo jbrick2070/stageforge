@@ -1,5 +1,5 @@
 import { inflateSync } from 'fflate';
-import { DroneImportError } from '../droneImportCommon';
+import { DroneImportError, throwIfAborted } from '../droneImportCommon';
 import { crc32 } from './skybrushSpec';
 
 /**
@@ -34,13 +34,18 @@ export interface ZipEntryInfo {
   localOffset: number;
 }
 
+export interface BoundedZipPreloadOptions {
+  readonly signal?: AbortSignal;
+  readonly yieldTurn?: (() => Promise<void>) | false;
+}
+
 export interface BoundedZip {
   readonly entries: readonly ZipEntryInfo[];
   has(name: string): boolean;
   /** Inflate one entry (cached; actual size and CRC checked; the running actual total stays `<= 128 MiB`). */
   read(name: string): Uint8Array;
   /** Inflate every file entry through the streamed, early-aborting path (`L6`); `read` then serves the cache. */
-  preload(): Promise<void>;
+  preload(options?: BoundedZipPreloadOptions): Promise<void>;
 }
 
 const fail = (message: string): never => {
@@ -120,10 +125,10 @@ async function inflateStreamed(raw: Uint8Array, e: ZipEntryInfo, totalSoFar: num
   return out;
 }
 
-/** Open a bounded ZIP and inflate EVERY file entry up front through the streamed, early-aborting path (`L6`). */
-export async function openBoundedZipAsync(bytes: Uint8Array): Promise<BoundedZip> {
+/** Open a bounded ZIP and inflate EVERY file entry up front through the streamed, early-aborting path (`L6`/`R7-M8`). */
+export async function openBoundedZipAsync(bytes: Uint8Array, options?: BoundedZipPreloadOptions): Promise<BoundedZip> {
   const zip = openBoundedZip(bytes);
-  await zip.preload();
+  await zip.preload(options);
   return zip;
 }
 
@@ -220,8 +225,11 @@ export function openBoundedZip(bytes: Uint8Array): BoundedZip {
       const raw = rawOf(e);
       return accept(e, e.method === 0 ? raw : inflateSyncBounded(raw, e));
     },
-    async preload(): Promise<void> {
-      for (const e of entries) {
+    async preload(options?: BoundedZipPreloadOptions): Promise<void> {
+      for (let i = 0; i < entries.length; i++) {
+        if (options?.yieldTurn && (i & 15) === 0) await options.yieldTurn();
+        throwIfAborted(options?.signal);
+        const e = entries[i];
         if (cache.has(e.name)) continue;
         const raw = rawOf(e);
         if (e.method === 0) accept(e, raw);

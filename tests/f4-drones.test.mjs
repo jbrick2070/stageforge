@@ -1428,3 +1428,45 @@ test('F4 L5: .skyc time bases are documented (lights show-relative, trajectory t
   assert.match(doc, /TAKEOFF-relative/);
   assert.match(doc, /takeoffTime \+ t/);
 });
+
+test('F4 R15-L2: uploadBytes() and snapshotLive() cover ALL submitted GPU slots including dark slots and later lit drones', async () => {
+  const doc = {
+    ...edit.createEmptySpectacle(2),
+    droneGroups: [procGroup(16, [key(0, 'grid', { sizeM: 20, rgb: [1, 0.5, 0.2] })], { id: 'mixed-g' })],
+    programs: [
+      {
+        id: 'p-all-dark',
+        durationMs: 2000,
+        droneTracks: [{ droneGroupId: 'mixed-g', startIndex: 0, count: 16, keys: [{ atMs: 0, brightness: 0 }] }],
+      },
+      {
+        id: 'p-second-half-lit',
+        durationMs: 2000,
+        droneTracks: [
+          { droneGroupId: 'mixed-g', startIndex: 0, count: 8, keys: [{ atMs: 0, brightness: 0 }] },
+          { droneGroupId: 'mixed-g', startIndex: 8, count: 8, keys: [{ atMs: 0, brightness: 1 }] },
+        ],
+      },
+    ],
+  };
+  const sys = swarmMod.createDroneSwarmSystem();
+  await sys.prepare(doc, null, { xr: true });
+  sys.setXrLevel(0);
+
+  // 1. All 16 slots dark in XR: drawnDroneCount === 0, yet 16 slots (256 B) were queued for GPU attribute upload!
+  sys.evaluate(frame(500, { xr: true, xrLevel: 0, programs: [{ programId: 'p-all-dark', programMs: 500 }] }), req());
+  assert.equal(sys.drawnDroneCount, 0, 'all-dark XR frame has drawnDroneCount === 0');
+  assert.equal(sys.uploadBytes(), 16 * 16, `R15-L2: uploadBytes must report 256 B for 16 submitted dark slots (got ${sys.uploadBytes()})`);
+  assert.equal(sys.snapshotLive().count, 16, 'R15-L2: snapshotLive covers all 16 submitted slots');
+
+  // 2. First 8 slots dark, last 8 slots illuminated: snapshotLive() must include slots 8..15 (NOT truncate at litCount=8)!
+  sys.evaluate(frame(500, { xr: true, xrLevel: 0, programs: [{ programId: 'p-second-half-lit', programMs: 500 }] }), req());
+  assert.equal(sys.drawnDroneCount, 8, '8 illuminated drones');
+  assert.equal(sys.uploadBytes(), 16 * 16, 'R15-L2: uploadBytes reports all 16 submitted slots (256 B)');
+  const snap = sys.snapshotLive();
+  assert.equal(snap.count, 16, 'R15-L2: snapshotLive count === 16 submitted slots');
+  assert.equal(snap.colors.length, 16 * 4);
+  assert.equal(snap.colors[0 * 4 + 3], 0, 'slot 0 alpha is 0');
+  assert.ok(snap.colors[8 * 4 + 3] > 0.5, `R15-L2: slot 8 (past litCount=8) illuminated alpha preserved in snapshotLive (got ${snap.colors[8 * 4 + 3]})`);
+  sys.dispose();
+});

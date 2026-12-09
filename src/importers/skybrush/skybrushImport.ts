@@ -8,6 +8,7 @@ import {
   type DroneImportResult,
   DroneImportError,
   finishDroneImport,
+  type InlineYieldCounter,
   type RawDrone,
   type RawDroneLightKey,
   type RawDroneSegment,
@@ -16,9 +17,10 @@ import {
   spendPoint,
   spendSegment,
   throwIfAborted,
+  yieldIfInline,
 } from '../droneImportCommon';
 import { looksLikeZip, openBoundedZipAsync, type BoundedZip, ZIP_MAX_ENTRY_BYTES, zipNameProblem } from './boundedZip';
-import { compileLedctrl, parseSkyb, SKYBRUSH_AXIS_CONVENTION, skybrushToStageforge } from './skybrushSpec';
+import { compileLedctrlAsync, parseSkybAsync, SKYBRUSH_AXIS_CONVENTION, skybrushToStageforge } from './skybrushSpec';
 
 /**
  * Wave F4 Skybrush show importer (lazy importer chunk; runs inside `droneImportWorker.ts` when workers exist).
@@ -110,7 +112,14 @@ function deref(value: Json | undefined, ctx: RefContext, label: string): Json | 
   return resolved;
 }
 
-function parseTrajectory(value: Json | undefined, label: string, approx: ReportLog, budget: DroneImportBudget): { startM: [number, number, number]; segments: RawDroneSegment[] } {
+async function parseTrajectoryAsync(
+  value: Json | undefined,
+  label: string,
+  approx: ReportLog,
+  budget: DroneImportBudget,
+  options: DroneImportOptions,
+  yieldCounter: InlineYieldCounter,
+): Promise<{ startM: [number, number, number]; segments: RawDroneSegment[] }> {
   if (!isObject(value)) throw new DroneImportError(`${label} has no trajectory.`, 'format');
   if (value.version !== undefined && value.version !== 1) throw new DroneImportError(`${label} trajectory version ${String(value.version)} is not supported.`, 'format');
   const takeoff = isNum(value.takeoffTime) ? value.takeoffTime : 0;
@@ -122,7 +131,9 @@ function parseTrajectory(value: Json | undefined, label: string, approx: ReportL
   let startM: [number, number, number] = [0, 0, 0];
   const segments: RawDroneSegment[] = [];
   let elevated = false;
-  points.forEach((entry, i) => {
+  for (let i = 0; i < points.length; i++) {
+    if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+    const entry = points[i];
     spendPoint(budget);
     if (!Array.isArray(entry) || entry.length < 2 || !isNum(entry[0])) throw new DroneImportError(`${label} point ${i} must be [t, [x, y, z], controls].`, 'value');
     const t = (takeoff + entry[0]) * 1000;
@@ -142,35 +153,53 @@ function parseTrajectory(value: Json | undefined, label: string, approx: ReportL
     }
     prevT = t;
     prev = pos;
-  });
+  }
   if (elevated) approx.add('Quadratic / 4th–6th order Bézier segments were promoted by exact degree elevation.');
   return { startM, segments };
 }
 
-function decodeBase64(text: string, label: string): Uint8Array {
+async function decodeBase64Async(text: string, label: string, options: DroneImportOptions): Promise<Uint8Array> {
   const clean = text.replace(/\s+/g, '');
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw new DroneImportError(`${label} light data is not base64.`, 'format');
   if (clean.length > ZIP_MAX_ENTRY_BYTES * 2) throw new DroneImportError(`${label} light data is too large.`, 'size');
   const bin = atob(clean);
   const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  for (let i = 0; i < bin.length; i++) {
+    if (options.yieldTurn && (i & 65535) === 0 && i > 0) await yieldIfInline(options);
+    out[i] = bin.charCodeAt(i);
+  }
   return out;
 }
 
-function parseLights(value: Json | undefined, label: string, durationMs: number, discarded: ReportLog, budget: DroneImportBudget): RawDroneLightKey[] {
+async function parseLightsAsync(
+  value: Json | undefined,
+  label: string,
+  durationMs: number,
+  discarded: ReportLog,
+  budget: DroneImportBudget,
+  options: DroneImportOptions,
+  yieldCounter: InlineYieldCounter,
+): Promise<RawDroneLightKey[]> {
   if (value === undefined || value === null) return [];
   if (!isObject(value)) throw new DroneImportError(`${label} lights must be an object.`, 'format');
   if (value.version !== undefined && value.version !== 1) throw new DroneImportError(`${label} lights version ${String(value.version)} is not supported.`, 'format');
-  if (typeof value.data === 'string') return compileLedctrl(decodeBase64(value.data, label), { durationMs, discarded, budget });
+  if (typeof value.data === 'string') {
+    const raw = await decodeBase64Async(value.data, label, options);
+    return compileLedctrlAsync(raw, { durationMs, discarded, budget, importOptions: options, yieldCounter });
+  }
   if (Array.isArray(value.keys)) {
     const keys = value.keys;
     const scale255 = keys.some((k) => Array.isArray(k) && Array.isArray(k[1]) && k[1].some((c) => isNum(c) && c > 1));
-    return keys.map((k, i) => {
+    const out: RawDroneLightKey[] = [];
+    for (let i = 0; i < keys.length; i++) {
+      if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+      const k = keys[i];
       if (!Array.isArray(k) || !isNum(k[0])) throw new DroneImportError(`${label} light key ${i} must be [t, [r, g, b], mode].`, 'value');
       spendLightKey(budget);
       const rgb = vec3(k[1], `${label} light key ${i}`).map((c) => (scale255 ? c : c * 255)) as [number, number, number];
-      return { tMs: k[0] * 1000, rgb, mode: k[2] === 'linear' ? 1 : 0 } as RawDroneLightKey;
-    }).sort((a, b) => a.tMs - b.tMs);
+      out.push({ tMs: k[0] * 1000, rgb, mode: k[2] === 'linear' ? 1 : 0 });
+    }
+    return out.sort((a, b) => a.tMs - b.tMs);
   }
   throw new DroneImportError(`${label} lights need "data" (base64 ledctrl) or "keys".`, 'format');
 }
@@ -186,8 +215,8 @@ export async function importSkyc(bytes: Uint8Array, options: DroneImportOptions 
   const approx = new ReportLog(report.approximations);
   const discarded = new ReportLog(report.discarded);
   approx.add(`Axis convention ${SKYBRUSH_AXIS_CONVENTION}.`);
-  // `L6`: every entry is inflated streamed with early abort up front; `read` / `$ref` then serve the cache.
-  const zip = opened ?? (looksLikeZip(bytes) ? await openBoundedZipAsync(bytes) : null);
+  // `L6` / `R7-M8`: every entry is inflated streamed with early abort & cooperative inline yield up front.
+  const zip = opened ?? (looksLikeZip(bytes) ? await openBoundedZipAsync(bytes, options) : null);
   let showBytes: Uint8Array;
   if (zip) {
     const name = zip.has('show.json') ? 'show.json' : null;
@@ -204,24 +233,31 @@ export async function importSkyc(bytes: Uint8Array, options: DroneImportOptions 
   if (list.length > SKYC_MAX_DRONES) throw new DroneImportError(`show.json has ${list.length} drones (limit ${SKYC_MAX_DRONES}).`, 'limit');
   const ctx: RefContext = { zip, cache: new Map() };
   const budget = createDroneImportBudget();
-  const parsed = list.map((drone, i) => {
-    throwIfAborted(options.signal);
+  const yieldCounter: InlineYieldCounter = { ops: 0 };
+  const parsed: Array<{ i: number; label: string; settings: { [key: string]: Json }; traj: { startM: [number, number, number]; segments: RawDroneSegment[] }; name: string | undefined }> = [];
+  for (let i = 0; i < list.length; i++) {
+    if (options.yieldTurn && i > 0 && (i & 31) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
+    const drone = list[i];
     const label = `Drone ${i + 1}`;
     if (!isObject(drone)) throw new DroneImportError(`${label} must be an object.`, 'format');
     const settings = isObject(drone.settings) ? drone.settings : drone;
     reportSections(drone, discarded);
     if (settings !== drone) reportSections(settings, discarded);
-    const traj = parseTrajectory(deref(settings.trajectory, ctx, label), label, approx, budget);
-    return { i, label, settings, traj, name: typeof settings.name === 'string' ? settings.name.slice(0, 64) : undefined };
-  });
+    const traj = await parseTrajectoryAsync(deref(settings.trajectory, ctx, label), label, approx, budget, options, yieldCounter);
+    parsed.push({ i, label, settings, traj, name: typeof settings.name === 'string' ? settings.name.slice(0, 64) : undefined });
+  }
   const showEnd = Math.max(1000, ...parsed.map((p) => (p.traj.segments.length ? p.traj.segments[p.traj.segments.length - 1].t1Ms : 0)));
-  const drones: RawDrone[] = parsed.map((p) => {
-    throwIfAborted(options.signal);
-    return {
+  const drones: RawDrone[] = [];
+  for (let i = 0; i < parsed.length; i++) {
+    if (options.yieldTurn && i > 0 && (i & 31) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
+    const p = parsed[i];
+    drones.push({
       id: p.i + 1, name: p.name, startM: p.traj.startM, segments: p.traj.segments,
-      lights: parseLights(deref(p.settings.lights, ctx, p.label), p.label, showEnd, discarded, budget),
-    };
-  });
+      lights: await parseLightsAsync(deref(p.settings.lights, ctx, p.label), p.label, showEnd, discarded, budget, options, yieldCounter),
+    });
+  }
   return finishDroneImport(drones, report, options);
 }
 
@@ -234,16 +270,24 @@ export async function importSkyb(files: ReadonlyArray<{ name: string; bytes: Uin
   if (!files.length) throw new DroneImportError('No .skyb files were given.', 'format');
   if (files.length > SKYC_MAX_DRONES) throw new DroneImportError(`${files.length} .skyb files (limit ${SKYC_MAX_DRONES}).`, 'limit');
   const budget = createDroneImportBudget();
-  const parsed = files.map((f) => {
-    throwIfAborted(options.signal);
+  const yieldCounter: InlineYieldCounter = { ops: 0 };
+  const parsed: Array<{ name: string; skyb: Awaited<ReturnType<typeof parseSkybAsync>> }> = [];
+  for (let i = 0; i < files.length; i++) {
+    if (options.yieldTurn && i > 0 && (i & 31) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
+    const f = files[i];
     if (f.bytes.length > ZIP_MAX_ENTRY_BYTES) throw new DroneImportError(`${f.name} is ${f.bytes.length} bytes (limit ${ZIP_MAX_ENTRY_BYTES}).`, 'size');
-    return { name: f.name, skyb: parseSkyb(f.bytes, discarded, approx, budget) };
-  });
+    parsed.push({ name: f.name, skyb: await parseSkybAsync(f.bytes, discarded, approx, budget, options, yieldCounter) });
+  }
   const showIds = new Set(parsed.map((p) => p.skyb.showId).filter((s): s is string => Boolean(s)));
   if (showIds.size > 1) report.warnings.push(`The .skyb files come from ${showIds.size} different shows.`);
   const usedIdx = new Set<number>();
   const showEnd = Math.max(1000, ...parsed.map((p) => (p.skyb.segments.length ? p.skyb.segments[p.skyb.segments.length - 1].t1Ms : 0)));
-  const drones: RawDrone[] = parsed.map((p, order) => {
+  const drones: RawDrone[] = [];
+  for (let order = 0; order < parsed.length; order++) {
+    if (options.yieldTurn && order > 0 && (order & 31) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
+    const p = parsed[order];
     let id = p.skyb.droneIndex !== undefined ? p.skyb.droneIndex + 1 : order + 1;
     if (usedIdx.has(id)) {
       report.warnings.push(`${p.name}: drone index ${id - 1} is used twice; the file order was used instead.`);
@@ -253,11 +297,12 @@ export async function importSkyb(files: ReadonlyArray<{ name: string; bytes: Uin
     usedIdx.add(id);
     const lights: RawDroneLightKey[] = [];
     for (const prog of p.skyb.lightPrograms) {
-      // `M-R3-4`: append iteratively so large valid programs never overflow JS's argument stack.
-      for (const k of compileLedctrl(prog, { durationMs: showEnd, discarded, budget })) lights.push(k);
+      // `M-R3-4` / `R9-M6` / `R10-M8`: compile cooperatively with shared monotonic yield counter across all blocks.
+      const compiled = await compileLedctrlAsync(prog, { durationMs: showEnd, discarded, budget, importOptions: options, yieldCounter });
+      for (const k of compiled) lights.push(k);
     }
-    return { id, name: p.name, startM: p.skyb.startM, segments: p.skyb.segments, lights };
-  });
+    drones.push({ id, name: p.name, startM: p.skyb.startM, segments: p.skyb.segments, lights });
+  }
   return finishDroneImport(drones, report, options);
 }
 
@@ -272,7 +317,7 @@ export async function importDroneFile(fileName: string, bytes: Uint8Array, optio
   if (lower.endsWith('.skyc')) return importSkyc(bytes, options);
   if (lower.endsWith('.csv') && !looksLikeZip(bytes)) return importDroneCsv(bytes, options);
   if (looksLikeZip(bytes)) {
-    const zip = await openBoundedZipAsync(bytes);
+    const zip = await openBoundedZipAsync(bytes, options);
     if (zip.has('show.json')) return importSkyc(bytes, options, zip);
     const skybs = zip.entries.filter((e) => /\.skyb$/i.test(e.name)).map((e) => e.name).sort();
     if (skybs.length) return importSkyb(skybs.map((name) => ({ name, bytes: zip.read(name) })), options);

@@ -4,11 +4,13 @@ import {
   type DroneImportResult,
   DroneImportError,
   finishDroneImport,
+  type InlineYieldCounter,
   type RawDrone,
   type RawDroneLightKey,
   type RawDroneSegment,
   ReportLog,
   throwIfAborted,
+  yieldIfInline,
 } from '../droneImportCommon';
 import { type BoundedZip, openBoundedZipAsync } from '../skybrush/boundedZip';
 import { SKYBRUSH_AXIS_CONVENTION, skybrushToStageforge } from '../skybrush/skybrushSpec';
@@ -113,12 +115,57 @@ export function samplesToSegments(samples: readonly Sample[], tolerance = DRONE_
   return segs;
 }
 
+/** Cooperative async variant of `samplesToSegments` for inline fallback so large trajectories honor FL9 timeout (`R8-M9`/`R10-M8`). */
+async function samplesToSegmentsAsync(
+  samples: readonly Sample[],
+  options: DroneImportOptions,
+  yieldCounter: InlineYieldCounter,
+  tolerance = DRONE_CSV_MERGE_TOLERANCE_M,
+): Promise<RawDroneSegment[]> {
+  if (!options.yieldTurn) return samplesToSegments(samples, tolerance);
+  const segs: RawDroneSegment[] = [];
+  let a = 0;
+  while (a < samples.length - 1) {
+    let b = a + 1;
+    for (let c = a + 2; c < samples.length && c - a <= MERGE_WINDOW; c++) {
+      const A = samples[a];
+      const C = samples[c];
+      const span = C.t - A.t;
+      let ok = span > 0;
+      for (let k = a + 1; k < c && ok; k++) {
+        const f = (samples[k].t - A.t) / span;
+        const dx = A.x + (C.x - A.x) * f - samples[k].x;
+        const dy = A.y + (C.y - A.y) * f - samples[k].y;
+        const dz = A.z + (C.z - A.z) * f - samples[k].z;
+        ok = dx * dx + dy * dy + dz * dz <= tolerance * tolerance;
+        yieldCounter.ops++;
+      }
+      if (yieldCounter.ops >= 4096) {
+        yieldCounter.ops = 0;
+        await yieldIfInline(options);
+      }
+      if (!ok) break;
+      b = c;
+    }
+    const A = samples[a];
+    const B = samples[b];
+    const still = A.x === B.x && A.y === B.y && A.z === B.z;
+    segs.push(still
+      ? { t0Ms: A.t, t1Ms: B.t, degree: 0, points: [A.x, A.y, A.z] }
+      : { t0Ms: A.t, t1Ms: B.t, degree: 1, points: [A.x, A.y, A.z, B.x, B.y, B.z] });
+    a = b;
+    if ((yieldCounter.ops += 8) >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+  }
+  return segs;
+}
+
 /** Light keys from colour samples: constant runs keep only their first and last sample; keys fade linearly. */
-function samplesToLights(samples: readonly Sample[]): RawDroneLightKey[] {
+async function samplesToLightsAsync(samples: readonly Sample[], options: DroneImportOptions, yieldCounter: InlineYieldCounter): Promise<RawDroneLightKey[]> {
   const keys: RawDroneLightKey[] = [];
   const same = (p: [number, number, number] | null, q: [number, number, number] | null) =>
     !!p && !!q && p[0] === q[0] && p[1] === q[1] && p[2] === q[2];
   for (let i = 0; i < samples.length; i++) {
+    if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
     const s = samples[i];
     if (!s.rgb) continue;
     if (i > 0 && i < samples.length - 1 && same(samples[i - 1].rgb, s.rgb) && same(samples[i + 1].rgb, s.rgb)) continue;
@@ -127,24 +174,70 @@ function samplesToLights(samples: readonly Sample[]): RawDroneLightKey[] {
   return keys;
 }
 
-function sortSamples(samples: Sample[]): Sample[] {
+/**
+ * Cooperative stable bottom-up merge sort by `Sample.t` (`R9-M6`/`R10-M8`) using shared `yieldCounter`
+ * so multi-drone and single-drone CSVs always yield at least once every 4,096 ops (zero `Date.now`/`performance.now`).
+ */
+async function mergeSortSamplesAsync(samples: Sample[], options: DroneImportOptions, yieldCounter: InlineYieldCounter): Promise<Sample[]> {
+  const n = samples.length;
+  let src = samples.slice();
+  let dst = new Array<Sample>(n);
+  for (let width = 1; width < n; width <<= 1) {
+    for (let left = 0; left < n; left += width << 1) {
+      const mid = Math.min(left + width, n);
+      const right = Math.min(left + (width << 1), n);
+      let i = left;
+      let j = mid;
+      let k = left;
+      while (i < mid && j < right) {
+        // `<=` preserves original order (stable sort: duplicate timestamps keep their relative input order).
+        if (src[i].t <= src[j].t) dst[k++] = src[i++];
+        else dst[k++] = src[j++];
+        if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+      }
+      while (i < mid) {
+        dst[k++] = src[i++];
+        if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+      }
+      while (j < right) {
+        dst[k++] = src[j++];
+        if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+      }
+    }
+    const tmp = src;
+    src = dst;
+    dst = tmp;
+  }
+  return src;
+}
+
+async function sortSamplesAsync(samples: Sample[], options: DroneImportOptions, yieldCounter: InlineYieldCounter): Promise<Sample[]> {
   // Stable by time; duplicate timestamps keep the LAST row.
-  const indexed = samples.map((s, i) => ({ s, i })).sort((p, q) => p.s.t - q.s.t || p.i - q.i);
+  let ordered: Sample[];
+  if (options.yieldTurn && samples.length > 1024) {
+    ordered = await mergeSortSamplesAsync(samples, options, yieldCounter);
+  } else {
+    ordered = samples.map((s, i) => ({ s, i })).sort((p, q) => p.s.t - q.s.t || p.i - q.i).map((e) => e.s);
+  }
   const out: Sample[] = [];
-  for (const { s } of indexed) {
+  for (let i = 0; i < ordered.length; i++) {
+    if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+    const s = ordered[i];
     if (out.length && out[out.length - 1].t === s.t) out[out.length - 1] = s;
     else out.push(s);
   }
   return out;
 }
 
-function toDrone(id: number, name: string, samples: Sample[]): RawDrone {
-  const sorted = sortSamples(samples);
+async function toDroneAsync(id: number, name: string, samples: Sample[], options: DroneImportOptions, yieldCounter: InlineYieldCounter): Promise<RawDrone> {
+  const sorted = await sortSamplesAsync(samples, options, yieldCounter);
   const first = sorted[0];
+  const segments = await samplesToSegmentsAsync(sorted, options, yieldCounter);
+  const lights = await samplesToLightsAsync(sorted, options, yieldCounter);
   return {
     id, name, startM: [first.x, first.y, first.z],
-    segments: samplesToSegments(sorted),
-    lights: samplesToLights(sorted),
+    segments,
+    lights,
   };
 }
 
@@ -158,11 +251,48 @@ function decodeText(bytes: Uint8Array, label: string): string {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
+/** Cooperative async CSV row splitter used when `options.yieldTurn` is active so inline tokenization honors FL9 timeout (`R7-M8`). */
+async function parseCsvRowsAsync(text: string, maxRows: number, options: DroneImportOptions): Promise<string[][]> {
+  if (!options.yieldTurn) return parseCsvRows(text, maxRows);
+  const firstLine = text.slice(0, text.indexOf('\n') >= 0 ? text.indexOf('\n') : text.length);
+  const delim = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ';' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const end = text.length;
+  const endRow = () => {
+    row.push(field);
+    field = '';
+    if (row.length > 1 || row[0].trim() !== '') {
+      if (rows.length >= maxRows) throw new DroneImportError(`CSV has more than ${maxRows - 1} data rows.`, 'limit');
+      rows.push(row);
+    }
+    row = [];
+  };
+  for (; i < end; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; } else quoted = false;
+      } else field += c;
+    } else if (c === '"' && field === '') quoted = true;
+    else if (c === delim) { row.push(field); field = ''; }
+    else if (c === '\n') {
+      endRow();
+      if ((rows.length & 2047) === 0) await yieldIfInline(options);
+    } else if (c !== '\r') field += c;
+  }
+  if (field !== '' || row.length) endRow();
+  await yieldIfInline(options);
+  return rows;
+}
+
 /** Generic single-file drone CSV (StageForge axes). */
 export async function importDroneCsv(bytes: Uint8Array, options: DroneImportOptions = {}): Promise<DroneImportResult> {
   const report: DroneImportReport = { dialect: 'csv', droneCount: 0, durationMs: 0, approximations: [], discarded: [], warnings: [] };
-  const rows = parseCsvRows(decodeText(bytes, 'CSV'));
-  throwIfAborted(options.signal);
+  const rows = await parseCsvRowsAsync(decodeText(bytes, 'CSV'), DRONE_CSV_MAX_ROWS + 1, options);
   if (rows.length < 2) throw new DroneImportError('CSV needs a header row and at least one sample.', 'format');
   const header = rows[0].map((h) => h.trim().toLowerCase());
   const col = (...names: string[]) => header.findIndex((h) => names.includes(h));
@@ -179,6 +309,7 @@ export async function importDroneCsv(bytes: Uint8Array, options: DroneImportOpti
   if (extra.length) new ReportLog(report.discarded).add(`Unused CSV columns: ${extra.slice(0, 12).join(', ')}.`);
   const byId = new Map<string, Sample[]>();
   for (let r = 1; r < rows.length; r++) {
+    if (options.yieldTurn && (r & 4095) === 0) await yieldIfInline(options);
     const row = rows[r];
     const t = tMs >= 0 ? num(row[tMs]) : num(row[tS]) * 1000;
     const x = num(row[cx]), y = num(row[cy]), z = num(row[cz]);
@@ -195,14 +326,28 @@ export async function importDroneCsv(bytes: Uint8Array, options: DroneImportOpti
   }
   const keys = [...byId.keys()];
   const numeric = keys.every((k) => /^\d{1,9}$/.test(k));
-  const drones = keys.map((k, i) => toDrone(numeric ? Number(k) : i + 1, k, byId.get(k)!));
+  const yieldCounter: InlineYieldCounter = { ops: 0 };
+  const drones: RawDrone[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    if (options.yieldTurn && i > 0 && (i & 15) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
+    const k = keys[i];
+    drones.push(await toDroneAsync(numeric ? Number(k) : i + 1, k, byId.get(k)!, options, yieldCounter));
+  }
   report.approximations.push(`Samples are joined by straight constant-speed segments; runs within ${DRONE_CSV_MERGE_TOLERANCE_M * 100} cm of a straight line were merged.`);
   return finishDroneImport(drones, report, options);
 }
 
-/** Skybrush per-drone CSV columns of one file → samples (StageForge axes). */
-function skybrushCsvSamples(text: string, label: string, discarded: ReportLog, rowBudget: { left: number }): Sample[] {
-  const rows = parseCsvRows(text, rowBudget.left + 1);
+/** Skybrush per-drone CSV columns of one file → samples (StageForge axes), cooperatively yielding inline (`R8-M9`/`R10-M8`). */
+async function skybrushCsvSamplesAsync(
+  text: string,
+  label: string,
+  discarded: ReportLog,
+  rowBudget: { left: number },
+  options: DroneImportOptions,
+  yieldCounter: InlineYieldCounter,
+): Promise<Sample[]> {
+  const rows = await parseCsvRowsAsync(text, rowBudget.left + 1, options);
   if (rows.length < 2) throw new DroneImportError(`${label}: needs a header row and at least one sample.`, 'format');
   rowBudget.left -= rows.length - 1;
   const header = rows[0].map((h) => h.trim().toLowerCase());
@@ -218,6 +363,7 @@ function skybrushCsvSamples(text: string, label: string, discarded: ReportLog, r
   for (let i = 0; i < header.length; i++) if (!used.has(i)) discarded.add(`Skybrush CSV column "${rows[0][i].trim()}" is not previewed.`);
   const out: Sample[] = [];
   for (let r = 1; r < rows.length; r++) {
+    if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
     const row = rows[r];
     const t = tMs >= 0 ? num(row[tMs]) : num(row[tS]) * 1000;
     const sx = num(row[cx]), sy = num(row[cy]), sz = num(row[cz]);
@@ -235,21 +381,23 @@ export async function importSkybrushCsvZip(
 ): Promise<DroneImportResult> {
   const report: DroneImportReport = { dialect: 'skybrush-csv', droneCount: 0, durationMs: 0, approximations: [], discarded: [], warnings: [] };
   // `L6`: entries are inflated streamed with early abort (`openBoundedZipAsync`); `read` then serves the cache.
-  const zip = opened ?? await openBoundedZipAsync(bytes);
+  const zip = opened ?? await openBoundedZipAsync(bytes, options);
   const files = zip.entries.filter((e) => /\.csv$/i.test(e.name) && !e.name.split('/').some((s) => s.startsWith('__MACOSX') || s.startsWith('.')))
     .map((e) => e.name).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (!files.length) throw new DroneImportError('ZIP contains no .csv files.', 'format');
   if (files.length > DRONE_CSV_MAX_DRONES) throw new DroneImportError(`ZIP contains ${files.length} drone CSVs (limit ${DRONE_CSV_MAX_DRONES}).`, 'limit');
   const discarded = new ReportLog(report.discarded);
   const budget = { left: DRONE_CSV_MAX_ROWS };
+  const yieldCounter: InlineYieldCounter = { ops: 0 };
   const decoder = new TextDecoder('utf-8', { fatal: false });
   const drones: RawDrone[] = [];
   for (let i = 0; i < files.length; i++) {
-    throwIfAborted(options.signal);
+    if (options.yieldTurn && i > 0 && (i & 15) === 0) await yieldIfInline(options);
+    else throwIfAborted(options.signal);
     const name = files[i];
     const text = decoder.decode(zip.read(name));
-    const samples = skybrushCsvSamples(text, name, discarded, budget);
-    drones.push(toDrone(i + 1, name.replace(/^.*\//, '').replace(/\.csv$/i, ''), samples));
+    const samples = await skybrushCsvSamplesAsync(text, name, discarded, budget, options, yieldCounter);
+    drones.push(await toDroneAsync(i + 1, name.replace(/^.*\//, '').replace(/\.csv$/i, ''), samples, options, yieldCounter));
   }
   report.approximations.push(`Axis convention ${SKYBRUSH_AXIS_CONVENTION}.`);
   report.approximations.push(`Samples are joined by straight constant-speed segments; runs within ${DRONE_CSV_MERGE_TOLERANCE_M * 100} cm of a straight line were merged.`);

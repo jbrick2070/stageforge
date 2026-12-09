@@ -577,7 +577,7 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
         {/* Audio LTC (Receive Only, Session Only) */}
         <section aria-label="Audio LTC receive" data-testid="sc-ltc-section" className="rounded-lg border border-white/10 bg-black/45 p-2.5 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">Audio LTC (RX Only)</span>
+            <span className="text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">Audio LTC · Session RX Only</span>
             <span className="text-[9px] text-zinc-400" data-testid="sc-ltc-status">
               {ltcRx?.phase === 'starting'
                 ? 'Starting…'

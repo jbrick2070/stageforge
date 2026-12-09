@@ -4,14 +4,24 @@ import {
   type XrHandoffAudioAsset,
   type XrHandoffRecord,
 } from '../data/assetCache';
-import { isBundleDigest, sha256 } from '../data/bundleAssets';
+import {
+  BundleAssetStore,
+  bundleAssetPath,
+  isBundleDigest,
+  sha256,
+  verifyBundleAssetInputs,
+  type AssetBundleReference,
+  type BundleAssetManifestEntry,
+} from '../data/bundleAssets';
 import { clampXrShowState } from '../data/demoLooks';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import { defaultMediaPool, type MediaPool } from '../data/mediaPool';
 import { parseShowFile, type StageForgeShowFile } from '../data/showFile';
 import { hasMeaningfulSpectacle } from '../data/spectacleSemantics';
+import { decodeSfTrajectory } from '../spectacle/drones/sfTrajectory';
 import {
   defaultSignalTowerWalk,
+  MAX_XR_HANDOFF_TRAJECTORY_BYTES,
   verifyXrHandoffEnvelope,
   xrHandoffPinId,
   type HydratedXrAudioAsset,
@@ -131,6 +141,7 @@ export async function resolveVerifiedCustomWalk(
   assetDigests: string[],
   audioAssetRefs: readonly XrHandoffAudioAsset[] = record.audioAssets ?? [],
   mediaPool: MediaPool = defaultMediaPool,
+  readCachedAsset: (digest: string) => Promise<{ bytes: Uint8Array } | null> = getCachedAsset,
 ): Promise<ResolvedXrWalk> {
   let parsed: ReturnType<typeof parseShowFile>;
   try {
@@ -143,18 +154,38 @@ export async function resolveVerifiedCustomWalk(
     return defaultSignalTowerWalk('The custom stage walkthrough could not be verified. Loaded Signal Tower instead.');
   }
 
+  const trajSpecs = (parsed.spectacle?.assets ?? []).filter((a) => a.role === 'drone-trajectory');
+  const trajDigests = new Set<string>(trajSpecs.map((t) => t.sha256));
+  const stageModelDigests = new Set<string>((parsed.stage?.layout?.models ?? []).map((m) => m.assetSha256));
   const cachedModels = new Map<string, Uint8Array>();
+  // M8: exclude drone-trajectory digests from model preloading so each trajectory is fetched at most once.
   const modelDigests = new Set<string>([
-    ...assetDigests,
-    ...(parsed.stage?.layout?.models ?? []).map((m) => m.assetSha256),
+    ...assetDigests.filter((d) => !trajDigests.has(d) || stageModelDigests.has(d)),
+    ...stageModelDigests,
   ]);
   let missingModelCount = 0;
+  const hasGlbMagic = (bytes: Uint8Array): boolean => (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x67
+    && bytes[1] === 0x6c
+    && bytes[2] === 0x54
+    && bytes[3] === 0x46
+  );
+  // R15-M5 / R15-L1: Load model-only digests now; defer digests shared with `trajDigests` into the bounded 64 MiB
+  // trajectory loop so shared non-GLB binaries are NEVER buffered outside the 64 MiB store (0 extra retention),
+  // read at most ONCE, and any shared GLB is ALWAYS SHA-256 verified once (even with an injected cache reader!).
+  const sharedModelDigests = new Set<string>();
+  const resolvedSharedModels = new Set<string>();
   for (const digest of modelDigests) {
     if (!isBundleDigest(digest)) continue;
-    const cached = await getCachedAsset(digest);
-    if (cached) {
+    if (trajDigests.has(digest)) {
+      sharedModelDigests.add(digest);
+      continue;
+    }
+    const cached = await readCachedAsset(digest);
+    if (cached && hasGlbMagic(cached.bytes) && (readCachedAsset === getCachedAsset || await sha256(cached.bytes) === digest)) {
       cachedModels.set(digest, cached.bytes);
-    } else if ((parsed.stage?.layout?.models ?? []).some((m) => m.assetSha256 === digest)) {
+    } else if (stageModelDigests.has(digest)) {
       missingModelCount++;
     }
   }
@@ -194,11 +225,246 @@ export async function resolveVerifiedCustomWalk(
     },
   });
 
+  // M1 / M8 / M9: hydrate & verify referenced drone-trajectory assets under the 16 MiB per-asset & 64 MiB aggregate XR caps,
+  // deduplicating cache fetches and aggregate byte accounting by SHA-256 digest, validating decoded SFTJ droneCount & durationMs
+  // against asset metadata (allowing valid subset drone groups `g.count <= decoded.droneCount`), and preserving the walk on omissions.
+  const MAX_XR_TRAJECTORY_STORE_BYTES = 64 * 1024 * 1024;
+  let spectacleAssets: AssetBundleReference | undefined;
+  let missingTrajCount = 0;
+  let oversizedTrajCount = 0;
+  let invalidTrajCount = 0;
+  if (trajSpecs.length > 0) {
+    const admittedEntries: BundleAssetManifestEntry[] = [];
+    const seenTrajIds = new Set<string>();
+    // R6-M9 / R7-M7: Verify SHA-256 and metadata BEFORE charging the 64 MiB admission budget or retaining bytes
+    // in `BundleAssetStore`, so corrupt-digest binaries NEVER consume admission budget or displace valid trajectories.
+    // `fetchedByDigest` retains ONLY scalar metadata (0 Uint8Array / 0 decoded SfTrajectory buffers).
+    const fetchedByDigest = new Map<
+      string,
+      { readonly bytes: number; readonly droneCount: number; readonly durationMs: number } | 'missing' | 'invalid' | 'oversized'
+    >();
+    const chargedDigests = new Set<string>();
+    const droneGroups = parsed.spectacle?.droneGroups ?? [];
+    let aggregateTrajBytes = 0;
+    let store: BundleAssetStore | null = null;
+    const tempLeases: AssetBundleReference[] = [];
+    const aliasMatchesMeta = (
+      spec: (typeof trajSpecs)[number],
+      actualBytes: number,
+      actualDroneCount: number,
+      actualDurationMs: number,
+    ): boolean => {
+      if (spec.bytes !== actualBytes || spec.droneCount !== actualDroneCount || spec.durationMs !== actualDurationMs) {
+        return false;
+      }
+      // M9: Show semantics allow a drone group to address a subset of the trajectory (`g.count <= actualDroneCount`).
+      return !droneGroups.some((g) => g.source === 'asset' && g.assetId === spec.id && g.count > actualDroneCount);
+    };
+    try {
+      for (let idx = 0; idx < trajSpecs.length; idx++) {
+        const traj = trajSpecs[idx];
+        if (seenTrajIds.has(traj.id)) continue;
+        seenTrajIds.add(traj.id);
+        if (!isBundleDigest(traj.sha256) || traj.bytes > MAX_XR_HANDOFF_TRAJECTORY_BYTES) {
+          oversizedTrajCount++;
+          continue;
+        }
+        const alreadyCharged = chargedDigests.has(traj.sha256);
+        if (!alreadyCharged && aggregateTrajBytes + traj.bytes > MAX_XR_TRAJECTORY_STORE_BYTES) {
+          oversizedTrajCount++;
+          continue;
+        }
+        const cachedState = fetchedByDigest.get(traj.sha256);
+        if (cachedState === 'missing') {
+          missingTrajCount++;
+          continue;
+        }
+        if (cachedState === 'oversized') {
+          oversizedTrajCount++;
+          continue;
+        }
+        if (cachedState === 'invalid') {
+          invalidTrajCount++;
+          continue;
+        }
+        const manifestEntry: BundleAssetManifestEntry = {
+          id: traj.id,
+          role: 'drone-trajectory',
+          name: `${traj.id}.sf-trajectory`,
+          path: bundleAssetPath(traj.sha256),
+          mime: 'application/octet-stream',
+          bytes: traj.bytes,
+          sha256: traj.sha256,
+          required: false,
+          provenance: {
+            source: 'xr-handoff',
+            importedAt: new Date(record.createdAt).toISOString(),
+            originalName: `${traj.id}.sf-trajectory`,
+          },
+        };
+        if (cachedState !== undefined) {
+          if (!aliasMatchesMeta(traj, cachedState.bytes, cachedState.droneCount, cachedState.durationMs)) {
+            invalidTrajCount++;
+            continue;
+          }
+          admittedEntries.push(manifestEntry);
+          continue;
+        }
+        // R5-M6 / R13-L2 / R15-M5 / R15-L1: Fetch directly inside the bounded 64 MiB loop (never buffering shared
+        // entries ahead of time!). If this digest is also referenced as a stage model, inspect GLB magic & verify
+        // SHA-256 ONCE here (including injected cache readers) before admitting to `cachedModels` or falling through.
+        const cached = readCachedAsset === getCachedAsset
+          ? await getCachedAsset(traj.sha256, true)
+          : await readCachedAsset(traj.sha256);
+        const isSharedModel = sharedModelDigests.has(traj.sha256);
+        if (isSharedModel && !resolvedSharedModels.has(traj.sha256)) {
+          resolvedSharedModels.add(traj.sha256);
+          if (cached && hasGlbMagic(cached.bytes)) {
+            const validGlb = await sha256(cached.bytes) === traj.sha256;
+            if (validGlb) {
+              cachedModels.set(traj.sha256, cached.bytes);
+            } else if (stageModelDigests.has(traj.sha256)) {
+              missingModelCount++;
+            }
+            // Binary GLB (`glTF`) cannot be a valid `SFTJ` trajectory; reject without a second read or SHA-256!
+            fetchedByDigest.set(traj.sha256, 'invalid');
+            invalidTrajCount++;
+            continue;
+          }
+          if (stageModelDigests.has(traj.sha256)) missingModelCount++;
+        }
+        if (!cached) {
+          fetchedByDigest.set(traj.sha256, 'missing');
+          missingTrajCount++;
+          continue;
+        }
+        if (cached.bytes.byteLength > MAX_XR_HANDOFF_TRAJECTORY_BYTES) {
+          fetchedByDigest.set(traj.sha256, 'oversized');
+          oversizedTrajCount++;
+          continue;
+        }
+        if (aggregateTrajBytes + cached.bytes.byteLength > MAX_XR_TRAJECTORY_STORE_BYTES) {
+          fetchedByDigest.set(traj.sha256, 'oversized');
+          oversizedTrajCount++;
+          continue;
+        }
+        // R8-L1: If the first alias's declared byte length mismatches, check if any later alias matches before skipping verification.
+        if (cached.bytes.byteLength !== traj.bytes) {
+          const hasLaterBytesMatch = trajSpecs.slice(idx + 1).some(
+            (other) => other.sha256 === traj.sha256 && !seenTrajIds.has(other.id) && other.bytes === cached.bytes.byteLength,
+          );
+          if (!hasLaterBytesMatch) {
+            fetchedByDigest.set(traj.sha256, 'invalid');
+            invalidTrajCount++;
+            continue;
+          }
+        }
+        // R7-M7: Perform the ONE authoritative SHA-256 BEFORE charging aggregate budget or retaining in store!
+        const verifyEntry: BundleAssetManifestEntry = cached.bytes.byteLength === traj.bytes
+          ? manifestEntry
+          : { ...manifestEntry, bytes: cached.bytes.byteLength };
+        const [verifiedInput] = await verifyBundleAssetInputs(
+          [verifyEntry],
+          () => cached.bytes,
+          new Set([traj.sha256]),
+        );
+        if (!verifiedInput || verifiedInput.corrupt) {
+          fetchedByDigest.set(traj.sha256, 'invalid');
+          invalidTrajCount++;
+          continue;
+        }
+        let decodedCount: number;
+        let decodedDuration: number;
+        try {
+          const decoded = decodeSfTrajectory(cached.bytes, { maxBytes: MAX_XR_HANDOFF_TRAJECTORY_BYTES });
+          decodedCount = decoded.droneCount;
+          decodedDuration = decoded.durationMs;
+        } catch {
+          fetchedByDigest.set(traj.sha256, 'invalid');
+          invalidTrajCount++;
+          continue;
+        }
+        const currentMatches = aliasMatchesMeta(traj, cached.bytes.byteLength, decodedCount, decodedDuration);
+        const hasValidAlias = currentMatches || trajSpecs.slice(idx + 1).some(
+          (other) => other.sha256 === traj.sha256 && !seenTrajIds.has(other.id)
+            && aliasMatchesMeta(other, cached.bytes.byteLength, decodedCount, decodedDuration),
+        );
+        // R8-L1: Only retain & memoize if at least one alias matches the verified binary metadata; never re-fetch/re-hash
+        // valid bytes when an earlier alias had stale metadata while a later alias is valid!
+        if (!hasValidAlias) {
+          fetchedByDigest.set(traj.sha256, 'invalid');
+          invalidTrajCount++;
+          continue;
+        }
+        try {
+          if (!store) store = new BundleAssetStore(MAX_XR_TRAJECTORY_STORE_BYTES);
+          tempLeases.push(store.retain([verifiedInput]));
+        } catch {
+          oversizedTrajCount++;
+          continue;
+        }
+        chargedDigests.add(traj.sha256);
+        aggregateTrajBytes += cached.bytes.byteLength;
+        fetchedByDigest.set(traj.sha256, {
+          bytes: cached.bytes.byteLength,
+          droneCount: decodedCount,
+          durationMs: decodedDuration,
+        });
+        if (currentMatches) {
+          admittedEntries.push(manifestEntry);
+        } else {
+          invalidTrajCount++;
+        }
+      }
+      if (store && admittedEntries.length > 0) {
+        try {
+          spectacleAssets = store.retainEntries(admittedEntries, [...chargedDigests]);
+        } catch {
+          oversizedTrajCount += admittedEntries.length;
+        }
+      }
+    } finally {
+      for (const lease of tempLeases) lease.release();
+    }
+  }
+  // Resolve any shared model digests whose trajectory entries were skipped before reading (e.g. declared > 16 MiB or > 64 MiB).
+  for (const digest of sharedModelDigests) {
+    if (resolvedSharedModels.has(digest)) continue;
+    resolvedSharedModels.add(digest);
+    const cached = readCachedAsset === getCachedAsset
+      ? await getCachedAsset(digest, true)
+      : await readCachedAsset(digest);
+    if (cached && hasGlbMagic(cached.bytes) && await sha256(cached.bytes) === digest) {
+      cachedModels.set(digest, cached.bytes);
+    } else if (stageModelDigests.has(digest)) {
+      missingModelCount++;
+    }
+  }
+
   const missingNotice = missingModelCount > 0
     ? `${missingModelCount} custom 3D ${missingModelCount === 1 ? 'model was' : 'models were'} not in local cache and ${missingModelCount === 1 ? 'is' : 'are'} shown as bounding placeholders.`
     : undefined;
-  const takeNotices = collectUnsupportedNotices(parsed, audioAssets);
-  const combinedNotices = [missingNotice, ...takeNotices].filter((msg): msg is string => Boolean(msg));
+  const trajNotice = missingTrajCount > 0 || oversizedTrajCount > 0 || invalidTrajCount > 0
+    ? [
+        oversizedTrajCount > 0 ? `${oversizedTrajCount} drone trajectory ${oversizedTrajCount === 1 ? 'asset exceeds' : 'assets exceed'} the 16 MiB per-asset / 64 MiB aggregate VR limit.` : '',
+        invalidTrajCount > 0 ? `${invalidTrajCount} drone trajectory ${invalidTrajCount === 1 ? 'asset failed' : 'assets failed'} VR binary/metadata verification.` : '',
+        missingTrajCount > 0 ? `${missingTrajCount} drone trajectory ${missingTrajCount === 1 ? 'asset was' : 'assets were'} unavailable in local cache.` : '',
+      ].filter(Boolean).join(' ')
+    : undefined;
+  const rawHandoffWarnings = Array.isArray(record.warnings)
+    ? record.warnings
+        .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+        .map((w) => w.trim().slice(0, 240))
+    : [];
+  // R7-L2: Preserve up to 16 warnings verbatim and append an explicit omitted-warning summary if > 16 exist.
+  const handoffWarnings = rawHandoffWarnings.length > 16
+    ? [
+        ...rawHandoffWarnings.slice(0, 16),
+        `… and ${rawHandoffWarnings.length - 16} more handoff ${rawHandoffWarnings.length - 16 === 1 ? 'warning' : 'warnings'} omitted.`,
+      ]
+    : rawHandoffWarnings;
+  const takeNotices = [...handoffWarnings, ...collectUnsupportedNotices(parsed, audioAssets)];
+  const combinedNotices = [missingNotice, trajNotice, ...takeNotices].filter((msg): msg is string => Boolean(msg));
 
   return {
     isCustom: true,
@@ -209,6 +475,8 @@ export async function resolveVerifiedCustomWalk(
     showState: safeShowState,
     cues: parsed.cues,
     timeline: parsed.timeline,
+    spectacle: parsed.spectacle,
+    spectacleAssets,
     media: parsed.media,
     controls: parsed.controls,
     activeCueId: parsed.activeCueId,

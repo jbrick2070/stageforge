@@ -138,6 +138,11 @@ export interface SpectacleSubsystem {
 export interface SpectacleSessionSnapshot {
   governor: unknown;
   subsystems: Record<string, unknown>;
+  subsystemVisible?: Record<string, boolean>;
+  venue?: unknown;
+  venueVisible?: boolean | null;
+  blackedOut?: boolean;
+  frameBlackedOut?: boolean;
   markersVisible: boolean;
   evaluations: number;
 }
@@ -160,6 +165,7 @@ export interface SpectacleHostBridge {
   readonly spectacleMaster?: number;
   readonly renderTier?: string;
   readonly webXrLease?: boolean;
+  readonly xrShowMode?: boolean;
   readonly offlineSession?: boolean;
   /** Previous XR frame's per-eye max cost, captured before `renderer.info.reset()` (`FL3`). */
   readonly xrPerEyeStats?: SpectacleXrEyeStats;
@@ -188,6 +194,7 @@ export interface SpectacleStats {
   markers: number;
   markersVisible: boolean;
   subsystems: string[];
+  activePrograms: string[];
   drawCalls: number;
   triangles: number;
   governorGain: number;
@@ -195,6 +202,8 @@ export interface SpectacleStats {
   xrLevel: SpectacleXrLevel;
   evaluations: number;
   prepared: number;
+  hydratedDrones?: number;
+  drawnDrones?: number;
 }
 
 export interface SpectacleTestStubOptions {
@@ -264,5 +273,6 @@ export interface SpectacleRuntime {
   setLiveAudioContext(context: unknown): void;
   /** F2 diagnostics: a registered subsystem by id (tests / Studio). */
   getSubsystem(id: string): SpectacleSubsystem | undefined;
+  getBoomMixReport?(): { enabled: boolean; booms: number; mixed: number; droppedOutOfRange: number; bankBytes: number } | null;
   dispose(): void;
 }

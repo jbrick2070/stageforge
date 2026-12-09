@@ -26,6 +26,7 @@ export interface XrHandoffRecord {
   showSha256: string;
   assetDigests: string[];
   audioAssets?: XrHandoffAudioAsset[];
+  warnings?: string[];
   createdAt: number;
 }
 
@@ -110,7 +111,7 @@ export async function putCachedAsset(
  * Read asset bytes by SHA-256 digest and re-verify integrity on read.
  * Returns null if missing, unavailable, or corrupt (deleting corrupt entries).
  */
-export async function getCachedAsset(digest: string): Promise<CachedAssetRecord | null> {
+export async function getCachedAsset(digest: string, skipVerify = false): Promise<CachedAssetRecord | null> {
   if (!isBundleDigest(digest)) return null;
   const db = await openCacheDb();
   if (!db) return null;
@@ -119,8 +120,7 @@ export async function getCachedAsset(digest: string): Promise<CachedAssetRecord 
     const record = await requestResult<CachedAssetRecord | undefined>(tx.objectStore(ASSETS_STORE).get(digest));
     if (!record || !(record.bytes instanceof Uint8Array || ArrayBuffer.isView(record.bytes))) return null;
     const copy = new Uint8Array(record.bytes.buffer, record.bytes.byteOffset, record.bytes.byteLength);
-    const verified = await sha256(copy);
-    if (verified !== digest) {
+    if (!skipVerify && await sha256(copy) !== digest) {
       // Corrupt entry — delete it and treat as missing.
       try {
         const delTx = db.transaction(ASSETS_STORE, 'readwrite');

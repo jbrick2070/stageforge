@@ -196,6 +196,8 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   private readonly markerKit = createMarkerKit();
   private readonly markerRefs = new WeakMap<THREE.Object3D, SpectacleFixtureRef>();
   private readonly subsystems = new Map<string, SpectacleSubsystem>();
+  /** F6 lazy outdoor Lagoon venue (base scene geometry, hidden on blackout FL4, kept visible during XR frame-0 admission). */
+  private venue: SpectacleSubsystem | null = null;
   private readonly governor = new RoomFlashGovernor();
   private readonly channels: RoomFlashChannels = createRoomFlashChannels();
   private readonly request: SpectacleFlashRequest = { channel: 'flames', r: 0, g: 0, b: 0 };
@@ -249,11 +251,11 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   }
 
   isActive(): boolean {
-    return !this.disposed && (hasContent(this.doc) || this.subsystems.size > 0);
+    return !this.disposed && (hasContent(this.doc) || this.subsystems.size > 0 || Boolean(this.venue));
   }
 
   isEmitting(): boolean {
-    if (this.disposed || this.blackedOut || this.subsystems.size === 0) return false;
+    if (this.disposed || this.blackedOut || (this.subsystems.size === 0 && !this.venue)) return false;
     const r = this.governor.result;
     return Math.max(r.rawR, r.rawG, r.rawB) > SPECTACLE_EDGE_THRESHOLD;
   }
@@ -272,7 +274,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     // caller releasing its own reference mid-`prepare()` (e.g. App's `installBundleAssets`) can never invalidate the
     // reads. The previous copy is released when the next queued pass starts (or on dispose), never while in use.
     const held = assets?.retain() ?? null;
-    this.applyFarClip(doc?.environment?.farClipM);
+    this.applyFarClip(this.resolveEnvironmentFarClip(doc?.environment));
     this.rebuildMarkers();
     const run = async () => {
       if (this.disposed) {
@@ -285,8 +287,23 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       }
       await this.syncAutoSubsystems(doc);
       if (this.disposed) return;
-      const options = { xr: Boolean(this.host.webXrLease) };
-      if (doc) for (const subsystem of [...this.subsystems.values()]) await subsystem.prepare?.(doc, held, options);
+      const options = { xr: Boolean(this.host.webXrLease || this.host.xrShowMode) };
+      if (doc) {
+        if (this.venue) await this.venue.prepare?.(doc, held, options);
+        for (const subsystem of [...this.subsystems.values()]) await subsystem.prepare?.(doc, held, options);
+      }
+      // H4: load optional desktop acoustics AFTER venue & visual effects are prepared, and skip completely in XR
+      // (acoustics are always silent in XR and must never block offline XR shell readiness).
+      if (!options.xr) {
+        await this.syncAcoustics(doc).catch(() => {
+          this.acousticHook = null;
+        });
+      } else {
+        this.acousticHook = null;
+        this.liveBooms?.dispose();
+        this.liveBooms = null;
+        this.livePlan = null;
+      }
       this.prepared++;
     };
     this.pending = this.pending.then(run, run);
@@ -330,7 +347,18 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     } else if (!wantDrones && this.autoIds.has(AUTO_DRONES)) {
       this.unregisterSubsystem(AUTO_DRONES);
     }
-    await this.syncAcoustics(doc);
+    const wantVenue = doc?.environment?.kind === 'lagoon-night';
+    if (wantVenue && !this.venue) {
+      const { createLagoonVenueSystem } = await import('../venue/lagoonVenue');
+      if (!this.disposed && !this.venue) {
+        this.venue = createLagoonVenueSystem(this.host.scene);
+        this.root.add(this.venue.group);
+      }
+    } else if (!wantVenue && this.venue) {
+      this.root.remove(this.venue.group);
+      this.venue.dispose();
+      this.venue = null;
+    }
   }
 
   /**
@@ -351,21 +379,39 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     this.acousticHook ??= this.boomMod.createBoomAudioHook(
       () => this.doc,
       () => ({ timeline: host.timeline, cues: host.cues ?? [] }),
-      (showMs, pcmDurationMs) => this.showToMediaMs(showMs, pcmDurationMs),
+      (showMs, pcmDurationMs, minMediaMs) => this.showToMediaMs(showMs, pcmDurationMs, minMediaMs),
       (report) => { this.boomReport = report; },
+      (showMs, pcmDurationMs, minMediaMs) => this.showToMediaMsAll(showMs, pcmDurationMs, minMediaMs),
     );
     if (this.liveContext && !this.liveBooms) this.liveBooms = new this.boomMod.LiveBoomScheduler(this.liveContext);
   }
 
   /**
-   * `H1`: inverse of `resolveShowTimeMs` — identity without a time-map hook, otherwise a monotonic bisection over
-   * `[0, pcmDurationMs]` (`NaN` when the show time lies outside the track).
+   * `H1` / `R4-M3` / `R8-M3` / `R11-L1`: inverse of `resolveShowTimeMs` returning ALL matching media times across
+   * piecewise monotonic segments (enforcing half-open `[minMediaMs, pcmDurationMs)` on the identity path too).
    */
-  showToMediaMs(showMs: number, pcmDurationMs: number): number {
-    if (!this.timeHook) return showMs;
+  showToMediaMsAll(showMs: number, pcmDurationMs: number, minMediaMs = 0): number[] {
+    if (!this.timeHook) {
+      if (!Number.isFinite(showMs)) return [];
+      const hi = Number.isFinite(pcmDurationMs) ? pcmDurationMs : Infinity;
+      return showMs >= minMediaMs - 1e-6 && showMs < hi - 1e-6 ? [showMs] : [];
+    }
     const mod = this.boomMod;
-    if (!mod) return NaN;
-    return mod.invertShowTimeMap((mediaMs) => this.resolveShowTimeMs(mediaMs), showMs, pcmDurationMs);
+    if (!mod) return [];
+    const hook = this.timeHook as ((mediaMs: number) => number) & { segments?: readonly { mediaStartMs: number; mediaEndMs: number; resolve: (mediaMs: number) => number }[] };
+    if (hook.segments?.length) {
+      return mod.invertShowTimeMapAll(hook, showMs, pcmDurationMs, minMediaMs);
+    }
+    return mod.invertShowTimeMapAll((mediaMs) => this.resolveShowTimeMs(mediaMs), showMs, pcmDurationMs, minMediaMs);
+  }
+
+  /**
+   * `H1` / `R4-M3` / `R8-M3`: inverse of `resolveShowTimeMs` — identity without a time-map hook, otherwise piecewise
+   * monotonic inversion over `[minMediaMs, pcmDurationMs]` (`NaN` when the show time lies outside played segments).
+   */
+  showToMediaMs(showMs: number, pcmDurationMs: number, minMediaMs = 0): number {
+    const matches = this.showToMediaMsAll(showMs, pcmDurationMs, minMediaMs);
+    return matches.length > 0 ? matches[0] : NaN;
   }
 
   /** Last offline acoustic boom mix summary (`null` before any export with acoustics on). */
@@ -400,6 +446,22 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   }
 
   /**
+   * FL11 / R6-M11: Derive required perspective far clip from explicit `environment.farClipM`, or for a Lagoon
+   * waterfront environment omitting the optional field, compute a bounds-derived fallback covering the Lagoon
+   * footprint + 520 m sky dome (`>= 690 m`).
+   */
+  private resolveEnvironmentFarClip(env: SpectacleDocument['environment']): number | undefined {
+    if (!env) return undefined;
+    if (typeof env.farClipM === 'number' && Number.isFinite(env.farClipM)) return env.farClipM;
+    if (env.kind === 'lagoon-night') {
+      const w = typeof env.widthM === 'number' && Number.isFinite(env.widthM) ? Math.max(40, env.widthM) : 180;
+      const d = typeof env.depthM === 'number' && Number.isFinite(env.depthM) ? Math.max(40, env.depthM) : 120;
+      return Math.min(SPECTACLE_FAR_CLIP_MAX_M, Math.max(690, Math.ceil(Math.hypot(w * 0.5, d) + 520)));
+    }
+    return undefined;
+  }
+
+  /**
    * Spectacle environments may extend the perspective far clip to (220, 1500] m (0 = not managed). The engine keeps
    * its own 220 m venue logic untouched; the runtime only RAISES `camera.far` back to the target each frame (camera
    * presets may lower it). The engine-owned value seen just before each raise is saved and restored on clear (only
@@ -411,8 +473,10 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       : 0;
     const target = want > SPECTACLE_FAR_CLIP_DEFAULT_M ? want : 0;
     const camera = this.host.camera as THREE.PerspectiveCamera;
-    if (this.farClipM && this.farClipM !== target && camera.isPerspectiveCamera && camera.far === this.farClipM) {
-      camera.far = this.savedFarClipM ?? SPECTACLE_FAR_CLIP_DEFAULT_M;
+    // R15-L3: Only restore `camera.far` when the runtime actually raised it (`savedFarClipM !== null`); never
+    // overwrite an engine-owned far clip (e.g. 690 m) back to 220 m when Lagoon did not modify the camera!
+    if (this.farClipM && this.farClipM !== target && camera.isPerspectiveCamera && camera.far === this.farClipM && this.savedFarClipM !== null) {
+      camera.far = this.savedFarClipM;
       camera.updateProjectionMatrix();
     }
     if (this.farClipM !== target) this.savedFarClipM = null;
@@ -503,6 +567,8 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   }
 
   resolveShowTimeMs(nowMs: number): number {
+    // R14-M4: An inactive/cleared runtime never applies a stale time map to show clock evaluation.
+    if (!this.isActive()) return nowMs;
     const mapped = this.timeHook ? this.timeHook(nowMs) : nowMs;
     return Number.isFinite(mapped) ? mapped : nowMs;
   }
@@ -555,17 +621,52 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
 
     const suppressed = frame.blackedOut || (xr && frame.xrLevel === 'suppressed');
     enforceSpectacleBlackout(suppressed, this.subsystems.values(), this.markerGroup, !xr && !offline);
+    if (this.venue) {
+      if (frame.blackedOut) {
+        this.venue.group.visible = false;
+        this.venue.zeroEmission();
+      } else {
+        this.venue.group.visible = true;
+      }
+    }
     if (suppressed || offline) this.clearPreview(frame.blackedOut || offline);
     this.updateLiveBooms(suppressed || offline || xr, frame.showMs);
-    if (suppressed) {
+    if (frame.blackedOut) {
       this.crowdSpillLive = false;
       // Record the instant fall on the shared clock so the next rise still honours the refractory window.
       clearRoomFlashChannels(this.channels);
       this.governor.step(host.previewFlashState, this.channels, true);
       return;
     }
+    if (suppressed) {
+      this.crowdSpillLive = false;
+      clearRoomFlashChannels(this.channels);
+      if (this.venue) {
+        const req = this.request;
+        req.channel = this.venue.channel;
+        req.r = req.g = req.b = 0;
+        this.venue.evaluate(frame, req);
+        const ch = this.channels[this.venue.channel];
+        ch.r += req.r;
+        ch.g += req.g;
+        ch.b += req.b;
+      }
+      const res = this.governor.step(host.previewFlashState, this.channels, !this.venue);
+      this.venue?.applyGain(res.gain);
+      return;
+    }
 
     clearRoomFlashChannels(this.channels);
+    if (this.venue) {
+      const req = this.request;
+      req.channel = this.venue.channel;
+      req.r = req.g = req.b = 0;
+      this.venue.evaluate(frame, req);
+      const ch = this.channels[this.venue.channel];
+      ch.r += req.r;
+      ch.g += req.g;
+      ch.b += req.b;
+    }
     for (const subsystem of this.subsystems.values()) {
       const req = this.request;
       req.channel = subsystem.channel;
@@ -577,6 +678,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       channel.b += req.b;
     }
     const result = this.governor.step(host.previewFlashState, this.channels, false);
+    this.venue?.applyGain(result.gain);
     for (const subsystem of this.subsystems.values()) subsystem.applyGain(result.gain);
     this.collectCrowdSpill();
   }
@@ -758,6 +860,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   }
 
   getSubsystem(id: string): SpectacleSubsystem | undefined {
+    if (id === 'venue' && this.venue) return this.venue;
     return this.subsystems.get(id);
   }
 
@@ -777,6 +880,14 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     for (const subsystem of this.subsystems.values()) subsystem.setSchedule?.(this.schedule);
     // Offline sessions start the preview clock at 0; prewarm ticks land at negative times ending just before frame 0.
     this.governor.prewarm(ticks, stepMs, (tMs, channels) => {
+      if (this.venue?.sampleRaw) {
+        req.r = req.g = req.b = 0;
+        this.venue.sampleRaw(start + tMs, req);
+        const ch = channels[this.venue.channel];
+        ch.r += req.r * master;
+        ch.g += req.g * master;
+        ch.b += req.b * master;
+      }
       for (const subsystem of this.subsystems.values()) {
         if (!subsystem.sampleRaw) continue;
         req.r = req.g = req.b = 0;
@@ -792,14 +903,31 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
 
   snapshotSession(): SpectacleSessionSnapshot {
     const subsystems: Record<string, unknown> = {};
-    for (const [id, subsystem] of this.subsystems) if (subsystem.snapshot) subsystems[id] = subsystem.snapshot();
-    return { governor: this.governor.snapshot(), subsystems, markersVisible: this.markerGroup.visible, evaluations: this.evaluations };
+    const subsystemVisible: Record<string, boolean> = {};
+    for (const [id, subsystem] of this.subsystems) {
+      if (subsystem.snapshot) subsystems[id] = subsystem.snapshot();
+      subsystemVisible[id] = subsystem.group.visible;
+    }
+    return {
+      governor: this.governor.snapshot(),
+      subsystems,
+      subsystemVisible,
+      venue: this.venue?.snapshot?.() ?? null,
+      venueVisible: this.venue ? this.venue.group.visible : null,
+      blackedOut: this.blackedOut,
+      frameBlackedOut: this.frame.blackedOut,
+      markersVisible: this.markerGroup.visible,
+      evaluations: this.evaluations,
+    };
   }
 
   beginOfflineSession(): void {
+    this.boomReport = null;
     this.governor.reset();
     this.xrGuard.reset(0);
     this.xrAdmitted = false;
+    this.blackedOut = false;
+    this.frame.blackedOut = false;
     this.markerGroup.visible = false;
     this.clearPreview(true);
     for (const subsystem of this.subsystems.values()) subsystem.reset?.();
@@ -810,6 +938,16 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     const snap = snapshot as Partial<SpectacleSessionSnapshot>;
     this.governor.restore(snap.governor);
     for (const [id, state] of Object.entries(snap.subsystems ?? {})) this.subsystems.get(id)?.restore?.(state);
+    for (const [id, vis] of Object.entries(snap.subsystemVisible ?? {})) {
+      const sub = this.subsystems.get(id);
+      if (sub && typeof vis === 'boolean') sub.group.visible = vis;
+    }
+    if (this.venue) {
+      if (snap.venue !== undefined && snap.venue !== null) this.venue.restore?.(snap.venue);
+      if (typeof snap.venueVisible === 'boolean') this.venue.group.visible = snap.venueVisible;
+    }
+    if (typeof snap.blackedOut === 'boolean') this.blackedOut = snap.blackedOut;
+    if (typeof snap.frameBlackedOut === 'boolean') this.frame.blackedOut = snap.frameBlackedOut;
     this.markerGroup.visible = snap.markersVisible ?? true;
   }
 
@@ -828,12 +966,24 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       drawCalls = Math.min(drawCalls, lite.drawCalls);
       triangles = Math.min(triangles, lite.triangles);
     }
+    const venueCost = this.venue?.getCost?.(this.frame.xrLevel);
+    if (venueCost) {
+      drawCalls += venueCost.drawCalls;
+      triangles += venueCost.triangles;
+    }
+    const subsystemIds = [...this.subsystems.keys()];
+    if (this.venue) subsystemIds.unshift('venue');
+    const activePrograms = this.schedule
+      ? resolveActivePrograms(this.frame.showMs, this.schedule.timeline, this.schedule.cues, this.schedule.programs)
+        .map((p) => p.programId)
+      : [];
     return {
       active: this.isActive(),
       fixtures: placedMarkers(this.doc).length,
       markers: this.markerGroup.children.length,
       markersVisible: this.markerGroup.visible && this.root.visible,
-      subsystems: [...this.subsystems.keys()],
+      subsystems: subsystemIds,
+      activePrograms,
       drawCalls,
       triangles,
       governorGain: this.governor.result.gain,
@@ -841,6 +991,8 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       xrLevel: this.frame.xrLevel,
       evaluations: this.evaluations,
       prepared: this.prepared,
+      hydratedDrones: (this.subsystems.get(AUTO_DRONES) as { hydratedDroneCount?: number } | undefined)?.hydratedDroneCount ?? 0,
+      drawnDrones: (this.subsystems.get(AUTO_DRONES) as { drawnDroneCount?: number } | undefined)?.drawnDroneCount ?? 0,
     };
   }
 
@@ -867,6 +1019,11 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
     this.setLiveAudioContext(null);
     this.acousticHook = null;
     for (const id of [...this.subsystems.keys()]) this.unregisterSubsystem(id);
+    if (this.venue) {
+      this.root.remove(this.venue.group);
+      this.venue.dispose();
+      this.venue = null;
+    }
     this.applyFarClip(undefined);
     this.root.removeFromParent();
     for (const geometry of Object.values(this.markerKit.geometry)) geometry.dispose();

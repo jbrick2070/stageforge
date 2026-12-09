@@ -415,51 +415,106 @@ export async function probeOfflineExportCodecs(
   );
 }
 
-/**
- * Pure zero-dependency 16-bit PCM RIFF/WAVE encoder for the honest WAV sidecar fallback.
- */
-export function encodePcmTrackToWavBytes(
-  track: Pick<OfflinePcmTrack, 'channels' | 'numberOfChannels' | 'sampleRate' | 'length'>,
+export interface WavEncodeLayout {
+  readonly numChannels: number;
+  readonly sampleRate: number;
+  readonly sampleShift: number;
+  readonly frameCount: number;
+  readonly blockAlign: number;
+  readonly dataBytes: number;
+  readonly totalBytes: number;
+}
+
+/** Resolve deterministic 16-bit PCM RIFF/WAVE framing metadata without allocating sample buffers (`R4-M4`). */
+export function resolveWavEncodeLayout(
+  track: Pick<OfflinePcmTrack, 'numberOfChannels' | 'sampleRate' | 'length'>,
   maxDurationMs?: number,
-): Uint8Array {
+  startOffsetMs = 0,
+): WavEncodeLayout {
   const numChannels = Math.max(1, Math.min(2, track.numberOfChannels));
   const sampleRate = Math.max(8000, Math.round(track.sampleRate));
+  const sampleShift = Number.isFinite(startOffsetMs) ? Math.round((startOffsetMs / 1000) * sampleRate) : 0;
+  const availableAfterShift = Math.max(0, track.length - Math.max(0, sampleShift));
   const maxFrames = maxDurationMs !== undefined && Number.isFinite(maxDurationMs) && maxDurationMs > 0
-    ? Math.min(track.length, Math.round((maxDurationMs / 1000) * sampleRate))
-    : track.length;
+    ? Math.round((maxDurationMs / 1000) * sampleRate)
+    : availableAfterShift;
   const frameCount = Math.max(0, maxFrames);
-  const bytesPerSample = 2;
-  const blockAlign = numChannels * bytesPerSample;
+  const blockAlign = numChannels * 2;
   const dataBytes = frameCount * blockAlign;
-  const out = new ArrayBuffer(44 + dataBytes);
-  const view = new DataView(out);
+  return { numChannels, sampleRate, sampleShift, frameCount, blockAlign, dataBytes, totalBytes: 44 + dataBytes };
+}
 
+/** Encode the 44-byte RIFF/WAVE PCM header for streaming WAV output (`R4-M4`). */
+export function encodeWavHeader(layout: Pick<WavEncodeLayout, 'numChannels' | 'sampleRate' | 'blockAlign' | 'dataBytes'>): Uint8Array {
+  const out = new ArrayBuffer(44);
+  const view = new DataView(out);
   const writeAscii = (off: number, str: string) => {
     for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
   };
   writeAscii(0, 'RIFF');
-  view.setUint32(4, 36 + dataBytes, true);
+  view.setUint32(4, 36 + layout.dataBytes, true);
   writeAscii(8, 'WAVE');
   writeAscii(12, 'fmt ');
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * blockAlign, true);
-  view.setUint16(32, blockAlign, true);
+  view.setUint16(22, layout.numChannels, true);
+  view.setUint32(24, layout.sampleRate, true);
+  view.setUint32(28, layout.sampleRate * layout.blockAlign, true);
+  view.setUint16(32, layout.blockAlign, true);
   view.setUint16(34, 16, true);
   writeAscii(36, 'data');
-  view.setUint32(40, dataBytes, true);
+  view.setUint32(40, layout.dataBytes, true);
+  return new Uint8Array(out);
+}
 
-  let pos = 44;
+/** Encode a bounded slice `[frameStart, frameStart + frameCount)` of interleaved 16-bit PCM samples (`R4-M4`). */
+export function encodePcmChunkToInt16Bytes(
+  track: Pick<OfflinePcmTrack, 'channels' | 'length'>,
+  frameStart: number,
+  frameCount: number,
+  sampleShift: number,
+  numChannels: number,
+  scratch?: Uint8Array,
+): Uint8Array {
+  const byteLen = Math.max(0, frameCount) * numChannels * 2;
+  const buf = scratch && scratch.byteLength >= byteLen
+    ? scratch.subarray(0, byteLen)
+    : new Uint8Array(byteLen);
+  const view = new DataView(buf.buffer, buf.byteOffset, byteLen);
+  let pos = 0;
   for (let i = 0; i < frameCount; i++) {
+    const srcIdx = frameStart + i + sampleShift;
     for (let c = 0; c < numChannels; c++) {
-      const s = track.channels[c]?.[i] ?? 0;
+      const s = srcIdx >= 0 && srcIdx < track.length ? (track.channels[c]?.[srcIdx] ?? 0) : 0;
       const clamped = s < -1 ? -1 : s > 1 ? 1 : s;
       const int16 = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
       view.setInt16(pos, int16, true);
       pos += 2;
     }
   }
-  return new Uint8Array(out);
+  return buf;
+}
+
+/**
+ * Pure zero-dependency 16-bit PCM RIFF/WAVE encoder for the honest WAV sidecar fallback.
+ */
+export function encodePcmTrackToWavBytes(
+  track: Pick<OfflinePcmTrack, 'channels' | 'numberOfChannels' | 'sampleRate' | 'length'>,
+  maxDurationMs?: number,
+  startOffsetMs = 0,
+): Uint8Array {
+  const layout = resolveWavEncodeLayout(track, maxDurationMs, startOffsetMs);
+  const out = new Uint8Array(layout.totalBytes);
+  out.set(encodeWavHeader(layout), 0);
+  if (layout.frameCount > 0) {
+    encodePcmChunkToInt16Bytes(
+      track,
+      0,
+      layout.frameCount,
+      layout.sampleShift,
+      layout.numChannels,
+      out.subarray(44),
+    );
+  }
+  return out;
 }

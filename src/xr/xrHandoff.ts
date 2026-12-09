@@ -1,5 +1,6 @@
 import {
   deleteXrHandoff,
+  getCachedAsset,
   getXrHandoff,
   pruneXrHandoffs,
   putCachedAsset,
@@ -7,18 +8,20 @@ import {
   type XrHandoffAudioAsset,
   type XrHandoffRecord,
 } from '../data/assetCache';
-import { isBundleDigest, sha256 } from '../data/bundleAssets';
+import { isBundleDigest, sha256, type AssetBundleReference } from '../data/bundleAssets';
 import type { MediaPool } from '../data/mediaPool';
 import { INITIAL_SHOW_STATE, SHOW_CUES } from '../data/showSeed';
 import type { NativeStage, ShowControls, ShowMedia, ShowTimeline, StageForgeShowFile } from '../data/showFile';
 import { SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import type { CrowdLayout } from '../data/crowdPlacement';
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
+import type { SpectacleDocument } from '../types/spectacleTypes';
 
 export { XR_TAKE_PLAYBACK_ENABLED } from './xrTakeFlag';
 export const XR_WALK_PARAM = 'walk';
 export const MAX_XR_HANDOFF_SHOW_BYTES = 4 * 1024 * 1024;
 export const MAX_XR_HANDOFF_AUDIO_BYTES = 16 * 1024 * 1024;
+export const MAX_XR_HANDOFF_TRAJECTORY_BYTES = 16 * 1024 * 1024;
 export const MAX_XR_HANDOFF_AUDIO_ASSETS = 64;
 export const XR_HANDOFF_TTL_MS = 24 * 60 * 60 * 1000;
 export const XR_HANDOFF_MAX_FUTURE_SKEW_MS = 60 * 1000;
@@ -46,6 +49,8 @@ export interface ResolvedXrWalk {
   showState: ShowState;
   cues: ShowCue[];
   timeline?: ShowTimeline;
+  spectacle?: SpectacleDocument;
+  spectacleAssets?: AssetBundleReference;
   media?: ShowMedia;
   controls?: ShowControls;
   activeCueId?: string | null;
@@ -59,6 +64,7 @@ export interface ResolvedXrWalk {
 export interface SaveXrWalkInput {
   showFile: StageForgeShowFile;
   resolveModelBytes?: (digest: string) => Uint8Array | undefined;
+  resolveTrajectoryBytes?: (id: string, sha256: string) => Uint8Array | undefined;
   resolveAudioFile?: (name: string) => File | Blob | undefined;
   mediaPool?: MediaPool;
 }
@@ -123,6 +129,7 @@ export function defaultSignalTowerWalk(fallbackNotice?: string): ResolvedXrWalk 
 export async function saveCustomStageForXrWalk({
   showFile,
   resolveModelBytes,
+  resolveTrajectoryBytes,
   resolveAudioFile,
   mediaPool,
 }: SaveXrWalkInput): Promise<SaveXrWalkResult> {
@@ -134,11 +141,18 @@ export async function saveCustomStageForXrWalk({
 
   const models = showFile.stage?.layout?.models ?? [];
   const assetDigests: string[] = [];
-  const seen = new Set<string>();
+  const assetDigestSet = new Set<string>();
+  const pushDigest = (sha: string) => {
+    if (assetDigestSet.has(sha)) return;
+    assetDigestSet.add(sha);
+    assetDigests.push(sha);
+  };
+  const seenModels = new Set<string>();
+  const warnings: string[] = [];
   for (const model of models) {
-    if (!isBundleDigest(model.assetSha256) || seen.has(model.assetSha256)) continue;
-    seen.add(model.assetSha256);
-    assetDigests.push(model.assetSha256);
+    if (!isBundleDigest(model.assetSha256) || seenModels.has(model.assetSha256)) continue;
+    seenModels.add(model.assetSha256);
+    pushDigest(model.assetSha256);
     const liveBytes = resolveModelBytes?.(model.assetSha256);
     if (liveBytes) {
       try {
@@ -152,11 +166,97 @@ export async function saveCustomStageForXrWalk({
     }
   }
 
+  // M1 / M8 / R6-M8 / R8-M8 / R9-M7: validate SFTJ binary + metadata AND SHA-256 BEFORE staging into IndexedDB
+  // or charging the 64 MiB XR budget, so invalid binaries never displace valid later live trajectories.
+  const MAX_XR_TRAJECTORY_AGGREGATE_BYTES = 64 * 1024 * 1024;
+  let aggregateTrajBytes = 0;
+  const trajWarn = (id: string, msg: string) => warnings.push(`Drone trajectory “${id}” ${msg}`);
+  const admitTraj = (sha: string, len: number) => {
+    aggregateTrajBytes += len;
+    pushDigest(sha);
+  };
+  const trajAssets = (showFile.spectacle?.assets ?? []).filter((a) => a.role === 'drone-trajectory');
+  if (trajAssets.length > 0) {
+    const { decodeSfTrajectory } = await import('../spectacle/drones/sfTrajectory');
+    const droneGroups = showFile.spectacle?.droneGroups ?? [];
+    const validatedMeta = new Map<string, { readonly bytes: number; readonly droneCount: number; readonly durationMs: number }>();
+    const validateTrajMeta = (traj: (typeof trajAssets)[number], meta: { readonly bytes: number; readonly droneCount: number; readonly durationMs: number }): boolean => {
+      if (meta.bytes > MAX_XR_HANDOFF_TRAJECTORY_BYTES || meta.bytes !== traj.bytes) return false;
+      if (meta.droneCount !== traj.droneCount || meta.durationMs !== traj.durationMs) return false;
+      if (droneGroups.some((g) => g.source === 'asset' && g.assetId === traj.id && g.count > meta.droneCount)) {
+        return false;
+      }
+      return true;
+    };
+    const validateTrajBinary = (traj: (typeof trajAssets)[number], bytes: Uint8Array): { readonly bytes: number; readonly droneCount: number; readonly durationMs: number } | null => {
+      if (bytes.byteLength > MAX_XR_HANDOFF_TRAJECTORY_BYTES || bytes.byteLength !== traj.bytes) return null;
+      let decoded: { droneCount: number; durationMs: number };
+      try {
+        decoded = decodeSfTrajectory(bytes, { maxBytes: MAX_XR_HANDOFF_TRAJECTORY_BYTES });
+      } catch {
+        return null;
+      }
+      const meta = { bytes: bytes.byteLength, droneCount: decoded.droneCount, durationMs: decoded.durationMs };
+      return validateTrajMeta(traj, meta) ? meta : null;
+    };
+    for (const traj of trajAssets) {
+      if (!isBundleDigest(traj.sha256)) continue;
+      // R10-L3 / R11-M8: Skip trajectory re-resolution ONLY when validated trajectory metadata already exists for this
+      // digest (never because a model happened to share the same digest), and still validate alias metadata.
+      const stagedMeta = validatedMeta.get(traj.sha256);
+      if (stagedMeta) {
+        if (!validateTrajMeta(traj, stagedMeta)) {
+          trajWarn(traj.id, 'failed VR binary/metadata verification.');
+        }
+        continue;
+      }
+      if (traj.bytes > MAX_XR_HANDOFF_TRAJECTORY_BYTES || aggregateTrajBytes + traj.bytes > MAX_XR_TRAJECTORY_AGGREGATE_BYTES) {
+        trajWarn(traj.id, 'exceeds the 16/64 MiB VR limit.');
+        continue;
+      }
+      const liveBytes = resolveTrajectoryBytes?.(traj.id, traj.sha256);
+      if (liveBytes) {
+        if (liveBytes.byteLength > MAX_XR_HANDOFF_TRAJECTORY_BYTES || aggregateTrajBytes + liveBytes.byteLength > MAX_XR_TRAJECTORY_AGGREGATE_BYTES) {
+          trajWarn(traj.id, 'exceeds the 16/64 MiB VR limit.');
+          continue;
+        }
+        const meta = validateTrajBinary(traj, liveBytes);
+        if (!meta) {
+          trajWarn(traj.id, 'failed VR binary/metadata verification.');
+          continue;
+        }
+        let storedOk = false;
+        try {
+          storedOk = await putCachedAsset(traj.sha256, liveBytes, {
+            mime: 'application/octet-stream',
+            name: `${traj.id}.sf-trajectory`,
+          });
+        } catch { storedOk = false; }
+        if (!storedOk) { trajWarn(traj.id, 'could not be staged for VR.'); continue; }
+        validatedMeta.set(traj.sha256, meta);
+        admitTraj(traj.sha256, liveBytes.byteLength);
+      } else {
+        const hit = await getCachedAsset(traj.sha256);
+        if (!hit) { trajWarn(traj.id, 'is unavailable in local cache.'); continue; }
+        if (hit.bytes.byteLength > MAX_XR_HANDOFF_TRAJECTORY_BYTES || aggregateTrajBytes + hit.bytes.byteLength > MAX_XR_TRAJECTORY_AGGREGATE_BYTES) {
+          trajWarn(traj.id, 'exceeds the 16/64 MiB VR limit.');
+          continue;
+        }
+        const meta = validateTrajBinary(traj, hit.bytes);
+        if (!meta) {
+          trajWarn(traj.id, 'failed VR binary/metadata verification.');
+          continue;
+        }
+        validatedMeta.set(traj.sha256, meta);
+        admitTraj(traj.sha256, hit.bytes.byteLength);
+      }
+    }
+  }
+
   const id = generateWalkId();
   const pinId = xrHandoffPinId(id);
   const audioNames = collectReferencedAudioNames(showFile);
   const audioAssets: XrHandoffAudioAsset[] = [];
-  const warnings: string[] = [];
   const expiredIds = await pruneXrHandoffs(XR_HANDOFF_TTL_MS);
 
   let pool: MediaPool | null = mediaPool ?? null;
@@ -253,6 +353,7 @@ export async function saveCustomStageForXrWalk({
     showSha256,
     assetDigests,
     ...(audioAssets.length > 0 ? { audioAssets } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
     createdAt: Date.now(),
   };
 
@@ -399,4 +500,20 @@ export async function loadCustomStageForXrWalk(search: string): Promise<Resolved
   } catch {
     return defaultSignalTowerWalk('The custom stage walkthrough could not be verified. Loaded Signal Tower instead.');
   }
+}
+
+export function attachWalkSpectacle(
+  engine: {
+    spectacleCues?: unknown;
+    spectacleShowClock?: unknown;
+    setSpectacleDocument: (doc: ResolvedXrWalk['spectacle'], assets?: AssetBundleReference | null) => Promise<void>;
+  },
+  walk: ResolvedXrWalk,
+  getPlayheadMs: () => number,
+  onUnavailable: () => void,
+): Promise<void> {
+  if (!walk.spectacle) return Promise.resolve();
+  engine.spectacleCues = { current: walk.cues };
+  engine.spectacleShowClock = { current: { playhead: getPlayheadMs, timeline: walk.timeline } };
+  return engine.setSpectacleDocument(walk.spectacle, walk.spectacleAssets ?? null).catch(onUnavailable);
 }

@@ -114,7 +114,65 @@ test.describe('Wave D1 — Planet Zoo Cinema Nav, Live Steamboat Crowd, Safe Hot
     await page.keyboard.press('Escape');
     await expect(overlay).toHaveCount(0);
 
-    // 2. Safe hotkey policy: bare S/D do NOT trigger bumps; Shift+S does and releases even if Shift is released first
+    // 2. Direct Planet Zoo Studio 3D movement (NO mouse button held): E straight up, Q straight down, W forward, A left
+    await page.evaluate(() => document.activeElement?.blur?.());
+    const pose0 = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+    await page.keyboard.down('KeyE');
+    try {
+      await expect.poll(
+        async () => {
+          const p = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+          return Math.min(p.position[1] - pose0.position[1], p.target[1] - pose0.target[1]);
+        },
+        { timeout: 5_000 },
+      ).toBeGreaterThan(0.5);
+    } finally {
+      await page.keyboard.up('KeyE');
+    }
+    const poseUp = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+
+    await page.keyboard.down('KeyQ');
+    try {
+      await expect.poll(
+        async () => {
+          const p = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+          return Math.min(poseUp.position[1] - p.position[1], poseUp.target[1] - p.target[1]);
+        },
+        { timeout: 5_000 },
+      ).toBeGreaterThan(0.5);
+    } finally {
+      await page.keyboard.up('KeyQ');
+    }
+    const poseDown = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+
+    await page.keyboard.down('KeyW');
+    try {
+      await expect.poll(
+        async () => {
+          const p = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+          return Math.hypot(p.position[0] - poseDown.position[0], p.position[2] - poseDown.position[2]);
+        },
+        { timeout: 5_000 },
+      ).toBeGreaterThan(0.5);
+    } finally {
+      await page.keyboard.up('KeyW');
+    }
+    const poseFwd = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+
+    await page.keyboard.down('KeyA');
+    try {
+      await expect.poll(
+        async () => {
+          const p = await page.evaluate(() => window.stageforgeProbe.cameraPose());
+          return Math.hypot(p.position[0] - poseFwd.position[0], p.position[2] - poseFwd.position[2]);
+        },
+        { timeout: 5_000 },
+      ).toBeGreaterThan(0.5);
+    } finally {
+      await page.keyboard.up('KeyA');
+    }
+
+    // 2b. Safe hotkey policy: bare S/D do NOT trigger bumps; Shift+S does and releases even if Shift is released first
     await page.keyboard.down('KeyS');
     await expect(page.locator('.bump-btn[aria-pressed="true"]')).toHaveCount(0);
     await page.keyboard.up('KeyS');

@@ -1,6 +1,7 @@
 import {
-  combineAxes, DRONE_IMPORT_MAX_LIGHT_KEYS, type DroneImportBudget, DroneImportError, type RawDroneLightKey, type RawDroneSegment, ReportLog,
-  spendLedctrlStep, spendLightBlock, spendLightKey, spendPoint, spendSegment,
+  combineAxes, DRONE_IMPORT_MAX_LIGHT_KEYS, type DroneImportBudget, type DroneImportOptions, DroneImportError,
+  type InlineYieldCounter, type RawDroneLightKey, type RawDroneSegment, ReportLog,
+  spendLedctrlStep, spendLightBlock, spendLightKey, spendPoint, spendSegment, yieldIfInline,
 } from '../droneImportCommon';
 
 /**
@@ -67,6 +68,24 @@ export function crc32(bytes: Uint8Array, start = 0, end = bytes.length): number 
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+/** Cooperative async CRC-32 for large `.skyb` v2 files on the inline fallback path (`R9-M6`). */
+export async function crc32Async(
+  bytes: Uint8Array,
+  start = 0,
+  end = bytes.length,
+  options: DroneImportOptions = {},
+): Promise<number> {
+  if (!options.yieldTurn) return crc32(bytes, start, end);
+  if (!crcTable) crc32(new Uint8Array(0));
+  const table = crcTable!;
+  let crc = 0xffffffff;
+  for (let i = start; i < end; i++) {
+    if (((i - start) & 65535) === 0 && i > start) await yieldIfInline(options);
+    crc = table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 // ---------- LEB128 ----------
 
 /** Read an unsigned LEB128 varuint (`<= 5` bytes, `<= 2^32 − 1`); returns `[value, nextOffset]`. */
@@ -97,6 +116,10 @@ export interface LedctrlOptions {
   discarded?: ReportLog;
   /** Show-wide import budget (`H1`); every emitted key spends one. */
   budget?: DroneImportBudget;
+  /** Cooperative inline yield/abort options (`R9-M6`). */
+  importOptions?: DroneImportOptions;
+  /** R10-M8: Shared monotonic op counter across multiple light programs in one import. */
+  yieldCounter?: InlineYieldCounter;
 }
 
 /**
@@ -168,6 +191,100 @@ export function compileLedctrl(bytes: Uint8Array, options: LedctrlOptions = {}):
         if (!loop) throw new DroneImportError('Light program has LOOP_END without LOOP_BEGIN.', 'format');
         loop.left--;
         // An iteration that does not advance time can never reach the show end: stop the infinite loop here.
+        const stalled = loop.left === Infinity && t <= loop.startT;
+        if (loop.left > 0 && !stalled && t <= limitMs) {
+          loop.startT = t;
+          pc = loop.pc;
+        } else loops.pop();
+        break;
+      }
+      case 0x0e: base = t; break;
+      case 0x0f:
+      case 0x10:
+        need(3);
+        pc += 3;
+        [d, pc] = readVarUint(bytes, pc);
+        options.discarded?.add('Light instructions that read live show channels (SET/FADE_TO_COLOR_FROM_CHANNELS) were skipped.');
+        t += frames(d);
+        break;
+      default:
+        throw new DroneImportError(`Unknown light program opcode 0x${op.toString(16).padStart(2, '0')} at byte ${pc - 1}.`, 'format');
+    }
+  }
+  return keys;
+}
+
+/**
+ * Cooperative async `ledctrl` bytecode compiler (`R9-M6`) yielding every 4,096 executed instructions when
+ * `options.importOptions?.yieldTurn` is active so hostile/large binary light programs honor FL9 inline timeout.
+ */
+export async function compileLedctrlAsync(bytes: Uint8Array, options: LedctrlOptions = {}): Promise<RawDroneLightKey[]> {
+  const imp = options.importOptions;
+  if (!imp?.yieldTurn) return compileLedctrl(bytes, options);
+  const limitMs = Math.max(0, options.durationMs ?? 3_600_000);
+  const maxKeys = Math.min(DRONE_IMPORT_MAX_LIGHT_KEYS, options.maxKeys ?? DRONE_IMPORT_MAX_LIGHT_KEYS);
+  const keys: RawDroneLightKey[] = [];
+  let t = Math.max(0, options.startMs ?? 0);
+  let base = t;
+  let cur: [number, number, number] = [0, 0, 0];
+  const loops: Array<{ pc: number; left: number; startT: number }> = [];
+  let pc = 0;
+  let steps = 0;
+  const push = (tMs: number, rgb: [number, number, number], mode: 0 | 1) => {
+    const last = keys[keys.length - 1];
+    if (last && last.tMs === tMs) { last.rgb = rgb; last.mode = mode; return; }
+    if (last && tMs < last.tMs) return;
+    if (keys.length >= maxKeys) throw new DroneImportError(`Light program produces more than ${maxKeys} keys.`, 'limit');
+    spendLightKey(options.budget);
+    keys.push({ tMs, rgb, mode });
+  };
+  const frames = (n: number) => n * LEDCTRL_FRAME_MS;
+  const need = (n: number) => {
+    if (pc + n > bytes.length) throw new DroneImportError('Light program ends inside an instruction.', 'format');
+  };
+  const set = (rgb: [number, number, number], d: number) => {
+    push(t, rgb, 0);
+    cur = rgb;
+    t += frames(d);
+  };
+  const fade = (rgb: [number, number, number], d: number) => {
+    push(t, cur, 0);
+    t += frames(d);
+    push(t, rgb, d > 0 ? 1 : 0);
+    cur = rgb;
+  };
+  const counter = options.yieldCounter ?? { ops: 0 };
+  while (pc < bytes.length) {
+    if (++steps > LEDCTRL_MAX_STEPS) throw new DroneImportError('Light program exceeds the instruction step limit.', 'limit');
+    if (++counter.ops >= 4096) { counter.ops = 0; await yieldIfInline(imp); }
+    spendLedctrlStep(options.budget);
+    if (t > limitMs) break;
+    const op = bytes[pc++];
+    let d: number;
+    switch (op) {
+      case 0x00: pc = bytes.length; break;
+      case 0x01: break;
+      case 0x02: [d, pc] = readVarUint(bytes, pc); t += frames(d); break;
+      case 0x03: { let ts: number; [ts, pc] = readVarUint(bytes, pc); t = Math.max(t, base + frames(ts)); break; }
+      case 0x04: { need(3); const rgb: [number, number, number] = [bytes[pc], bytes[pc + 1], bytes[pc + 2]]; pc += 3; [d, pc] = readVarUint(bytes, pc); set(rgb, d); break; }
+      case 0x05: { need(1); const v = bytes[pc++]; [d, pc] = readVarUint(bytes, pc); set([v, v, v], d); break; }
+      case 0x06: [d, pc] = readVarUint(bytes, pc); set([0, 0, 0], d); break;
+      case 0x07: [d, pc] = readVarUint(bytes, pc); set([255, 255, 255], d); break;
+      case 0x08: { need(3); const rgb: [number, number, number] = [bytes[pc], bytes[pc + 1], bytes[pc + 2]]; pc += 3; [d, pc] = readVarUint(bytes, pc); fade(rgb, d); break; }
+      case 0x09: { need(1); const v = bytes[pc++]; [d, pc] = readVarUint(bytes, pc); fade([v, v, v], d); break; }
+      case 0x0a: [d, pc] = readVarUint(bytes, pc); fade([0, 0, 0], d); break;
+      case 0x0b: [d, pc] = readVarUint(bytes, pc); fade([255, 255, 255], d); break;
+      case 0x0c: {
+        need(1);
+        const n = bytes[pc++];
+        if (loops.length >= LEDCTRL_MAX_LOOP_DEPTH) throw new DroneImportError(`Light program loops nest deeper than ${LEDCTRL_MAX_LOOP_DEPTH}.`, 'limit');
+        loops.push({ pc, left: n === 0 ? Infinity : n, startT: t });
+        break;
+      }
+      case 0x0d: {
+        const loop = loops[loops.length - 1];
+        if (!loop) throw new DroneImportError('Light program has LOOP_END without LOOP_BEGIN.', 'format');
+        loop.left--;
         const stalled = loop.left === Infinity && t <= loop.startT;
         if (loop.left > 0 && !stalled && t <= limitMs) {
           loop.startT = t;
@@ -286,6 +403,130 @@ export function parseSkyb(bytes: Uint8Array, discarded: ReportLog, approx: Repor
     if (end > bytes.length) throw new DroneImportError(`.skyb block 0x${type.toString(16)} runs past the end of the file.`, 'format');
     switch (type) {
       case 0x01: parseTrajectoryBlock(view, start, end, out, discarded, approx, budget); sawTrajectory = true; break;
+      case 0x02: spendLightBlock(budget); out.lightPrograms.push(bytes.subarray(start, end)); break;
+      case 0x03: break;
+      case 0x04: discarded.add('Return-to-home blocks are flight-only and were discarded.'); break;
+      case 0x05: discarded.add('Yaw control blocks are not previewed and were discarded.'); break;
+      case 0x06: discarded.add('Event blocks (pyro / triggers) are never armed by StageForge and were discarded.'); break;
+      case 0x07: {
+        let p = start;
+        while (p < end) {
+          if (p + 2 > end) throw new DroneImportError('.skyb metadata TLV is truncated.', 'format');
+          const tag = bytes[p];
+          const n = bytes[p + 1];
+          if (p + 2 + n > end) throw new DroneImportError('.skyb metadata TLV runs past its block.', 'format');
+          const value = bytes.subarray(p + 2, p + 2 + n);
+          if (tag === 0x00) out.showId = new TextDecoder('utf-8', { fatal: false }).decode(value).slice(0, 128);
+          else if (tag === 0x01 && n === 2) out.droneIndex = value[0] | (value[1] << 8);
+          p += 2 + n;
+        }
+        break;
+      }
+      default: discarded.add(`Unknown .skyb block type 0x${type.toString(16).padStart(2, '0')} was skipped.`);
+    }
+    o = end;
+  }
+  if (!sawTrajectory) throw new DroneImportError('.skyb file has no trajectory block.', 'format');
+  return out;
+}
+
+async function parseTrajectoryBlockAsync(
+  view: DataView,
+  start: number,
+  end: number,
+  out: SkybParseResult,
+  discarded: ReportLog,
+  approx: ReportLog,
+  budget: DroneImportBudget | undefined,
+  options: DroneImportOptions,
+  yieldCounter: InlineYieldCounter,
+): Promise<void> {
+  if (end - start < 7) throw new DroneImportError('.skyb trajectory block is truncated.', 'format');
+  const flags = view.getUint8(start);
+  const scaleMm = flags & 0x7f;
+  const hasYaw = (flags & 0x80) !== 0;
+  if (scaleMm === 0) throw new DroneImportError('.skyb trajectory scale is 0.', 'format');
+  const k = scaleMm / 1000;
+  let o = start + 1;
+  const i16 = () => {
+    if (o + 2 > end) throw new DroneImportError('.skyb trajectory block is truncated.', 'format');
+    const v = view.getInt16(o, true);
+    o += 2;
+    return v;
+  };
+  let x = i16() * k, y = i16() * k, z = i16() * k;
+  if (hasYaw) { i16(); discarded.add('Drone yaw (heading) is not previewed and was discarded.'); }
+  out.startM = skybrushToStageforge(x, y, z);
+  let t = out.segments.length ? out.segments[out.segments.length - 1].t1Ms : 0;
+  let elevated = false;
+  while (o < end) {
+    if (options.yieldTurn && ++yieldCounter.ops >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+    if (o + 3 > end) throw new DroneImportError('.skyb trajectory segment header is truncated.', 'format');
+    spendPoint(budget);
+    const header = view.getUint8(o);
+    const dur = view.getUint16(o + 1, true);
+    o += 3;
+    const fx = header & 3, fy = (header >> 2) & 3, fz = (header >> 4) & 3, fw = (header >> 6) & 3;
+    const axis = (fmt: number, p0: number) => {
+      const vals = [p0];
+      for (let i = 0; i < POINTS_PER_FORMAT[fmt]; i++) vals.push(i16() * k);
+      return vals;
+    };
+    const ax = axis(fx, x), ay = axis(fy, y), az = axis(fz, z);
+    if (fw) {
+      for (let i = 0; i < POINTS_PER_FORMAT[fw]; i++) i16();
+      discarded.add('Drone yaw (heading) is not previewed and was discarded.');
+    }
+    const { degree, points } = combineAxes(ax, az, ay.map((v) => (v === 0 ? 0 : -v)));
+    if (new Set([fx, fy, fz].filter((f) => f > 0)).size > 1 || (degree > 1 && [fx, fy, fz].includes(1))) elevated = true;
+    x = ax[ax.length - 1];
+    y = ay[ay.length - 1];
+    z = az[az.length - 1];
+    if (dur > 0) {
+      spendSegment(budget);
+      out.segments.push({ t0Ms: t, t1Ms: t + dur, degree, points });
+    } else if (degree > 0) approx.add('Zero-duration .skyb segments jump instantly; they were folded into the next segment.');
+    t += dur;
+  }
+  if (elevated) approx.add('Per-axis Bézier degrees were unified by exact degree elevation.');
+}
+
+/** Cooperative async `.skyb` parser (`R9-M6`) yielding across CRC-32, block parsing, and trajectory-point loops inline. */
+export async function parseSkybAsync(
+  bytes: Uint8Array,
+  discarded: ReportLog,
+  approx: ReportLog,
+  budget?: DroneImportBudget,
+  options: DroneImportOptions = {},
+  yieldCounter: InlineYieldCounter = { ops: 0 },
+): Promise<SkybParseResult> {
+  if (!options.yieldTurn) return parseSkyb(bytes, discarded, approx, budget);
+  if (bytes.length < SKYB_V1_HEADER_BYTES) throw new DroneImportError('.skyb file is too short.', 'format');
+  for (let i = 0; i < 4; i++) if (bytes[i] !== SKYB_MAGIC.charCodeAt(i)) throw new DroneImportError('Not a Skybrush .skyb file (bad magic).', 'format');
+  const version = bytes[4];
+  let o: number;
+  if (version === 1) o = SKYB_V1_HEADER_BYTES;
+  else if (version === 2) {
+    if (bytes.length < SKYB_V2_HEADER_BYTES) throw new DroneImportError('.skyb v2 header is truncated.', 'format');
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const stored = view.getUint32(6, true);
+    const actual = await crc32Async(bytes, SKYB_V2_HEADER_BYTES, bytes.length, options);
+    if (stored !== actual) throw new DroneImportError(`.skyb CRC-32 mismatch (stored 0x${stored.toString(16)}, actual 0x${actual.toString(16)}).`, 'crc');
+    o = SKYB_V2_HEADER_BYTES;
+  } else throw new DroneImportError(`Unsupported .skyb version ${version}.`, 'format');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out: SkybParseResult = { version: version as 1 | 2, startM: [0, 0, 0], segments: [], lightPrograms: [] };
+  let sawTrajectory = false;
+  while (o < bytes.length) {
+    if ((yieldCounter.ops += 16) >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+    if (o + 3 > bytes.length) throw new DroneImportError('.skyb block header is truncated.', 'format');
+    const type = bytes[o];
+    const len = view.getUint16(o + 1, true);
+    const start = o + 3;
+    const end = start + len;
+    if (end > bytes.length) throw new DroneImportError(`.skyb block 0x${type.toString(16)} runs past the end of the file.`, 'format');
+    switch (type) {
+      case 0x01: await parseTrajectoryBlockAsync(view, start, end, out, discarded, approx, budget, options, yieldCounter); sawTrajectory = true; break;
       case 0x02: spendLightBlock(budget); out.lightPrograms.push(bytes.subarray(start, end)); break;
       case 0x03: break;
       case 0x04: discarded.add('Return-to-home blocks are flight-only and were discarded.'); break;

@@ -254,6 +254,8 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
   private xr = false;
   private xrLevel: SpectacleXrLevel = 0;
   private drawn = 0;
+  /** R15-L2: Total GPU slots submitted & uploaded this frame (including dark slots inside the submitted range). */
+  private submitted = 0;
   private disposed = false;
   private readonly rawScratch: SpectacleFlashRequest = { channel: 'drones', r: 0, g: 0, b: 0 };
 
@@ -372,21 +374,35 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     this.assets = assets;
     this.xrDeferred = false;
     this.programs = new Map((doc.programs ?? []).map((p) => [p.id, p]));
+    // R5-M6: Deduplicate decoded `SfTrajectory` objects by SHA-256 digest across alias groups and program track overrides
+    // so multiple groups referencing aliases of the same trajectory share one decoded trajectory in memory.
+    const digestById = new Map<string, string>();
+    for (const e of assets?.entries ?? []) {
+      if (e.role === 'drone-trajectory') digestById.set(e.id, e.sha256);
+    }
+    const decodedCache = new Map<string, { traj: SfTrajectory | null; bytes: number } | string>();
     const readAsset = (id: string | undefined): { traj: SfTrajectory | null; bytes: number } | string => {
       if (!id) return 'No trajectory asset is referenced.';
+      const cacheKey = digestById.get(id) ?? `id:${id}`;
+      const hit = decodedCache.get(cacheKey);
+      if (hit !== undefined) return hit;
+      let result: { traj: SfTrajectory | null; bytes: number } | string;
       try {
         // `M3`: `read` itself throws on a released reference — keep it inside the try.
         const raw = assets?.read('drone-trajectory', id);
-        if (!raw) return `Trajectory asset "${id}" is missing from the show bundle.`;
-        if (xr && raw.byteLength > SFTJ_MAX_BYTES_XR) {
+        if (!raw) result = `Trajectory asset "${id}" is missing from the show bundle.`;
+        else if (xr && raw.byteLength > SFTJ_MAX_BYTES_XR) {
           // `M4`: never decoded in XR; decoded on XR exit (see `evaluate`).
           this.xrDeferred = true;
-          return { traj: null, bytes: raw.byteLength };
+          result = { traj: null, bytes: raw.byteLength };
+        } else {
+          result = { traj: decodeSfTrajectory(raw, { maxBytes: xr ? SFTJ_MAX_BYTES_XR : SFTJ_MAX_BYTES_DESKTOP }), bytes: raw.byteLength };
         }
-        return { traj: decodeSfTrajectory(raw, { maxBytes: xr ? SFTJ_MAX_BYTES_XR : SFTJ_MAX_BYTES_DESKTOP }), bytes: raw.byteLength };
       } catch (error) {
-        return `Trajectory asset "${id}" is invalid: ${error instanceof Error ? error.message : String(error)}`;
+        result = `Trajectory asset "${id}" is invalid: ${error instanceof Error ? error.message : String(error)}`;
       }
+      decodedCache.set(cacheKey, result);
+      return result;
     };
     const groups: PreparedGroup[] = [];
     const usedKeys = new Set<string>();
@@ -563,8 +579,8 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     out.b = b * DRONE_FRAME_LUMA;
   }
 
-  /** World position of slot `s` from the trajectory-frame scratch (group origin + yaw about +Y + scale). */
-  private writeSlot(g: PreparedGroup, s: number, dst: number): void {
+  /** World position of slot `s` from the trajectory-frame scratch (group origin + yaw about +Y + scale). Returns true if visibly lit (`alpha > 0`). */
+  private writeSlot(g: PreparedGroup, s: number, dst: number): boolean {
     const scale = Number.isFinite(g.group.scale) ? g.group.scale : 1;
     const o = g.group.originM;
     const x = this.localPos[s * 3] * scale;
@@ -578,6 +594,7 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     this.rgbArray[dst * 4 + 1] = this.localRgb[s * 4 + 1];
     this.rgbArray[dst * 4 + 2] = this.localRgb[s * 4 + 2];
     this.rgbArray[dst * 4 + 3] = level;
+    return level > 0;
   }
 
   evaluate(frame: SpectacleFrame, out: SpectacleFlashRequest): void {
@@ -597,8 +614,13 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     const preview = previewState ? { groupId: previewState.groupId, ms: Math.max(0, (frame.flash?.clockMs ?? 0) - previewState.startClockMs) } : null;
     this.evaluateAt(frame.showMs, preview, frame.programs ?? [], false, out, frame.xr);
     let count = 0;
+    let litCount = 0;
     if (!frame.xr) {
-      for (const g of this.groups) for (let i = 0; i < g.count; i++) this.writeSlot(g, g.base + i, g.base + i);
+      for (const g of this.groups) {
+        for (let i = 0; i < g.count; i++) {
+          if (this.writeSlot(g, g.base + i, g.base + i)) litCount++;
+        }
+      }
       count = this.total;
     } else if (frame.xrLevel !== 'suppressed') {
       const picks = selectXrDroneIndices(this.total, droneXrQuadCap(frame.xrLevel));
@@ -611,11 +633,14 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
         if (g.bytes > SFTJ_MAX_BYTES_XR) {
           this.posArray.fill(0, count * 3, count * 3 + 3);
           this.rgbArray.fill(0, count * 4, count * 4 + 4);
-        } else this.writeSlot(g, s, count);
+        } else if (this.writeSlot(g, s, count)) {
+          litCount++;
+        }
         count++;
       }
     }
-    this.drawn = count;
+    this.drawn = litCount;
+    this.submitted = count;
     this.positions.clearUpdateRanges();
     this.colors.clearUpdateRanges();
     if (count > 0) {
@@ -666,6 +691,7 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     this.haloMesh.visible = false;
     this.xrMesh.visible = false;
     this.drawn = 0;
+    this.submitted = 0;
   }
 
   zeroEmission(): void {
@@ -686,19 +712,35 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     return dronePoolCost(this.xr ? level : 'desktop', this.total);
   }
 
-  /** Canonical copy of everything the GPU sees this frame (seek ≡ playthrough receipts). */
+  /** Actual visible/drawn GPU drone instances on the latest evaluated frame (`R5-L5`). */
+  get drawnDroneCount(): number {
+    return (this.xr ? this.xrMesh.visible : (this.coreMesh.visible || this.haloMesh.visible)) ? this.drawn : 0;
+  }
+
+  /** Total drones whose trajectory asset or compiled formation is actually hydrated and renderable (`R4-L4`). */
+  get hydratedDroneCount(): number {
+    let n = 0;
+    for (const g of this.groups) {
+      if (g.traj && (!this.xr || g.bytes <= SFTJ_MAX_BYTES_XR)) {
+        n += Math.min(g.count, g.traj.droneCount);
+      }
+    }
+    return n;
+  }
+
+  /** Canonical copy of everything the GPU sees this frame (seek ≡ playthrough receipts; `R15-L2` covers all submitted slots). */
   snapshotLive(): { count: number; positions: number[]; colors: number[]; visible: boolean[] } {
     return {
-      count: this.drawn,
-      positions: Array.from(this.posArray.subarray(0, this.drawn * 3)),
-      colors: Array.from(this.rgbArray.subarray(0, this.drawn * 4)),
+      count: this.submitted,
+      positions: Array.from(this.posArray.subarray(0, this.submitted * 3)),
+      colors: Array.from(this.rgbArray.subarray(0, this.submitted * 4)),
       visible: [this.coreMesh.visible, this.haloMesh.visible, this.xrMesh.visible],
     };
   }
 
-  /** Bytes the shared instance attributes upload per frame at the current draw count. */
+  /** Exact bytes queued for GPU instance attribute upload this frame (`R15-L2`: includes dark slots in submitted range). */
   uploadBytes(): number {
-    return this.drawn * (3 * 4 + 4);
+    return this.submitted * (3 * 4 + 4);
   }
 
   reset(): void {

@@ -243,7 +243,10 @@ const preloadCostEstimatorModal = () => loadCostEstimatorModal().catch(() => loa
 const createLazyCostEstimatorModal = () => lazy(loadCostEstimatorModal);
 // Panels and drawers load on demand when opened (deferredComponent), keeping them out of the
 // initial startup download and parse path. Their ErrorBoundaries catch any chunk load failure.
-const ShowFiles = deferredComponent(() => Promise.all([import('./components/ShowFiles'), import('./data/showBundle')])
+const loadShowBundle = () => import('./data/showBundle');
+const loadShowPaperwork = () => import('./data/showPaperwork');
+const loadCaptureSession = () => import('./capture/captureSession');
+const ShowFiles = deferredComponent(() => Promise.all([import('./components/ShowFiles'), loadShowBundle()])
   .then(([m]) => m.ShowFiles));
 const LooseAssetRelink = deferredComponent(() => import('./components/ShowFiles').then((m) => m.LooseAssetRelink));
 const PitchViewer = deferredComponent(() => import('./components/PitchViewer').then((m) => m.PitchViewer));
@@ -3836,13 +3839,14 @@ export const App: React.FC = () => {
       loadOfflineExportKit: () => Promise.all([
         import('./capture/codecProbe'),
         import('./capture/offlineExport'),
-        import('./capture/captureSession'),
+        loadCaptureSession(),
       ]).then(([codecProbe, offlineExport, captureSession]) => ({ codecProbe, offlineExport, captureSession })),
+      createOfflineExportHostForTest: (hostOverrides?: Partial<OfflineExportHost>) => createOfflineExportHost(hostOverrides),
       runOfflineExportForTest: async (
         options: OfflineExportOptions,
         hostOverrides?: Partial<OfflineExportHost>,
       ) => {
-        const { CaptureSessionCoordinator } = await import('./capture/captureSession');
+        const { CaptureSessionCoordinator } = await loadCaptureSession();
         const coord = new CaptureSessionCoordinator(createCaptureInterlock());
         return await coord.runOfflineExport(createOfflineExportHost(hostOverrides), options);
       },
@@ -5296,6 +5300,10 @@ export const App: React.FC = () => {
 
   function createOfflineExportHost(overrides?: Partial<OfflineExportHost>): OfflineExportHost {
     let baseLookSnapshot: ShowState | null = null;
+    const baseFrame = (look: ShowState, volume = 0.72) => ({
+      cueId: '', camera: 'foh' as const, volume, bump: EMPTY_BUMP, look, music: NO_MUSIC,
+      screen: { target: 'main-led' as const, kind: 'none' as const, name: '', playing: false, offsetSeconds: 0 },
+    });
     return {
       getOfflineSessionHost: () => engineRef.current?.getOfflineSessionHost() ?? null,
       getStillHost: () => engineRef.current?.getCaptureBindings().stillHost ?? null,
@@ -5335,47 +5343,55 @@ export const App: React.FC = () => {
         }
         return null;
       },
-      getAudioSourceSpec: () => {
+      getAudioSourceSpec: (atMs = 0) => {
         const info = audioEngineRef.current?.getOfflineAudioInfo();
-        if (info?.source === 'file' && info.file) {
-          return {
-            kind: 'file',
-            source: info.file,
-            trackName: info.trackName,
-            bpm: info.bpm,
-            volume: info.volume,
-            beatGrid: info.beatGrid,
-            trackMap: info.demoTrackMap,
-            expectedDurationSec: info.durationSec,
-          };
+        const st = showStateRef.current;
+        const take = timelineRef.current.read();
+        let hasM = false, hasV = false, hasB = false;
+        for (const e of take?.events ?? []) {
+          if (e.atMs > atMs) break;
+          if (e.music) hasM = true;
+          if (e.volume !== undefined) hasV = true;
+          if (e.look?.bpm !== undefined) hasB = true;
         }
-        if (info?.source === 'synth') {
-          return { kind: 'demo', bpm: info.bpm, volume: info.volume, trackName: info.trackName };
+        const src = info?.source;
+        const initMusic = src === 'file' && info?.file
+          ? { kind: 'file' as const, name: info.file.name, playing: true }
+          : src === 'synth'
+            ? { kind: 'demo' as const, name: info!.trackName, playing: true }
+            : st.autoDirector
+              ? { kind: 'demo' as const, name: 'Arena Anthem', playing: true }
+              : expectedMusic.current;
+        const initLook = src === 'synth' && info?.bpm ? { ...st, bpm: info.bpm } : st;
+        const res = (hasM || hasV || hasB) && take
+          ? resolveTakeFrame(take, atMs, { ...baseFrame(initLook, info?.volume ?? 0.72), music: initMusic }, true)
+          : null;
+        const vol = res ? res.volume : (info?.volume ?? 0.72);
+        const bpm = res?.look?.bpm || initLook.bpm || 120;
+        const cue = (hasM || hasB) && res ? res.music : initMusic;
+        if (!cue || cue.playing === false || cue.kind === 'none' || cue.kind === 'live') return { kind: 'none' };
+        const off = cue.offsetSeconds || 0;
+        const applied = (hasM || hasB) && atMs > 0;
+        if (cue.kind === 'demo') {
+          const b = (hasM || hasB) ? bpm : src === 'synth' ? info!.bpm : st.autoDirector ? (st.bpm || 128) : bpm;
+          const step = cue.demoStep ?? off * b / 15;
+          return { kind: 'demo', bpm: b, volume: vol, trackName: cue.name || 'Demo Score', ...(step ? { startStep: step } : {}), ...(applied ? { rangeOffsetApplied: true } : {}) };
         }
-        if (showStateRef.current.autoDirector) {
-          return { kind: 'demo', bpm: showStateRef.current.bpm || 128, volume: info?.volume ?? 0.72, trackName: 'Arena Anthem' };
-        }
-        return { kind: 'none' };
+        const same = src === 'file' && info?.file && (info.file.name === cue.name || info.trackName === cue.name);
+        const f = same ? info.file : cue.name && assets.current.get('file:' + cue.name)?.file;
+        return f ? {
+          kind: 'file', source: f, trackName: cue.name || f.name, bpm: same ? info.bpm : bpm, volume: vol,
+          ...(same ? { beatGrid: info.beatGrid, trackMap: info.demoTrackMap, expectedDurationSec: info.durationSec } : {}),
+          ...(off ? { audioOffsetMs: Math.round(off * 1000) } : {}),
+          ...(applied ? { rangeOffsetApplied: true } : {}),
+        } : { kind: 'none' };
       },
       applyShowStateAtMs: (nowMs) => {
         const eng = engineRef.current;
         const take = timelineRef.current.read();
         if (!eng || !take || take.events.length === 0) return;
         if (!baseLookSnapshot) baseLookSnapshot = structuredClone(showStateRef.current);
-        const resolved = resolveTakeFrame(
-          take,
-          nowMs,
-          {
-            cueId: '',
-            camera: 'foh',
-            volume: 0.72,
-            bump: EMPTY_BUMP,
-            look: baseLookSnapshot,
-            music: { kind: 'none', name: '', playing: false },
-            screen: { target: 'main-led', kind: 'none', name: '', playing: false, offsetSeconds: 0 },
-          },
-          true,
-        );
+        const resolved = resolveTakeFrame(take, nowMs, baseFrame(baseLookSnapshot), true);
         if (resolved.look) eng.setShowState(applyTimelineLookPatch(baseLookSnapshot, resolved.look));
         eng.setBumpState(resolved.bump);
       },
@@ -6551,7 +6567,7 @@ export const App: React.FC = () => {
   const openBundleBytes = async (bytes: Uint8Array, request?: number, fromDesktopPipeline = false): Promise<boolean> => {
     if (!capabilitiesRef.current.edit) return false;
     const epoch = sessionEpochRef.current;
-    const { MAX_BUNDLE_BYTES, openShowBundle } = await import('./data/showBundle');
+    const { MAX_BUNDLE_BYTES, openShowBundle } = await loadShowBundle();
     if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
     if (!hasZipContainerMagic(bytes)) throw new Error('This StageForge show file is not a valid ZIP archive.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
@@ -6570,7 +6586,7 @@ export const App: React.FC = () => {
     return true;
   };
   const openLooseOrDocument = async (text: string, request: number, epoch: number, desktopOpenToken?: string): Promise<'show' | 'loose' | 'rig' | 'pending-loose' | 'cancelled'> => {
-    const { parseLooseShow } = await import('./data/showBundle');
+    const { parseLooseShow } = await loadShowBundle();
     if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return 'cancelled';
     if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
     const fromDesktopPipeline = Boolean(desktopOpenToken);
@@ -6588,7 +6604,7 @@ export const App: React.FC = () => {
     }
   };
   const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
-    const { relinkBundleAssets } = await import('./data/showBundle');
+    const { relinkBundleAssets } = await loadShowBundle();
     const linked = await relinkBundleAssets(pending.entries, files, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     if (pending.request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
     if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
@@ -6857,7 +6873,7 @@ export const App: React.FC = () => {
     setPendingMvr(pending);
     return 'pending';
   };
-  const openFile = async (file: File) => {
+  const openFile = async (input: File | (() => Promise<File>)) => {
     if (!capabilitiesRef.current.edit) return;
     const epoch = sessionEpochRef.current;
     const request = ++openRequestRef.current;
@@ -6865,6 +6881,8 @@ export const App: React.FC = () => {
     try {
       setPendingMvr(null);
       setPendingLooseShow(null);
+      const file = typeof input === 'function' ? await input() : input;
+      if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.mvr')) {
         const { MAX_ARCHIVE_BYTES } = await import('./interchange/mvr/archive');
@@ -6876,7 +6894,7 @@ export const App: React.FC = () => {
         return;
       }
       if (lower.endsWith('.zip') || lower.endsWith('.sfshow')) {
-        const { MAX_BUNDLE_BYTES } = await import('./data/showBundle');
+        const { MAX_BUNDLE_BYTES } = await loadShowBundle();
         if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
@@ -7311,12 +7329,14 @@ export const App: React.FC = () => {
       const saved = await saveCustomStageForXrWalk({
         showFile: file,
         resolveModelBytes: digest => activeBundleAssets.current?.read('venue-prop-glb', digest),
+        resolveTrajectoryBytes: id => activeBundleAssets.current?.read('drone-trajectory', id),
         resolveAudioFile: name => assets.current.get('file:' + name)?.file,
       });
       if (!saved.ok || !saved.id) {
         showToast(saved.reason ?? 'Could not prepare custom stage VR handoff.');
         return;
       }
+      if (saved.warnings?.length) showToast(saved.warnings[0]);
       window.location.assign(`${import.meta.env.BASE_URL}xr-show.html?walk=${encodeURIComponent(saved.id)}`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not open Walk in VR.');
@@ -7331,7 +7351,7 @@ export const App: React.FC = () => {
       const reference = activeBundleAssets.current?.retain();
       const bundledMedia = new Map(assets.current);
       try {
-        const { createShowBundle } = await import('./data/showBundle');
+        const { createShowBundle } = await loadShowBundle();
         const blob = await createShowBundle(file, bundledMedia, reference);
         const bytes = new Uint8Array(await blob.arrayBuffer());
         return { file, blob, bytes };
@@ -7342,7 +7362,7 @@ export const App: React.FC = () => {
     if (format === 'loose-show') {
       const entries = activeBundleAssets.current?.entries ?? [];
       const text = entries.length
-        ? (await import('./data/showBundle')).serializeLooseShow(file, entries)
+        ? (await loadShowBundle()).serializeLooseShow(file, entries)
         : JSON.stringify(file, null, 2) + '\n';
       return { file, text };
     }
@@ -7470,14 +7490,14 @@ export const App: React.FC = () => {
         const reference = activeBundleAssets.current?.retain();
         const bundledMedia = new Map(assets.current);
         try {
-          const { createShowBundle } = await import('./data/showBundle');
+          const { createShowBundle } = await loadShowBundle();
           downloadStageFile(rig.name, 'stageforge.zip', await createShowBundle(file, bundledMedia, reference));
         }
         finally { reference?.release(); }
       } else if (action === 'loose-show') {
         const entries = activeBundleAssets.current?.entries ?? [];
         const json = entries.length
-          ? (await import('./data/showBundle')).serializeLooseShow(file, entries)
+          ? (await loadShowBundle()).serializeLooseShow(file, entries)
           : JSON.stringify(file, null, 2) + '\n';
         downloadStageFile(rig.name, 'stageforge.loose.json', new Blob([json], { type: 'application/json' }));
       } else {
@@ -7519,19 +7539,19 @@ export const App: React.FC = () => {
     } else if (action === 'riggingPowerCsv') {
       downloadStageFile(rig.name, 'rigging-power.csv', new Blob([riggingPowerCsv(rig, studioStage)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'patchSheetCsv') {
-      const { buildShowPaperwork, patchSheetCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, patchSheetCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'patch-sheet.csv', new Blob([patchSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'instrumentScheduleCsv') {
-      const { buildShowPaperwork, instrumentScheduleCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, instrumentScheduleCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'instrument-schedule.csv', new Blob([instrumentScheduleCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'channelHookupCsv') {
-      const { buildShowPaperwork, channelHookupCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, channelHookupCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'channel-hookup.csv', new Blob([channelHookupCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'cueSheetCsv') {
-      const { buildShowPaperwork, cueSheetCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, cueSheetCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'cue-sheet.csv', new Blob([cueSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else {
@@ -7602,7 +7622,7 @@ export const App: React.FC = () => {
     let replacement: BundleAssetInput;
     let gdtf: GdtfAttachment['summary'] | undefined;
     if (relink) {
-      const { relinkBundleAssets } = await import('./data/showBundle');
+      const { relinkBundleAssets } = await loadShowBundle();
       const linked = await relinkBundleAssets([entry], [new File([file], entry.name, { type: file.type })], {
         checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries),
       });
@@ -9327,6 +9347,13 @@ export const App: React.FC = () => {
           >
             Save file
           </button>
+          <button
+            type="button"
+            onClick={() => { setSessionStatus('idle'); setSessionStatusMsg(null); }}
+            className="px-2 py-0.5 rounded bg-white/5 border border-white/20 text-zinc-300 hover:bg-white/15 cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       )}
       {recoverableSession && !viewerMode && timeline.mode === 'idle' && (
@@ -10735,7 +10762,7 @@ export const App: React.FC = () => {
             onSeekTake: seekTake,
           } satisfies CameraTrackPanelProps) : undefined}
           spectacle={capabilities.edit ? {
-            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues, addAssets: mergeBundleAssets,
+            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues, addAssets: mergeBundleAssets, openShowFile: openFile, seekTake,
           } : undefined}
         />
       )}
@@ -10782,7 +10809,7 @@ export const App: React.FC = () => {
           loadCaptureSession={() => (
             studioRuntimeRef.current?.loadCaptureSession
               ? studioRuntimeRef.current.loadCaptureSession()
-              : import('./capture/captureSession')
+              : loadCaptureSession()
           )}
           onPromoteShotToShow={handlePromoteLocalShotToShow}
           defaultOfflineDurationSec={(() => {

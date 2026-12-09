@@ -84,9 +84,9 @@ test('C5 headset visibility pause/resume, zero-draw HUD controls (ownedTextures=
   expect(errors).toEqual([]);
 });
 
-test('C5 on-demand offline Detroit audio downloads all 7 acts, serves offline Range 206 via SW, and removes cleanly', async ({ page, context }) => {
-  test.skip(process.env.PW_PRODUCTION !== '1', 'Service worker offline Detroit test requires production build.');
-  test.setTimeout(120_000);
+test('C5 360° Detroit landing does not advertise or expose offline audio download controls', async ({ page }) => {
+  test.skip(process.env.PW_PRODUCTION !== '1', 'Service worker 360° Detroit landing test requires production build.');
+  test.setTimeout(60_000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
 
@@ -94,44 +94,9 @@ test('C5 on-demand offline Detroit audio downloads all 7 acts, serves offline Ra
   await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()?.pwaStatus), { timeout: 20_000 })
     .toBe('ready');
 
-  // Wait for Detroit offline controls on landing card
-  const downloadBtn = page.getByTestId('xr-detroit-offline-download');
-  await expect(downloadBtn).toBeVisible({ timeout: 10_000 });
-  await downloadBtn.click();
-
-  // Wait until all 7 acts are verified in stageforge-concert-media-v1
-  await expect(page.getByTestId('xr-detroit-offline')).toContainText('Offline Detroit Ready (7/7)', { timeout: 60_000 });
-  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().detroitOffline)).toMatchObject({
-    ready: true,
-    cachedCount: 7,
-    totalCount: 7,
-  });
-
-  // Go offline and verify SW serves Act 1 audio with exact Range 206 and If-Range behavior
-  await context.setOffline(true);
-  try {
-    const rangeResult = await page.evaluate(async () => {
-      const res = await fetch('demo/detroit/01-intro.mp3', { headers: { Range: 'bytes=0-1023' } });
-      const buf = await res.arrayBuffer();
-      return {
-        status: res.status,
-        contentRange: res.headers.get('content-range'),
-        acceptRanges: res.headers.get('accept-ranges'),
-        bytes: buf.byteLength,
-      };
-    });
-    expect(rangeResult.status).toBe(206);
-    expect(rangeResult.acceptRanges).toBe('bytes');
-    expect(rangeResult.contentRange).toMatch(/^bytes 0-1023\/\d+$/);
-    expect(rangeResult.bytes).toBe(1024);
-  } finally {
-    await context.setOffline(false);
-  }
-
-  // Remove offline audio deletes stageforge-concert-media-v1 cleanly
-  await page.getByTestId('xr-detroit-offline-remove').click();
-  await expect(page.getByTestId('xr-detroit-offline-download')).toBeVisible({ timeout: 10_000 });
-  const cacheStillExists = await page.evaluate(() => caches.has('stageforge-concert-media-v1'));
-  expect(cacheStillExists).toBe(false);
+  await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('xr-detroit-offline')).toHaveCount(0);
+  await expect(page.getByTestId('xr-detroit-offline-download')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(/download offline audio/i);
   expect(errors).toEqual([]);
 });

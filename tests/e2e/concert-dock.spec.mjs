@@ -116,6 +116,18 @@ test('Detroit Show Dock stays docked below stage center on 375px phone and deskt
   expect(desktopGeom.dockHeight).toBeLessThanOrEqual(48);
   expect(desktopGeom.dockTop).toBeGreaterThan(desktopGeom.stageMidY);
 
+  // Regression: editing bottom console controls while running Detroit Act 1 (tagged catalogId + dmxMode + dmxChannels)
+  // must save local session recovery cleanly without throwing "with catalogId must also specify dmxMode and dmxChannels".
+  await page.getByRole('button', { name: 'Jade', exact: true }).click();
+  await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saved', { timeout: 5_000 });
+  await expect(page.getByTestId('session-recovery-alert')).toHaveCount(0);
+  await page.evaluate(async () => {
+    await new Promise((resolve) => {
+      const req = indexedDB.deleteDatabase('stageforge-session-recovery-v1');
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    });
+  });
+
   // Deliberate 3-tap leave exits cleanly back to Signal Tower.
   await dock.getByRole('button', { name: /Act 1\/7/ }).click();
   await dock.getByRole('button', { name: 'Leave Detroit concert' }).click();

@@ -22,6 +22,7 @@ interface EngineSpectacleFields {
   readonly previewFlashState: PreviewFlashState;
   readonly renderTier?: string;
   readonly webXrLease?: unknown;
+  readonly xrShowLighting?: boolean;
   readonly offlineSession?: boolean;
   /** Previous XR frame's per-eye maxima, written after each XR frame (so read before the next `info.reset()`). */
   readonly webXrMaxEyeCalls?: number;
@@ -49,6 +50,7 @@ export function createSpectacleHostBridge(engine: object): SpectacleHostBridge {
     get spectacleMaster() { return e.spectacleMaster; },
     get renderTier() { return e.renderTier; },
     get webXrLease() { return Boolean(e.webXrLease); },
+    get xrShowMode() { return Boolean(e.xrShowLighting || e.webXrLease); },
     get offlineSession() { return e.offlineSession; },
     get xrPerEyeStats(): SpectacleXrEyeStats {
       eye.calls = e.webXrMaxEyeCalls ?? 0;
