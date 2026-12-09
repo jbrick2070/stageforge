@@ -12,6 +12,7 @@ import type {
 import type { ShowCue } from '../../types/show';
 import type { ShowTimeline } from '../../data/showFile';
 import type { GizmoCapabilities, GizmoMode, GizmoStartPose } from '../../data/viewportTransform';
+import { TimelineOverview } from '../TimelineOverview';
 
 /**
  * Wave F1–F6 Spectacle Builder (lazy; `0 B` in the startup closures). Planet Zoo / Planet Coaster–style authoring
@@ -745,55 +746,23 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
           </div>
         )}
 
-        {/* Lightweight derived visual timeline ruler showing playhead and clickable sequence markers */}
-        {sequence.length > 0 && (
-          <div className="mt-1.5" aria-label="Spectacle timeline overview">
-            <div
-              style={{
-                position: 'relative',
-                height: 16,
-                borderRadius: 4,
-                background: 'rgba(255,255,255,0.05)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  bottom: 0,
-                  width: 2,
-                  background: '#99edd8',
-                  left: `${Math.min(100, Math.max(0, (take.timeMs / timelineSpanMs) * 100))}%`,
-                }}
-              />
-              {sequence.map((entry) => {
-                const pct = Math.min(99, Math.max(1, (entry.atMs / timelineSpanMs) * 100));
-                const isStart = entry.starts.length > 0;
-                return (
-                  <button
-                    key={`bar-${entry.atMs}`}
-                    type="button"
-                    title={`${formatSequencerTime(entry.atMs)} · ${entry.starts.map((s) => programLabel(s.programId)).concat(entry.stops.map((id) => `Stop ${programLabel(id)}`)).join(', ')}`}
-                    onClick={() => (host.seekTake ?? take.seek)(entry.atMs)}
-                    style={{
-                      position: 'absolute',
-                      top: 3,
-                      width: 10,
-                      height: 10,
-                      borderRadius: '9999px',
-                      left: `calc(${pct}% - 5px)`,
-                      background: isStart ? '#f59e0b' : '#fb7185',
-                      border: '1px solid rgba(0,0,0,0.6)',
-                      cursor: 'pointer',
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        )}
+        {/* Shared derived visual timeline ruler showing playhead and clickable sequence markers */}
+        <TimelineOverview
+          ariaLabel="Spectacle timeline overview"
+          testId="spectacle-timeline-overview"
+          durationMs={timelineSpanMs}
+          playheadMs={take.timeMs}
+          markers={sequence.map((entry) => ({
+            key: `bar-${entry.atMs}`,
+            atMs: entry.atMs,
+            label: `${formatSequencerTime(entry.atMs)} · ${entry.starts.map((s) => programLabel(s.programId)).concat(entry.stops.map((id) => `Stop ${programLabel(id)}`)).join(', ')}`,
+            color: entry.starts.length > 0 ? '#f59e0b' : '#fb7185',
+          }))}
+          onSeek={host.seekTake ?? take.seek}
+          railHeight={16}
+          markerSize={10}
+          marginTop={6}
+        />
 
         {sequence.length > 1 && (
           <div className={`${C.row} mt-1.5`} data-testid="spectacle-seq-chapters">

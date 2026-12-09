@@ -302,9 +302,18 @@ test('Sprint 23D: atmosphere desktop and phone CPU p50 budgets @serial-perf', as
   await settleAtmosphere(page);
   const laptopPairs = await measurePairs(page, 5, 12, 48), laptop = summarize(laptopPairs);
   laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3)); laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
-  const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  await loadMode(page, true, 390, 844); const phonePairs = await measurePairs(page, 5, 10, 40), phone = summarize(phonePairs);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3)); phone.debugRenderer = phonePairs[0].probe.debugRenderer;
+  await loadMode(page, true, 390, 844);
+  const cdp = await page.context().newCDPSession(page);
+  let phonePairs;
+  try {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    phonePairs = await measurePairs(page, 5, 10, 40);
+  } finally {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
+    await cdp.detach().catch(() => {});
+  }
+  const phone = summarize(phonePairs);
+  phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3)); phone.debugRenderer = phonePairs[0].probe.debugRenderer;
   console.log('[SPRINT23D_BUDGET]', JSON.stringify({ laptop, phone, measurementResolutionMs: 0.1 }));
   expect(laptop.deltaP50).toBeLessThanOrEqual(0.10); expect(phone.deltaP50).toBeLessThanOrEqual(0.20);
 });

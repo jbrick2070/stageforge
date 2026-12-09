@@ -277,6 +277,33 @@ test('F1 Spectacle tab: banner, place a fixture, move it, Undo/Redo, and the sta
   await expect(page.getByTestId('spectacle-seq-5000')).toContainText('Program 1');
   await page.getByTestId('spectacle-start-playhead').click();
   await expect(page.getByTestId('spectacle-sequencer').locator('[data-testid^="spectacle-seq-"]')).toHaveCount(2, POLL);
+
+  // Wave G2: Shared TimelineOverview verifies accessible names (00:05 / 00:00), marker seek, inert empty-rail click,
+  // unclipped keyboard focus ring, and keyboard marker activation.
+  const specOverview = page.getByTestId('spectacle-timeline-overview');
+  await expect(specOverview).toBeVisible(POLL);
+  await expect(specOverview).toHaveAttribute('aria-label', 'Spectacle timeline overview');
+  expect(await specOverview.evaluate((el) => getComputedStyle(el).overflow)).toBe('visible');
+  const specPlayhead = page.getByTestId('spectacle-timeline-overview-playhead');
+  const m5 = specOverview.getByRole('button', { name: /00:05 · Program 1/ });
+  const m0 = specOverview.getByRole('button', { name: /00:00 · Program 1/ });
+  await expect(m5).toBeVisible(POLL);
+  await expect(m0).toBeVisible(POLL);
+  await m5.click();
+  await expect.poll(() => specPlayhead.evaluate((el) => parseFloat(el.style.left)), POLL).toBeCloseTo((5000 / 60000) * 100, 1);
+  // Empty-rail click at midpoint (50%) must stay inert and preserve playhead at 5 s (8.33%).
+  const railBox = await specOverview.boundingBox();
+  expect(railBox).not.toBeNull();
+  await page.mouse.click(railBox.x + railBox.width * 0.5, railBox.y + railBox.height * 0.5);
+  await expect.poll(() => specPlayhead.evaluate((el) => parseFloat(el.style.left)), POLL).toBeCloseTo((5000 / 60000) * 100, 1);
+  // Keyboard navigation onto the 00:00 marker must show a visible unclipped focus ring and seek playhead back to 0%.
+  await m5.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(m0).toBeFocused();
+  expect(await m0.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => specPlayhead.evaluate((el) => parseFloat(el.style.left)), POLL).toBeCloseTo(0, 1);
+
   await page.getByTestId('spectacle-seq-5000').getByRole('button', { name: 'Unbind' }).click();
   await expect(page.getByTestId('spectacle-seq-5000')).toHaveCount(0, POLL);
   await expect(page.getByTestId('spectacle-sequencer').locator('[data-testid^="spectacle-seq-"]')).toHaveCount(1);

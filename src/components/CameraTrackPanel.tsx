@@ -13,6 +13,7 @@ import { listTimelineCameraShots } from '../data/cameraTrack';
 import type { ShowTimeline } from '../data/showFile';
 import type { DirectorViewStatus } from '../engine/cameraDirector';
 import type { ShowCue } from '../types/show';
+import { TimelineOverview } from './TimelineOverview';
 
 export interface CameraTrackPanelProps {
   readonly shots: readonly ShowCameraShot[];
@@ -337,55 +338,21 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
               </div>
             )}
           </div>
-          {timelineMarkers.length > 0 && (() => {
-            const spanMs = Math.max(1000, timeline?.durationMs ?? 0, timelineMarkers[timelineMarkers.length - 1].atMs, takeTimeMs);
-            return (
-              <div
-                aria-label="Camera timeline overview"
-                style={{
-                  position: 'relative',
-                  height: 14,
-                  borderRadius: 4,
-                  background: 'rgba(255,255,255,0.05)',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    bottom: 0,
-                    width: 2,
-                    background: '#99edd8',
-                    left: `${Math.min(100, Math.max(0, (takeTimeMs / spanMs) * 100))}%`,
-                  }}
-                />
-                {timelineMarkers.map((marker) => {
-                  const pct = Math.min(99, Math.max(1, (marker.atMs / spanMs) * 100));
-                  return (
-                    <button
-                      key={`cam-bar-${marker.eventIndex}-${marker.atMs}`}
-                      type="button"
-                      title={`${formatMs(marker.atMs)} → ${shotById.get(marker.shot.id)?.name ?? marker.shot.id}`}
-                      onClick={() => onSeekTake?.(marker.atMs)}
-                      style={{
-                        position: 'absolute',
-                        top: 2,
-                        width: 9,
-                        height: 9,
-                        borderRadius: '9999px',
-                        left: `calc(${pct}% - 4.5px)`,
-                        background: '#22d3ee',
-                        border: '1px solid rgba(0,0,0,0.6)',
-                        cursor: 'pointer',
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            );
-          })()}
+          <TimelineOverview
+            ariaLabel="Camera timeline overview"
+            testId="camera-timeline-overview"
+            durationMs={timeline?.durationMs}
+            playheadMs={takeTimeMs}
+            markers={timelineMarkers.map((marker) => ({
+              key: `cam-bar-${marker.eventIndex}-${marker.atMs}`,
+              atMs: marker.atMs,
+              label: `${formatMs(marker.atMs)} → ${shotById.get(marker.shot.id)?.name ?? marker.shot.id}`,
+              color: '#22d3ee',
+            }))}
+            onSeek={onSeekTake}
+            railHeight={14}
+            markerSize={9}
+          />
           {timelineMarkers.length === 0 ? (
             <div className="text-[10px] text-zinc-500">
               {hasTake

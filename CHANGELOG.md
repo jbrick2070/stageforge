@@ -2,6 +2,23 @@
 
 All notable releases of StageForge 3D are documented here.
 
+## [1.6.1] — Wave G (Gate Reliability & Shared Studio Timeline Overview)
+
+### Changed
+- **Shared Lazy Studio Timeline Overview (`G2`):**
+  - Extracted presentation-only [TimelineOverview.tsx](src/components/TimelineOverview.tsx) (`TIMELINE_OVERVIEW_SENTINEL`) shared exclusively by the already-lazy Camera Track (`src/components/CameraTrackPanel.tsx`) and Spectacle (`src/components/spectacle/SpectacleBuilderPanel.tsx`) console panels, eliminating duplicated visual timeline rail code while preserving each panel's native time formatting (`65.0s` vs `01:05`), inert empty-rail behavior, and existing Studio seek callbacks.
+  - Added explicit accessible marker names (`aria-label`) and unclipped keyboard `:focus-visible` outlines (`overflow: visible`) using pure inline styles (`+0 B` startup JS and `+0 B` startup CSS across both `/` and `/stageforge/` builds; guarded against startup leakage in `scripts/check-bundle.mjs`).
+- **Gate Reliability & Deterministic Test Hygiene (`G1`):**
+  - Partitioned `npm test` via `scripts/run-gate.mjs unit` to run the two strict sub-second CPU-budget suites (`tests/f4-drones.test.mjs` and `tests/f6-lagoon.test.mjs`) serially (`--test-concurrency=1`) before the parallel unit cohort without weakening any correctness or timing threshold across local gates or CI.
+  - Split `gate:fast` in `scripts/run-gate.mjs` into parallel `@safety` (`--grep-invert @serial-perf --workers=4`) and isolated `safety-serial` (`@safety` ∩ `@serial-perf`, `--workers=1`) so `d7-lux-overlay.spec.mjs` never runs contended.
+  - Replaced refresh-rate-dependent 6-frame waits in `tests/e2e/e1-cinematic-depth.spec.mjs` with bounded graphics-preset readiness polling plus deterministic `stepAndReadLuminance(250)` steps, and wrapped CDP 4× CPU throttling in `tests/e2e/sprint23-atmosphere.spec.mjs` inside `try / finally` after page load with all original numerical thresholds preserved.
+
+### Guardrails
+- Zero changes to all 4 frozen files (`src/data/presets.ts`, `src/data/demoLooks.ts`, `src/engine/StageEngine.ts`, `src/schemas/show-v24.schema.json`), `src/App.tsx`, `src/components/BottomConsole.tsx`, `src/index.css`, `src/data/showFile.ts`, `src/spectacle/`, `src/capture/`, `src/xr/`, or `desktop/` runtime/IPC code; Wave F (`v1.6.0`) real-hardware XR, 3-GPU, and 360 s export receipts remain authoritative for the untouched renderer/governor/export pipeline.
+- Startup closures unchanged (`+0 B` vs `v1.6.0`): `/` `index.html` non-schema **`+1,082 B`** / `xr-show.html` **`1,852,172 B`** (`-3,207 B`); `/stageforge/` `index.html` non-schema **`+1,203 B`** / `xr-show.html` **`1,852,304 B`** (`-3,075 B`).
+
+---
+
 ## [1.6.0] — Desktop 1.2 / Wave F (Full-Show Spectacular: Flames, Fountains, Fireworks, Drones, Audio LTC & Lagoon Nocturne)
 
 > **VIRTUAL PREVIEW — NOT A FIRING / FLIGHT SYSTEM.** All Wave F spectacle systems are strictly preview-only with structural zero-TX import-graph enforcement (`FL1`), receive-only DMX preview (off by default), and permanent preview disclaimers.

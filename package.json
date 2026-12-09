@@ -1,10 +1,10 @@
 {
   "name": "stageforge-3d",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs tests/packaging/detailed-humans.test.mjs",
+    "test": "node scripts/run-gate.mjs unit",
     "test:browser": "playwright test",
     "test:desktop": "playwright test -c playwright.desktop.config.mjs",
     "gate:fast": "node scripts/run-gate.mjs fast",

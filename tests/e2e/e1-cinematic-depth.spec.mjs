@@ -247,10 +247,18 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
       });
       p.setQualityPreset('balanced', false);
     });
-    await waitFrames(page, 6);
+    await expect.poll(
+      () => page.evaluate(() => {
+        const gp = window.stageforgeProbe.graphicsProbe();
+        return { active: gp.cinematic?.active ?? null, hasRenderPass: gp.activePasses?.includes('RenderPass') ?? false };
+      }),
+      { timeout: 15_000 },
+    ).toEqual({ active: false, hasRenderPass: true });
+    await waitFrames(page, 2);
     const backToBalanced = await page.evaluate(() => {
       const p = window.stageforgeProbe;
-      const res = p.stepAndReadLuminance(50);
+      p.stepAndReadLuminance(250);
+      const res = p.stepAndReadLuminance(250);
       return { wholeY: res.grid.whole.y, gp: p.graphicsProbe() };
     });
     expect(backToBalanced.gp.cinematic.active).toBe(false);
@@ -261,10 +269,18 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
     await page.evaluate(() => {
       window.stageforgeProbe.setQualityPreset('cinematic', false);
     });
-    await waitFrames(page, 6);
+    await expect.poll(
+      () => page.evaluate(() => {
+        const gp = window.stageforgeProbe.graphicsProbe();
+        return { active: gp.cinematic?.active ?? null, fxRTActive: gp.cinematic?.fxRTActive ?? null };
+      }),
+      { timeout: 15_000 },
+    ).toEqual({ active: true, fxRTActive: true });
+    await waitFrames(page, 2);
     const reenabled = await page.evaluate(() => {
       const p = window.stageforgeProbe;
-      const res = p.stepAndReadLuminance(50);
+      p.stepAndReadLuminance(250);
+      const res = p.stepAndReadLuminance(250);
       return { wholeY: res.grid.whole.y, gp: p.graphicsProbe() };
     });
     expect(reenabled.gp.cinematic.active).toBe(true);

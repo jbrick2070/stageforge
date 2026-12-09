@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -192,6 +192,58 @@ test('E3 Show v23 Camera Track + Director View: promote D4 shot, bind cues, Dire
     await page.getByTestId('console-tab-cameras').click();
     await expect(page.getByTestId('camera-track-shot-item')).toHaveCount(2);
     await expect(page.getByTestId('camera-track-cue-bindings').locator('li')).toHaveCount(2);
+
+    // Wave G2: Load a timed variant with two camera timeline markers (0.0s & 4.0s) to verify shared TimelineOverview
+    // preserves Camera Track's `s` format, click/keyboard seek, playhead position, unclipped rail overflow, and inert empty rail.
+    const timedShowPath = path.join(tmpDir, 'camera-track-v23-timed.stageforge.show.json');
+    const timedJson = {
+      ...savedJson,
+      timeline: {
+        durationMs: 4000,
+        events: [
+          {
+            atMs: 0,
+            look: savedJson.look,
+            cueId: savedJson.cues[0].id,
+            camera: 'foh',
+            volume: 0.72,
+            bump: { blinder: false, strobe: false, co2: false, smoke: false, laser: false, motorDrop: false },
+            music: { kind: 'none', name: '', playing: false },
+            screen: { target: 'main-led', kind: 'none', name: '', playing: false, offsetSeconds: 0 },
+            shot: { id: fohShotId, moveMs: 0, ease: 'cut' },
+          },
+          { atMs: 4000, shot: { id: heroShotId, moveMs: 300, ease: 'smooth' } },
+        ],
+      },
+    };
+    await writeFile(timedShowPath, JSON.stringify(timedJson, null, 2), 'utf8');
+    await page.getByRole('button', { name: 'Show files', exact: true }).click();
+    const timedDialog = page.getByRole('dialog', { name: 'Show files' });
+    await timedDialog.locator('input[type="file"]').first().setInputFiles(timedShowPath);
+    await expect(timedDialog).toBeHidden(POLL);
+    await page.getByTestId('console-tab-cameras').click();
+    const camOverview = page.getByTestId('camera-timeline-overview');
+    await expect(camOverview).toBeVisible(POLL);
+    await expect(camOverview).toHaveAttribute('aria-label', 'Camera timeline overview');
+    expect(await camOverview.evaluate((el) => getComputedStyle(el).overflow)).toBe('visible');
+    const camPlayhead = page.getByTestId('camera-timeline-overview-playhead');
+    const camMarker4 = camOverview.getByRole('button', { name: '4.0s → Hero Close' });
+    const camMarker0 = camOverview.getByRole('button', { name: '0.0s → FOH Wide' });
+    await expect(camMarker4).toBeVisible(POLL);
+    await expect(camMarker0).toBeVisible(POLL);
+    await camMarker4.click();
+    await expect.poll(() => camPlayhead.evaluate((el) => parseFloat(el.style.left)), POLL).toBeCloseTo(100, 1);
+    const camRailBox = await camOverview.boundingBox();
+    expect(camRailBox).not.toBeNull();
+    await page.mouse.click(camRailBox.x + camRailBox.width * 0.5, camRailBox.y + camRailBox.height * 0.5);
+    await expect.poll(() => camPlayhead.evaluate((el) => parseFloat(el.style.left)), POLL).toBeCloseTo(100, 1);
+    // Keyboard navigation onto the 0.0s marker must show a visible unclipped focus ring and activate via Enter.
+    await camMarker4.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(camMarker0).toBeFocused();
+    expect(await camMarker0.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => camPlayhead.evaluate((el) => parseFloat(el.style.left)), POLL).toBeCloseTo(0, 1);
 
     let state = await page.evaluate(() => window.stageforgeProbe.cameraTrackState());
     expect(state.version).toBe(23);

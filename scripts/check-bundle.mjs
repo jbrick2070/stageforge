@@ -82,6 +82,7 @@ const F_FORBIDDEN_MARKERS = [
   { label: 'Wave F5 Audio LTC sentinel', pattern: /stageforge\.ltc\.v1/ },
   { label: 'Wave F6 Lagoon venue sentinel', pattern: /stageforge\.spectacle\.venue\.v1/ },
   { label: 'Wave F6 Lagoon flagship show sentinel', pattern: /stageforge\.spectacle\.show\.v1/ },
+  { label: 'Wave G TimelineOverview sentinel', pattern: /stageforge\.ui\.timelineOverview\.v1/ },
 ];
 
 const FORBIDDEN_MARKERS = [
@@ -96,7 +97,7 @@ const FORBIDDEN_MARKERS = [
 const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
 const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|offlineAudio|offlineClock|offlineSession|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
 // `consolePanels` is the shared lazy chunk for the Camera Track + Spectacle builder console tabs.
-const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcDecoder|ltcWorklet|ltcWorkletProcessor|ltcHostClock|ltcTrackMap|LtcEditor|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor|fireworkSystem|fireworkShader|shellCompiler|effectLibrary|finale3dImport|boomBank|boomMix|FireworksEditor|droneSwarm|sfTrajectory|formationPlanner|clearanceQa|clearanceWorker|clearanceRunner|formationWorker|formationRunner|skybrushSpec|skybrushImport|boundedZip|droneCsvImport|droneImportCommon|droneImportWorker|droneImportRunner|DroneEditor|lagoonVenue|lagoonShow)/i;
+const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|TimelineOverview|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcDecoder|ltcWorklet|ltcWorkletProcessor|ltcHostClock|ltcTrackMap|LtcEditor|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor|fireworkSystem|fireworkShader|shellCompiler|effectLibrary|finale3dImport|boomBank|boomMix|FireworksEditor|droneSwarm|sfTrajectory|formationPlanner|clearanceQa|clearanceWorker|clearanceRunner|formationWorker|formationRunner|skybrushSpec|skybrushImport|boundedZip|droneCsvImport|droneImportCommon|droneImportWorker|droneImportRunner|DroneEditor|lagoonVenue|lagoonShow)/i;
 const INDEX_SCHEMA_CHUNK_RE = /(?:^|\/)showFile-[^/]+\.js$/;
 
 // Worker / worklet URLs are not static imports, so scan for them explicitly
