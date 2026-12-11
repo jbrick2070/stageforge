@@ -71,6 +71,7 @@ export interface PitchViewerProps {
   onOpenShow: (file: File) => Promise<void>;
   onRelinkMedia: (files: File[]) => string;
   onError: (msg: string) => void;
+  layerMenu?: React.ReactNode;
   onExitViewer: () => void;
   displaySettings?: DisplaySettingsPopoverProps;
 }
@@ -109,6 +110,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
   onOpenShow,
   onRelinkMedia,
   onError,
+  layerMenu,
   onExitViewer,
   displaySettings,
 }) => {
@@ -178,7 +180,7 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
         ref={openInputRef}
         type="file"
         hidden
-        accept=".json,.zip,application/json,application/zip"
+        accept=".sfshow,.json,.zip,application/json,application/zip"
         aria-label="Open show in viewer"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -245,8 +247,15 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
           <button type="button" className="transport-btn play-btn" onClick={onTogglePlayback}>
             {isPlaying ? <Pause /> : <Play />} {isPlaying ? 'Pause' : 'Play'}
           </button>
-          <button type="button" className="transport-btn" onClick={onToggleCinemaMode} title="Show viewer controls (H)">
-            <Eye /> Show controls
+          <button
+            type="button"
+            className="transport-btn hud-eye-btn"
+            data-hud-toggle="true"
+            data-hud-state="hidden"
+            onClick={onToggleCinemaMode}
+            title="Show viewer controls (H)"
+          >
+            <Eye aria-hidden="true" /> Show controls
           </button>
           <button type="button" className="transport-btn" onClick={onExitViewer}>
             <LogOut /> Exit viewer
@@ -295,15 +304,18 @@ export const PitchViewer: React.FC<PitchViewerProps> = ({
             </select>
             <ChevronDown />
           </label>
+          {layerMenu}
           {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
           <button
             type="button"
-            className="transport-btn"
+            className="transport-btn hud-eye-btn"
+            data-hud-toggle="true"
+            data-hud-state="visible"
             aria-label="Cinema mode"
-            title="Cinema mode (H)"
+            title="Hide HUD / Cinema mode (H)"
             onClick={onToggleCinemaMode}
           >
-            <EyeOff />
+            <EyeOff aria-hidden="true" />
           </button>
           <button
             type="button"

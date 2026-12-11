@@ -15,7 +15,7 @@ import {
 export const MSC_MAX_SYSEX_BYTES = 128;
 
 export interface TimecodeEvent {
-  source: 'mtc' | 'artnetTC';
+  source: 'mtc' | 'artnetTC' | 'ltc';
   kind: 'timecode';
   ms: number;
   fps: SmpteFrameRate;
@@ -25,6 +25,8 @@ export interface TimecodeEvent {
   frames: number;
   locate?: boolean;
   reverse?: boolean;
+  /** Optional monotonic host timestamp (`performance.now()` ms) mapped from audio sample clock (F5 LTC). */
+  hostMs?: number;
   at: number;
 }
 

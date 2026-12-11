@@ -4,6 +4,7 @@ import { RIG_TEMPLATES } from './presets';
 export const MAX_PLATFORMS = 24;
 export const MAX_PATH_POINTS = 64;
 export const MIN_TRUSS_SPAN = 0.25;
+export const MAX_RIG_COORDINATE = 10_000;
 
 export function createBlankDesign(room: RigConfig = RIG_TEMPLATES.blank_stage): RigConfig {
   const rig = structuredClone(RIG_TEMPLATES.blank_stage);

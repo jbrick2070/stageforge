@@ -2,7 +2,21 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
-import { DANCE, CrowdDanceTransport, crowdDancer, demoDanceEnergy, evaluateCrowdDance } from '../src/data/crowdDance.ts';
+import {
+  CROWD_BANDS,
+  CROWD_DANCE_MODES,
+  CROWD_RHYTHMS,
+  CROWD_WAVE_RATE_FREQ,
+  DANCE,
+  CrowdDanceTransport,
+  crowdDancer,
+  demoDanceEnergy,
+  evaluateCrowdDance,
+  nextCrowdDanceMode,
+  packCrowdDancerCode,
+  resolveAutoCrowdPattern,
+} from '../src/data/crowdDance.ts';
+import { parseRenderSettings } from '../src/engine/renderSettings.ts';
 import { getDemoPosition } from '../src/data/demoShow.ts';
 import * as THREE from 'three';
 
@@ -62,6 +76,9 @@ test('demo energies blend across section boundaries and jump on the first drop d
 
 test('transport preserves pose at a seek and fades across pause, resume and a new source', () => {
   const transport = new CrowdDanceTransport();
+  transport.frame.pattern.mode = 'sync';
+  transport.frame.pattern.activePattern = 'sync';
+  transport.frame.pattern.organicWeight = 0;
   const pose = () => evaluateCrowdDance(people[2], transport.frame);
   transport.frame.strength = 1;
   const playingDrop = { beat: 0, bpm: 120, sectionEnergy: 0.94, revision: 1 };
@@ -211,13 +228,233 @@ test('dance updates normals and morphed positions and composes with crowd lighti
   }
   dance.update(frame);
   assert.equal(shader.uniforms.uCrowdDance.value.z, frame.energy);
-  assert.ok(shader.vertexShader.includes('crowdDancer.z > 0.0 && energy'));
+  assert.ok(shader.vertexShader.includes('crowdDancer.z > 0.0 && max(energy, effectiveJumpEnergy)'));
   assert.ok(shader.vertexShader.includes('max(0.0, transformed.y - dancePivot)'));
   dance.update({ ...frame, strength: 0 });
   assert.equal(shader.uniforms.uCrowdBlend.value.x, 0);
   assert.ok(shader.uniforms.uCrowdLightDir0);
+  assert.ok(shader.uniforms.uCrowdPattern);
+  assert.ok(shader.uniforms.uCrowdBands);
   lighting.dispose();
   mesh.dispose();
   mesh.geometry.dispose();
   material.dispose();
+});
+
+test('unique per-dancer rhythms (on-beat, double-beat, half-time), H/M/L band affinity, and bit packing', () => {
+  const crowd = Array.from({ length: 120 }, (_, i) => crowdDancer(`vr-fan-${i}`, 8 + (i % 10), 5, false, (i % 12) - 6));
+  // All 3 bands (L/M/H), all 3 rhythms (beat/double/half), and both sway signs appear across a realistic crowd.
+  assert.equal(new Set(crowd.map(p => p.band)).size, CROWD_BANDS.length);
+  assert.equal(new Set(crowd.map(p => p.rhythm)).size, CROWD_RHYTHMS.length);
+  assert.equal(new Set(crowd.map(p => p.swaySign)).size, 2);
+
+  // Exact bit-packing round-trip across all 72 (style x band x rhythm x swaySign) combinations.
+  for (let style = 0; style < 4; style++) {
+    for (const band of [0, 1, 2]) {
+      for (const rhythm of [0, 1, 2]) {
+        for (const swaySign of [1, -1]) {
+          const code = packCrowdDancerCode({ style, band, rhythm, swaySign });
+          assert.ok(code >= 0 && code <= 71 && Number.isInteger(code));
+          const decSway = code >= 36 ? -1 : 1;
+          const rem0 = code % 36;
+          const decRhythm = Math.floor(rem0 / 12);
+          const rem1 = rem0 % 12;
+          const decBand = Math.floor(rem1 / 4);
+          const decStyle = rem1 % 4;
+          assert.deepEqual([decStyle, decBand, decRhythm, decSway], [style, band, rhythm, swaySign]);
+        }
+      }
+    }
+  }
+
+  // Organic mode: double-beat dancers peak on half-beats (0.5), on-beat dancers settle near 0, half-time skips beat 1.
+  const organicFrame = (barBeat, bands = { low: 0.6, mid: 0.6, high: 0.6 }) => ({
+    barBeat,
+    beatsPerMs: 0,
+    energy: 0.56,
+    idleCycle: 0,
+    strength: 1,
+    musicMix: 1,
+    pattern: {
+      mode: 'organic',
+      activePattern: 'organic',
+      waveRate: 'medium',
+      organicWeight: 1,
+      waveLrWeight: 0,
+      rippleWeight: 0,
+      spatialFreq: CROWD_WAVE_RATE_FREQ.medium,
+      ...bands,
+      stageFrontZ: 5,
+    },
+  });
+  const basePerson = { style: 0, offsetMs: 0, drive: 1, variation: 0.2, band: 0, swaySign: 1, x: 0, z: 10 };
+  const onBeat = { ...basePerson, rhythm: 0 };
+  const doubleBeat = { ...basePerson, rhythm: 1 };
+  const halfTime = { ...basePerson, rhythm: 2 };
+
+  assert.ok(evaluateCrowdDance(doubleBeat, organicFrame(0.5)).hop > 0.07, 'double-beat dancer must peak on 0.5 half-beat');
+  assert.equal(evaluateCrowdDance(onBeat, organicFrame(0.5)).hop, 0, 'on-beat dancer must rest on 0.5 half-beat');
+  assert.equal(evaluateCrowdDance(halfTime, organicFrame(1.0)).hop, 0, 'half-time dancer must rest on odd beat 1');
+  assert.ok(evaluateCrowdDance(halfTime, organicFrame(2.0)).hop > 0.08, 'half-time dancer must peak on beat 2');
+
+  // H/M/L band separation: Low follows bass, Mid follows mid sway, High follows hi-hat/air nod.
+  const lowPerson = { ...basePerson, band: 0, rhythm: 0 };
+  const midPerson = { ...basePerson, band: 1, rhythm: 0, style: 1 };
+  const highPerson = { ...basePerson, band: 2, rhythm: 0, style: 3 };
+  const bassHeavy = organicFrame(0, { low: 0.95, mid: 0.2, high: 0.15 });
+  const highHeavy = organicFrame(0, { low: 0.15, mid: 0.2, high: 0.95 });
+  const midHeavy = organicFrame(0.25, { low: 0.15, mid: 0.95, high: 0.15 });
+  assert.ok(evaluateCrowdDance(lowPerson, bassHeavy).hop > evaluateCrowdDance(highPerson, bassHeavy).hop * 1.4);
+  assert.ok(evaluateCrowdDance(highPerson, highHeavy).nod > evaluateCrowdDance(lowPerson, highHeavy).nod * 2.0);
+  assert.ok(Math.abs(evaluateCrowdDance(midPerson, midHeavy).sway) > Math.abs(evaluateCrowdDance(lowPerson, midHeavy).sway) * 2.0);
+});
+
+test('left-to-right offset wave and circular radial ripple produce ordered spatial phase delays with preset rates', () => {
+  const mkDancer = (x, z) => ({ style: 0, offsetMs: 0, drive: 1, variation: 0.1, band: 0, rhythm: 0, swaySign: 1, x, z });
+  const waveFrame = (barBeat, mode, waveRate = 'medium') => ({
+    barBeat,
+    beatsPerMs: 0,
+    energy: 0.56,
+    idleCycle: 0,
+    strength: 1,
+    musicMix: 1,
+    pattern: {
+      mode,
+      activePattern: mode,
+      waveRate,
+      organicWeight: 0,
+      waveLrWeight: mode === 'wave-lr' ? 1 : 0,
+      rippleWeight: mode === 'ripple' ? 1 : 0,
+      spatialFreq: CROWD_WAVE_RATE_FREQ[waveRate],
+      low: 0.6,
+      mid: 0.6,
+      high: 0.6,
+      stageFrontZ: 5,
+    },
+  });
+
+  // Left-to-right wave: dancer at x = 0 peaks at beat 0; dancer at x = +4 peaks later at beat = 4 * freq!
+  const freqMed = CROWD_WAVE_RATE_FREQ.medium;
+  const left = mkDancer(-4, 12);
+  const center = mkDancer(0, 12);
+  const right = mkDancer(4, 12);
+  // At beat = 4 * freqMed (0.44), right peaks while center is near trough!
+  const rightAtDelay = evaluateCrowdDance(right, waveFrame(4 * freqMed, 'wave-lr', 'medium')).hop;
+  const centerAtDelay = evaluateCrowdDance(center, waveFrame(4 * freqMed, 'wave-lr', 'medium')).hop;
+  assert.ok(rightAtDelay > 0.10 && centerAtDelay < 0.01, 'L->R wave peaks sequentially from left to right');
+  // Left peaked earlier at beat = -4 * freqMed -> beat = 4 - 4*freqMed.
+  const leftAtLeftPeak = evaluateCrowdDance(left, waveFrame(4 - 4 * freqMed, 'wave-lr', 'medium')).hop;
+  assert.ok(leftAtLeftPeak > 0.10);
+
+  // Circular ripple: two points at equal radius from (0, 5) have identical phase; outer ring peaks later.
+  const ringA = mkDancer(4, 8);   // hypot(4, 3) = 5 m
+  const ringB = mkDancer(-3, 9);  // hypot(-3, 4) = 5 m
+  const outer = mkDancer(0, 15);  // hypot(0, 10) = 10 m
+  const innerPeakBeat = 5 * freqMed;
+  assert.ok(
+    Math.abs(evaluateCrowdDance(ringA, waveFrame(innerPeakBeat, 'ripple')).hop -
+      evaluateCrowdDance(ringB, waveFrame(innerPeakBeat, 'ripple')).hop) < 1e-12,
+    'circular ripple must give equal-radius dancers identical phase',
+  );
+  assert.ok(
+    evaluateCrowdDance(ringA, waveFrame(innerPeakBeat, 'ripple')).hop > 0.10
+    && evaluateCrowdDance(outer, waveFrame(innerPeakBeat, 'ripple')).hop < 0.01,
+    'circular ripple radiates outward from inner rings to outer rings',
+  );
+
+  // Auto section choreography & mode cycle + RenderSettings validation.
+  assert.equal(resolveAutoCrowdPattern('build'), 'wave-lr');
+  assert.equal(resolveAutoCrowdPattern('breakdown'), 'ripple');
+  assert.equal(resolveAutoCrowdPattern('drop'), 'organic');
+  assert.equal(resolveAutoCrowdPattern(undefined, 0), 'organic');
+  assert.equal(resolveAutoCrowdPattern(undefined, 32), 'wave-lr');
+  assert.equal(resolveAutoCrowdPattern(undefined, 64), 'ripple');
+  assert.equal(nextCrowdDanceMode('auto'), 'organic');
+  assert.equal(nextCrowdDanceMode('sync'), CROWD_DANCE_MODES[0]);
+  assert.equal(parseRenderSettings({ crowdDanceMode: 'ripple', crowdWaveRate: 'fast' }).crowdDanceMode, 'ripple');
+  assert.equal(parseRenderSettings({ crowdDanceMode: 'ripple', crowdWaveRate: 'fast' }).crowdWaveRate, 'fast');
+  assert.equal(parseRenderSettings({ crowdDanceMode: 'invalid', crowdWaveRate: 'warp' }).crowdDanceMode, 'auto');
+  assert.equal(parseRenderSettings({ crowdDanceMode: 'invalid', crowdWaveRate: 'warp' }).crowdWaveRate, 'medium');
+});
+
+test('DL0b: organic mode staggers jump timing across FFT bands (low/mid/high) and human pockets instead of jumping in unison', () => {
+  const dropOrganic = (barBeat, bands = { low: 0.85, mid: 0.85, high: 0.85 }) => ({
+    barBeat,
+    beatsPerMs: 122 / 60000,
+    energy: 0.88,
+    idleCycle: 0,
+    strength: 1,
+    musicMix: 1,
+    pattern: {
+      mode: 'organic',
+      activePattern: 'organic',
+      waveRate: 'medium',
+      organicWeight: 1,
+      waveLrWeight: 0,
+      rippleWeight: 0,
+      spatialFreq: CROWD_WAVE_RATE_FREQ.medium,
+      ...bands,
+      stageFrontZ: 5,
+    },
+  });
+
+  const sampleApex = (dancer, bands) => {
+    let bestBeat = 0;
+    let bestHop = -1;
+    for (let step = 0; step < 64; step++) {
+      const b = step / 16;
+      const h = evaluateCrowdDance(dancer, dropOrganic(b, bands)).hop;
+      if (h > bestHop) { bestHop = h; bestBeat = b; }
+    }
+    return { bestBeat, bestHop };
+  };
+
+  const lowDancer = { style: 2, offsetMs: -15, drive: 1, variation: 0.2, band: 0, rhythm: 0, swaySign: 1, x: -3, z: 10 };
+  const midDancer = { style: 2, offsetMs: 10, drive: 1, variation: 0.2, band: 1, rhythm: 0, swaySign: -1, x: 2, z: 11 };
+  const highDancer = { style: 2, offsetMs: 20, drive: 1, variation: 0.2, band: 2, rhythm: 1, swaySign: 1, x: 4, z: 12 };
+
+  const lowApex = sampleApex(lowDancer);
+  const midApex = sampleApex(midDancer);
+  const highApex = sampleApex(highDancer);
+  assert.ok(lowApex.bestHop > 0.15 && midApex.bestHop > 0.15 && highApex.bestHop > 0.15);
+  // Low, Mid, and High bands must NOT all peak on the same beat!
+  assert.ok(Math.abs(lowApex.bestBeat - midApex.bestBeat) > 0.4, `low (${lowApex.bestBeat}) and mid (${midApex.bestBeat}) must jump at distinct times`);
+  assert.ok(Math.abs(midApex.bestBeat - highApex.bestBeat) > 0.25, `mid (${midApex.bestBeat}) and high (${highApex.bestBeat}) must jump at distinct times`);
+
+  // FFT-band jump triggering: when bass surges during a mid-energy groove, low-band dancers jump higher than high-band dancers.
+  const grooveBassSurge = { low: 0.95, mid: 0.15, high: 0.15 };
+  const grooveHighSurge = { low: 0.15, mid: 0.15, high: 0.95 };
+  const lowUnderBass = sampleApex(lowDancer, grooveBassSurge).bestHop;
+  const highUnderBass = sampleApex(highDancer, grooveBassSurge).bestHop;
+  const highUnderHigh = sampleApex(highDancer, grooveHighSurge).bestHop;
+  assert.ok(lowUnderBass > highUnderBass * 1.4, 'bass FFT surge must pop low-band jumpers significantly higher');
+  assert.ok(highUnderHigh > highUnderBass * 1.4, 'high FFT surge must lift high-band jumpers');
+
+  // QA M4 parity: low overall energy (0.16 == bounceStart) with a band spike (1.0) must jump on BOTH CPU and GPU!
+  const lowEnergySpike = {
+    ...dropOrganic(0, { low: 1.0, mid: 0.1, high: 0.1 }),
+    energy: DANCE.bounceStart,
+  };
+  const spikeDancer = { style: 2, offsetMs: 0, drive: 1, variation: 0, band: 0, rhythm: 0, swaySign: 1, x: 0, z: 0 };
+  let maxLowEnergyHop = 0;
+  for (let step = 0; step < 64; step++) {
+    const h = evaluateCrowdDance(spikeDancer, { ...lowEnergySpike, barBeat: step / 16 }).hop;
+    if (h > maxLowEnergyHop) maxLowEnergyHop = h;
+  }
+  assert.ok(maxLowEnergyHop > 0.05, `CPU must jump on low energy (${DANCE.bounceStart}) + band spike 1.0, got ${maxLowEnergyHop}`);
+  // Verify GPU shader uses max(energy, effectiveJumpEnergy) > bounceStart so CPU and GPU agree at low overall energy.
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true });
+  const uniforms = new CrowdDanceUniforms();
+  uniforms.bind(mat);
+  const compiled = {
+    uniforms: {},
+    vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+  };
+  mat.onBeforeCompile(compiled, {});
+  assert.ok(
+    compiled.vertexShader.includes('max(energy, effectiveJumpEnergy) >'),
+    'GPU crowdDanceShader must gate on max(energy, effectiveJumpEnergy) > bounceStart to match CPU',
+  );
+  mat.dispose();
 });

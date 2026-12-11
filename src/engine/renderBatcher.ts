@@ -1,5 +1,7 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { applyAtomicShaderPatch, hasAnyShaderHooks, registerShaderHook } from './shaderHookRegistry';
 
 /**
  * Draws repeated opaque parts (moving-head yokes and housings, truss clamps, chain hoists, subwoofers,
@@ -86,6 +88,9 @@ interface Batch {
   sources: THREE.Mesh[];
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
+  /** Optional sibling mesh hidden alongside each source when instancing a compound geometry (e.g. base + mount). */
+  compoundPeers: (THREE.Mesh | null)[] | null;
+  compoundPeerGeometries: (THREE.BufferGeometry | null)[] | null;
   released: boolean[];
   /** Lamp batches own a white copy of the material, take colour per instance, and check settings per frame. */
   lampSettings: LampSettings | null;
@@ -95,11 +100,165 @@ interface Batch {
   localSphere: THREE.Sphere;
 }
 
+interface VenueMergeBatch {
+  mesh: THREE.Mesh;
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  /** True when `material` is a batcher-owned cross-material surface proxy that must be disposed on clear(). */
+  ownedMaterial: boolean;
+  sources: THREE.Mesh[];
+  sourceMaterials: THREE.Material[];
+  /** Baked linear (r, g, b, roughness, metalness) per source for consolidated surface drift detection. */
+  sourceSurfaceSnapshots: Float32Array | null;
+  /** Snapshot of each source's world matrix at merge time; any live transform releases the batch. */
+  matrices: Float32Array[];
+  ownerGroup: THREE.Object3D;
+  released: boolean;
+}
+
+const VENUE_SURFACE_HOOK_ID = 'venue-surface-v1';
+const VENUE_SURFACE_CACHE_KEY = '|stageforge-venue-surface-v1';
+
+function isIdentityMatrix(m: THREE.Matrix4): boolean {
+  const e = m.elements;
+  return (
+    e[0] === 1 && e[1] === 0 && e[2] === 0 && e[3] === 0 &&
+    e[4] === 0 && e[5] === 1 && e[6] === 0 && e[7] === 0 &&
+    e[8] === 0 && e[9] === 0 && e[10] === 1 && e[11] === 0 &&
+    e[12] === 0 && e[13] === 0 && e[14] === 0 && e[15] === 1
+  );
+}
+
+interface CompoundBatchSpec {
+  peer: THREE.Mesh;
+  geometry: THREE.BufferGeometry;
+}
+
+/**
+ * Out-of-band registry mapping a primary mesh (e.g. fixture base housing) to its sibling mount mesh
+ * and shared compound geometry. Stored in a WeakMap instead of `mesh.userData` so `Object3D.clone()`
+ * and `GLTFExporter.serializeUserData()` never encounter circular references.
+ */
+const compoundBatches = new WeakMap<THREE.Mesh, CompoundBatchSpec>();
+
+export function registerCompoundBatch(
+  owner: THREE.Mesh,
+  peer: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+): void {
+  compoundBatches.set(owner, { peer, geometry });
+}
+
+function getValidCompoundSpec(mesh: THREE.Mesh): CompoundBatchSpec | null {
+  const raw = compoundBatches.get(mesh);
+  if (!raw || !raw.peer || !raw.geometry) return null;
+  const peer = raw.peer;
+  if (!isBatchable(peer)) return null;
+  if (peer.parent !== mesh.parent || peer.material !== mesh.material) return null;
+  if (peer.layers.mask !== DEFAULT_LAYER_MASK || !peer.visible) return null;
+  if (!isIdentityMatrix(mesh.matrix) || !isIdentityMatrix(peer.matrix)) return null;
+  if (!raw.geometry.getAttribute('position')) return null;
+  return raw;
+}
+
+function isSafeVenueSurfaceMaterial(material: THREE.Material): material is THREE.MeshStandardMaterial {
+  if (material.type !== 'MeshStandardMaterial') return false;
+  const m = material as THREE.MeshStandardMaterial;
+  if (m.userData?.sharedRigMaterial) return false;
+  if (
+    m.map || m.normalMap || m.roughnessMap || m.metalnessMap || m.aoMap ||
+    m.emissiveMap || m.alphaMap || m.bumpMap || m.displacementMap || m.lightMap || m.envMap
+  ) {
+    return false;
+  }
+  if (
+    m.transparent || m.opacity !== 1 || m.alphaTest !== 0 || m.vertexColors ||
+    m.side !== THREE.FrontSide || m.wireframe || m.flatShading || !m.visible ||
+    !m.depthWrite || !m.depthTest || m.depthFunc !== THREE.LessEqualDepth ||
+    !m.colorWrite || m.blending !== THREE.NormalBlending ||
+    m.polygonOffset || m.stencilWrite || m.alphaToCoverage || m.alphaHash ||
+    (m.clippingPlanes !== null && m.clippingPlanes.length > 0)
+  ) {
+    return false;
+  }
+  if (m.emissiveIntensity !== 0 && (m.emissive.r !== 0 || m.emissive.g !== 0 || m.emissive.b !== 0)) {
+    return false;
+  }
+  if (
+    hasAnyShaderHooks(m) ||
+    m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
+    m.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function createVenueSurfaceMaterial(template: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    name: 'VenueConsolidatedSurface',
+    color: 0xffffff,
+    roughness: 1.0,
+    metalness: 1.0,
+    vertexColors: true,
+    side: THREE.FrontSide,
+    fog: template.fog,
+    envMapIntensity: template.envMapIntensity,
+    toneMapped: template.toneMapped,
+    dithering: template.dithering,
+  });
+  registerShaderHook(mat, {
+    id: VENUE_SURFACE_HOOK_ID,
+    cacheKey: VENUE_SURFACE_CACHE_KEY,
+    order: 10,
+    patch(shader) {
+      applyAtomicShaderPatch(shader, VENUE_SURFACE_HOOK_ID, {
+        vertex: [
+          {
+            label: 'vdecl',
+            anchor: '#include <common>',
+            replacement: '#include <common>\nattribute vec2 aVenueSurface;\nvarying vec2 vVenueSurface;',
+          },
+          {
+            label: 'vassign',
+            anchor: '#include <begin_vertex>',
+            replacement: '#include <begin_vertex>\nvVenueSurface = aVenueSurface;',
+          },
+        ],
+        fragment: [
+          {
+            label: 'fdecl',
+            anchor: '#include <common>',
+            replacement: '#include <common>\nvarying vec2 vVenueSurface;',
+          },
+          {
+            label: 'frough',
+            anchor: '#include <roughnessmap_fragment>',
+            replacement: '#include <roughnessmap_fragment>\nroughnessFactor *= vVenueSurface.x;',
+          },
+          {
+            label: 'fmetal',
+            anchor: '#include <metalnessmap_fragment>',
+            replacement: '#include <metalnessmap_fragment>\nmetalnessFactor *= vVenueSurface.y;',
+          },
+        ],
+      });
+    },
+  });
+  return mat;
+}
+
 export interface BatcherStats {
   batches: number;
   instances: number;
   released: number;
   proxied: number;
+}
+
+export interface VenueMergeStats {
+  batches: number;
+  sources: number;
+  drawsSaved: number;
 }
 
 const isLamp = (material: THREE.Material): material is THREE.MeshBasicMaterial => material.type === 'MeshBasicMaterial';
@@ -228,6 +387,7 @@ export class RenderBatcher {
   /** Batches live here, outside the rig, so exports and framing never see them. */
   readonly group = new THREE.Group();
   private batches: Batch[] = [];
+  private venueMerges: VenueMergeBatch[] = [];
   private proxies: ShaderProxy[] = [];
   private root: THREE.Object3D | null = null;
   private enabled = true;
@@ -314,15 +474,26 @@ export class RenderBatcher {
     root.updateWorldMatrix(true, true);
     const ids = new WeakMap<object, number>();
 
-    // Candidates with their material key; mirrored parts flip winding, which a shared instanced draw
-    // cannot do per instance, so they keep their own draw.
+    // Collect candidates for instancing first so repeated fixture/truss/hoist parts stay instanced
+    // (preserving > 300 instances in render-budget.spec). Then merge remaining un-instanced static
+    // opaque lit meshes inside non-animated Venue / Stage and PA subtrees by material + vertex layout.
     const candidates: Array<{
       mesh: THREE.Mesh;
+      batchGeo: THREE.BufferGeometry;
+      compoundPeer: THREE.Mesh | null;
       materialKey: string;
       lamp: LampSettings | null;
       proxy: ShaderProxy | null;
       proxyKey: string | null;
     }> = [];
+    const claimedCompoundPeers = new Set<THREE.Mesh>();
+    root.traverse((node) => {
+      if (this.proxyFor(node)) return;
+      if (!isBatchable(node) || node.matrixWorld.determinant() < 0) return;
+      if (isLamp(node.material as THREE.Material)) return;
+      const spec = getValidCompoundSpec(node);
+      if (spec) claimedCompoundPeers.add(spec.peer);
+    });
     root.traverse((node) => {
       const matchedProxy = this.proxyFor(node);
       if (matchedProxy) {
@@ -332,6 +503,8 @@ export class RenderBatcher {
         const proxyKey = matchedProxy.proxy.key(material, mesh);
         candidates.push({
           mesh,
+          batchGeo: mesh.geometry,
+          compoundPeer: null,
           lamp: null,
           proxy: matchedProxy.proxy,
           proxyKey,
@@ -340,10 +513,14 @@ export class RenderBatcher {
         return;
       }
       if (!isBatchable(node) || node.matrixWorld.determinant() < 0) return;
+      if (claimedCompoundPeers.has(node)) return;
       const material = node.material as THREE.Material;
       const lamp = isLamp(material) ? snapshotLamp(material) : null;
+      const compound = !lamp ? getValidCompoundSpec(node) : null;
       candidates.push({
         mesh: node,
+        batchGeo: compound ? compound.geometry : node.geometry,
+        compoundPeer: compound ? compound.peer : null,
         lamp,
         proxy: null,
         proxyKey: null,
@@ -354,7 +531,7 @@ export class RenderBatcher {
     // Only geometries that could share a batch (same material key and rough shape) are hashed.
     const roughCounts = new Map<string, number>();
     for (const c of candidates) {
-      const key = `${c.materialKey}|${roughShape(c.mesh.geometry)}`;
+      const key = `${c.materialKey}|${roughShape(c.batchGeo)}`;
       roughCounts.set(key, (roughCounts.get(key) ?? 0) + 1);
     }
     const byHash = new Map<string, THREE.BufferGeometry[]>();
@@ -377,20 +554,25 @@ export class RenderBatcher {
     const groups = new Map<string, {
       geometry: THREE.BufferGeometry;
       sources: THREE.Mesh[];
+      compoundPeers: (THREE.Mesh | null)[];
       lamp: LampSettings | null;
       proxy: ShaderProxy | null;
       proxyKey: string | null;
     }>();
-    for (const { mesh, materialKey, lamp, proxy, proxyKey } of candidates) {
-      if ((roughCounts.get(`${materialKey}|${roughShape(mesh.geometry)}`) ?? 0) < this.minGroup) continue;
-      const geometry = canonicalOf(mesh.geometry);
+    for (const { mesh, batchGeo, compoundPeer, materialKey, lamp, proxy, proxyKey } of candidates) {
+      if ((roughCounts.get(`${materialKey}|${roughShape(batchGeo)}`) ?? 0) < this.minGroup) continue;
+      const geometry = canonicalOf(batchGeo);
       const key = `${geometry.uuid}|${materialKey}`;
       const entry = groups.get(key);
-      if (entry) entry.sources.push(mesh);
-      else groups.set(key, { geometry, sources: [mesh], lamp, proxy, proxyKey });
+      if (entry) {
+        entry.sources.push(mesh);
+        entry.compoundPeers.push(compoundPeer);
+      } else {
+        groups.set(key, { geometry, sources: [mesh], compoundPeers: [compoundPeer], lamp, proxy, proxyKey });
+      }
     }
 
-    for (const { geometry, sources, lamp, proxy, proxyKey } of groups.values()) {
+    for (const { geometry, sources, compoundPeers, lamp, proxy, proxyKey } of groups.values()) {
       if (sources.length < this.minGroup) continue;
       if (!geometry.boundingSphere) geometry.computeBoundingSphere();
 
@@ -444,16 +626,226 @@ export class RenderBatcher {
         mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(sources.length * 3), 3);
         mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
       }
-      for (const source of sources) source.layers.set(BATCH_HIDDEN_LAYER);
+      const hasCompoundPeers = compoundPeers.some(Boolean);
+      for (let i = 0; i < sources.length; i++) {
+        sources[i].layers.set(BATCH_HIDDEN_LAYER);
+        const peer = compoundPeers[i];
+        if (peer) peer.layers.set(BATCH_HIDDEN_LAYER);
+      }
       this.batches.push({
         mesh, sources, lampSettings: lamp, proxyState,
         localSphere: geometry.boundingSphere!.clone(),
         geometries: sources.map((source) => source.geometry),
         materials: sources.map((source) => source.material as THREE.Material),
+        compoundPeers: hasCompoundPeers ? compoundPeers : null,
+        compoundPeerGeometries: hasCompoundPeers ? compoundPeers.map((p) => p?.geometry ?? null) : null,
         released: sources.map(() => false),
       });
       this.group.add(mesh);
     }
+
+    // Second pass: merge remaining un-instanced static opaque lit meshes inside non-animated
+    // 'Venue' and 'Stage and PA' subtrees by shared material + vertex layout. Originals stay
+    // untouched in the scene graph for GLB exports, framing, and unbatched parity (`setMode(false)`).
+    for (const ownerName of ['Venue', 'Stage and PA']) {
+      const ownerGroup = root.getObjectByName(ownerName);
+      if (!ownerGroup) continue;
+      const buckets = new Map<string, { material: THREE.Material; sources: THREE.Mesh[]; hasIndexed: boolean; hasNonIndexed: boolean }>();
+      ownerGroup.traverse((node) => {
+        if (!isBatchable(node)) return;
+        const mesh = node as THREE.Mesh;
+        if (mesh.layers.mask !== DEFAULT_LAYER_MASK) return;
+        if (mesh.matrixWorld.determinant() <= 0) return;
+        const mat = mesh.material as THREE.Material;
+        if (!LIT_MATERIALS.has(mat.type)) return;
+        const geo = mesh.geometry;
+        if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : geo.getAttribute('position').count))) {
+          return;
+        }
+        const pos = geo.getAttribute('position');
+        const norm = geo.getAttribute('normal');
+        if (!pos || !norm) return;
+        const attrNames = Object.keys(geo.attributes).sort();
+        let interleaved = false;
+        let layoutKey = `${mat.uuid}|`;
+        for (const name of attrNames) {
+          const a = geo.attributes[name] as Attribute;
+          if ((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) {
+            interleaved = true;
+            break;
+          }
+          const ba = a as THREE.BufferAttribute;
+          layoutKey += `${name}:${ba.itemSize}:${ba.normalized}:${ba.array.constructor.name},`;
+        }
+        if (interleaved) return;
+        let bucket = buckets.get(layoutKey);
+        if (!bucket) {
+          bucket = { material: mat, sources: [], hasIndexed: false, hasNonIndexed: false };
+          buckets.set(layoutKey, bucket);
+        }
+        bucket.sources.push(mesh);
+        if (geo.index) bucket.hasIndexed = true;
+        else bucket.hasNonIndexed = true;
+      });
+
+      for (const bucket of buckets.values()) {
+        if (bucket.sources.length < 2) continue;
+        const forceNonIndexed = bucket.hasIndexed && bucket.hasNonIndexed;
+        const baked: THREE.BufferGeometry[] = [];
+        try {
+          for (const source of bucket.sources) {
+            let clone = source.geometry.clone();
+            if (forceNonIndexed && clone.index) {
+              const expanded = clone.toNonIndexed();
+              clone.dispose();
+              clone = expanded;
+            }
+            clone.clearGroups();
+            clone.applyMatrix4(source.matrixWorld);
+            baked.push(clone);
+          }
+          const merged = mergeGeometries(baked, false);
+          if (!merged) continue;
+          merged.computeBoundingSphere();
+          const mergedMesh = withExportRole(new THREE.Mesh(merged, bucket.material), 'preview');
+          mergedMesh.name = `Batch: ${ownerName} ${bucket.material.name || bucket.material.type}`;
+          mergedMesh.renderOrder = 0;
+          mergedMesh.userData.renderBatch = true;
+          mergedMesh.matrixAutoUpdate = false;
+          const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
+          for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
+          this.venueMerges.push({
+            mesh: mergedMesh,
+            geometry: merged,
+            material: bucket.material,
+            ownedMaterial: false,
+            sources: bucket.sources,
+            sourceMaterials: bucket.sources.map(() => bucket.material),
+            sourceSurfaceSnapshots: null,
+            matrices,
+            ownerGroup,
+            released: false,
+          });
+          this.group.add(mergedMesh);
+        } finally {
+          for (const g of baked) g.dispose();
+        }
+      }
+
+      // Cross-material static Venue surface consolidation (B1 bank): bake linear albedo +
+      // (roughness, metalness) per vertex for compatible unmapped Standard venue surfaces.
+      if (ownerName === 'Venue') {
+        const surfaceBuckets = new Map<string, { template: THREE.MeshStandardMaterial; sources: THREE.Mesh[]; matSet: Set<THREE.Material> }>();
+        ownerGroup.traverse((node) => {
+          if (!isBatchable(node)) return;
+          const mesh = node as THREE.Mesh;
+          if (mesh.layers.mask !== DEFAULT_LAYER_MASK) return;
+          if (mesh.matrixWorld.determinant() <= 0) return;
+          const mat = mesh.material as THREE.Material;
+          if (!isSafeVenueSurfaceMaterial(mat)) return;
+          const geo = mesh.geometry;
+          const pos = geo.getAttribute('position');
+          const norm = geo.getAttribute('normal');
+          if (!pos || !norm) return;
+          if (
+            (pos as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ||
+            (norm as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
+          ) {
+            return;
+          }
+          if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : pos.count))) {
+            return;
+          }
+          const compatKey = `${mat.fog ? 1 : 0}|${mat.envMapIntensity}|${mat.toneMapped ? 1 : 0}|${mat.dithering ? 1 : 0}`;
+          let bucket = surfaceBuckets.get(compatKey);
+          if (!bucket) {
+            bucket = { template: mat, sources: [], matSet: new Set() };
+            surfaceBuckets.set(compatKey, bucket);
+          }
+          bucket.sources.push(mesh);
+          bucket.matSet.add(mat);
+        });
+
+        for (const bucket of surfaceBuckets.values()) {
+          if (bucket.sources.length < 2 || bucket.matSet.size < 2) continue;
+          const hasIndexed = bucket.sources.some((s) => Boolean(s.geometry.index));
+          const hasNonIndexed = bucket.sources.some((s) => !s.geometry.index);
+          const forceNonIndexed = hasIndexed && hasNonIndexed;
+          const baked: THREE.BufferGeometry[] = [];
+          try {
+            for (const source of bucket.sources) {
+              const smat = source.material as THREE.MeshStandardMaterial;
+              let clone = source.geometry.clone();
+              if (forceNonIndexed && clone.index) {
+                const expanded = clone.toNonIndexed();
+                clone.dispose();
+                clone = expanded;
+              }
+              clone.clearGroups();
+              // Strip extraneous attributes so every venue surface shares the exact minimal layout.
+              for (const attrName of Object.keys(clone.attributes)) {
+                if (attrName !== 'position' && attrName !== 'normal') {
+                  clone.deleteAttribute(attrName);
+                }
+              }
+              clone.applyMatrix4(source.matrixWorld);
+              const vCount = clone.getAttribute('position').count;
+              const colors = new Float32Array(vCount * 3);
+              const surface = new Float32Array(vCount * 2);
+              const cr = smat.color.r, cg = smat.color.g, cb = smat.color.b;
+              const rough = smat.roughness, metal = smat.metalness;
+              for (let v = 0; v < vCount; v++) {
+                colors[v * 3] = cr;
+                colors[v * 3 + 1] = cg;
+                colors[v * 3 + 2] = cb;
+                surface[v * 2] = rough;
+                surface[v * 2 + 1] = metal;
+              }
+              clone.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+              clone.setAttribute('aVenueSurface', new THREE.BufferAttribute(surface, 2));
+              baked.push(clone);
+            }
+            const merged = mergeGeometries(baked, false);
+            if (!merged) continue;
+            merged.computeBoundingSphere();
+            const mergedMat = createVenueSurfaceMaterial(bucket.template);
+            const mergedMesh = withExportRole(new THREE.Mesh(merged, mergedMat), 'preview');
+            mergedMesh.name = 'Batch: Venue ConsolidatedSurface';
+            mergedMesh.renderOrder = 0;
+            mergedMesh.userData.renderBatch = true;
+            mergedMesh.matrixAutoUpdate = false;
+            const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
+            const sourceMaterials = bucket.sources.map((s) => s.material as THREE.Material);
+            const sourceSurfaceSnapshots = new Float32Array(bucket.sources.length * 5);
+            for (let si = 0; si < bucket.sources.length; si++) {
+              const sm = sourceMaterials[si] as THREE.MeshStandardMaterial;
+              sourceSurfaceSnapshots[si * 5] = Math.fround(sm.color.r);
+              sourceSurfaceSnapshots[si * 5 + 1] = Math.fround(sm.color.g);
+              sourceSurfaceSnapshots[si * 5 + 2] = Math.fround(sm.color.b);
+              sourceSurfaceSnapshots[si * 5 + 3] = Math.fround(sm.roughness);
+              sourceSurfaceSnapshots[si * 5 + 4] = Math.fround(sm.metalness);
+            }
+            for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
+            this.venueMerges.push({
+              mesh: mergedMesh,
+              geometry: merged,
+              material: mergedMat,
+              ownedMaterial: true,
+              sources: bucket.sources,
+              sourceMaterials,
+              sourceSurfaceSnapshots,
+              matrices,
+              ownerGroup,
+              released: false,
+            });
+            this.group.add(mergedMesh);
+          } finally {
+            for (const g of baked) g.dispose();
+          }
+        }
+      }
+    }
+
     this.sync();
   }
 
@@ -465,7 +857,7 @@ export class RenderBatcher {
     this.lastSyncUploadBytes = 0;
     const root = this.root;
     for (const batch of this.batches) {
-      const { mesh, sources, released, geometries, materials, lampSettings, proxyState, localSphere } = batch;
+      const { mesh, sources, released, geometries, materials, compoundPeers, compoundPeerGeometries, lampSettings, proxyState, localSphere } = batch;
       const matrices = mesh.instanceMatrix.array as Float32Array;
       const colors = mesh.instanceColor?.array as Float32Array | undefined;
       const { x: cx, y: cy, z: cz } = localSphere.center;
@@ -475,8 +867,9 @@ export class RenderBatcher {
       for (let i = 0; i < sources.length; i++) {
         const source = sources[i];
         const material = source.material as THREE.Material;
+        const peer = compoundPeers ? compoundPeers[i] : null;
         if (!released[i]) {
-          const invalid = proxyState
+          let invalid = proxyState
             ? (source.geometry !== geometries[i] || material !== materials[i]
               || source.layers.mask !== HIDDEN_MASK
               || source.matrixWorld.determinant() < 0
@@ -486,10 +879,22 @@ export class RenderBatcher {
               || source.layers.mask !== HIDDEN_MASK || source.renderOrder !== 0 || material.transparent
               || source.matrixWorld.determinant() < 0
               || (lampSettings !== null && !lampMatches(material, lampSettings)));
+          if (!invalid && peer) {
+            invalid = (
+              peer.geometry !== compoundPeerGeometries![i] ||
+              peer.material !== material ||
+              peer.layers.mask !== HIDDEN_MASK ||
+              peer.parent !== source.parent ||
+              peer.visible !== source.visible ||
+              !isIdentityMatrix(source.matrix) ||
+              !isIdentityMatrix(peer.matrix)
+            );
+          }
           if (invalid) {
             // Something restyled, reordered or mirrored this part: draw it normally from now on.
             released[i] = true;
             if (source.layers.mask === HIDDEN_MASK) source.layers.set(0);
+            if (peer && peer.layers.mask === HIDDEN_MASK) peer.layers.set(0);
           }
         }
         let shown = !released[i] && material.visible;
@@ -588,13 +993,89 @@ export class RenderBatcher {
         }
       }
     }
+
+    // Keep merged static Venue / Stage-and-PA proxies in sync with visibility and source transforms.
+    for (const merge of this.venueMerges) {
+      if (merge.released) {
+        merge.mesh.visible = false;
+        continue;
+      }
+      let groupShown = merge.material.visible;
+      let ancestor: THREE.Object3D | null = merge.ownerGroup;
+      while (groupShown && ancestor && ancestor !== root) {
+        if (!ancestor.visible) groupShown = false;
+        ancestor = ancestor.parent;
+      }
+      if (ancestor !== root) groupShown = false;
+      let invalidated = false;
+      for (let i = 0; i < merge.sources.length; i++) {
+        const s = merge.sources[i];
+        const expectedMat = merge.sourceMaterials[i];
+        if (
+          s.layers.mask !== HIDDEN_MASK ||
+          s.material !== expectedMat ||
+          !expectedMat.visible ||
+          !s.visible ||
+          (merge.ownedMaterial && !isSafeVenueSurfaceMaterial(expectedMat))
+        ) {
+          invalidated = true;
+          break;
+        }
+        if (merge.sourceSurfaceSnapshots) {
+          const sm = expectedMat as THREE.MeshStandardMaterial;
+          const off = i * 5;
+          if (
+            Math.fround(sm.color.r) !== merge.sourceSurfaceSnapshots[off] ||
+            Math.fround(sm.color.g) !== merge.sourceSurfaceSnapshots[off + 1] ||
+            Math.fround(sm.color.b) !== merge.sourceSurfaceSnapshots[off + 2] ||
+            Math.fround(sm.roughness) !== merge.sourceSurfaceSnapshots[off + 3] ||
+            Math.fround(sm.metalness) !== merge.sourceSurfaceSnapshots[off + 4]
+          ) {
+            invalidated = true;
+            break;
+          }
+        }
+        const cur = s.matrixWorld.elements;
+        const snap = merge.matrices[i];
+        for (let k = 0; k < 16; k++) {
+          if (Math.fround(cur[k]) !== snap[k]) {
+            invalidated = true;
+            break;
+          }
+        }
+        if (invalidated) break;
+        let parent: THREE.Object3D | null = s.parent;
+        while (parent && parent !== merge.ownerGroup) {
+          if (!parent.visible) {
+            invalidated = true;
+            break;
+          }
+          parent = parent.parent;
+        }
+        if (invalidated || parent !== merge.ownerGroup) {
+          invalidated = true;
+          break;
+        }
+      }
+      if (invalidated) {
+        merge.released = true;
+        merge.mesh.visible = false;
+        for (const s of merge.sources) {
+          if (s.layers.mask === HIDDEN_MASK) s.layers.set(0);
+        }
+      } else {
+        merge.mesh.visible = groupShown;
+      }
+    }
   }
 
   /** Return every original to normal rendering and free instance buffers, proxy geometries and material copies. */
   clear() {
-    for (const { mesh, sources, released, lampSettings, proxyState } of this.batches) {
+    for (const { mesh, sources, compoundPeers, released, lampSettings, proxyState } of this.batches) {
       sources.forEach((source, i) => {
         if (!released[i] && source.layers.mask === HIDDEN_MASK) source.layers.set(0);
+        const peer = compoundPeers ? compoundPeers[i] : null;
+        if (!released[i] && peer && peer.layers.mask === HIDDEN_MASK) peer.layers.set(0);
       });
       mesh.removeFromParent();
       mesh.dispose();
@@ -606,6 +1087,17 @@ export class RenderBatcher {
       }
     }
     this.batches = [];
+    for (const merge of this.venueMerges) {
+      if (!merge.released) {
+        for (const source of merge.sources) {
+          if (source.layers.mask === HIDDEN_MASK) source.layers.set(0);
+        }
+      }
+      merge.mesh.removeFromParent();
+      merge.geometry.dispose();
+      if (merge.ownedMaterial) merge.material.dispose();
+    }
+    this.venueMerges = [];
   }
 
   /** Turn batching off (originals render one by one) or back on for the last root. */
@@ -622,6 +1114,18 @@ export class RenderBatcher {
       if (batch.proxyState) proxied += batch.sources.length - batchReleased;
     }
     return { batches: this.batches.length, instances, released, proxied };
+  }
+
+  venueMergeStats(): VenueMergeStats {
+    let batches = 0;
+    let sources = 0;
+    for (const merge of this.venueMerges) {
+      if (!merge.released) {
+        batches += 1;
+        sources += merge.sources.length;
+      }
+    }
+    return { batches, sources, drawsSaved: Math.max(0, sources - batches) };
   }
 
   dispose() {

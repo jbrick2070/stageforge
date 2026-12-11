@@ -117,3 +117,28 @@ test('DXF encodes fixture INSERT rotation, invalid-patch tags and 600-character 
   const tags = select(all, 'TEXT', 'PATCH_TAGS').map((e) => values(e, 1)[0]);
   assert.ok(tags.some((t) => t.includes('U1.510 (invalid patch)')), 'overflowing unit carries (invalid patch) tag');
 });
+
+test('DXF plots authored hung and floor fixture poses alongside generated siblings', () => {
+  const rig = createBlankDesign();
+  rig.trussPods = [{
+    id: 'rotated', name: 'Rotated position', shape: 'box', width: 6,
+    x: 3, baseY: 6, z: -4, rotationY: Math.PI / 2,
+    motorized: false, motorMinY: 6, motorMaxY: 6,
+    fixtures: [{
+      id: 'heads', type: 'beam', modelName: 'Head', count: 2, dmxUniverse: 1, dmxStartChannel: 1,
+      unitOverrides: [{ index: 1, pose: { x: 1.25, y: -0.35, z: 0.3, yaw: -Math.PI / 6 } }],
+    }],
+  }];
+  rig.floorFx = [{
+    id: 'floor-head', type: 'floor_beam', modelName: 'Floor head', count: 1,
+    x: 2, z: 1, spread: 0, dmxUniverse: 2, dmxStartChannel: 20,
+    unitOverrides: [{ index: 0, pose: { x: 0.1, y: 0.4, z: -0.25, yaw: -Math.PI / 4 } }],
+  }];
+  const [generated, hung, floor] = select(entities(exportStageDxf(rig)), 'INSERT', 'FIXTURES');
+  assert.equal(number(generated, 30), 5.72);
+  assert.deepEqual(coordinate(hung), [3.3, 5.25, 5.65]);
+  assert.deepEqual(coordinate(floor), [2.1, -0.75, 0.4]);
+  assert.ok(Math.abs(number(hung, 50) - 60) < 1e-6);
+  assert.equal(number(floor, 50), -45);
+  assert.deepEqual([values(hung, 1000).at(-1), values(floor, 1000).at(-1)], ['U1.017', 'U2.020']);
+});

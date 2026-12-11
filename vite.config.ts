@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { stageForgePwa } from './scripts/xr2-pwa.mjs';
+import { htmlAssetReferences } from './src/pwa/swLogic.ts';
+import { SHOW_SCHEMA_FILES } from './src/schemas/registry.ts';
 
-const SHOW_SCHEMAS = ['show-v1.schema.json', 'show-v2.schema.json', 'show-v3.schema.json', 'show-v4.schema.json', 'show-v5.schema.json', 'show-v6.schema.json', 'show-v7.schema.json', 'show-v8.schema.json', 'show-v9.schema.json', 'show-v10.schema.json', 'show-v11.schema.json', 'show-v12.schema.json', 'show-v13.schema.json', 'show-v14.schema.json', 'show-v15.schema.json'] as const;
 const schemaDir = new URL('./src/schemas/', import.meta.url);
 
 /**
@@ -19,13 +22,13 @@ function showSchemas(): Plugin {
         const urlPath = req.url?.split('?')[0];
         if (!urlPath || !urlPath.startsWith(prefix)) return next();
         const name = urlPath.slice(prefix.length);
-        if (!(SHOW_SCHEMAS as readonly string[]).includes(name)) return next();
+        if (!SHOW_SCHEMA_FILES.some(file => file === name)) return next();
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end(readFileSync(new URL(name, schemaDir)));
       });
     },
     generateBundle() {
-      for (const name of SHOW_SCHEMAS) {
+      for (const name of SHOW_SCHEMA_FILES) {
         this.emitFile({
           type: 'asset',
           fileName: `schemas/${name}`,
@@ -37,13 +40,17 @@ function showSchemas(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), showSchemas()],
+  plugins: [react(), tailwindcss(), showSchemas(), stageForgePwa(htmlAssetReferences)],
   server: {
     port: 5173,
     host: '127.0.0.1',
   },
   build: {
     rolldownOptions: {
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        'xr-show': fileURLToPath(new URL('./xr-show.html', import.meta.url)),
+      },
       output: {
         // three.js core and React change far less often than the app, so they get their own long-lived
         // chunks that stay cached across deploys. three's examples (GLB exporter…) keep loading on demand.

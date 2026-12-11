@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { SHOW_CUES } from '../data/presets';
+import { SHOW_CUES } from '../data/showSeed';
 import type { ShowCue } from '../types/show';
 import { DeskDialog } from './ShowFiles';
 
@@ -84,6 +84,11 @@ export function CueListEditor({ cues, capture, onApply, onClose }: {
         <button type="button" onClick={undoRemove}>Undo remove</button>
       </div>}
       <div className="file-actions"><button type="button" onClick={() => { setList([...list,capture()]); setIndex(list.length); }}>Add current look</button>
+        {cue && <button type="button" onClick={() => {
+          const insertAt = index + 1;
+          setList([...list.slice(0, insertAt), capture(), ...list.slice(insertAt)]);
+          setIndex(insertAt);
+        }}>Insert after</button>}
         <button type="submit" disabled={invalid}>Apply cues</button></div>
     </form>
   </DeskDialog>;

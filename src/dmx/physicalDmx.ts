@@ -1,7 +1,8 @@
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig } from '../types/show';
-import { buildDmxPatch, groupFootprint, writeDmxChannels } from '../data/dmxPatch';
+import { buildDmxPatch, fixtureInterchangeKey, unitPatchRanges, groupFootprint, writeDmxChannels, type FixturePatchUnit } from '../data/dmxPatch';
+import type { MvrInterchange } from '../data/showFile';
 import { getCatalogEntry, getCatalogMode } from '../data/equipmentCatalog';
-import { hasExtendedDmx, isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
+import { fixtureUsesExtendedDmx, isPhysicalDmxUniverse, type LogicalDmxUniverse } from '../data/dmxUniverses';
 
 export type PhysicalDriveStatus = 'implemented' | 'simulation-only';
 
@@ -46,6 +47,8 @@ export interface PhysicalGroupClassification {
 
 export interface PhysicalGroupReport {
   readonly id: string;
+  readonly groupKey: string;
+  readonly rangeIndex: number;
   readonly modelName: string;
   readonly count: number;
   readonly location: string;
@@ -207,8 +210,13 @@ export function listImplementedPhysicalPersonalities(): readonly PhysicalPersona
  * NEVER on physical wire (`SF-H1` / `N1`).
  */
 export function classifyPhysicalGroup(
-  group: Pick<PhysicalGroup, 'catalogId' | 'dmxMode' | 'dmxChannels' | 'type'> & Partial<Pick<PhysicalGroup, 'dmxUniverse'>>,
+  group: Pick<PhysicalGroup, 'catalogId' | 'dmxMode' | 'dmxChannels' | 'type'> & Partial<Pick<PhysicalGroup, 'dmxUniverse'>> & {
+    importedPersonality?: boolean;
+  },
 ): PhysicalGroupClassification {
+  if (group.importedPersonality) {
+    return { status: 'simulation-only', label: SIMULATION_ONLY_LABEL, reason: 'Imported GDTF personalities are limited to visual preview.' };
+  }
   if (group.dmxUniverse !== undefined && !isPhysicalDmxUniverse(group.dmxUniverse)) {
     return { status: 'simulation-only', label: SIMULATION_ONLY_LABEL, reason: 'Current physical transports support logical U1–U2 only.' };
   }
@@ -254,6 +262,21 @@ export function classifyPhysicalGroup(
   };
 }
 
+export function hasImportedPersonality(
+  unit: Pick<FixturePatchUnit, 'scope' | 'groupId' | 'ordinal'>,
+  fixtureSpecs: MvrInterchange['fixtureSpecs'],
+): boolean {
+  return !!fixtureSpecs && Object.hasOwn(fixtureSpecs, fixtureInterchangeKey(unit.scope, unit.groupId, unit.ordinal));
+}
+
+export function classifyPhysicalPatchUnit(
+  group: PhysicalGroup,
+  unit: FixturePatchUnit,
+  fixtureSpecs?: MvrInterchange['fixtureSpecs'],
+): PhysicalGroupClassification {
+  return classifyPhysicalGroup({ ...group, dmxUniverse: unit.universe, importedPersonality: hasImportedPersonality(unit, fixtureSpecs) });
+}
+
 const SERIAL_BLOCKED_TYPES = new Set(['laser', 'floor_laser', 'co2', 'smoke', 'hazer', 'strobe', 'blinder']);
 const SERIAL_BLOCKED_CATEGORIES = new Set(['laser', 'fogger', 'hazer', 'co2', 'sparks', 'strobe', 'blinder']);
 
@@ -278,11 +301,11 @@ export function checkSerialTransportSafety(rig: RigConfig): {
   blockingGroupIds: string[];
 } {
   const blockingGroupIds: string[] = [];
-  if (hasExtendedDmx(rig)) {
-    const groups = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx];
+  const extended = [...rig.trussPods.flatMap(pod => pod.fixtures), ...rig.floorFx].filter(fixtureUsesExtendedDmx);
+  if (extended.length) {
     return {
       allowed: false, reason: 'USB Serial DMX supports logical U1–U2 only.',
-      blockingGroupIds: groups.filter(group => !isPhysicalDmxUniverse(group.dmxUniverse)).map(group => group.id),
+      blockingGroupIds: extended.map(group => group.id),
     };
   }
   for (const pod of rig.trussPods) {
@@ -340,27 +363,27 @@ export function writePhysicalUnitBytes(
  * Summarize physical DMX drive coverage across all fixture groups in a rig,
  * used by DmxOutputSection, LiveDmxBadge, and pre-flight reporting.
  */
-export function summarizePhysicalDrive(rig: RigConfig): PhysicalDriveSummary {
+export function summarizePhysicalDrive(rig: RigConfig, fixtureSpecs?: MvrInterchange['fixtureSpecs']): PhysicalDriveSummary {
   const patch = buildDmxPatch(rig);
   const implemented: PhysicalGroupReport[] = [];
   const simulationOnly: PhysicalGroupReport[] = [];
 
   for (const row of patch.rows) {
-    const classification = classifyPhysicalGroup(row.group);
-    const report: PhysicalGroupReport = {
-      id: row.group.id,
-      modelName: row.group.modelName,
-      count: row.group.count,
-      location: row.location,
-      dmxMode: row.group.dmxMode,
-      universe: row.group.dmxUniverse,
-      start: row.start,
-      end: row.end,
-      width: row.width,
-      classification,
-    };
-    if (classification.status === 'implemented') implemented.push(report);
-    else simulationOnly.push(report);
+    const imported = fixtureSpecs ? row.units.filter(unit => hasImportedPersonality(unit, fixtureSpecs)) : [];
+    const stock = imported.length ? row.units.filter(unit => !hasImportedPersonality(unit, fixtureSpecs)) : row.units;
+    const ranges = [
+      ...unitPatchRanges(stock).map(range => ({ range, importedPersonality: false })),
+      ...unitPatchRanges(imported).map(range => ({ range, importedPersonality: true })),
+    ];
+    for (const [rangeIndex, { range, importedPersonality }] of ranges.entries()) {
+      const classification = classifyPhysicalGroup({ ...row.group, dmxUniverse: range.universe, importedPersonality });
+      const report: PhysicalGroupReport = {
+        ...range, id: row.group.id, groupKey: row.groupKey, rangeIndex, modelName: row.group.modelName, location: row.location,
+        dmxMode: row.group.dmxMode, width: row.width, classification,
+      };
+      if (classification.status === 'implemented') implemented.push(report);
+      else simulationOnly.push(report);
+    }
   }
 
   return {
@@ -382,6 +405,7 @@ export function buildPhysicalUniverses(
   stateForUnit: (group: PhysicalGroup, unitIndex: number) => PhysicalUnitState,
   outU1: Uint8Array = new Uint8Array(512),
   outU2: Uint8Array = new Uint8Array(512),
+  fixtureSpecs?: MvrInterchange['fixtureSpecs'],
 ): { u1: Uint8Array; u2: Uint8Array } {
   outU1.fill(0);
   outU2.fill(0);
@@ -389,15 +413,13 @@ export function buildPhysicalUniverses(
   const scratch: number[] = [];
 
   for (const row of patch.rows) {
-    if (!isPhysicalDmxUniverse(row.group.dmxUniverse)) continue;
-    const classification = classifyPhysicalGroup(row.group);
-    const simBuf = row.group.dmxUniverse === 1 ? simU1 : simU2;
-    const physBuf = row.group.dmxUniverse === 1 ? outU1 : outU2;
-    for (let i = 0; i < row.group.count; i++) {
-      const start = patch.unitStart(row.group, i);
-      if (start <= 0) continue;
-      const unitState = stateForUnit(row.group, i);
-      writePhysicalUnitBytes(physBuf, simBuf, start, row.width, classification, unitState, scratch);
+    for (const unit of row.units) {
+      if (!unit.effectiveStart || !isPhysicalDmxUniverse(unit.universe)) continue;
+      const classification = classifyPhysicalPatchUnit(row.group, unit, fixtureSpecs);
+      const simBuf = unit.universe === 1 ? simU1 : simU2;
+      const physBuf = unit.universe === 1 ? outU1 : outU2;
+      const unitState = stateForUnit(row.group, unit.ordinal);
+      writePhysicalUnitBytes(physBuf, simBuf, unit.effectiveStart, unit.width, classification, unitState, scratch);
     }
   }
   return { u1: outU1, u2: outU2 };

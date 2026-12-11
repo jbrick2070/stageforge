@@ -6,8 +6,8 @@ import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
 async function boot(page, options = {}) {
   await installFakeWebXr(page, options);
-  await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.webXr)).toBe('function');
+  await page.goto('/?probe&no-sw');
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.webXr === 'function', undefined, { timeout: 20_000 });
 }
 
 async function xrState(page) {
@@ -96,7 +96,7 @@ test('native Demo controller defers the opening clear to the dedicated XR frameb
   expect(await page.evaluate(() => window.__fakeWebXr.layerIsLive(window.__fakeWebXr.state.sessions.at(-1)))).toBe(false);
 });
 
-test('unsupported immersive-vr stays hidden even when the device-local renderer flag is on', async ({ page }) => {
+test('unsupported immersive-vr stays hidden even when the device-local renderer flag is on @safety', async ({ page }) => {
   await boot(page, { supported: false });
   await expect(page.getByTestId('webxr-enter')).toHaveCount(0);
   await expect.poll(async () => (await xrState(page)).phase).toBe('disabled');
@@ -104,12 +104,15 @@ test('unsupported immersive-vr stays hidden even when the device-local renderer 
   expect(fake.requests).toHaveLength(0);
 });
 
-test('warning-gated stereo entry restores one loop owner and every renderer lease across denial, cancel, error, system exit, and ten cycles', async ({ page }) => {
+test('warning-gated stereo entry restores one loop owner and every renderer lease across denial, cancel, error, system exit, and ten cycles @safety', async ({ page }) => {
+  test.setTimeout(120_000);
   const xrChunkRequests = [];
   page.on('request', (request) => {
     if (/webXrAudience/i.test(request.url())) xrChunkRequests.push(request.url());
   });
   await boot(page);
+  // XR pauses detailed-human loading. Keep the crowd representation fixed for the lease memory checks.
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -147,9 +150,9 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(firstSession.fake.scaleFactor).toBe(1);
   expect(firstSession.fake.foveation).toBe(0.25);
   expect(firstSession.graphics.fullRateStrobePreview).toBe(false);
-  expect(firstSession.graphics.neonFrame.active).toBe(false);
-  expect(firstSession.graphics.atmosphere.active).toBe(false);
-  expect(firstSession.graphics.wetDeck.active).toBe(false);
+  expect(firstSession.graphics.neonFrame.active).toBe(true);
+  expect(firstSession.graphics.atmosphere.active).toBe(true);
+  expect(firstSession.graphics.wetDeck.active).toBe(true);
 
   const visibleFrames = await page.evaluate(() => {
     const frames = window.stageforgeProbe.webXr().frames;
@@ -258,7 +261,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(fake.rafCounts.every((count) => count === 0)).toBe(true);
 });
 
-test('a canceled chooser whose late session cannot end keeps physical output latched', async ({ page }) => {
+test('a canceled chooser whose late session cannot end keeps physical output latched @safety', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => window.__fakeWebXr.deferNext());
   await page.getByTestId('webxr-enter').click();
@@ -290,9 +293,74 @@ test('a canceled chooser whose late session cannot end keeps physical output lat
   if (!(await advanced.evaluate((element) => element.parentElement?.hasAttribute('open')))) await advanced.click();
   await expect(page.locator('[data-testid="dmx-webxr-blocked"]:visible')).toBeVisible();
   await expect(page.locator('[data-testid="dmx-output-arm"]:visible')).toBeDisabled();
+
+  await page.evaluate(() => window.__fakeWebXr.systemExit());
+  await expect.poll(async () => (await xrState(page)).phase).toBe('ready');
+  await expect.poll(async () => (await xrState(page)).physicalOutputInterlocked).toBe(false);
 });
 
-test('reference-space failure after Three attaches the session stays closed until authoritative end', async ({ page }) => {
+test('WebGL loss during a pending chooser ends the late session before releasing physical output @safety', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => window.__fakeWebXr.deferNext());
+  await page.getByTestId('webxr-enter').click();
+  await expect(page.getByTestId('webxr-warning')).toBeVisible();
+  await page.getByTestId('webxr-warning-confirm').click();
+  await expect.poll(async () => (await xrState(page)).phase).toBe('requesting');
+
+  await page.evaluate(() => window.stageforgeProbe.simulateContextLoss(true));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().contextLost)).toBe(true);
+  await page.evaluate(() => {
+    window.__fakeWebXr.deferEndNext();
+    window.__fakeWebXr.resolvePending();
+  });
+
+  await expect.poll(() => page.evaluate(() => window.__fakeWebXr.snapshot().pendingEnds)).toBe(1);
+  expect(await xrState(page)).toMatchObject({
+    phase: 'exiting',
+    active: false,
+    entries: 0,
+    loopOwner: 'none',
+    physicalOutputInterlocked: true,
+    physicalOutputListenerAttached: false,
+  });
+  expect(await page.evaluate(() => window.stageforgeReactProbe.webXrPageLatch())).toMatchObject({
+    interlocked: true,
+    sessionBound: true,
+  });
+
+  // An end notification and graphics recovery can precede settlement of the end() promise.
+  await page.evaluate(() => {
+    window.__fakeWebXr.state.activeSession.dispatchEvent(new Event('end'));
+    window.stageforgeProbe.simulateContextLoss(false);
+  });
+  expect(await page.evaluate(() => window.stageforgeReactProbe.webXrPageLatch().interlocked)).toBe(true);
+  const restored = await page.evaluate(() => window.stageforgeProbe.attemptWebXrDmxListener());
+  expect(restored.physicalOutputInterlocked).toBe(true);
+  expect(restored.physicalOutputListenerAttached).toBe(false);
+  await expect(page.getByTestId('webxr-exiting')).toBeVisible();
+
+  await page.evaluate(() => window.__fakeWebXr.resolvePendingEnd());
+  await expect.poll(() => xrState(page)).toMatchObject({
+    phase: 'ready',
+    active: false,
+    entries: 0,
+    loopOwner: 'window-requestAnimationFrame',
+    physicalOutputInterlocked: false,
+    physicalOutputListenerAttached: false,
+  });
+  await expect(page.getByTestId('webxr-exiting')).toHaveCount(0);
+  await expect(page.getByTestId('webxr-enter')).toBeVisible();
+  expect(await page.evaluate(() => window.stageforgeReactProbe.webXrPageLatch().interlocked)).toBe(false);
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot())).toMatchObject({
+    active: false,
+    listenerBalances: [0],
+    pendingEnds: 0,
+    rafCounts: [0],
+    sessions: 1,
+  });
+});
+
+test('reference-space failure after Three attaches the session stays closed until authoritative end @safety', async ({ page }) => {
   await boot(page);
   const baseline = await xrState(page);
   await page.evaluate(() => {
@@ -334,7 +402,7 @@ test('reference-space failure after Three attaches the session stays closed unti
   expect(ended.rafCounts.every((count) => count === 0)).toBe(true);
 });
 
-test('React unmount during a pending chooser retains page authority through rejected termination', async ({ page }) => {
+test('React unmount during a pending chooser retains page authority through rejected termination @safety', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => window.__fakeWebXr.deferNext());
   await page.getByTestId('webxr-enter').click();
@@ -373,7 +441,7 @@ test('React unmount during a pending chooser retains page authority through reje
   expect(ended.rafCounts.every((count) => count === 0)).toBe(true);
 });
 
-test('dispose stays fail-closed when the headset session rejects termination', async ({ page }) => {
+test('dispose stays fail-closed when the headset session rejects termination @safety', async ({ page }) => {
   await boot(page);
   await enter(page, true);
   await page.evaluate(() => {
@@ -419,7 +487,8 @@ test('stock venues keep stage-front and floor XR landings clear with a packed de
   await boot(page);
   const shows = await page.evaluate(async () => {
     const { makeShowFile } = await import('/src/data/showFile.ts');
-    const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     return Object.entries(RIG_TEMPLATES).map(([name, rig]) => [name, makeShowFile(
       { ...rig, audioRig: { ...rig.audioRig, crowdDensity: 1 } }, [], INITIAL_SHOW_STATE, null,
     )]);
@@ -528,29 +597,24 @@ test('audience viewpoints, comfort menu, preview workflows and emulator budgets 
   await action('mute');
   expect((await xrState(page)).audience.status.muted).toBe(false);
 
-  // Exercise the real WebXR controller event path. A repeated start without an end is one edge.
+  // Exercise the real WebXR controller event path on the read-only safety badge slot (must stay locked!).
+  // A repeated start without an end is recorded as one edge; the inert limiter override toggle was removed in Wave C3.
   await page.evaluate(() => {
     const menu = window.stageforgeProbe.webXr().audience.menuPose;
     window.__fakeWebXr.aimControllerAtMenu(menu, 750, 520, 0);
     window.__fakeWebXr.dispatchInput('selectstart', 0);
     window.__fakeWebXr.dispatchInput('selectstart', 0);
   });
-  expect((await xrState(page)).audience.limiterConfirmArmed).toBe(true);
-  expect((await xrState(page)).audience.status.limiterOverride).toBe(false);
+  expect((await xrState(page)).audience.safetyLimiterLocked).toBe(true);
+  expect((await xrState(page)).audience.buttons).not.toContain('limiter');
+  expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(false);
   await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
-  await action('limiter');
-  expect((await xrState(page)).audience.status.limiterOverride).toBe(true);
-  expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(true);
   const inputEvents = await page.evaluate(() => window.__fakeWebXr.snapshot().inputEvents);
   expect(inputEvents.map((event) => event.type)).toEqual(['selectstart', 'selectstart', 'selectend']);
 
   await page.evaluate(() => window.__fakeWebXr.setReducedMotion(true));
-  await expect.poll(async () => (await xrState(page)).audience?.status.limiterOverride).toBe(false);
   expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(false);
   await page.evaluate(() => window.__fakeWebXr.setReducedMotion(false));
-  await action('limiter');
-  await action('limiter');
-  expect((await xrState(page)).audience.status.limiterOverride).toBe(true);
   const optionalBeforeHidden = await page.evaluate(() => {
     const frames = window.stageforgeProbe.webXr().audience.optionalFrames;
     window.__fakeWebXr.setVisibility('hidden');
@@ -559,7 +623,7 @@ test('audience viewpoints, comfort menu, preview workflows and emulator budgets 
   await page.waitForTimeout(150);
   const hidden = (await xrState(page)).audience;
   expect(hidden.optionalFrames).toBe(optionalBeforeHidden);
-  expect(hidden.status.limiterOverride).toBe(false);
+  expect(hidden.safetyLimiterLocked).toBe(true);
   await page.evaluate(() => window.__fakeWebXr.setVisibility('visible'));
   await expect.poll(async () => (await xrState(page)).audience?.optionalFrames).toBeGreaterThan(optionalBeforeHidden);
 
@@ -753,7 +817,8 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
 
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
-    probe.setRenderSettings({ crowdLighting: true });
+    // This capture compares the packed mesh with itself hidden. Detailed substitutions would stay visible in both frames.
+    probe.setRenderSettings({ crowdLighting: true, detailedHumans: false });
     probe.patchShowState({ autoDirector: false, blackout: false, masterDimmer: 1, washIntensity: 1, blinderLevel: 0.6, primaryColor: '#ffffff', accentColor: '#ffffff' });
   });
   const captureCrowd = (ids) => page.evaluate(async (ids) => {
@@ -897,7 +962,8 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
 async function stereoLandmarkFixture(page, venue) {
   return page.evaluate(async venue => {
     const { makeShowFile, parseShowFile } = await import('/src/data/showFile.ts');
-    const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const { deriveAudienceViewpoints } = await import('/src/xr/audienceExperience.ts');
     const { resolveCrowdLayout, theatreSeatAnchors } = await import('/src/data/crowdPlacement.ts');
     const { stageSurfaceHeight } = await import('/src/data/stageDesign.ts');
@@ -1240,16 +1306,12 @@ for (const quality of ['pc-link-high','standalone-low']) {
       }
       const shot=(scene,view,mode,snap,name,empty=false) =>
         captureStereoReceipt(page,info,scene,quality,view,mode,snap,quality+'-'+name,empty);
-      // Close the menu through the real controller ray while its preview-only limit override is active.
-      await page.evaluate(() => {
-        window.stageforgeProbe.webXrMenuAction('limiter');
-        window.stageforgeProbe.webXrMenuAction('limiter');
-      });
-      await expect.poll(async () => (await xrState(page)).audience.status.limiterOverride).toBe(true);
+      // Safety limiter remains locked ON in Editor-VR even when toggling the menu.
+      expect((await xrState(page)).audience.safetyLimiterLocked).toBe(true);
+      expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).fullRateStrobePreview).toBe(false);
       const standing=await shot(arena,'stage-front','standing',false,'front-standing');
       const hidden = (await xrState(page)).audience;
-      expect(hidden.status.limiterOverride).toBe(false);
-      expect(hidden.limiterConfirmArmed).toBe(false);
+      expect(hidden.safetyLimiterLocked).toBe(true);
       const seated=await shot(arena,'stage-front','seated',false,'front-seated');
       expect(standing.pair.head.position.y-seated.pair.head.position.y).toBeCloseTo(0.4,2);
       const floor=await shot(arena,'floor','standing',false,'floor');

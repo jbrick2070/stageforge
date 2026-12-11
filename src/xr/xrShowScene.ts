@@ -1,0 +1,901 @@
+import * as THREE from 'three';
+import { withExportRole } from '../engine/exportRole';
+import {
+  menuHitTest,
+  offsetPoseForDesiredHead,
+  snapYaw,
+  viewpointHeadPose,
+  type XrEyeMode,
+  type XrMenuHit,
+  type XrMenuRect,
+  type XrPoint3,
+} from './audienceExperience';
+import { pickPreservedViewpoint } from '../data/concertSetlist';
+import type { XrShowViewpoint } from './xrShowChoreography';
+import {
+  createGazeDwellState,
+  finishGazeDwell,
+  hitTestXrShowPointer,
+  stepGazeDwell,
+  xrRayForward,
+  xrRayUp,
+  XR_SHOW_CONCERT_ACTS_ROW,
+  XR_SHOW_CONTROL_ROWS,
+  XR_SHOW_INTERMISSION_FADE_MS,
+  XR_SHOW_INTERMISSION_WATCHDOG_MS,
+  XR_SHOW_RETRY_CONTROL,
+  XR_SHOW_SAFETY_LABEL,
+  XR_SHOW_SNAP_FADE_MS,
+  XR_SHOW_SHOW_HUD_CONTROL,
+  XR_SHOW_SPATIAL_HINT_LABEL,
+  type XrShowControlId,
+  type XrShowInputTier,
+} from './xrShowInput';
+
+export interface XrShowHudStatus {
+  sectionLabel: string;
+  lookLabel: string;
+  lookIndex: number;
+  crowdDanceLabel: string;
+  bar: number;
+  totalBars: number;
+  timeSeconds: number;
+  sectionProgress: number;
+  audioState: string;
+  audioRetryNeeded: boolean;
+  playing: boolean;
+  muted: boolean;
+  orientationFadeProgress: number;
+  orientationFadeComplete: boolean;
+  concertActive?: boolean;
+  actNumber?: number;
+  actCount?: number;
+  actTitle?: string;
+  venueLabel?: string;
+  spatialAudioEnabled?: boolean;
+  crowdBedEnabled?: boolean;
+  spatialHintDismissed?: boolean;
+}
+
+interface XrShowSceneConfig {
+  viewpoints: readonly XrShowViewpoint[];
+  eyeMode?: XrEyeMode;
+  concertMode?: boolean;
+  actions: {
+    getStatus: () => Readonly<XrShowHudStatus>;
+    playPause: () => void;
+    prevSection?: () => void;
+    nextSection: () => void;
+    seekBySeconds?: (deltaSeconds: number) => void;
+    prevLook: () => void;
+    nextLook: () => void;
+    cycleCrowdDance: () => void;
+    prevAct?: () => void;
+    nextAct?: () => void;
+    jumpToAct?: (index: number) => void;
+    restart: () => void;
+    mute: () => void;
+    retryAudio: () => void;
+    toggleSpatialAudio?: () => void;
+    toggleCrowdBed?: () => void;
+    dismissSpatialHint?: () => void;
+    onHeadPose?: (pos: XrPoint3, forward: XrPoint3, up: XrPoint3, timeSeconds: number) => void;
+    requestExit: () => void;
+    onOrientationStart?: () => void;
+  };
+}
+
+interface XrShowButton extends XrMenuRect {
+  id: XrShowControlId;
+  label: string;
+}
+
+const CANVAS_WIDTH = 1024;
+const CANVAS_HEIGHT = 678;
+const HUD_WIDTH_M = 1.23;
+const HUD_HEIGHT_M = 0.8146;
+const HUD_DISTANCE_M = 1.45;
+const HUD_OFFSET_Y_M = -0.22;
+// Beyond the stage camera's 0.18 m near plane, including the offset stereo eyes.
+const COMFORT_PLANE_M = 0.32;
+const RING_SEGMENTS = 64;
+
+function buildControlButtons(concertMode: boolean): readonly XrShowButton[] {
+  const rows = concertMode
+    ? [...XR_SHOW_CONTROL_ROWS.slice(0, 5), XR_SHOW_CONCERT_ACTS_ROW, XR_SHOW_CONTROL_ROWS[5]]
+    : XR_SHOW_CONTROL_ROWS;
+  const startY = concertMode ? 150 : 168;
+  const rowStep = concertMode ? 62 : 70;
+  const rowHeight = concertMode ? 50 : 56;
+  return rows.flatMap((row, rowIndex) => {
+    const margin = 28;
+    const gutter = row.length >= 7 ? 8 : 12;
+    const width = (CANVAS_WIDTH - margin * 2 - gutter * (row.length - 1)) / row.length;
+    return row.map((control, index) => ({
+      ...control, x: margin + index * (width + gutter), y: startY + rowIndex * rowStep, width, height: rowHeight,
+    }));
+  });
+}
+const defaultControls: readonly XrShowButton[] = buildControlButtons(false);
+const concertControls: readonly XrShowButton[] = buildControlButtons(true);
+const retryControl: XrShowButton = { ...XR_SHOW_RETRY_CONTROL, x: 28, y: 598, width: 968, height: 56 };
+const spatialHintEnableControl: XrShowButton = { id: 'spatial-audio', label: 'TURN ON', x: 656, y: 602, width: 170, height: 48 };
+const spatialHintDismissControl: XrShowButton = { id: 'dismiss-spatial-hint', label: 'DISMISS', x: 838, y: 602, width: 150, height: 48 };
+const crowdBedControl: XrShowButton = { id: 'crowd-bed', label: 'CROWD BED: OFF', x: 28, y: 598, width: 968, height: 56 };
+const showHudControl: XrShowButton = { ...XR_SHOW_SHOW_HUD_CONTROL, x: 400, y: 599, width: 224, height: 54 };
+const hiddenControls = [showHudControl];
+const panelBounds = [{ id: 'hud-panel', x: 0, y: 0, width: CANVAS_WIDTH, height: CANVAS_HEIGHT }];
+
+function flatYaw(forward: XrPoint3, fallback: number): number {
+  return Math.hypot(forward.x, forward.z) > 0.001 ? Math.atan2(-forward.x, -forward.z) : fallback;
+}
+
+export class WebXrShowScene {
+  private readonly root = withExportRole(new THREE.Group(), 'preview');
+  private readonly context: CanvasRenderingContext2D;
+  private readonly texture: THREE.CanvasTexture;
+  private readonly menu: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private readonly fade = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), new THREE.MeshBasicMaterial({
+    color: 0x000000, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+  }));
+  private readonly vignette = new THREE.Mesh(new THREE.RingGeometry(0.24, 1.2, 48), new THREE.MeshBasicMaterial({
+    color: 0x000000, transparent: true, opacity: 0.68, depthTest: false, depthWrite: false, toneMapped: false,
+  }));
+  private readonly rayGeometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+  private readonly rayMaterial = new THREE.LineBasicMaterial({ color: 0x65d9ee, transparent: true, opacity: 0.55, depthWrite: false });
+  private readonly ringGeometry = new THREE.RingGeometry(0.010, 0.013, RING_SEGMENTS);
+  private readonly ringMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+  });
+  private readonly gazeRig = new THREE.Group();
+  private readonly gazeArcGeometry = new THREE.RingGeometry(0.010, 0.013, RING_SEGMENTS, 1, Math.PI / 2);
+  private readonly gazeArcMaterial = new THREE.MeshBasicMaterial({
+    color: 0x63ecff, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+  });
+  private readonly gazeRingMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffffff, depthTest: false, depthWrite: false, transparent: true, opacity: 0.5, toneMapped: false,
+  });
+  private readonly rayVisuals = Array.from({ length: 2 }, () => {
+    const group = new THREE.Group();
+    const ray = new THREE.Line(this.rayGeometry, this.rayMaterial);
+    const reticle = new THREE.Mesh(this.ringGeometry, this.ringMaterial);
+    reticle.renderOrder = 9_992;
+    reticle.frustumCulled = false;
+    group.add(ray, reticle);
+    group.visible = false;
+    this.root.add(group);
+    return { group, ray, reticle };
+  });
+  private readonly inverseMenu = new THREE.Matrix4();
+  private readonly menuRayOrigin = new THREE.Vector3();
+  private readonly menuRayEnd = new THREE.Vector3();
+  private readonly menuHitScratch: XrMenuHit = { id: '', pixelX: 0, pixelY: 0, distance: 0 };
+  private readonly headOrigin = new THREE.Vector3();
+  private readonly headDirection = new THREE.Vector3();
+  private readonly headUp = new THREE.Vector3(0, 1, 0);
+  private readonly overlayPosition = new THREE.Vector3();
+  private readonly pointerDirection = new THREE.Vector3();
+  private readonly dwell = createGazeDwellState();
+  private selectDown = new WeakMap<XRInputSource, XrShowControlId | null>();
+  private readonly allControls: readonly XrShowButton[];
+  private viewpoints: readonly XrShowViewpoint[];
+  private blockedButtons: ReadonlySet<string>;
+  private openControls: readonly XrShowButton[];
+  private openControlsWithRetry: readonly XrShowButton[];
+  private openControlsWithSpatialHint: readonly XrShowButton[];
+  private openControlsWithCrowdBed: readonly XrShowButton[];
+  private referenceSpace: XRReferenceSpace;
+  private currentViewpoint: XrShowViewpoint;
+  private pendingViewpoint: XrShowViewpoint;
+  private eyeMode: XrEyeMode;
+  private yawOffset = 0;
+  private menuOpen = true;
+  private tabYaw = 0;
+  private visible = true;
+  private dirty = true;
+  private lastStatusDrawMs = -Infinity;
+  private frameSerial = 0;
+  private claimedFrame = -1;
+  private lastGazeActivation = '';
+  private lastGazeActivationMs = -Infinity;
+  private orientationStarted = false;
+  private orientationFadeComplete = false;
+  private blink: 'out' | 'in' | null = null;
+  private blinkStarted = NaN;
+  private blinkDestination: string | null = null;
+  private intermission: {
+    phase: 'out' | 'hold' | 'in';
+    startedAt: number;
+    kicker: string;
+    title: string;
+    subtitle: string;
+    onBlackout: (() => void) | null;
+    readyToReveal: boolean;
+  } | null = null;
+  private inputEnabled = false;
+  private inputTier: XrShowInputTier = 'gaze-dwell';
+  private trackedPointerAiming = false;
+
+  constructor(
+    private readonly renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    private readonly session: XRSession,
+    private readonly baseReferenceSpace: XRReferenceSpace,
+    private readonly config: XrShowSceneConfig,
+  ) {
+    this.allControls = config.concertMode ? concertControls : defaultControls;
+    this.viewpoints = config.viewpoints;
+    const initial = pickPreservedViewpoint(config.viewpoints, 'foh');
+    if (!initial) throw new Error('XR Show has no clear viewpoints.');
+    this.currentViewpoint = this.pendingViewpoint = initial;
+    this.eyeMode = config.eyeMode ?? 'standing';
+    this.referenceSpace = baseReferenceSpace;
+    this.blockedButtons = new Set(config.viewpoints.filter(view => view.blocked).map(view => `seat:${view.id}`));
+    this.openControls = this.allControls.filter(button => !this.blockedButtons.has(button.id));
+    this.openControlsWithRetry = [...this.openControls, retryControl];
+    this.openControlsWithSpatialHint = [...this.openControls, spatialHintEnableControl, spatialHintDismissControl];
+    this.openControlsWithCrowdBed = [...this.openControls, crowdBedControl];
+
+    const canvas = document.createElement('canvas');
+    canvas.width = CANVAS_WIDTH;
+    canvas.height = CANVAS_HEIGHT;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('XR Show HUD is unavailable.');
+    this.context = context;
+    this.texture = new THREE.CanvasTexture(canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.generateMipmaps = false;
+    this.texture.minFilter = THREE.LinearFilter;
+    this.menu = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+      map: this.texture, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+    }));
+    this.menu.name = 'XR Show HUD';
+    this.menu.scale.set(HUD_WIDTH_M, HUD_HEIGHT_M, 1);
+    this.menu.renderOrder = 9_990;
+    this.menu.frustumCulled = false;
+    this.fade.renderOrder = 10_000;
+    this.fade.frustumCulled = false;
+    this.vignette.renderOrder = 9_999;
+    this.vignette.frustumCulled = false;
+    this.vignette.visible = false;
+    const ring = new THREE.Mesh(this.ringGeometry, this.gazeRingMaterial);
+    const arc = new THREE.Mesh(this.gazeArcGeometry, this.gazeArcMaterial);
+    ring.renderOrder = 9_993;
+    arc.renderOrder = 9_994;
+    ring.frustumCulled = arc.frustumCulled = false;
+    this.gazeRig.add(ring, arc);
+    this.gazeRig.visible = false;
+    this.root.add(this.menu, this.fade, this.vignette, this.gazeRig);
+    this.placeMenuForViewpoint();
+    this.drawMenu(this.config.actions.getStatus(), performance.now());
+    scene.add(this.root);
+    session.addEventListener('selectstart', this.handleSelectStart);
+    session.addEventListener('select', this.handleSelect);
+    session.addEventListener('selectend', this.handleSelectEnd);
+  }
+
+  private positionMenu(head: XrPoint3, yaw: number) {
+    const half = yaw / 2;
+    this.menu.quaternion.set(0, Math.sin(half), 0, Math.cos(half));
+    this.menu.position.set(
+      head.x - Math.sin(yaw) * HUD_DISTANCE_M,
+      head.y + HUD_OFFSET_Y_M,
+      head.z - Math.cos(yaw) * HUD_DISTANCE_M,
+    );
+    this.menu.updateMatrixWorld(true);
+    this.inverseMenu.copy(this.menu.matrixWorld).invert();
+  }
+
+  private placeMenuForViewpoint() {
+    const head = viewpointHeadPose(this.currentViewpoint, this.eyeMode, this.yawOffset);
+    this.positionMenu(head.position, -this.currentViewpoint.yawRad - this.yawOffset);
+  }
+
+  private activeButtons(): readonly XrShowButton[] {
+    if (!this.menuOpen) return hiddenControls;
+    const status = this.config.actions.getStatus();
+    if (status.audioRetryNeeded) return this.openControlsWithRetry;
+    if (status.spatialAudioEnabled) return this.openControlsWithCrowdBed;
+    if (!status.spatialHintDismissed) return this.openControlsWithSpatialHint;
+    return this.openControls;
+  }
+
+  private readonly menuRayHit = (origin: XrPoint3, direction: XrPoint3): XrMenuHit | null => {
+    const localOrigin = this.menuRayOrigin.copy(origin).applyMatrix4(this.inverseMenu);
+    const localDirection = this.menuRayEnd.copy(origin).add(direction).applyMatrix4(this.inverseMenu).sub(localOrigin);
+    return menuHitTest(localOrigin, localDirection, CANVAS_WIDTH, CANVAS_HEIGHT, this.activeButtons(), this.menuHitScratch);
+  };
+
+  private readonly handleSelectStart = (event: XRInputSourceEvent) => {
+    const source = event.inputSource;
+    if (!this.inputEnabled || this.claimedFrame === this.frameSerial || this.selectDown.has(source)) return;
+    this.selectDown.set(source, null);
+    const hit = hitTestXrShowPointer(event.frame, source, this.referenceSpace, this.menuRayHit, this.pointerDirection);
+    if (!hit) return;
+    const nowMs = performance.now();
+    if (this.lastGazeActivation === hit.id && nowMs - this.lastGazeActivationMs < 350) return;
+    this.claimedFrame = this.frameSerial;
+    this.inputTier = source.targetRayMode === 'tracked-pointer' ? 'tracked-pointer' : 'transient-pointer';
+    finishGazeDwell(this.dwell, hit.id, nowMs);
+    const id = hit.id as XrShowControlId;
+    if (id === 'retry-audio' || id === 'play-pause' || id === 'restart' || id === 'spatial-audio') {
+      // WebXR grants transient user activation on the completed primary action.
+      this.selectDown.set(source, id);
+    } else {
+      this.activate(id);
+    }
+  };
+
+  private readonly handleSelect = (event: XRInputSourceEvent) => {
+    const id = this.selectDown.get(event.inputSource);
+    if (!id || !this.inputEnabled) return;
+    this.selectDown.set(event.inputSource, null);
+    this.activate(id);
+  };
+
+  private readonly handleSelectEnd = (event: XRInputSourceEvent) => {
+    this.selectDown.delete(event.inputSource);
+  };
+
+  private applyTeleport(frame: XRFrame): boolean {
+    const baseHead = frame.getViewerPose(this.baseReferenceSpace)?.transform;
+    if (!baseHead) return false;
+    const desired = viewpointHeadPose(this.pendingViewpoint, this.eyeMode, this.yawOffset);
+    // Recenter position and yaw while preserving the wearer's physical pitch and roll.
+    const halfYaw = flatYaw(xrRayForward(baseHead.orientation, this.pointerDirection), 0) / 2;
+    const offset = offsetPoseForDesiredHead({
+      position: baseHead.position,
+      orientation: { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) },
+    }, desired);
+    this.referenceSpace = this.baseReferenceSpace.getOffsetReferenceSpace(new XRRigidTransform(offset.position, offset.orientation));
+    this.renderer.xr.setReferenceSpace(this.referenceSpace);
+    this.currentViewpoint = this.pendingViewpoint;
+    this.placeMenuForViewpoint();
+    this.dirty = true;
+    return true;
+  }
+
+  private beginSnap(viewpoint = this.currentViewpoint) {
+    this.pendingViewpoint = viewpoint;
+    this.blinkDestination = viewpoint.id !== this.currentViewpoint.id ? viewpoint.label : null;
+    if (this.blinkDestination) this.menu.renderOrder = 10_005;
+    this.inputEnabled = false;
+    this.blink = 'out';
+    this.blinkStarted = NaN;
+    this.gazeRig.visible = false;
+    this.fade.material.opacity = 0;
+    this.fade.visible = true;
+    this.dirty = true;
+    this.resetDwell();
+  }
+
+  private resetDwell() {
+    stepGazeDwell(this.dwell, null, performance.now());
+    this.gazeRig.visible = false;
+  }
+
+  private applyViewpoints(nextViewpoints: readonly XrShowViewpoint[]) {
+    this.viewpoints = nextViewpoints;
+    this.blockedButtons = new Set(nextViewpoints.filter(view => view.blocked).map(view => `seat:${view.id}`));
+    this.openControls = this.allControls.filter(button => !this.blockedButtons.has(button.id));
+    this.openControlsWithRetry = [...this.openControls, retryControl];
+    this.openControlsWithSpatialHint = [...this.openControls, spatialHintEnableControl, spatialHintDismissControl];
+    this.openControlsWithCrowdBed = [...this.openControls, crowdBedControl];
+  }
+
+  /**
+   * Fade the headset smoothly to black with a concert intermission card, invoke `onBlackout`
+   * once fully dark so the caller can swap venues + load audio, then hold until `finishIntermission`.
+   */
+  public beginIntermission(kicker: string, title: string, subtitle: string, onBlackout: () => void) {
+    this.blink = null;
+    this.blinkDestination = null;
+    this.inputEnabled = false;
+    this.resetDwell();
+    this.gazeRig.visible = false;
+    const preservedOpacity = this.intermission ? this.fade.material.opacity : 0;
+    this.intermission = {
+      phase: preservedOpacity >= 0.99 ? 'hold' : 'out',
+      startedAt: NaN,
+      kicker,
+      title,
+      subtitle,
+      onBlackout,
+      readyToReveal: false,
+    };
+    this.menu.renderOrder = 10_005;
+    this.fade.material.opacity = preservedOpacity;
+    this.fade.visible = true;
+    this.dirty = true;
+    if (this.intermission.phase === 'hold') {
+      const cb = this.intermission.onBlackout;
+      this.intermission.onBlackout = null;
+      try {
+        cb?.();
+      } catch {
+        if (this.intermission) this.intermission.readyToReveal = true;
+      }
+    }
+  }
+
+  /**
+   * Complete an active intermission: install the new venue's clear viewpoints, preserve the
+   * wearer's chosen seat slot (falling back to FOH if blocked), reset facing yaw to 0, and fade back in.
+   */
+  public finishIntermission(nextViewpoints: readonly XrShowViewpoint[], subtitle?: string): XrShowViewpoint {
+    this.applyViewpoints(nextViewpoints);
+    const preserved = pickPreservedViewpoint(nextViewpoints, this.currentViewpoint.id) ?? this.currentViewpoint;
+    this.pendingViewpoint = preserved;
+    this.yawOffset = 0;
+    if (this.intermission) {
+      if (subtitle !== undefined) this.intermission.subtitle = subtitle;
+      this.intermission.readyToReveal = true;
+      this.dirty = true;
+    } else {
+      this.beginSnap(preserved);
+    }
+    return preserved;
+  }
+
+  public cancelIntermission() {
+    if (!this.intermission) return;
+    this.intermission = null;
+    this.fade.visible = false;
+    this.fade.material.opacity = 0;
+    this.menu.renderOrder = 9_990;
+    this.placeMenuForViewpoint();
+    this.dirty = true;
+  }
+
+  private activate(id: XrShowControlId) {
+    if (id.startsWith('seat:')) {
+      const viewpointId = id.slice(5);
+      const view = this.viewpoints.find(viewpoint => viewpoint.id === viewpointId && !viewpoint.blocked);
+      if (view) {
+        this.yawOffset = 0;
+        this.beginSnap(view);
+      }
+      return;
+    }
+    if (id.startsWith('act:')) {
+      const actNum = Number(id.slice(4));
+      if (Number.isInteger(actNum) && actNum >= 1 && actNum <= 7) {
+        this.config.actions.jumpToAct?.(actNum - 1);
+      }
+      this.dirty = true;
+      return;
+    }
+    const actions = this.config.actions;
+    switch (id) {
+      case 'snap:left': this.yawOffset = snapYaw(this.yawOffset, -1); this.beginSnap(); break;
+      case 'snap:right': this.yawOffset = snapYaw(this.yawOffset, 1); this.beginSnap(); break;
+      case 'reset': this.yawOffset = 0; this.beginSnap(); break;
+      case 'vignette': this.vignette.visible = !this.vignette.visible; break;
+      case 'eye:seated': this.eyeMode = 'seated'; this.beginSnap(); break;
+      case 'eye:standing': this.eyeMode = 'standing'; this.beginSnap(); break;
+      case 'prev-section': actions.prevSection?.(); break;
+      case 'play-pause': actions.playPause(); break;
+      case 'next-section': actions.nextSection(); break;
+      case 'seek:-15': actions.seekBySeconds?.(-15); break;
+      case 'seek:+15': actions.seekBySeconds?.(15); break;
+      case 'prev-look': actions.prevLook(); break;
+      case 'next-look': actions.nextLook(); break;
+      case 'crowd-dance': actions.cycleCrowdDance(); break;
+      case 'prev-act': actions.prevAct?.(); break;
+      case 'next-act': actions.nextAct?.(); break;
+      case 'restart': actions.restart(); break;
+      case 'mute': actions.mute(); break;
+      case 'retry-audio': actions.retryAudio(); break;
+      case 'spatial-audio': actions.toggleSpatialAudio?.(); break;
+      case 'crowd-bed': actions.toggleCrowdBed?.(); break;
+      case 'dismiss-spatial-hint': actions.dismissSpatialHint?.(); break;
+      case 'hide-hud': this.menuOpen = false; this.resetDwell(); break;
+      case 'show-hud': this.menuOpen = true; this.resetDwell(); break;
+      case 'exit': actions.requestExit(); break;
+    }
+    this.dirty = true;
+  }
+
+  private drawButton(button: XrShowButton, status: Readonly<XrShowHudStatus>) {
+    const ctx = this.context;
+    const selected = button.id === `seat:${this.currentViewpoint.id}` || button.id === `eye:${this.eyeMode}`
+      || button.id === 'vignette' && this.vignette.visible
+      || button.id === 'spatial-audio' && Boolean(status.spatialAudioEnabled)
+      || button.id === 'crowd-bed' && Boolean(status.crowdBedEnabled)
+      || (button.id.startsWith('act:') && status.actNumber !== undefined && button.id === `act:${status.actNumber}`);
+    const blocked = this.blockedButtons.has(button.id);
+    const retry = button.id === 'retry-audio';
+    const label = button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')
+      : button.id === 'mute' && status.muted ? 'UNMUTE'
+      : button.id === 'crowd-dance' ? `CROWD: ${status.crowdDanceLabel.toUpperCase()}`
+      : button.id === 'crowd-bed'
+        ? (status.crowdBedEnabled ? 'CROWD BED: ON (≤−14 dB)' : 'CROWD BED: OFF')
+      : button.id === 'spatial-audio' && button !== spatialHintEnableControl
+        ? (status.spatialAudioEnabled ? 'SPATIAL: ON' : 'SPATIAL: OFF')
+      : button.label;
+    ctx.fillStyle = retry ? '#503a1c' : selected ? '#144b61' : '#182535';
+    ctx.strokeStyle = retry ? '#e8bd70' : selected ? '#66e4f4' : '#557485';
+    ctx.lineWidth = selected ? 3 : 2;
+    ctx.fillRect(button.x, button.y, button.width, button.height);
+    ctx.strokeRect(button.x, button.y, button.width, button.height);
+    ctx.fillStyle = blocked ? '#a2aab2' : '#f1faff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText(label, button.x + button.width / 2, button.y + button.height / 2, button.width - 16);
+  }
+
+  private drawMenu(status: Readonly<XrShowHudStatus>, nowMs: number) {
+    const ctx = this.context;
+    ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    if (this.intermission !== null) {
+      // Reuse the single HUD canvas/plane above the blackout fade during multi-act stage changes.
+      const boxW = 760;
+      const boxH = 210;
+      const boxX = (CANVAS_WIDTH - boxW) / 2;
+      const boxY = (CANVAS_HEIGHT - boxH) / 2;
+      ctx.fillStyle = 'rgba(5, 12, 23, 0.96)';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#66e4f4';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#8af0ee';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(this.intermission.kicker, CANVAS_WIDTH / 2, boxY + 46, boxW - 48);
+      ctx.fillStyle = '#f1faff';
+      ctx.font = 'bold 42px sans-serif';
+      ctx.fillText(this.intermission.title, CANVAS_WIDTH / 2, boxY + 106, boxW - 48);
+      ctx.fillStyle = '#b7cad8';
+      ctx.font = '24px sans-serif';
+      ctx.fillText(this.intermission.subtitle, CANVAS_WIDTH / 2, boxY + 162, boxW - 48);
+      this.texture.needsUpdate = true;
+      this.lastStatusDrawMs = nowMs;
+      this.dirty = false;
+      return;
+    }
+    if (this.blink !== null && this.blinkDestination) {
+      // Reuse the single HUD canvas/plane above the fade during viewpoint blinks (zero extra draws/textures).
+      const boxW = 620;
+      const boxH = 128;
+      const boxX = (CANVAS_WIDTH - boxW) / 2;
+      const boxY = (CANVAS_HEIGHT - boxH) / 2;
+      ctx.fillStyle = 'rgba(5, 12, 23, 0.94)';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#66e4f4';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#8af0ee';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText('MOVING TO VIEWPOINT', CANVAS_WIDTH / 2, boxY + 42, boxW - 36);
+      ctx.fillStyle = '#f1faff';
+      ctx.font = 'bold 40px sans-serif';
+      ctx.fillText(this.blinkDestination, CANVAS_WIDTH / 2, boxY + 88, boxW - 36);
+      this.texture.needsUpdate = true;
+      this.lastStatusDrawMs = nowMs;
+      this.dirty = false;
+      return;
+    }
+    if (this.menuOpen) {
+      ctx.fillStyle = 'rgba(5, 12, 23, 0.94)';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      ctx.strokeStyle = '#448a9c';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(12, 12, CANVAS_WIDTH - 24, CANVAS_HEIGHT - 24);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#f1faff';
+      ctx.font = 'bold 38px sans-serif';
+      const headerTitle = status.lookIndex > 0 && status.lookLabel
+        ? status.lookLabel
+        : status.concertActive && status.actNumber && status.actCount
+          ? `Act ${status.actNumber}/${status.actCount} · ${status.actTitle ?? status.sectionLabel}`
+          : status.sectionLabel;
+      ctx.fillText(headerTitle, 28, 62, 625);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#a3e7d1';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(XR_SHOW_SAFETY_LABEL, 996, 58);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#b7cad8';
+      ctx.font = '24px sans-serif';
+      const seconds = Math.floor(status.timeSeconds);
+      const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      const audio = status.audioRetryNeeded ? 'Audio retry needed' : status.muted ? 'Muted' : status.audioState;
+      const venuePrefix = status.concertActive && status.venueLabel ? `${status.venueLabel}  ·  ` : '';
+      ctx.fillText(`${venuePrefix}${this.currentViewpoint.label}  ·  Bar ${status.bar}/${status.totalBars}  ·  ${time}  ·  ${audio}`, 28, 111, 968);
+      ctx.fillStyle = '#223340';
+      ctx.fillRect(28, 134, 968, 5);
+      ctx.fillStyle = '#70e1f4';
+      ctx.fillRect(28, 134, 968 * status.sectionProgress, 5);
+      for (let index = 0; index < this.allControls.length; index++) this.drawButton(this.allControls[index], status);
+      if (status.audioRetryNeeded) {
+        this.drawButton(retryControl, status);
+      } else if (status.spatialAudioEnabled) {
+        this.drawButton(crowdBedControl, status);
+      } else if (!status.spatialHintDismissed) {
+        ctx.fillStyle = '#0f2839';
+        ctx.strokeStyle = '#66e4f4';
+        ctx.lineWidth = 2;
+        ctx.fillRect(28, 594, 968, 64);
+        ctx.strokeRect(28, 594, 968, 64);
+        ctx.fillStyle = '#dffbff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 23px sans-serif';
+        ctx.fillText(XR_SHOW_SPATIAL_HINT_LABEL, 48, 626, 590);
+        this.drawButton(spatialHintEnableControl, status);
+        this.drawButton(spatialHintDismissControl, status);
+      }
+    } else {
+      this.drawButton(showHudControl, status);
+    }
+    this.texture.needsUpdate = true;
+    this.lastStatusDrawMs = nowMs;
+    this.dirty = false;
+  }
+
+  private updateTrackedRays(frame: XRFrame): boolean {
+    let visualIndex = 0;
+    let aiming = false;
+    const sources = this.session.inputSources;
+    if (this.inputEnabled) {
+      for (let index = 0; index < sources.length && visualIndex < this.rayVisuals.length; index++) {
+        const source = sources[index];
+        if (source.targetRayMode !== 'tracked-pointer') continue;
+        const pose = frame.getPose(source.targetRaySpace, this.referenceSpace)?.transform;
+        if (!pose) continue;
+        const { group, ray, reticle } = this.rayVisuals[visualIndex++];
+        group.visible = true;
+        group.position.copy(pose.position);
+        group.quaternion.copy(pose.orientation);
+        const hit = this.menuRayHit(pose.position, xrRayForward(pose.orientation, this.pointerDirection));
+        reticle.visible = hit !== null;
+        // A controller pointed between buttons still takes precedence over head dwell.
+        const hudHit = hit ?? (this.menuOpen ? menuHitTest(this.menuRayOrigin, this.menuRayEnd,
+          CANVAS_WIDTH, CANVAS_HEIGHT, panelBounds, this.menuHitScratch) : null);
+        aiming ||= hudHit !== null;
+        ray.visible = this.menuOpen || reticle.visible;
+        ray.scale.z = hudHit?.distance ?? 2.5;
+        if (hit) reticle.position.z = -hit.distance + 0.009;
+      }
+    }
+    for (; visualIndex < this.rayVisuals.length; visualIndex++) this.rayVisuals[visualIndex].group.visible = false;
+    return aiming;
+  }
+
+  private advanceDwell(hit: XrMenuHit | null, nowMs: number) {
+    const target = hit?.id ?? null;
+    const action = stepGazeDwell(this.dwell, target, nowMs, this.trackedPointerAiming);
+    if (this.trackedPointerAiming) this.inputTier = 'tracked-pointer';
+    this.gazeRig.visible = Boolean(hit) && !this.trackedPointerAiming;
+    if (hit && this.gazeRig.visible) {
+      this.gazeRig.position.copy(this.headOrigin).addScaledVector(this.headDirection, hit.distance - 0.009);
+      this.gazeRig.quaternion.copy(this.menu.quaternion);
+      this.gazeArcGeometry.setDrawRange(0, Math.floor(this.dwell.progress * RING_SEGMENTS) * 6);
+      if (!this.dwell.fired || action) this.inputTier = 'gaze-dwell';
+    }
+    if (action && this.claimedFrame !== this.frameSerial) {
+      this.claimedFrame = this.frameSerial;
+      this.lastGazeActivation = action;
+      this.lastGazeActivationMs = performance.now();
+      this.activate(action as XrShowControlId);
+    }
+  }
+
+  public setVisible(visible: boolean) {
+    this.visible = visible;
+    this.root.visible = visible;
+    if (!visible) {
+      this.inputEnabled = false;
+      this.selectDown = new WeakMap();
+      this.resetDwell();
+    }
+  }
+
+  public update(frame: XRFrame | undefined, timeSeconds: number) {
+    this.frameSerial++;
+    if (!frame || !this.visible) return;
+    // Use the viewer center supplied for this frame. Three's array camera is the first
+    // eye and can keep its previous pose when the runtime loses tracking.
+    const head = frame.getViewerPose(this.referenceSpace)?.transform;
+    if (!head) {
+      this.inputEnabled = false;
+      this.resetDwell();
+      this.trackedPointerAiming = this.updateTrackedRays(frame);
+      return;
+    }
+    this.headOrigin.copy(head.position);
+    xrRayForward(head.orientation, this.headDirection);
+    xrRayUp(head.orientation, this.headUp);
+    this.config.actions.onHeadPose?.(this.headOrigin, this.headDirection, this.headUp, timeSeconds);
+    this.overlayPosition.copy(this.headOrigin).addScaledVector(this.headDirection, COMFORT_PLANE_M);
+    this.fade.position.copy(this.overlayPosition);
+    this.fade.quaternion.copy(head.orientation);
+    this.vignette.position.copy(this.overlayPosition);
+    this.vignette.quaternion.copy(head.orientation);
+
+    const status = this.config.actions.getStatus();
+    if (!this.orientationStarted) {
+      if (this.applyTeleport(frame)) {
+        this.orientationStarted = true;
+        this.config.actions.onOrientationStart?.();
+      }
+      return;
+    }
+    if (!this.orientationFadeComplete) {
+      this.fade.material.opacity = 1 - status.orientationFadeProgress;
+      this.orientationFadeComplete = status.orientationFadeComplete;
+      this.fade.visible = !this.orientationFadeComplete;
+    } else if (this.intermission) {
+      if (!Number.isFinite(this.intermission.startedAt)) this.intermission.startedAt = timeSeconds;
+      if (this.intermission.phase === 'out') {
+        const p = THREE.MathUtils.clamp((timeSeconds - this.intermission.startedAt) * 1000 / XR_SHOW_INTERMISSION_FADE_MS, 0, 1);
+        this.fade.material.opacity = Math.max(this.fade.material.opacity, p);
+        this.fade.visible = true;
+        if (p >= 1) {
+          this.intermission.phase = 'hold';
+          this.intermission.startedAt = timeSeconds;
+          const callback = this.intermission.onBlackout;
+          this.intermission.onBlackout = null;
+          try {
+            callback?.();
+          } catch {
+            if (this.intermission) this.intermission.readyToReveal = true;
+          }
+        }
+      } else if (this.intermission.phase === 'hold') {
+        this.fade.material.opacity = 1;
+        this.fade.visible = true;
+        const heldMs = (timeSeconds - this.intermission.startedAt) * 1000;
+        if (heldMs >= XR_SHOW_INTERMISSION_WATCHDOG_MS) {
+          this.intermission.readyToReveal = true;
+        }
+        if (this.intermission.readyToReveal && this.applyTeleport(frame)) {
+          this.intermission.phase = 'in';
+          this.intermission.startedAt = timeSeconds;
+          this.dirty = true;
+        }
+      } else {
+        const p = THREE.MathUtils.clamp((timeSeconds - this.intermission.startedAt) * 1000 / XR_SHOW_INTERMISSION_FADE_MS, 0, 1);
+        this.fade.material.opacity = 1 - p;
+        if (p >= 1) {
+          this.intermission = null;
+          this.fade.visible = false;
+          this.menu.renderOrder = 9_990;
+          this.placeMenuForViewpoint();
+          this.dirty = true;
+        }
+      }
+    } else if (this.blink) {
+      if (!Number.isFinite(this.blinkStarted)) this.blinkStarted = timeSeconds;
+      const p = THREE.MathUtils.clamp((timeSeconds - this.blinkStarted) * 1000 / XR_SHOW_SNAP_FADE_MS, 0, 1);
+      this.fade.material.opacity = this.blink === 'out' ? p : 1 - p;
+      if (p >= 1) {
+        if (this.blink === 'out' && this.applyTeleport(frame)) {
+          this.blink = 'in';
+          this.blinkStarted = timeSeconds;
+        } else if (this.blink === 'in') {
+          this.blink = null;
+          this.blinkDestination = null;
+          this.fade.visible = false;
+          this.menu.renderOrder = 9_990;
+          this.placeMenuForViewpoint();
+          this.dirty = true;
+        }
+      }
+    }
+
+    this.inputEnabled = this.orientationFadeComplete && this.blink === null && this.intermission === null;
+    if (this.intermission !== null || (this.blink !== null && this.blinkDestination)) {
+      this.menu.renderOrder = 10_005;
+      this.positionMenu(this.headOrigin, flatYaw(this.headDirection, this.tabYaw));
+    } else if (!this.menuOpen) {
+      this.menu.renderOrder = 9_990;
+      this.tabYaw = flatYaw(this.headDirection, this.tabYaw);
+      this.positionMenu(this.headOrigin, this.tabYaw);
+    } else {
+      this.menu.renderOrder = 9_990;
+    }
+    this.trackedPointerAiming = this.updateTrackedRays(frame);
+    const nowMs = timeSeconds * 1000;
+    const hit = this.inputEnabled ? this.menuRayHit(this.headOrigin, this.headDirection) : null;
+    this.advanceDwell(hit, nowMs);
+    if (this.dirty || this.menuOpen && nowMs - this.lastStatusDrawMs >= 250) this.drawMenu(status, nowMs);
+  }
+
+  public activateForTest(id: string) {
+    const button = this.activeButtons().find(control => control.id === id);
+    if (!button) throw new Error(`Unknown or unavailable XR Show control ${id}`);
+    if (this.inputEnabled) this.activate(button.id);
+  }
+
+  private testRay(id: XrShowControlId) {
+    const button = this.activeButtons().find(control => control.id === id);
+    if (!button) throw new Error(`Unknown or unavailable XR Show control ${id}`);
+    const position = this.menu.localToWorld(new THREE.Vector3(
+      (button.x + button.width / 2) / CANVAS_WIDTH - 0.5,
+      0.5 - (button.y + button.height / 2) / CANVAS_HEIGHT,
+      HUD_DISTANCE_M,
+    ));
+    return new XRRigidTransform(position, this.menu.quaternion);
+  }
+
+  public gazeForTest(id: XrShowControlId | null, nowMs: number) {
+    if (!this.inputEnabled) return this.dwell.progress;
+    const transform = id && this.testRay(id);
+    const hit = transform ? this.menuRayHit(transform.position, xrRayForward(transform.orientation, this.pointerDirection)) : null;
+    this.advanceDwell(hit, nowMs);
+    return this.dwell.progress;
+  }
+
+  public transientPointerForTest(id: XrShowControlId, mode: 'transient-pointer' | 'gaze' = 'transient-pointer') {
+    const transform = this.testRay(id);
+    const targetRaySpace = {};
+    const inputSource = { targetRayMode: mode, targetRaySpace };
+    const frame = {
+      getPose: (space: XRSpace, referenceSpace: XRReferenceSpace) =>
+        space === targetRaySpace && referenceSpace === this.referenceSpace ? { transform } : null,
+    };
+    for (const type of ['selectstart', 'select', 'selectend']) {
+      this.session.dispatchEvent(Object.assign(new Event(type), { inputSource, frame }));
+    }
+  }
+
+  public diagnostics() {
+    return {
+      currentViewpoint: this.currentViewpoint.id,
+      menuOpen: this.menuOpen,
+      eyeMode: this.eyeMode,
+      yawOffsetDeg: Math.round(this.yawOffset * 180 / Math.PI),
+      vignette: this.vignette.visible,
+      inputEnabled: this.inputEnabled,
+      inputTier: this.inputTier,
+      trackedPointerAiming: this.trackedPointerAiming,
+      gazeDwellProgress: this.dwell.progress,
+      orientationFadeComplete: this.orientationFadeComplete,
+      blink: this.blink,
+      intermission: this.intermission?.phase ?? null,
+      destinationLabel: this.blinkDestination,
+      menuRenderOrder: this.menu.renderOrder,
+      ownedTextures: 1,
+      controllerCount: this.rayVisuals.length,
+      smoothLocomotion: false,
+      safetyLabel: XR_SHOW_SAFETY_LABEL,
+      buttons: this.activeButtons().map(button => button.id),
+      menuRects: this.activeButtons().map(button => ({ ...button })),
+      menuWidth: HUD_WIDTH_M,
+      menuHeight: HUD_HEIGHT_M,
+      canvasWidth: CANVAS_WIDTH,
+      canvasHeight: CANVAS_HEIGHT,
+      menuPose: {
+        position: { x: this.menu.position.x, y: this.menu.position.y, z: this.menu.position.z },
+        orientation: { x: this.menu.quaternion.x, y: this.menu.quaternion.y, z: this.menu.quaternion.z, w: this.menu.quaternion.w },
+      },
+    };
+  }
+
+  public dispose() {
+    this.session.removeEventListener('selectstart', this.handleSelectStart);
+    this.session.removeEventListener('select', this.handleSelect);
+    this.session.removeEventListener('selectend', this.handleSelectEnd);
+    this.root.removeFromParent();
+    this.menu.geometry.dispose();
+    this.menu.material.dispose();
+    this.texture.dispose();
+    this.fade.geometry.dispose();
+    this.fade.material.dispose();
+    this.vignette.geometry.dispose();
+    this.vignette.material.dispose();
+    this.rayGeometry.dispose();
+    this.rayMaterial.dispose();
+    this.ringGeometry.dispose();
+    this.ringMaterial.dispose();
+    this.gazeArcGeometry.dispose();
+    this.gazeArcMaterial.dispose();
+    this.gazeRingMaterial.dispose();
+  }
+}

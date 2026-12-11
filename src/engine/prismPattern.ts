@@ -499,11 +499,12 @@ export const PRISM_AERIAL_GLSL = /* glsl */ `
         bundle += exp2(-${glslNum(PRISM_AERIAL_EXP2_COEFF)} * a * a) + exp2(-${glslNum(PRISM_AERIAL_EXP2_COEFF)} * b * b);
       }
       // Keep the total weight of the projected Gaussians constant across topologies.
-      return bundle * ${glslNum(PRISM_SHAFT_COUNT / LINEAR_PRISM_SHAFT_COUNT)};
-    }
-    for (int k = 0; k < ${PRISM_SHAFT_COUNT}; k++) {
-      float offset = across - radius * sin(phase + float(k) * 0.78539816);
-      bundle += exp2(-${glslNum(PRISM_AERIAL_EXP2_COEFF)} * offset * offset);
+      bundle *= ${glslNum(PRISM_SHAFT_COUNT / LINEAR_PRISM_SHAFT_COUNT)};
+    } else {
+      for (int k = 0; k < ${PRISM_SHAFT_COUNT}; k++) {
+        float offset = across - radius * sin(phase + float(k) * 0.78539816);
+        bundle += exp2(-${glslNum(PRISM_AERIAL_EXP2_COEFF)} * offset * offset);
+      }
     }
     return bundle;
   }

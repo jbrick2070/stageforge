@@ -19,6 +19,7 @@ async function bootArenaIlda(page) {
   await page.getByRole('button', { name: 'Lasers', exact: true }).click();
   await page.getByRole('button', { name: 'Load demo', exact: true }).click();
   await page.evaluate(() => {
+    window.stageforgeProbe.setRenderSettings({ detailedHumans: false });
     window.stageforgeProbe.patchShowState({
       autoDirector: false,
       audioReactive: false,
@@ -35,6 +36,8 @@ async function bootArenaIlda(page) {
       },
       atmo: { hazeLevel: 0.48, smokeOutput: 0, co2Active: false },
     });
+    // Advance past the 380 ms preview flash governor refractory window so ILDA emission settles deterministically.
+    for (let i = 0; i < 4; i++) window.stageforgeProbe.stepAndReadLuminance(120);
   });
   await waitFrames(page, 5);
 }
@@ -50,12 +53,7 @@ test('Sprint 21: high-tier line replacement, visual/core parity, safety isolatio
   await page.setViewportSize({ width: 1280, height: 720 });
   await bootArenaIlda(page);
 
-  const result = await page.evaluate(async () => {
-    const nextFrames = (count = 3) => new Promise((resolve) => {
-      let i = 0;
-      const step = () => (++i >= count ? resolve() : requestAnimationFrame(step));
-      requestAnimationFrame(step);
-    });
+  const comparison = await page.evaluate(async () => {
     const decode = (url) => new Promise((resolve, reject) => {
       const image = new Image();
       image.onload = () => {
@@ -164,51 +162,6 @@ test('Sprint 21: high-tier line replacement, visual/core parity, safety isolatio
       if (i % 4 === 3) probe.rebuildRig();
     }
     probe.setRenderSettings({ ildaScanEnergy: true });
-    await nextFrames(4);
-    const beforeContext = probe.graphicsProbe();
-    const canvas = document.querySelector('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    const lose = gl?.getExtension?.('WEBGL_lose_context');
-    if (lose) {
-      const restored = new Promise((resolve) => canvas.addEventListener('webglcontextrestored', resolve, { once: true }));
-      lose.loseContext();
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      lose.restoreContext();
-      await restored;
-    }
-    await nextFrames(4);
-    probe.redrawAndCapture();
-    const afterContext = probe.graphicsProbe();
-
-    const count = 4000;
-    const xy = new Int16Array(count * 2);
-    const rgb = new Uint8Array(count * 3);
-    const blank = new Uint8Array(count);
-    for (let i = 0; i < count; i++) {
-      xy[i * 2] = -32000 + ((i * 997) % 64000);
-      xy[i * 2 + 1] = -28000 + ((i * 577) % 56000);
-      rgb[i * 3] = 40 + (i % 216);
-      rgb[i * 3 + 1] = 255;
-      rgb[i * 3 + 2] = 220;
-    }
-    probe.loadIldaClip({
-      name: 'Dense bounded fixture',
-      frames: [{
-        name: 'DENSE', company: 'TEST', format: 5, offset: 0, count, litCount: count,
-        litSpanX: 1.95, litSpanY: 1.71, minLitX: -0.98, maxLitX: 0.97, minLitY: -0.85, maxLitY: 0.86,
-      }],
-      xy, rgb, blank, totalPoints: count,
-      bounds: { minX: -0.98, maxX: 0.97, minY: -0.85, maxY: 0.86, hasLitPoints: true },
-      warnings: [],
-    });
-    await nextFrames(4);
-    probe.redrawAndCapture();
-    const denseProbe = probe.graphicsProbe();
-
-    probe.loadIldaClip(null);
-    await nextFrames(3);
-    const unloaded = probe.graphicsProbe();
-
     return {
       lineCalls: lineProbe.stats.calls,
       ribbonCalls: ribbonProbe.stats.calls,
@@ -220,12 +173,6 @@ test('Sprint 21: high-tier line replacement, visual/core parity, safety isolatio
       blackout: blackoutProbe.ilda.scanEnergy,
       physicalInvariant: physicalBefore === physicalAfter,
       preflightInvariant: preflightBefore === preflightAfter,
-      beforeContext: beforeContext.ilda.scanEnergy,
-      afterContext: afterContext.ilda.scanEnergy,
-      dense: denseProbe.ilda.scanEnergy,
-      denseCalls: denseProbe.stats.calls,
-      unloadedBytes: unloaded.resources.ildaScanEnergyExtraBufferBytes,
-      unloadedSegments: unloaded.ilda.bakedSegments,
       tier: ribbonProbe.tier,
       isolatedOffMeasure,
       isolatedOnMeasure,
@@ -236,6 +183,68 @@ test('Sprint 21: high-tier line replacement, visual/core parity, safety isolatio
       ribbonUrl,
     };
   });
+
+  const ribbonsActive = () => page.evaluate(() => window.stageforgeProbe.graphicsProbe().ilda.scanEnergy.active);
+  // Blackout recovery can still be held by the preview flash limiter after the rebuilt rig has rendered.
+  await expect.poll(ribbonsActive, { message: 'ILDA ribbons resume after blackout and rig rebuild' }).toBe(true);
+  const beforeContext = await page.evaluate(async () => {
+    const { seq } = window.stageforgeProbe.controlLoopHealth();
+    const canvas = document.querySelector('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    const lose = gl?.getExtension?.('WEBGL_lose_context');
+    if (lose) {
+      const restored = new Promise((resolve) => canvas.addEventListener('webglcontextrestored', resolve, { once: true }));
+      lose.loseContext();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      lose.restoreContext();
+      await restored;
+    }
+    return seq;
+  });
+  await expect.poll(() => page.evaluate((previousSeq) => {
+    const probe = window.stageforgeProbe;
+    const { seq, contextLost } = probe.controlLoopHealth();
+    return seq > previousSeq && !contextLost && probe.graphicsProbe().ilda.scanEnergy.active;
+  }, beforeContext), { message: 'ILDA ribbons resume after context restoration' }).toBe(true);
+
+  await page.evaluate(() => {
+    const count = 4000;
+    const xy = new Int16Array(count * 2);
+    const rgb = new Uint8Array(count * 3);
+    const blank = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      xy[i * 2] = -32000 + ((i * 997) % 64000);
+      xy[i * 2 + 1] = -28000 + ((i * 577) % 56000);
+      rgb[i * 3] = 40 + (i % 216);
+      rgb[i * 3 + 1] = 255;
+      rgb[i * 3 + 2] = 220;
+    }
+    window.stageforgeProbe.loadIldaClip({
+      name: 'Dense bounded fixture',
+      frames: [{
+        name: 'DENSE', company: 'TEST', format: 5, offset: 0, count, litCount: count,
+        litSpanX: 1.95, litSpanY: 1.71, minLitX: -0.98, maxLitX: 0.97, minLitY: -0.85, maxLitY: 0.86,
+      }],
+      xy, rgb, blank, totalPoints: count,
+      bounds: { minX: -0.98, maxX: 0.97, minY: -0.85, maxY: 0.86, hasLitPoints: true },
+      warnings: [],
+    });
+  });
+  await waitFrames(page, 4);
+  const denseProbe = await page.evaluate(() => {
+    window.stageforgeProbe.redrawAndCapture();
+    return window.stageforgeProbe.graphicsProbe();
+  });
+  await page.evaluate(() => window.stageforgeProbe.loadIldaClip(null));
+  await waitFrames(page, 3);
+  const unloaded = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
+  const result = {
+    ...comparison,
+    dense: denseProbe.ilda.scanEnergy,
+    denseCalls: denseProbe.stats.calls,
+    unloadedBytes: unloaded.resources.ildaScanEnergyExtraBufferBytes,
+    unloadedSegments: unloaded.ilda.bakedSegments,
+  };
 
   await testInfo.attach('arena-ilda-line.png', {
     body: Buffer.from(result.lineUrl.split(',')[1], 'base64'),
@@ -273,8 +282,6 @@ test('Sprint 21: high-tier line replacement, visual/core parity, safety isolatio
   expect(result.blackout.active).toBe(false);
   expect(result.physicalInvariant).toBe(true);
   expect(result.preflightInvariant).toBe(true);
-  expect(result.beforeContext.active).toBe(true);
-  expect(result.afterContext.active).toBe(true);
   expect(result.dense.active).toBe(false);
   expect(result.dense.fallbackProjectors).toBeGreaterThan(0);
   expect(result.dense.capacityTriangles).toBeLessThanOrEqual(16_000);
@@ -365,6 +372,7 @@ test.describe('Sprint 21 low tier and combined optional ceiling', () => {
     expect(limited).toBe(true);
 
     await page.getByRole('button', { name: 'Display and safety settings' }).click();
+    await page.getByTestId('display-advanced-summary').click();
     const checkbox = page.getByTestId('render-ilda-scan-energy-checkbox');
     await expect(checkbox).toBeChecked();
     const box = await checkbox.locator('..').boundingBox();

@@ -952,6 +952,7 @@ export function evaluateAudioModulation(
   state: AudioModulationState,
   dt: number,
   out: AudioModulationFrame,
+  projectorAliases?: ReadonlyMap<string, string>,
 ): AudioModulationFrame {
   const mappings = look.audioMap?.mappings;
   const count = mappings ? Math.min(mappings.length, MAX_AUDIO_MAPPINGS) : 0;
@@ -1065,7 +1066,8 @@ export function evaluateAudioModulation(
     entry.enabled = m.enabled;
     entry.group = m.target.group;
     entry.param = m.target.param;
-    entry.projectorKey = m.target.projectorKey;
+    const authoredProjector = m.target.projectorKey;
+    entry.projectorKey = authoredProjector && (projectorAliases?.get(authoredProjector) ?? authoredProjector);
 
     if (!m.enabled || !isValidAudioTargetParam(m.target.group, m.target.param)) {
       slot.envelope = 0;
@@ -1092,7 +1094,8 @@ export function evaluateAudioModulation(
     entry.envelope = env;
     entry.modulatedValue = 0;
 
-    const { group, param, projectorKey } = m.target;
+    const { group, param } = m.target;
+    const { projectorKey } = entry;
     if (group === 'beam') {
       if (param === 'dimmer') { beamDimDelta += delta; beamDimMapped = true; }
       else if (param === 'zoom') { beamZoomDelta += delta; beamZoomMapped = true; }

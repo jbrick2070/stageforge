@@ -34,7 +34,7 @@ export class DemoScore {
   private lastSubdivision = 0;
   private disposed = false;
 
-  constructor(private readonly ctx: AudioContext, output: AudioNode) {
+  constructor(private readonly ctx: BaseAudioContext, output: AudioNode) {
     this.mix = ctx.createDynamicsCompressor();
     this.mix.threshold.value = -12;
     this.mix.knee.value = 10;
@@ -73,7 +73,10 @@ export class DemoScore {
       this.voices.delete(source);
     };
     this.voices.set(source, release);
-    source.onended = release;
+    // OfflineAudioContext runs faster than real time on a worker thread; disconnecting
+    // nodes from main-thread `onended` races rendering quanta. Skip `onended` offline
+    // and let `dispose()` / context GC clean up deterministically after `startRendering()`.
+    if (!('startRendering' in this.ctx)) source.onended = release;
     if (source instanceof AudioBufferSourceNode) source.start(at, (at * 0.73) % this.noise.duration);
     else source.start(at);
     source.stop(at + duration);

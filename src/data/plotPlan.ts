@@ -1,6 +1,7 @@
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import type { CatalogBodyFamily } from './equipmentCatalog';
 import { bodyFamilyFor, symbolForHardware, type EquipmentSymbol } from './equipmentSymbols';
+import type { RigLoadsReport } from './rigLoads';
 import type { NativeStage } from './showFile';
 import { PAPERWORK_SIMULATED_MAP_NOTICE, type PaperworkUnitStatus, type ShowPaperwork } from './showPaperwork';
 import { getPlatforms, podWorldPoint, trussCenterLine } from './stageDesign';
@@ -279,13 +280,23 @@ export interface PlotHang {
 
 export interface PlotCaption {
   id: string;
-  kind: 'truss' | 'wall' | 'hang';
+  kind: 'truss' | 'wall' | 'hang' | 'center-of-gravity';
   text: string;
   x: number;
   y: number;
   anchor: 'start' | 'middle';
   fontSize: number;
   box: RectMm;
+}
+
+export interface PlotCenterOfGravityMarker extends PlanPoint {
+  scope: 'rig' | 'pod';
+  podId?: string;
+  label: string;
+  coverage: RigLoadsReport['centerOfGravity']['coverage'];
+  pageX: number;
+  pageY: number;
+  caption?: PlotCaption;
 }
 
 export type PlotLabelMode = 'inside' | 'adjacent' | 'leader' | 'number-only';
@@ -309,6 +320,7 @@ export interface PlotFixtureLabel {
 
 export interface PlotFixture {
   fixtureNumber: number;
+  fixtureLabel?: string;
   unitNumber: number;
   mountOrder: number;
   positionId: string;
@@ -397,6 +409,7 @@ export interface PlotPlanModel {
   trusses: PlotTruss[];
   walls: PlotWall[];
   hangs: PlotHang[];
+  centerOfGravityMarkers: PlotCenterOfGravityMarker[];
   /** Structure captions (trusses, walls, hangs) placed inside the plan area and treated as label obstacles. */
   captions: PlotCaption[];
   fixtures: PlotFixture[];
@@ -699,6 +712,17 @@ export function buildPlotPlan(
     };
   });
 
+  const rigCenter = paperwork.loads.centerOfGravity;
+  const centers = [
+    { scope: 'rig' as const, label: 'Rig CoG', center: rigCenter, podId: undefined },
+    ...paperwork.loads.pods.map((pod) => ({
+      scope: 'pod' as const,
+      label: `CoG · ${pod.podName}`,
+      center: pod.centerOfGravity,
+      podId: pod.podId,
+    })),
+  ];
+
   // 2. Rig world bounds (metres).
   let minX = Infinity;
   let maxX = -Infinity;
@@ -730,6 +754,9 @@ export function buildPlotPlan(
   for (const h of hangs) {
     for (const p of h.quad) include(p.x, p.z);
     include(h.aimTip.x, h.aimTip.z);
+  }
+  for (const { center } of centers) {
+    if (center.suspendedCentroid) include(center.suspendedCentroid.x, center.suspendedCentroid.z);
   }
 
   const unitSymbols = paperwork.units.map((u) => {
@@ -874,7 +901,7 @@ export function buildPlotPlan(
     anchor: 'start' | 'middle',
     maxWidthMm: number,
     fontSize: number,
-  ) => {
+  ): PlotCaption | undefined => {
     const text = truncateToWidth(rawText, maxWidthMm, fontSize, true);
     if (!text) return;
     const textW = estimateTextWidthMm(text, fontSize, true) + 0.6;
@@ -899,7 +926,7 @@ export function buildPlotPlan(
     }
 
     labelGrid.insert(obstacleId++, chosenBox);
-    captions.push({
+    return {
       id,
       kind,
       text,
@@ -908,11 +935,11 @@ export function buildPlotPlan(
       anchor,
       fontSize,
       box: chosenBox,
-    });
+    };
   };
 
   for (const t of trusses) {
-    placeCaption(
+    const caption = placeCaption(
       `tl-${t.id}`,
       'truss',
       `${t.name} (${t.baseY.toFixed(1)} m)`,
@@ -922,9 +949,10 @@ export function buildPlotPlan(
       34,
       1.7,
     );
+    if (caption) captions.push(caption);
   }
   for (const w of walls) {
-    placeCaption(
+    const caption = placeCaption(
       `wl-${w.id}`,
       'wall',
       w.label,
@@ -934,9 +962,10 @@ export function buildPlotPlan(
       30,
       1.7,
     );
+    if (caption) captions.push(caption);
   }
   for (const h of hangs) {
-    placeCaption(
+    const caption = placeCaption(
       `hl-${h.index}`,
       'hang',
       h.label,
@@ -946,6 +975,7 @@ export function buildPlotPlan(
       22,
       1.65,
     );
+    if (caption) captions.push(caption);
   }
 
   // 6. Place fixture labels using spatial grid obstacle checks.
@@ -990,8 +1020,10 @@ export function buildPlotPlan(
     const isIssue = u.status !== 'ok';
     const primaryStr = isIssue ? `${u.fixtureNumber}!` : String(u.fixtureNumber);
 
+    const shortLabel = u.label ? [...u.label].slice(0, 24).join('') + ([...u.label].length > 24 ? '…' : '') : '';
+    const fullTitle = shortLabel ? `${primaryStr} ${shortLabel}` : primaryStr;
     const fullW =
-      Math.max(estimateTextWidthMm(primaryStr, 2.0, true), estimateTextWidthMm(u.dmxLabel, 1.45, false)) + 0.9;
+      Math.max(estimateTextWidthMm(fullTitle, 2.0, true), estimateTextWidthMm(u.dmxLabel, 1.45, false)) + 0.9;
     const fullH = 4.1;
     const numOnlyW = estimateTextWidthMm(primaryStr, 1.8, true) + 0.8;
     const numOnlyH = 2.4;
@@ -1020,7 +1052,7 @@ export function buildPlotPlan(
       const leader = withLeader ? leaderToBox(pageX, pageY, box) : undefined;
       chosen = {
         mode,
-        primaryText: primaryStr,
+        primaryText: mode === 'number-only' ? primaryStr : fullTitle,
         secondaryText: mode === 'number-only' ? null : u.dmxLabel,
         box,
         textX: box.x + box.w / 2,
@@ -1121,6 +1153,7 @@ export function buildPlotPlan(
 
     return {
       fixtureNumber: u.fixtureNumber,
+      fixtureLabel: u.label,
       unitNumber: u.unitNumber,
       mountOrder: u.mountOrder,
       positionId: u.positionId,
@@ -1141,6 +1174,41 @@ export function buildPlotPlan(
       label: chosen,
     };
   });
+
+  // Place CoG labels after fixture labels so they fit around the existing plot annotations.
+  const centerOfGravityMarkers: PlotCenterOfGravityMarker[] = [];
+  for (const { scope, podId, label, center } of centers) {
+    const point = center.suspendedCentroid;
+    if (!point || !finite(point.x) || !finite(point.z)) continue;
+    const coverage = center.coverage;
+    const pageX = toPageX(point.x);
+    const pageY = toPageY(point.z);
+    const fontSize = 1.8;
+    const maxLabelWidth = 53;
+    const suffix = coverage === 'complete' ? '' : ` · ${coverage}`;
+    const suffixWidth = estimateTextWidthMm(suffix, fontSize, true);
+    const shortLabel = truncateToWidth(label, maxLabelWidth - suffixWidth - 0.5, fontSize, true);
+    centerOfGravityMarkers.push({
+      scope,
+      podId,
+      label: `${label}${suffix}`,
+      x: point.x,
+      z: point.z,
+      coverage,
+      pageX,
+      pageY,
+      caption: placeCaption(
+        `cog-${scope}-${podId ?? ''}`,
+        'center-of-gravity',
+        `${shortLabel}${suffix}`,
+        pageX,
+        pageY,
+        'middle',
+        maxLabelWidth,
+        fontSize,
+      ),
+    });
+  }
 
   // 7. Legend aggregation (exact parity with paperwork.instrumentRows; sums inventory rows across DMX modes).
   const legendMap = new Map<string, PlotLegendRow>();
@@ -1218,6 +1286,9 @@ export function buildPlotPlan(
   const noticeSegments = [PAPERWORK_SIMULATED_MAP_NOTICE];
   if (denseNote) noticeSegments.push(denseNote);
   if (oversizeNote) noticeSegments.push(oversizeNote);
+  if (!rigCenter.suspendedCentroid && rigCenter.coverage !== 'complete') {
+    noticeSegments.push('Rig CoG unavailable due to incomplete mass coverage.');
+  }
   const bottomNoticeLines = wrapTextToLines(noticeSegments.join('  ·  '), geom.planW - 3, 1.65, false);
 
   return {
@@ -1244,6 +1315,7 @@ export function buildPlotPlan(
     trusses,
     walls,
     hangs,
+    centerOfGravityMarkers,
     captions,
     fixtures,
     numberOnlyCount,

@@ -15,6 +15,8 @@ export const AUDIENCE_FRONT_RAILS = {
   theatre: { offset: 2.1, depth: 0.25, height: 1 },
 } as const;
 
+export const THEATRE_STALLS = { rows: 14, pitch: 0.95, firstRowOffset: 3.2, rearFloorDepth: 2 } as const;
+
 export const VENUE_WALL_THICKNESS = { club: 0.4, theatre: 0.6, arena: 0.6, warehouse: 0.6, festival: 0 } as const;
 
 export function clubStandingArea(halfWidth: number, front: number) {
@@ -168,7 +170,8 @@ export function computeVenueBounds(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
     const houseW = Math.max(18, openW + 8);
     const halfWidth = houseW / 2;
     const backZ = -stageDepth / 2 - 1.2;
-    const rearZ = front + 3.2 + 14 * 0.95 + 2.0; // firstZ + rows * pitch + 2.0
+    const { rows, pitch, firstRowOffset, rearFloorDepth } = THEATRE_STALLS;
+    const rearZ = front + firstRowOffset + rows * pitch + rearFloorDepth;
     const ceilingY = 10.5;
     return {
       venue,

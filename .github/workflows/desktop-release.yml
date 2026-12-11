@@ -1,0 +1,163 @@
+name: Desktop Release (Windows & macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: 'Build lane: preview (unsigned/ad-hoc internal test) or signed-release (fail-closed production)'
+        required: true
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - signed-release
+  push:
+    tags:
+      - 'v*-preview*'
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-lane:
+    runs-on: ubuntu-latest
+    outputs:
+      lane: ${{ steps.mode.outputs.lane }}
+      signed: ${{ steps.mode.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify monotonic semver & tag match
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          node -e '
+            const pkgVer = require("./package.json").version;
+            const tag = (process.env.GITHUB_REF_NAME || "").replace(/^v/, "");
+            const tagBase = tag.split("-")[0];
+            const [maj, min] = pkgVer.split(".").map(Number);
+            if (!(maj > 1 || (maj === 1 && min >= 3))) {
+              console.error("package.json version regressed below 1.3.0:", pkgVer);
+              process.exit(1);
+            }
+            if (tagBase !== pkgVer) {
+              console.error(`Tag ${process.env.GITHUB_REF_NAME} does not match package.json version ${pkgVer}`);
+              process.exit(1);
+            }
+          '
+      - id: mode
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            LANE="${{ inputs.lane }}"
+          elif [[ "${{ github.ref_name }}" == *"-preview"* ]]; then
+            LANE="preview"
+          else
+            LANE="signed-release"
+          fi
+          echo "lane=${LANE}" >> "$GITHUB_OUTPUT"
+          if [ "${LANE}" = "signed-release" ]; then
+            echo "signed=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=0" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-windows:
+    needs: resolve-lane
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify signing secrets (fail-closed for signed-release)
+        if: needs.resolve-lane.outputs.signed == '1'
+        shell: pwsh
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not $env:CSC_LINK -or -not $env:CSC_KEY_PASSWORD) {
+            Write-Error "Signed Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD secrets."
+            exit 1
+          }
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:web
+      - run: node scripts/check-bundle.mjs
+      - run: npm run desktop:prepare:built
+      - name: Package Windows NSIS + Portable (x64)
+        env:
+          STAGEFORGE_RELEASE_SIGNED: ${{ needs.resolve-lane.outputs.signed }}
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npm run desktop:win:package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stageforge-win-x64-${{ needs.resolve-lane.outputs.lane }}
+          path: |
+            desktop/build/release/*.exe
+            desktop/build/release/*.blockmap
+          if-no-files-found: error
+
+  build-macos:
+    needs: resolve-lane
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify Apple signing & notarization secrets (fail-closed for signed-release)
+        if: needs.resolve-lane.outputs.signed == '1'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.APPLE_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CSC_LINK" ] || [ -z "$CSC_KEY_PASSWORD" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "Signed macOS release requires APPLE_CSC_LINK, APPLE_CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID." >&2
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run desktop:prepare:built
+      - name: Package macOS DMG + ZIP (${{ matrix.arch }})
+        env:
+          STAGEFORGE_RELEASE_SIGNED: ${{ needs.resolve-lane.outputs.signed }}
+          CSC_LINK: ${{ secrets.APPLE_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            npm run desktop:mac:package
+          else
+            npm run desktop:mac:x64:package
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stageforge-mac-${{ matrix.arch }}-${{ needs.resolve-lane.outputs.lane }}
+          path: |
+            desktop/build/release/*.dmg
+            desktop/build/release/*.zip
+            desktop/build/release/*.blockmap
+          if-no-files-found: error

@@ -6,12 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 /**
- * Generate a 48 kHz 16-bit mono PCM WAV with periodic pulses containing:
- *  - 60 Hz kick sine (band 0)
- *  - Dense 3.2..4.8 kHz comb (bands 8-14 at both 44.1 kHz and 48 kHz)
- *  - Dense 8.8..11.0 kHz comb (hats bands 24-31 at both 44.1 kHz and 48 kHz)
+ * Generate a 16-bit mono PCM WAV with periodic kick, midrange and hats pulses.
+ * Scale the tone frequencies with the sample rate to reach the same FFT bands.
  */
-function buildPulsedTestWav(durationSec = 4, periodSec = 0.5, onSec = 0.175, sampleRate = 48000) {
+function buildPulsedTestWav(durationSec = 4, periodSec = 0.5, onSec = 0.175, {
+  sampleRate = 48000, hatsDelaysSec = [0], gain = 1,
+} = {}) {
   const numSamples = Math.floor(durationSec * sampleRate);
   const dataBytes = numSamples * 2;
   const buf = Buffer.alloc(44 + dataBytes);
@@ -30,22 +30,27 @@ function buildPulsedTestWav(durationSec = 4, periodSec = 0.5, onSec = 0.175, sam
   buf.writeUInt32LE(dataBytes, 40);
 
   // Dense combs (~100 Hz spacing) with deterministic spread phases so every FFT bin in the target range lights up cleanly.
-  const kickComb = [75, 175, 275]; // fills bins 0..3 (band 0 = 0..375 Hz)
+  const kickComb = [75, 175, 275];
+  const frequencyScale = sampleRate / 48000;
   const midComb = [];
   for (let f = 3100; f <= 4900; f += 100) midComb.push({ f, ph: (f * 0.017) % (Math.PI * 2) });
   const hiComb = [];
   for (let f = 8800; f <= 11200; f += 100) hiComb.push({ f, ph: (f * 0.023) % (Math.PI * 2) });
   const rampSec = 0.005;
+  const pulseEnvelope = (phase) => {
+    if (phase < 0 || phase >= onSec) return 0;
+    const edge = Math.min(phase, onSec - phase);
+    return edge < rampSec ? 0.5 - 0.5 * Math.cos(Math.PI * edge / rampSec) : 1;
+  };
 
   for (let i = 0; i < numSamples; i++) {
-    const t = i / sampleRate;
-    const phase = t % periodSec;
-    let env = 0;
-    if (phase < onSec) {
-      if (phase < rampSec) env = 0.5 - 0.5 * Math.cos((Math.PI * phase) / rampSec);
-      else if (phase > onSec - rampSec) env = 0.5 - 0.5 * Math.cos((Math.PI * (onSec - phase)) / rampSec);
-      else env = 1;
-    }
+    const trackTime = i / sampleRate;
+    const phase = trackTime % periodSec;
+    const period = Math.floor(trackTime / periodSec);
+    const t = trackTime * frequencyScale;
+    const env = pulseEnvelope(phase);
+    const hatsDelaySec = hatsDelaysSec[period % hatsDelaysSec.length];
+    const hatsEnv = Math.min(env, pulseEnvelope(phase - hatsDelaySec));
     let sample = 0;
     if (env > 0) {
       let kickAcc = 0;
@@ -53,14 +58,16 @@ function buildPulsedTestWav(durationSec = 4, periodSec = 0.5, onSec = 0.175, sam
       let s = (0.45 / kickComb.length) * kickAcc;
       let midAcc = 0;
       for (const { f, ph } of midComb) midAcc += Math.sin(2 * Math.PI * f * t + ph);
-      let hiAcc = 0;
-      for (const { f, ph } of hiComb) hiAcc += Math.sin(2 * Math.PI * f * t + ph);
-      // Normalize combs by sqrt(N) so each bin has strong RMS energy while total peak stays < 1.
+      // Normalize combs by sqrt(N) to keep each bin's RMS energy strong.
       s += (0.28 / Math.sqrt(midComb.length)) * midAcc;
-      s += (0.28 / Math.sqrt(hiComb.length)) * hiAcc;
       sample = s * env;
     }
-    const clamped = Math.max(-1, Math.min(1, sample));
+    if (hatsEnv > 0) {
+      let hiAcc = 0;
+      for (const { f, ph } of hiComb) hiAcc += Math.sin(2 * Math.PI * f * t + ph);
+      sample += (0.28 / Math.sqrt(hiComb.length)) * hiAcc * hatsEnv;
+    }
+    const clamped = Math.max(-1, Math.min(1, sample * gain));
     buf.writeInt16LE(Math.round(clamped * 32767), 44 + i * 2);
   }
   return buf;
@@ -70,9 +77,7 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
   await page.setViewportSize({ width: 900, height: 600 });
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-audio-e2e-'));
   const wavPath = path.join(tmpDir, 'pulse.wav');
-  // Keep both plateaus wide enough to sample from the rendered frame loop.
   const periodSec = 2;
-  await writeFile(wavPath, buildPulsedTestWav(8, periodSec, 0.9));
 
   try {
     await page.goto('/?probe');
@@ -83,12 +88,9 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
     // Select Laser Tunnel cue so lasers are enabled (rotation 0.65) and wash/beam have headroom.
     await page.getByRole('button', { name: /Laser Tunnel/ }).first().click();
 
-    // Open Audio section in Show cues tab and load generated pulsed WAV track.
+    // Configure the mappings before starting the track so the first hats edge is observable.
     const audioToggle = page.getByRole('button', { name: /^Audio \(/ });
     await audioToggle.click();
-    await page.getByLabel('Load track for audio mappings').setInputFiles(wavPath);
-    await expect(page.getByText('pulse', { exact: true })).toBeVisible();
-    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime())).toBeGreaterThan(0.05);
 
     // Drag across the 32-band FFT meter to select bands 8-14, then add presets and custom band mapping.
     const fftMeter = page.getByTestId('audio-fft-meter');
@@ -105,6 +107,22 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
     await page.getByRole('button', { name: /Add band 8–14/ }).click();
 
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioModulation().entries.length)).toBe(3);
+    const initialFlashMs = await page.evaluate(() => window.stageforgeProbe.fixtureParams('beam').strobe.lastFlashMs);
+    const sampleRate = await page.evaluate(async () => {
+      const context = new AudioContext();
+      const rate = context.sampleRate;
+      await context.close();
+      return rate;
+    });
+    // Keep headroom so clipping cannot trigger the hats gate during the wash rise.
+    // Vary the delayed hats onset so it can land between beat-grid flashes.
+    await writeFile(wavPath, buildPulsedTestWav(8, periodSec, 1, {
+      sampleRate, hatsDelaysSec: [0.45, 0.56, 0.67, 0.78], gain: 0.5,
+    }));
+    await page.getByLabel('Load track for audio mappings').setInputFiles(wavPath);
+    await expect(page.getByText('pulse', { exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime())).toBeGreaterThan(0.05);
+    expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 
     // Sample fixtureParams(), audioModulation(), dmxSnapshot() and audio playback clock across multiple pulse cycles.
     const samples = await page.evaluate(async period => {
@@ -117,7 +135,8 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
       const start = performance.now();
       while (performance.now() - start < period * 4000) {
         await new Promise((r) => requestAnimationFrame(r));
-        const tAudio = window.stageforgeProbe.audioPlaybackTime();
+        const tAudio = probe.renderedPlaybackTime();
+        if (tAudio === null) continue;
         const wash = window.stageforgeProbe.fixtureParams('wash');
         const beam = window.stageforgeProbe.fixtureParams('beam');
         const laser = window.stageforgeProbe.fixtureParams('laser');
@@ -130,6 +149,9 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
           appliedWashDimmer: washLevel.appliedDimmer,
           beamDimmer: beam.dimmer,
           beamStrobeGate: beam.strobe.gateOn,
+          beamLastFlashMs: beam.strobe.lastFlashMs,
+          beamStrobeEnvelope: beam.strobe.envelope,
+          beamStrobeLimited: beam.strobe.limited,
           beamStrobeMode: beam.strobe.mode,
           laserRotation: laser.rotation,
           // Arena rig front truss beams start at U1 ch 1 (strobe = offset 7 -> index 7),
@@ -144,13 +166,24 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
 
     const washValues = samples.map((s) => s.washDimmer);
     const rotValues = samples.map((s) => s.laserRotation);
-    const strobeOns = samples.filter((s) => s.beamStrobeGate).length;
     const strobeOffs = samples.filter((s) => !s.beamStrobeGate).length;
 
     // All three mapped targets must react clearly to the pulses.
     expect(Math.max(...washValues) - Math.min(...washValues)).toBeGreaterThan(0.15);
     expect(Math.max(...rotValues) - Math.min(...rotValues)).toBeGreaterThan(0.1);
-    expect(strobeOns).toBeGreaterThan(0);
+    const kickOnly = samples.filter(({ tAudio }) => {
+      const phase = tAudio % periodSec;
+      return phase >= 0.12 && phase <= 0.35;
+    });
+    expect(kickOnly.length).toBeGreaterThan(0);
+    expect(Math.max(...kickOnly.map((s) => s.beamStrobeEnvelope))).toBeLessThan(0.2);
+    // An admitted edge stays recorded even if its 50 ms pulse falls between samples.
+    const peakHats = Math.max(...samples.map((s) => s.beamStrobeEnvelope));
+    const limitedFrames = samples.filter((s) => s.beamStrobeLimited).length;
+    expect(
+      samples.some((s) => Number.isFinite(s.beamLastFlashMs) && s.beamLastFlashMs > initialFlashMs),
+      `Expected an admitted hats edge (peak signal ${peakHats.toFixed(3)}, ${limitedFrames} limited frames)`,
+    ).toBe(true);
     expect(strobeOffs).toBeGreaterThan(0);
     expect(samples.every((s) => s.beamStrobeMode === 'mapped' && s.dmxBeamStrobeByte === 0)).toBe(true);
 

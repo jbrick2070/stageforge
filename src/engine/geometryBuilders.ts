@@ -10,11 +10,12 @@ import {
   makeOriginalTicketTakerGeometry, makeSeatedOriginalHumanGeometry, seatedHumanSupport,
 } from './originalCrowdGeometry';
 import { packCrowdGeometry, setPackedCrowdMaterial } from './packedCrowdGeometry';
+import { registerShaderHook } from './shaderHookRegistry';
 import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
 import { stageSurfaceHeight } from '../data/stageDesign';
-import { AUDIENCE_FRONT_RAILS, clubStandingArea, VENUE_WALL_THICKNESS } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, clubStandingArea, THEATRE_STALLS, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
 import type { SpeakerHang } from '../data/studioGeometry';
 import { theatreSeatAnchors, type ResolvedCrowdLayout, type ResolvedCrowdPlacement, type TheatreSeatAnchor } from '../data/crowdPlacement';
@@ -30,6 +31,7 @@ import {
   planCrowdFigureBatches,
   type CrowdModelId,
   type CrowdPose,
+  type CrowdPresentation,
   type CrowdRenderTier,
   type CrowdResourceAdmission,
 } from '../data/crowdModels';
@@ -130,7 +132,7 @@ export function createSharedMaterials(options: SharedMaterialOptions = {}): Shar
 
   const hardware = createHardwareMaterials(tier, maxAnisotropy);
 
-  return {
+  const shared: SharedMaterials = {
     aluminumTruss: new THREE.MeshStandardMaterial({
       color: 0xc2cad6,
       metalness: 0.88,
@@ -189,6 +191,13 @@ export function createSharedMaterials(options: SharedMaterialOptions = {}): Shar
       roughness: 0.14,
     }),
   };
+  for (const mat of Object.values(shared) as THREE.Material[]) {
+    if (mat && mat.userData) mat.userData.sharedRigMaterial = true;
+    if (mat instanceof THREE.MeshStandardMaterial && !mat.transparent && mat.fog !== false) {
+      mat.dithering = true;
+    }
+  }
+  return shared;
 }
 
 /** Dispose every material and unique texture in a SharedMaterials bundle. */
@@ -1064,15 +1073,19 @@ function applyOriginalHumanColors(
   mixedSeat = false,
 ): void {
   setCrowdTintAttributes(geometry, placements);
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <color_pars_vertex>', `
+  registerShaderHook(material, {
+    id: 'crowd-human-tint',
+    cacheKey: mixedSeat ? 'crowd-human-mixed-seat-v1' : 'crowd-human-tint-regions-v1',
+    order: 20,
+    patch: (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <color_pars_vertex>', `
 #include <color_pars_vertex>
 attribute float crowdColorRegion;
 attribute vec3 crowdSkinColor;
 attribute vec3 crowdClothingColor;
 ${mixedSeat ? 'attribute vec3 crowdSeatPosition; attribute vec3 crowdSeatNormal; attribute vec4 crowdSeatColorRegion;' : ''}`)
-      .replace('#include <color_vertex>', `
+        .replace('#include <color_vertex>', `
 #include <color_vertex>
 float crowdActiveRegion = crowdColorRegion;
 ${mixedSeat ? `if (crowdSeatTurn < 3.0) {
@@ -1084,13 +1097,13 @@ if (crowdActiveRegion > 1.5) {
 } else if (crowdActiveRegion > 0.5) {
   vColor.rgb *= crowdSkinColor;
 }`);
-    if (mixedSeat) {
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = crowdSeatTurn < 3.0 ? crowdSeatNormal : normal;')
-        .replace('#include <begin_vertex>', 'vec3 transformed = crowdSeatTurn < 3.0 ? crowdSeatPosition : position;');
-    }
-  };
-  material.customProgramCacheKey = () => mixedSeat ? 'crowd-human-mixed-seat-v1' : 'crowd-human-tint-regions-v1';
+      if (mixedSeat) {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = crowdSeatTurn < 3.0 ? crowdSeatNormal : normal;')
+          .replace('#include <begin_vertex>', 'vec3 transformed = crowdSeatTurn < 3.0 ? crowdSeatPosition : position;');
+      }
+    },
+  });
 }
 
 const SEATED_HUMAN_SOURCE = 'stageforge-human-v2:seated' as const;
@@ -1152,14 +1165,15 @@ function applySeatFacing(
   source: 'direct' | 'mixed' | 'packed',
 ) {
   geometry.setAttribute('crowdSeatTurn', new THREE.InstancedBufferAttribute(turns, 1));
-  const baseCompile = material.onBeforeCompile;
-  const baseKey = material.customProgramCacheKey();
   const localY = source === 'packed' ? 'packedPosition.y'
     : source === 'mixed' ? '(crowdSeatTurn < 3.0 ? crowdSeatPosition.y : position.y)' : 'position.y';
-  material.onBeforeCompile = function (shader, renderer) {
-    baseCompile.call(this, shader, renderer);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `
+  registerShaderHook(material, {
+    id: 'crowd-seat-facing',
+    cacheKey: `|seated-human-facing-${source}-v1`,
+    order: 30,
+    patch: (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `
 #include <common>
 attribute float crowdSeatTurn;
 vec3 crowdSeatFacing(vec3 value, float localY) {
@@ -1168,14 +1182,14 @@ vec3 crowdSeatFacing(vec3 value, float localY) {
   value.xz = mat2(c, -s, s, c) * value.xz;
   return value;
 }`)
-      .replace('#include <defaultnormal_vertex>', `
+        .replace('#include <defaultnormal_vertex>', `
 objectNormal = crowdSeatFacing(objectNormal, ${localY});
 #include <defaultnormal_vertex>`)
-      .replace('#include <morphtarget_vertex>', `
+        .replace('#include <morphtarget_vertex>', `
 transformed = crowdSeatFacing(transformed, transformed.y);
 #include <morphtarget_vertex>`);
-  };
-  material.customProgramCacheKey = () => `${baseKey}|seated-human-facing-${source}-v1`;
+    },
+  });
 }
 
 function supportedHeadTurn(rotY: number) {
@@ -1192,6 +1206,10 @@ export interface CrowdBaseTransform {
   rotY: number;
   placementId?: string;
   phone?: boolean;
+  embeddedPhone?: true;
+  concertTemplate?: true;
+  packedNonPhone?: true;
+  detailedVariant?: string;
   modelId?: CrowdModelId;
   pose?: CrowdPose;
   pivot?: readonly [number, number, number];
@@ -1203,6 +1221,7 @@ export interface CrowdRenderBatch {
   modelId: CrowdModelId;
   modelIds: CrowdModelId[];
   packed: boolean;
+  concertTemplate?: boolean;
   batchIndex: number;
   mesh: THREE.InstancedMesh;
   phonesMesh: THREE.InstancedMesh | null;
@@ -1473,10 +1492,9 @@ function buildTheatreHouse(
   // Orchestra-pit rail, then a raked stalls split by two aisles into three banks.
   const rail = AUDIENCE_FRONT_RAILS.theatre;
   addBox(group, plaster, 0, rail.height / 2, front + rail.offset, houseW - 2, rail.height, rail.depth);
-  const rows = 14,
-    pitch = 0.95,
-    rise = 0.17,
-    firstZ = front + 3.2,
+  const { rows, pitch, firstRowOffset, rearFloorDepth } = THEATRE_STALLS;
+  const rise = 0.17,
+    firstZ = front + firstRowOffset,
     seatW = 0.52;
   const halfUsable = houseW / 2 - 1.3; // side aisles along the walls
   const aisleX = halfUsable * 0.38;
@@ -1498,7 +1516,7 @@ function buildTheatreHouse(
   }
 
   // House shell: side walls with sconces, rear wall with the control-booth window, ceiling.
-  const rearZ = firstZ + rows * pitch + 2.0;
+  const rearZ = firstZ + rows * pitch + rearFloorDepth;
   for (const s of [-1, 1]) {
     addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, VENUE_WALL_THICKNESS.theatre, houseCeiling, rearZ - prosZ);
     for (const z of detailPositions(prosZ + 3, rearZ - 1.5, 3.5, 12)) {
@@ -1623,6 +1641,24 @@ function buildClubRoom(
  */
 export const LEGACY_CROWD_SEED = 249057;
 
+export interface ConcertCrowdTemplateHooks {
+  readonly buildConcertTemplateGeometry: () => THREE.BufferGeometry;
+  readonly validateConcertTemplateAdmission: (
+    geometry: THREE.BufferGeometry,
+    sourceModelIds: readonly CrowdModelId[],
+    maxScaleY?: number,
+  ) => unknown;
+  readonly populateConcertTemplateInstanceAttributes: (
+    geometry: THREE.BufferGeometry,
+    instances: readonly { id: string; phone?: boolean; paletteIndex?: number }[],
+    seed?: number,
+  ) => Uint8Array;
+  readonly attachConcertCrowdSurfaceHook?: (
+    material: THREE.MeshStandardMaterial,
+    phoneGlowUniform?: { value: number },
+  ) => void;
+}
+
 export function buildVenueArchitecture(
   venue: VenueType,
   crowdDensity: number,
@@ -1632,6 +1668,10 @@ export function buildVenueArchitecture(
   stageHeight = 1.8,
   authoredCrowd?: ResolvedCrowdLayout,
   crowdTier: CrowdRenderTier = 'high',
+  crowdPresentation: CrowdPresentation = 'library',
+  concertTemplateHooks?: ConcertCrowdTemplateHooks | null,
+  concertPhoneGlowUniform?: { value: number },
+  omitConcertFootprints = false,
 ): {
   group: THREE.Group;
   crowdMesh: THREE.InstancedMesh | null;
@@ -1872,6 +1912,7 @@ export function buildVenueArchitecture(
     footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
     const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
     const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
+    footprints.name = 'Crowd footprints';
     let seed = LEGACY_CROWD_SEED;
     const random = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -1951,51 +1992,56 @@ export function buildVenueArchitecture(
       transforms: crowdBaseTransforms, placementIds: placementBindings.map(binding => binding.placementId),
     });
   } else if (maxCrowd > 0 && authoredPlacements) {
-    resourceAdmission = crowdResourceAdmission(authoredPlacements, crowdTier);
+    const effectivePresentation: CrowdPresentation =
+      crowdPresentation === 'concert' && concertTemplateHooks ? 'concert' : 'library';
+    resourceAdmission = crowdResourceAdmission(authoredPlacements, crowdTier, undefined, effectivePresentation);
     if (!resourceAdmission.admitted) {
       throw new Error(`Authored crowd exceeds Arena XR headroom: ${JSON.stringify(resourceAdmission.arenaDelta)}.`);
     }
     const colors = [0x5c6579, 0x5e5156, 0x87939e, 0x858079, 0x666e62, 0x755d64, 0x688491];
-    const footprint = new THREE.CircleGeometry(1, 10);
-    if ((footprint.getIndex()?.count ?? 0) / 3 !== CROWD_FOOTPRINT_TRIANGLES) {
-      throw new Error('crowd footprint geometry no longer matches resource admission.');
-    }
-    footprint.rotateX(-Math.PI / 2).scale(footprintRadiusM, 1, 0.32).translate(0, 0.012, 0);
-    const opacity = new Float32Array(footprint.attributes.position.count * 4);
-    opacity[3] = 0.68;
-    footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
-    const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
-    const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
-    const footprintDummy = new THREE.Object3D();
-    for (const [index, person] of [...authoredPlacements].sort((a, b) => a.id.localeCompare(b.id)).entries()) {
-      const transform: CrowdBaseTransform = {
-        x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
-        placementId: person.id, modelId: person.modelId, pose: person.pose,
-        pivot: crowdModel(person.modelId).poses[person.pose].pivot,
-        generatorVersion: authoredGeneratorVersion,
-      };
-      setCrowdObjectMatrix(footprintDummy, transform);
-      if (supportedPeople.has(person)) {
-        // The existing patch sits beneath both shoes in the theatre chair frame.
-        footprintDummy.position.set(person.x, person.y, person.z - 0.149);
-        footprintDummy.rotation.set(0, Math.PI, 0);
-        footprintDummy.scale.set(0.110 / footprintRadiusM, 1, 0.053 / 0.32);
-        footprintDummy.updateMatrix();
-      } else if (authoredGeneratorVersion === 2) {
-        // Keep this static patch centred on its seat or floor anchor even when the
-        // figure has a nonzero pivot or the patch is wider than the figure.
-        const clearanceM = crowdModel(person.modelId).poses[person.pose].clearanceRadiusM;
-        const scaleXZ = Math.min(footprintDummy.scale.x, clearanceM / footprintRadiusM);
-        footprintDummy.position.set(person.x, person.y, person.z);
-        footprintDummy.scale.set(scaleXZ, footprintDummy.scale.y, scaleXZ);
-        footprintDummy.updateMatrix();
+    if (!omitConcertFootprints) {
+      const footprint = new THREE.CircleGeometry(1, 10);
+      if ((footprint.getIndex()?.count ?? 0) / 3 !== CROWD_FOOTPRINT_TRIANGLES) {
+        throw new Error('crowd footprint geometry no longer matches resource admission.');
       }
-      footprints.setMatrixAt(index, footprintDummy.matrix);
+      footprint.rotateX(-Math.PI / 2).scale(footprintRadiusM, 1, 0.32).translate(0, 0.012, 0);
+      const opacity = new Float32Array(footprint.attributes.position.count * 4);
+      opacity[3] = 0.68;
+      footprint.setAttribute('color', new THREE.BufferAttribute(opacity, 4));
+      const shadowMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+      const footprints = withExportRole(new THREE.InstancedMesh(footprint, shadowMat, maxCrowd), 'audience');
+      footprints.name = 'Crowd footprints';
+      const footprintDummy = new THREE.Object3D();
+      for (const [index, person] of [...authoredPlacements].sort((a, b) => a.id.localeCompare(b.id)).entries()) {
+        const transform: CrowdBaseTransform = {
+          x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
+          placementId: person.id, modelId: person.modelId, pose: person.pose,
+          pivot: crowdModel(person.modelId).poses[person.pose].pivot,
+          generatorVersion: authoredGeneratorVersion,
+        };
+        setCrowdObjectMatrix(footprintDummy, transform);
+        if (supportedPeople.has(person)) {
+          // The existing patch sits beneath both shoes in the theatre chair frame.
+          footprintDummy.position.set(person.x, person.y, person.z - 0.149);
+          footprintDummy.rotation.set(0, Math.PI, 0);
+          footprintDummy.scale.set(0.110 / footprintRadiusM, 1, 0.053 / 0.32);
+          footprintDummy.updateMatrix();
+        } else if (authoredGeneratorVersion === 2) {
+          // Keep this static patch centred on its seat or floor anchor even when the
+          // figure has a nonzero pivot or the patch is wider than the figure.
+          const clearanceM = crowdModel(person.modelId).poses[person.pose].clearanceRadiusM;
+          const scaleXZ = Math.min(footprintDummy.scale.x, clearanceM / footprintRadiusM);
+          footprintDummy.position.set(person.x, person.y, person.z);
+          footprintDummy.scale.set(scaleXZ, footprintDummy.scale.y, scaleXZ);
+          footprintDummy.updateMatrix();
+        }
+        footprints.setMatrixAt(index, footprintDummy.matrix);
+      }
+      footprints.instanceMatrix.needsUpdate = true;
+      group.add(footprints);
     }
-    footprints.instanceMatrix.needsUpdate = true;
-    group.add(footprints);
 
-    const figurePlans = planCrowdFigureBatches(authoredPlacements, crowdTier);
+    const figurePlans = planCrowdFigureBatches(authoredPlacements, crowdTier, effectivePresentation);
     for (const [batchIndex, plan] of figurePlans.entries()) {
       const { modelIds, placements } = plan;
       const modelId = modelIds[0];
@@ -2005,20 +2051,36 @@ export function buildVenueArchitecture(
       const sourceKeys = new Set(placements.map(sourceKey));
       const hasSupportedSeat = sourceKeys.has(SEATED_HUMAN_SOURCE);
       const directPose = !hasSupportedSeat ? 'ordinary' : sourceKeys.size === 1 ? 'supported' : 'mixed';
-      const packed = plan.packed
+      const isConcertBatch = Boolean(plan.concertTemplate && concertTemplateHooks);
+      const packed = !isConcertBatch && plan.packed
         ? buildPackedOriginalCrowd(modelIds, sourceKeys, plan.trianglesPerInstance, crowdTier, material) : null;
-      const geometry = packed?.geometry ?? buildDirectCrowdGeometry(modelId, directPose, crowdTier, material);
-      const mixedDirect = !packed && directPose === 'mixed';
-      const useVertexPalette = plan.packed || model.geometryKey === 'original-human-v2' || model.geometryKey === 'original-fox-v1';
+      let concertArchetypeCodes: Uint8Array | null = null;
+      let geometry: THREE.BufferGeometry;
+      if (isConcertBatch && concertTemplateHooks) {
+        const maxScaleY = placements.reduce((m, p) => Math.max(m, p.scaleY), 1.12);
+        geometry = concertTemplateHooks.buildConcertTemplateGeometry();
+        concertTemplateHooks.validateConcertTemplateAdmission(geometry, modelIds, maxScaleY);
+        concertArchetypeCodes = concertTemplateHooks.populateConcertTemplateInstanceAttributes(
+          geometry,
+          placements,
+          LEGACY_CROWD_SEED,
+        );
+        material.defines = { ...(material.defines ?? {}), CROWD_CONCERT_TEMPLATE: 1 };
+        concertTemplateHooks.attachConcertCrowdSurfaceHook?.(material, concertPhoneGlowUniform);
+      } else {
+        geometry = packed?.geometry ?? buildDirectCrowdGeometry(modelId, directPose, crowdTier, material);
+      }
+      const mixedDirect = !isConcertBatch && !packed && directPose === 'mixed';
+      const useVertexPalette = isConcertBatch || plan.packed || model.geometryKey === 'original-human-v2' || model.geometryKey === 'original-fox-v1';
       if (packed) {
         const slots = Float32Array.from(placements, person => packed.slots.get(sourceKey(person))!);
         geometry.setAttribute('crowdGeometrySlot', new THREE.InstancedBufferAttribute(slots, 1));
         setCrowdTintAttributes(geometry, placements);
         setPackedCrowdMaterial(material, packed.vertexTexture);
-      } else if (model.geometryKey === 'original-human-v2') {
+      } else if (!isConcertBatch && model.geometryKey === 'original-human-v2') {
         applyOriginalHumanColors(geometry, material, placements, mixedDirect);
       }
-      if (hasSupportedSeat) {
+      if (!isConcertBatch && hasSupportedSeat) {
         const turns = Float32Array.from(placements, person => supportedPeople.has(person) ? supportedHeadTurn(person.rotY) : 4);
         applySeatFacing(material, geometry, turns, packed ? 'packed' : mixedDirect ? 'mixed' : 'direct');
       }
@@ -2027,13 +2089,18 @@ export function buildVenueArchitecture(
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       const personTransform = new THREE.Mesh(geometry, material);
       const transforms: CrowdBaseTransform[] = [];
-      const posedBounds = packed || hasSupportedSeat ? new THREE.Box3() : null;
+      const posedBounds = isConcertBatch || packed || hasSupportedSeat ? new THREE.Box3() : null;
       const boundCorner = new THREE.Vector3();
       for (const [instanceIndex, person] of placements.entries()) {
         const pose = crowdModel(person.modelId).poses[person.pose];
+        const hasEmbeddedPhone = Boolean(concertArchetypeCodes && concertArchetypeCodes[instanceIndex] === 3);
         const transform: CrowdBaseTransform = {
           x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
           placementId: person.id, modelId: person.modelId, pose: person.pose, phone: person.phone,
+          ...(isConcertBatch ? { concertTemplate: true as const } : {}),
+          ...(hasEmbeddedPhone ? { embeddedPhone: true as const } : {}),
+          ...(packed && !isConcertBatch ? { packedNonPhone: true as const } : {}),
+          ...(person.detailedVariant ? { detailedVariant: person.detailedVariant } : {}),
           pivot: pose.pivot,
           generatorVersion: authoredGeneratorVersion,
           ...(supportedPeople.has(person) ? { supportedHumanSeat: true as const } : {}),
@@ -2043,7 +2110,7 @@ export function buildVenueArchitecture(
         placementBindings.push({
           placementId: person.id, modelId: person.modelId, batchIndex, instanceIndex, pose: person.pose, phase: person.phase,
         });
-        if (plan.morphTextures) {
+        if (!isConcertBatch && plan.morphTextures) {
           personTransform.morphTargetInfluences![0] = person.phone || (person.gesture > 0.64 && person.gesture < 0.85) ? 1 : 0;
           personTransform.morphTargetInfluences![1] = !person.phone && person.gesture >= 0.85 ? 1 : 0;
           mesh.setMorphAt(instanceIndex, personTransform);
@@ -2062,7 +2129,7 @@ export function buildVenueArchitecture(
         mesh.boundingBox = posedBounds;
         mesh.boundingSphere = posedBounds.getBoundingSphere(new THREE.Sphere());
       }
-      if (plan.morphTextures) {
+      if (!isConcertBatch && plan.morphTextures) {
         if (!mesh.morphTexture) throw new Error(`crowd model ${modelId} did not allocate its declared morph texture.`);
         mesh.morphTexture.needsUpdate = true;
       } else if (mesh.morphTexture) {
@@ -2071,7 +2138,7 @@ export function buildVenueArchitecture(
       mesh.instanceMatrix.needsUpdate = true;
       group.add(mesh);
 
-      const phoneCount = placements.filter(person => person.phone).length;
+      const phoneCount = isConcertBatch ? 0 : placements.filter(person => person.phone).length;
       let modelPhones: THREE.InstancedMesh | null = null;
       if (phoneCount > 0) {
         const socket = model.poses.standing.handset;
@@ -2090,7 +2157,7 @@ export function buildVenueArchitecture(
         group.add(modelPhones);
       }
       crowdBatches.push({
-        modelId, modelIds, packed: plan.packed, batchIndex, mesh, phonesMesh: modelPhones, transforms,
+        modelId, modelIds, packed: Boolean(packed), concertTemplate: isConcertBatch, batchIndex, mesh, phonesMesh: modelPhones, transforms,
         placementIds: placements.map(person => person.id),
       });
     }
@@ -2098,6 +2165,15 @@ export function buildVenueArchitecture(
     crowdMesh = compatibilityBatch?.mesh ?? null;
     phonesMesh = crowdBatches.find(batch => batch.phonesMesh)?.phonesMesh ?? null;
   }
+
+  // Enable Three.js built-in dithering on FogExp2-affected opaque venue/stage materials to eliminate 8-bit banding.
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const mat = object.material;
+    if (mat instanceof THREE.MeshStandardMaterial && !mat.transparent && mat.fog !== false) {
+      mat.dithering = true;
+    }
+  });
 
   return {
     group, practicals, crowdMesh, phonesMesh, crowdBatches, placementBindings, resourceAdmission,

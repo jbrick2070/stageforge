@@ -18,7 +18,8 @@ export type ClockSource =
   | 'osc'
   | 'msc'
   | 'mtc'
-  | 'artnetTC';
+  | 'artnetTC'
+  | 'ltc';
 
 export type ClockAction =
   | 'take_play'
@@ -59,7 +60,7 @@ export function allows(mode: ClockMode, source: ClockSource, action: ClockAction
   if (action === 'take_record') return source === 'manual' || source === 'internal';
 
   if (mode === 'master') {
-    if (source === 'osc' || source === 'msc' || source === 'mtc' || source === 'artnetTC') {
+    if (source === 'osc' || source === 'msc' || source === 'mtc' || source === 'artnetTC' || source === 'ltc') {
       return false;
     }
     if (source === 'ai') {
@@ -79,7 +80,7 @@ export function allows(mode: ClockMode, source: ClockSource, action: ClockAction
 
   if (mode === 'chase') {
     if (action === 'timecode_transport') {
-      return source === 'mtc' || source === 'artnetTC';
+      return source === 'mtc' || source === 'artnetTC' || source === 'ltc';
     }
     // External ALL_OFF / blackout emergency safety allowed even during chase.
     if (action === 'blackout' && (source === 'osc' || source === 'msc' || source === 'ai')) {
@@ -135,7 +136,7 @@ export interface ChaseStepResult {
 
 export class ChaseEngine {
   public lockState: ChaseLockState = 'UNLOCKED';
-  public activeSource: 'mtc' | 'artnetTC' | null = null;
+  public activeSource: 'mtc' | 'artnetTC' | 'ltc' | null = null;
   public fps: SmpteFrameRate = 30;
   public lastTcMs = 0;
   public lastRxAt = 0;
@@ -190,7 +191,7 @@ export class ChaseEngine {
    * - Detects stationary/repeating timecode frames and holds cleanly without creeping or re-firing (H2).
    */
   onTimecode(
-    sample: { ms: number; fps: SmpteFrameRate; source?: 'mtc' | 'artnetTC'; locate?: boolean; reverse?: boolean },
+    sample: { ms: number; fps: SmpteFrameRate; source?: 'mtc' | 'artnetTC' | 'ltc'; locate?: boolean; reverse?: boolean },
     now = Date.now(),
   ): ChaseStepResult {
     const frameMs = frameDurationMs(sample.fps);
@@ -620,16 +621,20 @@ export interface ChaseTransportDeps {
   setWallClock: (posMs: number, running: boolean, endMs?: number) => void;
   getWallClockPos: () => number;
   clearReplayBumps: () => void;
+  /** True when the audio transport itself is the live LTC clock master (must never seek, pause, or stop itself). */
+  isAudioClockMaster?: () => boolean;
 }
 
 /**
  * Shared timecode-chase transport coordinator used by App.tsx and unit tests.
  * - Clears replay-owned hazardous bumps on chase hold, chase stop, and non-running seek (R2).
  * - Preserves and resumes held audio/video on both advance and forward-jump seek paths when no timeline exists (R4).
+ * - Never seeks, pauses, or stops an independent program-audio transport while it is the active LTC clock source (F5).
  */
 export function createChaseTransportHandlers(deps: ChaseTransportDeps) {
+  const m = deps.isAudioClockMaster;
   function resumeHeldWithoutTimeline(held: ChaseHeldMediaState) {
-    if (held.audio && !deps.isAudioPlaying()) {
+    if (held.audio && !m?.() && !deps.isAudioPlaying()) {
       deps.resumeAudio();
     }
     if (held.screen) {
@@ -670,7 +675,7 @@ export function createChaseTransportHandlers(deps: ChaseTransportDeps) {
         deps.held.screen = false;
         const resolved = deps.resolveTimelineFrame(takeMs);
         if (resolved) {
-          if (resolved.music && resolved.music.playing) {
+          if (resolved.music && resolved.music.playing && !m?.()) {
             deps.restoreTimelineMusic(resolved.music);
           }
           if (resolved.screen && resolved.screen.kind === 'video' && resolved.screen.playing) {
@@ -686,7 +691,7 @@ export function createChaseTransportHandlers(deps: ChaseTransportDeps) {
       const endMs = deps.getEndMs();
       deps.setReplaying(false);
       deps.clearReplayBumps();
-      if (deps.isAudioPlaying()) {
+      if (!m?.() && deps.isAudioPlaying()) {
         deps.pauseAudio();
         deps.held.audio = true;
       }
@@ -703,7 +708,7 @@ export function createChaseTransportHandlers(deps: ChaseTransportDeps) {
       deps.clearReplayBumps();
       deps.setWallClock(deps.getWallClockPos(), false);
       deps.setScreenPlaying(false);
-      deps.stopAudio();
+      if (!m?.()) deps.stopAudio();
     },
   };
 }

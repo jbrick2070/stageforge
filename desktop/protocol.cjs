@@ -9,6 +9,10 @@ function isAppPage(rawUrl) {
   return url.protocol === 'stageforge:' && url.host === 'app' && !url.port && !url.username && !url.password;
 }
 
+function isEditorPage(rawUrl) {
+  return isAppPage(rawUrl) && /^\/(?:index\.html)?$/i.test(new URL(rawUrl).pathname);
+}
+
 /**
  * Create the stageforge:// protocol handler. Sets CSP and X-Content-Type-Options on every
  * response so case-insensitive filesystems (Windows/macOS) can never serve index.html without CSP.
@@ -17,7 +21,13 @@ function createRendererHandler({ fetchFile, rendererRoot, csp = CSP }) {
   const root = path.resolve(rendererRoot);
   return async function serveRenderer(request) {
     if (request.method !== 'GET' || !isAppPage(request.url)) {
-      return new Response(null, { status: 404 });
+      return new Response(null, {
+        status: 404,
+        headers: {
+          'Content-Security-Policy': csp,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     }
     let pathname = '';
     try {
@@ -26,7 +36,13 @@ function createRendererHandler({ fetchFile, rendererRoot, csp = CSP }) {
       const file = path.resolve(root, pathname === '/' ? 'index.html' : '.' + pathname);
       const relative = path.relative(root, file);
       if (!relative || relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) {
-        return new Response(null, { status: 404 });
+        return new Response(null, {
+        status: 404,
+        headers: {
+          'Content-Security-Policy': csp,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
       }
       const result = await fetchFile(pathToFileURL(file).href);
       const headers = new Headers(result.headers);
@@ -44,7 +60,13 @@ function createRendererHandler({ fetchFile, rendererRoot, csp = CSP }) {
           },
         });
       }
-      return new Response(null, { status: 404 });
+      return new Response(null, {
+        status: 404,
+        headers: {
+          'Content-Security-Policy': csp,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     }
   };
 }
@@ -111,6 +133,7 @@ module.exports = {
   CSP,
   FTDI_VENDOR_ID,
   isAppPage,
+  isEditorPage,
   createRendererHandler,
   parseUsbId,
   isFtdiSerialPort,

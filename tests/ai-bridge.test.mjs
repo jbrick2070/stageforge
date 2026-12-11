@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
+import { LATEST_SHOW_SCHEMA_VERSION, showSchemaFile, showSchemaUrl } from '../src/schemas/registry.ts';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,7 +29,7 @@ after(() => compiler.close());
 
 const protocol = await compiler.ssrLoadModule('/src/aiBridge/aiBridgeProtocol.ts');
 const clockOwner = await compiler.ssrLoadModule('/src/showControl/clockOwner.ts');
-const presets = await compiler.ssrLoadModule('/src/data/presets.ts');
+const presets = { ...(await compiler.ssrLoadModule('/src/data/presets.ts')), ...(await compiler.ssrLoadModule('/src/data/showSeed.ts')) };
 const preflightMod = await compiler.ssrLoadModule('/src/data/preflight.ts');
 const showFileMod = await compiler.ssrLoadModule('/src/data/showFile.ts');
 
@@ -162,6 +163,15 @@ function makeFakeDesk() {
 // ---------------------------------------------------------------------------
 // 1. Exact tool allowlist parity & HTTP security boundary (Origin, Host, Auth, Body, Rate, Batch)
 // ---------------------------------------------------------------------------
+test('AI bridge tool documentation identifies the active show schema', async () => {
+  const docs = await fs.readFile(path.join(root, 'docs', 'ai-bridge.md'), 'utf8');
+  const version = `v${LATEST_SHOW_SCHEMA_VERSION}`;
+  for (const tool of ['get_schema', 'propose_look']) {
+    const line = docs.split('\n').find(line => line.startsWith(`- \`${tool}\` —`));
+    assert.deepEqual(line?.match(/\bv\d+\b/g), [version]);
+  }
+});
+
 test('AI bridge HTTP server enforces Origin, Host, Bearer token, body cap (incl. chunked), batch block, rate limit, and exact 26-tool allowlist', async () => {
   assert.deepEqual([...toolsMod.AI_BRIDGE_TOOL_NAMES], EXPECTED_TOOLS, 'main tool registry must match exact 26-tool allowlist');
   assert.deepEqual([...protocol.AI_BRIDGE_TOOL_NAMES], EXPECTED_TOOLS, 'renderer tool names must match main registry');
@@ -318,16 +328,17 @@ test('AI bridge HTTP server enforces Origin, Host, Bearer token, body cap (incl.
       assert.ok(badCall.json.error, `tools/call "${forbidden}" must return JSON-RPC error`);
     }
 
-    // Canonical show-v15.schema.json parity for get_schema AND stageforge://schema/show
-    const diskSchema = await fs.readFile(path.join(root, 'src', 'schemas', 'show-v15.schema.json'), 'utf8');
+    const schemaFile = showSchemaFile(LATEST_SHOW_SCHEMA_VERSION);
+    const diskSchema = await fs.readFile(path.join(root, 'src', 'schemas', schemaFile), 'utf8');
     const diskHash = crypto.createHash('sha256').update(diskSchema.replace(/\r\n/g, '\n')).digest('hex');
 
     const schemaTool = await session.call('tools/call', { name: 'get_schema', arguments: {} }, 20);
     const schemaToolText = schemaTool.json.result.content[0].text;
+    assert.equal(JSON.parse(schemaToolText).$id, showSchemaUrl(LATEST_SHOW_SCHEMA_VERSION));
     assert.equal(
       crypto.createHash('sha256').update(schemaToolText.replace(/\r\n/g, '\n')).digest('hex'),
       diskHash,
-      'get_schema must match src/schemas/show-v15.schema.json byte-for-byte',
+      `get_schema must match src/schemas/${schemaFile} byte-for-byte`,
     );
 
     const resList = await session.call('resources/list', {}, 21);
@@ -336,7 +347,7 @@ test('AI bridge HTTP server enforces Origin, Host, Bearer token, body cap (incl.
     assert.equal(
       crypto.createHash('sha256').update(resRead.json.result.contents[0].text.replace(/\r\n/g, '\n')).digest('hex'),
       diskHash,
-      'stageforge://schema/show must match src/schemas/show-v15.schema.json byte-for-byte',
+      `stageforge://schema/show must match src/schemas/${schemaFile} byte-for-byte`,
     );
 
     // 9. Deep audienceScan rejection, prototype pollution, and oversized strings rejected BEFORE IPC
@@ -978,11 +989,11 @@ test('Codex review-03 R2 & R4 regressions: AI revert preserves MVR resources and
   interchangeWithSpec.mvr.fixtureSpecs = { [firstFixtureKey]: { spec: customSpec, mode: MODE_NAME } };
   const resources = new Map([[customSpec, customMarker]]);
 
-  // Capture desk snapshot via production helper and verify mvrResources is preserved even if source map is later cleared
+  // Capture the published resource map by identity so history can account for it once.
   const deskWithResources = { ...desk, interchange: interchangeWithSpec, mvrResources: resources };
   const revertSnap = protocol.createAiRevertSnapshot(deskWithResources);
-  resources.clear();
-  assert.ok(revertSnap.mvrResources instanceof Map);
+  deskWithResources.mvrResources = new Map();
+  assert.equal(revertSnap.mvrResources, resources);
   assert.deepEqual(revertSnap.mvrResources.get(customSpec), customMarker);
 
   // Without resources (the old bug), exportMvr substitutes a generic profile instead of bundling customSpec

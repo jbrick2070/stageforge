@@ -14,7 +14,7 @@ const {
   resolveCuePreview,
 } = await compiler.ssrLoadModule('/src/data/cueFade.ts');
 const { resolveTakeFrame } = await compiler.ssrLoadModule('/src/data/showClock.ts');
-const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 
 const levels = (beamIntensity, washIntensity) => ({ beamIntensity, washIntensity });
 const base = {

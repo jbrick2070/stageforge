@@ -2,16 +2,30 @@ import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/sign
 import { createPortal, flushSync } from 'react-dom';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StageEngine } from './engine/StageEngine';
+import { createStudioEngineRuntime } from './engine/engineStudioKit';
+import type { EnginePostPipelineLike, StageEngineRuntime } from './engine/engineRuntime';
+import { createViewportNav3d, isNavFlightKey, type ViewportNavController } from './engine/viewportNav3d';
+import type { LuxOverlaySummary } from './engine/luxOverlayView';
+import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
 import type { DetailedHumanDisplay } from './engine/detailedHumans';
 import type { SecondaryScreenState } from './engine/StageScreens';
 import {
-  loadRenderSettings,
-  parseRenderSettings,
   resolveEffectiveFullRateStrobe,
   resolveEffectiveLookOutput,
   saveRenderSettings,
   type RenderSettings,
 } from './engine/renderSettings';
+import {
+  applyQualityRenderEdit,
+  dismissBalancedUpgradeOffer,
+  loadInitialQualityState,
+  resolveEffectiveQuality,
+  saveQualityRecord,
+  selectQualityPreset,
+  shouldOfferBalancedUpgrade,
+  type QualityPolicyState,
+  type QualityPreset,
+} from './engine/qualityPolicy';
 import { detectRenderTier } from './engine/hardwareMaterials';
 import type { XrAudienceActions } from './xr/audienceScene';
 import type { XrQualityProfile } from './xr/audienceExperience';
@@ -30,6 +44,12 @@ import {
   type LiveBpmStatus,
 } from './audio/tempoEngine';
 import { CAMERAS, TopBar, type TempoControlProps } from './components/TopBar';
+import { LinkedViewsBar } from './components/LinkedViewsBar';
+import { LinkedPlanPane, LinkedSelectionInspector } from './components/LinkedPlanPane';
+import { linkedFixtureTarget, linkedSelectionKey, linkedSelectionObjects, type LinkedSelectionObject, type LinkedSelectionTarget } from './data/linkedSelection';
+import { placeFixtures } from './data/fixturePlacement';
+import { LINKED_SPLIT_MIN_WIDTH, linkedWorkspaceLayout, type LinkedPane } from './data/linkedWorkspace';
+import { useViewportResolution } from './hooks/useViewportResolution';
 import { ShowOverlay } from './components/ShowOverlay';
 import { ClockBadge } from './components/ClockBadge';
 import { allows, createChaseTransportHandlers, type ClockMode } from './showControl/clockOwner';
@@ -37,7 +57,8 @@ import { useShowControl } from './showControl/useShowControl';
 import { useShowGamepad } from './input/useShowGamepad';
 import { BumpLedger, EMPTY_BUMP_STATE as EMPTY_BUMP, sameBumpState, type BumpSourceClass } from './input/bumpLedger';
 import { applyTimelineLookPatch, cueLook, differsFromCue, isFullLookSnapshot } from './data/cueLook';
-import type { ResolvedTakeFrame } from './data/showClock';
+import { resolveTakeFrame, type ResolvedTakeFrame } from './data/showClock';
+import type { OfflineExportHost, OfflineExportOptions } from './capture/offlineExport';
 import {
   cueFadeLevels,
   evaluateCueFade,
@@ -59,8 +80,15 @@ import {
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, readSavedDesign, SAVED_DESIGN_KEY, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
-import { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, pruneInterchangeFixtureSpecs, referencedFiles, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
-import { resolveCrowdLayout, type CrowdLayout } from './data/crowdPlacement';
+import { cloneConcertOptics, isDefaultConcertOptics, type ConcertOptics } from './data/concertOptics';
+import { useConcertOptics } from './input/useConcertOptics';
+import { LayerViewportMenu } from './components/StageLayers';
+import {
+  changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
+  type LayerViewAction,
+} from './data/stageOrganization';
+import { makeShowFile, MAX_SHOW_JSON_BYTES, normalizeInterchange, parseShowFile, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
 import { summarizePhysicalDrive } from './dmx/physicalDmx';
@@ -68,15 +96,67 @@ import { DEMO_ILDA_PRESETS, generateDemoIlda, ILDA_MAX_BYTES, parseIlda, type De
 import type { IldaRenderMode } from './engine/ildaRenderer';
 import type { MusicRef, ScreenRef, TimelineEvent } from './data/showFile';
 import type { BundleAsset } from './data/showBundle';
-import { isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
+import { laserReferenceTransition, remapLaserReferences, restoreLaserReferences } from './data/laserProjectors';
+import { identifyStageLayout, isCustomMainWall, MAX_WALL_CUE_MS, pruneNativeStage, removeSecondaryScreenEvent, resolveStudioGeometry, upsertSecondaryScreenEvent, type SecondaryScreenEvent } from './data/studioGeometry';
 import type { FileAction, ShowExample } from './components/ShowFiles';
 import type { MvrReportRecord } from './components/MvrImportReport';
 import type { MvrImport } from './interchange/mvr/importMvr';
-import { useShowTimeline } from './input/useShowTimeline';
+import type { MvrXchangeDesk, MvrXchangeProposal } from './interchange/mvr/mvrXchangeReview';
+import { useMvrXchange, type MvrXchangeOffer } from './interchange/mvr/useMvrXchange';
+import { DocumentHistory, documentHistoryShortcut, HistoryAssets } from './data/documentHistory';
+import {
+  BundleAssetStore, bundleMvrResources, createBundleAsset, gdtfSpecKey, hasBundleAssetData, isGdtfBundleAsset, mvrBundleAssets, portableBundleName,
+  type AssetBundleReference, type BundleAssetInput, type BundleAssetManifestEntry,
+} from './data/bundleAssets';
+import { getCachedAsset, putCachedAsset } from './data/assetCache';
+import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
+import { commitGizmoPose, gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from './data/viewportTransform';
+import type { GizmoCommitPayload } from './engine/ViewportTransformController';
+import type { SpectacleGizmoCommit, SpectacleShowFields } from './types/spectacleTypes';
+import { matchesSelectionFilter, type SelectionFilterCategory } from './data/selectionFilter';
+import { createModelGlbBundleAsset } from './data/stageModels';
+import { useShowTimeline, type TakeSnapshot } from './input/useShowTimeline';
+import type { PlaybackTarget } from './input/showTransport';
+import type { TransportFrame } from './data/showClock';
+import { trimShowTake } from './data/takeEdit';
+import { defaultTakeRecoveryStore, type TakeRecoveryEnvelope } from './data/takeRecovery';
+import {
+  defaultSessionRecoveryStore,
+  loadCrowdCastMode,
+  saveCrowdCastMode,
+  type SessionRecoveryEnvelope,
+  type SessionRecoveryMediaMeta,
+} from './data/sessionRecovery';
+import {
+  createPhysicalBumpTracker,
+  isInteractiveControlTarget,
+  resolveStageForgeHotkey,
+} from './input/hotkeyPolicy';
+import { ShortcutOverlay } from './components/ShortcutOverlay';
 import { useWallClock } from './input/useWallClock';
 import { patchCsv } from './data/patchCsv';
-import { buildDmxPatch } from './data/dmxPatch';
+import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
+import { GdtfPlayback, type GdtfAttachment, type GdtfProfileRead } from './dmx/gdtfPlayback';
+import { BUNDLED_GDTF_PROFILES } from './dmx/gdtfPersonality';
 import { BottomConsole } from './components/BottomConsole';
+import type { CameraTrackPanelProps } from './components/CameraTrackPanel';
+import {
+  promoteLocalShotToShowShot,
+  type CameraShotBinding,
+  type ShowCameraShot,
+} from './data/cameraShotTypes';
+import {
+  addShowCameraShot,
+  bindCueCameraShot,
+  hasAuthoredCameraTrack,
+  removeShowCameraShot,
+  setTimelineCameraShotAt,
+} from './data/cameraTrack';
+import {
+  CameraDirector,
+  type DirectorCameraBindings,
+  type DirectorViewStatus,
+} from './engine/cameraDirector';
 import { EMPTY_AUDIO_MOD_TELEMETRY, type AudioModulationTelemetry } from './components/AudioMappingSection';
 import { allowsNegativeAmount } from './engine/audioModulation';
 import type { DmxSnapshot } from './components/DmxMonitorDrawer';
@@ -97,9 +177,19 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   DEFAULT_MEASURE_OVERLAY_OPTIONS,
   isMeasureOverlayActive,
+  MeasureOverlay3D,
   type MeasureOverlayOptions,
 } from './engine/measureOverlay';
-import { evaluateLaserZones, LASER_LSO_NOTICE, type MeasureSnapshot } from './data/measure';
+import {
+  buildMeasureSnapshot,
+  buildSceneRaySurfaces,
+  computeReachMap,
+  evaluateLaserZones,
+  LASER_LSO_NOTICE,
+  type MeasureSnapshot,
+} from './data/measure';
+import { buildLuxOccluders, buildLuxReceiverGrid } from './data/luxOverlay';
+import { emptyLuxOverlaySummary, LuxOverlayView } from './engine/luxOverlayView';
 import { LASER_SAFETY_DISCLAIMER } from './data/laserSafety';
 import {
   EMPTY_PREFLIGHT_ACKS,
@@ -112,11 +202,12 @@ import { evaluateRigLoads } from './data/rigLoads';
 import { loadShopStockState, saveShopStockState, type ShopStockState } from './data/shopStock';
 import { useLiveDmxOutput } from './dmx/useLiveDmxOutput';
 import { useArtNetInput } from './dmx/useArtNetInput';
+import { usePsnInput } from './tracking/usePsnInput';
+import type { PsnPreviewController } from './tracking/psnPreview';
 import {
   CapabilitiesProvider,
   capabilitiesForMode,
   isViewerUrlSearch,
-  resolveGlobalHotkey,
   VIEWER_CAPABILITIES,
   EDITOR_CAPABILITIES,
 } from './viewer/capabilities';
@@ -145,13 +236,23 @@ type PendingLocalDesign = QueuedLocalDesign | {
   restore: StoredLocalDesign | { source?: never; record: SavedDesignRecord };
 };
 
+import type { HelpLaunchResult, HelpLaunchTarget, HelpLiveContext } from './components/HelpTutorialModal';
+import type { GearTab } from './components/CostEstimatorModal';
 const loadCostEstimatorModal = () => import('./components/CostEstimatorModal');
+const preloadCostEstimatorModal = () => loadCostEstimatorModal().catch(() => loadCostEstimatorModal());
 const createLazyCostEstimatorModal = () => lazy(loadCostEstimatorModal);
 // Panels and drawers load on demand when opened (deferredComponent), keeping them out of the
 // initial startup download and parse path. Their ErrorBoundaries catch any chunk load failure.
-const ShowFiles = deferredComponent(() => import('./components/ShowFiles').then((m) => m.ShowFiles));
+const loadShowBundle = () => import('./data/showBundle');
+const loadShowPaperwork = () => import('./data/showPaperwork');
+const loadCaptureSession = () => import('./capture/captureSession');
+const ShowFiles = deferredComponent(() => Promise.all([import('./components/ShowFiles'), loadShowBundle()])
+  .then(([m]) => m.ShowFiles));
+const LooseAssetRelink = deferredComponent(() => import('./components/ShowFiles').then((m) => m.LooseAssetRelink));
 const PitchViewer = deferredComponent(() => import('./components/PitchViewer').then((m) => m.PitchViewer));
 const MvrImportReportDialog = deferredComponent(() => import('./components/MvrImportReport').then((m) => m.MvrImportReport));
+const MvrXchangePanel = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangePanel));
+const MvrXchangeReviewHost = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangeReviewHost));
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
 const StageDesigner = deferredComponent(() => import('./components/StageDesigner').then((m) => m.StageDesigner));
 const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
@@ -160,10 +261,23 @@ const RigBuilderDrawer = deferredComponent(() => import('./components/RigBuilder
 const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitorDrawer').then((m) => m.DmxMonitorDrawer));
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
+const LuxOverlayLegend = deferredComponent(() => import('./components/LuxOverlayLegend').then((m) => m.LuxOverlayLegend));
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
-import { createLiveStore } from './state/liveTelemetry';
+const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
+const CaptureExportModal = deferredComponent(() => import('./components/CaptureExportModal').then((m) => m.CaptureExportModal));
+import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
-import { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } from './data/presets';
+import { RIG_TEMPLATES } from './data/presets';
+import { INITIAL_SHOW_STATE, SHOW_CUES } from './data/showSeed';
+import {
+  clampConcertActIndex,
+  DETROIT_CONCERT_ACTS,
+  DETROIT_CONCERT_ID,
+  fetchConcertActAudio,
+  getConcertAct,
+  parseConcertUrlParams,
+  resolveConcertActStage,
+} from './data/concertSetlist';
 import { calculateProductionEstimate, formatUSD } from './data/productionEstimator';
 import { applyDeskPatch } from './data/movingGroups';
 import { ApcPerformance } from './components/ApcPerformance';
@@ -179,6 +293,12 @@ import {
   type LiveCamera, type LiveWallSource,
 } from './data/liveWall';
 import {
+  readStoredUiDensity,
+  resolveInitialUiDensity,
+  writeStoredUiDensity,
+  type UiDensity,
+} from './data/uiDensity';
+import {
   AudioMapConfig,
   AudioMetrics,
   AudioTargetGroup,
@@ -188,6 +308,71 @@ import {
   ShowCue,
   ShowState,
 } from './types/show';
+
+const StartPanel = deferredComponent(() => import('./components/StartPanel').then((m) => m.StartPanel));
+const LdiVegasSplash = deferredComponent(() => import('./components/LdiVegasSplash').then((m) => m.LdiVegasSplash));
+const LDI_SPLASH_DISMISSED_KEY = 'stageforge.ldiSplashDismissed.v1';
+const START_PANEL_DISMISSED_KEY = 'stageforge.startPanelDismissed.v1';
+
+function readStartPanelDontShow(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(START_PANEL_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function shouldOpenLdiSplashOnBoot(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.has('ldi') && !isViewerUrlSearch(window.location.search);
+}
+
+function shouldOpenStartPanelOnBoot(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  if (
+    params.has('ldi')
+    || params.has('probe')
+    || parseConcertUrlParams(window.location.search).showId === DETROIT_CONCERT_ID
+    || isViewerUrlSearch(window.location.search)
+    || Boolean(typeof navigator !== 'undefined' && navigator.webdriver)
+  ) {
+    return false;
+  }
+  try {
+    if (window.localStorage.getItem(START_PANEL_DISMISSED_KEY) === '1') return false;
+    if (window.sessionStorage.getItem(START_PANEL_DISMISSED_KEY) === '1') return false;
+    if (window.sessionStorage.getItem(LDI_SPLASH_DISMISSED_KEY) === '1') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function hasZipContainerMagic(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 4) return false;
+  return (
+    bytes[0] === 0x50
+    && bytes[1] === 0x4b
+    && (
+      (bytes[2] === 0x03 && bytes[3] === 0x04)
+      || (bytes[2] === 0x05 && bytes[3] === 0x06)
+      || (bytes[2] === 0x07 && bytes[3] === 0x08)
+    )
+  );
+}
+
+function deriveShowShotDocumentId(rig: RigConfig): string {
+  if (isSignalTower(rig)) return 'workspace:signal-tower';
+  const signature = `${rig.venue}|${rig.name.trim().toLowerCase() || 'untitled'}`;
+  let hash = 2166136261;
+  for (let i = 0; i < signature.length; i++) {
+    hash ^= signature.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `show:${rig.venue}:${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
 
 const EMPTY_AUDIO: AudioMetrics = {
   playing: false,
@@ -249,11 +434,27 @@ function releaseWebXrPageLatch(token: number, session?: XRSession): boolean {
 
 function bindWebXrPageLatchSession(token: number, session: XRSession) {
   const latch = webXrPageLatch;
-  if (!latch || latch.token !== token) return;
-  const onEnd = () => releaseWebXrPageLatch(token, session);
-  latch.session = session;
-  latch.sessionEndListener = onEnd;
-  session.addEventListener('end', onEnd);
+  let endingBeforeAttach = false;
+  let ended = false;
+  const onEnd = () => {
+    ended = true;
+    if (!endingBeforeAttach) releaseWebXrPageLatch(token, session);
+  };
+  if (latch?.token === token) {
+    latch.session = session;
+    latch.sessionEndListener = onEnd;
+    session.addEventListener('end', onEnd);
+  }
+  return async () => {
+    endingBeforeAttach = true;
+    try {
+      await session.end();
+      ended = true;
+    } finally {
+      endingBeforeAttach = false;
+      if (ended) releaseWebXrPageLatch(token, session);
+    }
+  };
 }
 
 function subscribeWebXrPageLatch(subscriber: (active: boolean) => void): () => void {
@@ -325,13 +526,48 @@ const INITIAL_DISCRETE_AUDIO = {
   openingBeforeDownbeat: false,
 };
 
+type WallMediaSlot = { kind: 'image' | 'video'; name: string };
+type ShowcaseLookDefaults = { tilt: ShowState['laser']['tilt']; tourText: string };
+type BundleAssetSelection = Pick<AssetBundleReference, 'entries' | 'availableDigests' | 'corruptDigests'>;
+type PendingMvr = {
+  result: Omit<MvrImport, 'resources'>; bundleAssets?: AssetBundleReference; normalized: RigConfig; request: number; fileName: string;
+  gdtf?: { reads: ReadonlyMap<string, GdtfProfileRead>; budget: { remaining: number; opsRemaining: number }; parseCount: number };
+  desktopOpenToken?: string;
+};
+
+type AuthoredDocument = {
+  rig: RigConfig;
+  stage?: NativeStage;
+  crowd?: CrowdLayout;
+  interchange?: ShowInterchange;
+  bundleAssets?: BundleAssetSelection;
+  wallMedia?: WallMediaSlot & { fileId?: number };
+  mvrReport: MvrReportRecord | null;
+  cues: ShowCue[];
+  cameraShots?: ShowCameraShot[];
+  fx?: SpectacleShowFields;
+  takeSnapshot?: TakeSnapshot;
+  look?: ShowState;
+  screen?: ScreenRef;
+  expectedMusic?: MusicRef;
+  activeCueId?: string | null;
+  showcaseLookDefaults?: ShowcaseLookDefaults;
+  projectors?: ShowState['laser']['projectors'];
+  audioMap?: ShowState['audioMap'];
+  concertOptics?: ShowState['concertOptics'];
+};
+
 interface DeskSessionSnapshot {
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResources?: Map<string, Uint8Array>;
+  bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
+  cameraShots: ShowCameraShot[];
+  /** Show v24 spectacle fields (spread, like the AI desk snapshot). */
+  spectacle?: SpectacleShowFields['spectacle'];
+  audioLtc?: SpectacleShowFields['audioLtc'];
   activeCueId: string | null;
   cueModified: boolean;
   showState: ShowState;
@@ -341,8 +577,7 @@ interface DeskSessionSnapshot {
   volume: number;
   timeline?: ShowTimeline;
   expectedMusic: MusicRef;
-  assets: Map<string, { file: File; url?: string }>;
-  mediaUrls: Set<string>;
+  mediaFiles: BundleAsset[];
   ildaClip: IldaClip | null;
   ildaMode: IldaRenderMode;
   ildaFps: number;
@@ -352,6 +587,8 @@ interface DeskSessionSnapshot {
 }
 
 let viewerModeIpcQueue: Promise<unknown> = Promise.resolve();
+let mvrShowSequence = 0;
+const nextMvrShowId = () => `mvr-show-${++mvrShowSequence}`;
 
 function syncDesktopViewerMode(active: boolean): Promise<boolean> {
   const bridge = window.stageforgeDesktop;
@@ -374,6 +611,7 @@ function syncDesktopViewerMode(active: boolean): Promise<boolean> {
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<StageEngine | null>(null);
+  const viewportNavRef = useRef<ViewportNavController | null>(null);
   const audioEngineRef = useRef<AudioEngine | null>(null);
 
   const [viewerMode, setViewerMode] = useState<boolean>(() => isViewerUrlSearch(window.location.search));
@@ -381,12 +619,95 @@ export const App: React.FC = () => {
   const { invalidateDocument: invalidateArtNetDocument, stop: stopArtNetInput } = artNetInput;
   const viewerModeRef = useRef(viewerMode);
   viewerModeRef.current = viewerMode;
+  const pendingViewerEntriesRef = useRef(0);
+  const syncPsnPreview = useCallback((preview: PsnPreviewController) => engineRef.current?.setPsnPreview(preview), []);
+  const editorInputAllowed = useCallback(() => !viewerModeRef.current && pendingViewerEntriesRef.current === 0 &&
+    !isViewerUrlSearch(window.location.search), []);
+  const psnInput = usePsnInput(!viewerMode, syncPsnPreview, editorInputAllowed);
+  const { invalidateDocument: invalidatePsnDocument } = psnInput;
+  const [mvrXchangeOpen, setMvrXchangeOpen] = useState(false);
+  const [remoteMvr, setRemoteMvr] = useState<{
+    proposal: MvrXchangeProposal;
+    resolve: typeof import('./interchange/mvr/mvrXchangeReview').resolveMvrXchangeProposal;
+    assets: Awaited<ReturnType<typeof mvrBundleAssets>>;
+  } | null>(null);
+  const remoteMvrRef = useRef(remoteMvr);
+  const installRemoteMvr = useCallback((next: typeof remoteMvr) => {
+    remoteMvrRef.current = next;
+    setRemoteMvr(next);
+  }, []);
+  const clearRemoteMvr = useCallback(() => installRemoteMvr(null), [installRemoteMvr]);
+  const [mvrShowId, setMvrShowId] = useState(nextMvrShowId);
+  const mvrShowIdRef = useRef(mvrShowId);
+  const mvrRevision = useRef(0);
+  const [, refreshMvrReview] = useState(0);
+  const markMvrEdit = useCallback(() => {
+    mvrRevision.current++;
+    if (remoteMvrRef.current) refreshMvrReview(mvrRevision.current);
+  }, []);
+  type RemoteMvrDelivery = (offer: MvrXchangeOffer, bytes: Uint8Array, digest: string, isCurrent: () => boolean) => Promise<void>;
+  const prepareRemoteMvr = useRef<RemoteMvrDelivery>(async () => {});
+  const deliverRemoteMvr = useCallback<RemoteMvrDelivery>((...args) => prepareRemoteMvr.current(...args), []);
+  const mvrXchange = useMvrXchange(!viewerMode, editorInputAllowed, deliverRemoteMvr, clearRemoteMvr);
+  const resetMvrDocument = () => {
+    mvrXchange.invalidateDocument();
+    mvrShowIdRef.current = nextMvrShowId();
+    setMvrShowId(mvrShowIdRef.current);
+    setMvrXchangeOpen(false);
+  };
 
-  // Device-local renderer preferences (Sprint 15: never serialized into show files)
+  // Device-local renderer & quality preset preferences (Sprint 15 + Wave D DL4-DL6: never serialized into show files)
+  const renderTier = useMemo(() => detectRenderTier(), []);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+  const prefersReducedMotionRef = useRef(prefersReducedMotion);
   const [detailedHumanDisplay, setDetailedHumanDisplay] = useState<DetailedHumanDisplay>({ suppression: 'tier', warning: false });
-  const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => loadRenderSettings());
+  const [qualityState, setQualityState] = useState<QualityPolicyState>(() => loadInitialQualityState());
+  const qualityStateRef = useRef(qualityState);
+  const resolvedQuality = useMemo(
+    () => resolveEffectiveQuality({
+      preset: qualityState.preset,
+      baseSettings: qualityState.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion,
+      xrSurface: false,
+      presentationBase: qualityState.presentationBase,
+      cinematicFlags: qualityState.cinematicFlags,
+    }),
+    [qualityState, renderTier, prefersReducedMotion],
+  );
+  const resolvedQualityRef = useRef(resolvedQuality);
+  const renderSettings = resolvedQuality.effectiveSettings;
   const renderSettingsRef = useRef(renderSettings);
-  renderSettingsRef.current = renderSettings;
+  const showBalancedOffer = shouldOfferBalancedUpgrade(qualityState, renderTier);
+  const [crowdCastMode, setCrowdCastMode] = useState<CrowdCastMode>(() => loadCrowdCastMode());
+  const crowdCastModeRef = useRef(crowdCastMode);
+  crowdCastModeRef.current = crowdCastMode;
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [navHintDismissed, setNavHintDismissed] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('stageforge.navHintDismissed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const dismissNavHint = useCallback(() => {
+    setNavHintDismissed(true);
+    try {
+      localStorage.setItem('stageforge.navHintDismissed.v1', '1');
+    } catch {
+      // Ignore storage errors in restricted browsing modes.
+    }
+  }, []);
+  const handleChangeCrowdCastMode = useCallback((mode: CrowdCastMode) => {
+    crowdCastModeRef.current = mode;
+    if (!viewerModeRef.current) saveCrowdCastMode(mode);
+    engineRef.current?.setCrowdCastMode(mode);
+    setCrowdCastMode(mode);
+  }, []);
   const [webXrPhase, setWebXrPhase] = useState<WebXrPhase>('disabled');
   const webXrPhaseRef = useRef<WebXrPhase>('disabled');
   webXrPhaseRef.current = webXrPhase;
@@ -394,54 +715,67 @@ export const App: React.FC = () => {
   const webXrModuleRef = useRef<WebXrModule | null>(null);
   const webXrRequestGenerationRef = useRef(0);
   const webXrWarningAcknowledgedRef = useRef(false);
-  const webXrLimiterOverrideRef = useRef(false);
   const requestWebXrExitRef = useRef<() => void>(() => {});
   // Loaded only after an immersive session has been granted so the default-off/non-XR path
   // performs no XR preference read or resource allocation.
   const webXrQualityProfileRef = useRef<XrQualityProfile | null>(null);
   const webXrAudienceActionsRef = useRef<XrAudienceActions>({
     goCue: () => {}, backCue: () => {}, setHaze: () => {}, toggleDemo: () => {}, toggleMute: () => {},
-    setLimiterOverride: () => {}, setQualityProfile: () => {}, requestExit: () => {},
+    setQualityProfile: () => {}, requestExit: () => {},
     getStatus: () => ({
       cueLabel: 'No cue', hazeLevel: 0, demoPlaying: false, muted: false,
-      limiterOverride: false, preflightLabel: 'Not checked', laserLabel: 'Lasers: simulated visualization only',
+      preflightLabel: 'Not checked', laserLabel: 'Lasers: simulated visualization only',
     }),
   });
-  const renderTier = useMemo(() => detectRenderTier(), []);
   // Desktop session-only opt-in. XR entry forces this off; the in-world menu owns a separate
   // warning-acknowledged, non-persistent override and clears it on hide/exit.
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false,
-  );
-  const prefersReducedMotionRef = useRef(prefersReducedMotion);
-  prefersReducedMotionRef.current = prefersReducedMotion;
   const [webglContextLost, setWebglContextLost] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureRecordingActive, setCaptureRecordingActive] = useState(false);
+  const captureRecordingActiveRef = useRef(false);
+  captureRecordingActiveRef.current = captureRecordingActive;
+  const [captureInterlockActive, setCaptureInterlockActive] = useState(false);
+  const captureInterlockRef = useRef(false);
+  const studioRuntimeRef = useRef<StageEngineRuntime | null>(null);
+  const studioPostRef = useRef<EnginePostPipelineLike | null>(null);
+
+  const applyPrefersReducedMotion = useCallback((matches: boolean) => {
+    const next = Boolean(matches);
+    prefersReducedMotionRef.current = next;
+    const nextResolved = resolveEffectiveQuality({
+      preset: qualityStateRef.current.preset,
+      baseSettings: qualityStateRef.current.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion: next,
+      xrSurface: false,
+      presentationBase: qualityStateRef.current.presentationBase,
+      cinematicFlags: qualityStateRef.current.cinematicFlags,
+    });
+    resolvedQualityRef.current = nextResolved;
+    renderSettingsRef.current = nextResolved.effectiveSettings;
+    if (next) {
+      engineRef.current?.setFullRateStrobePreview(false);
+    }
+    engineRef.current?.setPrefersReducedMotion(next);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation, nextResolved.cinematic);
+    setPrefersReducedMotion(next);
+  }, [renderTier]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (e: MediaQueryListEvent) => {
-      prefersReducedMotionRef.current = e.matches;
-      if (e.matches) {
-        webXrLimiterOverrideRef.current = false;
-        engineRef.current?.setFullRateStrobePreview(false);
-      }
-      setPrefersReducedMotion(e.matches);
-    };
-    prefersReducedMotionRef.current = mql.matches;
-    setPrefersReducedMotion(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => applyPrefersReducedMotion(e.matches);
+    applyPrefersReducedMotion(mql.matches);
     mql.addEventListener('change', onChange);
     return () => mql.removeEventListener('change', onChange);
-  }, []);
+  }, [applyPrefersReducedMotion]);
 
   const webXrOutputBlocked = webXrPageInterlocked || webXrBlocksPhysicalOutput(webXrPhase);
   const effectiveFullRateStrobe = resolveEffectiveFullRateStrobe({
-    userOptIn: fullRateStrobeOptIn,
+    userOptIn: fullRateStrobeOptIn && !captureInterlockActive,
     prefersReducedMotion,
-    xrPresenting: webXrOutputBlocked,
+    xrPresenting: webXrOutputBlocked || captureInterlockActive,
     viewerMode,
   });
   const effectiveFullRateStrobeRef = useRef(effectiveFullRateStrobe);
@@ -491,25 +825,80 @@ export const App: React.FC = () => {
   }, [renderSettings.webxrAudience, viewerMode]);
 
   const updateRenderSettings = useCallback((patch: Partial<RenderSettings>, persist = true) => {
-    const next = parseRenderSettings({ ...renderSettingsRef.current, ...patch });
-    renderSettingsRef.current = next;
+    const nextState = applyQualityRenderEdit(qualityStateRef.current, patch, renderTier);
+    const nextResolved = resolveEffectiveQuality({
+      preset: nextState.preset,
+      baseSettings: nextState.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion: prefersReducedMotionRef.current,
+      xrSurface: false,
+      presentationBase: nextState.presentationBase,
+      cinematicFlags: nextState.cinematicFlags,
+    });
+    qualityStateRef.current = nextState;
+    resolvedQualityRef.current = nextResolved;
+    renderSettingsRef.current = nextResolved.effectiveSettings;
     // Never write localStorage in read-only Pitch Viewer mode or from `?probe` test helpers.
-    if (persist && !viewerModeRef.current) saveRenderSettings(next);
-    engineRef.current?.setRenderSettings(next);
-    setRenderSettings(next);
+    if (persist && !viewerModeRef.current) {
+      saveRenderSettings(nextState.baseSettings);
+      saveQualityRecord(nextState);
+    }
+    engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation, nextResolved.cinematic);
+    setQualityState(nextState);
+  }, [renderTier]);
+
+  const handleSelectQualityPreset = useCallback((preset: QualityPreset, persist = true) => {
+    const nextState = selectQualityPreset(qualityStateRef.current, preset, renderTier);
+    const nextResolved = resolveEffectiveQuality({
+      preset: nextState.preset,
+      baseSettings: nextState.baseSettings,
+      tier: renderTier,
+      prefersReducedMotion: prefersReducedMotionRef.current,
+      xrSurface: false,
+      presentationBase: nextState.presentationBase,
+      cinematicFlags: nextState.cinematicFlags,
+    });
+    qualityStateRef.current = nextState;
+    resolvedQualityRef.current = nextResolved;
+    renderSettingsRef.current = nextResolved.effectiveSettings;
+    if (persist && !viewerModeRef.current) {
+      if (nextState.preset === 'custom') saveRenderSettings(nextState.baseSettings);
+      saveQualityRecord(nextState);
+    }
+    engineRef.current?.setRenderSettings(nextResolved.effectiveSettings);
+    engineRef.current?.setQualityPresentation(nextResolved.presentation, nextResolved.cinematic);
+    setQualityState(nextState);
+  }, [renderTier]);
+
+  const handleDismissBalancedOffer = useCallback(() => {
+    const nextState = dismissBalancedUpgradeOffer(qualityStateRef.current);
+    qualityStateRef.current = nextState;
+    if (!viewerModeRef.current) {
+      saveQualityRecord(nextState);
+    }
+    setQualityState(nextState);
+  }, []);
+
+  const getDisplayDiagnostics = useCallback(() => {
+    const diag = engineRef.current?.getDisplayDiagnostics() ?? null;
+    if (!diag) return null;
+    return {
+      ...diag,
+      cinematic: studioPostRef.current?.getCinematicDiagnostics?.() ?? null,
+    };
   }, []);
 
   // Clear the session-only full-rate opt-in whenever reduced-motion turns on or Pitch Viewer is entered
   // so leaving Pitch Viewer or disabling reduced-motion never silently re-arms full-rate flashing.
   useEffect(() => {
-    if (prefersReducedMotion || viewerMode || webXrOutputBlocked) {
+    if (prefersReducedMotion || viewerMode || webXrOutputBlocked || captureInterlockActive) {
       setFullRateStrobeOptIn(false);
     }
-    if (prefersReducedMotion) {
-      webXrLimiterOverrideRef.current = false;
+    if (prefersReducedMotion || captureInterlockActive) {
       engineRef.current?.setFullRateStrobePreview(false);
     }
-  }, [prefersReducedMotion, viewerMode, webXrOutputBlocked]);
+  }, [prefersReducedMotion, viewerMode, webXrOutputBlocked, captureInterlockActive]);
 
   useEffect(() => {
     engineRef.current?.setFullRateStrobePreview(effectiveFullRateStrobe);
@@ -562,7 +951,6 @@ export const App: React.FC = () => {
     apcDocumentRequest.current = null;
     setApcDocumentPending(false);
   };
-  const pendingViewerEntriesRef = useRef(0);
   const deskSnapshotRef = useRef<DeskSessionSnapshot | null>(null);
 
   const [savedDesign, setSavedDesign] = useState(readSavedDesign);
@@ -570,15 +958,65 @@ export const App: React.FC = () => {
   const initialDesign = !viewerMode && savedDesign.status === 'ready' ? savedDesign.record.current : undefined;
   const localDesignMode = useRef<'attached' | 'document' | 'preset'>(initialDesign ? 'attached' : 'preset');
   const [designSaveFailed, setDesignSaveFailed] = useState(false);
-  const stopLiveOutputSyncRef = useRef<(reason: string) => void>(() => {});
   const [initialStage] = useState(() => initialDesign ? initialDesign.stage : structuredClone(SIGNAL_TOWER_STAGE));
   const nativeStage = useRef<NativeStage | undefined>(initialStage);
   const crowdRef = useRef<CrowdLayout | undefined>(initialDesign?.crowd);
   const interchangeRef = useRef<ShowInterchange | undefined>(undefined);
-  const mvrResourcesRef = useRef<Map<string, Uint8Array> | undefined>(undefined);
+  const [bundleAssetStore] = useState(() => new BundleAssetStore());
+  const [gdtfPlayback] = useState(() => new GdtfPlayback());
+  const activeBundleAssets = useRef<AssetBundleReference | undefined>(undefined);
+  const activeBundleSelection = useRef<BundleAssetSelection | undefined>(undefined);
+  const capturedAiProbe = useRef<{ capturedAt: number; reference: AssetBundleReference } | undefined>(undefined);
+  const exportedLayouts = useRef(new WeakMap<NonNullable<NativeStage['layout']>, NonNullable<NativeStage['layout']>>());
+  const mvrOfferedLayouts = useRef(new WeakMap<NonNullable<NativeStage['layout']>, NonNullable<NativeStage['layout']>>());
+  const stageWithExportedIds = (stage?: NativeStage) => {
+    const layout = stage?.layout && exportedLayouts.current.get(stage.layout);
+    return stage && layout && layout !== stage.layout ? { ...stage, layout } : stage;
+  };
+  const stageForExchange = (stage?: NativeStage) => {
+    const withSavedIds = stageWithExportedIds(stage);
+    const offeredLayout = stage?.layout && mvrOfferedLayouts.current.get(stage.layout);
+    return offeredLayout && stage && withSavedIds === stage ? { ...stage, layout: offeredLayout } : withSavedIds;
+  };
+  const [documentHistory] = useState(() => new DocumentHistory<AuthoredDocument>(undefined, ({ bundleAssets }) => {
+    if (!bundleAssets) return;
+    const reference = bundleAssetStore.retainEntries(bundleAssets.entries, bundleAssets.availableDigests, bundleAssets.corruptDigests);
+    return () => reference.release();
+  }));
+  const [, refreshHistoryControls] = useState(0);
+  const [historyMedia] = useState(() => new HistoryAssets<File>(file => file.size));
+  const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
+  const [deskLayerView, setDeskLayerView] = useState(readLayerView);
+  const [viewerLayerView, setViewerLayerView] = useState<typeof deskLayerView>();
+  const layerView = viewerMode ? viewerLayerView ?? deskLayerView : deskLayerView;
+  const currentLayerView = useRef(layerView);
+  currentLayerView.current = layerView;
+  const setLocalLayerView: LayerViewAction = (id, flag, value) => {
+    const next = changeLayerView(currentLayerView.current, id, flag, value);
+    currentLayerView.current = next;
+    if (viewerModeRef.current) {
+      setViewerLayerView(next);
+      return;
+    }
+    setDeskLayerView(next);
+    try { localStorage.setItem(LAYER_VIEW_KEY, JSON.stringify(next)); } catch { /* The current session still works. */ }
+  };
+  const checkLayerEdit = (nextRig: RigConfig, nextStage: NativeStage | undefined) => {
+    if (!protectedOrganizationObjectChanged(rigRef.current, nativeStage.current, nextRig, nextStage, currentLayerView.current)) return true;
+    showToast('Show and unlock the affected objects before editing them.');
+    return false;
+  };
   const [studioStage, setStudioStage] = useState(nativeStage.current);
+  const psnScenicProps = useMemo(() => (studioStage?.layout?.props ?? []).filter(
+    (prop): prop is typeof prop & { id: string } => prop.type === 'scenic' && Boolean(prop.id),
+  ), [studioStage]);
+  const readPsnTransforms = useCallback((propId: string | null) => engineRef.current?.psnPropTransforms(propId), []);
   const [studioCrowd, setStudioCrowd] = useState<CrowdLayout | undefined>(initialDesign?.crowd);
   const setStageDirect = (stage?: NativeStage) => {
+    const trackedId = psnInput.preview.propId;
+    if (trackedId && !stage?.layout?.props?.some(prop => prop.type === 'scenic' && prop.id === trackedId)) {
+      psnInput.selectProp(null);
+    }
     nativeStage.current = stage;
     setStudioStage(stage);
   };
@@ -586,10 +1024,11 @@ export const App: React.FC = () => {
     next.ledWall.enabled || isCustomMainWall(stage?.walls.find(wall => wall.id === 'main-led'));
   const installStage = (stage?: NativeStage, nextRig = rigRef.current) => {
     if (!capabilitiesRef.current.edit) return;
+    stage = stageWithExportedIds(stage);
     const prevGeo = JSON.stringify({ walls: nativeStage.current?.walls ?? null, layout: nativeStage.current?.layout ?? null });
     const nextGeo = JSON.stringify({ walls: stage?.walls ?? null, layout: stage?.layout ?? null });
     if (prevGeo !== nextGeo) {
-      stopLiveOutputSyncRef.current('Stage layout changed while live output was active — re-run pre-flight.');
+      interchangeRef.current = pruneRemovedLayoutInterchange(interchangeRef.current, nextRig, stage, nativeStage.current);
     }
     if (!hasMainWall(nextRig, stage)) stopLiveWallRef.current();
     setStageDirect(stage);
@@ -602,9 +1041,26 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     setCrowdDirect(crowd);
   };
-  const installInterchange = (interchange?: ShowInterchange, resources?: Map<string, Uint8Array>) => {
+  const installBundleAssets = (reference?: AssetBundleReference) => {
+    const next = reference?.retain();
+    activeBundleAssets.current?.release();
+    activeBundleAssets.current = next;
+    activeBundleSelection.current = next && {
+      entries: next.entries, availableDigests: next.availableDigests, corruptDigests: next.corruptDigests,
+    };
+    engineRef.current?.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
+    syncSpectacle();
+  };
+  const mergeBundleAssets = (list: readonly BundleAssetInput[]) => {
+    const old = activeBundleAssets.current?.readAll() ?? [], key = (i: BundleAssetInput) => `${i.entry.role}:${i.entry.id}`;
+    const add = list.filter(i => !old.some(o => key(o) == key(i)));
+    if (!add.length) return;
+    const held = bundleAssetStore.retain([...old, ...add]);
+    try { installBundleAssets(held); } finally { held.release(); }
+  };
+  const installInterchange = (interchange?: ShowInterchange, reference?: AssetBundleReference) => {
+    installBundleAssets(reference);
     interchangeRef.current = interchange;
-    mvrResourcesRef.current = resources;
   };
   // Replacing the rig drops authored walls, hangs and wall cues; never do that silently.
   const confirmDiscardStage = () => {
@@ -617,7 +1073,7 @@ export const App: React.FC = () => {
       stage?.walls.some(w => w.id !== 'main-led') && 'secondary screens',
       stage?.screenEvents.length && `${stage.screenEvents.length} wall cues`,
       stage?.layout?.hangs && 'aimed speaker hangs',
-      (stage?.layout?.trusses?.length || stage?.layout?.props?.length) && 'authored trusses and props',
+      (stage?.layout?.trusses?.length || stage?.layout?.props?.length || stage?.layout?.models?.length) && 'authored trusses, props and 3D models',
       crowd && 'the authored crowd',
     ].filter(Boolean);
     return window.confirm(`Replacing the rig discards ${parts.length ? parts.join(', ') : 'the authored stage layout'}. Continue?`);
@@ -627,8 +1083,17 @@ export const App: React.FC = () => {
   );
   const rigRef = useRef(rig);
   rigRef.current = rig;
+  const fixtureSpecs = interchangeRef.current?.mvr?.fixtureSpecs;
+  const gdtfBundle = activeBundleAssets.current;
+  const gdtfBindings = useMemo(() => gdtfPlayback.reconcile(fixtureSpecs, gdtfBundle), [gdtfPlayback, fixtureSpecs, gdtfBundle]);
   const cancelCuePreviewRef = useRef<(record?: boolean) => void>(() => {});
-  const [showState, setShowStateRaw] = useState<ShowState>(() => presetLook(rig));
+  const [showState, setShowStateRaw] = useState<ShowState>(() => {
+    const base = presetLook(rig);
+    const savedOptics = initialDesign?.look?.concertOptics;
+    return savedOptics && !isDefaultConcertOptics(savedOptics)
+      ? { ...base, concertOptics: cloneConcertOptics(savedOptics) }
+      : base;
+  });
   const showStateRef = useRef(showState);
   showStateRef.current = showState;
   const operatorBlackoutRef = useRef(false);
@@ -638,8 +1103,9 @@ export const App: React.FC = () => {
   // Cue fire and deterministic take replay use setShowStateRaw directly, then install their one evaluator.
   const setShowState = useCallback<React.Dispatch<React.SetStateAction<ShowState>>>((action) => {
     cancelCuePreviewRef.current(true);
+    markMvrEdit();
     setShowStateRaw(action);
-  }, []);
+  }, [markMvrEdit]);
   type CuePreviewRuntime =
     | { kind: 'running'; descriptor: CueFadeDescriptor; startedAt: number }
     | { kind: 'held'; levels: CueFadeLevels };
@@ -750,6 +1216,7 @@ export const App: React.FC = () => {
     audioMod: createLiveStore<AudioModulationTelemetry>(EMPTY_AUDIO_MOD_TELEMETRY),
     dmx: createLiveStore<DmxSnapshot>(EMPTY_DMX),
     measure: createLiveStore<MeasureSnapshot | null>(null),
+    lux: createLiveStore<LuxOverlaySummary | null>(null),
   }), []);
   const takeDeskRef = useRef<() => void>(() => {});
   const setSourceBump = useCallback((sourceId: string, sourceClass: BumpSourceClass, key: keyof BumpState, active: boolean) => {
@@ -778,6 +1245,37 @@ export const App: React.FC = () => {
     if (bumpExpiryTimerRef.current !== null) window.clearTimeout(bumpExpiryTimerRef.current);
   }, []);
   const [cues, setCues] = useState<ShowCue[]>(() => presetCues(rig));
+  const [cameraShots, setCameraShots] = useState<ShowCameraShot[]>([]);
+  const cameraShotsRef = useRef<ShowCameraShot[]>(cameraShots);
+  // Show v24 preview-only spectacle layer, authored in the lazy Spectacle console tab.
+  // Ref only: every path that replaces it (panel edits via applyDocumentEdit, undo/redo, open/restore) re-renders App.
+  const fxRef = useRef<SpectacleShowFields>({});
+  const spectacleGizmoRef = useRef<((commit: SpectacleGizmoCommit) => boolean) | null>(null);
+  cameraShotsRef.current = cameraShots;
+  const [directorStatus, setDirectorStatus] = useState<DirectorViewStatus>({
+    enabled: false,
+    pausedByOrbit: false,
+    activeShotId: null,
+  });
+  const cameraDirectorRef = useRef<CameraDirector | null>(null);
+  if (!cameraDirectorRef.current) {
+    cameraDirectorRef.current = new CameraDirector((status) => {
+      setDirectorStatus(status);
+    });
+  }
+  // Cached once per StageEngine lifetime + reusable scratch objects for 0-alloc per-frame ticks (M2).
+  const directorBindingsRef = useRef<DirectorCameraBindings | null>(null);
+  const directorShowRef = useRef<{
+    cameraShots: readonly ShowCameraShot[];
+    timeline: ShowTimeline | undefined;
+    cues: readonly ShowCue[];
+  }>({ cameraShots: [], timeline: undefined, cues: [] });
+  const directorTickOptsRef = useRef<{ useTimeline: boolean; timelineMs: number; nowMs: number }>({
+    useTimeline: false,
+    timelineMs: 0,
+    nowMs: 0,
+  });
+  const handleToggleDirectorViewRef = useRef<(enabled: boolean) => void>(() => {});
   const [activeCueId, setActiveCueId] = useState<string | null>(null);
   const [cueModified, setCueModified] = useState(false);
 
@@ -790,7 +1288,7 @@ export const App: React.FC = () => {
   const activeCameraRef = useRef(activeCamera);
   const demoCameraManual = useRef(false);
   const updateDemoCamera = (position: ReturnType<typeof getDemoPosition>, engine: StageEngine | null, restart = false) => {
-    if (demoCameraManual.current || !isSignalTower(rigRef.current)) return;
+    if (demoCameraManual.current || cameraDirectorRef.current?.isEnabled() || !isSignalTower(rigRef.current)) return;
     const camera = signalTowerCamera(position);
     if (!restart && camera === activeCameraRef.current) return;
     activeCameraRef.current = camera;
@@ -798,13 +1296,42 @@ export const App: React.FC = () => {
     engine?.setCameraPreset(camera);
   };
   activeCameraRef.current = activeCamera;
-  const [rigDrawerOpen, setRigDrawerOpen] = useState(false);
+  const [rigDrawer, setRigDrawer] = useState<'closed' | 'rig' | 'patch'>('closed');
+  const rigDrawerOpen = rigDrawer !== 'closed';
+  const patchEditorOpen = rigDrawer === 'patch';
   const [rigSheetStatus, setRigSheetStatus] = useState<HTMLDivElement | null>(null);
   const [dmxDrawerOpen, setDmxDrawerOpen] = useState(false);
-  const [dmxInputView, setDmxInputView] = useState(false);
+  const [dmxPane, setDmxPane] = useState<'dmx' | 'artnet' | 'psn'>('dmx');
   const [showControlOpen, setShowControlOpen] = useState(false);
   const [costModalOpen, setCostModalOpen] = useState(false);
+  const [costInitialTab, setCostInitialTab] = useState<GearTab | undefined>(undefined);
   const [costModalRetry, setCostModalRetry] = useState(0);
+  const [showFilesFocusAction, setShowFilesFocusAction] = useState<'open' | undefined>(undefined);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [startPanelOpen, setStartPanelOpen] = useState<boolean>(shouldOpenStartPanelOnBoot);
+  const [startPanelDontShow, setStartPanelDontShow] = useState<boolean>(readStartPanelDontShow);
+  const [desktopRecentFiles, setDesktopRecentFiles] = useState<DesktopRecentFileBridge[]>([]);
+  const [ldiSplashOpen, setLdiSplashOpen] = useState<boolean>(shouldOpenLdiSplashOnBoot);
+  const [uiDensity, setUiDensity] = useState<UiDensity>(() => resolveInitialUiDensity(
+    typeof window !== 'undefined' ? window.location.search : '',
+    {
+      webdriver: typeof navigator !== 'undefined' && Boolean(navigator.webdriver),
+      stored: readStoredUiDensity(),
+    },
+  ));
+  const handleChangeUiDensity = useCallback((next: UiDensity) => {
+    setUiDensity(next);
+    writeStoredUiDensity(next);
+  }, []);
+  const helpOpenRef = useRef(false);
+  helpOpenRef.current = helpOpen;
+  const helpTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const helpLaunchEpochRef = useRef(0);
+  const [audioOpenRequest, setAudioOpenRequest] = useState(0);
+  const [apcFocusRequest, setApcFocusRequest] = useState(0);
+  const [dmxFocusRequest, setDmxFocusRequest] = useState(0);
+  const [showControlFocusRequest, setShowControlFocusRequest] = useState(0);
+  const [preflightFocusRequest, setPreflightFocusRequest] = useState(0);
   const [measureOptions, setMeasureOptions] = useState<MeasureOverlayOptions>(DEFAULT_MEASURE_OVERLAY_OPTIONS);
   const measureOptionsRef = useRef(measureOptions);
   measureOptionsRef.current = measureOptions;
@@ -880,13 +1407,64 @@ export const App: React.FC = () => {
   }, [viewerMode, discardDemoTrackProbe, getDemoTrack]);
   const [demoTrackLoading, setDemoTrackLoading] = useState(false);
   const [demoTrackProgress, setDemoTrackProgress] = useState<number | null>(null);
-  type DemoPlayIntent = { abort: AbortController; prepared?: ReturnType<AudioEngine['preparePlaybackGesture']> };
+  type DemoPlayIntent = {
+    abort: AbortController;
+    prepared?: ReturnType<AudioEngine['preparePlaybackGesture']>;
+    isConcert?: boolean;
+  };
   const demoPlayRef = useRef<DemoPlayIntent | null>(null);
   const replayDemoAbortRef = useRef<AbortController | null>(null);
   const demoTrackFilesRef = useRef(new WeakMap<File, DemoTrackMap>());
-  const cancelDemoTrackLoad = useCallback(() => {
+  const [concertActIndex, setConcertActIndex] = useState<number | null>(null);
+  const concertActIndexRef = useRef<number | null>(null);
+  concertActIndexRef.current = concertActIndex;
+  const commitAuthoredConcertOpticsRef = useRef<(next: ConcertOptics | undefined, releaseDetroitOverride: boolean) => void>(() => {});
+  const handleCommitAuthoredConcertOptics = useCallback((next: ConcertOptics | undefined, releaseDetroitOverride: boolean) => {
+    commitAuthoredConcertOpticsRef.current(next, releaseDetroitOverride);
+  }, []);
+  const handleChangeSessionGlare = useCallback((enabled: boolean) => {
+    engineRef.current?.setGlareEnabled(enabled);
+  }, []);
+  const {
+    state: concertOpticsState,
+    onChange: handleChangeConcertOptics,
+    setDetroitRuntimeOverlay,
+  } = useConcertOptics({
+    authoredOptics: showState.concertOptics,
+    onCommitAuthoredOptics: handleCommitAuthoredConcertOptics,
+    onChangeSessionGlare: handleChangeSessionGlare,
+  });
+  const [concertAutoAdvance, setConcertAutoAdvance] = useState(true);
+  const concertAutoAdvanceRef = useRef(true);
+  concertAutoAdvanceRef.current = concertAutoAdvance;
+  const concertAutoAdvancedRef = useRef<number | null>(null);
+  const concertAutoAdvanceRetryAtRef = useRef<number>(0);
+  const concertPrefetchAbortRef = useRef<AbortController | null>(null);
+  const concertPrefetchActIdRef = useRef<string | null>(null);
+  const concertPrefetchFailedAtRef = useRef(new Map<string, number>());
+  const concertFileCacheRef = useRef(new Map<string, { map: DemoTrackMap; file: File }>());
+  const startConcertActRef = useRef<(actIndex: number, isAutoAdvance?: boolean, skipConfirm?: boolean, fromUrlBoot?: boolean) => Promise<void>>(async () => {});
+  const preConcertStageSnapshotRef = useRef<{ rig: RigConfig; stage: NativeStage | undefined } | null>(null);
+  const prefetchConcertActRef = useRef<(actIndex: number) => void>(() => {});
+  const applyConcertStageRef = useRef<(bundle: ReturnType<typeof resolveConcertActStage>) => void>(() => {});
+  const triggerConcertAutoAdvanceRef = useRef<(actIdx?: number | null) => void>(() => {});
+  const clearConcertSession = useCallback((skipCrowdRebuild = false) => {
+    concertPrefetchAbortRef.current?.abort();
+    concertPrefetchAbortRef.current = null;
+    concertPrefetchActIdRef.current = null;
+    concertPrefetchFailedAtRef.current.clear();
+    concertAutoAdvancedRef.current = null;
+    concertAutoAdvanceRetryAtRef.current = 0;
+    concertActIndexRef.current = null;
+    preConcertStageSnapshotRef.current = null;
+    setConcertActIndex(null);
+    setDetroitRuntimeOverlay(null);
+    void engineRef.current?.setDetroitActOpticalScenery(null, { skipCrowdRebuild });
+  }, [setDetroitRuntimeOverlay]);
+  const cancelDemoTrackLoad = useCallback((includeConcert = false) => {
     const intent = demoPlayRef.current;
     if (!intent) return;
+    if (intent.isConcert && !includeConcert) return;
     demoPlayRef.current = null;
     intent.abort.abort();
     intent.prepared?.cleanup();
@@ -898,9 +1476,10 @@ export const App: React.FC = () => {
     replayDemoAbortRef.current = null;
   }, []);
   const cancelDemoLoads = useCallback(() => {
-    cancelDemoTrackLoad();
+    cancelDemoTrackLoad(true);
     cancelReplayDemoLoad();
-  }, [cancelDemoTrackLoad, cancelReplayDemoLoad]);
+    clearConcertSession();
+  }, [cancelDemoTrackLoad, cancelReplayDemoLoad, clearConcertSession]);
   const [liveBpmStatus, setLiveBpmStatus] = useState<LiveBpmStatus>({ state: 'off' });
   const [followLiveBpm, setFollowLiveBpm] = useState(false);
   const followLiveBpmRef = useRef(false);
@@ -916,22 +1495,72 @@ export const App: React.FC = () => {
   const clockModeRef = useRef<ClockMode>('master');
   const [designerRig, setDesignerRig] = useState<RigConfig | null>(null);
   const [designerSavedDraft, setDesignerSavedDraft] = useState<SavedDesignRecord['current'] | null>(null);
-  const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); };
+  const [designerLinkedTarget, setDesignerLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
+  const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); setDesignerLinkedTarget(null); };
   const designerOpenRef = useRef(false);
   designerOpenRef.current = !!designerRig;
   const openRequestRef = useRef(0);
   const [filesOpen, setFilesOpen] = useState(false);
-  const [pendingMvr, setPendingMvr] = useState<{
-    result: MvrImport;
-    normalized: RigConfig;
+  const [pendingMvr, setPendingMvrState] = useState<PendingMvr | null>(null);
+  const pendingMvrRef = useRef<PendingMvr | null>(null);
+  const desktopDocEpochRef = useRef(0);
+  const detachDesktopDocument = useCallback(() => {
+    desktopDocEpochRef.current += 1;
+    void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
+  }, []);
+  const ackDesktopOpen = useCallback((
+    openToken: string | undefined,
+    ok: boolean,
+    title?: string,
+    restrictDirectSave?: boolean,
+    resolvedSaveFormat?: 'sfshow' | 'bundle' | 'show' | 'loose-show',
+  ) => {
+    if (!openToken) return;
+    if (ok) desktopDocEpochRef.current += 1;
+    void window.stageforgeDesktop?.documentAction?.({
+      type: 'ackOpen',
+      openToken,
+      ok,
+      ...(title ? { title: title.slice(0, 128) } : {}),
+      ...(restrictDirectSave ? { restrictDirectSave: true } : {}),
+      ...(resolvedSaveFormat ? { resolvedSaveFormat } : {}),
+    })?.catch(() => {});
+  }, []);
+  const setPendingMvr = (next: PendingMvr | null) => {
+    const prev = pendingMvrRef.current;
+    if (prev && prev !== next && prev.desktopOpenToken) {
+      ackDesktopOpen(prev.desktopOpenToken, false);
+    }
+    prev?.bundleAssets?.release();
+    pendingMvrRef.current = next;
+    setPendingMvrState(next);
+  };
+  const [pendingLooseShow, setPendingLooseShowState] = useState<{
+    show: ReturnType<typeof parseShowFile>;
+    entries: readonly BundleAssetManifestEntry[];
     request: number;
-    fileName: string;
+    desktopOpenToken?: string;
   } | null>(null);
+  const pendingLooseShowRef = useRef(pendingLooseShow);
+  const setPendingLooseShow = (next: typeof pendingLooseShow) => {
+    const prev = pendingLooseShowRef.current;
+    if (prev && prev !== next && prev.desktopOpenToken) {
+      ackDesktopOpen(prev.desktopOpenToken, false);
+    }
+    pendingLooseShowRef.current = next;
+    setPendingLooseShowState(next);
+  };
   const [lastMvrReport, setLastMvrReport] = useState<MvrReportRecord | null>(null);
+  const lastMvrReportRef = useRef(lastMvrReport);
   const [viewingMvrReport, setViewingMvrReport] = useState(false);
   const [cueEditor, setCueEditor] = useState(false);
   const [follow, setFollow] = useState<number | 'held' | null>(null);
-  const [screen, setScreen] = useState<ScreenRef>(NO_SCREEN);
+  const [screen, setScreenState] = useState<ScreenRef>(NO_SCREEN);
+  const screenRef = useRef(screen);
+  const setScreen = (next: ScreenRef) => {
+    screenRef.current = next;
+    setScreenState(next);
+  };
   const [screenPlaying, setScreenPlaying] = useState(false);
   // A live picture on the LED wall: a shared window or a camera. Only this session holds it; a show never does.
   const [liveWall, setLiveWall] = useState<LiveWallSource | null>(null);
@@ -951,8 +1580,16 @@ export const App: React.FC = () => {
   const [captureVideoPosition, setCaptureVideoPosition] = useState(false);
   const [linkedVersion, setLinkedVersion] = useState(0);
   const assets = useRef(new Map<string, { file: File; url?: string }>());
-  const wallClock = useWallClock(engineRef, nativeStage, assets);
+  const transportPlayheadRef = useRef<() => number | null>(() => null);
+  const wallClock = useWallClock(engineRef, nativeStage, assets, () => transportPlayheadRef.current());
+  const [playbackTarget, setPlaybackTargetState] = useState<PlaybackTarget>('take');
+  const playbackTargetRef = useRef<PlaybackTarget>('take');
+  const setPlaybackTarget = useCallback((next: PlaybackTarget) => {
+    playbackTargetRef.current = next;
+    setPlaybackTargetState(next);
+  }, []);
   const mediaUrls = useRef(new Set<string>());
+  const retiredMediaUrls = useRef(new Map<string, number>());
   const expectedMusic = useRef<MusicRef>(NO_MUSIC);
   const replaying = useRef(false);
   const directorArmed = useRef(true);
@@ -971,10 +1608,197 @@ export const App: React.FC = () => {
     return () => query.removeEventListener('change', updatePhone);
   }, []);
   const [cinemaMode, setCinemaMode] = useState(phone);
+  const [viewMode, setViewMode] = useState<LinkedViewMode>('perspective');
+  const [sections, setSections] = useState<Partial<Record<LinkedViewMode, SectionClipState>>>({});
+  const [linkedEnabled, setLinkedEnabled] = useState(false);
+  const [luxEnabled, setLuxEnabled] = useState(false);
+  const [luxCell, setLuxCell] = useState<ReturnType<StageEngine['pickLuxCell']>>(null);
+  const [narrowPane, setNarrowPane] = useState<LinkedPane>('stage');
+  const { width: linkedViewportWidth, height: linkedViewportHeight } = useViewportResolution();
+  const [linkedTarget, setLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
+  const [selectionFilter, setSelectionFilter] = useState<SelectionFilterCategory>('all');
+  const [moveFixture3D, setMoveFixture3D] = useState(false);
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode | null>(null);
+  const gizmoDocRevRef = useRef({ rig, stage: studioStage, rev: 0 });
+  if (gizmoDocRevRef.current.rig !== rig || gizmoDocRevRef.current.stage !== studioStage) {
+    gizmoDocRevRef.current = { rig, stage: studioStage, rev: gizmoDocRevRef.current.rev + 1 };
+  }
+  const gizmoDocRevision = gizmoDocRevRef.current.rev;
+  const viewportPress = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const fixtureDrag3DRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+    unit: NonNullable<LinkedSelectionObject['fixture']>;
+    lastPose: FixtureWorldPose | null;
+  } | null>(null);
+  const section = sections[viewMode] ?? DEFAULT_SECTION_CLIP_STATE;
+  const linkedDesk = !viewerMode && !cinemaMode && !webXrOutputBlocked;
+  const linkedWorkspaceActive = linkedDesk && linkedEnabled;
+  const workspaceLayout = linkedWorkspaceLayout(linkedViewportWidth, linkedWorkspaceActive, narrowPane);
+  const luxActive = luxEnabled && linkedDesk && workspaceLayout !== 'plan' && !webglContextLost;
+  const luxPhone = phone || linkedViewportWidth <= 700 || linkedViewportHeight <= 500;
+  const splitOpen = workspaceLayout === 'split';
+  const splitOpenRef = useRef(splitOpen);
+  splitOpenRef.current = splitOpen;
+  const linkedObjects = useMemo(
+    () => linkedDesk && (linkedEnabled || section.enabled) ? linkedSelectionObjects(rig, studioStage, layerView) : [],
+    [linkedDesk, linkedEnabled, section.enabled, rig, studioStage, layerView],
+  );
+  const linkedKey = linkedTarget ? linkedSelectionKey(linkedTarget) : null;
+  const linkedSelection = linkedKey ? linkedObjects.find(object => linkedSelectionKey(object.target) === linkedKey) ?? null : null;
+  const selectedGizmoCaps = useMemo(
+    () => gizmoCapabilities(linkedSelection, rig, studioStage, viewMode, layerView),
+    [linkedSelection, rig, studioStage, viewMode, layerView],
+  );
+  const selectedGizmoStartPose = useMemo(
+    () => resolveGizmoTarget(linkedSelection, rig, studioStage, layerView),
+    [linkedSelection, rig, studioStage, layerView],
+  );
+  const sectionRange = useMemo(() => {
+    const axis = section.axis;
+    const extent = Math.max(10, axis === 'x' ? rig.stageWidth : axis === 'z' ? rig.stageDepth : 0);
+    let min = Math.min(-extent, section.positionM), max = Math.max(extent, section.positionM);
+    for (const object of linkedObjects) {
+      min = Math.min(min, object.position[axis]);
+      max = Math.max(max, object.position[axis]);
+      if (axis !== 'y') for (const point of object.outline) {
+        min = Math.min(min, point[axis]);
+        max = Math.max(max, point[axis]);
+      }
+    }
+    return { min: Math.floor(min), max: Math.ceil(max) };
+  }, [linkedObjects, rig.stageWidth, rig.stageDepth, section.axis, section.positionM]);
   useEffect(() => {
-    if (!dmxDrawerOpen || cinemaMode) setDmxInputView(false);
+    if (linkedWorkspaceActive && linkedTarget && !linkedSelection) setLinkedTarget(null);
+  }, [linkedWorkspaceActive, linkedTarget, linkedSelection]);
+  useEffect(() => {
+    if (!linkedWorkspaceActive || !linkedSelection?.fixture || linkedSelection.locked) {
+      setMoveFixture3D(false);
+      if (fixtureDrag3DRef.current) {
+        fixtureDrag3DRef.current = null;
+        engineRef.current?.endFixtureDrag3D(true);
+      }
+    }
+  }, [linkedWorkspaceActive, linkedKey, linkedSelection?.locked, linkedSelection?.fixture]);
+  useEffect(() => {
+    if (!moveFixture3D) return;
+    const cancel = () => {
+      if (fixtureDrag3DRef.current) {
+        fixtureDrag3DRef.current = null;
+        engineRef.current?.endFixtureDrag3D(true);
+      }
+      setMoveFixture3D(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', cancel);
+    };
+  }, [moveFixture3D]);
+  useEffect(() => {
+    if (!capabilitiesRef.current.edit) return;
+    const models = studioStage?.layout?.models;
+    if (!models?.length) return;
+    let cancelled = false;
+    const epoch = sessionEpochRef.current;
+    const missing = [...new Set(models.map(m => m.assetSha256))]
+      .filter(digest => !activeBundleAssets.current?.availableDigests.includes(digest));
+    if (!missing.length) return;
+    void (async () => {
+      try {
+        const inputs: BundleAssetInput[] = [];
+        for (const digest of missing) {
+          const cached = await getCachedAsset(digest);
+          if (cancelled || epoch !== sessionEpochRef.current) return;
+          if (cached) inputs.push(await createModelGlbBundleAsset(cached.name, cached.bytes, digest));
+        }
+        if (cancelled || epoch !== sessionEpochRef.current || !inputs.length) return;
+        mergeBundleAssets(inputs);
+      } catch {
+        // Leave IndexedDB fallback active if storage or retained bundle budget fails.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [studioStage, bundleAssetStore]);
+  useEffect(() => {
+    if (!dmxDrawerOpen || cinemaMode) setDmxPane('dmx');
   }, [dmxDrawerOpen, cinemaMode]);
-  const [toast, setToast] = useState<{ message: string } | null>(null);
+  type ToastEntry = { id: number; message: string; action?: { label: string; onClick: () => void }; durationMs?: number };
+  const [toasts, setToasts] = useState<ToastEntry[]>([]);
+  const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
+  const [recoverableTake, setRecoverableTake] = useState<TakeRecoveryEnvelope | null>(null);
+  const [recoverableSession, setRecoverableSession] = useState<SessionRecoveryEnvelope | null>(null);
+  const recoverableSessionRef = useRef<SessionRecoveryEnvelope | null>(null);
+  recoverableSessionRef.current = recoverableSession;
+  const [fileDirty, setFileDirty] = useState(false);
+  const fileDirtyRef = useRef(false);
+  fileDirtyRef.current = fileDirty;
+  const [sessionStatus, setSessionStatus] = useState<'idle' | 'saving' | 'saved' | 'conflict' | 'failed'>('idle');
+  const [sessionStatusMsg, setSessionStatusMsg] = useState<string | null>(null);
+  const sessionTabIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const sessionDocIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `doc-${Date.now()}`,
+  );
+  // Stable per-show Saved Camera Shots key: invariant across cue/rig edits, browser restarts, and
+  // save/reopen cycles (and carries shots forward lazily if the rig is renamed in-place).
+  const [shotDocumentId, setShotDocumentId] = useState<string>(() => deriveShowShotDocumentId(rig));
+  const shotDocumentIdRef = useRef(shotDocumentId);
+  shotDocumentIdRef.current = shotDocumentId;
+  const ownedSessionDocIdsRef = useRef<Set<string>>(new Set([sessionDocIdRef.current]));
+  const sessionRevisionRef = useRef(0);
+  const sessionDirtyMutationRevRef = useRef(0);
+  const pendingDesktopSaveRevRef = useRef<number | null>(null);
+  const sessionTimerRef = useRef<number | undefined>(undefined);
+  const sessionRecoveryEpochRef = useRef(0);
+  const physicalBumpTrackerRef = useRef(createPhysicalBumpTracker());
+  const recoveryTimerRef = useRef<number | undefined>(undefined);
+  const recoveryEpochRef = useRef(0);
+  const draftSaveInFlightRef = useRef(false);
+  const historyEditRevisionRef = useRef(0);
+  const replacedPriorTakeRef = useRef(false);
+  const clearToasts = useCallback(() => {
+    for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
+    toastTimersRef.current.clear();
+    setToasts([]);
+  }, []);
+  const clearActionToasts = useCallback(() => {
+    setToasts(prev => {
+      const next: ToastEntry[] = [];
+      for (const item of prev) {
+        if (item.action) {
+          const timer = toastTimersRef.current.get(item.id);
+          if (timer !== undefined) {
+            window.clearTimeout(timer);
+            toastTimersRef.current.delete(item.id);
+          }
+        } else {
+          next.push(item);
+        }
+      }
+      return next;
+    });
+  }, []);
+  const markHistoryMutated = useCallback((dismissRecovery: boolean) => {
+    historyEditRevisionRef.current += 1;
+    clearActionToasts();
+    if (dismissRecovery) setRecoverableTake(null);
+  }, [clearActionToasts]);
 
   const dmxOpenRef = useRef(false);
   dmxOpenRef.current = dmxDrawerOpen;
@@ -1016,8 +1840,38 @@ export const App: React.FC = () => {
     return showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current);
   }, [publishDmxMonitor]);
 
-  const showToast = useCallback((message: string) => {
-    setToast({ message });
+  const showToast = useCallback((message: string, action?: { label: string; onClick: () => void }, durationMs?: number) => {
+    const id = ++toastSeqRef.current;
+    const ttl = durationMs ?? (action ? 6000 : 2200);
+    setToasts(prev => {
+      const deduped: ToastEntry[] = [];
+      for (const item of prev) {
+        if (item.message === message) {
+          const existingTimer = toastTimersRef.current.get(item.id);
+          if (existingTimer !== undefined) {
+            window.clearTimeout(existingTimer);
+            toastTimersRef.current.delete(item.id);
+          }
+        } else {
+          deduped.push(item);
+        }
+      }
+      const next = [...deduped, { id, message, ...(action ? { action } : {}), ...(durationMs !== undefined ? { durationMs } : {}) }];
+      while (next.length > 3) {
+        const evicted = next.shift()!;
+        const evictedTimer = toastTimersRef.current.get(evicted.id);
+        if (evictedTimer !== undefined) {
+          window.clearTimeout(evictedTimer);
+          toastTimersRef.current.delete(evicted.id);
+        }
+      }
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts(prev => prev.filter(item => item.id !== id));
+    }, ttl);
+    toastTimersRef.current.set(id, timer);
   }, []);
 
   const preflightRef = useRef<(() => ReturnType<typeof evaluatePreflight>) | null>(null);
@@ -1034,6 +1888,15 @@ export const App: React.FC = () => {
     capabilities.liveOutput,
     clearAllBumps,
     () => {
+      if (
+        captureInterlockRef.current ||
+        engineRef.current?.isCapturePhysicalOutputInterlocked()
+      ) {
+        return {
+          allowed: false,
+          reason: 'Live DMX output is locked while capture or recording is active.',
+        };
+      }
       if (
         webXrPageInterlocked || webXrBlocksPhysicalOutput(webXrPhaseRef.current) ||
         engineRef.current?.isWebXrPhysicalOutputInterlocked()
@@ -1065,12 +1928,17 @@ export const App: React.FC = () => {
   const liveDmxRef = useRef(liveDmx);
   liveDmxRef.current = liveDmx;
   const { clearDiscovery } = liveDmx;
-  const advanceArtNetDocument = useCallback(() => {
+  const advanceInputDocument = useCallback(() => {
     invalidateArtNetDocument();
+    invalidatePsnDocument();
     clearDiscovery();
-  }, [invalidateArtNetDocument, clearDiscovery]);
+  }, [invalidateArtNetDocument, invalidatePsnDocument, clearDiscovery]);
 
   const beginWebXrRequest = useCallback((mod: WebXrModule) => {
+    if (captureInterlockRef.current) {
+      showToast('Stop capture or recording before entering VR.');
+      return;
+    }
     const dmx = liveDmxRef.current;
     if (dmx.armed || dmx.isLive) {
       showToast('VR is blocked while physical output is armed or live.');
@@ -1090,45 +1958,86 @@ export const App: React.FC = () => {
     requestOwner.setWebXrPhysicalOutputInterlock(true);
     setWebXrPageInterlocked(true);
     const generation = ++webXrRequestGenerationRef.current;
-    let sessionObtained = false;
     webXrWarningAcknowledgedRef.current = true;
     webXrPhaseRef.current = 'requesting';
     setWebXrPhase('requesting');
     setFullRateStrobeOptIn(false);
     engineRef.current?.setFullRateStrobePreview(false);
 
+    const restoreIdle = () => {
+      if (requestOwner.isDisposed()) return;
+      if (generation !== webXrRequestGenerationRef.current && webXrPhaseRef.current !== 'exiting') return;
+      const next: WebXrPhase =
+        renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
+          ? 'ready'
+          : 'disabled';
+      webXrPhaseRef.current = next;
+      setWebXrPhase(next);
+    };
+    const markExiting = () => {
+      if (requestOwner.isDisposed()) return;
+      webXrPhaseRef.current = 'exiting';
+      setWebXrPhase('exiting');
+    };
+    const reportUnconfirmedEnd = () => {
+      if (!requestOwner.isDisposed()) {
+        showToast('VR could not confirm that the session ended. Physical output remains blocked; reload after leaving VR.');
+      }
+    };
+    const endUnattachedSession = async (endSession: () => Promise<void>): Promise<boolean> => {
+      markExiting();
+      try {
+        await endSession();
+      } catch {
+        if (webXrPageLatch?.token === pageLatchToken) {
+          reportUnconfirmedEnd();
+          subscribeWebXrPageLatch(restoreIdle);
+          return false;
+        }
+      }
+      return true;
+    };
+
+    let endSessionBeforeAttach: (() => Promise<void>) | undefined;
+    let rendererOwnsSession = false;
     void sessionPromise.then(async (session) => {
-      sessionObtained = true;
-      bindWebXrPageLatchSession(pageLatchToken, session);
+      endSessionBeforeAttach = bindWebXrPageLatchSession(pageLatchToken, session);
       if (
         generation !== webXrRequestGenerationRef.current ||
         requestOwner.isDisposed() ||
         liveDmxRef.current.armed || liveDmxRef.current.isLive ||
         !renderSettingsRef.current.webxrAudience
       ) {
-        try {
-          await session.end();
-        } catch {
-          if (!requestOwner.isDisposed()) {
-            showToast('VR could not confirm that the session ended. Physical output remains blocked; reload after leaving VR.');
-          }
+        if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
+        return;
+      }
+      if (requestOwner.userModelDiagnostics().entries > 0) {
+        const admission = requestOwner.applyXrModelBudgetAdmission('editor-vr');
+        if (!admission.entryAllowed) {
+          requestOwner.clearXrModelBudgetAdmission();
+          if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
+          if (admission.notice) showToast(admission.notice);
           return;
         }
-        releaseWebXrPageLatch(pageLatchToken, session);
-        if (!requestOwner.isDisposed() && generation !== webXrRequestGenerationRef.current && webXrPhaseRef.current === 'exiting') {
-          const next: WebXrPhase =
-            renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
-              ? 'ready'
-              : 'disabled';
-          webXrPhaseRef.current = next;
-          setWebXrPhase(next);
-        }
-        return;
+        if (admission.notice) showToast(admission.notice);
       }
       const quality = webXrQualityProfileRef.current ?? mod.loadXrQualityProfile();
       webXrQualityProfileRef.current = quality;
       const qualitySettings = mod.xrSessionQuality(quality);
-      await requestOwner.enterWebXrSession(session, {
+      // EL7 / EL12: Synchronously disable Cinematic shadows/depthFx and precompile non-shadow shaders
+      // BEFORE StageEngine attaches the XR session (0 B added to StageEngine / xr-show.html).
+      await studioPostRef.current?.prepareForXrEntry?.();
+      if (
+        generation !== webXrRequestGenerationRef.current
+        || requestOwner.isDisposed()
+        || liveDmxRef.current.armed || liveDmxRef.current.isLive
+        || !renderSettingsRef.current.webxrAudience
+      ) {
+        studioPostRef.current?.restoreAfterXrExit?.();
+        if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
+        return;
+      }
+      const entering = requestOwner.enterWebXrSession(session, {
         referenceSpaceType: mod.WEBXR_REFERENCE_SPACE,
         framebufferScale: qualitySettings.framebufferScale,
         foveation: qualitySettings.foveation,
@@ -1138,52 +2047,42 @@ export const App: React.FC = () => {
           actions: webXrAudienceActionsRef.current,
         },
         onEnded: (reason) => {
+          studioPostRef.current?.restoreAfterXrExit?.();
           if (reason !== 'dispose') releaseWebXrPageLatch(pageLatchToken, session);
-          webXrLimiterOverrideRef.current = false;
           requestOwner.setFullRateStrobePreview(false);
+          restoreIdle();
           if (generation !== webXrRequestGenerationRef.current) return;
           setFullRateStrobeOptIn(false);
-          const next: WebXrPhase =
-            renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
-              ? 'ready'
-              : 'disabled';
-          webXrPhaseRef.current = next;
-          setWebXrPhase(next);
           if (reason === 'system-exit') showToast('VR session ended by the headset.');
         },
       });
+      // StageEngine acquires the lease synchronously before setting up the XR renderer.
+      rendererOwnsSession = requestOwner.isWebXrSessionActive();
+      await entering;
       if (generation !== webXrRequestGenerationRef.current) {
         await requestOwner.exitWebXrSession();
         return;
       }
       webXrPhaseRef.current = 'active';
       setWebXrPhase('active');
-    }).catch((error) => {
-      if (sessionObtained && requestOwner.isWebXrPhysicalOutputInterlocked()) {
-        if (!requestOwner.isDisposed()) {
-          webXrPhaseRef.current = 'exiting';
-          setWebXrPhase('exiting');
-          showToast('VR could not confirm that the session ended. Physical output remains blocked; reload after leaving VR.');
-        }
+    }).catch(async (error) => {
+      if (!rendererOwnsSession && !requestOwner.isDisposed()) {
+        studioPostRef.current?.restoreAfterXrExit?.();
+        requestOwner.clearXrModelBudgetAdmission();
+      }
+      if (!endSessionBeforeAttach) {
+        releaseWebXrPageLatch(pageLatchToken);
+      } else if (!rendererOwnsSession) {
+        if (!await endUnattachedSession(endSessionBeforeAttach)) return;
+      } else if (webXrPageLatch?.token === pageLatchToken) {
+        markExiting();
+        reportUnconfirmedEnd();
         return;
       }
-      if (!sessionObtained) releaseWebXrPageLatch(pageLatchToken);
-      if (generation !== webXrRequestGenerationRef.current) {
-        if (!requestOwner.isDisposed() && webXrPhaseRef.current === 'exiting') {
-          const next: WebXrPhase =
-            renderSettingsRef.current.webxrAudience && !viewerModeRef.current && !window.stageforgeDesktop
-              ? 'ready'
-              : 'disabled';
-          webXrPhaseRef.current = next;
-          setWebXrPhase(next);
-        }
-        return;
+      restoreIdle();
+      if (!requestOwner.isDisposed() && generation === webXrRequestGenerationRef.current) {
+        showToast(mod.webXrErrorMessage(error));
       }
-      if (requestOwner.isDisposed()) return;
-      const next: WebXrPhase = renderSettingsRef.current.webxrAudience ? 'ready' : 'disabled';
-      webXrPhaseRef.current = next;
-      setWebXrPhase(next);
-      showToast(mod.webXrErrorMessage(error));
     });
   }, [showToast]);
 
@@ -1227,9 +2126,10 @@ export const App: React.FC = () => {
 
   // Synchronous fail-closed barrier (Codex qa-04 R1): detach StageEngine's DMX frame listener and initiate
   // emergency blackout/shutdown BEFORE any document/rig/stage/MVR/ILDA/cue/ack mutation touches StageEngine.
+  // Saving a take keeps APC40 connected for operator blackout during replay when physical output is inactive.
   const stopLiveOutputBeforeStructuralChange = useCallback(
-    (reason: string) => {
-      fenceApc();
+    (reason: string, takeOnly = false) => {
+      if (!takeOnly || liveDmxRef.current.hasOutputActivity()) fenceApc();
       const dmx = liveDmxRef.current;
       if (dmx.isLive || dmx.busy) {
         setLiveSafetyViolation(reason);
@@ -1242,7 +2142,6 @@ export const App: React.FC = () => {
     },
     [clearAllBumps, fenceApc],
   );
-  stopLiveOutputSyncRef.current = stopLiveOutputBeforeStructuralChange;
 
   // Memoize heavy static rigging/power reports on rig + stage layout only so console faders never recompute them.
   const preflightLoads = useMemo(() => evaluateRigLoads(rig, studioStage, { applyD8Derate: true }), [rig, studioStage]);
@@ -1282,6 +2181,7 @@ export const App: React.FC = () => {
       if (!report) {
         report = evaluatePreflight({
           rig,
+          fixtureSpecs,
           stage: studioStage,
           cues,
           showState: preflightShowSnapshot,
@@ -1295,7 +2195,7 @@ export const App: React.FC = () => {
       }
       return report;
     };
-  }, [rig, studioStage, cues, preflightShowSnapshot, ildaClip, liveDmx.settings, preflightLoads, preflightPower, preflightAcks]);
+  }, [rig, fixtureSpecs, studioStage, cues, preflightShowSnapshot, ildaClip, liveDmx.settings, preflightLoads, preflightPower, preflightAcks]);
   const preflightReport = !cinemaMode || preflightOpen || costModalOpen || liveDmx.armed || liveDmx.isLive || liveDmx.busy
     ? readPreflightReport()
     : null;
@@ -1328,14 +2228,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     engineRef.current?.setInhibitedLasers(effectiveInhibitedLasers);
   }, [effectiveInhibitedLasers]);
-
-  // Sync lazy 3D Measure & Safety Zones overlay with StageEngine (zero GPU cost when all off).
-  useEffect(() => {
-    engineRef.current?.setMeasureOverlay(measureOptions);
-    if (!isMeasureOverlayActive(measureOptions)) {
-      live.measure.set(null);
-    }
-  }, [measureOptions, live.measure]);
 
   // Continuous live monitoring while physical DMX output is active (re-evaluates even when overlay is off).
   useEffect(() => {
@@ -1529,9 +2421,20 @@ export const App: React.FC = () => {
   }, [showToast, stopLiveOutputBeforeStructuralChange]);
 
   // Revoke after a grace period so a renderer still holding the old URL can swap first.
-  const releaseUrl = (url: string, urlSet = mediaUrls.current) => {
-    urlSet.delete(url);
-    window.setTimeout(() => { if (!urlSet.has(url)) URL.revokeObjectURL(url); }, 5000);
+  const releaseUrl = (url: string) => {
+    if (!mediaUrls.current.delete(url)) return;
+    const timer = window.setTimeout(() => {
+      retiredMediaUrls.current.delete(url);
+      URL.revokeObjectURL(url);
+    }, 5000);
+    retiredMediaUrls.current.set(url, timer);
+  };
+  const flushRetiredMediaUrls = () => {
+    for (const [url, timer] of retiredMediaUrls.current) {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    }
+    retiredMediaUrls.current.clear();
   };
   /** Drop linked media the incoming show never references (e.g. a previous bundle's clips). */
   const pruneAssets = (keep: Set<string>) => {
@@ -1551,23 +2454,27 @@ export const App: React.FC = () => {
     assets.current.set(key, asset);
     if (previous?.url) {
       // Keep the main LED wall on the replacement file instead of a soon-revoked URL.
-      if (kind !== 'file' && screen.kind === kind && screen.name === file.name)
-        setShowState(s => s.led.customMediaUrl === previous.url ? { ...s, led: { ...s.led, customMediaUrl: url! } } : s);
+      if (kind !== 'file' && screenRef.current.kind === kind && screenRef.current.name === file.name)
+        editDeskLook(s => s.led.customMediaUrl === previous.url ? { ...s, led: { ...s.led, customMediaUrl: url! } } : s, false);
       releaseUrl(previous.url);
     }
     setLinkedVersion(v => v + 1);
     return asset;
   };
   useEffect(() => () => {
+    flushRetiredMediaUrls();
     mediaUrls.current.forEach(url => URL.revokeObjectURL(url));
     mediaUrls.current.clear();
     assets.current.clear();
-    if (deskSnapshotRef.current) {
-      deskSnapshotRef.current.mediaUrls.forEach(url => URL.revokeObjectURL(url));
-      deskSnapshotRef.current.mediaUrls.clear();
-      deskSnapshotRef.current.assets.clear();
-      deskSnapshotRef.current = null;
-    }
+    deskSnapshotRef.current?.bundleAssets?.release();
+    deskSnapshotRef.current = null;
+    capturedAiProbe.current?.reference.release();
+    capturedAiProbe.current = undefined;
+    pendingMvrRef.current?.bundleAssets?.release();
+    pendingMvrRef.current = null;
+    documentHistory.clear();
+    historyMedia.retain(new Set());
+    installBundleAssets();
   }, []);
   const wallLook = (look: ShowState, ref: ScreenRef): ShowState => ({
     ...look, led: { ...look.led, customMediaUrl: assets.current.get(ref.kind + ':' + ref.name)?.url ?? null,
@@ -1586,6 +2493,20 @@ export const App: React.FC = () => {
     const transport = engineRef.current?.screenTransport(true);
     return { ...screen, ...transport, playing: !!(active && transport?.playing) };
   };
+  /**
+   * ONE desk show-file builder for every save / export / validation path: the shared document layers (exported stage
+   * ids, interchange, crowd, camera shots and the Wave F spectacle fields) are attached here and nowhere else.
+   */
+  // It also drops a dangling active cue id and defaults the desk camera/volume controls (every caller did both).
+  type ShowFileArgs = Parameters<typeof makeShowFile>;
+  const deskShowFile = (
+    rig: ShowFileArgs[0], cues: ShowFileArgs[1], look: ShowFileArgs[2], activeCueId: ShowFileArgs[3],
+    take: ShowFileArgs[5], media: ShowFileArgs[6] = { music: readMusic(), screen: readScreen() },
+    stage = nativeStage.current, controls: ShowFileArgs[4] = { camera: activeCamera, volume },
+  ) => makeShowFile(
+    rig, cues, look, cues.some((c) => c.id === activeCueId) ? activeCueId : null, controls, take, media,
+    stageWithExportedIds(stage), interchangeRef.current, crowdRef.current, cameraShotsRef.current, fxRef.current,
+  );
   const cueScreen = (): ScreenRef => {
     const ref = readScreen();
     return ref.kind === 'video' && !captureVideoPosition ? { ...ref, offsetSeconds: 0 } : ref;
@@ -1610,10 +2531,14 @@ export const App: React.FC = () => {
     const replayAbort = new AbortController();
     replayDemoAbortRef.current = replayAbort;
     const isCurrent = () => !replayAbort.signal.aborted && replayDemoAbortRef.current === replayAbort && epoch === sessionEpochRef.current;
+    const requestedAt = performance.now();
     const run = async () => {
       const file = shouldFetchDemoTrack ? await fetchDemoTrackAudio(available, replayAbort.signal) : cachedFile;
       if (!isCurrent()) return;
-      const committed = await ae.restoreTimelineMusic(ref, file, replayLook.current.bpm, lateMs, map, replayAbort.signal);
+      const elapsedLateMs = ref.playing
+        ? lateMs + Math.max(0, performance.now() - requestedAt)
+        : lateMs;
+      const committed = await ae.restoreTimelineMusic(ref, file, replayLook.current.bpm, elapsedLateMs, map, replayAbort.signal);
       if (!isCurrent()) {
         if (committed) ae.stopSourceGeneration(committed.generation);
       } else if (committed && ae.isSourceGenerationActive(committed.generation) && shouldFetchDemoTrack && file && map) {
@@ -1631,12 +2556,14 @@ export const App: React.FC = () => {
       }
     });
   };
+  const isLtcAudioMaster = () => Boolean(showControlRef.current.runtime.ltc?.audioMaster);
   const timeline = useShowTimeline(
     () => ({ look: showState, cueId: activeCueId, cueModified: !!activeCueId && cueModified,
       camera: activeCamera, volume, bump: liveBump, music: readMusic(), screen: readScreen() }),
     (event: TimelineEvent | ResolvedTakeFrame, lateMs) => {
       const ae = audioEngineRef.current, engine = engineRef.current;
       const resolvedPreview = 'resolvedCuePreview' in event ? event.resolvedCuePreview : undefined;
+      const isResolvedTake = 'resolvedTake' in event && event.resolvedTake === true;
       if (event.screen) {
         stopLiveWallRef.current();
         replayScreen.current = event.screen;
@@ -1651,11 +2578,14 @@ export const App: React.FC = () => {
         showStateRef.current = next;
         setShowStateRaw(next); engine?.setShowState(next); ae?.setBpm(next.bpm);
       }
+      if (isResolvedTake) {
+        engine?.setTimelineConfettiBurst(event.resolvedConfettiBurst, replaying.current);
+      }
       if (resolvedPreview !== undefined) installResolvedCuePreview(resolvedPreview);
       else if (event.cueFade) installCuePreview(event.cueFade, lateMs, true);
       else if (event.look) clearCuePreview();
       if (event.screen) engine?.restoreScreenTransport(event.screen.playing, replayScreenOffset());
-      if (event.music) {
+      if (event.music && !isLtcAudioMaster()) {
         expectedMusic.current = event.music;
         replayMusicClock.current = performance.now() - lateMs;
         restoreReplayMusic(event.music, lateMs);
@@ -1677,7 +2607,18 @@ export const App: React.FC = () => {
         }
       }
       if (event.look || bump !== undefined) syncLiveBump();
-      if (event.camera) { setActiveCamera(event.camera); engine?.setCameraPreset(event.camera); }
+      if (event.camera) {
+        setActiveCamera(event.camera);
+        const directorOwnsCamera = Boolean(
+          cameraDirectorRef.current?.isEnabled()
+          && hasAuthoredCameraTrack({
+            cameraShots: cameraShotsRef.current,
+            timeline: timelineRef.current.read(),
+            cues: cuesRef.current,
+          }),
+        );
+        if (!directorOwnsCamera) engine?.setCameraPreset(event.camera);
+      }
       if (event.volume !== undefined) { setVolume(event.volume); ae?.setVolume(event.volume); }
     },
     (preserveLiveBumps) => {
@@ -1685,6 +2626,7 @@ export const App: React.FC = () => {
       cancelReplayDemoLoad();
       wallClock.set(wallClock.position(), false);
       replaying.current = false; directorArmed.current = false;
+      engineRef.current?.setTimelineConfettiBurst(undefined, false);
       const music = readMusic();
       expectedMusic.current = { ...music, playing: false };
       audioEngineRef.current?.stopAll();
@@ -1699,7 +2641,13 @@ export const App: React.FC = () => {
       else clearAllBumps();
     },
     () => nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0,
+    (expectedOffsetSeconds, trackName) => {
+      if (replaying.current && !isLtcAudioMaster()) {
+        audioEngineRef.current?.syncTimelineFile(expectedOffsetSeconds, trackName);
+      }
+    },
   );
+  transportPlayheadRef.current = () => (timeline.isPlaying() ? timeline.playhead() : null);
   publishCueFadeInterruptionRef.current = timeline.publishCueFadeInterruption;
   publishCueTransitionRef.current = timeline.publishCueTransition;
 
@@ -1776,7 +2724,15 @@ export const App: React.FC = () => {
     if (saved.status === 'corrupt' || saved.status === 'newer') return;
     const base = pending ? ('restore' in pending ? pending.restore.record : pending)
       : (saved.status === 'ready' ? saved.record : undefined);
-    const current = { rig: next, stage: pruneNativeStage(nativeStage.current), crowd: crowdRef.current };
+    const authoredOptics = showStateRef.current.concertOptics;
+    const current: DesignContent = {
+      rig: next,
+      stage: pruneNativeStage(nativeStage.current),
+      crowd: crowdRef.current,
+      ...(authoredOptics && !isDefaultConcertOptics(authoredOptics)
+        ? { look: { concertOptics: cloneConcertOptics(authoredOptics) } }
+        : {}),
+    };
     const preserveDiskCurrent = onSaved !== undefined && (detached || (adopt && !pending));
     const queued: QueuedLocalDesign = {
       current,
@@ -1868,11 +2824,10 @@ export const App: React.FC = () => {
     };
   }, [flushDesign]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 2200);
-    return () => window.clearTimeout(id);
-  }, [toast]);
+  useEffect(() => () => {
+    for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
+    toastTimersRef.current.clear();
+  }, []);
 
   const followInitiatedByAiRef = useRef(false);
 
@@ -1949,6 +2904,14 @@ export const App: React.FC = () => {
     engineRef.current?.setShowState(target);
     if (descriptor && descriptor.durationMs > 0) installCuePreview(descriptor, 0, true);
     else clearCuePreview();
+    if (!timelineRef.current.isPlaying() && cue.shot && cameraDirectorRef.current?.isEnabled()) {
+      cameraDirectorRef.current.triggerCueShot(
+        directorBindingsRef.current,
+        cue.shot,
+        cameraShotsRef.current,
+        performance.now(),
+      );
+    }
   }, [cancelDemoTrackLoad, clearCuePreview, currentCuePreviewLevels, installCuePreview, previewRig, showToast]);
   const currentIndex = cues.findIndex(c => c.id === activeCueId);
   const followingCue = cues[currentIndex + 1];
@@ -2140,6 +3103,7 @@ export const App: React.FC = () => {
     setWallClock: (posMs, running, endMs) => wallClock.set(posMs, running, endMs),
     getWallClockPos: () => wallClock.position(),
     clearReplayBumps,
+    isAudioClockMaster: isLtcAudioMaster,
   });
 
   const stopDeskPlayback = () => {
@@ -2154,8 +3118,7 @@ export const App: React.FC = () => {
       autoDirRef.current = false;
       setShowState(s => (s.autoDirector ? { ...s, autoDirector: false } : s));
     }
-    // Call timeline.stop() unconditionally (not gated on React `mode` state which can lag a render; QA M4).
-    timelineRef.current.stop();
+    stopTakeTransport();
     replaying.current = false;
     wallClock.set(timelineRef.current.playhead(), false);
     audioEngineRef.current?.stopAll();
@@ -2176,7 +3139,7 @@ export const App: React.FC = () => {
       setFollow(null);
       clearAllBumps();
       // Unconditionally clear chase/replay state & freeze wallClock when switching modes (H3).
-      if (timeline.mode === 'playing') {
+      if (timeline.isPlaying()) {
         timeline.stop();
       }
       timeline.resetChase();
@@ -2296,17 +3259,36 @@ export const App: React.FC = () => {
     onChaseStop: chaseTransportHandlers.onChaseStop,
     onUpdateTakeMeta: (meta) => {
       if (!capabilitiesRef.current.edit) return;
-      takeMetaExplicitRef.current = true;
-      timeline.setMetadata(meta);
+      const update = () => {
+        takeMetaExplicitRef.current = true;
+        timeline.setMetadata(meta);
+      };
+      const take = timeline.read();
+      if (timeline.isRecording() || !take) update();
+      else if (take.frameRate !== meta.frameRate || take.timecodeOffsetMs !== meta.timecodeOffsetMs) {
+        applyDocumentEdit('Take timecode changed', update, { takeOnly: true });
+      }
     },
     onToast: showToast,
-  }, capabilities.showControl, aiBridgeSuspendOutbound);
+  }, capabilities.showControl, aiBridgeSuspendOutbound || captureInterlockActive);
   const showControlRef = useRef(showControl);
   showControlRef.current = showControl;
   clockModeRef.current = showControl.clockMode;
 
   const timelineRef = useRef(timeline);
   timelineRef.current = timeline;
+  // Some local authoring paths (media, mixer and desk focus) do not create D2 history entries.
+  // Observe committed values as well so a nonmodal remote review fences those edits too.
+  const mvrEditInputs = useRef<readonly unknown[] | undefined>(undefined);
+  useLayoutEffect(() => {
+    const inputs = [rig, studioStage, studioCrowd, cues, timeline.timeline, interchangeRef.current,
+      activeBundleSelection.current, showState, screen, expectedMusic.current, linkedVersion, ildaClip,
+      captureVideoPosition, volume, activeCamera, activeCueId];
+    if (!viewerMode && mvrEditInputs.current && inputs.some((value, index) => value !== mvrEditInputs.current?.[index])) {
+      markMvrEdit();
+    }
+    mvrEditInputs.current = inputs;
+  });
 
   // Send optional OSC state feedback whenever active cue, BPM, or clock mode changes.
   useEffect(() => {
@@ -2356,6 +3338,9 @@ export const App: React.FC = () => {
       live.audio.set({ ...EMPTY_AUDIO, ...status });
       setAudioDiscrete({ ...INITIAL_DISCRETE_AUDIO, source: status.source, playing: status.playing });
     });
+    audio.setOnDemoTrackEnded(() => {
+      triggerConcertAutoAdvanceRef.current();
+    });
     audioEngineRef.current = audio;
     const probe = new URLSearchParams(window.location.search).has('probe');
     let framePlaybackTime: number | null = null;
@@ -2400,6 +3385,27 @@ export const App: React.FC = () => {
           if (modSnap.active || live.audioMod.get().active) {
             live.audioMod.set(modSnap);
           }
+          // Detroit 7-Act Concert prefetch & auto-advance stays active even if the user manually
+          // triggers cues or adjusts desk lighting (never gated on directorArmed / Auto-LD).
+          const activeActIdx = concertActIndexRef.current;
+          if (
+            metrics.demo
+            && activeActIdx !== null
+            && concertAutoAdvanceRef.current
+            && activeActIdx + 1 < DETROIT_CONCERT_ACTS.length
+            && !replaying.current
+            && capabilitiesRef.current.edit
+            && timelineRef.current.mode === 'idle'
+            && !designerOpenRef.current
+          ) {
+            const position = metrics.demo;
+            const nearEnd = position.sectionId === 'finale' || position.sectionId === 'outro'
+              || position.bar >= Math.max(0, position.totalBars - 12);
+            if (nearEnd) prefetchConcertActRef.current(activeActIdx + 1);
+            if (position.finished) {
+              triggerConcertAutoAdvanceRef.current(activeActIdx);
+            }
+          }
           if (replaying.current || !directorArmed.current || !allows(clockModeRef.current, 'autoLD', 'auto_ld')) return;
           if (metrics.demo) {
             const position = metrics.demo;
@@ -2423,20 +3429,65 @@ export const App: React.FC = () => {
         showToast,
         {
           renderSettings: renderSettingsRef.current,
+          qualityPresentation: resolvedQualityRef.current.presentation,
+          cinematicFlags: resolvedQualityRef.current.cinematic,
           fullRateStrobePreview: effectiveFullRateStrobeRef.current,
           prefersReducedMotion,
           operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
           stage: studioStage,
           crowd: studioCrowd,
           onPreviewRig: () => setHasPreviewedRig(true),
-          onManualOrbit: () => { demoCameraManual.current = true; },
+          onManualOrbit: () => {
+            demoCameraManual.current = true;
+            cameraDirectorRef.current?.onManualOrbit();
+          },
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
-          onFrameRendered: probe ? () => { renderedPlaybackTime = framePlaybackTime; } : undefined,
+          onFrameRendered: () => {
+            if (probe) renderedPlaybackTime = framePlaybackTime;
+            if (timelineRef.current.isPlaying() || timelineRef.current.isRecording()) {
+              try {
+                timelineRef.current.tick();
+              } catch (err) {
+                console.error('StageForge timeline tick error:', err);
+              }
+            }
+            const director = cameraDirectorRef.current;
+            if (director?.isEnabled()) {
+              const playing = timelineRef.current.isPlaying();
+              if (playing || director.isAnimating()) {
+                const bindings = directorBindingsRef.current;
+                if (bindings) {
+                  const showScratch = directorShowRef.current;
+                  showScratch.cameraShots = cameraShotsRef.current;
+                  showScratch.timeline = timelineRef.current.read();
+                  showScratch.cues = cuesRef.current;
+                  const optsScratch = directorTickOptsRef.current;
+                  optsScratch.useTimeline = playing;
+                  optsScratch.timelineMs = playing ? timelineRef.current.playhead() : 0;
+                  optsScratch.nowMs = performance.now();
+                  director.tick(bindings, showScratch, optsScratch);
+                }
+              }
+            }
+          },
+          measureRuntime: {
+            buildMeasureSnapshot,
+            buildSceneRaySurfaces,
+            computeReachMap,
+            evaluateLaserZones,
+            MeasureOverlay3D,
+            buildLuxOccluders,
+            buildLuxReceiverGrid,
+            emptyLuxOverlaySummary,
+            LuxOverlayView,
+          },
           framePacingBypass: () => {
             if (liveDmxRef.current.isLive) return 'physical-output';
             if (timelineRef.current.isRecording()) return 'recording';
+            if (captureRecordingActiveRef.current) return 'capture';
             if (replaying.current || timelineRef.current.isPlaying()) return 'replay';
+            if (cameraDirectorRef.current?.isAnimating()) return 'replay';
             if (preflightOpenRef.current) return 'preflight';
           },
           onContextLossChange: (lost) => {
@@ -2448,6 +3499,15 @@ export const App: React.FC = () => {
               showToast('Graphics context restored');
             }
           },
+          runtime: (() => {
+            const rt = createStudioEngineRuntime({
+              onPostPipelineCreated: (pipeline) => {
+                studioPostRef.current = pipeline;
+              },
+            });
+            studioRuntimeRef.current = rt;
+            return rt;
+          })(),
         },
       );
     } catch (error) {
@@ -2456,16 +3516,57 @@ export const App: React.FC = () => {
       throw error;
     }
     engineRef.current = engine;
+    engine.spectacleShowClock = timelineRef;
+    engine.spectacleCues = cuesRef;
+    const rawDirectorBindings = engine.getCaptureBindings();
+    directorBindingsRef.current = {
+      perspectiveCamera: rawDirectorBindings.perspectiveCamera,
+      perspectiveControls: rawDirectorBindings.perspectiveControls,
+      getViewMode: rawDirectorBindings.getViewMode,
+      setViewMode: (mode) => {
+        setViewMode(mode);
+        rawDirectorBindings.setViewMode(mode);
+      },
+      setPose: rawDirectorBindings.setPose,
+      isLocked: rawDirectorBindings.isLocked,
+    };
+    const viewportNav = createViewportNav3d(container, engine);
+    viewportNavRef.current = viewportNav;
+    engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
+    engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
+    engine.setPsnPreview(psnInput.preview);
     engine.setBumpState(liveBumpRef.current);
     if (isWebXrPageInterlocked()) engine.setWebXrPhysicalOutputInterlock(true);
-    // Apply initial safety & overlay bindings immediately after engine construction (effects above run before mount).
+    // Apply initial safety and overlay bindings immediately after engine construction.
+    engine.setLayerView(currentLayerView.current);
+    engine.setCrowdCastMode(crowdCastModeRef.current);
     engine.setInhibitedLasers(effectiveInhibitedLasersRef.current);
-    engine.setMeasureOverlay(measureOptionsRef.current);
+    engine.setMeasureOverlay(measureOptionsRef.current, preflightLoads);
     engine.setLiveSafetyMonitor(liveDmxRef.current.isLive);
     // Read-only probe for browser tests: `?probe` exposes each head's beam axis & render metrics.
     if (probe) (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe = {
+      linkedViewDiagnostics: () => engine.linkedViewDiagnostics(splitOpenRef.current),
+      gizmoDiagnostics: () => engine.gizmoDiagnostics(),
+      mvrXchangeDiagnostics: () => {
+        const { proposal } = remoteMvrRef.current ?? {};
+        const { phase, port, offers } = mvrXchange.store.get();
+        const showId = mvrShowIdRef.current;
+        const localDocumentRevision = mvrRevision.current;
+        return structuredClone({ phase, port, offers, showId, localDocumentRevision, proposal: proposal && {
+          proposalId: proposal.proposalId, showId: proposal.showId, localDocumentRevision: proposal.localDocumentRevision,
+          peerSessionId: proposal.peerSessionId, commitUuid: proposal.commitUuid, fileName: proposal.fileName,
+          comment: proposal.comment, fileSize: proposal.fileSize, digestSha256: proposal.digestSha256,
+          stale: proposal.showId !== showId || proposal.localDocumentRevision !== localDocumentRevision,
+        } });
+      },
+      psnTrackingDiagnostics: () => {
+        const diagnostics = psnInput.preview.diagnostics(performance.now());
+        return { ...diagnostics, ...engine.psnPropTransforms(diagnostics.propId) };
+      },
       beamAxes: () => engine.beamAxes(),
+      layerVisibility: () => engine.layerVisibilityForTest(),
+      crowdLightSources: () => engine.crowdLightSourcesForTest(),
       motorizedPodHeights: () => engine.motorizedPodHeightsForTest(),
       beamFrusta: () => engine.beamFrustaForTest(),
       beamPrisms: () => engine.beamPrismsForTest(),
@@ -2481,6 +3582,9 @@ export const App: React.FC = () => {
       blinderPreviewPixels: () => engine.blinderPreviewPixelsForTest(true),
       poolFrusta: () => engine.poolFrustaForTest(),
       measureSnapshot: () => engine.getMeasureSnapshot(false),
+      luxOverlay: () => engine.getLuxOverlaySummary(),
+      sampleLuxAtWorldPoint: (point: { x: number; y: number; z: number }) => engine.sampleLuxAtWorldPoint(point),
+      centerOfGravity: () => engine.centerOfGravity(),
       preflightReport: () => preflightRef.current?.(),
       preflightEvaluationCount: () => preflightEvaluationCount.current,
       audioModulation: () => engine.getAudioModulationSnapshot(),
@@ -2496,6 +3600,10 @@ export const App: React.FC = () => {
         Object.entries(engine.copyExtendedSimDmx()).map(([universe, bytes]) => [universe, Array.from(bytes)]),
       ) }),
       physicalDmxSnapshot: () => ({ u1: Array.from(engine.physicalDmxU1), u2: Array.from(engine.physicalDmxU2) }),
+      gdtfPersonalityDiagnostics: () => ({
+        parseCount: gdtfPlayback.parseCount,
+        units: engine.gdtfPersonalityDiagnostics().units.map(unit => ({ ...unit, digest: unit.digest ?? gdtfPlayback.digest(unit.spec) })),
+      }),
       ...(import.meta.env.DEV && { serialDmxSnapshot: () => ({ u1: Array.from(engine.serialPhysicalDmxU1), u2: Array.from(engine.serialPhysicalDmxU2) }) }),
       cuePreview: () => engine.getCuePreviewLevels(),
       lightClockOffsetMs: () => engine.getLightClockOffsetMs(),
@@ -2509,6 +3617,15 @@ export const App: React.FC = () => {
       seekTrack: (seconds: number) => handleSeekTrackRef.current(seconds),
       jumpDemoSection: (delta: -1 | 1) => handleJumpDemoSectionRef.current(delta),
       screens: () => engine.screenDiagnostics(),
+      bundleAssetsDiagnostics: () => ({
+        ...bundleAssetStore.diagnostics(),
+        activeAssets: activeBundleAssets.current?.entries ?? [],
+        suspendedAssets: deskSnapshotRef.current?.bundleAssets?.entries ?? [],
+        gpuHandles: engine.linkedMediaTextureCount(),
+        objectUrls: mediaUrls.current.size + retiredMediaUrls.current.size,
+        viewer: viewerModeRef.current,
+        userModels: engine.userModelDiagnostics(),
+      }),
       setSecondaryScreenStates: (states: Readonly<Record<string, SecondaryScreenState>>) =>
         engine.syncSecondaryScreens(states),
       primaryScreen: () => engine.screenTransport(),
@@ -2529,25 +3646,71 @@ export const App: React.FC = () => {
       detailedHumanMatrices: () => engine.detailedHumanMatricesForTest(),
       renderStats: () => engine.renderStats(),
       missingExportRoles: () => engine.missingExportRolesForTest(),
-      graphicsProbe: () => engine.getRenderDiagnostics(),
+      graphicsProbe: () => ({
+        ...engine.getRenderDiagnostics(),
+        quality: {
+          preset: qualityStateRef.current.preset,
+          effectivePreset: resolvedQualityRef.current.effectivePreset,
+          migratedFromLegacy: qualityStateRef.current.migratedFromLegacy,
+          showBalancedOffer: shouldOfferBalancedUpgrade(qualityStateRef.current, renderTier),
+          presentation: { ...resolvedQualityRef.current.presentation },
+          cinematic: { ...resolvedQualityRef.current.cinematic },
+        },
+      }),
       measureFrames: (options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }) =>
         engine.measureFrames(options),
       setRenderSettings: (patch: Partial<RenderSettings>) => updateRenderSettings(patch, false),
-      setPrefersReducedMotion: (enabled: boolean) => engine.setPrefersReducedMotion(Boolean(enabled)),
+      setQualityPreset: (preset: QualityPreset, persist = false) => handleSelectQualityPreset(preset, persist),
+      setPrefersReducedMotion: (enabled: boolean) => applyPrefersReducedMotion(Boolean(enabled)),
       setFullRateStrobePreview: (enabled: boolean) => {
-        const nextOptIn = Boolean(enabled);
+        const nextOptIn = Boolean(enabled) && !captureInterlockRef.current;
         setFullRateStrobeOptIn(nextOptIn);
         const eff = resolveEffectiveFullRateStrobe({
           userOptIn: nextOptIn,
           prefersReducedMotion: typeof window !== 'undefined' && typeof window.matchMedia === 'function'
             ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
             : false,
-          xrPresenting: isWebXrPageInterlocked() || webXrBlocksPhysicalOutput(webXrPhaseRef.current),
+          xrPresenting: isWebXrPageInterlocked() || webXrBlocksPhysicalOutput(webXrPhaseRef.current) || captureInterlockRef.current,
           viewerMode: viewerModeRef.current,
         });
         effectiveFullRateStrobeRef.current = eff;
         engine.setFullRateStrobePreview(eff);
       },
+      getFullRateStrobePreview: () => engine.getFullRateStrobePreview(),
+      openCapture: () => setCaptureOpen(true),
+      captureInterlockActive: () => captureInterlockRef.current,
+      getCameraShotPose: () => {
+        const b = engine.getCaptureBindings();
+        const ortho = b.getOrthoView();
+        const cam = ortho?.camera ?? b.perspectiveCamera;
+        const target = (ortho?.controls ?? b.perspectiveControls).target;
+        return {
+          position: [cam.position.x, cam.position.y, cam.position.z],
+          target: [target.x, target.y, target.z],
+          fov: b.perspectiveCamera.fov,
+          projection: ortho ? 'orthographic' : 'perspective',
+          viewMode: ortho ? b.getViewMode() : 'perspective',
+          zoom: cam.zoom,
+        };
+      },
+      setCaptureViewMode: (mode: LinkedViewMode) => {
+        setViewMode(mode);
+        engine.setViewMode(mode);
+      },
+      setOrthoZoomForTest: (zoom: number) => {
+        const ortho = engine.getCaptureBindings().getOrthoView();
+        if (ortho) {
+          ortho.camera.zoom = zoom;
+          ortho.camera.updateProjectionMatrix();
+        }
+      },
+      dmxArmAttempt: () => liveDmxRef.current.arm(),
+      showControlOutboundTx: () => ({
+        midiMtcTxEnabled: showControlRef.current.runtime.midiMtcTxEnabled,
+        artnetTcTxEnabled: showControlRef.current.runtime.artnetTcTxEnabled,
+        oscTxActive: showControlRef.current.runtime.oscTxActive,
+      }),
+      setMidiMtcTxEnabled: (enabled: boolean) => showControlRef.current.setMidiMtcTxEnabled(enabled),
       resetParticles: (seed?: number) => engine.resetParticles(seed),
       stepAndReadLuminance: (dtMs: number, audioFrame?: AudioMetrics) => import.meta.env.DEV
         ? engine.stepAndReadLuminance(dtMs, audioFrame)
@@ -2583,6 +3746,8 @@ export const App: React.FC = () => {
       activeCueId: () => activeCueIdRef.current,
       camera: () => activeCameraRef.current,
       audioMap: () => structuredClone(showStateRef.current.audioMap),
+      concertOptics: () => structuredClone(showStateRef.current.concertOptics),
+      laserProjectorSettings: () => structuredClone(showStateRef.current.laser.projectors),
       showStateSummary: () => ({
         blackout: showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current),
         authoredBlackout: showStateRef.current.blackout,
@@ -2604,6 +3769,20 @@ export const App: React.FC = () => {
         return { mode: tl.mode, timeMs: tl.playhead(), durationMs };
       },
       dmxLive: () => liveDmxRef.current.isLive,
+      dmxArmed: () => liveDmxRef.current.armed,
+      authoredDocument: () => structuredClone({
+        stage: nativeStage.current, cues: cuesRef.current, timeline: timelineRef.current.read(),
+        interchange: interchangeRef.current, cameraShots: cameraShotsRef.current,
+      }),
+      cameraTrackState: () => {
+        const serialized = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read(), undefined, undefined, { camera: activeCameraRef.current, volume: volumeRef.current });
+        return structuredClone({
+          shots: cameraShotsRef.current,
+          director: cameraDirectorRef.current?.getStatus() ?? { enabled: false, pausedByOrbit: false, activeShotId: null },
+          version: serialized.version,
+        });
+      },
+      setDirectorView: (enabled: boolean) => handleToggleDirectorViewRef.current(Boolean(enabled)),
       showControlActive: () => {
         const sc = showControlRef.current;
         return (
@@ -2619,8 +3798,58 @@ export const App: React.FC = () => {
         );
       },
       setBatching: (enabled: boolean, options?: { proxies?: boolean }) => engine.setBatching(enabled, options),
+      setGlareEnabled: (enabled: boolean) => engine.setGlareEnabled(enabled),
+      setGoboProjection: (enabled: boolean, slot?: number, focusLod?: number) =>
+        engine.setGoboProjection(enabled, slot, focusLod),
+      setOpticalSceneryPreset: (presetId: import('./engine/opticalScenerySystem').OpticalSceneryPresetId) =>
+        engine.setOpticalSceneryPreset(presetId),
+      setVenueGroundingEnabled: (enabled: boolean, withTrimSheets?: boolean) =>
+        engine.setVenueGroundingEnabled(enabled, withTrimSheets),
+      setHeightHazeEnabled: (enabled: boolean) => engine.setHeightHazeEnabled(enabled),
+      setBalladPhonesEnabled: (enabled: boolean) => engine.setBalladPhonesEnabled(enabled),
+      setMirrorBallEnabled: (enabled: boolean, opts?: { rpm?: number; aerialSparkleFan?: boolean; staticProbe?: boolean }) =>
+        engine.setMirrorBallEnabled(enabled, opts),
+      preloadVerifiedFixtureCatalog: () => engine.preloadVerifiedFixtureCatalog(),
+      preloadPixelFxSystems: () => engine.preloadPixelFxSystems(),
+      preloadConfettiSystem: () => engine.preloadConfettiSystem(),
+      setCrowdPresentation: (presentation: import('./data/crowdModels').CrowdPresentation) =>
+        engine.setCrowdPresentation(presentation),
+      setConcertArmLiftOverride: (lift: number | null) => engine.setConcertArmLiftOverride(lift),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
+      cameraPose: () => engine.getCameraPose(),
+      renderOfflineFrame: (nowMs: number, audioMetrics: AudioMetrics, dtSec?: number) =>
+        engine.renderOfflineFrame(nowMs, audioMetrics, dtSec),
+      getOfflineSessionHost: () => engine.getOfflineSessionHost(),
+      setFullRateStrobeForTest: (enabled: boolean) => engine.setFullRateStrobePreview(enabled),
+      getFullRateStrobeForTest: () => engine.getFullRateStrobePreview(),
+      armMockDmxListenerForTest: () => {
+        let count = 0;
+        engine.setDmxFrameListener(() => { count++; });
+        return {
+          getCount: () => count,
+          clear: () => engine.setDmxFrameListener(undefined),
+        };
+      },
+      loadOfflineAudioKit: () => Promise.all([
+        import('./capture/offlineClock'),
+        import('./capture/offlineAudio'),
+        import('./capture/offlineSession'),
+      ]).then(([clock, audio, session]) => ({ clock, audio, session })),
+      loadOfflineExportKit: () => Promise.all([
+        import('./capture/codecProbe'),
+        import('./capture/offlineExport'),
+        loadCaptureSession(),
+      ]).then(([codecProbe, offlineExport, captureSession]) => ({ codecProbe, offlineExport, captureSession })),
+      createOfflineExportHostForTest: (hostOverrides?: Partial<OfflineExportHost>) => createOfflineExportHost(hostOverrides),
+      runOfflineExportForTest: async (
+        options: OfflineExportOptions,
+        hostOverrides?: Partial<OfflineExportHost>,
+      ) => {
+        const { CaptureSessionCoordinator } = await loadCaptureSession();
+        const coord = new CaptureSessionCoordinator(createCaptureInterlock());
+        return await coord.runOfflineExport(createOfflineExportHost(hostOverrides), options);
+      },
       redrawAndCapture: (options?: Parameters<StageEngine['redrawAndCapture']>[0]) => engine.redrawAndCapture(options),
       rebuildRig: () => engine.forceRebuildCurrentRig(),
       controlLoopHealth: () => engine.getControlLoopHealth(),
@@ -2633,6 +3862,15 @@ export const App: React.FC = () => {
       },
       disposeWebXrEngineForTest: () => engine.dispose(),
       simulateContextLoss: (lost: boolean) => engine.simulateContextLossForTest(Boolean(lost)),
+      concertState: () => ({
+        active: concertActIndexRef.current !== null,
+        actIndex: concertActIndexRef.current,
+        autoAdvance: concertAutoAdvanceRef.current,
+        rigVenue: rigRef.current.venue,
+        rigName: rigRef.current.name,
+      }),
+      startConcertAct: (index: number) => startConcertActRef.current(index),
+      seekConcertTrack: (seconds: number) => audioEngineRef.current?.seekTrack(seconds),
     };
 
     return () => {
@@ -2641,10 +3879,19 @@ export const App: React.FC = () => {
       demoPlayRef.current = null;
       intent?.abort.abort();
       intent?.prepared?.cleanup();
+      setDemoTrackLoading(false);
+      setDemoTrackProgress(null);
+      concertPrefetchAbortRef.current?.abort();
+      concertPrefetchAbortRef.current = null;
       cancelReplayDemoLoad();
       if (probe) delete (window as unknown as { stageforgeProbe?: unknown }).stageforgeProbe;
       stopLiveWallRef.current();
+      viewportNav.dispose();
+      viewportNavRef.current = null;
       engine.dispose();
+      directorBindingsRef.current = null;
+      studioPostRef.current = null;
+      audio.setOnDemoTrackEnded(null);
       audio.dispose();
       engineRef.current = null;
       audioEngineRef.current = null;
@@ -2656,6 +3903,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     engineRef.current?.setShowState(showState);
   }, [showState]);
+
+  useEffect(() => {
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
+    const urlConcert = parseConcertUrlParams(window.location.search);
+    if (urlConcert.showId !== DETROIT_CONCERT_ID) return;
+    void startConcertActRef.current(urlConcert.actIndex, false, true, true);
+  }, []);
 
   useEffect(() => {
     const missingScreen = screen.kind !== 'none' && !assets.current.has(screen.kind + ':' + screen.name);
@@ -2670,6 +3924,9 @@ export const App: React.FC = () => {
   }, [screen, showState.led.customMediaUrl]);
 
   // Rebuild 3D rig whenever user edits stage/trusses/fixtures/templates
+  useLayoutEffect(() => {
+    engineRef.current?.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
+  }, [fixtureSpecs, gdtfBindings]);
   const firstRigMount = useRef(true);
   useEffect(() => {
     if (firstRigMount.current) {
@@ -2679,6 +3936,29 @@ export const App: React.FC = () => {
     engineRef.current?.rebuildRig(rig, studioStage, studioCrowd);
     wallClock.refresh();
   }, [rig, studioStage, studioCrowd, wallClock.refresh]);
+  // Sync overlays after the rig rebuild so the authored load report and deck geometry match.
+  useEffect(() => {
+    engineRef.current?.setMeasureOverlay(measureOptions, preflightLoads);
+    if (!isMeasureOverlayActive(measureOptions)) live.measure.set(null);
+  }, [measureOptions, preflightLoads, live.measure]);
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setLuxOverlayListener(luxActive ? live.lux.set : undefined);
+    engine.setLuxOverlayEnabled(luxActive, { phone: luxPhone });
+    live.lux.set(luxActive ? engine.getLuxOverlaySummary() : null);
+    setLuxCell(null);
+  }, [luxActive, luxPhone, live.lux]);
+  useEffect(() => { engineRef.current?.setLayerView(layerView); }, [layerView]);
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const mode = linkedDesk ? viewMode : 'perspective';
+    engine.setLinkedWorkspaceActive(linkedWorkspaceActive && workspaceLayout !== 'plan');
+    engine.setSectionClip(mode, linkedDesk ? section : DEFAULT_SECTION_CLIP_STATE);
+    engine.setViewMode(mode);
+    engine.setLinkedSelection(linkedWorkspaceActive ? linkedSelection?.target ?? null : null);
+  }, [linkedDesk, linkedWorkspaceActive, workspaceLayout, linkedSelection, section, viewMode]);
   useEffect(() => { wallClock.refresh(); }, [linkedVersion, wallClock.refresh]);
 
   // Global keyboard live show hotkeys (when not typing in a text box)
@@ -2687,11 +3967,17 @@ export const App: React.FC = () => {
     go: () => void;
     back: () => void;
     camera: (cam: CameraPreset) => void;
+    toggleGizmo: (mode: GizmoMode) => void;
+    fitStage: () => void;
+    toggleShortcuts: () => void;
   }>({
     toggleViewerPlay: () => {},
     go: () => {},
     back: () => {},
     camera: () => {},
+    toggleGizmo: () => {},
+    fitStage: () => {},
+    toggleShortcuts: () => {},
   });
 
   useEffect(() => {
@@ -2702,26 +3988,41 @@ export const App: React.FC = () => {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping(e.target) || document.querySelector('dialog[open],[aria-modal=true]')) return;
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('select,[role=listbox],[role=combobox]')) return;
-      if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'PageUp' || e.code === 'PageDown') &&
-        target?.closest('input[type=range],[role=slider],[aria-label="Take markers"]')) return;
-
-      const action = resolveGlobalHotkey(e.code, capabilitiesRef.current);
-      if (!action || (e.repeat && action.type !== 'blackout')) return;
-      if (e.code === 'Space') {
-        if (action.type === 'blackout' && e.shiftKey) return;
-        const control = target?.closest('button,[role=button],summary,input[type=button],input[type=color],input[type=checkbox],a');
-        if (control && !(action.type === 'blackout' && control.matches('button[data-editor-blackout-space]'))) return;
+      const historyAction = documentHistoryShortcut(e);
+      if (historyAction && historyActionRef.current(historyAction)) {
+        e.preventDefault();
+        return;
       }
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (viewportNavRef.current?.isNavigationButtonHeld() && isNavFlightKey(e.code)) return;
+
+      const action = resolveStageForgeHotkey({
+        code: e.code,
+        key: e.key,
+        shiftKey: e.shiftKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        repeat: e.repeat,
+      }, capabilitiesRef.current);
+      if (!action || (e.repeat && action.type !== 'blackout')) return;
+      if (isInteractiveControlTarget(e.target, e.code, action.type)) return;
 
       switch (action.type) {
+        case 'toggleShortcuts':
+          e.preventDefault();
+          hotkeyHandlerRef.current.toggleShortcuts();
+          break;
+        case 'fitStage':
+          e.preventDefault();
+          hotkeyHandlerRef.current.fitStage();
+          break;
         case 'blackout':
           e.preventDefault();
           if (!e.repeat) applyOperatorBlackout();
           break;
         case 'bump':
+          physicalBumpTrackerRef.current.press(e.code, action.key);
           setSourceBump('keyboard', 'local', action.key, true);
           break;
         case 'tapTempo':
@@ -2729,6 +4030,10 @@ export const App: React.FC = () => {
           break;
         case 'measure':
           toggleMeasureOverlay();
+          break;
+        case 'gizmo':
+          if (e.shiftKey || e.repeat) break;
+          hotkeyHandlerRef.current.toggleGizmo(action.mode);
           break;
         case 'cinema':
           setCinemaMode((v) => !v);
@@ -2752,35 +4057,113 @@ export const App: React.FC = () => {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      const action = resolveGlobalHotkey(e.code, capabilitiesRef.current);
-      if (action?.type === 'bump') {
-        setSourceBump('keyboard', 'local', action.key, false);
+      const released = physicalBumpTrackerRef.current.releaseCode(e.code);
+      if (released) {
+        setSourceBump('keyboard', 'local', released, false);
       }
+    };
+
+    const releaseKeyboardBumps = () => {
+      for (const key of physicalBumpTrackerRef.current.releaseAll()) {
+        setSourceBump('keyboard', 'local', key, false);
+      }
+      clearAllBumps();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) releaseKeyboardBumps();
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    const releaseBumps = () => clearAllBumps();
-    window.addEventListener('blur', releaseBumps);
+    window.addEventListener('blur', releaseKeyboardBumps);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', releaseBumps);
+      window.removeEventListener('blur', releaseKeyboardBumps);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [applyOperatorBlackout, clearAllBumps, handleTapTempo, setSourceBump, toggleMeasureOverlay]);
 
+  // Release any held keyboard bumps cleanly on mode transitions (DL18).
+  useEffect(() => {
+    for (const key of physicalBumpTrackerRef.current.releaseAll()) {
+      setSourceBump('keyboard', 'local', key, false);
+    }
+  }, [viewerMode, cinemaMode, setSourceBump]);
+
   const handleCamera = (cam: CameraPreset) => {
+    setViewMode('perspective');
     demoCameraManual.current = true;
+    cameraDirectorRef.current?.onManualOrbit();
     previewRig();
     setActiveCamera(cam);
-    engineRef.current?.setCameraPreset(cam);
+    const engine = engineRef.current;
+    engine?.setViewMode('perspective');
+    engine?.setCameraPreset(cam);
+  };
+
+  const restoreStageFromConcert = (preferSignalTower: boolean) => {
+    if (concertActIndexRef.current === null) return;
+    const saved = preConcertStageSnapshotRef.current;
+    preConcertStageSnapshotRef.current = null;
+    clearConcertSession(true);
+    if (!preferSignalTower && saved) {
+      applyConcertStageRef.current({
+        rig: structuredClone(saved.rig),
+        stage: saved.stage ? structuredClone(saved.stage) : undefined,
+      });
+      return;
+    }
+    const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
+    const nextStage = structuredClone(SIGNAL_TOWER_STAGE);
+    applyConcertStageRef.current({ rig: nextRig, stage: nextStage });
+  };
+
+  const exitConcertToSignalTower = () => {
+    if (!capabilitiesRef.current.edit || concertActIndexRef.current === null) return;
+    if (timelineRef.current.mode !== 'idle' || designerOpenRef.current) {
+      showToast('Stop the active take or close Stage Designer before exiting Detroit Concert.');
+      return;
+    }
+    cancelDemoTrackLoad(true);
+    cancelReplayDemoLoad();
+    audioEngineRef.current?.stopAll();
+    beatGridAbortRef.current?.abort();
+    beatGridAbortRef.current = null;
+    setBeatGridStatus({ state: 'idle' });
+    expectedMusic.current = NO_MUSIC;
+    setFollow(null);
+    const hadCustomPreConcert = Boolean(preConcertStageSnapshotRef.current);
+    restoreStageFromConcert(false);
+    live.audio.set(EMPTY_AUDIO);
+    setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
+    showToast(hadCustomPreConcert ? 'Exited Detroit Concert and restored prior stage.' : 'Returned to Signal Tower stage.');
   };
 
   const startDemo = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
-    cancelDemoLoads();
+    if (timelineRef.current.mode === 'recording' && concertActIndexRef.current !== null) {
+      showToast('Stop recording first.');
+      return;
+    }
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
+    if (concertActIndexRef.current !== null && designerOpenRef.current) {
+      showToast('Close Stage Designer before leaving Detroit Concert.');
+      return;
+    }
+    if (timelineRef.current.mode === 'idle') {
+      setPlaybackTarget('source');
+      timelineRef.current.clearResume();
+    }
+    cancelDemoTrackLoad(true);
+    cancelReplayDemoLoad();
+    restoreStageFromConcert(true);
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
     setBeatGridStatus({ state: 'idle' });
@@ -2806,12 +4189,30 @@ export const App: React.FC = () => {
       openingTotalBars: demo.openingBlackoutBars,
       openingBeforeDownbeat: false,
     });
-    setToast(null);
+    if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
+    clearToasts();
   };
 
-  const startDemoTrack = async (primary: boolean) => {
+  const startDemoTrack = async (primary: boolean, requireSafeDemo = false) => {
     const ae = audioEngineRef.current;
     if (!ae || !capabilitiesRef.current.edit || demoPlayRef.current) return;
+    if (timelineRef.current.mode === 'recording' && (!primary || concertActIndexRef.current !== null)) {
+      showToast('Stop recording first.');
+      return;
+    }
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
+    if (concertActIndexRef.current !== null && designerOpenRef.current) {
+      showToast('Close Stage Designer before leaving Detroit Concert.');
+      return;
+    }
+    if (timelineRef.current.mode === 'idle') {
+      setPlaybackTarget('source');
+      timelineRef.current.clearResume();
+    }
+    restoreStageFromConcert(true);
     const epoch = sessionEpochRef.current;
     const abort = new AbortController();
     const intent: DemoPlayIntent = { abort };
@@ -2840,8 +4241,11 @@ export const App: React.FC = () => {
         }
       });
       if (!isCurrent()) return;
-      const loadResult = await ae.loadDemoTrack(file, available.map, intent.prepared, abort.signal);
-      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation)) {
+      const canCommitDemo = () => !requireSafeDemo
+        || (!liveDmxRef.current.hasOutputActivity() && allows(clockModeRef.current, 'autoLD', 'auto_ld'));
+      if (!canCommitDemo()) return;
+      const loadResult = await ae.loadDemoTrack(file, available.map, intent.prepared, abort.signal, () => isCurrent() && canCommitDemo());
+      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation) || !canCommitDemo()) {
         ae.stopSourceGeneration(loadResult.generation);
         return;
       }
@@ -2877,7 +4281,8 @@ export const App: React.FC = () => {
         openingTotalBars: openingBlack && !openingBeforeDownbeat ? demo.openingBlackoutBars : undefined,
         openingBeforeDownbeat,
       });
-      setToast(loadResult.autoplayBlocked ? { message: 'Demo track ready — tap Play track to start.' } : null);
+      if (loadResult.autoplayBlocked) showToast('Demo track ready — tap Play track to start.');
+      else clearToasts();
     } catch (error) {
       if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
       const reason = error instanceof Error ? error.message : 'Could not load demo track.';
@@ -2895,6 +4300,257 @@ export const App: React.FC = () => {
     }
   };
 
+  const cacheConcertActAudio = (actId: string, entry: { map: DemoTrackMap; file: File }, keepAlsoId?: string) => {
+    const cache = concertFileCacheRef.current;
+    cache.set(actId, entry);
+    if (cache.size > 2) {
+      for (const key of cache.keys()) {
+        if (key !== actId && key !== keepAlsoId) {
+          cache.delete(key);
+          if (cache.size <= 2) break;
+        }
+      }
+    }
+  };
+
+  const prefetchConcertAct = (targetIndex: number) => {
+    if (targetIndex < 0 || targetIndex >= DETROIT_CONCERT_ACTS.length) return;
+    const act = getConcertAct(targetIndex);
+    if (concertFileCacheRef.current.has(act.id) || concertPrefetchActIdRef.current === act.id) return;
+    const lastFail = concertPrefetchFailedAtRef.current.get(act.id);
+    if (lastFail !== undefined && performance.now() - lastFail < 15_000) return;
+    concertPrefetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    concertPrefetchAbortRef.current = controller;
+    concertPrefetchActIdRef.current = act.id;
+    const currentId = concertActIndexRef.current !== null ? getConcertAct(concertActIndexRef.current).id : undefined;
+    void fetchConcertActAudio(import.meta.env.BASE_URL, location.href, act, controller.signal)
+      .then((entry) => {
+        if (controller.signal.aborted) return;
+        concertPrefetchFailedAtRef.current.delete(act.id);
+        cacheConcertActAudio(act.id, entry, currentId);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          concertPrefetchFailedAtRef.current.set(act.id, performance.now());
+        }
+      })
+      .finally(() => {
+        if (concertPrefetchAbortRef.current === controller) {
+          concertPrefetchAbortRef.current = null;
+          concertPrefetchActIdRef.current = null;
+        }
+      });
+  };
+  prefetchConcertActRef.current = prefetchConcertAct;
+
+  const startConcertAct = async (targetIndex: number, isAutoAdvance = false, skipConfirm = false, fromUrlBoot = false) => {
+    const ae = audioEngineRef.current;
+    if (!ae || !capabilitiesRef.current.edit) return;
+    if (timelineRef.current.mode === 'recording') {
+      showToast('Stop recording first.');
+      return;
+    }
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Stop the take first.');
+      return;
+    }
+    if (designerOpenRef.current) {
+      showToast('Close Stage Designer before starting Detroit Concert.');
+      return;
+    }
+    if (
+      !skipConfirm
+      && !isAutoAdvance
+      && concertActIndexRef.current === null
+      && localDesignMode.current === 'attached'
+      && !isPristinePreset(rigRef.current)
+      && !window.confirm('Starting Detroit Concert will switch the stage across each Act venue (your saved design stays safe). Continue?')
+    ) {
+      return;
+    }
+    setPlaybackTarget('source');
+    timelineRef.current.clearResume();
+    if (concertActIndexRef.current === null) {
+      preConcertStageSnapshotRef.current = {
+        rig: structuredClone(rigRef.current),
+        stage: nativeStage.current ? structuredClone(nativeStage.current) : undefined,
+      };
+    }
+    const clamped = clampConcertActIndex(targetIndex);
+    const act = getConcertAct(clamped);
+    const epoch = sessionEpochRef.current;
+    cancelDemoTrackLoad(true);
+    cancelReplayDemoLoad();
+    concertPrefetchAbortRef.current?.abort();
+    concertPrefetchAbortRef.current = null;
+    concertPrefetchActIdRef.current = null;
+
+    const abort = new AbortController();
+    const intent: DemoPlayIntent = { abort, isConcert: true };
+    demoPlayRef.current = intent;
+    setFollow(null);
+    const isCurrent = () => demoPlayRef.current === intent && !abort.signal.aborted &&
+      epoch === sessionEpochRef.current && capabilitiesRef.current.edit;
+    setDemoTrackLoading(true);
+    setDemoTrackProgress(null);
+    let committed = false;
+    try {
+      // Reuse the already gesture-unlocked media element on automatic Act 1->7 transitions so
+      // browsers (Safari/iOS/mobile/desktop) never autoplay-block the next act.
+      // Skip preparePlaybackGesture() during gesture-less URL boot so audio degrades cleanly to autoplay-blocked.
+      if (!isAutoAdvance && !fromUrlBoot) {
+        intent.prepared = ae.preparePlaybackGesture();
+      }
+      ae.cancelPendingSource();
+      const cached = concertFileCacheRef.current.get(act.id);
+      const loaded = cached ?? await fetchConcertActAudio(
+        import.meta.env.BASE_URL,
+        location.href,
+        act,
+        abort.signal,
+        (bytesLoaded, total) => {
+          if (isCurrent()) setDemoTrackProgress(total ? Math.min(1, bytesLoaded / total) : null);
+        },
+      );
+      if (!isCurrent()) return;
+      concertPrefetchFailedAtRef.current.delete(act.id);
+      if (!cached) cacheConcertActAudio(act.id, loaded);
+
+      // Commit audio first so a fetch/decode failure or supersede never desyncs stage vs act state.
+      const loadResult = await ae.loadDemoTrack(
+        loaded.file,
+        loaded.map,
+        intent.prepared,
+        abort.signal,
+        () => isCurrent(),
+        isAutoAdvance,
+      );
+      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation)) {
+        ae.stopSourceGeneration(loadResult.generation);
+        return;
+      }
+
+      // Preload single-batch concert crowd before rebuilding so Detroit Act 1 builds once (not twice).
+      await engineRef.current?.prepareDetroitConcertCrowd();
+      if (!isCurrent() || !ae.isSourceGenerationActive(loadResult.generation)) {
+        if (concertActIndexRef.current === null) {
+          engineRef.current?.releaseDetroitOpticsOverride(false, { skipCrowdRebuild: true });
+        }
+        ae.stopSourceGeneration(loadResult.generation);
+        return;
+      }
+
+      const bundle = resolveConcertActStage(act);
+      applyConcertStageRef.current(bundle);
+      void engineRef.current?.setDetroitActOpticalScenery(act.id, { skipCrowdRebuild: true }).then((applied) => {
+        if (applied && concertActIndexRef.current === clamped) {
+          setDetroitRuntimeOverlay(applied);
+        }
+      });
+
+      demoTrackFilesRef.current.set(loaded.file, loaded.map);
+      registerAsset('file', loaded.file);
+      beatGridAbortRef.current?.abort();
+      beatGridAbortRef.current = null;
+      const grid = { bpm: loaded.map.bpm, offsetMs: loaded.map.firstDownbeatMs, source: 'manual' as const };
+      setBeatGridStatus({ state: 'ready', grid });
+      directorArmed.current = true;
+      expectedMusic.current = { kind: 'file', name: loaded.file.name, playing: loadResult.playing, offsetSeconds: 0 };
+      setFollow(null);
+      const demo = getDemoTrackPosition(loaded.map, ae.getPlaybackMs(), false);
+      demoCameraManual.current = false;
+      updateDemoCamera(demo, engineRef.current, true);
+      const opening = applyDemoLighting(
+        { ...showStateRef.current, bpm: loaded.map.bpm, autoDirector: true },
+        demo,
+        isSignalTower(bundle.rig),
+      );
+      engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
+      autoDirRef.current = true;
+      clearAllBumps();
+      lastDemoTick.current = demo.beforeDownbeat ? -2 : Math.floor(demo.step / 2);
+      concertAutoAdvancedRef.current = null;
+      concertAutoAdvanceRetryAtRef.current = 0;
+      concertActIndexRef.current = clamped;
+      setConcertActIndex(clamped);
+      committed = true;
+      if (fromUrlBoot) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('concert') || params.has('show') || params.has('act')) {
+          params.delete('concert');
+          params.delete('show');
+          params.delete('act');
+          const qs = params.toString();
+          const cleanUrl = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
+          try { window.history.replaceState(null, '', cleanUrl); } catch { /* ignore */ }
+        }
+      }
+      setActiveCueId(null);
+      setShowState(opening);
+      live.audio.set({
+        ...EMPTY_AUDIO,
+        playing: loadResult.playing,
+        source: 'file',
+        trackName: loadResult.trackName,
+        demoTrackTitle: loaded.map.title,
+        demo,
+      });
+      const openingBeforeDownbeat = !!demo.beforeDownbeat;
+      const openingBlack = isDemoOpeningBlack(demo);
+      setAudioDiscrete({
+        source: 'file',
+        playing: loadResult.playing,
+        openingBlack,
+        openingBar: openingBlack && !openingBeforeDownbeat ? Math.min(demo.bar + 1, demo.openingBlackoutBars) : undefined,
+        openingTotalBars: openingBlack && !openingBeforeDownbeat ? demo.openingBlackoutBars : undefined,
+        openingBeforeDownbeat,
+      });
+      showToast(
+        loadResult.autoplayBlocked
+          ? `Act ${act.actNumber}/7 ready (${act.venueLabel}) — tap Play track to start.`
+          : `Act ${act.actNumber}/7 · ${act.title} — ${act.venueLabel}`,
+      );
+    } catch (error) {
+      if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
+      showToast(error instanceof Error ? error.message : `Could not load Act ${act.actNumber}.`);
+    } finally {
+      intent.prepared?.cleanup();
+      if (demoPlayRef.current === intent) {
+        if (!committed && concertActIndexRef.current === null) {
+          preConcertStageSnapshotRef.current = null;
+        }
+        if (isAutoAdvance && !committed) {
+          concertAutoAdvancedRef.current = null;
+          concertAutoAdvanceRetryAtRef.current = performance.now() + 3000;
+        }
+        demoPlayRef.current = null;
+        setDemoTrackLoading(false);
+        setDemoTrackProgress(null);
+      }
+    }
+  };
+  startConcertActRef.current = startConcertAct;
+  triggerConcertAutoAdvanceRef.current = (explicitActIdx?: number | null) => {
+    const activeActIdx = explicitActIdx !== undefined ? explicitActIdx : concertActIndexRef.current;
+    if (
+      activeActIdx === null
+      || !concertAutoAdvanceRef.current
+      || activeActIdx + 1 >= DETROIT_CONCERT_ACTS.length
+      || replaying.current
+      || !capabilitiesRef.current.edit
+      || timelineRef.current.mode !== 'idle'
+      || designerOpenRef.current
+      || demoPlayRef.current
+      || concertAutoAdvancedRef.current === activeActIdx
+      || performance.now() < concertAutoAdvanceRetryAtRef.current
+    ) {
+      return;
+    }
+    concertAutoAdvancedRef.current = activeActIdx;
+    void startConcertActRef.current(activeActIdx + 1, true);
+  };
+
   const handleSeekTrack = useCallback((seconds: number) => {
     const ae = audioEngineRef.current;
     if (!ae) return;
@@ -2907,6 +4563,10 @@ export const App: React.FC = () => {
     live.audio.set({ ...metrics, spectrum: new Float32Array(metrics.spectrum) });
     if (metrics.demo) {
       const position = metrics.demo;
+      if (!position.finished) {
+        concertAutoAdvancedRef.current = null;
+        concertAutoAdvanceRetryAtRef.current = 0;
+      }
       const openingBeforeDownbeat = !!position.beforeDownbeat;
       const openingBlack = isDemoOpeningBlack(position);
       const openingBar = openingBlack && !openingBeforeDownbeat ? Math.min(position.bar + 1, position.openingBlackoutBars) : undefined;
@@ -2953,6 +4613,10 @@ export const App: React.FC = () => {
   const handleTogglePlay = () => {
     const ae = audioEngineRef.current;
     if (!ae || demoPlayRef.current) return;
+    if (timelineRef.current.mode === 'idle') {
+      setPlaybackTarget('source');
+      timelineRef.current.clearResume();
+    }
     const status = ae.getStatus();
     if (status.source === 'none' && expectedMusic.current.kind === 'demo') {
       if (!viewerModeRef.current) directorArmed.current = true;
@@ -2993,17 +4657,19 @@ export const App: React.FC = () => {
     const playing = ae.togglePlayPause();
     const map = ae.getActiveDemoTrackMap();
     if (playing && status.demoTrackFinished && map) {
+      concertAutoAdvancedRef.current = null;
+      concertAutoAdvanceRetryAtRef.current = 0;
       demoCameraManual.current = false;
       lastDemoTick.current = -1;
       const demo = ae.getMetrics(0).demo;
-      if (demo && !viewerModeRef.current && isSignalTower(rigRef.current) &&
+      if (demo && !viewerModeRef.current && (isSignalTower(rigRef.current) || concertActIndexRef.current !== null) &&
           allows(clockModeRef.current, 'autoLD', 'auto_ld')) {
         directorArmed.current = true;
         autoDirRef.current = true;
         clearAllBumps();
         setFollow(null);
         updateDemoCamera(demo, engineRef.current, true);
-        const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, true);
+        const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, isSignalTower(rigRef.current));
         engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
         setActiveCueId(null);
         setShowState(opening);
@@ -3045,16 +4711,6 @@ export const App: React.FC = () => {
       setVolume(next);
       audioEngineRef.current?.setVolume(next);
     },
-    setLimiterOverride: (enabled) => {
-      const allowed = Boolean(
-        enabled &&
-        webXrWarningAcknowledgedRef.current &&
-        webXrPhaseRef.current === 'active' &&
-        !prefersReducedMotionRef.current,
-      );
-      webXrLimiterOverrideRef.current = allowed;
-      engineRef.current?.setFullRateStrobePreview(allowed);
-    },
     setQualityProfile: (profile) => {
       webXrQualityProfileRef.current = profile;
       webXrModuleRef.current?.saveXrQualityProfile(profile);
@@ -3068,7 +4724,6 @@ export const App: React.FC = () => {
         hazeLevel: showStateRef.current.atmo.hazeLevel,
         demoPlaying: Boolean(audio?.playing),
         muted: volumeRef.current <= 0.001,
-        limiterOverride: webXrLimiterOverrideRef.current,
         preflightLabel: preflight?.badgeLabel ?? 'Not checked',
         laserLabel: 'Lasers: simulated visualization only · pre-flight/LSO required',
       };
@@ -3080,6 +4735,10 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
     const epoch = sessionEpochRef.current;
     cancelDemoLoads();
     beatGridAbortRef.current?.abort();
@@ -3094,6 +4753,12 @@ export const App: React.FC = () => {
       const name = loaded.trackName;
       registerAsset('file', file);
       expectedMusic.current = { kind: 'file', name: file.name, playing: true };
+      if (timelineRef.current.isRecording()) {
+        timelineRef.current.sampleNow();
+      } else {
+        setPlaybackTarget('source');
+        timelineRef.current.clearResume();
+      }
       previewRig();
       showToast(`Loaded Track: ${name}`);
       // Compute offline beat grid asynchronously with size/duration caps; cancel on track change.
@@ -3132,6 +4797,10 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
     const micActive = ae.getStatus().liveInput === 'mic';
     if (!micActive && !navigator.mediaDevices?.getUserMedia) {
       showToast('Microphone input is unavailable.');
@@ -3141,6 +4810,7 @@ export const App: React.FC = () => {
     if (micActive) {
       ae.stopAll();
       expectedMusic.current = NO_MUSIC;
+      if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
       showToast('Live Mic Stopped');
       return;
     }
@@ -3152,6 +4822,12 @@ export const App: React.FC = () => {
         return;
       }
       if (!ae.isSourceGenerationActive(generation)) return;
+      if (timelineRef.current.isRecording()) {
+        timelineRef.current.sampleNow();
+      } else {
+        setPlaybackTarget('source');
+        timelineRef.current.clearResume();
+      }
       previewRig();
       showToast('Live Mic / Room Audio Sync Active');
     } catch (error) {
@@ -3165,11 +4841,16 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     const ae = audioEngineRef.current;
     if (!ae) return;
+    if (timelineRef.current.mode === 'playing') {
+      showToast('Stop the take first.');
+      return;
+    }
     cancelDemoLoads();
     const status = ae.getStatus();
     if (status.source === 'mic' && status.liveInput === 'system') {
       ae.stopAll();
       expectedMusic.current = NO_MUSIC;
+      if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
       showToast('Computer audio stopped');
       return;
     }
@@ -3183,6 +4864,12 @@ export const App: React.FC = () => {
         return;
       }
       if (!ae.isSourceGenerationActive(generation)) return;
+      if (timelineRef.current.isRecording()) {
+        timelineRef.current.sampleNow();
+      } else {
+        setPlaybackTarget('source');
+        timelineRef.current.clearResume();
+      }
       previewRig();
       showToast('Computer audio on: the lights follow what this computer plays');
     } catch (error) {
@@ -3369,25 +5056,49 @@ export const App: React.FC = () => {
 
   const handleSaveCue = (cueId: string) => {
     if (!capabilitiesRef.current.edit) return;
-    stopLiveOutputBeforeStructuralChange('Cue list changed while live output was active — re-run pre-flight.');
-    previewRig();
-    setCues((prev) =>
-      prev.map((c) =>
-        c.id === cueId
-          ? {
-              ...c,
-              tag: 'USER',
-              accent: showState.primaryColor,
-              state: structuredClone(showState),
-              screen: cueScreen(),
-            }
-          : c
-      )
-    );
+    const targetIndex = cuesRef.current.findIndex(c => c.id === cueId);
+    const targetName = targetIndex >= 0 ? cuesRef.current[targetIndex].name : 'Cue';
+    applyDocumentEdit('Cue list changed', () => {
+      previewRig();
+      installCues(cuesRef.current.map(c => c.id === cueId ? {
+        ...c, tag: 'USER', accent: showState.primaryColor, state: structuredClone(showState), screen: cueScreen(),
+      } : c));
+    });
     setActiveCueId(cueId);
     setCueModified(false);
     if (cueId !== activeCueId) setFollow(null);
-    showToast(`Saved current rig look to cue pad!`);
+    showToast(
+      targetIndex >= 0
+        ? `Stored → Cue ${targetIndex + 1} "${targetName}"`
+        : `Stored → "${targetName}"`,
+    );
+  };
+
+  const handleStoreNextCue = () => {
+    if (!capabilitiesRef.current.edit) return;
+    const liveLook = showStateRef.current;
+    const existingNames = new Set(cuesRef.current.map(c => c.name));
+    let num = cuesRef.current.length + 1;
+    while (existingNames.has(`Cue ${num}`)) num += 1;
+    const nextNumber = cuesRef.current.length + 1;
+    const nextCueEntry: ShowCue = {
+      id: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `cue-${Date.now()}-${nextNumber}`,
+      name: `Cue ${num}`,
+      tag: 'USER',
+      accent: liveLook.primaryColor,
+      state: structuredClone(liveLook),
+      screen: cueScreen(),
+    };
+    applyDocumentEdit('Cue list changed', () => {
+      previewRig();
+      installCues([...cuesRef.current, nextCueEntry]);
+    });
+    setActiveCueId(nextCueEntry.id);
+    setCueModified(false);
+    setFollow(null);
+    showToast(`Stored → Cue ${nextNumber} "${nextCueEntry.name}"`);
   };
 
   const counts = useMemo(() => {
@@ -3446,9 +5157,12 @@ export const App: React.FC = () => {
     showToast(next ? 'Auto-LD on' : 'Manual lighting control');
   };
   // Keep the event-time look current for MIDI holds arriving before React renders.
-  const editDeskLook = (update: (state: ShowState) => ShowState) => {
+  const editDeskLook = (update: (state: ShowState) => ShowState, markDirty = true) => {
     showStateRef.current = update(showStateRef.current);
     setShowState(update);
+    if (markDirty && capabilitiesRef.current.edit && !viewerModeRef.current) {
+      markSessionDirtyRef.current();
+    }
   };
   const takeDesk = () => {
     if (!capabilitiesRef.current.edit) return;
@@ -3464,27 +5178,853 @@ export const App: React.FC = () => {
     editDeskLook(s => manualDirectorLook(s, opening));
   };
   takeDeskRef.current = takeDesk;
+  const installCues = (next: ShowCue[]) => {
+    cuesRef.current = next;
+    setCues(next);
+  };
+  // The spectacle runtime always gets the latest document AND the active bundle assets (drone trajectories).
+  const syncSpectacle = () => engineRef.current?.setSpectacleDocument(fxRef.current.spectacle, activeBundleAssets.current);
+  const installFx = (next?: SpectacleShowFields) => {
+    fxRef.current = { spectacle: next?.spectacle, audioLtc: next?.audioLtc };
+    void syncSpectacle();
+  };
+  /** New/opened/restored document: camera shots + Wave F spectacle fields, then a fresh camera director. */
+  const installDocLayers = (doc?: { cameraShots?: readonly ShowCameraShot[] } & SpectacleShowFields) => {
+    installCameraShots(doc?.cameraShots ?? []);
+    installFx(doc);
+    cameraDirectorRef.current?.resetForNewDocument();
+  };
+  const installCameraShots = (next: readonly ShowCameraShot[]) => {
+    const copy = structuredClone([...next]);
+    cameraShotsRef.current = copy;
+    setCameraShots(copy);
+  };
+  const getDirectorBindings = (): DirectorCameraBindings | null => directorBindingsRef.current;
+  const syncDirectorImmediately = () => {
+    const director = cameraDirectorRef.current;
+    const bindings = getDirectorBindings();
+    if (!director || !director.isEnabled() || !bindings) return;
+    const tl = timelineRef.current.read();
+    if (timelineRef.current.isPlaying() || (tl && (tl.events.length > 0 || tl.durationMs > 0) && playbackTarget === 'take')) {
+      director.scrubToTimeline(
+        bindings,
+        { cameraShots: cameraShotsRef.current, timeline: tl, cues: cuesRef.current },
+        timelineRef.current.playhead(),
+      );
+      return;
+    }
+    const activeCue = activeCueIdRef.current
+      ? cuesRef.current.find(c => c.id === activeCueIdRef.current)
+      : undefined;
+    if (activeCue?.shot) {
+      director.triggerCueShot(bindings, activeCue.shot, cameraShotsRef.current, performance.now());
+    }
+  };
+  const handleToggleDirectorView = (enabled: boolean) => {
+    const director = cameraDirectorRef.current;
+    if (!director) return;
+    const bindings = getDirectorBindings();
+    director.setEnabled(enabled, bindings);
+    if (enabled) {
+      demoCameraManual.current = true;
+      syncDirectorImmediately();
+      showToast('Director View ON — drag viewport anytime to take manual control.');
+    } else {
+      showToast('Director View OFF');
+    }
+  };
+  handleToggleDirectorViewRef.current = handleToggleDirectorView;
+  const handleResumeDirectorView = () => {
+    const director = cameraDirectorRef.current;
+    if (!director) return;
+    const bindings = getDirectorBindings();
+    director.resume(bindings);
+    demoCameraManual.current = true;
+    syncDirectorImmediately();
+    showToast('Director View resumed');
+  };
+  const handleCaptureShowCameraShot = (name: string) => {
+    if (!capabilitiesRef.current.edit) return;
+    const bindings = getDirectorBindings();
+    if (!bindings) {
+      showToast('Camera view is not ready yet.');
+      return;
+    }
+    if (bindings.getViewMode() !== 'perspective') {
+      showToast('Switch to Perspective view to save a show camera shot.');
+      return;
+    }
+    const p = bindings.perspectiveCamera.position;
+    const t = bindings.perspectiveControls.target;
+    const res = addShowCameraShot(cameraShotsRef.current, {
+      name,
+      position: [p.x, p.y, p.z],
+      target: [t.x, t.y, t.z],
+      fov: bindings.perspectiveCamera.fov,
+      zoom: bindings.perspectiveCamera.zoom,
+    });
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    applyDocumentEdit('Added show camera shot', () => {
+      installCameraShots(res.shots);
+    });
+    showToast(`Saved show camera shot "${res.added.name}" (v23)`);
+  };
+  function createCaptureInterlock() {
+    return {
+      acquireCaptureInterlock: async () => {
+        captureInterlockRef.current = true;
+        setCaptureInterlockActive(true);
+        setFullRateStrobeOptIn(false);
+        effectiveFullRateStrobeRef.current = false;
+        engineRef.current?.setCaptureOutputInterlock(true);
+        engineRef.current?.setFullRateStrobePreview(false);
+        // H2: Explicitly disarm all outbound network & timecode transmit toggles so they never auto-rearm afterward.
+        showControlRef.current.setMidiMtcTxEnabled(false);
+        await Promise.all([
+          liveDmxRef.current.disable(),
+          showControlRef.current.setArtnetTcTxEnabled(false),
+          showControlRef.current.setOscTxEnabled(false),
+        ]);
+        liveDmxRef.current.disarm();
+      },
+      releaseCaptureInterlock: () => {
+        captureInterlockRef.current = false;
+        setCaptureInterlockActive(false);
+        engineRef.current?.setCaptureOutputInterlock(false);
+      },
+    };
+  }
+
+  function createOfflineExportHost(overrides?: Partial<OfflineExportHost>): OfflineExportHost {
+    let baseLookSnapshot: ShowState | null = null;
+    const baseFrame = (look: ShowState, volume = 0.72) => ({
+      cueId: '', camera: 'foh' as const, volume, bump: EMPTY_BUMP, look, music: NO_MUSIC,
+      screen: { target: 'main-led' as const, kind: 'none' as const, name: '', playing: false, offsetSeconds: 0 },
+    });
+    return {
+      getOfflineSessionHost: () => engineRef.current?.getOfflineSessionHost() ?? null,
+      getStillHost: () => engineRef.current?.getCaptureBindings().stillHost ?? null,
+      getCameraBindings: () => {
+        const b = engineRef.current?.getCaptureBindings();
+        if (!b) return null;
+        return {
+          ...b,
+          setViewMode: (mode) => {
+            setViewMode(mode);
+            b.setViewMode(mode);
+          },
+        };
+      },
+      getCameraTrack: () => ({
+        cameraShots: cameraShotsRef.current,
+        cues: cuesRef.current,
+        timeline: timelineRef.current.read(),
+      }),
+      getLiveInputBlockingReason: () => {
+        if (webXrPhaseRef.current !== 'disabled') {
+          return 'Exit VR before starting offline video export.';
+        }
+        if (showControlRef.current.runtime.ltc?.busy) {
+          return 'Stop live Audio LTC before export.';
+        }
+        const info = audioEngineRef.current?.getOfflineAudioInfo();
+        if (info?.source === 'mic') {
+          return 'Offline video export cannot run while live microphone or system audio input is active. Switch to a loaded audio file or built-in synth first.';
+        }
+        if (
+          showStateRef.current.led.enabled
+          && showStateRef.current.led.visualMode === 'custom'
+          && showStateRef.current.led.customMediaUrl === LIVE_WALL_URL
+        ) {
+          return 'Offline video export cannot run while a live camera feed is assigned to the LED wall. Switch to a video file or visual mode first.';
+        }
+        return null;
+      },
+      getAudioSourceSpec: (atMs = 0) => {
+        const info = audioEngineRef.current?.getOfflineAudioInfo();
+        const st = showStateRef.current;
+        const take = timelineRef.current.read();
+        let hasM = false, hasV = false, hasB = false;
+        for (const e of take?.events ?? []) {
+          if (e.atMs > atMs) break;
+          if (e.music) hasM = true;
+          if (e.volume !== undefined) hasV = true;
+          if (e.look?.bpm !== undefined) hasB = true;
+        }
+        const src = info?.source;
+        const initMusic = src === 'file' && info?.file
+          ? { kind: 'file' as const, name: info.file.name, playing: true }
+          : src === 'synth'
+            ? { kind: 'demo' as const, name: info!.trackName, playing: true }
+            : st.autoDirector
+              ? { kind: 'demo' as const, name: 'Arena Anthem', playing: true }
+              : expectedMusic.current;
+        const initLook = src === 'synth' && info?.bpm ? { ...st, bpm: info.bpm } : st;
+        const res = (hasM || hasV || hasB) && take
+          ? resolveTakeFrame(take, atMs, { ...baseFrame(initLook, info?.volume ?? 0.72), music: initMusic }, true)
+          : null;
+        const vol = res ? res.volume : (info?.volume ?? 0.72);
+        const bpm = res?.look?.bpm || initLook.bpm || 120;
+        const cue = (hasM || hasB) && res ? res.music : initMusic;
+        if (!cue || cue.playing === false || cue.kind === 'none' || cue.kind === 'live') return { kind: 'none' };
+        const off = cue.offsetSeconds || 0;
+        const applied = (hasM || hasB) && atMs > 0;
+        if (cue.kind === 'demo') {
+          const b = (hasM || hasB) ? bpm : src === 'synth' ? info!.bpm : st.autoDirector ? (st.bpm || 128) : bpm;
+          const step = cue.demoStep ?? off * b / 15;
+          return { kind: 'demo', bpm: b, volume: vol, trackName: cue.name || 'Demo Score', ...(step ? { startStep: step } : {}), ...(applied ? { rangeOffsetApplied: true } : {}) };
+        }
+        const same = src === 'file' && info?.file && (info.file.name === cue.name || info.trackName === cue.name);
+        const f = same ? info.file : cue.name && assets.current.get('file:' + cue.name)?.file;
+        return f ? {
+          kind: 'file', source: f, trackName: cue.name || f.name, bpm: same ? info.bpm : bpm, volume: vol,
+          ...(same ? { beatGrid: info.beatGrid, trackMap: info.demoTrackMap, expectedDurationSec: info.durationSec } : {}),
+          ...(off ? { audioOffsetMs: Math.round(off * 1000) } : {}),
+          ...(applied ? { rangeOffsetApplied: true } : {}),
+        } : { kind: 'none' };
+      },
+      applyShowStateAtMs: (nowMs) => {
+        const eng = engineRef.current;
+        const take = timelineRef.current.read();
+        if (!eng || !take || take.events.length === 0) return;
+        if (!baseLookSnapshot) baseLookSnapshot = structuredClone(showStateRef.current);
+        const resolved = resolveTakeFrame(take, nowMs, baseFrame(baseLookSnapshot), true);
+        if (resolved.look) eng.setShowState(applyTimelineLookPatch(baseLookSnapshot, resolved.look));
+        eng.setBumpState(resolved.bump);
+      },
+      restoreShowStateAfterExport: () => {
+        baseLookSnapshot = null;
+        const eng = engineRef.current;
+        if (!eng) return;
+        eng.setShowState(showStateRef.current);
+        eng.setBumpState(EMPTY_BUMP);
+      },
+      getLedVideoElement: () => engineRef.current?.getOfflineSessionHost().customVideoEl ?? null,
+      markLedVideoTextureDirty: () => {
+        const eng = engineRef.current as unknown as { customTex?: { needsUpdate: boolean } | null } | null;
+        if (eng?.customTex) eng.customTex.needsUpdate = true;
+      },
+      // Wave F (FL11/FL15): runtime ready with the latest doc, LTC audio prep, governor prewarm, show-time map.
+      prepareSpectacleReady: syncSpectacle,
+      getOfflineLtc: () => ({ config: fxRef.current.audioLtc, ...showControlRef.current.settings }),
+      ...overrides,
+    };
+  }
+
+  const handlePromoteLocalShotToShow = (shot: {
+    readonly name: string;
+    readonly position: readonly [number, number, number];
+    readonly target: readonly [number, number, number];
+    readonly fov: number;
+    readonly zoom?: number;
+    readonly projection: 'perspective' | 'orthographic';
+  }): { readonly ok: boolean; readonly error?: string; readonly name?: string } => {
+    if (!capabilitiesRef.current.edit) {
+      return { ok: false, error: 'Show editing is disabled in read-only mode.' };
+    }
+    const res = promoteLocalShotToShowShot(cameraShotsRef.current, shot);
+    if (!res.ok) return { ok: false, error: res.error };
+    applyDocumentEdit('Added show camera shot', () => {
+      installCameraShots(res.shots);
+    });
+    return { ok: true, name: res.added.name };
+  };
+  const handleJumpShowCameraShot = (shot: ShowCameraShot) => {
+    const bindings = getDirectorBindings();
+    if (!bindings) return;
+    demoCameraManual.current = true;
+    previewRig();
+    const ok = cameraDirectorRef.current?.jumpToShot(bindings, shot) ?? false;
+    showToast(ok ? `Jumped to "${shot.name}"` : 'Camera jump is unavailable while VR is active.');
+  };
+  const handleDeleteShowCameraShot = (shotId: string) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Stop take recording or playback before deleting a show camera shot.');
+      return;
+    }
+    const existing = cameraShotsRef.current.find(s => s.id === shotId);
+    if (!existing) return;
+    const currentTimeline = timelineRef.current.read();
+    const pruned = removeShowCameraShot(cameraShotsRef.current, cuesRef.current, currentTimeline, shotId);
+    applyDocumentEdit('Removed show camera shot', () => {
+      installCameraShots(pruned.shots);
+      installCues(pruned.cues);
+      if (pruned.timeline !== currentTimeline) timelineRef.current.replace(pruned.timeline, 'keep');
+    });
+    showToast(`Removed show camera shot "${existing.name}"`);
+  };
+  const handleBindCueCameraShot = (cueId: string, binding: CameraShotBinding | null) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (binding && !cameraShotsRef.current.some(s => s.id === binding.id)) {
+      showToast('Selected camera shot no longer exists.');
+      return;
+    }
+    const nextCues = bindCueCameraShot(cuesRef.current, cueId, binding);
+    applyDocumentEdit('Updated cue camera shot', () => {
+      installCues(nextCues);
+    });
+    const cue = nextCues.find(c => c.id === cueId);
+    if (binding) {
+      const shotName = cameraShotsRef.current.find(s => s.id === binding.id)?.name ?? binding.id;
+      showToast(`Bound "${shotName}" to ${cue?.name ?? 'cue'}`);
+    } else {
+      showToast(`Unbound camera shot from ${cue?.name ?? 'cue'}`);
+    }
+  };
+  const handleSetTimelineCameraShot = (atMs: number, binding: CameraShotBinding | null) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Pause or stop take playback before editing camera markers.');
+      return;
+    }
+    const currentTimeline = timelineRef.current.read();
+    if (!currentTimeline || currentTimeline.events.length === 0) {
+      showToast('Record or open a take before placing timeline camera markers.');
+      return;
+    }
+    if (binding && !cameraShotsRef.current.some(s => s.id === binding.id)) {
+      showToast('Selected camera shot no longer exists.');
+      return;
+    }
+    const clampedAtMs = Math.max(0, Math.min(currentTimeline.durationMs, Math.round(atMs)));
+    const nextTimeline = setTimelineCameraShotAt(currentTimeline, clampedAtMs, binding);
+    applyDocumentEdit('Updated camera track marker', () => {
+      timelineRef.current.replace(nextTimeline, 'keep');
+      if (clampedAtMs > 0) timelineRef.current.seek(clampedAtMs);
+    }, { takeOnly: true });
+    if (binding && cameraDirectorRef.current?.isEnabled()) {
+      cameraDirectorRef.current.scrubToTimeline(
+        getDirectorBindings(),
+        { cameraShots: cameraShotsRef.current, timeline: nextTimeline, cues: cuesRef.current },
+        clampedAtMs,
+      );
+    }
+    showToast(binding ? `Placed camera marker at ${(clampedAtMs / 1000).toFixed(1)}s` : 'Removed camera marker');
+  };
+  const readAuthoredDocument = (media?: WallMediaSlot, replaceLook = false, resetShowcaseLook = false): AuthoredDocument => ({
+    rig: rigRef.current,
+    stage: stageWithExportedIds(nativeStage.current),
+    crowd: crowdRef.current,
+    interchange: interchangeRef.current,
+    bundleAssets: activeBundleSelection.current,
+    wallMedia: media && {
+      ...media,
+      fileId: historyMedia.track(assets.current.get(media.kind + ':' + media.name)?.file),
+    },
+    mvrReport: lastMvrReportRef.current,
+    cues: cuesRef.current,
+    cameraShots: cameraShotsRef.current,
+    fx: fxRef.current,
+    takeSnapshot: timelineRef.current.readTakeSnapshot(),
+    ...(resetShowcaseLook ? { showcaseLookDefaults: {
+      tilt: showStateRef.current.laser.tilt,
+      tourText: showStateRef.current.led.tourText,
+    } } : {}),
+    ...(replaceLook ? {
+      look: { ...showStateRef.current, led: { ...stripLegacyLiveWall(showStateRef.current).led, customMediaUrl: null } },
+      screen: screenRef.current,
+      expectedMusic: expectedMusic.current,
+      activeCueId: activeCueIdRef.current,
+    } : {
+      projectors: showStateRef.current.laser.projectors,
+      audioMap: showStateRef.current.audioMap,
+      concertOptics: showStateRef.current.concertOptics,
+    }),
+  });
+  const updateHistoryControls = () => {
+    const retainedMedia = new Set<number | undefined>();
+    documentHistory.forEachState(state => {
+      retainedMedia.add(state.wallMedia?.fileId);
+    });
+    historyMedia.retain(retainedMedia);
+    refreshHistoryControls(count => count + 1);
+  };
+  const applyDocumentEdit = (
+    reason: string, apply: () => void,
+    { mode = 'edit', wallMedia, replaceLook, resetShowcaseLook, gesture, takeOnly }: {
+      mode?: 'edit' | 'switch' | 'restore'; wallMedia?: WallMediaSlot; replaceLook?: boolean; gesture?: symbol;
+      resetShowcaseLook?: boolean; takeOnly?: boolean;
+    } = {},
+  ): boolean => {
+    if (!capabilitiesRef.current.edit) return false;
+    const previousBundle = mode === 'edit' ? activeBundleAssets.current?.retain() : undefined;
+    let recorded = false;
+    try {
+      const before = mode === 'edit' ? readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook) : undefined;
+      stopLiveOutputBeforeStructuralChange(`${reason} — re-run pre-flight.`, takeOnly);
+      setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
+      apply();
+      markMvrEdit();
+      if (mode === 'switch') {
+        resetMvrDocument();
+        documentHistory.clear();
+        capturedAiProbe.current?.reference.release();
+        capturedAiProbe.current = undefined;
+        resetSessionForSwitchRef.current();
+      } else {
+        markSessionDirtyRef.current();
+      }
+      markHistoryMutated(mode === 'edit');
+      if (before) {
+        recorded = documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), state => {
+          const entries = new Map<string, number>();
+          const available = new Set(state.bundleAssets?.availableDigests);
+          for (const asset of state.bundleAssets?.entries ?? []) {
+            if (available.has(asset.sha256)) entries.set(asset.sha256, asset.bytes);
+          }
+          const fileId = state.wallMedia?.fileId;
+          if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
+          return entries;
+        }, gesture);
+      }
+      if (mode !== 'restore') updateHistoryControls();
+      return recorded;
+    } finally {
+      previousBundle?.release();
+    }
+  };
+  const restoreWallMedia = ({ kind, name, fileId }: NonNullable<AuthoredDocument['wallMedia']>, fromId?: number) => {
+    const key = kind + ':' + name;
+    const current = assets.current.get(key);
+    // An unrelated upload may have replaced this name since the history entry.
+    if (current?.file !== historyMedia.get(fromId)) return;
+    const file = historyMedia.get(fileId);
+    if (file) {
+      registerAsset(kind, file);
+      return;
+    }
+    const referenced = referencedFiles({ music: expectedMusic.current, screen: screenRef.current },
+      cuesRef.current, timelineRef.current.read(), nativeStage.current);
+    if (referenced.has(key) || !current) return;
+    assets.current.delete(key);
+    if (current.url) releaseUrl(current.url);
+    setLinkedVersion(v => v + 1);
+  };
+  const remapRigInhibits = useCallback((keys?: ReadonlyMap<string, string>) => {
+    if (!keys) return;
+    setPreflightAcks(prev => ({
+      ...prev,
+      inhibitedLasers: Object.fromEntries(Object.entries(prev.inhibitedLasers).flatMap(([key, revision]) => {
+        const retained = keys.get(key);
+        return retained ? [[retained, revision]] : [];
+      })),
+    }));
+  }, []);
+  const stepDocumentHistory = (direction: 'undo' | 'redo') => {
+    if (!capabilitiesRef.current.edit || designerOpenRef.current || timelineRef.current.isRecording() ||
+        document.querySelector('dialog[open],[aria-modal=true]')) return false;
+    const stepped = documentHistory.step(direction, (change, from) => applyDocumentEdit(
+      direction === 'undo' ? 'Document edit undone' : 'Document edit redone', () => {
+        const designChanged = 'rig' in change || 'stage' in change || 'crowd' in change;
+        if (change.rig) {
+          remapRigInhibits(laserReferenceTransition(rigRef.current, change.rig));
+          rigRef.current = change.rig;
+          setRig(change.rig);
+          apcResetRig.current(false, false);
+        }
+        if ('stage' in change) setStageDirect(change.stage);
+        if ('crowd' in change) setCrowdDirect(change.crowd);
+        if ('interchange' in change) interchangeRef.current = change.interchange;
+        if ('bundleAssets' in change) {
+          const selection = change.bundleAssets;
+          const reference = selection && bundleAssetStore.retainEntries(selection.entries, selection.availableDigests, selection.corruptDigests);
+          try { installBundleAssets(reference); }
+          finally { reference?.release(); }
+        }
+        if ('mvrReport' in change) installMvrReport(change.mvrReport ?? null);
+        if (change.cues) {
+          installCues(change.cues);
+          if (!change.cues.some(cue => cue.id === activeCueIdRef.current)) {
+            activeCueIdRef.current = null;
+            setActiveCueId(null);
+            setCueModified(false);
+          }
+          setFollow(null);
+        }
+        if (change.cameraShots) {
+          installCameraShots(change.cameraShots);
+        }
+        if ('fx' in change) installFx(change.fx);
+        if ('takeSnapshot' in change) {
+          const nextSnap = change.takeSnapshot ?? {};
+          timelineRef.current.replaceTakeSnapshot(nextSnap);
+          takeMetaExplicitRef.current = nextSnap.timeline?.frameRate !== undefined || nextSnap.timeline?.timecodeOffsetMs !== undefined;
+          showControlRef.current.syncFromShowTimeline(nextSnap.timeline);
+          if (nextSnap.timeline && (nextSnap.timeline.events.length > 0 || nextSnap.timeline.durationMs > 0)) {
+            setPlaybackTarget('take');
+          }
+        }
+        if (change.wallMedia) restoreWallMedia(change.wallMedia, from.wallMedia?.fileId);
+        if (change.expectedMusic) {
+          audioEngineRef.current?.stopAll();
+          expectedMusic.current = change.expectedMusic;
+        }
+        if (change.screen) setScreen(change.screen);
+        if (change.look || change.screen) {
+          stopLiveWallRef.current();
+          const look = wallLook(change.look ?? showStateRef.current, screenRef.current);
+          editDeskLook(() => look);
+          replayLook.current = look;
+          autoDirRef.current = look.autoDirector;
+          engineRef.current?.releaseDirector(false);
+          audioEngineRef.current?.setBpm(look.bpm);
+        }
+        if ('activeCueId' in change) {
+          activeCueIdRef.current = change.activeCueId ?? null;
+          setActiveCueId(activeCueIdRef.current);
+        }
+        if (change.look || change.screen || 'activeCueId' in change) {
+          setCueModified(differsFromCue(showStateRef.current,
+            cuesRef.current.find(cue => cue.id === activeCueIdRef.current), screenRef.current));
+        }
+        if ('projectors' in change || 'audioMap' in change) {
+          const restoreReferences = <T extends Partial<ShowState>>(look: T) => restoreLaserReferences(look, from, change);
+          showStateRef.current = restoreReferences(showStateRef.current);
+          setShowStateRaw(restoreReferences);
+          replayLook.current = restoreReferences(replayLook.current);
+        }
+        if ('concertOptics' in change) {
+          const restoredOptics = change.concertOptics && !isDefaultConcertOptics(change.concertOptics)
+            ? cloneConcertOptics(change.concertOptics)
+            : undefined;
+          const applyOptics = <T extends Partial<ShowState>>(look: T): T => {
+            const copy = { ...look };
+            if (restoredOptics) copy.concertOptics = cloneConcertOptics(restoredOptics);
+            else delete copy.concertOptics;
+            return copy;
+          };
+          showStateRef.current = applyOptics(showStateRef.current);
+          setShowStateRaw(applyOptics);
+          replayLook.current = applyOptics(replayLook.current);
+          setDetroitRuntimeOverlay(null);
+          engineRef.current?.releaseDetroitOpticsOverride(false);
+          engineRef.current?.setShowState(showStateRef.current);
+          setCueModified(differsFromCue(showStateRef.current,
+            cuesRef.current.find(cue => cue.id === activeCueIdRef.current), screenRef.current));
+          if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
+        }
+        if (change.showcaseLookDefaults) applyShowcaseLookDefaults(change.showcaseLookDefaults);
+        if (!hasMainWall(rigRef.current, nativeStage.current)) stopLiveWallRef.current();
+        if ('takeSnapshot' in change) {
+          const lastWallMs = nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0;
+          wallClock.set(0, false, Math.max(change.takeSnapshot?.timeline?.durationMs ?? 0, lastWallMs));
+          scheduleTakeRecoveryRef.current(1000);
+        } else if ('stage' in change) wallClock.refresh();
+        if (designChanged) {
+          if (localDesignMode.current === 'attached') queueDesign(rigRef.current);
+          previewRig();
+        }
+      }, { mode: 'restore' },
+    ));
+    if (stepped) {
+      aiBridgeRef.current?.notifyDocumentChanged();
+      updateHistoryControls();
+    }
+    return stepped;
+  };
+  historyActionRef.current = stepDocumentHistory;
+  commitAuthoredConcertOpticsRef.current = (nextOptics, releaseDetroitOverride) => {
+    if (!capabilitiesRef.current.edit) return;
+    const before = readAuthoredDocument();
+    takeDesk();
+    if (releaseDetroitOverride) engineRef.current?.releaseDetroitOpticsOverride(false);
+    const applyNext = (s: ShowState): ShowState => {
+      const copy = { ...s };
+      if (nextOptics && !isDefaultConcertOptics(nextOptics)) {
+        copy.concertOptics = cloneConcertOptics(nextOptics);
+      } else {
+        delete copy.concertOptics;
+      }
+      return copy;
+    };
+    editDeskLook(applyNext);
+    replayLook.current = applyNext(replayLook.current);
+    engineRef.current?.setShowState(showStateRef.current);
+    const after = readAuthoredDocument();
+    documentHistory.record(before, after, (state) => {
+      const entries = new Map<string, number>();
+      const available = new Set(state.bundleAssets?.availableDigests);
+      for (const asset of state.bundleAssets?.entries ?? []) {
+        if (available.has(asset.sha256)) entries.set(asset.sha256, asset.bytes);
+      }
+      const fileId = state.wallMedia?.fileId;
+      if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
+      return entries;
+    });
+    markHistoryMutated(true);
+    updateHistoryControls();
+    aiBridgeRef.current?.notifyDocumentChanged();
+    if (localDesignMode.current !== 'document') queueDesign(rigRef.current);
+  };
+  const installMvrReport = (report: MvrReportRecord | null) => {
+    lastMvrReportRef.current = report;
+    setLastMvrReport(report);
+  };
+
   const applyRig = useCallback((
-    next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' = 'edit',
+    next: RigConfig, saveNow = false, mode: 'edit' | 'document' | 'preset' | 'replace' | 'transient' | 'concert' = 'edit', retainUnits = mode === 'edit',
   ) => {
     if (!capabilitiesRef.current.edit) return;
     apcResetRig.current(mode !== 'edit', mode === 'document' || mode === 'transient' ||
-      (mode === 'preset' && isSignalTower(next)));
-    const replacing = mode === 'document' || mode === 'preset' || mode === 'replace';
+      ((mode === 'preset' || mode === 'concert') && isSignalTower(next)));
+    const replacing = mode === 'document' || mode === 'preset' || mode === 'replace' || mode === 'concert';
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
-    if (replacing) advanceArtNetDocument();
-    cancelDemoTrackLoad();
-    stopLiveOutputBeforeStructuralChange('Rig or patch changed while live output was active — re-run pre-flight.');
-    if (mode === 'document' || mode === 'preset') {
+    if (replacing) advanceInputDocument();
+    const nextShotDocId = deriveShowShotDocumentId(next);
+    if (mode === 'preset' || mode === 'replace') {
+      shotDocumentIdRef.current = nextShotDocId;
+      setShotDocumentId(nextShotDocId);
+    } else if (mode === 'edit' && nextShotDocId !== shotDocumentIdRef.current) {
+      const prevShotDocId = shotDocumentIdRef.current;
+      shotDocumentIdRef.current = nextShotDocId;
+      setShotDocumentId(nextShotDocId);
+      void import('./data/savedShots')
+        .then((m) => m.migrateSavedShotsDocumentKey(prevShotDocId, nextShotDocId))
+        .catch(() => {});
+    }
+    if (mode !== 'concert') cancelDemoTrackLoad();
+    if (mode !== 'document' && mode !== 'transient') {
+      const keys = retainUnits ? laserReferenceTransition(rigRef.current, next) : new Map<string, string>();
+      remapRigInhibits(keys);
+      if (keys) {
+        const remap = <T extends Partial<ShowState>>(look: T) => remapLaserReferences(look, keys);
+        showStateRef.current = remap(showStateRef.current);
+        setShowStateRaw(remap);
+        replayLook.current = remap(replayLook.current);
+        const remapCues = (list: ShowCue[]) => list.map(cue => {
+          const state = remap(cue.state);
+          return state === cue.state ? cue : { ...cue, state };
+        });
+        installCues(remapCues(cuesRef.current));
+        timelineRef.current.remapLooks(remap);
+      }
+    }
+    if (retainUnits) {
+      const retained = pruneRemovedFixtureInterchange(interchangeRef.current, next);
+      interchangeRef.current = retireSupersededFixtureFocus(retained, rigRef.current, next);
+    }
+    if (mode === 'document' || mode === 'preset' || mode === 'concert') {
       flushDesign();
-      localDesignMode.current = mode;
+      localDesignMode.current = mode === 'concert' ? 'preset' : mode;
     } else {
       if (next.schemaVersion !== 1 && !isPristinePreset(next)) next = { ...next, schemaVersion: 1 };
-      if (mode !== 'transient') queueDesign(next, saveNow, mode === 'replace');
+      if (mode !== 'transient') {
+        const stage = pruneOrganization(next, nativeStage.current);
+        if (stage !== nativeStage.current) setStageDirect(stage);
+        queueDesign(next, saveNow, mode === 'replace');
+      }
     }
     rigRef.current = next;
     setRig(next);
-  }, [flushDesign, queueDesign, cancelDemoTrackLoad, stopLiveOutputBeforeStructuralChange, advanceArtNetDocument]);
+  }, [flushDesign, queueDesign, cancelDemoTrackLoad, advanceInputDocument, remapRigInhibits]);
+
+  applyConcertStageRef.current = (bundle) => {
+    stopLiveOutputBeforeStructuralChange('Switched venue for Detroit Concert — re-run pre-flight.');
+    setPreflightAcks(prev => ({ ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {} }));
+    installInterchange(undefined, undefined);
+    setCrowdDirect(undefined);
+    applyRig(bundle.rig, false, 'concert', false);
+    installStage(bundle.stage, bundle.rig);
+    engineRef.current?.rebuildRig(bundle.rig, bundle.stage, undefined);
+    engineRef.current?.previewRig();
+  };
+
+  const gizmoBlocked = liveDmx.armed || liveDmx.isLive || liveDmx.busy || liveDmx.hasOutputActivity()
+    || webXrOutputBlocked || Boolean(designerRig) || timeline.mode !== 'idle';
+  const gizmoCommitStateRef = useRef({
+    gizmoBlocked,
+    gizmoDocRevision,
+    linkedWorkspaceActive,
+    selectedGizmoCaps,
+    linkedSelection,
+    selectionFilter,
+    applyDocumentEdit,
+    applyRig,
+    installStage,
+    previewRig,
+    checkLayerEdit,
+  });
+  gizmoCommitStateRef.current = {
+    gizmoBlocked,
+    gizmoDocRevision,
+    linkedWorkspaceActive,
+    selectedGizmoCaps,
+    linkedSelection,
+    selectionFilter,
+    applyDocumentEdit,
+    applyRig,
+    installStage,
+    previewRig,
+    checkLayerEdit,
+  };
+
+  const handleToggleGizmoMode = (requestedMode: GizmoMode) => {
+    const state = gizmoCommitStateRef.current;
+    if (!state.linkedWorkspaceActive || !capabilitiesRef.current.edit || state.gizmoBlocked) return;
+    if (!state.linkedSelection || !matchesSelectionFilter(state.selectionFilter, state.linkedSelection.organizationKey)) return;
+    const caps = state.selectedGizmoCaps;
+    if (!caps.supported) return;
+    if (requestedMode === 'translate' && !caps.translate) return;
+    if (requestedMode === 'rotate' && !caps.rotate) return;
+    setMoveFixture3D(false);
+    setGizmoMode((prev) => (prev === requestedMode ? null : requestedMode));
+  };
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setGizmoListener({
+      onDetached: () => setGizmoMode((prev) => (prev === null ? prev : null)),
+      onCommit: (payload: GizmoCommitPayload) => {
+        const state = gizmoCommitStateRef.current;
+        if (!capabilitiesRef.current.edit || state.gizmoBlocked || designerOpenRef.current) {
+          engine.cancelTransformGizmo(true);
+          setGizmoMode((prev) => (prev === null ? prev : null));
+          return false;
+        }
+        if (spectacleGizmoRef.current?.(payload)) return true;
+        if (payload.docRevision !== state.gizmoDocRevision) {
+          engine.cancelTransformGizmo(true);
+          setGizmoMode((prev) => (prev === null ? prev : null));
+          return false;
+        }
+        try {
+          const selKey = payload.start.fixture ? fixtureSelectionKey(payload.start.fixture) : undefined;
+          const legacyUuid = selKey ? interchangeRef.current?.mvr?.uuids?.[selKey] : undefined;
+          const result = commitGizmoPose(
+            rigRef.current,
+            nativeStage.current,
+            payload.start,
+            payload.next,
+            payload.mode,
+            legacyUuid,
+          );
+          if (result.kind === 'fixture') {
+            if (!state.checkLayerEdit(result.rig, nativeStage.current)) {
+              engine.cancelTransformGizmo(true);
+              setGizmoMode((prev) => (prev === null ? prev : null));
+              return false;
+            }
+            const movedUnit = findFixtureBySelectionKey(placeFixtures(result.rig), result.selectionKey);
+            state.applyDocumentEdit(payload.mode === 'rotate' ? 'Fixture rotated' : 'Fixture moved', () => {
+              state.applyRig(result.rig, true, localDesignMode.current === 'preset' ? 'replace' : 'edit', true);
+              state.previewRig();
+            });
+            if (movedUnit) setLinkedTarget(linkedFixtureTarget(movedUnit));
+            return true;
+          } else if (result.kind === 'truss' || result.kind === 'scenery') {
+            if (!state.checkLayerEdit(result.rig, nativeStage.current)) {
+              engine.cancelTransformGizmo(true);
+              setGizmoMode((prev) => (prev === null ? prev : null));
+              return false;
+            }
+            const label = result.kind === 'truss'
+              ? (payload.mode === 'rotate' ? 'Truss rotated' : 'Truss moved')
+              : (payload.mode === 'rotate' ? 'Scenic prop rotated' : 'Scenic prop moved');
+            state.applyDocumentEdit(label, () => {
+              state.applyRig(result.rig, true, localDesignMode.current === 'preset' ? 'replace' : 'edit', true);
+              state.previewRig();
+            });
+            setLinkedTarget(
+              result.kind === 'truss'
+                ? { kind: 'truss', id: result.podId, organizationKind: 'truss' }
+                : { kind: 'prop', id: result.propId, organizationKind: 'scenery' },
+            );
+            return true;
+          } else {
+            if (!state.checkLayerEdit(rigRef.current, result.stage)) {
+              engine.cancelTransformGizmo(true);
+              setGizmoMode((prev) => (prev === null ? prev : null));
+              return false;
+            }
+            const label = result.kind === 'model'
+              ? (payload.mode === 'rotate' ? '3D model rotated' : '3D model moved')
+              : result.kind === 'span'
+                ? 'Truss span moved'
+                : 'Stage prop moved';
+            state.applyDocumentEdit(label, () => {
+              state.installStage(result.stage, rigRef.current);
+              state.previewRig();
+            });
+            if (result.kind === 'model') {
+              setLinkedTarget({ kind: 'model', id: result.modelId });
+            } else if (result.kind === 'span') {
+              setLinkedTarget({ kind: 'truss', id: result.spanId, organizationKind: 'span' });
+            } else {
+              setLinkedTarget({ kind: 'prop', id: result.propId, organizationKind: 'prop' });
+            }
+            return true;
+          }
+        } catch (error) {
+          engine.cancelTransformGizmo(true);
+          setGizmoMode((prev) => (prev === null ? prev : null));
+          showToast(error instanceof Error ? error.message : 'Could not apply 3D transform.');
+          return false;
+        }
+      },
+    });
+    return () => {
+      engine.setGizmoListener(undefined);
+    };
+  }, [showToast]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    const canAttach = Boolean(
+      gizmoMode
+      && linkedWorkspaceActive
+      && capabilities.edit
+      && !gizmoBlocked
+      && linkedSelection
+      && selectedGizmoStartPose
+      && !linkedSelection.locked
+      && matchesSelectionFilter(selectionFilter, linkedSelection.organizationKey)
+      && selectedGizmoCaps.supported
+      && (gizmoMode === 'translate' ? selectedGizmoCaps.translate : selectedGizmoCaps.rotate),
+    );
+    if (!canAttach) {
+      if (gizmoMode !== null) setGizmoMode(null);
+      engine?.setTransformGizmo(null, null, null, gizmoDocRevision);
+      return;
+    }
+    const ok = engine?.setTransformGizmo(gizmoMode, selectedGizmoStartPose, selectedGizmoCaps, gizmoDocRevision);
+    if (ok === false) setGizmoMode(null);
+  }, [
+    gizmoMode,
+    linkedWorkspaceActive,
+    capabilities.edit,
+    gizmoBlocked,
+    linkedSelection,
+    selectedGizmoStartPose,
+    selectedGizmoCaps,
+    gizmoDocRevision,
+    viewMode,
+    selectionFilter,
+  ]);
+
+  useEffect(() => {
+    if (!gizmoMode) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        const revertedDrag = engineRef.current?.cancelTransformGizmo(false) ?? false;
+        if (!revertedDrag) setGizmoMode(null);
+      }
+    };
+    const onBlur = () => {
+      engineRef.current?.cancelTransformGizmo(false);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [gizmoMode]);
 
   // Always-fresh ref mirror for snapshot fields so async viewer entry never captures stale render-closure state (H1).
   const deskLiveStateRef = useRef({
@@ -3517,8 +6057,10 @@ export const App: React.FC = () => {
       stage: nativeStage.current ? structuredClone(nativeStage.current) : undefined,
       crowd: crowdRef.current ? structuredClone(crowdRef.current) : undefined,
       interchange: interchangeRef.current ? structuredClone(interchangeRef.current) : undefined,
-      mvrResources: mvrResourcesRef.current ? new Map(mvrResourcesRef.current) : undefined,
+      bundleAssets: activeBundleAssets.current?.retain(),
       cues: structuredClone(cuesRef.current),
+      cameraShots: structuredClone(cameraShotsRef.current),
+      ...fxRef.current,
       activeCueId: activeCueIdRef.current,
       cueModified: liveDesk.cueModified,
       showState: structuredClone(showStateRef.current),
@@ -3528,9 +6070,9 @@ export const App: React.FC = () => {
       volume: liveDesk.volume,
       timeline: deskTimeline ? structuredClone(deskTimeline) : undefined,
       expectedMusic: { ...expectedMusic.current },
-      // Keep the desk's live Map & Set intact; viewer receives fresh empty containers so prune/revoke never touches desk media.
-      assets: assets.current,
-      mediaUrls: mediaUrls.current,
+      mediaFiles: [...assets.current].map(([key, { file }]) => ({
+        kind: key.slice(0, key.indexOf(':')) as BundleAsset['kind'], file,
+      })),
       ildaClip: liveDesk.ildaClip,
       ildaMode: liveDesk.ildaMode,
       ildaFps: liveDesk.ildaFps,
@@ -3541,17 +6083,16 @@ export const App: React.FC = () => {
   };
 
   const restoreDeskSession = (snap: DeskSessionSnapshot) => {
-    assets.current = snap.assets;
-    mediaUrls.current = snap.mediaUrls;
+    for (const { kind, file } of snap.mediaFiles) registerAsset(kind, file);
     setLinkedVersion(v => v + 1);
     setStageDirect(snap.stage);
     setCrowdDirect(snap.crowd);
-    installInterchange(snap.interchange, snap.mvrResources);
+    installInterchange(snap.interchange, snap.bundleAssets);
     takeMetaExplicitRef.current = snap.takeMetaExplicit;
     const pausedMusic: MusicRef = { ...snap.expectedMusic, playing: false };
     const pausedScreen: ScreenRef = snap.screen.kind === 'video' ? { ...snap.screen, playing: false } : { ...snap.screen };
     expectedMusic.current = pausedMusic;
-    const deskLook = snap.showState.led.customMediaUrl === LIVE_WALL_URL ? wallLook(snap.showState, NO_SCREEN) : snap.showState;
+    const deskLook = wallLook(snap.showState, pausedScreen);
     timeline.replace(snap.timeline, {
       look: deskLook, cueId: snap.activeCueId, camera: snap.activeCamera,
       volume: snap.volume, bump: EMPTY_BUMP, screen: pausedScreen, music: pausedMusic,
@@ -3570,6 +6111,7 @@ export const App: React.FC = () => {
     clearAllBumps();
     setRig(snap.rig);
     setCues(snap.cues);
+    installDocLayers(snap);
     setActiveCueId(snap.activeCueId);
     setCueModified(snap.cueModified);
     setShowState(deskLook);
@@ -3580,7 +6122,7 @@ export const App: React.FC = () => {
     setIldaClip(snap.ildaClip);
     setIldaMode(snap.ildaMode);
     setIldaFps(snap.ildaFps);
-    setLastMvrReport(snap.lastMvrReport);
+    installMvrReport(snap.lastMvrReport);
     setCinemaMode(snap.cinemaMode);
     audioEngineRef.current?.setBpm(snap.showState.bpm);
     audioEngineRef.current?.setVolume(snap.volume);
@@ -3596,13 +6138,14 @@ export const App: React.FC = () => {
     previewRig();
   };
 
-  const revokeViewerMediaNow = () => {
+  const revokeSessionMedia = () => {
+    flushRetiredMediaUrls();
     for (const url of mediaUrls.current) URL.revokeObjectURL(url);
     mediaUrls.current.clear();
     assets.current.clear();
   };
 
-  const applyViewerDocument = (doc: ParsedViewerDocument) => {
+  const applyViewerDocument = (doc: ParsedViewerDocument, reference?: AssetBundleReference) => {
     cancelDemoLoads();
     timeline.stop();
     audioEngineRef.current?.stopAll();
@@ -3619,7 +6162,12 @@ export const App: React.FC = () => {
     engineRef.current?.setIldaClip(null);
     live.audio.set(EMPTY_AUDIO);
     setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
-    revokeViewerMediaNow();
+    revokeSessionMedia();
+    const engine = engineRef.current;
+    engine?.setLinkedWorkspaceActive(false);
+    engine?.setLinkedSelection(null);
+    engine?.setSectionClip('perspective', DEFAULT_SECTION_CLIP_STATE);
+    engine?.setViewMode('perspective');
 
     if (doc.kind === 'rig') {
       setStageDirect(undefined);
@@ -3632,6 +6180,7 @@ export const App: React.FC = () => {
       wallClock.set(0, false);
       setRig(doc.rig);
       setCues([]);
+      installDocLayers();
       setActiveCueId(null);
       setCueModified(false);
       setShowState(look);
@@ -3661,9 +6210,10 @@ export const App: React.FC = () => {
     timeline.replace(file.timeline, {
       look, cueId: file.activeCueId, camera, volume: vol, bump: EMPTY_BUMP, screen: wall, music,
     });
+    setPlaybackTarget(file.timeline && (file.timeline.events.length > 0 || file.timeline.durationMs > 0) ? 'take' : 'source');
     setStageDirect(file.stage);
     setCrowdDirect(file.crowd);
-    installInterchange(undefined, undefined);
+    installInterchange(file.interchange, reference);
     wallClock.set(0, false);
     expectedMusic.current = music;
     replayLook.current = look;
@@ -3672,6 +6222,7 @@ export const App: React.FC = () => {
     replayMusicClock.current = 0;
     setRig(nextRig);
     setCues(file.cues);
+    installDocLayers(file);
     setActiveCueId(file.activeCueId);
     setCueModified(false);
     setShowState(look);
@@ -3690,18 +6241,25 @@ export const App: React.FC = () => {
     engineRef.current?.setCameraPreset(camera);
     const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
     const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
-    showToast(`Viewing ${file.rig.name} · ${file.cues.length} cues${warning}`);
+    showToast(`Viewing ${file.rig.name} · ${file.cues.length} cues${warning}${doc.warnings?.length ? ' · ' + doc.warnings.join(' ') : ''}`);
   };
 
   const openVerifiedViewerPayload = async (source: File | string | Uint8Array, request: number, startEpoch: number) => {
     // Parse and verify purely in memory before entering viewer mode or touching the desk.
-    const parsed = await parseViewerSource(source);
+    const parsed = await parseViewerSource(source, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     // Have the viewer controls ready when the editor unmounts.
     await PitchViewer.preload();
     if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current) return;
+    const reference = parsed.kind === 'show' && parsed.bundledAssets?.length ? bundleAssetStore.retain(parsed.bundledAssets) : undefined;
+    try { await enterVerifiedViewer(parsed, request, startEpoch, reference); }
+    finally { reference?.release(); }
+  };
 
+  const enterVerifiedViewer = async (parsed: ParsedViewerDocument, request: number, startEpoch: number, reference?: AssetBundleReference) => {
     if (!viewerModeRef.current) {
       stopArtNetInput();
+      invalidatePsnDocument();
+      resetMvrDocument();
       clearDiscovery();
       // Stop any live/armed physical DMX output synchronously BEFORE locking menus or applying viewer state (qa-07 R1).
       stopLiveOutputBeforeStructuralChange('Entered Pitch Viewer while live output was active.');
@@ -3729,8 +6287,8 @@ export const App: React.FC = () => {
       setAvailableDemoTrack(null);
       // Flush any pending legitimate desk edit before viewer disables autosave.
       flushDesign();
-      const deskTimeline = timelineRef.current.snapshot();
-      timelineRef.current.stop();
+      stopTakeTransport();
+      const deskTimeline = timelineRef.current.read();
       audioEngineRef.current?.stopAll();
       beatGridAbortRef.current?.abort();
       beatGridAbortRef.current = null;
@@ -3741,20 +6299,24 @@ export const App: React.FC = () => {
       setBeatGridStatus({ state: 'idle' });
       stopLiveWallRef.current();
       deskSnapshotRef.current = captureDeskSession(deskTimeline);
-      // Swap in fresh isolated asset containers so viewer media never touches or revokes desk URLs.
-      assets.current = new Map();
-      mediaUrls.current = new Set();
       // Close every editor drawer/modal and clear momentary bumps.
-      setRigDrawerOpen(false);
+      setRigDrawer('closed');
       setDmxDrawerOpen(false);
       setShowControlOpen(false);
       setCostModalOpen(false);
+      setCostInitialTab(undefined);
+      setShowFilesFocusAction(undefined);
+      helpLaunchEpochRef.current += 1;
+      setHelpOpen(false);
+      setStartPanelOpen(false);
+      setLdiSplashOpen(false);
       setPreflightOpen(false);
       setMeasureOptions(DEFAULT_MEASURE_OVERLAY_OPTIONS);
       setFilesOpen(false);
       setCueEditor(false);
       closeDesigner();
       setPendingMvr(null);
+      setPendingLooseShow(null);
       setViewingMvrReport(false);
       setCinemaMode(false);
       clearAllBumps();
@@ -3767,7 +6329,7 @@ export const App: React.FC = () => {
       sessionEpochRef.current++;
     }
 
-    applyViewerDocument(parsed);
+    applyViewerDocument(parsed, reference);
   };
   const openViewerPayload = async (source: File | string | Uint8Array) => {
     const request = ++openRequestRef.current;
@@ -3788,7 +6350,7 @@ export const App: React.FC = () => {
     audioEngineRef.current?.stopAll();
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
-    revokeViewerMediaNow();
+    revokeSessionMedia();
     void syncDesktopViewerMode(false).then((ok) => {
       if (!ok) showToast('Could not unlock desktop menus — reload the window to restore File menu items.');
     });
@@ -3805,12 +6367,14 @@ export const App: React.FC = () => {
     engineRef.current?.setOperatorBlackout(operatorBlackoutRef.current);
     viewerModeRef.current = false;
     capabilitiesRef.current = EDITOR_CAPABILITIES;
+    setViewerLayerView(undefined);
     setViewerMode(false);
 
     const snap = deskSnapshotRef.current;
     deskSnapshotRef.current = null;
     if (snap) {
-      restoreDeskSession(snap);
+      try { restoreDeskSession(snap); }
+      finally { snap.bundleAssets?.release(); }
       showToast('Returned to StageForge desk.');
       return;
     }
@@ -3825,7 +6389,10 @@ export const App: React.FC = () => {
     const design = stored.status === 'ready' ? stored.record.current : undefined;
     localDesignMode.current = design ? 'attached' : 'preset';
     const nextRig = design?.rig ?? structuredClone(RIG_TEMPLATES.signal_tower);
-    const freshLook = presetLook(nextRig);
+    const baseFresh = presetLook(nextRig);
+    const freshLook = design?.look?.concertOptics && !isDefaultConcertOptics(design.look.concertOptics)
+      ? { ...baseFresh, concertOptics: cloneConcertOptics(design.look.concertOptics) }
+      : baseFresh;
     setStageDirect(design ? design.stage : structuredClone(SIGNAL_TOWER_STAGE));
     setCrowdDirect(design?.crowd);
     installInterchange(undefined, undefined);
@@ -3842,6 +6409,7 @@ export const App: React.FC = () => {
     clearAllBumps();
     setRig(nextRig);
     setCues(presetCues(nextRig));
+    installDocLayers();
     setActiveCueId(null);
     setCueModified(false);
     setShowState(freshLook);
@@ -3861,19 +6429,28 @@ export const App: React.FC = () => {
   };
 
   const updatePresetCues = (current: RigConfig, next: RigConfig) => {
-    if (JSON.stringify(cuesRef.current) === JSON.stringify(presetCues(current))) setCues(presetCues(next));
+    if (JSON.stringify(cuesRef.current) !== JSON.stringify(presetCues(current))) return;
+    const nextCues = presetCues(next);
+    installCues(nextCues);
   };
 
-  const clearShowcaseLookDefaults = () => {
-    setShowState(state => ({
+  const applyShowcaseLookDefaults = ({ tilt, tourText }: ShowcaseLookDefaults) => {
+    const update = (state: ShowState): ShowState => ({
       ...state,
-      laser: { ...state.laser, tilt: INITIAL_SHOW_STATE.laser.tilt },
-      led: { ...state.led, tourText: INITIAL_SHOW_STATE.led.tourText },
-    }));
+      laser: { ...state.laser, tilt },
+      led: { ...state.led, tourText },
+    });
+    editDeskLook(update);
+    replayLook.current = update(replayLook.current);
+    engineRef.current?.setShowState(showStateRef.current);
   };
+  const clearShowcaseLookDefaults = () => applyShowcaseLookDefaults({
+    tilt: INITIAL_SHOW_STATE.laser.tilt,
+    tourText: INITIAL_SHOW_STATE.led.tourText,
+  });
 
-  const openDocument = (rawJson: string, bundledMedia: BundleAsset[] = []) => {
-    if (!capabilitiesRef.current.edit) return;
+  const openDocument = (rawJson: string, bundledMedia: BundleAsset[] = [], fromDesktopPipeline = false): 'rig' | 'show' | null => {
+    if (!capabilitiesRef.current.edit) return null;
     const json = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;
     if (json.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(json).length > MAX_SHOW_JSON_BYTES) {
       throw new Error('This JSON file exceeds the 32 MiB limit.');
@@ -3882,81 +6459,168 @@ export const App: React.FC = () => {
     try { object = JSON.parse(json); } catch { throw new Error('Choose a valid StageForge JSON file.'); }
     if (!object || typeof object !== 'object' || !('format' in object)) {
       const next = normalizeDesign(parseRigJson(json));
-      cancelDemoLoads();
-      stopLiveWallRef.current();
-      stopLiveOutputBeforeStructuralChange('Opened a new rig while live output was active — re-run pre-flight.');
-      setPendingMvr(null);
-      aiBridgeRef.current?.notifyDocumentChanged();
-      installStage();
-      installCrowd();
-      installInterchange();
-      wallClock.set(0, false);
-      timeline.stop();
-      timeline.syncWallDuration(0, false, true);
       const current = rigRef.current;
-      if (isSignalTower(current) && !isSignalTower(next)) {
-        updatePresetCues(current, next);
-        clearShowcaseLookDefaults();
-      }
-      applyRig(next, true, 'replace'); previewRig(); showToast(`Opened ${next.name}.`); return;
+      const resetShowcaseLook = isSignalTower(current) && !isSignalTower(next);
+      if (!fromDesktopPipeline) detachDesktopDocument();
+      applyDocumentEdit('Imported a rig', () => {
+        resetMvrDocument();
+        cancelDemoLoads();
+        stopLiveWallRef.current();
+        setPendingMvr(null);
+        installMvrReport(null);
+        aiBridgeRef.current?.notifyDocumentChanged();
+        installStage();
+        installCrowd();
+        installInterchange();
+        wallClock.set(0, false);
+        timeline.stop();
+        timeline.syncWallDuration(0, false, true);
+        if (resetShowcaseLook) updatePresetCues(current, next);
+        applyRig(next, true, 'replace');
+        if (resetShowcaseLook) clearShowcaseLookDefaults();
+        previewRig(); showToast(`Opened ${next.name}.`);
+      }, { resetShowcaseLook });
+      return 'rig';
     }
     // Parse and normalize everything fallible before mutating any live desk state or assets.
-    const file = parseShowFile(json);
+    installShowDocument(parseShowFile(json), bundledMedia, undefined, [], { fromDesktopPipeline });
+    return 'show';
+  };
+  const installShowDocument = (file: ReturnType<typeof parseShowFile>, bundledMedia: BundleAsset[] = [],
+    reference?: AssetBundleReference, warnings: string[] = [],
+    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame; preserveSession?: boolean; fromDesktopPipeline?: boolean },
+  ) => {
     const nextRig = normalizeDesign(file.rig);
     const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
     const wall = file.media?.screen ?? NO_SCREEN;
+    // H1: Any document open outside the desktop main-process openToken pipeline (drag-drop, file input,
+    // example, restore, recovery, New Show) MUST detach main's prior file path so Ctrl+S never overwrites it.
+    if (!options?.fromDesktopPipeline) detachDesktopDocument();
 
-    cancelDemoLoads();
-    stopLiveWallRef.current();
-    stopLiveOutputBeforeStructuralChange('Opened a show file while live output was active — re-run pre-flight.');
-    setPendingMvr(null);
-    aiBridgeRef.current?.notifyDocumentChanged();
-    pruneAssets(referenced);
-    for (const { kind, file: medium } of bundledMedia) registerAsset(kind, medium);
-    const look = wallLook(file.look, wall);
-    timeline.replace(file.timeline, {
-      look: file.look, cueId: file.activeCueId, camera: file.controls?.camera ?? 'foh',
-      volume: file.controls?.volume ?? 0.72, bump: EMPTY_BUMP,
-      screen: wall, music: file.media?.music ?? NO_MUSIC,
-    });
-    installStage(file.stage);
-    installCrowd(file.crowd);
-    installInterchange(file.interchange);
-    takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
-    showControl.syncFromShowTimeline(file.timeline);
-    beatGridAbortRef.current?.abort();
-    setBeatGridStatus({ state: 'idle' });
-    wallClock.set(0, false);
-    setFollow(null); directorArmed.current = false;
-    audioEngineRef.current?.stopAll();
-    live.audio.set(EMPTY_AUDIO);
-    setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
-    clearAllBumps();
-    expectedMusic.current = file.media?.music ?? NO_MUSIC;
-    applyRig(nextRig, false, 'document');
-    setCues(file.cues); setActiveCueId(file.activeCueId);
-    setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
-    setShowState(look); autoDirRef.current = look.autoDirector;
-    setScreen(wall); setCaptureVideoPosition(false); setVolume(file.controls?.volume ?? 0.72); setActiveCamera(file.controls?.camera ?? 'foh');
-    audioEngineRef.current?.setBpm(look.bpm); audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
-    engineRef.current?.releaseDirector(false); engineRef.current?.setShowState(look); previewRig();
-    if (wall.kind === 'video') engineRef.current?.restoreScreenTransport(wall.playing, wall.offsetSeconds);
-    engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
-    const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
-    const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
-    showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.`);
+    applyDocumentEdit('Opened a show file', () => {
+      cancelDemoLoads();
+      stopLiveWallRef.current();
+      setPendingMvr(null);
+      installMvrReport(null);
+      aiBridgeRef.current?.notifyDocumentChanged();
+      pruneAssets(referenced);
+      for (const { kind, file: medium } of bundledMedia) registerAsset(kind, medium);
+      const look = wallLook(file.look, wall);
+      timeline.replace(file.timeline, options?.recoveryBase ?? {
+        look: file.look, cueId: file.activeCueId, camera: file.controls?.camera ?? 'foh',
+        volume: file.controls?.volume ?? 0.72, bump: EMPTY_BUMP,
+        screen: wall, music: file.media?.music ?? NO_MUSIC,
+      });
+      setPlaybackTarget(file.timeline && (file.timeline.events.length > 0 || file.timeline.durationMs > 0) ? 'take' : 'source');
+      if (!options?.preserveRecovery) {
+        window.clearTimeout(recoveryTimerRef.current);
+        recoveryEpochRef.current += 1;
+        setRecoverableTake(null);
+        void defaultTakeRecoveryStore.clear();
+      }
+      if (!options?.preserveSession) {
+        if (recoverableSessionRef.current) {
+          // Replacing an undecided boot recovery offer via file open / take restore acts as explicit Dismiss (QA M1)
+          // so the old foreign checkpoint is cleared before any subsequent autosave runs.
+          recoverableSessionRef.current = null;
+          setRecoverableSession(null);
+          void defaultSessionRecoveryStore.clear();
+        } else {
+          setRecoverableSession(null);
+        }
+      }
+      installStage(file.stage);
+      installCrowd(file.crowd);
+      installInterchange(file.interchange, reference);
+      takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
+      showControl.syncFromShowTimeline(file.timeline);
+      beatGridAbortRef.current?.abort();
+      setBeatGridStatus({ state: 'idle' });
+      wallClock.set(0, false);
+      setFollow(null); directorArmed.current = false;
+      audioEngineRef.current?.stopAll();
+      live.audio.set(EMPTY_AUDIO);
+      setAudioDiscrete(INITIAL_DISCRETE_AUDIO);
+      clearAllBumps();
+      expectedMusic.current = file.media?.music ?? NO_MUSIC;
+      applyRig(nextRig, false, 'document');
+      const openedShotDocId = deriveShowShotDocumentId(nextRig);
+      shotDocumentIdRef.current = openedShotDocId;
+      setShotDocumentId(openedShotDocId);
+      installCues(file.cues); setActiveCueId(file.activeCueId);
+      installDocLayers(file);
+      setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
+      setShowState(look); autoDirRef.current = look.autoDirector;
+      setScreen(wall); setCaptureVideoPosition(false); setVolume(file.controls?.volume ?? 0.72); setActiveCamera(file.controls?.camera ?? 'foh');
+      audioEngineRef.current?.setBpm(look.bpm); audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
+      engineRef.current?.releaseDirector(false); engineRef.current?.setShowState(look); previewRig();
+      if (wall.kind === 'video') engineRef.current?.restoreScreenTransport(wall.playing, wall.offsetSeconds);
+      engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
+      flushRetiredMediaUrls();
+      const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
+      const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
+      showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`);
+    }, { mode: 'switch' });
   };
-  const openBundleBytes = async (bytes: Uint8Array, request?: number) => {
-    if (!capabilitiesRef.current.edit) return;
+  const installShowDocumentRef = useRef(installShowDocument);
+  installShowDocumentRef.current = installShowDocument;
+  const openBundleBytes = async (bytes: Uint8Array, request?: number, fromDesktopPipeline = false): Promise<boolean> => {
+    if (!capabilitiesRef.current.edit) return false;
     const epoch = sessionEpochRef.current;
-    const { MAX_BUNDLE_BYTES, openShowBundle } = await import('./data/showBundle');
+    const { MAX_BUNDLE_BYTES, openShowBundle } = await loadShowBundle();
     if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
+    if (!hasZipContainerMagic(bytes)) throw new Error('This StageForge show file is not a valid ZIP archive.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
-    const bundle = await openShowBundle(bytes);
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
-    if (request !== undefined && request !== openRequestRef.current) return;
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    openDocument(JSON.stringify(bundle.show), bundle.files);
+    const bundle = await openShowBundle(bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return false;
+    if (request !== undefined && request !== openRequestRef.current) return false;
+    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
+    const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
+    for (const asset of bundle.assets) {
+      if (asset.entry.role === 'venue-prop-glb' && asset.data) {
+        void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
+      }
+    }
+    try { installShowDocument(bundle.show, bundle.files, reference, bundle.warnings, { fromDesktopPipeline }); }
+    finally { reference?.release(); }
+    return true;
+  };
+  const openLooseOrDocument = async (text: string, request: number, epoch: number, desktopOpenToken?: string): Promise<'show' | 'loose' | 'rig' | 'pending-loose' | 'cancelled'> => {
+    const { parseLooseShow } = await loadShowBundle();
+    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return 'cancelled';
+    if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
+    const fromDesktopPipeline = Boolean(desktopOpenToken);
+    const loose = parseLooseShow(text);
+    if (loose?.entries.length) {
+      setPendingLooseShow({ ...loose, request, desktopOpenToken });
+      setFilesOpen(false);
+      return 'pending-loose';
+    } else if (loose) {
+      installShowDocument(loose.show, [], undefined, [], { fromDesktopPipeline });
+      return 'loose';
+    } else {
+      const kind = openDocument(text, [], fromDesktopPipeline);
+      return kind ?? 'cancelled';
+    }
+  };
+  const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
+    const { relinkBundleAssets } = await loadShowBundle();
+    const linked = await relinkBundleAssets(pending.entries, files, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    if (pending.request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
+    if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
+    const reference = bundleAssetStore.retain(linked.assets);
+    for (const asset of linked.assets) {
+      if (asset.entry.role === 'venue-prop-glb' && asset.data) {
+        void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
+      }
+    }
+    const token = pending.desktopOpenToken;
+    pending.desktopOpenToken = undefined;
+    try { installShowDocument(pending.show, [], reference, linked.warnings, { fromDesktopPipeline: Boolean(token) }); }
+    finally { reference.release(); }
+    setPendingLooseShow(null);
+    // M5: Tell main this document is a loose-show manifest so Ctrl+S preserves its attached asset entries.
+    ackDesktopOpen(token, true, pending.show.rig.name, false, 'loose-show');
   };
   const restoreLocalDesign = (which: 'current' | 'previous') => {
     if (!capabilitiesRef.current.edit || designerOpenRef.current) return false;
@@ -3989,7 +6653,14 @@ export const App: React.FC = () => {
   const recoveryExports = {
     onExportRig: () => downloadRig(rig),
     rigExportIssue,
-    onExportShow: () => downloadDesignRecovery({ rig, stage: nativeStage.current, crowd: crowdRef.current }),
+    onExportShow: () => downloadDesignRecovery({
+      rig,
+      stage: nativeStage.current,
+      crowd: crowdRef.current,
+      ...(showStateRef.current.concertOptics && !isDefaultConcertOptics(showStateRef.current.concertOptics)
+        ? { look: { concertOptics: cloneConcertOptics(showStateRef.current.concertOptics) } }
+        : {}),
+    }),
   };
   const pendingLocalEdit = designSaveFailed && pendingDesign.current && 'current' in pendingDesign.current
     ? pendingDesign.current : undefined;
@@ -4010,10 +6681,120 @@ export const App: React.FC = () => {
     retry: designSaveFailed ? () => flushDesign('retry') : undefined,
     recoveryDownload: pendingLocalEdit && { name: pendingLocalEdit.current.rig.name, download: () => downloadDesignRecovery(pendingLocalEdit.current) },
   };
+  prepareRemoteMvr.current = async (offer, bytes, digestSha256, isCurrent) => {
+    if (remoteMvrRef.current) throw new Error('Finish reviewing the current revision first.');
+    const source = { ...offer, showId: mvrShowIdRef.current, localDocumentRevision: mvrRevision.current, digestSha256 };
+    const local: MvrXchangeDesk = {
+      rig: rigRef.current, stage: stageForExchange(nativeStage.current), interchange: interchangeRef.current,
+      crowd: crowdRef.current,
+      cues: cuesRef.current, timeline: timelineRef.current.read(), look: showStateRef.current, screen: screenRef.current,
+      resourceNames: activeBundleAssets.current?.entries.filter(entry => entry.role === 'mvr-resource' || isGdtfBundleAsset(entry)).map(entry => entry.name),
+    };
+    const { createMvrXchangeProposal, resolveMvrXchangeProposal } = await import('./interchange/mvr/mvrXchangeReview');
+    if (!isCurrent()) return;
+    const proposal = await createMvrXchangeProposal(bytes, source, local);
+    if (!isCurrent()) return;
+    const remoteAssets = await mvrBundleAssets(proposal.resources, offer.fileName, undefined, {
+      checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries),
+    });
+    if (!isCurrent()) return;
+    installRemoteMvr({ proposal: { ...proposal, resources: undefined }, resolve: resolveMvrXchangeProposal, assets: remoteAssets });
+    setMvrXchangeOpen(false);
+  };
+  const acceptRemoteMvr = (remaps: Readonly<Record<string, string>>) => {
+    const pending = remoteMvrRef.current;
+    if (!pending || !capabilitiesRef.current.edit || !editorInputAllowed()) return;
+    if (designerOpenRef.current || timelineRef.current.isRecording() || timeline.mode === 'playing') {
+      throw new Error('Close the stage plan and stop take recording or playback before accepting.');
+    }
+    const { proposal, resolve, assets: remoteAssets } = pending;
+    const currentLook = showStateRef.current;
+    const currentScreen = screenRef.current;
+    const next = resolve(proposal, mvrShowIdRef.current, mvrRevision.current, { ...remaps }, { look: currentLook, screen: currentScreen });
+    if (protectedOrganizationObjectChanged(rigRef.current, nativeStage.current, next.rig, next.stage, currentLayerView.current)) {
+      throw new Error('Show and unlock the affected objects before accepting this revision.');
+    }
+    const lookChanged = next.look !== currentLook && JSON.stringify(next.look) !== JSON.stringify(currentLook);
+    const screenChanged = next.screen !== currentScreen && JSON.stringify(next.screen) !== JSON.stringify(currentScreen);
+    const report = { fileName: proposal.fileName, rigName: next.rig.name, report: proposal.report, importedAt: new Date().toISOString() };
+    const imported = remoteAssets.length ? bundleAssetStore.retain(remoteAssets) : undefined;
+    let combined: AssetBundleReference | undefined;
+    try {
+      if (imported) {
+        const local = activeBundleSelection.current;
+        combined = bundleAssetStore.retainEntries(
+          [...local?.entries ?? [], ...imported.entries],
+          [...new Set([...local?.availableDigests ?? [], ...imported.availableDigests])],
+          local?.corruptDigests,
+        );
+      }
+      const replaceLook = lookChanged || screenChanged;
+      const before = readAuthoredDocument(undefined, replaceLook);
+      const beforeSnap = before.takeSnapshot;
+      const nextTakeSnapshot: TakeSnapshot = { timeline: next.timeline, base: beforeSnap?.base };
+      const after = { ...before, rig: next.rig, stage: next.stage, interchange: next.interchange, mvrReport: report,
+        cues: next.cues, takeSnapshot: nextTakeSnapshot,
+        ...(combined && { bundleAssets: { entries: combined.entries, availableDigests: combined.availableDigests, corruptDigests: combined.corruptDigests } }),
+        ...(lookChanged && next.look && { look: { ...next.look, led: { ...stripLegacyLiveWall(next.look).led, customMediaUrl: null } } }),
+        ...(screenChanged && { screen: next.screen }),
+      };
+      if (!documentHistory.canRecord(before, after)) throw new Error('This revision exceeds the undo history limit.');
+
+      applyDocumentEdit('Accepted an MVR-xchange revision', () => {
+        const previousRig = rigRef.current;
+        remapRigInhibits(laserReferenceTransition(previousRig, next.rig));
+        rigRef.current = next.rig;
+        setRig(next.rig);
+        apcResetRig.current(false, false);
+        setStageDirect(next.stage);
+        interchangeRef.current = next.interchange;
+        if (combined) installBundleAssets(combined);
+        if (next.cues !== before.cues) installCues(next.cues);
+        if (JSON.stringify(next.timeline) !== JSON.stringify(beforeSnap?.timeline)) {
+          timelineRef.current.replace(next.timeline, beforeSnap?.base);
+          showControlRef.current.syncFromShowTimeline(next.timeline);
+        }
+        if (screenChanged && next.screen) setScreen(next.screen);
+        if (lookChanged && next.look) {
+          // Apply only the resolver's reference changes using the desk's current look.
+          const look = next.look;
+          showStateRef.current = look;
+          setShowStateRaw(look);
+          replayLook.current = look;
+          engineRef.current?.setShowState(look);
+        }
+        if (!hasMainWall(next.rig, next.stage)) stopLiveWallRef.current();
+        wallClock.refresh();
+        if (localDesignMode.current === 'attached') queueDesign(next.rig);
+        previewRig();
+        installMvrReport(report);
+        aiBridgeRef.current?.notifyDocumentChanged();
+        clearRemoteMvr();
+      }, { replaceLook });
+    } finally {
+      combined?.release();
+      imported?.release();
+    }
+    showToast(`Accepted ${proposal.fileName} · local cues, takes, and media preserved.`);
+  };
+  const offerRemoteMvr = async (comment: string) => {
+    const currentRig = rigRef.current;
+    const interchange = interchangeRef.current;
+    const authoredStage = nativeStage.current;
+    const resources = bundleMvrResources(activeBundleAssets.current);
+    await mvrXchange.offer(async () => {
+      const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
+      const stage = identifyStageLayout(stageForExchange(authoredStage), currentRig, interchange?.mvr?.uuids);
+      if (authoredStage?.layout && stage?.layout) mvrOfferedLayouts.current.set(authoredStage.layout, stage.layout);
+      const { bytes } = exportMvrDocument(currentRig, stage && { ...stage, screenEvents: [] }, version, interchange, resources);
+      const fileName = (currentRig.name.replace(/[^\p{L}\p{N} ._-]/gu, '-').trim().slice(0, 96) || 'StageForge') + '.mvr';
+      return { fileName, comment, bytes };
+    });
+  };
   // MVR (DIN SPEC 15801) rigs from StageForge or other tools. Parse purely first; clean
   // StageForge round trips commit directly, while foreign MVRs or StageForge MVRs with
   // merge/loss findings open the preflight dialog so nothing changes silently.
-  const commitMvr = (pending: { result: MvrImport; normalized: RigConfig; request: number; fileName: string }) => {
+  const commitMvr = (pending: PendingMvr) => {
     if (!capabilitiesRef.current.edit) return;
     if (pending.request !== openRequestRef.current) {
       setPendingMvr(null);
@@ -4021,56 +6802,87 @@ export const App: React.FC = () => {
       return;
     }
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    cancelDemoLoads();
-    stopLiveOutputBeforeStructuralChange('Imported an MVR scene while live output was active — re-run pre-flight.');
-    setPendingMvr(null);
-    aiBridgeRef.current?.notifyDocumentChanged();
-    const { rig: next, stage, interchange, resources, report } = pending.result;
-    installStage(stage);
-    installCrowd();
-    installInterchange(interchange, resources);
-    wallClock.set(0, false);
-    timeline.stop();
-    const lastWallMs = stage?.screenEvents.at(-1)?.atMs ?? 0;
-    timeline.syncWallDuration(lastWallMs, (stage?.screenEvents.length ?? 0) > 0, true);
-    applyRig(pending.normalized, true, 'replace'); previewRig();
-    setLastMvrReport({
-      fileName: pending.fileName,
-      rigName: next.name,
-      report,
-      importedAt: new Date().toISOString(),
-    });
+    const { rig: next, stage, interchange, report } = pending.result;
+    const reference = pending.bundleAssets?.retain();
+    const openToken = pending.desktopOpenToken;
+    pending.desktopOpenToken = undefined;
+    try {
+      applyDocumentEdit('Imported an MVR scene', () => {
+        resetMvrDocument();
+        cancelDemoLoads();
+        setPendingMvr(null);
+        aiBridgeRef.current?.notifyDocumentChanged();
+        installStage(stage);
+        installCrowd();
+        installInterchange(interchange, reference);
+        if (pending.gdtf) {
+          const { reads, budget, parseCount } = pending.gdtf;
+          gdtfPlayback.seed(activeBundleAssets.current, reads, budget, parseCount);
+        }
+        wallClock.set(0, false);
+        timeline.stop();
+        const lastWallMs = stage?.screenEvents.at(-1)?.atMs ?? 0;
+        timeline.syncWallDuration(lastWallMs, (stage?.screenEvents.length ?? 0) > 0, true);
+        applyRig(pending.normalized, true, 'replace');
+        previewRig();
+        installMvrReport({
+          fileName: pending.fileName,
+          rigName: next.name,
+          report,
+          importedAt: new Date().toISOString(),
+        });
+      });
+    } finally {
+      reference?.release();
+    }
+    if (openToken) {
+      ackDesktopOpen(openToken, true, pending.normalized.name, true);
+    } else {
+      // H1: Renderer-side MVR import (drag-drop / ShowFiles file picker) detaches any prior desktop save path.
+      detachDesktopDocument();
+    }
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     // Keep the toast readable: a hostile or huge file can produce long names and many notes.
     const notes = report.notes.join(' ');
     const brief = notes.length > 240 ? `${[...notes].slice(0, 239).join('').trimEnd()}…` : notes;
     showToast(`Opened ${next.name} from MVR · ${count(report.fixtures, 'fixture', 'fixtures')} · ${count(report.trusses, 'truss', 'trusses')}${brief ? ' · ' + brief : ''}`);
   };
-  const openMvrBytes = async (bytes: Uint8Array, request?: number, fileName = 'scene.mvr') => {
-    if (!capabilitiesRef.current.edit) return;
+  const openMvrBytes = async (bytes: Uint8Array, request?: number, fileName = 'scene.mvr', desktopOpenToken?: string): Promise<'committed' | 'pending' | 'cancelled'> => {
+    if (!capabilitiesRef.current.edit) return 'cancelled';
     const epoch = sessionEpochRef.current;
+    if (!hasZipContainerMagic(bytes)) throw new Error('This .mvr file is not a valid ZIP archive.');
     const { importMvr } = await import('./interchange/mvr/importMvr');
-    const result = importMvr(bytes);
+    let gdtf: PendingMvr['gdtf'];
+    const { resources, ...result } = importMvr(bytes, {
+      onGdtfProfiles: (reads, budget, parseCount) => { gdtf = { reads, budget, parseCount }; },
+    });
     const normalized = normalizeDesign(result.rig);
+    const assets = await mvrBundleAssets(resources, fileName, undefined, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     const req = request ?? openRequestRef.current;
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
-    if (request !== undefined && request !== openRequestRef.current) return;
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    const pending = { result, normalized, request: req, fileName };
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return 'cancelled';
+    if (request !== undefined && request !== openRequestRef.current) return 'cancelled';
+    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return 'cancelled'; }
+    const bundleAssets = assets.length ? bundleAssetStore.retain(assets) : undefined;
+    const pending: PendingMvr = { result, bundleAssets, normalized, request: req, fileName, gdtf, desktopOpenToken };
     if (result.report.source === 'stageforge' && result.report.findings.length === 0) {
-      commitMvr(pending);
-      return;
+      try { commitMvr(pending); }
+      finally { bundleAssets?.release(); }
+      return 'committed';
     }
     setViewingMvrReport(false);
     setPendingMvr(pending);
+    return 'pending';
   };
-  const openFile = async (file: File) => {
+  const openFile = async (input: File | (() => Promise<File>)) => {
     if (!capabilitiesRef.current.edit) return;
     const epoch = sessionEpochRef.current;
     const request = ++openRequestRef.current;
     beginApcDocumentRequest(request);
     try {
       setPendingMvr(null);
+      setPendingLooseShow(null);
+      const file = typeof input === 'function' ? await input() : input;
+      if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.mvr')) {
         const { MAX_ARCHIVE_BYTES } = await import('./interchange/mvr/archive');
@@ -4078,49 +6890,644 @@ export const App: React.FC = () => {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
         if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-        return await openMvrBytes(bytes, request, file.name);
+        await openMvrBytes(bytes, request, file.name);
+        return;
       }
-      if (!lower.endsWith('.zip')) {
-        if (file.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
-        const text = await file.text();
+      if (lower.endsWith('.zip') || lower.endsWith('.sfshow')) {
+        const { MAX_BUNDLE_BYTES } = await loadShowBundle();
+        if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
+        const bytes = new Uint8Array(await file.arrayBuffer());
         if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
         if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-        return openDocument(text);
+        await openBundleBytes(bytes, request);
+        return;
       }
-      const { MAX_BUNDLE_BYTES } = await import('./data/showBundle');
-      if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!lower.endsWith('.json')) {
+        throw new Error('Choose a StageForge show (.sfshow, .stageforge.zip, .stageforge.show.json), rig (.stageforge.json), or MVR scene (.mvr).');
+      }
+      if (file.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
+      const text = await file.text();
       if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
       if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-      await openBundleBytes(bytes, request);
+      await openLooseOrDocument(text, request, epoch);
     } finally {
       finishApcDocumentRequest(request);
     }
   };
+  const walkInVrBusyRef = useRef(false);
+  const saveTakeRecoveryNow = useCallback(async (isDraft = false): Promise<void> => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    if (isDraft && draftSaveInFlightRef.current) return;
+    const epoch = recoveryEpochRef.current;
+    const take = isDraft ? timelineRef.current.snapshot() : timelineRef.current.read();
+    if (!take || (take.events.length === 0 && take.durationMs <= 0)) {
+      if (!isDraft) {
+        await defaultTakeRecoveryStore.clear().catch(() => {});
+      }
+      return;
+    }
+    const musicRef = readMusic();
+    const screenRefVal = readScreen();
+    const showFile = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, take, { music: musicRef, screen: screenRefVal });
+    const referenced = referencedFiles(showFile.media, showFile.cues, showFile.timeline, showFile.stage);
+    const mediaFiles: { kind: 'file' | 'image' | 'video'; file: File }[] = [];
+    for (const key of referenced) {
+      const asset = assets.current.get(key);
+      if (!asset?.file) continue;
+      const sep = key.indexOf(':');
+      const kind = key.slice(0, sep);
+      if (kind === 'file' || kind === 'image' || kind === 'video') {
+        mediaFiles.push({ kind, file: asset.file });
+      }
+    }
+    const base = isDraft ? undefined : timelineRef.current.readTakeSnapshot().base;
+    const showJson = JSON.stringify(showFile);
+    if (isDraft) draftSaveInFlightRef.current = true;
+    try {
+      if (epoch !== recoveryEpochRef.current) return;
+      if (isDraft && !timelineRef.current.isRecording()) return;
+      const res = await defaultTakeRecoveryStore.save({
+        showJson,
+        base,
+        isDraft,
+        mediaFiles,
+      });
+      if (!res.ok && res.reason === 'too-large' && !isDraft && epoch === recoveryEpochRef.current) {
+        showToast(res.message);
+      }
+    } catch {
+      // Non-fatal local storage error.
+    } finally {
+      if (isDraft) draftSaveInFlightRef.current = false;
+    }
+  }, [activeCamera, volume, showToast]);
+
+  const saveTakeRecoveryNowRef = useRef(saveTakeRecoveryNow);
+  saveTakeRecoveryNowRef.current = saveTakeRecoveryNow;
+
+  const scheduleTakeRecovery = useCallback((delayMs = 1000) => {
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryTimerRef.current = window.setTimeout(() => {
+      void saveTakeRecoveryNowRef.current(false);
+    }, delayMs);
+  }, []);
+
+  const scheduleTakeRecoveryRef = useRef(scheduleTakeRecovery);
+  scheduleTakeRecoveryRef.current = scheduleTakeRecovery;
+
+  const flushTakeRecovery = useCallback(async (timeoutMs = 1500) => {
+    window.clearTimeout(recoveryTimerRef.current);
+    const take = timelineRef.current.isRecording() ? timelineRef.current.snapshot() : timelineRef.current.read();
+    if (!take || (take.events.length === 0 && take.durationMs <= 0)) return;
+    const work = saveTakeRecoveryNowRef.current(timelineRef.current.isRecording());
+    await Promise.race([
+      work,
+      new Promise<void>(resolve => window.setTimeout(resolve, timeoutMs)),
+    ]);
+  }, []);
+
+  // Check once on mount for an unsaved recovered take (never auto-applied).
+  useEffect(() => {
+    if (!capabilities.edit || viewerMode) return;
+    let cancelled = false;
+    const startEpoch = recoveryEpochRef.current;
+    void defaultTakeRecoveryStore.readLatest().then(envelope => {
+      if (cancelled || !envelope || recoveryEpochRef.current !== startEpoch) return;
+      const currentTake = timelineRef.current.read();
+      if (currentTake && (currentTake.events.length > 0 || currentTake.durationMs > 0)) return;
+      setRecoverableTake(envelope);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [capabilities.edit, viewerMode]);
+
+  // Checkpoint active recordings at most once per second while keeping committed take in `previous`.
+  useEffect(() => {
+    if (timeline.mode !== 'recording') return;
+    const id = window.setInterval(() => {
+      void saveTakeRecoveryNowRef.current(true);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timeline.mode]);
+
+  useEffect(() => () => {
+    window.clearTimeout(recoveryTimerRef.current);
+  }, []);
+
+  const [pendingDraftPromote, setPendingDraftPromote] = useState(0);
+  const pendingDraftPromoteEpochRef = useRef(0);
+
+  useEffect(() => {
+    if (!pendingDraftPromote) return;
+    if (pendingDraftPromoteEpochRef.current !== recoveryEpochRef.current) return;
+    void saveTakeRecoveryNowRef.current(false);
+  }, [pendingDraftPromote]);
+
+  const handleRestoreRecoveredTake = useCallback(async () => {
+    const env = recoverableTake;
+    if (!env || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    const epoch = recoveryEpochRef.current;
+    try {
+      const parsed = parseShowFile(env.showJson);
+      const hydrated = await defaultTakeRecoveryStore.hydrateMediaFiles(env);
+      if (epoch !== recoveryEpochRef.current || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+      const bundled: BundleAsset[] = hydrated.files.map(item => ({ kind: item.kind, file: item.file }));
+      const warnings = hydrated.missing.length
+        ? [`Missing cached media: ${hydrated.missing.join(', ')}.`]
+        : [];
+      setRecoverableTake(null);
+      installShowDocumentRef.current(parsed, bundled, undefined, warnings, {
+        preserveRecovery: true,
+        recoveryBase: env.base,
+      });
+      if (env.isDraft) {
+        pendingDraftPromoteEpochRef.current = recoveryEpochRef.current;
+        setPendingDraftPromote(n => n + 1);
+      }
+      showToast(env.isDraft ? 'Recovered recording draft (stopped).' : 'Recovered saved take.');
+    } catch {
+      if (epoch !== recoveryEpochRef.current) return;
+      setRecoverableTake(null);
+      void defaultTakeRecoveryStore.clear();
+      showToast('Recovered take data was invalid and could not be restored.');
+    }
+  }, [recoverableTake, showToast]);
+
+  const handleDismissRecoveredTake = useCallback(() => {
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryEpochRef.current += 1;
+    setRecoverableTake(null);
+    void defaultTakeRecoveryStore.clear();
+  }, []);
+
+  // --- Wave D DL7-DL9: Transactional IndexedDB session recovery (stageforge.session.v1) ---
+  // Assigned on every render (no stale closure over readScreen / activeCamera / volume, QA H3).
+  const saveSessionCheckpointNow = async (forceOverwrite = false) => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    // Re-check undecided boot recovery offer before any non-forced write (QA L1).
+    if (!forceOverwrite && recoverableSessionRef.current) return;
+    const epoch = sessionRecoveryEpochRef.current;
+    let showJson: string;
+    try {
+      const showFile = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
+      showJson = JSON.stringify(showFile);
+    } catch (err) {
+      if (epoch !== sessionRecoveryEpochRef.current) return;
+      setSessionStatus('failed');
+      setSessionStatusMsg(err instanceof Error ? err.message : 'Unable to serialize local recovery snapshot.');
+      return;
+    }
+    const mediaMeta: SessionRecoveryMediaMeta[] = [];
+    for (const [key, item] of assets.current.entries()) {
+      const colon = key.indexOf(':');
+      const kind = colon > 0 ? key.slice(0, colon) : '';
+      const name = colon > 0 ? key.slice(colon + 1) : key;
+      if ((kind === 'file' || kind === 'image' || kind === 'video') && name) {
+        mediaMeta.push({ kind, name, byteLength: item.file.size });
+      }
+    }
+    const expectedRevision = sessionRevisionRef.current;
+    const nextRevision = expectedRevision + 1;
+    setSessionStatus('saving');
+    const result = await defaultSessionRecoveryStore.save({
+      documentId: sessionDocIdRef.current,
+      ownerTabId: sessionTabIdRef.current,
+      ownedDocumentIds: ownedSessionDocIdsRef.current,
+      expectedRevision,
+      nextRevision,
+      rigName: rigRef.current.name,
+      cueCount: cuesRef.current.length,
+      showJson,
+      mediaMeta,
+      forceOverwrite,
+    });
+    if (epoch !== sessionRecoveryEpochRef.current) return;
+    if (result.ok) {
+      ownedSessionDocIdsRef.current.add(result.envelope.documentId);
+      sessionRevisionRef.current = result.envelope.revision;
+      setSessionStatus('saved');
+      setSessionStatusMsg(null);
+    } else if (result.reason === 'conflict' || result.reason === 'incompatible') {
+      setSessionStatus('conflict');
+      setSessionStatusMsg(result.message);
+    } else {
+      setSessionStatus('failed');
+      setSessionStatusMsg(result.message);
+    }
+  };
+
+  const saveSessionCheckpointNowRef = useRef(saveSessionCheckpointNow);
+  saveSessionCheckpointNowRef.current = saveSessionCheckpointNow;
+
+  const scheduleSessionCheckpoint = useCallback(() => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    // Pause checkpoint writes while an undecided boot recovery offer is still displayed (QA H2)
+    // so stray edits never hide or clobber the crash checkpoint before Restore/Dismiss.
+    if (recoverableSessionRef.current) return;
+    window.clearTimeout(sessionTimerRef.current);
+    sessionTimerRef.current = window.setTimeout(() => {
+      void saveSessionCheckpointNowRef.current(false);
+    }, 750);
+  }, []);
+
+  const markSessionDirty = useCallback(() => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    sessionDirtyMutationRevRef.current += 1;
+    pendingDesktopSaveRevRef.current = null;
+    fileDirtyRef.current = true;
+    setFileDirty(true);
+    scheduleSessionCheckpoint();
+  }, [scheduleSessionCheckpoint]);
+  const markSessionDirtyRef = useRef(markSessionDirty);
+  markSessionDirtyRef.current = markSessionDirty;
+
+  const markConfirmedDiskSave = useCallback(() => {
+    window.clearTimeout(sessionTimerRef.current);
+    sessionRecoveryEpochRef.current += 1;
+    pendingDesktopSaveRevRef.current = null;
+    fileDirtyRef.current = false;
+    setFileDirty(false);
+    setSessionStatus('idle');
+    setSessionStatusMsg(null);
+    void defaultSessionRecoveryStore.clear();
+  }, []);
+
+  const flushSessionCheckpoint = useCallback(async (timeoutMs = 1500) => {
+    window.clearTimeout(sessionTimerRef.current);
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    if (!fileDirtyRef.current || recoverableSessionRef.current) return;
+    const work = saveSessionCheckpointNowRef.current(false);
+    await Promise.race([
+      work,
+      new Promise<void>(resolve => window.setTimeout(resolve, timeoutMs)),
+    ]);
+  }, []);
+
+  const resetSessionForSwitch = useCallback(() => {
+    window.clearTimeout(sessionTimerRef.current);
+    sessionRecoveryEpochRef.current += 1;
+    const nextDocId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `doc-${Date.now()}`;
+    sessionDocIdRef.current = nextDocId;
+    ownedSessionDocIdsRef.current.add(nextDocId);
+    sessionRevisionRef.current = 0;
+    pendingDesktopSaveRevRef.current = null;
+    fileDirtyRef.current = false;
+    setFileDirty(false);
+    setSessionStatus('idle');
+    setSessionStatusMsg(null);
+  }, []);
+  const resetSessionForSwitchRef = useRef(resetSessionForSwitch);
+  resetSessionForSwitchRef.current = resetSessionForSwitch;
+
+  // Check once on mount for an unsaved local session checkpoint (never auto-applied, DL8).
+  useEffect(() => {
+    if (!capabilities.edit || viewerMode) return;
+    let cancelled = false;
+    const startEpoch = sessionRecoveryEpochRef.current;
+    void defaultSessionRecoveryStore.load().then(result => {
+      if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
+      if (result.warning) showToast(result.warning);
+      if (!result.current) return;
+      try {
+        parseShowFile(result.current.showJson);
+      } catch {
+        showToast('Ignored corrupt local session checkpoint.');
+        return;
+      }
+      recoverableSessionRef.current = result.current;
+      setRecoverableSession(result.current);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [capabilities.edit, viewerMode, showToast]);
+
+  useEffect(() => () => {
+    window.clearTimeout(sessionTimerRef.current);
+  }, []);
+
+  // Browser dirty-close warning (editor only; never Pitch Viewer, DL9).
+  useEffect(() => {
+    if (!fileDirty || viewerMode || !capabilities.edit || window.stageforgeDesktop) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [fileDirty, viewerMode, capabilities.edit]);
+
+  // Desktop dirty-close coordination via IPC (main process prompts before stopping inputs/admissions, DL9).
+  useEffect(() => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.setDocumentDirty) return;
+    const isDirty = Boolean(fileDirty && !viewerMode && capabilities.edit);
+    bridge.setDocumentDirty(isDirty);
+    return () => {
+      bridge.setDocumentDirty(false);
+    };
+  }, [fileDirty, viewerMode, capabilities.edit]);
+
+  // Desktop confirmed-save signal: only clear dirty state & checkpoint when Electron reports `completed`
+  // for a show/bundle file and no newer edits occurred while the Save dialog was open (QA High-1 / DL9).
+  useEffect(() => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.onSaveDownloadDone) return;
+    return bridge.onSaveDownloadDone(({ filename, state }) => {
+      const isShowArchive = /\.(?:stageforge\.show\.json|stageforge\.loose\.json|stageforge\.zip|sfshow)$/i.test(filename);
+      if (!isShowArchive) return;
+      const pendingRev = pendingDesktopSaveRevRef.current;
+      pendingDesktopSaveRevRef.current = null;
+      if (state === 'completed' && pendingRev !== null && pendingRev === sessionDirtyMutationRevRef.current) {
+        markConfirmedDiskSave();
+      }
+    });
+  }, [markConfirmedDiskSave]);
+
+  const handleRestoreRecoveredSession = useCallback(() => {
+    const env = recoverableSessionRef.current;
+    if (!env || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    try {
+      const parsed = parseShowFile(env.showJson);
+      recoverableSessionRef.current = null;
+      setRecoverableSession(null);
+      installShowDocumentRef.current(parsed, [], undefined, [], {
+        preserveRecovery: true,
+        preserveSession: true,
+      });
+      // Adopt recovered document identity & revision under this tab's ownership; file remains dirty until saved to disk (DL9).
+      sessionDocIdRef.current = env.documentId;
+      ownedSessionDocIdsRef.current.add(env.documentId);
+      sessionRevisionRef.current = env.revision;
+      fileDirtyRef.current = true;
+      setFileDirty(true);
+      setSessionStatus('saved');
+      setSessionStatusMsg(null);
+      const missingMediaNames = env.mediaMeta
+        .filter(m => !assets.current.has(`${m.kind}:${m.name}`))
+        .map(m => m.name);
+      const mediaNote = missingMediaNames.length
+        ? ` · Relink media: ${missingMediaNames.slice(0, 3).join(', ')}${missingMediaNames.length > 3 ? ` (+${missingMediaNames.length - 3})` : ''}`
+        : '';
+      showToast(`Recovered unsaved session (${parsed.cues.length} cues${mediaNote}).`);
+    } catch {
+      recoverableSessionRef.current = null;
+      setRecoverableSession(null);
+      void defaultSessionRecoveryStore.clear();
+      showToast('Recovered session data was invalid and could not be restored.');
+    }
+  }, [showToast]);
+
+  const handleDismissRecoveredSession = useCallback(() => {
+    window.clearTimeout(sessionTimerRef.current);
+    sessionRecoveryEpochRef.current += 1;
+    recoverableSessionRef.current = null;
+    setRecoverableSession(null);
+    void defaultSessionRecoveryStore.clear().then(() => {
+      if (fileDirtyRef.current && capabilitiesRef.current.edit && !viewerModeRef.current) {
+        scheduleSessionCheckpoint();
+      }
+    });
+  }, [scheduleSessionCheckpoint]);
+
+  const handleNavigateVrLink = useCallback((href: string) => {
+    if (timelineRef.current.isRecording()) {
+      showToast('Stop recording first.');
+      return;
+    }
+    void Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]).finally(() => {
+      window.location.assign(href);
+    });
+  }, [flushTakeRecovery, flushSessionCheckpoint, showToast]);
+
+  const handleWalkInVr = useCallback(async (options?: { preferRecordedTake?: boolean }) => {
+    if (walkInVrBusyRef.current) return;
+    if (timelineRef.current.isRecording()) {
+      showToast('Stop recording first.');
+      return;
+    }
+    const liveOutputActive =
+      liveDmxRef.current.hasOutputActivity()
+      || clockModeRef.current !== 'master'
+      || Boolean(aiBridgeRef.current?.enabled);
+    if (liveOutputActive) {
+      const ok = window.confirm(
+        'Opening Walk in VR will stop active DMX, Show Control, and AI Bridge output in this window. Continue?',
+      );
+      if (!ok) return;
+    }
+    walkInVrBusyRef.current = true;
+    try {
+      await Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]);
+      if (concertActIndexRef.current !== null && !options?.preferRecordedTake) {
+        window.location.assign(
+          `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
+        );
+        return;
+      }
+      const file = deskShowFile(rig, cues, showState, activeCueId, timeline.snapshot());
+      const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
+      const saved = await saveCustomStageForXrWalk({
+        showFile: file,
+        resolveModelBytes: digest => activeBundleAssets.current?.read('venue-prop-glb', digest),
+        resolveTrajectoryBytes: id => activeBundleAssets.current?.read('drone-trajectory', id),
+        resolveAudioFile: name => assets.current.get('file:' + name)?.file,
+      });
+      if (!saved.ok || !saved.id) {
+        showToast(saved.reason ?? 'Could not prepare custom stage VR handoff.');
+        return;
+      }
+      if (saved.warnings?.length) showToast(saved.warnings[0]);
+      window.location.assign(`${import.meta.env.BASE_URL}xr-show.html?walk=${encodeURIComponent(saved.id)}`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not open Walk in VR.');
+    } finally {
+      walkInVrBusyRef.current = false;
+    }
+  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
+
+  const serializeCurrentShow = async (format: 'sfshow' | 'bundle' | 'show' | 'loose-show') => {
+    const file = deskShowFile(rig, cues, showState, activeCueId, timeline.snapshot());
+    if (format === 'sfshow' || format === 'bundle') {
+      const reference = activeBundleAssets.current?.retain();
+      const bundledMedia = new Map(assets.current);
+      try {
+        const { createShowBundle } = await loadShowBundle();
+        const blob = await createShowBundle(file, bundledMedia, reference);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        return { file, blob, bytes };
+      } finally {
+        reference?.release();
+      }
+    }
+    if (format === 'loose-show') {
+      const entries = activeBundleAssets.current?.entries ?? [];
+      const text = entries.length
+        ? (await loadShowBundle()).serializeLooseShow(file, entries)
+        : JSON.stringify(file, null, 2) + '\n';
+      return { file, text };
+    }
+    return { file, text: JSON.stringify(file, null, 2) + '\n' };
+  };
+
+  const handleDesktopSave = async () => {
+    if (!capabilitiesRef.current.save) return;
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.documentAction) {
+      await saveDocument('sfshow');
+      return;
+    }
+    const saveStartRev = sessionDirtyMutationRevRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const docState = await bridge.documentAction({ type: 'getState' });
+    const targetFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' =
+      docState.canDirectSave && docState.saveFormat ? docState.saveFormat : 'sfshow';
+    const serialized = await serializeCurrentShow(targetFormat);
+    // M1: Fail closed if another document opened/detached while bundle serialization was running.
+    if (desktopDocEpochRef.current !== startDocEpoch) {
+      showToast('The active show changed while saving; save again.');
+      return;
+    }
+    const res = await bridge.documentAction({
+      type: 'saveCurrent',
+      format: targetFormat,
+      suggestedName: rig.name,
+      title: rig.name,
+      expectedDocGeneration: docState.canDirectSave ? (docState.docGeneration ?? null) : null,
+      ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
+    });
+    if (res.stale && !res.saved) {
+      showToast('The active show changed while saving; save again.');
+      return;
+    }
+    if (res.saved) {
+      if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
+        markConfirmedDiskSave();
+      }
+      showToast(`Saved ${res.displayName || rig.name}.`);
+    }
+  };
+
+  const handleNewShow = () => {
+    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
+    if (designerOpenRef.current) {
+      showToast('Apply or cancel the open stage plan before starting a new show.');
+      return;
+    }
+    if (captureRecordingActiveRef.current) {
+      showToast('Stop recording before starting a new show.');
+      return;
+    }
+    if (fileDirtyRef.current && !window.confirm('Discard unsaved changes and start a new show?')) {
+      return;
+    }
+    stopLiveOutputBeforeStructuralChange('Started a new show');
+    clearConcertSession(true);
+    const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
+    const nextStage = structuredClone(SIGNAL_TOWER_STAGE);
+    const nextLook: ShowState = {
+      ...structuredClone(INITIAL_SHOW_STATE),
+      laser: signalTowerLaser(INITIAL_SHOW_STATE.laser),
+      led: { ...INITIAL_SHOW_STATE.led, tourText: 'SIGNAL TOWER // LIVE FEED' },
+    };
+    const fresh = makeShowFile(
+      nextRig,
+      presetCues(nextRig),
+      nextLook,
+      null,
+      { camera: 'foh', volume: 0.72 },
+      undefined,
+      { music: NO_MUSIC, screen: NO_SCREEN },
+      nextStage,
+    );
+    installShowDocument(fresh, [], undefined, []);
+    markConfirmedDiskSave();
+    void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
+    showToast('Started a new show.');
+  };
+
   const saveDocument = async (action: FileAction) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
-    if (action === 'show' || action === 'bundle') {
-      const validActiveCue = cues.some(c => c.id === activeCueId) ? activeCueId : null;
-      const file = makeShowFile(rig, cues, showState, validActiveCue, { camera: activeCamera, volume }, timeline.snapshot(),
-        { music: readMusic(), screen: readScreen() }, nativeStage.current, interchangeRef.current, crowdRef.current);
+    if (action === 'sfshow') {
+      const saveStartRev = sessionDirtyMutationRevRef.current;
+      const serialized = await serializeCurrentShow('sfshow');
+      const bridge = window.stageforgeDesktop;
+      if (bridge?.documentAction) {
+        const startDocEpoch = desktopDocEpochRef.current;
+        const res = await bridge.documentAction({
+          type: 'saveAs',
+          format: 'sfshow',
+          suggestedName: rig.name,
+          title: rig.name,
+          bytes: serialized.bytes,
+        });
+        if (res.stale && !res.saved) {
+          showToast('The active show changed while saving; save again.');
+          return;
+        }
+        if (res.saved) {
+          if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
+            markConfirmedDiskSave();
+          }
+          showToast(`Saved ${res.displayName || `${rig.name}.sfshow`}.`);
+        }
+        return;
+      }
+      downloadStageFile(rig.name, 'sfshow', serialized.blob!);
+      if (sessionDirtyMutationRevRef.current === saveStartRev) {
+        markConfirmedDiskSave();
+      }
+      return;
+    }
+    if (action === 'show' || action === 'loose-show' || action === 'bundle') {
+      const saveStartRev = sessionDirtyMutationRevRef.current;
+      const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
+      const file = deskShowFile(rig, cues, showState, activeCueId, timeline.snapshot());
+      if (hasDesktopConfirm) {
+        pendingDesktopSaveRevRef.current = saveStartRev;
+      }
       if (action === 'bundle') {
-        const { createShowBundle } = await import('./data/showBundle');
-        downloadStageFile(rig.name, 'stageforge.zip', await createShowBundle(file, assets.current));
+        const reference = activeBundleAssets.current?.retain();
+        const bundledMedia = new Map(assets.current);
+        try {
+          const { createShowBundle } = await loadShowBundle();
+          downloadStageFile(rig.name, 'stageforge.zip', await createShowBundle(file, bundledMedia, reference));
+        }
+        finally { reference?.release(); }
+      } else if (action === 'loose-show') {
+        const entries = activeBundleAssets.current?.entries ?? [];
+        const json = entries.length
+          ? (await loadShowBundle()).serializeLooseShow(file, entries)
+          : JSON.stringify(file, null, 2) + '\n';
+        downloadStageFile(rig.name, 'stageforge.loose.json', new Blob([json], { type: 'application/json' }));
       } else {
         downloadStageFile(rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' }));
+        if (file.stage?.layout?.models?.length) {
+          showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).');
+        }
+      }
+      // On desktop, wait for Electron's `will-download` `done` state === 'completed' so canceling the Save dialog
+      // never wipes dirty state or the local checkpoint (QA High-1 / DL9). On web, clear only if no edits raced.
+      if (!hasDesktopConfirm && sessionDirtyMutationRevRef.current === saveStartRev) {
+        markConfirmedDiskSave();
       }
     } else if (action === 'glb') {
       if (!engineRef.current) throw new Error('The 3D stage is still loading.');
       downloadStageFile(rig.name, 'glb', await engineRef.current.exportCurrentStageGlb());
     } else if (action === 'mvr') {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
-      const prev = interchangeRef.current;
-      const exported = exportMvrDocument(rig, nativeStage.current, version, prev, mvrResourcesRef.current);
-      // Persist emitted UUIDs while keeping any prior passthrough intact (never silently prune it on export).
-      interchangeRef.current = prev?.mvr?.passthrough
+      if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
+      const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
+      const stage = identifyStageLayout(stageWithExportedIds(nativeStage.current), rig, prev?.mvr?.uuids);
+      const exported = exportMvrDocument(rig, stage, version, prev, bundleMvrResources(activeBundleAssets.current));
+      // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
+      const nextInterchange = prev?.mvr?.passthrough
         ? { mvr: { ...exported.interchange.mvr, passthrough: prev.mvr.passthrough } }
         : exported.interchange;
+      // Reuse exported IDs on later saves without replacing the live, pre-flighted layout.
+      const liveLayout = nativeStage.current?.layout;
+      if (liveLayout && stage?.layout) exportedLayouts.current.set(liveLayout, stage.layout);
+      interchangeRef.current = nextInterchange;
       downloadStageFile(rig.name, 'mvr', new Blob([exported.bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
       if (exported.notes.length) showToast(`Exported MVR · ${exported.notes.join(' ')}`);
     } else if (action === 'dxf') {
@@ -4132,19 +7539,19 @@ export const App: React.FC = () => {
     } else if (action === 'riggingPowerCsv') {
       downloadStageFile(rig.name, 'rigging-power.csv', new Blob([riggingPowerCsv(rig, studioStage)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'patchSheetCsv') {
-      const { buildShowPaperwork, patchSheetCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, patchSheetCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'patch-sheet.csv', new Blob([patchSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'instrumentScheduleCsv') {
-      const { buildShowPaperwork, instrumentScheduleCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, instrumentScheduleCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'instrument-schedule.csv', new Blob([instrumentScheduleCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'channelHookupCsv') {
-      const { buildShowPaperwork, channelHookupCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, channelHookupCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'channel-hookup.csv', new Blob([channelHookupCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'cueSheetCsv') {
-      const { buildShowPaperwork, cueSheetCsv } = await import('./data/showPaperwork');
+      const { buildShowPaperwork, cueSheetCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'cue-sheet.csv', new Blob([cueSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else {
@@ -4207,9 +7614,100 @@ export const App: React.FC = () => {
     if (count) wallClock.refresh();
     return count ? `Relinked ${count} media reference${count === 1 ? '' : 's'}.` : 'Choose media with the filenames listed in this show.';
   };
-  const fileCommand = React.useEffectEvent(async (command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'export' | FileAction, source?: string | Uint8Array) => {
+  const replaceAttachedAsset = async (entry: BundleAssetManifestEntry, file: File, relink: boolean) => {
+    if (!capabilitiesRef.current.edit) return;
+    const current = activeBundleAssets.current;
+    if (!current?.entries.some(asset => asset.role === entry.role && asset.id === entry.id)) return;
+    const epoch = sessionEpochRef.current;
+    let replacement: BundleAssetInput;
+    let gdtf: GdtfAttachment['summary'] | undefined;
+    if (relink) {
+      const { relinkBundleAssets } = await loadShowBundle();
+      const linked = await relinkBundleAssets([entry], [new File([file], entry.name, { type: file.type })], {
+        checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries),
+      });
+      replacement = linked.assets[0];
+      if (!hasBundleAssetData(replacement)) throw new Error(`Could not relink ${entry.name}. Choose the original file.`);
+    } else {
+      bundleAssetStore.checkPotentialCapacity(file.size);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (isGdtfBundleAsset(entry)) gdtf = gdtfPlayback.readAttachment(bytes);
+      replacement = await createBundleAsset({
+        id: entry.id, role: entry.role, name: entry.name, mime: file.type || entry.mime, required: entry.required,
+        provenance: { source: 'replaced', importedAt: new Date().toISOString(), originalName: file.name },
+      }, bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    }
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || activeBundleAssets.current !== current) return;
+    const reference = bundleAssetStore.retain(current.readAll().map(asset =>
+      asset.entry.role === entry.role && asset.entry.id === entry.id ? replacement : asset));
+    try {
+      applyDocumentEdit(relink ? 'Relinked an attached asset' : 'Replaced an attached asset', () => {
+        installBundleAssets(reference);
+        if (gdtf) gdtfPlayback.rememberAttachment(activeBundleAssets.current, replacement.entry.sha256, gdtf);
+      });
+    }
+    finally { reference.release(); }
+  };
+  const prepareGdtfAttachment = async (file: File): Promise<GdtfAttachment> => {
+    const bundle = activeBundleAssets.current;
+    const epoch = sessionEpochRef.current;
+    if (!portableBundleName(file.name) || !/\.gdtf$/iu.test(file.name) || file.name.length > 255) {
+      throw new Error('Choose a .gdtf file with a portable filename.');
+    }
+    const occupied = new Set(bundle?.entries.filter(isGdtfBundleAsset).map(entry => gdtfSpecKey(entry.name)));
+    for (const profile of BUNDLED_GDTF_PROFILES) occupied.add(gdtfSpecKey(profile.spec));
+    let name = file.name;
+    const stem = name.slice(0, -5);
+    for (let index = 2; occupied.has(gdtfSpecKey(name)); index++) name = `${stem.slice(0, 244)}-${index}.gdtf`;
+    bundleAssetStore.checkPotentialCapacity(file.size);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const summary = gdtfPlayback.readAttachment(bytes);
+    if (!summary.modes.some(mode => mode.name && mode.name.length <= 512)) throw new Error('This GDTF profile has no selectable DMX modes.');
+    const asset = await createBundleAsset({
+      id: name, role: 'gdtf-profile', name, mime: 'application/zip', required: false,
+      provenance: { source: 'attached', importedAt: new Date().toISOString(), originalName: file.name },
+    }, bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    if (epoch !== sessionEpochRef.current || bundle !== activeBundleAssets.current || !capabilitiesRef.current.edit) {
+      throw new Error('The show changed while reading the GDTF profile. Choose the file again.');
+    }
+    return { asset, summary, bundle, epoch };
+  };
+  const gdtfModes = (spec: string) => gdtfPlayback.modes(activeBundleAssets.current, spec);
+  const applyGdtfPersonality = (key: string, spec: string, mode: string, attachment?: GdtfAttachment) => {
+    if (!capabilitiesRef.current.edit) return;
+    const current = activeBundleAssets.current;
+    if (!buildDmxPatch(rigRef.current).units.some(unit => fixtureInterchangeKey(unit.scope, unit.groupId, unit.ordinal) === key)) {
+      throw new Error('The selected fixture is no longer in the patch.');
+    }
+    if (attachment && (attachment.bundle !== current || attachment.epoch !== sessionEpochRef.current)) {
+      throw new Error('The show changed while selecting the GDTF profile. Choose the file again.');
+    }
+    const modes = attachment ? attachment.summary.modes.map(candidate => candidate.name) : gdtfModes(spec);
+    if (!mode || mode.length > 512 || !modes.includes(mode)) throw new Error('Select a DMX mode defined in the GDTF profile.');
+    if (attachment) spec = attachment.asset.entry.name;
+    const existing = interchangeRef.current;
+    const priorSpecs = existing?.mvr?.fixtureSpecs ?? {};
+    if (!Object.hasOwn(priorSpecs, key) && Object.keys(priorSpecs).length >= 4096) throw new Error('This show has reached its GDTF fixture binding limit.');
+    const next = normalizeInterchange({ ...existing, mvr: { ...existing?.mvr, fixtureSpecs: { ...priorSpecs, [key]: { spec, mode } } } });
+    const reference = attachment && bundleAssetStore.retain([...(current?.readAll() ?? []), attachment.asset]);
+    try {
+      applyDocumentEdit('GDTF personality changed', () => {
+        interchangeRef.current = next;
+        if (attachment && reference) {
+          installBundleAssets(reference);
+          gdtfPlayback.rememberAttachment(activeBundleAssets.current, attachment.asset.entry.sha256, attachment.summary);
+        }
+      });
+    } finally { reference?.release(); }
+  };
+  const fileCommand = React.useEffectEvent(async (
+    command: 'open' | 'openBundle' | 'openMvr' | 'openViewer' | 'newShow' | 'save' | 'export' | FileAction,
+    source?: string | Uint8Array,
+    meta?: DesktopOpenMetaBridge,
+  ) => {
     if (command === 'openViewer') {
       if (source === undefined) return;
+      setStartPanelOpen(false);
       if (designerOpenRef.current) {
         window.alert('Apply or cancel the open stage plan before opening a show in the viewer.');
         return;
@@ -4222,27 +7720,56 @@ export const App: React.FC = () => {
       return;
     }
     // Ignore all mutating/saving/exporting desktop menu commands while in pitch viewer mode.
-    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) {
+      ackDesktopOpen(meta?.openToken, false);
+      return;
+    }
     if (designerOpenRef.current) {
+      ackDesktopOpen(meta?.openToken, false);
       window.alert('Apply or cancel the open stage plan before opening or exporting a rig.');
+      return;
+    }
+    if (command === 'newShow') {
+      setStartPanelOpen(false);
+      handleNewShow();
+      return;
+    }
+    if (command === 'save') {
+      void handleDesktopSave().catch(e => window.alert(e instanceof Error ? e.message : 'Could not save this show.'));
       return;
     }
     if (command !== 'open' && command !== 'openBundle' && command !== 'openMvr') {
       void saveDocument(command === 'export' ? 'rig' : command).catch(e => window.alert(e.message));
       return;
     }
-    if (source === undefined) return;
+    if (source === undefined) {
+      ackDesktopOpen(meta?.openToken, false);
+      return;
+    }
+    setStartPanelOpen(false);
     const request = ++openRequestRef.current;
     beginApcDocumentRequest(request);
     setPendingMvr(null);
+    setPendingLooseShow(null);
     try {
       if (command === 'openMvr' && typeof source !== 'string') {
         setFilesOpen(false);
-        await openMvrBytes(source, request, 'MVR scene');
+        const outcome = await openMvrBytes(source, request, meta?.displayName || 'MVR scene', meta?.openToken);
+        if (outcome === 'cancelled') ackDesktopOpen(meta?.openToken, false);
+      } else if (command === 'openBundle' && typeof source !== 'string') {
+        const ok = await openBundleBytes(source, request, Boolean(meta?.openToken));
+        ackDesktopOpen(meta?.openToken, ok, ok ? rigRef.current.name : undefined);
+      } else if (typeof source === 'string') {
+        const outcome = await openLooseOrDocument(source, request, sessionEpochRef.current, meta?.openToken);
+        if (outcome === 'show') ackDesktopOpen(meta?.openToken, true, rigRef.current.name);
+        else if (outcome === 'loose') ackDesktopOpen(meta?.openToken, true, rigRef.current.name, false, 'loose-show');
+        else if (outcome === 'rig') ackDesktopOpen(meta?.openToken, true, rigRef.current.name, true);
+        else if (outcome === 'cancelled') ackDesktopOpen(meta?.openToken, false);
+      } else {
+        ackDesktopOpen(meta?.openToken, false);
       }
-      else if (command === 'openBundle' && typeof source !== 'string') await openBundleBytes(source, request);
-      else if (typeof source === 'string') openDocument(source);
     } catch (error) {
+      ackDesktopOpen(meta?.openToken, false);
       if (request === openRequestRef.current) {
         window.alert(error instanceof Error ? error.message : 'Could not open this StageForge rig.');
       }
@@ -4252,11 +7779,123 @@ export const App: React.FC = () => {
   });
   useEffect(() => window.stageforgeDesktop?.onRigCommand(fileCommand), []);
 
+  // DL15: Subscribe to desktop Recent Files (opaque IDs only) and auto-close StartPanel when an OS file open is queued.
+  useEffect(() => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge || viewerMode) return;
+    let active = true;
+    const unsub = bridge.onRecentFiles?.((list) => {
+      if (active) setDesktopRecentFiles(list);
+    });
+    void bridge.documentAction?.({ type: 'getState' })?.then((state) => {
+      if (!active) return;
+      if (Array.isArray(state.recent)) setDesktopRecentFiles(state.recent);
+      if (state.hasPendingOpen || state.hasFile) setStartPanelOpen(false);
+    })?.catch(() => {});
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [viewerMode]);
+
+  // DL17 / EL13: Push sanitized renderer graphics/timer/Cinematic diagnostics to desktop main process for Help -> Copy Diagnostics Report.
+  const flushDesktopDiagnosticsSnapshot = useCallback(async () => {
+    const bridge = window.stageforgeDesktop;
+    if (!bridge?.desktopDiagnostics) return;
+    const diag = getDisplayDiagnostics();
+    const cin = diag?.cinematic ?? null;
+    await bridge.desktopDiagnostics({
+      type: 'updateRendererSnapshot',
+      snapshot: {
+        qualityPreset: qualityStateRef.current.preset,
+        effectiveQualityPreset: resolvedQualityRef.current.effectivePreset,
+        renderTier,
+        gpuTimerStatus: diag?.gpuTimerStatus ?? 'unavailable',
+        gpuMs: typeof diag?.lastGpuMs === 'number' && Number.isFinite(diag.lastGpuMs) ? diag.lastGpuMs : null,
+        cinematic: cin ? {
+          active: cin.active,
+          depthFxActive: cin.depthFxActive,
+          contactAoActive: cin.contactAoActive,
+          heroShadowsActive: cin.heroShadowsActive,
+          fxObjectCount: cin.fxObjectCount,
+          estimatedRtBytes: cin.estimatedRtBytes,
+          passTimingsMs: cin.passTimingsMs,
+        } : null,
+      },
+    }).catch(() => {});
+  }, [getDisplayDiagnostics, renderTier]);
+
+  useEffect(() => {
+    if (!window.stageforgeDesktop?.desktopDiagnostics) return;
+    void flushDesktopDiagnosticsSnapshot();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void flushDesktopDiagnosticsSnapshot();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [flushDesktopDiagnosticsSnapshot, qualityState.preset, resolvedQuality.effectivePreset, resolvedQuality.cinematic]);
+
+  // DL14: Safe Editor window drag-and-drop for `.sfshow`, `.stageforge.zip`, `.stageforge.*json`, and `.mvr`.
+  const openDroppedFile = React.useEffectEvent(async (file: File) => {
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
+    if (designerOpenRef.current || captureRecordingActiveRef.current) return;
+    if (filesOpen || captureOpen || pendingMvrRef.current || pendingLooseShowRef.current) return;
+    const lower = file.name.toLowerCase();
+    const isStageForgeDrop =
+      lower.endsWith('.sfshow')
+      || lower.endsWith('.stageforge.zip')
+      || lower.endsWith('.stageforge.show.json')
+      || lower.endsWith('.stageforge.loose.json')
+      || lower.endsWith('.stageforge.json')
+      || lower.endsWith('.mvr');
+    if (!isStageForgeDrop) return;
+    // M3: Require explicit confirmation before drag-drop replaces unsaved changes.
+    if (fileDirtyRef.current && !window.confirm(`Open "${file.name}" and discard unsaved changes?`)) {
+      return;
+    }
+    setStartPanelOpen(false);
+    try {
+      await openFile(file);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not open the dropped file.');
+    }
+  });
+  useEffect(() => {
+    if (viewerMode) return;
+    const onDragOver = (e: DragEvent) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      if (designerOpenRef.current || captureRecordingActiveRef.current) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (e: DragEvent) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (
+        lower.endsWith('.sfshow')
+        || lower.endsWith('.stageforge.zip')
+        || lower.endsWith('.stageforge.show.json')
+        || lower.endsWith('.stageforge.loose.json')
+        || lower.endsWith('.stageforge.json')
+        || lower.endsWith('.mvr')
+      ) {
+        e.preventDefault();
+        void openDroppedFile(file);
+      }
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [viewerMode]);
+
   const apcRig = useMemo(() => resolveApcRig(resolveStudioGeometry(rig, studioStage?.layout).rig), [rig, studioStage?.layout]);
   const apcSessionEpoch = sessionEpochRef.current;
   const apcLookEpoch = apcDocumentEpoch.current;
-  // Dialogs that can change the show pause the desk. Cinema mode does not: it is how a show is watched while it is played.
-  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || viewingMvrReport || cueEditor || costModalOpen;
+  // Dialogs that can change the show pause the desk. Read-only Help and Cinema mode keep kill authority live.
+  apcModalRef.current = !!designerRig || filesOpen || !!pendingMvr || !!pendingLooseShow || viewingMvrReport || cueEditor || costModalOpen || patchEditorOpen;
   const apcScope = (epoch: number) => epoch === apcEpoch.current && apcLookEpoch === apcDocumentEpoch.current &&
     apcSessionEpoch === sessionEpochRef.current &&
     apcOpenRef.current && capabilitiesRef.current.edit && capabilitiesRef.current.controllers && !viewerModeRef.current &&
@@ -4580,7 +8219,7 @@ export const App: React.FC = () => {
   useEffect(() => { apcRearm.current(); }, [activeCueId, showControl.clockMode, timeline.mode]);
 
   const controller = useShowGamepad({
-    enabled: capabilities.controllers && !costModalOpen && !designerRig && !filesOpen && !pendingMvr && !viewingMvrReport && !cueEditor && timeline.mode !== 'playing',
+    enabled: capabilities.controllers && !apcModalRef.current && !helpOpen && !ldiSplashOpen && !startPanelOpen && timeline.mode !== 'playing',
     command: action => {
       if (!capabilitiesRef.current.controllers) return;
       switch (action) {
@@ -4637,8 +8276,8 @@ export const App: React.FC = () => {
 
   const demoOpeningBlack = showState.autoDirector && audioDiscrete.openingBlack;
   useEffect(() => {
-    if (!viewerMode && (cinemaMode || designerRig || costModalOpen)) clearAllBumps();
-  }, [cinemaMode, designerRig, costModalOpen, viewerMode, clearAllBumps]);
+    if (!viewerMode && (cinemaMode || designerRig || costModalOpen || helpOpen || ldiSplashOpen || startPanelOpen || captureOpen)) clearAllBumps();
+  }, [cinemaMode, designerRig, costModalOpen, helpOpen, ldiSplashOpen, startPanelOpen, captureOpen, viewerMode, clearAllBumps]);
   // Every cue the take fires; the console draws them all as scrubber markers.
   const takeCues = useMemo(() => (timeline.timeline?.events ?? [])
     .filter((e): e is TimelineEvent & { cueId: string } => typeof e.cueId === 'string')
@@ -4654,6 +8293,7 @@ export const App: React.FC = () => {
       return;
     }
     if (!hasTake || timeline.mode !== 'idle') return;
+    setPlaybackTarget('take');
     if (missing.length) showToast(viewerModeRef.current
       ? `Playing with missing media (${missing.join(', ')}) · use Relink.`
       : `Playing with missing media. Relink ${missing.join(', ')} in Files.`);
@@ -4670,6 +8310,7 @@ export const App: React.FC = () => {
       return;
     }
     if (!hasTake || timeline.mode !== 'idle') return;
+    setPlaybackTarget('take');
     cancelCuePreview(false);
     cancelDemoLoads();
     if (missing.length) showToast(viewerModeRef.current
@@ -4689,7 +8330,10 @@ export const App: React.FC = () => {
     wallClock.set(timeline.playhead(), false, endMs);
   };
   const seekTake = (ms: number) => {
-    if (hasTake && timeline.mode !== 'recording') cancelDemoLoads();
+    if (hasTake && timeline.mode !== 'recording') {
+      cancelDemoLoads();
+      setPlaybackTarget('take');
+    }
     const endMs = Math.max(timeline.timeline?.durationMs ?? 0, nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0);
     const clamped = Math.max(0, Math.min(endMs, Math.round(ms)));
     const keepPlaying = timeline.mode === 'playing' && clamped < endMs;
@@ -4698,11 +8342,121 @@ export const App: React.FC = () => {
     engineRef.current?.releaseDirector(false); previewRig();
     timeline.seek(clamped);
     wallClock.set(clamped, keepPlaying, endMs);
+    if (cameraDirectorRef.current?.isEnabled()) {
+      cameraDirectorRef.current.scrubToTimeline(
+        getDirectorBindings(),
+        { cameraShots: cameraShotsRef.current, timeline: timelineRef.current.read(), cues: cuesRef.current },
+        clamped,
+      );
+    }
+  };
+  const stopTakeTransport = () => {
+    const take = timelineRef.current;
+    if (take.isRecording() && capabilitiesRef.current.edit) {
+      const hadPrior = replacedPriorTakeRef.current;
+      replacedPriorTakeRef.current = false;
+      window.clearTimeout(recoveryTimerRef.current);
+      recoveryEpochRef.current += 1;
+      const recorded = applyDocumentEdit('Take recorded', () => take.stop(), { takeOnly: true });
+      const expectedRev = historyEditRevisionRef.current;
+      setPlaybackTarget('take');
+      setRecoverableTake(null);
+      void saveTakeRecoveryNow(false);
+      if (hadPrior) {
+        if (recorded) {
+          showToast('Take replaced', {
+            label: 'Undo',
+            onClick: () => {
+              clearToasts();
+              if (historyEditRevisionRef.current === expectedRev) {
+                stepDocumentHistory('undo');
+              }
+            },
+          }, 6000);
+        } else {
+          showToast('Take replaced (too large for Undo — save Show Bundle)', undefined, 6000);
+        }
+      }
+    } else take.stop();
+  };
+  const cancelTakeRecording = () => {
+    if (!timelineRef.current.isRecording()) return;
+    replacedPriorTakeRef.current = false;
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryEpochRef.current += 1;
+    cancelDemoLoads();
+    cancelCuePreview(false);
+    timelineRef.current.cancelRecording();
+    replaying.current = false;
+    const restored = timelineRef.current.read();
+    const endMs = Math.max(restored?.durationMs ?? 0, nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0);
+    wallClock.set(timelineRef.current.playhead(), false, endMs || Infinity);
+    // Discard any 1s draft saved during the cancelled recording so reload restores the prior take (or nothing).
+    void defaultTakeRecoveryStore.discardDraft().then(() => {
+      if (restored && (restored.events.length > 0 || restored.durationMs > 0)) {
+        return saveTakeRecoveryNow(false);
+      }
+      return undefined;
+    }).catch(() => {});
+    showToast('Recording cancelled — previous take restored.');
+  };
+  const handleTrimTake = (startMs: number, endMs: number) => {
+    if (!capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    const snap = timelineRef.current.readTakeSnapshot();
+    if (!snap.timeline || (snap.timeline.events.length === 0 && snap.timeline.durationMs <= 0)) return;
+    const fallbackBase: TransportFrame = snap.base ?? {
+      look: showStateRef.current,
+      cueId: activeCueIdRef.current,
+      camera: activeCamera,
+      volume,
+      bump: EMPTY_BUMP,
+      music: readMusic(),
+      screen: readScreen(),
+    };
+    let trimmed: ReturnType<typeof trimShowTake>;
+    try {
+      trimmed = trimShowTake(snap.timeline, nativeStage.current, startMs, endMs, fallbackBase, cuesRef.current, fxRef.current.spectacle?.programs);
+      const candidateShow = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, trimmed.timeline, undefined, trimmed.stage);
+      parseShowFile(JSON.stringify(candidateShow));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not trim take.');
+      return;
+    }
+    const stageChanged = trimmed.stage !== nativeStage.current;
+    window.clearTimeout(recoveryTimerRef.current);
+    recoveryEpochRef.current += 1;
+    const recorded = applyDocumentEdit('Take trimmed', () => {
+      if (stageChanged) {
+        installStage(trimmed.stage);
+        queueDesign(rigRef.current);
+      }
+      timelineRef.current.replaceTakeSnapshot({ timeline: trimmed.timeline, base: trimmed.base });
+      showControlRef.current.syncFromShowTimeline(trimmed.timeline);
+      const nextEnd = Math.max(trimmed.timeline.durationMs, trimmed.stage?.screenEvents.at(-1)?.atMs ?? 0);
+      wallClock.set(0, false, nextEnd || Infinity);
+    }, { takeOnly: !stageChanged });
+    const expectedRev = historyEditRevisionRef.current;
+    setPlaybackTarget('take');
+    setRecoverableTake(null);
+    void saveTakeRecoveryNow(false);
+    if (recorded) {
+      showToast('Take trimmed', {
+        label: 'Undo',
+        onClick: () => {
+          clearToasts();
+          if (historyEditRevisionRef.current === expectedRev) {
+            stepDocumentHistory('undo');
+          }
+        },
+      }, 6000);
+    } else {
+      showToast('Take trimmed.');
+    }
   };
   const stopTake = () => {
     if (timeline.mode !== 'idle') cancelDemoLoads();
     cancelCuePreview(false);
-    timeline.stop();
+    stopTakeTransport();
     replaying.current = false;
     wallClock.set(timeline.playhead(), false);
   };
@@ -4744,61 +8498,64 @@ export const App: React.FC = () => {
     if (candidate.kind === 'propose_show' && candidate.show) {
       const file = candidate.show;
       const nextRig = normalizeDesign(file.rig);
-      stopLiveWallRef.current();
-      cancelDemoLoads();
-      const wall = file.media?.screen ?? NO_SCREEN;
-      // Preserve existing asset blob URLs so Revert AI changes can restore media intact.
-      const look = wallLook(file.look, wall);
-      timelineRef.current.replace(file.timeline, {
-        look: file.look,
-        cueId: file.activeCueId,
-        camera: file.controls?.camera ?? 'foh',
-        volume: file.controls?.volume ?? 0.72,
-        bump: EMPTY_BUMP,
-        screen: wall,
-        music: file.media?.music ?? NO_MUSIC,
-      });
-      installStage(file.stage);
-      installCrowd(file.crowd);
-      installInterchange(file.interchange);
-      takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
-      showControlRef.current.syncFromShowTimeline(file.timeline);
-      wallClock.set(0, false);
-      setFollow(null);
-      followInitiatedByAiRef.current = false;
-      directorArmed.current = false;
-      replaying.current = false;
-      audioEngineRef.current?.stopAll();
-      clearAllBumps();
-      expectedMusic.current = file.media?.music ?? NO_MUSIC;
-      applyRig(nextRig, false, 'transient');
-      cuesRef.current = file.cues;
-      activeCueIdRef.current = file.activeCueId;
-      setCues(file.cues);
-      setActiveCueId(file.activeCueId);
-      setCueModified(differsFromCue(look, file.cues.find((c) => c.id === file.activeCueId), wall));
-      setShowState(look);
-      autoDirRef.current = look.autoDirector;
-      setScreen(wall);
-      setVolume(file.controls?.volume ?? 0.72);
-      setActiveCamera(file.controls?.camera ?? 'foh');
-      audioEngineRef.current?.setBpm(look.bpm);
-      audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
-      engineRef.current?.releaseDirector(false);
-      engineRef.current?.setShowState(look);
-      engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
-      previewRig();
-      aiDeskRefs.current = {
-        ...aiDeskRefs.current,
-        rig: nextRig,
-        studioStage: file.stage,
-        cues: file.cues,
-        showState: look,
-        activeCueId: file.activeCueId,
-        activeCamera: file.controls?.camera ?? 'foh',
-        volume: file.controls?.volume ?? 0.72,
-      };
-      advanceArtNetDocument();
+      applyDocumentEdit('Applied an AI show', () => {
+        stopLiveWallRef.current();
+        cancelDemoLoads();
+        const wall = file.media?.screen ?? NO_SCREEN;
+        // Preserve existing asset blob URLs so Revert AI changes can restore media intact.
+        const look = wallLook(file.look, wall);
+        timelineRef.current.replace(file.timeline, {
+          look: file.look,
+          cueId: file.activeCueId,
+          camera: file.controls?.camera ?? 'foh',
+          volume: file.controls?.volume ?? 0.72,
+          bump: EMPTY_BUMP,
+          screen: wall,
+          music: file.media?.music ?? NO_MUSIC,
+        });
+        installStage(file.stage);
+        installCrowd(file.crowd);
+        installInterchange(file.interchange);
+        takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
+        showControlRef.current.syncFromShowTimeline(file.timeline);
+        wallClock.set(0, false);
+        setFollow(null);
+        followInitiatedByAiRef.current = false;
+        directorArmed.current = false;
+        replaying.current = false;
+        audioEngineRef.current?.stopAll();
+        clearAllBumps();
+        expectedMusic.current = file.media?.music ?? NO_MUSIC;
+        applyRig(nextRig, false, 'transient');
+        activeCueIdRef.current = file.activeCueId;
+        installCues(file.cues);
+        installDocLayers(file);
+        setActiveCueId(file.activeCueId);
+        setCueModified(differsFromCue(look, file.cues.find((c) => c.id === file.activeCueId), wall));
+        showStateRef.current = look;
+        setShowState(look);
+        autoDirRef.current = look.autoDirector;
+        setScreen(wall);
+        setVolume(file.controls?.volume ?? 0.72);
+        setActiveCamera(file.controls?.camera ?? 'foh');
+        audioEngineRef.current?.setBpm(look.bpm);
+        audioEngineRef.current?.setVolume(file.controls?.volume ?? 0.72);
+        engineRef.current?.releaseDirector(false);
+        engineRef.current?.setShowState(look);
+        engineRef.current?.setCameraPreset(file.controls?.camera ?? 'foh');
+        previewRig();
+        aiDeskRefs.current = {
+          ...aiDeskRefs.current,
+          rig: nextRig,
+          studioStage: file.stage,
+          cues: file.cues,
+          showState: look,
+          activeCueId: file.activeCueId,
+          activeCamera: file.controls?.camera ?? 'foh',
+          volume: file.controls?.volume ?? 0.72,
+        };
+        advanceInputDocument();
+      }, { mode: 'switch' });
       return true;
     }
     if ((candidate.kind === 'propose_look' || candidate.kind === 'propose_audio_mapping') && candidate.look) {
@@ -4816,48 +8573,31 @@ export const App: React.FC = () => {
     }
     if (candidate.kind === 'propose_cue' && candidate.cues) {
       const nextCues = structuredClone(candidate.cues);
-      const prevOrder = cuesRef.current.map((c) => c.id).join('\0');
-      const nextOrder = nextCues.map((c) => c.id).join('\0');
-      const nextActiveId = resolveAcceptedCueActiveId(activeCueIdRef.current, nextCues);
-      if (nextActiveId !== activeCueIdRef.current || prevOrder !== nextOrder) {
-        setFollow(null);
-        followInitiatedByAiRef.current = false;
-      }
-      cuesRef.current = nextCues;
-      setCues(nextCues);
-      activeCueIdRef.current = nextActiveId;
-      setActiveCueId(nextActiveId);
-      aiDeskRefs.current = {
-        ...aiDeskRefs.current,
-        cues: nextCues,
-        activeCueId: nextActiveId,
-      };
+      applyDocumentEdit('Cue list changed', () => {
+        const prevOrder = cuesRef.current.map((c) => c.id).join('\0');
+        const nextOrder = nextCues.map((c) => c.id).join('\0');
+        const nextActiveId = resolveAcceptedCueActiveId(activeCueIdRef.current, nextCues);
+        if (nextActiveId !== activeCueIdRef.current || prevOrder !== nextOrder) {
+          setFollow(null);
+          followInitiatedByAiRef.current = false;
+        }
+        installCues(nextCues);
+        activeCueIdRef.current = nextActiveId;
+        setActiveCueId(nextActiveId);
+        aiDeskRefs.current = {
+          ...aiDeskRefs.current,
+          cues: nextCues,
+          activeCueId: nextActiveId,
+        };
+      });
       return true;
     }
     if (candidate.kind === 'propose_take' && candidate.timeline) {
-      cancelDemoLoads();
-      const nextTake = structuredClone(candidate.timeline);
-      const cur = aiDeskRefs.current;
-      timelineRef.current.replace(nextTake, {
-        look: cur.showState,
-        cueId: cur.activeCueId,
-        camera: cur.activeCamera,
-        volume: cur.volume,
-        bump: EMPTY_BUMP,
-        screen: readScreen(),
-        music: readMusic(),
-      });
-      showControlRef.current.syncFromShowTimeline(nextTake);
-      return true;
-    }
-    if (candidate.kind === 'propose_wall_cue' && candidate.stage) {
-      const nextStage = structuredClone(candidate.stage);
-      installStage(nextStage);
-      const nextEvents = nextStage.screenEvents ?? [];
-      if (candidate.timeline) {
+      applyDocumentEdit('Take changed', () => {
         cancelDemoLoads();
+        const nextTake = structuredClone(candidate.timeline);
         const cur = aiDeskRefs.current;
-        timelineRef.current.replace(structuredClone(candidate.timeline), {
+        timelineRef.current.replace(nextTake, {
           look: cur.showState,
           cueId: cur.activeCueId,
           camera: cur.activeCamera,
@@ -4866,17 +8606,39 @@ export const App: React.FC = () => {
           screen: readScreen(),
           music: readMusic(),
         });
-      } else {
-        timelineRef.current.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-      }
-      aiDeskRefs.current = { ...aiDeskRefs.current, studioStage: nextStage };
-      previewRig();
+        showControlRef.current.syncFromShowTimeline(nextTake);
+      });
+      return true;
+    }
+    if (candidate.kind === 'propose_wall_cue' && candidate.stage) {
+      const nextStage = structuredClone(candidate.stage);
+      applyDocumentEdit('Wall cues changed', () => {
+        installStage(nextStage);
+        const nextEvents = nextStage.screenEvents ?? [];
+        if (candidate.timeline) {
+          cancelDemoLoads();
+          const cur = aiDeskRefs.current;
+          timelineRef.current.replace(structuredClone(candidate.timeline), {
+            look: cur.showState,
+            cueId: cur.activeCueId,
+            camera: cur.activeCamera,
+            volume: cur.volume,
+            bump: EMPTY_BUMP,
+            screen: readScreen(),
+            music: readMusic(),
+          });
+        } else {
+          timelineRef.current.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+        }
+        aiDeskRefs.current = { ...aiDeskRefs.current, studioStage: nextStage };
+        previewRig();
+      });
       return true;
     }
     return false;
-  }, [advanceArtNetDocument, applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, takeDesk, wallClock]);
+  }, [advanceInputDocument, applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, takeDesk, wallClock, applyDocumentEdit]);
 
-  const restoreAiRevertSnapshot = useCallback((snap: AiRevertSnapshot) => {
+  const restoreAiRevertSnapshot = useCallback((snap: AiRevertSnapshot, reason: 'revert' | 'rollback' = 'revert') => {
     if (!capabilitiesRef.current.edit) return;
     const nextRig = normalizeDesign(snap.rig);
     cancelDemoLoads();
@@ -4891,58 +8653,62 @@ export const App: React.FC = () => {
         ? { ...event, look: stripLegacyLiveWall(event.look) }
         : event),
     };
-    stopLiveWallRef.current();
-    timelineRef.current.stop();
-    replaying.current = false;
-    setFollow(null);
-    followInitiatedByAiRef.current = false;
-    wallClock.set(0, false);
-    audioEngineRef.current?.stopAll();
-    engineRef.current?.restoreScreenTransport(false);
-    clearAllBumps();
-    installStage(snap.stage);
-    installCrowd(snap.crowd);
-    installInterchange(snap.interchange, snap.mvrResources ? new Map(snap.mvrResources) : undefined);
-    takeMetaExplicitRef.current = Boolean(snap.takeMetaExplicit);
-    expectedMusic.current = nextExpectedMusic;
-    timelineRef.current.replace(nextTimeline, {
-      look: nextLook,
-      cueId: snap.activeCueId,
-      camera: snap.camera,
-      volume: snap.volume,
-      bump: EMPTY_BUMP,
-      screen: { ...nextScreen, playing: false },
-      music: { ...nextMusic, playing: false },
-    });
-    showControlRef.current.syncFromShowTimeline(nextTimeline);
-    applyRig(nextRig, false, 'transient');
-    cuesRef.current = nextCues;
-    activeCueIdRef.current = snap.activeCueId;
-    setCues(nextCues);
-    setActiveCueId(snap.activeCueId);
-    setCueModified(false);
-    setShowState(nextLook);
-    autoDirRef.current = nextLook.autoDirector;
-    setScreen({ ...nextScreen, playing: false });
-    setActiveCamera(snap.camera);
-    setVolume(snap.volume);
-    audioEngineRef.current?.setBpm(nextLook.bpm);
-    audioEngineRef.current?.setVolume(snap.volume);
-    engineRef.current?.releaseDirector(false);
-    engineRef.current?.setShowState(nextLook);
-    engineRef.current?.setCameraPreset(snap.camera);
-    previewRig();
-    aiDeskRefs.current = {
-      ...aiDeskRefs.current,
-      rig: nextRig,
-      studioStage: snap.stage,
-      cues: nextCues,
-      showState: nextLook,
-      activeCueId: snap.activeCueId,
-      activeCamera: snap.camera,
-      volume: snap.volume,
-    };
-  }, [applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, wallClock]);
+    applyDocumentEdit('Reverted AI changes', () => {
+      stopLiveWallRef.current();
+      timelineRef.current.stop();
+      replaying.current = false;
+      setFollow(null);
+      followInitiatedByAiRef.current = false;
+      wallClock.set(0, false);
+      audioEngineRef.current?.stopAll();
+      engineRef.current?.restoreScreenTransport(false);
+      clearAllBumps();
+      installStage(snap.stage);
+      installCrowd(snap.crowd);
+      installInterchange(snap.interchange, snap.bundleAssets);
+      takeMetaExplicitRef.current = Boolean(snap.takeMetaExplicit);
+      expectedMusic.current = nextExpectedMusic;
+      timelineRef.current.replace(nextTimeline, {
+        look: nextLook,
+        cueId: snap.activeCueId,
+        camera: snap.camera,
+        volume: snap.volume,
+        bump: EMPTY_BUMP,
+        screen: { ...nextScreen, playing: false },
+        music: { ...nextMusic, playing: false },
+      });
+      showControlRef.current.syncFromShowTimeline(nextTimeline);
+      applyRig(nextRig, false, 'transient');
+      cuesRef.current = nextCues;
+      activeCueIdRef.current = snap.activeCueId;
+      setCues(nextCues);
+      installDocLayers(snap);
+      setActiveCueId(snap.activeCueId);
+      setCueModified(false);
+      showStateRef.current = nextLook;
+      setShowState(nextLook);
+      autoDirRef.current = nextLook.autoDirector;
+      setScreen({ ...nextScreen, playing: false });
+      setActiveCamera(snap.camera);
+      setVolume(snap.volume);
+      audioEngineRef.current?.setBpm(nextLook.bpm);
+      audioEngineRef.current?.setVolume(snap.volume);
+      engineRef.current?.releaseDirector(false);
+      engineRef.current?.setShowState(nextLook);
+      engineRef.current?.setCameraPreset(snap.camera);
+      previewRig();
+      aiDeskRefs.current = {
+        ...aiDeskRefs.current,
+        rig: nextRig,
+        studioStage: snap.stage,
+        cues: nextCues,
+        showState: nextLook,
+        activeCueId: snap.activeCueId,
+        activeCamera: snap.camera,
+        volume: snap.volume,
+      };
+    }, { mode: reason === 'rollback' ? 'restore' : 'edit', replaceLook: true });
+  }, [applyRig, cancelDemoLoads, clearAllBumps, installInterchange, installStage, previewRig, wallClock, applyDocumentEdit]);
 
   const getAiDeskSnapshot = () => {
     const cur = aiDeskRefs.current;
@@ -4951,8 +8717,10 @@ export const App: React.FC = () => {
       stage: cur.studioStage,
       crowd: crowdRef.current,
       interchange: interchangeRef.current,
-      mvrResources: mvrResourcesRef.current,
+      bundleAssets: activeBundleAssets.current,
       cues: cur.cues,
+      cameraShots: cameraShotsRef.current,
+      ...fxRef.current,
       look: cur.showState,
       operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
       activeCueId: cur.activeCueId,
@@ -4973,8 +8741,18 @@ export const App: React.FC = () => {
     };
   };
   if (import.meta.env.DEV) aiSnapshotProbeRef.current = {
-    capture: () => createAiRevertSnapshot(getAiDeskSnapshot()),
-    restore: restoreAiRevertSnapshot,
+    capture: () => {
+      const { bundleAssets, ...snapshot } = createAiRevertSnapshot(getAiDeskSnapshot());
+      capturedAiProbe.current?.reference.release();
+      capturedAiProbe.current = bundleAssets && { capturedAt: snapshot.capturedAt, reference: bundleAssets };
+      return snapshot;
+    },
+    restore: snapshot => {
+      const captured = capturedAiProbe.current;
+      if (captured?.capturedAt !== snapshot.capturedAt) return restoreAiRevertSnapshot(snapshot);
+      try { restoreAiRevertSnapshot({ ...snapshot, bundleAssets: captured.reference }); }
+      finally { captured.reference.release(); capturedAiProbe.current = undefined; }
+    },
   };
 
   const aiBridge = useAiBridge(
@@ -5106,10 +8884,52 @@ export const App: React.FC = () => {
     setAiBridgeSuspendOutbound(aiBridge.enabled);
   }, [aiBridge.enabled]);
 
+  const handlePrimaryTogglePlay = () => {
+    const mode = timelineRef.current.mode;
+    if (mode === 'playing') {
+      pauseTake();
+      return;
+    }
+    if (mode === 'recording') {
+      handleTogglePlay();
+      timelineRef.current.sampleNow();
+      return;
+    }
+    if (hasTake && takeDurationMs > 0 && playbackTargetRef.current === 'take' && clockModeRef.current === 'master' && timeline.canResume) {
+      resumeTake();
+      return;
+    }
+    handleTogglePlay();
+  };
+
+  const handleTopBarSeekTrack = (seconds: number) => {
+    const mode = timelineRef.current.mode;
+    if (mode === 'playing' || (mode === 'idle' && timeline.canResume && playbackTargetRef.current === 'take' && hasTake && takeDurationMs > 0)) {
+      const currentMusic = readMusic();
+      const baseSec = currentMusic.kind === 'file' ? (currentMusic.offsetSeconds ?? 0) : 0;
+      const deltaMs = Math.round((seconds - baseSec) * 1000);
+      seekTake(timelineRef.current.playhead() + deltaMs);
+      return;
+    }
+    handleSeekTrack(seconds);
+    if (mode === 'recording') {
+      timelineRef.current.sampleNow();
+    }
+  };
+
   const handleViewerTogglePlayback = () => {
-    if (hasTake && takeDurationMs > 0) {
-      if (timeline.mode === 'playing') pauseTake();
-      else if (timeline.canResume) resumeTake();
+    const mode = timelineRef.current.mode;
+    if (mode === 'playing') {
+      pauseTake();
+      return;
+    }
+    if (mode === 'recording') {
+      handleTogglePlay();
+      timelineRef.current.sampleNow();
+      return;
+    }
+    if (hasTake && takeDurationMs > 0 && (viewerModeRef.current || (playbackTargetRef.current === 'take' && clockModeRef.current === 'master'))) {
+      if (timeline.canResume) resumeTake();
       else playTake();
       return;
     }
@@ -5121,24 +8941,345 @@ export const App: React.FC = () => {
     go: () => { if (timeline.mode !== 'playing' && nextCue) triggerCue(nextCue); },
     back: () => { if (timeline.mode !== 'playing' && previousCue) triggerCue(previousCue); },
     camera: handleCamera,
+    toggleGizmo: handleToggleGizmoMode,
+    fitStage: () => frameLinkedView(),
+    toggleShortcuts: () => setShortcutsOpen(v => !v),
   };
 
   const showApc = capabilities.controllers && !cinemaMode && apcRig.recognized;
   const apcDeskOpen = showApc && apcOpen && apcPanel;
+
+  const helpOutputActive = liveDmx.armed || liveDmx.isLive || liveDmx.busy || liveDmx.hasOutputActivity();
+  const helpApcAvailable = capabilities.controllers && apcRig.recognized;
+  const helpDraftBlockingReason = designerRig
+    ? 'Close Stage Designer before jumping to another tool.'
+    : patchEditorOpen
+      ? 'Close the Graphical Patch Editor before jumping to another tool.'
+      : cueEditor
+      ? 'Close Cue List Editor before jumping to another tool.'
+      : pendingMvr || pendingLooseShow
+        ? 'Finish or cancel the pending MVR import before switching tools.'
+        : viewingMvrReport
+          ? 'Close the MVR import report before switching tools.'
+          : costModalOpen
+            ? 'Close Gear & Production before opening another tool.'
+            : filesOpen
+              ? 'Close Show files before opening another tool.'
+              : preflightOpen
+                ? 'Close Pre-Flight before opening another tool.'
+                : null;
+  const helpDemoEligible = Boolean(
+    capabilities.edit
+    && availableDemoTrack
+    && isSignalTower(rig)
+    && !hasPreviewedRig
+    && timeline.mode === 'idle'
+    && allows(showControl.clockMode, 'autoLD', 'auto_ld')
+    && audioDiscrete.source === 'none'
+    && expectedMusic.current.kind === 'none'
+    && !demoTrackLoading
+    && !demoPlayRef.current
+    && !effectiveBlackout
+    && !helpOutputActive
+    && webXrPhase !== 'active'
+    && !helpDraftBlockingReason,
+  );
+  const helpDmxMonitorVisible = !cinemaMode && dmxDrawerOpen;
+  const helpContext: HelpLiveContext = {
+    rigName: rig.name,
+    fixtureCount: counts.fixtures,
+    laserCount: counts.lasers,
+    cueCount: cues.length,
+    audioPlaying: audioDiscrete.playing,
+    cinemaMode,
+    apcAvailable: helpApcAvailable,
+    desktopDmxAvailable: artNetInput.available,
+    demoEligible: helpDemoEligible,
+    cueListAvailable: capabilities.edit && timeline.mode === 'idle',
+    outputActive: helpOutputActive,
+    outputLive: liveDmx.isLive,
+    outputArmed: liveDmx.armed,
+    dmxMonitorVisible: helpDmxMonitorVisible,
+    draftBlockingReason: helpDraftBlockingReason,
+  };
+  const helpLiveRef = useRef({
+    draftBlockingReason: helpDraftBlockingReason,
+    dmxMonitorVisible: helpDmxMonitorVisible,
+    apcAvailable: helpApcAvailable,
+    demoEligible: helpDemoEligible,
+    cueListAvailable: capabilities.edit && timeline.mode === 'idle',
+    apcPanel,
+    phone,
+  });
+  helpLiveRef.current = {
+    draftBlockingReason: helpDraftBlockingReason,
+    dmxMonitorVisible: helpDmxMonitorVisible,
+    apcAvailable: helpApcAvailable,
+    demoEligible: helpDemoEligible,
+    cueListAvailable: capabilities.edit && timeline.mode === 'idle',
+    apcPanel,
+    phone,
+  };
+
+  const stopOrDisarmPhysicalOutput = () => {
+    clearAllBumps();
+    if (liveDmxRef.current.isLive) {
+      void liveDmxRef.current.disable();
+    } else {
+      liveDmxRef.current.disarm();
+    }
+  };
+
+  const dismissLdiSplash = () => {
+    setLdiSplashOpen(false);
+    try {
+      window.sessionStorage.setItem(LDI_SPLASH_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  };
+
+  const dismissStartPanel = () => {
+    setStartPanelOpen(false);
+    try {
+      window.sessionStorage.setItem(START_PANEL_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  };
+
+  const handleChangeStartPanelDontShow = (dontShow: boolean) => {
+    setStartPanelDontShow(dontShow);
+    try {
+      if (dontShow) window.localStorage.setItem(START_PANEL_DISMISSED_KEY, '1');
+      else window.localStorage.removeItem(START_PANEL_DISMISSED_KEY);
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  };
+
+  const dismissHelp = () => {
+    helpLaunchEpochRef.current += 1;
+    setHelpOpen(false);
+    requestAnimationFrame(() => {
+      const trigger = helpTriggerRef.current;
+      if (trigger && trigger.isConnected && trigger.getClientRects().length > 0) {
+        trigger.focus();
+        return;
+      }
+      document.querySelector<HTMLElement>('[data-help-trigger]')?.focus();
+    });
+  };
+
+  const toggleHelp = (trigger?: HTMLButtonElement | null) => {
+    if (helpOpenRef.current) {
+      dismissHelp();
+      return;
+    }
+    helpTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : null);
+    helpLaunchEpochRef.current += 1;
+    setStartPanelOpen(false);
+    setLdiSplashOpen(false);
+    setHelpOpen(true);
+  };
+
+  const evaluateHelpLaunchBlock = (target: HelpLaunchTarget): string | null => {
+    const liveState = helpLiveRef.current;
+    if (liveDmxRef.current.hasOutputActivity()) {
+      if (target === 'dmxMonitor' && liveState.dmxMonitorVisible) return null;
+      return 'Physical DMX output is active or arming — stop output above before switching tools.';
+    }
+    if (liveState.draftBlockingReason) return liveState.draftBlockingReason;
+    if (target === 'cueList' && !liveState.cueListAvailable) {
+      return 'Stop or pause take playback/recording before editing the cue list.';
+    }
+    if (target === 'apcDesk' && !liveState.apcAvailable) {
+      return 'The APC40 performance desk is available on recognized concert rigs.';
+    }
+    if (target === 'playDemo' && !liveState.demoEligible) {
+      return 'Play demo starts on an untouched idle Signal Tower session.';
+    }
+    return null;
+  };
+
+  const handleHelpLaunch = (target: HelpLaunchTarget): Promise<HelpLaunchResult> | HelpLaunchResult => {
+    const initialBlock = evaluateHelpLaunchBlock(target);
+    if (initialBlock) return { ok: false, reason: initialBlock };
+
+    // Demo launch must invoke startDemoTrack synchronously in the user click gesture for audio playback.
+    if (target === 'playDemo') {
+      helpLaunchEpochRef.current += 1;
+      setHelpOpen(false);
+      setStartPanelOpen(false);
+      setLdiSplashOpen(false);
+      void startDemoTrack(false, true);
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+      });
+      return { ok: true };
+    }
+
+    const preloader: (() => Promise<unknown>) | null =
+      target === 'stageDesigner' ? StageDesigner.preload
+        : target === 'rigBuilder' ? RigBuilderDrawer.preload
+          : target === 'showFiles' || target === 'importMvr' ? ShowFiles.preload
+            : target === 'cueList' ? CueListEditor.preload
+              : target === 'dmxMonitor' ? DmxMonitorDrawer.preload
+                : target === 'showControl' ? ShowControlDrawer.preload
+                  : target === 'preflight' ? PreflightPanel.preload
+                    : target === 'paperwork' ? preloadCostEstimatorModal
+                      : null;
+
+    const commitLaunch = (): HelpLaunchResult => {
+      const recheckBlock = evaluateHelpLaunchBlock(target);
+      if (recheckBlock) return { ok: false, reason: recheckBlock };
+
+      const liveState = helpLiveRef.current;
+      const outputActiveNow = liveDmxRef.current.hasOutputActivity();
+      const narrow = liveState.phone || window.matchMedia('(max-width: 779px)').matches;
+      const clearPhoneCompetitors = (keep?: 'rig' | 'dmx' | 'showControl' | 'apc') => {
+        if (outputActiveNow || !narrow) return;
+        if (keep !== 'rig') setRigDrawer('closed');
+        if (keep !== 'dmx') setDmxDrawerOpen(false);
+        if (keep !== 'showControl') setShowControlOpen(false);
+        if (keep !== 'apc' && liveState.apcPanel) {
+          spotlightRevoke.current();
+          setApcPanel(false);
+        }
+      };
+
+      helpLaunchEpochRef.current += 1;
+      setHelpOpen(false);
+      setStartPanelOpen(false);
+      setLdiSplashOpen(false);
+
+      if (target === 'enterCinema') {
+        setCinemaMode(true);
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLElement>('[data-help-cinema-desk="true"]')?.focus();
+        });
+        return { ok: true };
+      }
+
+      if (target === 'openDesk') {
+        setCinemaMode(false);
+        requestAnimationFrame(() => {
+          if (liveState.phone && liveState.apcPanel && liveState.apcAvailable) {
+            document.querySelector<HTMLElement>('.apc-performance button')?.focus();
+            return;
+          }
+          document.querySelector<HTMLElement>('.stage-dock .desk-tab')?.focus();
+        });
+        return { ok: true };
+      }
+
+      // Focus an already-mounted DMX monitor in place without disturbing output state.
+      if (target === 'dmxMonitor' && outputActiveNow && liveState.dmxMonitorVisible) {
+        setDmxFocusRequest((n) => n + 1);
+        return { ok: true };
+      }
+
+      setCinemaMode(false);
+
+      switch (target) {
+        case 'stageDesigner':
+          clearPhoneCompetitors();
+          setDesignerRig(rigRef.current);
+          return { ok: true };
+        case 'rigBuilder':
+          clearPhoneCompetitors('rig');
+          setRigDrawer('rig');
+          return { ok: true };
+        case 'showFiles':
+        case 'importMvr':
+          clearPhoneCompetitors();
+          setShowFilesFocusAction('open');
+          setFilesOpen(true);
+          return { ok: true };
+        case 'audioSettings':
+          clearPhoneCompetitors();
+          setAudioOpenRequest((n) => n + 1);
+          return { ok: true };
+        case 'cueList':
+          clearPhoneCompetitors();
+          setCueEditor(true);
+          return { ok: true };
+        case 'apcDesk':
+          clearPhoneCompetitors('apc');
+          apcOpenRef.current = true;
+          setApcOpen(true);
+          setApcPanel(true);
+          setApcFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'showControl':
+          setDmxDrawerOpen(false);
+          clearPhoneCompetitors('showControl');
+          setShowControlOpen(true);
+          setShowControlFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'dmxMonitor':
+          setShowControlOpen(false);
+          clearPhoneCompetitors('dmx');
+          setDmxDrawerOpen(true);
+          setDmxFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'preflight':
+          clearPhoneCompetitors();
+          setPreflightOpen(true);
+          setPreflightFocusRequest((n) => n + 1);
+          return { ok: true };
+        case 'paperwork':
+          clearPhoneCompetitors();
+          setCostInitialTab('paperwork');
+          setCostModalOpen(true);
+          return { ok: true };
+      }
+    };
+
+    if (!preloader) return commitLaunch();
+
+    const launchToken = ++helpLaunchEpochRef.current;
+    const startSession = sessionEpochRef.current;
+    const startDocEpoch = apcDocumentEpoch.current;
+    return preloader().then(
+      () => {
+        if (launchToken !== helpLaunchEpochRef.current
+          || startSession !== sessionEpochRef.current
+          || startDocEpoch !== apcDocumentEpoch.current
+          || !helpOpenRef.current) {
+          return { ok: false };
+        }
+        return commitLaunch();
+      },
+      () => {
+        if (launchToken !== helpLaunchEpochRef.current || !helpOpenRef.current) {
+          return { ok: false };
+        }
+        return { ok: false, reason: 'Could not load that panel right now. Try again.' };
+      },
+    );
+  };
 
   const outputBadge = (
     <LiveDmxBadge
       banner={liveDmx.banner}
       busy={liveDmx.busy}
       hasCatalogFixtures={hasCatalogFixtures(rig)}
-      hasSimulationOnly={summarizePhysicalDrive(rig).hasSimulationOnly}
+      hasSimulationOnly={summarizePhysicalDrive(rig, fixtureSpecs).hasSimulationOnly}
       preflightLabel={preflightReport?.badgeLabel}
       preflightStatus={preflightReport?.overallStatus}
       liveViolationMessage={liveSafetyViolation}
       onOpenPreflight={() => {
-        if (rigSheetStatus) setRigDrawerOpen(false);
+        if (helpOpenRef.current) {
+          helpLaunchEpochRef.current += 1;
+          setHelpOpen(false);
+        }
+        setStartPanelOpen(false);
+        setLdiSplashOpen(false);
+        if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
         setPreflightOpen(true);
+        setPreflightFocusRequest((n) => n + 1);
       }}
       onStop={() => {
         clearAllBumps();
@@ -5146,31 +9287,332 @@ export const App: React.FC = () => {
       }}
       onDismissNotice={liveDmx.dismissStoppedNotice}
       onOpenOutput={() => {
-        if (rigSheetStatus) setRigDrawerOpen(false);
+        if (helpOpenRef.current) {
+          helpLaunchEpochRef.current += 1;
+          setHelpOpen(false);
+        }
+        setStartPanelOpen(false);
+        setLdiSplashOpen(false);
+        if (rigSheetStatus) setRigDrawer('closed');
         setCinemaMode(false);
+        setDmxPane('dmx');
         setDmxDrawerOpen(true);
+        setDmxFocusRequest((n) => n + 1);
       }}
     />
   );
-  const toastStatus = toast && (
-    <div role="status" aria-live="polite" className="stage-top-center z-[39] glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg pointer-events-none">
-      {toast.message}
+  const showSessionProblemBanner = !viewerMode && (sessionStatus === 'conflict' || sessionStatus === 'failed');
+  const toastStatus = (toasts.length > 0 || recoverableTake || recoverableSession || showSessionProblemBanner) && (
+    <div className="stage-top-center z-[39] flex flex-col items-center gap-1.5 pointer-events-none">
+      {toasts.length > 0 && (
+        <div role="status" aria-live="polite" data-testid="toast-queue" className="flex flex-col items-center gap-1">
+          {toasts.map(item => (
+            <div
+              key={item.id}
+              data-testid="toast-item"
+              className={`glass-panel px-4 py-1.5 rounded-full text-xs font-mono-tech text-cyan-200 border-cyan-400/50 shadow-lg flex items-center gap-2 ${item.action ? 'pointer-events-auto' : 'pointer-events-none'}`}
+            >
+              <span>{item.message}</span>
+              {item.action && (
+                <button
+                  type="button"
+                  onClick={item.action.onClick}
+                  className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/60 text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
+                >
+                  {item.action.label}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {showSessionProblemBanner && (
+        <div
+          role="alert"
+          data-testid="session-recovery-alert"
+          className="glass-panel px-3.5 py-1.5 rounded-full text-xs font-mono-tech text-rose-100 border-rose-400/50 shadow-lg flex items-center gap-2 pointer-events-auto"
+        >
+          <span>{sessionStatusMsg ?? (sessionStatus === 'conflict' ? 'Another tab updated local session recovery.' : 'Local session recovery failed.')}</span>
+          <button
+            type="button"
+            onClick={() => { void saveSessionCheckpointNow(sessionStatus === 'conflict'); }}
+            className="px-2 py-0.5 rounded bg-rose-500/25 border border-rose-300/60 text-rose-100 hover:bg-rose-500/40 cursor-pointer"
+          >
+            {sessionStatus === 'conflict' ? 'Overwrite checkpoint' : 'Retry'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilesOpen(true)}
+            className="px-2 py-0.5 rounded bg-white/10 border border-white/25 text-zinc-100 hover:bg-white/20 cursor-pointer"
+          >
+            Save file
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSessionStatus('idle'); setSessionStatusMsg(null); }}
+            className="px-2 py-0.5 rounded bg-white/5 border border-white/20 text-zinc-300 hover:bg-white/15 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {recoverableSession && !viewerMode && timeline.mode === 'idle' && (
+        <div
+          role="region"
+          aria-label="Recovered session available"
+          data-testid="session-recovery-banner"
+          className="glass-panel px-3.5 py-1.5 rounded-full text-xs font-mono-tech text-cyan-100 border-cyan-400/50 shadow-lg flex items-center gap-2 pointer-events-auto"
+        >
+          <span>
+            Recovered unsaved session ({recoverableSession.rigName} · {recoverableSession.cueCount} cues)
+          </span>
+          <button
+            type="button"
+            onClick={handleRestoreRecoveredSession}
+            className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/60 text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
+          >
+            Restore session
+          </button>
+          <button
+            type="button"
+            onClick={handleDismissRecoveredSession}
+            className="px-2 py-0.5 rounded bg-white/5 border border-white/20 text-zinc-300 hover:bg-white/15 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {recoverableTake && !viewerMode && timeline.mode === 'idle' && (
+        <div
+          role="region"
+          aria-label="Recovered take available"
+          data-testid="take-recovery-banner"
+          className="glass-panel px-3.5 py-1.5 rounded-full text-xs font-mono-tech text-amber-100 border-amber-400/50 shadow-lg flex items-center gap-2 pointer-events-auto"
+        >
+          <span>{recoverableTake.isDraft ? 'Recovered unsaved recording draft' : 'Recovered unsaved take'}</span>
+          <button
+            type="button"
+            onClick={() => { void handleRestoreRecoveredTake(); }}
+            className="px-2 py-0.5 rounded bg-amber-500/25 border border-amber-300/60 text-amber-100 hover:bg-amber-500/40 cursor-pointer"
+          >
+            Restore take
+          </button>
+          <button
+            type="button"
+            onClick={handleDismissRecoveredTake}
+            className="px-2 py-0.5 rounded bg-white/5 border border-white/20 text-zinc-300 hover:bg-white/15 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </div>
   );
+  const frameLinkedView = () => {
+    if (workspaceLayout === 'plan') flushSync(() => setNarrowPane('stage'));
+    const engine = engineRef.current;
+    if (engine && !engine.frameSelection()) engine.frameStage();
+  };
   return (
     <CapabilitiesProvider value={capabilities}>
-    <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
-      {/* Full-Viewport HQ 3D WebGL2 Canvas */}
-      <div ref={viewportRef} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing" />
-      {!hasPreviewedRig && !viewerMode && !cinemaMode && isSignalTower(rig) &&
+    <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} data-file-dirty={fileDirty} data-session-recovery={sessionStatus} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
+      <div className="linked-workspace" data-layout={workspaceLayout}>
+        {linkedWorkspaceActive && linkedViewportWidth < LINKED_SPLIT_MIN_WIDTH && (
+          <div className="linked-pane-switch" role="group" aria-label="Linked workspace pane">
+            <button type="button" className="transport-btn" aria-pressed={narrowPane === 'stage'} onClick={() => setNarrowPane('stage')}>3D Stage</button>
+            <button type="button" className="transport-btn" aria-pressed={narrowPane === 'plan'} onClick={() => setNarrowPane('plan')}>2D Plan</button>
+          </div>
+        )}
+        <div className="linked-workspace-views">
+          <div ref={viewportRef} hidden={workspaceLayout === 'plan'} className="stage-viewport w-full h-full cursor-grab active:cursor-grabbing"
+            onPointerDownCapture={event => {
+              const engine = engineRef.current;
+              if (engine?.isGizmoPointerActive()) {
+                viewportPress.current = null;
+                return;
+              }
+              if (
+                linkedWorkspaceActive && moveFixture3D && capabilitiesRef.current.edit &&
+                linkedSelection?.fixture && !linkedSelection.locked &&
+                event.isPrimary && event.button === 0 && engine
+              ) {
+                const hit = engine.pickLinkedSelection(event.clientX, event.clientY, 'fixtures');
+                if (hit && linkedSelectionKey(hit) === linkedKey) {
+                  if (engine.beginFixtureDrag3D(linkedSelection.fixture.unitId, linkedSelection.fixture.position.y)) {
+                    fixtureDrag3DRef.current = {
+                      pointerId: event.pointerId,
+                      startX: event.clientX,
+                      startY: event.clientY,
+                      moved: false,
+                      unit: linkedSelection.fixture,
+                      lastPose: null,
+                    };
+                    viewportPress.current = null;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    event.stopPropagation();
+                    return;
+                  }
+                }
+              }
+              viewportPress.current = (linkedWorkspaceActive || luxActive) && event.isPrimary && event.button === 0
+                ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null;
+            }}
+            onPointerMoveCapture={event => {
+              const activeDrag = fixtureDrag3DRef.current;
+              if (activeDrag && activeDrag.pointerId === event.pointerId) {
+                event.stopPropagation();
+                if (!activeDrag.moved && Math.hypot(event.clientX - activeDrag.startX, event.clientY - activeDrag.startY) <= 5) {
+                  return;
+                }
+                activeDrag.moved = true;
+                const pose = engineRef.current?.previewFixtureDrag3D(
+                  event.clientX,
+                  event.clientY,
+                  rigRef.current,
+                  activeDrag.unit,
+                  0.1,
+                );
+                if (pose) activeDrag.lastPose = pose;
+                return;
+              }
+              const press = viewportPress.current;
+              if (press?.pointerId === event.pointerId && Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) viewportPress.current = null;
+            }}
+            onPointerCancelCapture={event => {
+              viewportPress.current = null;
+              engineRef.current?.cancelTransformGizmo(false);
+              if (fixtureDrag3DRef.current?.pointerId === event.pointerId) {
+                fixtureDrag3DRef.current = null;
+                engineRef.current?.endFixtureDrag3D(true);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
+            onLostPointerCapture={event => {
+              if (fixtureDrag3DRef.current?.pointerId === event.pointerId) {
+                fixtureDrag3DRef.current = null;
+                engineRef.current?.endFixtureDrag3D(true);
+              }
+            }}
+            onPointerUpCapture={event => {
+              if (engineRef.current?.isGizmoPointerActive()) {
+                viewportPress.current = null;
+                return;
+              }
+              const activeDrag = fixtureDrag3DRef.current;
+              if (activeDrag && activeDrag.pointerId === event.pointerId) {
+                fixtureDrag3DRef.current = null;
+                event.stopPropagation();
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+                const commitPose = activeDrag.moved ? activeDrag.lastPose : null;
+                if (commitPose && capabilitiesRef.current.edit) {
+                  try {
+                    const selKey = fixtureSelectionKey(activeDrag.unit);
+                    const nextRig = commitDraggedFixturePose(
+                      rigRef.current,
+                      activeDrag.unit,
+                      commitPose,
+                      interchangeRef.current?.mvr?.uuids?.[selKey],
+                    );
+                    const movedUnit = findFixtureBySelectionKey(placeFixtures(nextRig), selKey);
+                    engineRef.current?.endFixtureDrag3D(false);
+                    applyDocumentEdit('Fixture position changed', () => {
+                      applyRig(nextRig, true, localDesignMode.current === 'preset' ? 'replace' : 'edit', true);
+                      previewRig();
+                    });
+                    if (movedUnit) setLinkedTarget(linkedFixtureTarget(movedUnit));
+                  } catch (error) {
+                    engineRef.current?.endFixtureDrag3D(true);
+                    showToast(error instanceof Error ? error.message : 'Could not move fixture to that position.');
+                  }
+                } else {
+                  engineRef.current?.endFixtureDrag3D(true);
+                }
+                return;
+              }
+              const press = viewportPress.current;
+              viewportPress.current = null;
+              if (press?.pointerId !== event.pointerId || Math.hypot(press.x - event.clientX, press.y - event.clientY) > 5) return;
+              const engine = engineRef.current;
+              if (linkedWorkspaceActive) setLinkedTarget(engine?.pickLinkedSelection(event.clientX, event.clientY, selectionFilter) ?? null);
+              if (luxActive) setLuxCell(engine?.pickLuxCell(event.clientX, event.clientY) ?? null);
+            }}>
+            {luxActive && (
+              <ErrorBoundary label="Lux overlay" onReset={() => setLuxEnabled(false)} {...recoveryExports}>
+                <LuxOverlayLegend store={live.lux} phone={luxPhone} cell={luxCell} />
+              </ErrorBoundary>
+            )}
+          </div>
+          {workspaceLayout !== 'stage' && <div className="linked-workspace-plan">
+            <LinkedPlanPane
+              objects={linkedObjects}
+              selected={linkedSelection?.target ?? null}
+              filter={selectionFilter}
+              onFilterChange={setSelectionFilter}
+              onSelect={setLinkedTarget}
+            />
+          </div>}
+        </div>
+        {linkedWorkspaceActive && <div className="linked-workspace-inspector">
+          <LinkedSelectionInspector
+            selection={linkedSelection}
+            selectionFilter={selectionFilter}
+            onFilterChange={setSelectionFilter}
+            showFilterBar={workspaceLayout === 'stage'}
+            moveFixtureActive={moveFixture3D}
+            onToggleMoveFixture={() => {
+              setGizmoMode(null);
+              setMoveFixture3D(prev => !prev);
+            }}
+            gizmoMode={gizmoMode}
+            gizmoCaps={gizmoBlocked
+              ? {
+                supported: false,
+                translate: false,
+                rotate: false,
+                axes: { x: false, y: false, z: false },
+                reason: '3D transform gizmo is disabled while live output, VR, timeline, or Stage Designer is active.',
+              }
+              : selectedGizmoCaps}
+            onSelectGizmoMode={(next) => {
+              if (next) setMoveFixture3D(false);
+              setGizmoMode(next);
+            }}
+            onEdit={target => {
+              setDesignerLinkedTarget(target);
+              setDesignerRig(rig);
+            }}
+          />
+        </div>}
+      </div>
+      {!hasPreviewedRig && linkedDesk && !linkedEnabled && !luxActive && viewMode === 'perspective' && !section.enabled && isSignalTower(rig) &&
         audioDiscrete.source === 'none' && expectedMusic.current.kind === 'none' && !demoTrackLoading && (
           <p className="showcase-ready">Signal Tower is ready. Select <strong>Play demo</strong> to start.</p>
         )}
-      <ShowOverlay audioStore={live.audio} controller={controller} cinema={cinemaMode} showControllerGuide={capabilities.controllers} />
+      <ShowOverlay
+        audioStore={live.audio}
+        controller={controller}
+        cinema={cinemaMode}
+        showControllerGuide={capabilities.controllers}
+        navHint={!viewerMode && !navHintDismissed && !phone && !isMeasureOverlayActive(measureOptions) ? {
+          onFitStage: frameLinkedView,
+          onOpenShortcuts: () => setShortcutsOpen(true),
+          onDismiss: dismissNavHint,
+        } : undefined}
+        concertNav={concertActIndex !== null && !viewerMode ? {
+          activeActIndex: concertActIndex,
+          loading: demoTrackLoading,
+          canLeave: capabilities.edit,
+          leaveDisabled: timeline.mode !== 'idle' || Boolean(designerRig),
+          vrBaseUrl: import.meta.env.BASE_URL,
+          onSelectAct: (index) => void startConcertAct(index, false, true),
+          onLeaveConcert: exitConcertToSignalTower,
+        } : undefined}
+      />
       {showApc && <ApcPerformance open={apcDeskOpen} phone={phone}
         showName={isSignalTower(rig) ? 'Signal Tower' : 'Deep House'}
         look={showState} rig={apcRig} cues={cues} cueId={apcCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
         blackout={operatorBlackout}
+        focusRequest={apcFocusRequest}
         spotlight={<PreviewSpotlight engineRef={engineRef} stageRef={viewportRef} revokeRef={spotlightRevoke}
           rig={rig} allowed={apcEligible && !webglContextLost} current={() => apcScope(apcRenderEpoch)} />}
         available={action => apcEligible && apcAvailable(action)}
@@ -5196,6 +9638,7 @@ export const App: React.FC = () => {
           activeCueId={activeCueId}
           follow={follow}
           stage={studioStage}
+          layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} readOnly />}
           mainScreen={media.screen}
           missingMedia={missing}
           take={{
@@ -5238,19 +9681,31 @@ export const App: React.FC = () => {
             effectiveReducedEffects: effectiveLookOutput.reducedEffects,
             reducedEffectsReason: effectiveLookOutput.reducedReason,
             onSetFullRateOptIn: setFullRateStrobeOptIn,
+            crowdCastMode,
+            onChangeCrowdCastMode: handleChangeCrowdCastMode,
+            qualityPreset: qualityState.preset,
+            effectiveQualityPreset: resolvedQuality.effectivePreset,
+            cinematicFlags: resolvedQuality.cinematic,
+            renderTier,
+            showBalancedOffer: false,
+            onSelectQualityPreset: (preset) => handleSelectQualityPreset(preset, false),
+            getDisplayDiagnostics,
+            onFlushDesktopDiagnostics: flushDesktopDiagnosticsSnapshot,
           }}
         />
       ) : (
       <>
       {/* Top Transport, Audio, Cameras & Tools Bar */}
       <TopBar
+        onUndo={timeline.mode !== 'recording' && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined}
+        onRedo={timeline.mode !== 'recording' && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined}
         fpsStore={live.fps}
         fixtureCount={counts.fixtures}
         laserCount={counts.lasers}
         audioStore={live.audio}
         getLinkedMusic={readMusic}
         getTrackDuration={() => audioEngineRef.current?.trackDuration() ?? 0}
-        onSeekTrack={handleSeekTrack}
+        onSeekTrack={handleTopBarSeekTrack}
         volume={volume}
         bpm={showState.bpm}
         tempo={tempoProps}
@@ -5264,6 +9719,7 @@ export const App: React.FC = () => {
         activeCamera={activeCamera}
         rigDrawerOpen={rigDrawerOpen}
         dmxDrawerOpen={dmxDrawerOpen}
+        psnPanelOpen={dmxDrawerOpen && dmxPane === 'psn'}
         showControlOpen={showControlOpen}
         clockMode={showControl.clockMode}
         costModalOpen={costModalOpen}
@@ -5273,15 +9729,65 @@ export const App: React.FC = () => {
         preflightLabel={preflightReport?.badgeLabel}
         preflightStatus={preflightReport?.overallStatus}
         availableDemoTrackTitle={availableDemoTrack?.map.title ?? null}
-        demoTrackSectionCount={availableDemoTrack?.map.sections.length ?? 0}
+        demoTrackSectionCount={
+          concertActIndex !== null
+            ? getConcertAct(concertActIndex).sections.length
+            : availableDemoTrack?.map.sections.length ?? 0
+        }
         demoTrackLoading={demoTrackLoading}
         demoTrackProgress={demoTrackProgress}
-        onTogglePlay={handleTogglePlay}
+        concert={capabilities.edit ? {
+          activeActIndex: concertActIndex,
+          autoAdvance: concertAutoAdvance,
+          loading: demoTrackLoading,
+          onStartAct: (index) => void startConcertAct(index),
+          onToggleAutoAdvance: () => setConcertAutoAdvance(v => !v),
+          onExitConcert: exitConcertToSignalTower,
+        } : undefined}
+        recordedTake={hasTake && takeDurationMs > 0 ? {
+          durationMs: takeDurationMs,
+          eventCount: timeline.timeline?.events.length ?? 0,
+          playing: timeline.mode === 'playing',
+          recording: timeline.mode === 'recording',
+          canPlay: showControl.clockMode === 'master',
+          onPlay: () => {
+            if (timeline.mode === 'playing') pauseTake();
+            else if (timeline.canResume) resumeTake();
+            else playTake();
+          },
+          onPlayInVr: () => { void handleWalkInVr({ preferRecordedTake: true }); },
+        } : undefined}
+        onNavigateVrLink={handleNavigateVrLink}
+        takeTransport={{
+          targeted: playbackTarget === 'take' && hasTake && takeDurationMs > 0 && showControl.clockMode === 'master' && (timeline.mode === 'playing' || timeline.canResume),
+          playing: timeline.mode === 'playing',
+          canResume: timeline.canResume,
+        }}
+        onTogglePlay={handlePrimaryTogglePlay}
         onStartDemo={startDemo}
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
+        layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} />}
+        linkedViews={linkedDesk && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled} luxEnabled={luxEnabled}
+          onMode={mode => {
+        if (mode !== 'perspective') cameraDirectorRef.current?.onManualOrbit();
+        setViewMode(mode);
+        setNarrowPane('stage');
+      }}
+          onSection={next => setSections(value => ({ ...value, [viewMode]: next }))}
+          onToggleLinked={() => {
+            if (linkedEnabled) setLinkedTarget(null);
+            setLinkedEnabled(!linkedEnabled);
+            setNarrowPane('stage');
+          }}
+          onToggleLux={() => {
+            if (luxEnabled) engineRef.current?.setLuxOverlayEnabled(false);
+            else setNarrowPane('stage');
+            setLuxEnabled(!luxEnabled);
+          }}
+          onFrame={frameLinkedView} />}
         onDesignStage={() => setDesignerRig(rig)}
-        onShowFiles={() => setFilesOpen(true)}
+        onShowFiles={() => { setShowFilesFocusAction(undefined); setFilesOpen(true); }}
         onUploadAudio={handleUploadAudio}
         onToggleMic={handleToggleMic}
         onToggleSystemAudio={() => { void handleToggleSystemAudio(); }}
@@ -5302,26 +9808,60 @@ export const App: React.FC = () => {
             setDmxDrawerOpen(false);
             setShowControlOpen(false);
           }
-          setRigDrawerOpen((v) => !v);
+          setRigDrawer(current => current === 'closed' ? 'rig' : 'closed');
         }}
         onToggleDmxDrawer={() => {
           setShowControlOpen(false);
           if (phone || window.matchMedia('(max-width: 779px)').matches) {
-            setRigDrawerOpen(false);
+            setRigDrawer('closed');
           }
-          setDmxDrawerOpen((v) => !v);
+          setDmxPane('dmx');
+          setDmxDrawerOpen(dmxPane === 'psn' || !dmxDrawerOpen);
         }}
+        onTogglePsnPanel={psnInput.available ? () => {
+          if (dmxDrawerOpen && dmxPane === 'psn') {
+            setDmxDrawerOpen(false);
+            return;
+          }
+          setShowControlOpen(false);
+          if (phone || window.matchMedia('(max-width: 779px)').matches) setRigDrawer('closed');
+          setCinemaMode(false);
+          setDmxPane('psn');
+          setDmxDrawerOpen(true);
+        } : undefined}
         onToggleShowControl={() => {
           setDmxDrawerOpen(false);
           if (phone || window.matchMedia('(max-width: 779px)').matches) {
-            setRigDrawerOpen(false);
+            setRigDrawer('closed');
           }
           setShowControlOpen((v) => !v);
         }}
-        onToggleCostModal={() => setCostModalOpen((v) => !v)}
+        onToggleCostModal={() => { setCostInitialTab(undefined); setCostModalOpen((v) => !v); }}
         onToggleCinemaMode={() => setCinemaMode((v) => !v)}
         onToggleMeasure={toggleMeasureOverlay}
         onOpenPreflight={() => setPreflightOpen(true)}
+        helpOpen={helpOpen}
+        onToggleHelp={toggleHelp}
+        captureOpen={captureOpen}
+        captureRecording={captureRecordingActive}
+        onToggleCapture={() => setCaptureOpen((v) => !v)}
+        audioOpenRequest={audioOpenRequest}
+        uiDensity={uiDensity}
+        onChangeUiDensity={handleChangeUiDensity}
+        studioMode={designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
+        onSelectLightMode={() => {
+          setDesignerRig(null);
+          setCinemaMode(false);
+          if (phone || window.matchMedia('(max-width: 779px)').matches) {
+            setRigDrawer('closed');
+            setDmxDrawerOpen(false);
+            setShowControlOpen(false);
+          }
+          requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>('.stage-dock .desk-tab')?.focus();
+          });
+        }}
+        onWalkInVr={() => { void handleWalkInVr(); }}
         displaySettings={{
           settings: renderSettings,
           detailedHumanDisplay,
@@ -5333,7 +9873,27 @@ export const App: React.FC = () => {
           showWebXrSetting: !window.stageforgeDesktop,
           effectiveReducedEffects: effectiveLookOutput.reducedEffects,
           reducedEffectsReason: effectiveLookOutput.reducedReason,
-          onSetFullRateOptIn: setFullRateStrobeOptIn,
+          onSetFullRateOptIn: (enabled: boolean) => {
+            if (captureInterlockRef.current) return;
+            setFullRateStrobeOptIn(enabled);
+          },
+          uiDensity,
+          onChangeUiDensity: handleChangeUiDensity,
+          crowdCastMode,
+          onChangeCrowdCastMode: handleChangeCrowdCastMode,
+          qualityPreset: qualityState.preset,
+          effectiveQualityPreset: resolvedQuality.effectivePreset,
+          cinematicFlags: resolvedQuality.cinematic,
+          renderTier,
+          showBalancedOffer,
+          onSelectQualityPreset: (preset) => handleSelectQualityPreset(preset, true),
+          onDismissBalancedOffer: handleDismissBalancedOffer,
+          getDisplayDiagnostics,
+          onFlushDesktopDiagnostics: flushDesktopDiagnosticsSnapshot,
+          concertOptics: {
+            state: concertOpticsState,
+            onChange: handleChangeConcertOptics,
+          },
         }}
       />
 
@@ -5341,22 +9901,49 @@ export const App: React.FC = () => {
       {missing.length > 0 && <button type="button" className="media-relink-alert" onClick={() => setFilesOpen(true)}>
         {missing.length} missing media {missing.length === 1 ? 'file' : 'files'} · Relink
       </button>}
-      {filesOpen && <ErrorBoundary label="Show files" onReset={() => setFilesOpen(false)} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} cueNames={new Map(cues.map(c => [c.id, c.name]))}
+      {filesOpen && <ErrorBoundary label="Show files" onReset={() => setFilesOpen(false)} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} bundleAssets={activeBundleAssets.current} onReplaceAsset={replaceAttachedAsset} cueNames={new Map(cues.map(c => [c.id, c.name]))}
+        gdtf={{ rig, bindings: gdtfBindings, modes: gdtfModes, prepare: prepareGdtfAttachment, apply: applyGdtfPersonality }}
         lastMvrSummary={lastMvrReport ? {
           fileName: lastMvrReport.fileName,
           warnings: lastMvrReport.report.findings.filter(f => f.severity === 'warn').length,
           blocks: lastMvrReport.report.findings.filter(f => f.severity === 'block').length,
         } : undefined}
         onViewMvrReport={() => setViewingMvrReport(true)}
-        onOpen={openFile} onOpenInViewer={openViewerPayload} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => setFilesOpen(false)}/></ErrorBoundary>}
+        onOpenMvrXchange={mvrXchange.available ? () => { setFilesOpen(false); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
+        focusAction={showFilesFocusAction}
+        recentFiles={window.stageforgeDesktop?.documentAction ? desktopRecentFiles : undefined}
+        onOpenRecent={window.stageforgeDesktop?.documentAction ? async (recentId) => {
+          const res = await window.stageforgeDesktop?.documentAction?.({ type: 'openRecent', recentId }) as { ok?: boolean; error?: string } | undefined;
+          if (res && res.ok === false && res.error) throw new Error(res.error);
+        } : undefined}
+        onOpen={openFile} onOpenInViewer={openViewerPayload} onWalkInVr={handleWalkInVr} onExample={openExample} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={() => { setShowFilesFocusAction(undefined); setFilesOpen(false); }}/></ErrorBoundary>}
+      {mvrXchange.available && mvrXchangeOpen && !remoteMvr && <ErrorBoundary label="MVR-xchange" onReset={() => setMvrXchangeOpen(false)} {...recoveryExports}>
+        <MvrXchangePanel exchange={mvrXchange} showId={mvrShowId} onOffer={offerRemoteMvr} onClose={() => setMvrXchangeOpen(false)} />
+      </ErrorBoundary>}
+      {mvrXchange.available && remoteMvr && <ErrorBoundary label="MVR-xchange Review" onReset={clearRemoteMvr} {...recoveryExports}>
+        <MvrXchangeReviewHost key={remoteMvr.proposal.proposalId} proposal={remoteMvr.proposal} exchange={mvrXchange}
+          stale={remoteMvr.proposal.showId !== mvrShowId || remoteMvr.proposal.localDocumentRevision !== mvrRevision.current}
+          busy={timeline.mode !== 'idle'}
+          onAccept={acceptRemoteMvr} onReject={() => { clearRemoteMvr(); setMvrXchangeOpen(true); }}
+          onStop={() => { mvrXchange.stop(); setMvrXchangeOpen(true); }}
+          onRefresh={async () => {
+            clearRemoteMvr();
+            setMvrXchangeOpen(true);
+            await mvrXchange.request(remoteMvr.proposal);
+          }} />
+      </ErrorBoundary>}
       {pendingMvr && !filesOpen && <ErrorBoundary label="MVR import preflight" onReset={() => setPendingMvr(null)} {...recoveryExports}><MvrImportReportDialog
         key={pendingMvr.request}
         mode="preflight"
         fileName={pendingMvr.fileName}
         rigName={pendingMvr.result.rig.name}
         report={pendingMvr.result.report}
-        onImport={() => commitMvr(pendingMvr)}
+        onImport={() => { try { commitMvr(pendingMvr); } catch (error) { showToast(error instanceof Error ? error.message : 'Could not import this MVR.'); } }}
         onCancel={() => setPendingMvr(null)}/></ErrorBoundary>}
+      {pendingLooseShow && !filesOpen && <ErrorBoundary label="Relink show assets" onReset={() => setPendingLooseShow(null)} {...recoveryExports}><LooseAssetRelink
+        key={pendingLooseShow.request} name={pendingLooseShow.show.rig.name} entries={pendingLooseShow.entries}
+        onOpen={files => finishLooseRelink(pendingLooseShow, files)}
+        onCancel={() => { openRequestRef.current++; setPendingLooseShow(null); }}/></ErrorBoundary>}
       {viewingMvrReport && lastMvrReport && !pendingMvr && !filesOpen && <ErrorBoundary label="MVR import report" onReset={() => setViewingMvrReport(false)} {...recoveryExports}><MvrImportReportDialog
         mode="view"
         fileName={lastMvrReport.fileName}
@@ -5368,11 +9955,12 @@ export const App: React.FC = () => {
         tag: 'USER', accent: showState.primaryColor, state: structuredClone(showState), screen: cueScreen() })}
         onApply={next => {
           if (!capabilitiesRef.current.edit) return;
-          stopLiveOutputBeforeStructuralChange('Cue list changed while live output was active — re-run pre-flight.');
-          const index = next.findIndex(c => c.id === activeCueId);
-          if (index < 0) { setActiveCueId(null); setCueModified(false); }
-          if (index < 0 || !next[index + 1] || next[index].followSeconds !== cues[currentIndex]?.followSeconds) setFollow(null);
-          setCues(next);
+          applyDocumentEdit('Cue list changed', () => {
+            const index = next.findIndex(c => c.id === activeCueId);
+            if (index < 0) { setActiveCueId(null); setCueModified(false); }
+            if (index < 0 || !next[index + 1] || next[index].followSeconds !== cues[currentIndex]?.followSeconds) setFollow(null);
+            installCues(next);
+          });
         }}
         onClose={() => setCueEditor(false)}/></ErrorBoundary>}
       {/* Always-visible safety badge whenever live DMX output is enabled or stopped on heartbeat loss (including cinema mode) */}
@@ -5385,7 +9973,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {artNetInput.available && (cinemaMode || !dmxDrawerOpen || !dmxInputView) &&
+        {artNetInput.available && (cinemaMode || !dmxDrawerOpen || dmxPane !== 'artnet') &&
           <LevelSourceControl input={artNetInput} />}
 
         {webXrPhase === 'ready' && (
@@ -5523,7 +10111,10 @@ export const App: React.FC = () => {
             options={measureOptions}
             measureStore={live.measure}
             laserZones={laserZonesForHud}
-            onChangeOptions={(patch) => setMeasureOptions((prev) => ({ ...prev, ...patch }))}
+            loads={preflightLoads}
+            onChangeOptions={(patch) => {
+              setMeasureOptions((prev) => ({ ...prev, ...patch }));
+            }}
             onClose={() => setMeasureOptions(DEFAULT_MEASURE_OVERLAY_OPTIONS)}
           />
         </ErrorBoundary>
@@ -5541,6 +10132,7 @@ export const App: React.FC = () => {
             onToggleRowAck={handleToggleRowAck}
             onToggleLaserAck={handleToggleLaserAck}
             onToggleLaserInhibit={handleToggleLaserInhibit}
+            focusRequest={preflightFocusRequest}
             onClose={() => setPreflightOpen(false)}
           />
         </ErrorBoundary>
@@ -5548,81 +10140,97 @@ export const App: React.FC = () => {
 
       {/* Slide-Over Rig Builder */}
       {!cinemaMode && rigDrawerOpen && (
-        <ErrorBoundary label="Rig Builder" onReset={() => setRigDrawerOpen(false)} {...recoveryExports}>
+        <ErrorBoundary label="Rig Builder" onReset={() => setRigDrawer('closed')} {...recoveryExports}>
           <RigBuilderDrawer
+            layerView={layerView}
             open={rigDrawerOpen}
             phone={phone}
             phoneStatusRef={setRigSheetStatus}
             rig={rig}
-            stage={studioStage}
+            stage={stageWithExportedIds(studioStage)}
+            legacyFixtureUuids={interchangeRef.current?.mvr?.uuids}
             shopStock={shopStock}
             onChangeShopStock={updateShopStock}
             onOpenInventory={() => {
-              if (phone) setRigDrawerOpen(false);
+              if (phone) setRigDrawer('closed');
               setCostModalOpen(true);
             }}
             onOpen={previewRig}
-            onClose={() => setRigDrawerOpen(false)}
+            onClose={() => setRigDrawer('closed')}
             onDesignStage={() => {
-              if (phone) setRigDrawerOpen(false);
+              if (phone) setRigDrawer('closed');
               setDesignerRig(rig);
             }}
             onOpenSavedDesign={savedDesign.status === 'ready' ? () => {
-              if (phone) setRigDrawerOpen(false);
+              if (phone) setRigDrawer('closed');
               const draft = savedDesign.record.current;
               setDesignerSavedDraft(draft);
               setDesignerRig(draft.rig);
             } : undefined}
             onNotify={showToast}
-            onModelChanged={(podId, groupId) => {
-              if (!capabilitiesRef.current.edit) return;
-              interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, podId, groupId);
+            patchEditorOpen={patchEditorOpen}
+            outputLive={liveDmx.isLive || Boolean(liveDmx.desktopStatus?.enabled)}
+            outputArmed={liveDmx.armed}
+            onStopOutput={stopOrDisarmPhysicalOutput}
+            onOpenPatchEditor={() => setRigDrawer('patch')}
+            onClosePatchEditor={() => setRigDrawer('rig')}
+            onApplyPatch={(base, next) => {
+              if (!capabilitiesRef.current.edit) return 'The current show is read-only.';
+              if (rigRef.current !== base) return 'The active rig changed. Reopen the patch editor to continue.';
+              if (protectedOrganizationObjectChanged(base, nativeStage.current, next, nativeStage.current, currentLayerView.current)) {
+                return 'Show and unlock the affected fixtures before editing their patch.';
+              }
+              applyDocumentEdit('Fixture patch changed', () => applyRig(next));
             }}
-            onChangeRig={(next, replacing) => {
+            onChangeRig={(next, replacing, modelChange, gesture) => {
               if (!capabilitiesRef.current.edit) return;
               const current = rigRef.current;
-              const crowd = crowdRef.current;
-              if (!replacing && crowd && (
-                next.venue !== current.venue || next.stageWidth !== current.stageWidth || next.stageDepth !== current.stageDepth
-              )) {
-                try {
-                  resolveCrowdLayout(next, crowd);
-                } catch {
-                  showToast('The authored crowd does not fit this venue or stage size. Edit crowd placements and zones in the stage plan before trying again.');
-                  return;
-                }
+              if (!replacing && !checkLayerEdit(next, nativeStage.current)) return;
+              const crowdError = !replacing && crowdLayoutResizeError(current, next, crowdRef.current);
+              if (crowdError) {
+                showToast(crowdError);
+                return;
               }
               if (replacing && !confirmDiscardStage()) return;
-              if (replacing) {
-                updatePresetCues(current, next);
-                const stock = isPristinePreset(next);
-                const showcase = stock && isSignalTower(next);
-                installStage(showcase ? structuredClone(SIGNAL_TOWER_STAGE) : undefined, next);
-                if (showcase) {
-                  takeDesk();
-                  activeCueIdRef.current = null;
-                  setActiveCueId(null);
-                  setFollow(null);
-                  const look = presetLook(next);
-                  look.bpm = audioEngineRef.current?.getActiveDemoTrackMap()?.bpm ?? look.bpm;
-                  setShowState(look);
-                  setScreen(NO_SCREEN);
-                } else if (stock && isSignalTower(current)) {
-                  clearShowcaseLookDefaults();
+              applyDocumentEdit('Rig or patch changed', () => {
+                if (modelChange) {
+                  interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
                 }
-                installCrowd();
-                installInterchange();
-              }
-              applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
+                if (replacing) {
+                  if (concertActIndexRef.current !== null) clearConcertSession(true);
+                  updatePresetCues(current, next);
+                  const stock = isPristinePreset(next);
+                  const showcase = stock && isSignalTower(next);
+                  installStage(showcase ? structuredClone(SIGNAL_TOWER_STAGE) : undefined, next);
+                  if (showcase) {
+                    takeDesk();
+                    activeCueIdRef.current = null;
+                    setActiveCueId(null);
+                    setFollow(null);
+                    const look = presetLook(next);
+                    look.bpm = audioEngineRef.current?.getActiveDemoTrackMap()?.bpm ?? look.bpm;
+                    editDeskLook(() => look);
+                    setScreen(NO_SCREEN);
+                  } else if (stock && isSignalTower(current)) {
+                    clearShowcaseLookDefaults();
+                  }
+                  installCrowd();
+                  installInterchange();
+                }
+                applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
+              }, { replaceLook: replacing, gesture });
             }}
             onChangeStage={(next) => {
-              if (!capabilitiesRef.current.edit) return;
-              const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
-              installStage(next);
-              queueDesign(rigRef.current);
-              const nextEvents = next?.screenEvents ?? [];
-              if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-              previewRig();
+              if (!capabilitiesRef.current.edit || !checkLayerEdit(rigRef.current, next)) return;
+              next = pruneOrganization(rigRef.current, next);
+              applyDocumentEdit('Stage layout changed', () => {
+                const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
+                installStage(next);
+                queueDesign(rigRef.current);
+                const nextEvents = next?.screenEvents ?? [];
+                if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+                previewRig();
+              });
             }}
           />
         </ErrorBoundary>
@@ -5634,16 +10242,25 @@ export const App: React.FC = () => {
           <DmxMonitorDrawer
             open={dmxDrawerOpen}
             rig={rig}
+            fixtureSpecs={fixtureSpecs}
+            gdtfBindings={gdtfBindings}
+            onOpenShowFiles={() => { setDmxDrawerOpen(false); setFilesOpen(true); }}
             dmxStore={live.dmx}
             liveOutput={liveDmx}
             artNetInput={artNetInput}
-            inputView={dmxInputView}
-            onToggleInputView={() => setDmxInputView(value => !value)}
+            inputView={dmxPane === 'artnet'}
+            onToggleInputView={() => setDmxPane(value => value === 'artnet' ? 'dmx' : 'artnet')}
+            psnInput={psnInput}
+            psnView={dmxPane === 'psn'}
+            onTogglePsnView={() => setDmxPane(value => value === 'psn' ? 'dmx' : 'psn')}
+            scenicProps={psnScenicProps}
+            readPsnTransforms={readPsnTransforms}
             preflight={readPreflightReport()}
             liveViolationMessage={liveSafetyViolation}
             aiBridgeBlocking={aiBridgeBlocking}
             webXrBlocking={webXrOutputBlocked}
             onOpenPreflight={() => setPreflightOpen(true)}
+            focusRequest={dmxFocusRequest}
             onClose={() => setDmxDrawerOpen(false)}
           />
         </ErrorBoundary>
@@ -5656,6 +10273,9 @@ export const App: React.FC = () => {
             open={showControlOpen}
             control={showControl}
             aiBridge={aiBridge}
+            audioLtc={fxRef.current.audioLtc}
+            audioGraph={() => audioEngineRef.current?.getOfflineAudioInfo().ltcGraph ?? null}
+            focusRequest={showControlFocusRequest}
             onClose={() => setShowControlOpen(false)}
           />
         </ErrorBoundary>
@@ -5667,23 +10287,58 @@ export const App: React.FC = () => {
       {/* Real-World Production Cost & Crew Labor Estimator Modal */}
       {designerRig && (
         <ErrorBoundary label="Stage Designer" onReset={closeDesigner} {...recoveryExports}>
-          <StageDesigner rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : studioStage}
-            crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing) => {
+          <StageDesigner layerView={layerView} onLayerView={setLocalLayerView} rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
+            initialLinkedTarget={designerLinkedTarget} linkedSourceStage={studioStage}
+            legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
+            availableAssetDigests={activeBundleAssets.current?.availableDigests}
+            retainedAssetBytes={bundleAssetStore.diagnostics().retainedBytes}
+            resolveAssetBytes={digest => activeBundleAssets.current?.read('venue-prop-glb', digest)}
+            crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit) return;
             // A new blank design replaces the authored overlay and its wall cues, even if the user then
             // drew new screens or hangs; ask first, and keep the designer open if they decline.
             const replacingDesign = replacing || Boolean(designerSavedDraft);
             if (replacingDesign && !confirmDiscardStage()) return false;
-            if (replacingDesign) installInterchange();
-            // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
-            const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
-            installStage(stage, next);
-            installCrowd(crowd);
-            const nextEvents = stage?.screenEvents ?? [];
-            if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-            applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit');
-            previewRig();
-            closeDesigner();
+            const activeModelDigests = new Set((stage?.layout?.models ?? []).map(m => m.assetSha256));
+            const existingAssets = replacingDesign ? [] : (activeBundleAssets.current?.readAll() ?? []);
+            const keptAssets = existingAssets.filter(
+              item => item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id),
+            );
+            const prunedModelAssets = keptAssets.length !== existingAssets.length;
+            const addedAssets = (stagedAssets ?? []).filter(
+              item => item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id),
+            );
+            let nextAssets: AssetBundleReference | undefined;
+            let updateBundleAssets = false;
+            if (prunedModelAssets || addedAssets.length > 0) {
+              updateBundleAssets = true;
+              const seen = new Set(keptAssets.map(item => `${item.entry.role}:${item.entry.id}`));
+              const merged = [...keptAssets, ...addedAssets.filter(item => !seen.has(`${item.entry.role}:${item.entry.id}`))];
+              if (merged.length > 0) {
+                try {
+                  nextAssets = bundleAssetStore.retain(merged);
+                } catch (error) {
+                  showToast(error instanceof Error ? error.message : 'Asset bundle memory limit exceeded.');
+                  return false;
+                }
+              }
+            }
+            try {
+              applyDocumentEdit('Stage layout changed', () => {
+                if (replacingDesign) installInterchange();
+                if (updateBundleAssets) installBundleAssets(nextAssets);
+                // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
+                const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
+                installStage(stage, next);
+                installCrowd(crowd);
+                const nextEvents = stage?.screenEvents ?? [];
+                if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+                applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit', !replacingDesign);
+                previewRig();
+              });
+            } finally {
+              nextAssets?.release();
+            }
           }} />
         </ErrorBoundary>
       )}
@@ -5705,17 +10360,166 @@ export const App: React.FC = () => {
               preflight={readPreflightReport()}
               preflightAcks={preflightAcks}
               shopStock={shopStock}
+              initialTab={costInitialTab}
               onChangeShopStock={updateShopStock}
               onChangeRig={(next) => {
-                if (!capabilitiesRef.current.edit) return;
-                previewRig();
-                applyRig(next);
+                if (!capabilitiesRef.current.edit || !checkLayerEdit(next, nativeStage.current)) return;
+                applyDocumentEdit('Rig or patch changed', () => {
+                  previewRig();
+                  applyRig(next);
+                });
               }}
-              onClose={() => setCostModalOpen(false)}
+              onClose={() => { setCostInitialTab(undefined); setCostModalOpen(false); }}
               onDeployRig={() => showToast('Virtual Crew Load-In Approved ($0.00) — Show Live!')}
               onNotify={showToast}
             />
           </Suspense>
+        </ErrorBoundary>
+      )}
+      {helpOpen && (
+        <ErrorBoundary
+          label="Help and tutorial"
+          onReset={dismissHelp}
+          {...recoveryExports}
+        >
+          <HelpTutorialModal
+            context={helpContext}
+            onLaunch={handleHelpLaunch}
+            onStopOutput={stopOrDisarmPhysicalOutput}
+            onOpenVegasBoard={() => {
+              helpLaunchEpochRef.current += 1;
+              setHelpOpen(false);
+              setLdiSplashOpen(true);
+            }}
+            onDismiss={dismissHelp}
+          />
+        </ErrorBoundary>
+      )}
+      {startPanelOpen && !ldiSplashOpen && !helpOpen && !helpOutputActive && !viewerMode && (
+        <ErrorBoundary
+          label="Start StageForge"
+          onReset={dismissStartPanel}
+          {...recoveryExports}
+        >
+          <StartPanel
+            fixtureCount={counts.fixtures}
+            laserCount={counts.lasers}
+            canPlayDemo={helpDemoEligible}
+            canPlayDetroit={capabilities.edit && timeline.mode === 'idle'}
+            isDesktop={Boolean(window.stageforgeDesktop)}
+            recentFiles={desktopRecentFiles}
+            initialDontShowOnStartup={startPanelDontShow}
+            onChangeDontShowOnStartup={handleChangeStartPanelDontShow}
+            onWatchDetroit={() => {
+              dismissStartPanel();
+              if (capabilities.edit && timeline.mode === 'idle') {
+                setConcertAutoAdvance(true);
+                concertAutoAdvanceRef.current = true;
+                void startConcertAct(0, false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onPlaySignalTower={() => {
+              dismissStartPanel();
+              if (helpDemoEligible) {
+                void startDemoTrack(false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onNewShow={() => {
+              dismissStartPanel();
+              handleNewShow();
+            }}
+            onOpenShow={async (file) => {
+              if (file) {
+                await openFile(file);
+                dismissStartPanel();
+              } else if (window.stageforgeDesktop?.documentAction) {
+                await window.stageforgeDesktop.documentAction({ type: 'openDialog' });
+              }
+            }}
+            onImportMvr={async (file) => {
+              if (file) {
+                await openFile(file);
+                dismissStartPanel();
+              } else if (window.stageforgeDesktop?.documentAction) {
+                await window.stageforgeDesktop.documentAction({ type: 'openMvrDialog' });
+              }
+            }}
+            onOpenRecent={async (recentId) => {
+              if (!window.stageforgeDesktop?.documentAction) return;
+              const res = await window.stageforgeDesktop.documentAction({ type: 'openRecent', recentId }) as { ok?: boolean; error?: string } | undefined;
+              if (res && res.ok === false && res.error) throw new Error(res.error);
+              if (res?.ok) dismissStartPanel();
+            }}
+            onClearRecent={async () => {
+              await window.stageforgeDesktop?.documentAction?.({ type: 'clearRecent' });
+            }}
+            onOpenHelp={() => {
+              dismissStartPanel();
+              helpLaunchEpochRef.current += 1;
+              setHelpOpen(true);
+            }}
+            onOpenLdiBoard={() => {
+              dismissStartPanel();
+              setLdiSplashOpen(true);
+            }}
+            onEnterStage={() => {
+              dismissStartPanel();
+              requestAnimationFrame(() => {
+                document.querySelector<HTMLElement>('[data-help-play="true"], [data-help-trigger]')?.focus();
+              });
+            }}
+          />
+        </ErrorBoundary>
+      )}
+      {ldiSplashOpen && !helpOpen && !helpOutputActive && !viewerMode && (
+        <ErrorBoundary
+          label="LDI Vegas Sprint Board"
+          onReset={dismissLdiSplash}
+          {...recoveryExports}
+        >
+          <LdiVegasSplash
+            fixtureCount={counts.fixtures}
+            laserCount={counts.lasers}
+            canPlayDemo={helpDemoEligible}
+            canPlayDetroit={capabilities.edit && timeline.mode === 'idle'}
+            onPlayDemo={() => {
+              dismissLdiSplash();
+              if (helpDemoEligible) {
+                void startDemoTrack(false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onPlayDetroitAutoShow={() => {
+              dismissLdiSplash();
+              if (capabilities.edit && timeline.mode === 'idle') {
+                setConcertAutoAdvance(true);
+                concertAutoAdvanceRef.current = true;
+                void startConcertAct(0, false, true);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
+                });
+              }
+            }}
+            onOpenHelp={() => {
+              dismissLdiSplash();
+              helpLaunchEpochRef.current += 1;
+              setHelpOpen(true);
+            }}
+            onEnterStage={() => {
+              dismissLdiSplash();
+              requestAnimationFrame(() => {
+                document.querySelector<HTMLElement>('[data-help-play="true"], [data-help-trigger]')?.focus();
+              });
+            }}
+          />
         </ErrorBoundary>
       )}
 
@@ -5808,6 +10612,7 @@ export const App: React.FC = () => {
             if (!wasDirected) showToast(`Cue Triggered: ${cue.name}`);
           }}
           onSaveCue={handleSaveCue}
+          onStoreNextCue={handleStoreNextCue}
           onUploadScreen={file => {
             if (!capabilitiesRef.current.edit) return;
             const kind = file.type.startsWith('video/') || (!file.type && VIDEO_EXT.test(file.name)) ? 'video' : 'image';
@@ -5845,26 +10650,30 @@ export const App: React.FC = () => {
             const nextStage = upsertSecondaryScreenEvent(rig, nativeStage.current, event);
             // upsert rejects unknown walls and unnamed media; leave the desk untouched then.
             if (!nextStage.screenEvents.some(e => e.target === event.target && e.atMs === clampedAtMs)) return;
-            if (file && event.kind !== 'none') registerAsset(event.kind, file);
-            installStage(nextStage);
-            queueDesign(rigRef.current);
-            const lastWallMs = nextStage.screenEvents.at(-1)?.atMs ?? 0;
-            timeline.syncWallDuration(lastWallMs, nextStage.screenEvents.length > 0);
-            previewRig();
-            const endMs = Math.max(timeline.timeline?.durationMs ?? 0, lastWallMs);
-            // While a take records or replays, keep the walls on the shared clock;
-            // when idle, preview the edited cue at its own time.
-            if (timeline.mode === 'idle') wallClock.set(clampedAtMs, false, endMs);
-            else wallClock.set(wallClock.position(), true, timeline.mode === 'recording' ? Infinity : endMs);
+            applyDocumentEdit('Wall cues changed', () => {
+              if (file && event.kind !== 'none') registerAsset(event.kind, file);
+              installStage(nextStage);
+              queueDesign(rigRef.current);
+              const lastWallMs = nextStage.screenEvents.at(-1)?.atMs ?? 0;
+              timeline.syncWallDuration(lastWallMs, nextStage.screenEvents.length > 0);
+              previewRig();
+              const endMs = Math.max(timeline.timeline?.durationMs ?? 0, lastWallMs);
+              // While a take records or replays, keep the walls on the shared clock;
+              // when idle, preview the edited cue at its own time.
+              if (timeline.mode === 'idle') wallClock.set(clampedAtMs, false, endMs);
+              else wallClock.set(wallClock.position(), true, timeline.mode === 'recording' ? Infinity : endMs);
+            }, { wallMedia: file && event.kind !== 'none' ? { kind: event.kind, name: file.name } : undefined });
           }}
           onRemoveWallCue={(target, atMs) => {
             if (!capabilitiesRef.current.edit) return;
             const nextStage = removeSecondaryScreenEvent(rig, nativeStage.current, target, atMs);
-            installStage(nextStage);
-            queueDesign(rigRef.current);
-            const nextEvents = nextStage?.screenEvents ?? [];
-            timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
-            wallClock.refresh();
+            applyDocumentEdit('Wall cues changed', () => {
+              installStage(nextStage);
+              queueDesign(rigRef.current);
+              const nextEvents = nextStage?.screenEvents ?? [];
+              timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
+              wallClock.refresh();
+            });
           }}
           take={{
             mode: timeline.mode,
@@ -5876,17 +10685,18 @@ export const App: React.FC = () => {
             playhead: () => timeline.playhead(),
             record: () => {
               if (!capabilitiesRef.current.edit) return;
-              if (!timeline.timeline?.events.length || window.confirm('Replace the recorded take in this session?')) {
-                cancelDemoLoads();
-                cancelCuePreview(false);
-                const stampMeta = takeMetaExplicitRef.current || showControl.clockMode === 'chase';
-                timeline.record(stampMeta ? {
-                  frameRate: showControl.settings.frameRate,
-                  timecodeOffsetMs: showControl.settings.timecodeOffsetMs,
-                } : undefined);
-                wallClock.set(0, true);
-              }
+              replacedPriorTakeRef.current = Boolean(timeline.timeline && (timeline.timeline.events.length > 0 || timeline.timeline.durationMs > 0));
+              cancelDemoLoads();
+              cancelCuePreview(false);
+              const stampMeta = takeMetaExplicitRef.current || showControl.clockMode === 'chase';
+              timeline.record(stampMeta ? {
+                frameRate: showControl.settings.frameRate,
+                timecodeOffsetMs: showControl.settings.timecodeOffsetMs,
+              } : undefined);
+              wallClock.set(0, true);
             },
+            cancel: cancelTakeRecording,
+            trim: handleTrimTake,
             play: playTake,
             resume: resumeTake,
             pause: pauseTake,
@@ -5934,12 +10744,110 @@ export const App: React.FC = () => {
           }}
           measureEnabled={isMeasureOverlayActive(measureOptions)}
           onToggleMeasure={toggleMeasureOverlay}
+          cameraTrack={capabilities.edit ? ({
+            shots: cameraShots,
+            cues,
+            activeCueId,
+            timeline: timeline.timeline,
+            takeTimeMs: timeline.timeMs,
+            hasTake,
+            director: directorStatus,
+            onToggleDirector: handleToggleDirectorView,
+            onResumeDirector: handleResumeDirectorView,
+            onCaptureShot: handleCaptureShowCameraShot,
+            onJumpShot: handleJumpShowCameraShot,
+            onDeleteShot: handleDeleteShowCameraShot,
+            onBindCueShot: handleBindCueCameraShot,
+            onSetTimelineShot: handleSetTimelineCameraShot,
+            onSeekTake: seekTake,
+          } satisfies CameraTrackPanelProps) : undefined}
+          spectacle={capabilities.edit ? {
+            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues, addAssets: mergeBundleAssets, openShowFile: openFile, seekTake,
+          } : undefined}
         />
       )}
       </>
       )}
 
       {rigSheetStatus ? createPortal(<>{outputBadge}{toastStatus}</>, rigSheetStatus) : toastStatus}
+
+      {shortcutsOpen && (
+        <ShortcutOverlay
+          viewerMode={viewerMode}
+          onClose={() => setShortcutsOpen(false)}
+        />
+      )}
+
+      {!viewerMode && (captureOpen || captureRecordingActive) && (
+        <CaptureExportModal
+          documentId={concertActIndex !== null ? `detroit:${getConcertAct(concertActIndex).id}` : shotDocumentId}
+          showTitle={concertActIndex !== null ? getConcertAct(concertActIndex).title : (rig.name || 'StageForge Show')}
+          minimized={!captureOpen && captureRecordingActive}
+          onMinimize={() => setCaptureOpen(false)}
+          onExpand={() => setCaptureOpen(true)}
+          onClose={() => setCaptureOpen(false)}
+          onRecordingActiveChange={(active) => {
+            captureRecordingActiveRef.current = active;
+            setCaptureRecordingActive(active);
+          }}
+          onToast={showToast}
+          getEngineBindings={() => {
+            const b = engineRef.current?.getCaptureBindings();
+            if (!b) return null;
+            return {
+              ...b,
+              setViewMode: (mode) => {
+                setViewMode(mode);
+                b.setViewMode(mode);
+              },
+            };
+          }}
+          wakeStageForCapture={previewRig}
+          setFrameObserver={(observer) => engineRef.current?.setCaptureFrameObserver(observer)}
+          getProgramAudioTap={() => audioEngineRef.current?.getProgramAudioTap() ?? null}
+          interlock={createCaptureInterlock()}
+          loadCaptureSession={() => (
+            studioRuntimeRef.current?.loadCaptureSession
+              ? studioRuntimeRef.current.loadCaptureSession()
+              : loadCaptureSession()
+          )}
+          onPromoteShotToShow={handlePromoteLocalShotToShow}
+          defaultOfflineDurationSec={(() => {
+            const takeMs = timelineRef.current.read()?.durationMs;
+            if (takeMs && takeMs >= 500) return Math.round(takeMs / 1000);
+            const audioDur = audioEngineRef.current?.getOfflineAudioInfo().durationSec;
+            if (audioDur && audioDur >= 1) return Math.min(600, Math.round(audioDur));
+            return 10;
+          })()}
+          hasShowCameraTrack={hasAuthoredCameraTrack({
+            cameraShots: cameraShotsRef.current,
+            cues: cuesRef.current,
+            timeline: timelineRef.current.read(),
+          })}
+          offlineAudioSummary={(() => {
+            const info = audioEngineRef.current?.getOfflineAudioInfo();
+            if (info?.source === 'mic') return 'Live input active (blocked)';
+            if (info?.source === 'file' && info.file) return info.trackName;
+            if (info?.source === 'synth' || showStateRef.current.autoDirector) return 'Arena Anthem synth';
+            return 'Silent (no audio loaded)';
+          })()}
+          offlineExportHost={createOfflineExportHost()}
+        />
+      )}
+
+      {!viewerMode && !cinemaMode && fileDirty && (recoverableSession || sessionStatus === 'saving' || sessionStatus === 'saved') && (
+        <div
+          aria-live="off"
+          data-testid="session-recovery-status"
+          className="fixed bottom-12 right-3 z-[15] pointer-events-none px-2 py-0.5 rounded-full bg-black/65 border border-white/15 font-mono-tech text-[10px] text-zinc-300"
+        >
+          {recoverableSession
+            ? 'Unsaved · Checkpoint paused (decide recovery above)'
+            : sessionStatus === 'saving'
+              ? 'Saving local checkpoint…'
+              : 'Unsaved · Recoverable locally'}
+        </div>
+      )}
 
       {effectiveBlackout && (!demoOpeningBlack || (!viewerMode && operatorBlackout)) && (
         <div role="alert" className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none px-5 py-2 rounded-xl bg-rose-950/80 border border-rose-500/70 font-mono-tech text-sm tracking-widest text-rose-200 shadow-[0_0_30px_rgba(244,63,94,0.45)]">

@@ -9,9 +9,9 @@ import {
  * their own hardware, and export the result as a small JSON file to share.
  *
  * Presets are device-local (localStorage `stageforge.controllers.v1`). They are never written
- * into show files or bundles, and a preset only ever describes input: StageForge sends pad lights
- * to a device that has identified itself as an APC40 mkII and to nothing else.
+ * into show files or bundles. Routing is stored by desk control so it survives re-learning the input.
  */
+export const CONTROLLER_PRESET_VERSION = 2;
 export const CONTROLLER_PRESET_FORMAT = 'stageforge-controller-preset';
 export const CONTROLLER_PRESETS_STORAGE_KEY = 'stageforge.controllers.v1';
 export const APC40_PRESET_ID = 'akai-apc40-mk2';
@@ -27,19 +27,22 @@ export const MAX_PRESET_FILE_BYTES = 64 * 1024;
  */
 export type MidiBinding = { kind: 'note' | 'control'; number: number; channel: number | null; step?: number };
 export type ControlId = string;
+export type ControlDestination = 'lights' | 'resolume' | 'both';
+type ControlDestinations = Partial<Record<ControlId, ControlDestination>>;
 export type ControllerPreset = {
-  format: typeof CONTROLLER_PRESET_FORMAT; version: 1; id: string; name: string;
+  format: typeof CONTROLLER_PRESET_FORMAT; version: typeof CONTROLLER_PRESET_VERSION; id: string; name: string;
   bindings: Record<ControlId, MidiBinding>;
+  targets: ControlDestinations;
 };
 export type ControlTarget =
   | { id: ControlId; label: string; kind: 'button'; action: ApcAction }
   | { id: ControlId; label: string; kind: 'fader'; fader: ApcDial };
 
-export type MidiIntent =
+export type MidiIntent = { id: ControlId; destination: ControlDestination } & (
   | { kind: 'note'; key: number; pressed: boolean; action: ApcAction }
   | { kind: 'continuous'; fader: ApcDial; value: number }
   /** An endless knob turned: move the fader or knob by this much of its travel, up or down. */
-  | { kind: 'relative'; fader: ApcDial; delta: number };
+  | { kind: 'relative'; fader: ApcDial; delta: number });
 export type MidiDecoder = (bytes: ArrayLike<number>) => MidiIntent | null;
 
 export const padControlId = (index: number): ControlId => 'pad:' + index;
@@ -50,6 +53,19 @@ export const faderControlId = (fader: ApcFader): ControlId => 'fader:' + fader;
 export const knobControlId = (knob: ApcKnob): ControlId => 'knob:' + knob;
 /** A second, finer tempo control: the APC40 mkII has two endless knobs, and both are put on tempo. */
 export const TEMPO_FINE_CONTROL_ID: ControlId = 'knob:tempoFine';
+
+const LIGHTS_ONLY = new Set([BLACKOUT_CONTROL_ID, 'do:clear', faderControlId('masterDimmer')]);
+export const isLightsOnly = (id: ControlId) => LIGHTS_ONLY.has(id);
+export const controlDestination = (preset: ControllerPreset, id: ControlId): ControlDestination =>
+  !isLightsOnly(id) && Object.hasOwn(preset.targets, id) ? preset.targets[id] ?? 'lights' : 'lights';
+
+export function assignDestination(preset: ControllerPreset, id: ControlId, destination: ControlDestination): ControllerPreset {
+  if (!controlById(id) || isLightsOnly(id) || controlDestination(preset, id) === destination) return preset;
+  const targets = { ...preset.targets };
+  if (destination === 'lights') delete targets[id];
+  else targets[id] = destination;
+  return { ...preset, targets };
+}
 
 /** Every control a preset can bind, in desk order. */
 export const CONTROLS: readonly ControlTarget[] = [
@@ -77,7 +93,8 @@ export const APC_CROSSFADER = 0x0f;
 
 // Akai APC40 Mk2 Communications Protocol v1.2. The pad, scene and Stop All Clips buttons ignore the MIDI channel.
 export const APC40_PRESET: ControllerPreset = Object.freeze({
-  format: CONTROLLER_PRESET_FORMAT, version: 1 as const, id: APC40_PRESET_ID, name: 'Akai APC40 mkII',
+  format: CONTROLLER_PRESET_FORMAT, version: CONTROLLER_PRESET_VERSION, id: APC40_PRESET_ID, name: 'Akai APC40 mkII',
+  targets: Object.freeze({}),
   bindings: Object.freeze(Object.fromEntries<MidiBinding>([
     ...APC_ROWS.flatMap(row => row.pads).map((_, index): [ControlId, MidiBinding] =>
       [padControlId(index), { kind: 'note', number: reverseGridRows(index), channel: null }]),
@@ -121,25 +138,26 @@ export const sameMessage = (a: MidiBinding, b: MidiBinding) =>
 
 /** Turn a preset into a function from incoming MIDI bytes to what the desk should do. */
 export function compilePreset(preset: ControllerPreset): MidiDecoder {
-  const table = new Map<string, { control: ControlTarget; step?: number }>();
+  const table = new Map<string, { control: ControlTarget; destination: ControlDestination; step?: number }>();
   for (const control of CONTROLS) {
     const binding = Object.hasOwn(preset.bindings, control.id) ? preset.bindings[control.id] : undefined;
-    if (binding && fits(control, binding)) table.set(slot(binding.kind, binding.number, binding.channel), { control, step: binding.step });
+    if (binding && fits(control, binding)) table.set(slot(binding.kind, binding.number, binding.channel), { control, destination: controlDestination(preset, control.id), step: binding.step });
   }
   return bytes => {
     const message = readMidiMessage(bytes);
     if (!message) return null;
     const entry = table.get(slot(message.kind, message.number, message.channel)) ?? table.get(slot(message.kind, message.number, null));
     if (!entry) return null;
-    const { control, step } = entry;
+    const { control, step, destination } = entry;
+    const route = { id: control.id, destination };
     if (control.kind === 'fader' && step) {
       // 1 to 63 is that many clicks up; 127 down to 64 is one to 64 clicks down; 0 is no movement.
       const clicks = message.value < 64 ? message.value : message.value - 128;
-      return clicks ? { kind: 'relative', fader: control.fader, delta: clicks * step } : null;
+      return clicks ? { ...route, kind: 'relative', fader: control.fader, delta: clicks * step } : null;
     }
-    if (control.kind === 'fader') return { kind: 'continuous', fader: control.fader, value: message.value / 127 };
+    if (control.kind === 'fader') return { ...route, kind: 'continuous', fader: control.fader, value: message.value / 127 };
     // One held-key id per physical button, so a press is acted on once until its release.
-    return { kind: 'note', key: (message.kind === 'note' ? 0 : 0x800) | (message.channel << 7) | message.number, pressed: message.on, action: control.action };
+    return { ...route, kind: 'note', key: (message.kind === 'note' ? 0 : 0x800) | (message.channel << 7) | message.number, pressed: message.on, action: control.action };
   };
 }
 
@@ -195,7 +213,7 @@ export function parseControllerPreset(input: unknown, id: string): ControllerPre
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('That file is not a StageForge controller preset.');
   const source = input as Record<string, unknown>;
   if (source.format !== CONTROLLER_PRESET_FORMAT) fail('That file is not a StageForge controller preset.');
-  if (source.version !== 1) fail('This controller preset was made by a newer StageForge.');
+  if (source.version !== 1 && source.version !== CONTROLLER_PRESET_VERSION) fail('This controller preset was made by a newer StageForge.');
   const name = cleanName(source.name);
   if (!name) fail('The controller preset has no name.');
   const raw = source.bindings;
@@ -220,14 +238,29 @@ export function parseControllerPreset(input: unknown, id: string): ControllerPre
     taken.push(binding);
     bindings[control!.id] = binding;
   }
-  return { format: CONTROLLER_PRESET_FORMAT, version: 1, id, name, bindings };
+  const targets: ControlDestinations = {};
+  if (source.version === CONTROLLER_PRESET_VERSION && source.targets !== undefined) {
+    if (!source.targets || typeof source.targets !== 'object' || Array.isArray(source.targets)) fail('The controller preset has invalid targets.');
+    for (const [key, value] of Object.entries(source.targets as Record<string, unknown>)) {
+      const control = controlById(key);
+      if (!control) fail(`The preset targets "${key.slice(0, 40)}", which is not a control on this desk.`);
+      if (value !== 'lights' && value !== 'resolume' && value !== 'both') fail(`The target for ${control!.label} is invalid.`);
+      if (value !== 'lights' && !isLightsOnly(key)) targets[key] = value as ControlDestination;
+    }
+  }
+  return { format: CONTROLLER_PRESET_FORMAT, version: CONTROLLER_PRESET_VERSION, id, name, bindings, targets };
 }
 
 export function serializeControllerPreset(preset: ControllerPreset): string {
   // Desk order, so two exports of the same map are the same file.
   const bindings: Record<ControlId, MidiBinding> = {};
-  for (const control of CONTROLS) if (Object.hasOwn(preset.bindings, control.id)) bindings[control.id] = preset.bindings[control.id];
-  return JSON.stringify({ format: CONTROLLER_PRESET_FORMAT, version: 1, name: preset.name, bindings }, null, 2) + '\n';
+  const targets: ControlDestinations = {};
+  for (const { id } of CONTROLS) {
+    if (Object.hasOwn(preset.bindings, id)) bindings[id] = preset.bindings[id];
+    const target = controlDestination(preset, id);
+    if (target !== 'lights') targets[id] = target;
+  }
+  return JSON.stringify({ format: CONTROLLER_PRESET_FORMAT, version: CONTROLLER_PRESET_VERSION, name: preset.name, bindings, targets }, null, 2) + '\n';
 }
 
 export type ControllerStore = { presets: ControllerPreset[]; activeId: string };
@@ -236,12 +269,13 @@ const EMPTY_STORE: ControllerStore = { presets: [], activeId: APC40_PRESET_ID };
 const deviceStorage = (): Storage | undefined => { try { return globalThis.localStorage; } catch { return undefined; } };
 
 /** A new preset holding a copy of these bindings. */
-export function makePreset(id: string, name: string, bindings: Readonly<Record<ControlId, MidiBinding>> = {}): ControllerPreset {
+export function makePreset(id: string, name: string, bindings: Readonly<Record<ControlId, MidiBinding>> = {},
+  targets: Readonly<ControlDestinations> = {}): ControllerPreset {
   const copy: Record<ControlId, MidiBinding> = {};
   for (const control of CONTROLS) {
     if (Object.hasOwn(bindings, control.id)) copy[control.id] = { ...bindings[control.id] };
   }
-  return { format: CONTROLLER_PRESET_FORMAT, version: 1, id, name: cleanName(name) || 'My controller', bindings: copy };
+  return { format: CONTROLLER_PRESET_FORMAT, version: CONTROLLER_PRESET_VERSION, id, name: cleanName(name) || 'My controller', bindings: copy, targets: { ...targets } };
 }
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value) && value !== APC40_PRESET_ID;
 

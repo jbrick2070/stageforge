@@ -31,7 +31,7 @@ before(async () => {
   renderProbe = await server.ssrLoadModule('/src/engine/renderProbe.ts');
   physicalDmx = await server.ssrLoadModule('/src/dmx/physicalDmx.ts');
   preflight = await server.ssrLoadModule('/src/data/preflight.ts');
-  presets = await server.ssrLoadModule('/src/data/presets.ts');
+  presets = { ...(await server.ssrLoadModule('/src/data/presets.ts')), ...(await server.ssrLoadModule('/src/data/showSeed.ts')) };
 });
 
 after(async () => {
@@ -849,10 +849,10 @@ test('Sprint 24 (Codex SF-M1): live TOCTOU pre-flight staleness and runtime haza
   const verifiedOpen = openViewerFn.indexOf('await openVerifiedViewerPayload(source, request, sessionEpochRef.current)');
   assert.ok(apcFence > 0 && verifiedOpen > apcFence, 'Viewer entry fences APC before awaiting the verified opener');
   const verifiedViewerFn = appSrc.slice(viewerHelperStart, openViewerFnStart);
-  const viewerVerifyIdx = verifiedViewerFn.indexOf('await parseViewerSource(source)');
+  const viewerVerifyIdx = verifiedViewerFn.indexOf('await parseViewerSource(source,');
   const viewerStopIdx = verifiedViewerFn.indexOf("stopLiveOutputBeforeStructuralChange('Entered Pitch Viewer");
   const viewerLockIdx = verifiedViewerFn.indexOf('syncDesktopViewerMode(true)');
-  const viewerApplyIdx = verifiedViewerFn.indexOf('applyViewerDocument(parsed)');
+  const viewerApplyIdx = verifiedViewerFn.indexOf('applyViewerDocument(parsed,');
   assert.ok(
     viewerVerifyIdx > 0 && viewerStopIdx > viewerVerifyIdx && viewerLockIdx > viewerStopIdx && viewerApplyIdx > viewerLockIdx,
     'Viewer entry verifies the payload, then invokes the synchronous stop barrier before locking and applying it',

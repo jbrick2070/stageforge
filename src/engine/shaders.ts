@@ -1,4 +1,5 @@
 import { PRISM_AERIAL_GLSL, PRISM_ROTATION_RATE, PRISM_MIX_REACH_START, PRISM_MIX_REACH_END } from './prismPattern';
+import { GOBO_PROJECTION_GLSL } from './goboProjection';
 import {
   LASER_CONE_SPREAD_BASE,
   LASER_CONE_SPREAD_SCALE,
@@ -13,6 +14,53 @@ import {
 import { LED_ANGULAR_RESPONSE_GLSL } from './ledWallResponse';
 
 const glslFloat = (n: number) => (Number.isInteger(n) ? `${n}.0` : String(n));
+
+/**
+ * Zero-blackout-leak screen-space Interleaved Gradient Noise (IGN) dither (`<= +-0.5/255`,
+ * no time seed so stereo VR never shimmers, strictly gated on `luminance > 0` so exact
+ * blackout stays bit-for-bit `(0, 0, 0)`). Applied post-tonemapping & post-sRGB encoding.
+ */
+export const IGN_DITHER_TAIL_GLSL = /* glsl */ `
+{
+  float ignLuma = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
+  if (ignLuma > 0.0005) {
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb + (ign - 0.5) / 255.0);
+  }
+}
+`;
+
+/**
+ * Pass-scoped direct-output tail for additive custom shaders (beams, lasers, pools, glare).
+ * - Offscreen HDR targets (EffectComposer, linear cubemap captures): `TONE_MAPPING` is undefined
+ *   and `outputColorSpace` is linear, so output stays straight linear RGB + alpha (exact HDR parity).
+ * - Direct XR / default canvas targets (`material.toneMapped === true`): folds coverage alpha into
+ *   linear RGB exactly once, applies Three.js r187 NeutralToneMapping (`toneMappingExposure`),
+ *   transfers linear -> sRGB, and applies zero-blackout-leak screen-space IGN dither.
+ */
+export const DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL = /* glsl */ `
+#if defined( TONE_MAPPING )
+  gl_FragColor = vec4(gl_FragColor.rgb * gl_FragColor.a, 1.0);
+#endif
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+#if defined( TONE_MAPPING )
+  ${IGN_DITHER_TAIL_GLSL}
+#endif
+`;
+
+/**
+ * Pass-scoped direct-output tail for opaque or standard alpha-blended custom shaders (LED walls, vapor).
+ * Leaves offscreen EffectComposer / linear capture targets linear and applies NeutralToneMapping +
+ * sRGB transfer + zero-blackout-leak IGN dither automatically on direct WebXR / canvas targets.
+ */
+export const DIRECT_OUTPUT_SURFACE_TAIL_GLSL = /* glsl */ `
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+#ifdef TONE_MAPPING
+  ${IGN_DITHER_TAIL_GLSL}
+#endif
+`;
 
 // Shared world-space haze keeps adjacent fixtures in the same moving air.
 const AIR_GLSL = /* glsl */ `
@@ -38,13 +86,16 @@ const AIR_GLSL = /* glsl */ `
 `;
 
 export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   uniform float uLensOffset;
 #ifdef INSTANCED_BEAM
   attribute vec3 instColor;
   attribute vec4 instParams;
   attribute float instEndRadiusDelta;
+  attribute vec4 instGobo; // slot (0..15), rotRad, focusLod (0..3.8), mix (0..1)
   flat varying vec3 vInstColor;
   flat varying vec4 vInstParams;
+  flat varying vec4 vInstGobo;
 #else
   uniform float uEndRadiusDelta;
 #endif
@@ -53,6 +104,13 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
   varying vec3 vRadial;
   varying vec3 vAxis;
   varying vec4 vCrossAndAzimuth;
+  varying vec3 vBeamLens;
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+  flat varying vec3 vGoboBasisX;
+  flat varying vec3 vGoboBasisY;
+  varying vec3 vGoboLens;
+  varying float vGoboConeRadius;
+#endif
 
   void main() {
     vUv = uv;
@@ -60,6 +118,7 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
     mat4 m = modelMatrix * instanceMatrix;
     vInstColor = instColor;
     vInstParams = instParams;
+    vInstGobo = instGobo;
     float endRadiusDelta = instEndRadiusDelta;
 #else
     mat4 m = modelMatrix;
@@ -72,44 +131,100 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
     vRadial = normalize(mat3(m) * vec3(normal.x, 0.0, normal.z));
     vAxis = normalize(mat3(m) * vec3(0.0, sign(position.y), 0.0));
     vec3 lens = (m * vec4(0.0, sign(position.y) * uLensOffset, 0.0, 1.0)).xyz;
+    vBeamLens = lens;
     vec3 across = cross(vAxis, cameraPosition - lens);
     across /= max(length(across), 0.0001);
-    vec2 basis = vec2(dot(across, normalize(m[0].xyz)), dot(across, normalize(m[2].xyz)));
+    vec3 colX = normalize(m[0].xyz);
+    vec3 colZ = normalize(m[2].xyz);
+    vec2 basis = vec2(dot(across, colX), dot(across, colZ));
     float azimuth = dot(basis, basis) > 0.0001 ? atan(basis.y, basis.x) : 0.0;
     vCrossAndAzimuth = vec4(across, azimuth);
-    gl_Position = projectionMatrix * viewMatrix * world;
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+    vec3 gX = colX - vAxis * dot(colX, vAxis);
+    gX /= max(length(gX), 0.0001);
+    vec3 gY = colZ - vAxis * dot(colZ, vAxis) - gX * dot(colZ, gX);
+    float gYLen = length(gY);
+    gY = gYLen > 0.0001 ? gY / gYLen : cross(vAxis, gX);
+    vGoboBasisX = gX;
+    vGoboBasisY = gY;
+    vGoboLens = lens;
+    vec3 worldOffset = (mat3(m) * vec3(local.x, 0.0, local.z));
+    vGoboConeRadius = max(length(worldOffset), 0.005);
+#endif
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
 #ifdef INSTANCED_BEAM
   flat varying vec3 vInstColor;
   flat varying vec4 vInstParams;
+  flat varying vec4 vInstGobo;
   uniform float uHaze, uTime;
   #define uColor vInstColor
   #define uIntensity vInstParams.x
   #define uSoftness vInstParams.z
   #define uSeed vInstParams.w
+  #define uGobo vInstGobo
 #else
   uniform vec3 uColor;
   uniform float uIntensity, uHaze, uTime, uPrism, uPrismTopology, uSoftness, uSeed;
+  uniform vec4 uGobo;
 #endif
+  uniform float uFloorY;
+  uniform vec4 uStageDeckBounds;
+  uniform float uStageDeckY;
+  uniform vec4 uBackWallPlane;
+  // Optional scene-global finite scrim plane blocker (uScrimNormalT.w == 0 disables attenuation).
+  uniform vec3 uScrimCenter;
+  uniform vec4 uScrimNormalT;  // xyz = unit normal, w = transmission T in (0, 1] when active else 0
+  uniform vec4 uScrimRightHW;  // xyz = unit right axis, w = halfWidth
+  uniform vec4 uScrimUpHH;     // xyz = unit up axis, w = halfHeight
   varying vec2 vUv;
   varying vec3 vWorld;
   varying vec3 vRadial;
   varying vec3 vAxis;
   varying vec4 vCrossAndAzimuth;
+  varying vec3 vBeamLens;
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+  flat varying vec3 vGoboBasisX;
+  flat varying vec3 vGoboBasisY;
+  varying vec3 vGoboLens;
+  varying float vGoboConeRadius;
+#endif
   ${AIR_GLSL}
   ${PRISM_AERIAL_GLSL}
+  ${GOBO_PROJECTION_GLSL}
+
+  float beamHgPhase(float mu) {
+    const float g = 0.62;
+    const float g2 = g * g;
+    float denom = max(1e-4, 1.0 + g2 - 2.0 * g * mu);
+    return (1.0 - g2) / (12.5663706 * denom * sqrt(denom));
+  }
+
+  float beamHazeScatter(float mu) {
+    const float p90 = 0.72 * ((1.0 - 0.3844) / (12.5663706 * 1.6288811)) + 0.28 / 12.5663706;
+    float pMix = 0.72 * beamHgPhase(mu) + 0.28 / 12.5663706;
+    return min(4.8, pMix / p90);
+  }
 
   void main() {
+    #include <clipping_planes_fragment>
     if (uIntensity < 0.001) discard;
     float reach = clamp(1.0 - vUv.y, 0.0, 1.0);
     vec3 eye = normalize(cameraPosition - vWorld);
     float across = dot(normalize(vRadial), vCrossAndAzimuth.xyz);
     float chord = sqrt(max(0.0, 1.0 - across * across));
     float wash = smoothstep(1.6, 2.4, uSoftness);
-    float profile = pow(chord, mix(1.4, 4.2, wash));
+    // Dual-zone aerial profile: crisp central shaft + broad atmospheric sheath for beams,
+    // transitioning smoothly to a soft Gaussian wash distribution as softness rises.
+    float beamCore = pow(chord, 3.2) * 0.62 + pow(chord, 1.25) * 0.48;
+    float washProfile = pow(chord, 3.6);
+    float profile = mix(beamCore, washProfile, wash);
 
 #ifdef INSTANCED_BEAM
     float prismMix = abs(vInstParams.y);
@@ -125,16 +240,78 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
       profile = prismMix >= 0.999 ? prismProfile : mix(profile, prismProfile, clamp(prismMix, 0.0, 1.0));
     }
 
-    float endFade = 1.0 - smoothstep(0.69, 1.0, reach);
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+    if (uGobo.x >= 0.5 && uGobo.w > 0.001 && wash < 0.5) {
+      // Shared optical projection basis (O, D, X, Y) integrated across the beam chord
+      // using static seed + fragCoord jitter (never time) and analytic LOD (zero post-discard derivatives).
+      vec3 chordDir = cross(vCrossAndAzimuth.xyz, vAxis);
+      chordDir /= max(length(chordDir), 0.0001);
+      float coneR = max(vGoboConeRadius, 0.01);
+      float camDist = length(cameraPosition - vWorld);
+      float analyticLod = log2(max(1.0, (camDist * 0.0022) / max(coneR / 64.0, 1e-4)));
+      float jitter = goboStaticJitter(gl_FragCoord.xy, uSeed);
+      float goboAccum = 0.0;
+      #ifdef GOBO_LOW_TIER
+        const int GOBO_STEPS = 2;
+      #else
+        const int GOBO_STEPS = 4;
+      #endif
+      float invSteps = 1.0 / float(GOBO_STEPS);
+      vec3 axisCenter = vWorld - vRadial * coneR;
+      vec3 acrossVec = vCrossAndAzimuth.xyz * (across * coneR);
+      for (int s = 0; s < GOBO_STEPS; s++) {
+        float frac = ((float(s) + jitter) * invSteps) * 2.0 - 1.0;
+        vec3 sampleWorld = axisCenter + acrossVec + chordDir * (frac * chord * coneR);
+        vec3 deltaG = sampleWorld - vGoboLens;
+        float zG = dot(deltaG, vAxis);
+        vec3 radialG = deltaG - zG * vAxis;
+        vec2 qG = vec2(dot(radialG, vGoboBasisX), dot(radialG, vGoboBasisY)) / coneR;
+        vec2 rotG = goboRotateUv(qG, uGobo.y);
+        vec2 goboUv = 0.5 + 0.5 * rotG;
+        goboAccum += sampleGoboPattern(goboUv, uGobo.x, analyticLod, uGobo.z);
+      }
+      float goboFactor = goboAccum * invSteps;
+      profile *= mix(1.0, 0.14 + 0.96 * goboFactor, clamp(uGobo.w, 0.0, 1.0));
+    }
+#endif
+
+    float endFade = 1.0 - smoothstep(0.62, 1.0, reach);
     float attenuation = endFade / (1.0 + reach * mix(4.2, 8.5, wash));
-    float towardEye = max(0.0, dot(eye, vAxis));
-    float scatter = 0.85 + 0.62 * towardEye * towardEye;
+    float mu = clamp(dot(eye, vAxis), -1.0, 1.0);
+    float scatter = 0.80 * beamHazeScatter(mu);
+    float edgeSoft = smoothstep(0.0, 0.22, chord);
+    // Finite analytic soft intersections against floor, bounded stage deck, and oriented back wall.
+    float floorFade = smoothstep(-0.04, 0.28, vWorld.y - uFloorY);
+    float inDeck = step(uStageDeckBounds.x, vWorld.x) * step(vWorld.x, uStageDeckBounds.y)
+      * step(uStageDeckBounds.z, vWorld.z) * step(vWorld.z, uStageDeckBounds.w)
+      * step(uFloorY + 0.05, uStageDeckY);
+    float deckFade = mix(1.0, smoothstep(-0.04, 0.24, vWorld.y - uStageDeckY), inDeck);
+    float wallDist = dot(vWorld, uBackWallPlane.xyz) + uBackWallPlane.w;
+    float wallFade = smoothstep(-0.05, 0.36, wallDist);
+    float scrimAtten = 1.0;
+    if (uScrimNormalT.w > 0.001) {
+      vec3 segDir = vWorld - vBeamLens;
+      float segDenom = dot(segDir, uScrimNormalT.xyz);
+      if (abs(segDenom) > 1e-5) {
+        float segT = dot(uScrimCenter - vBeamLens, uScrimNormalT.xyz) / segDenom;
+        if (segT > 0.001 && segT < 0.999) {
+          vec3 hitDelta = (vBeamLens + segDir * segT) - uScrimCenter;
+          float hitU = abs(dot(hitDelta, uScrimRightHW.xyz));
+          float hitV = abs(dot(hitDelta, uScrimUpHH.xyz));
+          if (hitU <= uScrimRightHW.w && hitV <= uScrimUpHH.w) {
+            scrimAtten = uScrimNormalT.w;
+          }
+        }
+      }
+    }
+    float clipFade = floorFade * deckFade * wallFade * scrimAtten;
     float density = airDensity(vWorld, uTime, uHaze);
-    float body = mix(0.40, 0.20, wash) * density * attenuation * profile * scatter;
+    float body = mix(0.38, 0.20, wash) * density * attenuation * profile * edgeSoft * scatter * clipFade;
     float lens = 0.30 * exp(-35.0 * reach) * profile * (0.06 + uHaze);
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     // AdditiveBlending applies source alpha: supply straight linear RGB once per face.
     gl_FragColor = vec4(uColor, clamp((body + lens) * uIntensity * nearEyeFade, 0.0, 1.0));
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 
@@ -180,6 +357,7 @@ const LASER_GLSL = /* glsl */ `
 `;
 
 export const LASER_SHEET_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   uniform float uTime, uPhaseOffset, uPattern, uSpeed, uSpreadX, uSpreadY, uAudioPulse, uSeed;
   varying vec2 vUv;
   varying vec3 vWorld;
@@ -214,11 +392,14 @@ export const LASER_SHEET_VERT = /* glsl */ `
     }
     vec4 world = modelMatrix * vec4(pos, 1.0);
     vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 export const LASER_SHEET_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform float uPattern, uPhaseOffset;
   ${LASER_GLSL}
 
@@ -250,11 +431,14 @@ export const LASER_SHEET_FRAG = /* glsl */ `
     float glow = 0.20 * exp(-48.0 * reach);
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     float alpha = (signal + glow) * density * uIntensity * (1.0 + 0.15 * uAudioPulse) * nearEyeFade;
+    #include <clipping_planes_fragment>
     gl_FragColor = vec4(laserColor(x, t), clamp(alpha, 0.0, 1.0));
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 
 export const LASER_CONE_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   uniform float uTime, uPhaseOffset, uSpeed, uSpreadX, uSpreadY, uAudioPulse, uSeed;
   varying vec2 vUv;
   varying vec3 vWorld;
@@ -270,11 +454,14 @@ export const LASER_CONE_VERT = /* glsl */ `
     pos.xy *= vec2(${glslFloat(LASER_CONE_SPREAD_BASE)} + uSpreadX * ${glslFloat(LASER_CONE_SPREAD_SCALE)}, ${glslFloat(LASER_CONE_SPREAD_BASE)} + uSpreadY * ${glslFloat(LASER_CONE_SPREAD_SCALE)}) * morph;
     vec4 world = modelMatrix * vec4(pos, 1.0);
     vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
 export const LASER_CONE_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform float uRotation, uPhaseOffset, uRotOffset;
   ${LASER_GLSL}
 
@@ -285,6 +472,7 @@ export const LASER_CONE_FRAG = /* glsl */ `
     float around = vUv.x + (uTime * uRotation + uRotOffset) * 0.09 + uSeed;
     float rays = rayMask(around * max(1.0, uBeamCount), 0.10);
     vec3 rawNormal = cross(dFdx(vWorld), dFdy(vWorld));
+    #include <clipping_planes_fragment>
     vec3 surfaceNormal = dot(rawNormal, rawNormal) > 1e-10 ? normalize(rawNormal) : vec3(0.0, 1.0, 0.0);
     vec3 toCam = cameraPosition - vWorld;
     vec3 viewDir = dot(toCam, toCam) > 1e-10 ? normalize(toCam) : vec3(0.0, 0.0, 1.0);
@@ -295,10 +483,13 @@ export const LASER_CONE_FRAG = /* glsl */ `
     float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
     float alpha = energy * density * uIntensity * (1.0 + 0.14 * uAudioPulse) * nearEyeFade;
     gl_FragColor = vec4(laserColor(around, t), clamp(alpha, 0.0, 1.0));
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
   }
 `;
 
 export const LED_WALL_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
+  #include <fog_pars_vertex>
   varying vec2 vUv;
 #ifdef LED_ANGULAR_RESPONSE
   varying vec3 vViewNormal;
@@ -306,8 +497,9 @@ export const LED_WALL_VERT = /* glsl */ `
 #endif
   void main() {
     vUv = uv;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
 #ifdef LED_ANGULAR_RESPONSE
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vec4 mvPos = mvPosition;
     vec3 transformedNormal = normalMatrix * normal;
   #ifdef FLIP_SIDED
     transformedNormal = -transformedNormal;
@@ -318,14 +510,19 @@ export const LED_WALL_VERT = /* glsl */ `
 #else
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 #endif
+    #include <clipping_planes_vertex>
+    #include <fog_vertex>
   }
 `;
 
 export const LED_WALL_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
+  #include <fog_pars_fragment>
   uniform float uTime;
   uniform float uPhaseOffset;
   uniform float uMode; // 0=tunnel, 1=cybergrid, 2=spectrum, 3=plasma, 4=strobe_bars, 5=mandala, 6=tour_text, 7=custom
   uniform float uBrightness;
+  uniform float uEmissiveGain;
   uniform float uSpeed;
   uniform vec3 uColorA;
   uniform vec3 uColorB;
@@ -376,6 +573,7 @@ export const LED_WALL_FRAG = /* glsl */ `
 
   void main() {
     if (uBrightness <= 0.0) {
+      #include <clipping_planes_fragment>
       gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
       return;
     }
@@ -515,10 +713,13 @@ export const LED_WALL_FRAG = /* glsl */ `
     vec2 seam = abs(fract(cabinet + 0.5) - 0.5);
     vec2 seamWidth = max(fwidth(cabinet), vec2(0.001));
     vec2 gap = (1.0 - smoothstep(vec2(0.003), vec2(0.003) + seamWidth, seam)) * min(vec2(1.0), 0.014 / seamWidth);
-    vec3 outRgb = max(col, vec3(0.0)) * diodeMask * (1.0 - 0.20 * max(gap.x, gap.y)) * uBrightness * 0.78;
+    vec3 outRgb = max(col, vec3(0.0)) * diodeMask * (1.0 - 0.20 * max(gap.x, gap.y)) * uBrightness * 0.78 * uEmissiveGain;
 #ifdef LED_ANGULAR_RESPONSE
     outRgb *= evaluateLedAngularGainFromView(vViewNormal, vViewDir, gl_FrontFacing);
 #endif
+    #include <clipping_planes_fragment>
     gl_FragColor = vec4(outRgb, 1.0);
+    #include <fog_fragment>
+    ${DIRECT_OUTPUT_SURFACE_TAIL_GLSL}
   }
 `;

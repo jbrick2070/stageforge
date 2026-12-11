@@ -1,4 +1,6 @@
+import { fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE } from './dmxPatch';
 import { LIVE_WALL_URL } from './liveWall';
+import { LATEST_SHOW_SCHEMA_VERSION, showSchemaUrl, type ShowSchemaVersion } from '../schemas/registry';
 import schemaV1 from '../schemas/show-v1.schema.json';
 import schemaV2 from '../schemas/show-v2.schema.json';
 import schemaV3 from '../schemas/show-v3.schema.json';
@@ -14,12 +16,43 @@ import schemaV12 from '../schemas/show-v12.schema.json';
 import schemaV13 from '../schemas/show-v13.schema.json';
 import schemaV14 from '../schemas/show-v14.schema.json';
 import schemaV15 from '../schemas/show-v15.schema.json';
+import schemaV16 from '../schemas/show-v16.schema.json';
+import schemaV17 from '../schemas/show-v17.schema.json';
+import schemaV18 from '../schemas/show-v18.schema.json';
+import schemaV19 from '../schemas/show-v19.schema.json';
+import schemaV20 from '../schemas/show-v20.schema.json';
+import schemaV21 from '../schemas/show-v21.schema.json';
+import schemaV22 from '../schemas/show-v22.schema.json';
+import schemaV23 from '../schemas/show-v23.schema.json';
+import schemaV24 from '../schemas/show-v24.schema.json';
+import type { AudioLtcConfig, SpectacleBinding, SpectacleDocument, SpectacleShowFields } from '../types/spectacleTypes';
+import {
+  cloneAudioLtc,
+  hasMeaningfulAudioLtc,
+  hasMeaningfulSpectacleBinding,
+  normalizeSpectacle,
+  normalizeSpectacleBinding,
+  spectacleProgramIds,
+  validateSpectacleSemantics,
+  type SpectacleBindingSite,
+} from './spectacleSemantics';
+import {
+  hasNonZeroCameraLookVector,
+  type CameraShotBinding,
+  type ShowCameraShot,
+} from './cameraShotTypes';
+import { isDefaultConcertOptics, normalizeConcertOptics } from './concertOptics';
+import { isFullLookSnapshot } from './cueLook';
+import type { ModelBounds, ModelSourceUnit } from './userGlb';
+import { checkOrganization, type StageOrganization } from './stageOrganization';
 import type { BumpState, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
 import type { CueFadeDescriptor } from './cueFade';
+import { fixtureUnitOverrideLevel } from './fixturePlacement';
 import { parseRigJson } from './rigImport';
 import { hasExtendedDmx, MAX_LOGICAL_DMX_UNIVERSE } from './dmxUniverses';
 import { focusMarks } from '../engine/focusAim';
-import { laserProjectors } from './laserProjectors';
+import { laserProjectors, remapLaserReferences } from './laserProjectors';
+import { defaultSpeakerHangs, layoutObjects, resolveStudioGeometry } from './studioGeometry';
 import {
   allowsNegativeAmount,
   HAZE_MIN_ATTACK_MS,
@@ -31,22 +64,28 @@ import { crowdShowVersion, resolveCrowdLayout, type CrowdLayout } from './crowdP
 export type { MusicRef, ScreenRef } from '../types/show';
 export const MAX_SHOW_JSON_BYTES = 32 * 1024 * 1024;
 export const MAX_PASSTHROUGH_BYTES = 8 * 1024 * 1024;
-export const SHOW_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v1.schema.json';
-
-const V2_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v2.schema.json';
-const V3_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v3.schema.json';
-export const V4_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v4.schema.json';
-export const V5_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v5.schema.json';
-export const V6_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v6.schema.json';
-export const V7_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v7.schema.json';
-export const V8_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v8.schema.json';
-export const V9_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v9.schema.json';
-export const V10_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v10.schema.json';
-export const V11_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v11.schema.json';
-export const V12_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v12.schema.json';
-export const V13_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v13.schema.json';
-export const V14_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v14.schema.json';
-export const V15_SCHEMA_URL = 'https://jbrick2070.github.io/stageforge/schemas/show-v15.schema.json';
+export const SHOW_SCHEMA_URL = showSchemaUrl(1);
+export const V4_SCHEMA_URL = showSchemaUrl(4);
+export const V5_SCHEMA_URL = showSchemaUrl(5);
+export const V6_SCHEMA_URL = showSchemaUrl(6);
+export const V7_SCHEMA_URL = showSchemaUrl(7);
+export const V8_SCHEMA_URL = showSchemaUrl(8);
+export const V9_SCHEMA_URL = showSchemaUrl(9);
+export const V10_SCHEMA_URL = showSchemaUrl(10);
+export const V11_SCHEMA_URL = showSchemaUrl(11);
+export const V12_SCHEMA_URL = showSchemaUrl(12);
+export const V13_SCHEMA_URL = showSchemaUrl(13);
+export const V14_SCHEMA_URL = showSchemaUrl(14);
+export const V15_SCHEMA_URL = showSchemaUrl(15);
+export const V16_SCHEMA_URL = showSchemaUrl(16);
+export const V17_SCHEMA_URL = showSchemaUrl(17);
+export const V18_SCHEMA_URL = showSchemaUrl(18);
+export const V19_SCHEMA_URL = showSchemaUrl(19);
+export const V20_SCHEMA_URL = showSchemaUrl(20);
+export const V21_SCHEMA_URL = showSchemaUrl(21);
+export const V22_SCHEMA_URL = showSchemaUrl(22);
+export const V23_SCHEMA_URL = showSchemaUrl(23);
+export const V24_SCHEMA_URL = showSchemaUrl(24);
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -73,16 +112,34 @@ export interface ShowInterchange {
   mvr?: MvrInterchange;
 }
 
+export interface StageLayoutModel {
+  id: string;
+  name: string;
+  assetSha256: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  scale: number;
+  sourceUnit: ModelSourceUnit;
+  autoGround: boolean;
+  bounds: ModelBounds;
+}
+
 export interface NativeStage {
   format: 'stageforge-native-stage';
   version: 1;
   walls: Array<{ id: string; label?: string; x?: number; y?: number; z?: number; yaw?: number; width?: number; height?: number }>;
   screenEvents: Array<Omit<ScreenRef, 'target'> & { target: string; atMs: number }>;
+  organization?: StageOrganization;
   layout?: {
     replace?: boolean;
-    trusses?: Array<{ x: number; z: number; endX: number; endZ: number; height: number }>;
-    hangs?: Array<{ x: number; y: number; z: number; yaw: number; tilt: number; count: number; splay: number }>;
-    props?: Array<{ x: number; z: number; type: 'inflatable' | 'scenic'; height: number }>;
+    trusses?: Array<{ id?: string; x: number; z: number; endX: number; endZ: number; height: number }>;
+    hangs?: Array<{ id?: string; x: number; y: number; z: number; yaw: number; tilt: number; count: number; splay: number }>;
+    props?: Array<{ id?: string; x: number; z: number; type: 'inflatable' | 'scenic'; height: number }>;
+    models?: StageLayoutModel[];
   };
 }
 
@@ -97,10 +154,13 @@ export interface TimelineEvent {
   cueFade?: CueFadeDescriptor;
   cueId?: string | null;
   camera?: CameraPreset;
+  shot?: CameraShotBinding;
   volume?: number;
   bump?: BumpState;
   music?: MusicRef;
   screen?: ScreenRef;
+  /** Optional preview-only spectacle program starts/stops (Show v24). */
+  spectacle?: SpectacleBinding;
 }
 
 export interface ShowTimeline {
@@ -128,9 +188,9 @@ export function referencedFiles(media: ShowMedia | undefined, cues: ShowCue[], t
 }
 
 export interface StageForgeShowFile {
-  $schema: typeof SHOW_SCHEMA_URL | typeof V2_SCHEMA_URL | typeof V3_SCHEMA_URL | typeof V4_SCHEMA_URL | typeof V5_SCHEMA_URL | typeof V6_SCHEMA_URL | typeof V7_SCHEMA_URL | typeof V8_SCHEMA_URL | typeof V9_SCHEMA_URL | typeof V10_SCHEMA_URL | typeof V11_SCHEMA_URL | typeof V12_SCHEMA_URL | typeof V13_SCHEMA_URL | typeof V14_SCHEMA_URL | typeof V15_SCHEMA_URL;
+  $schema: ReturnType<typeof showSchemaUrl>;
   format: 'stageforge-show';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+  version: ShowSchemaVersion;
   rig: RigConfig;
   cues: ShowCue[];
   look: ShowState;
@@ -141,6 +201,11 @@ export interface StageForgeShowFile {
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
+  cameraShots?: ShowCameraShot[];
+  /** Optional preview-only spectacle layer (Show v24). Never a firing or flight system. */
+  spectacle?: SpectacleDocument;
+  /** Optional audio LTC chase settings (Show v24, Studio/Desktop only). */
+  audioLtc?: AudioLtcConfig;
 }
 
 // The public schema also supplies the reader's field allowlist and value bounds.
@@ -170,7 +235,7 @@ interface Rule {
 }
 
 type ShowSchema = Rule & { $defs: Record<string, Rule> };
-const versions = {
+const versions: Record<ShowSchemaVersion, ShowSchema> = {
   1: schemaV1 as ShowSchema,
   2: schemaV2 as ShowSchema,
   3: schemaV3 as ShowSchema,
@@ -186,6 +251,15 @@ const versions = {
   13: schemaV13 as ShowSchema,
   14: schemaV14 as ShowSchema,
   15: schemaV15 as ShowSchema,
+  16: schemaV16 as ShowSchema,
+  17: schemaV17 as ShowSchema,
+  18: schemaV18 as ShowSchema,
+  19: schemaV19 as ShowSchema,
+  20: schemaV20 as ShowSchema,
+  21: schemaV21 as ShowSchema,
+  22: schemaV22 as ShowSchema,
+  23: schemaV23 as ShowSchema,
+  24: schemaV24 as ShowSchema,
 };
 const compiledPatterns = new Map<string, RegExp>();
 
@@ -268,17 +342,14 @@ function rigReferences(rig: RigConfig) {
   return {
     pods: new Set(rig.trussPods.map(pod => pod.id)),
     marks: new Set(focusMarks(rig).map(mark => mark.id)),
-    lasers: new Set(laserProjectors(rig).map(unit => unit.key)),
+    lasers: new Map(laserProjectors(rig).flatMap(({ key, ordinalKey }) => [[key, key], [ordinalKey, key]])),
   };
 }
 type RigReferences = ReturnType<typeof rigReferences>;
 
-function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences, preserveEmptyAudioMap = false): T {
+function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences, preserveResetSentinels = false): T {
+  look = remapLaserReferences(look, refs.lasers);
   const result = { ...look };
-  if (look.laser?.projectors) {
-    const projectors = Object.fromEntries(Object.entries(look.laser.projectors).filter(([key]) => refs.lasers.has(key)));
-    result.laser = { ...look.laser, projectors: Object.keys(projectors).length ? projectors : undefined };
-  }
   if (look.led) result.led = {
     ...look.led, customMediaUrl: null, customMediaType: null,
     visualMode: look.led.customMediaUrl === LIVE_WALL_URL && look.led.visualMode === 'custom' ? 'tunnel' : look.led.visualMode,
@@ -309,11 +380,20 @@ function portableLook<T extends Partial<ShowState>>(look: T, refs: RigReferences
       }));
     if (kept.length > 0) {
       result.audioMap = { mappings: kept };
-    } else if (preserveEmptyAudioMap) {
+    } else if (preserveResetSentinels) {
       // Preserve explicit `{ mappings: [] }` clears on cues and timeline patches (including when pruning empties a patch).
       result.audioMap = { mappings: [] };
     } else {
       delete result.audioMap;
+    }
+  }
+  if (look.concertOptics !== undefined) {
+    const normalized = normalizeConcertOptics(look.concertOptics);
+    const retainReset = preserveResetSentinels && !isFullLookSnapshot(look);
+    if (!isDefaultConcertOptics(normalized) || retainReset) {
+      result.concertOptics = normalized;
+    } else {
+      delete result.concertOptics;
     }
   }
   return result;
@@ -491,7 +571,94 @@ export function pruneInterchangeFixtureSpecs(
   });
 }
 
-function checkNativeStage(stage: NativeStage, durationMs: number) {
+type FixtureInterchangeGroup = RigConfig['floorFx'][number] | RigConfig['trussPods'][number]['fixtures'][number];
+
+function visitFixtureGroups(rig: RigConfig, visit: (group: FixtureInterchangeGroup, scope: ReturnType<typeof fixtureScope>) => void) {
+  for (const pod of rig.trussPods) for (const group of pod.fixtures) visit(group, fixtureScope(pod.id));
+  for (const group of rig.floorFx) visit(group, FLOOR_FIXTURE_SCOPE);
+}
+
+/** Retire only the imported Focus link. The foreign focus point and other extras remain available. */
+export function retireSupersededFixtureFocus(interchange: ShowInterchange | undefined, ...rigs: RigConfig[]) {
+  const mvr = interchange?.mvr;
+  const passthrough = mvr?.passthrough;
+  if (!passthrough?.objectExtras) return interchange;
+
+  const objectExtras = { ...passthrough.objectExtras };
+  for (const rig of rigs) {
+    visitFixtureGroups(rig, (group, scope) => {
+      for (const unit of group.unitOverrides ?? []) {
+        if (unit.focusMarkId === undefined) continue;
+        const key = fixtureInterchangeKey(scope, group.id, unit.index);
+        if (objectExtras[key]) {
+          objectExtras[key] = objectExtras[key].filter(fragment => !/^<Focus(?:\s|\/|>)/.test(fragment.trimStart()));
+        }
+      }
+    });
+  }
+  return normalizeInterchange({ ...interchange, mvr: { ...mvr, passthrough: { ...passthrough, objectExtras } } });
+}
+
+/** Discard ordinal-keyed import metadata when a fixture unit leaves the rig. */
+export function pruneRemovedFixtureInterchange(interchange: ShowInterchange | undefined, rig: RigConfig) {
+  const mvr = interchange?.mvr;
+  if (!mvr?.uuids && !mvr?.fixtureSpecs && !mvr?.passthrough?.objectExtras) return interchange;
+
+  const retained = new Set<string>();
+  visitFixtureGroups(rig, (group, scope) => {
+    for (let ordinal = 0; ordinal < group.count; ordinal++) retained.add(fixtureInterchangeKey(scope, group.id, ordinal));
+  });
+  const keep = <T>(entries?: Record<string, T>) => entries && Object.fromEntries(Object.entries(entries)
+    .filter(([key]) => !key.startsWith('fixture:') || retained.has(key)));
+  return normalizeInterchange({
+    ...interchange,
+    mvr: {
+      ...mvr,
+      uuids: keep(mvr.uuids),
+      fixtureSpecs: keep(mvr.fixtureSpecs),
+      passthrough: mvr.passthrough && { ...mvr.passthrough, objectExtras: keep(mvr.passthrough.objectExtras) },
+    },
+  });
+}
+
+/** Remove MVR entries owned by layout objects that no longer exist. */
+export function pruneRemovedLayoutInterchange(
+  interchange: ShowInterchange | undefined, rig: RigConfig, stage?: NativeStage, previousStage?: NativeStage,
+) {
+  const mvr = interchange?.mvr;
+  if (!mvr?.uuids) return interchange;
+  const layout = stage?.layout;
+  const retained = new Set(rig.trussPods.map(pod => `truss:${pod.id}`));
+  if (layout?.trusses?.length) {
+    for (const pod of resolveStudioGeometry(rig, layout).rig.trussPods) retained.add(`truss:${pod.id}`);
+  }
+  layout?.props?.forEach((prop, index) => retained.add(`prop:${prop.id ?? index}`));
+  // The old hang keys are shared with stock arrays. Resetting authored hangs retires those keys.
+  const hangs = layout?.hangs ?? (previousStage?.layout?.hangs === undefined ? defaultSpeakerHangs(rig) : []);
+  hangs.forEach((hang, index) => retained.add(`hang:${hang.id ?? index}`));
+
+  const layoutKey = /^(?:prop:|hang:|truss:layout-truss-)(?:\d+|[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})-*$/;
+  const entries = Object.entries(mvr.uuids);
+  const uuids = entries.filter(([key]) => !layoutKey.test(key) || retained.has(key));
+  if (uuids.length === entries.length) return interchange;
+  return normalizeInterchange({ ...interchange, mvr: { ...mvr, uuids: Object.fromEntries(uuids) } });
+}
+
+function checkNativeStage(stage: NativeStage, durationMs: number, rig: RigConfig) {
+  const ids = new Set([...rig.floorFx, ...rig.trussPods.flatMap(pod => pod.fixtures)]
+    .flatMap(group => (group.unitOverrides ?? []).flatMap(unit => unit.unitId ? [unit.unitId.toUpperCase()] : [])));
+  for (const item of layoutObjects(stage.layout)) {
+    if (item.id === undefined) continue;
+    if (ids.has(item.id)) invalid('show.stage.layout', 'contains a duplicate object ID');
+    ids.add(item.id);
+  }
+  for (const [i, model] of (stage.layout?.models ?? []).entries()) {
+    for (let axis = 0; axis < 3; axis++) {
+      if (model.bounds.min[axis] > model.bounds.max[axis]) {
+        invalid(`show.stage.layout.models[${i}].bounds`, 'must have min <= max on every axis');
+      }
+    }
+  }
   const walls = new Set<string>();
   for (const wall of stage.walls) {
     if (walls.has(wall.id)) invalid('show.stage.walls', 'contains a duplicate wall ID');
@@ -510,38 +677,68 @@ export interface DesignContent {
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
+  look?: Pick<ShowState, 'concertOptics'>;
 }
 
-export function parseDesignContent(value: unknown): DesignContent {
+export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
+  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24;
+  unitOverrideLevel: number;
+}): DesignContent {
+  const allowedKeys = schemaVersion >= 22 ? ['rig', 'stage', 'crowd', 'look'] : ['rig', 'stage', 'crowd'];
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('rig' in value) ||
-      Object.keys(value).some(key => !['rig', 'stage', 'crowd'].includes(key))) invalid('design', 'is invalid');
+      Object.keys(value).some(key => !allowedKeys.includes(key))) invalid('design', 'is invalid');
   const { rig: rawRig, ...layout } = value;
-  const schema = versions[15];
+  const schema = versions[schemaVersion];
+  const properties: Record<string, Rule> = {
+    stage: { $ref: '#/$defs/nativeStage' },
+    crowd: { $ref: '#/$defs/crowd' },
+  };
+  if (schemaVersion >= 22) {
+    properties.look = {
+      type: 'object',
+      properties: {
+        concertOptics: { $ref: '#/$defs/concertOptics' },
+      },
+      additionalProperties: false,
+    };
+  }
   const design = read(layout, {
-    type: 'object', properties: {
-      stage: { $ref: '#/$defs/nativeStage' }, crowd: { $ref: '#/$defs/crowd' },
-    }, additionalProperties: false,
+    type: 'object', properties, additionalProperties: false,
   }, 'design', false, schema) as Omit<DesignContent, 'rig'>;
-  const rig = parseRigJson(JSON.stringify(rawRig), MAX_LOGICAL_DMX_UNIVERSE);
-  if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0);
+  const rig = parseRigJson(JSON.stringify(rawRig), MAX_LOGICAL_DMX_UNIVERSE, unitOverrideLevel);
+  if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0, rig);
+  if (design.stage?.organization) checkOrganization(design.stage.organization, rig, design.stage);
   if (design.crowd) resolveCrowdLayout(rig, design.crowd);
   return { ...design, rig };
 }
 
 function decode(value: unknown, writing: boolean): StageForgeShowFile {
   const version = value && typeof value === 'object' && 'version' in value ? value.version : undefined;
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15) invalid('show.version', 'has an unsupported value');
-  const schema = versions[version];
+  if (typeof version !== 'number' || !Object.hasOwn(versions, version)) invalid('show.version', 'has an unsupported value');
+  const schema = versions[version as ShowSchemaVersion];
   const show = read(value, schema, 'show', writing, schema) as StageForgeShowFile;
   // Share ID, geometry, patch count and motor-range checks with the legacy rig reader.
-  const rig = parseRigJson(JSON.stringify(show.rig), version === 15 ? MAX_LOGICAL_DMX_UNIVERSE : 2);
+  const rig = parseRigJson(JSON.stringify(show.rig), version >= 15 ? MAX_LOGICAL_DMX_UNIVERSE : 2, version >= 18 ? 2 : version >= 17 ? 1 : 0);
   show.rig = read(rig, schema.$defs.rig, 'show.rig', false, schema) as RigConfig;
   const refs = rigReferences(show.rig);
+  const shotIds = new Set<string>();
+  if (show.cameraShots) {
+    show.cameraShots.forEach((shot, i) => {
+      if (shotIds.has(shot.id)) invalid('show.cameraShots[' + i + '].id', 'duplicates another camera shot');
+      shotIds.add(shot.id);
+      if (!hasNonZeroCameraLookVector(shot.position, shot.target)) {
+        invalid('show.cameraShots[' + i + ']', 'must have distinct position and target coordinates');
+      }
+    });
+  }
   const ids = new Set<string>();
   show.cues.forEach((cue, i) => {
     if (ids.has(cue.id)) invalid('show.cues[' + i + '].id', 'duplicates another cue');
     ids.add(cue.id);
     checkLook(cue.state, refs, 'show.cues[' + i + '].state');
+    if (cue.shot && !shotIds.has(cue.shot.id)) {
+      invalid('show.cues[' + i + '].shot.id', 'does not identify a camera shot');
+    }
   });
   if (show.activeCueId !== null && !ids.has(show.activeCueId)) invalid('show.activeCueId', 'does not identify a cue');
   checkLook(show.look, refs, 'show.look');
@@ -551,10 +748,14 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
       const path = 'show.timeline.events[' + index + ']';
       if (event.atMs < last || event.atMs > show.timeline.durationMs) invalid(path + '.atMs', 'falls outside the ordered timeline');
       if (event.look) checkLook(event.look, refs, path + '.look');
+      if (event.shot && !shotIds.has(event.shot.id)) {
+        invalid(path + '.shot.id', 'does not identify a camera shot');
+      }
       last = event.atMs;
     }
   }
-  if (show.stage) checkNativeStage(show.stage, show.timeline?.durationMs ?? 0);
+  if (show.stage) checkNativeStage(show.stage, show.timeline?.durationMs ?? 0, rig);
+  if (show.stage?.organization) checkOrganization(show.stage.organization, rig, show.stage);
   if (show.interchange) checkInterchange(show.interchange, 'show.interchange');
   if (show.crowd) {
     try {
@@ -563,7 +764,70 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
       invalid('show.crowd', error instanceof Error ? error.message : 'is invalid');
     }
   }
+  if (version >= 24) {
+    validateSpectacleSemantics(
+      { spectacle: show.spectacle, audioLtc: show.audioLtc, bindings: spectacleBindingSites(show.cues, show.timeline) },
+      invalid,
+      'show',
+    );
+  }
   return show;
+}
+
+function spectacleBindingSites(cues: readonly ShowCue[], timeline?: ShowTimeline): SpectacleBindingSite[] {
+  const sites: SpectacleBindingSite[] = [];
+  cues.forEach((cue, i) => {
+    if (cue.spectacle) sites.push({ path: `show.cues[${i}].spectacle`, binding: cue.spectacle });
+  });
+  timeline?.events.forEach((event, i) => {
+    if (event.spectacle) sites.push({ path: `show.timeline.events[${i}].spectacle`, binding: event.spectacle });
+  });
+  return sites;
+}
+
+function requiredShowVersions(features: {
+  stage: boolean;
+  interchange: boolean;
+  timecode: boolean;
+  catalogue: boolean;
+  power: boolean;
+  audioMap: boolean;
+  cueFade: boolean;
+  crowd?: CrowdLayout;
+  extendedPatch: boolean;
+  unitOverrideLevel: number;
+  durableReferences: boolean;
+  organization: boolean;
+  models: boolean;
+  concertOptics: boolean;
+  cameraTrack: boolean;
+  spectacle?: boolean;
+}): ShowSchemaVersion[] {
+  const required: ShowSchemaVersion[] = [2];
+  if (features.stage) required.push(3);
+  if (features.interchange) required.push(4);
+  if (features.timecode) required.push(5);
+  if (features.catalogue) required.push(6);
+  if (features.power) required.push(7);
+  if (features.audioMap) required.push(8);
+  if (features.cueFade) required.push(9);
+  if (features.crowd) required.push(crowdShowVersion(features.crowd));
+  if (features.extendedPatch) required.push(15);
+  if (features.crowd?.settings) required.push(16);
+  if (features.unitOverrideLevel) required.push(features.unitOverrideLevel === 2 ? 18 : 17);
+  if (features.durableReferences) required.push(19);
+  if (features.organization) required.push(20);
+  if (features.models) required.push(21);
+  if (features.concertOptics) required.push(22);
+  if (features.cameraTrack) required.push(23);
+  if (features.spectacle) required.push(24);
+  return required;
+}
+
+/** An event keeps at least one field besides `atMs` (schema `minProperties: 2`), so a pruned binding-only event is
+ * dropped rather than written invalid (`L4`; a bare Event 0 only when it is the sole event: a valid empty take). */
+function eventHasContent(event: TimelineEvent) {
+  return Object.entries(event).some(([key, value]) => key !== 'atMs' && value !== undefined);
 }
 
 export function makeShowFile(
@@ -571,9 +835,15 @@ export function makeShowFile(
   controls?: ShowControls, timeline?: ShowTimeline, media?: ShowMedia, stage?: NativeStage,
   interchange?: ShowInterchange,
   crowd?: CrowdLayout,
+  cameraShots?: readonly ShowCameraShot[],
+  spectacleFields?: SpectacleShowFields,
 ): StageForgeShowFile {
+  // Write-lowest (FL10): empty spectacle containers and dangling program bindings never force v24.
+  const cleanSpectacle = normalizeSpectacle(spectacleFields?.spectacle);
+  const cleanAudioLtc = hasMeaningfulAudioLtc(spectacleFields?.audioLtc) ? cloneAudioLtc(spectacleFields.audioLtc) : undefined;
+  const programIds = spectacleProgramIds(cleanSpectacle);
   const refs = rigReferences(rig);
-  const cleanInterchange = normalizeInterchange(interchange);
+  const cleanInterchange = normalizeInterchange(pruneRemovedLayoutInterchange(interchange, rig, stage));
   // A browser take may end before a secondary wall's last native event.
   // Both tracks share the file's duration when either one is edited.
   const stageEnd = stage?.screenEvents.at(-1)?.atMs ?? 0;
@@ -587,6 +857,7 @@ export function makeShowFile(
   }
   const cleanCues = cues.map(cue => ({
     ...cue, state: portableLook(cue.state, refs, true), screen: cue.screen && portableMedia(cue.screen),
+    spectacle: normalizeSpectacleBinding(cue.spectacle, programIds),
   }));
   const cleanLook = portableLook(look, refs, false);
   const cleanTimeline = timeline && {
@@ -596,7 +867,8 @@ export function makeShowFile(
     events: timeline.events.map(event => ({
       ...event, look: event.look && portableLook(event.look, refs, true),
       music: event.music && portableMedia(event.music), screen: event.screen && portableMedia(event.screen),
-    })),
+      spectacle: normalizeSpectacleBinding(event.spectacle, programIds),
+    })).filter((event, index, all) => !timeline.events[index].spectacle || eventHasContent(event) || (index === 0 && all.length > 1)),
   };
   const hasAudioMapField = (s?: Partial<ShowState>) => s?.audioMap !== undefined;
   const hasV9 =
@@ -621,19 +893,59 @@ export function makeShowFile(
     rig.floorFx.some((f) => f.catalogId !== undefined || f.dmxMode !== undefined || f.dmxChannels !== undefined) ||
     rig.ledWall.cabinets?.cabinetId !== undefined;
   const hasV5Timeline = cleanTimeline?.frameRate !== undefined || cleanTimeline?.timecodeOffsetMs !== undefined;
-  const extendedPatch = hasExtendedDmx(rig);
-  const version = extendedPatch ? 15 : crowd ? crowdShowVersion(crowd) : hasV9 ? 9 : hasV8 ? 8 : hasV7 ? 7 : hasV6 ? 6 : hasV5Timeline ? 5 : cleanInterchange ? 4 : stage ? 3 : 2;
-  const $schema = versions[version].properties!.$schema.const as StageForgeShowFile['$schema'];
+  const hasDurableLaser = (state?: Partial<ShowState>) =>
+    Object.keys(state?.laser?.projectors ?? {}).some(key => key.startsWith('unit:')) ||
+    state?.audioMap?.mappings.some(({ target }) => target.projectorKey?.startsWith('unit:'));
+  const durableReferences = layoutObjects(stage?.layout).some(item => item.id !== undefined) ||
+    hasDurableLaser(cleanLook) || cleanCues.some(cue => hasDurableLaser(cue.state)) ||
+    (cleanTimeline?.events.some(event => hasDurableLaser(event.look)) ?? false);
+  const hasModels = (stage?.layout?.models?.length ?? 0) > 0;
+  const hasConcertOpticsField = (s?: Partial<ShowState>) => s?.concertOptics !== undefined;
+  const hasV22 =
+    hasConcertOpticsField(cleanLook) ||
+    cleanCues.some((c) => hasConcertOpticsField(c.state)) ||
+    (cleanTimeline?.events.some((e) => hasConcertOpticsField(e.look)) ?? false);
+  const cleanCameraShots: ShowCameraShot[] | undefined =
+    cameraShots && cameraShots.length > 0
+      ? cameraShots.map((shot) => ({
+          id: shot.id,
+          name: shot.name,
+          position: [shot.position[0], shot.position[1], shot.position[2]],
+          target: [shot.target[0], shot.target[1], shot.target[2]],
+          fov: shot.fov,
+        }))
+      : undefined;
+  const hasV23 =
+    (cleanCameraShots !== undefined && cleanCameraShots.length > 0) ||
+    cleanCues.some((c) => c.shot !== undefined) ||
+    (cleanTimeline?.events.some((e) => e.shot !== undefined) ?? false);
+  const hasV24 = cleanSpectacle !== undefined || cleanAudioLtc !== undefined ||
+    cleanCues.some((c) => hasMeaningfulSpectacleBinding(c.spectacle)) ||
+    (cleanTimeline?.events.some((e) => hasMeaningfulSpectacleBinding(e.spectacle)) ?? false);
+  const version = Math.max(...requiredShowVersions({
+    stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
+    catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
+    crowd, extendedPatch: hasExtendedDmx(rig), unitOverrideLevel: fixtureUnitOverrideLevel(rig), durableReferences,
+    organization: stage?.organization !== undefined,
+    models: hasModels,
+    concertOptics: hasV22,
+    cameraTrack: hasV23,
+    spectacle: hasV24,
+  })) as ShowSchemaVersion;
+  const $schema = showSchemaUrl(version);
   const show = decode({
     $schema, format: 'stageforge-show', version, rig, stage, crowd, interchange: cleanInterchange,
+    ...(cleanCameraShots ? { cameraShots: cleanCameraShots } : {}),
+    ...(cleanSpectacle ? { spectacle: cleanSpectacle } : {}),
+    ...(cleanAudioLtc ? { audioLtc: cleanAudioLtc } : {}),
     cues: cleanCues,
     look: cleanLook, activeCueId, controls,
     timeline: cleanTimeline,
     media: media && { music: portableMedia(media.music), screen: portableMedia(media.screen) },
   }, true);
-  if (extendedPatch || crowd || hasV9 || hasV8 || hasV7 || hasV6 || hasV5Timeline || cleanInterchange || stage) return show;
+  if (version > 2) return show;
   // Emit the oldest schema that represents every field, including saved cues and takes.
-  const legacy = { ...show, version: 1 as const, $schema: SHOW_SCHEMA_URL as typeof SHOW_SCHEMA_URL };
+  const legacy = { ...show, version: 1 as const, $schema: SHOW_SCHEMA_URL };
   try {
     read(legacy, versions[1], 'show', false, versions[1]);
     return legacy;
@@ -663,30 +975,48 @@ export function parseShowFile(source: string): StageForgeShowFile {
  * so unknown keys, out-of-range numbers, and invalid references are rejected rather than stripped.
  */
 export function validateLookFragmentForRig(value: unknown, rig: RigConfig, path = 'patch'): Partial<ShowState> {
-  const schema = versions[15];
+  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, schema.$defs.cueState, path, false, schema) as Partial<ShowState>;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
 }
 
 export function validateFullLookForRig(value: unknown, rig: RigConfig, path = 'look'): ShowState {
-  const schema = versions[15];
+  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, schema.$defs.look, path, false, schema) as ShowState;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
 }
 
-export function validateCueListForRig(value: unknown, rig: RigConfig, path = 'cues'): ShowCue[] {
-  const schema = versions[15];
+export function validateCueListForRig(
+  value: unknown,
+  rig: RigConfig,
+  path = 'cues',
+  cameraShots?: readonly ShowCameraShot[],
+  spectacle?: SpectacleDocument,
+): ShowCue[] {
+  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, { type: 'array', maxItems: 500, items: { $ref: '#/$defs/cue' } }, path, false, schema) as ShowCue[];
   const refs = rigReferences(rig);
   const ids = new Set<string>();
+  const shotIds = new Set((cameraShots ?? []).map((s) => s.id));
   parsed.forEach((cue, i) => {
     if (ids.has(cue.id)) invalid(`${path}[${i}].id`, 'duplicates another cue');
     ids.add(cue.id);
     checkLook(cue.state, refs, `${path}[${i}].state`);
+    if (cue.shot && !shotIds.has(cue.shot.id)) {
+      invalid(`${path}[${i}].shot.id`, `references unknown camera shot "${cue.shot.id}"`);
+    }
   });
+  validateBindingsOnly(spectacle, parsed.map((cue, i) => ({ path: `${path}[${i}].spectacle`, binding: cue.spectacle })));
   return parsed;
+}
+
+/** Strict proposal check: every cue/event program binding must resolve against the current spectacle programs. */
+function validateBindingsOnly(spectacle: SpectacleDocument | undefined, sites: SpectacleBindingSite[]) {
+  if (!sites.some((site) => site.binding)) return;
+  const programs = { mode: 'preview-only', version: 1, seed: 0, programs: spectacle?.programs } as SpectacleDocument;
+  validateSpectacleSemantics({ spectacle: programs, bindings: sites }, invalid, '');
 }
 
 export function validateTimelineForRig(
@@ -694,21 +1024,28 @@ export function validateTimelineForRig(
   rig: RigConfig,
   stage?: NativeStage,
   path = 'timeline',
+  cameraShots?: readonly ShowCameraShot[],
+  spectacle?: SpectacleDocument,
 ): ShowTimeline {
-  const schema = versions[15];
+  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, schema.$defs.timeline, path, false, schema) as ShowTimeline;
   const refs = rigReferences(rig);
+  const shotIds = new Set((cameraShots ?? []).map((s) => s.id));
   let last = 0;
   for (const [index, event] of parsed.events.entries()) {
     const ep = `${path}.events[${index}]`;
     if (event.atMs < last || event.atMs > parsed.durationMs) invalid(`${ep}.atMs`, 'falls outside the ordered timeline');
     if (event.look) checkLook(event.look, refs, `${ep}.look`);
+    if (event.shot && !shotIds.has(event.shot.id)) {
+      invalid(`${ep}.shot.id`, `references unknown camera shot "${event.shot.id}"`);
+    }
     last = event.atMs;
   }
   const stageEnd = stage?.screenEvents.at(-1)?.atMs ?? 0;
   if (stageEnd > parsed.durationMs) {
     invalid(`${path}.durationMs`, `must be at least ${stageEnd} ms to cover existing secondary wall cues`);
   }
+  validateBindingsOnly(spectacle, parsed.events.map((event, i) => ({ path: `${path}.events[${i}].spectacle`, binding: event.spectacle })));
   return parsed;
 }
 
@@ -717,7 +1054,7 @@ export function validateAudioMapForRig(
   rig: RigConfig,
   path = 'audioMap',
 ): NonNullable<ShowState['audioMap']> {
-  const schema = versions[15];
+  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, schema.$defs.audioMap, path, false, schema) as NonNullable<ShowState['audioMap']>;
   checkLook({ audioMap: parsed }, rigReferences(rig), path);
   return parsed;
@@ -728,7 +1065,7 @@ export function validateSecondaryScreenEventForStage(
   stage: NativeStage | undefined,
   path = 'event',
 ) {
-  const schema = versions[15];
+  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
   const parsed = read(value, schema.$defs.secondaryScreenEvent, path, false, schema) as NativeStage['screenEvents'][number];
   const walls = new Set((stage?.walls ?? []).map((w) => w.id));
   if (!walls.has(parsed.target) || parsed.target === 'main-led') {

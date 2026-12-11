@@ -1,6 +1,7 @@
 import type { FixtureType, MountedFixtureGroup, PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
+import { formatCsv, type CsvValue } from './csv';
 import { getCatalogEntry, isFieldUnverified } from './equipmentCatalog';
-import { hungUnits, mountSlotIndex } from './fixturePlacement';
+import { hungFixtureMounts } from './fixturePlacement';
 import { hoistPoints } from './hoistPoints';
 import {
   getHoistProfile,
@@ -13,11 +14,10 @@ import {
   type HoistProfile,
   type TrussProfile,
 } from './rigCatalog';
-import { pathLength } from './stageDesign';
+import { pathLength, podWorldPoint, trussCenterLine } from './stageDesign';
 import { GRID_HEIGHT, ledPlacement } from './stageEquipment';
 import type { NativeStage } from './showFile';
-import { authoredWallFrames, authoredWallSurface, resolveStudioGeometry } from './studioGeometry';
-import { trussMounts } from './trussMounts';
+import { authoredWallFrames, authoredWallSurface, defaultSpeakerHangs, resolveStudioGeometry } from './studioGeometry';
 
 export const RIGGING_DISCLAIMER =
   'Simplified static guidance only — not structural engineering sign-off. Always verify spans, bridles, dynamic loads, and roof steel with a qualified rigger.';
@@ -37,6 +37,9 @@ export const RIG_OVERLOAD_THRESHOLD = 1.0;
 
 /** Over-people static derate factor for single-brake D8 hoists (IGVW SQP2 / DGUV V17 guidance). */
 export const D8_OVER_PEOPLE_FACTOR = 0.5;
+
+/** Absolute force balance tolerance, in the same kg units as the uplift threshold. */
+export const REACTION_BALANCE_TOLERANCE_KG = 1e-6;
 
 /** Legacy per-type fixture weight allowances in lb (matching productionEstimator.ts). */
 const LEGACY_FIXTURE_WEIGHT_LBS: Record<FixtureType, number> = {
@@ -373,6 +376,9 @@ export interface HoistPointLoadReport {
   label: string;
   localX: number;
   localZ: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
   /** Static load carried by the hoist hook (truss share + fixtures + clamps + cables) in kg. Negative = uplift! */
   hoistLoadKg: number;
   /** Dynamic ×1.2 figure for motorized pods (null for static pods). */
@@ -406,6 +412,33 @@ export interface SpanCheckReport {
   note?: string;
 }
 
+export interface RigLoadPosition extends PlanPoint {
+  y: number;
+}
+
+export type MassCoverage = 'complete' | 'estimated' | 'incomplete';
+
+export interface RigCenterOfGravityReport {
+  /** World coordinates of mass below the hooks, plus standalone flown loads on the overall rig. */
+  suspendedCentroid: RigLoadPosition | null;
+  /** World coordinates including modeled hoist hardware. */
+  roofCentroid: RigLoadPosition | null;
+  /** Mass with enough information to contribute to the suspended centroid. */
+  totalModeledSuspendedKg: number;
+  totalModeledRoofKg: number;
+  coverage: MassCoverage;
+  unknownMassCount: number;
+  unlocatedMassCount: number;
+  unknownReasons: string[];
+}
+
+export interface PodCenterOfGravity extends RigCenterOfGravityReport {
+  localSuspendedCentroid: RigLoadPosition | null;
+  /** Sum of signed static hook reactions minus modeled suspended mass, in kg. */
+  reactionBalanceErrorKg: number;
+  reactionBalanced: boolean;
+}
+
 export interface PodRiggingReport {
   podId: string;
   podName: string;
@@ -432,6 +465,7 @@ export interface PodRiggingReport {
   totalSuspendedKg: number;
   /** Total roof load including hoist bodies + chain drops in kg. */
   totalRoofLoadKg: number;
+  centerOfGravity: PodCenterOfGravity;
   points: HoistPointLoadReport[];
   spans: SpanCheckReport[];
   /** Verified cantilever limit warnings (affect status) or unverified ¼-span guidance notes. */
@@ -455,11 +489,14 @@ export interface OtherFlownLoad {
   recommendedPoints: number;
   perPointEstimateKg: number;
   estimated: boolean;
+  located: boolean;
+  position: RigLoadPosition | null;
 }
 
 export interface RigLoadsReport {
   pods: PodRiggingReport[];
   otherFlown: OtherFlownLoad[];
+  centerOfGravity: RigCenterOfGravityReport;
   totals: {
     podCount: number;
     hoistPointCount: number;
@@ -526,11 +563,71 @@ export function statusLabelText(status: LoadStatus): string {
   }
 }
 
+/** Skip coincident consecutive vertices, as the rendered path and its hoist placement do. */
+function riggingPath(path: readonly PlanPoint[] = []): PlanPoint[] {
+  const points: PlanPoint[] = [];
+  for (const point of path) {
+    const last = points.at(-1);
+    if (!last || (point.x - last.x) ** 2 + (point.z - last.z) ** 2 > 1e-8) points.push(point);
+  }
+  return points;
+}
+
 export function podTrussLengthM(pod: Pick<TrussPodConfig, 'shape' | 'width' | 'path'>): number {
-  if (pod.shape === 'path' && pod.path) return pathLength(pod.path);
+  if (pod.shape === 'path') return pathLength(riggingPath(pod.path));
   if (pod.shape === 'circle') return Math.PI * pod.width;
   if (pod.shape === 'chevron') return pod.width / Math.cos(0.36);
   return pod.width;
+}
+
+interface MassMoment {
+  kg: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+function massMoment(): MassMoment {
+  return { kg: 0, x: 0, y: 0, z: 0 };
+}
+
+function isLocated(position: RigLoadPosition): boolean {
+  return Number.isFinite(position.x) && Number.isFinite(position.y) && Number.isFinite(position.z);
+}
+
+function addMass(moment: MassMoment, kg: number, position: RigLoadPosition | null) {
+  if (!position || !isLocated(position) || !Number.isFinite(kg) || kg <= 0) return;
+  moment.kg += kg;
+  moment.x += kg * position.x;
+  moment.y += kg * position.y;
+  moment.z += kg * position.z;
+}
+
+function centroid(moment: MassMoment): RigLoadPosition | null {
+  const { kg, x, y, z } = moment;
+  return kg > 0 ? { x: x / kg, y: y / kg, z: z / kg } : null;
+}
+
+function localTrussCentroid(pod: TrussPodConfig, path: readonly PlanPoint[]): RigLoadPosition | null {
+  if (pod.shape === 'box' || pod.shape === 'circle') return { x: 0, y: 0, z: 0 };
+  const centerline = pod.shape === 'path' ? path : trussCenterLine(pod);
+  const moment = massMoment();
+  for (let i = 1; i < centerline.length; i++) {
+    const a = centerline[i - 1];
+    const b = centerline[i];
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    addMass(moment, length, { x: (a.x + b.x) / 2, y: 0, z: (a.z + b.z) / 2 });
+  }
+  return centroid(moment);
+}
+
+function worldPosition(pod: TrussPodConfig, point: RigLoadPosition): RigLoadPosition {
+  return { ...podWorldPoint(pod, point), y: pod.baseY + point.y };
+}
+
+function massCoverage(unknown: number, unlocated: number, reasons: readonly string[]): MassCoverage {
+  if (unknown > 0 || unlocated > 0) return 'incomplete';
+  return reasons.length > 0 ? 'estimated' : 'complete';
 }
 
 export interface EvaluateRigLoadsOptions {
@@ -560,34 +657,81 @@ export function evaluateRigLoads(
     const hoistProfile = knownHoist ?? LEGACY_HOIST_PROFILE;
 
     const anchors = hoistPoints(pod);
-    const lengthM = podTrussLengthM(pod);
+    const path = pod.shape === 'path' ? riggingPath(pod.path) : [];
+    const lengthM = pod.shape === 'path' ? pathLength(path) : podTrussLengthM(pod);
     const trussSelfWeightKg = trussProfileUnknown ? 0 : trussProfile.kgPerMeter * lengthM;
 
-    const hung = hungUnits(pod.fixtures);
-    const slots = trussMounts(pod.shape, pod.width, pod.path, hung.length);
+    const suspendedMoment = massMoment();
+    const unknownReasons: string[] = [];
+    let unknownMassCount = 0;
+    let unlocatedMassCount = 0;
+    const trussCentroid = localTrussCentroid(pod, path);
+    if (trussProfileUnknown) {
+      unknownMassCount++;
+      unknownReasons.push(`Unknown truss mass for profile "${pod.trussProfileId}".`);
+    } else if (!trussCentroid || !(lengthM > 0)) {
+      unknownMassCount++;
+      unknownReasons.push('Truss geometry has no modeled length for self-weight.');
+    } else {
+      if (isLocated(worldPosition(pod, trussCentroid))) {
+        addMass(suspendedMoment, trussSelfWeightKg, trussCentroid);
+      } else {
+        unlocatedMassCount++;
+        unknownReasons.push('Truss self-weight has no resolved position.');
+      }
+      if (trussProfile.unverified.includes('kgPerMeter')) unknownReasons.push('Truss self-weight uses an estimated mass per metre.');
+    }
+    if (hoistUnknown) {
+      unknownMassCount += Math.max(1, anchors.length);
+      unknownReasons.push(`Unknown hoist hardware mass for profile "${pod.hoistId}".`);
+    } else if (anchors.length > 0 && hoistProfile.unverified.some(field => field === 'bodyKg' || field === 'chainKgPerM')) {
+      unknownReasons.push('Hoist body or chain weight uses an estimated allowance.');
+    }
 
     let fixtureWeightKg = 0;
     let hasEstimatedFixtureWeight = false;
     const mountedLoads: Array<{ x: number; z: number; payloadKg: number }> = [];
+    const fixtureWeights = new Map(pod.fixtures.map(group => [group, fixtureUnitWeightKg(group)]));
+    let estimatedFixtures = 0;
+    let intendedFixtures = 0;
+    for (const [group, weight] of fixtureWeights) {
+      if (group.count <= 0) continue;
+      intendedFixtures += group.count;
+      if (!weight.estimated) continue;
+      if (group.catalogId) {
+        unknownMassCount += group.count;
+        unknownReasons.push(`Unknown fixture mass for catalog item "${group.catalogId}" (${group.count} units, using type allowance).`);
+      } else {
+        estimatedFixtures += group.count;
+      }
+    }
+    if (estimatedFixtures > 0) unknownReasons.push(`Fixture mass uses type allowances for ${estimatedFixtures} units.`);
 
-    hung.forEach(({ group }, idx) => {
-      const slot = slots[mountSlotIndex(idx, hung.length, slots.length)];
-      if (!slot) return;
-      const { kg, estimated } = fixtureUnitWeightKg(group);
+    for (const { group, position } of hungFixtureMounts(pod)) {
+      if (!isLocated(worldPosition(pod, position))) continue;
+      const { kg, estimated } = fixtureWeights.get(group)!;
       if (estimated) hasEstimatedFixtureWeight = true;
       fixtureWeightKg += kg;
       const payloadKg = kg + CLAMP_ALLOWANCE_KG + kg * CABLE_ALLOWANCE_FRACTION;
-      mountedLoads.push({ x: slot.x, z: slot.z, payloadKg });
-    });
+      mountedLoads.push({ x: position.x, z: position.z, payloadKg });
+      // Clamp, safety bond and loom allowances are assigned to the fixture's resolved mount.
+      addMass(suspendedMoment, payloadKg, position);
+    }
+    const unlocatedFixtures = intendedFixtures - mountedLoads.length;
+    if (unlocatedFixtures > 0) {
+      unlocatedMassCount += unlocatedFixtures;
+      unknownReasons.push(`${unlocatedFixtures} fixture units have no resolved mount position.`);
+    }
+    if (mountedLoads.length > 0) unknownReasons.push('Clamp, safety bond and cable masses use allowances at the fixture mounts.');
 
     const clampAllowanceKg = mountedLoads.length * CLAMP_ALLOWANCE_KG;
     const cableAllowanceKg = fixtureWeightKg * CABLE_ALLOWANCE_FRACTION;
     const totalSuspendedKg = trussSelfWeightKg + fixtureWeightKg + clampAllowanceKg + cableAllowanceKg;
 
     const chainDropM = Math.max(0.5, gridHeight - pod.baseY);
-    const hoistHardwareKg = hoistUnknown
-      ? 0
-      : hoistProfile.bodyKg + hoistProfile.chainKgPerM * chainDropM;
+    const hoistBodyKg = hoistUnknown ? 0 : hoistProfile.bodyKg;
+    const hoistChainKg = hoistUnknown ? 0 : hoistProfile.chainKgPerM * chainDropM;
+    const hoistHardwareKg = hoistBodyKg + hoistChainKg;
 
     const d8Derated = !hoistUnknown && applyD8Derate && hoistProfile.safetyClass === 'D8';
     const effectiveWllKg = hoistUnknown
@@ -633,6 +777,7 @@ export function evaluateRigLoads(
         fullSol = solveContinuousBeam(supportXs, -half, half, wSelf, pointLoads);
       } catch (err) {
         solverDegenerate = true;
+        solverNote = 'Geometry is degenerate; an equal split is shown for guidance only.';
         warnings.push(
           err instanceof Error
             ? `Degenerate truss geometry (${err.message}) — static load check unavailable.`
@@ -809,7 +954,6 @@ export function evaluateRigLoads(
     } else if (pod.shape === 'path' && anchors.length >= 2) {
       solver = 'approximate-path';
       solverNote = 'Approximate (statically indeterminate): each segment treated as simply supported between its end hoists.';
-      const rawPath = pod.path ?? [];
       const segs: Array<{ aIdx: number; bIdx: number; ax: number; az: number; dx: number; dz: number; len: number }> = [];
       const findAnchorIdx = (p: PlanPoint): number => {
         let best = 0;
@@ -823,13 +967,12 @@ export function evaluateRigLoads(
         }
         return best;
       };
-      for (let i = 1; i < rawPath.length; i++) {
-        const p0 = rawPath[i - 1];
-        const p1 = rawPath[i];
+      for (let i = 1; i < path.length; i++) {
+        const p0 = path[i - 1];
+        const p1 = path[i];
         const dx = p1.x - p0.x;
         const dz = p1.z - p0.z;
         const len = Math.hypot(dx, dz);
-        if (len <= 0.0001) continue;
         segs.push({ aIdx: findAnchorIdx(p0), bIdx: findAnchorIdx(p1), ax: p0.x, az: p0.z, dx, dz, len });
       }
       const wSelf = trussProfileUnknown ? 0 : trussProfile.kgPerMeter;
@@ -886,11 +1029,16 @@ export function evaluateRigLoads(
           });
         });
       }
+    } else {
+      solver = 'approximate-path';
+      solverDegenerate = true;
+      solverNote = 'Support reactions are unavailable without resolved picks.';
     }
 
     const points: HoistPointLoadReport[] = anchors.map((pt, idx) => {
       const hoistLoadKg = reactionsKg[idx] ?? 0;
-      const uplift = hoistLoadKg < -1e-6;
+      const uplift = hoistLoadKg < -REACTION_BALANCE_TOLERANCE_KG;
+      const { x: worldX, z: worldZ } = podWorldPoint(pod, { x: pt.x, z: pt.z });
       const kineticLoadKg = pod.motorized ? hoistLoadKg * KINETIC_DYNAMIC_FACTOR : null;
       const roofLoadKg = hoistLoadKg + hoistHardwareKg;
       const utilization = effectiveWllKg && effectiveWllKg > 0 ? hoistLoadKg / effectiveWllKg : null;
@@ -908,6 +1056,9 @@ export function evaluateRigLoads(
         label: `P${idx + 1}`,
         localX: pt.x,
         localZ: pt.z,
+        worldX,
+        worldY: pod.baseY,
+        worldZ,
         hoistLoadKg,
         kineticLoadKg,
         roofLoadKg,
@@ -921,6 +1072,35 @@ export function evaluateRigLoads(
       };
     });
 
+    const roofMoment = { ...suspendedMoment };
+    const chainMidLocalY = chainDropM * 0.5;
+    for (const point of points) {
+      const position = { x: point.worldX, y: point.worldY, z: point.worldZ };
+      if (!isLocated(position) && point.hoistHardwareKg > 0) {
+        unlocatedMassCount++;
+        unknownReasons.push(`Hoist hardware at ${point.label} has no resolved position.`);
+        continue;
+      }
+      // Hoist body sits at the truss pick (baseY); chain drop mass centers midway up to roof grid.
+      addMass(roofMoment, hoistBodyKg, { x: point.localX, y: 0, z: point.localZ });
+      addMass(roofMoment, hoistChainKg, { x: point.localX, y: chainMidLocalY, z: point.localZ });
+    }
+    const localSuspendedCentroid = centroid(suspendedMoment);
+    const localRoofCentroid = centroid(roofMoment);
+    const reactionBalanceErrorKg = points.reduce((sum, point) => sum + point.hoistLoadKg, 0) - suspendedMoment.kg;
+    const centerOfGravity: PodCenterOfGravity = {
+      localSuspendedCentroid,
+      suspendedCentroid: localSuspendedCentroid && worldPosition(pod, localSuspendedCentroid),
+      roofCentroid: localRoofCentroid && worldPosition(pod, localRoofCentroid),
+      totalModeledSuspendedKg: suspendedMoment.kg,
+      totalModeledRoofKg: roofMoment.kg,
+      coverage: massCoverage(unknownMassCount, unlocatedMassCount, unknownReasons),
+      unknownMassCount,
+      unlocatedMassCount,
+      unknownReasons,
+      reactionBalanceErrorKg,
+      reactionBalanced: points.length > 0 && Math.abs(reactionBalanceErrorKg) <= REACTION_BALANCE_TOLERANCE_KG,
+    };
     const totalRoofLoadKg = points.reduce((sum, p) => sum + p.roofLoadKg, 0);
     const maxPointLoadKg = points.reduce((max, p) => Math.max(max, p.hoistLoadKg), 0);
     const pointUtils = points
@@ -999,6 +1179,7 @@ export function evaluateRigLoads(
       cableAllowanceKg,
       totalSuspendedKg,
       totalRoofLoadKg,
+      centerOfGravity,
       points,
       spans,
       cantileverWarnings,
@@ -1014,45 +1195,48 @@ export function evaluateRigLoads(
 
   // Separate "Other flown loads" section (flown PA line arrays & flown LED walls; never mixed into truss pods).
   const otherFlown: OtherFlownLoad[] = [];
+  const flownReasons: string[] = [];
+  let unknownFlownMassCount = 0;
+  let unlocatedFlownMassCount = 0;
+  const addFlownLoad = (
+    load: Omit<OtherFlownLoad, 'position' | 'located' | 'estimated'>,
+    candidate: RigLoadPosition,
+    estimate?: string,
+    unknownMass = false,
+  ) => {
+    const located = isLocated(candidate);
+    if (!located) {
+      unlocatedFlownMassCount++;
+      flownReasons.push(`${load.label} has no resolved position.`);
+    }
+    if (unknownMass) unknownFlownMassCount++;
+    if (estimate) flownReasons.push(`${load.label}: ${estimate}`);
+    const position = located ? { x: candidate.x, y: candidate.y, z: candidate.z } : null;
+    otherFlown.push({ ...load, position, located, estimated: !!estimate });
+  };
   const k2 = rig.audioRig.speakerProfile === 'k2';
   const boxWeightLbs = k2 ? 123 : 200;
   const bumperWeightLbs = 150; // Flybar / bumper allowance per hang
-
-  if (hangs !== undefined) {
-    hangs.forEach((h, idx) => {
-      const boxes = Math.max(1, Math.min(16, Math.round(h.count)));
-      const weightLb = boxes * boxWeightLbs + bumperWeightLbs;
-      const weightKg = weightLb / RIG_KG_TO_LBS;
-      otherFlown.push({
-        id: `pa-hang-${idx}`,
-        category: 'Audio',
-        label: k2 ? `K2 flown array #${idx + 1}` : `Flown PA array #${idx + 1}`,
-        detail: `${boxes} boxes + flybar (front/rear bridle)`,
-        totalWeightKg: weightKg,
-        totalWeightLb: weightLb,
-        recommendedPoints: 2,
-        perPointEstimateKg: weightKg / 2,
-        estimated: !k2,
-      });
-    });
-  } else if (rig.audioRig.lineArrays) {
-    const boxesPerSide = Math.max(4, Math.min(12, Math.round(rig.audioRig.boxesPerSide ?? 9)));
-    for (const side of ['L', 'R'] as const) {
-      const weightLb = boxesPerSide * boxWeightLbs + bumperWeightLbs;
-      const weightKg = weightLb / RIG_KG_TO_LBS;
-      otherFlown.push({
-        id: `pa-${side.toLowerCase()}`,
-        category: 'Audio',
-        label: k2 ? `K2 flown line array (${side})` : `Flown line array (${side})`,
-        detail: `${boxesPerSide} boxes + flybar (front/rear bridle)`,
-        totalWeightKg: weightKg,
-        totalWeightLb: weightLb,
-        recommendedPoints: 2,
-        perPointEstimateKg: weightKg / 2,
-        estimated: !k2,
-      });
-    }
-  }
+  (hangs ?? defaultSpeakerHangs(rig)).forEach((hang, index) => {
+    const side = index === 0 ? 'L' : 'R';
+    const boxes = hangs ? Math.max(1, Math.min(16, Math.round(hang.count))) : Math.max(4, Math.min(12, hang.count));
+    const weightLb = boxes * boxWeightLbs + bumperWeightLbs;
+    const weightKg = weightLb / RIG_KG_TO_LBS;
+    addFlownLoad({
+      id: hangs ? `pa-hang-${index}` : `pa-${side.toLowerCase()}`,
+      category: 'Audio',
+      label: hangs
+        ? `${k2 ? 'K2 flown array' : 'Flown PA array'} #${index + 1}`
+        : `${k2 ? 'K2 flown line array' : 'Flown line array'} (${side})`,
+      detail: `${boxes} boxes + flybar (front/rear bridle)`,
+      totalWeightKg: weightKg,
+      totalWeightLb: weightLb,
+      recommendedPoints: 2,
+      perPointEstimateKg: weightKg / 2,
+    }, hang, k2
+      ? 'Flybar weight uses an allowance and the mass is placed at the hang reference.'
+      : 'Cabinet and flybar weights use allowances and the mass is placed at the hang reference.');
+  });
 
   const panelEntry = getCatalogEntry(rig.ledWall.cabinets?.cabinetId);
   const usePanelSpecs = Boolean(
@@ -1065,6 +1249,10 @@ export function evaluateRigLoads(
   const customMain = frames.find((f) => f.id === 'main-led');
   const stockWall = rig.ledWall.enabled && !customMain ? ledPlacement(rig) : undefined;
   const secondaryWalls = frames.filter((f) => f.id !== 'main-led');
+  const unknownPanelMass = !!rig.ledWall.cabinets?.cabinetId && !usePanelSpecs;
+  const panelEstimate = unknownPanelMass
+    ? `Unknown cabinet mass for catalog item "${rig.ledWall.cabinets?.cabinetId}". Using an area-based allowance.`
+    : 'Panel mass uses an area-based allowance.';
 
   if (customMain) {
     const surface = authoredWallSurface(rig, customMain);
@@ -1073,7 +1261,7 @@ export function evaluateRigLoads(
     const weightLb = surface.cabinets && usePanelSpecs ? cabs * panelEntry!.weightKg! * RIG_KG_TO_LBS : area * 62;
     const weightKg = weightLb / RIG_KG_TO_LBS;
     const pts = Math.max(2, Math.ceil(customMain.width / 3));
-    otherFlown.push({
+    addFlownLoad({
       id: 'led-main',
       category: 'LED Video',
       label: 'Main LED wall (authored)',
@@ -1082,15 +1270,14 @@ export function evaluateRigLoads(
       totalWeightLb: weightLb,
       recommendedPoints: pts,
       perPointEstimateKg: weightKg / pts,
-      estimated: !(surface.cabinets && usePanelSpecs),
-    });
+    }, customMain, surface.cabinets && usePanelSpecs ? undefined : panelEstimate, surface.cabinets && unknownPanelMass);
   } else if (stockWall && stockWall.height > 0) {
     const mainArea = stockWall.width * stockWall.height;
     const mainCabs = stockWall.columns * stockWall.rows;
     const mainLb = rig.ledWall.cabinets && usePanelSpecs ? mainCabs * panelEntry!.weightKg! * RIG_KG_TO_LBS : mainArea * 62;
     const mainKg = mainLb / RIG_KG_TO_LBS;
     const mainPts = Math.max(2, Math.ceil(stockWall.width / 3));
-    otherFlown.push({
+    addFlownLoad({
       id: 'led-main',
       category: 'LED Video',
       label: `Main LED wall${rig.ledWall.curved ? ' (curved)' : ''}`,
@@ -1099,8 +1286,9 @@ export function evaluateRigLoads(
       totalWeightLb: mainLb,
       recommendedPoints: mainPts,
       perPointEstimateKg: mainKg / mainPts,
-      estimated: !(rig.ledWall.cabinets && usePanelSpecs),
-    });
+    }, stockWall, rig.ledWall.cabinets && usePanelSpecs
+      ? rig.ledWall.curved ? 'Curved wall mass is placed at the wall frame center.' : undefined
+      : panelEstimate, unknownPanelMass);
     if (stockWall.wing.width > 0 && stockWall.wing.height > 0) {
       const wingArea = stockWall.wing.width * stockWall.wing.height;
       const wingCabs = stockWall.wing.columns * stockWall.wing.rows;
@@ -1108,7 +1296,7 @@ export function evaluateRigLoads(
       const wingKg = wingLb / RIG_KG_TO_LBS;
       const wingPts = Math.max(2, Math.ceil(stockWall.wing.width / 3));
       for (const side of ['L', 'R'] as const) {
-        otherFlown.push({
+        addFlownLoad({
           id: `led-wing-${side.toLowerCase()}`,
           category: 'LED Video',
           label: `IMAG LED wing (${side})`,
@@ -1117,8 +1305,11 @@ export function evaluateRigLoads(
           totalWeightLb: wingLb,
           recommendedPoints: wingPts,
           perPointEstimateKg: wingKg / wingPts,
-          estimated: !(rig.ledWall.cabinets && usePanelSpecs),
-        });
+        }, {
+          x: stockWall.x + (side === 'L' ? -1 : 1) * (stockWall.width / 2 + stockWall.wingGap + stockWall.wing.width / 2),
+          y: stockWall.y,
+          z: stockWall.z + 2.2,
+        }, rig.ledWall.cabinets && usePanelSpecs ? undefined : panelEstimate, unknownPanelMass);
       }
     }
   }
@@ -1128,7 +1319,7 @@ export function evaluateRigLoads(
     const weightLb = area * 62;
     const weightKg = weightLb / RIG_KG_TO_LBS;
     const pts = Math.max(2, Math.ceil(w.width / 3));
-    otherFlown.push({
+    addFlownLoad({
       id: `led-sec-${idx}`,
       category: 'LED Video',
       label: w.label || `Secondary LED wall #${idx + 1}`,
@@ -1137,9 +1328,36 @@ export function evaluateRigLoads(
       totalWeightLb: weightLb,
       recommendedPoints: pts,
       perPointEstimateKg: weightKg / pts,
-      estimated: true,
-    });
+    }, w, 'Panel mass uses an area-based allowance.');
   });
+
+  const suspendedMoment = massMoment();
+  const roofMoment = massMoment();
+  const unknownReasons = [...flownReasons];
+  let unknownMassCount = unknownFlownMassCount;
+  let unlocatedMassCount = unlocatedFlownMassCount;
+  for (const pod of pods) {
+    const cog = pod.centerOfGravity;
+    addMass(suspendedMoment, cog.totalModeledSuspendedKg, cog.suspendedCentroid);
+    addMass(roofMoment, cog.totalModeledRoofKg, cog.roofCentroid);
+    unknownMassCount += cog.unknownMassCount;
+    unlocatedMassCount += cog.unlocatedMassCount;
+    for (const reason of cog.unknownReasons) unknownReasons.push(`${pod.podName}: ${reason}`);
+  }
+  for (const load of otherFlown) {
+    addMass(suspendedMoment, load.totalWeightKg, load.position);
+    addMass(roofMoment, load.totalWeightKg, load.position);
+  }
+  const centerOfGravity: RigCenterOfGravityReport = {
+    suspendedCentroid: centroid(suspendedMoment),
+    roofCentroid: centroid(roofMoment),
+    totalModeledSuspendedKg: suspendedMoment.kg,
+    totalModeledRoofKg: roofMoment.kg,
+    coverage: massCoverage(unknownMassCount, unlocatedMassCount, unknownReasons),
+    unknownMassCount,
+    unlocatedMassCount,
+    unknownReasons,
+  };
 
   const hoistPointCount = pods.reduce((s, p) => s + p.points.length, 0);
   const trussSelfWeightKg = pods.reduce((s, p) => s + p.trussSelfWeightKg, 0);
@@ -1164,6 +1382,7 @@ export function evaluateRigLoads(
   return {
     pods,
     otherFlown,
+    centerOfGravity,
     totals: {
       podCount: pods.length,
       hoistPointCount,
@@ -1182,4 +1401,51 @@ export function evaluateRigLoads(
     worstStatus,
     disclaimer: RIGGING_DISCLAIMER,
   };
+}
+
+/** Dedicated support reactions and CoG export. Text cells use the shared CSV escaping rules. */
+export function formatSupportReactionsCsv(report: RigLoadsReport, rigName: string): string {
+  const rows: CsvValue[][] = [
+    ['Support Reactions'],
+    ['Rig', rigName],
+    ['Units', 'kg, lbs, m'],
+    ['Sign convention', 'Downward gravity (+kg), uplift (-kg)'],
+    ['Coordinate axes', 'Stage coordinates: +X stage right, +Y up, +Z downstage/audience'],
+    ['Model', 'Static hook reactions are solved per pod (vertical force balance checked against modeled suspended mass). Roof loads add hoist body at each pick (baseY) and chain drop centered midway to roof grid. Standalone flown loads contribute to the overall CoG.'],
+    ['Balance tolerance (kg)', REACTION_BALANCE_TOLERANCE_KG],
+    ['Guidance', report.disclaimer],
+    [],
+    ['Pod ID', 'Pod name', 'Pick', 'Pick X (m)', 'Pick Y (m)', 'Pick Z (m)',
+      'Hook reaction (kg)', 'Hook reaction (lbs)', 'Hoist hardware (kg)', 'Hoist hardware (lbs)',
+      'Roof load (kg)', 'Roof load (lbs)', 'Solver kind', 'Solver assumptions', 'Coverage'],
+  ];
+  for (const pod of report.pods) {
+    for (const point of pod.points) {
+      rows.push([pod.podId, pod.podName, point.label, point.worldX, point.worldY, point.worldZ,
+        point.hoistLoadKg, point.hoistLoadKg * RIG_KG_TO_LBS,
+        point.hoistHardwareKg, point.hoistHardwareKg * RIG_KG_TO_LBS,
+        point.roofLoadKg, point.roofLoadKg * RIG_KG_TO_LBS,
+        pod.solver, pod.solverNote, pod.centerOfGravity.coverage]);
+    }
+  }
+  rows.push([], ['Center of gravity'],
+    ['Scope', 'ID', 'Name', 'Coverage', 'Suspended CoG X (m)', 'Suspended CoG Y (m)', 'Suspended CoG Z (m)',
+      'Roof CoG X (m)', 'Roof CoG Y (m)', 'Roof CoG Z (m)', 'Modeled suspended (kg)', 'Modeled roof (kg)',
+      'Reaction balance error (kg)', 'Reaction balanced', 'Unknown mass count', 'Unlocated mass count', 'Coverage reasons']);
+  const summary = (scope: 'Pod' | 'Rig', id: string, name: string, cog: RigCenterOfGravityReport, pod?: PodCenterOfGravity) => {
+    const { suspendedCentroid, roofCentroid } = cog;
+    return [scope, id, name, cog.coverage,
+      suspendedCentroid?.x, suspendedCentroid?.y, suspendedCentroid?.z, roofCentroid?.x, roofCentroid?.y, roofCentroid?.z,
+      cog.totalModeledSuspendedKg, cog.totalModeledRoofKg,
+      pod?.reactionBalanceErrorKg, pod && (pod.reactionBalanced ? 'Yes' : 'No'),
+      cog.unknownMassCount, cog.unlocatedMassCount, cog.unknownReasons.join(' | ')];
+  };
+  for (const pod of report.pods) {
+    rows.push(summary('Pod', pod.podId, pod.podName, pod.centerOfGravity, pod.centerOfGravity));
+  }
+  rows.push(summary('Rig', '', rigName, report.centerOfGravity));
+  // Account for readers that trim whitespace or normalize full-width formula prefixes.
+  return formatCsv(rows.map(row => row.map(cell =>
+    typeof cell === 'string' && /^(?:\n|\s+[=+@-]|\s*[＝＋－＠])/.test(cell) ? `'${cell}` : cell,
+  )));
 }

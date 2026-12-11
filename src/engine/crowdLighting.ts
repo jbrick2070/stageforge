@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { RenderTier } from './hardwareMaterials';
+import { applyAtomicShaderPatch, cloneMaterialWithHooks, registerShaderHook } from './shaderHookRegistry';
 
 /**
  * Restrained crowd show-light response model & material controller (Sprint 19).
@@ -71,7 +72,14 @@ export interface CrowdFrameInputs {
   accentB: number;
   stageWidth: number;
   stageDepth: number;
+  /** Optional Sprint 4/5 4x2 linear RGB LED illumination zones for horizontal left/right bounce. */
+  ledZones?: readonly THREE.Vector3[] | null;
+  /** Optional Wave F2 governed warm flame spill: `[left, right]` lobes of `[x,y,z,r,g,b]`, or null. */
+  spectacleSpill?: readonly CrowdSpillLobe[] | null;
 }
+
+/** One governed warm spill lobe `[x, y, z, r, g, b]` (stable, preallocated by the spectacle runtime). */
+export type CrowdSpillLobe = readonly [number, number, number, number, number, number];
 
 export interface CrowdShowLightState {
   slotCount: 1 | 2;
@@ -342,11 +350,23 @@ export function evaluateCrowdShowLights(
     addSource(stageW * 0.20, 9.2, stageD * 0.35, sr, sg, sb, 1);
   }
 
-  // 4. LED video wall spill (primary left, accent right)
+  // 4. LED video wall spill (4x2 horizontal linear zones when active, else primary left / accent right)
   if (frame.hasLedWalls && Number.isFinite(frame.ledBright) && frame.ledBright > 0.001) {
     const ledE = clamp01(frame.ledBright) * 0.22 * roomGain;
-    addSource(-stageW * 0.24, 5.5, -stageD * 0.35, pR * ledE, pG * ledE, pB * ledE, 0);
-    addSource(stageW * 0.24, 5.5, -stageD * 0.35, aR * ledE, aG * ledE, aB * ledE, 1);
+    const z = frame.ledZones;
+    if (z && z.length >= 8) {
+      const lR = (z[0].x + z[1].x + z[4].x + z[5].x) * 0.25;
+      const lG = (z[0].y + z[1].y + z[4].y + z[5].y) * 0.25;
+      const lB = (z[0].z + z[1].z + z[4].z + z[5].z) * 0.25;
+      const rR = (z[2].x + z[3].x + z[6].x + z[7].x) * 0.25;
+      const rG = (z[2].y + z[3].y + z[6].y + z[7].y) * 0.25;
+      const rB = (z[2].z + z[3].z + z[6].z + z[7].z) * 0.25;
+      addSource(-stageW * 0.24, 5.5, -stageD * 0.35, lR * ledE * 1.4, lG * ledE * 1.4, lB * ledE * 1.4, 0);
+      addSource(stageW * 0.24, 5.5, -stageD * 0.35, rR * ledE * 1.4, rG * ledE * 1.4, rB * ledE * 1.4, 1);
+    } else {
+      addSource(-stageW * 0.24, 5.5, -stageD * 0.35, pR * ledE, pG * ledE, pB * ledE, 0);
+      addSource(stageW * 0.24, 5.5, -stageD * 0.35, aR * ledE, aG * ledE, aB * ledE, 1);
+    }
   }
 
   // 5. Lasers (subtle aerial scatter contribution)
@@ -355,6 +375,10 @@ export function evaluateCrowdShowLights(
     addSource(-stageW * 0.18, 7.5, 0, pR * lzE, pG * lzE, pB * lzE, 0);
     addSource(stageW * 0.18, 7.5, 0, aR * lzE, aG * lzE, aB * lzE, 1);
   }
+
+  // 6. Wave F2 flame warm spill (already room-governed): left / right lobes through the same two slots (FL12).
+  // Spreading a stable preallocated array is V8's allocation-free CallWithSpread fast path (no slice, no temp array).
+  for (let i = 0, s = frame.spectacleSpill; s && i < 2; i++) addSource(...s[i], i);
 
   // Shared pre-compression scale across total energy so 1-slot low tier and 2-slot high tier match total radiance.
   const totR = colLr + colRr;
@@ -618,32 +642,27 @@ export function patchCrowdStandardShader(
   slotCount: 1 | 2,
   uniforms: CrowdUniformBag,
 ): void {
-  shader.uniforms.uCrowdLightDir0 = uniforms.uCrowdLightDir0;
-  shader.uniforms.uCrowdLightColor0 = uniforms.uCrowdLightColor0;
+  const lightUniforms: Record<string, THREE.IUniform> = {
+    uCrowdLightDir0: uniforms.uCrowdLightDir0,
+    uCrowdLightColor0: uniforms.uCrowdLightColor0,
+  };
   if (slotCount > 1) {
-    shader.uniforms.uCrowdLightDir1 = uniforms.uCrowdLightDir1;
-    shader.uniforms.uCrowdLightColor1 = uniforms.uCrowdLightColor1;
+    lightUniforms.uCrowdLightDir1 = uniforms.uCrowdLightDir1;
+    lightUniforms.uCrowdLightColor1 = uniforms.uCrowdLightColor1;
   }
 
-  shader.vertexShader = shader.vertexShader
-    .replace(
-      '#include <common>',
-      `#include <common>\n${CROWD_VERTEX_PARS_GLSL(slotCount)}`,
-    )
-    .replace(
-      '#include <morphtarget_vertex>',
-      `#include <morphtarget_vertex>\n${CROWD_VERTEX_BODY_GLSL}`,
-    );
-
-  shader.fragmentShader = shader.fragmentShader
-    .replace(
-      '#include <common>',
-      `#include <common>\n${CROWD_FRAGMENT_PARS_GLSL(slotCount)}`,
-    )
-    .replace(
-      '#include <opaque_fragment>',
-      `${CROWD_FRAGMENT_APPLY_GLSL}\n\t#include <opaque_fragment>`,
-    );
+  applyAtomicShaderPatch(shader as THREE.WebGLProgramParametersWithUniforms, 'crowd-show-lighting', {
+    uniforms: lightUniforms,
+    vertex: [
+      { anchor: '#include <common>', replacement: `#include <common>\n${CROWD_VERTEX_PARS_GLSL(slotCount)}` },
+      // Evaluate height after arm deformation and dance lean/hop so raised hands catch stage rim light.
+      { anchor: '#include <project_vertex>', replacement: `${CROWD_VERTEX_BODY_GLSL}\n\t#include <project_vertex>` },
+    ],
+    fragment: [
+      { anchor: '#include <common>', replacement: `#include <common>\n${CROWD_FRAGMENT_PARS_GLSL(slotCount)}` },
+      { anchor: '#include <opaque_fragment>', replacement: `${CROWD_FRAGMENT_APPLY_GLSL}\n\t#include <opaque_fragment>` },
+    ],
+  });
 }
 
 /**
@@ -810,15 +829,15 @@ export class CrowdLightingController {
     const uniforms = this.uniforms;
     for (const binding of this.bindings) {
       const base = binding.baseMaterial;
-      const origBeforeCompile = base.onBeforeCompile;
-      const origCacheKey = base.customProgramCacheKey;
-      const lit = base.clone();
-      lit.onBeforeCompile = (shader, renderer) => {
-        origBeforeCompile.call(lit, shader, renderer);
-        patchCrowdStandardShader(shader, slotCount, uniforms);
-      };
-      lit.customProgramCacheKey = () => `${origCacheKey.call(lit)}|crowd-show-v1-${slotCount}`;
-      lit.needsUpdate = true;
+      const lit = cloneMaterialWithHooks(base);
+      registerShaderHook(lit, {
+        id: 'crowd-show-lighting',
+        cacheKey: `|crowd-show-v1-${slotCount}`,
+        order: 50,
+        patch: (shader) => {
+          patchCrowdStandardShader(shader, slotCount, uniforms);
+        },
+      });
       binding.litMaterial = lit;
       binding.crowdMesh.material = lit;
       // Preserve figure-before-phone opaque sort order (cloned lit.id > phone material id).

@@ -35,10 +35,33 @@ import {
 } from '../data/stageDesign';
 import type { PlanPoint, RigConfig, ShowState, StagePlatform, TrussPodConfig } from '../types/show';
 import type { IldaClip } from '../data/ilda';
-import type { NativeStage } from '../data/showFile';
+import type { NativeStage, StageLayoutModel } from '../data/showFile';
+import { MAX_RETAINED_BUNDLE_ASSET_BYTES, type BundleAssetInput } from '../data/bundleAssets';
+import type { AutoPlacePreview } from '../data/fixtureAutoPlace';
+import {
+  commitDraggedFixturePose,
+  computeDraggedFixturePose,
+  findFixtureBySelectionKey,
+  fixtureSelectionKey,
+  formatMetresOrFeet,
+} from '../data/fixtureDrag';
+import {
+  matchesDesignerKind,
+  SELECTION_FILTER_OPTIONS,
+  type SelectionFilterCategory,
+} from '../data/selectionFilter';
+import {
+  MAX_STAGE_MODELS,
+  modelPlanFootprint,
+  removeStageModel,
+  upsertStageModel,
+} from '../data/stageModels';
+import { FixtureAutoPlacePanel } from './FixtureAutoPlacePanel';
+import { StageModelInspector } from './StageModelInspector';
 import {
   CROWD_MODEL_PRESETS,
   crowdModelMix,
+  enableCrowdSettings,
   makeDefaultCrowd,
   pickCrowdTheatreSeat,
   planCrowdPlacement,
@@ -50,12 +73,14 @@ import {
   type CrowdPlacementRequest,
   type CrowdV1UpgradePreview,
 } from '../data/crowdPlacement';
+import { CROWD_CHARACTERS, CROWD_CHARACTER_IDS, worldwideCrowdWeights, type CrowdSettings } from '../data/crowdSettings';
 import { STEAMBOAT_MODEL_IDS } from '../data/crowdFilmCast';
-import { CROWD_MODEL_REGISTRY, crowdModel, type CrowdModelId, type CrowdPose } from '../data/crowdModels';
+import { CROWD_MAX_AUTHORED_OCCUPANTS, CROWD_MODEL_REGISTRY, crowdModel, type CrowdModelId, type CrowdPose } from '../data/crowdModels';
 import { GRID_HEIGHT } from '../data/stageEquipment';
+import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { placeFixtures } from '../data/fixturePlacement';
 import { computeReachMap, computeVenueBounds, evaluateLaserZones } from '../data/measure';
-import { INITIAL_SHOW_STATE } from '../data/presets';
+import { INITIAL_SHOW_STATE } from '../data/showSeed';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
 import {
   createSecondaryWall,
@@ -63,6 +88,7 @@ import {
   MAX_WALL_HEIGHT,
   MAX_WALL_WIDTH,
   upsertStageWall,
+  identifyStageLayout,
   type LayoutProp,
   type SpeakerHang,
   type StageWall,
@@ -98,23 +124,55 @@ import {
   type PlanItemKind,
   type PlanWall,
 } from '../data/stagePlan';
+import { StageLayers } from './StageLayers';
+import {
+  organizationView, protectedOrganizationObjectChanged, pruneOrganization,
+  type LayerView, type LayerViewAction,
+} from '../data/stageOrganization';
 import './StageDesigner.css';
+import { linkedLayoutIds, type LinkedSelectionTarget } from '../data/linkedSelection';
 
 type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'pan' | 'crowd';
-type Kind = 'platform' | 'truss' | PlanItemKind;
+type Kind = 'platform' | 'truss' | PlanItemKind | 'fixture' | 'model';
 type Selection = { kind: Kind; id: string; node?: number };
 type View = { x: number; z: number; width: number };
-type Drag = { origin: PlanPoint; at: PlanPoint; pointer: number; selection?: Selection; pan?: View };
+type Drag = {
+  origin: PlanPoint;
+  at: PlanPoint;
+  pointer: number;
+  selection?: Selection;
+  pan?: View;
+  /** When dragging a fixture, holds the unit snapshot captured at pointerdown. */
+  fixtureUnit?: ReturnType<typeof placeFixtures>[number];
+  constrainToTruss?: boolean;
+  /** Under `All`, clicking an unselected fixture over a truss drags the truss if moved, or selects the fixture on click. */
+  fallbackClickFixture?: Selection;
+};
 /** One undoable state: the rig plus the native stage overlay (walls, hangs, layout, wall cues). */
 type Draft = { rig: RigConfig; stage?: NativeStage; crowd?: CrowdLayout };
 type EditorProps = {
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
+  legacyFixtureUuids?: Readonly<Record<string, string>>;
   laserState?: ShowState['laser'];
   ildaClip?: IldaClip | null;
+  layerView: LayerView;
+  onLayerView: LayerViewAction;
+  initialLinkedTarget?: LinkedSelectionTarget | null;
+  /** Live layout before the designer uses any IDs previously assigned by export. */
+  linkedSourceStage?: NativeStage;
+  availableAssetDigests?: readonly string[];
+  retainedAssetBytes?: number;
+  resolveAssetBytes?: (digest: string) => Uint8Array | undefined;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
-  onChange: (rig: RigConfig, stage: NativeStage | undefined, crowd: CrowdLayout | undefined, replacing: boolean) => boolean | void;
+  onChange: (
+    rig: RigConfig,
+    stage: NativeStage | undefined,
+    crowd: CrowdLayout | undefined,
+    replacing: boolean,
+    stagedAssets?: readonly BundleAssetInput[],
+  ) => boolean | void;
   onClose: () => void;
 };
 const guides = [
@@ -127,7 +185,7 @@ const guides = [
   { id: 'prop', name: 'Layout prop', Icon: Shapes },
   { id: 'pan', name: 'Pan', Icon: Hand },
 ] as const;
-const PREFIX: Record<Kind, string> = { platform: 'p', truss: 't', wall: 'w', hang: 'h', span: 's', prop: 'o' };
+const PREFIX: Record<Kind, string> = { platform: 'p', truss: 't', wall: 'w', hang: 'h', span: 's', prop: 'o', fixture: 'f', model: 'm' };
 const KIND_BY_PREFIX = Object.fromEntries(Object.entries(PREFIX).map(([kind, prefix]) => [prefix, kind])) as Record<string, Kind>;
 const rounded = (n: number) => Number(n.toFixed(3));
 const distance = (a: PlanPoint, b: PlanPoint) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -136,6 +194,26 @@ const pointString = (points: PlanPoint[]) => points.map((p) => `${p.x},${p.z}`).
 const isStageKind = (kind: Kind): kind is PlanItemKind => kind === 'wall' || kind === 'hang' || kind === 'span' || kind === 'prop';
 /** Handles that aim an object: they follow the pointer freely and snap the angle instead of the grid. */
 const isAimHandle = (s?: Selection) => !!s && ((s.kind === 'wall' && s.node === 1) || (s.kind === 'hang' && s.node === 0));
+
+function designerSelection(target: LinkedSelectionTarget | null | undefined, rig: RigConfig, stage?: NativeStage): Selection | undefined {
+  if (!target) return undefined;
+  if (target.kind === 'fixture') {
+    const unit = placeFixtures(rig).find(u => u.unitId === target.id);
+    return unit ? { kind: 'fixture', id: fixtureSelectionKey(unit) } : undefined;
+  }
+  const { kind, id } = target;
+  if (kind === 'deck') return { kind: 'platform', id };
+  if (kind === 'wall') return { kind, id };
+  if (kind === 'model') return { kind: 'model', id };
+  if (kind === 'truss' && target.organizationKind !== 'span') return { kind, id };
+  if (kind === 'prop' && target.organizationKind === 'scenery') return undefined;
+  const layout = stage?.layout;
+  const ids = kind === 'truss' ? linkedLayoutIds(layout?.trusses)
+    : kind === 'prop' ? linkedLayoutIds(layout?.props) : linkedLayoutIds(layout?.hangs);
+  const index = ids.indexOf(id);
+  if (index >= 0) return { kind: kind === 'truss' ? 'span' : kind, id: String(index) };
+  return undefined;
+}
 
 function corners(p: StagePlatform): PlanPoint[] {
   return [
@@ -246,6 +324,14 @@ function moveRigItem(rig: RigConfig, selection: Selection, from: PlanPoint, at: 
   };
 }
 function moveItem(draft: Draft, selection: Selection, from: PlanPoint, at: PlanPoint, angleStep: number): Draft {
+  if (selection.kind === 'fixture') return draft;
+  if (selection.kind === 'model') {
+    const models = draft.stage?.layout?.models ?? [];
+    const target = models.find(m => m.id === selection.id);
+    if (!target) return draft;
+    const dx = at.x - from.x, dz = at.z - from.z;
+    return { ...draft, stage: upsertStageModel(draft.rig, draft.stage, { ...target, x: rounded(target.x + dx), z: rounded(target.z + dz) }) };
+  }
   if (isStageKind(selection.kind)) {
     return { ...draft, stage: moveStageItem(draft.rig, draft.stage, selection as PlanItem, from, at, angleStep) };
   }
@@ -366,11 +452,64 @@ function Arrow({ from, to, size }: { from: PlanPoint; to: PlanPoint; size: numbe
   );
 }
 
-export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChange, onClose }: EditorProps) {
+const CROWD_SHARES = [
+  { key: 'seatedPercent', label: 'Seated share' },
+  { key: 'phonePercent', label: 'Phone holder share' },
+  { key: 'costumePercent', label: 'Mascot costume share' },
+] as const;
+
+function SavedCrowdControls({ settings, venue, placed, onChange }: {
+  settings: CrowdSettings;
+  venue: RigConfig['venue'];
+  placed: number;
+  onChange: (settings: CrowdSettings) => void;
+}) {
+  const [weightReset, setWeightReset] = useState(0);
+  const shares = venue === 'theatre' ? CROWD_SHARES : CROWD_SHARES.filter(({ key }) => key !== 'seatedPercent');
+  const shareTotal = settings.phonePercent + settings.costumePercent + (venue === 'theatre' ? settings.seatedPercent : 0);
+  const change = (next: CrowdSettings) => onChange(venue === 'theatre' ? next : { ...next, seatedPercent: 0 });
+  return (
+    <section aria-label="Saved crowd settings" className="sd-crowd-settings">
+      <Field label="Total crowd count" unit="people" integer min={0} max={CROWD_MAX_AUTHORED_OCCUPANTS}
+        value={settings.totalCount} onChange={totalCount => change({ ...settings, totalCount })} />
+      <p className="sd-note">{placed} of {settings.totalCount} requested people placed. Venue space and seats limit placement.
+        Deliberate placements take priority.</p>
+      {shares.map(({ key, label }) => (
+        <Field key={key} label={label} unit="%" integer min={0} max={100 - shareTotal + settings[key]}
+          value={settings[key]} onChange={value => change({ ...settings, [key]: value })} />
+      ))}
+      <p className="sd-note">Shares apply to generated people. Phone holders and mascot costumes use standing positions.
+        {venue === 'theatre' && ' Seated people use the stalls. Standing space is limited.'}</p>
+      <details>
+        <summary>Detailed character weights</summary>
+        <button onClick={() => {
+          setWeightReset(reset => reset + 1);
+          change({ ...settings, characterWeights: worldwideCrowdWeights() });
+        }}>Worldwide mix</button>
+        <p className="sd-note">Worldwide mix gives each character equal weight. Use zero to omit a character.</p>
+        {CROWD_CHARACTER_IDS.map(id => (
+          <div className="sd-crowd-character" key={id}>
+            <img src={`${import.meta.env.BASE_URL}models/crowd-thumbnails/${id}.webp`}
+              width="56" height="72" alt="" loading="lazy" />
+            <Field key={weightReset} label={CROWD_CHARACTERS[id]} unit="" integer
+              min={CROWD_CHARACTER_IDS.some(other => other !== id && settings.characterWeights[other] > 0) ? 0 : 1}
+              max={100} value={settings.characterWeights[id]}
+              onChange={value => change({ ...settings, characterWeights: { ...settings.characterWeights, [id]: value } })} />
+          </div>
+        ))}
+      </details>
+    </section>
+  );
+}
+
+export function StageDesigner({
+  rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView,
+  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, onChange, onClose,
+}: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
     // The designer edits private copies; Cancel discards them without touching the live rig or stage.
-    now: { rig: structuredClone(rig), stage: stage && structuredClone(stage), crowd: crowd && structuredClone(crowd) } as Draft,
+    now: { rig: structuredClone(rig), stage: identifyStageLayout(stage && structuredClone(stage), rig, legacyFixtureUuids), crowd: crowd && structuredClone(crowd) } as Draft,
     future: [] as Draft[],
   }));
   const draft = history.now.rig;
@@ -402,12 +541,34 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
   const placementFilm = crowdModel(crowdCharacter).filmReference;
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
-  const [selected, setSelected] = useState<Selection>();
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const unappliedChangeCount = history.past.length;
+  const requestClose = () => {
+    if (unappliedChangeCount > 0) {
+      setConfirmDiscardOpen(true);
+    } else {
+      onClose();
+    }
+  };
+  useEffect(() => {
+    if (confirmDiscardOpen) {
+      keepEditingRef.current?.focus();
+    }
+  }, [confirmDiscardOpen]);
+  const [selection, setSelected] = useState<Selection | undefined>(() => designerSelection(initialLinkedTarget, rig, linkedSourceStage ?? stage));
+  const [selectionFilter, setSelectionFilter] = useState<SelectionFilterCategory>('all');
+  const [displayUnit, setDisplayUnit] = useState<'m' | 'ft'>('m');
+  const [constrainFixtureDrag, setConstrainFixtureDrag] = useState(true);
+  const [autoPlacePreview, setAutoPlacePreview] = useState<AutoPlacePreview | null>(null);
+  const [stagedAssets, setStagedAssets] = useState<BundleAssetInput[]>([]);
   const [points, setPoints] = useState<PlanPoint[]>([]);
   const [drag, setDrag] = useState<Drag>();
   const [nextPoint, setNextPoint] = useState<PlanPoint>({ x: 0, z: 0 });
   const [hover, setHover] = useState<PlanPoint>();
   const [snap, setSnap] = useState(0.5);
+  const [snapCustomized, setSnapCustomized] = useState(false);
+  const fixtureSnap = snapCustomized ? snap : 0.1;
   const [showFixtures, setShowFixtures] = useState(true);
   const [showAudienceZone, setShowAudienceZone] = useState(false);
   const [showLaserNohd, setShowLaserNohd] = useState(false);
@@ -450,7 +611,21 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
   const previewBase = drag?.selection && isStageKind(drag.selection.kind) && history.now.stage?.screenEvents.length
     ? { ...history.now, stage: { ...history.now.stage, screenEvents: [] } }
     : history.now;
-  const showing = drag?.selection ? moveItem(previewBase, drag.selection, drag.origin, drag.at, angleStep) : history.now;
+  const draggedFixturePreview = useMemo(() => {
+    if (!drag?.selection || drag.selection.kind !== 'fixture' || !drag.fixtureUnit) return null;
+    try {
+      const pose = computeDraggedFixturePose(history.now.rig, drag.fixtureUnit, drag.at, {
+        constrainToTruss: drag.constrainToTruss ?? constrainFixtureDrag,
+        snapStep: fixtureSnap,
+      });
+      return { key: fixtureSelectionKey(drag.fixtureUnit), pose };
+    } catch {
+      return null;
+    }
+  }, [drag, history.now.rig, constrainFixtureDrag, fixtureSnap]);
+  const showing = !drag?.selection || drag.selection.kind === 'fixture'
+    ? history.now
+    : moveItem(previewBase, drag.selection, drag.origin, drag.at, angleStep);
   const shownRig = showing.rig,
     shownStage = showing.stage,
     shownCrowd = showing.crowd;
@@ -459,11 +634,94 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
   const hangInfo = effectiveHangs(shownRig, shownStage);
   const spans = shownStage?.layout?.trusses ?? [];
   const layoutProps = shownStage?.layout?.props ?? [];
+  const layoutModels = shownStage?.layout?.models ?? [];
   const replaced = shownStage?.layout?.replace === true;
-  const planFixtures = useMemo(
-    () => (showFixtures && !replaced ? placeFixtures(shownRig) : []),
-    [showFixtures, replaced, shownRig],
-  );
+  const draftFixtures = useMemo(() => stageDraft?.layout?.replace ? [] : placeFixtures(draft), [draft, stageDraft?.layout?.replace]);
+  const planFixtures = useMemo(() => {
+    if (!showFixtures || replaced) return [];
+    const base = shownRig === draft ? draftFixtures : placeFixtures(shownRig);
+    if (!draggedFixturePreview) return base;
+    return base.map(unit => (
+      fixtureSelectionKey(unit) !== draggedFixturePreview.key
+        ? unit
+        : {
+          ...unit,
+          position: {
+            x: draggedFixturePreview.pose.x,
+            y: draggedFixturePreview.pose.y,
+            z: draggedFixturePreview.pose.z,
+          },
+          yaw: draggedFixturePreview.pose.yaw,
+        }
+    ));
+  }, [showFixtures, replaced, shownRig, draft, draftFixtures, draggedFixturePreview]);
+  const allAvailableDigests = useMemo(() => {
+    const set = new Set(availableAssetDigests ?? []);
+    for (const a of stagedAssets) set.add(a.entry.sha256);
+    return [...set];
+  }, [availableAssetDigests, stagedAssets]);
+  const totalRetainedAssetBytes = useMemo(() => {
+    const existing = new Set(availableAssetDigests ?? []);
+    let extra = 0;
+    const seenNew = new Set<string>();
+    for (const a of stagedAssets) {
+      if (!existing.has(a.entry.sha256) && !seenNew.has(a.entry.sha256)) {
+        seenNew.add(a.entry.sha256);
+        extra += a.entry.bytes;
+      }
+    }
+    return retainedAssetBytes + extra;
+  }, [availableAssetDigests, retainedAssetBytes, stagedAssets]);
+  const draftGenerationStateRef = useRef({ draft, stageDraft, gen: 0 });
+  if (draftGenerationStateRef.current.draft !== draft || draftGenerationStateRef.current.stageDraft !== stageDraft) {
+    draftGenerationStateRef.current = {
+      draft,
+      stageDraft,
+      gen: draftGenerationStateRef.current.gen + 1,
+    };
+  }
+  const draftGeneration = draftGenerationStateRef.current.gen;
+  const latestImportContextRef = useRef({
+    draft,
+    stageDraft,
+    layoutModels,
+    allAvailableDigests,
+    totalRetainedAssetBytes,
+    draftGeneration,
+  });
+  latestImportContextRef.current = {
+    draft,
+    stageDraft,
+    layoutModels,
+    allAvailableDigests,
+    totalRetainedAssetBytes,
+    draftGeneration,
+  };
+  const handleImportModel = (
+    model: StageLayoutModel,
+    assetInput: BundleAssetInput,
+    _stats: unknown,
+    expectedGeneration: number,
+  ): boolean => {
+    const latest = latestImportContextRef.current;
+    if (expectedGeneration !== latest.draftGeneration) {
+      setMessage('Stage draft changed while importing GLB — please retry.');
+      return false;
+    }
+    if (latest.layoutModels.length >= MAX_STAGE_MODELS) {
+      setMessage(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
+      return false;
+    }
+    const alreadyStored = latest.allAvailableDigests.includes(assetInput.entry.sha256);
+    if (!alreadyStored && latest.totalRetainedAssetBytes + assetInput.entry.bytes > MAX_RETAINED_BUNDLE_ASSET_BYTES) {
+      setMessage('Adding this GLB exceeds the 256 MiB retained bundle asset budget.');
+      return false;
+    }
+    setStagedAssets(prev => [...prev.filter(a => a.entry.sha256 !== assetInput.entry.sha256), assetInput]);
+    commitStage(upsertStageModel(latest.draft, latest.stageDraft, model));
+    setSelected({ kind: 'model', id: model.id });
+    return true;
+  };
   const planAudienceZone = useMemo(
     () => (showAudienceZone ? computeVenueBounds(shownRig).audienceZone : null),
     [showAudienceZone, shownRig],
@@ -491,13 +749,40 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
       return { value: null, error: error instanceof Error ? error.message : 'Invalid crowd layout.' };
     }
   }, [shownRig, shownCrowd]);
-  const index = selected && !['platform', 'truss', 'wall'].includes(selected.kind) ? Number(selected.id) : -1;
+  const access = useMemo(() => organizationView(stageDraft?.organization, layerView), [stageDraft?.organization, layerView]);
+  const keyForSelection = ({ kind, id }: Selection) => {
+    if (kind === 'platform') return 'deck:' + id;
+    if (kind === 'hang') return 'hang:' + hangInfo.hangs[Number(id)]?.id;
+    if (kind === 'span') return 'span:' + spans[Number(id)]?.id;
+    if (kind === 'prop') return 'prop:' + layoutProps[Number(id)]?.id;
+    if (kind === 'model') return 'model:' + id;
+    if (kind === 'fixture') {
+      const unit = findFixtureBySelectionKey(draftFixtures, id);
+      return unit ? 'fixture:' + unit.unitId : 'fixture:' + id;
+    }
+    return kind + ':' + id;
+  };
+  const canEdit = (key: string) => !access.hidden.has(key) && !access.locked.has(key);
+  const selected = selection && canEdit(keyForSelection(selection)) ? selection : undefined;
+  useEffect(() => {
+    if (selection && !selected) {
+      setSelected(undefined);
+      setDrag(undefined);
+    }
+  }, [selection, selected]);
+  const planVisibility = (key: string) => ({
+    style: access.hidden.has(key) ? { display: 'none' } : undefined,
+    'data-local-lock': access.locked.has(key) ? '' : undefined,
+  });
+  const index = selected && !['platform', 'truss', 'wall', 'fixture', 'model'].includes(selected.kind) ? Number(selected.id) : -1;
   const platform = selected?.kind === 'platform' ? platforms.find((p) => p.id === selected.id) : undefined;
   const truss = selected?.kind === 'truss' ? shownRig.trussPods.find((p) => p.id === selected.id) : undefined;
   const wall = selected?.kind === 'wall' ? walls.find((w) => w.wall.id === selected.id) : undefined;
   const hang = selected?.kind === 'hang' ? hangInfo.hangs[index] : undefined;
   const span = selected?.kind === 'span' ? spans[index] : undefined;
   const prop = selected?.kind === 'prop' ? layoutProps[index] : undefined;
+  const selectedModel = selected?.kind === 'model' ? layoutModels.find((m) => m.id === selected.id) : undefined;
+  const selectedFixture = selected?.kind === 'fixture' ? findFixtureBySelectionKey(planFixtures.length ? planFixtures : draftFixtures, selected.id) : undefined;
   const inspectedElevation = tool === 'path' || tool === 'span' ? elevation : truss?.baseY ?? span?.height;
   const vertices = platform
     ? corners(platform)
@@ -513,13 +798,26 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
   const vertex = selected?.node !== undefined && (platform || truss) ? vertices[selected.node] : undefined;
   const newDesignDrafts = useRef(new WeakSet<RigConfig>());
   const commitDraft = (next: Draft, replacing = false) => {
+    if (!replacing && protectedOrganizationObjectChanged(draft, stageDraft, next.rig, next.stage, layerView)) {
+      setMessage('Show and unlock the affected objects before editing them.');
+      return false;
+    }
+    next = { ...next, stage: pruneOrganization(next.rig, next.stage) };
     if (replacing || newDesignDrafts.current.has(draft)) newDesignDrafts.current.add(next.rig);
     setHistory((h) => ({ past: [...h.past.slice(-79), h.now], now: next, future: [] }));
     setMessage('');
+    return true;
   };
   const commit = (next: RigConfig, replacing = false) => commitDraft({ ...history.now, rig: next }, replacing);
   const commitStage = (next: NativeStage | undefined) => commitDraft({ ...history.now, stage: next });
   const commitCrowd = (next: CrowdLayout | undefined) => commitDraft({ ...history.now, crowd: next });
+  const activateCrowdSettings = () => {
+    try {
+      commitCrowd(enableCrowdSettings(draft, crowdDraft));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Fix the crowd layout before enabling saved crowd settings.');
+    }
+  };
   const requestCrowdPlacement = (request: CrowdPlacementRequest) => {
     if (!crowdDraft) {
       setMessage('Enable the authored crowd before placing a character.');
@@ -628,7 +926,20 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
     const list = stageDraft?.layout?.props ?? [];
     if (list[index]) commitStage(setLayoutProps(draft, stageDraft, list.map((p, i) => (i === index ? { ...p, ...patch } : p))));
   };
+  const editModel = (patch: Partial<StageLayoutModel>) => {
+    if (!selectedModel) return;
+    commitStage(upsertStageModel(draft, stageDraft, { ...selectedModel, ...patch }));
+  };
   const remove = () => {
+    if (selected?.kind === 'fixture') {
+      setMessage('Remove fixture groups in the Rig builder; individual unit delete is not supported on the plan.');
+      return;
+    }
+    if (selectedModel) {
+      commitStage(removeStageModel(draft, stageDraft, selectedModel.id));
+      setSelected(undefined);
+      return;
+    }
     if (platform)
       commit(
         withPlatforms(
@@ -746,7 +1057,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
   const convertSpan = () => {
     const converted = convertLayoutTruss(draft, stageDraft, index);
     if (!converted) return;
-    commitDraft({ ...history.now, ...converted });
+    if (!commitDraft({ ...history.now, ...converted })) return;
     const pod = converted.rig.trussPods[converted.rig.trussPods.length - 1];
     setSelected({ kind: 'truss', id: pod.id });
     setMessage(`${pod.name} is now a rig truss. Hang fixtures on it in the Rig builder.`);
@@ -803,57 +1114,155 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
       setSelected(undefined);
       return;
     }
-    const selection: Selection = {
+    const rawSelection: Selection = {
       kind: hit.dataset.item as Kind,
       id: hit.dataset.id!,
       node: hit.dataset.node === undefined ? undefined : Number(hit.dataset.node),
     };
-    setSelected(selection);
-    const entry = selection.kind === 'wall' ? walls.find((w) => w.wall.id === selection.id) : undefined;
+    if (!matchesDesignerKind(selectionFilter, rawSelection.kind)) return;
+
+    // Under `All`, an unselected fixture glyph over a truss must not steal truss drags (Fable Q1):
+    // clicking it selects the fixture; dragging from it moves the underlying truss/platform instead.
+    if (
+      rawSelection.kind === 'fixture' &&
+      selectionFilter === 'all' &&
+      !(selected?.kind === 'fixture' && selected.id === rawSelection.id)
+    ) {
+      const underHit = typeof document.elementsFromPoint === 'function'
+        ? document.elementsFromPoint(e.clientX, e.clientY)
+            .map(el => el.closest<SVGElement>('[data-item]'))
+            .find(el => el && el !== hit && (el.dataset.item === 'truss' || el.dataset.item === 'span' || el.dataset.item === 'vertex'))
+        : undefined;
+      if (underHit) {
+        const underSel: Selection = {
+          kind: underHit.dataset.item as Kind,
+          id: underHit.dataset.id!,
+          node: underHit.dataset.node === undefined ? undefined : Number(underHit.dataset.node),
+        };
+        if (matchesDesignerKind(selectionFilter, underSel.kind) && canEdit(keyForSelection(underSel))) {
+          const origin = isAimHandle(underSel) ? world(e, false) : at;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDrag({ origin, at: origin, pointer: e.pointerId, selection: underSel, fallbackClickFixture: rawSelection });
+          return;
+        }
+      }
+    }
+
+    if (!canEdit(keyForSelection(rawSelection))) return;
+    setSelected(rawSelection);
+    if (rawSelection.kind === 'fixture') {
+      const unit = findFixtureBySelectionKey(draftFixtures, rawSelection.id);
+      if (!unit) return;
+      const rawPt = world(e, false);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDrag({
+        origin: rawPt,
+        at: rawPt,
+        pointer: e.pointerId,
+        selection: rawSelection,
+        fixtureUnit: unit,
+        constrainToTruss: constrainFixtureDrag && !e.shiftKey,
+      });
+      return;
+    }
+    const entry = rawSelection.kind === 'wall' ? walls.find((w) => w.wall.id === rawSelection.id) : undefined;
     if (entry && !canAuthorWall(entry, stageDraft)) {
       setMessage(mainWallFull);
       return;
     }
-    const origin = isAimHandle(selection) ? world(e, false) : at;
+    const origin = isAimHandle(rawSelection) ? world(e, false) : at;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({ origin, at: origin, pointer: e.pointerId, selection });
+    setDrag({ origin, at: origin, pointer: e.pointerId, selection: rawSelection });
   };
   const pointerMove = (e: PointerEvent<SVGSVGElement>) => {
     if (drag && drag.pointer !== e.pointerId) return;
-    const at = world(e, !drag?.pan && !isAimHandle(drag?.selection));
+    const freePoint = drag?.pan || isAimHandle(drag?.selection) || drag?.selection?.kind === 'fixture';
+    const at = world(e, !freePoint);
     if (drag?.pan) {
       setView((v) => ({ ...v, x: v.x + drag.origin.x - at.x, z: v.z + drag.origin.z - at.z }));
       return;
     }
-    if (drag) setDrag({ ...drag, at });
-    else if (tool === 'path' || (tool === 'span' && points.length)) setHover(at);
+    if (drag) {
+      setDrag({
+        ...drag,
+        at,
+        ...(drag.selection?.kind === 'fixture' ? { constrainToTruss: constrainFixtureDrag && !e.shiftKey } : {}),
+      });
+    } else if (tool === 'path' || (tool === 'span' && points.length)) setHover(at);
   };
   const pointerUp = (e: PointerEvent<SVGSVGElement>) => {
     if (!drag || drag.pointer !== e.pointerId) return;
-    const at = world(e, !isAimHandle(drag.selection));
+    const freePoint = isAimHandle(drag.selection) || drag.selection?.kind === 'fixture';
+    const at = world(e, !freePoint);
     setDrag(undefined);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     if (drag.pan) return;
+    if (drag.selection?.kind === 'fixture' && drag.fixtureUnit) {
+      if (distance(at, drag.origin) > 0.001) {
+        try {
+          const nextPose = computeDraggedFixturePose(history.now.rig, drag.fixtureUnit, at, {
+            constrainToTruss: drag.constrainToTruss ?? constrainFixtureDrag,
+            snapStep: fixtureSnap,
+          });
+          const nextRig = commitDraggedFixturePose(
+            history.now.rig,
+            drag.fixtureUnit,
+            nextPose,
+            newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids?.[drag.selection.id],
+          );
+          commit(nextRig);
+        } catch (error) {
+          setMessage(error instanceof Error ? error.message : 'The fixture position could not be saved.');
+        }
+      }
+      return;
+    }
     if (drag.selection) {
-      if (distance(at, drag.origin) > 0.001) commitDraft(moveItem(history.now, drag.selection, drag.origin, at, angleStep));
+      if (distance(at, drag.origin) > 0.001) {
+        setSelected(drag.selection);
+        commitDraft(moveItem(history.now, drag.selection, drag.origin, at, angleStep));
+      } else if (drag.fallbackClickFixture && canEdit(keyForSelection(drag.fallbackClickFixture))) {
+        setSelected(drag.fallbackClickFixture);
+      }
     } else if (tool === 'platform') addPlatform(drag.origin, at);
   };
   const anchor = (): PlanPoint | undefined =>
-    vertex ?? platform ?? truss ?? wall?.frame ?? hang ?? (span ? { x: span.x, z: span.z } : prop);
+    vertex ?? platform ?? truss ?? wall?.frame ?? hang ?? (span ? { x: span.x, z: span.z } : prop)
+      ?? (selectedModel ? { x: selectedModel.x, z: selectedModel.z } : undefined)
+      ?? (selectedFixture ? { x: selectedFixture.position.x, z: selectedFixture.position.z } : undefined);
   const rotateSelection = (degrees: number) => {
     if (wall) editWall(wall, { yaw: wrapDegrees(wall.frame.yaw + degrees) });
     else if (hang) editHang({ yaw: wrapDegrees(hang.yaw + degrees) });
+    else if (selectedModel) editModel({ yaw: wrapDegrees(selectedModel.yaw + degrees) });
+    else if (selectedFixture) {
+      try {
+        const nextYaw = selectedFixture.yaw + (degrees * Math.PI) / 180;
+        commit(commitDraggedFixturePose(
+          draft,
+          selectedFixture,
+          { ...selectedFixture.position, yaw: nextYaw },
+          newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids?.[selected!.id],
+        ));
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'The fixture rotation could not be saved.');
+      }
+    }
   };
   const handleKey = (e: KeyboardEvent<HTMLDialogElement>) => {
     e.stopPropagation();
     const editing = /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName);
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (confirmDiscardOpen) {
+        setConfirmDiscardOpen(false);
+        return;
+      }
       if (drag || tool !== 'select') {
         choose('select');
-      } else onClose();
+      } else requestClose();
       return;
     }
+    if (confirmDiscardOpen) return;
     if (editing) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -878,7 +1287,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
       return;
     }
     if (e.target !== svg.current || !selected || tool !== 'select') return;
-    if ((e.key === '[' || e.key === ']') && (wall || hang)) {
+    if ((e.key === '[' || e.key === ']') && (wall || hang || selectedModel || selectedFixture)) {
       e.preventDefault();
       rotateSelection((e.key === ']' ? 1 : -1) * (e.shiftKey ? 15 : 5));
       return;
@@ -894,6 +1303,24 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
     if (!delta) return;
     e.preventDefault();
     if (wall && !canAuthorWall(wall, stageDraft)) return setMessage(mainWallFull);
+    if (selected.kind === 'fixture' && selectedFixture) {
+      try {
+        const targetPt = { x: selectedFixture.position.x + delta.x, z: selectedFixture.position.z + delta.z };
+        const nextPose = computeDraggedFixturePose(draft, selectedFixture, targetPt, {
+          constrainToTruss: constrainFixtureDrag && !e.shiftKey,
+          snapStep: 0,
+        });
+        commit(commitDraggedFixturePose(
+          draft,
+          selectedFixture,
+          nextPose,
+          newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids?.[selected.id],
+        ));
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'The fixture position could not be saved.');
+      }
+      return;
+    }
     const from = anchor();
     // Arrow keys move the whole object; for platform and rig-truss handles they move the selected vertex.
     const target = isStageKind(selected.kind) ? { ...selected, node: undefined } : selected;
@@ -924,7 +1351,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
     let nextStage: NativeStage | undefined;
     let nextCrowd: CrowdLayout | undefined;
     try {
-      next = normalizeDesign(parseRigJson(JSON.stringify(draft), MAX_LOGICAL_DMX_UNIVERSE));
+      next = normalizeDesign(parseRigJson(JSON.stringify(draft), MAX_LOGICAL_DMX_UNIVERSE, 2));
       nextStage = finalizeStage(next, stageDraft);
       nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
       if (nextCrowd) resolveCrowdLayout(next, nextCrowd);
@@ -932,10 +1359,12 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
       setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
       return;
     }
-    if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft)) === false) return;
+    const activeModelDigests = new Set((nextStage?.layout?.models ?? []).map(m => m.assetSha256));
+    const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
+    if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
     onClose();
   };
-  const selectedKey = selected && (platform || truss || wall || hang || span || prop) ? `${PREFIX[selected.kind]}:${selected.id}` : '';
+  const selectedKey = selected && (platform || truss || wall || hang || span || prop || selectedModel) ? `${PREFIX[selected.kind]}:${selected.id}` : '';
   const toolHints: Partial<Record<Tool, string>> = {
     platform: 'Drag from one corner to the opposite corner.',
     path: 'Click to place points. Finish the path when it has two or more.',
@@ -960,7 +1389,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
     `${layoutProps.length} layout props`,
   ].join(' · ');
   const objectClass = (kind: Kind, active: boolean, extra = '') =>
-    `sd-object sd-${kind} ${active ? 'sd-selected' : ''} ${extra}`.trim();
+    `sd-object sd-${kind} ${active ? 'sd-selected' : ''} ${!matchesDesignerKind(selectionFilter, kind) ? 'sd-filtered-out' : ''} ${extra}`.trim();
   const stageInspector = (): ReactNode => {
     if (wall) {
       const f = wall.frame;
@@ -1027,6 +1456,20 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
           <button onClick={convertSpan} disabled={replaced} title={replaced ? 'Turn off “Replace rig layout” to add rig trusses' : undefined}>
             Convert to rig truss
           </button>
+          <FixtureAutoPlacePanel
+            rig={draft}
+            stage={stageDraft}
+            spanIndex={index}
+            replaced={replaced}
+            displayUnit={displayUnit}
+            onPreviewChange={setAutoPlacePreview}
+            onApply={(nextRig, nextStage, statusMsg, selectPodId) => {
+              if (!commitDraft({ ...history.now, rig: nextRig, stage: nextStage })) return;
+              if (selectPodId) setSelected({ kind: 'truss', id: selectPodId });
+              setMessage(statusMsg);
+            }}
+            onError={setMessage}
+          />
           <button className="sd-delete" onClick={remove}>Delete layout truss</button>
         </>
       );
@@ -1068,8 +1511,13 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
       onKeyDown={handleKey}
       onCancel={(e) => {
         e.preventDefault();
-        if (tool !== 'select' || drag) choose('select');
-        else onClose();
+        if (confirmDiscardOpen) {
+          setConfirmDiscardOpen(false);
+        } else if (tool !== 'select' || drag) {
+          choose('select');
+        } else {
+          requestClose();
+        }
       }}
     >
       <div className="sd-shell">
@@ -1105,7 +1553,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
               <Redo2 />
             </button>
           </div>
-          <button className="sd-close" title="Close designer" aria-label="Close designer" onClick={onClose}>
+          <button className="sd-close" title="Close designer" aria-label="Close designer" onClick={requestClose}>
             <X />
           </button>
         </header>
@@ -1163,13 +1611,52 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
           </label>
           <label className="sd-snap">
             Snap{' '}
-            <select aria-label="Grid snap" value={snap} onChange={(e) => setSnap(Number(e.target.value))}>
+            <select
+              aria-label="Grid snap"
+              value={snap}
+              onChange={(e) => {
+                setSnapCustomized(true);
+                setSnap(Number(e.target.value));
+              }}
+            >
               <option value="0">Off</option>
+              <option value="0.1">0.1 m</option>
               <option value="0.25">0.25 m</option>
               <option value="0.5">0.5 m</option>
               <option value="1">1 m</option>
             </select>
           </label>
+          <div className="sd-unit-toggle" role="group" aria-label="Display units">
+            <button
+              type="button"
+              aria-pressed={displayUnit === 'm'}
+              onClick={() => setDisplayUnit('m')}
+            >
+              m
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayUnit === 'ft'}
+              onClick={() => setDisplayUnit('ft')}
+            >
+              ft
+            </button>
+          </div>
+          <div className="sd-filter-pills" role="group" aria-label="Selection filter" data-testid="sd-selection-filter">
+            {SELECTION_FILTER_OPTIONS.map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={selectionFilter === opt.id}
+                onClick={() => {
+                  setSelectionFilter(opt.id);
+                  if (opt.id === 'fixtures' && !showFixtures) setShowFixtures(true);
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="sd-body">
           <section className="sd-plan" aria-label="Plan workspace">
@@ -1184,6 +1671,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
               onPointerMove={pointerMove}
               onPointerUp={pointerUp}
               onPointerCancel={() => setDrag(undefined)}
+              onLostPointerCapture={() => setDrag(undefined)}
               onPointerLeave={() => setHover(undefined)}
             >
               <defs>
@@ -1254,6 +1742,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                 <g
                   key={p.id}
                   data-item="platform"
+                  {...planVisibility('deck:' + p.id)}
                   data-id={p.id}
                   aria-label={p.name}
                   className={objectClass('platform', p.id === platform?.id, replaced ? 'sd-replaced' : '')}
@@ -1271,6 +1760,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                   <g
                     key={p.id}
                     data-item="truss"
+                    {...planVisibility('truss:' + p.id)}
                     data-id={p.id}
                     aria-label={p.name}
                     className={objectClass('truss', p.id === truss?.id, replaced ? 'sd-replaced' : '')}
@@ -1291,20 +1781,31 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
               })}
               {planFixtures.length > 0 && (
                 <g
-                  className="sf-fixture-symbols"
+                  className={`sf-fixture-symbols ${!matchesDesignerKind(selectionFilter, 'fixture') ? 'sd-filtered-out' : ''}`}
                   data-testid="plan-fixture-symbols"
-                  pointerEvents="none"
-                  aria-hidden="true"
+                  pointerEvents={tool === 'select' && matchesDesignerKind(selectionFilter, 'fixture') ? undefined : 'none'}
                 >
-                  {planFixtures.map((unit) => {
+                  {planFixtures.filter(unit => !access.hidden.has('fixture:' + unit.unitId)).map((unit) => {
                     const symbol = symbolForHardware(unit.group.type, unit.group.catalogId);
                     const deg = (-unit.yaw * 180) / Math.PI;
+                    const selKey = fixtureSelectionKey(unit);
+                    const active = selected?.kind === 'fixture' && selected.id === selKey;
+                    const locked = access.locked.has('fixture:' + unit.unitId);
+                    const label = unit.label ?? `${unit.group.modelName} #${unit.index + 1}`;
                     return (
                       <g
-                        key={unit.patch.unitId}
-                        className={`sf-plan-fixture sf-family-${symbol.family}`}
+                        key={selKey}
+                        data-item="fixture"
+                        data-id={selKey}
+                        data-unit-id={unit.unitId}
+                        data-local-lock={locked ? '' : undefined}
+                        aria-label={label}
+                        className={`sf-plan-fixture sf-family-${symbol.family} ${active ? 'sf-fixture-selected' : ''}`}
                         transform={`translate(${unit.position.x} ${unit.position.z}) rotate(${deg})`}
                       >
+                        <title>{label}</title>
+                        <circle className="sf-fixture-hit" r={Math.max(0.32, 9 * units)} />
+                        {active && <circle className="sf-fixture-ring" r={Math.max(0.38, 11 * units)} />}
                         {symbol.plan.map((spec, si) => (
                           <path
                             key={si}
@@ -1315,6 +1816,13 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                       </g>
                     );
                   })}
+                </g>
+              )}
+              {autoPlacePreview && autoPlacePreview.points.length > 0 && (
+                <g className="sd-auto-place-preview" data-testid="auto-place-preview" pointerEvents="none" aria-hidden="true">
+                  {autoPlacePreview.points.map((pt, i) => (
+                    <circle key={i} cx={pt.world.x} cy={pt.world.z} r={Math.max(0.18, 5.5 * units)} />
+                  ))}
                 </g>
               )}
               {planAudienceZone && (
@@ -1432,7 +1940,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                 </g>
               )}
               {spans.map((t, i) => (
-                <g key={'s' + i} data-item="span" data-id={i} aria-label={`Layout truss ${i + 1}`}
+                <g key={'s' + i} data-item="span" {...planVisibility('span:' + t.id)} data-id={i} aria-label={`Layout truss ${i + 1}`}
                   className={objectClass('span', selected?.kind === 'span' && index === i)}>
                   <line className="sd-hit" x1={t.x} y1={t.z} x2={t.endX} y2={t.endZ} />
                   <line x1={t.x} y1={t.z} x2={t.endX} y2={t.endZ} />
@@ -1444,7 +1952,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                 </g>
               ))}
               {layoutProps.map((p, i) => (
-                <g key={'o' + i} data-item="prop" data-id={i} aria-label={`${p.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`}
+                <g key={'o' + i} data-item="prop" {...planVisibility('prop:' + p.id)} data-id={i} aria-label={`${p.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`}
                   className={objectClass('prop', selected?.kind === 'prop' && index === i)}>
                   {p.type === 'inflatable'
                     ? <circle cx={p.x} cy={p.z} r={0.55} />
@@ -1454,6 +1962,24 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                   </text>
                 </g>
               ))}
+              {layoutModels.map((m) => {
+                const footprint = modelPlanFootprint(m);
+                return (
+                  <g
+                    key={m.id}
+                    data-item="model"
+                    {...planVisibility('model:' + m.id)}
+                    data-id={m.id}
+                    aria-label={`Custom 3D model ${m.name}`}
+                    className={objectClass('model', selected?.kind === 'model' && selected.id === m.id)}
+                  >
+                    <polygon points={pointString(footprint)} />
+                    <text x={m.x} y={m.z} fontSize={10 * units} textAnchor="middle" dominantBaseline="central">
+                      {m.name}
+                    </text>
+                  </g>
+                );
+              })}
               {walls.map(({ wall: w, frame: f, primary, stock }) => {
                 const axis = widthAxis(f.yaw), front = facing(f.yaw), depth = 0.16;
                 const outline = [-1, 1].flatMap((s) => [-1, 1].map((d) => ({
@@ -1464,7 +1990,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                 const reach = Math.max(0.9, f.width * 0.25);
                 const name = w.label ?? (primary ? 'Main LED wall' : w.id);
                 return (
-                  <g key={w.id} data-item="wall" data-id={w.id}
+                  <g key={w.id} data-item="wall" {...planVisibility('wall:' + w.id)} data-id={w.id}
                     aria-label={`${name} screen, facing ${Math.round(f.yaw)}°`}
                     className={objectClass('wall', wall?.wall.id === w.id, `${primary ? 'sd-main' : ''} ${stock ? 'sd-stock' : ''}`)}>
                     <polygon className="sd-hit" points={pointString(quad)} />
@@ -1484,7 +2010,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                   x: h.x + side.x * s + front.x * d, z: h.z + side.z * s + front.z * d,
                 }));
                 return (
-                  <g key={'h' + i} data-item="hang" data-id={i}
+                  <g key={'h' + i} data-item="hang" {...planVisibility('hang:' + h.id)} data-id={i}
                     aria-label={`Speaker hang ${i + 1}, ${h.count} boxes, aim ${Math.round(h.yaw)}°`}
                     className={objectClass('hang', selected?.kind === 'hang' && index === i, hangInfo.authored ? '' : 'sd-stock')}>
                     <path className="sd-coverage" d={coverage(h, 4)} />
@@ -1637,6 +2163,37 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
               </>
             ) : (
               <>
+                <StageLayers rig={draft} stage={stageDraft} view={layerView} onView={onLayerView}
+                  onCommit={(rig, stage) => commitDraft({ ...history.now, rig, stage })}
+                  legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} onError={setMessage} />
+                <FixtureUnitEditor
+                  rig={draft}
+                  units={draftFixtures.filter(unit => canEdit('fixture:' + unit.unitId))}
+                  onChange={commit}
+                  initialUnitId={initialLinkedTarget?.kind === 'fixture' ? initialLinkedTarget.id : undefined}
+                  selectedKey={selected?.kind === 'fixture' ? selected.id : ''}
+                  onSelectKey={(key) => {
+                    if (key) {
+                      setSelected({ kind: 'fixture', id: key });
+                      setTool('select');
+                    } else if (selected?.kind === 'fixture') {
+                      setSelected(undefined);
+                    }
+                  }}
+                  displayUnit={displayUnit}
+                  legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids}
+                />
+                {selected?.kind === 'fixture' && selectedFixture && (
+                  <label className="sd-check">
+                    <input
+                      type="checkbox"
+                      aria-label="Constrain fixture drag to truss"
+                      checked={constrainFixtureDrag}
+                      onChange={e => setConstrainFixtureDrag(e.target.checked)}
+                    />
+                    <span>Constrain drag to truss (Shift to free-drag)</span>
+                  </label>
+                )}
                 <label className="sd-field">
                   <span>Plan objects</span>
                   <select
@@ -1645,53 +2202,63 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                     onChange={(e) => {
                       const value = e.target.value;
                       const kind = KIND_BY_PREFIX[value.split(':')[0]];
-                      setSelected(value && kind ? { kind, id: value.slice(2) } : undefined);
+                      const next = value && kind ? { kind, id: value.slice(2) } : undefined;
+                      setSelected(next && canEdit(keyForSelection(next)) ? next : undefined);
                       setTool('select');
                     }}
                   >
                     <option value="">Select an object</option>
                     <optgroup label="Platforms">
                       {platforms.map((p) => (
-                        <option key={p.id} value={`p:${p.id}`}>
+                        <option key={p.id} value={`p:${p.id}`} disabled={!canEdit('deck:' + p.id)}>
                           {p.name}
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Trusses">
                       {draft.trussPods.map((p) => (
-                        <option key={p.id} value={`t:${p.id}`}>
+                        <option key={p.id} value={`t:${p.id}`} disabled={!canEdit('truss:' + p.id)}>
                           {p.name}
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Screens">
                       {walls.map(({ wall: w, primary }) => (
-                        <option key={w.id} value={`w:${w.id}`}>
+                        <option key={w.id} value={`w:${w.id}`} disabled={!canEdit('wall:' + w.id)}>
                           {w.label ?? (primary ? 'Main LED wall' : w.id)}
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Speaker hangs">
                       {hangInfo.hangs.map((h, i) => (
-                        <option key={i} value={`h:${i}`}>
+                        <option key={i} value={`h:${i}`} disabled={!canEdit('hang:' + h.id)}>
                           Array {i + 1} · {h.count} boxes
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Layout trusses">
                       {spans.map((t, i) => (
-                        <option key={i} value={`s:${i}`}>
+                        <option key={i} value={`s:${i}`} disabled={!canEdit('span:' + t.id)}>
                           Layout truss {i + 1} · {rounded(spanLength(t))} m
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Layout props">
                       {layoutProps.map((p, i) => (
-                        <option key={i} value={`o:${i}`}>
+                        <option key={i} value={`o:${i}`} disabled={!canEdit('prop:' + p.id)}>
                           {p.type === 'inflatable' ? 'Inflatable' : 'Scenery'} {i + 1}
                         </option>
                       ))}
                     </optgroup>
+                    {layoutModels.length > 0 && (
+                      <optgroup label="Custom 3D models">
+                        {layoutModels.map((m) => (
+                          <option key={m.id} value={`m:${m.id}`} disabled={!canEdit('model:' + m.id)}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </label>
                 {platform || truss ? (
@@ -1760,7 +2327,7 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                             />
                             {truss.shape === 'path' ? (
                               <p className="sd-length">
-                                Path length <strong>{rounded(pathLength(truss.path ?? []))} m</strong>
+                                Path length <strong>{formatMetresOrFeet(pathLength(truss.path ?? []), displayUnit)}</strong>
                               </p>
                             ) : (
                               <Field
@@ -1774,6 +2341,21 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                         )
                       )}
                     </div>
+                    {truss && (
+                      <FixtureAutoPlacePanel
+                        rig={draft}
+                        stage={stageDraft}
+                        pod={truss}
+                        replaced={replaced}
+                        displayUnit={displayUnit}
+                        onPreviewChange={setAutoPlacePreview}
+                        onApply={(nextRig, nextStage, statusMsg) => {
+                          if (!commitDraft({ ...history.now, rig: nextRig, stage: nextStage })) return;
+                          setMessage(statusMsg);
+                        }}
+                        onError={setMessage}
+                      />
+                    )}
                     <label className="sd-field">
                       <span>{platform ? 'Corner' : 'Vertex'}</span>
                       <select
@@ -1814,9 +2396,41 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                   </>
                 ) : wall || hang || span || prop ? (
                   stageInspector()
+                ) : selectedModel ? (
+                  <StageModelInspector
+                    models={layoutModels}
+                    selectedModel={selectedModel}
+                    availableDigests={allAvailableDigests}
+                    retainedBytes={totalRetainedAssetBytes}
+                    resolveAssetBytes={(digest) =>
+                      stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
+                    }
+                    displayUnit={displayUnit}
+                    draftGeneration={draftGeneration}
+                    onImportModel={handleImportModel}
+                    onUpdateModel={editModel}
+                    onDeleteModel={remove}
+                    onError={setMessage}
+                    onStatus={setMessage}
+                  />
                 ) : (
                   <>
                     <p>{counts}</p>
+                    <StageModelInspector
+                      models={layoutModels}
+                      availableDigests={allAvailableDigests}
+                      retainedBytes={totalRetainedAssetBytes}
+                      resolveAssetBytes={(digest) =>
+                        stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
+                      }
+                      displayUnit={displayUnit}
+                      draftGeneration={draftGeneration}
+                      onImportModel={handleImportModel}
+                      onUpdateModel={editModel}
+                      onDeleteModel={remove}
+                      onError={setMessage}
+                      onStatus={setMessage}
+                    />
                     <label className="sd-check">
                       <input
                         type="checkbox"
@@ -1843,34 +2457,41 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
                       />
                       <span>Authored crowd</span>
                     </label>
+                    {!crowdDraft?.settings && <button onClick={activateCrowdSettings}>Set crowd density and variety</button>}
                     {crowdDraft && (
                       <div data-testid="crowd-editor">
                         <Field label="Crowd generator seed" value={crowdDraft.seed} min={0} max={4294967295}
                           unit="" integer onChange={seed => commitCrowd({ ...crowdDraft, seed })} />
-                        <label className="sd-field">
-                          <span>Crowd model mix</span>
-                          <select
-                            aria-label="Crowd model mix"
-                            value={crowdModelMix(crowdDraft)}
-                            disabled={!crowdDraft.zones.length}
-                            onChange={(e) => {
-                              const mix = e.target.value as CrowdModelMix;
-                              if (Object.hasOwn(CROWD_MODEL_PRESETS, mix)) commitCrowd(withCrowdModelMix(crowdDraft, mix));
-                            }}
-                          >
-                            <option value="custom" disabled>Custom</option>
-                            {Object.entries(CROWD_MODEL_PRESETS).map(([id, preset]) => (
-                              <option key={id} value={id}>{preset.label}</option>
-                            ))}
-                          </select>
-                        </label>
-                        {crowdDraft.zones[0] && (
-                          <Field label="Crowd zone occupancy" unit="" exact min={0} max={1} value={crowdDraft.zones[0].occupancy}
-                            onChange={occupancy => commitCrowd({
-                              ...crowdDraft,
-                              zones: crowdDraft.zones.map((zone, index) => index === 0 ? { ...zone, occupancy } : zone),
-                            })} />
-                        )}
+                        {crowdDraft.settings ? (
+                          <SavedCrowdControls settings={crowdDraft.settings} venue={draft.venue}
+                            placed={crowdResult?.value?.placed ?? 0}
+                            onChange={settings => commitCrowd({ ...crowdDraft, settings })} />
+                        ) : <>
+                          <label className="sd-field">
+                            <span>Crowd model mix</span>
+                            <select
+                              aria-label="Crowd model mix"
+                              value={crowdModelMix(crowdDraft)}
+                              disabled={!crowdDraft.zones.length}
+                              onChange={(e) => {
+                                const mix = e.target.value as CrowdModelMix;
+                                if (Object.hasOwn(CROWD_MODEL_PRESETS, mix)) commitCrowd(withCrowdModelMix(crowdDraft, mix));
+                              }}
+                            >
+                              <option value="custom" disabled>Custom</option>
+                              {Object.entries(CROWD_MODEL_PRESETS).map(([id, preset]) => (
+                                <option key={id} value={id}>{preset.label}</option>
+                              ))}
+                            </select>
+                          </label>
+                          {crowdDraft.zones[0] && (
+                            <Field label="Crowd zone occupancy" unit="" exact min={0} max={1} value={crowdDraft.zones[0].occupancy}
+                              onChange={occupancy => commitCrowd({
+                                ...crowdDraft,
+                                zones: crowdDraft.zones.map((zone, index) => index === 0 ? { ...zone, occupancy } : zone),
+                              })} />
+                          )}
+                        </>}
                         <label className="sd-field">
                           <span>Crowd character</span>
                           <select aria-label="Crowd character" value={crowdCharacter}
@@ -1999,12 +2620,50 @@ export function StageDesigner({ rig, stage, crowd, laserState, ildaClip, onChang
         </div>
         <footer className="sd-footer">
           <p role="status">{message || context}</p>
-          <button onClick={onClose}>Cancel</button>
+          <button onClick={requestClose}>Cancel</button>
           <button className="sd-apply" disabled={!!drag || points.length > 0} onClick={apply}>
             <Check />
             Apply design
           </button>
         </footer>
+        {confirmDiscardOpen && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="sd-discard-title"
+            data-testid="stage-designer-discard-confirm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+          >
+            <div className="w-full max-w-sm rounded-xl border border-amber-400/45 bg-[#0e131e] p-4 shadow-2xl text-zinc-100">
+              <h3 id="sd-discard-title" className="text-sm font-semibold text-white mb-1.5">
+                Discard {unappliedChangeCount} unapplied stage {unappliedChangeCount === 1 ? 'change' : 'changes'}?
+              </h3>
+              <p className="text-xs text-zinc-300 mb-4">
+                Your edits in Stage Designer have not been applied to the live stage yet.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  ref={keepEditingRef}
+                  type="button"
+                  onClick={() => setConfirmDiscardOpen(false)}
+                  className="px-3 py-1.5 rounded-md bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/60 text-xs font-mono-tech text-cyan-100 cursor-pointer"
+                >
+                  Keep editing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDiscardOpen(false);
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-rose-600/80 hover:bg-rose-600 border border-rose-400/60 text-xs font-mono-tech text-white cursor-pointer"
+                >
+                  Discard
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </dialog>
   );

@@ -1,3 +1,5 @@
+import { exchangeOrganizationName, orderedOrganizationEntries, trussOrganizationKey } from '../../data/stageOrganization';
+import { fixtureInterchangeKey, fixtureScope } from '../../data/dmxPatch';
 import {
   normalizeInterchange,
   type MvrFixtureSpec,
@@ -7,9 +9,10 @@ import {
 } from '../../data/showFile';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../../types/show';
 import { getPlatforms, stageSurfaceHeight } from '../../data/stageDesign';
-import { resolveStudioGeometry } from '../../data/studioGeometry';
+import { modelScaledDimensions, modelWorldY } from '../../data/stageModels';
+import { layoutObjects, pruneNativeStage, resolveStudioGeometry } from '../../data/studioGeometry';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
-import { placeFixtures, type FixturePlacement } from '../../data/fixturePlacement';
+import { fixtureUnitOverrideLevel, placeFixtures, supportsFixtureFocus, type FixturePlacement } from '../../data/fixturePlacement';
 import { absoluteDmxAddress, hasExtendedDmx } from '../../data/dmxUniverses';
 import { focusMarks } from '../../engine/focusAim';
 import { isRootName, MAX_ARCHIVE_BYTES, MAX_ENTRIES, writeArchive, utf8, type ArchiveEntry } from './archive';
@@ -30,7 +33,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2;
+  version: 1 | 2 | 3 | 4 | 5 | 6;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -48,14 +51,14 @@ export const UUID_CANONICAL = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-
 export const stageforgeUuid = (name: string) => uuidV5(name).toUpperCase();
 
 /** Resolve an object's persisted MVR UUID from interchange metadata, falling back to deterministic v5. */
-export function resolveUuid(key: string, interchange?: ShowInterchange): string {
+export function resolveUuid(key: string, interchange?: ShowInterchange, seed = key): string {
   const stored = interchange?.mvr?.uuids?.[key];
-  return stored && UUID_CANONICAL.test(stored) ? stored : stageforgeUuid(key);
+  return stored && UUID_CANONICAL.test(stored) ? stored : stageforgeUuid(seed);
 }
 
 /** UUID key of a fixture unit; JSON keeps IDs containing ':' from colliding. */
 export const fixtureKey = (unit: Pick<FixturePlacement, 'podId' | 'group' | 'index'>) =>
-  'fixture:' + JSON.stringify(unit.podId !== undefined ? ['pod', unit.podId, unit.group.id, unit.index] : ['floor', unit.group.id, unit.index]);
+  fixtureInterchangeKey(fixtureScope(unit.podId), unit.group.id, unit.index);
 
 export interface ExportedFixtureNumbers {
   fixtureId: string;
@@ -64,13 +67,13 @@ export interface ExportedFixtureNumbers {
   customId: string;
 }
 
-/** Sequential console fixture numbering written by MVR export, shared with import preflight. */
+/** Console fixture numbering written by MVR export, shared with import preflight. */
 export function fixtureNumbers(rig: RigConfig): Map<string, ExportedFixtureNumbers> {
   const out = new Map<string, ExportedFixtureNumbers>();
   placeFixtures(rig).forEach((unit, n) => {
     const id = String(n + 1);
     out.set(fixtureKey(unit), {
-      fixtureId: id,
+      fixtureId: unit.fixtureId ?? id,
       fixtureIdNumeric: n + 1,
       unitNumber: unit.index + 1,
       customId: id,
@@ -188,6 +191,23 @@ function remapCollidingUuids(
   }
 }
 
+function collectForeignFocusIds(node: unknown, ids: Set<string>) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) collectForeignFocusIds(child, ids);
+    return;
+  }
+  for (const [tag, value] of Object.entries(node)) {
+    if (tag === 'FocusPoint') {
+      for (const focus of Array.isArray(value) ? value : [value]) {
+        const id = attr(focus as XmlNode, 'uuid')?.toUpperCase();
+        if (id && UUID_CANONICAL.test(id)) ids.add(id);
+      }
+    }
+    collectForeignFocusIds(value, ids);
+  }
+}
+
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.byteLength !== b.byteLength) return false;
   for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
@@ -260,7 +280,25 @@ export function exportMvrDocument(
   interchange?: ShowInterchange,
   resources?: ReadonlyMap<string, Uint8Array>,
 ): MvrExportResult {
-  const payloadVersion = hasExtendedDmx(sourceRig) ? 2 : 1;
+  const customModels = stage?.layout?.models ?? [];
+  const payloadStage = (() => {
+    if (!stage || !customModels.length) return stage;
+    const nextLayout = stage.layout ? { ...stage.layout } : undefined;
+    if (nextLayout) delete nextLayout.models;
+    const nextOrg = stage.organization ? {
+      ...stage.organization,
+      members: stage.organization.members.filter(m => !m.object.startsWith('model:')),
+    } : undefined;
+    return pruneNativeStage({
+      ...stage,
+      ...(nextLayout && Object.keys(nextLayout).length ? { layout: nextLayout } : { layout: undefined }),
+      ...(nextOrg ? { organization: nextOrg } : {}),
+    });
+  })();
+  const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
+  const layoutIds = new Set(layoutObjects(payloadStage?.layout).flatMap(item => item.id ? [item.id] : []));
+  const organization = payloadStage?.organization;
+  const payloadVersion = organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();
@@ -311,16 +349,37 @@ export function exportMvrDocument(
   const notes: string[] = [];
   const emittedUuids: Record<string, string> = {};
   const usedUuids = new Set<string>();
-  const claimUuid = (key: string): string => {
-    let candidate = resolveUuid(key, interchange);
-    if (usedUuids.has(candidate)) candidate = stageforgeUuid(key);
-    while (usedUuids.has(candidate)) candidate = stageforgeUuid(`${key}#${usedUuids.size}`);
+  const fixtures = placeFixtures(rig);
+  const reservedIds = new Set(fixtures.filter(unit => UUID_CANONICAL.test(unit.unitId)).map(unit => unit.unitId));
+  for (const id of layoutIds) reservedIds.add(id);
+  const foreignNodes = (interchange?.mvr?.passthrough?.sceneNodes ?? []).map(xml => ({ xml, parsed: parseSingleFragment(xml) }));
+  for (const { parsed } of foreignNodes) {
+    if (parsed) collectForeignFocusIds({ [parsed.tag]: parsed.value }, reservedIds);
+  }
+  const claimUuid = (key: string, id?: string, seed = key, remember = true): string => {
+    let candidate = id ?? resolveUuid(key, interchange, seed);
+    let suffix = 0;
+    while (usedUuids.has(candidate) || (!id && reservedIds.has(candidate))) {
+      candidate = stageforgeUuid(`${seed}#${++suffix}`);
+    }
     usedUuids.add(candidate);
-    emittedUuids[key] = candidate;
+    if (remember) emittedUuids[key] = candidate;
     return candidate;
   };
 
   const layerUuid = claimUuid('layer:stageforge');
+  const authoredLayers = orderedOrganizationEntries(organization?.layers ?? []);
+  const authoredClasses = orderedOrganizationEntries(organization?.classes ?? []);
+  const claimOrganizationUuid = (key: string) => claimUuid(key, undefined, key, false);
+  const authoredLayerIds = new Map(authoredLayers.map(layer => [layer.id, claimOrganizationUuid('layer:authored:' + layer.id)]));
+  const authoredClassIds = new Map(authoredClasses.map(entry => [entry.id, claimOrganizationUuid('class:authored:' + entry.id)]));
+  const objectMembership = new Map(organization?.members.map(member => [member.object, member]));
+  const membershipByUuid = new Map<string, NonNullable<NativeStage['organization']>['members'][number]>();
+  const organizedUuid = (object: string, uuid: string) => {
+    const membership = objectMembership.get(object);
+    if (membership) membershipByUuid.set(uuid, membership);
+    return uuid;
+  };
   const syntheticPods = new Set(interchange?.mvr?.synthetic ?? []);
   const keptSynthetic: string[] = [];
   const keptSpecs: Record<string, MvrFixtureSpec> = {};
@@ -331,9 +390,12 @@ export function exportMvrDocument(
     FocusPoint: [], SceneObject: [], Truss: [], VideoScreen: [], Fixture: [], Support: [], Projector: [], GroupObject: [],
   };
 
+  const focusUuids = new Map<string, string>();
   for (const mark of focusMarks(rig)) {
+    const uuid = claimUuid(`focus:${mark.id}`);
+    focusUuids.set(mark.id, uuid);
     children.FocusPoint.push({
-      '@_uuid': claimUuid(`focus:${mark.id}`), '@_name': mark.name,
+      '@_uuid': uuid, '@_name': mark.name,
       Matrix: matrixText(poseMatrix({ x: mark.x, y: mark.y, z: mark.z }, 0)),
       Classing: classUuid('Focus'),
       Geometries: '',
@@ -342,7 +404,7 @@ export function exportMvrDocument(
 
   for (const deck of getPlatforms(rig)) {
     const file = `deck-${mm(deck.width)}x${mm(deck.depth)}x${mm(deck.height)}.glb`;
-    children.SceneObject.push(placed(deck.name, claimUuid(`deck:${deck.id}`), poseMatrix({ x: deck.x, y: 0, z: deck.z }, 0), 'Staging',
+    children.SceneObject.push(placed(deck.name, organizedUuid(`deck:${deck.id}`, claimUuid(`deck:${deck.id}`)), poseMatrix({ x: deck.x, y: 0, z: deck.z }, 0), 'Staging',
       glb(file, () => boxGlb(deck.width, deck.height, deck.depth, { base: true, color: [0.17, 0.32, 0.3] }))));
   }
 
@@ -350,28 +412,50 @@ export function exportMvrDocument(
     const size = 1.5 * prop.scale, tall = 2.2 * prop.scale;
     const file = `scenery-${prop.kind}-${mm(size)}.glb`;
     const y = stageSurfaceHeight(rig, prop.x, prop.z);
-    children.SceneObject.push(placed(`Scenery ${prop.kind}`, claimUuid(`scenery:${prop.id}`), poseMatrix({ x: prop.x, y, z: prop.z }, prop.rotation), 'Scenery',
+    children.SceneObject.push(placed(`Scenery ${prop.kind}`, organizedUuid(`scenery:${prop.id}`, claimUuid(`scenery:${prop.id}`)), poseMatrix({ x: prop.x, y, z: prop.z }, prop.rotation), 'Scenery',
       glb(file, () => boxGlb(size, tall, size, { base: true, color: [0.6, 0.5, 0.75] }))));
   }
   layoutProps.forEach((prop, i) => {
     const file = `prop-${prop.type}-${mm(prop.height)}.glb`;
     const y = stageSurfaceHeight(rig, prop.x, prop.z);
-    children.SceneObject.push(placed(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`, claimUuid(`prop:${i}`),
+    children.SceneObject.push(placed(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`, organizedUuid(`prop:${prop.id}`, claimUuid(`prop:${prop.id ?? i}`, prop.id)),
       poseMatrix({ x: prop.x, y, z: prop.z }, 0), 'Scenery',
       glb(file, () => boxGlb(1, prop.height, 1, { base: true, color: [0.76, 0.6, 0.92] }))));
   });
+  for (const model of customModels) {
+    const dims = modelScaledDimensions(model);
+    const file = `model-box-${mm(dims.width)}x${mm(dims.depth)}x${mm(dims.height)}.glb`;
+    const y = modelWorldY(rig, model);
+    children.SceneObject.push(placed(
+      model.name,
+      stageforgeUuid(`model:${model.id}`),
+      poseMatrix({ x: model.x, y, z: model.z }, model.yaw),
+      'Scenery',
+      glb(file, () => boxGlb(dims.width, dims.height, dims.depth, { base: true, color: [0.52, 0.66, 0.78] })),
+    ));
+  }
+  if (customModels.length) {
+    notes.push(
+      `Exported ${customModels.length} custom 3D ${customModels.length === 1 ? 'model' : 'models'} as bounding-box SceneObjects; custom GLB meshes are not embedded in MVR payloads yet.`,
+    );
+  }
 
-  for (const [i, hang] of effectiveHangs(sourceRig, stage).hangs.entries()) {
+  const { hangs, authored: authoredHangs } = effectiveHangs(sourceRig, stage);
+  for (const [i, hang] of hangs.entries()) {
     const height = hang.count * 0.42;
     const file = `pa-hang-${hang.count}.glb`;
     // The array hangs from its pick point; tilt and splay travel in the StageForge payload.
-    children.SceneObject.push(placed(`PA hang ${i + 1} (${hang.count} boxes)`, claimUuid(`hang:${i}`),
+    const key = `hang:${hang.id ?? i}`;
+    // Stock arrays share legacy lookup keys but must never regenerate an authored ordinal UUID.
+    const uuid = organizedUuid(key, claimUuid(key, hang.id, authoredHangs ? key : `hang:rig:${i}`));
+    children.SceneObject.push(placed(`PA hang ${i + 1} (${hang.count} boxes)`, uuid,
       poseMatrix({ x: hang.x, y: hang.y - height / 2, z: hang.z }, hang.yaw), 'Audio',
       glb(file, () => boxGlb(1.34, height, 0.7, { color: [0.12, 0.12, 0.13] }))));
   }
 
   for (const pod of rig.trussPods) {
-    if (syntheticPods.has(pod.id)) {
+    const authored = !sourceRig.trussPods.includes(pod);
+    if (syntheticPods.has(pod.id) && !authored && !objectMembership.has(`truss:${pod.id}`)) {
       keptSynthetic.push(pod.id);
       continue;
     }
@@ -383,13 +467,15 @@ export function exportMvrDocument(
       if (!filesLower.has(file.toLowerCase())) addFile(file, boxGlb(length, 0.3, 0.3, { color: [0.75, 0.77, 0.8] }));
       return { '@_fileName': filesLower.get(file.toLowerCase())!, Matrix: matrixText(local) };
     });
-    children.Truss.push(placed(pod.name, claimUuid(`truss:${pod.id}`), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
+    const layoutId = pod.id.startsWith('layout-truss-') ? pod.id.slice('layout-truss-'.length, 'layout-truss-'.length + 36) : '';
+    const authoredId = authored && layoutIds.has(layoutId) ? layoutId : undefined;
+    children.Truss.push(placed(pod.name, organizedUuid(trussOrganizationKey(pod.id, stage?.layout, sourceRig), claimUuid(`truss:${pod.id}`, authoredId)), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
       'Rigging', { Geometry3D: pieces }));
   }
 
   for (const { wall, frame, primary } of planWalls(rig, stage)) {
     const file = `screen-${mm(frame.width)}x${mm(frame.height)}.glb`;
-    children.VideoScreen.push(placed(wall.label ?? (primary ? 'Main LED wall' : wall.id), claimUuid(`wall:${wall.id}`),
+    children.VideoScreen.push(placed(wall.label ?? (primary ? 'Main LED wall' : wall.id), organizedUuid(`wall:${wall.id}`, claimUuid(`wall:${wall.id}`)),
       poseMatrix({ x: frame.x, y: frame.y, z: frame.z }, frame.yaw), 'Video',
       glb(file, () => boxGlb(frame.width, frame.height, 0.12, { color: [0.05, 0.08, 0.12] }))));
   }
@@ -424,9 +510,10 @@ export function exportMvrDocument(
   let missingResourceCount = 0;
 
   const exportedNumbers = fixtureNumbers(rig);
-  placeFixtures(rig).forEach((unit, n) => {
+  fixtures.forEach((unit, n) => {
     const key = fixtureKey(unit);
-    const fixtureUuid = claimUuid(key);
+    const fixtureUuid = organizedUuid(`fixture:${unit.unitId}`, claimUuid(key, UUID_CANONICAL.test(unit.unitId) ? unit.unitId : undefined));
+    const focusUuid = unit.focusMarkId && supportsFixtureFocus(unit.group.type) ? focusUuids.get(unit.focusMarkId) : undefined;
     const numbers = exportedNumbers.get(key) ?? {
       fixtureId: String(n + 1),
       fixtureIdNumeric: n + 1,
@@ -459,6 +546,7 @@ export function exportMvrDocument(
       FixtureID: numbers.fixtureId,
       FixtureIDNumeric: String(numbers.fixtureIdNumeric),
       UnitNumber: String(numbers.unitNumber),
+      ...(focusUuid ? { Focus: focusUuid } : {}),
       ...(unit.patched ? { Addresses: { Address: [{ '@_break': '0', '#text': String(absoluteDmxAddress(unit.universe, unit.address)) }] } } : {}),
       CustomIdType: '1',
       CustomId: numbers.customId,
@@ -474,6 +562,7 @@ export function exportMvrDocument(
           droppedFragments++;
           continue;
         }
+        if (parsed.tag === 'Focus' && unit.focusMarkId !== undefined) continue;
         extraFields[parsed.tag] = parsed.value;
         validExtras.push(fragment);
       }
@@ -483,7 +572,7 @@ export function exportMvrDocument(
     // Emit fixture children in strict MVR 1.6 XSD sequence order.
     const fixtureNode: XmlNode = {
       '@_uuid': fixtureUuid,
-      '@_name': `${unit.group.modelName} ${unit.index + 1}`,
+      '@_name': unit.label ?? `${unit.group.modelName} ${unit.index + 1}`,
     };
     for (const tag of FIXTURE_XSD_ORDER) {
       if (Object.hasOwn(baseFields, tag)) fixtureNode[tag] = baseFields[tag];
@@ -514,9 +603,12 @@ export function exportMvrDocument(
     keptUserData.push(fragment);
   }
 
-  const usedClassUuids = new Set<string>(CLASSES.map(classUuid));
+  const usedClassUuids = new Set<string>([...CLASSES.map(classUuid), ...authoredClassIds.values()]);
   const auxData: Record<string, XmlNode[]> = {
-    Class: CLASSES.map((name) => ({ '@_uuid': classUuid(name), '@_name': name })),
+    Class: [
+      ...CLASSES.map(name => ({ '@_uuid': classUuid(name), '@_name': name })),
+      ...authoredClasses.map(entry => ({ '@_uuid': authoredClassIds.get(entry.id)!, '@_name': exchangeOrganizationName('SF_CLASS', entry) })),
+    ],
   };
   const keptAuxData: string[] = [];
   for (const fragment of interchange?.mvr?.passthrough?.auxData ?? []) {
@@ -539,8 +631,7 @@ export function exportMvrDocument(
 
   const keptSceneNodes: string[] = [];
   let remappedUuids = 0;
-  for (const fragment of interchange?.mvr?.passthrough?.sceneNodes ?? []) {
-    const parsed = parseSingleFragment(fragment);
+  for (const { xml, parsed } of foreignNodes) {
     if (!parsed || !SCENE_NODE_ALLOWED_TAGS.has(parsed.tag) || !parsed.value || typeof parsed.value !== 'object') {
       droppedFragments++;
       continue;
@@ -549,7 +640,7 @@ export function exportMvrDocument(
     remapCollidingUuids(node, usedUuids, () => { remappedUuids++; });
     reconcilePassthroughResources(node, bundleResource, ensureGenericFallback, () => { missingResourceCount++; });
     children[parsed.tag as SceneBucket].push(node);
-    keptSceneNodes.push(fragment);
+    keptSceneNodes.push(xml);
   }
 
   for (const profile of usedGeneric.values()) {
@@ -589,9 +680,28 @@ export function exportMvrDocument(
     format: 'stageforge-mvr',
     version: payloadVersion,
     rig: sourceRig,
-    ...(stage ? { stage } : {}),
+    ...(payloadStage ? { stage: payloadStage } : {}),
     interchange: nextInterchange,
   };
+  const layerChildren = new Map(authoredLayers.map(layer => [layer.id, {} as Partial<typeof children>]));
+  for (const bucket of Object.keys(children) as SceneBucket[]) {
+    children[bucket] = children[bucket].filter(node => {
+      const member = membershipByUuid.get(String(node['@_uuid']));
+      if (!member) return true;
+      const classId = member.classIds?.[0];
+      if (classId) node.Classing = authoredClassIds.get(classId)!;
+      const target = member.layerId && layerChildren.get(member.layerId);
+      if (!target) return true;
+      (target[bucket] ??= []).push(node);
+      return false;
+    });
+  }
+  if (authoredLayers.some(layer => layer.parentId)) {
+    notes.push('MVR layers are flat. The StageForge payload retains layer parents and world positions are preserved.');
+  }
+  if (organization?.members.some(member => (member.classIds?.length ?? 0) > 1)) {
+    notes.push('MVR scene objects store the first class. The StageForge payload retains additional classes.');
+  }
   const xml = buildXml({
     GeneralSceneDescription: {
       '@_verMajor': '1', '@_verMinor': '6', '@_provider': 'StageForge', '@_providerVersion': providerVersion,
@@ -599,7 +709,10 @@ export function exportMvrDocument(
       Scene: {
         AUXData: auxData,
         Layers: { Layer: [{ '@_uuid': layerUuid, '@_name': sourceRig.name || 'StageForge',
-          Matrix: matrixText(IDENTITY), ChildList: children }] },
+          Matrix: matrixText(IDENTITY), ChildList: children },
+          ...authoredLayers.map(layer => ({ '@_uuid': authoredLayerIds.get(layer.id)!, '@_name': exchangeOrganizationName('SF_LAYER', layer),
+            Matrix: matrixText(IDENTITY), ChildList: layerChildren.get(layer.id)! })),
+        ] },
       },
     },
   });

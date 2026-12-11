@@ -2,14 +2,16 @@ import { normalizeDesign } from '../data/stageDesign';
 import { parseRigJson } from '../data/rigImport';
 import { MAX_SHOW_JSON_BYTES, parseShowFile } from '../data/showFile';
 import type { BundleAsset } from '../data/showBundle';
+import type { BundleAssetBudgetOptions, BundleAssetInput } from '../data/bundleAssets';
 import type { RigConfig } from '../types/show';
 
 export type ParsedViewerDocument =
-  | { kind: 'show'; file: ReturnType<typeof parseShowFile>; nextRig: RigConfig; bundledMedia: BundleAsset[] }
+  | { kind: 'show'; file: ReturnType<typeof parseShowFile>; nextRig: RigConfig; bundledMedia: BundleAsset[];
+    bundledAssets?: readonly BundleAssetInput[]; warnings?: string[] }
   | { kind: 'rig'; rig: RigConfig };
 
 /**
- * Pure parser for StageForge show JSON (v1–v7) or rig-only JSON opened in pitch viewer mode.
+ * Pure parser for versioned StageForge show JSON or rig-only JSON opened in pitch viewer mode.
  * Never mutates desk state or localStorage.
  */
 export function parseViewerJson(rawJson: string, bundledMedia: BundleAsset[] = []): ParsedViewerDocument {
@@ -34,31 +36,35 @@ export function parseViewerJson(rawJson: string, bundledMedia: BundleAsset[] = [
  * Pure async verifier & parser for any viewer input (File, JSON string, or bundle Uint8Array).
  * Bundles run full manifest + SHA-256 verification before returning.
  */
-export async function parseViewerSource(source: File | string | Uint8Array): Promise<ParsedViewerDocument> {
-  if (typeof source === 'string') {
-    return parseViewerJson(source);
-  }
-  if (source instanceof Uint8Array) {
+export async function parseViewerSource(source: File | string | Uint8Array, options?: BundleAssetBudgetOptions): Promise<ParsedViewerDocument> {
+  const isZipBundleFile = typeof source !== 'string' && !(source instanceof Uint8Array)
+    && (source.name.toLowerCase().endsWith('.zip') || source.name.toLowerCase().endsWith('.sfshow'));
+  if (source instanceof Uint8Array || isZipBundleFile) {
     const { MAX_BUNDLE_BYTES, openShowBundle } = await import('../data/showBundle');
-    if (source.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
-    const bundle = await openShowBundle(source);
-    return parseViewerJson(JSON.stringify(bundle.show), bundle.files);
+    if ((source instanceof Uint8Array ? source.byteLength : source.size) > MAX_BUNDLE_BYTES) {
+      throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
+    }
+    const bytes = source instanceof Uint8Array ? source : new Uint8Array(await source.arrayBuffer());
+    const bundle = await openShowBundle(bytes, options);
+    return { kind: 'show', file: bundle.show, nextRig: normalizeDesign(bundle.show.rig), bundledMedia: bundle.files,
+      bundledAssets: bundle.assets, warnings: bundle.warnings };
   }
-  const lower = source.name.toLowerCase();
-  if (lower.endsWith('.mvr')) {
-    throw new Error('Pitch viewer opens StageForge shows (.stageforge.show.json) and bundles (.stageforge.zip). Exit viewer to import MVR files.');
+  if (typeof source !== 'string') {
+    const lower = source.name.toLowerCase();
+    if (!lower.endsWith('.json')) {
+      const mvr = lower.endsWith('.mvr') ? ' Exit viewer to import MVR files.' : '';
+      throw new Error('Pitch viewer opens StageForge shows (.sfshow, .stageforge.show.json) and bundles (.stageforge.zip).' + mvr);
+    }
+    if (source.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
   }
-  if (lower.endsWith('.zip')) {
-    const { MAX_BUNDLE_BYTES, openShowBundle } = await import('../data/showBundle');
-    if (source.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
-    const bytes = new Uint8Array(await source.arrayBuffer());
-    const bundle = await openShowBundle(bytes);
-    return parseViewerJson(JSON.stringify(bundle.show), bundle.files);
+  const text = typeof source === 'string' ? source : await source.text();
+  const { parseLooseShow, relinkBundleAssets } = await import('../data/showBundle');
+  const loose = parseLooseShow(text);
+  if (!loose) return parseViewerJson(text);
+  if (loose.entries.some(entry => entry.required)) {
+    throw new Error('Open this show on the desk to relink required assets, then save a show bundle for Pitch Viewer.');
   }
-  if (!lower.endsWith('.json')) {
-    throw new Error('Pitch viewer opens StageForge shows (.stageforge.show.json) and bundles (.stageforge.zip).');
-  }
-  if (source.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
-  const text = await source.text();
-  return parseViewerJson(text);
+  const linked = await relinkBundleAssets(loose.entries, [], options);
+  return { kind: 'show', file: loose.show, nextRig: normalizeDesign(loose.show.rig), bundledMedia: [],
+    bundledAssets: linked.assets, warnings: linked.warnings };
 }

@@ -2,6 +2,7 @@ import { isSteamboatModelId, STEAMBOAT_APPEARANCES, STEAMBOAT_FILM, STEAMBOAT_MO
 
 export type CrowdPose = 'standing' | 'seated';
 export type CrowdRenderTier = 'high' | 'low' | 'xr';
+export type CrowdPresentation = 'library' | 'concert';
 export type CrowdModelFamily = 'human' | 'robot' | 'alien' | 'animal' | 'cartoon';
 export type CrowdGeometryKey = 'legacy-human-v1' | 'original-robot-v1' | 'original-alien-v1' | 'original-human-v2' | 'original-fox-v1' | 'original-moth-v1' | 'original-ticket-taker-v1' | SteamboatModelId;
 
@@ -85,6 +86,8 @@ export const CROWD_XR_EYE_VIEWS = 2;
 /** Exact shared accessory geometry contributions measured in geometryBuilders.ts. */
 export const CROWD_FOOTPRINT_TRIANGLES = 10;
 export const CROWD_HANDSET_TRIANGLES = 2;
+/** Locked single-batch concert crowd template: 140 body + 48 arms + 24 hood + 12 phone. */
+export const CONCERT_CROWD_TEMPLATE_TRIANGLES = 224;
 export const CROWD_XR_AGGREGATE_BUDGET = Object.freeze({
   ceiling: { draws: 270, triangles: 760_000, textures: 26 },
   measuredArena: { draws: 262, triangles: 745_712, textures: 25 },
@@ -491,10 +494,13 @@ export function crowdMotionScaleXZ(
 export interface CrowdResourcePlacement {
   modelId: CrowdModelId;
   phone: boolean;
+  pose?: CrowdPose;
+  detailedVariant?: string;
 }
 
 export interface CrowdFigureBatchPlan<T extends CrowdResourcePlacement> {
   packed: boolean;
+  concertTemplate?: boolean;
   modelIds: CrowdModelId[];
   placements: T[];
   trianglesPerInstance: number;
@@ -502,16 +508,39 @@ export interface CrowdFigureBatchPlan<T extends CrowdResourcePlacement> {
   morphTextures: number;
 }
 
+/**
+ * Standing `stageforge-human-v1` and `stageforge-human-v2` placements without an explicit
+ * authored `detailedVariant` are eligible for the single-batch 224-triangle concert template.
+ * Authored nonhuman originals, Steamboat models, seated sources, supported chair geometry,
+ * and explicit detailed variants always retain their existing library paths.
+ */
+export function isConcertTemplateEligible(
+  placement: Pick<CrowdResourcePlacement, 'modelId' | 'pose' | 'detailedVariant'>,
+): boolean {
+  if (placement.modelId !== 'stageforge-human-v1' && placement.modelId !== 'stageforge-human-v2') {
+    return false;
+  }
+  if ((placement.pose ?? 'standing') !== 'standing') return false;
+  if (placement.detailedVariant) return false;
+  return true;
+}
+
 /** Renderer and admission share the same sorted batches and padded draw size. */
 export function planCrowdFigureBatches<T extends CrowdResourcePlacement>(
   placements: readonly T[],
   tier: CrowdRenderTier,
+  presentation: CrowdPresentation = 'library',
 ): CrowdFigureBatchPlan<T>[] {
   const byModel = new Map<CrowdModelId, T[]>();
+  const concertEligible: T[] = [];
   for (const placement of placements) {
     const model = crowdModel(placement.modelId);
     if (placement.phone && !model.poses.standing.handset) {
       throw new Error(`crowd model ${model.id} cannot own a handset.`);
+    }
+    if (presentation === 'concert' && isConcertTemplateEligible(placement)) {
+      concertEligible.push(placement);
+      continue;
     }
     const group = byModel.get(model.id);
     if (group) group.push(placement);
@@ -521,6 +550,18 @@ export function planCrowdFigureBatches<T extends CrowdResourcePlacement>(
   const modelIds = [...byModel.keys()].sort();
   const needsPacked = modelIds.some(id => crowdModel(id).packing === 'required');
   const batches: CrowdFigureBatchPlan<T>[] = [];
+  if (concertEligible.length > 0) {
+    const concertModels = [...new Set(concertEligible.map(p => p.modelId))].sort() as CrowdModelId[];
+    batches.push({
+      packed: false,
+      concertTemplate: true,
+      modelIds: concertModels,
+      placements: concertEligible,
+      trianglesPerInstance: CONCERT_CROWD_TEMPLATE_TRIANGLES,
+      materialTextures: 0,
+      morphTextures: 0,
+    });
+  }
   let packed: CrowdFigureBatchPlan<T> | undefined;
   for (const modelId of modelIds) {
     const model = crowdModel(modelId);
@@ -573,19 +614,24 @@ export function crowdResourceAdmission(
   placements: readonly CrowdResourcePlacement[],
   tier: CrowdRenderTier,
   eyeViews = CROWD_XR_EYE_VIEWS,
+  presentation: CrowdPresentation = 'library',
 ): CrowdResourceAdmission {
   if (!Number.isSafeInteger(eyeViews) || eyeViews < 1 || eyeViews > CROWD_XR_EYE_VIEWS) {
     throw new Error(`crowd eyeViews must be an integer from 1 to ${CROWD_XR_EYE_VIEWS}.`);
   }
-  const batches = planCrowdFigureBatches(placements, tier);
+  const batches = planCrowdFigureBatches(placements, tier, presentation);
   const figureBatches = batches.length;
-  const phoneBatches = batches.filter(batch => batch.placements.some(placement => placement.phone)).length;
+  // Concert template embeds phone screens in its 224-tri batch with zero separate handset draw.
+  const phoneBatches = batches.filter(batch => !batch.concertTemplate && batch.placements.some(placement => placement.phone)).length;
   const instanceTriangles = batches.reduce((total, batch) => total + batch.trianglesPerInstance * batch.placements.length, 0);
   const materialTextures = batches.reduce((total, batch) => total + batch.materialTextures, 0);
   const morphTextures = batches.reduce((total, batch) => total + batch.morphTextures, 0);
   const packedVertexTextures = batches.filter(batch => batch.packed).length;
   const rendererTextures = materialTextures + morphTextures + packedVertexTextures;
-  const phoneInstances = placements.reduce((total, placement) => total + Number(placement.phone), 0);
+  const phoneInstances = batches.reduce(
+    (total, batch) => total + (batch.concertTemplate ? 0 : batch.placements.reduce((s, p) => s + Number(p.phone), 0)),
+    0,
+  );
   const footprintBatches = placements.length ? 1 : 0;
   const sceneDraws = figureBatches + phoneBatches + footprintBatches;
   const submittedDraws = sceneDraws * eyeViews;

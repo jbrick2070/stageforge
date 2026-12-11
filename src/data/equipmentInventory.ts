@@ -9,7 +9,7 @@ import {
   type HardwareType,
 } from './equipmentCatalog';
 import { bodyFamilyFor } from './equipmentSymbols';
-import { buildDmxPatch } from './dmxPatch';
+import { buildDmxPatch, unitPatchRanges } from './dmxPatch';
 import { formatCsv, type CsvValue } from './csv';
 import {
   calculateProductionEstimate,
@@ -267,16 +267,14 @@ export function computeInventory(
       ? `generic:${group.type}::${row.width}`
       : `${group.catalogId}::${modeKey}::${row.width}::${hasVerifiedWeight ? 'w' : allowance.weightLbs}::${hasVerifiedPower ? 'p' : allowance.watts}`;
 
-    let unpatched = 0;
-    for (let u = 0; u < group.count; u++) {
-      if (patch.unitStart(group, u) === 0) unpatched++;
-    }
+    const unpatched = row.units.filter(unit => !unit.effectiveStart).length;
+    const ranges = unitPatchRanges(row.units);
 
     const existing = buckets.get(bucketKey);
     if (existing) {
       existing.qty += group.count;
-      existing.universes.add(group.dmxUniverse);
-      existing.addressRanges.push({ universe: group.dmxUniverse, start: row.start, end: row.end });
+      for (const range of ranges) existing.universes.add(range.universe);
+      existing.addressRanges.push(...ranges);
       existing.unpatchedUnits += unpatched;
     } else {
       const defaultEntry = getCatalogEntry(LEGACY_DEFAULTS[group.type as HardwareType]);
@@ -308,8 +306,8 @@ export function computeInventory(
         unitPowerW,
         weightSource,
         powerSource,
-        universes: new Set([group.dmxUniverse]),
-        addressRanges: [{ universe: group.dmxUniverse, start: row.start, end: row.end }],
+        universes: new Set(ranges.map(range => range.universe)),
+        addressRanges: ranges,
         unpatchedUnits: unpatched,
       });
     }
@@ -397,9 +395,9 @@ export function computeInventory(
       if ((slots?.[ch] ?? 0) > 1) conflictSlots++;
     }
     let overflowChannels = 0;
-    for (const row of patch.rows) {
-      if (row.group.dmxUniverse === u && row.end > 512) {
-        overflowChannels += row.end - Math.max(512, row.start - 1);
+    for (const unit of patch.units) {
+      if (unit.universe === u && unit.end > 512) {
+        overflowChannels += unit.end - Math.max(512, unit.start - 1);
       }
     }
     return {

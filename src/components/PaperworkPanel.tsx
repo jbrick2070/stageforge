@@ -30,6 +30,7 @@ import {
 } from '../data/preflight';
 import type { PaperworkPrintMode, PaperworkViewId } from './PaperworkPrintSheet';
 import { PlotPlanPage } from './PlotPlanPage';
+import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 
 interface PaperworkPanelProps {
   rig: RigConfig;
@@ -44,6 +45,7 @@ interface PaperworkPanelProps {
   titleBlock: PlotTitleBlockState;
   onChangeTitleBlock: (next: PlotTitleBlockState) => void;
   onPrint: (mode: PaperworkPrintMode) => void;
+  onExportPointLoads: () => void;
   onJumpToRigging?: () => void;
   onNotify?: (message: string) => void;
 }
@@ -136,6 +138,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
   titleBlock,
   onChangeTitleBlock,
   onPrint,
+  onExportPointLoads,
   onJumpToRigging,
   onNotify,
 }) => {
@@ -478,7 +481,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                         <td data-label="Model" className="py-2 pr-3 text-white">
                           <span>
                             {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                            {u.modelName}
+                            {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                           </span>
                         </td>
                         <td data-label="DMX Mode" className="py-2 pr-3 text-zinc-300">
@@ -555,7 +558,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                         <td data-label="Model" className="py-2 pr-3 text-zinc-100">
                           <span>
                             {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                            {u.modelName}
+                            {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                           </span>
                         </td>
                         <td data-label="DMX" className="py-2 pr-3 font-mono-tech text-cyan-200 whitespace-nowrap">
@@ -637,7 +640,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                         <td data-label="Model" className="py-2 pr-3 text-zinc-100">
                           <span>
                             {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                            {u.modelName}
+                            {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                           </span>
                         </td>
                         <td data-label="DMX Range" className="py-2 pr-3 font-mono-tech text-cyan-200 whitespace-nowrap">
@@ -681,6 +684,8 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                 </button>
               )}
             </div>
+
+            <RigCenterOfGravitySummary loads={paperwork.loads} onExport={onExportPointLoads} />
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-xl bg-white/5 border border-white/10 p-2.5">

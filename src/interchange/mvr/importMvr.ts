@@ -2,20 +2,21 @@ import {
   MAX_PASSTHROUGH_BYTES,
   normalizeInterchange,
   parseInterchange,
+  parseDesignContent,
   type MvrFixtureSpec,
   type MvrPassthrough,
   type NativeStage,
   type ShowInterchange,
 } from '../../data/showFile';
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig, TrussPodConfig } from '../../types/show';
-import { createBlankDesign, normalizeDesign } from '../../data/stageDesign';
+import { createBlankDesign, normalizeDesign, podLocalPoint } from '../../data/stageDesign';
 import { parseRigJson } from '../../data/rigImport';
 import { isLogicalDmxUniverse, MAX_LOGICAL_DMX_UNIVERSE, type LogicalDmxUniverse } from '../../data/dmxUniverses';
 import { allocateDmx, groupFootprint } from '../../data/dmxPatch';
 import { finalizeStage, MAX_LAYOUT_ITEMS, setLayoutProps } from '../../data/stagePlan';
 import { MAX_STAGE_WALLS, resolveStudioGeometry, upsertStageWall, type LayoutProp } from '../../data/studioGeometry';
 import { placeFixtures } from '../../data/fixturePlacement';
-import { readArchive, utf8, type ArchiveEntry } from './archive';
+import { readArchive, readMvrXchangeArchive, utf8, type ArchiveEntry } from './archive';
 import {
   compose,
   fromMvrPoint,
@@ -28,7 +29,8 @@ import {
   readPose,
   type MvrMatrix,
 } from './coords';
-import { classifyGdtf, readGdtf, singleBreakGdtfMode, type GdtfSummary, type Hardware } from './gdtf';
+import { classifyGdtf, readGdtf, readGdtfPlayback, singleBreakGdtfMode, type GdtfSummary, type Hardware } from './gdtf';
+import type { GdtfProfileRead } from '../../dmx/gdtfPlayback';
 import { glbBounds } from './glb';
 import { attr, buildXmlFragment, child, list, parseXml, text, type XmlNode } from './xml';
 import {
@@ -39,6 +41,7 @@ import {
   PAYLOAD_FILE,
   PAYLOAD_PROVIDER,
   resolveUuid,
+  stageforgeUuid,
   UUID_CANONICAL,
   type ExportedFixtureNumbers,
   type MvrPayload,
@@ -68,6 +71,7 @@ export type MvrFindingCode =
   | 'fixture-dropped'
   | 'object-dropped'
   | 'object-skipped'
+  | 'organization-change'
   | 'resource-dropped'
   | 'passthrough-truncated'
   | 'payload-damaged';
@@ -105,8 +109,12 @@ export interface MvrImport {
 }
 
 export interface ImportMvrOptions {
+  /** Apply the stricter receive-session archive and scene identity rules. */
+  strictRemote?: boolean;
   /** Optional lower cap on in-session binary resource retention (clamped to <= 128 MiB). */
   maxKeptResourceBytes?: number;
+  /** Share the import-discovered metadata and remaining budget with playback after assets are verified. */
+  onGdtfProfiles?: (reads: ReadonlyMap<string, GdtfProfileRead>, budget: { remaining: number; opsRemaining: number }, parseCount: number) => void;
 }
 
 export interface MvrAddress {
@@ -125,7 +133,7 @@ interface Item {
   kind: Kind; node: XmlNode; uuid: string; name: string; matrix: MvrMatrix; parentTruss?: number; index: number;
   /** Its own matrix, or one it is nested in, is malformed or absurd, so its placement is unknown. */
   invalid: boolean;
-  /** Whether an ancestor was already captured intact for passthrough (prevents duplicate passthrough). */
+  /** Whether this node is already retained in a passthrough fragment. */
   capturedByAncestor: boolean;
 }
 
@@ -235,6 +243,15 @@ function sourceNumberDiffers(node: XmlNode, expected: ExportedFixtureNumbers): s
   return undefined;
 }
 
+function supportedFixtureBasis(matrix: MvrMatrix, pose: ReturnType<typeof readPose>, floor: boolean): boolean {
+  const target = poseMatrix(pose.position, pose.yawDeg, floor);
+  // Allow MVR decimal rounding while detecting non-unit axes as well as tilt, shear and mirroring.
+  return (['u', 'v', 'w'] as const).every(axis => {
+    const a = matrix[axis], b = target[axis];
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= 0.0005;
+  });
+}
+
 /** Real scenes nest a few levels; deeper nesting is a malformed or hostile file. */
 const MAX_DEPTH = 32;
 
@@ -327,8 +344,8 @@ function collect(
     if (recorder && !capturedByAncestor && !hasImportedKind(groupChildren)) {
       // Preserve an entire GroupObject subtree that contains no StageForge-imported objects.
       const nodeToSave = groupInvalid ? group : withBakedMatrix(group, matrix, false);
-      recorder.push(recorder.sceneNodes, 'GroupObject', nodeToSave);
-      collect(groupChildren, matrix, out, parentTruss, depth + 1, groupInvalid, recorder, true);
+      const saved = recorder.push(recorder.sceneNodes, 'GroupObject', nodeToSave);
+      collect(groupChildren, matrix, out, parentTruss, depth + 1, groupInvalid, recorder, saved);
     } else {
       if (recorder && !capturedByAncestor) recorder.flattenedGroups++;
       collect(groupChildren, matrix, out, parentTruss, depth + 1, groupInvalid, recorder, capturedByAncestor);
@@ -344,8 +361,7 @@ function collect(
       let capturedHere = capturedByAncestor;
       if (recorder && !capturedByAncestor && itemInvalid) {
         // Invalid-matrix subtrees cannot be placed in StageForge, so capture them intact.
-        recorder.push(recorder.sceneNodes, kind, node);
-        capturedHere = true;
+        capturedHere = recorder.push(recorder.sceneNodes, kind, node);
       }
       out.push({ kind, node, uuid: normUuid(attr(node, 'uuid')), name: attr(node, 'name') ?? '', matrix, parentTruss, index, invalid: itemInvalid, capturedByAncestor: capturedHere });
       collect(itemChildList, matrix, out, kind === 'Truss' ? index : parentTruss, depth + 1, itemInvalid, recorder, capturedHere);
@@ -604,8 +620,9 @@ function restore(
   maxResourceBytes: number,
   unsupportedResources: string[],
 ): MvrImport {
-  const maxUniverse = payload.version === 2 ? MAX_LOGICAL_DMX_UNIVERSE : 2;
-  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse);
+  const maxUniverse = payload.version >= 2 ? MAX_LOGICAL_DMX_UNIVERSE : 2;
+  const overrideLevel = Math.min(2, Math.max(0, payload.version - 2));
+  const source = parseRigJson(JSON.stringify(payload.rig), maxUniverse, overrideLevel);
   const collector = createFindings();
   recordUnreadable(items, 'ignored', collector);
 
@@ -613,7 +630,8 @@ function restore(
   if (payload.interchange !== undefined) {
     try {
       interchange = normalizeInterchange(parseInterchange(payload.interchange));
-    } catch {
+    } catch (error) {
+      if (payload.version >= 4) throw error;
       collector.add('warn', 'payload-damaged', 'The interchange metadata in this MVR file was unreadable and was left out.', 1);
     }
   }
@@ -668,13 +686,27 @@ function restore(
       trussTransformIgnored,
     );
   }
-  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse);
-  // The payload is untrusted too: a damaged stage overlay is left out rather than failing the open.
+  const rig = parseRigJson(JSON.stringify({ ...source, trussPods: pods }), maxUniverse, overrideLevel);
+  // Legacy payloads can recover from a damaged overlay, but newer fields must not be downgraded.
   let stage: NativeStage | undefined;
   let stageReadable = true;
+  const layout = payload.stage?.layout;
+  if (payload.version < 5 && [layout?.trusses, layout?.hangs, layout?.props].some(
+    items => Array.isArray(items) && items.some(item => item && typeof item === 'object' && Object.hasOwn(item, 'id')),
+  )) throw new Error('Native layout IDs require embedded StageForge MVR version 5.');
+  if (payload.version < 6 && payload.stage && Object.hasOwn(payload.stage, 'organization')) {
+    throw new Error('Stage organization requires embedded StageForge MVR version 6.');
+  }
   try {
-    stage = payload.stage ? finalizeStage(rig, payload.stage) : undefined;
-  } catch {
+    const candidate = payload.stage !== undefined
+      ? parseDesignContent({ rig, stage: payload.stage }, {
+        schemaVersion: payload.version >= 6 ? 20 : payload.version >= 5 ? 19 : 18,
+        unitOverrideLevel: overrideLevel,
+      }).stage
+      : undefined;
+    stage = candidate ? finalizeStage(rig, candidate) : undefined;
+  } catch (error) {
+    if (payload.version >= 4) throw error;
     stageReadable = false;
     collector.add('warn', 'payload-damaged', 'The StageForge screens, screen cues and layout in this file were unreadable and were left out.', 1);
   }
@@ -747,7 +779,7 @@ function restore(
   const units = placeFixtures(resolvedSourceRig);
   const expectedNums = fixtureNumbers(resolvedSourceRig);
   const fixtures = items.filter((i) => i.kind === 'Fixture');
-  const known = new Set(units.map((u) => resolveUuid(fixtureKey(u), interchange)));
+  const known = new Set(units.map((u) => UUID_CANONICAL.test(u.unitId) ? u.unitId : resolveUuid(fixtureKey(u), interchange)));
   const expectedUuids = new Set(expected.map((e) => e.uuid));
   const foreignFixtures = fixtures.filter((f) => !known.has(f.uuid) && !expectedUuids.has(f.uuid));
   if (foreignFixtures.length) {
@@ -764,7 +796,7 @@ function restore(
   const renumberedIds: string[] = [];
   for (const u of units) {
     const key = fixtureKey(u);
-    const uuid = resolveUuid(key, interchange);
+    const uuid = UUID_CANONICAL.test(u.unitId) ? u.unitId : resolveUuid(key, interchange);
     const item = byUuid.get(uuid);
     if (!item) continue;
     const addrs = readAddresses(item.node);
@@ -803,7 +835,7 @@ function restore(
     collector.add(
       'warn',
       'fixture-number-lost',
-      `${plural(renumberedIds.length, 'fixture number change')} from the MVR file ${renumberedIds.length === 1 ? 'was' : 'were'} not applied; StageForge numbers fixtures sequentially.`,
+      `${plural(renumberedIds.length, 'fixture number change')} from the MVR file ${renumberedIds.length === 1 ? 'was' : 'were'} not applied. The embedded StageForge rig takes precedence over scene fixture numbers.`,
       renumberedIds.length,
       renumberedIds,
     );
@@ -830,11 +862,16 @@ function restore(
       if (recorder.push(recorder.userData, 'Data', data)) existingUserData.add(frag);
     }
   }
+  let foreignFocusCount = 0;
   for (const item of items) {
     if (!item.uuid || expectedUuids.has(item.uuid) || known.has(item.uuid)) continue;
     if (item.kind === 'Support' || item.kind === 'Projector' || item.kind === 'FocusPoint') {
-      recorder.push(recorder.sceneNodes, item.kind, item.invalid ? item.node : withBakedMatrix(item.node, item.matrix, true));
+      const retained = recorder.push(recorder.sceneNodes, item.kind, item.invalid ? item.node : withBakedMatrix(item.node, item.matrix, true));
+      if (retained && item.kind === 'FocusPoint') foreignFocusCount++;
     }
+  }
+  if (foreignFocusCount) {
+    collector.add('info', 'object-skipped', 'Foreign focus points were retained for MVR re-export as passthrough.', foreignFocusCount);
   }
   if (recorder.truncated) {
     collector.add('warn', 'passthrough-truncated', 'Some unrecognised MVR XML exceeded the 8 MiB passthrough limit and was truncated.', 1);
@@ -900,16 +937,27 @@ type GdtfCacheEntry =
 
 /** Read an .mvr archive into a StageForge rig, stage overlay and interchange metadata. Pure: mutates no app state or input bytes. */
 export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImport {
-  const files = readArchive(bytes);
+  const strict = options?.strictRemote === true;
+  const files = strict ? readMvrXchangeArchive(bytes) : readArchive(bytes);
+  const decode = strict ? (data: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(data) : utf8.decode;
   const scene = files.get('generalscenedescription.xml');
   if (!scene) throw new Error('This MVR file has no GeneralSceneDescription.xml.');
-  const doc = parseXml(utf8.decode(scene.data));
+  const doc = parseXml(decode(scene.data), strict ? { maxDepth: 32, maxElements: 50_000 } : undefined);
   const root = child(doc, 'GeneralSceneDescription');
   if (!root) throw new Error('This MVR file has no GeneralSceneDescription.');
   const verMajor = attr(root, 'verMajor');
   const verMinor = attr(root, 'verMinor');
   if (!verMajor || Number(verMajor) !== 1) {
     throw new Error(verMajor ? `MVR version ${verMajor}.${verMinor ?? '0'} is not supported.` : 'MVR version is missing or unsupported.');
+  }
+  if (strict) {
+    if (!child(child(root, 'Scene'), 'Layers')) throw new Error('The MVR-xchange archive has no scene layers.');
+    const ids = new Set<string>();
+    for (const item of sceneItems(root)) {
+      const uuid = canonicalUuid(item.uuid);
+      if (!uuid || ids.has(uuid)) throw new Error('MVR-xchange scene objects must carry unique UUIDs.');
+      ids.add(uuid);
+    }
   }
   const provider = name(attr(root, 'provider') ?? 'unknown', 64) || 'unknown';
 
@@ -943,22 +991,30 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     resources.set(entry.name, entry.data);
   }
 
-  const marked = list(child(root, 'UserData'), 'Data').some((d) => attr(d, 'provider') === PAYLOAD_PROVIDER);
+  const marker = list(child(root, 'UserData'), 'Data').find(d => attr(d, 'provider') === PAYLOAD_PROVIDER);
   const payloadFile = files.get(PAYLOAD_FILE.toLowerCase());
+  if (!payloadFile && marker && Number(attr(marker, 'ver')) >= 6) {
+    throw new Error('The embedded StageForge MVR payload is missing.');
+  }
   let payloadFallbackNote: string | undefined;
-  if (marked && payloadFile) {
+  if (marker && payloadFile) {
     let payload: MvrPayload | undefined;
     try {
-      payload = JSON.parse(utf8.decode(payloadFile.data));
+      payload = JSON.parse(decode(payloadFile.data));
     } catch {
       payload = undefined;
     }
     if (payload?.format === 'stageforge-mvr') {
-      if (payload.version !== 1 && payload.version !== 2) throw new Error('Unsupported embedded StageForge MVR version.');
+      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5 && payload.version !== 6) {
+        throw new Error('Unsupported embedded StageForge MVR version.');
+      }
+      if (payload.version >= 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');
       if (payload.rig) return restore(payload, root, sceneItems(root), provider, resources, droppedResources, maxResourceBytes, unsupportedResources);
     }
+    if (strict || Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is unreadable.');
     payloadFallbackNote = 'The embedded StageForge payload was unreadable; the scene was imported as a generic MVR.';
-  } else if (marked && !payloadFile) {
+  } else if (marker) {
+    if (strict || Number(attr(marker, 'ver')) >= 4) throw new Error('The embedded StageForge MVR payload is missing.');
     payloadFallbackNote = 'The embedded StageForge payload was missing; the scene was imported as a generic MVR.';
   }
 
@@ -991,7 +1047,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   const readable = items.filter((i) => !i.invalid);
   checkSceneUnits(readable, collector);
 
-  const outOfRangeItems = readable.filter((i) => !inRange(readPose(i.matrix).position));
+  const outOfRangeItems = readable.filter((i) => i.kind !== 'FocusPoint' && !inRange(readPose(i.matrix).position));
   if (outOfRangeItems.length) {
     const outOfRangeFixtures = outOfRangeItems.filter((i) => i.kind === 'Fixture').length;
     collector.add(
@@ -1012,18 +1068,20 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
 
   const seenUuids = new Set<string>(layerUuid ? [layerUuid] : []);
   const uuidChangedIds: string[] = [];
+  const foreignObjects = new Set(items.filter(item => item.kind !== 'Fixture').map(item => item.uuid));
   const trackObjectUuid = (key: string, item: Pick<Item, 'node' | 'name' | 'uuid' | 'kind'>) => {
     const u = canonicalUuid(item.uuid);
     if (!u) {
       uuidChangedIds.push(itemLabel(item.node, item.name, item.uuid, item.kind, 'missing or non-canonical UUID'));
       return;
     }
-    if (seenUuids.has(u)) {
+    if (seenUuids.has(u) || (item.kind === 'Fixture' && foreignObjects.has(u))) {
       uuidChangedIds.push(itemLabel(item.node, item.name, item.uuid, item.kind, 'duplicate UUID'));
       return;
     }
     seenUuids.add(u);
     uuids[key] = u;
+    return u;
   };
 
   const unsupportedGeometryIds: string[] = [];
@@ -1065,7 +1123,8 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   }
 
   const gdtfCache = new Map<string, GdtfCacheEntry>();
-  const gdtfBudget = { remaining: MAX_NESTED_INFLATED_BYTES, opsRemaining: MAX_GDTF_TOTAL_OPS };
+  const profileReads = options?.onGdtfProfiles && new Map<string, GdtfProfileRead>();
+  const gdtfBudget = { remaining: MAX_NESTED_INFLATED_BYTES, opsRemaining: MAX_GDTF_TOTAL_OPS, xmlParseCount: 0 };
   let gdtfReads = 0;
   const units: Unit[] = [];
   const allUsableFixtures = usable.filter((i) => i.kind === 'Fixture');
@@ -1095,26 +1154,35 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     const spec = (text(item.node, 'GDTFSpec') ?? '').trim().split(/[\\/]/).pop()!;
     const modeName = text(item.node, 'GDTFMode')?.trim();
     const key = spec.toLowerCase();
+    const file = files.get(key) ?? files.get(key + '.gdtf');
+    const cacheKey = file?.name.toLowerCase() ?? key;
     let entry: GdtfCacheEntry;
     if (!spec) {
       entry = { status: 'missing' };
-    } else if (gdtfCache.has(key)) {
-      entry = gdtfCache.get(key)!;
+    } else if (gdtfCache.has(cacheKey)) {
+      entry = gdtfCache.get(cacheKey)!;
     } else {
-      const file = files.get(key) ?? files.get(key + '.gdtf');
       if (!file) {
         entry = { status: 'missing' };
       } else if (gdtfReads >= MAX_GDTF_FILES || gdtfBudget.remaining <= 0) {
         entry = { status: 'capped' };
+        profileReads?.set(cacheKey, entry);
       } else {
         gdtfReads++;
         try {
-          entry = { status: 'ok', summary: readGdtf(file.data, gdtfBudget) };
+          if (profileReads) {
+            const summary = readGdtfPlayback(file.data, gdtfBudget);
+            entry = { status: 'ok', summary };
+            profileReads.set(cacheKey, { status: 'ok', summary });
+          } else {
+            entry = { status: 'ok', summary: readGdtf(file.data, gdtfBudget) };
+          }
         } catch {
           entry = { status: 'unparsed' };
+          profileReads?.set(cacheKey, { status: 'corrupt' });
         }
       }
-      gdtfCache.set(key, entry);
+      gdtfCache.set(cacheKey, entry);
     }
 
     const summary = entry.status === 'ok' ? entry.summary : undefined;
@@ -1272,12 +1340,24 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     if (extras.length) recorder.objectExtras[fKey] = extras;
   };
 
-  const groupOf = (unit: Unit, index: number, podId: string | undefined, extra: Partial<FloorFxUnit> = {}) => {
+  const groupOf = (unit: Unit, index: number, pod: TrussPodConfig | undefined, extra: Partial<FloorFxUnit> = {}) => {
     const defaultWidth = groupFootprint({ type: unit.type });
-    const group = { id: `mvr-${index + 1}`, type: unit.type, modelName: unit.model, count: 1,
+    const group: Omit<MountedFixtureGroup, 'type'> & { type: Hardware } = {
+      id: `mvr-${index + 1}`, type: unit.type, modelName: unit.model, count: 1,
       dmxUniverse: 1 as LogicalDmxUniverse, dmxStartChannel: 513,
       ...(unit.width !== undefined && unit.width !== defaultWidth ? { dmxChannels: unit.width } : {}), ...extra };
-    const fKey = fixtureKey({ podId, group: group as MountedFixtureGroup | FloorFxUnit, index: 0 });
+    const sourcePose = readPose(unit.matrix);
+    const local = pod ? podLocalPoint(pod, sourcePose.position) : {
+      x: unit.x - (extra.x ?? 0), z: unit.z - (extra.z ?? 0),
+    };
+    const y = unit.y - (pod?.baseY ?? 0);
+    const yaw = wrapDeg(sourcePose.yawDeg - (pod?.rotationY ?? 0) / DEG_TO_RAD) * DEG_TO_RAD;
+    const pose = supportedFixtureBasis(unit.matrix, sourcePose, !pod) && inRange({ ...local, y })
+      ? { x: local.x, y, z: local.z, yaw } : undefined;
+    const fixtureId = name(text(unit.node, 'FixtureID') ?? '', 256) || undefined;
+    const label = name(unit.itemName, 256) || undefined;
+    if (pose || fixtureId || label) group.unitOverrides = [{ index: 0, pose, fixtureId, label }];
+    const fKey = fixtureKey({ podId: pod?.id, group: group as MountedFixtureGroup | FloorFxUnit, index: 0 });
     sourceByKey.set(fKey, unit);
     if (unit.spec) fixtureSpecs[fKey] = { spec: unit.spec, mode: unit.mode ?? '' };
     captureFixtureExtras(fKey, unit.node);
@@ -1299,7 +1379,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   const along = (pod: TrussPodConfig, u: Unit) => (u.x - pod.x) * Math.cos(pod.rotationY) - (u.z - pod.z) * Math.sin(pod.rotationY);
   for (const pod of allPods) {
     const hung = (hungOn.get(pod) ?? []).sort((a, b) => along(pod, a) - along(pod, b));
-    pod.fixtures = hung.map((unit) => groupOf(unit, n++, pod.id) as MountedFixtureGroup);
+    pod.fixtures = hung.map((unit) => groupOf(unit, n++, pod) as MountedFixtureGroup);
   }
   rig.trussPods = allPods;
   rig.floorFx = floor.map((unit) => groupOf(unit, n++, undefined, { x: round3(unit.x), z: round3(unit.z), spread: 0 }) as FloorFxUnit);
@@ -1362,18 +1442,31 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     );
   }
 
-  const finalRig = parseRigJson(JSON.stringify(rig), MAX_LOGICAL_DMX_UNIVERSE);
+  // Assign UUIDs only to surviving fixtures, after claiming imported truss and layer UUIDs.
+  const surviving = placeFixtures(rig);
+  for (const placed of surviving) {
+    const key = fixtureKey(placed);
+    const src = sourceByKey.get(key);
+    if (src) trackObjectUuid(key, { node: src.node, name: src.itemName, uuid: src.rawUuid, kind: 'Fixture' });
+  }
+  for (const placed of surviving) {
+    const key = fixtureKey(placed);
+    let unitId = uuids[key];
+    if (!unitId) {
+      unitId = stageforgeUuid(key);
+      let suffix = 0;
+      while (seenUuids.has(unitId) || foreignObjects.has(unitId)) unitId = stageforgeUuid(`${key}#${++suffix}`);
+      seenUuids.add(unitId);
+      uuids[key] = unitId;
+    }
+    const previous = placed.group.unitOverrides?.[0];
+    placed.group.unitOverrides = [{ ...previous, index: 0, unitId }];
+  }
+
+  const finalRig = parseRigJson(JSON.stringify(rig), MAX_LOGICAL_DMX_UNIVERSE, 2);
   const normalizedRig = normalizeDesign(finalRig);
   const placedUnits = placeFixtures(normalizedRig);
   const exportedNumbers = fixtureNumbers(normalizedRig);
-
-  // Record UUIDs for surviving placed fixtures in placement order and detect missing/duplicate UUIDs.
-  for (const placed of placedUnits) {
-    const key = fixtureKey(placed);
-    const src = sourceByKey.get(key);
-    if (!src) continue;
-    trackObjectUuid(key, { node: src.node, name: src.itemName, uuid: src.rawUuid, kind: 'Fixture' });
-  }
 
   const overlappingUnits = placedUnits.filter((u) => !u.patched);
   const overlappingGroupCount = new Set(overlappingUnits.map((u) => u.group)).size;
@@ -1390,7 +1483,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     );
   }
 
-  // Check console fixture numbers against StageForge's sequential export numbering.
+  // Check any console numbering fields the rig still regenerates.
   const lostNumberIds: string[] = [];
   for (const placed of placedUnits) {
     const key = fixtureKey(placed);
@@ -1404,7 +1497,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     collector.add(
       'warn',
       'fixture-number-lost',
-      `${plural(lostNumberIds.length, 'fixture')} will be renumbered sequentially (1–${placedUnits.length}); StageForge does not store custom console fixture numbers.`,
+      `${plural(lostNumberIds.length, 'fixture')} had console numbering fields that StageForge will regenerate on export.`,
       lostNumberIds.length,
       lostNumberIds,
     );
@@ -1431,6 +1524,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     const posDelta = Math.hypot(placed.position.x - srcPos.x, placed.position.y - srcPos.y, placed.position.z - srcPos.z);
     const targetMatrix = poseMatrix(placed.position, (placed.yaw * 180) / Math.PI, placed.floor);
     const rot = matrixRotationDeltaDeg(src.matrix, targetMatrix);
+    const unsupportedBasis = !supportedFixtureBasis(src.matrix, readPose(src.matrix), placed.floor);
     if (posDelta > worstPos) worstPos = posDelta;
     if (!rot.degenerate && rot.deg > worstDeg) worstDeg = rot.deg;
     if (rot.mirrored) anyMirrored = true;
@@ -1438,12 +1532,13 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
 
     const isMajor = posDelta > 0.5;
     if (isMajor) majorCount++;
-    if (posDelta > 0.05 || rot.deg > 2 || rot.degenerate || rot.mirrored) {
+    if (posDelta > 0.05 || rot.deg > 2 || unsupportedBasis) {
       const detailParts: string[] = [];
       if (posDelta > 0.05) detailParts.push(`${posDelta.toFixed(2)} m`);
       if (rot.degenerate) detailParts.push('degenerate matrix');
       else if (rot.mirrored) detailParts.push(`mirrored, ${rot.deg.toFixed(1)}°`);
       else if (rot.deg > 2) detailParts.push(`${rot.deg.toFixed(1)}°`);
+      else if (unsupportedBasis) detailParts.push('unsupported basis (tilt, scale or shear)');
       drifted.push({
         label: itemLabel(src.node, src.itemName, src.rawUuid, 'Fixture', detailParts.join(', ')),
         posDelta,
@@ -1458,7 +1553,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     const pct = Math.round((majorCount / Math.max(1, placedUnits.length)) * 100);
     const flags = [anyMirrored ? 'mirrored' : '', anyDegenerate ? 'degenerate' : ''].filter(Boolean);
     const flagSuffix = flags.length ? ` (${flags.join(', ')})` : '';
-    let msg = `${drifted.length} of ${placedUnits.length} ${placedUnits.length === 1 ? 'fixture' : 'fixtures'} will sit more than 0.05 m or 2° from the MVR file (worst ${worstPos.toFixed(2)} m, ${worstDeg.toFixed(1)}°)${flagSuffix}`;
+    let msg = `${drifted.length} of ${placedUnits.length} ${placedUnits.length === 1 ? 'fixture' : 'fixtures'} used simplified placement (worst ${worstPos.toFixed(2)} m, ${worstDeg.toFixed(1)}°)${flagSuffix}`;
     if (majorCount > 0) msg += `; ${majorCount} (${pct}%) move more than 0.5 m`;
     collector.add(
       isBlock ? 'block' : 'warn',
@@ -1508,12 +1603,12 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     }
   }
   const objects = usable.filter((i) => i.kind === 'SceneObject');
-  const props: LayoutProp[] = objects.slice(0, MAX_LAYOUT_ITEMS).map((item, i) => {
+  const props: LayoutProp[] = objects.slice(0, MAX_LAYOUT_ITEMS).map(item => {
     const pose = readPose(item.matrix);
     const geo = geometryBounds(item.node, files, bounds);
     if (geo.unsupported) unsupportedGeometryIds.push(itemLabel(item.node, item.name, item.uuid, 'SceneObject'));
-    trackObjectUuid(`prop:${i}`, item);
-    return { x: pose.position.x, z: pose.position.z, type: 'scenic', height: Math.max(0.1, geo.bounds?.height ?? 2) };
+    const id = trackObjectUuid(`prop:${item.uuid}`, item) ?? crypto.randomUUID().toUpperCase();
+    return { id, x: pose.position.x, z: pose.position.z, type: 'scenic', height: Math.max(0.1, geo.bounds?.height ?? 2) };
   });
   if (props.length) stage = setLayoutProps(finalRig, stage, props);
   if (objects.length > MAX_LAYOUT_ITEMS) {
@@ -1549,18 +1644,19 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     );
   }
 
-  const focusPointItems = usable.filter((i) => i.kind === 'FocusPoint');
-  for (const item of focusPointItems) {
-    if (!item.capturedByAncestor) {
-      recorder.push(recorder.sceneNodes, 'FocusPoint', withBakedMatrix(item.node, item.matrix, hasImportedKind(child(item.node, 'ChildList'))));
-    }
-  }
-  if (focusPointItems.length) {
+  const focusPointItems = items.filter(item => item.kind === 'FocusPoint');
+  const savedFocusPoints = focusPointItems.filter(item => {
+    if (item.capturedByAncestor) return true;
+    if (item.invalid) return false;
+    const stripChildList = hasImportedKind(child(item.node, 'ChildList'));
+    return recorder.push(recorder.sceneNodes, 'FocusPoint', withBakedMatrix(item.node, item.matrix, stripChildList));
+  });
+  if (savedFocusPoints.length) {
     collector.add(
       'info',
       'object-skipped',
-      `${plural(focusPointItems.length, 'focus point')} ${focusPointItems.length === 1 ? 'was' : 'were'} skipped; StageForge derives focus points from the decks.`,
-      focusPointItems.length,
+      `${plural(savedFocusPoints.length, 'focus point')} ${savedFocusPoints.length === 1 ? 'was' : 'were'} retained for MVR re-export. Foreign focus points are passthrough and do not affect StageForge aiming.`,
+      savedFocusPoints.length,
     );
   }
 
@@ -1623,6 +1719,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
     },
   });
 
+  if (profileReads) options?.onGdtfProfiles?.(profileReads, gdtfBudget, gdtfBudget.xmlParseCount);
   return {
     rig: finalRig,
     stage: finalizeStage(finalRig, stage),

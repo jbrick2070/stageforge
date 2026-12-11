@@ -1,6 +1,9 @@
 import type { SpeakerProfileId } from '../data/speakerProfiles';
 import type { DemoPosition } from '../data/demoShow';
 import type { LogicalDmxUniverse } from '../data/dmxUniverses';
+import type { ConcertOptics } from '../data/concertOptics';
+import type { CameraShotBinding } from '../data/cameraShotTypes';
+import type { SpectacleBinding } from './spectacleTypes';
 
 export type VenueType = 'arena' | 'warehouse' | 'festival' | 'theatre' | 'club';
 
@@ -164,6 +167,21 @@ export interface RigPowerConfig {
   pins?: PowerPin[];
 }
 
+export interface FixtureUnitOverride {
+  index: number;
+  /** Mount origin in metres and yaw in radians. Hung poses are pod-local. Floor X/Z offset the row center. */
+  pose?: { x: number; y: number; z: number; yaw: number };
+  /** Original console FixtureID from MVR, independent of the model name. */
+  fixtureId?: string;
+  /** Durable fixture UUID, independent of its label, console FixtureID and patch. */
+  unitId?: string;
+  label?: string;
+  dmxUniverse?: LogicalDmxUniverse;
+  dmxStartChannel?: number;
+  /** StageForge deck or audience focus mark used when no explicit target resolves. */
+  focusMarkId?: string;
+}
+
 export interface MountedFixtureGroup {
   id: string;
   type: FixtureType;
@@ -173,6 +191,7 @@ export interface MountedFixtureGroup {
   dmxChannels?: number;
   optics?: FixtureOptics;
   count: number;
+  unitOverrides?: FixtureUnitOverride[];
   dmxUniverse: LogicalDmxUniverse;
   dmxStartChannel: number;
   /** Optional dimmer/relay/power circuit group label (Show v7, max 32 chars). */
@@ -212,6 +231,7 @@ export interface FloorFxUnit {
   dmxChannels?: number;
   optics?: FixtureOptics;
   count: number;
+  unitOverrides?: FixtureUnitOverride[];
   x: number;
   z: number;
   spread: number;
@@ -354,6 +374,9 @@ export interface ShowState {
 
   // Audio-reactive fixture & control mappings (Show v8, optional)
   audioMap?: AudioMapConfig;
+
+  // Concert optics & touring pixel effects (Show v22, optional; complete whenever present)
+  concertOptics?: ConcertOptics;
 }
 
 export interface BumpState {
@@ -389,7 +412,15 @@ export interface ShowCue {
   fadeSeconds?: number; // Destination-cue preview fade. Omit or use 0 for a cut.
   followSeconds?: number; // Omit for a manual hold.
   screen?: ScreenRef;
+  shot?: CameraShotBinding; // Optional authored camera-shot binding (Show v23).
+  spectacle?: SpectacleBinding; // Optional preview-only spectacle program starts/stops (Show v24).
   state: Partial<ShowState>;
+}
+
+/** Spectacle surface shared by timeline events (`TimelineEvent` in showFile.ts extends the same shape). */
+export interface ShowTimelineEvent {
+  atMs: number;
+  spectacle?: SpectacleBinding; // Optional preview-only spectacle program starts/stops (Show v24).
 }
 
 export interface AudioMetrics {

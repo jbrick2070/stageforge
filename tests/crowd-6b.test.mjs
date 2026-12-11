@@ -15,7 +15,8 @@ after(() => compiler.close());
 const crowd = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 const models = await compiler.ssrLoadModule('/src/data/crowdModels.ts');
 const showFiles = await compiler.ssrLoadModule('/src/data/showFile.ts');
-const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const geometry = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts');
 const lighting = await compiler.ssrLoadModule('/src/engine/crowdLighting.ts');
 

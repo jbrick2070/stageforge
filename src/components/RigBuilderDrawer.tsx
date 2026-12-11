@@ -1,6 +1,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScenicBuilder } from './ScenicBuilder';
 import { LedCabinetEditor } from './LedCabinetEditor';
+import { organizationView, type LayerView } from '../data/stageOrganization';
+import { FixtureUnitEditor } from './FixtureUnitEditor';
+import { GraphicalPatchEditor } from './GraphicalPatchEditor';
 import { FixtureOpticsEditor } from './FixtureOpticsEditor';
 import { EquipmentPicker } from './EquipmentPicker';
 import { SpeakerHangsEditor } from './SpeakerHangsEditor';
@@ -8,7 +11,7 @@ import { ScreenWallsEditor } from './ScreenWallsEditor';
 import type { NativeStage } from '../data/showFile';
 import { isCustomMainWall } from '../data/studioGeometry';
 import { toggleTrussMotor } from '../data/trussMotors';
-import { addPatchedUnits, allocateDmx, fixtureScope, FLOOR_FIXTURE_SCOPE, repatchGroup, repatchGroupUniverse, type GroupModelUpdate } from '../data/dmxPatch';
+import { addPatchedUnits, allocateDmx, buildDmxPatch, fixtureGroupKey, fixtureScope, fixtureUnitOverride, FLOOR_FIXTURE_SCOPE, formatDmxLabel, repatchGroup, repatchGroupUniverse, unitPatchRanges, type FixturePatchUnit, type GroupModelUpdate } from '../data/dmxPatch';
 import { countRigFixtureUnits, isLogicalDmxUniverse, LOGICAL_DMX_UNIVERSES, MAX_RIG_FIXTURE_UNITS, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { checkCatalogChannelDrift } from '../data/equipmentCatalog';
 import { hoistPoints } from '../data/hoistPoints';
@@ -28,6 +31,7 @@ import {
   type ShopStockState,
 } from '../data/shopStock';
 import { downloadRig, MAX_RIG_JSON_BYTES, parseRigJson, standaloneRigExportIssue } from '../data/rigImport';
+import { placeFixtures, removeLastFixtureUnit } from '../data/fixturePlacement';
 import { GRID_HEIGHT, ledPlacement } from '../data/stageEquipment';
 import { normalizeDesign } from '../data/stageDesign';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
@@ -55,6 +59,7 @@ import {
   VENUE_TYPES,
 } from '../types/show';
 import { FIXTURE_CATALOG, FLOOR_FX_CATALOG, RIG_TEMPLATES } from '../data/presets';
+import { TOURING_RIG_TEMPLATES } from '../data/touringRigs';
 
 interface RigBuilderDrawerProps {
   open: boolean;
@@ -62,32 +67,52 @@ interface RigBuilderDrawerProps {
   phoneStatusRef: React.Ref<HTMLDivElement>;
   rig: RigConfig;
   stage?: NativeStage;
+  layerView: LayerView;
+  legacyFixtureUuids?: Readonly<Record<string, string>>;
   shopStock?: ShopStockState;
   onChangeShopStock?: (next: ShopStockState) => void;
   onOpenInventory?: () => void;
   onOpen?: () => void;
   onClose: () => void;
-  onChangeRig: (next: RigConfig, replacing?: boolean) => void;
+  onChangeRig: (next: RigConfig, replacing?: boolean, modelChange?: { podId?: string; groupId: string }, gesture?: symbol) => void;
   onChangeStage: (next?: NativeStage) => void;
   onDesignStage: () => void;
+  patchEditorOpen: boolean;
+  outputLive?: boolean;
+  outputArmed?: boolean;
+  onStopOutput?: () => void;
+  onOpenPatchEditor: () => void;
+  onClosePatchEditor: () => void;
+  onApplyPatch: (base: RigConfig, next: RigConfig) => string | undefined;
   onOpenSavedDesign?: () => void;
   onNotify?: (message: string) => void;
-  onModelChanged?: (podId: string | undefined, groupId: string) => void;
 }
 
-function FixtureUniverseSelect({ group, location, onChange }: {
+function FixtureGroupPatch({ group, location, units, onChange }: {
   group: MountedFixtureGroup | FloorFxUnit;
   location: string;
+  units: readonly FixturePatchUnit[];
   onChange: (universe: LogicalDmxUniverse) => void;
 }) {
-  return <select aria-label={`DMX universe for ${group.modelName} on ${location}`} value={group.dmxUniverse}
-    className="rounded border border-white/15 bg-zinc-900 px-1 text-[9px] text-zinc-300"
-    onChange={event => {
-      const universe = Number(event.target.value);
-      if (isLogicalDmxUniverse(universe)) onChange(universe);
-    }}>
-    {LOGICAL_DMX_UNIVERSES.map(universe => <option key={universe} value={universe}>U{universe}</option>)}
-  </select>;
+  const ranges = unitPatchRanges(units);
+  const independentPatch = group.unitOverrides?.some(unit =>
+    unit.dmxUniverse !== undefined || unit.dmxStartChannel !== undefined);
+  return <>
+    <span className="font-mono-tech text-[9px] text-zinc-500 shrink-0">
+      {ranges.map(({ universe, start }) => formatDmxLabel(universe, start)).join(', ')}
+    </span>
+    {units.some(({ ordinal }) => fixtureUnitOverride(group, ordinal)?.dmxUniverse === undefined) && (
+      <select aria-label={`${independentPatch ? 'Group default DMX universe' : 'DMX universe'} for ${group.modelName} on ${location}`}
+        value={group.dmxUniverse}
+        className="rounded border border-white/15 bg-zinc-900 px-1 text-[9px] text-zinc-300"
+        onChange={event => {
+          const universe = Number(event.target.value);
+          if (isLogicalDmxUniverse(universe)) onChange(universe);
+        }}>
+        {LOGICAL_DMX_UNIVERSES.map(universe => <option key={universe} value={universe}>U{universe}</option>)}
+      </select>
+    )}
+  </>;
 }
 
 function TrussDimension({ label, value, low, high, minimum, increment, onChange }: {
@@ -229,29 +254,58 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   phoneStatusRef,
   rig,
   stage,
+  layerView,
+  legacyFixtureUuids,
   shopStock = DEFAULT_SHOP_STATE,
   onChangeShopStock,
   onOpenInventory,
   onOpen,
   onClose,
-  onChangeRig,
+  onChangeRig: applyRigEdit,
   onChangeStage,
   onDesignStage,
+  patchEditorOpen,
+  outputLive,
+  outputArmed,
+  onStopOutput,
+  onOpenPatchEditor,
+  onClosePatchEditor,
+  onApplyPatch,
   onOpenSavedDesign,
   onNotify,
-  onModelChanged,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    // The patch dialog owns the modal layer even if the builder switches to its phone sheet.
+    if (!dialog || patchEditorOpen) return;
     dialog.showModal();
     closeRef.current?.focus();
     return () => dialog.close();
-  }, [phone, open]);
+  }, [phone, open, patchEditorOpen]);
   const importRef = useRef<HTMLInputElement>(null);
   const importRequest = useRef(0);
+  const gesture = useRef<{ input: HTMLInputElement; id: symbol; pointerId?: number } | null>(null);
+  useEffect(() => {
+    const endPointer = (event: PointerEvent) => {
+      if (gesture.current?.pointerId === event.pointerId) gesture.current = null;
+    };
+    const endColor = (event: Event) => {
+      if (gesture.current?.input === event.target && gesture.current.input.type === 'color') gesture.current = null;
+    };
+    window.addEventListener('pointerup', endPointer);
+    window.addEventListener('pointercancel', endPointer);
+    window.addEventListener('change', endColor);
+    return () => {
+      window.removeEventListener('pointerup', endPointer);
+      window.removeEventListener('pointercancel', endPointer);
+      window.removeEventListener('change', endColor);
+    };
+  }, []);
+  const onChangeRig: RigBuilderDrawerProps['onChangeRig'] = (next, replacing, modelChange) => {
+    applyRigEdit(next, replacing, modelChange, gesture.current?.id);
+  };
   const [patchError, setPatchError] = useState('');
   const [importError, setImportError] = useState('');
   const [loadAnnouncement, setLoadAnnouncement] = useState('');
@@ -285,6 +339,16 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
     return () => window.clearTimeout(id);
   }, [open, loadDigest]);
 
+  const patch = useMemo(() => buildDmxPatch(rig), [rig]);
+  const fixtureUnits = useMemo(() => stage?.layout?.replace ? [] : placeFixtures(rig, patch), [rig, patch, stage?.layout?.replace]);
+  const editableFixtureUnits = useMemo(() => {
+    const { hidden, locked } = organizationView(stage?.organization, layerView);
+    return fixtureUnits.filter(unit => {
+      const key = 'fixture:' + unit.unitId;
+      return !hidden.has(key) && !locked.has(key);
+    });
+  }, [fixtureUnits, stage?.organization, layerView]);
+  const patchByGroup = useMemo(() => new Map(patch.rows.map(row => [row.groupKey, row.units])), [patch]);
   if (!open) return null;
   const profileId = rig.audioRig.speakerProfile ?? 'touring';
   const speakerProfile = SPEAKER_PROFILES[profileId];
@@ -302,7 +366,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
     apply(result.group);
   };
 
-  const commitRigEdit = (next: RigConfig): string | undefined => {
+  const commitRigEdit = (next: RigConfig, modelChange?: { podId?: string; groupId: string }): string | undefined => {
     if (countRigFixtureUnits(next) > MAX_RIG_FIXTURE_UNITS) {
       const message = 'This rig exceeds the 1,024 fixture limit.';
       setPatchError(message);
@@ -315,7 +379,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       return message;
     }
     setPatchError('');
-    onChangeRig(next);
+    onChangeRig(next, false, modelChange);
     return undefined;
   };
 
@@ -407,15 +471,10 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
           : p,
       ),
     };
-    const stockErr = commitRigEdit(nextRig);
+    const modelChanged = update.catalogId !== group.catalogId ||
+      update.dmxMode !== group.dmxMode || update.dmxChannels !== group.dmxChannels;
+    const stockErr = commitRigEdit(nextRig, modelChanged ? { podId, groupId } : undefined);
     if (stockErr) return stockErr;
-    if (
-      update.catalogId !== group.catalogId ||
-      update.dmxMode !== group.dmxMode ||
-      update.dmxChannels !== group.dmxChannels
-    ) {
-      onModelChanged?.(podId, groupId);
-    }
     if (res.moved) {
       onNotify?.(`Moved to U${res.group.dmxUniverse}.${String(res.group.dmxStartChannel).padStart(3, '0')} (${res.width} ch × ${res.group.count})`);
     }
@@ -424,7 +483,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
 
   const removeFixture = (pod: TrussPodConfig, groupId: string) => {
     setPatchError('');
-    updatePod(pod.id, { fixtures: pod.fixtures.map(f => f.id === groupId ? { ...f, count: f.count - 1 } : f).filter(f => f.count > 0) });
+    updatePod(pod.id, { fixtures: pod.fixtures.map(f => f.id === groupId ? removeLastFixtureUnit(f) : f).filter(f => f.count > 0) });
   };
 
   const addFloorFx = (type: FloorFxType, groupId?: string) => {
@@ -441,6 +500,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       id: crypto.randomUUID(),
       type,
       count,
+      unitOverrides: undefined,
     };
     const floorFx = addPatchedUnits(rig, rig.floorFx, group, existing);
     if (!floorFx) { setPatchError(`No free DMX block for ${count} × ${group.modelName}.`); return; }
@@ -456,15 +516,10 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       ...rig,
       floorFx: rig.floorFx.map((item) => (item.id === groupId ? res.group : item)),
     };
-    const stockErr = commitRigEdit(nextRig);
+    const modelChanged = update.catalogId !== group.catalogId ||
+      update.dmxMode !== group.dmxMode || update.dmxChannels !== group.dmxChannels;
+    const stockErr = commitRigEdit(nextRig, modelChanged ? { groupId } : undefined);
     if (stockErr) return stockErr;
-    if (
-      update.catalogId !== group.catalogId ||
-      update.dmxMode !== group.dmxMode ||
-      update.dmxChannels !== group.dmxChannels
-    ) {
-      onModelChanged?.(undefined, groupId);
-    }
     if (res.moved) {
       onNotify?.(`Moved to U${res.group.dmxUniverse}.${String(res.group.dmxStartChannel).padStart(3, '0')} (${res.width} ch × ${res.group.count})`);
     }
@@ -494,7 +549,19 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
     onClose();
   };
   const panel = (
-    <aside aria-label={phone ? undefined : 'Rig Builder'} className="rig-builder-panel fixed top-16 bottom-[270px] right-2.5 w-[min(356px,calc(100vw-20px))] z-35 glass-panel rounded-xl shadow-2xl flex flex-col overflow-hidden">
+    <aside aria-label={phone ? undefined : 'Rig Builder'} className="rig-builder-panel fixed top-16 bottom-[270px] right-2.5 w-[min(356px,calc(100vw-20px))] z-35 glass-panel rounded-xl shadow-2xl flex flex-col overflow-hidden"
+      onPointerDownCapture={event => {
+        const input = event.target;
+        gesture.current = event.button === 0 && input instanceof HTMLInputElement && input.type === 'range'
+          ? { input, id: Symbol(), pointerId: event.pointerId } : null;
+      }}
+      onClickCapture={event => {
+        const input = event.target;
+        if (input instanceof HTMLInputElement && input.type === 'color') gesture.current = { input, id: Symbol() };
+      }}
+      onBlurCapture={event => {
+        if (gesture.current?.input === event.target) gesture.current = null;
+      }}>
       {/* Header */}
       <div className="rig-builder-header flex items-center justify-between px-3 py-2 bg-black/60 border-b border-white/10">
         <div>
@@ -583,8 +650,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
 
       <div className="rig-builder-body flex-1 overflow-y-auto p-3 space-y-3.5 text-xs">
         {importError && <p role="alert" className="text-rose-300">{importError}</p>}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button className="transport-btn" onClick={onDesignStage}>Edit stage plan</button>
+          <button className="transport-btn" onClick={onOpenPatchEditor}>Open patch editor</button>
           {onOpenSavedDesign && <button className="transport-btn" onClick={onOpenSavedDesign}>Open saved design</button>}
         </div>
         <ScenicBuilder rig={rig} onChange={onChangeRig} />
@@ -594,7 +662,9 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
             LOAD VENUE & RIG PRESET
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            {Object.entries(RIG_TEMPLATES).map(([key, tmpl]) => (
+            {Object.entries({ ...RIG_TEMPLATES, ...TOURING_RIG_TEMPLATES }).map(([key, tmpl]) => {
+              const isTouringCatalog = key in TOURING_RIG_TEMPLATES;
+              return (
               <button
                 key={key}
                 onClick={() => onChangeRig(structuredClone(tmpl), true)}
@@ -606,10 +676,11 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
               >
                 <div className="text-[11px] font-semibold truncate">{tmpl.name}</div>
                 <div className="font-mono-tech text-[9px] text-zinc-400 uppercase">
-                  {tmpl.venue} • {tmpl.trussPods.length} trusses
+                  {tmpl.venue} • {tmpl.trussPods.length} trusses{isTouringCatalog ? ' • catalog' : ''}
                 </div>
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -771,7 +842,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
               />
             </div>
           </div>
-          <SpeakerHangsEditor rig={rig} stage={stage} onChangeStage={onChangeStage} />
+          <SpeakerHangsEditor rig={rig} stage={stage} legacyFixtureUuids={legacyFixtureUuids} onChangeStage={onChangeStage} />
         </div>
 
         {/* 3. Overhead Truss Pods + Chain Motors + Fixtures */}
@@ -935,10 +1006,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                           shopStock={shopStock}
                           onApply={(update) => changePodFixtureModel(pod.id, fg.id, update)}
                         />
-                        <span className="font-mono-tech text-[9px] text-zinc-500 shrink-0">
-                          U{fg.dmxUniverse}.{String(fg.dmxStartChannel).padStart(3, '0')}
-                        </span>
-                        <FixtureUniverseSelect group={fg} location={pod.name} onChange={universe => changeUniverse(
+                        <FixtureGroupPatch group={fg} location={pod.name}
+                          units={patchByGroup.get(fixtureGroupKey(fixtureScope(pod.id), fg.id)) ?? []} onChange={universe => changeUniverse(
                           fg, universe, group => updatePod(pod.id, { fixtures: pod.fixtures.map(item => item === fg ? group : item) }), pod.id,
                         )} />
                       </div>
@@ -998,6 +1067,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                         </button>
                       </div>
                     )}
+                    <FixtureUnitEditor rig={rig} legacyFixtureUuids={legacyFixtureUuids}
+                      units={editableFixtureUnits.filter(unit => unit.podId === pod.id && unit.group === fg)} onChange={onChangeRig} />
                     {(fg.type === 'beam' || fg.type === 'wash') && <FixtureOpticsEditor kind={fg.type} catalogId={fg.catalogId} settings={fg.optics}
                       onChange={optics => updatePod(pod.id, { fixtures: pod.fixtures.map(item => item.id === fg.id ? { ...item, optics } : item) })}/>}
                     </React.Fragment>
@@ -1054,10 +1125,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                     shopStock={shopStock}
                     onApply={(update) => changeFloorFxModel(fx.id, update)}
                   />
-                  <span className="font-mono-tech text-[9px] text-zinc-500 shrink-0">
-                    U{fx.dmxUniverse}.{String(fx.dmxStartChannel).padStart(3, '0')}
-                  </span>
-                  <FixtureUniverseSelect group={fx} location="Stage floor" onChange={universe => changeUniverse(
+                  <FixtureGroupPatch group={fx} location="Stage floor"
+                    units={patchByGroup.get(fixtureGroupKey(FLOOR_FIXTURE_SCOPE, fx.id)) ?? []} onChange={universe => changeUniverse(
                     fx, universe, group => onChangeRig({ ...rig, floorFx: rig.floorFx.map(item => item === fx ? group : item) }),
                   )} />
                 </div>
@@ -1067,7 +1136,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                       onChangeRig({
                         ...rig,
                         floorFx: rig.floorFx
-                          .map((item) => (item.id === fx.id ? { ...item, count: item.count - 1 } : item))
+                          .map((item) => (item.id === fx.id ? removeLastFixtureUnit(item) : item))
                           .filter((item) => item.count > 0),
                       })
                     }
@@ -1125,6 +1194,8 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                   </button>
                 </div>
               )}
+              <FixtureUnitEditor rig={rig} legacyFixtureUuids={legacyFixtureUuids}
+                units={editableFixtureUnits.filter(unit => unit.floor && unit.group === fx)} onChange={onChangeRig} />
               {fx.type === 'floor_beam' && <FixtureOpticsEditor kind="beam" catalogId={fx.catalogId} settings={fx.optics}
                 onChange={optics => onChangeRig({ ...rig, floorFx: rig.floorFx.map(item => item.id === fx.id ? { ...item, optics } : item) })}/>}
               </React.Fragment>
@@ -1135,12 +1206,20 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
       </div>
     </aside>
   );
-  return phone ? (
-    <dialog ref={dialogRef} className="rig-builder-sheet" aria-label="Rig Builder"
-      onCancel={event => { event.preventDefault(); close(); }}>
-      {panel}
-    </dialog>
-  ) : panel;
+  return (
+    <>
+      {phone ? (
+        <dialog ref={dialogRef} className="rig-builder-sheet" aria-label="Rig Builder"
+          onCancel={event => { event.preventDefault(); close(); }}>
+          {panel}
+        </dialog>
+      ) : panel}
+      {patchEditorOpen && <GraphicalPatchEditor rig={rig} legacyUuids={legacyFixtureUuids}
+        organization={stage?.organization} layerView={layerView}
+        outputLive={outputLive} outputArmed={outputArmed} onStopOutput={onStopOutput}
+        onApply={onApplyPatch} onClose={onClosePatchEditor} />}
+    </>
+  );
 };
 
 const ToggleChip: React.FC<{ label: string; active: boolean; disabled?: boolean; title?: string; onClick: () => void }> = ({

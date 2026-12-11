@@ -7,19 +7,23 @@ function deskControls(page) {
   const header = page.locator('header.stage-transport');
   return [
     header.locator('.play-btn'),
+    button(header, 'Shows and demos'),
     button(header, 'Design stage'),
     button(header, 'Show files'),
     button(header, 'Audio settings'),
     button(header, 'Auto-LD'),
     header.getByRole('combobox', { name: 'Camera view', exact: true }),
+    button(header, 'Views'),
     button(header, 'Rig builder'),
     button(header, 'DMX monitor'),
     button(header, 'Measure overlay'),
     header.getByRole('button', { name: /^Pre-flight status: / }),
     button(header, 'Gear, cost and crew'),
     button(header, 'Show control'),
+    button(header, 'Capture and saved shots'),
     button(header, 'Display and safety settings'),
     button(header, 'Cinema mode'),
+    button(header, 'Help and tutorial'),
   ];
 }
 
@@ -120,7 +124,7 @@ test('long loading progress fits the primary action at the responsive boundary a
       return play.call(this);
     };
   });
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   // Exercise the longest existing percentage label from the actual bundled fetch.
   await button(page, 'Play demo').press('Enter');
   const loading = button(page, 'Loading 100% demo track');

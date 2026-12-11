@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const installed = process.env.STAGEFORGE_CAST_DESKTOP_EXE ?? process.env.STAGEFORGE_DESKTOP_EXE;
-const preparedApp = fileURLToPath(new URL('../../desktop/build/app/', import.meta.url));
+const preparedApp = fileURLToPath(new URL('../../desktop/build/app', import.meta.url));
 const sampleUrl = 'stageforge://app/examples/steamboat-willie.stageforge.show.json';
 const modelPrefix = 'stageforge-steamboat-1928-';
 const cast = [

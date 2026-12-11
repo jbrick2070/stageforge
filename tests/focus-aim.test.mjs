@@ -15,6 +15,8 @@ const { aimAngles, focusMarks, focusPoint, HEAD_OFFSET, TILT_LIMIT, PAN_LIMIT, r
   await compiler.ssrLoadModule('/src/engine/focusAim.ts');
 const { createBlankDesign, withPlatforms } = await compiler.ssrLoadModule('/src/data/stageDesign.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
+const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
 
 test('audience focus uses the full DMX travel and pans continuously across 180 degrees', () => {
   const radians = degrees => degrees * Math.PI / 180;
@@ -98,4 +100,34 @@ test('focus points come from the deck modules, follow them, and include the audi
 
   // Templates without authored modules still get their deck as a focus point.
   assert.equal(focusMarks(RIG_TEMPLATES.arena_mainstage)[0].name, 'Main deck');
+});
+
+test('rebuilt heads initialize cue and unit focus from the new mounts before the next frame', () => {
+  const rig = withPlatforms(createBlankDesign(), [
+    { id: 'riser', name: 'Riser', x: 2, z: -2, width: 3, depth: 2, height: 1.5 },
+  ]);
+  const [riser, audience] = focusMarks(rig);
+  const makeFixture = (type, isFloor, defaultFocus) => ({
+    ...hang(isFloor, { x: 0, y: 0.4, z: 0 }, new THREE.Vector3(4, 0, 2), 0.6),
+    type, isFloor, defaultFocus, motion: 'pan-tilt', pivotY: YOKE_OFFSET + HEAD_OFFSET,
+    currentPan: 0, currentTilt: 0,
+  });
+  const beam = makeFixture('beam', false, audience);
+  const wash = makeFixture('wash', true, audience);
+  const free = makeFixture('wash', false, null);
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    currentRig: rig,
+    currentState: { ...INITIAL_SHOW_STATE, movementMode: 'manual', focusMarkId: riser.id, manualPan: 0,
+      manualTilt: 0, movingGroups: { wash: { focusMarkId: null } } },
+    movingFixtures: [beam, wash, free],
+    focusLocal: new THREE.Vector3(),
+  });
+  engine.initializeFixtureFocus();
+  assert.ok(missDistance(beam, new THREE.Vector3(riser.x, riser.y, riser.z)) < 1e-6);
+  assert.ok(missDistance(wash, new THREE.Vector3(audience.x, audience.y, audience.z)) < 1e-6);
+  for (const fixture of [beam, wash, free]) {
+    assert.equal(fixture.currentPan, fixture.yoke.rotation.y);
+    assert.equal(fixture.currentTilt, fixture.head.rotation.x);
+  }
+  assert.equal(free.currentTilt, 0);
 });

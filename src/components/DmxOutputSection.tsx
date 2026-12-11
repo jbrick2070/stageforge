@@ -3,7 +3,9 @@ import { AlertTriangle, RefreshCw, Search, ShieldAlert, ShieldCheck, Square, Zap
 import type { LiveDmxControllerApi } from '../dmx/useLiveDmxOutput';
 import { formatArtNetAddress, parseTargetList, type DmxOutputMode } from '../dmx/liveDmx';
 import { summarizePhysicalDrive } from '../dmx/physicalDmx';
+import { formatDmxLabel } from '../data/dmxPatch';
 import type { PreflightReport } from '../data/preflight';
+import type { MvrInterchange } from '../data/showFile';
 import type { RigConfig } from '../types/show';
 
 export const DMX_ADVANCED_OPEN_STORAGE_KEY = 'stageforge.dmxAdvancedOpen.v1';
@@ -28,6 +30,7 @@ interface DmxOutputSectionProps {
   output: LiveDmxControllerApi;
   hidden?: boolean;
   rig?: RigConfig;
+  fixtureSpecs?: MvrInterchange['fixtureSpecs'];
   hasCatalogFixtures?: boolean;
   preflight?: PreflightReport;
   liveViolationMessage?: string | null;
@@ -40,6 +43,7 @@ export const DmxOutputSection: React.FC<DmxOutputSectionProps> = ({
   output,
   hidden,
   rig,
+  fixtureSpecs,
   hasCatalogFixtures,
   preflight,
   liveViolationMessage,
@@ -48,7 +52,9 @@ export const DmxOutputSection: React.FC<DmxOutputSectionProps> = ({
   onOpenPreflight,
 }) => {
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(readAdvancedOpen);
-  const physicalSummary = useMemo(() => (rig ? summarizePhysicalDrive(rig) : null), [rig]);
+  const physicalSummary = useMemo(() => (rig ? summarizePhysicalDrive(rig, fixtureSpecs) : null), [rig, fixtureSpecs]);
+  const simulationOnlyGroups = new Set(physicalSummary?.simulationOnly.map(item => item.groupKey)).size;
+  const implementedGroups = new Map(physicalSummary?.implemented.map(item => [item.groupKey, item]));
 
   const {
     hasDesktopBridge,
@@ -245,24 +251,24 @@ export const DmxOutputSection: React.FC<DmxOutputSectionProps> = ({
               {physicalSummary.hasSimulationOnly && (
                 <div role="note" className="rounded border border-amber-400/40 bg-amber-950/40 px-2 py-1 text-[9px] text-amber-100 space-y-0.5">
                   <div className="font-semibold">
-                    {physicalSummary.simulationOnly.length} fixture {physicalSummary.simulationOnly.length === 1 ? 'group' : 'groups'} not driven (simulation only) — neutral zeros sent:
+                    {simulationOnlyGroups} fixture {simulationOnlyGroups === 1 ? 'group' : 'groups'} not driven (simulation only) — neutral zeros sent:
                   </div>
                   <ul className="list-disc pl-3.5 text-amber-200/90 space-y-0.5">
                     {physicalSummary.simulationOnly.slice(0, 6).map((item) => (
-                      <li key={`${item.location}:${item.id}`}>
-                        {item.modelName}{item.dmxMode ? ` (${item.dmxMode})` : ''} ×{item.count} — not driven (simulation only)
+                      <li key={`${item.groupKey}:${item.rangeIndex}`}>
+                        {item.modelName}{item.dmxMode ? ` (${item.dmxMode})` : ''} ×{item.count} · {formatDmxLabel(item.universe, item.start)}–{String(item.end).padStart(3, '0')} — not driven (simulation only)
                       </li>
                     ))}
                     {physicalSummary.simulationOnly.length > 6 && (
-                      <li>+{physicalSummary.simulationOnly.length - 6} more groups</li>
+                      <li>+{physicalSummary.simulationOnly.length - 6} more patch ranges</li>
                     )}
                   </ul>
                 </div>
               )}
               {physicalSummary.hasImplemented && (
                 <p role="note" className="rounded border border-emerald-400/35 bg-emerald-950/35 px-2 py-1 text-[9px] text-emerald-100">
-                  Implemented personalities ({physicalSummary.implemented.length}):{' '}
-                  {physicalSummary.implemented.map((item) => `${item.modelName} (${item.dmxMode ?? 'default'})`).join(', ')}.
+                  Implemented personalities ({implementedGroups.size}):{' '}
+                  {[...implementedGroups.values()].map((item) => `${item.modelName} (${item.dmxMode ?? 'default'})`).join(', ')}.
                 </p>
               )}
             </div>

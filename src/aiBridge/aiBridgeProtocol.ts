@@ -1,3 +1,4 @@
+import { cloneConcertOptics, DEFAULT_CONCERT_OPTICS, isDefaultConcertOptics } from '../data/concertOptics';
 import type {
   AudioMapping,
   CameraPreset,
@@ -20,6 +21,8 @@ import {
   type ShowTimeline,
   type StageForgeShowFile,
 } from '../data/showFile';
+import type { ShowCameraShot } from '../data/cameraShotTypes';
+import type { AudioLtcConfig, SpectacleDocument } from '../types/spectacleTypes';
 import {
   catalogLedPanels,
   EQUIPMENT_CATALOG,
@@ -36,6 +39,7 @@ import {
 import type { PreflightReport } from '../data/preflight';
 import type { ClockMode } from '../showControl/clockOwner';
 import type { CrowdLayout } from '../data/crowdPlacement';
+import type { AssetBundleReference } from '../data/bundleAssets';
 
 export const AUDIENCE_SCAN_ERROR = 'a human must enable audience scanning on the desk';
 export const MAX_PENDING_PROPOSALS = 8;
@@ -81,8 +85,13 @@ export interface AiDeskSnapshot {
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResources?: Map<string, Uint8Array>;
+  mvrResources?: ReadonlyMap<string, Uint8Array>;
+  bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
+  cameraShots?: ShowCameraShot[];
+  /** Show v24 preview-only spectacle layer (fixtures, programs). Preserved verbatim across proposals. */
+  spectacle?: SpectacleDocument;
+  audioLtc?: AudioLtcConfig;
   look: ShowState;
   /** Runtime status for get_state. Authored looks and revert snapshots exclude the hold. */
   operatorBlackout?: boolean;
@@ -109,8 +118,12 @@ export interface AiRevertSnapshot {
   stage?: NativeStage;
   crowd?: CrowdLayout;
   interchange?: ShowInterchange;
-  mvrResources?: Map<string, Uint8Array>;
+  mvrResources?: ReadonlyMap<string, Uint8Array>;
+  bundleAssets?: AssetBundleReference;
   cues: ShowCue[];
+  cameraShots?: ShowCameraShot[];
+  spectacle?: SpectacleDocument;
+  audioLtc?: AudioLtcConfig;
   look: ShowState;
   activeCueId: string | null;
   timeline?: ShowTimeline;
@@ -122,7 +135,7 @@ export interface AiRevertSnapshot {
   takeMetaExplicit?: boolean;
 }
 
-/** Capture an isolated in-memory revert snapshot of the desk, preserving MVR resources (Codex R2). */
+/** Capture an isolated desk snapshot with its own lease on bundled bytes. */
 export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.now()): AiRevertSnapshot {
   return {
     capturedAt,
@@ -130,8 +143,12 @@ export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.n
     stage: desk.stage ? structuredClone(desk.stage) : undefined,
     crowd: desk.crowd ? structuredClone(desk.crowd) : undefined,
     interchange: desk.interchange ? structuredClone(desk.interchange) : undefined,
-    mvrResources: desk.mvrResources ? new Map(desk.mvrResources) : undefined,
+    mvrResources: desk.mvrResources,
     cues: structuredClone(desk.cues),
+    cameraShots: desk.cameraShots ? structuredClone(desk.cameraShots) : undefined,
+    // Spectacle documents are replaced immutably by every edit, so the revert snapshot can share them.
+    spectacle: desk.spectacle,
+    audioLtc: desk.audioLtc,
     look: structuredClone(desk.look),
     activeCueId: desk.activeCueId,
     timeline: desk.timeline ? structuredClone(desk.timeline) : undefined,
@@ -141,6 +158,7 @@ export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.n
     music: desk.music ? structuredClone(desk.music) : undefined,
     expectedMusic: desk.expectedMusic ? structuredClone(desk.expectedMusic) : undefined,
     takeMetaExplicit: desk.takeMetaExplicit,
+    bundleAssets: desk.bundleAssets?.retain(),
   };
 }
 
@@ -310,7 +328,7 @@ function stableStringify(value: unknown): string {
  */
 export function computeAuthoredRevision(desk: Pick<
   AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline'
+  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline' | 'cameraShots' | 'spectacle'
 >): string {
   const payload = stableStringify({
     rig: desk.rig,
@@ -318,6 +336,10 @@ export function computeAuthoredRevision(desk: Pick<
     crowd: desk.crowd ?? null,
     interchange: desk.interchange ?? null,
     cues: desk.cues,
+    cameraShots: desk.cameraShots ?? null,
+    // Show v24: stableStringify skips undefined, so documents without a spectacle keep their revision. (`audioLtc`
+    // only changes by opening a file, which already changes the revision.)
+    spectacle: desk.spectacle,
     timeline: desk.timeline ?? null,
   });
   return `doc-${fnv1aHex(payload)}-${payload.length}`;
@@ -329,7 +351,7 @@ export function computeAuthoredRevision(desk: Pick<
  */
 export function computeDeskRevision(desk: Pick<
   AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'look' | 'activeCueId' | 'timeline'
+  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'look' | 'activeCueId' | 'timeline' | 'cameraShots' | 'spectacle'
 >): string {
   const payload = stableStringify({
     rig: desk.rig,
@@ -337,6 +359,10 @@ export function computeDeskRevision(desk: Pick<
     crowd: desk.crowd ?? null,
     interchange: desk.interchange ?? null,
     cues: desk.cues,
+    cameraShots: desk.cameraShots ?? null,
+    // Show v24: stableStringify skips undefined, so documents without a spectacle keep their revision. (`audioLtc`
+    // only changes by opening a file, which already changes the revision.)
+    spectacle: desk.spectacle,
     look: desk.look,
     activeCueId: desk.activeCueId,
     timeline: desk.timeline ?? null,
@@ -370,6 +396,13 @@ function applyValidatedLookPatch(base: ShowState, patch: Partial<ShowState>): Sh
         next.audioMap = structuredClone(am);
       } else {
         delete next.audioMap;
+      }
+    } else if (key === 'concertOptics') {
+      const co = val as ShowState['concertOptics'];
+      if (co && !isDefaultConcertOptics(co)) {
+        next.concertOptics = structuredClone(co);
+      } else {
+        delete next.concertOptics;
       }
     } else {
       Object.defineProperty(next, key, {
@@ -463,6 +496,15 @@ export function compileLookProposal(
       }
       const baseLed = { ...structuredClone(desk.look.led), customMediaUrl: null, customMediaType: null };
       expandedPatch.led = { ...baseLed, ...structuredClone(v), customMediaUrl: null, customMediaType: null };
+    } else if (k === 'concertOptics' && isPlainObject(v)) {
+      const baseOptics = cloneConcertOptics(desk.look.concertOptics ?? DEFAULT_CONCERT_OPTICS);
+      const mergedOptics: Record<string, unknown> = { ...baseOptics, ...structuredClone(v) };
+      if (isPlainObject(v.gobo)) mergedOptics.gobo = { ...baseOptics.gobo, ...structuredClone(v.gobo) };
+      if (isPlainObject(v.venueGrounding)) mergedOptics.venueGrounding = { ...baseOptics.venueGrounding, ...structuredClone(v.venueGrounding) };
+      if (isPlainObject(v.mirrorBall)) mergedOptics.mirrorBall = { ...baseOptics.mirrorBall, ...structuredClone(v.mirrorBall) };
+      if (isPlainObject(v.pixelFx)) mergedOptics.pixelFx = { ...baseOptics.pixelFx, ...structuredClone(v.pixelFx) };
+      if (isPlainObject(v.confetti)) mergedOptics.confetti = { ...baseOptics.confetti, ...structuredClone(v.confetti) };
+      expandedPatch.concertOptics = mergedOptics;
     } else {
       expandedPatch[k] = structuredClone(v);
     }
@@ -490,6 +532,10 @@ export function compileLookProposal(
   };
 }
 
+/** Cue-list validation against the desk's rig, camera shots and v24 spectacle programs. */
+const validateDeskCues = (cues: unknown[], desk: AiDeskSnapshot) =>
+  validateCueListForRig(cues, desk.rig, 'cues', desk.cameraShots, desk.spectacle);
+
 export function compileCueProposal(
   args: {
     action: 'create' | 'edit' | 'remove' | 'reorder';
@@ -514,7 +560,7 @@ export function compileCueProposal(
       ? Math.max(0, Math.min(nextCues.length, args.insertIndex))
       : nextCues.length;
     nextCues.splice(idx, 0, rawCue);
-    const validated = validateCueListForRig(nextCues, desk.rig, 'cues');
+    const validated = validateDeskCues(nextCues, desk);
     assertNoAudienceScan(validated[idx]);
     autoSummary = `Create cue "${validated[idx].name}" (#${idx + 1})`;
     diffLines.push(`+ Cue #${idx + 1}: "${validated[idx].name}" (id: ${validated[idx].id})`);
@@ -544,7 +590,7 @@ export function compileCueProposal(
       };
     }
     nextCues[idx] = updated as unknown as ShowCue;
-    const validated = validateCueListForRig(nextCues, desk.rig, 'cues');
+    const validated = validateDeskCues(nextCues, desk);
     if (validated[idx].state.laser?.audienceScan === true && existing.state.laser?.audienceScan !== true) {
       throw new Error(AUDIENCE_SCAN_ERROR);
     }
@@ -563,7 +609,7 @@ export function compileCueProposal(
     if (idx < 0) throw new Error(`Cue "${args.cueId}" does not exist.`);
     const [removed] = nextCues.splice(idx, 1);
     if (nextActiveCueId === removed.id) nextActiveCueId = null;
-    const validated = validateCueListForRig(nextCues, desk.rig, 'cues');
+    const validated = validateDeskCues(nextCues, desk);
     autoSummary = `Remove cue "${removed.name}"`;
     diffLines.push(`- Cue #${idx + 1}: "${removed.name}" (id: ${removed.id})`);
     return {
@@ -588,7 +634,7 @@ export function compileCueProposal(
       seen.add(id);
       reordered.push(byId.get(id)!);
     }
-    const validated = validateCueListForRig(reordered, desk.rig, 'cues');
+    const validated = validateDeskCues(reordered, desk);
     autoSummary = `Reorder ${validated.length} cues`;
     diffLines.push(`Order: ${validated.map((c) => c.name).join(' → ')}`);
     return {
@@ -607,7 +653,7 @@ export function compileTakeProposal(
   desk: AiDeskSnapshot,
 ): { summary: string; diffLines: string[]; candidate: AiProposalCandidate } {
   assertNoAudienceScan(rawTimeline);
-  const validated = validateTimelineForRig(rawTimeline, desk.rig, desk.stage, 'timeline');
+  const validated = validateTimelineForRig(rawTimeline, desk.rig, desk.stage, 'timeline', desk.cameraShots, desk.spectacle);
   assertNoAudienceScan(validated);
   const diffLines = [
     `Events: ${desk.timeline?.events.length ?? 0} → ${validated.events.length}`,

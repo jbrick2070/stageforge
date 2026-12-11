@@ -74,7 +74,7 @@ async function openShow(page, show, asViewer = false) {
   await expect(files).toBeHidden();
 }
 
-test('focused GO consumes Space once and the operator hold survives Follow and authored cue recall', async ({ page }) => {
+test('focused GO consumes Space once and the operator hold survives Follow and authored cue recall @safety', async ({ page }) => {
   await freeze(page);
   await openShow(page, rehearsal());
   await button(page, 'Show cues').press('Enter');
@@ -138,14 +138,15 @@ test('focused GO consumes Space once and the operator hold survives Follow and a
   expect(await summary(page)).toMatchObject({ blackout: true, authoredBlackout: true, operatorBlackout: false });
 });
 
-test('first held control tick and immediate re-arm deliver dark ETC intensity to a mock listener', async ({ page }) => {
+test('first held control tick and immediate re-arm deliver dark ETC intensity to a mock listener @safety', async ({ page }) => {
   await page.route('**/operator-dmx-test', route => route.fulfill({
     contentType: 'text/html', body: '<div id="stage" style="width:320px;height:180px"></div>',
   }));
   await page.goto('/operator-dmx-test');
   const output = await page.evaluate(async () => {
     const { StageEngine } = await import('/src/engine/StageEngine.ts');
-    const { INITIAL_SHOW_STATE, RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const rig = structuredClone(RIG_TEMPLATES.club_stage);
     const etc = dmxUniverse => ({
       id: `etc-${dmxUniverse}`, modelName: 'ETC ColorSource PAR', type: 'wash', count: 1,
@@ -221,7 +222,7 @@ test('first held control tick and immediate re-arm deliver dark ETC intensity to
   expect(output.restored).toEqual(output.bright);
 });
 
-test('replay pause and idle seeks clear replay holds while preserving live owners', async ({ page }) => {
+test('replay pause and idle seeks clear replay holds while preserving live owners @safety', async ({ page }) => {
   await freeze(page);
   await openShow(page, rehearsal(true));
   await button(page, 'Show cues').press('Enter');
@@ -275,7 +276,7 @@ test('replay pause and idle seeks clear replay holds while preserving live owner
   await page.keyboard.up('b');
 });
 
-test('Pitch Viewer plays the authored look and the editor restores its hold without re-arming', async ({ page }) => {
+test('Pitch Viewer plays the authored look and the editor restores its hold without re-arming @safety', async ({ page }) => {
   await freeze(page);
   await openShow(page, rehearsal());
   await holdButton(page).press('Enter');

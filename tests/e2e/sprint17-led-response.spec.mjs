@@ -130,9 +130,14 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
       led: { enabled: true, brightness: 1, visualMode: 'custom', customMediaUrl: solidUrl, customMediaType: 'image', speed: 0 },
     });
     // Wait for TextureLoader to bind the blob PNG and settle preview governor (> 380 ms)
-    await new Promise((r) => setTimeout(r, 200));
+    probe.setCameraPose([cx, cy, cz + 11], [cx, cy, cz]);
     probe.stepAndReadLuminance(220);
     probe.stepAndReadLuminance(220);
+    for (let i = 0; i < 25; i++) {
+      const g = probe.stepAndReadLuminance(40).grid;
+      if (Math.max(g.cells[27].y, g.cells[28].y, g.cells[35].y, g.cells[36].y) > 0.02) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
 
     const samplePose = async (deg, dist, captureImages = false) => {
       const rad = (deg * Math.PI) / 180;
@@ -226,9 +231,9 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
     ]);
   }
 
-  // Default-off check
-  expect(curvedAnalysis.initialLedWalls.angularResponseRequested).toBe(false);
-  expect(curvedAnalysis.initialLedWalls.angularResponseActive).toBe(false);
+  // Wave D2: desktop Auto resolves to Balanced (ledAngularResponse ON); Performance / explicit off disables cleanly.
+  expect(curvedAnalysis.initialLedWalls.angularResponseRequested).toBe(true);
+  expect(curvedAnalysis.initialLedWalls.angularResponseActive).toBe(true);
   expect(curvedAnalysis.initialLedWalls.materialCount).toBeGreaterThanOrEqual(2); // curved main wall + Side IMAG wings
 
   // Zero added draws and bit-identical restoration when toggled off again
@@ -504,6 +509,9 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
     const probe = window.stageforgeProbe;
     const gp = probe.graphicsProbe();
     const [cx, cy, cz] = gp.ledWalls.primaryCenter;
+    // Use Performance (1.0x emissive gain) so cybergrid's 1.4x sun stays below the NeutralToneMapping
+    // shoulder when verifying fractional-DPR linear angular attenuation.
+    probe.setQualityPreset('performance');
     probe.setRenderSettings({ bloom: 'off', ledAngularResponse: false });
     probe.patchShowState({
       autoDirector: false,
@@ -585,6 +593,9 @@ test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view fl
   // 1. Desktop 1280x720 warmed A/B benchmark (Arena Rock)
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
+    // Settle preview blackout-recovery governor after playSynthDemo's opening blackout (> 333 ms)
+    probe.stepAndReadLuminance(220);
+    probe.stepAndReadLuminance(220);
     // Warm up compiled LED_ANGULAR_RESPONSE program first so steady-state frame cost is measured cleanly
     probe.setRenderSettings({ ledAngularResponse: true });
     probe.redrawAndCapture();
@@ -705,19 +716,22 @@ test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view fl
 
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
-    probe.setRenderSettings({ ledAngularResponse: true });
+    // Settle preview blackout-recovery governor after playSynthDemo's opening blackout (> 333 ms)
+    probe.stepAndReadLuminance(220);
+    probe.stepAndReadLuminance(220);
+    probe.setRenderSettings({ phoneFrameRate: 'full', ledAngularResponse: true });
     probe.redrawAndCapture();
     probe.setRenderSettings({ ledAngularResponse: false });
     probe.redrawAndCapture();
   });
   await waitFrames(page, 4);
   const phoneOff = await page.evaluate(() =>
-    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
+    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 3, gpu: false })
   );
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ ledAngularResponse: true }));
   await waitFrames(page, 4);
   const phoneOn = await page.evaluate(() =>
-    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
+    window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 3, gpu: false })
   );
   const phoneProbeOn = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
 
@@ -732,6 +746,7 @@ test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view fl
   expect(panelBox).not.toBeNull();
   expect(panelBox.x).toBeGreaterThanOrEqual(0);
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
+  await page.getByTestId('display-advanced-summary').click();
   await page.getByTestId('render-led-angular-checkbox').check();
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');

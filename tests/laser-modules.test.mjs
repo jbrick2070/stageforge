@@ -73,7 +73,8 @@ const {
 
 const { BakedIldaClip, ildaMeshScale } = await compiler.ssrLoadModule('/src/engine/ildaRenderer.ts');
 const { LASER_CONE_VERT, LASER_SHEET_VERT } = await compiler.ssrLoadModule('/src/engine/shaders.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { createBlankDesign } = await compiler.ssrLoadModule('/src/data/stageDesign.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { writeDmxChannels } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');

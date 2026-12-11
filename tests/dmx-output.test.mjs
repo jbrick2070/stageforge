@@ -354,6 +354,8 @@ test('sACN UDP loopback streams both universes, persists CID, and sends zero bla
       userDataDir: tmpDir,
       testPorts: { sacn: receiver.port },
       blackoutPaceMs: 24,
+      // Exercise packet ordering under parallel load. The stalled-send case covers the watchdog.
+      shutdownTimeoutMs: 3000,
     });
     assert.equal(ctrl.isRunning(), false);
     assert.equal(ctrl.getStatus().enabled, false);
@@ -385,44 +387,36 @@ test('sACN UDP loopback streams both universes, persists CID, and sends zero bla
     });
 
     const countBeforeShutdown = receiver.received.length;
-    await ctrl.shutdown('disable');
+    const stopped = await ctrl.shutdown('disable');
     assert.equal(ctrl.isRunning(), false);
     assert.equal(ctrl.getStatus().enabled, false);
+    assert.equal(stopped.lastStopReason, 'disable');
 
     // Allow the OS loopback UDP receive queue to deliver the final sent datagrams.
-    await waitFor(() => {
-      const u1Tail = receiver.received
-        .slice(countBeforeShutdown)
-        .map((r) => packets.decodeSacnPacket(r.buf))
-        .filter((p) => p && p.universe === 1);
-      const termCount = u1Tail.filter((p) => (p.options & packets.SACN_OPT_STREAM_TERMINATED) !== 0).length;
-      return termCount >= 3;
-    }, 1000);
-
-    const shutdownPackets = receiver.received
+    const readShutdownPackets = () => receiver.received
       .slice(countBeforeShutdown)
       .map((r) => packets.decodeSacnPacket(r.buf))
       .filter(Boolean);
+    const terminated = (packet) => (packet.options & packets.SACN_OPT_STREAM_TERMINATED) !== 0;
+    await waitFor(() => {
+      const finalPackets = readShutdownPackets().filter(terminated);
+      return [1, 2].every(universe => finalPackets.filter(packet => packet.universe === universe).length >= 3);
+    });
 
-    // Filter to Universe 1 to check exact ordering: 3 zero data frames BEFORE 3 Stream_Terminated frames.
-    // Skip any in-flight live packet queued in the OS loopback buffer just before shutdown started.
-    const u1AllTail = shutdownPackets.filter((p) => p.universe === 1);
-    const firstZeroIndex = u1AllTail.findIndex((p) => p.slots.every((v) => v === 0));
-    assert.ok(firstZeroIndex >= 0, 'shutdown must emit zero-slot blackout frames');
-    const u1Shutdown = u1AllTail.slice(firstZeroIndex);
-    assert.ok(u1Shutdown.length >= 6, `expected >= 6 U1 shutdown packets, got ${u1Shutdown.length}`);
-    const firstTermIndex = u1Shutdown.findIndex((p) => (p.options & packets.SACN_OPT_STREAM_TERMINATED) !== 0);
-    assert.ok(firstTermIndex >= 3, `expected at least 3 zero frames before Stream_Terminated (firstTermIndex=${firstTermIndex})`);
-    const zeroFrames = u1Shutdown.slice(0, firstTermIndex);
-    const termFrames = u1Shutdown.slice(firstTermIndex);
-    assert.equal(termFrames.length, 3, 'must emit exactly 3 Stream_Terminated packets per universe');
-    for (const p of zeroFrames) {
-      assert.equal(p.options & packets.SACN_OPT_STREAM_TERMINATED, 0);
-      assert.ok(p.slots.every((v) => v === 0), 'pre-terminate blackout frames must be all zeros');
-    }
-    for (const p of termFrames) {
-      assert.equal(p.options & packets.SACN_OPT_STREAM_TERMINATED, packets.SACN_OPT_STREAM_TERMINATED);
-      assert.ok(p.slots.every((v) => v === 0));
+    const shutdownPackets = readShutdownPackets();
+    for (const universe of [1, 2]) {
+      // Skip any in-flight live packet queued just before shutdown started.
+      const tail = shutdownPackets.filter(packet => packet.universe === universe);
+      const firstZeroIndex = tail.findIndex(packet => packet.slots.every(value => value === 0));
+      assert.ok(firstZeroIndex >= 0, `universe ${universe} must emit zero-slot blackout frames`);
+      const drain = tail.slice(firstZeroIndex);
+      const firstTermIndex = drain.findIndex(terminated);
+      assert.ok(firstTermIndex >= 3, `universe ${universe} needs at least 3 zero frames before Stream_Terminated`);
+      assert.equal(drain.length - firstTermIndex, 3, `universe ${universe} must emit exactly 3 Stream_Terminated packets`);
+      for (const [index, packet] of drain.entries()) {
+        assert.equal(terminated(packet), index >= firstTermIndex, `universe ${universe} must send blackout before termination`);
+        assert.ok(packet.slots.every(value => value === 0), `universe ${universe} shutdown slots must be all zeros`);
+      }
     }
 
     // Verify complete silence after shutdown.

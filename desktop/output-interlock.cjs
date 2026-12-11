@@ -106,7 +106,7 @@ function createOutputInterlock(options = {}) {
 
   function canEnableBridge() {
     if (admissionsClosed) return 'StageForge is closing.';
-    if (preview) return 'Stop Art-Net input before enabling the AI bridge.';
+    if (preview) return `Stop ${preview.label} input before enabling the AI bridge.`;
     if (discovery) return 'Wait for Art-Net discovery to finish before enabling the AI bridge.';
     if (bridgePhase === 'starting' || bridgePhase === 'stopping') {
       return 'AI bridge is currently changing state; wait a moment and try again.';
@@ -126,25 +126,25 @@ function createOutputInterlock(options = {}) {
 
   function canClaimOutput() {
     if (admissionsClosed) return 'StageForge is closing.';
-    if (preview) return 'Stop Art-Net input before arming or enabling live DMX output.';
+    if (preview) return `Stop ${preview.label} input before arming or enabling live DMX output.`;
     if (bridgePhase !== 'off') {
       return 'Disable the AI bridge before arming or enabling live DMX output.';
     }
     return null;
   }
 
-  function reservePreview(wcId) {
+  function reservePreview(wcId, label = 'Art-Net') {
     if (admissionsClosed) throw new Error('StageForge is closing.');
-    if (preview) throw new Error('Art-Net input is busy in another attempt or window.');
-    if (isBridgeHoldingAuthority()) throw new Error('Disable the AI bridge before starting Art-Net input.');
-    if (hasOutputAuthority()) throw new Error('Stop or disarm DMX output and wait for discovery or USB cleanup before starting Art-Net input.');
-    preview = { wcId };
+    if (preview) throw new Error(`${preview.label} input is busy in another attempt or window.`);
+    if (isBridgeHoldingAuthority()) throw new Error(`Disable the AI bridge before starting ${label} input.`);
+    if (hasOutputAuthority()) throw new Error(`Stop or disarm DMX output and wait for discovery or USB cleanup before starting ${label} input.`);
+    preview = { wcId, label };
     return preview;
   }
 
   function reserveDiscovery(wcId) {
     if (admissionsClosed) throw new Error('StageForge is closing.');
-    if (preview) throw new Error('Stop Art-Net input before scanning for Art-Net nodes.');
+    if (preview) throw new Error(`Stop ${preview.label} input before scanning for Art-Net nodes.`);
     if (isBridgeHoldingAuthority()) throw new Error('Disable the AI bridge before scanning for Art-Net nodes.');
     if (discovery) throw new Error('Art-Net discovery is already busy in another attempt or window.');
     discovery = { wcId };

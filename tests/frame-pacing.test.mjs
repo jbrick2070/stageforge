@@ -193,7 +193,7 @@ function preview(t) {
     telemetryAccum: 0,
     controlLoopSeq: 0,
     renderer: { info: { reset() {}, render: { calls: 1, triangles: 9 } } },
-    composer: { render() { clock += 1; renders.push(time); } },
+    post: { render() { clock += 1; renders.push(time); } },
     particles: { getStats: () => ({ uploadBytes: 0 }) },
     ledWallMats: [],
     audioGetter(dt) {

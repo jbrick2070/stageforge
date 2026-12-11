@@ -1,0 +1,185 @@
+import { expect, test } from '@playwright/test';
+import { strToU8, zipSync } from 'fflate';
+
+/**
+ * Sprint F4 — drone swarm, procedural formations, continuous clearance QA, Skybrush / CSV import (VIRTUAL PREVIEW —
+ * NOT A FLIGHT SYSTEM):
+ *  - real WebGL: a placed swarm renders non-black pixels; readPixels exactly 0 on blackout; zero new THREE.Lights
+ *  - Spectacle tab: + Drones ×100, a text "LAGOON" formation key, Run Clearance QA (disclaimer + verdict),
+ *    import a synthetic .skyc and a drone CSV with report → commit, fixture count, Undo / Redo as ONE document edit
+ */
+const POLL = { timeout: 25_000 };
+
+function collectErrors(page) {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+  });
+  return errors;
+}
+
+async function openStudio(page) {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto('/?probe&no-sw');
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe?.getOfflineSessionHost?.())), POLL).toBe(true);
+}
+
+/** Synthetic Skybrush .skyc: `n` drones climbing 20 m (Skybrush Z-up), a red/black ledctrl loop, a pyro section. */
+function syntheticSkyc(n = 12) {
+  const lights = Buffer.from([0x0c, 3, 0x04, 255, 0, 0, 25, 0x06, 25, 0x0d, 0x00]).toString('base64');
+  const show = {
+    version: 1,
+    swarm: {
+      drones: Array.from({ length: n }, (_, i) => ({
+        type: 'generic',
+        settings: {
+          name: `Drone ${i + 1}`,
+          trajectory: { version: 1, takeoffTime: 0, points: [[0, [i * 3, 0, 0], []], [5, [i * 3, 0, 20], [[i * 3, 0, 6], [i * 3, 0, 14]]]] },
+          lights: { version: 1, data: lights },
+        },
+      })),
+    },
+    pyro: { events: [] },
+  };
+  return Buffer.from(zipSync({ 'show.json': strToU8(JSON.stringify(show)) }));
+}
+
+const fixtureButtons = (page) => page.getByTestId('spectacle-fixture-list').locator('[data-testid^="spectacle-fixture-"]');
+
+test('F4 render: a swarm is non-black, readPixels 0 on blackout, zero new lights', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = collectErrors(page);
+  await openStudio(page);
+
+  const r = await page.evaluate(async () => {
+    const engine = window.stageforgeProbe.getOfflineSessionHost();
+    const renderer = engine.renderer;
+    const gl = renderer.getContext();
+    const cam = engine.camera;
+    const dir = cam.getWorldDirection(cam.position.clone());
+    const at = cam.position.clone().addScaledVector(dir, 60);
+    const read = (object) => {
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(0x000000, 0);
+      renderer.render(object, cam);
+      const px = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      renderer.setRenderTarget(prev);
+      let s = 0;
+      for (let i = 0; i < px.length; i += 4) s += px[i] + px[i + 1] + px[i + 2];
+      return s;
+    };
+    const countLights = () => { let n = 0; engine.scene.traverse((o) => { if (o.isLight) n++; }); return n; };
+    const doc = {
+      mode: 'preview-only', version: 1, seed: 4,
+      droneGroups: [{
+        id: 'drones-1', label: 'Swarm', count: 200, source: 'procedural', originM: [at.x, at.y - 20, at.z], yawDeg: 0, scale: 1, minClearanceM: 1.5, startMs: 0,
+        formation: { algorithm: 'sf-formations-1', seed: 4, keys: [{ atMs: 0, shape: 'grid', centerM: [at.x, at.y, at.z], sizeM: 40, yawDeg: 0, transitionMs: 2000, rgb: [1, 0.6, 0.2] }] },
+      }],
+    };
+    const out = { lightsBefore: countLights() };
+    await engine.setSpectacleDocument(doc);
+    const runtime = engine.spectacle;
+    runtime.evaluate(0, 1 / 60, false);
+    const sys = runtime.getSubsystem('drones');
+    out.loaded = Boolean(sys);
+    out.count = sys?.droneCount ?? 0;
+    out.lit = read(sys.group);
+    out.stats = runtime.getStats();
+    runtime.evaluate(0, 1 / 60, true);
+    out.blackout = read(runtime.getGroup());
+    engine.spectacleMaster = 0;
+    runtime.evaluate(0, 1 / 60, false);
+    out.masterZero = read(runtime.getGroup());
+    engine.spectacleMaster = 1;
+    out.lightsAfter = countLights();
+    return out;
+  });
+
+  expect(r.loaded).toBe(true);
+  expect(r.count).toBe(200);
+  expect(r.lit).toBeGreaterThan(0);
+  expect(r.stats.drawCalls).toBeLessThanOrEqual(2);
+  expect(r.stats.triangles).toBeLessThanOrEqual(20480);
+  expect(r.blackout).toBe(0);
+  expect(r.masterZero).toBe(0);
+  expect(r.lightsAfter).toBe(r.lightsBefore);
+  expect(errors).toEqual([]);
+});
+
+test('F4 Spectacle tab: + Drones ×100, "LAGOON" key, Clearance QA disclaimer, .skyc + CSV import commit, Undo / Redo', async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors = collectErrors(page);
+  await openStudio(page);
+
+  await page.getByRole('button', { name: 'Spectacle', exact: true }).click();
+  await expect(page.getByTestId('spectacle-panel')).toBeVisible(POLL);
+  await expect(page.getByTestId('f4-editor')).toBeVisible(POLL);
+  const fixturesStart = await fixtureButtons(page).count();
+
+  // Place a procedural swarm.
+  await page.getByTestId('spectacle-add-drones').click();
+  await expect(page.getByTestId('f4-group-inspector')).toBeVisible(POLL);
+  await expect(page.getByTestId('f4-group-count')).toContainText('1 swarm(s) · 100 drones', POLL);
+  await expect(fixtureButtons(page)).toHaveCount(fixturesStart + 1, POLL);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().spectacle?.getSubsystem('drones')?.droneCount ?? 0), POLL).toBe(100);
+
+  // Text formation key "LAGOON".
+  await page.getByTestId('f4-key-shape').selectOption('text');
+  await page.getByTestId('f4-key-text').fill('LAGOON');
+  await page.getByTestId('f4-add-key').click();
+  await expect(page.getByTestId('f4-key-list').locator('[data-testid^="f4-key-"]')).toHaveCount(2, POLL);
+  await expect(page.getByTestId('f4-key-list')).toContainText('text “LAGOON”');
+
+  // Continuous clearance QA (worker or in-thread fallback) with the mandatory disclaimer.
+  await page.getByTestId('f4-qa-run').click();
+  await expect(page.getByTestId('f4-qa-disclaimer')).toHaveText('Preview QA only — not flight certification', POLL);
+  await expect(page.getByTestId('f4-qa-verdict')).toHaveText('PASS');
+  await expect(page.getByTestId('f4-qa-violations')).toHaveText('0 violation(s)');
+
+  // Preview Swarm runs on the preview clock.
+  await page.getByTestId('f4-preview').click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe.getOfflineSessionHost().spectacle?.preview?.drones)), POLL).toBe(true);
+
+  // Import a synthetic .skyc → report → QA → commit (group + trajectory asset in ONE edit).
+  await page.getByTestId('f4-import-file').setInputFiles({ name: 'lagoon.skyc', mimeType: 'application/zip', buffer: syntheticSkyc(12) });
+  await expect(page.getByTestId('f4-import-report')).toBeVisible(POLL);
+  await expect(page.getByTestId('f4-report-dialect')).toHaveText('skyc');
+  await expect(page.getByTestId('f4-report-counts')).toContainText('12 drones · 5.0 s');
+  await expect(page.getByTestId('f4-report-discarded')).toContainText('Pyro');
+  await page.getByTestId('f4-import-qa').click();
+  await expect(page.getByTestId('f4-import-qa-disclaimer')).toHaveText('Preview QA only — not flight certification', POLL);
+  await page.getByTestId('f4-import-commit').click();
+  await expect(fixtureButtons(page)).toHaveCount(fixturesStart + 2, POLL);
+  await expect(page.getByTestId('f4-group-pick').locator('option')).toHaveCount(2, POLL);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().spectacle?.getSubsystem('drones')?.droneCount ?? 0), POLL).toBe(112);
+
+  // Undo removes the whole import (group + asset) in one step; Redo restores it.
+  await page.getByRole('button', { name: 'Undo document edit', exact: true }).click();
+  await expect(fixtureButtons(page)).toHaveCount(fixturesStart + 1, POLL);
+  await expect(page.getByTestId('f4-group-pick').locator('option')).toHaveCount(1, POLL);
+  await page.getByRole('button', { name: 'Redo document edit', exact: true }).click();
+  await expect(fixtureButtons(page)).toHaveCount(fixturesStart + 2, POLL);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().spectacle?.getSubsystem('drones')?.droneCount ?? 0), POLL).toBe(112);
+
+  // Drone CSV import (StageForge axes) → commit.
+  const csv = ['time_ms,id,x,y,z,r,g,b', '0,a,0,10,-40,255,0,0', '4000,a,0,30,-40,0,0,255', '0,b,4,10,-40,0,255,0', '4000,b,4,30,-40,255,255,255'].join('\n');
+  await page.getByTestId('f4-import-file').setInputFiles({ name: 'swarm.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(page.getByTestId('f4-report-dialect')).toHaveText('csv', POLL);
+  await expect(page.getByTestId('f4-report-counts')).toContainText('2 drones');
+  await page.getByTestId('f4-import-commit').click();
+  await expect(fixtureButtons(page)).toHaveCount(fixturesStart + 3, POLL);
+
+  // Rejected file: actionable error, nothing to commit.
+  await page.getByTestId('f4-import-file').setInputFiles({ name: 'bad.skyb', mimeType: 'application/octet-stream', buffer: Buffer.from('nope!') });
+  await expect(page.getByTestId('f4-import-error')).toBeVisible(POLL);
+  await expect(page.getByTestId('f4-import-commit')).toBeDisabled();
+  await expect(fixtureButtons(page)).toHaveCount(fixturesStart + 3);
+
+  expect(errors).toEqual([]);
+});

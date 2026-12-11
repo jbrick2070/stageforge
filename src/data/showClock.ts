@@ -15,10 +15,29 @@ export interface TransportFrame {
   screen: ScreenRef;
 }
 
+export interface ResolvedConfettiBurst {
+  readonly active: boolean;
+  readonly activatedAtMs: number;
+  readonly ageSeconds: number;
+  readonly burstIndex: number;
+  readonly seed: number;
+}
+
 export interface ResolvedTakeFrame extends TimelineEvent {
   bump: BumpState;
+  /** Runtime-only marker distinguishing reconstructed take frames from raw timeline delta events. Never serialized. */
+  readonly resolvedTake: true;
   /** Runtime-only preview state. Never serialized into a show file. */
   resolvedCuePreview?: ResolvedCuePreview;
+  /** Runtime-only deterministic confetti burst activation metadata reconstructed from `confetti.enabled` transitions. Never serialized. */
+  resolvedConfettiBurst?: ResolvedConfettiBurst;
+}
+
+function deriveConfettiBurstSeed(burstIndex: number, activatedAtMs: number): number {
+  let h = (Math.imul(burstIndex | 0, 0x9e3779b1) ^ Math.imul(activatedAtMs | 0, 0x85ebca6b)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) || 1;
 }
 
 function advanceMusic(music: MusicRef, seconds: number, bpm: number): MusicRef {
@@ -37,6 +56,10 @@ export function resolveTakeFrame(take: ShowTimeline, requestedMs: number, base: 
   let musicAt = 0;
   let screenAt = 0;
   let activeCueFade: { descriptor: CueFadeDescriptor; atMs: number } | undefined;
+  let confettiEnabled = Boolean(frame.look.concertOptics?.confetti?.enabled);
+  let confettiBurstIndex = confettiEnabled ? 1 : 0;
+  let confettiActivatedAtMs = 0;
+  let confettiSeed = confettiEnabled ? deriveConfettiBurstSeed(1, 0) : 0;
   for (const event of take.events) {
     if (event.atMs > atMs) break;
     if (event.music || event.look?.bpm !== undefined) {
@@ -47,6 +70,13 @@ export function resolveTakeFrame(take: ShowTimeline, requestedMs: number, base: 
     if (event.look) {
       frame.look = applyTimelineLookPatch(frame.look, event.look);
       if (!event.cueFade) activeCueFade = undefined;
+      const nextConfetti = Boolean(frame.look.concertOptics?.confetti?.enabled);
+      if (!confettiEnabled && nextConfetti) {
+        confettiBurstIndex += 1;
+        confettiActivatedAtMs = event.atMs;
+        confettiSeed = deriveConfettiBurstSeed(confettiBurstIndex, event.atMs);
+      }
+      confettiEnabled = nextConfetti;
     }
     if (event.cueFade) {
       activeCueFade = event.cueFade.durationMs > 0
@@ -65,13 +95,24 @@ export function resolveTakeFrame(take: ShowTimeline, requestedMs: number, base: 
   const resolvedCuePreview = activeCueFade
     ? resolveCuePreview(activeCueFade.descriptor, atMs - activeCueFade.atMs, running)
     : undefined;
+  const resolvedConfettiBurst: ResolvedConfettiBurst | undefined = confettiEnabled
+    ? {
+        active: true,
+        activatedAtMs: confettiActivatedAtMs,
+        ageSeconds: Math.max(0, (atMs - confettiActivatedAtMs) / 1000),
+        burstIndex: confettiBurstIndex,
+        seed: confettiSeed,
+      }
+    : undefined;
   return {
     ...frame,
     atMs,
+    resolvedTake: true as const,
     bump: running && atMs < take.durationMs ? frame.bump : EMPTY_BUMP_STATE,
     music: { ...music, playing: running && music.playing },
     screen,
     ...(resolvedCuePreview ? { resolvedCuePreview } : {}),
+    ...(resolvedConfettiBurst ? { resolvedConfettiBurst } : {}),
   };
 }
 

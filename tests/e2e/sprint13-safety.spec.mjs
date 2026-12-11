@@ -11,7 +11,7 @@ const DEFERRED_PANEL_NAMES = [
   'MvrImportReport',
 ];
 
-test('L1: startup loads zero deferred editor panel chunks until a panel is opened', async ({ page }) => {
+test('L1: startup loads zero deferred editor panel chunks until a panel is opened @safety', async ({ page }) => {
   const loadedScripts = [];
   let initialJsBytes = 0;
   page.on('response', async (res) => {
@@ -54,7 +54,7 @@ test('L1: startup loads zero deferred editor panel chunks until a panel is opene
   console.log(`L1 startup JS: ${startupCount} scripts, ${startupBytes} bytes`);
 });
 
-test('H1 + H4: physical DMX outputs neutral zeros for unimplemented catalogue fixtures, and Space blackout zeroes CO2, smoke, and haze', async ({ page }) => {
+test('H1 + H4: physical DMX outputs neutral zeros for unimplemented catalogue fixtures, and Space blackout zeroes CO2, smoke, and haze @safety', async ({ page }) => {
   await page.goto('/?probe');
   await expect(page.locator('canvas')).toBeVisible();
 
@@ -124,7 +124,7 @@ test('H1 + H4: physical DMX outputs neutral zeros for unimplemented catalogue fi
   }, { timeout: 5000 }).toBe(true);
 });
 
-test('Sprint 10 amendment: failed demo track audio load falls back to built-in synth demo with toast', async ({ page }) => {
+test('Sprint 10 amendment: failed demo track audio load falls back to built-in synth demo with toast @safety', async ({ page }) => {
   await page.route('**/demo/track.json', async (route) => {
     await route.fulfill({
       status: 200,
@@ -144,7 +144,7 @@ test('Sprint 10 amendment: failed demo track audio load falls back to built-in s
     await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Server error' });
   });
 
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   const demoTrackBtn = page.getByRole('button', { name: 'Play demo', exact: true });
   await expect(demoTrackBtn).toBeVisible({ timeout: 10_000 });
   await demoTrackBtn.click();

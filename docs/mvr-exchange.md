@@ -20,7 +20,7 @@ The codec lives in `src/interchange/mvr/` and runs in the browser, the sandboxed
 
 The generic GDTF profiles follow the channel order StageForge's simulated desk writes: moving heads are Pan, Tilt, Dimmer, Red, Green, Blue, Zoom, Shutter/Strobe; strobes are Dimmer, Strobe; blinders and atmospheric effects are a single output channel; lasers are Dimmer, Pattern, Size X/Y, Speed, Rotation, Beam count, Strobe. Addresses are absolute: `(universe − 1) × 512 + channel`. StageForge's simulated patch reserves a fixed footprint per fixture type (from the fixture catalog), which can be wider than the generic profile's mode, so units keep StageForge's addresses and the spare channels between them stay unused.
 
-Each object's UUID is derived from its StageForge ID (UUID version 5) on first export, or captured from an imported MVR file, and persisted in the show v4 `interchange` block so re-exports keep every object's UUID stable across saves and round trips.
+StageForge exports durable fixture and native layout UUIDs directly. Objects without a durable ID use an imported UUID retained in `interchange` or a UUID derived from their StageForge key. Authored layout trusses, hangs and props carry their IDs in native MVR payload v5, independent of object order. See the [show format](show-format.md) for the matching Show JSON versions.
 
 The scene validates against the official MVR 1.6 and GDTF 1.2 XSDs.
 
@@ -30,7 +30,7 @@ StageForge is right-handed with Y up, in metres, with +Z toward the audience. MV
 
 ## Persistent identity and XML passthrough (Show v4)
 
-When you import an MVR file from another tool—or export a StageForge show to MVR for the first time—StageForge records an additive `interchange` block (saved as show format v4; shows that never touch MVR continue to save as v1–v3):
+When you import an MVR file from another tool—or export a StageForge show to MVR for the first time—StageForge records an additive `interchange` block (which requires at least Show v4):
 
 - **Persisted UUIDs (`interchange.mvr.uuids`):** Maps each StageForge object key (`layer:stageforge`, `truss:<id>`, `fixture:<key>`, `wall:<id>`, `prop:<index>`, `deck:<id>`, `scenery:<id>`, `hang:<index>`, `focus:<id>`) to its canonical uppercase MVR UUID.
 - **Synthetic position bars (`interchange.mvr.synthetic`):** When a foreign MVR has free-floating hung fixtures with no parent or nearby truss, StageForge creates temporary position bars (`mvr-position-N`) to display them and marks their IDs synthetic so re-export omits those invented `<Truss>` nodes while still exporting the fixtures.
@@ -39,11 +39,11 @@ When you import an MVR file from another tool—or export a StageForge show to M
   - `<Scene><AUXData>` entries (`Symdef`, `Position`, `MappingDefinition`, and non-colliding `Class` entries).
   - Unmodeled or skipped scene objects (`Support`, `Projector`, foreign `FocusPoint`, `GroupObject` subtrees that contain no StageForge-imported gear, plus any overflow/unplaced objects beyond StageForge's caps).
   - Optional XSD-valid `<Fixture>` child elements (`Color`, `Focus`, `Position`, `Function`, `CastShadow`, `CustomCommands`, `Mappings`, `Connections`, `Protocols`, `Alignments`, etc.), re-emitted in strict MVR 1.6 XSD sequence order.
-- **In-session binary resources:** Manufacturer `.gdtf` archives, `.glb`/`.3ds` meshes and textures from an imported MVR are held in memory during the session (up to 128 MiB) and re-bundled untouched when re-exporting. If you save a v4 `.stageforge.show.json` and reload it in a fresh session, the XML passthrough and UUIDs still survive, while unbundled `Geometry3D` file references are stripped and fixtures fall back to bundled StageForge generic GDTF profiles (with a note) so the re-exported `.mvr` stays self-contained.
+- **In-session binary resources:** Manufacturer `.gdtf` archives, `.glb`/`.3ds` meshes and textures from an imported MVR are held in memory during the session (up to 128 MiB) and re-bundled untouched when re-exporting. If you save a `.stageforge.show.json` and reload it in a fresh session, the XML passthrough and UUIDs still survive, while unbundled `Geometry3D` file references are stripped and fixtures fall back to bundled StageForge generic GDTF profiles (with a note) so the re-exported `.mvr` stays self-contained.
 - **Known passthrough trade-offs:**
   - Sibling XML elements inside preserved fragments are grouped by tag name when rebuilt (`fast-xml-parser` object representation).
   - `GroupObject` wrappers that contain StageForge-imported fixtures or trusses are flattened into world matrices (with a note); `GroupObject` subtrees holding only unmodeled objects stay intact.
-  - Sequential console IDs (`FixtureID`, `FixtureIDNumeric`, `UnitNumber`, `CustomId`) are regenerated in `placeFixtures` order on export.
+  - Imported `FixtureID` values and UUIDs survive a Show JSON reopen. StageForge generates `FixtureIDNumeric`, `UnitNumber`, `CustomId`, and any missing `FixtureID` on export.
   - Because `fixture` keys include `podId` and layout `prop`/`hang` keys are indexed, moving a fixture group to another truss pod or deleting an earlier layout prop/hang changes its key.
 
 ## Round trips
@@ -55,7 +55,7 @@ An export also carries the complete StageForge rig, stage overlay and `interchan
 Other tools' MVR files become:
 
 - **Trusses** as box trusses sized from their GLB geometry (3 m when the geometry is a 3DS mesh or symbol).
-- **Fixtures** typed from their GDTF (attributes, beam type, laser geometry, or the name when the profile is missing; static colour fixtures such as RGB pars have no closer StageForge type and become blinders), hung on their parent truss, the nearest truss within 1.5 m, or a synthetic position bar per height and depth. Floor effects stand on the deck. Addresses are kept in universes 1–2 (supporting 0-based MVR `<Address break="0">` and multi-break reads); other fixtures take free addresses. StageForge spaces fixtures evenly along each truss, so positions on long bars are approximate.
+- **Fixtures** typed from their GDTF (attributes, beam type, laser geometry, or the name when the profile is missing; static colour fixtures such as RGB pars have no closer StageForge type and become blinders), hung on their parent truss, the nearest truss within 1.5 m, or a synthetic position bar per height and depth. Upright floor fixtures retain their world height and yaw. Hung fixtures with supported transforms retain their pod-relative position and yaw, even when their spacing differs from generated mounts. The imported single-break patch is kept in U1–U16. Unpatched fixtures take free addresses in U1–U2.
 - **Video screens** as secondary walls (up to 8) sized from their geometry.
 - **Scene objects** as scenic layout props.
 - **Focus points, supports and projectors** are skipped in the 3D view and preserved in `interchange.mvr.passthrough` for re-export.
@@ -68,10 +68,10 @@ Opening any third-party MVR—or any StageForge MVR whose external edits trigger
 
 - **Cancel** discards the parsed scene and leaves the current rig, stage layout, cues, and saved design untouched.
 - **Structured findings** group every change by severity (`block`, `warn`, `info`) with expandable lists of affected source fixture IDs:
-  - `transform-simplified`: compares every source fixture's composed MVR world matrix (across nested layers and groups) against the position and 3D orientation `placeFixtures()` actually reconstructs on the imported rig. More than `0.05 m` or `2°` on any fixture emits a `warn` with the worst delta; more than `0.5 m` on over 10% of fixtures escalates to `block`. Tilted trusses laid level and mirrored/degenerate matrices are flagged here too.
+  - `transform-simplified`: compares every source fixture's composed MVR world matrix (across nested layers and groups) against the position and 3D orientation `placeFixtures()` actually reconstructs on the imported rig. Unsupported fixture bases (including tilt, scale, shear and mirroring) use generated placement and emit a `warn` with the worst delta. A difference above `0.05 m` or `2°` also emits a warning; more than `0.5 m` on over 10% of fixtures escalates to `block`. Tilted trusses laid level and mirrored/degenerate matrices are flagged here too.
   - `unit-suspect` (`block`): flags scenes whose extent is over `500 m` or under `0.5 m` (across ≥ 3 distinct positions), catching likely feet/metres/millimetres mix-ups without rescaling silently.
-  - `universe-repatched` / `address-assigned` / `break-dropped` / `patch-overlap`: reports fixtures moved into universes 1–2, unpatched fixtures assigned free slots, extra DMX breaks dropped, and fixed-footprint overlaps.
-  - `fixture-number-lost` / `uuid-changed`: reports custom console `FixtureID`/`FixtureIDNumeric`/`UnitNumber`/`CustomId` values replaced by sequential numbering, and duplicate or non-canonical UUIDs.
+  - `universe-unsupported` / `address-assigned` / `break-dropped` / `patch-overlap`: reports fixtures with addresses outside U1–U16, unpatched fixtures assigned free slots, extra DMX breaks dropped, and fixed-footprint overlaps.
+  - `fixture-number-lost` / `uuid-changed`: reports console numbering fields that cannot be preserved, external renumbering skipped in favor of the embedded rig, and duplicate or non-canonical UUIDs.
   - `gdtf-missing` / `gdtf-unparsed` / `geometry-unsupported`: distinguishes missing/empty GDTF profiles from corrupt or capped GDTFs and non-GLB (`.3ds`/symbol) geometry falling back to default sizes.
   - `fixture-dropped` / `object-dropped` / `object-skipped` / `resource-dropped` / `passthrough-truncated` / `payload-damaged` / `hierarchy-flattened` / `coordinate-out-of-range` / `matrix-unreadable`: covers every cap, skip, passthrough truncation, and merge limit.
 - **Blocking issues** disable the **Import** button until **"Import anyway — the layout will differ"** is explicitly ticked.
@@ -83,9 +83,9 @@ Automated tests verify synthetic MVR files covering nested rotated groups, feet/
 
 | Peer | Recommended version & export settings | Redistribution note | What to compare in StageForge preflight & re-export |
 |---|---|---|---|
-| **grandMA3** (console or onPC) | grandMA3 v2.x (`Menu → Patch → Export MVR`; include GDTFs, standard mm units, multi-universe patch across U1–U3, custom FixtureIDs like `101–120`, at least one multi-break LED bar/panel, and one MA3 `Position` / `FocusPoint`) | Export a clean test show containing only generic/open GDTF fixtures (or obtain vendor permission before committing any `.mvr` fixture to git) | 1. Preflight reports `universe-repatched` for U3+, `break-dropped` for multi-break fixtures, `fixture-number-lost` for `101–120`, and measured `transform-simplified` deltas.<br>2. All original fixture/truss UUIDs survive in Show v4 JSON and re-exported `.mvr`.<br>3. Re-importing the StageForge re-export into MA3 matches every fixture by UUID without duplicates, and MA3 `UserData`/`AUXData` survives. |
+| **grandMA3** (console or onPC) | grandMA3 v2.x (`Menu → Patch → Export MVR`; include GDTFs, standard mm units, multi-universe patch across U1–U3, custom FixtureIDs like `101–120`, at least one multi-break LED bar/panel, and one MA3 `Position` / `FocusPoint`) | Export a clean test show containing only generic/open GDTF fixtures (or obtain vendor permission before committing any `.mvr` fixture to git) | 1. Verify U3 patch is retained and preflight reports `break-dropped` for multi-break fixtures and `transform-simplified` for unsupported transforms.<br>2. Verify supported fixture poses within 1 mm and 0.05°, original `FixtureID` values, and fixture/truss UUIDs after Show JSON v17 reopen and MVR re-export.<br>3. Re-importing the StageForge re-export into MA3 matches every fixture by UUID without duplicates, and MA3 `UserData`/`AUXData` survives. |
 | **Vectorworks Spotlight** | Vectorworks 2025/2026 (`File → Export → Export MVR`; export Selected/Visible layers in mm, include `.glb` or `.3ds` truss geometry, nested lighting-position symbols/groups, tilted side truss/boom, and a VideoScreen) | Use only stock/clean test geometry authored for QA (no client plots or proprietary symbols) | 1. Verify no `unit-suspect` false positive on mm export; confirm feet-unit misconfiguration triggers `unit-suspect` `block`.<br>2. Verify `.3ds`/symbol trusses flag `geometry-unsupported`, tilted booms/trusses flag `transform-simplified` with accurate worst-case m/° delta, and nested groups report `hierarchy-flattened` while resolving exact world positions.<br>3. Re-exported MVR re-opens in Vectorworks with original UUIDs and unmodeled `Support`/`FocusPoint` objects intact. |
-| **Capture** | Capture 2024/2025 (`File → Export → MVR`; standard mm coordinate frame, mix of hung moving heads, floor fixtures, LED wall, and scenic risers with custom `FixtureID` and `UnitNumber`) | Export a minimal synthetic QA plot containing no copyrighted venue assets | 1. Verify hung vs floor orientation (`standing` 180° X flip) matches Capture's 3D view with ≤ 0.05 m / 2° delta on supported mounts.<br>2. Verify `VideoScreen` width/height/yaw and floor fixtures match Capture coordinates (`+Z` audience ↔ MVR `−Y`).<br>3. Confirm re-exporting from StageForge back into Capture preserves UUIDs, addresses in U1–U2, and bundled manufacturer GDTFs within the same session. |
+| **Capture** | Capture 2024/2025 (`File → Export → MVR`; standard mm coordinate frame, mix of hung moving heads, floor fixtures, LED wall, and scenic risers with custom `FixtureID` and `UnitNumber`) | Export a minimal synthetic QA plot containing no copyrighted venue assets | 1. Verify hung vs floor orientation (`standing` 180° X flip) matches Capture's 3D view within 1 mm and 0.05° on supported mounts.<br>2. Verify `VideoScreen` width/height/yaw and floor fixtures match Capture coordinates (`+Z` audience ↔ MVR `−Y`).<br>3. Confirm re-exporting from StageForge back into Capture preserves UUIDs, addresses in U1–U2, and bundled manufacturer GDTFs within the same session. |
 
 ## Cross-tool verification checklist (manual)
 
@@ -120,9 +120,9 @@ Automated tests cover round trips, XSD structure, edge cases (CIE xyY, DMX break
 4. **Reverse direction (foreign MVR passthrough):**
    - Build a small rig in BlenderDMX containing a truss, two hung fixtures, one floor fixture, a FocusPoint, and a Support (or custom fixture colour/function metadata).
    - Export from BlenderDMX as `from-blender.mvr`.
-   - Import `from-blender.mvr` into StageForge, move the floor fixture in the Stage Designer, save a v4 `.stageforge.show.json`, and export MVR as `roundtrip-blender.mvr`.
+   - Import `from-blender.mvr` into StageForge, move the truss in the Stage Designer, save a `.stageforge.show.json`, and export MVR as `roundtrip-blender.mvr`.
    - Re-import `roundtrip-blender.mvr` back into BlenderDMX:
-     - Verify the moved floor fixture appears at its new position.
+     - Verify the hung fixtures follow the truss with their original relative positions. Check that the floor fixture keeps its original pose.
      - Verify the original FocusPoint, Support and every object's UUID survived without creating duplicate fixtures or synthetic truss bars.
 
 ### Peer B: grandMA3 onPC (free)

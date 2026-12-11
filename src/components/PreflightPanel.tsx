@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw, ShieldAlert, ShieldCheck, X, XCircle } from 'lucide-react';
 import type { PreflightAcknowledgementState, PreflightReport, PreflightRow } from '../data/preflight';
 
@@ -11,6 +11,7 @@ interface PreflightPanelProps {
   onToggleRowAck: (row: PreflightRow, checked: boolean) => void;
   onToggleLaserAck: (projectorKey: string, checked: boolean) => void;
   onToggleLaserInhibit: (projectorKey: string, inhibited: boolean) => void;
+  focusRequest?: number;
   onClose: () => void;
 }
 
@@ -53,8 +54,13 @@ export const PreflightPanel: React.FC<PreflightPanelProps> = ({
   onToggleRowAck,
   onToggleLaserAck,
   onToggleLaserInhibit,
+  focusRequest,
   onClose,
 }) => {
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (open && focusRequest) closeBtnRef.current?.focus();
+  }, [open, focusRequest]);
   if (!open) return null;
 
   const checkedCurrent = report.checked && !report.stale;
@@ -91,6 +97,7 @@ export const PreflightPanel: React.FC<PreflightPanelProps> = ({
             <p className="text-[10px] text-zinc-400 mt-0.5">{report.calibrationNote}</p>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             aria-label="Close pre-flight check"
             onClick={onClose}

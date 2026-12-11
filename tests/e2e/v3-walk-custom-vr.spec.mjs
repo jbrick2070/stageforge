@@ -1,0 +1,224 @@
+import { expect, test } from '@playwright/test';
+import { installFakeWebXr } from '../support/fake-webxr.mjs';
+
+/** Build a valid minimal glTF 2.0 binary (.glb) unit cube for E2E custom stage walkthrough tests. */
+function makeUnitCubeGlb() {
+  const pos = new Float32Array([
+    -0.5, 0, -0.5,  0.5, 0, -0.5,  0.5, 1, -0.5, -0.5, 1, -0.5,
+    -0.5, 0,  0.5,  0.5, 0,  0.5,  0.5, 1,  0.5, -0.5, 1,  0.5,
+  ]);
+  const idx = new Uint16Array([
+    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+    0, 4, 5, 0, 5, 1, 2, 6, 7, 2, 7, 3,
+    0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2,
+  ]);
+  const posBytes = new Uint8Array(pos.buffer);
+  const idxBytes = new Uint8Array(idx.buffer);
+  const binLen = posBytes.byteLength + idxBytes.byteLength;
+  const binPad = (4 - (binLen % 4)) % 4;
+  const binChunk = new Uint8Array(binLen + binPad);
+  binChunk.set(posBytes, 0);
+  binChunk.set(idxBytes, posBytes.byteLength);
+
+  const jsonObj = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: binChunk.byteLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+      { buffer: 0, byteOffset: posBytes.byteLength, byteLength: idxBytes.byteLength },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: 'VEC3', min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+      { bufferView: 1, componentType: 5123, count: 36, type: 'SCALAR' },
+    ],
+  };
+  const rawJson = new TextEncoder().encode(JSON.stringify(jsonObj));
+  const jsonPad = (4 - (rawJson.byteLength % 4)) % 4;
+  const jsonLen = rawJson.byteLength + jsonPad;
+  const totalLen = 12 + 8 + jsonLen + 8 + binChunk.byteLength;
+  const out = new Uint8Array(totalLen);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLen, true);
+  view.setUint32(12, jsonLen, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  out.set(rawJson, 20);
+  out.fill(0x20, 20 + rawJson.byteLength, 20 + jsonLen);
+  const binOff = 20 + jsonLen;
+  view.setUint32(binOff, binChunk.byteLength, true);
+  view.setUint32(binOff + 4, 0x004e4942, true);
+  out.set(binChunk, binOff + 8);
+  return Buffer.from(out);
+}
+
+test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, switches looks safely, and stays inside XR render budgets', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?ui=focused');
+
+  // 1. Open Stage Designer from Build mode rail, rename stage, and drop in a custom 3D GLB prop
+  await page.getByTestId('mode-rail-build').click();
+  const designer = page.getByRole('dialog', { name: 'Stage designer' });
+  await expect(designer).toBeVisible();
+  await designer.getByLabel('Design name').fill('My Custom Arena');
+  await designer.getByLabel('Upload custom GLB 3D model').setInputFiles({
+    name: 'dj-riser.glb',
+    mimeType: 'model/gltf-binary',
+    buffer: makeUnitCubeGlb(),
+  });
+  await expect(designer.getByLabel('Model name')).toBeVisible({ timeout: 10_000 });
+  await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await expect(designer).toBeHidden();
+
+  // 2. Click Walk in VR directly on the mode rail -> lands on xr-show.html?walk=<id>
+  await page.getByTestId('mode-rail-vr').click();
+  await expect(page).toHaveURL(/\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, { timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'My Custom Arena', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('STAGEFORGE 3D · CUSTOM STAGE VR')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Back to StageForge Studio/i })).toBeVisible();
+
+  // 3. Reopen the exact same walk URL with &probe to verify GLB hydration, look switching, safety locks, and XR render budgets
+  const walkUrl = page.url();
+  await page.goto(`${walkUrl}&probe`);
+  const enterBtn = page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true });
+  await expect(enterBtn).toBeEnabled({ timeout: 15_000 });
+  await enterBtn.click();
+
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()), { timeout: 15_000 }).toMatchObject({
+    mode: 'cinema',
+    phase: 'running',
+    isCustom: true,
+    title: 'My Custom Arena',
+    safetyLimiterLocked: true,
+    physicalOutputInterlocked: true,
+    lookIndex: 0,
+    lookLabel: 'Auto Show',
+  });
+
+  // Custom 3D GLB loaded inside XR show from same-origin IndexedDB cache
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()?.userModels)).toEqual({
+    entries: 1,
+    cachedTemplates: 1,
+  });
+
+  // Explicit XR per-eye draw-call (<= 165) and triangle (<= 420k) budget assertion (direct hardware-MSAA output)
+  const stats = await page.evaluate(() => window.stageforgeXrShowProbe.read().renderStats);
+  expect(stats).not.toBeNull();
+  expect(stats.calls).toBeLessThanOrEqual(165);
+  expect(stats.triangles).toBeLessThanOrEqual(420_000);
+  const admission = await page.evaluate(() => window.stageforgeXrShowProbe.read().xrAdmission);
+  expect(admission).toMatchObject({ entryAllowed: true, admittedCount: 1, placeholderCount: 0 });
+
+  // Cycle looks with NEXT LOOK / PREV LOOK HUD controls
+  const hud = page.getByRole('region', { name: 'Show controls' });
+  await hud.getByRole('button', { name: 'NEXT LOOK', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().lookLabel)).toBe('Stage Look');
+  await hud.getByRole('button', { name: 'NEXT LOOK', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().lookIndex)).toBe(2);
+  await hud.getByRole('button', { name: 'PREV LOOK', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().lookLabel)).toBe('Stage Look');
+
+  // Keyboard shortcut '[' returns to Auto Show
+  await page.keyboard.press('[');
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().lookLabel)).toBe('Auto Show');
+
+  // Cycle unique VR crowd dance choreography modes (Auto -> H/M/L -> Wave L->R -> Ripple -> Sync -> Auto via 'c')
+  await expect(hud.getByRole('button', { name: 'CROWD: AUTO', exact: true })).toBeVisible();
+  await hud.getByRole('button', { name: 'CROWD: AUTO', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('organic');
+  await hud.getByRole('button', { name: 'CROWD: H/M/L', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('wave-lr');
+  await hud.getByRole('button', { name: 'CROWD: WAVE L→R', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('ripple');
+  await hud.getByRole('button', { name: 'CROWD: RIPPLE', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('sync');
+  await page.keyboard.press('c');
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().crowdDanceMode)).toBe('auto');
+
+  // XR3: Cinema HUD previews the next viewpoint ("Next: ...") and advances viewpoints via blink-teleport
+  const initialView = await page.evaluate(() => {
+    const snap = window.stageforgeXrShowProbe.read();
+    return { view: snap.viewpointLabel, next: snap.nextViewpointLabel };
+  });
+  expect(initialView.next).toBeTruthy();
+  await expect(hud).toContainText(`Next: ${initialView.next}`);
+  await hud.getByRole('button', { name: initialView.next.toUpperCase(), exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().viewpointLabel)).toBe(initialView.next);
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().destinationLabel)).toBeNull();
+
+  // 4. Verify the same custom walk inside stereo WebXR meets true per-eye <= 165 calls / <= 420k triangles
+  await installFakeWebXr(page);
+  await page.goto(`${walkUrl}&probe&no-sw`);
+  const enterXrBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
+  await expect(enterXrBtn).toBeEnabled({ timeout: 20_000 });
+  await enterXrBtn.click();
+  await page.waitForFunction(() => {
+    const s = window.stageforgeXrShowProbe?.read();
+    return s && s.mode === 'xr' && s.xr?.active && s.xr?.lastViews === 2 && s.xr?.maxEyeCalls > 0;
+  }, undefined, { timeout: 20_000 });
+  const stereoXr = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr);
+  expect(stereoXr.lastViews).toBe(2);
+  expect(stereoXr.maxEyeCalls).toBeLessThanOrEqual(165);
+  expect(stereoXr.maxEyeTriangles).toBeLessThanOrEqual(420_000);
+
+  expect(errors).toEqual([]);
+});
+
+test('missing or tampered ?walk handoff falls back safely to Signal Tower with a notice and passes XR render budgets', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
+
+  // 1. Unknown walk id falls back cleanly with notice
+  await page.goto('/xr-show.html?walk=missing-walk-9999&probe');
+  await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('status').filter({ hasText: /not found or expired/i })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled({ timeout: 15_000 });
+
+  // 2. Tampered IndexedDB record (bad SHA-256) is rejected, deleted, and falls back to Signal Tower
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('stageforge-asset-cache', 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('assets')) req.result.createObjectStore('assets', { keyPath: 'sha256' });
+        if (!req.result.objectStoreNames.contains('xrHandoff')) req.result.createObjectStore('xrHandoff', { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const tx = db.transaction('xrHandoff', 'readwrite');
+    tx.objectStore('xrHandoff').put({
+      id: 'tampered-1234',
+      showJson: '{"format":"stageforge-show","version":2}',
+      showSha256: '0'.repeat(64),
+      assetDigests: [],
+      createdAt: Date.now(),
+    });
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+
+  await page.goto('/xr-show.html?walk=tampered-1234&probe');
+  await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('status').filter({ hasText: /could not be verified/i })).toBeVisible({ timeout: 15_000 });
+
+  // Signal Tower XR per-eye render budget check (direct rendering, <= 165 / 420k)
+  await page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe?.read()?.phase), { timeout: 15_000 }).toBe('running');
+  const stats = await page.evaluate(() => window.stageforgeXrShowProbe.read().renderStats);
+  expect(stats.calls).toBeLessThanOrEqual(165);
+  expect(stats.triangles).toBeLessThanOrEqual(420_000);
+  expect(errors).toEqual([]);
+});

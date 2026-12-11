@@ -150,16 +150,21 @@ test('P2 applies Stage Designer edits from a v15 show and a saved design without
   const checkExport = async screenLabel => {
     await button(page, 'Show files').press('Enter');
     const exported = await exportOpenShow(page);
-    expect(exported.version).toBe(15);
+    // Opening Stage Designer assigns IDs to the legacy layout, which requires v19.
+    expect(exported.version).toBe(19);
     expect(exported.rig.name).toBe(show.rig.name);
     expect(assignments(exported.rig)).toEqual(patch);
     expect(exported.stage.walls.find(wall => wall.id === 'side-led')?.label).toBe(screenLabel);
     await button(files(page), 'Close Show files').press('Enter');
+    return exported.stage.layout;
   };
 
   await button(page, 'Design stage').click();
   await applyScreenLabel('Stage right', 'Deck relay');
-  await checkExport('Deck relay');
+  const layout = await checkExport('Deck relay');
+  const ids = [...layout.trusses, ...layout.hangs, ...layout.props].map(item => item.id);
+  for (const id of ids) expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
+  expect(new Set(ids).size).toBe(4);
   const saved = await savedRaw(page);
   expect(JSON.parse(saved).current.stage.walls.find(wall => wall.id === 'side-led')?.label).toBe('Deck relay');
 
@@ -170,7 +175,7 @@ test('P2 applies Stage Designer edits from a v15 show and a saved design without
   await button(builder, 'Open saved design').press('Enter');
   await applyScreenLabel('Deck relay', 'Recalled relay');
   await button(builder, 'Close Rig Builder').press('Enter');
-  await checkExport('Recalled relay');
+  expect(await checkExport('Recalled relay')).toEqual(layout);
 });
 
 test('P2 adopts fixture edits after a protected Show open and atomically recovers a local draft after a failed pagehide save', async ({ page }) => {
@@ -367,6 +372,13 @@ async function revertAi(page) {
 test('P2 AI whole-show approval rotates local designs and Revert restores the pre-AI desk', async ({ page }) => {
   const baseShow = p2Rehearsal();
   baseShow.rig = { ...legacyShow().rig, name: 'Prior live design' };
+  baseShow.look.primaryColor = '#2288cc';
+  baseShow.look.bpm = 111;
+  baseShow.look.motors.podTargets = { [baseShow.rig.trussPods[0].id]: { height: 0.4, tilt: 0 } };
+  baseShow.media = {
+    screen: { target: 'main-led', kind: 'image', name: 'pre-ai-wall.png', playing: false },
+    music: { kind: 'file', name: 'pre-ai-music.wav', playing: false, offsetSeconds: 0 },
+  };
   const older = { rig: { ...baseShow.rig, name: 'Older recovery design' } };
   await installMockAi(page, designEnvelope(older));
   await page.goto('/?probe');
@@ -383,7 +395,24 @@ test('P2 AI whole-show approval rotates local designs and Revert restores the pr
   await button(files(page), 'Close Show files').press('Enter');
   await enableAi(page);
 
+  await button(page, 'Edit cue list').click();
+  const editor = page.getByRole('dialog', { name: 'Edit cue list' });
+  await editor.getByLabel('Cue name').first().fill('Pre-AI cue edit');
+  await button(editor, 'Apply cues').click();
+  await expect(editor).toBeHidden();
+  const undo = button(page, 'Undo document edit');
+  const redo = button(page, 'Redo document edit');
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(redo).toBeEnabled();
+
   const proposal = p2Rehearsal();
+  proposal.controls = { camera: 'overhead', volume: 0.35 };
+  proposal.look.primaryColor = '#dd6633';
+  proposal.look.bpm = 135;
+  proposal.rig.trussPods[0].id = 'replacement-truss';
+  proposal.look.motors.podTargets = { 'replacement-truss': { height: 0.5, tilt: 0 } };
+  delete proposal.media;
   const authored = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
   proposal.rig.name = 'AI replacement design';
   proposal.stage = { ...authored.stage, screenEvents: [] };
@@ -399,6 +428,11 @@ test('P2 AI whole-show approval rotates local designs and Revert restores the pr
   expect((await callAi(page, 'get_state', {})).look.primaryColor).toBe('#ed27aa');
   expect(await savedRaw(page)).toBe(raw);
   await acceptAiProposal(page, 'propose_show', { show: proposal });
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+  await button(page, 'Show files').press('Enter');
+  const acceptedDesk = await exportOpenShow(page);
+  await button(files(page), 'Close Show files').press('Enter');
   const accepted = JSON.parse(await savedRaw(page));
   expect(accepted.current.rig.name).toBe('AI replacement design');
   expect(accepted.current.stage).toEqual(proposal.stage);
@@ -416,6 +450,26 @@ test('P2 AI whole-show approval rotates local designs and Revert restores the pr
   expect(live.look).toEqual(preAiDesk.look);
   expect(live.stage).toEqual(preAiDesk.stage);
   expect(live.crowd).toEqual(preAiDesk.crowd);
+  expect(live.media).toEqual(preAiDesk.media);
+  await button(files(page), 'Close Show files').press('Enter');
+
+  await page.getByLabel('Camera view', { exact: true }).selectOption('overhead');
+  await undo.click();
+  await button(page, 'Show files').press('Enter');
+  const undone = await exportOpenShow(page);
+  expect(undone.rig).toEqual(acceptedDesk.rig);
+  expect(undone.cues).toEqual(acceptedDesk.cues);
+  expect(undone.look).toEqual(acceptedDesk.look);
+  expect(undone.media).toEqual(acceptedDesk.media);
+  expect(undone.controls.camera).toBe('overhead');
+  expect(undone.controls.volume).toBe(live.controls.volume);
+  await button(files(page), 'Close Show files').press('Enter');
+  await redo.click();
+  await button(page, 'Show files').press('Enter');
+  const redone = await exportOpenShow(page);
+  expect(redone.look).toEqual(preAiDesk.look);
+  expect(redone.media).toEqual(preAiDesk.media);
+  expect(redone.controls.camera).toBe('overhead');
 });
 
 test('P2 AI Revert restores a detached desk and its protected design history', async ({ page }) => {
@@ -828,4 +882,35 @@ test('AI Revert restores the authored wall look and releases its live camera', a
   const restored = await exportOpenShow(page);
   expect(restored.look.primaryColor).toBe(show.look.primaryColor);
   expect(restored.look.led).toMatchObject(show.look.led);
+});
+
+
+test('AI Stop commits a recording once and clears the abandoned redo branch', async ({ page }) => {
+  const show = p2Rehearsal();
+  delete show.timeline;
+  await installMockAi(page, designEnvelope({ rig: show.rig }));
+  await page.goto('/?probe');
+  await openShow(page, show);
+  await enableAi(page);
+  await button(page, 'Edit cue list').click();
+  const editor = page.getByRole('dialog', { name: 'Edit cue list' });
+  await editor.getByLabel('Cue name').first().fill('Earlier cue edit');
+  await button(editor, 'Apply cues').click();
+  const undo = button(page, 'Undo document edit');
+  const redo = button(page, 'Redo document edit');
+  const timeline = () => page.evaluate(() => window.stageforgeProbe.authoredDocument().timeline);
+  await undo.click();
+  await expect(redo).toBeEnabled();
+  await button(page, 'Record take').click();
+  await expect(button(page, 'Stop recording')).toBeVisible();
+  expect(await callAi(page, 'stop', {})).toMatchObject({ ok: true });
+  await expect(button(page, 'Stop recording')).toHaveCount(0);
+  await expect(redo).toBeDisabled();
+  const recorded = await timeline();
+  expect(recorded.events.length).toBeGreaterThan(0);
+  await undo.click();
+  await expect.poll(timeline).toBeUndefined();
+  await expect(undo).toBeDisabled();
+  await redo.click();
+  await expect.poll(timeline).toEqual(recorded);
 });

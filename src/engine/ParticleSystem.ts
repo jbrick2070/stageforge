@@ -277,6 +277,7 @@ class VaporBatch {
     geometry.instanceCount = 0;
 
     const material = new THREE.ShaderMaterial({
+      clipping: true,
       uniforms: { vapor: { value: this.texture }, tint: { value: this.color }, aspect: { value: this.aspect } },
       vertexShader: lit ? VAPOR_VERT_LIT : VAPOR_VERT_BASE,
       fragmentShader: lit ? VAPOR_FRAG_LIT : VAPOR_FRAG_BASE,
@@ -460,6 +461,7 @@ export class AtmosphericParticles {
   // Scalar scratch outputs for `writePuffShape` (avoids per-puff `{ diameter, opacity }` allocations).
   private shapeDiamScratch = 0;
   private shapeOpacScratch = 0;
+  private xrPuffCap: number | null = null;
 
   constructor(tier: RenderTier = 'high', seed = DEFAULT_PARTICLE_SEED) {
     this.tier = tier;
@@ -490,6 +492,15 @@ export class AtmosphericParticles {
 
   public isFallingCo2(): boolean {
     return this.fallingCo2;
+  }
+
+  /** Cap uploaded lit puffs per batch during active stereo WebXR sessions (null = uncapped desktop). */
+  public setXrPuffCap(cap: number | null): void {
+    this.xrPuffCap = cap !== null && Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : null;
+  }
+
+  public getXrPuffCap(): number | null {
+    return this.xrPuffCap;
   }
 
   /**
@@ -1221,8 +1232,10 @@ export class AtmosphericParticles {
 
     sortPuffsBackToFront(alive, litState.sortDepth, litState.spawnSeq, litState.sortOrder);
 
-    for (let outIdx = 0; outIdx < alive; outIdx++) {
-      const src = litState.sortOrder[outIdx];
+    const uploadCount = this.xrPuffCap !== null ? Math.min(alive, this.xrPuffCap) : alive;
+    const startOffset = alive - uploadCount;
+    for (let outIdx = 0; outIdx < uploadCount; outIdx++) {
+      const src = litState.sortOrder[startOffset + outIdx];
       batch.write(outIdx, sX[src], sY[src], sZ[src], sDiam[src], pool.rotation[src] + pool.spin[src] * pool.age[src], sOpac[src]);
       batch.writeLit(
         outIdx,
@@ -1239,7 +1252,7 @@ export class AtmosphericParticles {
       );
     }
 
-    batch.finish(alive);
+    batch.finish(uploadCount);
     out.litCount = litCount;
     out.meanDepth = depthWeightSum > 1e-6 ? weightedDepthSum / depthWeightSum : 0;
     return out;

@@ -11,7 +11,8 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 
-const { RIG_TEMPLATES, SHOW_CUES, INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { SHOW_CUES, INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { computeInventory } = await compiler.ssrLoadModule('/src/data/equipmentInventory.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { buildShowPaperwork, PAPERWORK_SIMULATED_MAP_NOTICE } = await compiler.ssrLoadModule('/src/data/showPaperwork.ts');

@@ -78,6 +78,67 @@ test('P4 timestamps are pinned to the accepted Start and expire on the half-open
   assert.equal(input.read(3, 5200)?.data[0], 181);
 });
 
+test('P5 accepts an older merged fallback without refreshing its original deadline', () => {
+  const input = new ArtNetPreviewLevels();
+  input.begin(authority, [{ universe: 3, portAddress: 3 }], 100, 'sacn');
+  input.acceptAnchor(authority, 5000, 120);
+  const frame = (sequence, at, sent, data) =>
+    batch(sent, [row(3, sequence, at, sent, data, {
+      sender: undefined, portAddress: 3, slotSampleAtMs: new Float64Array(512).fill(at),
+    })]);
+  input.acceptBatch(frame(1, 5020, 5025, slots(255, 0)), 130);
+  assert.equal(input.read(3, 130)?.data[0], 255);
+  input.acceptBatch(frame(2, 5010, 5030, slots(0, 255)), 140);
+  assert.equal(input.read(3, 140)?.data[1], 255);
+  assert.equal(input.read(3, 2609)?.acceptedAtLower, 110);
+  assert.equal(input.read(3, 2610), null);
+  input.acceptBatch(frame(1, 5020, 5031, slots(255, 0)), 150);
+  assert.equal(input.latestSequence(3), 2, 'a late batch cannot replace the fallback');
+  input.acceptBatch(frame(3, 5010, 7510, slots(255, 255)), 2610);
+  assert.equal(input.read(3, 2610), null, 'IPC cannot revive an expired winner');
+});
+
+test('P5 each tied HTP level has independent repatch freshness and expiry', () => {
+  const input = new ArtNetPreviewLevels();
+  input.begin(authority, [{ universe: 3, portAddress: 3 }], 0, 'sacn');
+  input.acceptAnchor(authority, 0, 0);
+  const { bank, state, frame } = bankHarness([bind('left', 5), bind('right', 4), bind('sibling', 1)], input);
+  input.source = 'external';
+  bank.reconcile([bind('left', 3), bind('right', 2), bind('sibling', 1)], input, state, 500);
+  const slotSampleAtMs = new Float64Array(512);
+  slotSampleAtMs.set([100, 600, 100]);
+  input.acceptBatch(batch(600, [row(3, 1, 600, 600, slots(255, 255, 255), {
+    sender: undefined, portAddress: 3, slotSampleAtMs,
+  })]), 600);
+
+  frame(600, 0, { limited: false });
+  assert.deepEqual(['left', 'right', 'sibling'].map(id => bank.level(id)), [0, 1, 1]);
+  frame(2600, 0, { limited: false });
+  assert.deepEqual(['left', 'right', 'sibling'].map(id => bank.level(id)), [0, 1, 0]);
+  frame(3100, 0, { limited: false });
+  assert.equal(bank.level('right'), 0);
+});
+
+test('P6 multi-byte fixture frames require fresh input across the fixture span, including zeros', () => {
+  const input = new ArtNetPreviewLevels();
+  input.begin(authority, [{ universe: 3, portAddress: 3 }], 0, 'sacn');
+  input.acceptAnchor(authority, 0, 0);
+  const data = slots(108, 0, 0, 28);
+  const feedPosition = (at, sequence, times) => {
+    const slotSampleAtMs = new Float64Array(512).fill(-1);
+    slotSampleAtMs.set(times);
+    input.acceptBatch(batch(at, [row(3, sequence, at, at, data, {
+      sender: undefined, portAddress: 3, slotSampleAtMs,
+    })]), at);
+  };
+  feedPosition(600, 4, [600, 100, 600, 600]);
+  assert.equal(input.fixtureFrame(3, 0, 4, 600, 500, authority, 3), null, 'a stale zero cannot become an axis endpoint');
+  feedPosition(700, 5, [600, 700, 700, 700]);
+  assert.equal(input.fixtureFrame(3, 0, 4, 700, 500, authority, 5), null, 'repatch must observe a new sample sequence');
+  assert.equal(input.fixtureFrame(3, 0, 4, 700, 500, authority, 4), data);
+  assert.equal(input.fixtureFrame(3, 0, 4, 3100, 500, authority, 4), null, 'one expired byte invalidates the position');
+});
+
 test('P4 invalid and exhausted timing fails dark, including the delayed Start boundary', () => {
   const delayed = incoming(authority, 10, 1100, 3010);
   assert.equal(delayed.timing, 'unavailable');

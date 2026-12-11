@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 2,
+  "kind": "xr-budget-F6",
+  "recordedAt": "2026-12-09T09:37:52.690Z",
+  "baseHeadSha": "96db960c3aa41e143b2a02970efefa2291f73a47",
+  "distManifestSha256": "d4d2508e8f82d9d57f28938e0f3b214e7d406c350dc85805bc515a341d1edade",
+  "servedEntrySha256": "bd7bc40af006baa82a5d65874620f172e897337e129e019d4d4e95e5b71430dc",
+  "environment": {
+    "platform": "win32/x64",
+    "node": "v26.4.0",
+    "browserChannel": "chrome",
+    "gpuRenderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0)), NVIDIA)",
+    "hardwareWebGl": true
+  },
+  "budget": {
+    "maxCallsPerEye": 165,
+    "maxTrianglesPerEye": 420000,
+    "lagoonBaseTargetCallsPerEye": 155,
+    "lagoonBaseTargetTrianglesPerEye": 400000,
+    "lagoonPeakTargetCallsPerEye": 159,
+    "lagoonPeakTargetTrianglesPerEye": 401920
+  },
+  "existingScenesUnchanged": {
+    "signalTower": {
+      "showId": "signal-tower",
+      "maxEyeCalls": 141,
+      "maxEyeTriangles": 398930,
+      "views": 2
+    },
+    "detroitAct5": {
+      "showId": "detroit-concert",
+      "actId": "detroit-act-5",
+      "actIndex": 4,
+      "rigVenue": "festival",
+      "rigName": "Hart Plaza Waterfront Festival Rig",
+      "maxEyeCalls": 129,
+      "maxEyeTriangles": 411620,
+      "views": 2
+    }
+  },
+  "lagoonNocturne": {
+    "baseMeasurementMethod": "real-effects-suppressed-lagoon-handoff",
+    "peakBaseEyeCalls": 106,
+    "peakBaseEyeTriangles": 257548,
+    "peakEyeCalls": 109,
+    "peakEyeTriangles": 258392,
+    "withinLagoonBaseTarget": true,
+    "withinLagoonPeakTarget": true,
+    "withinHardXrCeiling": true,
+    "acts": [
+      {
+        "actIndex": 1,
+        "id": "act-1",
+        "title": "Act 1 · Awakening",
+        "sampleSec": 15,
+        "expectedProgram": "prog-act1-awakening",
+        "views": 2,
+        "xrLevel": 0,
+        "peakEyeCalls": 108,
+        "peakEyeTriangles": 258260,
+        "measuredBaseEyeCalls": 106,
+        "measuredBaseEyeTriangles": 257534,
+        "observedEffectsDeltaCalls": 2,
+        "observedEffectsDeltaTriangles": 726,
+        "spectacleSubsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act1-awakening"
+        ]
+      },
+      {
+        "actIndex": 2,
+        "id": "act-2",
+        "title": "Act 2 · Water Ballet",
+        "sampleSec": 95,
+        "expectedProgram": "prog-act2-water-ballet",
+        "views": 2,
+        "xrLevel": 0,
+        "peakEyeCalls": 108,
+        "peakEyeTriangles": 258262,
+        "measuredBaseEyeCalls": 106,
+        "measuredBaseEyeTriangles": 257540,
+        "observedEffectsDeltaCalls": 2,
+        "observedEffectsDeltaTriangles": 722,
+        "spectacleSubsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act2-water-ballet"
+        ]
+      },
+      {
+        "actIndex": 3,
+        "id": "act-3",
+        "title": "Act 3 · Fire Line",
+        "sampleSec": 165,
+        "expectedProgram": "prog-act3-fire-line",
+        "views": 2,
+        "xrLevel": 0,
+        "peakEyeCalls": 109,
+        "peakEyeTriangles": 258392,
+        "measuredBaseEyeCalls": 106,
+        "measuredBaseEyeTriangles": 257548,
+        "observedEffectsDeltaCalls": 3,
+        "observedEffectsDeltaTriangles": 844,
+        "spectacleSubsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act3-fire-line"
+        ]
+      },
+      {
+        "actIndex": 4,
+        "id": "act-4",
+        "title": "Act 4 · Constellations",
+        "sampleSec": 240,
+        "expectedProgram": "prog-act4-constellations",
+        "views": 2,
+        "xrLevel": 0,
+        "peakEyeCalls": 102,
+        "peakEyeTriangles": 244448,
+        "measuredBaseEyeCalls": 100,
+        "measuredBaseEyeTriangles": 243726,
+        "observedEffectsDeltaCalls": 2,
+        "observedEffectsDeltaTriangles": 722,
+        "spectacleSubsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act4-constellations"
+        ]
+      },
+      {
+        "actIndex": 5,
+        "id": "act-5",
+        "title": "Act 5 · Grand Finale",
+        "sampleSec": 320,
+        "expectedProgram": "prog-act5-grand-finale",
+        "views": 2,
+        "xrLevel": 0,
+        "peakEyeCalls": 103,
+        "peakEyeTriangles": 245158,
+        "measuredBaseEyeCalls": 100,
+        "measuredBaseEyeTriangles": 243662,
+        "observedEffectsDeltaCalls": 3,
+        "observedEffectsDeltaTriangles": 1496,
+        "spectacleSubsystems": [
+          "venue",
+          "flames",
+          "fountains",
+          "fireworks",
+          "drones"
+        ],
+        "activePrograms": [
+          "prog-act5-grand-finale"
+        ]
+      }
+    ]
+  }
+}

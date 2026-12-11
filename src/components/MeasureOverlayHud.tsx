@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertTriangle, Crosshair, Eye, Ruler, ShieldAlert, X } from 'lucide-react';
 import type { FixtureMeasurement, LaserHazardZone, MeasureSnapshot } from '../data/measure';
 import { AIM_CALIBRATION_NOTE, LASER_LSO_NOTICE } from '../data/measure';
+import type { RigLoadsReport } from '../data/rigLoads';
 import type { MeasureOverlayOptions } from '../engine/measureOverlay';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
 
@@ -9,6 +10,7 @@ interface MeasureOverlayHudProps {
   options: MeasureOverlayOptions;
   measureStore: LiveStore<MeasureSnapshot | null>;
   laserZones: readonly LaserHazardZone[];
+  loads: RigLoadsReport;
   onChangeOptions: (patch: Partial<MeasureOverlayOptions>) => void;
   onClose: () => void;
 }
@@ -32,6 +34,42 @@ function formatFootprint(u: FixtureMeasurement): string {
   return `${u.footprint.minorDiameterM.toFixed(2)} × ${u.footprint.majorDiameterM.toFixed(2)} m (est.)`;
 }
 
+const CenterOfGravityReadout = React.memo(function CenterOfGravityReadout({ loads }: { loads: RigLoadsReport }) {
+  const rigCenter = loads.centerOfGravity;
+  const centers = [
+    { id: 'rig', label: 'Overall rig', center: rigCenter },
+    ...loads.pods.map((pod) => ({ id: `pod:${pod.podId}`, label: pod.podName, center: pod.centerOfGravity })),
+  ];
+  return (
+    <section data-testid="measure-cog-readout" className="rounded border border-white/15 bg-black/55 p-2 space-y-1.5">
+      <h2 className="flex items-center gap-1 font-semibold text-cyan-200">
+        <Crosshair className="w-3 h-3" aria-hidden="true" />
+        Modeled center of gravity
+      </h2>
+      {rigCenter.coverage !== 'complete' && (
+        <div data-testid="measure-cog-warning" className="rounded bg-amber-950/45 p-1.5 text-amber-200">
+          <p role="status" className="font-semibold">
+            {rigCenter.coverage === 'incomplete' ? 'Incomplete mass coverage' : 'Estimated mass coverage'}
+          </p>
+          <ul className="max-h-20 overflow-y-auto text-[9px] leading-snug">
+            {rigCenter.unknownReasons.map((reason, index) => <li key={index}>{reason}</li>)}
+          </ul>
+        </div>
+      )}
+      <dl className="max-h-32 overflow-y-auto text-[9px]">
+        {centers.map(({ id, label, center: { suspendedCentroid: position, coverage } }) => (
+          <div key={id} className="border-t border-white/10 py-1">
+            <dt className="font-semibold text-white">{label} <span className="font-normal text-zinc-400">· {coverage}</span></dt>
+            <dd className="text-zinc-200">
+              {position ? `X ${position.x.toFixed(2)} · Y ${position.y.toFixed(2)} · Z ${position.z.toFixed(2)} m` : 'No modeled centroid'}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+});
+
 /**
  * Lightweight HUD mounted ONLY while Measure overlay or a safety zone toggle is active.
  * Driven by a <=10 Hz `LiveStore` so React never re-renders the parent `App` tree.
@@ -40,6 +78,7 @@ export const MeasureOverlayHud: React.FC<MeasureOverlayHudProps> = ({
   options,
   measureStore,
   laserZones,
+  loads,
   onChangeOptions,
   onClose,
 }) => {
@@ -165,7 +204,18 @@ export const MeasureOverlayHud: React.FC<MeasureOverlayHudProps> = ({
             />
             <span>Reach map (approx.)</span>
           </label>
+          <label className="col-span-2 flex items-center gap-1.5 rounded border border-white/10 bg-black/40 px-2 py-1 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="measure-toggle-cog"
+              checked={options.showCenterOfGravity}
+              onChange={(e) => onChangeOptions({ showCenterOfGravity: e.target.checked })}
+            />
+            <span>Center of gravity (3D)</span>
+          </label>
         </div>
+
+        {options.showCenterOfGravity && <CenterOfGravityReadout loads={loads} />}
 
         <p className="text-[9px] text-zinc-400 leading-snug">{AIM_CALIBRATION_NOTE}</p>
 

@@ -1,0 +1,654 @@
+{
+  "schema": "stageforge.wave-e.gpu-matrix.v4",
+  "version": "1.5.0",
+  "generatedAt": "2026-12-08T00:35:38.095Z",
+  "scene": "Arena World Tour Rig — Arena Rock (lit golden look, deterministic camera [0, 7.5, 22] -> [0, 3.8, 0], particle seed 42)",
+  "methodology": "Exact WebGL drawingBufferSize (1920x1080, 2560x1440, 3840x2160) verified post-resize after 90-frame 1080p Cinematic GPU clock warmup; ABBA paired ordering (Balanced -> Cinematic -> Cinematic -> Balanced) per resolution; whole-frame Frame/GPU/CPU p50 via measureFrames(25 warmup, 45 sample, EXT_disjoint_timer_query_webgl2); per-pass Cinematic GPU medians across n=6 spaced query windows (3 per ABBA half, spaced 34 frames apart > PASS_TIMER_GPU_SAMPLE_STRIDE=30). Note 1: headless Chromium requestAnimationFrame (BeginMainFrame) remains paced by host compositor/platform cadence (~16.5 ms on the 5080 and Mac hosts, ~9.8 ms on the 4060 host, rising to ~20.9 ms at 4K on the 5080 host) even with --disable-gpu-vsync, so compare GPU p50 rather than Frame p50 across Windows GPUs. Note 2: on macOS Apple Silicon Metal ANGLE, EXT_disjoint_timer_query_webgl2 reports GPU p50 exceeding Frame p50 on 5 of 6 rows (1080p, 1440p, and 4K Balanced); treat Frame p50 and CPU p50 as primary pacing indicators on macOS Metal.",
+  "machines": [
+    {
+      "machine": "RTX 5080 Laptop GPU (Windows D3D11)",
+      "platform": "win32/x64",
+      "browserChannel": "chrome",
+      "debugRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "measuredAt": "2026-12-08T00:34:51.551Z",
+      "rows": [
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.55,
+          "cpuTotalP50Ms": 2,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 1.286,
+          "meanCalls": 212,
+          "meanTriangles": 1501471,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.5,
+          "cpuTotalP50Ms": 2.65,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 1.432,
+          "meanCalls": 254,
+          "meanTriangles": 1697852,
+          "rtBytes": 192206464,
+          "rtMiB": 183.3,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": true,
+            "contactAoActive": true,
+            "heroShadowsActive": true,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 1.056,
+              "depthAoMs": 0.102,
+              "fxMs": 0.447,
+              "shadowsMs": 0.043,
+              "postMs": 0.091
+            },
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.55,
+          "cpuTotalP50Ms": 2.05,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 1.989,
+          "meanCalls": 212,
+          "meanTriangles": 1501471,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.6,
+          "cpuTotalP50Ms": 2.7,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 1.805,
+          "meanCalls": 250,
+          "meanTriangles": 1700730,
+          "rtBytes": 197342464,
+          "rtMiB": 188.2,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": true,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 1.54,
+              "depthAoMs": null,
+              "fxMs": 0.731,
+              "shadowsMs": 0.047,
+              "postMs": 0.216
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)"
+            ]
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 20.9,
+          "cpuTotalP50Ms": 2.35,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 4.33,
+          "meanCalls": 212,
+          "meanTriangles": 1501487,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 20.95,
+          "cpuTotalP50Ms": 2.8,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 3.204,
+          "meanCalls": 200,
+          "meanTriangles": 1501476,
+          "rtBytes": 232243200,
+          "rtMiB": 221.5,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 1.336,
+              "depthAoMs": null,
+              "fxMs": 1.599,
+              "shadowsMs": null,
+              "postMs": 0.313
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)",
+              "Stepped bloom down to half resolution (256 MiB VRAM cap)",
+              "Rendered without bloom (256 MiB VRAM cap)",
+              "Rendered without Hero Shadows (256 MiB VRAM cap)"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "machine": "RTX 4060 Laptop GPU (Windows D3D11)",
+      "platform": "win32/x64",
+      "browserChannel": "chrome",
+      "debugRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "measuredAt": "2026-12-08T00:34:12.483Z",
+      "rows": [
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.75,
+          "cpuTotalP50Ms": 2,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 3.103,
+          "meanCalls": 212,
+          "meanTriangles": 1501449,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.75,
+          "cpuTotalP50Ms": 2.7,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 3.393,
+          "meanCalls": 254,
+          "meanTriangles": 1704613,
+          "rtBytes": 192206464,
+          "rtMiB": 183.3,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": true,
+            "contactAoActive": true,
+            "heroShadowsActive": true,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 2.682,
+              "depthAoMs": 0.265,
+              "fxMs": 1.232,
+              "shadowsMs": 0.121,
+              "postMs": 0.187
+            },
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.7,
+          "cpuTotalP50Ms": 1.95,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 5.109,
+          "meanCalls": 212,
+          "meanTriangles": 1501447,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.9,
+          "cpuTotalP50Ms": 2.5,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 4.498,
+          "meanCalls": 249,
+          "meanTriangles": 1698359,
+          "rtBytes": 197342464,
+          "rtMiB": 188.2,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": true,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 2.818,
+              "depthAoMs": null,
+              "fxMs": 1.691,
+              "shadowsMs": 0.125,
+              "postMs": 0.594
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)"
+            ]
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 11.4,
+          "cpuTotalP50Ms": 2.15,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 11.374,
+          "meanCalls": 212,
+          "meanTriangles": 1501458,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 9.8,
+          "cpuTotalP50Ms": 2.35,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 9.223,
+          "meanCalls": 200,
+          "meanTriangles": 1501436,
+          "rtBytes": 232243200,
+          "rtMiB": 221.5,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 3.503,
+              "depthAoMs": null,
+              "fxMs": 4.351,
+              "shadowsMs": null,
+              "postMs": 0.862
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)",
+              "Stepped bloom down to half resolution (256 MiB VRAM cap)",
+              "Rendered without bloom (256 MiB VRAM cap)",
+              "Rendered without Hero Shadows (256 MiB VRAM cap)"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "machine": "Apple M6 (macOS Metal ANGLE)",
+      "platform": "darwin/arm64",
+      "browserChannel": "chrome",
+      "debugRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+      "measuredAt": "2026-12-08T00:35:25.174Z",
+      "rows": [
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 15.95,
+          "cpuTotalP50Ms": 3.05,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 18.389,
+          "meanCalls": 212,
+          "meanTriangles": 1501470,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1080p",
+          "targetCanvas": "1920x1080",
+          "drawingBufferSize": {
+            "width": 1920,
+            "height": 1080
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 15.55,
+          "cpuTotalP50Ms": 3.5,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 18.527,
+          "meanCalls": 254,
+          "meanTriangles": 1703316,
+          "rtBytes": 192206464,
+          "rtMiB": 183.3,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": true,
+            "contactAoActive": true,
+            "heroShadowsActive": true,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 5.013,
+              "depthAoMs": 4.08,
+              "fxMs": 8.172,
+              "shadowsMs": 0.316,
+              "postMs": 8.216
+            },
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.2,
+          "cpuTotalP50Ms": 2.75,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 18.435,
+          "meanCalls": 212,
+          "meanTriangles": 1501473,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "1440p",
+          "targetCanvas": "2560x1440",
+          "drawingBufferSize": {
+            "width": 2560,
+            "height": 1440
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.25,
+          "cpuTotalP50Ms": 3.4,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 19.052,
+          "meanCalls": 249,
+          "meanTriangles": 1699128,
+          "rtBytes": 197342464,
+          "rtMiB": 188.2,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": true,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 3.905,
+              "depthAoMs": null,
+              "fxMs": 7.062,
+              "shadowsMs": 0.334,
+              "postMs": 7.662
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)"
+            ]
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "balanced",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 19.1,
+          "cpuTotalP50Ms": 3.25,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 27.566,
+          "meanCalls": 212,
+          "meanTriangles": 1501477,
+          "rtBytes": null,
+          "rtMiB": null,
+          "cinematic": {
+            "active": false,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 0,
+            "passTimingsMs": null,
+            "downgradeNotices": []
+          }
+        },
+        {
+          "resolution": "4k",
+          "targetCanvas": "3840x2160",
+          "drawingBufferSize": {
+            "width": 3840,
+            "height": 2160
+          },
+          "mode": "cinematic",
+          "abbaRuns": 2,
+          "tier": "high",
+          "frameIntervalP50Ms": 16.45,
+          "cpuTotalP50Ms": 3.5,
+          "gpuTimerStatus": "ok",
+          "gpuP50Ms": 11.622,
+          "meanCalls": 200,
+          "meanTriangles": 1501457,
+          "rtBytes": 232243200,
+          "rtMiB": 221.5,
+          "cinematic": {
+            "active": true,
+            "depthFxActive": false,
+            "contactAoActive": false,
+            "heroShadowsActive": false,
+            "fxObjectCount": 60,
+            "passTimingsMs": {
+              "source": "gpu",
+              "sampleCycles": 6,
+              "strideFramesPerSample": 34,
+              "opaqueMs": 4.13,
+              "depthAoMs": null,
+              "fxMs": 8.791,
+              "shadowsMs": null,
+              "postMs": 9.383
+            },
+            "downgradeNotices": [
+              "Rendered without Contact AO (256 MiB VRAM cap)",
+              "Rendered without Depth-Aware FX (256 MiB VRAM cap)",
+              "Stepped MSAA down to FXAA (256 MiB VRAM cap)",
+              "Stepped bloom down to half resolution (256 MiB VRAM cap)",
+              "Rendered without bloom (256 MiB VRAM cap)",
+              "Rendered without Hero Shadows (256 MiB VRAM cap)"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

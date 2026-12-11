@@ -1,16 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Radio } from 'lucide-react';
-import { buildDmxPatch, DMX_CHANNELS, type FixturePatchUnit } from '../data/dmxPatch';
+import { buildDmxPatch, DMX_CHANNELS, fixtureInterchangeKey, formatDmxLabel, unitPatchRanges } from '../data/dmxPatch';
 import { isLogicalDmxUniverse, isPhysicalDmxUniverse, LOGICAL_DMX_UNIVERSES, type LogicalDmxUniverse } from '../data/dmxUniverses';
 import { getCatalogEntry, getCatalogMode, hasCatalogFixtures, type LaserChannelRole } from '../data/equipmentCatalog';
-import { classifyPhysicalGroup } from '../dmx/physicalDmx';
+import { classifyPhysicalPatchUnit } from '../dmx/physicalDmx';
+import type { GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
+import type { MvrInterchange } from '../data/showFile';
 import type { LiveDmxControllerApi } from '../dmx/useLiveDmxOutput';
 import type { ArtNetInputApi } from '../dmx/useArtNetInput';
+import type { LayoutProp } from '../data/studioGeometry';
+import type { PsnInputApi } from '../tracking/usePsnInput';
 import type { PreflightReport } from '../data/preflight';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
 import { RigConfig } from '../types/show';
 import { DmxOutputSection } from './DmxOutputSection';
 import { ArtNetInputSection } from './ArtNetInputSection';
+import { PsnTrackingPanel, type PsnPropTransforms } from './PsnTrackingPanel';
 
 export interface DmxSnapshot {
   u1: Uint8Array;
@@ -23,16 +28,25 @@ export interface DmxSnapshot {
 interface DmxMonitorDrawerProps {
   open: boolean;
   rig: RigConfig;
+  fixtureSpecs?: MvrInterchange['fixtureSpecs'];
+  gdtfBindings?: ReadonlyMap<string, GdtfPersonalityBinding>;
+  onOpenShowFiles?: () => void;
   dmxStore: LiveStore<DmxSnapshot>;
   liveOutput: LiveDmxControllerApi;
   artNetInput: ArtNetInputApi;
   inputView: boolean;
   onToggleInputView: () => void;
+  psnInput: PsnInputApi;
+  psnView: boolean;
+  onTogglePsnView: () => void;
+  scenicProps: readonly (LayoutProp & { id: string })[];
+  readPsnTransforms: (propId: string | null) => PsnPropTransforms | undefined;
   preflight?: PreflightReport;
   liveViolationMessage?: string | null;
   aiBridgeBlocking?: boolean;
   webXrBlocking?: boolean;
   onOpenPreflight?: () => void;
+  focusRequest?: number;
   onClose: () => void;
 }
 
@@ -63,37 +77,53 @@ const LASER_ROLE_LABELS: Record<LaserChannelRole, string> = {
 export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
   open,
   rig,
+  fixtureSpecs,
+  gdtfBindings,
+  onOpenShowFiles,
   dmxStore,
   liveOutput,
   artNetInput,
   inputView,
   onToggleInputView,
+  psnInput,
+  psnView,
+  onTogglePsnView,
+  scenicProps,
+  readPsnTransforms,
   preflight,
   liveViolationMessage,
   aiBridgeBlocking,
   webXrBlocking,
   onOpenPreflight,
+  focusRequest,
   onClose,
 }) => {
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (open && focusRequest) closeBtnRef.current?.focus();
+  }, [open, focusRequest]);
   const [universe, setUniverse] = useState<LogicalDmxUniverse>(1);
-  const showInput = artNetInput.available && inputView;
+  const showPsn = psnInput.available && psnView;
+  const showInput = !showPsn && artNetInput.available && inputView;
   const [view, setView] = useState<'grid' | 'patch'>('grid');
   const [bufferMode, setBufferMode] = useState<'simulated' | 'physical'>('simulated');
   const [bank, setBank] = useState(0);
   const dmx = useLive(dmxStore);
 
   const patch = useMemo(() => (open ? buildDmxPatch(rig) : null), [open, rig.trussPods, rig.floorFx]);
-  const rows = useMemo(() => (patch ? patch.rows.filter(row => row.group.dmxUniverse === universe) : []), [patch, universe]);
-  const unitsByGroup = useMemo(() => {
-    const groups = new Map<string, FixturePatchUnit[]>();
-    for (const unit of patch?.units ?? []) {
-      if (unit.universe !== universe) continue;
-      const group = groups.get(unit.groupKey);
-      if (group) group.push(unit);
-      else groups.set(unit.groupKey, [unit]);
-    }
-    return groups;
-  }, [patch, universe]);
+  const gdtfUnits = useMemo(() => (patch?.rows ?? []).flatMap(row => row.units.flatMap(unit => {
+    const binding = gdtfBindings?.get(fixtureInterchangeKey(unit.scope, unit.groupId, unit.ordinal));
+    return binding ? [{ binding, unit, label: unit.label ?? `${row.group.modelName} #${unit.ordinal + 1}` }] : [];
+  })), [patch, gdtfBindings]);
+  const rows = useMemo(() => (patch?.rows ?? []).flatMap(row => {
+    const units = row.units.filter(unit => unit.universe === universe);
+    if (!units.length) return [];
+    const ranges = unitPatchRanges(units);
+    const slots = patch?.claimed[universe];
+    const conflicts = row.conflicts.filter(channel => (slots?.[channel] ?? 0) > 1 &&
+      units.some(unit => unit.start <= channel && unit.end >= channel));
+    return [{ ...row, units, ranges, conflicts }];
+  }), [patch, universe]);
   const channelNames = useMemo(() => {
     if (!patch) return [];
     const names = Array.from({ length: 512 }, () => [] as string[]);
@@ -102,36 +132,37 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
       const resolvedMode = entry ? getCatalogMode(entry, row.group.dmxMode) : undefined;
       const modeLayout = resolvedMode?.layout;
       const isUnmappedLaser = Boolean(entry?.laser && resolvedMode && !resolvedMode.legacy && !modeLayout?.length);
-      const phys = classifyPhysicalGroup(row.group);
-      for (let address = Math.max(1, row.start); address <= Math.min(row.end, 512); address++) {
-        const index = Math.floor((address - row.start) / row.width);
-        const offset = (address - row.start) % row.width;
-        let channel: string;
-        if (bufferMode === 'physical') {
-          if (phys.status === 'simulation-only') {
-            channel = 'Not driven (simulation only · 0)';
-          } else if (phys.status === 'implemented' && phys.personality) {
-            channel = phys.personality.channelNames[offset] ?? 'Reserved';
+      for (const unit of row.units) {
+        const phys = classifyPhysicalPatchUnit(row.group, unit, fixtureSpecs);
+        for (let address = Math.max(1, unit.start); address <= Math.min(unit.end, 512); address++) {
+          const offset = address - unit.start;
+          let channel: string;
+          if (bufferMode === 'physical') {
+            if (phys.status === 'simulation-only') {
+              channel = 'Not driven (simulation only · 0)';
+            } else if (phys.personality) {
+              channel = phys.personality.channelNames[offset] ?? 'Reserved';
+            } else {
+              channel = DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
+            }
           } else {
-            channel = DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
+            channel = modeLayout && offset < modeLayout.length
+              ? LASER_ROLE_LABELS[modeLayout[offset]]
+              : isUnmappedLaser
+                ? 'Unmapped (safe 0)'
+                : DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
           }
-        } else {
-          channel = modeLayout && offset < modeLayout.length
-            ? LASER_ROLE_LABELS[modeLayout[offset]]
-            : isUnmappedLaser
-              ? 'Unmapped (safe 0)'
-              : DMX_CHANNELS[row.group.type][offset] ?? 'Reserved';
+          const disabled = unit.effectiveStart ? '' : ' · output disabled';
+          names[address - 1].push(`${unit.label ?? `${row.group.modelName} #${unit.ordinal + 1}`} · ${channel}${disabled}`);
         }
-        const unit = patch.unitFor(row.group, index, row.scope);
-        const disabled = unit?.effectiveStart ? '' : ' · output disabled';
-        names[address - 1].push(`${row.group.modelName} #${index + 1} · ${channel}${disabled}`);
       }
     }
     return names.map(parts => parts.join(' / ') || 'Unpatched');
-  }, [bufferMode, patch, rows]);
+  }, [bufferMode, fixtureSpecs, patch, rows]);
   if (!open) return null;
-  const invalid = rows.some(row => row.conflicts.length > 0 || row.end > 512);
+  const invalid = rows.some(row => row.conflicts.length > 0 || row.units.some(unit => unit.overflow));
   const catalogPatched = hasCatalogFixtures(rig);
+  const relinkCount = gdtfUnits.filter(({ binding }) => binding.status === 'missing' || binding.status === 'corrupt').length;
 
   const data = bufferMode === 'physical'
     ? (universe === 1 ? dmx.physU1 : universe === 2 ? dmx.physU2 : undefined) ?? EMPTY_UNIVERSE
@@ -146,7 +177,7 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
             DMX512 LIVE MONITOR
           </h2>
           <p className="font-mono-tech text-[9px] text-zinc-400">
-            {showInput ? 'RECEIVED ART-NET · 0–255' : bufferMode === 'physical' ? 'PHYSICAL OUTPUT PREVIEW · 0–255' : 'SIMULATED CHANNEL LEVELS · 0–255'}
+            {showPsn ? 'SCENIC TRACKING PREVIEW' : showInput ? 'RECEIVED DMX · 0–255' : bufferMode === 'physical' ? 'PHYSICAL OUTPUT PREVIEW · 0–255' : 'SIMULATED CHANNEL LEVELS · 0–255'}
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -154,7 +185,12 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
             className="rounded border border-white/15 px-1.5 py-1 text-[10px] text-zinc-100 cursor-pointer">
             Art-Net input
           </button>}
+          {psnInput.available && <button type="button" aria-pressed={showPsn} onClick={onTogglePsnView}
+            className="rounded border border-white/15 px-1.5 py-1 text-[10px] text-zinc-100 cursor-pointer">
+            PosiStageNet (PSN)
+          </button>}
           <button
+            ref={closeBtnRef}
             onClick={onClose}
             aria-label="Close DMX monitor"
             className="p-1.5 rounded bg-white/5 hover:bg-rose-500/30 text-zinc-300 cursor-pointer"
@@ -166,8 +202,9 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
 
       <DmxOutputSection
         output={liveOutput}
-        hidden={showInput && !liveOutput.isLive}
+        hidden={!liveOutput.isLive && (showInput || (showPsn && !liveOutput.armed))}
         rig={rig}
+        fixtureSpecs={fixtureSpecs}
         hasCatalogFixtures={catalogPatched}
         preflight={preflight}
         liveViolationMessage={liveViolationMessage}
@@ -175,8 +212,20 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
         webXrBlocking={webXrBlocking}
         onOpenPreflight={onOpenPreflight}
       />
+      {gdtfUnits.length > 0 && <details className="max-h-40 shrink-0 overflow-auto border-b border-white/10 px-3 py-1.5 text-xs text-zinc-200">
+        <summary className="cursor-pointer">GDTF personalities{relinkCount > 0 && ` · ${relinkCount} need relinking`}</summary>
+        <ul aria-label="GDTF personality diagnostics">
+          {gdtfUnits.map(({ binding, unit, label }) => <li key={unit.unitId} className="py-1">
+            {label} · {binding.spec} · {binding.mode || 'Default mode'} · {binding.status}
+            {binding.reason && ` · ${binding.reason}`}
+            {binding.omittedFeatures.length > 0 && ` Omits ${binding.omittedFeatures.join(', ')}.`}
+          </li>)}
+        </ul>
+        {relinkCount > 0 && onOpenShowFiles && <button type="button" onClick={onOpenShowFiles}>Relink profiles in Show files</button>}
+      </details>}
 
-      {showInput ? <ArtNetInputSection input={artNetInput} /> : <>
+      {showPsn ? <PsnTrackingPanel input={psnInput} props={scenicProps} readTransforms={readPsnTransforms} /> :
+        showInput ? <ArtNetInputSection input={artNetInput} /> : <>
       <div className="flex items-center justify-between px-3 py-1.5 bg-black/40 border-b border-white/10">
         <div className="flex gap-1">
           <button
@@ -305,22 +354,22 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
           </div>
         ) : (
           <div className="space-y-1.5 font-mono-tech text-[10px]">
-            {rows.map(({ group, groupKey, location, width, start, end, conflicts }) => (
+            {rows.map(({ group, groupKey, location, width, ranges, units, conflicts }) => (
               <details key={groupKey} className="bg-black/45 border border-white/10 rounded px-2 py-1.5">
                 <summary className="cursor-pointer">
-                  <span className="font-semibold text-white">{group.modelName} ×{group.count}</span>
-                  <span className="ml-2 text-cyan-300">U{universe}.{String(start).padStart(3, '0')}–{String(end).padStart(3, '0')}</span>
+                  <span className="font-semibold text-white">{group.modelName} ×{units.length}</span>
+                  <span className="ml-2 text-cyan-300">{ranges.map(({ start, end }) => `${formatDmxLabel(universe, start)}–${String(end).padStart(3, '0')}`).join(', ')}</span>
                   <span className="block text-zinc-400">
                     {location} · {width} channels per fixture{group.dmxMode ? ` (${group.dmxMode})` : ''}
                   </span>
                   {conflicts.length > 0 && <span className="block text-amber-300">Overlapping channels {formatRanges(conflicts)}</span>}
-                  {end > 512 && <span className="block text-amber-300">Outside universe from channel {Math.max(513, start)}</span>}
+                  {units.some(unit => unit.overflow) && <span className="block text-amber-300">Fixture address exceeds this universe</span>}
                 </summary>
                 <ul className="pt-1 space-y-0.5" aria-label={`${group.modelName} patch units`}>
-                  {unitsByGroup.get(groupKey)?.map((unit) => (
+                  {units.map((unit) => (
                     <li key={unit.unitId} data-testid="dmx-patch-unit"
                       className={unit.effectiveStart ? 'text-zinc-300' : 'text-amber-300'}>
-                      #{unit.ordinal + 1} · U{unit.universe}.{String(unit.start).padStart(3, '0')}–{String(unit.end).padStart(3, '0')}
+                      {unit.label ? `${unit.label} · ` : ''}#{unit.ordinal + 1} · U{unit.universe}.{String(unit.start).padStart(3, '0')}–{String(unit.end).padStart(3, '0')}
                       {unit.conflict && ' · Conflict'}{unit.overflow && ' · Overflow'}
                       {unit.effectiveStart ? ' · Patch valid' : ' · Output disabled'}
                     </li>
@@ -332,14 +381,17 @@ export const DmxMonitorDrawer: React.FC<DmxMonitorDrawerProps> = ({
                     ` · ${DMX_CHANNELS[group.type].length + 1}${width > DMX_CHANNELS[group.type].length + 1 ? `–${width}` : ''} Reserved`}
                 </p>
                 {(() => {
-                  const phys = classifyPhysicalGroup(group);
-                  if (phys.status === 'implemented') {
+                  const physicalClasses = units.map(unit => classifyPhysicalPatchUnit(group, unit, fixtureSpecs));
+                  const phys = physicalClasses.find(item => item.status === 'implemented');
+                  const simulationOnly = physicalClasses.some(item => item.status === 'simulation-only');
+                  if (phys && !simulationOnly) {
                     return (
                       <p className="pt-1 text-[9px] text-emerald-300/90">
                         Physical DMX: implemented personality ({phys.reason}).
                       </p>
                     );
                   }
+                  if (phys) return <p className="pt-1 text-[9px] text-amber-300/90">Physical DMX: simulation-only fixtures output neutral zeros.</p>;
                   return (
                     <p className="pt-1 text-[9px] text-amber-300/90">
                       Physical DMX: not driven (simulation only) — outputs neutral zeros.

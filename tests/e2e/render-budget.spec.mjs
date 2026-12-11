@@ -21,6 +21,11 @@ async function exportGlb(page) {
 }
 
 test('repeated rig parts draw as instanced batches: far fewer draw calls, same picture, same exports, no leaks', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('stageforge.render.v1')) {
+      localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+    }
+  });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.renderStats)).toBe('function');
   await openLegacyArena(page);
@@ -84,6 +89,11 @@ test('frozen-frame pixel parity: instanced beams match unbatched rendering withi
   });
 
   await page.clock.install();
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('stageforge.render.v1')) {
+      localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+    }
+  });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.redrawAndCapture)).toBe('function');
   await openLegacyArena(page);

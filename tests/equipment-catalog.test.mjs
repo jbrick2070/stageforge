@@ -36,8 +36,10 @@ const { aerialGain, catalogOptics, fixtureOptics, MAX_AERIAL_GAIN, REFERENCE_OPT
   await compiler.ssrLoadModule('/src/data/fixtureOptics.ts');
 const { laserClassFor } = await compiler.ssrLoadModule('/src/data/laserSafety.ts');
 const { calculateProductionEstimate } = await compiler.ssrLoadModule('/src/data/productionEstimator.ts');
-const { FIXTURE_CATALOG, FLOOR_FX_CATALOG, INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } =
+const { FIXTURE_CATALOG, FLOOR_FX_CATALOG, RIG_TEMPLATES } =
   await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } =
+  await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { parseRigJson } = await compiler.ssrLoadModule('/src/data/rigImport.ts');
 const { makeShowFile, parseShowFile, pruneInterchangeFixtureSpecs } =
   await compiler.ssrLoadModule('/src/data/showFile.ts');

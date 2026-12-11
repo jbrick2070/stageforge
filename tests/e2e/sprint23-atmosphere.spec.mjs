@@ -116,7 +116,13 @@ async function actualExports(page) {
     const download = await pending, bytes = await readFile(await download.path());
     await expect(dialog.getByText('Preparing file…')).toBeHidden(); return bytes;
   };
-  const result = { mvr: await get(/Rig for consoles and visualizers/), dxf: await get(/CAD plan/), glb: await get(/3D scene/), paperwork: await get(/Patch sheet \(per unit\)/) };
+  const result = {
+    mvr: await get(/Rig for consoles and visualizers/),
+    dxf: await get(/CAD plan/),
+    glb: await get(/3D scene/),
+    paperwork: await get(/Patch sheet \(per unit\)/),
+    show: await get('Save show JSON'),
+  };
   await dialog.getByRole('button', { name: 'Close Show files' }).click(); return result;
 }
 
@@ -145,6 +151,8 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety',
   let files = page.getByRole('dialog', { name: 'Show files' });
   await files.getByLabel('Open show file').setInputFiles(authoredShow); await expect(files).toBeHidden();
   const offExports = await actualExports(page);
+  const offShow = JSON.parse(offExports.show.toString('utf8'));
+  expect(offShow.version).toBe(19);
 
   await loadMode(page, true);
   probe = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
@@ -213,8 +221,12 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety',
 
   // Renderer-only setting leaves real UI export entry points byte/canonically identical.
   await page.getByRole('button', { name: 'Show files', exact: true }).click(); files = page.getByRole('dialog', { name: 'Show files' });
-  await files.getByLabel('Open show file').setInputFiles(authoredShow); await expect(files).toBeHidden();
+  // Reopen the show with the layout IDs assigned by the first MVR export.
+  await files.getByLabel('Open show file').setInputFiles({
+    name: 'authored.stageforge.show.json', mimeType: 'application/json', buffer: offExports.show,
+  }); await expect(files).toBeHidden();
   const onExports = await actualExports(page);
+  expect(JSON.parse(onExports.show.toString('utf8')).stage.layout).toEqual(offShow.stage.layout);
   expect(glbFingerprint(onExports.glb)).toEqual(glbFingerprint(offExports.glb)); expect(sha256(onExports.dxf)).toBe(sha256(offExports.dxf));
   expect(mvrFingerprint(onExports.mvr)).toEqual(mvrFingerprint(offExports.mvr)); expect(sha256(onExports.paperwork)).toBe(sha256(offExports.paperwork));
   await loadMode(page, true);
@@ -290,9 +302,18 @@ test('Sprint 23D: atmosphere desktop and phone CPU p50 budgets @serial-perf', as
   await settleAtmosphere(page);
   const laptopPairs = await measurePairs(page, 5, 12, 48), laptop = summarize(laptopPairs);
   laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3)); laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
-  const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  await loadMode(page, true, 390, 844); const phonePairs = await measurePairs(page, 5, 10, 40), phone = summarize(phonePairs);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3)); phone.debugRenderer = phonePairs[0].probe.debugRenderer;
+  await loadMode(page, true, 390, 844);
+  const cdp = await page.context().newCDPSession(page);
+  let phonePairs;
+  try {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    phonePairs = await measurePairs(page, 5, 10, 40);
+  } finally {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
+    await cdp.detach().catch(() => {});
+  }
+  const phone = summarize(phonePairs);
+  phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3)); phone.debugRenderer = phonePairs[0].probe.debugRenderer;
   console.log('[SPRINT23D_BUDGET]', JSON.stringify({ laptop, phone, measurementResolutionMs: 0.1 }));
   expect(laptop.deltaP50).toBeLessThanOrEqual(0.10); expect(phone.deltaP50).toBeLessThanOrEqual(0.20);
 });

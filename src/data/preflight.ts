@@ -1,13 +1,13 @@
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
 import type { IldaClip } from './ilda';
-import type { NativeStage } from './showFile';
+import type { MvrInterchange, NativeStage } from './showFile';
 import { formatCsv, type CsvValue } from './csv';
-import { buildDmxPatch, fixtureGroupKey, fixtureScope } from './dmxPatch';
+import { buildDmxPatch, unitPatchRanges, formatDmxLabel, fixtureGroupKey, fixtureScope } from './dmxPatch';
 import { isPhysicalDmxUniverse } from './dmxUniverses';
 import { getCatalogEntry } from './equipmentCatalog';
 import { cueLook } from './cueLook';
 import {
-  classifyPhysicalGroup,
+  classifyPhysicalPatchUnit,
   isSerialBlockedFixtureGroup,
   SIMULATION_ONLY_LABEL,
 } from '../dmx/physicalDmx';
@@ -15,6 +15,7 @@ import { computePowerReport, type PowerReport } from './powerReport';
 import { evaluateRigLoads, RIGGING_DISCLAIMER, type RigLoadsReport } from './rigLoads';
 import { resolveStudioGeometry } from './studioGeometry';
 import { placeFixtures } from './fixturePlacement';
+import { laserProjectorKeys } from './laserProjectors';
 import {
   CROWD_SCAN_WARNING,
   formatClearanceM,
@@ -187,6 +188,7 @@ export function hashIldaClipContent(clip: IldaClip | null | undefined): string {
 export interface PreflightInput {
   readonly rig: RigConfig;
   readonly stage?: NativeStage;
+  readonly fixtureSpecs?: MvrInterchange['fixtureSpecs'];
   readonly cues: readonly ShowCue[];
   readonly showState: ShowState;
   readonly ildaClip?: IldaClip | null;
@@ -216,7 +218,7 @@ export interface PreflightInput {
  */
 export function computePreflightRevision(input: Pick<
   PreflightInput,
-  'rig' | 'stage' | 'cues' | 'ildaClip' | 'dmxSettings' | 'applyD8Derate'
+  'rig' | 'stage' | 'fixtureSpecs' | 'cues' | 'ildaClip' | 'dmxSettings' | 'applyD8Derate'
 > & { readonly showState?: ShowState }): string {
   const payload = stableStringify({
     v: PREFLIGHT_EVALUATOR_VERSION,
@@ -240,6 +242,7 @@ export function computePreflightRevision(input: Pick<
       floorFx: input.rig.floorFx,
     },
     stage: input.stage ? { walls: input.stage.walls, layout: input.stage.layout ?? null } : null,
+    fixtureSpecs: input.fixtureSpecs,
     cues: input.cues.map((c) => ({
       id: c.id,
       state: c.state,
@@ -408,6 +411,8 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
   // Always evaluate static moving-head aim & audience clearance (axis + lower cone edge)
   // across current showState, lowest motorized trim, and cue-authored head aims regardless of overlay visibility.
   const combinedHeadMeasures = measureLook(input.showState);
+  // Automated cues can release a manual look target and expose a fixture default.
+  const hasUnitFocus = placements.some(unit => unit.focusMarkId !== undefined);
   for (const cue of input.cues) {
     const cs = cue.state;
     if (
@@ -417,7 +422,8 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
       cs.beamZoom !== undefined ||
       cs.movingGroups !== undefined ||
       cs.movementMode === 'manual' ||
-      cs.movementMode === 'crowd_scan'
+      cs.movementMode === 'crowd_scan' ||
+      (cs.movementMode !== undefined && hasUnitFocus)
     ) {
       combinedHeadMeasures.push(...measureLook(cueLook(input.showState, cue)));
     }
@@ -463,9 +469,11 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
   // Transport eligibility covers the authored patch, including rows omitted by the resolved plan.
   const authoredPatch = rig === input.rig ? patch : buildDmxPatch(input.rig);
   for (const row of authoredPatch.rows) {
-    if (isPhysicalDmxUniverse(row.group.dmxUniverse)) continue;
+    const unsupported = [...new Set(row.units.map(unit => unit.universe).filter(universe => !isPhysicalDmxUniverse(universe)))];
+    if (!unsupported.length) continue;
     const id = `dmx-transport:${row.groupKey}`;
-    const summary = `Logical U${row.group.dmxUniverse} is unsupported by current physical DMX transports (U1–U2).`;
+    const universes = unsupported.map(universe => `U${universe}`).join(', ');
+    const summary = `Logical ${universes} ${unsupported.length === 1 ? 'is' : 'are'} unsupported by current physical DMX transports (U1–U2).`;
     const findings: PreflightFinding[] = [{ code: 'dmx_universe_unsupported', outcome: 'fail', message: summary }];
     rows.push({
       id, kind: 'fixture', label: `${row.group.modelName} ×${row.group.count} (DMX transport)`, location: row.location,
@@ -482,28 +490,32 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
     const groupKey = row.groupKey;
     const placedCount = placedCounts.get(groupKey) ?? 0;
     const unplacedCount = Math.max(0, row.group.count - placedCount);
-    const phys = classifyPhysicalGroup(row.group);
+
+    const overflows = row.units.filter(unit => unit.overflow);
+    const conflicts = row.units.filter(unit => unit.conflict);
+    const describe = (units: typeof row.units) => unitPatchRanges(units).slice(0, 6)
+      .map(({ universe, start, end }) => `${formatDmxLabel(universe, start)}–${String(end).padStart(3, '0')}`).join(', ');
 
     if (isLaserGroup) {
       // Check group-level DMX patch failures for laser groups so patch conflicts still hard-block!
-      if (row.conflicts.length > 0 || row.end > 512 || unplacedCount > 0) {
+      if (conflicts.length > 0 || overflows.length > 0 || unplacedCount > 0) {
         const findings: PreflightFinding[] = [];
         let outcome: PreflightOutcome = 'pass';
         let hardBlock = false;
-        if (row.conflicts.length > 0) {
+        if (conflicts.length > 0) {
           findings.push({
             code: 'dmx_conflict',
             outcome: 'fail',
-            message: `DMX address conflict on U${row.group.dmxUniverse} channels ${row.conflicts.slice(0, 6).join(', ')}.`,
+            message: `DMX address conflict at ${describe(conflicts)}.`,
           });
           outcome = 'fail';
           hardBlock = true;
         }
-        if (row.end > 512) {
+        if (overflows.length > 0) {
           findings.push({
             code: 'dmx_overflow',
             outcome: 'fail',
-            message: `DMX footprint U${row.group.dmxUniverse}.${row.start}–${row.end} overflows universe 512.`,
+            message: `DMX footprint ${describe(overflows)} overflows universe 512.`,
           });
           outcome = 'fail';
           hardBlock = true;
@@ -543,20 +555,20 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
     let outcome: PreflightOutcome = 'pass';
     let hardBlock = false;
 
-    if (row.conflicts.length > 0) {
+    if (conflicts.length > 0) {
       findings.push({
         code: 'dmx_conflict',
         outcome: 'fail',
-        message: `DMX conflict on U${row.group.dmxUniverse} (${row.conflicts.length} overlapping ch).`,
+        message: `DMX conflict at ${describe(conflicts)}.`,
       });
       outcome = 'fail';
       hardBlock = true;
     }
-    if (row.end > 512 || row.start < 1) {
+    if (overflows.length > 0) {
       findings.push({
         code: 'dmx_overflow',
         outcome: 'fail',
-        message: `DMX range U${row.group.dmxUniverse}.${row.start}–${row.end} exceeds 512 channels.`,
+        message: `DMX range ${describe(overflows)} exceeds 512 channels.`,
       });
       outcome = 'fail';
       hardBlock = true;
@@ -581,11 +593,16 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
     }
 
     // Physical DMX personality status (Sprint 13 H1 & Sprint 24 SF-H1)
-    if (phys.status === 'simulation-only') {
+    const simulationOnly = row.units.filter(unit =>
+      classifyPhysicalPatchUnit(row.group, unit, input.fixtureSpecs).status === 'simulation-only');
+    if (simulationOnly.length > 0) {
+      const coverage = simulationOnly.length === row.units.length
+        ? describe(simulationOnly)
+        : `${simulationOnly.length} of ${row.units.length} units at ${describe(simulationOnly)}`;
       findings.push({
         code: 'physical_sim_only',
         outcome: 'warn',
-        message: `${SIMULATION_ONLY_LABEL} — physical DMX outputs neutral zeros.`,
+        message: `${SIMULATION_ONLY_LABEL} at ${coverage}.`,
       });
       outcome = worstOutcome(outcome, 'warn');
     }
@@ -607,7 +624,7 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
       findings.push({
         code: 'aim_unreachable',
         outcome: 'warn',
-        message: `${reach.unreachableCount} unit(s) cannot reach focus target: ${reach.reasons.join(' ')}`,
+        message: `${reach.unreachableCount} unit(s) with focus warnings: ${reach.reasons.join(' ')}`,
       });
       outcome = worstOutcome(outcome, 'warn');
     }
@@ -637,7 +654,7 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
     const rowId = `fixture:${groupKey}`;
     const summary =
       findings.length === 0
-        ? `U${row.group.dmxUniverse}.${String(row.start).padStart(3, '0')}–${String(row.end).padStart(3, '0')} · Implemented personality · Checks passed`
+        ? `${describe(row.units)} · Implemented personality · Checks passed`
         : findings.map((f) => f.message).join(' ');
 
     rows.push({
@@ -658,17 +675,14 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
       rowFingerprint: fnv1aHex(
         JSON.stringify({
           rowId,
-          start: row.start,
-          end: row.end,
-          u: row.group.dmxUniverse,
+          patch: row.units.map(unit => [unit.unitId, unit.universe, unit.start, unit.end, unit.conflict]),
           catalogId: row.group.catalogId ?? null,
           dmxMode: row.group.dmxMode ?? null,
-          phys: phys.status,
+          simulationOnly: simulationOnly.map(unit => unit.ordinal),
           unplacedCount,
           reach: reach ?? null,
           audienceBreach: liveRec?.audienceBreach ?? 0,
           limitWarn: liveRec?.limitWarn ?? 0,
-          conflicts: row.conflicts,
         }),
       ),
       summary,
@@ -782,8 +796,10 @@ export function evaluatePreflight(input: PreflightInput): PreflightReport {
 
     // Physical DMX status for this laser group
     const groupRow = patch.rows.find((r) => (r.scope[1] ?? null) === zone.podId && r.group.id === zone.groupId);
-    if (groupRow) {
-      const phys = classifyPhysicalGroup(groupRow.group);
+    const laserUnit = groupRow?.units.find(unit =>
+      laserProjectorKeys(zone.podId, groupRow.group, unit.ordinal).key === zone.projectorKey);
+    if (groupRow && laserUnit) {
+      const phys = classifyPhysicalPatchUnit(groupRow.group, laserUnit, input.fixtureSpecs);
       if (phys.status === 'simulation-only') {
         findings.push({
           code: 'laser_physical_sim_only',

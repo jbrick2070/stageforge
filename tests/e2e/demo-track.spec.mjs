@@ -76,7 +76,7 @@ test('Stop and accepted GO cancel pending Play without losing the operator black
     await route.fulfill({ contentType: 'audio/wav', body: buildDemoTrackWav() });
   });
 
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   const hold = page.getByRole('button', { name: 'Operator blackout hold', exact: true });
   await hold.click();
   await page.getByRole('button', { name: 'Show cues', exact: true }).click();
@@ -133,7 +133,7 @@ test('an autoplay-blocked recording stays paused and resumes from the primary co
     audioRequests++;
     return route.fulfill({ contentType: 'audio/wav', body: buildDemoTrackWav() });
   });
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   await playDemo(page).press('Enter');
   const resume = page.getByRole('button', { name: 'Play track', exact: true });
   await expect(resume).toBeFocused();
@@ -159,7 +159,7 @@ test('a newer audio upload survives a superseded demo element play promise', asy
   await page.route('**/demo/track.json', route => route.fulfill({ json: TEST_TRACK_MAP }));
   await page.route('**/demo/test-demo.wav', route =>
     route.fulfill({ contentType: 'audio/wav', body: buildDemoTrackWav() }));
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   await playDemo(page).click();
   await expect.poll(() => page.evaluate(() => typeof window.releaseDemoPlay)).toBe('function');
   await audioSettings(page).click();
@@ -205,7 +205,7 @@ test('demo track is lazy-loaded, drives lighting through its section map on seek
     });
   });
 
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   const playTrackBtn = playDemo(page);
   await expect(playTrackBtn).toBeVisible();
   expect(mapRequests).toBe(0);
@@ -249,10 +249,10 @@ test('demo track is lazy-loaded, drives lighting through its section map on seek
   // Seek half a bar past each section boundary (at 120 BPM: 1 bar = 2 s, 4 bars = 8 s -> 1, 9, 17, 25 s)
   // and verify both demoPosition AND actual lighting look colors/movement change at each boundary.
   const expectedSections = [
-    { sec: 1.0, role: 'intro', label: 'Opening pad', primaryColor: '#ffae66', movementMode: 'fan' },
-    { sec: 9.0, role: 'groove', label: 'Deep pocket', primaryColor: '#ffae66', movementMode: 'sweep' },
-    { sec: 17.0, role: 'build', label: 'Riser', primaryColor: '#fdab55', movementMode: 'wave' },
-    { sec: 25.0, role: 'drop', label: 'Blues drop', primaryColor: '#13c7fe', movementMode: 'flyout' },
+    { sec: 1.0, role: 'intro', label: 'Opening pad', primaryColor: '#D6C3AC', movementMode: 'fan' },
+    { sec: 9.0, role: 'groove', label: 'Deep pocket', primaryColor: '#B8C3CB', movementMode: 'fan' },
+    { sec: 17.0, role: 'build', label: 'Riser', primaryColor: '#9FB8C8', movementMode: 'fan' },
+    { sec: 25.0, role: 'drop', label: 'Blues drop', primaryColor: '#CBB18F', movementMode: 'fan' },
   ];
   for (const target of expectedSections) {
     await page.evaluate((sec) => window.stageforgeProbe.seekTrack(sec), target.sec);
@@ -334,7 +334,7 @@ test('firstDownbeatMs > 0 holds count-in blackout, and switching to synth mid-fe
     });
   });
 
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
 
   // Start a slow track fetch, then explicitly switch to synth before the fetch resolves.
   await playDemo(page).click();
@@ -378,7 +378,7 @@ test('when the demo map serves HTML, primary Play falls back to synth without fe
     await route.abort();
   });
 
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   await expect(playDemo(page)).toBeVisible();
   await expect.poll(() => mapRequests).toBe(1);
   await audioSettings(page).click();

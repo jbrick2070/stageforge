@@ -2,24 +2,30 @@ import type { NativeStage } from './showFile';
 import { makeShowFile } from './showFile';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { GRID_HEIGHT } from './stageEquipment';
-import { INITIAL_SHOW_STATE } from './presets';
+import { INITIAL_SHOW_STATE } from './showSeed';
+import { modelPlanFootprint } from './stageModels';
 import {
   defaultSpeakerHangs,
   ensureNativeStage,
-  isCustomMainWall,
+  facing,
+  hasLayoutContent,
   MAX_STAGE_HANGS,
   MAX_STAGE_WALLS,
   MAX_WALL_WIDTH,
+  planWalls,
   pruneNativeStage,
   removeStageWall,
-  resolveWallFrame,
   setAuthoredHangs,
   upsertStageWall,
+  widthAxis,
   type LayoutProp,
+  type PlanWall,
   type SpeakerHang,
   type StageWall,
   type WallFrame,
 } from './studioGeometry';
+
+export { facing, planWalls, widthAxis, type PlanWall } from './studioGeometry';
 
 /**
  * 2D plan authoring for the show's stage overlay (v3 `stage`: walls, speaker hangs, layout trusses and props).
@@ -41,7 +47,6 @@ export const MIN_LAYOUT_SPAN = 0.5;
 const round3 = (n: number) => Number(n.toFixed(3));
 const coord = (n: number) => round3(Math.max(-10000, Math.min(10000, n)));
 const dimension = (n: number, min = 0.01, max = 1000) => round3(Math.max(min, Math.min(max, n)));
-const toRad = (deg: number) => (deg * Math.PI) / 180;
 
 /** Normalise an angle in degrees to −180 … 180. */
 export function wrapDegrees(deg: number): number {
@@ -49,42 +54,10 @@ export function wrapDegrees(deg: number): number {
   return round3(wrapped === -180 && deg > 0 ? 180 : wrapped);
 }
 
-/** Unit vector a yawed front faces on the plan. */
-export function facing(yawDeg: number): PlanPoint {
-  return { x: Math.sin(toRad(yawDeg)), z: Math.cos(toRad(yawDeg)) };
-}
-
-/** Unit vector of a yawed object's local +X (a wall's width) on the plan. */
-export function widthAxis(yawDeg: number): PlanPoint {
-  return { x: Math.cos(toRad(yawDeg)), z: -Math.sin(toRad(yawDeg)) };
-}
-
 /** Yaw that turns an object at `from` to face `at`, optionally snapped to `stepDeg`. */
 export function yawToward(from: PlanPoint, at: PlanPoint, stepDeg = 0): number {
   const deg = (Math.atan2(at.x - from.x, at.z - from.z) * 180) / Math.PI;
   return wrapDegrees(stepDeg > 0 ? Math.round(deg / stepDeg) * stepDeg : deg);
-}
-
-export interface PlanWall {
-  wall: StageWall;
-  frame: WallFrame;
-  primary: boolean;
-  /** main-led drawn from the rig's stock placement (no authored position or size). */
-  stock: boolean;
-}
-
-/** Walls drawn on the plan: the rig's main LED wall (stock or custom) plus every secondary wall. */
-export function planWalls(rig: RigConfig, stage?: NativeStage): PlanWall[] {
-  const walls = stage?.walls ?? [];
-  const main = walls.find(w => w.id === 'main-led') ?? { id: 'main-led' };
-  const out: PlanWall[] = [];
-  if (rig.ledWall.enabled || isCustomMainWall(main)) {
-    out.push({ wall: main, frame: resolveWallFrame(rig, main), primary: true, stock: !isCustomMainWall(main) });
-  }
-  for (const wall of walls) {
-    if (wall.id !== 'main-led') out.push({ wall, frame: resolveWallFrame(rig, wall), primary: false, stock: false });
-  }
-  return out;
 }
 
 /**
@@ -145,8 +118,9 @@ function withLayout(rig: RigConfig, stage: NativeStage | undefined, edit: (layou
   const layout = edit({ ...next.layout });
   if (!layout.trusses?.length) delete layout.trusses;
   if (!layout.props?.length) delete layout.props;
+  if (!layout.models?.length) delete layout.models;
   if (layout.replace !== true) delete layout.replace;
-  if (layout.replace === true || layout.hangs !== undefined || layout.trusses || layout.props) next.layout = layout;
+  if (hasLayoutContent(layout)) next.layout = layout;
   else delete next.layout;
   return next;
 }
@@ -170,6 +144,7 @@ export function setLayoutTrusses(rig: RigConfig, stage: NativeStage | undefined,
   return withLayout(rig, stage, layout => ({
     ...layout,
     trusses: trusses.slice(0, MAX_LAYOUT_ITEMS).map(t => ({
+      id: t.id ?? crypto.randomUUID().toUpperCase(),
       x: coord(t.x), z: coord(t.z), endX: coord(t.endX), endZ: coord(t.endZ), height: dimension(t.height),
     })),
   }));
@@ -179,6 +154,7 @@ export function setLayoutProps(rig: RigConfig, stage: NativeStage | undefined, p
   return withLayout(rig, stage, layout => ({
     ...layout,
     props: props.slice(0, MAX_LAYOUT_ITEMS).map(p => ({
+      id: p.id ?? crypto.randomUUID().toUpperCase(),
       x: coord(p.x), z: coord(p.z), type: p.type === 'scenic' ? 'scenic' : 'inflatable', height: dimension(p.height),
     })),
   }));
@@ -201,13 +177,21 @@ export function convertLayoutTruss(rig: RigConfig, stage: NativeStage | undefine
   const ids = new Set(rig.trussPods.map(p => p.id));
   let n = rig.trussPods.length + 1, id = `truss-${n}`;
   while (ids.has(id)) id = `truss-${++n}`;
+  const organization = stage?.organization;
+  const spanKey = span.id ? 'span:' + span.id : undefined;
+  if (span.id && organization?.members.some(member => member.object === spanKey) && !ids.has(span.id)) id = span.id;
   const pod: TrussPodConfig = {
     id, name: `Converted truss ${n}`, shape: 'box', width: round3(width),
     x: round3((span.x + span.endX) / 2), z: round3((span.z + span.endZ) / 2), rotationY: -Math.atan2(dz, dx),
     baseY: span.height, motorized: false, motorMinY: span.height, motorMaxY: span.height, fixtures: [],
   };
   const trusses = stage!.layout!.trusses!.filter((_, i) => i !== index);
-  return { rig: { ...rig, trussPods: [...rig.trussPods, pod] }, stage: setLayoutTrusses(rig, stage, trusses) };
+  const nextStage = setLayoutTrusses(rig, stage, trusses);
+  if (organization && spanKey) nextStage.organization = {
+    ...organization,
+    members: organization.members.map(member => member.object === spanKey ? { ...member, object: 'truss:' + id } : member),
+  };
+  return { rig: { ...rig, trussPods: [...rig.trussPods, pod] }, stage: nextStage };
 }
 
 export type PlanItemKind = 'wall' | 'hang' | 'span' | 'prop';
@@ -258,10 +242,13 @@ export function moveStageItem(
     if (spanLength(moved) < MIN_LAYOUT_SPAN) return stage;
     return setLayoutTrusses(rig, stage, trusses.map((t, i) => (i === index ? moved : t)));
   }
-  const props = stage?.layout?.props ?? [];
-  const prop = props[index];
-  if (!prop) return stage;
-  return setLayoutProps(rig, stage, props.map((p, i) => (i === index ? { ...p, x: p.x + dx, z: p.z + dz } : p)));
+  if (item.kind === 'prop') {
+    const props = stage?.layout?.props ?? [];
+    const prop = props[index];
+    if (!prop) return stage;
+    return setLayoutProps(rig, stage, props.map((p, i) => (i === index ? { ...p, x: p.x + dx, z: p.z + dz } : p)));
+  }
+  return stage;
 }
 
 /** Remove a stage overlay item. Removing a wall also drops its screen events; main-led only resets. */
@@ -274,7 +261,8 @@ export function removeStageItem(rig: RigConfig, stage: NativeStage | undefined, 
   const index = Number(item.id);
   if (item.kind === 'hang') return setHangs(rig, stage, effectiveHangs(rig, stage).hangs.filter((_, i) => i !== index));
   if (item.kind === 'span') return setLayoutTrusses(rig, stage, (stage?.layout?.trusses ?? []).filter((_, i) => i !== index));
-  return setLayoutProps(rig, stage, (stage?.layout?.props ?? []).filter((_, i) => i !== index));
+  if (item.kind === 'prop') return setLayoutProps(rig, stage, (stage?.layout?.props ?? []).filter((_, i) => i !== index));
+  return stage;
 }
 
 /**
@@ -301,6 +289,7 @@ export function stagePlanPoints(rig: RigConfig, stage?: NativeStage): PlanPoint[
   for (const h of effectiveHangs(rig, stage).hangs) points.push(h, hangAimHandle(h));
   for (const t of stage?.layout?.trusses ?? []) points.push({ x: t.x, z: t.z }, { x: t.endX, z: t.endZ });
   for (const p of stage?.layout?.props ?? []) points.push(p);
+  for (const m of stage?.layout?.models ?? []) points.push(...modelPlanFootprint(m));
   return points;
 }
 

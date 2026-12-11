@@ -10,7 +10,8 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 
-const { RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const TEMPLATE_LIST = Object.values(RIG_TEMPLATES);
 const {
   buildShowPaperwork,

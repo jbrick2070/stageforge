@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CalibratedFrustum } from '../data/fixtureOptics';
 import type { RenderTier } from './hardwareMaterials';
+import { DIRECT_OUTPUT_SURFACE_TAIL_GLSL } from './shaders';
 
 /**
  * Locally beam-lit smoke & CO2 puffs (Sprint 20).
@@ -29,6 +30,8 @@ export const LIT_PUFFS_HYSTERESIS_BONUS = 1.18;
 export const LIT_PUFFS_SMOOTH_TAU_S = 0.045;
 export const LIT_PUFFS_NEAR_FADE_NEAR_M = 0.35;
 export const LIT_PUFFS_NEAR_FADE_FAR_M = 2.05;
+/** Maximum lit smoke/cryo instances uploaded per batch during an active WebXR session (Sprint 6). */
+export const LIT_PUFFS_XR_INSTANCE_CAP = 24;
 export const LIT_PUFFS_SMOKE_SCATTER_GAIN = 1.15;
 export const LIT_PUFFS_CRYO_SCATTER_GAIN = 1.28;
 export const LIT_PUFFS_SMOKE_AMBIENT_SCALE = 0.38;
@@ -68,6 +71,7 @@ export function canAdmitLitPuffsBuffers(smokeCapacity: number, cryoCapacity: num
  * Unchanged base particle vertex shader (`litPuffs === false`) for exact default parity.
  */
 export const VAPOR_VERT_BASE = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   attribute vec3 center, shape;
   uniform float aspect;
   varying vec2 texUv;
@@ -77,9 +81,10 @@ export const VAPOR_VERT_BASE = /* glsl */ `
     density = shape.z;
     vec2 offset = position.xy * vec2(aspect, 1.0) * shape.x;
     float c = cos(shape.y), s = sin(shape.y);
-    vec4 eye = modelViewMatrix * vec4(center, 1.0);
-    eye.xy += mat2(c, s, -s, c) * offset;
-    gl_Position = projectionMatrix * eye;
+    vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
+    mvPosition.xy += mat2(c, s, -s, c) * offset;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
@@ -87,15 +92,18 @@ export const VAPOR_VERT_BASE = /* glsl */ `
  * Unchanged base particle fragment shader (`litPuffs === false`) for exact default parity.
  */
 export const VAPOR_FRAG_BASE = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform sampler2D vapor;
   uniform vec3 tint;
   varying vec2 texUv;
   varying float density;
   void main() {
+    #include <clipping_planes_fragment>
     vec4 cloud = texture2D(vapor, texUv);
     float alpha = density * cloud.a;
     if (alpha < 0.001) discard;
     gl_FragColor = vec4(tint * cloud.r, alpha);
+    ${DIRECT_OUTPUT_SURFACE_TAIL_GLSL}
   }
 `;
 
@@ -106,6 +114,7 @@ export const VAPOR_FRAG_BASE = /* glsl */ `
  * offset maps accurately into rotated quad UV coordinates without shader loops.
  */
 export const VAPOR_VERT_LIT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
   attribute vec3 center, shape;
   attribute vec3 broadLight, lobeLight;
   attribute vec4 lobeOffset;
@@ -121,8 +130,8 @@ export const VAPOR_VERT_LIT = /* glsl */ `
     vec2 quadScale = vec2(aspect, 1.0) * safeDiam;
     vec2 offset = position.xy * quadScale;
     float c = cos(shape.y), s = sin(shape.y);
-    vec4 eye = modelViewMatrix * vec4(center, 1.0);
-    float nearFade = smoothstep(${glslFloat(LIT_PUFFS_NEAR_FADE_NEAR_M)}, ${glslFloat(LIT_PUFFS_NEAR_FADE_FAR_M)}, -eye.z);
+    vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
+    float nearFade = smoothstep(${glslFloat(LIT_PUFFS_NEAR_FADE_NEAR_M)}, ${glslFloat(LIT_PUFFS_NEAR_FADE_FAR_M)}, -mvPosition.z);
     density = shape.z * nearFade;
     vBroadLight = broadLight;
     vLobeLight = lobeLight;
@@ -130,8 +139,9 @@ export const VAPOR_VERT_LIT = /* glsl */ `
     vec2 unrot = mat2(c, -s, s, c) * lobeEye;
     vec2 lobeUv = clamp(unrot / quadScale, vec2(-0.65), vec2(0.65));
     vLobeUvAndConc = vec3(lobeUv, max(0.0, lobeOffset.w));
-    eye.xy += mat2(c, s, -s, c) * offset;
-    gl_Position = projectionMatrix * eye;
+    mvPosition.xy += mat2(c, s, -s, c) * offset;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
   }
 `;
 
@@ -141,6 +151,7 @@ export const VAPOR_VERT_LIT = /* glsl */ `
  * followed by a hue-preserving max-channel soft knee (`<= 0.62` added radiance).
  */
 export const VAPOR_FRAG_LIT = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
   uniform sampler2D vapor;
   uniform vec3 tint;
   varying vec2 texUv;
@@ -149,6 +160,7 @@ export const VAPOR_FRAG_LIT = /* glsl */ `
   varying vec3 vLobeLight;
   varying vec3 vLobeUvAndConc;
   void main() {
+    #include <clipping_planes_fragment>
     vec4 cloud = texture2D(vapor, texUv);
     float alpha = density * cloud.a;
     if (alpha < 0.001) discard;
@@ -163,6 +175,7 @@ export const VAPOR_FRAG_LIT = /* glsl */ `
       added *= min(1.0, comp / peak);
     }
     gl_FragColor = vec4(baseCol + added, alpha);
+    ${DIRECT_OUTPUT_SURFACE_TAIL_GLSL}
   }
 `;
 

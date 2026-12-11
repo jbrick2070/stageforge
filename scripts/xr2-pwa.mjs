@@ -1,0 +1,149 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
+import { XR_LAZY_PRECACHE_MODULES } from './xr-lazy-modules.mjs';
+
+const CACHE_PREFIX = 'stageforge-pwa-';
+const CONCERT_MEDIA_CACHE = 'stageforge-concert-media-v1';
+const WORKER_ENTRY = fileURLToPath(new URL('../src/pwa/sw.ts', import.meta.url));
+const PUBLIC_FILES = [
+  'favicon.svg', 'manifest.webmanifest', 'fonts/fonts.css',
+  'demo/track.json', 'demo/track.mp3', 'ldi-vegas-backdrop.webp',
+];
+
+export function generateKillSwitchWorker() {
+  return `self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const names = (await caches.keys()).filter((name) => name.startsWith(${JSON.stringify(CACHE_PREFIX)}) || name === ${JSON.stringify(CONCERT_MEDIA_CACHE)});
+    await Promise.all(names.map((name) => caches.delete(name)));
+    await self.registration.unregister();
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) {
+      if (client.url.startsWith(self.registration.scope)) client.postMessage({ type: 'stageforge-sw-killswitch' });
+    }
+  })());
+});
+`;
+}
+
+function publicPaths(publicDir, dir) {
+  const absolute = join(publicDir, dir);
+  return readdirSync(absolute, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(publicDir, join(entry.parentPath, entry.name)).split(sep).join('/'));
+}
+
+function shellPaths(bundle, base, entry, htmlAssetReferences, extraLazyModules = []) {
+  const scope = new URL(base, 'https://stageforge.invalid/');
+  const shell = bundle[entry];
+  if (shell?.type !== 'asset') throw new Error(`Missing emitted PWA shell: ${entry}`);
+
+  const paths = new Set([entry]);
+  function add(file) {
+    if (paths.has(file) || !bundle[file]) return;
+    paths.add(file);
+    const chunk = bundle[file];
+    if (chunk.type !== 'chunk') return;
+    for (const dependency of chunk.imports) add(dependency);
+    for (const css of chunk.viteMetadata?.importedCss ?? []) add(css);
+    for (const asset of chunk.viteMetadata?.importedAssets ?? []) add(asset);
+  }
+
+  for (const reference of htmlAssetReferences(String(shell.source))) {
+    const url = new URL(reference, new URL(entry, scope));
+    if (url.origin === scope.origin && url.pathname.startsWith(scope.pathname)) {
+      add(url.pathname.slice(scope.pathname.length));
+    }
+  }
+  const modules = Array.isArray(extraLazyModules) ? extraLazyModules : [extraLazyModules];
+  for (const lazyModule of modules) {
+    if (!lazyModule) continue;
+    const chunk = Object.values(bundle).find((item) =>
+      item.type === 'chunk' && item.facadeModuleId?.replace(/\\/g, '/').endsWith(lazyModule));
+    if (!chunk) throw new Error(`Missing emitted PWA lazy module chunk: ${lazyModule}`);
+    add(chunk.fileName);
+  }
+  if (![...paths].some((file) => bundle[file]?.type === 'chunk')) {
+    throw new Error(`Missing emitted JavaScript for PWA shell: ${entry}`);
+  }
+  return paths;
+}
+
+async function compileWorker() {
+  // Bundle the shared TypeScript policy into a classic worker for browsers with differing module-worker support.
+  const result = await build({
+    configFile: false,
+    publicDir: false,
+    logLevel: 'error',
+    build: {
+      write: false,
+      target: 'es2022',
+      minify: false,
+      lib: { entry: WORKER_ENTRY, formats: ['iife'], name: 'StageForgePwa' },
+    },
+  });
+  const files = [result].flat().flatMap(({ output }) => output);
+  if (files.length !== 1 || files[0].type !== 'chunk') throw new Error('Expected one self-contained PWA worker');
+  return files[0].code;
+}
+
+/** Emit sw.js alongside the final Vite HTML and its static startup graph. */
+export function stageForgePwa(htmlAssetReferences) {
+  let config;
+  return {
+    name: 'stageforge-xr2-pwa',
+    apply: 'build',
+    configResolved(resolved) {
+      config = resolved;
+    },
+    generateBundle: {
+      order: 'post',
+      async handler(_options, bundle) {
+        if (!config.isProduction) return;
+        if (process.env.STAGEFORGE_SW_KILLSWITCH === '1') {
+          this.emitFile({ type: 'asset', fileName: 'sw.js', source: generateKillSwitchWorker() });
+          return;
+        }
+
+        // Lazy XR runtime modules (custom-walk handoff verifier, procedural optics, scenery) stay out of
+        // Signal Tower's static startup closure, yet must be precached so offline XR sessions never fail.
+        const xrLazyModules = XR_LAZY_PRECACHE_MODULES.map((entry) => entry.facadeSuffix);
+        const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences, xrLazyModules);
+        for (const file of PUBLIC_FILES) xrPaths.add(file);
+        for (const file of publicPaths(config.publicDir, 'fonts')) {
+          if (/\.(?:woff2?|ttf|otf)$/i.test(file)) xrPaths.add(file);
+        }
+        for (const file of publicPaths(config.publicDir, 'icons')) xrPaths.add(file);
+
+        const xrPrecache = [...xrPaths].sort();
+        // The editor's first-visit StartPanel and legacy ?ldi splash are lazy, but both must render offline.
+        const editorPrecache = [...shellPaths(
+          bundle,
+          config.base,
+          'index.html',
+          htmlAssetReferences,
+          ['/src/components/StartPanel.tsx', '/src/components/LdiVegasSplash.tsx'],
+        )]
+          .filter((file) => !xrPaths.has(file)).sort();
+        const code = await compileWorker();
+        const hash = createHash('sha256').update(code).update('\0');
+        for (const file of [...xrPrecache, ...editorPrecache]) {
+          const item = bundle[file];
+          const content = item?.type === 'chunk' ? item.code : item?.source ?? readFileSync(join(config.publicDir, file));
+          hash.update(file).update('\0').update(createHash('sha256').update(content).digest());
+        }
+        const settings = { cacheName: CACHE_PREFIX + hash.digest('hex'), xrPrecache, editorPrecache };
+        this.emitFile({
+          type: 'asset',
+          fileName: 'sw.js',
+          source: `const STAGEFORGE_PWA = ${JSON.stringify(settings)};\n${code}`,
+        });
+      },
+    },
+  };
+}

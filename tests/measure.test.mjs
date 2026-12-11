@@ -2,14 +2,19 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'vite';
 
-const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+const vite = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
 const measureMod = await vite.ssrLoadModule('/src/data/measure.ts');
 const venueMod = await vite.ssrLoadModule('/src/data/venueBounds.ts');
 const preflightMod = await vite.ssrLoadModule('/src/data/preflight.ts');
 const laserSafetyMod = await vite.ssrLoadModule('/src/data/laserSafety.ts');
 const focusAimMod = await vite.ssrLoadModule('/src/engine/focusAim.ts');
 const opticsMod = await vite.ssrLoadModule('/src/data/fixtureOptics.ts');
-const presetsMod = await vite.ssrLoadModule('/src/data/presets.ts');
+const presetsMod = { ...(await vite.ssrLoadModule('/src/data/presets.ts')), ...(await vite.ssrLoadModule('/src/data/showSeed.ts')) };
 const { BeamPools } = await vite.ssrLoadModule('/src/engine/beamPools.ts');
 const { MeasureOverlay3D } = await vite.ssrLoadModule('/src/engine/measureOverlay.ts');
 const THREE = await import('three');

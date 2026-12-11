@@ -101,12 +101,14 @@ test('Rig Drop pauses pattern speed until released', async ({ page }) => {
   await button(page, 'Motors & FX').click();
   await button(motors(page), 'Kinetic Wave').click();
   await expect(speed(page)).toBeEnabled();
-  await page.keyboard.down('d');
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('KeyD');
   try {
     await expect(speed(page)).toBeDisabled();
     await expect(speed(page)).toHaveAttribute('title', /during Rig Drop/);
   } finally {
-    await page.keyboard.up('d');
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('KeyD');
   }
   await expect(speed(page)).toBeEnabled();
 });

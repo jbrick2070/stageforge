@@ -1,5 +1,7 @@
 import type { RenderTier } from './hardwareMaterials';
+import type { CrowdDanceMode, CrowdWaveRate } from '../data/crowdDance';
 
+export type { CrowdDanceMode, CrowdWaveRate };
 export type BloomMode = 'auto' | 'full' | 'half' | 'off';
 export type AaMode = 'auto' | 'msaa' | 'fxaa' | 'none';
 export type PhoneFrameRate = 'auto' | 'full';
@@ -44,6 +46,14 @@ export interface RenderSettings {
   ildaScanEnergy: boolean;
   /** Sprint 22 browser-only immersive audience preview. Device-local, experimental, and default off. */
   webxrAudience: boolean;
+  /** Device-local crowd dance choreography mode (Auto / H-M-L Organic / L->R Wave / Circular Ripple / Sync). */
+  crowdDanceMode: CrowdDanceMode;
+  /** Preset spatial wave frequency for L->R Wave and Circular Ripple crowd dance modes. */
+  crowdWaveRate: CrowdWaveRate;
+  /** Wave E Cinematic depth flags (type-level passthrough only; parsed & persisted in `qualityPolicy.ts`, 0 B XR). */
+  depthFx?: boolean;
+  contactAo?: boolean;
+  heroShadows?: boolean;
 }
 
 export const RENDER_SETTINGS_STORAGE_KEY = 'stageforge.render.v1';
@@ -73,10 +83,14 @@ export const DEFAULT_RENDER_SETTINGS: Readonly<RenderSettings> = Object.freeze({
   litPuffs: false,
   ildaScanEnergy: false,
   webxrAudience: false,
+  crowdDanceMode: 'auto',
+  crowdWaveRate: 'medium',
 });
 
 const VALID_BLOOM_MODES: ReadonlySet<string> = new Set<BloomMode>(['auto', 'full', 'half', 'off']);
 const VALID_AA_MODES: ReadonlySet<string> = new Set<AaMode>(['auto', 'msaa', 'fxaa', 'none']);
+const VALID_CROWD_MODES: ReadonlySet<string> = new Set<CrowdDanceMode>(['auto', 'organic', 'wave-lr', 'ripple', 'sync']);
+const VALID_CROWD_WAVE_RATES: ReadonlySet<string> = new Set<CrowdWaveRate>(['slow', 'medium', 'fast']);
 
 export function parseRenderSettings(raw: unknown): RenderSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -138,6 +152,12 @@ export function parseRenderSettings(raw: unknown): RenderSettings {
   const webxrAudience = Object.hasOwn(obj, 'webxrAudience') && typeof obj.webxrAudience === 'boolean'
     ? obj.webxrAudience
     : DEFAULT_RENDER_SETTINGS.webxrAudience;
+  const crowdDanceMode = Object.hasOwn(obj, 'crowdDanceMode') && typeof obj.crowdDanceMode === 'string' && VALID_CROWD_MODES.has(obj.crowdDanceMode)
+    ? (obj.crowdDanceMode as CrowdDanceMode)
+    : DEFAULT_RENDER_SETTINGS.crowdDanceMode;
+  const crowdWaveRate = Object.hasOwn(obj, 'crowdWaveRate') && typeof obj.crowdWaveRate === 'string' && VALID_CROWD_WAVE_RATES.has(obj.crowdWaveRate)
+    ? (obj.crowdWaveRate as CrowdWaveRate)
+    : DEFAULT_RENDER_SETTINGS.crowdWaveRate;
   return {
     detailedHumans: Object.hasOwn(obj, 'detailedHumans') && typeof obj.detailedHumans === 'boolean'
       ? obj.detailedHumans : DEFAULT_RENDER_SETTINGS.detailedHumans,
@@ -159,6 +179,8 @@ export function parseRenderSettings(raw: unknown): RenderSettings {
     litPuffs,
     ildaScanEnergy,
     webxrAudience,
+    crowdDanceMode,
+    crowdWaveRate,
   };
 }
 

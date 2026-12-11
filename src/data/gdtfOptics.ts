@@ -9,8 +9,34 @@ const MAX_OPTICS_PROFILES = 256;
 
 class GdtfOpticsError extends Error {}
 
-/** Import only the optics of a chosen physical emitter, independent of its DMX mode. */
-export async function readGdtfOptics(file: File): Promise<BeamProfile[]> {
+export type OpticsProvenance = 'imported-gdtf' | 'curated-override' | 'estimated-fallback';
+
+/**
+ * Extended optics inspection metadata kept strictly outside serialized `show-v21` `BeamProfile`
+ * (`show-v21.schema.json` enforces `additionalProperties: false` on `fixtureOptics.profile`).
+ */
+export interface DetailedGdtfOpticsProfile {
+  /** Schema-clean BeamProfile safe to persist verbatim into `FixtureOptics.profile`. */
+  readonly profile: BeamProfile;
+  readonly fieldAngle?: number;
+  readonly colorTemperature?: number;
+  readonly provenance: OpticsProvenance;
+  readonly opticsWarnings?: readonly string[];
+}
+
+export interface CuratedOpticsOverride {
+  readonly beamAngle?: number;
+  readonly fieldAngle?: number;
+  readonly lumens?: number;
+  readonly colorTemperature?: number;
+  readonly sourceNote: string;
+}
+
+/**
+ * Bounded GDTF XML optics extraction returning both the show-v21-safe `BeamProfile`
+ * and extended inspection metadata (`FieldAngle`, `ColorTemperature`, warnings, provenance).
+ */
+export async function readDetailedGdtfOptics(file: File): Promise<DetailedGdtfOpticsProfile[]> {
   if (file.size > MAX_GDTF_OPTICS_BYTES) throw new Error('Choose a GDTF file smaller than 128 MB.');
   let xml: Uint8Array | undefined;
   try {
@@ -46,9 +72,9 @@ export async function readGdtfOptics(file: File): Promise<BeamProfile[]> {
   const manufacturer = fixture.getAttribute('Manufacturer')?.trim();
   if (!fixtureName || !manufacturer || [...fixtureName].length > 512 || [...manufacturer].length > 512)
     throw new Error('The GDTF fixture needs a name and manufacturer of up to 512 characters each.');
-  const profiles: BeamProfile[] = [];
+  const detailed: DetailedGdtfOpticsProfile[] = [];
   for (const beam of fixture.querySelectorAll(':scope > Geometries Beam')) {
-    if (profiles.length >= MAX_OPTICS_PROFILES) break;
+    if (detailed.length >= MAX_OPTICS_PROFILES) break;
     // Object definitions can describe lamps, pixels and projection surfaces too.
     const type = beam.getAttribute('BeamType') ?? 'Wash';
     if (!['Wash', 'Spot', 'PC', 'Fresnel'].includes(type)) continue;
@@ -62,9 +88,81 @@ export async function readGdtfOptics(file: File): Promise<BeamProfile[]> {
     };
     const lumens = read('LuminousFlux', 0, MAX_LUMENS);
     const beamAngle = read('BeamAngle', MIN_ANGLE, MAX_ANGLE);
-    if (lumens !== undefined || beamAngle !== undefined)
-      profiles.push({ manufacturer, fixture: fixtureName, geometry, lumens, beamAngle });
+    const fieldAngle = read('FieldAngle', MIN_ANGLE, MAX_ANGLE);
+    const colorTemperature = read('ColorTemperature', 1000, 20000);
+    if (lumens !== undefined || beamAngle !== undefined) {
+      const warnings: string[] = [];
+      let provenance: OpticsProvenance = 'imported-gdtf';
+      if (beamAngle !== undefined && fieldAngle !== undefined && fieldAngle <= beamAngle + 1e-3) {
+        warnings.push('equal-beam-and-field-angle');
+        provenance = 'estimated-fallback';
+      }
+      const profile: BeamProfile = { manufacturer, fixture: fixtureName, geometry, lumens, beamAngle };
+      detailed.push({
+        profile,
+        ...(fieldAngle !== undefined ? { fieldAngle } : {}),
+        ...(colorTemperature !== undefined ? { colorTemperature } : {}),
+        provenance,
+        ...(warnings.length ? { opticsWarnings: warnings } : {}),
+      });
+    }
   }
-  if (!profiles.length) throw new Error('No supported beam with a declared luminous flux or beam angle.');
-  return profiles;
+  if (!detailed.length) throw new Error('No supported beam with a declared luminous flux or beam angle.');
+  return detailed;
+}
+
+/**
+ * Import only the show-v21-valid optics of a chosen physical emitter, independent of its DMX mode.
+ * Returns strictly the 5/6 schema-allowed `BeamProfile` keys (`additionalProperties: false`).
+ */
+export async function readGdtfOptics(file: File): Promise<BeamProfile[]> {
+  const detailed = await readDetailedGdtfOptics(file);
+  return detailed.map((entry) => entry.profile);
+}
+
+/**
+ * Resolve imported GDTF optics vs a curated manufacturer override with explicit precedence & provenance.
+ * Imported values remain preserved separately; curated override wins only on explicitly supplied fields,
+ * and `resolved.profile` stays strictly within `show-v21` `BeamProfile` keys.
+ */
+export function resolveOpticsWithPrecedence(
+  imported: DetailedGdtfOpticsProfile,
+  curatedOverride?: CuratedOpticsOverride | null,
+): {
+  resolved: DetailedGdtfOpticsProfile;
+  imported: DetailedGdtfOpticsProfile;
+  overrideApplied: boolean;
+} {
+  if (!curatedOverride) {
+    return {
+      resolved: { ...imported, profile: { ...imported.profile } },
+      imported,
+      overrideApplied: false,
+    };
+  }
+  const warnings = [...(imported.opticsWarnings ?? [])];
+  const beamAngle = curatedOverride.beamAngle ?? imported.profile.beamAngle;
+  const fieldAngle = curatedOverride.fieldAngle ?? imported.fieldAngle;
+  const lumens = curatedOverride.lumens ?? imported.profile.lumens;
+  const colorTemperature = curatedOverride.colorTemperature ?? imported.colorTemperature;
+  if (beamAngle !== undefined && fieldAngle !== undefined && fieldAngle > beamAngle + 1e-3) {
+    const idx = warnings.indexOf('equal-beam-and-field-angle');
+    if (idx >= 0) warnings.splice(idx, 1);
+  }
+  const profile: BeamProfile = {
+    manufacturer: imported.profile.manufacturer,
+    fixture: imported.profile.fixture,
+    geometry: imported.profile.geometry,
+    ...(imported.profile.source ? { source: imported.profile.source } : {}),
+    ...(lumens !== undefined ? { lumens } : {}),
+    ...(beamAngle !== undefined ? { beamAngle } : {}),
+  };
+  const resolved: DetailedGdtfOpticsProfile = {
+    profile,
+    ...(fieldAngle !== undefined ? { fieldAngle } : {}),
+    ...(colorTemperature !== undefined ? { colorTemperature } : {}),
+    provenance: 'curated-override',
+    ...(warnings.length ? { opticsWarnings: warnings } : {}),
+  };
+  return { resolved, imported, overrideApplied: true };
 }

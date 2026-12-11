@@ -1,5 +1,6 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
+import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
 import { ILDA_MAX_POINTS_PER_FRAME, normalizeIldaCoord, type IldaClip, type IldaFrameSlice } from '../data/ilda';
 import { LASER_APERTURE_Z_M, LASER_BEAM_LENGTH_M } from '../data/laserAim';
 import type { RenderTier } from './hardwareMaterials';
@@ -59,6 +60,7 @@ export interface IldaRibbonStats extends IldaRibbonUpdate {
 }
 
 export const ILDA_SCAN_ENERGY_VERT = /* glsl */`
+#include <clipping_planes_pars_vertex>
 attribute vec3 other;
 attribute vec3 ribbonColor;
 attribute float edge;
@@ -117,11 +119,14 @@ void main() {
   vNearFade = radialFade * planeFade * validSegment;
   vRibbonColor = ribbonColor;
   vAcross = sideSign;
-  gl_Position = projectionMatrix * vec4(viewPosition, 1.0);
+  vec4 mvPosition = vec4(viewPosition, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <clipping_planes_vertex>
 }
 `;
 
 export const ILDA_SCAN_ENERGY_FRAG = /* glsl */`
+#include <clipping_planes_pars_fragment>
 uniform float uGain;
 uniform float uHaze;
 uniform float uMonochrome;
@@ -131,6 +136,7 @@ varying float vAcross;
 varying float vNearFade;
 
 void main() {
+  #include <clipping_planes_fragment>
   float across = abs(vAcross);
   float core = 1.0 - smoothstep(0.0, 0.22, across);
   float halo = 1.0 - smoothstep(0.18, 1.0, across);
@@ -140,6 +146,7 @@ void main() {
   float luminance = dot(vRibbonColor, vec3(0.299, 0.587, 0.114));
   vec3 source = mix(vRibbonColor, vec3(luminance) * uTint, uMonochrome);
   gl_FragColor = vec4(source * uGain * profile * vNearFade, vNearFade);
+  ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
 }
 `;
 
@@ -203,6 +210,7 @@ export class IldaScanEnergyProjector {
     this.geometry.setDrawRange(0, 0);
 
     this.material = new THREE.ShaderMaterial({
+      clipping: true,
       vertexShader: ILDA_SCAN_ENERGY_VERT,
       fragmentShader: ILDA_SCAN_ENERGY_FRAG,
       uniforms: {
@@ -214,7 +222,7 @@ export class IldaScanEnergyProjector {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      toneMapped: false,
+      toneMapped: true,
       side: THREE.DoubleSide,
     });
     this.mesh = withExportRole(new THREE.Mesh(this.geometry, this.material), 'preview');

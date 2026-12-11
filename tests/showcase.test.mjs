@@ -19,7 +19,8 @@ const { buildDmxPatch } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 const { evaluateRigLoads } = await compiler.ssrLoadModule('/src/data/rigLoads.ts');
 const { computePowerReport } = await compiler.ssrLoadModule('/src/data/powerReport.ts');
 const { apcCue, apcFaderValue, applyApcLook, resolveApcRig } = await compiler.ssrLoadModule('/src/input/apc40Pack.ts');
-const { INITIAL_SHOW_STATE, RIG_TEMPLATES, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { applyDemoLighting, isDemoOpeningBlack, signalTowerCamera } = await compiler.ssrLoadModule('/src/data/demoLighting.ts');
 const { compileDemoTimeline, getDemoPosition } = await compiler.ssrLoadModule('/src/data/demoShow.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
@@ -163,29 +164,81 @@ test('Signal Tower has six loaded motors, four types of truss and a conflict-fre
   assert.deepEqual(parseShowFile(JSON.stringify(saved)).stage, stage);
 });
 
-test('the recorded opening is unchanged and the first drop adds a governed strobe and cryo accent', () => {
-  for (let bar = 0; bar < 16; bar += 0.25) {
-    const { laser, ...unchanged } = look(bar);
-    const { laser: previousLaser, ...previous } = applyDemoLighting(INITIAL_SHOW_STATE, position(bar));
-    assert.deepEqual(unchanged, previous);
-    assert.equal(laser.enabled, previousLaser.enabled);
-    assert.equal(laser.intensity, previousLaser.intensity);
+test('Incremental rock Signal Tower choreography enforces zero strobe, delayed laser solo, canopy arcs, earned climax, and full laser safety', () => {
+  // Bars 0..107 (through Main Drop!) stay completely laser-free, blinder-free, CO2-free, and strobe-free.
+  for (let bar = 0; bar < 108; bar += 0.25) {
+    const pos = position(bar);
+    const st = look(bar);
+    const generic = applyDemoLighting(INITIAL_SHOW_STATE, pos);
+    assert.equal(st.beamIntensity, generic.beamIntensity);
+    assert.equal(st.washIntensity, generic.washIntensity);
+    assert.equal(st.laser.enabled, false, `bar ${bar} must keep lasers off until Breakdown solo`);
+    assert.equal(st.blinderLevel, 0, `bar ${bar} must keep audience blinders off until Finale`);
+    assert.equal(st.atmo.co2Active, false, `bar ${bar} must keep CO2 off until Climax`);
+    assert.equal(st.strobeRate, 0, `bar ${bar} must keep strobe off`);
   }
-  assert.equal(look(16).motors.mode, 'v_tilt');
-  assert.equal(look(16).atmo.co2Active, true);
-  assert.equal(look(17).atmo.co2Active, false);
-  assert.ok(look(18).strobeRate > 0);
-  assert.equal(look(20).led.visualMode, 'tour_text');
-  assert.equal(look(24).motors.mode, 'wave');
-  assert.equal(look(40).goboPrism, true);
-  assert.equal(look(40).movingGroups.beam.movementMode, 'circle');
-  assert.equal(look(40).movingGroups.wash.movementMode, 'sweep');
-  assert.equal(look(72).motors.mode, 'drop');
-  assert.equal(look(108).motors.podTargets['pod-halo'].height, 0);
-  assert.ok(look(124).motors.podTargets['pod-halo'].height > 0.65);
+  // Monochrome restraint through Broadcast Grid (bars 0..63).
+  for (const bar of [4, 10, 19, 27, 35, 43, 51, 59]) {
+    const st = look(bar);
+    assert.equal(st.primaryColor, st.accentColor, `bar ${bar} must stay monochrome`);
+  }
+  // Kick enters (bar 16..31) stays beams-only with zero wash, zero LED, zero CO2, low canopy trim.
+  assert.equal(look(19).washIntensity, 0);
+  assert.equal(look(19).led.enabled, false);
+  assert.equal(look(27).washIntensity, 0);
+  assert.equal(look(27).led.enabled, false);
+  // Broadcast Grid LED solo (bar 51) lights monochrome tunnel LED with 0 moving heads.
+  assert.equal(look(51).beamIntensity, 0);
+  assert.equal(look(51).washIntensity, 0);
+  assert.equal(look(51).led.enabled, true);
+  assert.equal(look(51).led.visualMode, 'tunnel');
+  // Main drop (bar 72..107): warm/cool split, layered beams/washes/floor, lasers & prisms still withheld.
+  assert.notEqual(look(76).primaryColor, look(76).accentColor);
+  assert.equal(look(76).laser.enabled, false);
+  assert.equal(look(76).goboPrism, false);
+  // Breakdown (bar 108..115): hard blackout Monochrome Laser Solo!
+  assert.equal(look(112).beamIntensity, 0);
+  assert.equal(look(112).washIntensity, 0);
+  assert.equal(look(112).led.enabled, false);
+  assert.equal(look(112).laser.enabled, true);
+  assert.equal(look(112).laser.colorMode, 'primary');
+  assert.equal(look(112).laser.beamCount, 8);
+  assert.ok(look(112).motors.podTargets['pod-halo'].height < 0.25);
+  // Rebuild climbs canopy and escalates lasers to dual hue before Second Drop unifies prisms & vivid contrast.
+  assert.equal(look(118).laser.colorMode, 'dual');
+  assert.equal(look(118).laser.beamCount, 14);
+  assert.ok(look(125).motors.podTargets['pod-halo'].height > 0.70);
+  assert.equal(look(132).goboPrism, true);
+  assert.equal(look(132).blinderLevel, 0);
+  // Finale (bars 140..147): warm blinder reveal (140..143) -> 4-bar full-spectrum climax + CO2 downbeat (144..147)!
+  assert.ok(look(141).blinderLevel > 0 && look(141).blinderLevel <= 0.55);
+  assert.equal(look(141).laser.colorMode, 'dual');
+  assert.equal(look(144).atmo.co2Active, true);
+  assert.equal(look(145).atmo.co2Active, false);
+  assert.equal(look(145).laser.colorMode, 'rainbow');
+  assert.equal(look(145).led.visualMode, 'plasma');
+  assert.ok(look(145).blinderLevel > 0 && look(145).blinderLevel <= 0.55);
+  // Continuous tungsten blinder carry-out into Outro (bar 147.99 -> 148.00) and instant laser cut.
+  assert.ok(Math.abs(look(147.99).blinderLevel - look(148).blinderLevel) < 0.02);
+  assert.equal(look(148).laser.enabled, false);
+
+  const palettes = new Set();
   for (let bar = 0; bar < timeline.totalBars; bar += 0.25) {
-    assert.equal(look(bar).laser.audienceScan, false);
+    const st = look(bar);
+    assert.equal(st.strobeRate, 0, `bar ${bar}: strobe must be 0`);
+    assert.equal(st.laser.strobe, 0, `bar ${bar}: laser strobe must be 0`);
+    assert.equal(st.laser.audienceScan, false, `bar ${bar}: audienceScan must be false`);
+    assert.ok(st.blinderLevel >= 0 && st.blinderLevel <= 0.55, `bar ${bar}: blinder cap`);
+    assert.ok(!['flyout', 'ballyhoo', 'wave', 'crowd_scan'].includes(st.movementMode), `bar ${bar}: forbidden mode ${st.movementMode}`);
+    if (bar < 140) assert.equal(st.blinderLevel, 0, `bar ${bar}: blinders withheld before Finale`);
+    if (bar < 144 || bar >= 148) {
+      assert.notEqual(st.laser.colorMode, 'rainbow', `bar ${bar}: rainbow laser only in 4-bar climax`);
+      assert.notEqual(st.led.visualMode, 'plasma', `bar ${bar}: plasma LED only in 4-bar climax`);
+    }
+    palettes.add(`${st.primaryColor}|${st.accentColor}`);
   }
+  assert.ok(palettes.size <= 5, `expected <= 5 restrained palettes, got ${palettes.size}`);
+
   const lowTrim = { ...rig, trussPods: rig.trussPods.map(pod => ({ ...pod, baseY: pod.motorMinY })) };
   const check = (laser, label) => {
     for (const checkedRig of [rig, lowTrim]) {
@@ -194,7 +247,7 @@ test('the recorded opening is unchanged and the first drop adds a governed strob
       assert.equal(result.audienceHazardCount, 0, `${label}: ${result.minClearanceM}`);
     }
   };
-  for (const bar of [0, 2, 4, 7.75, 12, 16, 32, 72, 90, 128, 140]) check(look(bar).laser, `bar ${bar}`);
+  for (const bar of [0, 2, 4, 7.75, 12, 16, 32, 72, 90, 112, 118, 128, 140, 145]) check(look(bar).laser, `bar ${bar}`);
   for (const opening of [{ ...position(0), beforeDownbeat: true }, position(0), position(7)]) {
     const laser = applyDemoLighting(INITIAL_SHOW_STATE, opening, true).laser;
     assert.equal(laser.enabled, false);
@@ -215,7 +268,15 @@ test('the synth preserves its opening groove and takes the first-drop choreograp
   assert.equal(showcase.atmo.smokeOutput, baseline.atmo.smokeOutput);
   const drop = getDemoPosition(28 * 16);
   assert.equal(drop.roleOccurrence, 1);
-  assert.equal(applyDemoLighting(INITIAL_SHOW_STATE, drop, true).led.visualMode, 'tour_text');
+  assert.equal(applyDemoLighting(INITIAL_SHOW_STATE, drop, true).led.visualMode, 'tunnel');
+  assert.equal(applyDemoLighting(INITIAL_SHOW_STATE, drop, true).laser.enabled, false);
+  // Synth breakdown (bar 36) delivers the hard-blackout monochrome Laser Solo.
+  const synthBreak = applyDemoLighting(INITIAL_SHOW_STATE, getDemoPosition(36 * 16), true);
+  assert.equal(synthBreak.beamIntensity, 0);
+  assert.equal(synthBreak.washIntensity, 0);
+  assert.equal(synthBreak.led.enabled, false);
+  assert.equal(synthBreak.laser.enabled, true);
+  assert.equal(synthBreak.laser.colorMode, 'primary');
   assert.equal(position(72).roleOccurrence, 2);
   assert.equal(position(128).roleOccurrence, 3);
   assert.equal(signalTowerCamera(groove), 'foh');

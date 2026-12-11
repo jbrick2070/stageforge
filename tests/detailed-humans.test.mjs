@@ -334,10 +334,10 @@ test('loader rejects a digest mismatch, renders other versions, and owns their d
   controller.setVenue(group, people, 0, clearance);
   for (let i = 0; i < 10; i++) {
     controller.setPolicy(true, null);
-    for (let attempt = 0; attempt < 100 && Object.values(controller.diagnostics().versions).filter(
+    for (let attempt = 0; attempt < 200 && Object.values(controller.diagnostics().versions).filter(
       status => status === 'ready' || status === 'invalid').length < 2; attempt++) {
       controller.evaluate(attempt * 250, new THREE.Vector3(0, 1, 0));
-      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => attempt < 20 ? setImmediate(resolve) : setTimeout(resolve, 10));
     }
     assert.deepEqual(controller.diagnostics().fallback, { 'pending-frame': 1 });
     controller.evaluate(1000, new THREE.Vector3(0, 1, 0));

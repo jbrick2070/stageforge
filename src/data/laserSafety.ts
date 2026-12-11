@@ -9,7 +9,7 @@ import {
   laserFanHalfAngles,
   laserPitchEnvelope,
 } from './laserAim';
-import { laserProjectorKey } from './laserProjectors';
+import { laserProjectorKeys, projectorValue } from './laserProjectors';
 import { computeVenueBounds, intersectRayAudienceZone, venueAudienceEndZ } from './venueBounds';
 
 export { venueAudienceEndZ };
@@ -189,14 +189,15 @@ export function evaluateLaserSafety(
   let stationaryHazardCount = 0;
 
   for (const [globalLaserIndex, unit] of placements.entries()) {
-    const key = laserProjectorKey(unit.podId ?? null, unit.group.id, unit.index + 1);
+    const keys = laserProjectorKeys(unit.podId ?? null, unit.group, unit.index);
+    const { key } = keys;
     const entry = getCatalogEntry(unit.group.catalogId);
     const spec: CatalogLaserSpec | undefined = entry?.laser;
     const opticalPowerW = spec?.opticalPowerW;
     const laserClass: LaserClass = spec ? spec.laserClass : '4';
     if (laserClass === '4') hasClass4 = true;
 
-    const override = laser.projectors?.[key];
+    const override = projectorValue(laser.projectors, keys);
     const beamCount = override?.beamCount ?? laser.beamCount;
     const pitchEnv = laserPitchEnvelope(unit.floor, laser);
     // Floor lasers sit above deck by half chassis height (~0.16 m); overhead lasers hang below truss mount (~0.24 m).
@@ -402,7 +403,7 @@ export function evaluateLaserSafety(
     const location = unit.podId ? rig.trussPods.find((p) => p.id === unit.podId)?.name ?? 'Truss' : 'Floor';
     projectors.push({
       projectorKey: key,
-      label: `${location} · ${unit.group.modelName} #${unit.index + 1}`,
+      label: unit.label ?? `${location} · ${unit.group.modelName} #${unit.index + 1}`,
       catalogId: unit.group.catalogId,
       laserClass,
       opticalPowerW,

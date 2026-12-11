@@ -73,6 +73,7 @@ async function openNeonArena(page) {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -97,6 +98,8 @@ async function openNeonArena(page) {
       led: { enabled: true, brightness: 0.62, visualMode: 'custom', customMediaUrl: null, customMediaType: null, speed: 0 },
       laser: { enabled: false, intensity: 0, strobe: 0 },
     });
+    // Settle moving-head pan/tilt damping deterministically on high-FPS hardware GPUs as well as SwiftShader.
+    for (let i = 0; i < 8; i++) p.stepAndReadLuminance(120);
   });
   await waitFrames(page, 8);
 }
@@ -207,6 +210,7 @@ test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle',
   expect((await page.evaluate(() => window.stageforgeProbe.graphicsProbe())).activePasses).toEqual(activePasses);
 
   await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('display-advanced-summary').click();
   const neonCheckbox = page.getByTestId('render-neon-frame-checkbox');
   await expect(neonCheckbox).toBeVisible();
   await expect(neonCheckbox).toBeChecked();
@@ -359,6 +363,7 @@ async function openNeonBenchmark(page) {
   await files.getByLabel('Open show file').setInputFiles(authoredShow);
   await expect(files).toBeHidden();
   await page.evaluate(() => window.stageforgeProbe.patchShowState({ blackout: false, masterDimmer: 1, primaryColor: '#eaa64e', accentColor: '#6fbbff' }));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().stats.calls)).toBeGreaterThan(0);
 }
 
 test('Sprint 23B: neon draw and phone buffer budgets', async ({ page }) => {

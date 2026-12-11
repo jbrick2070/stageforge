@@ -5,11 +5,17 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from 'vite';
 
-const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+const vite = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
 const demoShowMod = await vite.ssrLoadModule('/src/data/demoShow.ts');
 const demoLightingMod = await vite.ssrLoadModule('/src/data/demoLighting.ts');
+const demoLooksMod = await vite.ssrLoadModule('/src/data/demoLooks.ts');
 const demoTrackMod = await vite.ssrLoadModule('/src/data/demoTrack.ts');
-const presetsMod = await vite.ssrLoadModule('/src/data/presets.ts');
+const presetsMod = { ...(await vite.ssrLoadModule('/src/data/presets.ts')), ...(await vite.ssrLoadModule('/src/data/showSeed.ts')) };
 
 const {
   DEFAULT_DEMO_SECTIONS,
@@ -21,6 +27,7 @@ const {
   getDemoPosition,
 } = demoShowMod;
 const { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade } = demoLightingMod;
+const { DEMO_PALETTES } = demoLooksMod;
 const {
   DEMO_TRACK_FORMAT,
   demoTrackMsForStep,
@@ -38,7 +45,7 @@ test.after(async () => {
   await vite.close();
 });
 
-// Exact HEAD baseline implementations of getDemoPosition and applyDemoLighting (pinned prior to Sprint 10).
+// Exact HEAD baseline implementation of getDemoPosition (pinned prior to Sprint 10).
 const HEAD_SECTIONS = [
   { id: 'intro', label: 'Walk-on', bars: 8 },
   { id: 'groove', label: 'First groove', bars: 8 },
@@ -49,27 +56,11 @@ const HEAD_SECTIONS = [
   { id: 'finale', label: 'Finale', bars: 12 },
   { id: 'outro', label: 'Curtain call', bars: 4 },
 ];
-const HEAD_LOOKS = {
-  intro:     { colors: ['#ffae66', '#ffae66'], level: [0, 0.38], movement: 'fan', motor: 'low', screen: 'cybergrid' },
-  groove:    { colors: ['#ffae66', '#4288dd'], level: [0.38, 0.58], movement: 'sweep', motor: 'breathe', screen: 'cybergrid' },
-  build:     { colors: ['#fdab55', '#7666f0'], level: [0.58, 0.88], movement: 'wave', motor: 'high', screen: 'tunnel', laser: 'horizon' },
-  drop:      { colors: ['#13c7fe', '#ff652d'], level: [1.00, 0.80], movement: 'flyout', motor: 'v_tilt', screen: 'spectrum', laser: 'fan' },
-  breakdown: { colors: ['#324a99', '#efa482'], level: [0.14, 0.30], movement: 'fan', motor: 'low', screen: 'plasma' },
-  rebuild:   { colors: ['#805cff', '#5fe8de'], level: [0.28, 0.93], movement: 'figure8', motor: 'high', screen: 'mandala', laser: 'wave' },
-  finale:    { colors: ['#ffae45', '#f155b9'], level: [0.84, 1.00], movement: 'wave', motor: 'wave', screen: 'tunnel', laser: 'dual_cones' },
-  outro:     { colors: ['#ffb779', '#ae7d80'], level: [0.57, 0.045], movement: 'fan', motor: 'breathe', screen: 'tour_text' },
-};
 
-function headFadeColor(from, to, amount) {
-  if (amount <= 0) return from;
-  if (amount >= 1) return to;
-  const rgb = [1, 3, 5].map((i) => {
-    const a = parseInt(from.slice(i, i + 2), 16);
-    const b = parseInt(to.slice(i, i + 2), 16);
-    return Math.round(a + (b - a) * amount).toString(16).padStart(2, '0');
-  });
-  return '#' + rgb.join('');
-}
+const ALLOWED_PALETTE_PAIRS = new Set(
+  Object.values(DEMO_PALETTES).map(([a, b]) => `${a}|${b}`),
+);
+const FORBIDDEN_DEMO_MODES = new Set(['flyout', 'ballyhoo', 'wave', 'crowd_scan']);
 
 function headGetDemoPosition(absoluteStep) {
   const step = Math.max(0, Math.min(1024, absoluteStep));
@@ -94,48 +85,27 @@ function headGetDemoPosition(absoluteStep) {
   throw new RangeError('Invalid demo position');
 }
 
-function headApplyDemoLighting(state, pos) {
-  const id = pos.sectionId;
-  const look = HEAD_LOOKS[id];
-  const lift = id === 'build' || id === 'rebuild';
-  const peak = id === 'drop' || id === 'finale';
-  const rest = lift && pos.barInSection === pos.sectionBars - 1 && pos.stepInBar >= 12;
-  const progress = pos.sectionProgress;
-  const ease = progress * progress * (3 - 2 * progress);
-  const intro = id === 'intro';
-  const groove = id === 'groove';
-  const step = pos.step;
-  const wingFade = demoFade(step, 64, 128);
-  const level = intro ? 0.26 * demoFade(step, DEMO_BLACKOUT_STEPS, 56) + 0.12 * wingFade :
-    rest ? 0.025 : look.level[0] + (look.level[1] - look.level[0]) * ease;
-  const wash = 0.035 + level * (peak ? 0.70 : 0.48);
-  const washFade = demoFade(step, 96, 128);
-  const ledFade = demoFade(step, 128, 224);
-  const accentColor = intro ? headFadeColor(look.colors[1], HEAD_LOOKS.groove.colors[1], wingFade) :
-    id === 'build' ? headFadeColor(HEAD_LOOKS.groove.colors[1], look.colors[1], demoFade(step, 256, 288)) : look.colors[1];
-  const accent = peak && pos.barInSection % 4 === 0 && pos.stepInBar < 2;
-  const laserLevel = look.laser && !rest ? (peak ? 0.48 + level * 0.35 : Math.max(0, progress - 0.35) * 0.55) : 0;
-  return {
-    ...state,
-    ...(state.movingGroups && Object.keys(state.movingGroups).length ? { movingGroups: {} } : {}),
-    primaryColor: look.colors[0], accentColor,
-    colorSplitMode: peak ? 'alternate' : 'gradient',
-    beamIntensity: level, washIntensity: intro ? wash * washFade : wash,
-    beamZoom: intro ? 0.12 + wingFade * 0.35 : lift ? 0.47 - progress * 0.38 : peak ? 0.18 : 0.47,
-    movementMode: look.movement, movementSpeed: 0.07 + level * (peak ? 0.69 : 0.53),
-    movementSpread: 0.19 + level * 0.76, goboPrism: id === 'finale' && pos.barInSection >= 4,
-    strobeRate: 0, blinderLevel: accent ? 0.63 : 0,
-    laser: { enabled: laserLevel > 0, intensity: laserLevel,
-      pattern: look.laser ?? 'fan', colorMode: 'dual', beamCount: peak ? 18 : 8,
-      spreadX: peak ? 0.87 : 0.52, spreadY: 0.35 + level * 0.26, speed: 0.1 + level * 0.38,
-      tilt: 0.16, rotation: 0.24, strobe: 0, audienceScan: false },
-    motors: { ...state.motors, mode: look.motor, speed: 0.18 + level * 0.39 },
-    atmo: { ...state.atmo, hazeLevel: (0.40 + 0.21 * level) * (intro ? demoFade(step, DEMO_BLACKOUT_STEPS, 48) : 1),
-      smokeOutput: intro ? 0 : groove ? 0.045 * ledFade : peak ? 0.20 : 0.045,
-      co2Active: false, co2AutoOnDrop: peak },
-    led: { ...state.led, enabled: !intro && (!groove || ledFade > 0), visualMode: look.screen,
-      brightness: level * 0.72 * (intro || groove ? ledFade : 1), speed: 0.07 + level * 0.48 },
-  };
+function assertRealLdDemoLook(look, pos, context) {
+  assert.equal(look.strobeRate, 0, `${context}: strobeRate must remain 0`);
+  assert.equal(look.laser.strobe, 0, `${context}: laser.strobe must remain 0`);
+  assert.equal(look.laser.audienceScan, false, `${context}: audienceScan must remain false`);
+  assert.ok(look.blinderLevel >= 0 && look.blinderLevel <= 0.55, `${context}: blinderLevel must stay in [0, 0.55]`);
+  assert.ok(ALLOWED_PALETTE_PAIRS.has(`${look.primaryColor}|${look.accentColor}`), `${context}: palette pair ${look.primaryColor}|${look.accentColor} must be one of the 5 restrained palettes`);
+  assert.notEqual(look.colorSplitMode, 'rainbow', `${context}: rainbow split is forbidden`);
+  assert.ok(!FORBIDDEN_DEMO_MODES.has(look.movementMode), `${context}: forbidden movement mode ${look.movementMode}`);
+  for (const group of ['beam', 'wash']) {
+    const g = look.movingGroups?.[group];
+    if (g?.movementMode) assert.ok(!FORBIDDEN_DEMO_MODES.has(g.movementMode), `${context}: forbidden ${group} mode ${g.movementMode}`);
+    if (g?.colorSplitMode) assert.notEqual(g.colorSplitMode, 'rainbow', `${context}: rainbow ${group} split is forbidden`);
+  }
+  const laserAllowed = pos.sectionId === 'breakdown'
+    || pos.sectionId === 'rebuild'
+    || pos.sectionId === 'finale'
+    || (pos.sectionId === 'drop' && (pos.roleOccurrence >= 3 || (pos.roleOccurrence === 2 && pos.sectionBars < 24)));
+  if (!laserAllowed || pos.beforeDownbeat || pos.finished) {
+    assert.equal(look.laser.enabled, false, `${context}: lasers withheld outside authored laser solo / late drops / finale`);
+    assert.equal(look.laser.intensity, 0, `${context}: laser intensity must be 0 outside authored laser windows`);
+  }
 }
 
 function validMap(overrides = {}) {
@@ -244,9 +214,13 @@ test('parseDemoTrackMap rejects every invalid or hostile input with a readable E
   assert.throws(() => parseDemoTrackMap(inherited), /JSON object/i);
 });
 
-test('synth demo parity: getDemoPosition and applyDemoLighting match HEAD bit-for-bit across all 1/8 steps and random floats', () => {
+test('synth demo parity and V1 real-LD invariants: getDemoPosition matches HEAD and applyDemoLighting stays smooth and restrained across all 1/8 steps', () => {
   assert.equal(DEMO_TOTAL_BARS, 64);
   assert.equal(DEMO_TOTAL_STEPS, 1024);
+
+  const palettesUsed = new Set();
+  let prevSection = null;
+  let prevBeam = 0;
 
   const checkStep = (step) => {
     const expectedPos = headGetDemoPosition(step);
@@ -260,20 +234,34 @@ test('synth demo parity: getDemoPosition and applyDemoLighting match HEAD bit-fo
     }
     assert.strictEqual(actualPos.openingStep, expectedPos.step, `openingStep parity at step ${step}`);
 
-    const expectedLook = headApplyDemoLighting(INITIAL_SHOW_STATE, expectedPos);
     const actualLook = applyDemoLighting(INITIAL_SHOW_STATE, actualPos);
-    assert.deepStrictEqual(actualLook, expectedLook, `look mismatch at step ${step}`);
+    assert.deepStrictEqual(actualLook, applyDemoLighting(INITIAL_SHOW_STATE, actualPos), `determinism at step ${step}`);
+    assertRealLdDemoLook(actualLook, actualPos, `step ${step}`);
+    palettesUsed.add(`${actualLook.primaryColor}|${actualLook.accentColor}`);
+
+    if (actualPos.openingStep <= DEMO_BLACKOUT_STEPS && actualPos.sectionId === 'intro') {
+      assert.equal(actualLook.beamIntensity, 0, `opening blackout beam at step ${step}`);
+      assert.equal(actualLook.washIntensity, 0, `opening blackout wash at step ${step}`);
+      assert.equal(actualLook.led.enabled, false, `opening blackout LED at step ${step}`);
+    }
+    if (prevSection === actualPos.sectionId && !actualPos.finished) {
+      // Smooth continuous evaluation inside every section (no abrupt pre-drop cliff).
+      assert.ok(Math.abs(actualLook.beamIntensity - prevBeam) < 0.08, `beam jump inside ${actualPos.sectionId} at step ${step}`);
+    }
+    prevSection = actualPos.sectionId;
+    prevBeam = actualLook.beamIntensity;
   };
 
   // Every 1/8 step from 0 to 1024 inclusive (8,193 points) plus clamping bounds.
   for (let i = -4; i <= 1024 * 8 + 4; i++) {
     checkStep(i / 8);
   }
+  assert.ok(palettesUsed.size <= 5, `expected <= 5 restrained palettes across song, got ${palettesUsed.size}`);
 
   // Deterministic pseudo-random float steps across the entire song, plus non-default ShowState with movingGroups.
   const richState = {
     ...INITIAL_SHOW_STATE,
-    movingGroups: { 'upstage-beams': { intensity: 0.9, color: '#ff00aa' } },
+    movingGroups: { beam: { primaryColor: '#ff00aa' } },
     motors: { ...INITIAL_SHOW_STATE.motors, speed: 0.77, podTargets: { p1: { height: 0.5, tilt: 0.2 } } },
     atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: 0.88, smokeOutput: 0.44, co2Active: true },
     led: { ...INITIAL_SHOW_STATE.led, tourText: 'TOUR 2026', customMediaUrl: 'blob:demo', customMediaType: 'video' },
@@ -285,18 +273,15 @@ test('synth demo parity: getDemoPosition and applyDemoLighting match HEAD bit-fo
   };
   for (let i = 0; i < 1000; i++) {
     const step = nextRand() * 1024;
-    checkStep(step);
-    const expectedPos = headGetDemoPosition(step);
     const actualPos = getDemoPosition(step);
-    assert.deepStrictEqual(
-      applyDemoLighting(richState, actualPos),
-      headApplyDemoLighting(richState, expectedPos),
-      `richState look mismatch at step ${step}`,
-    );
+    const look = applyDemoLighting(richState, actualPos);
+    assertRealLdDemoLook(look, actualPos, `richState step ${step}`);
+    assert.equal(look.led.tourText, 'TOUR 2026');
+    assert.equal(look.led.customMediaUrl, 'blob:demo');
   }
 });
 
-test('role-to-look parity: custom track sections produce the same look as the synth demo at equal role and progress', () => {
+test('role-to-look parity: custom track sections match synth demo at equal role occurrence and progress, and second drops elevate cleanly', () => {
   const customSections = [
     { role: 'intro', label: 'Slow open', bars: 16 },
     { role: 'groove', label: 'House pocket', bars: 12 },
@@ -316,6 +301,7 @@ test('role-to-look parity: custom track sections produce the same look as the sy
     const customPos = getDemoPosition(32 * 16 + offsetSteps, timeline);
     assert.equal(synthPos.sectionId, 'drop');
     assert.equal(customPos.sectionId, 'drop');
+    assert.equal(customPos.roleOccurrence, synthPos.roleOccurrence);
     assert.equal(customPos.sectionProgress, synthPos.sectionProgress);
     assert.deepStrictEqual(
       applyDemoLighting(INITIAL_SHOW_STATE, customPos),
@@ -323,16 +309,17 @@ test('role-to-look parity: custom track sections produce the same look as the sy
     );
   }
 
-  // Compare repeated 12-bar drop (index 6, starting at bar 56) at 50% progress (barInSection=6 -> 6%4=2, matching synth barInSection=4? Compare at barInSection=4 vs 4 -> check non-accent barInSection=2 at 0.25 vs 3 at 0.25).
-  const synthDropMid = getDemoPosition(24 * 16 + 4 * 16 + 4, DEFAULT_DEMO_TIMELINE); // progress 0.53125, barInSection=4, stepInBar=4 (accent=false)
-  const bluesDropMid = getDemoPosition(56 * 16 + 6 * 16 + 6, timeline); // progress 0.53125, barInSection=6, stepInBar=6 (accent=false)
-  assert.equal(bluesDropMid.sectionId, 'drop');
-  assert.equal(bluesDropMid.sectionBars, 12);
-  assert.equal(bluesDropMid.sectionProgress, synthDropMid.sectionProgress);
-  assert.deepStrictEqual(
-    applyDemoLighting(INITIAL_SHOW_STATE, bluesDropMid),
-    applyDemoLighting(INITIAL_SHOW_STATE, synthDropMid),
-  );
+  // Repeated 12-bar second drop elevates from first drop's warm_steel palette to gold_ice while keeping all real-LD invariants.
+  const firstDropMid = getDemoPosition(32 * 16 + 4 * 16 + 4, timeline);
+  const secondDropMid = getDemoPosition(56 * 16 + 6 * 16 + 6, timeline);
+  assert.equal(secondDropMid.sectionId, 'drop');
+  assert.equal(secondDropMid.roleOccurrence, 2);
+  const firstDropLook = applyDemoLighting(INITIAL_SHOW_STATE, firstDropMid);
+  const secondDropLook = applyDemoLighting(INITIAL_SHOW_STATE, secondDropMid);
+  assertRealLdDemoLook(firstDropLook, firstDropMid, 'custom drop 1');
+  assertRealLdDemoLook(secondDropLook, secondDropMid, 'custom drop 2');
+  assert.notEqual(secondDropLook.primaryColor, firstDropLook.primaryColor);
+  assert.equal(secondDropLook.laser.enabled, true);
 
   // Verify 16-bar leading intro plays the 8-bar reveal then holds at openingStep=128 without snapping back on groove.
   assert.equal(getDemoPosition(0, timeline).openingStep, 0);
@@ -352,7 +339,7 @@ test('role-to-look parity: custom track sections produce the same look as the sy
   assert.equal(getDemoPosition(16, shortTimeline).openingStep, 32);
   assert.equal(getDemoPosition(64, shortTimeline).openingStep, 128);
 
-  // Verify groove-first track skips opening blackout entirely.
+  // Verify groove-first track skips opening blackout immediately (Wash-Only Solo at Q1, Monochrome LED Solo at Q3).
   const grooveFirst = compileDemoTimeline([
     { role: 'groove', label: 'Instant groove', bars: 8 },
     { role: 'drop', label: 'Drop', bars: 8 },
@@ -360,7 +347,13 @@ test('role-to-look parity: custom track sections produce the same look as the sy
   ]);
   assert.equal(grooveFirst.openingBlackoutBars, 0);
   assert.equal(getDemoPosition(0, grooveFirst).openingStep, OPENING_DONE_STEP);
-  assert.equal(applyDemoLighting(INITIAL_SHOW_STATE, getDemoPosition(0, grooveFirst)).led.enabled, true);
+  const grooveStart = applyDemoLighting(INITIAL_SHOW_STATE, getDemoPosition(8, grooveFirst));
+  assert.ok(grooveStart.washIntensity > 0);
+  assert.equal(grooveStart.beamIntensity, 0);
+  assert.equal(grooveStart.led.enabled, false);
+  const grooveLedSolo = applyDemoLighting(INITIAL_SHOW_STATE, getDemoPosition(80, grooveFirst));
+  assert.equal(grooveLedSolo.led.enabled, true);
+  assert.equal(grooveLedSolo.beamIntensity, 0);
 });
 
 test('track clock step math at downbeat, before downbeat, one bar in, across boundaries, and on ended', () => {
@@ -481,7 +474,8 @@ test('timeline edge cases: 1-bar intro scale 8, non-leading intro, array vs comp
   assert.equal(singleSection.timeline.totalBars, 12);
   assert.equal(getDemoPosition(0, singleSection.timeline).sectionIndex, 0);
 
-  // Frozen golden parity against stored fixture generated from pre-Sprint-10 commit 3361daa
+  // Frozen timeline position parity against stored fixture generated from pre-Sprint-10 commit 3361daa,
+  // plus V1 real-LD invariants across both initial and rich states.
   const goldenPath = path.join(process.cwd(), 'tests', 'fixtures', 'demo-synth-golden.json');
   const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
   assert.equal(golden.oracleCommit, '3361daa5d81e4f8bc7fbbea1bcabf7acca9f23df');
@@ -490,16 +484,8 @@ test('timeline edge cases: 1-bar intro scale 8, non-leading intro, array vs comp
     for (const key of Object.keys(sample.position)) {
       assert.deepStrictEqual(pos[key], sample.position[key], `golden pos.${key} mismatch at step ${sample.step}`);
     }
-    assert.deepStrictEqual(
-      applyDemoLighting(golden.initialState, pos),
-      sample.lookInitial,
-      `golden initial look mismatch at step ${sample.step}`,
-    );
-    assert.deepStrictEqual(
-      applyDemoLighting(golden.richState, pos),
-      sample.lookRich,
-      `golden rich look mismatch at step ${sample.step}`,
-    );
+    assertRealLdDemoLook(applyDemoLighting(golden.initialState, pos), pos, `golden initial step ${sample.step}`);
+    assertRealLdDemoLook(applyDemoLighting(golden.richState, pos), pos, `golden rich step ${sample.step}`);
   }
 
   // Audio running longer than map clamps at totalSteps and sets finished=true; beforeDownbeat+ended also marks finished.

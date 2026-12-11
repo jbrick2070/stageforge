@@ -57,7 +57,8 @@ test('LED video seeks before metadata, freezes off screen, resumes on reveal and
   await page.route('**/transport.webm', route => route.fulfill({ contentType: 'video/webm', body: video }));
   const values = await page.evaluate(async () => {
     const { StageEngine } = await import('/src/engine/StageEngine.ts');
-    const { RIG_TEMPLATES, INITIAL_SHOW_STATE } = await import('/src/data/presets.ts');
+    const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
+    const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const url = URL.createObjectURL(await (await fetch('/transport.webm')).blob());
     const state = structuredClone(INITIAL_SHOW_STATE);
@@ -99,4 +100,54 @@ test('LED video seeks before metadata, freezes off screen, resumes on reveal and
   expect(values.revealed.playing).toBe(true);
   expect(values.paused.playing).toBe(false);
   expect(values.paused.offsetSeconds).toBeCloseTo(0.15, 2);
+});
+
+test('AudioEngine.syncTimelineFile corrects >80ms drift with cooldown and clamps non-looping demo tracks @wave-c1', async ({ page }) => {
+  const values = await page.evaluate(async () => {
+    const { AudioEngine } = await import('/src/audio/AudioEngine.ts');
+    const engine = new AudioEngine();
+    const duration = 3, rate = 8000, bytes = duration * rate * 2;
+    const wav = new ArrayBuffer(44 + bytes);
+    const header = new DataView(wav);
+    const label = (offset, s) => new Uint8Array(wav, offset, s.length).set(new TextEncoder().encode(s));
+    label(0, 'RIFF'); header.setUint32(4, bytes + 36, true); label(8, 'WAVEfmt ');
+    header.setUint32(16, 16, true); header.setUint16(20, 1, true); header.setUint16(22, 1, true);
+    header.setUint32(24, rate, true); header.setUint32(28, rate * 2, true);
+    header.setUint16(32, 2, true); header.setUint16(34, 16, true);
+    label(36, 'data'); header.setUint32(40, bytes, true);
+    const file = new File([wav], 'sync-check.wav', { type: 'audio/wav' });
+    await engine.restoreTimelineMusic({ kind: 'file', name: file.name, playing: true, offsetSeconds: 0.2 }, file, 120, 0);
+    await new Promise(resolve => setTimeout(resolve, 60));
+
+    // Tiny drift (<= 80 ms) must not trigger a corrective seek.
+    const current = engine.timelineMusic().offsetSeconds ?? 0;
+    const tinyCorrected = engine.syncTimelineFile(current + 0.03, file.name);
+    // Large drift (> 80 ms) must re-seat immediately.
+    const bigCorrected = engine.syncTimelineFile(1.8, file.name);
+    const afterBig = engine.timelineMusic().offsetSeconds ?? 0;
+    // Immediate second call within 1000 ms cooldown must be suppressed.
+    const cooldownSuppressed = engine.syncTimelineFile(0.4, file.name);
+
+    // Non-looping demo track past end must clamp at duration (not wrap to 0).
+    const fakeDemoMap = {
+      file: file.name,
+      title: 'Non-Looping Track',
+      bpm: 120,
+      firstBeatMs: 0,
+      durationMs: 3000,
+      timeline: { totalSteps: 24, sections: [], cues: [] },
+      sections: [],
+    };
+    await engine.restoreTimelineMusic({ kind: 'file', name: file.name, playing: true, offsetSeconds: 5.0 }, file, 120, 0, fakeDemoMap);
+    const clampedNonLoop = engine.timelineMusic();
+
+    engine.dispose();
+    return { tinyCorrected, bigCorrected, afterBig, cooldownSuppressed, clampedNonLoop };
+  });
+  expect(values.tinyCorrected).toBe(false);
+  expect(values.bigCorrected).toBe(true);
+  expect(values.afterBig).toBeGreaterThanOrEqual(1.7);
+  expect(values.cooldownSuppressed).toBe(false);
+  expect(values.clampedNonLoop.playing).toBe(false);
+  expect(values.clampedNonLoop.offsetSeconds).toBeGreaterThanOrEqual(2.9);
 });

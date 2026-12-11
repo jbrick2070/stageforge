@@ -20,6 +20,7 @@ import {
   type PreflightReport,
 } from '../data/preflight';
 import { PlotPlanPage } from './PlotPlanPage';
+import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 import { RiggingPowerPrintContent } from './RiggingPowerPrintSheet';
 
 export type PaperworkViewId = 'plot' | PaperworkSheetId | 'commissioning';
@@ -146,7 +147,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
             </div>
             <div>
               <strong>MVR / DXF Parity</strong>
-              <span>Fixture # matches MVR FixtureID; U.Addr matches DXF PATCH_TAGS</span>
+              <span>Fixture # matches MVR FixtureIDNumeric. U.Addr matches DXF PATCH_TAGS.</span>
             </div>
           </div>
 
@@ -181,7 +182,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
                     <td>{u.unitNumber}</td>
                     <td className="print-wrap">
                       {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                      {u.modelName}
+                      {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                     </td>
                     <td className="print-wrap">{u.dmxMode ?? 'Default'}</td>
                     <td>{u.footprint}</td>
@@ -248,7 +249,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
                     <td>{u.unitNumber}</td>
                     <td className="print-wrap">
                       {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                      {u.modelName}
+                      {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                     </td>
                     <td>
                       {u.dmxLabel}
@@ -332,7 +333,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
                     <td>{u.unitNumber}</td>
                     <td className="print-wrap">
                       {u.manufacturer !== 'Generic' ? `${u.manufacturer} ` : ''}
-                      {u.modelName}
+                      {u.modelName}{u.label && <> · {u.label}</>}{u.fixtureId && <> · ID {u.fixtureId}</>}
                     </td>
                     <td>{u.dmxRangeLabel}</td>
                     <td>{u.absoluteAddress ?? '—'}</td>
@@ -369,7 +370,9 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
             power={paperwork.power}
             generatedDate={generatedDate}
             sheetLabel={isBook ? `Sheet 5 of ${totalBookSheets}` : undefined}
-          />
+          >
+            <RigCenterOfGravitySummary loads={paperwork.loads} print />
+          </RiggingPowerPrintContent>
         </div>
       )}
 

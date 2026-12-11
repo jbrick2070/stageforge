@@ -1,10 +1,12 @@
+import { exchangeOrganizationName, orderedOrganizationEntries, trussOrganizationKey } from './stageOrganization';
+import { planWalls } from './stagePlan';
 import { DxfWriter, LWPolylineFlags, Units, point2d, point3d } from '@tarikjabiri/dxf';
 import type { DxfBlock, ExtendedData } from '@tarikjabiri/dxf';
-import type { FixtureType, FloorFxType, PlanPoint, RigConfig, StagePropKind, TrussPodConfig } from '../types/show';
-import { buildDmxPatch, formatDmxLabel } from './dmxPatch';
+import type { FixtureType, FloorFxType, PlanPoint, RigConfig, StagePropKind } from '../types/show';
+import { formatDmxLabel } from './dmxPatch';
 import { getPlatforms, podWorldPoint, stageSurfaceHeight, trussCenterLine } from './stageDesign';
 import { PROP_CATALOG } from './stageProps';
-import { placeFixtures } from './fixturePlacement';
+import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import { dxfBlockName, symbolForHardware } from './equipmentSymbols';
 import type { NativeStage } from './showFile';
 import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
@@ -31,7 +33,7 @@ function addProperty(data: ExtendedData, value: string) {
   }
 }
 function outline(writer: ShapeWriter, points: PlanPoint[], elevation: number, layerName: string, closed: boolean) {
-  writer.addLWPolyline(points.map(p => ({ point: point2d(p.x, -p.z) })), {
+  return writer.addLWPolyline(points.map(p => ({ point: point2d(p.x, -p.z) })), {
     layerName, elevation, flags: closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
   });
 }
@@ -86,13 +88,28 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7]] as const) {
     drawing.addLayer(name, color, 'Continuous');
   }
+  const organization = stage?.organization;
+  const members = new Map(organization?.members.map(member => [member.object, member]));
+  const layers = new Map(orderedOrganizationEntries(organization?.layers ?? []).map(entry => [entry.id, exchangeOrganizationName('SF_LAYER', entry)]));
+  const classes = new Map(organization?.classes.map(entry => [entry.id, exchangeOrganizationName('SF_CLASS', entry)]));
+  for (const name of layers.values()) drawing.addLayer(name, 7, 'Continuous');
+  const layerFor = (key: string, fallback: string) => layers.get(members.get(key)?.layerId ?? '') ?? fallback;
+  function addClasses(entity: { addXData: (name: string) => ExtendedData }, key: string) {
+    const tags = members.get(key)?.classIds;
+    if (tags?.length) {
+      const data = entity.addXData('STAGEFORGE');
+      for (const id of tags) addProperty(data, classes.get(id)!);
+    }
+  }
   // Same frames StageEngine builds: every secondary wall plus a custom main-led (stock fallbacks filled in).
   const walls = authoredWallFrames(rig, stage);
+  if (members.has('wall:main-led') && !walls.some(wall => wall.id === 'main-led')) {
+    const main = planWalls(rig, stage).find(wall => wall.primary);
+    if (main) walls.unshift(main.frame);
+  }
   if (hangs?.length) drawing.addLayer('PA', 5, 'Continuous');
   if (walls.length) drawing.addLayer('VIDEO_WALLS', 6, 'Continuous');
   drawing.tables.addAppId('STAGEFORGE');
-  const patch = buildDmxPatch(rig);
-  const footprint = new Map(patch.rows.map(row => [row.group, row.width]));
   const defined = new Set<string>();
   let minX = 0, downstage = 0;
   function include(p: PlanPoint) {
@@ -102,32 +119,42 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   function label(name: string, p: PlanPoint, elevation: number, size=0.19, layerName='LABELS') {
     drawing.addText(cad(p,elevation),size,labelText(name),{ layerName });
   }
-  function fixture(group: RigConfig['floorFx'][number] | TrussPodConfig['fixtures'][number],
-    i: number, p: PlanPoint, elevation: number, rotation: number) {
+  function fixture(unit: FixturePlacement) {
+    const { group, position: p, yaw: rotation } = unit;
+    const elevation = p.y;
     const name = dxfBlockName(group.type, group.catalogId);
     if (!defined.has(name)) { fixtureSymbol(drawing.addBlock(name), group.type, group.catalogId); defined.add(name); }
-    const insert = drawing.addInsert(name,cad(p,elevation),{layerName:'FIXTURES',rotationAngle: rotation * degrees});
+    const key = 'fixture:' + unit.unitId;
+    const insert = drawing.addInsert(name,cad(p,elevation),{layerName:layerFor(key, 'FIXTURES'),rotationAngle: rotation * degrees});
     const metadata = insert.addXData('STAGEFORGE');
     addProperty(metadata,group.modelName);
     addProperty(metadata,group.id);
-    const address = group.dmxStartChannel + i * footprint.get(group)!;
-    const patchLabel = `${formatDmxLabel(group.dmxUniverse, address)}${patch.unitStart(group,i) ? '' : ' (invalid patch)'}`;
+    for (const id of members.get(key)?.classIds ?? []) addProperty(metadata, classes.get(id)!);
+    const patchLabel = `${formatDmxLabel(unit.universe, unit.address)}${unit.patched ? '' : ' (invalid patch)'}`;
     addProperty(metadata,patchLabel);
     if (group.catalogId !== undefined) addProperty(metadata, group.catalogId);
+    if (unit.fixtureId) addProperty(metadata, `FixtureID: ${unit.fixtureId}`);
+    if (unit.label) {
+      addProperty(metadata, `Fixture label: ${unit.label}`);
+      label(unit.label, { x: p.x + 0.18, z: p.z - 0.15 }, elevation, 0.13);
+    }
     label(patchLabel,{x:p.x+0.18,z:p.z+0.1},elevation,0.13,'PATCH_TAGS');
     include(p);
   }
 
   for (const deck of getPlatforms(rig)) {
     const corners = rectangle(deck.x,deck.z,deck.width,deck.depth);
-    outline(drawing,corners,deck.height,'DECKS',true);
+    const key = 'deck:' + deck.id;
+    addClasses(outline(drawing,corners,deck.height,layerFor(key, 'DECKS'),true), key);
     corners.forEach(include);
     label(deck.name,{x:corners[0].x+0.12,z:corners[0].z+0.30},deck.height);
   }
   for (const pod of rig.trussPods) {
     let labelAt: PlanPoint;
+    const key = trussOrganizationKey(pod.id, stage?.layout, sourceRig);
+    const layerName = layerFor(key, 'TRUSSES');
     if (pod.shape === 'circle') {
-      drawing.addCircle(cad(pod,pod.baseY),pod.width/2,{layerName:'TRUSSES'});
+      addClasses(drawing.addCircle(cad(pod,pod.baseY),pod.width/2,{layerName}), key);
       include({x:pod.x-pod.width/2,z:pod.z+pod.width/2});
       labelAt = {x:pod.x,z:pod.z-pod.width/2};
     } else {
@@ -135,7 +162,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
       if (points.length < 2) continue;
       const first = points[0], last = points[points.length-1];
       const closed = points.length > 2 && Math.hypot(first.x-last.x,first.z-last.z)<0.0001;
-      outline(drawing,closed ? points.slice(0,-1) : points,pod.baseY,'TRUSSES',closed);
+      addClasses(outline(drawing,closed ? points.slice(0,-1) : points,pod.baseY,layerName,closed), key);
       points.forEach(include);
       labelAt = first;
     }
@@ -143,15 +170,17 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   }
   // Shared with the MVR export and StageEngine's mount distribution.
   for (const unit of placeFixtures(rig)) {
-    fixture(unit.group,unit.index,{x:unit.position.x,z:unit.position.z},unit.position.y,unit.yaw);
+    fixture(unit);
   }
   for (const prop of rig.props ?? []) {
     const name = 'PROP_' + prop.kind.toUpperCase();
     if (!defined.has(name)) { propSymbol(drawing.addBlock(name),prop.kind); defined.add(name); }
     const elevation = stageSurfaceHeight(rig,prop.x,prop.z);
-    const insert = drawing.addInsert(name,cad(prop,elevation),{layerName:'PROPS',rotationAngle:prop.rotation,
+    const insert = drawing.addInsert(name,cad(prop,elevation),{layerName:layerFor('scenery:' + prop.id, 'PROPS'),rotationAngle:prop.rotation,
       scaleFactor:point3d(prop.scale,prop.scale,prop.scale)});
-    addProperty(insert.addXData('STAGEFORGE'),prop.id);
+    const data = insert.addXData('STAGEFORGE');
+    addProperty(data,prop.id);
+    for (const id of members.get('scenery:' + prop.id)?.classIds ?? []) addProperty(data, classes.get(id)!);
     include(prop);
     label(PROP_CATALOG[prop.kind].label,{x:prop.x+0.12,z:prop.z+0.4*prop.scale},elevation);
   }
@@ -164,7 +193,8 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
       defined.add(name);
     }
     const elevation = stageSurfaceHeight(rig, prop.x, prop.z);
-    drawing.addInsert(name, cad(prop, elevation), { layerName: 'PROPS' });
+    const key = 'prop:' + prop.id;
+    addClasses(drawing.addInsert(name, cad(prop, elevation), { layerName: layerFor(key, 'PROPS') }), key);
     include(prop);
     label(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} ${i + 1}`, { x: prop.x + 0.15, z: prop.z + 0.3 }, elevation);
   }
@@ -173,8 +203,10 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
     outline(block, rectangle(0, 0, 1.1, 0.55), 0, '0', true);
     block.addLine(point3d(0, 0, 0), point3d(0, -0.8, 0));
     hangs.forEach((hang, i) => {
-      const insert = drawing.addInsert('SF_PA_HANG', cad(hang, hang.y), { layerName: 'PA', rotationAngle: hang.yaw });
+      const key = 'hang:' + hang.id;
+      const insert = drawing.addInsert('SF_PA_HANG', cad(hang, hang.y), { layerName: layerFor(key, 'PA'), rotationAngle: hang.yaw });
       const data = insert.addXData('STAGEFORGE');
+      for (const id of members.get(key)?.classIds ?? []) addProperty(data, classes.get(id)!);
       addProperty(data, `PA Hang ${i + 1}`);
       addProperty(data, `${hang.count} boxes · yaw ${hang.yaw} · tilt ${hang.tilt} · splay ${hang.splay}`);
       include(hang);
@@ -187,7 +219,8 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
     const rad = (wall.yaw * Math.PI) / 180;
     const dx = Math.cos(rad) * (w / 2), dz = -Math.sin(rad) * (w / 2);
     const pts: PlanPoint[] = [{ x: x - dx, z: z - dz }, { x: x + dx, z: z + dz }];
-    outline(drawing, pts, y, 'VIDEO_WALLS', false);
+    const key = 'wall:' + wall.id;
+    addClasses(outline(drawing, pts, y, layerFor(key, 'VIDEO_WALLS'), false), key);
     pts.forEach(include);
     label(wall.label || wall.id, { x: x + 0.15, z: z - 0.25 }, y);
   }

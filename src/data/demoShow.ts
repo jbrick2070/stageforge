@@ -126,6 +126,8 @@ export interface DemoPosition {
   isOpeningTransition: boolean;
   finished: boolean;
   beforeDownbeat?: boolean;
+  /** Optional multi-act concert lighting profile ID (undefined for standalone Signal Tower / synth demo). */
+  readonly lightingProfileId?: string;
 }
 
 function isTimeline(value: readonly DemoSection[] | DemoTimeline): value is DemoTimeline {

@@ -32,7 +32,16 @@ test('export the rig as MVR and reopen it in a fresh desk with no warnings and t
   const path = info.outputPath(download.suggestedFilename());
   await download.saveAs(path);
   const archive = unzipSync(new Uint8Array(await readFile(path)));
-  expect(strFromU8(archive['GeneralSceneDescription.xml'])).toMatch(/<GeneralSceneDescription verMajor="1" verMinor="6" provider="StageForge"/);
+  const xml = strFromU8(archive['GeneralSceneDescription.xml']);
+  expect(xml).toMatch(/<GeneralSceneDescription verMajor="1" verMinor="6" provider="StageForge"/);
+  const payload = JSON.parse(strFromU8(archive['StageForge_show.json']));
+  expect(payload.version).toBe(5);
+  for (const objects of [payload.stage.layout.trusses, payload.stage.layout.hangs, payload.stage.layout.props]) {
+    for (const { id } of objects) {
+      expect(id).toMatch(/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
+      expect(xml).toContain(`uuid="${id}"`);
+    }
+  }
 
   const fresh = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   try {
@@ -62,16 +71,17 @@ test('export the rig as MVR and reopen it in a fresh desk with no warnings and t
   }
 });
 
-test('a third-party MVR opens preflight, imports on confirm, and keeps UUIDs and report viewable', async ({ page }, info) => {
+test('foreign MVR preflight preserves asymmetric poses and console identity through editor and Viewer reopen', async ({ page }, info) => {
   const scene = `<?xml version="1.0" encoding="UTF-8"?>
 <GeneralSceneDescription verMajor="1" verMinor="6" provider="OtherTool" providerVersion="1">
  <Scene><Layers><Layer uuid="11111111-2222-4333-8444-555555555555" name="Club rig"><ChildList>
   <Truss uuid="AAAAAAAA-0000-4000-8000-000000000001" name="Front truss"><Matrix>{1,0,0}{0,1,0}{0,0,1}{0,-1000,4500}</Matrix>
    <Geometries/><FixtureID></FixtureID><FixtureIDNumeric>0</FixtureIDNumeric>
    <ChildList>
-    ${[-1000, -333, 333, 1000].map((x, i) => `<Fixture uuid="BBBBBBBB-0000-4000-8000-00000000000${i}" name="Spot ${i + 1}">
+    ${[-1234, -333, 70, 910].map((x, i) => `<Fixture uuid="BBBBBBBB-0000-4000-8000-00000000000${i}" name="Spot ${i + 1}">
      <Matrix>{1,0,0}{0,1,0}{0,0,1}{${x},0,-280}</Matrix><GDTFSpec>missing.gdtf</GDTFSpec><GDTFMode>Std</GDTFMode>
-     <FixtureID>${i + 1}</FixtureID><FixtureIDNumeric>${i + 1}</FixtureIDNumeric><UnitNumber>1</UnitNumber>
+     <Focus>CCCCCCCC-0000-4000-8000-000000000001</Focus>
+     <FixtureID>Spot-${i + 11}</FixtureID><FixtureIDNumeric>${i + 1}</FixtureIDNumeric><UnitNumber>1</UnitNumber>
      <Addresses><Address break="0">${1 + i * 16}</Address></Addresses></Fixture>`).join('')}
    </ChildList></Truss>
   <FocusPoint uuid="CCCCCCCC-0000-4000-8000-000000000001" name="DSC"><Matrix>{1,0,0}{0,1,0}{0,0,1}{0,0,0}</Matrix><Geometries/></FocusPoint>
@@ -99,8 +109,16 @@ test('a third-party MVR opens preflight, imports on confirm, and keeps UUIDs and
   await expect(toast).toContainText('fixture types were guessed');
   await expect(page.locator('header').getByText(/^4 fixtures/).first()).toBeVisible();
 
-  // Save the imported foreign MVR as Show JSON (must emit v4 with persisted UUIDs & passthrough)
-  // and re-export MVR (must keep original UUIDs and unmodeled FocusPoint/Support).
+  await page.getByRole('button', { name: 'Design stage', exact: true }).first().click();
+  const designer = page.getByRole('dialog', { name: 'Stage designer' });
+  await designer.getByLabel('Plan objects').selectOption('t:mvr-truss-1');
+  const trussName = designer.getByLabel('Object name', { exact: true });
+  await trussName.fill('Edited front truss');
+  await trussName.press('Tab');
+  await designer.getByRole('button', { name: 'Apply design' }).click();
+  await expect(designer).toBeHidden();
+
+  // Save and cold-reopen the show before re-exporting MVR.
   const saveDialog = await files(page);
   const jsonTransfer = page.waitForEvent('download');
   await saveDialog.getByRole('button', { name: 'Save show JSON' }).click();
@@ -108,12 +126,24 @@ test('a third-party MVR opens preflight, imports on confirm, and keeps UUIDs and
   const jsonPath = info.outputPath(jsonDownload.suggestedFilename());
   await jsonDownload.saveAs(jsonPath);
   const savedShow = JSON.parse(await readFile(jsonPath, 'utf8'));
-  expect(savedShow.version).toBe(4);
+  expect(savedShow.version).toBe(18);
+  expect(savedShow.rig.trussPods[0].name).toBe('Edited front truss');
   expect(savedShow.interchange?.mvr?.uuids?.['truss:mvr-truss-1']).toBe('AAAAAAAA-0000-4000-8000-000000000001');
   expect(savedShow.interchange?.mvr?.passthrough?.sceneNodes?.some(s => s.includes('CCCCCCCC-0000-4000-8000-000000000001'))).toBe(true);
 
+  await page.reload();
+  const reopen = await files(page);
+  await reopen.getByLabel('Open show file').setInputFiles(jsonPath);
+  await expect(reopen).toBeHidden();
+  const headXs = () => page.evaluate(() => window.stageforgeProbe.beamAxes().map(({ origin }) => origin[0]));
+  await expect.poll(async () => (await headXs()).length).toBe(4);
+  expect((await headXs())[0]).toBeCloseTo(-1.234, 2);
+  expect((await headXs())[3]).toBeCloseTo(0.910, 2);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+
+  const exportDialog = await files(page);
   const mvrTransfer = page.waitForEvent('download');
-  await saveDialog.getByRole('button', { name: /Rig for consoles and visualizers/ }).click();
+  await exportDialog.getByRole('button', { name: /Rig for consoles and visualizers/ }).click();
   const mvrDownload = await mvrTransfer;
   const mvrPath = info.outputPath('reexport-' + mvrDownload.suggestedFilename());
   await mvrDownload.saveAs(mvrPath);
@@ -122,6 +152,115 @@ test('a third-party MVR opens preflight, imports on confirm, and keeps UUIDs and
   expect(reexportedXml).toContain('AAAAAAAA-0000-4000-8000-000000000001');
   expect(reexportedXml).toContain('BBBBBBBB-0000-4000-8000-000000000000');
   expect(reexportedXml).toContain('CCCCCCCC-0000-4000-8000-000000000001');
+  expect(reexportedXml).toContain('<FixtureID>Spot-11</FixtureID>');
+  expect(reexportedXml).toContain('<Focus>CCCCCCCC-0000-4000-8000-000000000001</Focus>');
+  expect(reexportedXml).toContain('{-1234,-1000,4220}');
+
+  const before = await page.evaluate(() => JSON.stringify({
+    rig: window.stageforgeProbe.rig(),
+    design: localStorage.getItem('stageforge.design.v1'),
+  }));
+  const hostile = structuredClone(savedShow);
+  hostile.rig.name = 'Rejected rig';
+  hostile.rig.trussPods[0].fixtures[0].unitOverrides[0].index = 1;
+  await exportDialog.getByLabel('Open show file').setInputFiles({
+    name: 'invalid-unit.stageforge.show.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(hostile)),
+  });
+  await expect(exportDialog.getByText(/invalid .*unitOverrides.*index/i)).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify({
+    rig: window.stageforgeProbe.rig(),
+    design: localStorage.getItem('stageforge.design.v1'),
+  }))).toBe(before);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+
+  await page.goto('/?view&probe');
+  await page.getByLabel('Open show in viewer').setInputFiles(jsonPath);
+  await expect.poll(async () => (await headXs()).length).toBe(4);
+  expect((await headXs())[0]).toBeCloseTo(-1.234, 2);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('Rig Builder extends and splits floor rows while keeping their authored fixtures in place', async ({ page }) => {
+  const show = JSON.parse(await readFile(showFile, 'utf8'));
+  show.version = 17;
+  show.$schema = show.$schema.replace('v3', 'v17');
+  const row = (id, modelName, count, x, spread, start) => ({
+    id, modelName, type: 'floor_beam', count, x, spread, z: -1,
+    dmxUniverse: 2, dmxStartChannel: start, dmxChannels: 8,
+  });
+  const free = row('free', 'Open row', 1, 2.772, 0, 101);
+  const blocked = row('blocked', 'Occupied row', 2, -2, 4, 201);
+  const pose = { x: 0.00034, y: 0.35, z: 0.00091, yaw: 0.4 };
+  free.unitOverrides = [{ index: 0, fixtureId: 'Floor-A', pose }];
+  blocked.unitOverrides = [{ index: 1, fixtureId: 'Floor-B', pose }];
+  show.rig.floorFx = [free, blocked, row('blocker', 'Adjacent fixture', 1, -5, 0, 217)];
+
+  await page.goto('/?probe');
+  const open = await files(page);
+  await open.getByLabel('Open show file').setInputFiles({
+    name: 'floor-rows.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+  });
+  await expect(open).toBeHidden();
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  await page.getByRole('button', { name: 'Add one Open row', exact: true }).click();
+  await page.getByRole('button', { name: 'Add one Occupied row', exact: true }).click();
+  await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
+
+  const save = await files(page);
+  const transfer = page.waitForEvent('download');
+  await save.getByRole('button', { name: 'Save show JSON' }).click();
+  const saved = JSON.parse(await readFile(await (await transfer).path(), 'utf8'));
+  const rows = saved.rig.floorFx;
+  expect(rows).toHaveLength(4);
+  expect(rows.find(group => group.id === free.id).count).toBe(2);
+  expect(rows.find(group => group.id === blocked.id).count).toBe(2);
+  expect(rows.at(-1)).toMatchObject({ modelName: blocked.modelName, count: 1 });
+  expect(rows.at(-1).unitOverrides).toBeUndefined();
+  for (const original of [free, blocked]) {
+    const group = rows.find(group => group.id === original.id);
+    expect(group.unitOverrides).toHaveLength(1);
+    const [override] = group.unitOverrides;
+    expect(override).toMatchObject({
+      index: original.unitOverrides[0].index, fixtureId: original.unitOverrides[0].fixtureId,
+      pose: { y: pose.y, z: pose.z, yaw: pose.yaw },
+    });
+    expect(group.x + override.pose.x).toBeCloseTo(original.x + pose.x, 6);
+  }
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+});
+
+test('authored hung projector housings in the 3D scene follow their mount yaw', async ({ page }) => {
+  const show = JSON.parse(await readFile(showFile, 'utf8'));
+  show.version = 17;
+  show.$schema = show.$schema.replace('v3', 'v17');
+  show.rig.trussPods[0].fixtures.push({
+    id: 'yawed-projectors', modelName: 'Yawed projector', type: 'laser', count: 2, dmxUniverse: 2, dmxStartChannel: 401,
+    unitOverrides: [
+      { index: 0, pose: { x: 0.5, y: -0.35, z: 0.25, yaw: Math.PI / 2 } },
+      { index: 1, pose: { x: -0.5, y: -0.35, z: 0.25, yaw: Math.PI } },
+    ],
+  });
+  await page.goto('/?probe');
+  const open = await files(page);
+  await open.getByLabel('Open show file').setInputFiles({
+    name: 'projector-poses.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+  });
+  await expect(open).toBeHidden();
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+  const exportDialog = await files(page);
+  const transfer = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: '3D scene GLB' }).click();
+  const bytes = await readFile(await (await transfer).path());
+  const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  for (const [unit, expectedX, expectedZ] of [[1, 0.62, 0.25], [2, -0.5, 0.13]]) {
+    const node = gltf.nodes.find(({ extras }) => extras?.groupId === 'yawed-projectors' && extras.unit === unit);
+    expect(node).toBeDefined();
+    const [x, , z] = node.translation ?? node.matrix.slice(12, 15);
+    expect(x).toBeCloseTo(expectedX, 6);
+    expect(z).toBeCloseTo(expectedZ, 6);
+  }
 });
 
 test('a blocking MVR opens preflight, Cancel leaves rig and saved design byte-identical, and accept-anyway imports and keeps report viewable', async ({ page }, info) => {

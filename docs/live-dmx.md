@@ -28,6 +28,14 @@ The desktop **Level source** defaults to **Desk**. While listening, select **Ext
 
 Desktop Art-Net input, live output and its USB chooser, node discovery, and the AI bridge use the same desktop authority checks. Stop listening before arming live output or scanning for nodes. A compatible Art-Net Timecode listener can keep receiving after you stop the input monitor. Browser Web Serial remains local to its renderer.
 
+## Desktop sACN input
+
+In the desktop editor, open **DMX monitor → Art-Net input** and choose **sACN (IPv4 unicast)** under **Input protocol**. Select loopback or a local IPv4 interface, map a wire universe (1–63999) to a StageForge universe (U1–U16), then start listening. Point the sender's unicast destination at that interface and UDP port 5568. The default maps wire universes 1 and 3 to U1 and U3. Choose **External Levels** to preview one-channel generic blinders and **Stop listening** to return them to the Desk look. sACN and Art-Net use the same receive-session interlock. The configuration and levels are session-only.
+
+StageForge tracks up to four CIDs per mapped universe. The highest universe priority wins. At equal priority, the highest value on each slot wins (HTP), with missing slots treated as zero. The monitor identifies the winning priority, tracked source count, HTP ties and any Preview Data among the winners. A newer termination retires a source immediately. Each source also expires after 2.5 seconds of silence. A strictly higher-priority newcomer can replace the oldest admitted source at the lowest priority once the universe is full.
+
+This first slice uses the IPv4 unicast level-data subset of [E1.31-2018](https://tsp.esta.org/tsp/documents/docs/ANSI_E1-31-2018.pdf). The monitor shows raw HTP for every slot. Visual playback uses independent dimmers only because HTP on non-dimmer attributes can mix incompatible values. Synchronization-dependent packets, per-address priority and other alternate start codes are counted and skipped. Multicast interface joins and native console compatibility checks remain open.
+
 ## Physical Personalities vs Simulation Layout
 
 StageForge separates its **simulation / DMX monitor buffers** (`dmxUniverse1/2`) from its **physical wire buffers** (`physicalDmxU1/U2`) sent over sACN, Art-Net 4, and Web Serial:
@@ -65,6 +73,7 @@ StageForge separates its **simulation / DMX monitor buffers** (`dmxUniverse1/2`)
 
 Run these checks manually when physical gear or peer software is available:
 
+- [ ] **Receive-only sACN unicast — console or test peer:** On an isolated network with physical outputs and lasers disconnected, leave StageForge live output off. Open **DMX monitor → Art-Net input**, choose **sACN (IPv4 unicast)**, select the receiving interface and map wire universe 3 to U3. Point the peer at that interface's address on UDP 5568. Start listening and send slots 1–2 at `128, 0` from one CID, then `0, 255` from a second CID at the same priority. Confirm U3 shows `128, 255` and **HTP merge (2)**. Raise the second source's priority and confirm `0, 255`. Stop that source while the first keeps streaming and confirm `128, 0` returns on termination or after 2.5 seconds of silence. Click **Stop listening** and check that the slots clear and StageForge output stays off. Record the peer model or software version, date, and a capture filtered to `udp.port == 5568`.
 - [ ] **Local peer — BlenderDMX / QLC+ (sACN unicast on `127.0.0.1`):** Select `127.0.0.1`, sACN Unicast → `127.0.0.1`, universes 1 & 2, Arm → Go live. Confirm fixtures respond to cues, faders, and blackout, and that clicking **Blackout & stop** zeroes fixtures before the source drops.
 - [ ] **Local peer — QLC+ / grandMA3 onPC (Art-Net 4):** Select LAN interface, click **Scan** (`ArtPoll`) — verify either the node appears or, if another app owns UDP `6454` on the same PC, the friendly `EADDRINUSE` guidance appears while manual unicast IP entry still sends cleanly.
 - [ ] **Physical LAN — sACN multicast (`239.255.0.1` / `239.255.0.2`):** Bind to a real Ethernet NIC with a multicast DMX node (or Wireshark/sACNView on another host). Verify IGMP/multicast delivery, priority arbitration (e.g. 100 vs 120), persistent CID across restarts, and clean stream termination.

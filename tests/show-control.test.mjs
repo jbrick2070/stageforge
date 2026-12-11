@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
+import { EventEmitter, once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { after, test } from 'node:test';
@@ -368,12 +369,12 @@ test('Tempo folding, half/double bounds, tap tempo, beat grid nudge/downbeat, an
 
 test('Main-process Show Control loopback UDP (OSC + Art-Net TC + shared Art-Net RX discovery) and IPC security', async () => {
   const artnetRx = createArtNetRxMux();
-  const received = [];
+  const received = new EventEmitter();
   const svc = createShowControlService({
     artnetRx,
     allowZeroPort: true,
     testPorts: { artnetRx: 0 },
-    onEvent: (ev) => received.push(ev),
+    onEvent: (ev) => received.emit(ev.source, ev),
   });
   const sender = dgram.createSocket('udp4');
   const fakeNode = dgram.createSocket('udp4');
@@ -397,12 +398,14 @@ test('Main-process Show Control loopback UDP (OSC + Art-Net TC + shared Art-Net 
     await new Promise((r) => sender.bind(0, '127.0.0.1', r));
     const oscPkt = cjsOsc.encodeOscMessage('/stageforge/go', [{ type: 'i', value: 2 }]);
     const tcPkt = cjsOsc.encodeArtNetTimecode({ hours: 1, minutes: 0, seconds: 2, frames: 15, fps: 30 });
+    const signal = AbortSignal.timeout(3000);
+    const delivery = Promise.all([once(received, 'osc', { signal }), once(received, 'artnetTC', { signal })]);
     sender.send(oscPkt, status.oscRxPort, '127.0.0.1');
     sender.send(tcPkt, status.artnetTcRxPort, '127.0.0.1');
 
-    await new Promise((r) => setTimeout(r, 120));
-    assert.ok(received.some((e) => e.source === 'osc' && e.command === 'go' && e.cue?.index === 2), 'OSC loopback trigger received');
-    assert.ok(received.some((e) => e.source === 'artnetTC' && e.hours === 1 && e.seconds === 2 && e.frames === 15), 'Art-Net TC loopback received');
+    const [[osc], [tc]] = await delivery;
+    assert.ok(osc.command === 'go' && osc.cue?.index === 2, 'OSC loopback trigger received');
+    assert.ok(tc.hours === 1 && tc.seconds === 2 && tc.frames === 15, 'Art-Net TC loopback received');
 
     // Verify shared Art-Net RX mux lets DMX discovery subscribe to 0x2100 without EADDRINUSE while TC RX is active!
     await new Promise((r) => fakeNode.bind(0, '127.0.0.1', r));
@@ -460,12 +463,12 @@ test('Main-process Show Control loopback UDP (OSC + Art-Net TC + shared Art-Net 
 test('Sprint 3 QA regressions: overlapping configure (H1), paused/interleaved chase (H2/M2), dual TC source pin (M5), MIDI flood (M4), and mux re-acquire (L1)', async () => {
   // H1 & L1: Overlapping configure() with Art-Net TC RX must still deliver packets and cleanly re-acquire.
   const artnetRx = createArtNetRxMux();
-  const tcEvents = [];
+  const received = new EventEmitter();
   const svc = createShowControlService({
     artnetRx,
     allowZeroPort: true,
     testPorts: { artnetRx: 0 },
-    onEvent: (ev) => { if (ev.kind === 'timecode') tcEvents.push(ev); },
+    onEvent: (ev) => received.emit(ev.kind, ev),
   });
   const sender = dgram.createSocket('udp4');
   try {
@@ -475,9 +478,11 @@ test('Sprint 3 QA regressions: overlapping configure (H1), paused/interleaved ch
     const [, finalStatus] = await Promise.all([p1, p2]);
     assert.equal(finalStatus.artnetTcRxListening, true);
     const tcPkt = cjsOsc.encodeArtNetTimecode({ hours: 0, minutes: 0, seconds: 5, frames: 10, fps: 30 });
+    const delivery = once(received, 'timecode', { signal: AbortSignal.timeout(3000) });
     sender.send(tcPkt, finalStatus.artnetTcRxPort, '127.0.0.1');
-    await new Promise((r) => setTimeout(r, 100));
-    assert.ok(tcEvents.length >= 1, 'Art-Net TC must still be delivered after overlapping configure (H1)');
+    const [tc] = await delivery;
+    assert.ok(tc.source === 'artnetTC' && tc.seconds === 5 && tc.frames === 10,
+      'Art-Net TC must still be delivered after overlapping configure (H1)');
 
     // L1: Release and immediately re-acquire on the same fixed port without EADDRINUSE.
     const fixedPort = finalStatus.artnetTcRxPort;

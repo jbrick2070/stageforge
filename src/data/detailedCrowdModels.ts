@@ -144,6 +144,7 @@ export interface HumanCandidate {
   modelId?: CrowdModelId;
   phone: boolean;
   standing: boolean;
+  detailedVariant?: string;
 }
 
 export function isCostumeVariant(key: string) {
@@ -151,6 +152,7 @@ export function isCostumeVariant(key: string) {
 }
 
 export function detailedVariant(person: HumanCandidate, variants: readonly string[], seed: number) {
+  if (person.detailedVariant) return person.detailedVariant;
   if (person.human) return variants[Math.floor(humanRandom(seed, 'variant', person.id) * variants.length)];
   return person.modelId ? `costume-${person.modelId}-relaxed` : undefined;
 }

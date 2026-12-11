@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detailedHumanShow } from '../fixtures/detailed-human-show.mjs';
 
-const preparedApp = fileURLToPath(new URL('../../desktop/build/app/', import.meta.url));
+const preparedApp = fileURLToPath(new URL('../../desktop/build/app', import.meta.url));
 const executable = process.env.STAGEFORGE_DESKTOP_EXE;
 
 test('the desktop loads real detailed humans under its offline protocol and CSP', async () => {

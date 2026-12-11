@@ -45,6 +45,7 @@ test('Sprint 16: default-off parity, localized floor prism projections, prism ro
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await triggerLaserTunnelCue(page);
@@ -332,9 +333,11 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames), { timeout: 30_000 }).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await triggerLaserTunnelCue(page);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().stats.calls)).toBeGreaterThan(0);
   await waitFrames(page, 8);
 
   // 1. Desktop 1280x720 warmed A/B benchmark (Laser Tunnel, goboPrism: true)
@@ -449,6 +452,7 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   await openLegacyArena(page);
   await playSynthDemo(page);
   await triggerLaserTunnelCue(page);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().stats.calls)).toBeGreaterThan(0);
   await waitFrames(page, 6);
 
   const phoneOff = await page.evaluate(() =>
@@ -473,6 +477,7 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   expect(panelBox).not.toBeNull();
   expect(panelBox.x).toBeGreaterThanOrEqual(0);
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
+  await page.getByTestId('display-advanced-summary').click();
   await page.getByTestId('render-prism-pools-checkbox').check();
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');

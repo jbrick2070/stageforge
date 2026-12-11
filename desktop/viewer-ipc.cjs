@@ -7,7 +7,11 @@ const { isAuthorizedDmxSender } = require('./dmx-ipc.cjs');
 
 // File menu item IDs that mutate desk state or export/save files; disabled while the active window is in viewer mode.
 const MUTATING_FILE_MENU_IDS = Object.freeze([
+  'file-new',
   'file-open',
+  'file-open-recent',
+  'file-save',
+  'file-save-sfshow',
   'file-save-show',
   'file-save-bundle',
   'file-export-rig',

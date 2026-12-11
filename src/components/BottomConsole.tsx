@@ -17,6 +17,8 @@ import {
   Check,
   Ruler,
   Ellipsis,
+  Camera,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AudioMapConfig,
@@ -36,7 +38,7 @@ import {
 import type { LiveStore } from '../state/liveTelemetry';
 import { AudioMappingSection, type AudioModulationTelemetry } from './AudioMappingSection';
 import { headLook } from '../data/movingGroups';
-import { COLOR_PALETTES } from '../data/presets';
+import { COLOR_PALETTES } from '../data/showSeed';
 import { FOCUS_NUDGE_RANGE, focusMarks } from '../engine/focusAim';
 import { LaserProjectorControls } from './LaserProjectorControls';
 import { LaserSafetyChip, LaserSafetyPanel } from './LaserSafetyPanel';
@@ -48,6 +50,8 @@ import { evaluateLaserScan } from '../data/laserScan';
 import { getCatalogEntry } from '../data/equipmentCatalog';
 import { laserProjectors } from '../data/laserProjectors';
 import { SecondaryScreenCues } from './SecondaryScreenCues';
+import type { CameraTrackPanelProps } from './CameraTrackPanel';
+import type { SpectacleAppHost } from '../types/spectacleTypes';
 import type { TempoControlProps } from './TopBar';
 import type { ClockMode } from '../showControl/clockOwner';
 import type { NativeStage, ScreenRef } from '../data/showFile';
@@ -64,7 +68,10 @@ import {
   type TakeTick,
 } from '../data/transportGlance';
 
-type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx';
+// ONE lazy chunk for the Camera Track and Spectacle tabs (its default export picks the panel from its props).
+const LazyConsolePanel = React.lazy(() => import('./consolePanels'));
+
+type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx' | 'cameras' | 'spectacle';
 
 interface BottomConsoleProps {
   phone: boolean;
@@ -86,6 +93,7 @@ interface BottomConsoleProps {
   onSetPodMotor: (podId: string, height: number, tilt: number) => void;
   onTriggerCue: (cue: ShowCue) => void;
   onSaveCue: (cueId: string) => void;
+  onStoreNextCue?: () => void;
   onUploadScreen: (file: File) => void;
   /** The live picture on the wall, if one is up: a shared window or a camera. */
   liveVideo: LiveWallSource | null;
@@ -123,6 +131,8 @@ interface BottomConsoleProps {
     /** Exact take position in ms (timeMs only refreshes every few frames while playing). */
     playhead?: () => number;
     record: () => void;
+    cancel?: () => void;
+    trim?: (startMs: number, endMs: number) => void;
     play: () => void;
     resume: () => void;
     pause: () => void;
@@ -141,6 +151,9 @@ interface BottomConsoleProps {
   onSetBump: (key: keyof BumpState, active: boolean) => void;
   measureEnabled?: boolean;
   onToggleMeasure?: () => void;
+  cameraTrack?: CameraTrackPanelProps;
+  /** Wave F lazy Spectacle builder host (edit-capable desks only). */
+  spectacle?: SpectacleAppHost;
 }
 
 const MOVEMENT_MODES: { id: MovementMode; label: string }[] = [
@@ -314,11 +327,12 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   onSetPodMotor,
   onTriggerCue,
   onSaveCue,
+  onStoreNextCue,
   captureVideoPosition, onCaptureVideoPosition,
   onUploadScreen, liveVideo, liveVideoOpening, onLiveVideo, liveCameras, liveCameraId, onLiveCamera, screenName, videoPlaying, onToggleVideo, onEditCues, onBack, onGo, onResetCue, onHold, follow,
   stage, mainScreen, missingMedia, onApplyWallCue, onRemoveWallCue, take,
   clockMode, tempo, audioStore, audioModStore, onToggleAudioReactive, onChangeAudioMap, onUploadAudio, onToggleMic, ilda,
-  onSetBump, measureEnabled = false, onToggleMeasure,
+  onSetBump, measureEnabled = false, onToggleMeasure, cameraTrack, spectacle,
 }) => {
   const [tab, setTab] = useState<ConsoleTab>('show');
   // Coalesce scrubber drags to one seek per frame; each seek re-resolves the whole desk.
@@ -467,16 +481,35 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
       </button>
     </>
   );
+  const [trimOpen, setTrimOpen] = useState(false);
+  const [trimInSec, setTrimInSec] = useState('0');
+  const [trimOutSec, setTrimOutSec] = useState('0');
+  useEffect(() => {
+    if (take.mode !== 'idle' || !take.hasTake || take.durationMs < 250) {
+      setTrimOpen(false);
+    }
+  }, [take.mode, take.hasTake, take.durationMs]);
+  const openTrim = () => {
+    setTrimInSec('0');
+    setTrimOutSec((take.durationMs / 1000).toFixed(2));
+    setTrimOpen(true);
+  };
   const takeButtons = take.mode === 'idle' ? (
     <>
       <button onClick={take.record}>{take.hasTake ? 'Record new take' : 'Record take'}</button>
       <button onClick={take.play} disabled={!take.hasTake || clockMode !== 'master'} title={!take.hasTake ? 'Record a take first' : clockMode !== 'master' ? 'Replay requires the desk clock' : undefined}>Replay take</button>
       {take.canResume && clockMode === 'master' && <button onClick={take.resume}>Resume take</button>}
+      {take.trim && take.hasTake && take.durationMs >= 250 && clockMode === 'master' && (
+        <button type="button" aria-expanded={trimOpen} onClick={() => (trimOpen ? setTrimOpen(false) : openTrim())}>
+          {trimOpen ? 'Close trim' : 'Trim take'}
+        </button>
+      )}
     </>
   ) : (
     <>
       {take.mode === 'playing' && <button onClick={take.pause}>Pause replay</button>}
       <button onClick={take.stop}>{take.mode === 'recording' ? 'Stop recording' : 'Stop replay'}</button>
+      {take.mode === 'recording' && take.cancel && <button type="button" onClick={take.cancel}>Cancel recording</button>}
     </>
   );
   const measureButton = onToggleMeasure && (
@@ -506,10 +539,35 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
           <TabBtn active={tab === 'dmx'} onClick={() => selectTab('dmx')} icon={<Sliders className="w-3.5 h-3.5" />} label="Lighting" shortLabel="Lights" phone={phone} accent="purple" />
           <TabBtn active={tab === 'laser'} onClick={() => selectTab('laser')} icon={<Zap className="w-3.5 h-3.5" />} label="Lasers" shortLabel="Lasers" phone={phone} accent="emerald" />
           <TabBtn active={tab === 'motors_fx'} onClick={() => selectTab('motors_fx')} icon={<Wind className="w-3.5 h-3.5" />} label="Motors & FX" shortLabel="Motors" phone={phone} accent="amber" />
+          {cameraTrack && (
+            <TabBtn
+              testId="console-tab-cameras"
+              active={tab === 'cameras'}
+              onClick={() => selectTab('cameras')}
+              icon={<Camera className="w-3.5 h-3.5" />}
+              label={cameraTrack.shots.length > 0 ? `Cameras (${cameraTrack.shots.length})` : 'Cameras'}
+              shortLabel="Cam"
+              phone={phone}
+              accent="sky"
+            />
+          )}
+          {spectacle && <TabBtn active={tab === 'spectacle'} onClick={() => selectTab('spectacle')} icon={<Flame size={14} />} label="Spectacle" shortLabel="FX" phone={phone} accent="amber" />}
           {phone && measureButton}
         </div>
 
         <div className="flex items-center gap-2">
+          {cameraTrack?.director.pausedByOrbit && (
+            <button
+              type="button"
+              data-testid="console-resume-director"
+              onClick={cameraTrack.onResumeDirector}
+              title="Resume Director View after manual camera orbit"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono-tech border border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 cursor-pointer transition"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span>Resume Director</span>
+            </button>
+          )}
           {!phone && measureButton}
           <button
             onClick={() => setCollapsed((v) => !v)}
@@ -598,6 +656,66 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                         />
                         <TakeMarkers ticks={ticks} onSeek={seekNow} phone={phone} />
                       </div>
+                      {trimOpen && take.trim && take.mode === 'idle' && (
+                        <div
+                          role="group"
+                          aria-label="Trim take range"
+                          className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded bg-white/5 border border-white/10 text-[11px] font-mono-tech"
+                        >
+                          <label className="inline-flex items-center gap-1">
+                            <span>In (s)</span>
+                            <input
+                              type="number"
+                              aria-label="Trim start (s)"
+                              min={0}
+                              max={Number((take.durationMs / 1000).toFixed(2))}
+                              step={0.1}
+                              value={trimInSec}
+                              onChange={e => setTrimInSec(e.currentTarget.value)}
+                              className="w-16 px-1 py-0.5 rounded bg-black/50 border border-white/15 text-zinc-100"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 text-zinc-200 cursor-pointer"
+                            onClick={() => setTrimInSec(((take.playhead?.() ?? take.timeMs) / 1000).toFixed(2))}
+                          >
+                            Set In
+                          </button>
+                          <label className="inline-flex items-center gap-1">
+                            <span>Out (s)</span>
+                            <input
+                              type="number"
+                              aria-label="Trim end (s)"
+                              min={0.25}
+                              max={Number((take.durationMs / 1000).toFixed(2))}
+                              step={0.1}
+                              value={trimOutSec}
+                              onChange={e => setTrimOutSec(e.currentTarget.value)}
+                              className="w-16 px-1 py-0.5 rounded bg-black/50 border border-white/15 text-zinc-100"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 text-zinc-200 cursor-pointer"
+                            onClick={() => setTrimOutSec(((take.playhead?.() ?? take.timeMs) / 1000).toFixed(2))}
+                          >
+                            Set Out
+                          </button>
+                          <button
+                            type="button"
+                            className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-400/60 text-cyan-100 hover:bg-cyan-500/35 cursor-pointer"
+                            onClick={() => {
+                              const startMs = Math.round(Number(trimInSec) * 1000);
+                              const endMs = Math.round(Number(trimOutSec) * 1000);
+                              take.trim?.(startMs, endMs);
+                              setTrimOpen(false);
+                            }}
+                          >
+                            Apply trim
+                          </button>
+                        </div>
+                      )}
                       {take.cues.length > 0 && (
                         <div className="flex gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
                           {take.cues.slice(0, CUE_CHIP_LIMIT).map((entry, i) => (
@@ -623,6 +741,23 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     </div>
                   )}
                   {(take.mode !== 'idle' || take.hasTake) && <ScreenBadges glances={glances} />}
+                  {storeMode && onStoreNextCue && (
+                    <div className="mb-1.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="store-next-cue-btn"
+                        disabled={take.mode === 'playing' || clockMode === 'chase'}
+                        onClick={() => {
+                          onStoreNextCue();
+                          setStoreMode(false);
+                        }}
+                        className="px-2.5 py-1 rounded bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/60 text-[11px] font-mono-tech text-cyan-100 cursor-pointer"
+                      >
+                        + Store as next cue ({cues.length + 1})
+                      </button>
+                      <span className="text-[10px] font-mono-tech text-zinc-400">or click a cue below to overwrite</span>
+                    </div>
+                  )}
                   <ol className="cue-list" aria-label="Numbered cue list">
                     {cues.map((cue, idx) => {
                       const isActive = activeCueId === cue.id;
@@ -1225,6 +1360,20 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                 </div>
               </div>
             )}
+
+            {tab === 'cameras' && cameraTrack && (
+              <React.Suspense
+                fallback={
+                  <div className="p-3 font-mono-tech text-[11px] text-zinc-400">
+                    Loading camera track…
+                  </div>
+                }
+              >
+                <LazyConsolePanel {...cameraTrack} />
+              </React.Suspense>
+            )}
+
+            {tab === 'spectacle' && spectacle && <React.Suspense><LazyConsolePanel spectacle={spectacle} /></React.Suspense>}
           </div>
 
           {/* RIGHT WORKSPACE: Always-Live Momentary Flash / Bump Bank */}
@@ -1256,7 +1405,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               />
               <BumpButton
                 label="STROBE"
-                hotkey="S"
+                hotkey="SHIFT+S"
                 active={bump.strobe}
                 accent="white"
                 icon={<Zap className="w-3.5 h-3.5" />}
@@ -1296,7 +1445,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               <BumpButton
                 label="RIG DROP"
                 disabledReason={!hasMotorizedPods ? 'This stage has no motorized trusses.' : undefined}
-                hotkey="D"
+                hotkey="SHIFT+D"
                 active={bump.motorDrop}
                 accent="fuchsia"
                 icon={<ArrowDown className="w-3.5 h-3.5" />}
@@ -1318,17 +1467,20 @@ const TabBtn: React.FC<{
   label: string;
   shortLabel: string;
   phone: boolean;
-  accent: 'cyan' | 'purple' | 'emerald' | 'amber';
-}> = ({ active, onClick, icon, label, shortLabel, phone, accent }) => {
+  accent: 'cyan' | 'purple' | 'emerald' | 'amber' | 'sky';
+  testId?: string;
+}> = ({ active, onClick, icon, label, shortLabel, phone, accent, testId }) => {
   const styles = {
     cyan: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60',
     purple: 'bg-purple-500/20 text-purple-200 border-purple-400/60',
     emerald: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60',
     amber: 'bg-amber-500/20 text-amber-200 border-amber-400/60',
+    sky: 'bg-sky-500/20 text-sky-200 border-sky-400/60',
   }[accent];
 
   return (
     <button
+      data-testid={testId}
       onClick={onClick}
       aria-pressed={active}
       aria-label={label}

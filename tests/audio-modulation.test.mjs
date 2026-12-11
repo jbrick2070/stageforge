@@ -17,7 +17,7 @@ const compiler = await createServer({
 after(() => compiler.close());
 
 const mod = await compiler.ssrLoadModule('/src/engine/audioModulation.ts');
-const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { writeDmxChannels } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 const { STATIONARY_SPREAD_THRESHOLD } = await compiler.ssrLoadModule('/src/data/laserSafety.ts');
 

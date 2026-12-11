@@ -36,7 +36,7 @@ before(async () => {
   audioMod = await server.ssrLoadModule('/src/engine/audioModulation.ts');
   laserScan = await server.ssrLoadModule('/src/data/laserScan.ts');
   stageGlb = await server.ssrLoadModule('/src/engine/stageGlb.ts');
-  presets = await server.ssrLoadModule('/src/data/presets.ts');
+  presets = { ...(await server.ssrLoadModule('/src/data/presets.ts')), ...(await server.ssrLoadModule('/src/data/showSeed.ts')) };
   fixtureModels = await server.ssrLoadModule('/src/engine/fixtureModels.ts');
   measureMod = await server.ssrLoadModule('/src/data/measure.ts');
   preflightMod = await server.ssrLoadModule('/src/data/preflight.ts');
@@ -83,6 +83,8 @@ describe('Sprint 15: renderSettings & policy', () => {
       litPuffs: false,
       ildaScanEnergy: false,
       webxrAudience: false,
+      crowdDanceMode: 'auto',
+      crowdWaveRate: 'medium',
     });
 
     const hostile = renderSettings.parseRenderSettings({
@@ -105,6 +107,8 @@ describe('Sprint 15: renderSettings & policy', () => {
       litPuffs: 'yes',
       ildaScanEnergy: 'yes',
       webxrAudience: 'yes',
+      crowdDanceMode: '__proto__',
+      crowdWaveRate: 'warp',
     });
     assert.deepEqual(hostile, def);
 
@@ -132,6 +136,8 @@ describe('Sprint 15: renderSettings & policy', () => {
       litPuffs: true,
       ildaScanEnergy: true,
       webxrAudience: true,
+      crowdDanceMode: 'ripple',
+      crowdWaveRate: 'fast',
     });
     assert.deepEqual(valid, {
       detailedHumans: false,
@@ -153,6 +159,8 @@ describe('Sprint 15: renderSettings & policy', () => {
       litPuffs: true,
       ildaScanEnergy: true,
       webxrAudience: true,
+      crowdDanceMode: 'ripple',
+      crowdWaveRate: 'fast',
     });
 
     assert.equal(renderSettings.shouldRunBloom('auto', 0, 'high'), false);

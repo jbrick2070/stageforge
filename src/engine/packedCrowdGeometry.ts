@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CrowdModelId } from '../data/crowdModels';
+import { registerShaderHook } from './shaderHookRegistry';
 
 export interface PackedCrowdGeometry<K extends string = CrowdModelId> {
   geometry: THREE.BufferGeometry;
@@ -66,16 +67,20 @@ export function setPackedCrowdMaterial(
   material: THREE.MeshStandardMaterial,
   vertexTexture: THREE.DataTexture,
 ): void {
-  material.onBeforeCompile = shader => {
-    shader.uniforms.uPackedCrowdVertices = { value: vertexTexture };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <color_pars_vertex>', `
+  registerShaderHook(material, {
+    id: 'crowd-packed-vertex',
+    cacheKey: 'crowd-packed-vertex-texture-v1',
+    order: 20,
+    patch: (shader) => {
+      shader.uniforms.uPackedCrowdVertices = { value: vertexTexture };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <color_pars_vertex>', `
 #include <color_pars_vertex>
 uniform sampler2D uPackedCrowdVertices;
 attribute float crowdGeometrySlot;
 attribute vec3 crowdSkinColor;
 attribute vec3 crowdClothingColor;`)
-      .replace('#include <color_vertex>', `
+        .replace('#include <color_vertex>', `
 #include <color_vertex>
 ivec2 packedAddress = ivec2(gl_VertexID, 3 * int(crowdGeometrySlot + 0.5));
 vec4 packedPosition = texelFetch(uPackedCrowdVertices, packedAddress, 0);
@@ -86,10 +91,10 @@ if (packedPosition.w > 1.5) {
   packedColor *= crowdSkinColor;
 }
 vColor.rgb *= packedColor;`)
-      .replace('#include <beginnormal_vertex>', `
+        .replace('#include <beginnormal_vertex>', `
 vec3 objectNormal = texelFetch(uPackedCrowdVertices, packedAddress + ivec2(0, 1), 0).xyz;`)
-      .replace('#include <begin_vertex>', `
+        .replace('#include <begin_vertex>', `
 vec3 transformed = packedPosition.xyz;`);
-  };
-  material.customProgramCacheKey = () => 'crowd-packed-vertex-texture-v1';
+    },
+  });
 }

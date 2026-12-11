@@ -47,9 +47,9 @@ Nudge adjusts a ready track grid when Beat sync is on or the track is paused. Du
 
 MIDI holds release when the controller is unplugged or disconnected and when preset mapping starts. Screen holds also release when the control becomes unavailable or the desk is hidden. When Flash, Solo and All flash overlap, the most recent active hold sets each shared level. Releasing the last hold on a fader restores its original level if the operator has left it in place. Fader edits (including from the Lighting desk) and cue levels made during a hold take ownership of those levels. A later hold restores the edited level when it ends. Strobe rate and the strobe button stay under StageForge's flash-rate limit. Laser controls follow the same rules as the laser fader and are unavailable when the virtual laser is off.
 
-On an APC40 mkII the desk lights every button that has a light, and lights the ring round each of the sixteen knobs at the value the show holds. Setting a ring also sets the knob, so a knob never jumps when it is first turned.
+On an APC40 mkII the desk lights every button that has a light. Setting a ring also sets the knob. Rings follow the show for lighting controls. A knob routed to Resolume keeps its encoder position. A knob routed to Both also keeps its position while its lighting control is unavailable.
 
-The desk always shows whether a controller is connected, in its header and beside its button when the panel is closed. **Connect now** binds a controller in one step: the one used last, or else the APC40 mkII, or else the only controller plugged in. **Hide desk** folds the panel away. A connected controller keeps playing with the desk hidden and in Cinema mode. Use **Show desk** to reopen the panel or **Disconnect** in the connection pill to unbind the controller.
+The desk always shows whether a controller is connected, in its header and beside its button when the panel is closed. **Connect now** tries the last controller used, then an APC40 mkII, then the only remaining MIDI input. It skips the selected Resolume bus. **Hide desk** folds the panel away. A connected controller keeps playing with the desk hidden and in Cinema mode. Use **Show desk** to reopen the panel or **Disconnect** in the connection pill to unbind the controller.
 
 For the full choice of ports, expand **MIDI controller connection**, enable MIDI access, choose your controller's input and select **Connect controller**. Choose its output as well if it is an APC40 mkII. StageForge asks the device what it is. An APC40 mkII is put in its host-controlled mode and its pads are lit. Absolute faders and knobs pick up when they reach or cross the software value. Absolute Tempo stays picked up through its own rounded BPM changes and must pick up again after Tempo fine nudges the desk. Both endless tempo knobs count every click, including clicks that arrive together, and continue from the current BPM after a desk edit. A late APC40 mkII identity reply enables the lights while the desk keeps accepting input. The controller’s startup fader report sets pickup positions without changing the look. StageForge clears the controller binding when its session or rehearsal scope changes. Reconnect explicitly after unplugging or replacing a show. Plugging in a second device does not unbind the one in use.
 
@@ -78,13 +78,44 @@ A controller preset is a named map from each control on the desk to the MIDI mes
 1. Select **New empty preset**, or **Duplicate preset** to start from the map in use, and give it a name.
 2. Connect the controller, then select **Edit mapping**. Every control on the desk becomes a target and shows what is bound to it.
 3. Select a control on screen, then press the pad or button, or move the fader or knob, that should play it. The desk moves on to the next control by itself, so a whole controller can be taught in one pass. Select any control to jump to it, and **Clear this control** to unbind it.
-4. Select **Done mapping**. While mapping is on, the controller plays nothing.
+4. Use **Target** for the selected control to choose **Lights**, **Resolume**, or **Both**. Master dimmer, Clear to dark and blackout are fixed to Lights.
+5. Select **Done mapping**. Mapping mode pauses controller input to both destinations.
 
 A button takes a note or a control change; a fader or knob needs a control change. A knob taught on the desk is read as a position, 0 to 127. The built-in map also has two endless knobs that count clicks, and a preset file can mark a control change that way with a `step`. One message plays one control, so teaching it to a second control takes it away from the first. **Export preset** saves a small JSON file to share, and **Import preset** adds one, refusing a file with the reason if it maps something the desk does not have or gives one message to two controls.
 
-Presets are kept in this browser (up to 16) and are never written into show files or bundles. Lights and knob rings always follow the APC40 mkII's own layout, and are only ever sent to a device that identified itself as one.
+Version 2 stores targets by desk control, so re-learning the hardware keeps each target. Version 1 files and saved presets still load with every control set to Lights. Export writes a version 2 file that StageForge can import again. The port and page selection are session settings.
+
+Presets are kept in this browser (up to 16) and are never written into show files or bundles. StageForge sends button and ring feedback only to a device that identified itself as an APC40 mkII.
 
 The controller is scoped to the editable Deep House U3 rehearsal with physical output off. Chase and take playback suspend cues, pads and faders; the blackout stays available. Dialogs that can change the show (files, the stage plan, the cue editor) drop the controller, and **Connect now** brings it back. The lift only moves a simulated pod in Manual mode. The sample does not arm or send output, and the controller does not configure Sync.
+
+## Resolume setup
+
+1. Create a virtual MIDI port. On Windows, create a port in loopMIDI. On macOS, open **Audio MIDI Setup → Window → Show MIDI Studio**, open **IAC Driver**, make it online and create a bus. Give the port a distinct name such as “StageForge video”.
+2. Connect the physical controller to StageForge. Under **MIDI controller connection → Send to Resolume**, select the virtual port as the forwarding output. Keep **MIDI output** assigned to the APC40 itself for its pad lights.
+3. In Resolume, open **Preferences → MIDI** and enable **MIDI Input** for the virtual port. Leave the physical APC40 input and feedback to the virtual port disabled in Resolume. In **Shortcuts → Edit MIDI**, select a clip, scene or parameter, then use the corresponding control through StageForge. Save the shortcut mapping in Resolume. See the [Resolume MIDI shortcut guide](https://resolume.com/support/en/midi-shortcuts).
+4. Either assign the relevant preset controls to **Resolume** or **Both**, or turn on **Video page** to use the grid, scene buttons and track faders for visuals. The top-left pad lights blue on an identified APC40 mkII while the page is on. The Master fader, Clear to dark, Stop All Clips and the stage’s operator blackout remain lighting controls. Turn the page off to return the grid, scene buttons and track faders to their preset targets.
+
+**Lights** uses the controller control in StageForge. **Resolume** sends it only to the selected virtual port. **Both** plays the control in StageForge and sends it to the port. With **No forwarding** selected, controls routed only to Resolume are inactive. The Video page also switches the on-screen grid, scenes and track faders to the virtual port. The preset’s individual targets apply to the MIDI controller. Re-select the virtual port after it has been unplugged.
+
+### StageForge’s fixed MIDI numbering
+
+StageForge sends all messages on channel 1. Buttons use Note On with velocity 127 and Note Off with velocity 0. Faders and knobs send absolute CC values from 0 to 127. Endless knobs accumulate from zero or their last forwarded level on the selected port. These addresses follow the desk position and stay the same when a control is re-taught.
+
+| Desk control | Message number (decimal) |
+| --- | --- |
+| Clip grid, row by row from top-left | Notes 0–39 |
+| Scene buttons, top to bottom | Notes 40–44 |
+| Clip Stops, left to right | Notes 46–53 |
+| Flash buttons, left to right | Notes 54–61 |
+| Solo and specials, left to right | Notes 63–70 |
+| Movement looks, laser patterns, colour split and truss, in groups of eight | Notes 71–78, 79–86, 87–94 |
+| Effects, left to right | Notes 95–102 |
+| All heads, beams only, washes only | Notes 103–105 |
+| Play, Record, Session, Metronome, Tap Tempo, Nudge −, Nudge + | Notes 106–112 |
+| Previous cue, next cue, previous camera, next camera, All flash, first cue | Notes 113–118 |
+| Track faders, left to right | CC 0–7 |
+| Track knobs, right-hand knobs, crossfader, Tempo, Tempo fine | CC 9–16, 17–24, 25, 26, 27 |
 
 ## What has been checked on hardware
 

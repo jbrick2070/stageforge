@@ -1,5 +1,6 @@
 import { APC_BUTTONS, APC_CENTRED_KNOBS, APC_KNOBS, APC_PADS, APC_SCENES, apcTempoBpm, type ApcAction, type ApcDial } from './apc40Pack';
-import { APC40_PRESET, APC_CLIP_STOP_NOTE, compilePreset, reverseGridRows, type MidiDecoder } from './controllerPresets';
+import { APC40_PRESET, APC_CLIP_STOP_NOTE, compilePreset, reverseGridRows, type ControlId, type MidiDecoder, type MidiIntent } from './controllerPresets';
+import { isControllerOutput, isVideoPageControl, resolumeMidiMessage } from './resolumeMidi';
 
 // Akai APC40 Mk2 Communications Protocol v1.2, pages 5–9, 11, 14–20 and 30–35.
 export const APC_INQUIRY = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7];
@@ -27,6 +28,7 @@ export const APC_IDENTIFY_MS = 700;
 const HANDSHAKE_MS = 2000;
 /** After the mode message a real APC40 mkII reports where its faders are. Those positions seed pickup; they never move the desk. */
 const SETTLE_MS = 150;
+const VIDEO_PAGE_LED = 41; // Blue on the top-left pad; the scene row still signals blackout.
 const LED_INTERVAL_MS = 30;
 /**
  * Stop All Clips has no light of its own (Akai's document says so, and a physical controller confirmed it),
@@ -143,7 +145,7 @@ type Binding = {
   listener: (event: MIDIMessageEvent) => void; timer?: ReturnType<typeof setTimeout>; ledTimer?: ReturnType<typeof setTimeout>;
   blipTimer?: ReturnType<typeof setTimeout>;
   ringRetryTimer?: ReturnType<typeof setTimeout>;
-  lastLeds: number[]; lastRings: number[]; ringBusy: number[];
+  lastLeds: number[]; lastRings: number[]; ringBusy: number[]; ringStatus: number[];
   held: Set<number>;
   /** Buttons being held whose release has to be passed on, by key. */
   holds: Map<number, Extract<ApcAction, { kind: 'hold' }>>;
@@ -158,6 +160,10 @@ export class ApcMidiSession {
   private rings: readonly number[] = [];
   private decode: MidiDecoder = decodeApcMidi;
   private learn: ((bytes: ArrayLike<number>) => void) | null = null;
+  private videoPage = false;
+  private resolume: { port: MIDIOutput; ready: boolean; opened: boolean } | null = null;
+  private readonly videoLevels = new Map<ControlId, number>();
+  private readonly videoHolds = new Map<number, ControlId>();
   private readonly portWork = new WeakMap<MIDIPort, Promise<void>>();
 
   constructor(private readonly desk: {
@@ -168,15 +174,20 @@ export class ApcMidiSession {
     status: (status: string, state: ApcLinkState) => void;
     /** Every message received once the controller is connected, and whether the desk has a control for it. */
     monitor?: (bytes: ArrayLike<number>, mapped: boolean) => void;
+    videoLevel?: (id: ControlId, value: number) => void;
+    resolumeReady?: () => void;
+    resolumeUnavailable?: () => void;
   }) {}
 
   get pair() { return this.binding; }
+  get resolumePort() { return this.resolume?.port ?? null; }
 
   connect(input: MIDIInput, output: MIDIOutput | null, epoch: number, options: { sysex?: boolean } = {}) {
     this.disconnect();
+    if (this.resolume && isControllerOutput(this.resolume.port, input, output)) this.setResolumeOutput(null);
     const binding: Binding = {
       input, output, epoch, phase: 'opening', verified: false, sysex: options.sysex !== false, settleUntil: 0,
-      listener: event => this.onMessage(binding, event), lastLeds: [], lastRings: [], ringBusy: [],
+      listener: event => this.onMessage(binding, event), lastLeds: [], lastRings: [], ringBusy: [], ringStatus: [],
       held: new Set(), holds: new Map(), pickup: new Map(), relative: new Map(), claims: new Map(),
     };
     this.binding = binding;
@@ -224,8 +235,88 @@ export class ApcMidiSession {
     });
   }
 
+  setResolumeOutput(port: MIDIOutput | null) {
+    const previous = this.resolume;
+    if ((previous?.port ?? null) === port) return;
+    if (previous?.ready) this.releaseVideoButtons();
+    else this.videoHolds.clear();
+    this.resolume = null;
+    this.videoLevels.clear();
+    if (previous) void this.queuePort(previous.port, async () => {
+      if (previous.opened) await previous.port.close();
+    }).catch(() => {});
+    if (!port || (this.binding && isControllerOutput(port, this.binding.input, this.binding.output))) return;
+    const output = { port, ready: false, opened: false };
+    this.resolume = output;
+    void this.queuePort(port, async () => {
+      if (this.resolume !== output) return;
+      if (port.connection !== 'open') {
+        await port.open();
+        output.opened = true;
+      }
+      if (this.resolume !== output) return;
+      if (port.state !== 'connected') { this.loseResolume(); return; }
+      output.ready = true;
+      this.desk.resolumeReady?.();
+    }).catch(() => {
+      if (this.resolume === output) this.loseResolume();
+    });
+  }
+
+  setVideoPage(on: boolean) {
+    if (this.videoPage === on) return;
+    this.videoPage = on;
+    this.releaseVideoButtons(isVideoPageControl);
+    this.rearm();
+    if (this.binding?.phase === 'ready') this.queueLeds(this.binding);
+  }
+
+  playVideoControl(id: ControlId, value?: number) {
+    if (this.learn || !this.videoPage || !isVideoPageControl(id)) return;
+    if (value !== undefined) this.sendVideoLevel(id, value);
+    else if (![...this.videoHolds.values()].includes(id) && this.transmitResolume(id, 1)) this.transmitResolume(id, 0);
+  }
+
+  private transmitResolume(id: ControlId, value: number): boolean {
+    const output = this.resolume;
+    if (!output?.ready || output.port.state !== 'connected') return false;
+    const message = resolumeMidiMessage(id, value);
+    if (!message) return false;
+    try {
+      output.port.send(message);
+      return true;
+    } catch {
+      output.ready = false;
+      queueMicrotask(() => { if (this.resolume === output) this.loseResolume(); });
+      return false;
+    }
+  }
+
+  private loseResolume() {
+    this.setResolumeOutput(null);
+    this.desk.resolumeUnavailable?.();
+  }
+
+  private sendVideoLevel(id: ControlId, value: number) {
+    if (!this.transmitResolume(id, value)) return;
+    this.videoLevels.set(id, value);
+    if (isVideoPageControl(id)) this.desk.videoLevel?.(id, value);
+  }
+
+  private releaseVideoButton(key: number) {
+    const id = this.videoHolds.get(key);
+    if (id === undefined) return;
+    this.videoHolds.delete(key);
+    if (![...this.videoHolds.values()].includes(id)) this.transmitResolume(id, 0);
+  }
+
+  private releaseVideoButtons(matches: (id: ControlId) => boolean = () => true) {
+    for (const [key, id] of this.videoHolds) if (matches(id)) this.releaseVideoButton(key);
+  }
+
   disconnect(status?: string, state: 'closed' | 'apc-lost' | 'controller-lost' = 'closed') {
     const binding = this.binding;
+    this.releaseVideoButtons();
     if (binding) this.releaseHolds(binding);
     this.binding = null;
     if (binding) {
@@ -263,6 +354,7 @@ export class ApcMidiSession {
 
   private forget(binding: Binding | null) {
     if (!binding) return;
+    this.releaseVideoButtons();
     this.releaseHolds(binding);
     clearTimeout(binding.lateReport?.timer);
     binding.lateReport = undefined;
@@ -275,6 +367,11 @@ export class ApcMidiSession {
   setDecoder(decode: MidiDecoder) {
     this.decode = decode;
     this.forget(this.binding);
+    if (this.binding?.phase === 'ready') this.queueLeds(this.binding);
+  }
+
+  private destination(intent: MidiIntent) {
+    return this.videoPage && isVideoPageControl(intent.id) ? 'resolume' : intent.destination;
   }
 
   /**
@@ -368,6 +465,7 @@ export class ApcMidiSession {
     const decoded = this.decode(event.data);
     // Release accepted buttons even while setup is in progress, including taught CC buttons.
     if (!startupReport && decoded?.kind === 'note' && !decoded.pressed) {
+      this.releaseVideoButton(decoded.key);
       binding.held.delete(decoded.key);
       const hold = binding.holds.get(decoded.key);
       if (hold && binding.holds.delete(decoded.key)) this.desk.send({ ...hold, down: false }, binding.epoch);
@@ -402,6 +500,7 @@ export class ApcMidiSession {
       // The controller's rings are lit by the desk. Show the knob where it now is at once, and hold off
       // the desk's own, slightly later, update so it cannot pull the knob back mid-turn.
       binding.ringBusy[ring] = now() + RING_HOLD_MS;
+      binding.ringStatus[ring] = event.data[0];
       if (binding.lastRings[ring] !== event.data[2] && this.transmit(binding, [0xb0, ringControl(ring), event.data[2]])) {
         binding.lastRings[ring] = event.data[2];
       }
@@ -410,11 +509,16 @@ export class ApcMidiSession {
     }
     if (this.learn) { this.learn(event.data); return; }
     if (!decoded) return;
+    const destination = this.destination(decoded);
     if (decoded.kind === 'note') {
       if (!decoded.pressed || settlingDump) return;
       if (binding.held.has(decoded.key)) return;
       binding.held.add(decoded.key);
-      if (this.desk.send(decoded.action, binding.epoch)) {
+      if (destination !== 'lights' &&
+        ([...this.videoHolds.values()].includes(decoded.id) || this.transmitResolume(decoded.id, 1))) {
+        this.videoHolds.set(decoded.key, decoded.id);
+      }
+      if (destination !== 'resolume' && this.desk.send(decoded.action, binding.epoch)) {
         binding.pickup.clear();
         binding.relative.clear();
         if (decoded.action.kind === 'hold') binding.holds.set(decoded.key, decoded.action);
@@ -422,6 +526,12 @@ export class ApcMidiSession {
       }
       return;
     }
+    if (!settlingDump && destination !== 'lights') {
+      const value = decoded.kind === 'continuous' ? decoded.value :
+        Math.max(0, Math.min(1, (this.videoLevels.get(decoded.id) ?? 0) + decoded.delta));
+      this.sendVideoLevel(decoded.id, value);
+    }
+    if (destination === 'resolume') return;
     const { fader } = decoded;
     // Compare sent tempo values on the desk's rounded scale. Two adjacent desk
     // values are distinct targets even when their normalized distance rounds down.
@@ -517,7 +627,7 @@ export class ApcMidiSession {
     if (!this.current(binding) || binding.blipTimer !== undefined) return;
     const count = Math.min(this.feedback.length, APC_LED_COUNT);
     for (let i = 0; i < count; i++) {
-      const color = this.feedback[i];
+      const color = this.videoPage && i === 0 ? VIDEO_PAGE_LED : this.feedback[i];
       if (binding.lastLeds[i] === color) continue;
       const message = apcLedMessage(i, color);
       if (message && !this.transmit(binding, message)) return;
@@ -528,6 +638,13 @@ export class ApcMidiSession {
     for (let i = 0; i < Math.min(this.rings.length, APC_RING_COUNT); i++) {
       const value = this.rings[i];
       if (binding.lastRings[i] === value) continue;
+      // Check the active binding for this hardware knob before writing a lighting value to it.
+      const intent = this.decode([binding.ringStatus[i] ?? 0xb0, ringControl(i), 1]);
+      if (intent) {
+        const destination = this.destination(intent);
+        if (destination === 'resolume' ||
+          (destination === 'both' && (intent.kind === 'note' || this.desk.read(intent.fader) === null))) continue;
+      }
       const busy = (binding.ringBusy[i] ?? 0) - now();
       if (busy > 0) { waiting = Math.max(waiting, busy); continue; }
       if (!this.transmit(binding, [0xb0, ringControl(i), value])) return;

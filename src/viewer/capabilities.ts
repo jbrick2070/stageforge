@@ -55,7 +55,8 @@ export type GlobalHotkeyAction =
   | { readonly type: 'blackout' }
   | { readonly type: 'bump'; readonly key: keyof BumpState }
   | { readonly type: 'tapTempo' }
-  | { readonly type: 'measure' };
+  | { readonly type: 'measure' }
+  | { readonly type: 'gizmo'; readonly mode: 'translate' | 'rotate' };
 
 const CAMERA_HOTKEYS: Readonly<Record<string, CameraPreset>> = Object.freeze({
   Digit1: 'foh',
@@ -78,18 +79,20 @@ const BUMP_HOTKEYS: Readonly<Record<string, keyof BumpState>> = Object.freeze({
 
 /**
  * Resolve a physical KeyboardEvent.code to a StageForge global hotkey action under the
- * active capability set.
+ * active capability set (`DL18`).
  *
- * - Both modes allow camera presets (Digit1–Digit7) and cinema mode (KeyH).
+ * - Both modes allow camera presets (Digit1–Digit7), cinema mode (KeyH), cue GO
+ *   (Enter / ArrowRight / PageDown), and cue Back (ArrowLeft / PageUp).
  * - Editor mode (`mutatingHotkeys: true`) keeps blackout (Space), momentary FX bumps
- *   (B/S/C/F/L/D), and tap tempo (T).
+ *   (B/C/F/L single-key; S strobe and D motorDrop gated behind Shift), tap tempo (T),
+ *   measure (M), and 3D gizmo modes (G/R).
  * - Viewer mode (`mutatingHotkeys: false`) allows ONLY playback/navigation: play/pause
- *   (Space), cue GO (ArrowRight / PageDown), cue Back (ArrowLeft / PageUp), camera
- *   presets (Digit1–Digit7), and cinema mode (KeyH). All mutating keys return `null`.
+ *   (Space), cue GO/Back, camera presets (Digit1–Digit7), and cinema mode (KeyH).
  */
 export function resolveGlobalHotkey(
   code: string,
   capabilities: Capabilities,
+  options?: { readonly shiftKey?: boolean },
 ): GlobalHotkeyAction | null {
   if (Object.hasOwn(CAMERA_HOTKEYS, code)) {
     return { type: 'camera', preset: CAMERA_HOTKEYS[code] };
@@ -97,21 +100,30 @@ export function resolveGlobalHotkey(
   if (code === 'KeyH') {
     return { type: 'cinema' };
   }
+  if (code === 'Enter' || code === 'ArrowRight' || code === 'PageDown') {
+    return { type: 'go' };
+  }
+  if (code === 'ArrowLeft' || code === 'PageUp') {
+    return { type: 'back' };
+  }
 
   if (capabilities.mutatingHotkeys) {
     if (code === 'Space') return { type: 'blackout' };
     if (code === 'KeyT') return { type: 'tapTempo' };
     if (code === 'KeyM') return { type: 'measure' };
+    if (code === 'KeyG') return { type: 'gizmo', mode: 'translate' };
+    if (code === 'KeyR') return { type: 'gizmo', mode: 'rotate' };
     if (Object.hasOwn(BUMP_HOTKEYS, code)) {
+      if ((code === 'KeyS' || code === 'KeyD') && !options?.shiftKey) {
+        return null;
+      }
       return { type: 'bump', key: BUMP_HOTKEYS[code] };
     }
     return null;
   }
 
-  // Read-only viewer allow-list: play/pause, go/back (plus camera + cinema above).
+  // Read-only viewer allow-list: play/pause (plus GO/Back, camera, cinema above).
   if (code === 'Space') return { type: 'playPause' };
-  if (code === 'ArrowRight' || code === 'PageDown') return { type: 'go' };
-  if (code === 'ArrowLeft' || code === 'PageUp') return { type: 'back' };
   return null;
 }
 

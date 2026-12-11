@@ -12,6 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import {
+  LATEST_SHOW_SCHEMA_VERSION, SHOW_SCHEMA_VERSION_RANGE, SHOW_SCHEMA_VERSIONS, showSchemaFile, showSchemaUrl,
+} from '../../src/schemas/registry.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const appDir = path.join(root, 'desktop', 'build', 'app');
@@ -167,6 +170,7 @@ test.beforeAll(async () => {
       return state.nextOpen ? { canceled: false, filePaths: [state.nextOpen] } : { canceled: true, filePaths: [] };
     };
     dialog.showErrorBox = (title, content) => { state.errorBox = `${title}: ${content}`; };
+    dialog.showMessageBoxSync = () => 1;
   });
   await page.waitForLoadState('domcontentloaded');
 });
@@ -186,9 +190,11 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
   expect(existsSync(path.join(appDir, 'dmx-packets.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-sender.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-ipc.cjs'))).toBe(true);
-  for (const v of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
-    expect(existsSync(path.join(appDir, 'renderer', 'schemas', `show-v${v}.schema.json`))).toBe(true);
-  }
+  const bundledSchemas = await page.evaluate(async files => Promise.all(files.map(async file => {
+    const res = await fetch(`stageforge://app/schemas/${file}`);
+    return { status: res.status, id: res.ok ? (await res.json()).$id : null };
+  })), SHOW_SCHEMA_VERSIONS.map(showSchemaFile));
+  expect(bundledSchemas).toEqual(SHOW_SCHEMA_VERSIONS.map(version => ({ status: 200, id: showSchemaUrl(version) })));
   const demoMapPath = path.join(appDir, 'renderer', 'demo', 'track.json');
   const demoMp3Path = path.join(appDir, 'renderer', 'demo', 'track.mp3');
   expect(existsSync(demoMapPath)).toBe(true);
@@ -268,6 +274,12 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'onArtNetInputStatus',
       'onArtNetInputBatch',
       'ackArtNetInput',
+      'psnInput',
+      'onPsnInputStatus',
+      'onPsnInputBatch',
+      'ackPsnInput',
+      'mvrXchange',
+      'onMvrXchangeEvent',
       'showControl',
       'onShowControlEvent',
       'onShowControlStatus',
@@ -277,6 +289,12 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'onAiBridgeRequest',
       'replyAiBridgeRequest',
       'outputClaim',
+      'setDocumentDirty',
+      'onSaveDownloadDone',
+      'documentAction',
+      'onRecentFiles',
+      'desktopDiagnostics',
+      'exportStream',
     ],
     node: 'undefined/undefined',
     secure: true,
@@ -296,6 +314,28 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
   expectNoProblems();
 });
 
+test('the packaged XR show opens from the splash with no native bridge or file commands', async () => {
+  const fileMenuEnabled = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('file-menu').enabled);
+  const runningServiceWorkers = () => app.evaluate(({ session }) => session.defaultSession.serviceWorkers.getAllRunning());
+  try {
+    await page.goto('stageforge://app/?ldi');
+    await page.getByRole('link', { name: 'Launch One-Tap XR Show' }).click();
+    await expect(page).toHaveURL('stageforge://app/xr-show.html');
+    await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Enter (XR|360° Cinema) Show/ })).toBeEnabled({ timeout: 20_000 });
+    expect(await page.evaluate(() => typeof window.stageforgeDesktop)).toBe('undefined');
+    expect(await runningServiceWorkers()).toEqual({});
+    expect(await fileMenuEnabled()).toBe(false);
+  } finally {
+    await page.goto('stageforge://app/');
+  }
+  await expect(page.getByRole('button', { name: 'Show files', exact: true })).toBeVisible();
+  expect(await runningServiceWorkers()).toEqual({});
+  expect(await page.evaluate(() => typeof window.stageforgeDesktop?.dmxControl)).toBe('function');
+  expect(await fileMenuEnabled()).toBe(true);
+  expectNoProblems();
+});
+
 test('File → Open with a .stageforge.show.json sends the text over IPC and loads the show', async () => {
   await watchRendererCommands();
   await openThroughMenu(showPath);
@@ -304,7 +344,7 @@ test('File → Open with a .stageforge.show.json sends the text over IPC and loa
   ]);
   const options = await app.evaluate(() => globalThis.__stageforgeTest.openOptions.at(-1));
   expect(options).toMatchObject({ title: 'Open show or rig', properties: ['openFile'] });
-  expect(options.filters[0].extensions).toEqual(['json', 'zip', 'mvr']);
+  expect(options.filters[0].extensions).toEqual(['sfshow', 'json', 'zip', 'mvr']);
   await expectShowLoaded({ missing: 3 });
   expectNoProblems();
 });
@@ -371,7 +411,7 @@ test('File → Save show as… writes the show JSON through the desktop download
   const download = await saveThroughMenu('Save show as', savedPath);
   expect(download.filename).toBe('split-rig-rehearsal.stageforge.show.json');
   expect(download.options).toMatchObject({
-    title: 'Save show', filters: [{ name: 'StageForge show JSON', extensions: ['json'] }],
+    title: 'Save show', filters: [{ name: `StageForge show JSON (${SHOW_SCHEMA_VERSION_RANGE})`, extensions: ['json'] }],
   });
   const show = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(show).toMatchObject({ format: 'stageforge-show', version: 3, activeCueId: fixture.activeCueId });
@@ -399,7 +439,7 @@ test('File → Export → MVR scene writes a conforming .mvr that reopens throug
   await watchRendererCommands();
   await openThroughMenu(target);
   const options = await app.evaluate(() => globalThis.__stageforgeTest.openOptions.at(-1));
-  expect(options.filters[0].extensions).toEqual(['json', 'zip', 'mvr']);
+  expect(options.filters[0].extensions).toEqual(['sfshow', 'json', 'zip', 'mvr']);
   await expect.poll(received).toContainEqual(expect.objectContaining({
     command: 'openMvr', type: '[object Uint8Array]', mainWorldUint8Array: true, length: bytes.length,
   }));
@@ -746,7 +786,7 @@ test('live DMX output stays off by default, streams on enable, stays visible in 
 
       const hotShow = JSON.parse(await readFile(path.join(root, 'tests/fixtures/legacy-v1.stageforge.show.json'), 'utf8'));
       hotShow.version = 9;
-      hotShow.$schema = 'https://jbrick2070.github.io/stageforge/schemas/show-v9.schema.json';
+      hotShow.$schema = showSchemaUrl(hotShow.version);
       hotShow.rig.trussPods[0].fixtures.push({
         id: 'hot-strike', type: 'blinder', modelName: 'CHAUVET Professional STRIKE 4', count: 1,
         catalogId: 'chauvet-strike-4', dmxMode: '4-Ch', dmxChannels: 4, dmxUniverse: 1, dmxStartChannel: 129,
@@ -1515,8 +1555,13 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
       jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'get_schema', arguments: {} },
     }, sid);
     const packagedSchema = JSON.parse(schemaRes.json.result.content[0].text);
-    expect(packagedSchema.$id).toBe('https://jbrick2070.github.io/stageforge/schemas/show-v15.schema.json');
-    expect(packagedSchema.properties.version.const).toBe(15);
+    expect(packagedSchema.$id).toBe(showSchemaUrl(LATEST_SHOW_SCHEMA_VERSION));
+    expect(packagedSchema.properties.version.const).toBe(LATEST_SHOW_SCHEMA_VERSION);
+    expect(packagedSchema.$defs.nativeStage.properties.organization.$ref).toBe('#/$defs/stageOrganization');
+    expect(packagedSchema.$defs.nativeHang.properties.id.$ref).toBe('#/$defs/uuid');
+    expect(packagedSchema.$defs.crowdSettings.properties).toHaveProperty('characterWeights');
+    expect(packagedSchema.$defs.fixture.properties).toHaveProperty('unitOverrides');
+    expect(packagedSchema.$defs.fixtureUnitOverride.properties).toHaveProperty('focusMarkId');
 
     const stateBefore = await postMcp(aiPort, token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_state', arguments: {} } }, sid);
     const beforeObj = JSON.parse(stateBefore.json.result.content[0].text);
@@ -1654,8 +1699,159 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
     ).rejects.toThrow();
 
     expect(aiProblems, 'desktop AI bridge errors').toEqual([]);
+
+    // 8. Wave D1 (DL9): closing a dirty desktop window prompts Keep editing / Discard & close,
+    // and canceling keeps the window open and usable without stranding admissions.
+    const closePromptCount = await aiApp.evaluate(({ BrowserWindow, dialog }) => {
+      let prompts = 0;
+      dialog.showMessageBoxSync = (_win, opts) => {
+        prompts += 1;
+        return opts?.buttons?.[0] === 'Keep editing' && prompts === 1 ? 0 : 1;
+      };
+      const win = BrowserWindow.getAllWindows()[0];
+      win.close();
+      return { prompts, stillOpen: !win.isDestroyed() };
+    });
+    expect(closePromptCount.prompts).toBe(1);
+    expect(closePromptCount.stillOpen).toBe(true);
   } finally {
+    await aiApp?.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
     await aiApp?.close().catch(() => {});
     await rm(aiTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
+});
+
+test('File menu keeps the v18 minimum, adds layout IDs in MVR v5, and reopens Show v19', async () => {
+  const show = structuredClone(fixture);
+  show.version = 18;
+  show.$schema = showSchemaUrl(show.version);
+  show.rig.name = 'Desktop fixture rehearsal';
+  const unitId = 'ABCD0000-0000-4000-8000-000000000001';
+  const overrides = [{ index: 0, fixtureId: 'Spot-A17', unitId, label: 'Trim accent', focusMarkId: 'audience',
+    dmxUniverse: 3, dmxStartChannel: 401, pose: { x: -0.75, y: -0.28, z: 0.125, yaw: 0.4 } }];
+  show.rig.trussPods[0].fixtures[0].unitOverrides = overrides;
+  const source = path.join(tmp, 'fixture-poses.stageforge.show.json');
+  const savedPath = path.join(tmp, 'saved-fixture-poses.stageforge.show.json');
+  await writeFile(source, JSON.stringify(show));
+  await openThroughMenu(source);
+  await expect(page.getByText('Opened Desktop fixture rehearsal', { exact: false }).first()).toBeVisible();
+  await saveThroughMenu('Save show as', savedPath);
+  const readSavedShow = async () => JSON.parse(await readFile(savedPath, 'utf8'));
+  const saved = await readSavedShow();
+  expect(saved.version).toBe(18);
+  expect(saved.rig.trussPods[0].fixtures[0].unitOverrides).toEqual(overrides);
+  expect(saved.stage).toEqual(fixture.stage);
+
+  const mvrPath = path.join(tmp, 'fixture-poses.mvr');
+  await saveThroughMenu('MVR scene', mvrPath);
+  const archive = unzipSync(await readFile(mvrPath));
+  const payload = JSON.parse(strFromU8(archive['StageForge_show.json']));
+  expect(payload.version).toBe(5);
+  const ids = Object.values(payload.stage.layout).flat().map(item => item.id);
+  expect(new Set(ids).size).toBe(4);
+  for (const id of ids) expect(id).toMatch(/^[0-9a-f-]{36}$/i);
+  const xml = strFromU8(archive['GeneralSceneDescription.xml']);
+  for (const id of ids) expect(xml).toContain(`uuid="${id}"`);
+  expect(xml).toContain('<FixtureID>Spot-A17</FixtureID>');
+  expect(xml).toContain(`uuid="${unitId}" name="Trim accent"`);
+
+  await openThroughMenu(examplePath);
+  await expect(page.getByText('Opened Amber Walk-on', { exact: false }).first()).toBeVisible();
+  await openThroughMenu(mvrPath);
+  await expect(page.getByText(/Opened Desktop fixture rehearsal from MVR/)).toBeVisible();
+  const reopenedPath = path.join(tmp, 'reopened-fixture-poses.stageforge.show.json');
+  await saveThroughMenu('Save show as', reopenedPath);
+  const reopened = JSON.parse(await readFile(reopenedPath, 'utf8'));
+  expect(reopened.version).toBe(19);
+  expect(reopened.stage).toEqual(payload.stage);
+  expect(reopened.rig.trussPods[0].fixtures[0].unitOverrides).toEqual(overrides);
+
+  const rejectedPath = path.join(tmp, 'rejected-fixture-poses.mvr');
+  payload.version = 4;
+  payload.rig.name = 'Rejected desktop rig';
+  archive['StageForge_show.json'] = strToU8(JSON.stringify(payload));
+  await writeFile(rejectedPath, zipSync(archive));
+  const alert = page.waitForEvent('dialog');
+  await openThroughMenu(rejectedPath);
+  const rejected = await alert;
+  expect(rejected.type()).toBe('alert');
+  expect(rejected.message()).toMatch(/layout IDs require/i);
+  const recorded = problems.indexOf('alert: ' + rejected.message());
+  expect(recorded).toBeGreaterThanOrEqual(0);
+  problems.splice(recorded, 1);
+
+  const afterRejection = path.join(tmp, 'after-rejection.stageforge.show.json');
+  await saveThroughMenu('Save show as', afterRejection);
+  expect(JSON.parse(await readFile(afterRejection, 'utf8'))).toEqual(reopened);
+  expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
+    enabled: false, state: 'idle',
+  });
+  expectNoProblems();
+});
+
+test('File menu opens and saves Show v20 organization without local view settings', async () => {
+  const show = structuredClone(fixture);
+  show.version = 20;
+  show.$schema = showSchemaUrl(show.version);
+  show.rig.name = 'Desktop layers rehearsal';
+  const layerId = '00000000-0000-4000-8000-000000000001';
+  const organization = {
+    layers: [{ id: layerId, name: 'Screens' }], classes: [],
+    members: [{ object: 'wall:side-led', layerId }],
+  };
+  show.stage.organization = organization;
+  const sourcePath = path.join(tmp, 'layers.stageforge.show.json');
+  const savedPath = path.join(tmp, 'saved-layers.stageforge.show.json');
+  await writeFile(sourcePath, JSON.stringify(show));
+  await openThroughMenu(sourcePath);
+  await expect(page.getByText('Opened Desktop layers rehearsal', { exact: false }).first()).toBeVisible();
+  await page.locator('summary').filter({ hasText: /^Layers$/ }).click();
+  await page.getByRole('checkbox', { name: 'Hide layer 1: Screens' }).check();
+  await saveThroughMenu('Save show as', savedPath);
+  const saved = JSON.parse(await readFile(savedPath, 'utf8'));
+  expect(saved.version).toBe(20);
+  expect(saved.stage.organization).toEqual(organization);
+  expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
+    enabled: false, state: 'idle',
+  });
+  expectNoProblems();
+});
+
+test('File menu opens and saves Show v22 concertOptics without session glare and keeps DMX off', async () => {
+  const show = structuredClone(fixture);
+  show.version = 22;
+  show.$schema = showSchemaUrl(22);
+  show.rig.name = 'Desktop optics v22 rehearsal';
+  const concertOptics = {
+    scenery: 'warehouse-scrim',
+    gobo: { slot: 4, focus: 0.6 },
+    heightHaze: true,
+    venueGrounding: { enabled: true, trimSheets: true },
+    mirrorBall: { enabled: true, rpm: 2.0 },
+    balladPhones: true,
+    pixelFx: {
+      effect: 'chase',
+      direction: 'bounce',
+      speedHz: 1.25,
+      width: 0.35,
+      colorMode: 'rainbow',
+      target: 'all',
+    },
+    confetti: { enabled: true },
+  };
+  show.look.concertOptics = concertOptics;
+  const sourcePath = path.join(tmp, 'optics-v22.stageforge.show.json');
+  const savedPath = path.join(tmp, 'saved-optics-v22.stageforge.show.json');
+  await writeFile(sourcePath, JSON.stringify(show));
+  await openThroughMenu(sourcePath);
+  await expect(page.getByText('Opened Desktop optics v22 rehearsal', { exact: false }).first()).toBeVisible();
+  await saveThroughMenu('Save show as', savedPath);
+  const saved = JSON.parse(await readFile(savedPath, 'utf8'));
+  expect(saved.version).toBe(22);
+  expect(saved.look.concertOptics).toEqual(concertOptics);
+  expect('glare' in saved.look.concertOptics).toBe(false);
+  expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
+    enabled: false, state: 'idle',
+  });
+  expectNoProblems();
 });

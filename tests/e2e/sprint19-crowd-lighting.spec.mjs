@@ -39,6 +39,7 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -192,20 +193,6 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
     probe.setRenderSettings({ crowdLighting: true });
     const magUrlOn = probe.redrawAndCapture();
 
-    const [fohOff, fohOn, fohRestored, magOff, magOn] = await Promise.all([
-      decode(fohUrlOff),
-      decode(fohUrlOn),
-      decode(fohUrlOffRestored),
-      decode(magUrlOff),
-      decode(magUrlOn),
-    ]);
-    // Lower-middle crowd silhouette band (spectator heads/shoulders in foreground pit, below stage deck)
-    const fohCropOff = cropStats(fohOff, 0.20, 0.54, 0.80, 0.90);
-    const fohCropOn = cropStats(fohOn, 0.20, 0.54, 0.80, 0.90);
-    const magCropOff = cropStats(magOff, 0.20, 0.54, 0.80, 0.90);
-    const magCropOn = cropStats(magOn, 0.20, 0.54, 0.80, 0.90);
-    const restoreMaxLsb = maxAbsLsb(fohOff, fohRestored);
-
     // C. Frame the front row from the pit between the stage deck and the barricade.
     // Keep the target at least 4 m away so orbit controls preserve the camera position.
     const standing = probe.crowd().transforms.filter(person => person.pose === 'standing');
@@ -215,12 +202,21 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
       Math.abs(person.x - 3) < Math.abs(nearest.x - 3) ? person : nearest);
     const reverseCameraZ = spectator.z - 1.5;
     probe.setCameraPose([spectator.x, 2.25, reverseCameraZ], [spectator.x, 0.12, reverseCameraZ + 4]);
+    // Capture the reverse angle of the same lit frame. Image decoding yields to the preview loop.
+    const revUrlOn = probe.redrawAndCapture();
     probe.setRenderSettings({ crowdLighting: false });
     const revUrlOff = probe.redrawAndCapture();
     const revUrlHidden = probe.redrawAndCapture({ hideProceduralCrowd: true, hideDetailedHumans: true });
-    probe.setRenderSettings({ crowdLighting: true });
-    const revUrlOn = probe.redrawAndCapture();
-    const [revOff, revOn, revHidden] = await Promise.all([decode(revUrlOff), decode(revUrlOn), decode(revUrlHidden)]);
+
+    const [fohOff, fohOn, fohRestored, magOff, magOn, revOff, revOn, revHidden] = await Promise.all([
+      fohUrlOff, fohUrlOn, fohUrlOffRestored, magUrlOff, magUrlOn, revUrlOff, revUrlOn, revUrlHidden,
+    ].map(decode));
+    // Lower-middle crowd silhouette band (spectator heads/shoulders in foreground pit, below stage deck)
+    const fohCropOff = cropStats(fohOff, 0.20, 0.54, 0.80, 0.90);
+    const fohCropOn = cropStats(fohOn, 0.20, 0.54, 0.80, 0.90);
+    const magCropOff = cropStats(magOff, 0.20, 0.54, 0.80, 0.90);
+    const magCropOn = cropStats(magOn, 0.20, 0.54, 0.80, 0.90);
+    const restoreMaxLsb = maxAbsLsb(fohOff, fohRestored);
     const reverseCrop = (image) => cropStats(image, 0.22, 0.22, 0.78, 0.68);
     const revCropOff = reverseCrop(revOff);
     const revCropOn = reverseCrop(revOn);
@@ -305,10 +301,10 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
     ]);
   }
 
-  // Default-off & zero resource overhead
-  expect(arenaAnalysis.initialCrowd.requested).toBe(false);
-  expect(arenaAnalysis.initialCrowd.active).toBe(false);
-  expect(arenaAnalysis.initialCrowd.lightSlotCount).toBe(0);
+  // Wave D2: desktop Auto resolves to Balanced (crowdLighting ON); explicit off disables cleanly with 0 slots.
+  expect(arenaAnalysis.initialCrowd.requested).toBe(true);
+  expect(arenaAnalysis.initialCrowd.active).toBe(true);
+  expect(arenaAnalysis.initialCrowd.lightSlotCount).toBe(2);
   expect(arenaAnalysis.initialCrowd.seated).toBe(false);
   // A stage with no crowd of its own shows the character audience. Its figures share one packed batch and
   // hold no phones; raised phones are checked on a designed crowd in sprint22-webxr and in the unit tests.
@@ -579,6 +575,7 @@ test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -731,6 +728,7 @@ test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled
   // and booting with crowdLighting: true -> toggling false -> toggling true without uniform/program errors.
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ crowdLighting: false }));
   await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('display-advanced-summary').click();
   const panelBox = await page.getByTestId('display-settings-panel').boundingBox();
   const rowBox = await page.getByTestId('render-crowd-lighting-checkbox').locator('..').boundingBox();
   expect(panelBox).not.toBeNull();

@@ -1,7 +1,14 @@
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as viteBuild } from 'vite';
+import {
+  SHOW_SCHEMA_VERSIONS,
+  LATEST_SHOW_SCHEMA_VERSION,
+  SHOW_SCHEMA_FILES,
+  SHOW_SCHEMA_BASE_URL,
+} from '../src/schemas/registry.ts';
 
 const ALLOWED_LICENSES = new Set(['MIT', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'Apache-2.0']);
 
@@ -85,6 +92,100 @@ async function resolvePackageDir(name, fromDir, rootDir) {
 
 const asciiCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+const VENDOR_DIR_REL = path.join('src', 'capture', 'vendor');
+
+function sha256NormalizedText(text) {
+  return createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+}
+
+/**
+ * Wave E4b (`EL10` / `EL14`): Verify every file under `src/capture/vendor/` is declared in
+ * `manifest.json`, carries an allowlisted permissive SPDX license, includes its license text,
+ * and matches its pinned SHA-256 digest (line-ending normalized across Win/macOS/Linux).
+ */
+export async function verifyVendoredLicenses(rootDir) {
+  const vendorDir = path.join(path.resolve(rootDir), VENDOR_DIR_REL);
+  let dirEntries;
+  try {
+    dirEntries = await readdir(vendorDir, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+
+  const manifestPath = path.join(vendorDir, 'manifest.json');
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`Missing or invalid vendored license manifest at ${VENDOR_DIR_REL}/manifest.json: ${err?.message ?? err}`);
+  }
+  if (!manifest || manifest.schemaVersion !== 1 || !Array.isArray(manifest.entries) || manifest.entries.length === 0) {
+    throw new Error(`Vendored license manifest ${VENDOR_DIR_REL}/manifest.json must declare schemaVersion 1 and non-empty entries.`);
+  }
+
+  const allowedNames = new Set(['manifest.json']);
+  const verified = [];
+
+  for (const entry of manifest.entries) {
+    const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+    const version = typeof entry?.version === 'string' ? entry.version.trim() : '';
+    const license = typeof entry?.license === 'string' ? entry.license.trim() : '';
+    const licenseFile = typeof entry?.licenseFile === 'string' ? entry.licenseFile.trim() : '';
+    if (!name || !version || !licenseFile || !Array.isArray(entry?.files) || entry.files.length === 0) {
+      throw new Error(`Invalid vendored manifest entry in ${VENDOR_DIR_REL}/manifest.json.`);
+    }
+    if (!isPermissiveSpdx(license)) {
+      throw new Error(`Refusing to vendor ${name}@${version} with non-permissive licence "${license}".`);
+    }
+    if (licenseFile.includes('/') || licenseFile.includes('\\') || licenseFile.includes('..')) {
+      throw new Error(`Invalid vendored licenseFile path "${licenseFile}" for ${name}@${version}.`);
+    }
+    allowedNames.add(licenseFile);
+    const rawLicenseText = await readFile(path.join(vendorDir, licenseFile), 'utf8');
+    const licenseText = rawLicenseText.trim();
+    if (!licenseText) {
+      throw new Error(`Empty vendored license file "${licenseFile}" for ${name}@${version}.`);
+    }
+    const expectedLicenseHash = typeof entry?.licenseSha256 === 'string' ? entry.licenseSha256.trim().toLowerCase() : '';
+    if (!/^[0-9a-f]{64}$/.test(expectedLicenseHash)) {
+      throw new Error(`Missing or invalid licenseSha256 for ${name}@${version} in ${VENDOR_DIR_REL}/manifest.json.`);
+    }
+    const actualLicenseHash = sha256NormalizedText(rawLicenseText);
+    if (actualLicenseHash !== expectedLicenseHash) {
+      throw new Error(
+        `SHA-256 mismatch for vendored license ${VENDOR_DIR_REL}/${licenseFile} (${name}@${version}): expected ${expectedLicenseHash}, got ${actualLicenseHash}.`,
+      );
+    }
+
+    for (const fileSpec of entry.files) {
+      const rel = typeof fileSpec?.path === 'string' ? fileSpec.path.trim() : '';
+      const expectedHash = typeof fileSpec?.sha256 === 'string' ? fileSpec.sha256.trim().toLowerCase() : '';
+      if (!rel || rel.includes('/') || rel.includes('\\') || rel.includes('..') || !/^[0-9a-f]{64}$/.test(expectedHash)) {
+        throw new Error(`Invalid vendored file spec in ${VENDOR_DIR_REL}/manifest.json for ${name}@${version}.`);
+      }
+      allowedNames.add(rel);
+      const text = await readFile(path.join(vendorDir, rel), 'utf8');
+      const actualHash = sha256NormalizedText(text);
+      if (actualHash !== expectedHash) {
+        throw new Error(
+          `SHA-256 mismatch for vendored file ${VENDOR_DIR_REL}/${rel} (${name}@${version}): expected ${expectedHash}, got ${actualHash}.`,
+        );
+      }
+    }
+
+    verified.push({ name, version, license, texts: [licenseText] });
+  }
+
+  for (const dirent of dirEntries) {
+    if (!dirent.isFile() || !allowedNames.has(dirent.name)) {
+      throw new Error(`Unmanifested entry "${dirent.name}" found in ${VENDOR_DIR_REL}/. Add it to manifest.json with a permissive SPDX license or remove it.`);
+    }
+  }
+
+  return verified;
+}
+
 /**
  * Licence texts of every runtime dependency Vite bundles into the renderer (the production
  * dependency tree), so the desktop build carries the notices MIT, ISC, BSD and Apache-2.0 require.
@@ -123,6 +224,11 @@ export async function thirdPartyNotices(rootDir) {
   for (const name of Object.keys(pkg.dependencies ?? {})) {
     await visit(name, resolvedRoot, rootOptional.has(name));
   }
+  const vendored = await verifyVendoredLicenses(resolvedRoot);
+  for (const entry of vendored) {
+    const key = `vendor:${entry.name}@${entry.version}`;
+    if (!seen.has(key)) seen.set(key, entry);
+  }
   const sections = [...seen.values()]
     .sort((a, b) => asciiCompare(a.name, b.name) || asciiCompare(a.version, b.version))
     .map((entry) =>
@@ -135,6 +241,7 @@ const source = path.dirname(fileURLToPath(import.meta.url));
 
 export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
   const root = path.resolve(source, '..');
+  const schemaDir = path.join(root, 'src', 'schemas');
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const { version, license } = pkg;
   const manifest = {
@@ -157,7 +264,14 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
     copyFile(path.join(source, 'osc-packets.cjs'), path.join(app, 'osc-packets.cjs')),
     copyFile(path.join(source, 'artnet-rx.cjs'), path.join(app, 'artnet-rx.cjs')),
     copyFile(path.join(source, 'artnet-input.cjs'), path.join(app, 'artnet-input.cjs')),
+    copyFile(path.join(source, 'sacn-input.cjs'), path.join(app, 'sacn-input.cjs')),
+    copyFile(path.join(source, 'psn-input.cjs'), path.join(app, 'psn-input.cjs')),
+    copyFile(path.join(source, 'mvr-xchange.cjs'), path.join(app, 'mvr-xchange.cjs')),
     copyFile(path.join(source, 'quit-drain.cjs'), path.join(app, 'quit-drain.cjs')),
+    copyFile(path.join(source, 'document-files.cjs'), path.join(app, 'document-files.cjs')),
+    copyFile(path.join(source, 'export-stream.cjs'), path.join(app, 'export-stream.cjs')),
+    copyFile(path.join(source, 'window-state.cjs'), path.join(app, 'window-state.cjs')),
+    copyFile(path.join(source, 'release-check.cjs'), path.join(app, 'release-check.cjs')),
     copyFile(path.join(source, 'show-control-service.cjs'), path.join(app, 'show-control-service.cjs')),
     copyFile(path.join(source, 'show-control-ipc.cjs'), path.join(app, 'show-control-ipc.cjs')),
     copyFile(path.join(source, 'viewer-ipc.cjs'), path.join(app, 'viewer-ipc.cjs')),
@@ -165,14 +279,8 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
     copyFile(path.join(source, 'ai-bridge-tools.cjs'), path.join(app, 'ai-bridge-tools.cjs')),
     copyFile(path.join(source, 'ai-bridge-service.cjs'), path.join(app, 'ai-bridge-service.cjs')),
     copyFile(path.join(source, 'ai-bridge-ipc.cjs'), path.join(app, 'ai-bridge-ipc.cjs')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v8.schema.json'), path.join(app, 'show-v8.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v9.schema.json'), path.join(app, 'show-v9.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v10.schema.json'), path.join(app, 'show-v10.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v11.schema.json'), path.join(app, 'show-v11.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v12.schema.json'), path.join(app, 'show-v12.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v13.schema.json'), path.join(app, 'show-v13.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v14.schema.json'), path.join(app, 'show-v14.schema.json')),
-    copyFile(path.join(root, 'src', 'schemas', 'show-v15.schema.json'), path.join(app, 'show-v15.schema.json')),
+    copyFile(path.join(source, 'schema-registry.cjs'), path.join(app, 'schema-registry.cjs')),
+    ...SHOW_SCHEMA_FILES.map((file) => copyFile(path.join(schemaDir, file), path.join(app, file))),
     copyFile(path.join(source, 'preload.cjs'), path.join(app, 'preload.cjs')),
     copyFile(path.join(source, 'resources', 'icon.png'), path.join(app, 'icon.png')),
     copyFile(path.join(root, 'LICENSE'), path.join(app, 'LICENSE')),
@@ -186,19 +294,31 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
       noExternal: true,
     },
     build: {
-      ssr: path.join(source, 'mcp-sdk-entry.mjs'),
+      ssr: true,
       outDir: app,
       emptyOutDir: false,
       copyPublicDir: false,
       minify: false,
       rolldownOptions: {
+        input: {
+          'mcp-sdk': path.join(source, 'mcp-sdk-entry.mjs'),
+          'psn-protocol': path.join(root, 'src', 'tracking', 'psnProtocol.ts'),
+          'mvr-xchange-protocol': path.join(source, 'mvr-xchange-protocol-entry.mjs'),
+        },
         output: {
           format: 'cjs',
-          entryFileNames: 'mcp-sdk.cjs',
+          entryFileNames: '[name].cjs',
         },
       },
     },
   });
+  const schemaRegistry = {
+    versions: SHOW_SCHEMA_VERSIONS,
+    latestVersion: LATEST_SHOW_SCHEMA_VERSION,
+    baseUrl: SHOW_SCHEMA_BASE_URL,
+    files: SHOW_SCHEMA_FILES,
+  };
+  await writeFile(path.join(app, 'schema-registry.json'), JSON.stringify(schemaRegistry, null, 2) + '\n');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
