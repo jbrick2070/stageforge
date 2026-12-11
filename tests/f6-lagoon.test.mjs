@@ -227,9 +227,11 @@ test('Lagoon Nocturne 1,000-drone formation compiles < 300 ms and passes continu
   planner.compileFormationGroup(group); // JIT warm-up (same methodology as tests/f4-drones.test.mjs)
   const attempts = [];
   const deadline = performance.now() + 10_000;
+  // 1 everywhere except the release workflow, which sets STAGEFORGE_CPU_BUDGET_SCALE for GitHub's slower shared runners.
+  const budgetMs = 300 * Math.max(1, Number(process.env.STAGEFORGE_CPU_BUDGET_SCALE) || 1);
   const quietBest = () => Math.min(Infinity, ...attempts.filter((a) => a.busy < 0.5).map((a) => a.ms));
   let compiled;
-  while (attempts.length < 3 || (quietBest() >= 300 && performance.now() < deadline)) {
+  while (attempts.length < 3 || (quietBest() >= budgetMs && performance.now() < deadline)) {
     if (attempts.length >= 3) await new Promise((r) => setTimeout(r, 350));
     planner.clearFormationTransitionCache();
     const c0 = os.cpus();
@@ -241,9 +243,9 @@ test('Lagoon Nocturne 1,000-drone formation compiles < 300 ms and passes continu
   const quiet = quietBest();
   assert.equal(compiled.trajectory.droneCount, 1000);
   if (Number.isFinite(quiet)) {
-    assert.ok(quiet < 300, `1,000-drone formation compile took ${quiet.toFixed(1)} ms on quiet machine (budget < 300 ms)`);
+    assert.ok(quiet < budgetMs, `1,000-drone formation compile took ${quiet.toFixed(1)} ms on quiet machine (budget < ${budgetMs} ms)`);
   } else {
-    assert.ok(best < 900, `1,000-drone formation compile took ${best.toFixed(1)} ms under full parallel contention`);
+    assert.ok(best < budgetMs * 3, `1,000-drone formation compile took ${best.toFixed(1)} ms under full parallel contention`);
   }
 
   // Verify continuous clearance QA across the entire formation flight (minClearanceM = 1.5 m)

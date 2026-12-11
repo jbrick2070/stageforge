@@ -86,7 +86,12 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - name: npm test
+        env:
+          # GitHub's shared runners are slower than the owner's gate machines. Only this workflow relaxes the strict CPU
+          # budgets (tests/f4-drones.test.mjs and tests/f6-lagoon.test.mjs); every other gate keeps them at 1x.
+          STAGEFORGE_CPU_BUDGET_SCALE: '4'
+        run: npm test
       - run: npm run build:web
       - run: node scripts/check-bundle.mjs
       - run: npm run desktop:prepare:built
@@ -95,7 +100,14 @@ jobs:
           STAGEFORGE_RELEASE_SIGNED: ${{ needs.resolve-lane.outputs.signed }}
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: npm run desktop:win:package
+        shell: pwsh
+        run: |
+          # An empty variable still counts as "set" to electron-builder, so the unsigned preview lane must not set them at all.
+          if ($env:STAGEFORGE_RELEASE_SIGNED -ne '1') {
+            Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+          }
+          npm run desktop:win:package
 
       - uses: actions/upload-artifact@v4
         with:
@@ -136,7 +148,12 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - name: npm test
+        env:
+          # GitHub's shared runners are slower than the owner's gate machines. Only this workflow relaxes the strict CPU
+          # budgets (tests/f4-drones.test.mjs and tests/f6-lagoon.test.mjs); every other gate keeps them at 1x.
+          STAGEFORGE_CPU_BUDGET_SCALE: '4'
+        run: npm test
       - run: npm run desktop:prepare:built
       - name: Package macOS DMG + ZIP (${{ matrix.arch }})
         env:
@@ -147,6 +164,12 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          # An empty variable still counts as "set" to electron-builder ("... not a file"), so the unsigned preview lane
+          # must not set them at all (verified on a Mac: empty fails, unset packages and ad-hoc signs).
+          if [ "$STAGEFORGE_RELEASE_SIGNED" != "1" ]; then
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
           if [ "${{ matrix.arch }}" = "arm64" ]; then
             npm run desktop:mac:package
           else
