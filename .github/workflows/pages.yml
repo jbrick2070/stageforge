@@ -31,7 +31,13 @@ jobs:
       - run: npm ci
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npm test
+      - name: npm test
+        env:
+          # GitHub's shared runners are slower than the owner's gate machines (the 1,000-drone compile took 466-472 ms here
+          # against a 300 ms budget). Only the CI workflows relax the strict CPU budgets in tests/f4-drones.test.mjs and
+          # tests/f6-lagoon.test.mjs; every owner gate keeps them at 1x.
+          STAGEFORGE_CPU_BUDGET_SCALE: '4'
+        run: npm test
       - name: Build for the Pages URL
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
