@@ -16,7 +16,8 @@ describe('Sprint 1b: ShaderHookRegistry, Three r187 output color tails, wetDeck 
 
   before(async () => {
     server = await createServer({
-      server: { middlewareMode: true, hmr: false },
+      configFile: false,
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
       appType: 'custom',
       logLevel: 'error',
     });

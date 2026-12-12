@@ -47,7 +47,7 @@ describe('Sprint 2: fixture optics, HG haze, tungsten thermal lag, glare coronas
 
   before(async () => {
     server = await createServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
       appType: 'custom',
       logLevel: 'error',
     });
