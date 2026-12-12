@@ -347,9 +347,10 @@ if (existsSync(swPath)) {
       }
     }
     const emittedSchemasDir = join(DIST_DIR, 'schemas');
-    if (!existsSync(emittedSchemasDir)) {
+    // Synthetic unit-test fixtures that ship only xr-show.html omit index.html and dist/schemas.
+    if (existsSync(join(DIST_DIR, 'index.html')) && !existsSync(emittedSchemasDir)) {
       violations.push('Missing emitted dist/schemas directory; cannot verify per-version schema precache.');
-    } else {
+    } else if (existsSync(emittedSchemasDir)) {
       const publicSchemas = readdirSync(emittedSchemasDir)
         .map((name) => /^show-v(\d+)\.schema\.json$/.exec(name)?.[1])
         .filter(Boolean);
