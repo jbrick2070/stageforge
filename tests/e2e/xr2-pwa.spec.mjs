@@ -74,7 +74,7 @@ test.afterAll(async () => {
 });
 
 const siteTest = test.extend({
-  site: async ({}, use) => {
+  site: async ({}, use, testInfo) => {
     let release = 'A';
     let killSwitch = false;
     let stallXr = false;
@@ -82,8 +82,10 @@ const siteTest = test.extend({
     let stalledNavigations = 0;
     const workerRequests = [];
     const offlineBlockedRequests = [];
+    const requestLog = []; // printed when a test fails: which download broke, and how
     const server = createServer(async (request, response) => {
       const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
+      response.on('close', () => requestLog.push(`${response.writableFinished ? response.statusCode : 'cut'} ${pathname}`));
       if (serverOffline) {
         offlineBlockedRequests.push(pathname);
         request.socket.destroy();
@@ -116,6 +118,7 @@ const siteTest = test.extend({
           'Cache-Control': file.endsWith('.html') ? 'public, max-age=600' : 'no-cache',
         }).end(body);
       } catch (error) {
+        requestLog.push(`${error.code} ${pathname}`);
         response.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
       }
     });
@@ -133,6 +136,12 @@ const siteTest = test.extend({
         offlineBlockedRequests: () => [...offlineBlockedRequests],
       });
     } finally {
+      if (testInfo.status !== testInfo.expectedStatus) {
+        const worker = requestLog.filter((line) => line.endsWith('/sw.js')).join(' | ') || 'never requested';
+        const odd = requestLog.filter((line) => !line.startsWith('200 ')).slice(0, 12).join(' | ') || 'none';
+        console.log(`[PWA_REQUESTS] ${requestLog.length} requests; sw.js: ${worker}; not 200: ${odd}`);
+        await testInfo.attach('server-requests', { body: requestLog.join('\n'), contentType: 'text/plain' });
+      }
       const closed = once(server, 'close');
       server.close();
       server.closeAllConnections();
@@ -168,9 +177,9 @@ function expectController(page, timeout = pollOptions.timeout) {
 }
 
 async function expectOnlineShowReady(page) {
+  await expectController(page, firstInstallTimeout);
   await expectShow(page, { ready: true, pwaStatus: 'ready', audioSource: 'file', trackBytes });
   await expect(page.getByText('Offline Show Ready', { exact: true })).toBeVisible();
-  await expectController(page, firstInstallTimeout);
 }
 
 function workerPrecacheReady(page) {
@@ -485,6 +494,7 @@ async function reloadWithWorkerUpdate(page) {
 }
 
 siteTest('XR2 PWA runs the shipped track and cinema show offline @safety', async ({ context, page, site }) => {
+  test.setTimeout(120_000);
   await installFakeWebXr(page, { supported: false });
   await page.goto(site.url + xrUrl);
   await expectOnlineShowReady(page);
@@ -640,6 +650,7 @@ siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline sa
 });
 
 siteTest('XR2 PWA recovers from a stalled HTML response in three seconds @safety', async ({ page, site }) => {
+  test.setTimeout(120_000);
   const show = site.url + xrUrl;
   await page.goto(show);
   await expectOnlineShowReady(page);
@@ -698,6 +709,7 @@ siteTest('XR2 PWA serves release B editor and XR HTML on first online navigation
 });
 
 siteTest('XR2 PWA stable worker URL tears down its registration and every project cache @safety', async ({ page, site }) => {
+  test.setTimeout(120_000);
   await page.addInitScript(() => {
     navigator.serviceWorker.addEventListener('message', event => {
       if (event.data?.type === 'stageforge-sw-killswitch') sessionStorage.setItem('stageforge-killswitch-witness', 'received');

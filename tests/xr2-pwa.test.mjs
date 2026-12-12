@@ -239,7 +239,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         },
         {
           fetch: async (req) => {
-            failFetchCalls += 1;
+            const callIndex = ++failFetchCalls;
             failUrl ??= req.url;
             if (req.url === failUrl) {
               return { ok: false, status: 503, type: 'basic' };

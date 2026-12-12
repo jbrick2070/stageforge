@@ -3065,7 +3065,7 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
 - **Gate on `762087e`:** typecheck, unit, build and bundle passed; browser 472 passed, 1 failed (`xr2-pwa.spec.mjs:214`, the service worker did not take control within 20 s under 4-worker load; 4 of 4 alone). Size on the `/stageforge/` base: `index.html` non-schema +341 B, `xr-show.html` +453 B (warn 600, fail 1,536).
 - **`qa-84` (`66cf57e..762087e`): NO BLOCKERS.** R1 Low, added: unit cases for cancelling while another object's load is pending.
 - **Gate on `7350915`:** browser 473 passed, 11 skipped (the service worker test passed); serial perf first failed `sprint23-atmosphere.spec.mjs:292` (phone CPU p50 delta 0.4 ms, limit 0.2, measured in 0.1 ms steps) and passed 14 of 14 on the re-run; desktop 31 passed, 1 skipped. Pushed. One unit failure in between was the lead session's own: a `--base=/stageforge/` build left in `dist` before the gate.
-- **Known flake (Windows):** `npm test` can fail in `tests/stage-organization.test.mjs` with `ENOTEMPTY ... rmdir node_modules\.vite\deps`: parallel test processes that each start Vite share one dependency cache. Seen twice on 2026-12-12; a re-run passes. Not fixed yet.
+- **Known flake (Windows):** `npm test` can fail in `tests/stage-organization.test.mjs` with `ENOTEMPTY ... rmdir node_modules\.vite\deps`: parallel test processes that each start Vite share one dependency cache. Seen five times on 2026-12-12. **Fixed in `26c6999` + `a0f29c2`** (see the lead-session entry below).
 
 ### 2026-12-12 — Wave 2 / Sprint 44 (Plan card V3): Local GLB Scenic or Venue Prop Close-Out (`1f693ba`)
 
@@ -3105,7 +3105,16 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
 ### 2026-12-12, lead session: Sprint 44 QA, two gate flakes fixed
 
 - **`gate:wave` on `83dfb3a`:** first run stopped in unit (the Vite cache crash, two files); second run unit passed, browser 474 passed, 1 failed (`xr2-pwa.spec.mjs:214`, no service worker controller within 20 s).
-- **Unit crash fixed:** `run-gate.mjs` loads `tests/support/vite-unit-defaults.mjs`, which turns Vite's browser dependency prebundling off in unit tests. 10 of 10 runs clean from an empty cache.
+- **Unit crash fixed:** `run-gate.mjs` loads `tests/support/vite-unit-defaults.mjs`, which turns Vite's browser dependency prebundling off in unit tests. 10 of 10 runs clean (only the first from an empty cache). Three test files that load `vite.config.ts` still started the bundler until `a0f29c2`; after that, 3 of 3 runs from an empty cache were clean and no cache folder was created.
 - **Offline install:** one failed download discarded the whole install until the next page load; each precache file is now retried once, and the spec reports the registration state if it fails again. Likely cause of the gate failure, not proven.
 - **agy review of `121e8ff..83dfb3a` (`qa-85`): NO BLOCKERS.** Logged, not fixed: R1 Medium, a cached "healthy" verdict can hide the "(not cached)" notice; R2 Medium, one show's model notice can appear over the next show; R3 Low, `bufferViews` accepted with a missing or short `buffers[0]`; R4 Low, model load status is recomputed on every App render while Stage Designer is open.
 - **Size:** `index.html` non-schema +501 B (+622 B on `/stageforge/`), past the 600 B warning there; fail line 1,536 B.
+
+### 2026-12-12, lead session: gate record for `a0f29c2` and `c8c3fdc`
+
+- **agy `qa-86` (`83dfb3a..a0f29c2`): NO BLOCKERS.** Fixed in `c8c3fdc`: the precache retry now covers `cache.put` (a connection cut partway through a file), no retry after the install has failed, unit tests still run on Node 22.12.
+- **agy `qa-87` (`a0f29c2..c8c3fdc`): BLOCKER, a lead-session mistake.** A test line used an undeclared `callIndex`, so the sibling check passed without testing anything. Fixed with this entry; the unit file now fails when the `if (!failed)` guard is removed. Also fixed: cold-install waits now come before the 20 s state poll.
+- **Gate on `a0f29c2`:** unit and browser (475) passed; perf failed `sprint23-wet-deck.spec.mjs:397` (phone CPU p50 delta 0.6 ms, budget 0.3). Passed 5 of 5 alone. Budget unchanged.
+- **Gate on `c8c3fdc`:** browser 473 passed, 2 failed: `sbs-stereo.spec.mjs:23` (L/R disparity 0.020, needs > 0.05, first time) and `xr2-pwa` first-install, which ended with **no service worker registered**. Alone, the stereo test passed 10 of 10 and the offline specs 24 of 24 four at a time.
+- **Open flake, older than Sprint 44:** the `xr2-pwa` first-install test failed in 3 of 6 gates that reached the browser step tonight, including on `762087e`. The retry is not shown to fix it. The spec now prints every server request (`[PWA_REQUESTS]`) when it fails: read that before changing anything.
+- **Gate hygiene:** tonight's gates overlapped agy or Opus runs. Run the gate alone, then the review.
