@@ -117,14 +117,28 @@ import { createModelGlbBundleAsset } from './data/stageModels';
 import { useShowTimeline, type TakeSnapshot } from './input/useShowTimeline';
 import type { PlaybackTarget } from './input/showTransport';
 import type { TransportFrame } from './data/showClock';
-import { defaultTakeRecoveryStore, type TakeRecoveryEnvelope } from './data/takeRecovery';
+import { defaultTakeRecoveryStore, type TakeAdoptedIdentity, type TakeOwnershipMatch, type TakeRecoveryEnvelope } from './data/takeRecovery';
 import {
+  acquireRecoveryTabLease,
   defaultSessionRecoveryStore,
   loadCrowdCastMode,
   saveCrowdCastMode,
+  type SessionAdoptedIdentity,
+  type SessionOwnershipMatch,
   type SessionRecoveryEnvelope,
   type SessionRecoveryMediaMeta,
 } from './data/sessionRecovery';
+import {
+  beginDocumentReplacement,
+  openWebSavePicker,
+  reconfirmTwoStepReplacement,
+  revalidateDocumentReplacement,
+  stageArchiveExtension,
+  type DocumentReplacementConsent,
+  type DocumentReplacementKind,
+  type DocumentReplacementSnapshot,
+  type WebSavePickerWindow,
+} from './data/documentReplacement';
 import {
   createPhysicalBumpTracker,
   isInteractiveControlTarget,
@@ -537,9 +551,24 @@ type ShowcaseLookDefaults = { tilt: ShowState['laser']['tilt']; tourText: string
 type BundleAssetSelection = Pick<AssetBundleReference, 'entries' | 'availableDigests' | 'corruptDigests'>;
 type PendingMvr = {
   result: Omit<MvrImport, 'resources'>; bundleAssets?: AssetBundleReference; normalized: RigConfig; request: number; fileName: string;
+  consent: DocumentReplacementConsent;
   gdtf?: { reads: ReadonlyMap<string, GdtfProfileRead>; budget: { remaining: number; opsRemaining: number }; parseCount: number };
   desktopOpenToken?: string;
 };
+
+interface ConfirmedSaveOwnership {
+  readonly session: SessionOwnershipMatch;
+  readonly take: TakeOwnershipMatch;
+}
+
+interface PendingDesktopDownloadSave {
+  readonly ext: string;
+  readonly dirtyRev: number;
+  readonly docEpoch: number;
+  readonly sessionEpoch: number;
+  readonly openReq: number;
+  readonly ownership: ConfirmedSaveOwnership;
+}
 
 type AuthoredDocument = {
   rig: RigConfig;
@@ -1569,6 +1598,7 @@ export const App: React.FC = () => {
     show: ReturnType<typeof parseShowFile>;
     entries: readonly BundleAssetManifestEntry[];
     request: number;
+    consent: DocumentReplacementConsent;
     desktopOpenToken?: string;
   } | null>(null);
   const pendingLooseShowRef = useRef(pendingLooseShow);
@@ -1797,8 +1827,13 @@ export const App: React.FC = () => {
   shotDocumentIdRef.current = shotDocumentId;
   const ownedSessionDocIdsRef = useRef<Set<string>>(new Set([sessionDocIdRef.current]));
   const sessionRevisionRef = useRef(0);
+  const takeRevisionRef = useRef(0);
+  const adoptedSessionRef = useRef<SessionAdoptedIdentity | null>(null);
+  const adoptedTakeRef = useRef<TakeAdoptedIdentity | null>(null);
+  const dirtyReportedToMainRef = useRef(false);
   const sessionDirtyMutationRevRef = useRef(0);
-  const pendingDesktopSaveRevRef = useRef<number | null>(null);
+  const pendingDesktopSavesRef = useRef<PendingDesktopDownloadSave[]>([]);
+  useEffect(() => acquireRecoveryTabLease(sessionTabIdRef.current), []);
   const sessionTimerRef = useRef<number | undefined>(undefined);
   const sessionRecoveryEpochRef = useRef(0);
   const physicalBumpTrackerRef = useRef(createPhysicalBumpTracker());
@@ -2405,14 +2440,19 @@ export const App: React.FC = () => {
     setIldaClip(clip);
     engineRef.current?.setIldaClip(clip);
     previewRig();
-    setShowState((s) => ({
-      ...s,
-      laser: {
-        ...s.laser,
-        enabled: true,
-        intensity: s.laser.intensity < 0.2 ? 0.9 : s.laser.intensity,
-      },
-    }));
+    setShowState((s) => {
+      const next = {
+        ...s,
+        laser: {
+          ...s.laser,
+          enabled: true,
+          intensity: s.laser.intensity < 0.2 ? 0.9 : s.laser.intensity,
+        },
+      };
+      showStateRef.current = next;
+      return next;
+    });
+    markSessionDirtyRef.current();
     const warnSuffix = clip.warnings.length ? ` (${clip.warnings[0]})` : '';
     showToast(`Loaded ILDA: ${clip.name} (${clip.frames.length} frames)${warnSuffix}`);
   }, [previewRig, showToast]);
@@ -2537,7 +2577,7 @@ export const App: React.FC = () => {
   const deskShowFileArgs = (
     rig: ShowFileArgs[0], cues: ShowFileArgs[1], look: ShowFileArgs[2], activeCueId: ShowFileArgs[3],
     take: ShowFileArgs[5], media: ShowFileArgs[6] = { music: readMusic(), screen: readScreen() },
-    stage = nativeStage.current, controls: ShowFileArgs[4] = { camera: activeCamera, volume },
+    stage = nativeStage.current, controls: ShowFileArgs[4] = { camera: activeCamera, volume: volumeRef.current },
   ): ShowFileArgs => [
     rig, cues, look, cues.some((c) => c.id === activeCueId) ? activeCueId : null, controls, take, media,
     stageWithExportedIds(stage), interchangeRef.current, crowdRef.current, cameraShotsRef.current, fxRef.current,
@@ -2901,7 +2941,7 @@ export const App: React.FC = () => {
   const followInitiatedByAiRef = useRef(false);
 
   const pendingApcTakeover = useRef<{ current: () => boolean; manual: boolean; release: boolean }[]>([]);
-  const pendingApcBpm = useRef<{ bpm: number; current: () => boolean } | null>(null);
+  const pendingApcBpm = useRef<{ bpm: number; current: () => boolean; authoring: boolean } | null>(null);
   // Trigger a show cue cleanly preserving user's custom media/text/master
   const triggerCue = useCallback((
     cue: ShowCue,
@@ -3021,19 +3061,28 @@ export const App: React.FC = () => {
     pendingApcBpm.current = null;
     if (pending && pending.bpm === showState.bpm && pending.current()) {
       retimeDeskAudio(pending.bpm);
+      if (pending.authoring) {
+        markSessionDirtyRef.current();
+      }
     }
   });
 
-  const applyDeskBpm = useCallback((nextBpm: number, current?: () => boolean) => {
+  const applyDeskBpm = useCallback((nextBpm: number, current?: () => boolean, authoring = true) => {
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) return;
     const clamped = Math.round(Math.max(70, Math.min(180, nextBpm)) * 10) / 10;
+    const changed = Math.abs(showStateRef.current.bpm - clamped) > 1e-6;
     setCueModified(true);
     bpmRef.current = clamped;
     showStateRef.current = { ...showStateRef.current, bpm: clamped };
-    pendingApcBpm.current = current ? { bpm: clamped, current } : null;
+    pendingApcBpm.current = current ? { bpm: clamped, current, authoring: authoring && changed } : null;
     setShowState(s => !current || current() ? { ...s, bpm: clamped } : s);
-    if (!current) retimeDeskAudio(clamped);
+    if (!current) {
+      retimeDeskAudio(clamped);
+      if (authoring && changed) {
+        markSessionDirtyRef.current();
+      }
+    }
   }, [retimeDeskAudio]);
 
   const handleTapTempo = useCallback((current?: () => boolean) => {
@@ -3113,7 +3162,7 @@ export const App: React.FC = () => {
             : { state: 'listening', candidateBpm: medianBpm });
         }
         if (applyBpm !== null) {
-          applyDeskBpm(applyBpm);
+          applyDeskBpm(applyBpm, undefined, false);
         }
       },
       onUnavailable: (reason) => {
@@ -3260,10 +3309,12 @@ export const App: React.FC = () => {
     },
     onSetBlackout: applyOperatorBlackout,
     onSetMaster: (value) => {
+      if (!capabilitiesRef.current.edit) return;
       const clamped = Math.max(0, Math.min(1, value));
+      const changed = Math.abs(showStateRef.current.masterDimmer - clamped) > 1e-6;
       previewRig();
       setCueModified(true);
-      setShowState((s) => ({ ...s, masterDimmer: clamped }));
+      editDeskLook((s) => ({ ...s, masterDimmer: clamped }), changed);
     },
     onSetBump: (key, active, sourceId) => {
       setSourceBump(sourceId ?? 'osc:default', 'remote', key, active);
@@ -3283,7 +3334,7 @@ export const App: React.FC = () => {
       if (showStateRef.current.audioReactive === active) return;
       previewRig();
       setCueModified(true);
-      setShowState((s) => (s.audioReactive === active ? s : { ...s, audioReactive: active }));
+      editDeskLook((s) => (s.audioReactive === active ? s : { ...s, audioReactive: active }));
     },
     onSetAudioMappingAmount: (mappingId, amount) => {
       if (!capabilitiesRef.current.edit) return;
@@ -3319,7 +3370,7 @@ export const App: React.FC = () => {
         if (!changed) return;
         previewRig();
         setCueModified(true);
-        setShowState((s) => (s.audioMap ? { ...s, audioMap: { mappings: nextMappings } } : s));
+        editDeskLook((s) => (s.audioMap ? { ...s, audioMap: { mappings: nextMappings } } : s));
       });
     },
     onChaseSeek: chaseTransportHandlers.onChaseSeek,
@@ -4826,6 +4877,7 @@ export const App: React.FC = () => {
       const name = loaded.trackName;
       registerAsset('file', file);
       expectedMusic.current = { kind: 'file', name: file.name, playing: true };
+      markSessionDirtyRef.current();
       if (timelineRef.current.isRecording()) {
         timelineRef.current.sampleNow();
       } else {
@@ -4851,7 +4903,7 @@ export const App: React.FC = () => {
           // Only update desk BPM if the user hasn't manually tapped/edited BPM during analysis (M11),
           // and skip marking the cue modified if BPM is already identical.
           if (bpmRef.current === uploadBpm && result.grid.bpm !== bpmRef.current) {
-            applyDeskBpm(result.grid.bpm);
+            applyDeskBpm(result.grid.bpm, undefined, false);
           }
           showToast(`Beat grid ready: ${result.grid.bpm} BPM`);
         }
@@ -5222,7 +5274,7 @@ export const App: React.FC = () => {
     lastAutoSwitchRef.current = performance.now();
     const position = live.audio.get().demo;
     if (next && position) setActiveCueId(null);
-    setShowState(s => {
+    editDeskLook(s => {
       if (!next) return manualDirectorLook(s, position);
       const enabled = { ...s, autoDirector: true };
       return position ? applyDemoLighting(enabled, position, isSignalTower(rigRef.current)) : enabled;
@@ -6317,20 +6369,55 @@ export const App: React.FC = () => {
     showToast(`Viewing ${file.rig.name} · ${file.cues.length} cues${warning}${doc.warnings?.length ? ' · ' + doc.warnings.join(' ') : ''}`);
   };
 
-  const openVerifiedViewerPayload = async (source: File | string | Uint8Array, request: number, startEpoch: number) => {
+  const openVerifiedViewerPayload = async (
+    source: File | string | Uint8Array,
+    request: number,
+    startEpoch: number,
+    startedOutsideViewer: boolean,
+    startDirtyRev: number,
+    startDocEpoch: number,
+  ): Promise<boolean> => {
+    const checkViewerEntryStale = (): boolean => {
+      if (
+        request !== openRequestRef.current
+        || startEpoch !== sessionEpochRef.current
+        || (startedOutsideViewer && viewerModeRef.current)
+      ) {
+        return true;
+      }
+      if (!startedOutsideViewer) return false;
+      if (designerOpenRef.current) {
+        showToast('Viewer open cancelled because Stage Designer opened while loading.');
+        return true;
+      }
+      if (captureRecordingActiveRef.current || timelineRef.current.isRecording()) {
+        showToast('Viewer open cancelled because recording started while loading.');
+        return true;
+      }
+      if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
+        showToast('Viewer open cancelled because the current show changed while loading.');
+        return true;
+      }
+      return false;
+    };
     // Parse and verify purely in memory before entering viewer mode or touching the desk.
     const { parseViewerSource } = await import('./viewer/parseViewer');
     const parsed = await parseViewerSource(source, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     // Have the viewer controls ready when the editor unmounts.
     await PitchViewer.preload();
-    if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current) return;
+    if (checkViewerEntryStale()) return false;
     const reference = parsed.kind === 'show' && parsed.bundledAssets?.length ? bundleAssetStore.retain(parsed.bundledAssets) : undefined;
-    try { await enterVerifiedViewer(parsed, request, startEpoch, reference); }
+    try { return await enterVerifiedViewer(parsed, checkViewerEntryStale, reference); }
     finally { reference?.release(); }
   };
 
-  const enterVerifiedViewer = async (parsed: ParsedViewerDocument, request: number, startEpoch: number, reference?: AssetBundleReference) => {
+  const enterVerifiedViewer = async (
+    parsed: ParsedViewerDocument,
+    checkViewerEntryStale: () => boolean,
+    reference?: AssetBundleReference,
+  ): Promise<boolean> => {
     if (!viewerModeRef.current) {
+      if (checkViewerEntryStale()) return false;
       stopArtNetInput();
       invalidatePsnDocument();
       resetMvrDocument();
@@ -6349,11 +6436,11 @@ export const App: React.FC = () => {
       if (!locked) {
         throw new Error('Could not lock desktop menus and outputs for pitch viewer mode.');
       }
-      if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current || viewerModeRef.current) {
+      if (checkViewerEntryStale()) {
         if (!viewerModeRef.current && pendingViewerEntriesRef.current === 0) {
           void syncDesktopViewerMode(false);
         }
-        return;
+        return false;
       }
 
       cancelDemoLoads();
@@ -6362,11 +6449,11 @@ export const App: React.FC = () => {
       // Flush any pending legitimate desk edit before viewer disables autosave.
       if (pendingDesign.current) {
         await ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {});
-        if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current || viewerModeRef.current) {
+        if (checkViewerEntryStale()) {
           if (!viewerModeRef.current && pendingViewerEntriesRef.current === 0) {
             void syncDesktopViewerMode(false);
           }
-          return;
+          return false;
         }
       }
       flushDesign();
@@ -6413,12 +6500,33 @@ export const App: React.FC = () => {
     }
 
     applyViewerDocument(parsed, reference);
+    return true;
   };
-  const openViewerPayload = async (source: File | string | Uint8Array) => {
+  const openViewerPayload = async (source: File | string | Uint8Array): Promise<boolean> => {
+    const startedOutsideViewer = !viewerModeRef.current;
+    if (startedOutsideViewer) {
+      if (designerOpenRef.current) {
+        showToast('Apply or cancel the open stage plan before opening a show in the viewer.');
+        return false;
+      }
+      if (captureRecordingActiveRef.current || timelineRef.current.isRecording()) {
+        showToast('Stop recording before opening a show in the viewer.');
+        return false;
+      }
+    }
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
     const request = ++openRequestRef.current;
     beginApcDocumentRequest(request);
     try {
-      await openVerifiedViewerPayload(source, request, sessionEpochRef.current);
+      return await openVerifiedViewerPayload(
+        source,
+        request,
+        sessionEpochRef.current,
+        startedOutsideViewer,
+        startDirtyRev,
+        startDocEpoch,
+      );
     } finally {
       finishApcDocumentRequest(request);
     }
@@ -6596,19 +6704,53 @@ export const App: React.FC = () => {
       });
       setPlaybackTarget(file.timeline && (file.timeline.events.length > 0 || file.timeline.durationMs > 0) ? 'take' : 'source');
       if (!options?.preserveRecovery) {
+        const outgoingTake: TakeOwnershipMatch = {
+          ownerTabId: sessionTabIdRef.current,
+          documentId: sessionDocIdRef.current,
+          maxRevision: takeRevisionRef.current,
+          adopted: adoptedTakeRef.current,
+        };
+        const presentedTake = recoverableTakeRef.current;
         window.clearTimeout(recoveryTimerRef.current);
         takeSavePendingRef.current = { requested: false, nonDraftRequested: false };
         recoveryEpochRef.current += 1;
+        takeRevisionRef.current = 0;
+        adoptedTakeRef.current = null;
+        recoverableTakeRef.current = null;
         setRecoverableTake(null);
-        void defaultTakeRecoveryStore.clear();
+        void defaultTakeRecoveryStore.clearOwned(outgoingTake);
+        if (presentedTake) {
+          void defaultTakeRecoveryStore.clearPresented({
+            requesterTabId: sessionTabIdRef.current,
+            envelope: {
+              ownerTabId: presentedTake.ownerTabId,
+              documentId: presentedTake.documentId,
+              revision: presentedTake.revision,
+              showSha256: presentedTake.showSha256,
+              savedAt: presentedTake.savedAt,
+            },
+          });
+        }
       }
       if (!options?.preserveSession) {
+        const outgoingSession: SessionOwnershipMatch = {
+          ownerTabId: sessionTabIdRef.current,
+          documentId: sessionDocIdRef.current,
+          maxRevision: sessionRevisionRef.current,
+          adopted: adoptedSessionRef.current,
+        };
+        const presentedSession = recoverableSessionRef.current ?? pendingSessionOfferRef.current;
+        adoptedSessionRef.current = null;
         pendingSessionOfferRef.current = null;
         recoverableSessionRef.current = null;
         setRecoverableSession(null);
-        // Replacing an undecided recovery offer via explicit file open / take restore acts as Dismiss (QA M1)
-        // so the old foreign checkpoint is cleared before any subsequent autosave runs.
-        void defaultSessionRecoveryStore.clear();
+        void defaultSessionRecoveryStore.clearOwned(outgoingSession);
+        if (presentedSession) {
+          void defaultSessionRecoveryStore.clearPresented({
+            requesterTabId: sessionTabIdRef.current,
+            envelope: presentedSession,
+          });
+        }
       }
       installStage(file.stage);
       installCrowd(file.crowd);
@@ -6654,32 +6796,53 @@ export const App: React.FC = () => {
   };
   const installShowDocumentRef = useRef(installShowDocument);
   installShowDocumentRef.current = installShowDocument;
-  const fileOpenCancelled = (epoch: number, request: number | undefined, startDirtyRev: number, startDocEpoch: number): boolean => {
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || viewerModeRef.current || (request !== undefined && request !== openRequestRef.current)) {
-      return true;
+  const readReplacementSnapshot = (): DocumentReplacementSnapshot => ({
+    canEdit: capabilitiesRef.current.edit,
+    viewerMode: viewerModeRef.current,
+    designerOpen: designerOpenRef.current,
+    recordingActive: Boolean(captureRecordingActiveRef.current || timelineRef.current.isRecording()),
+    fileDirty: fileDirtyRef.current,
+    dirtyRevision: sessionDirtyMutationRevRef.current,
+    docEpoch: desktopDocEpochRef.current,
+    sessionEpoch: sessionEpochRef.current,
+  });
+  const startReplacement = (
+    kind: DocumentReplacementKind,
+    options?: { label?: string; preconfirmed?: boolean; customConfirm?: () => boolean },
+  ): DocumentReplacementConsent | null => {
+    const res = beginDocumentReplacement({
+      kind,
+      snapshot: readReplacementSnapshot(),
+      allocateRequest: () => ++openRequestRef.current,
+      confirm: (message) => window.confirm(message),
+      ...options,
+    });
+    if (!res.ok) {
+      if (res.message) showToast(res.message);
+      return null;
     }
-    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-      showToast('File open cancelled because the current show changed while loading.');
+    return res.consent;
+  };
+  const replacementCancelled = (consent: DocumentReplacementConsent): boolean => {
+    const res = revalidateDocumentReplacement(consent, readReplacementSnapshot(), openRequestRef.current);
+    if (!res.ok) {
+      if (res.message) showToast(res.message);
       return true;
     }
     return false;
   };
   const openBundleBytes = async (
     bytes: Uint8Array,
-    request?: number,
+    consent: DocumentReplacementConsent,
     fromDesktopPipeline = false,
-    startDirtyRev = sessionDirtyMutationRevRef.current,
-    startDocEpoch = desktopDocEpochRef.current,
   ): Promise<boolean> => {
     if (!capabilitiesRef.current.edit) return false;
-    const epoch = sessionEpochRef.current;
     const { MAX_BUNDLE_BYTES, openShowBundle } = await loadShowBundle();
     if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
     if (!hasZipContainerMagic(bytes)) throw new Error('This StageForge show file is not a valid ZIP archive.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
     const bundle = await openShowBundle(bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
-    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
+    if (replacementCancelled(consent)) return false;
     const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
     for (const asset of bundle.assets) {
       if (asset.entry.role === 'venue-prop-glb' && asset.data) {
@@ -6692,19 +6855,15 @@ export const App: React.FC = () => {
   };
   const openLooseOrDocument = async (
     text: string,
-    request: number,
-    epoch: number,
+    consent: DocumentReplacementConsent,
     desktopOpenToken?: string,
-    startDirtyRev = sessionDirtyMutationRevRef.current,
-    startDocEpoch = desktopDocEpochRef.current,
   ): Promise<'show' | 'loose' | 'rig' | 'pending-loose' | 'cancelled'> => {
     const [{ parseLooseShow }] = await Promise.all([loadShowBundle(), preloadShowSchemaForDocumentJson(text)]);
-    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return 'cancelled';
-    if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
+    if (replacementCancelled(consent)) return 'cancelled';
     const fromDesktopPipeline = Boolean(desktopOpenToken);
     const loose = parseLooseShow(text);
     if (loose?.entries.length) {
-      setPendingLooseShow({ ...loose, request, desktopOpenToken });
+      setPendingLooseShow({ ...loose, request: consent.request, consent, desktopOpenToken });
       setFilesOpen(false);
       return 'pending-loose';
     } else if (loose) {
@@ -6718,8 +6877,20 @@ export const App: React.FC = () => {
   const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
     const { relinkBundleAssets } = await loadShowBundle();
     const linked = await relinkBundleAssets(pending.entries, files, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
-    if (pending.request !== openRequestRef.current || !capabilitiesRef.current.edit) return;
-    if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
+    const recheck = reconfirmTwoStepReplacement(
+      pending.consent,
+      readReplacementSnapshot(),
+      openRequestRef.current,
+      (message) => window.confirm(message),
+    );
+    if (!recheck.ok) {
+      if (recheck.reason === 'designer-open' || recheck.reason === 'recording-active') {
+        throw new Error(recheck.message ?? 'Close the stage plan before opening a file.');
+      }
+      setPendingLooseShow(null);
+      if (recheck.message) showToast(recheck.message);
+      return;
+    }
     const reference = bundleAssetStore.retain(linked.assets);
     for (const asset of linked.assets) {
       if (asset.entry.role === 'venue-prop-glb' && asset.data) {
@@ -6740,23 +6911,20 @@ export const App: React.FC = () => {
     const content = saved.status === 'ready' ? saved.record[which] : undefined;
     if (!content) return false;
     const pendingWarning = pendingDesign.current ? '\n\nThe unsaved local design waiting to be saved will be discarded.' : '';
-    if (!window.confirm(
-      `Restore "${content.rig.name}"? This replaces the current rig, stage and crowd and clears the current cue list, take and show media assignments. Media used by the restored design may need relinking.${pendingWarning}`,
-    )) return false;
-    const epoch = sessionEpochRef.current;
-    const request = ++openRequestRef.current;
+    const consent = startReplacement('restore-local-design', {
+      label: content.rig.name,
+      customConfirm: () => window.confirm(
+        `Restore "${content.rig.name}"? This replaces the current rig, stage and crowd and clears the current cue list, take and show media assignments. Media used by the restored design may need relinking.${pendingWarning}`,
+      ),
+    });
+    if (!consent) return false;
     const restoreSeq = ++restoreDesignSeqRef.current;
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
     const recoveryShow = await makeDesignRecoveryShowAsync(content);
     await ensureShowSchemas([recoveryShow.version]);
-    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || restoreSeq !== restoreDesignSeqRef.current || !filesOpenRef.current || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current) {
+    if (restoreSeq !== restoreDesignSeqRef.current || !filesOpenRef.current) {
       return false;
     }
-    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-      showToast('Local design restore cancelled because the current show changed while loading.');
-      return false;
-    }
+    if (replacementCancelled(consent)) return false;
     const json = JSON.stringify(recoveryShow);
     pendingDesign.current = null;
     setDesignSaveFailed(false);
@@ -6792,18 +6960,19 @@ export const App: React.FC = () => {
     savedDesignRef.current = next;
     setSavedDesign(next);
     if (next.status !== 'ready') return;
+    const autoConsent: DocumentReplacementConsent = {
+      kind: 'auto-restore-design',
+      request: startReq,
+      approvedDirtyRevision: startDirtyRev,
+      startDocEpoch,
+      startSessionEpoch: startEpoch,
+    };
     const canAutoRestore = () => appMountedRef.current
       && !isCancelled?.()
-      && !viewerModeRef.current
       && localDesignMode.current === 'preset'
       && !fileDirtyRef.current
-      && sessionDirtyMutationRevRef.current === startDirtyRev
-      && startEpoch === sessionEpochRef.current
-      && startReq === openRequestRef.current
-      && startDocEpoch === desktopDocEpochRef.current
-      && !designerOpenRef.current
-      && capabilitiesRef.current.edit
-      && timelineRef.current.mode === 'idle';
+      && timelineRef.current.mode === 'idle'
+      && revalidateDocumentReplacement(autoConsent, readReplacementSnapshot(), openRequestRef.current).ok;
     if (canAutoRestore()) {
       try {
         const recoveryShow = await makeDesignRecoveryShowAsync(next.record.current);
@@ -6999,12 +7168,20 @@ export const App: React.FC = () => {
   // merge/loss findings open the preflight dialog so nothing changes silently.
   const commitMvr = (pending: PendingMvr) => {
     if (!capabilitiesRef.current.edit) return;
-    if (pending.request !== openRequestRef.current) {
-      setPendingMvr(null);
-      showToast('This MVR import was superseded by a newer file open.');
+    const recheck = reconfirmTwoStepReplacement(
+      pending.consent,
+      readReplacementSnapshot(),
+      openRequestRef.current,
+      (message) => window.confirm(message),
+      'This MVR import was superseded by a newer file open.',
+    );
+    if (!recheck.ok) {
+      if (recheck.reason !== 'designer-open' && recheck.reason !== 'recording-active') {
+        setPendingMvr(null);
+      }
+      if (recheck.message) showToast(recheck.message);
       return;
     }
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     const { rig: next, stage, interchange, report } = pending.result;
     const reference = pending.bundleAssets?.retain();
     const openToken = pending.desktopOpenToken;
@@ -7052,14 +7229,11 @@ export const App: React.FC = () => {
   };
   const openMvrBytes = async (
     bytes: Uint8Array,
-    request?: number,
+    consent: DocumentReplacementConsent,
     fileName = 'scene.mvr',
     desktopOpenToken?: string,
-    startDirtyRev = sessionDirtyMutationRevRef.current,
-    startDocEpoch = desktopDocEpochRef.current,
   ): Promise<'committed' | 'pending' | 'cancelled'> => {
     if (!capabilitiesRef.current.edit) return 'cancelled';
-    const epoch = sessionEpochRef.current;
     if (!hasZipContainerMagic(bytes)) throw new Error('This .mvr file is not a valid ZIP archive.');
     const [{ importMvr }] = await Promise.all([
       import('./interchange/mvr/importMvr'),
@@ -7071,11 +7245,18 @@ export const App: React.FC = () => {
     });
     const normalized = normalizeDesign(result.rig);
     const assets = await mvrBundleAssets(resources, fileName, undefined, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
-    const req = request ?? openRequestRef.current;
-    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return 'cancelled';
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return 'cancelled'; }
+    if (replacementCancelled(consent)) return 'cancelled';
     const bundleAssets = assets.length ? bundleAssetStore.retain(assets) : undefined;
-    const pending: PendingMvr = { result, bundleAssets, normalized, request: req, fileName, gdtf, desktopOpenToken };
+    const pending: PendingMvr = {
+      result,
+      bundleAssets,
+      normalized,
+      request: consent.request,
+      consent: { ...consent, label: fileName },
+      fileName,
+      gdtf,
+      desktopOpenToken,
+    };
     if (result.report.source === 'stageforge' && result.report.findings.length === 0) {
       try { commitMvr(pending); }
       finally { bundleAssets?.release(); }
@@ -7085,44 +7266,45 @@ export const App: React.FC = () => {
     setPendingMvr(pending);
     return 'pending';
   };
-  const openFile = async (input: File | (() => Promise<File>)): Promise<boolean> => {
-    if (!capabilitiesRef.current.edit) return false;
-    const epoch = sessionEpochRef.current;
-    const request = ++openRequestRef.current;
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
+  const openFile = async (
+    input: File | (() => Promise<File>),
+    label?: string,
+    existingConsent?: DocumentReplacementConsent,
+  ): Promise<boolean> => {
+    const fileLabel = label ?? (typeof input === 'function' ? undefined : input.name);
+    const consent = existingConsent ?? startReplacement('open-file', { label: fileLabel });
+    if (!consent) return false;
+    const request = consent.request;
     beginApcDocumentRequest(request);
     try {
       setPendingMvr(null);
       setPendingLooseShow(null);
       const file = typeof input === 'function' ? await input() : input;
-      if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
+      if (replacementCancelled(consent)) return false;
+      const effectiveConsent = consent.label ? consent : { ...consent, label: file.name };
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.mvr')) {
         const { MAX_ARCHIVE_BYTES } = await import('./interchange/mvr/archive');
         if (file.size > MAX_ARCHIVE_BYTES) throw new Error('This MVR file exceeds the 512 MiB limit.');
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
-        if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
-        const outcome = await openMvrBytes(bytes, request, file.name, undefined, startDirtyRev, startDocEpoch);
+        if (replacementCancelled(effectiveConsent)) return false;
+        const outcome = await openMvrBytes(bytes, effectiveConsent, file.name);
         return outcome !== 'cancelled';
       }
       if (lower.endsWith('.zip') || lower.endsWith('.sfshow')) {
         const { MAX_BUNDLE_BYTES } = await loadShowBundle();
         if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
-        if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
-        return await openBundleBytes(bytes, request, false, startDirtyRev, startDocEpoch);
+        if (replacementCancelled(effectiveConsent)) return false;
+        return await openBundleBytes(bytes, effectiveConsent, false);
       }
       if (!lower.endsWith('.json')) {
         throw new Error('Choose a StageForge show (.sfshow, .stageforge.zip, .stageforge.show.json), rig (.stageforge.json), or MVR scene (.mvr).');
       }
       if (file.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
       const text = await file.text();
-      if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
-      if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
-      const outcome = await openLooseOrDocument(text, request, epoch, undefined, startDirtyRev, startDocEpoch);
+      if (replacementCancelled(effectiveConsent)) return false;
+      const outcome = await openLooseOrDocument(text, effectiveConsent);
       return outcome !== 'cancelled';
     } finally {
       finishApcDocumentRequest(request);
@@ -7155,10 +7337,16 @@ export const App: React.FC = () => {
           const saveSeq = ++takeSaveSeqRef.current;
           const snapDirtyRev = sessionDirtyMutationRevRef.current;
           const snapHistoryRev = historyEditRevisionRef.current;
+          const snapDocId = sessionDocIdRef.current;
           const take = runIsDraft ? timelineRef.current.snapshot() : timelineRef.current.read();
           if (!take || (take.events.length === 0 && take.durationMs <= 0)) {
             if (!runIsDraft) {
-              await defaultTakeRecoveryStore.clear().catch(() => {});
+              await defaultTakeRecoveryStore.clearOwned({
+                ownerTabId: sessionTabIdRef.current,
+                documentId: snapDocId,
+                maxRevision: takeRevisionRef.current,
+                adopted: adoptedTakeRef.current,
+              }).catch(() => {});
             }
             continue;
           }
@@ -7187,11 +7375,15 @@ export const App: React.FC = () => {
               }
             }
             const showJson = JSON.stringify(showFile);
+            const nextTakeRevision = ++takeRevisionRef.current;
             const res = await defaultTakeRecoveryStore.save({
               showJson,
               base,
               isDraft: runIsDraft,
               mediaFiles,
+              ownerTabId: sessionTabIdRef.current,
+              documentId: snapDocId,
+              revision: nextTakeRevision,
             });
             if (epoch !== recoveryEpochRef.current) continue;
             if (!runIsDraft && (sessionDirtyMutationRevRef.current !== snapDirtyRev || historyEditRevisionRef.current !== snapHistoryRev)) {
@@ -7279,19 +7471,14 @@ export const App: React.FC = () => {
   const handleRestoreRecoveredTake = useCallback(async () => {
     const env = recoverableTakeRef.current;
     if (!env || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
+    const consent = startReplacement('restore-take');
+    if (!consent) return;
     const epoch = recoveryEpochRef.current;
-    const startSessionEpoch = sessionEpochRef.current;
-    const startOpenReq = openRequestRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
     try {
       const parsed = await parseShowFileAsync(env.showJson);
       const hydrated = await defaultTakeRecoveryStore.hydrateMediaFiles(env);
-      if (epoch !== recoveryEpochRef.current || startSessionEpoch !== sessionEpochRef.current || startOpenReq !== openRequestRef.current || desktopDocEpochRef.current !== startDocEpoch || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
-      if (sessionDirtyMutationRevRef.current !== startDirtyRev) {
-        showToast('Take restore cancelled because the current show changed while loading.');
-        return;
-      }
+      if (epoch !== recoveryEpochRef.current || timelineRef.current.mode !== 'idle') return;
+      if (replacementCancelled(consent)) return;
       if (recoverableTakeRef.current !== env) return;
       const bundled: BundleAsset[] = hydrated.files.map(item => ({ kind: item.kind, file: item.file }));
       const warnings = hydrated.missing.length
@@ -7303,6 +7490,13 @@ export const App: React.FC = () => {
         preserveRecovery: true,
         recoveryBase: env.base,
       });
+      adoptedTakeRef.current = {
+        ownerTabId: env.ownerTabId,
+        documentId: env.documentId,
+        revision: env.revision,
+        showSha256: env.showSha256,
+        savedAt: env.savedAt,
+      };
       if (env.isDraft) {
         pendingDraftPromoteEpochRef.current = recoveryEpochRef.current;
         setPendingDraftPromote(n => n + 1);
@@ -7314,18 +7508,41 @@ export const App: React.FC = () => {
         showToast(error.message);
         return;
       }
+      recoverableTakeRef.current = null;
       setRecoverableTake(null);
-      void defaultTakeRecoveryStore.clear();
+      void defaultTakeRecoveryStore.clearPresented({
+        requesterTabId: sessionTabIdRef.current,
+        envelope: {
+          ownerTabId: env.ownerTabId,
+          documentId: env.documentId,
+          revision: env.revision,
+          showSha256: env.showSha256,
+          savedAt: env.savedAt,
+        },
+      });
       showToast('Recovered take data was invalid and could not be restored.');
     }
   }, [recoverableTake, showToast]);
 
   const handleDismissRecoveredTake = useCallback(() => {
+    const dismissed = recoverableTakeRef.current;
     window.clearTimeout(recoveryTimerRef.current);
     takeSavePendingRef.current = { requested: false, nonDraftRequested: false };
     recoveryEpochRef.current += 1;
+    recoverableTakeRef.current = null;
     setRecoverableTake(null);
-    void defaultTakeRecoveryStore.clear();
+    if (dismissed) {
+      void defaultTakeRecoveryStore.clearPresented({
+        requesterTabId: sessionTabIdRef.current,
+        envelope: {
+          ownerTabId: dismissed.ownerTabId,
+          documentId: dismissed.documentId,
+          revision: dismissed.revision,
+          showSha256: dismissed.showSha256,
+          savedAt: dismissed.savedAt,
+        },
+      });
+    }
   }, []);
 
   // --- Wave D DL7-DL9: Transactional IndexedDB session recovery (stageforge.session.v1) ---
@@ -7391,6 +7608,7 @@ export const App: React.FC = () => {
             documentId: snapDocId,
             ownerTabId: sessionTabIdRef.current,
             ownedDocumentIds: ownedSessionDocIdsRef.current,
+            adopted: adoptedSessionRef.current,
             expectedRevision,
             nextRevision,
             rigName: snapRigName,
@@ -7403,6 +7621,8 @@ export const App: React.FC = () => {
           if (result.ok) {
             ownedSessionDocIdsRef.current.add(result.envelope.documentId);
             sessionRevisionRef.current = result.envelope.revision;
+            // Once we have written our own checkpoint for this document, we own the latest envelope directly;
+            // keep any dead-owner lineage captured via `clearOwned` by updating `adoptedSessionRef` only if none.
             if (fileDirtyRef.current && sessionDirtyMutationRevRef.current !== snapDirtyRev) {
               window.clearTimeout(sessionTimerRef.current);
               sessionSavePendingRef.current.requested = true;
@@ -7440,10 +7660,25 @@ export const App: React.FC = () => {
     }, 750);
   }, []);
 
+  const captureCurrentSaveOwnership = useCallback((): ConfirmedSaveOwnership => ({
+    session: {
+      ownerTabId: sessionTabIdRef.current,
+      documentId: sessionDocIdRef.current,
+      maxRevision: sessionRevisionRef.current,
+      adopted: adoptedSessionRef.current,
+    },
+    take: {
+      ownerTabId: sessionTabIdRef.current,
+      documentId: sessionDocIdRef.current,
+      maxRevision: takeRevisionRef.current,
+      adopted: adoptedTakeRef.current,
+    },
+  }), []);
+
   const markSessionDirty = useCallback(() => {
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
     sessionDirtyMutationRevRef.current += 1;
-    pendingDesktopSaveRevRef.current = null;
+    pendingDesktopSavesRef.current = [];
     fileDirtyRef.current = true;
     setFileDirty(true);
     scheduleSessionCheckpoint();
@@ -7451,18 +7686,24 @@ export const App: React.FC = () => {
   const markSessionDirtyRef = useRef(markSessionDirty);
   markSessionDirtyRef.current = markSessionDirty;
 
-  const markConfirmedDiskSave = useCallback(() => {
+  const markConfirmedDiskSave = useCallback((ownership?: ConfirmedSaveOwnership) => {
+    const resolved = ownership ?? captureCurrentSaveOwnership();
     window.clearTimeout(sessionTimerRef.current);
     sessionSavePendingRef.current = { requested: false, forceOverwrite: false };
     sessionBootLoadInFlightRef.current = false;
     sessionRecoveryEpochRef.current += 1;
-    pendingDesktopSaveRevRef.current = null;
+    pendingDesktopSavesRef.current = [];
+    if (resolved.session.documentId === sessionDocIdRef.current) {
+      adoptedSessionRef.current = null;
+      adoptedTakeRef.current = null;
+    }
     fileDirtyRef.current = false;
     setFileDirty(false);
     setSessionStatus('idle');
     setSessionStatusMsg(null);
-    void defaultSessionRecoveryStore.clear();
-  }, []);
+    void defaultSessionRecoveryStore.clearOwned(resolved.session);
+    void defaultTakeRecoveryStore.clearOwned(resolved.take);
+  }, [captureCurrentSaveOwnership]);
 
   const flushSessionCheckpoint = useCallback(async (timeoutMs = 1500) => {
     window.clearTimeout(sessionTimerRef.current);
@@ -7490,7 +7731,8 @@ export const App: React.FC = () => {
     sessionDocIdRef.current = nextDocId;
     ownedSessionDocIdsRef.current.add(nextDocId);
     sessionRevisionRef.current = 0;
-    pendingDesktopSaveRevRef.current = null;
+    adoptedSessionRef.current = null;
+    pendingDesktopSavesRef.current = [];
     fileDirtyRef.current = false;
     setFileDirty(false);
     setSessionStatus('idle');
@@ -7582,42 +7824,48 @@ export const App: React.FC = () => {
     if (!bridge?.setDocumentDirty) return;
     const isDirty = Boolean(fileDirty && !viewerMode && capabilities.edit);
     bridge.setDocumentDirty(isDirty);
+    dirtyReportedToMainRef.current = isDirty;
     return () => {
       bridge.setDocumentDirty(false);
+      dirtyReportedToMainRef.current = false;
     };
   }, [fileDirty, viewerMode, capabilities.edit]);
 
-  // Desktop confirmed-save signal: only clear dirty state & checkpoint when Electron reports `completed`
-  // for a show/bundle file and no newer edits occurred while the Save dialog was open (QA High-1 / DL9).
+  // Desktop confirmed-save signal: only clear dirty state & matching checkpoint when Electron reports `completed`
+  // for a show/bundle file and no newer edits or document switches occurred while the Save dialog was open.
   useEffect(() => {
     const bridge = window.stageforgeDesktop;
     if (!bridge?.onSaveDownloadDone) return;
     return bridge.onSaveDownloadDone(({ filename, state }) => {
-      const isShowArchive = /\.(?:stageforge\.show\.json|stageforge\.loose\.json|stageforge\.zip|sfshow)$/i.test(filename);
-      if (!isShowArchive) return;
-      const pendingRev = pendingDesktopSaveRevRef.current;
-      pendingDesktopSaveRevRef.current = null;
-      if (state === 'completed' && pendingRev !== null && pendingRev === sessionDirtyMutationRevRef.current) {
-        markConfirmedDiskSave();
+      const lower = filename.toLowerCase();
+      const idx = pendingDesktopSavesRef.current.findIndex((item) => lower.endsWith(`.${item.ext}`));
+      if (idx < 0) return;
+      const [pending] = pendingDesktopSavesRef.current.splice(idx, 1);
+      if (state !== 'completed') return;
+      if (
+        pending.dirtyRev === sessionDirtyMutationRevRef.current
+        && pending.docEpoch === desktopDocEpochRef.current
+        && pending.sessionEpoch === sessionEpochRef.current
+        && pending.openReq === openRequestRef.current
+        && pending.ownership.session.documentId === sessionDocIdRef.current
+      ) {
+        markConfirmedDiskSave(pending.ownership);
+      } else {
+        showToast('The active show changed while saving; save again.');
       }
     });
-  }, [markConfirmedDiskSave]);
+  }, [markConfirmedDiskSave, showToast]);
 
   const handleRestoreRecoveredSession = useCallback(async () => {
     const env = recoverableSessionRef.current;
     if (!env || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
+    const consent = startReplacement('restore-session');
+    if (!consent) return;
     const startRecoveryEpoch = sessionRecoveryEpochRef.current;
-    const startSessionEpoch = sessionEpochRef.current;
-    const startOpenReq = openRequestRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
     try {
       const parsed = await parseShowFileAsync(env.showJson);
-      if (startRecoveryEpoch !== sessionRecoveryEpochRef.current || startSessionEpoch !== sessionEpochRef.current || startOpenReq !== openRequestRef.current || desktopDocEpochRef.current !== startDocEpoch || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
-      if (sessionDirtyMutationRevRef.current !== startDirtyRev) {
-        showToast('Session restore cancelled because the current show changed while loading.');
-        return;
-      }
+      if (startRecoveryEpoch !== sessionRecoveryEpochRef.current || timelineRef.current.mode !== 'idle') return;
+      if (replacementCancelled(consent)) return;
       if (recoverableSessionRef.current !== env) return;
       recoverableSessionRef.current = null;
       setRecoverableSession(null);
@@ -7625,9 +7873,17 @@ export const App: React.FC = () => {
         preserveRecovery: true,
         preserveSession: true,
       });
-      // Adopt recovered document identity & revision under this tab's ownership; file remains dirty until saved to disk (DL9).
+      // Adopt recovered document identity & revision; only treat foreign-tab envelopes as adopted via `adoptedSessionRef`.
       sessionDocIdRef.current = env.documentId;
-      ownedSessionDocIdsRef.current.add(env.documentId);
+      if (!env.ownerTabId || env.ownerTabId === sessionTabIdRef.current) {
+        ownedSessionDocIdsRef.current.add(env.documentId);
+      }
+      adoptedSessionRef.current = {
+        ownerTabId: env.ownerTabId,
+        documentId: env.documentId,
+        revision: env.revision,
+        contentHash: env.contentHash,
+      };
       sessionRevisionRef.current = env.revision;
       fileDirtyRef.current = true;
       setFileDirty(true);
@@ -7648,19 +7904,30 @@ export const App: React.FC = () => {
       }
       recoverableSessionRef.current = null;
       setRecoverableSession(null);
-      void defaultSessionRecoveryStore.clear();
+      void defaultSessionRecoveryStore.clearPresented({
+        requesterTabId: sessionTabIdRef.current,
+        envelope: env,
+      });
       showToast('Recovered session data was invalid and could not be restored.');
     }
   }, [showToast]);
 
   const handleDismissRecoveredSession = useCallback(() => {
+    const dismissed = recoverableSessionRef.current ?? pendingSessionOfferRef.current;
     window.clearTimeout(sessionTimerRef.current);
     sessionSavePendingRef.current = { requested: false, forceOverwrite: false };
     sessionBootLoadInFlightRef.current = false;
     sessionRecoveryEpochRef.current += 1;
+    pendingSessionOfferRef.current = null;
     recoverableSessionRef.current = null;
     setRecoverableSession(null);
-    void defaultSessionRecoveryStore.clear().then(() => {
+    const clearWork = dismissed
+      ? defaultSessionRecoveryStore.clearPresented({
+          requesterTabId: sessionTabIdRef.current,
+          envelope: dismissed,
+        })
+      : Promise.resolve({ cleared: false });
+    void clearWork.then(() => {
       if (fileDirtyRef.current && capabilitiesRef.current.edit && !viewerModeRef.current) {
         scheduleSessionCheckpoint();
       }
@@ -7798,8 +8065,17 @@ export const App: React.FC = () => {
     const saveStartRev = sessionDirtyMutationRevRef.current;
     const startDocEpoch = desktopDocEpochRef.current;
     const startSessionEpoch = sessionEpochRef.current;
+    const startOpenReq = openRequestRef.current;
+    const saveStartDocId = sessionDocIdRef.current;
+    const ownership = captureCurrentSaveOwnership();
     const docState = await bridge.documentAction({ type: 'getState' });
-    if (desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch || sessionDirtyMutationRevRef.current !== saveStartRev) {
+    if (
+      desktopDocEpochRef.current !== startDocEpoch
+      || sessionEpochRef.current !== startSessionEpoch
+      || openRequestRef.current !== startOpenReq
+      || sessionDocIdRef.current !== saveStartDocId
+      || sessionDirtyMutationRevRef.current !== saveStartRev
+    ) {
       showToast(STALE_SAVE_MSG);
       return;
     }
@@ -7807,7 +8083,14 @@ export const App: React.FC = () => {
       docState.canDirectSave && docState.saveFormat ? docState.saveFormat : 'sfshow';
     const serialized = await serializeCurrentShow(targetFormat, saveStartRev);
     // M1 & Wave-1 R3: Fail closed if another document opened/detached or an edit raced while serialization was running.
-    if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionDirtyMutationRevRef.current !== saveStartRev) {
+    if (
+      !serialized
+      || desktopDocEpochRef.current !== startDocEpoch
+      || sessionEpochRef.current !== startSessionEpoch
+      || openRequestRef.current !== startOpenReq
+      || sessionDocIdRef.current !== saveStartDocId
+      || sessionDirtyMutationRevRef.current !== saveStartRev
+    ) {
       showToast(STALE_SAVE_MSG);
       return;
     }
@@ -7824,30 +8107,25 @@ export const App: React.FC = () => {
       return;
     }
     if (res.saved) {
-      if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
-        markConfirmedDiskSave();
+      const stillMatches =
+        !res.stale
+        && desktopDocEpochRef.current === startDocEpoch
+        && sessionEpochRef.current === startSessionEpoch
+        && openRequestRef.current === startOpenReq
+        && sessionDocIdRef.current === saveStartDocId
+        && sessionDirtyMutationRevRef.current === saveStartRev;
+      if (stillMatches) {
+        markConfirmedDiskSave(ownership);
+        showToast(`Saved ${res.displayName || serialized.rigName}.`);
+      } else {
+        showToast(STALE_SAVE_MSG);
       }
-      showToast(`Saved ${res.displayName || serialized.rigName}.`);
     }
   };
 
-  const handleNewShow = () => {
-    if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
-    if (designerOpenRef.current) {
-      showToast('Apply or cancel the open stage plan before starting a new show.');
-      return;
-    }
-    if (captureRecordingActiveRef.current) {
-      showToast('Stop recording before starting a new show.');
-      return;
-    }
-    if (fileDirtyRef.current && !window.confirm('Discard unsaved changes and start a new show?')) {
-      return;
-    }
-    const epoch = sessionEpochRef.current;
-    const request = ++openRequestRef.current;
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
+  const handleNewShow = (): boolean => {
+    const consent = startReplacement('new-show');
+    if (!consent) return false;
     void (async () => {
       try {
         const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
@@ -7867,39 +8145,78 @@ export const App: React.FC = () => {
           { music: NO_MUSIC, screen: NO_SCREEN },
           nextStage,
         );
-        if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return;
-        if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-          showToast('New show cancelled because the current show changed while loading.');
-          return;
-        }
-        if (designerOpenRef.current || captureRecordingActiveRef.current) return;
+        if (replacementCancelled(consent)) return;
         stopLiveOutputBeforeStructuralChange('Started a new show');
         clearConcertSession(true);
         installShowDocument(fresh, [], undefined, []);
-        markConfirmedDiskSave();
         void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
         showToast('Started a new show.');
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Could not start a new show.');
       }
     })();
+    return true;
   };
 
   const saveDocument = async (action: FileAction) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
-    if (action === 'sfshow') {
+    if (action === 'sfshow' || action === 'show' || action === 'loose-show' || action === 'bundle') {
       const saveStartRev = sessionDirtyMutationRevRef.current;
       const startDocEpoch = desktopDocEpochRef.current;
       const startSessionEpoch = sessionEpochRef.current;
       const startOpenReq = openRequestRef.current;
-      const serialized = await serializeCurrentShow('sfshow', saveStartRev);
-      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch || openRequestRef.current !== startOpenReq || sessionDirtyMutationRevRef.current !== saveStartRev) {
+      const saveStartDocId = sessionDocIdRef.current;
+      const ownership = captureCurrentSaveOwnership();
+      const isSaveStale = () =>
+        desktopDocEpochRef.current !== startDocEpoch
+        || sessionEpochRef.current !== startSessionEpoch
+        || openRequestRef.current !== startOpenReq
+        || sessionDocIdRef.current !== saveStartDocId
+        || sessionDirtyMutationRevRef.current !== saveStartRev;
+      const bridge = window.stageforgeDesktop;
+
+      // On the web, open the File System Access picker synchronously in the click gesture before any await
+      // so real disk writes can be acknowledged, while unacknowledged `<a download>` retains recovery.
+      const webPicker = bridge
+        ? ({ mode: 'fallback-download' } as const)
+        : await openWebSavePicker(window as unknown as WebSavePickerWindow, rig.name, action);
+      if (webPicker.mode === 'cancelled') return;
+      if (isSaveStale()) {
         showToast(STALE_SAVE_MSG);
         return;
       }
-      const bridge = window.stageforgeDesktop;
-      if (bridge?.documentAction) {
+
+      const serialized = await serializeCurrentShow(action, saveStartRev);
+      if (!serialized || isSaveStale()) {
+        showToast(STALE_SAVE_MSG);
+        return;
+      }
+
+      if (webPicker.mode === 'picked') {
+        try {
+          const writable = await webPicker.handle.createWritable();
+          await writable.write(serialized.bytes ?? serialized.text!);
+          await writable.close();
+        } catch (err) {
+          if ((err as { name?: string } | null)?.name === 'AbortError') return;
+          throw err;
+        }
+        if (isSaveStale()) {
+          showToast(STALE_SAVE_MSG);
+          return;
+        }
+        markConfirmedDiskSave(ownership);
+        const savedLabel = webPicker.handle.name || `${serialized.rigName}.${stageArchiveExtension(action)}`;
+        if (action === 'show' && serialized.file.stage?.layout?.models?.length) {
+          showToast(`Saved ${savedLabel}. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).`);
+        } else {
+          showToast(`Saved ${savedLabel}.`);
+        }
+        return;
+      }
+
+      if (action === 'sfshow' && bridge?.documentAction) {
         const res = await bridge.documentAction({
           type: 'saveAs',
           format: 'sfshow',
@@ -7912,48 +8229,37 @@ export const App: React.FC = () => {
           return;
         }
         if (res.saved) {
-          if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
-            markConfirmedDiskSave();
+          if (!res.stale && !isSaveStale()) {
+            markConfirmedDiskSave(ownership);
+            showToast(`Saved ${res.displayName || `${serialized.rigName}.sfshow`}.`);
+          } else {
+            showToast(STALE_SAVE_MSG);
           }
-          showToast(`Saved ${res.displayName || `${serialized.rigName}.sfshow`}.`);
         }
         return;
       }
-      downloadStageFile(serialized.rigName, 'sfshow', serialized.blob!);
-      if (sessionDirtyMutationRevRef.current === saveStartRev && sessionEpochRef.current === startSessionEpoch) {
-        markConfirmedDiskSave();
-      }
-      return;
-    }
-    if (action === 'show' || action === 'loose-show' || action === 'bundle') {
-      const saveStartRev = sessionDirtyMutationRevRef.current;
-      const startDocEpoch = desktopDocEpochRef.current;
-      const startSessionEpoch = sessionEpochRef.current;
-      const startOpenReq = openRequestRef.current;
-      const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
-      const serialized = await serializeCurrentShow(action, saveStartRev);
-      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch || openRequestRef.current !== startOpenReq || sessionDirtyMutationRevRef.current !== saveStartRev) {
-        showToast(STALE_SAVE_MSG);
-        return;
-      }
+
+      const ext = stageArchiveExtension(action);
+      const hasDesktopConfirm = Boolean(bridge?.onSaveDownloadDone);
       if (hasDesktopConfirm) {
-        pendingDesktopSaveRevRef.current = saveStartRev;
+        if (pendingDesktopSavesRef.current.length >= 8) pendingDesktopSavesRef.current.shift();
+        pendingDesktopSavesRef.current.push({
+          ext,
+          dirtyRev: saveStartRev,
+          docEpoch: startDocEpoch,
+          sessionEpoch: startSessionEpoch,
+          openReq: startOpenReq,
+          ownership,
+        });
       }
-      if (action === 'bundle') {
-        downloadStageFile(serialized.rigName, 'stageforge.zip', serialized.blob!);
-      } else if (action === 'loose-show') {
-        downloadStageFile(serialized.rigName, 'stageforge.loose.json', new Blob([serialized.text!], { type: 'application/json' }));
-      } else {
-        downloadStageFile(serialized.rigName, 'stageforge.show.json', new Blob([serialized.text!], { type: 'application/json' }));
-        if (serialized.file.stage?.layout?.models?.length) {
-          showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).');
-        }
+      const downloadBlob = serialized.blob ?? new Blob([serialized.text!], { type: 'application/json' });
+      downloadStageFile(serialized.rigName, ext, downloadBlob);
+      if (action === 'show' && serialized.file.stage?.layout?.models?.length) {
+        showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).');
       }
-      // On desktop, wait for Electron's `will-download` `done` state === 'completed' so canceling the Save dialog
-      // never wipes dirty state or the local checkpoint (QA High-1 / DL9). On web, clear only if no edits raced.
-      if (!hasDesktopConfirm && sessionDirtyMutationRevRef.current === saveStartRev && sessionEpochRef.current === startSessionEpoch) {
-        markConfirmedDiskSave();
-      }
+      // Browser `<a download>` provides no write completion acknowledgement (Finding 2):
+      // retain `fileDirty`, D2 Undo/Redo history, and recovery checkpoints until an acknowledged save completes.
+      return;
     } else if (action === 'glb') {
       if (!engineRef.current) throw new Error('The 3D stage is still loading.');
       downloadStageFile(rig.name, 'glb', await engineRef.current.exportCurrentStageGlb());
@@ -8002,12 +8308,15 @@ export const App: React.FC = () => {
       downloadStageFile(rig.name, 'patch.csv', new Blob([patchCsv(rig)], { type: 'text/csv;charset=utf-8' }));
     }
   };
-  const openExample = async (name: ShowExample) => {
-    if (!capabilitiesRef.current.edit) return;
-    const epoch = sessionEpochRef.current;
-    const request = ++openRequestRef.current;
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
+  const openExample = async (name: ShowExample): Promise<boolean> => {
+    const exampleLabels: Record<ShowExample, string> = {
+      'amber-walk-on': 'Amber Walk-on',
+      'split-rig': 'Split Rig rehearsal',
+      'steamboat-willie': 'Steamboat Willie',
+      'deep-house': 'Deep House rehearsal',
+    };
+    const consent = startReplacement('open-example', { label: exampleLabels[name] });
+    if (!consent) return false;
     setPendingMvr(null);
     const folder = import.meta.env.BASE_URL + 'examples/';
     const mediaByExample: Partial<Record<ShowExample, string>> = {
@@ -8022,10 +8331,11 @@ export const App: React.FC = () => {
     if (!show.ok || (video && !video.ok)) throw new Error('The example files could not be opened.');
     const [json, videoBlob] = await Promise.all([show.text(), video?.blob()]);
     await preloadShowSchemaForDocumentJson(json);
-    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return;
-    if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
-    openDocument(json, videoBlob && mediaName ? [{ kind: 'video', file: new File([videoBlob], mediaName, { type: 'video/mp4' }) }] : []);
+    if (replacementCancelled(consent)) return false;
+    const opened = openDocument(json, videoBlob && mediaName ? [{ kind: 'video', file: new File([videoBlob], mediaName, { type: 'video/mp4' }) }] : []);
+    if (!opened) return false;
     if (name === 'deep-house') { apcOpenRef.current = true; setApcOpen(true); setApcPanel(true); }
+    return true;
   };
   const media = { music: readMusic(), screen: readScreen() };
   const referencedMedia = useMemo(() => referencedFiles(media, cues, timeline.timeline, studioStage),
@@ -8177,8 +8487,7 @@ export const App: React.FC = () => {
       return;
     }
     if (command === 'newShow') {
-      setStartPanelOpen(false);
-      handleNewShow();
+      if (handleNewShow()) setStartPanelOpen(false);
       return;
     }
     if (command === 'save') {
@@ -8193,23 +8502,37 @@ export const App: React.FC = () => {
       ackDesktopOpen(meta?.openToken, false);
       return;
     }
+    if (captureRecordingActiveRef.current || timelineRef.current.isRecording()) {
+      ackDesktopOpen(meta?.openToken, false);
+      window.alert('Stop recording before opening a file.');
+      return;
+    }
+    // Main prompts when it already knows the document is dirty (`setDocumentDirty`); if an edit occurred
+    // before main heard it, obtain consent in the renderer so unsaved edits are never silently discarded.
+    const preconfirmed = Boolean(meta?.openToken) && dirtyReportedToMainRef.current;
+    const consent = startReplacement('desktop-open', {
+      label: meta?.displayName,
+      preconfirmed,
+    });
+    if (!consent) {
+      ackDesktopOpen(meta?.openToken, false);
+      return;
+    }
     setStartPanelOpen(false);
-    const request = ++openRequestRef.current;
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
+    const request = consent.request;
     beginApcDocumentRequest(request);
     setPendingMvr(null);
     setPendingLooseShow(null);
     try {
       if (command === 'openMvr' && typeof source !== 'string') {
         setFilesOpen(false);
-        const outcome = await openMvrBytes(source, request, meta?.displayName || 'MVR scene', meta?.openToken, startDirtyRev, startDocEpoch);
+        const outcome = await openMvrBytes(source, consent, meta?.displayName || 'MVR scene', meta?.openToken);
         if (outcome === 'cancelled') ackDesktopOpen(meta?.openToken, false);
       } else if (command === 'openBundle' && typeof source !== 'string') {
-        const ok = await openBundleBytes(source, request, Boolean(meta?.openToken), startDirtyRev, startDocEpoch);
+        const ok = await openBundleBytes(source, consent, Boolean(meta?.openToken));
         ackDesktopOpen(meta?.openToken, ok, ok ? rigRef.current.name : undefined);
       } else if (typeof source === 'string') {
-        const outcome = await openLooseOrDocument(source, request, sessionEpochRef.current, meta?.openToken, startDirtyRev, startDocEpoch);
+        const outcome = await openLooseOrDocument(source, consent, meta?.openToken);
         if (outcome === 'show') ackDesktopOpen(meta?.openToken, true, rigRef.current.name);
         else if (outcome === 'loose') ackDesktopOpen(meta?.openToken, true, rigRef.current.name, false, 'loose-show');
         else if (outcome === 'rig') ackDesktopOpen(meta?.openToken, true, rigRef.current.name, true);
@@ -8286,7 +8609,7 @@ export const App: React.FC = () => {
   // DL14: Safe Editor window drag-and-drop for `.sfshow`, `.stageforge.zip`, `.stageforge.*json`, and `.mvr`.
   const openDroppedFile = React.useEffectEvent(async (file: File) => {
     if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
-    if (designerOpenRef.current || captureRecordingActiveRef.current) return;
+    if (designerOpenRef.current || captureRecordingActiveRef.current || timelineRef.current.isRecording()) return;
     if (filesOpen || captureOpen || pendingMvrRef.current || pendingLooseShowRef.current) return;
     const lower = file.name.toLowerCase();
     const isStageForgeDrop =
@@ -8297,13 +8620,11 @@ export const App: React.FC = () => {
       || lower.endsWith('.stageforge.json')
       || lower.endsWith('.mvr');
     if (!isStageForgeDrop) return;
-    // M3: Require explicit confirmation before drag-drop replaces unsaved changes.
-    if (fileDirtyRef.current && !window.confirm(`Open "${file.name}" and discard unsaved changes?`)) {
-      return;
-    }
+    const consent = startReplacement('drop-file', { label: file.name });
+    if (!consent) return;
     setStartPanelOpen(false);
     try {
-      await openFile(file);
+      await openFile(file, file.name, consent);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not open the dropped file.');
     }
@@ -8379,6 +8700,7 @@ export const App: React.FC = () => {
     if (accepted.some(write => write.manual)) cancelDemoTrackLoad();
     previewRig();
     setCueModified(true);
+    markSessionDirtyRef.current();
     if (accepted.some(write => write.release)) {
       engineRef.current?.releaseDirector(true);
       showToast('Desk took over from Auto-LD');
@@ -8694,23 +9016,29 @@ export const App: React.FC = () => {
           break;
         }
         case 'masterUp':
-        case 'masterDown':
+        case 'masterDown': {
+          if (!capabilitiesRef.current.edit) break;
+          const nextMaster = Math.max(
+            0,
+            Math.min(1, showStateRef.current.masterDimmer + (action === 'masterUp' ? 0.05 : -0.05)),
+          );
+          const changed = Math.abs(showStateRef.current.masterDimmer - nextMaster) > 1e-6;
           if (showcaseOpeningBlack()) takeDesk();
           else { previewRig(); setCueModified(true); }
-          setShowState(s => ({ ...s, masterDimmer: Math.max(0, Math.min(1, s.masterDimmer + (action === 'masterUp' ? 0.05 : -0.05))) }));
+          editDeskLook(s => ({ ...s, masterDimmer: nextMaster }), changed);
           break;
+        }
         case 'auto': toggleDirector(); break;
         case 'cinema': setCinemaMode(v => !v); break;
-        case 'audioReactive':
+        case 'audioReactive': {
           if (!capabilitiesRef.current.edit) break;
+          const nextReactive = !showStateRef.current.audioReactive;
           previewRig();
           setCueModified(true);
-          setShowState(s => {
-            const next = !s.audioReactive;
-            showToast(next ? 'Beat sync on' : 'Beat sync off');
-            return { ...s, audioReactive: next };
-          });
+          editDeskLook(s => (s.audioReactive === nextReactive ? s : { ...s, audioReactive: nextReactive }));
+          showToast(nextReactive ? 'Beat sync on' : 'Beat sync off');
           break;
+        }
       }
     },
     hold: (key, active) => {
@@ -8842,8 +9170,11 @@ export const App: React.FC = () => {
     const restored = timelineRef.current.read();
     const endMs = Math.max(restored?.durationMs ?? 0, nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0);
     wallClock.set(timelineRef.current.playhead(), false, endMs || Infinity);
-    // Discard any 1s draft saved during the cancelled recording so reload restores the prior take (or nothing).
-    void defaultTakeRecoveryStore.discardDraft().then(() => {
+    // Discard any 1s draft saved during the cancelled recording (scoped to this tab & document) so reload restores the prior take.
+    void defaultTakeRecoveryStore.discardDraft({
+      ownerTabId: sessionTabIdRef.current,
+      documentId: sessionDocIdRef.current,
+    }).then(() => {
       if (restored && (restored.events.length > 0 || restored.durationMs > 0)) {
         return saveTakeRecoveryNow(false);
       }
@@ -9336,12 +9667,13 @@ export const App: React.FC = () => {
       onSetBlackout: applyOperatorBlackout,
       onSetMaster: (value: number) => {
         const clamped = Math.max(0, Math.min(1, value));
+        const changed = Math.abs(showStateRef.current.masterDimmer - clamped) > 1e-6;
         const next = { ...aiDeskRefs.current.showState, masterDimmer: clamped };
         previewRig();
         setCueModified(true);
         aiDeskRefs.current = { ...aiDeskRefs.current, showState: next };
         engineRef.current?.setShowState(next);
-        setShowState((s) => ({ ...s, masterDimmer: clamped }));
+        editDeskLook((s) => ({ ...s, masterDimmer: clamped }), changed);
         return clamped;
       },
       onSetBpm: (bpm: number) => {
@@ -10150,7 +10482,7 @@ export const App: React.FC = () => {
             showToast(`Cue: ${cue.name}`);
           }}
           onHoldFollow={() => setFollow('held')}
-          onOpenShow={openViewerPayload}
+          onOpenShow={(f) => openViewerPayload(f).then(() => {})}
           onRelinkMedia={onRelink}
           onError={showToast}
           onExitViewer={exitViewer}
@@ -10277,15 +10609,20 @@ export const App: React.FC = () => {
         onToggleMic={handleToggleMic}
         onToggleSystemAudio={() => { void handleToggleSystemAudio(); }}
         onVolumeChange={(v) => {
-          setVolume(v);
-          audioEngineRef.current?.setVolume(v);
+          const clamped = Math.max(0, Math.min(1, v));
+          const changed = Math.abs(volumeRef.current - clamped) > 1e-6;
+          volumeRef.current = clamped;
+          setVolume(clamped);
+          audioEngineRef.current?.setVolume(clamped);
+          if (changed) markSessionDirtyRef.current();
         }}
         onBpmChange={(nextBpm) => applyDeskBpm(nextBpm)}
         onToggleAutoDirector={toggleDirector}
         onToggleAudioReactive={() => {
           if (!capabilitiesRef.current.edit) return;
+          const next = !showStateRef.current.audioReactive;
           setCueModified(true);
-          setShowState((s) => ({ ...s, audioReactive: !s.audioReactive }));
+          editDeskLook((s) => (s.audioReactive === next ? s : { ...s, audioReactive: next }));
         }}
         onSelectCamera={handleCamera}
         onToggleRigDrawer={() => {
@@ -10400,8 +10737,9 @@ export const App: React.FC = () => {
         onOpenRecent={window.stageforgeDesktop?.documentAction ? async (recentId) => {
           const res = await window.stageforgeDesktop?.documentAction?.({ type: 'openRecent', recentId }) as { ok?: boolean; error?: string } | undefined;
           if (res && res.ok === false && res.error) throw new Error(res.error);
+          return Boolean(res?.ok);
         } : undefined}
-        onOpen={(input) => openFile(input).then(() => {})} onOpenInViewer={(source) => openViewerPayload(source)} onWalkInVr={handleWalkInVr} onExample={(name) => openExample(name)} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={closeShowFilesModal}/></ErrorBoundary>}
+        onOpen={(input, label) => openFile(input, label)} onOpenInViewer={(source) => openViewerPayload(source)} onWalkInVr={handleWalkInVr} onExample={(name) => openExample(name)} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={closeShowFilesModal}/></ErrorBoundary>}
       {mvrXchange.available && mvrXchangeOpen && !remoteMvr && <ErrorBoundary label="MVR-xchange" onReset={() => setMvrXchangeOpen(false)} {...recoveryExports}>
         <MvrXchangePanel exchange={mvrXchange} showId={mvrShowId} onOffer={offerRemoteMvr} onClose={() => setMvrXchangeOpen(false)} />
       </ErrorBoundary>}
@@ -10922,8 +11260,7 @@ export const App: React.FC = () => {
               }
             }}
             onNewShow={() => {
-              dismissStartPanel();
-              handleNewShow();
+              if (handleNewShow()) dismissStartPanel();
             }}
             onOpenShow={async (file) => {
               if (file) {
@@ -11108,8 +11445,8 @@ export const App: React.FC = () => {
             stopLiveWallRef.current();
             const asset = registerAsset(kind, file);
             takeDesk(); setCaptureVideoPosition(false); setScreen({ target: 'main-led', kind, name: file.name, playing: kind === 'video', offsetSeconds: 0 });
-            setShowState(s => ({ ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
-              customMediaUrl: asset.url!, customMediaType: kind, visualMode: 'custom', enabled: true } }));
+            editDeskLook(s => ({ ...s, led: { ...s.led, brightness: s.led.brightness <= 0.05 ? 1 : s.led.brightness,
+              customMediaUrl: asset.url!, customMediaType: kind, visualMode: 'custom', enabled: true } }), false);
           }}
           liveVideo={liveWall} liveVideoOpening={liveWallOpening} onLiveVideo={source => { void handleLiveWall(source); }}
           liveCameras={liveCameras} liveCameraId={liveCameraId} onLiveCamera={handleLiveCamera}
@@ -11122,7 +11459,7 @@ export const App: React.FC = () => {
             const current = readScreen();
             const next = { ...current, playing: !current.playing };
             setScreen(next);
-            if (next.playing) setShowState(s => ({ ...s, led: { ...s.led, enabled: true, visualMode: 'custom' } }));
+            if (next.playing) editDeskLook(s => ({ ...s, led: { ...s.led, enabled: true, visualMode: 'custom' } }), false);
           }}
           onEditCues={() => setCueEditor(true)}
           onBack={() => { if (previousCue) triggerCue(previousCue); }}
@@ -11198,14 +11535,15 @@ export const App: React.FC = () => {
           audioModStore={live.audioMod}
           onToggleAudioReactive={() => {
             if (!capabilitiesRef.current.edit) return;
+            const next = !showStateRef.current.audioReactive;
             previewRig();
             setCueModified(true);
-            setShowState((s) => ({ ...s, audioReactive: !s.audioReactive }));
+            editDeskLook((s) => (s.audioReactive === next ? s : { ...s, audioReactive: next }));
           }}
           onChangeAudioMap={(next?: AudioMapConfig) => {
             if (!capabilitiesRef.current.edit) return;
             takeDesk();
-            setShowState((s) => {
+            editDeskLook((s) => {
               const copy = { ...s };
               if (next && next.mappings.length > 0) {
                 copy.audioMap = next;
@@ -11213,7 +11551,7 @@ export const App: React.FC = () => {
                 delete copy.audioMap;
               }
               return copy;
-            });
+            }, false);
           }}
           onUploadAudio={(file) => { void handleUploadAudio(file); }}
           onToggleMic={() => { void handleToggleMic(); }}

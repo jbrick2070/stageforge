@@ -126,13 +126,13 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
   onOpenMvrXchange?: () => void;
-  onOpen: (file: File | (() => Promise<File>)) => Promise<void>; onOpenInViewer?: (file: File) => Promise<void>; onWalkInVr?: () => void | Promise<void>; onSave: (action: FileAction) => Promise<void>;
-  onExample: (name: ShowExample) => Promise<void>;
+  onOpen: (file: File | (() => Promise<File>), label?: string) => Promise<boolean>; onOpenInViewer?: (file: File) => Promise<boolean>; onWalkInVr?: () => void | Promise<void>; onSave: (action: FileAction) => Promise<void>;
+  onExample: (name: ShowExample) => Promise<boolean>;
   onRelink: (files: File[]) => string; onError?: (message: string) => void; onClose: () => void;
   rigExportIssue?: string;
   focusAction?: 'open';
   recentFiles?: ReadonlyArray<{ id: string; displayName: string; title: string }>;
-  onOpenRecent?: (recentId: string) => Promise<void>;
+  onOpenRecent?: (recentId: string) => Promise<boolean>;
   localDesign?: {
     notice?: string; restore?: () => boolean | Promise<boolean>; previous?: () => boolean | Promise<boolean>; adopt?: () => void; retry?: () => void;
     recoveryDownload?: { name: string; download: () => void | Promise<void> };
@@ -206,16 +206,16 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       <button disabled={busy} onClick={() => void job(() => onSave('bundle'))}>Save show bundle</button>
       {onOpenMvrXchange && <button disabled={busy} onClick={onOpenMvrXchange}>MVR-xchange</button>}
       <input type="file" hidden ref={picker} accept=".sfshow,.json,.zip,.mvr,application/json,application/zip" aria-label="Open show file"
-        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpen(f); done(); }); }}/>
+        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { if (await onOpen(f, f.name)) done(); }); }}/>
       {onOpenInViewer && <input type="file" hidden ref={viewerPicker} accept=".sfshow,.json,.zip,application/json,application/zip" aria-label="Open show in viewer"
-        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpenInViewer(f); done(); }); }}/>}
+        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { if (await onOpenInViewer(f)) done(); }); }}/>}
     </div>
     <p>Portable <code>.sfshow</code> files and <code>.stageforge.zip</code> show bundles include the rig, cues, linked media and attached assets for offline use.</p>
     {recentFiles && recentFiles.length > 0 && onOpenRecent && <>
       <h3>Recent shows</h3>
       <div className="file-actions">
         {recentFiles.slice(0, 6).map(item => (
-          <button key={item.id} disabled={busy} onClick={() => void job(async () => { await onOpenRecent(item.id); done(); })}>
+          <button key={item.id} disabled={busy} onClick={() => void job(async () => { if (await onOpenRecent(item.id)) done(); })}>
             {item.title || item.displayName} <small>{item.displayName}</small>
           </button>
         ))}
@@ -235,17 +235,15 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       </div>
     </>}
     <div className="file-actions">
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('amber-walk-on'); done(); })}>Open Amber Walk-on example</button>
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('split-rig'); done(); })}>Open Split Rig rehearsal</button>
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('steamboat-willie'); done(); })}>Open Steamboat Willie example</button>
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('deep-house'); done(); })}>Open Deep House rehearsal</button>
+      <button disabled={busy} onClick={() => void job(async () => { if (await onExample('amber-walk-on')) done(); })}>Open Amber Walk-on example</button>
+      <button disabled={busy} onClick={() => void job(async () => { if (await onExample('split-rig')) done(); })}>Open Split Rig rehearsal</button>
+      <button disabled={busy} onClick={() => void job(async () => { if (await onExample('steamboat-willie')) done(); })}>Open Steamboat Willie example</button>
+      <button disabled={busy} onClick={() => void job(async () => { if (await onExample('deep-house')) done(); })}>Open Deep House rehearsal</button>
       <button disabled={busy} data-testid="show-files-open-lagoon-nocturne" onClick={() => void job(async () => {
-        await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('lagoon-nocturne')));
-        done();
+        if (await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('lagoon-nocturne')), 'Lagoon Nocturne')) done();
       })}>Open Lagoon Nocturne (360 s flagship)</button>
       <button disabled={busy} data-testid="show-files-open-blank-lagoon" onClick={() => void job(async () => {
-        await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('blank-lagoon')));
-        done();
+        if (await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('blank-lagoon')), 'Blank Lagoon Canvas')) done();
       })}>Open Blank Lagoon Canvas</button>
       <a href="https://github.com/jbrick2070/stageforge/blob/main/docs/show-format.md" target="_blank" rel="noreferrer">Format &amp; source</a>
     </div>
