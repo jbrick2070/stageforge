@@ -399,6 +399,8 @@ test('Sprint 23C: wet deck phone CPU p50 budget @serial-perf', async ({ page }) 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await loadMode(page, true, 390, 844);
+  // Pin full rate: 'auto' can drop to 30 fps mid-run, which folds skipped callbacks into the next frame's CPU time.
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
   const phonePairs = await measurePairs(page, 5, 10, 40);
   const phone = summarize(phonePairs);
   phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3));

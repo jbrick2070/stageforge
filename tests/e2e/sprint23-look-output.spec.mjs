@@ -405,6 +405,8 @@ test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf', a
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await openBloomPhone(page);
+  // Pin full rate: 'auto' can drop to 30 fps mid-run, which folds skipped callbacks into the next frame's CPU time.
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
   // Warm both bloom sizes before recording the counterbalanced phone samples.
   await measurePairs(page, 1, 20, 12);
   const phonePairs = await measurePairs(page, 4, 20, 90);
