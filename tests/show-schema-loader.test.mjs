@@ -51,6 +51,7 @@ const {
   ShowSchemaNotReadyError,
   showSchemasReady,
   STAGE_DESIGNER_SCHEMA_VERSIONS,
+  warmShowSchemasInPairs,
   withShowSchemas,
 } = showFileMod;
 const { SHOW_SCHEMA_LOADERS } = loadersMod;
@@ -422,6 +423,22 @@ test('in-flight loads deduplicate, failed chunk loads evict for clean retry, and
   });
   assert.equal(ranInSameTick, true);
   assert.equal(directResult, 'sync-ok');
+
+  // warmShowSchemasInPairs caps concurrent loader invocations at <= 2 and stops early when cancelled.
+  let pairActive = 0;
+  let pairPeak = 0;
+  const pairSeen = [];
+  __resetShowSchemaStoreForTests(async (v) => {
+    pairActive += 1;
+    pairPeak = Math.max(pairPeak, pairActive);
+    pairSeen.push(v);
+    await new Promise((r) => setTimeout(r, 2));
+    pairActive -= 1;
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+  await warmShowSchemasInPairs([1, 2, 3, 4, 5, 6], () => pairSeen.length < 4);
+  assert.ok(pairPeak <= 2, `Expected warmShowSchemasInPairs peak concurrency <= 2, got ${pairPeak}`);
+  assert.deepEqual(pairSeen.sort((a, b) => a - b), [1, 2, 3, 4]);
 
   // Bundle, Pitch Viewer, and XR handoff async entry points also load single versions from a cold store.
   const loadedForConsumers = [];

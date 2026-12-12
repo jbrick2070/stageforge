@@ -30,7 +30,8 @@ worker.addEventListener('install', (event) => {
     try {
       if (typeof cache.put === 'function') {
         let cursor = 0;
-        const concurrency = Math.min(12, requests.length);
+        // Keep background precache <= 3 sockets so half of Chromium's 6-socket HTTP/1.1 pool stays free for foreground chunks/media.
+        const concurrency = Math.min(3, requests.length);
         await Promise.all(Array.from({ length: concurrency }, async () => {
           while (cursor < requests.length) {
             const req = requests[cursor++];

@@ -81,7 +81,7 @@ import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { placeFixtures } from '../data/fixturePlacement';
 import { computeReachMap, computeVenueBounds, evaluateLaserZones } from '../data/measure';
 import { INITIAL_SHOW_STATE } from '../data/showSeed';
-import { SAVED_DESIGN_SCHEMA_VERSIONS, withShowSchemas } from '../data/showFile';
+import { SAVED_DESIGN_SCHEMA_VERSIONS, STAGE_DESIGNER_SCHEMA_VERSIONS, warmShowSchemasInPairs, withShowSchemas } from '../data/showFile';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
 import {
   createSecondaryWall,
@@ -553,6 +553,12 @@ export function StageDesigner({
       onClose();
     }
   };
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    let active = true;
+    void warmShowSchemasInPairs([...STAGE_DESIGNER_SCHEMA_VERSIONS, ...SAVED_DESIGN_SCHEMA_VERSIONS], () => active).catch(() => {});
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     if (confirmDiscardOpen) {
       keepEditingRef.current?.focus();

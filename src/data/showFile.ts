@@ -445,6 +445,16 @@ export function preloadAllShowSchemas(): Promise<void> {
   return ensureShowSchemas(SHOW_SCHEMA_VERSIONS);
 }
 
+export async function warmShowSchemasInPairs(
+  versions: readonly ShowSchemaVersion[] = SHOW_SCHEMA_VERSIONS,
+  shouldContinue?: () => boolean,
+): Promise<void> {
+  for (let i = 0; i < versions.length; i += 2) {
+    if (shouldContinue && !shouldContinue()) return;
+    await ensureShowSchemas(versions.slice(i, i + 2));
+  }
+}
+
 /**
  * Run `fn` synchronously in the current tick when `versions` are already loaded; otherwise
  * load only the missing version chunk(s) first and invoke `fn` once ready.

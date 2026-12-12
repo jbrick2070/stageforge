@@ -87,7 +87,7 @@ import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
   type LayerViewAction,
 } from './data/stageOrganization';
-import { ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, warmShowSchemasInPairs, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -250,7 +250,7 @@ const ShowFiles = deferredComponent(() => Promise.all([
   import('./components/ShowFiles'),
   loadShowBundle(),
   Promise.race([
-    ensureShowSchemas([4, 6, 18, 19, 20, 21]).catch(() => {}),
+    warmShowSchemasInPairs([4, 6, 18, 19, 20, 21]).catch(() => {}),
     new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
   ]),
 ]).then(([m]) => m.ShowFiles));
@@ -1509,6 +1509,12 @@ export const App: React.FC = () => {
   designerOpenRef.current = !!designerRig;
   const openRequestRef = useRef(0);
   const [filesOpen, setFilesOpen] = useState(false);
+  useEffect(() => {
+    if (!filesOpen || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    let active = true;
+    void warmShowSchemasInPairs(undefined, () => active).catch(() => {});
+    return () => { active = false; };
+  }, [filesOpen]);
   const [pendingMvr, setPendingMvrState] = useState<PendingMvr | null>(null);
   const pendingMvrRef = useRef<PendingMvr | null>(null);
   const desktopDocEpochRef = useRef(0);
