@@ -1830,7 +1830,6 @@ export const App: React.FC = () => {
   const takeRevisionRef = useRef(0);
   const adoptedSessionRef = useRef<SessionAdoptedIdentity | null>(null);
   const adoptedTakeRef = useRef<TakeAdoptedIdentity | null>(null);
-  const dirtyReportedToMainRef = useRef(false);
   const sessionDirtyMutationRevRef = useRef(0);
   const pendingDesktopSavesRef = useRef<PendingDesktopDownloadSave[]>([]);
   useEffect(() => acquireRecoveryTabLease(sessionTabIdRef.current), []);
@@ -2940,7 +2939,7 @@ export const App: React.FC = () => {
 
   const followInitiatedByAiRef = useRef(false);
 
-  const pendingApcTakeover = useRef<{ current: () => boolean; manual: boolean; release: boolean }[]>([]);
+  const pendingApcTakeover = useRef<{ current: () => boolean; manual: boolean; release: boolean; persistDirty: boolean }[]>([]);
   const pendingApcBpm = useRef<{ bpm: number; current: () => boolean; authoring: boolean } | null>(null);
   // Trigger a show cue cleanly preserving user's custom media/text/master
   const triggerCue = useCallback((
@@ -3075,7 +3074,8 @@ export const App: React.FC = () => {
     setCueModified(true);
     bpmRef.current = clamped;
     showStateRef.current = { ...showStateRef.current, bpm: clamped };
-    pendingApcBpm.current = current ? { bpm: clamped, current, authoring: authoring && changed } : null;
+    const priorAuthoring = pendingApcBpm.current?.authoring ?? false;
+    pendingApcBpm.current = current ? { bpm: clamped, current, authoring: priorAuthoring || (authoring && changed) } : null;
     setShowState(s => !current || current() ? { ...s, bpm: clamped } : s);
     if (!current) {
       retimeDeskAudio(clamped);
@@ -4820,20 +4820,24 @@ export const App: React.FC = () => {
     setHaze: (level) => {
       const clamped = Math.max(0, Math.min(1, level));
       const current = showStateRef.current;
+      const changed = Math.abs(current.atmo.hazeLevel - clamped) > 1e-6;
       const next = { ...current, atmo: { ...current.atmo, hazeLevel: clamped } };
       showStateRef.current = next;
       engineRef.current?.setShowState(next);
       setShowState(next);
       setCueModified(true);
+      if (changed) markSessionDirtyRef.current();
     },
     toggleDemo: handleTogglePlay,
     toggleMute: () => {
-      const muted = volumeRef.current <= 0.001;
+      const prevVolume = volumeRef.current;
+      const muted = prevVolume <= 0.001;
       const next = muted ? Math.max(0.05, webXrUnmutedVolumeRef.current) : 0;
-      if (!muted) webXrUnmutedVolumeRef.current = volumeRef.current;
+      if (!muted) webXrUnmutedVolumeRef.current = prevVolume;
       volumeRef.current = next;
       setVolume(next);
       audioEngineRef.current?.setVolume(next);
+      if (Math.abs(prevVolume - next) > 1e-6) markSessionDirtyRef.current();
     },
     setQualityProfile: (profile) => {
       webXrQualityProfileRef.current = profile;
@@ -7381,7 +7385,7 @@ export const App: React.FC = () => {
               takeSavePendingRef.current = { requested: true, nonDraftRequested: true };
               continue;
             }
-            if (!res.ok && res.reason === 'too-large' && !runIsDraft) {
+            if (!res.ok && (res.reason === 'too-large' || res.reason === 'conflict') && !runIsDraft) {
               showToast(res.message);
             }
           } catch {
@@ -7487,6 +7491,8 @@ export const App: React.FC = () => {
         showSha256: env.showSha256,
         savedAt: env.savedAt,
       };
+      // A restored take has not been written to a show file yet; protect it against unprompted replacement/close.
+      markSessionDirtyRef.current();
       if (env.isDraft) {
         pendingDraftPromoteEpochRef.current = recoveryEpochRef.current;
         setPendingDraftPromote(n => n + 1);
@@ -7678,21 +7684,36 @@ export const App: React.FC = () => {
 
   const markConfirmedDiskSave = useCallback((ownership?: ConfirmedSaveOwnership) => {
     const resolved = ownership ?? captureCurrentSaveOwnership();
+    const recordingTake = timelineRef.current.isRecording();
     window.clearTimeout(sessionTimerRef.current);
     sessionSavePendingRef.current = { requested: false, forceOverwrite: false };
     sessionBootLoadInFlightRef.current = false;
     sessionRecoveryEpochRef.current += 1;
     pendingDesktopSavesRef.current = [];
+    if (!recordingTake) {
+      window.clearTimeout(recoveryTimerRef.current);
+      takeSavePendingRef.current = { requested: false, nonDraftRequested: false };
+      recoveryEpochRef.current += 1;
+    }
     if (resolved.session.documentId === sessionDocIdRef.current) {
       adoptedSessionRef.current = null;
-      adoptedTakeRef.current = null;
+      if (!recordingTake) adoptedTakeRef.current = null;
     }
     fileDirtyRef.current = false;
     setFileDirty(false);
     setSessionStatus('idle');
     setSessionStatusMsg(null);
-    void defaultSessionRecoveryStore.clearOwned(resolved.session);
-    void defaultTakeRecoveryStore.clearOwned(resolved.take);
+    // Callers only invoke `markConfirmedDiskSave` after verifying `sessionDirtyMutationRevRef` and `sessionDocIdRef`
+    // did not advance during the save, so any autosave checkpoint written while the Save dialog was open represents
+    // the exact saved state and must also be cleared (Sonnet QA H1).
+    void defaultSessionRecoveryStore.clearOwned({
+      ...resolved.session,
+      maxRevision: Number.MAX_SAFE_INTEGER,
+    });
+    void defaultTakeRecoveryStore.clearOwned({
+      ...resolved.take,
+      maxRevision: recordingTake ? resolved.take.maxRevision : Number.MAX_SAFE_INTEGER,
+    });
   }, [captureCurrentSaveOwnership]);
 
   const flushSessionCheckpoint = useCallback(async (timeoutMs = 1500) => {
@@ -7814,10 +7835,8 @@ export const App: React.FC = () => {
     if (!bridge?.setDocumentDirty) return;
     const isDirty = Boolean(fileDirty && !viewerMode && capabilities.edit);
     bridge.setDocumentDirty(isDirty);
-    dirtyReportedToMainRef.current = isDirty;
     return () => {
       bridge.setDocumentDirty(false);
-      dirtyReportedToMainRef.current = false;
     };
   }, [fileDirty, viewerMode, capabilities.edit]);
 
@@ -8497,9 +8516,9 @@ export const App: React.FC = () => {
       window.alert('Stop recording before opening a file.');
       return;
     }
-    // Main prompts when it already knows the document is dirty (`setDocumentDirty`); if an edit occurred
-    // before main heard it, obtain consent in the renderer so unsaved edits are never silently discarded.
-    const preconfirmed = Boolean(meta?.openToken) && dirtyReportedToMainRef.current;
+    // Main sets `meta.discardConfirmed = true` only when it actually prompted (or reused an active batch confirmation)
+    // for a dirty window; if an edit happened during native file read on a previously clean window, prompt here (Sonnet QA M2).
+    const preconfirmed = Boolean(meta?.openToken && meta.discardConfirmed);
     const consent = startReplacement('desktop-open', {
       label: meta?.displayName,
       preconfirmed,
@@ -8689,8 +8708,10 @@ export const App: React.FC = () => {
     if (!accepted.length) return;
     if (accepted.some(write => write.manual)) cancelDemoTrackLoad();
     previewRig();
-    setCueModified(true);
-    markSessionDirtyRef.current();
+    if (accepted.some(write => write.persistDirty)) {
+      setCueModified(true);
+      markSessionDirtyRef.current();
+    }
     if (accepted.some(write => write.release)) {
       engineRef.current?.releaseDirector(true);
       showToast('Desk took over from Auto-LD');
@@ -8699,7 +8720,13 @@ export const App: React.FC = () => {
   }, [apcTakeoverRevision, cancelDemoTrackLoad, previewRig, showToast]);
 
   // MIDI can deliver several messages before React renders the first change.
-  const apcWriteLook = (next: ShowState, update: (state: ShowState) => ShowState, epoch?: number, manual = true) => {
+  const apcWriteLook = (
+    next: ShowState,
+    update: (state: ShowState) => ShowState,
+    epoch?: number,
+    manual = true,
+    persistDirty?: boolean,
+  ) => {
     if (epoch === undefined) {
       if (showStateRef.current === next) return;
       showStateRef.current = next;
@@ -8708,7 +8735,9 @@ export const App: React.FC = () => {
     }
     const current = () => apcScope(epoch);
     const opening = live.audio.get().demo;
-    pendingApcTakeover.current.push({ current, manual, release: manual && showStateRef.current.autoDirector });
+    const release = manual && showStateRef.current.autoDirector;
+    const changed = persistDirty ?? (release || JSON.stringify(showStateRef.current) !== JSON.stringify(next));
+    pendingApcTakeover.current.push({ current, manual, release, persistDirty: changed });
     // Schedule a commit even if the look is unchanged. The scope check runs during rendering.
     setApcTakeoverRevision(revision => revision + 1);
     showStateRef.current = next;
@@ -8740,6 +8769,9 @@ export const App: React.FC = () => {
       apcWriteLook(next, current =>
         apcSessionEpoch === sessionEpochRef.current && apcLookEpoch === apcDocumentEpoch.current
           ? update(current) : current);
+      if (fileDirtyRef.current) {
+        scheduleSessionCheckpoint();
+      }
     }
     apcSyncHeld();
   };
@@ -8750,6 +8782,7 @@ export const App: React.FC = () => {
       apcHoldsRef.current.set(id, { sources: new Set([source]) });
       setSourceBump('apc', 'local', id.slice(5) as keyof BumpState, true);
     } else {
+      const wasAutoDirector = showStateRef.current.autoDirector;
       const state = manualDirectorLook(showStateRef.current, live.audio.get().demo);
       const levels = apcLevelHolds.current.start(id, state, apcRig, fader => apcAvailable({ kind: 'fader', fader, value: 0 }, state));
       const effect = levels ? null : apcHoldEffect(id, state);
@@ -8757,7 +8790,8 @@ export const App: React.FC = () => {
       if (!next) return;
       apcHoldsRef.current.set(id, { sources: new Set([source]), undo: effect?.undo });
       const update = effect?.apply ?? apcLevelUpdate(state, next, false);
-      apcWriteLook(next, update, epoch);
+      // Momentary holds restore their pre-hold levels on release; only mark dirty if releasing Auto-LD (Sonnet QA M1).
+      apcWriteLook(next, update, epoch, true, wasAutoDirector);
     }
     apcSyncHeld();
   };

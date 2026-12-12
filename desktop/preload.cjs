@@ -164,6 +164,7 @@ function sanitizeOpenMeta(meta) {
     kind: meta.kind,
     canDirectSave: meta.canDirectSave,
     saveFormat: typeof meta.saveFormat === 'string' && meta.saveFormat.length <= 32 ? meta.saveFormat : null,
+    ...(meta.discardConfirmed === true ? { discardConfirmed: true } : {}),
   };
 }
 

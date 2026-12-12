@@ -149,7 +149,7 @@ export function stageForgePwa(htmlAssetReferences) {
 
         const xrPrecache = [...xrPaths].sort();
         // The editor's first-visit StartPanel, legacy ?ldi splash, ShowFiles modal, ShortcutOverlay,
-        // LinkedPlanPane, and takeEdit helper are lazy, yet must continue to work offline.
+        // LinkedPlanPane, takeEdit, and patchCsv helpers are lazy, yet must continue to work offline.
         const editorPrecache = [...shellPaths(
           bundle,
           config.base,
@@ -162,6 +162,7 @@ export function stageForgePwa(htmlAssetReferences) {
             '/src/components/ShortcutOverlay.tsx',
             '/src/components/LinkedPlanPane.tsx',
             '/src/data/takeEdit.ts',
+            '/src/data/patchCsv.ts',
           ],
         )]
           .filter((file) => !xrPaths.has(file)).sort();

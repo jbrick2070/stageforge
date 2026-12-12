@@ -178,14 +178,16 @@ test('Finding 2: unacknowledged browser downloads and cancelled/mid-write-edited
   // 2. Mocked `showSaveFilePicker` cancelled (`AbortError`) retains dirty state, Undo, and checkpoint.
   await page.evaluate(() => {
     window.__pickerWrites = [];
+    window.__pickerCancelCalls = 0;
     window.showSaveFilePicker = async () => {
+      window.__pickerCancelCalls += 1;
       const err = new Error('User cancelled');
       err.name = 'AbortError';
       throw err;
     };
   });
   await files.getByRole('button', { name: 'Save show JSON', exact: true }).click();
-  await page.waitForTimeout(150);
+  await expect.poll(() => page.evaluate(() => window.__pickerCancelCalls)).toBe(1);
   await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
   await expect(undoBtn).toBeEnabled();
   expect((await readSessionDb(page)).current).not.toBeNull();
@@ -233,6 +235,29 @@ test('Finding 2: unacknowledged browser downloads and cancelled/mid-write-edited
   const committedJson = await page.evaluate(() => JSON.parse(window.__committedShowText));
   expect(committedJson.format).toBe('stageforge-show');
   await expect.poll(async () => (await readSessionDb(page)).current).toBeNull();
+
+  // 5. Sonnet QA H1 regression: edit cue, then start an acknowledged save BEFORE the 750ms autosave timer fires
+  //    and keep the picker open past 900ms so autosave writes `rev N+1` while the picker is open -> completing
+  //    that save (with zero newer edits) MUST still clear `rev N+1` so reload offers zero phantom recovery banners!
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  await expect(files).toBeHidden();
+  await page.evaluate(() => {
+    window.showSaveFilePicker = async () => {
+      await new Promise((r) => setTimeout(r, 950));
+      return {
+        name: 'autosave-race.stageforge.show.json',
+        createWritable: async () => ({ write: async () => {}, close: async () => {} }),
+      };
+    };
+  });
+  await storeNextCue(page);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  files = await openFiles(page);
+  await files.getByRole('button', { name: 'Save show JSON', exact: true }).click();
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false', { timeout: 10_000 });
+  const postRaceDb = await readSessionDb(page);
+  expect(postRaceDb.current).toBeNull();
+  expect(postRaceDb.previous).toBeNull();
 });
 
 test('Finding 3: two live tabs cannot delete or overwrite each other’s current or previous session and take recovery slots @safety', async ({ browser }) => {
@@ -423,4 +448,59 @@ test('Finding 7 & qa-82 R1: BPM, volume, and Beat sync mark dirty and recover ac
   await expect(designer).toBeVisible();
   await expect(authoredCrowd).toBeChecked();
   expect(await page.evaluate(() => window.stageforgeProbe.viewerMode())).toBe(false);
+});
+
+test('Sonnet QA H2 & M1: restored take is protected against unprompted replacement, and APC40 momentary holds do not falsely mark a clean manual show dirty @safety', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/?probe&no-sw');
+
+  // 1. H2: Record a take, reload, click Restore take -> show is marked dirty so opening an example prompts before discarding!
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  await page.getByRole('button', { name: /^Record (?:new )?take$/ }).click();
+  await page.waitForTimeout(450);
+  await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
+  await expect.poll(async () => (await readTakeDb(page)).current?.isDraft, { timeout: 5000 }).toBe(false);
+
+  await page.reload();
+  const takeBanner = page.getByTestId('take-recovery-banner');
+  await expect(takeBanner).toBeVisible({ timeout: 10_000 });
+  await takeBanner.getByRole('button', { name: 'Restore take', exact: true }).click();
+  await expect(takeBanner).toHaveCount(0);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await expect(page.getByRole('button', { name: 'Replay take', exact: true })).toBeEnabled();
+
+  const files = await openFiles(page);
+  let discardPrompt = '';
+  page.once('dialog', (d) => { discardPrompt = d.message(); void d.dismiss(); });
+  await files.getByRole('button', { name: 'Open Amber Walk-on example', exact: true }).click();
+  expect(discardPrompt).toBe('Open "Amber Walk-on" and discard unsaved changes?');
+  await expect(files).toBeVisible();
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  await expect(page.getByRole('button', { name: 'Replay take', exact: true })).toBeEnabled();
+  expect((await readTakeDb(page)).current).not.toBeNull();
+
+  // 2. M1: Open Deep House rehearsal (clean manual show), press & release an APC40 momentary hold (`Fast movement`)
+  //    -> show stays clean (`data-file-dirty="false"`), whereas moving a persisted APC40 fader marks dirty!
+  const files2 = await openFiles(page);
+  page.once('dialog', (d) => void d.accept());
+  await files2.getByRole('button', { name: 'Open Deep House rehearsal', exact: true }).click();
+  await expect(files2).toBeHidden();
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+
+  const apcDesk = page.getByRole('complementary', { name: /APC40/i });
+  const moreControls = apcDesk.getByText('More controls', { exact: true });
+  if (await moreControls.isVisible()) {
+    await moreControls.click();
+  }
+  const fastMoveHold = apcDesk.getByRole('button', { name: 'Fast movement', exact: true });
+  await fastMoveHold.focus();
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(120);
+  await page.keyboard.up('Space');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+
+  const wallSlider = apcDesk.getByRole('slider', { name: 'LED wall brightness', exact: true });
+  await wallSlider.focus();
+  await wallSlider.press('ArrowDown');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
 });

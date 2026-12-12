@@ -264,6 +264,7 @@ interface DesktopOpenMetaBridge {
   kind: string;
   canDirectSave: boolean;
   saveFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' | null;
+  discardConfirmed?: boolean;
 }
 
 interface DesktopDocumentStateBridge {

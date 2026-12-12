@@ -384,6 +384,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
         hasShortcutOverlayChunk: keys.some((p) => p.includes('ShortcutOverlay')),
         hasLinkedPlanPaneChunk: keys.some((p) => p.includes('LinkedPlanPane')),
         hasTakeEditChunk: keys.some((p) => p.includes('takeEdit')),
+        hasPatchCsvChunk: keys.some((p) => p.includes('patchCsv')),
       };
     });
 
@@ -401,6 +402,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       hasShortcutOverlayChunk: true,
       hasLinkedPlanPaneChunk: true,
       hasTakeEditChunk: true,
+      hasPatchCsvChunk: true,
     });
     for (const icon of offlineManifestAudit.iconStatuses) {
       expect(icon.status, icon.src).toBe(200);

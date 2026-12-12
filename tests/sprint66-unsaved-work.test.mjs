@@ -517,3 +517,65 @@ test('Finding 3: TakeRecoveryStore enforces live-tab ownership, MediaPool stagin
     releaseB();
   }
 });
+
+test('Sonnet QA M2: desktop preload sanitizeOpenMeta forwards discardConfirmed only when strictly true', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const vm = await import('node:vm');
+  const preloadSrc = await readFile(new URL('../desktop/preload.cjs', import.meta.url), 'utf8');
+  const ipcHandlers = new Map();
+  let exposedApi = null;
+  const fakeRequire = (spec) => {
+    if (spec === 'electron') {
+      return {
+        contextBridge: {
+          exposeInMainWorld: (_name, api) => {
+            exposedApi = api;
+          },
+        },
+        ipcRenderer: {
+          on: (channel, handler) => ipcHandlers.set(channel, handler),
+          invoke: async () => ({}),
+          send: () => {},
+        },
+      };
+    }
+    throw new Error(`Unexpected require(${spec})`);
+  };
+  const fn = vm.runInNewContext(`(function (require) {\n${preloadSrc}\n})`, {
+    Buffer,
+    Uint8Array,
+    ArrayBuffer,
+    console,
+    location: { pathname: '/index.html' },
+    process: { platform: 'win32' },
+  });
+  fn(fakeRequire);
+  const fire = ipcHandlers.get('stageforge:rig-command');
+  assert.equal(typeof fire, 'function');
+  const received = [];
+  exposedApi.onRigCommand((...args) => received.push(args));
+
+  // 1. Clean window open (`discardConfirmed` omitted / false / spoofed string): `discardConfirmed` is NOT set on sanitized meta!
+  fire({}, 'open', '{"format":"stageforge-show"}', {
+    openToken: 'tok-clean',
+    displayName: 'clean.stageforge.show.json',
+    kind: 'show',
+    canDirectSave: true,
+    saveFormat: 'show',
+    discardConfirmed: 'spoofed',
+  });
+  assert.equal(received.length, 1);
+  assert.equal(received[0][2].discardConfirmed, undefined);
+
+  // 2. Dirty window open where main actually prompted & confirmed (`discardConfirmed: true`): forwarded strictly as `true`!
+  fire({}, 'open', '{"format":"stageforge-show"}', {
+    openToken: 'tok-dirty',
+    displayName: 'confirmed.stageforge.show.json',
+    kind: 'show',
+    canDirectSave: true,
+    saveFormat: 'show',
+    discardConfirmed: true,
+  });
+  assert.equal(received.length, 2);
+  assert.equal(received[1][2].discardConfirmed, true);
+});

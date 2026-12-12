@@ -179,9 +179,10 @@ function confirmCloseWindowIfDirty(win) {
 }
 
 function confirmDiscardBeforeOpen(win, displayName) {
-  if (!win || win.isDestroyed()) return true;
+  if (!win || win.isDestroyed()) return { allowed: true, prompted: false };
   const id = win.webContents?.id;
-  if (typeof id !== 'number' || !dirtyWindows.has(id) || confirmedOpenDiscardWindows.has(id)) return true;
+  if (typeof id !== 'number' || !dirtyWindows.has(id)) return { allowed: true, prompted: false };
+  if (confirmedOpenDiscardWindows.has(id)) return { allowed: true, prompted: true };
   const choice = dialog.showMessageBoxSync(win, {
     type: 'warning',
     buttons: ['Keep editing', 'Discard & open'],
@@ -193,9 +194,9 @@ function confirmDiscardBeforeOpen(win, displayName) {
   });
   if (choice === 1) {
     confirmedOpenDiscardWindows.add(id);
-    return true;
+    return { allowed: true, prompted: true };
   }
-  return false;
+  return { allowed: false, prompted: true };
 }
 
 const isViewerUrl = (url) => URL.canParse(url) && new URL(url).searchParams.has('view');
@@ -412,8 +413,11 @@ async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog
   }
 
   // Dirty guard for OS/Recent/menu opens so unsaved edits are never silently clobbered (DL9 + DL15).
-  if (!viewerOnly && !confirmDiscardBeforeOpen(win, path.basename(filePath))) {
-    return false;
+  let discardConfirmed = false;
+  if (!viewerOnly) {
+    const decision = confirmDiscardBeforeOpen(win, path.basename(filePath));
+    if (!decision.allowed) return false;
+    discardConfirmed = decision.prompted;
   }
 
   let doc;
@@ -442,6 +446,7 @@ async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog
     kind: doc.kind,
     canDirectSave: doc.canDirectSave,
     saveFormat: doc.saveFormat,
+    ...(discardConfirmed ? { discardConfirmed: true } : {}),
   });
   return true;
 }
