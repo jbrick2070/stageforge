@@ -6640,7 +6640,16 @@ export const App: React.FC = () => {
       flushRetiredMediaUrls();
       const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
       const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
-      showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`);
+      const baseToast = `Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`;
+      showToast(baseToast);
+      const mdls = file.stage?.layout?.models;
+      if (mdls?.length) {
+        const ep = sessionEpochRef.current;
+        void import('./data/userGlbLoader').then(async m => {
+          const n = await m.summarizeStageModelsHealth(mdls, d => activeBundleAssets.current?.read('venue-prop-glb', d));
+          if (n && sessionEpochRef.current === ep) showToast(`${baseToast} ${n}`);
+        });
+      }
     }, { mode: 'switch', preserveSession: options?.preserveSession });
   };
   const installShowDocumentRef = useRef(installShowDocument);
@@ -10757,6 +10766,7 @@ export const App: React.FC = () => {
             availableAssetDigests={activeBundleAssets.current?.availableDigests}
             retainedAssetBytes={bundleAssetStore.diagnostics().retainedBytes}
             resolveAssetBytes={digest => activeBundleAssets.current?.read('venue-prop-glb', digest)}
+            modelLoadErrors={engineRef.current?.userModelLoadStatus().loadErrors}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;

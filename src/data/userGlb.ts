@@ -279,25 +279,32 @@ function inspectImageHeader(slice: Uint8Array): { mime: 'image/png' | 'image/jpe
     const view = new DataView(slice.buffer, slice.byteOffset, slice.byteLength);
     return { mime: 'image/png', width: view.getUint32(16, false), height: view.getUint32(20, false) };
   }
-  // JPEG: FF D8 ... SOF0..SOF3 / SOF5..SOF7 / SOF9..SOF11 / SOF13..SOF15
+  // JPEG (ITU T.81 §B.1.1.2): FF D8 ... segments preceded by one or more 0xFF fill bytes.
   if (slice.byteLength >= 4 && slice[0] === 0xff && slice[1] === 0xd8) {
     let offset = 2;
-    while (offset + 4 < slice.byteLength) {
-      if (slice[offset] !== 0xff) break;
-      const marker = slice[offset + 1];
-      offset += 2;
-      if (marker === 0xd9 || marker === 0xda) break;
+    while (offset < slice.byteLength) {
+      if (slice[offset] !== 0xff) return null;
+      while (offset < slice.byteLength && slice[offset] === 0xff) offset++;
+      if (offset >= slice.byteLength) return null;
+      const marker = slice[offset++];
+      // 0x00 byte-stuffing outside entropy data, EOI (0xD9), or SOS (0xDA) before SOF means unreadable header.
+      if (marker === 0x00 || marker === 0xd9 || marker === 0xda) return null;
+      // Standalone markers without length payloads (TEM 0x01, RST0..RST7 0xD0..0xD7, SOI 0xD8).
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+      if (offset + 2 > slice.byteLength) return null;
       const len = (slice[offset] << 8) | slice[offset + 1];
-      if (len < 2 || offset + len > slice.byteLength) break;
+      if (len < 2 || offset + len > slice.byteLength) return null;
       const isSof = (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7)
         || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf);
-      if (isSof && len >= 7) {
+      if (isSof) {
+        if (len < 7) return null;
         const height = (slice[offset + 3] << 8) | slice[offset + 4];
         const width = (slice[offset + 5] << 8) | slice[offset + 6];
         return { mime: 'image/jpeg', width, height };
       }
       offset += len;
     }
+    return null;
   }
   // WebP: RIFF....WEBP
   if (slice.byteLength >= 30 && slice[0] === 0x52 && slice[1] === 0x49 && slice[2] === 0x46 && slice[3] === 0x46
@@ -437,7 +444,8 @@ export function validateUserGlb(
     throw new Error('Only glTF 2.0 (.glb) models are supported.');
   }
 
-  // Walk remaining chunks cleanly to locate the optional BIN chunk and verify chunk framing.
+  // Walk remaining chunks strictly (glTF 2.0 §4.4): Chunk 0 is JSON; at most one optional BIN chunk may follow.
+  // Reject any second JSON chunk or unknown chunk type so GLTFLoader can never overwrite Chunk 0's validated JSON.
   let offset = 20 + jsonLen;
   let binBytes: Uint8Array | null = null;
   while (offset < bytes.byteLength) {
@@ -451,10 +459,16 @@ export function validateUserGlb(
     if (dataEnd > bytes.byteLength) {
       throw new Error('This GLB contains a truncated binary chunk.');
     }
-    if (chunkType === CHUNK_BIN) {
-      if (binBytes) throw new Error('This GLB contains multiple BIN chunks.');
-      binBytes = bytes.subarray(dataStart, dataEnd);
+    if (chunkType === CHUNK_JSON) {
+      throw new Error('This GLB contains multiple JSON chunks.');
     }
+    if (chunkType !== CHUNK_BIN) {
+      throw new Error('This GLB contains an unsupported binary chunk type.');
+    }
+    if (binBytes) {
+      throw new Error('This GLB contains multiple BIN chunks.');
+    }
+    binBytes = bytes.subarray(dataStart, dataEnd);
     offset = dataEnd;
   }
 
@@ -591,17 +605,14 @@ export function validateUserGlb(
   if (Array.isArray(doc.animations) && doc.animations.length > 0) {
     throw new Error('Animated glTF models are not supported. Export a static mesh GLB.');
   }
-  if (doc.scenes !== undefined && !Array.isArray(doc.scenes)) {
-    throw new Error('This GLB has an invalid scenes array.');
+  if (!Array.isArray(doc.scenes) || doc.scenes.length === 0) {
+    throw new Error('This GLB contains no active scene.');
   }
-  if (Array.isArray(doc.scenes) && doc.scenes.length > 1) {
+  if (doc.scenes.length > 1) {
     throw new Error('Multi-scene glTF models are not supported. Export a single-scene GLB.');
   }
-  if (doc.scene !== undefined) {
-    const sceneCount = Array.isArray(doc.scenes) ? doc.scenes.length : 0;
-    if (!Number.isSafeInteger(doc.scene) || doc.scene < 0 || (sceneCount > 0 ? doc.scene >= sceneCount : doc.scene !== 0)) {
-      throw new Error('This GLB references an out-of-range active scene index.');
-    }
+  if (doc.scene !== undefined && (!Number.isSafeInteger(doc.scene) || doc.scene < 0 || doc.scene >= doc.scenes.length)) {
+    throw new Error('This GLB references an out-of-range active scene index.');
   }
 
   // Reject external AND data: URIs (Electron CSP blocks external & data: fetches).
@@ -665,8 +676,12 @@ export function validateUserGlb(
     if (acc.sparse !== undefined) {
       throw new Error('Sparse glTF accessors are not supported.');
     }
-    const compSize = acc.componentType !== undefined ? COMPONENT_BYTES[acc.componentType] : undefined;
-    const elemCount = acc.type !== undefined ? TYPE_COMPONENTS[acc.type] : undefined;
+    const compSize = typeof acc.componentType === 'number' && Object.hasOwn(COMPONENT_BYTES, acc.componentType)
+      ? COMPONENT_BYTES[acc.componentType]
+      : undefined;
+    const elemCount = typeof acc.type === 'string' && Object.hasOwn(TYPE_COMPONENTS, acc.type)
+      ? TYPE_COMPONENTS[acc.type]
+      : undefined;
     const count = acc.count;
     if (!compSize || !elemCount || !Number.isSafeInteger(count) || count! <= 0) {
       throw new Error(`This GLB has an invalid accessor (${i}).`);
@@ -677,11 +692,15 @@ export function validateUserGlb(
     }
     const bv = bufferViews[acc.bufferView];
     const accOff = acc.byteOffset ?? 0;
+    const bvOff = bv.byteOffset ?? 0;
     const elemBytes = compSize * elemCount;
     const stride = bv.byteStride ?? elemBytes;
     if (!Number.isSafeInteger(accOff) || accOff < 0 || stride < elemBytes
       || accOff + (count! - 1) * stride + elemBytes > (bv.byteLength ?? 0)) {
       throw new Error(`This GLB accessor (${i}) exceeds its bufferView.`);
+    }
+    if (accOff % compSize !== 0 || (bvOff + accOff) % compSize !== 0 || stride % compSize !== 0) {
+      throw new Error(`This GLB accessor (${i}) byteOffset is not aligned to its ${compSize}-byte component type.`);
     }
     totalAccessorBytes += count! * elemBytes;
     if (totalAccessorBytes > MAX_USER_GLB_ACCESSOR_BYTES) {
@@ -817,8 +836,11 @@ export function validateUserGlb(
     if (chargeGpu) {
       const texIdx = slotRec.index;
       const imgIdx = resolvedTextureImage[texIdx];
-      const colorRole = SRGB_TEXTURE_SLOTS.has(slotName) ? 'srgb' : 'linear';
-      gpuVariantsByImage[imgIdx].add(`${resolvedTextureSamplerKey[texIdx]}:${colorRole}`);
+      // GLTFLoader shares a single THREE.Texture object per (bufferView, sampler) unless KHR_texture_transform
+      // clones the texture wrapper, in which case sRGB vs linear clones carry distinct colorSpace keys on the GPU.
+      const hasTransform = isPlainObject(slotRec.extensions) && asRecord(slotRec.extensions).KHR_texture_transform !== undefined;
+      const roleKey = hasTransform ? (SRGB_TEXTURE_SLOTS.has(slotName) ? 'xform-srgb' : 'xform-linear') : 'shared';
+      gpuVariantsByImage[imgIdx].add(`${resolvedTextureSamplerKey[texIdx]}:${roleKey}`);
     }
   };
 
@@ -907,10 +929,10 @@ export function validateUserGlb(
     if (mesh.weights !== undefined) {
       throw new Error('Morph target weights are not supported. Export a static mesh GLB.');
     }
-    if (mesh.primitives !== undefined && !Array.isArray(mesh.primitives)) {
-      throw new Error(`This GLB mesh (${mi}) has an invalid primitives array.`);
+    if (!Array.isArray(mesh.primitives) || mesh.primitives.length === 0) {
+      throw new Error(`This GLB mesh (${mi}) contains no primitives.`);
     }
-    const prims = Array.isArray(mesh.primitives) ? (mesh.primitives as GltfPrimitive[]) : [];
+    const prims = mesh.primitives as GltfPrimitive[];
     totalPrimitives += prims.length;
     if (totalPrimitives > MAX_USER_GLB_PRIMITIVES) {
       throw new Error(`This GLB exceeds the ${MAX_USER_GLB_PRIMITIVES} mesh-primitive cap.`);
@@ -939,8 +961,14 @@ export function validateUserGlb(
           `This GLB primitive has ${attrEntries.length} vertex attributes (maximum is ${MAX_USER_GLB_PRIMITIVE_ATTRIBUTES}).`,
         );
       }
-      if (prim.indices !== undefined && (!Number.isSafeInteger(prim.indices) || prim.indices < 0 || prim.indices >= accessors.length)) {
-        throw new Error('This GLB primitive references an invalid index accessor.');
+      if (prim.indices !== undefined) {
+        if (!Number.isSafeInteger(prim.indices) || prim.indices < 0 || prim.indices >= accessors.length) {
+          throw new Error('This GLB primitive references an invalid index accessor.');
+        }
+        const idxAcc = accessors[prim.indices];
+        if (idxAcc.type !== 'SCALAR' || (idxAcc.componentType !== 5121 && idxAcc.componentType !== 5123 && idxAcc.componentType !== 5125)) {
+          throw new Error('This GLB primitive index accessor must be an unsigned integer SCALAR.');
+        }
       }
       const posIdx = attrs.POSITION;
       if (!Number.isSafeInteger(posIdx) || (posIdx as number) < 0 || (posIdx as number) >= accessors.length) {
@@ -950,7 +978,28 @@ export function validateUserGlb(
       if (posAccessor.componentType !== 5126 || posAccessor.type !== 'VEC3') {
         throw new Error('This GLB primitive POSITION attribute must be 32-bit float VEC3.');
       }
-      const posCount = posAccessor.count;
+      const posCount = posAccessor.count!;
+      if (prim.indices !== undefined && binBytes) {
+        const idxAcc = accessors[prim.indices];
+        const idxBv = bufferViews[idxAcc.bufferView!];
+        const idxElemBytes = COMPONENT_BYTES[idxAcc.componentType!];
+        const idxStride = idxBv.byteStride ?? idxElemBytes;
+        const idxBase = (idxBv.byteOffset ?? 0) + (idxAcc.byteOffset ?? 0);
+        const idxView = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength);
+        const idxCount = idxAcc.count!;
+        const restartSentinel = idxAcc.componentType === 5121 ? 0xff : idxAcc.componentType === 5123 ? 0xffff : 0xffffffff;
+        for (let ii = 0; ii < idxCount; ii++) {
+          const off = idxBase + ii * idxStride;
+          const v = idxAcc.componentType === 5121
+            ? idxView.getUint8(off)
+            : idxAcc.componentType === 5123
+              ? idxView.getUint16(off, true)
+              : idxView.getUint32(off, true);
+          if (v >= posCount || v === restartSentinel) {
+            throw new Error('This GLB primitive index buffer references an out-of-range vertex.');
+          }
+        }
+      }
       let b = positionBoundsCache.get(posIdx as number);
       if (b === undefined) {
         b = readPositionBounds(posAccessor, bufferViews, binBytes);

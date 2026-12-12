@@ -40,7 +40,15 @@ export async function parseUserGlbScene(
   bytes: Uint8Array,
   stats: Pick<ValidatedUserGlb, 'fallbackMaterialIndices' | 'unsupportedMaterialExtensions'>,
 ): Promise<THREE.Group> {
-  const loader = new GLTFLoader();
+  // Defense-in-depth sandboxed LoadingManager: refuse every non-blob: URL even if GLTFLoader ever tried to fetch.
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url: string) => {
+    if (!url.startsWith('blob:')) {
+      throw new Error('External or data URLs are blocked in custom GLB models.');
+    }
+    return url;
+  });
+  const loader = new GLTFLoader(manager);
   const fallbackSet = new Set<number>(stats.fallbackMaterialIndices);
   const hasFallbacks = fallbackSet.size > 0 || stats.unsupportedMaterialExtensions.length > 0;
 
@@ -74,8 +82,11 @@ export async function parseUserGlbScene(
   }
 
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+  const gltf = await new Promise<{ scene?: THREE.Group }>((resolve, reject) => {
     loader.parse(buffer, '', resolve as (gltf: unknown) => void, reject);
   });
+  if (!gltf?.scene) {
+    throw new Error('This GLB produced no renderable scene.');
+  }
   return gltf.scene;
 }

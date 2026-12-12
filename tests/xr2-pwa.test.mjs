@@ -129,6 +129,30 @@ test('production builds emit a relative manifest and scoped precache under /stag
     }
     assert.equal(precachesDeferredSchema, true, 'xrPrecache must retain the deferred custom-walk schema validator for offline custom walks');
 
+    // 3) Custom user GLB parser & GLTFLoader MUST stay out of static startup HTML closures while remaining in xrPrecache for cold offline XR bundle walks!
+    const glbParserMarkerRe = /SF_material_fallback/;
+    const gltfLoaderMarkerRe = /THREE\.GLTFLoader/;
+    for (const shellName of ['xr-show.html', 'index.html']) {
+      const shellHtml = await readFile(join(outDir, shellName), 'utf8');
+      const staticJs = htmlAssetReferences(shellHtml)
+        .map((url) => url.startsWith(base) ? url.slice(base.length) : url)
+        .filter((rel) => rel.endsWith('.js'));
+      for (const rel of staticJs) {
+        const code = await readFile(join(outDir, rel), 'utf8');
+        assert.equal(glbParserMarkerRe.test(code), false, `${shellName} static chunk unexpectedly bundles userGlbParse: ${rel}`);
+        assert.equal(gltfLoaderMarkerRe.test(code), false, `${shellName} static chunk unexpectedly bundles GLTFLoader: ${rel}`);
+      }
+    }
+    let precachesGlbParse = false;
+    let precachesGltfLoader = false;
+    for (const rel of settings.xrPrecache.filter((file) => file.endsWith('.js'))) {
+      const code = await readFile(join(outDir, rel), 'utf8');
+      if (glbParserMarkerRe.test(code)) precachesGlbParse = true;
+      if (gltfLoaderMarkerRe.test(code)) precachesGltfLoader = true;
+    }
+    assert.equal(precachesGlbParse, true, 'xrPrecache must retain userGlbParse for cold offline XR bundle walks');
+    assert.equal(precachesGltfLoader, true, 'xrPrecache must retain GLTFLoader for cold offline XR bundle walks');
+
     if (index === 0) {
       const repeat = await build({ base, logLevel: 'error', build: { write: false } });
       assert.equal(repeat.output.find((item) => item.fileName === 'sw.js').source, source);

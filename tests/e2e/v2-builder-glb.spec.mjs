@@ -540,9 +540,28 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
   const upload = dialog.getByLabel('Upload custom GLB 3D model');
   await upload.setInputFiles({ name: 'test-cube-1m.glb', mimeType: 'model/gltf-binary', buffer: cube100Cm });
   const preview = dialog.getByTestId('glb-import-preview');
+  const applyBtn = dialog.getByRole('button', { name: 'Apply design', exact: true });
   await expect(preview).toBeVisible();
+  await expect(applyBtn).toBeDisabled();
   await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('100 m W × 100 m D × 100 m H');
   expect(await countCachedAssetsInIdb(page)).toBe(0);
+
+  // L1: Picking an invalid GLB while a valid preview is open reports the error WITHOUT discarding the valid preview!
+  const invalidFollowupGlb = buildCenteredCubeGlb(0.5, (doc) => {
+    doc.buffers[0].uri = 'http://127.0.0.1:9/hostile.bin';
+  });
+  await upload.setInputFiles({ name: 'bad-second-pick.glb', mimeType: 'model/gltf-binary', buffer: invalidFollowupGlb });
+  await expect(dialog.locator('.sd-footer p[role="status"]')).toContainText(/URI/i);
+  await expect(preview).toBeVisible();
+  await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('100 m W × 100 m D × 100 m H');
+
+  // L2: Clicking footer Cancel while a preview is pending prompts discard confirmation instead of silently dropping it.
+  await dialog.locator('.sd-footer').getByRole('button', { name: 'Cancel', exact: true }).click();
+  const discardDialog = dialog.getByTestId('stage-designer-discard-confirm');
+  await expect(discardDialog).toBeVisible();
+  await discardDialog.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  await expect(discardDialog).toHaveCount(0);
+  await expect(preview).toBeVisible();
 
   // Selecting a truss on the plan must NOT unmount or lose the pending GLB preview!
   const firstTrussId = await dialog.locator('[data-item="truss"]').first().getAttribute('data-id');
@@ -567,6 +586,7 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
   // Escape cancels the preview FIRST (keeping Stage Designer open) with 0 IndexedDB writes.
   await page.keyboard.press('Escape');
   await expect(preview).toHaveCount(0);
+  await expect(applyBtn).toBeEnabled();
   await expect(dialog).toBeVisible();
   expect(await countCachedAssetsInIdb(page)).toBe(0);
 
@@ -627,7 +647,7 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
 
   const liveStatus = await page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus);
   expect(liveStatus.placeholder).toBe(0);
-  expect(liveStatus.fallbackMaterials).toBeGreaterThanOrEqual(1);
+  expect(liveStatus.fallbackMaterials).toBe(2);
   // First model is the 1 m cube at X = 0, Z = 0 -> world box [-0.5..0.5] in X and Z, and exact 1.0 m height!
   const cubeBox = liveStatus.worldBoxes.find(b => Math.abs(b[0] - (-0.5)) < 0.01);
   expect(cubeBox).toBeDefined();
@@ -679,7 +699,7 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
 
     const coldStatus = await coldPage.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus);
     expect(coldStatus.placeholder).toBe(0);
-    expect(coldStatus.fallbackMaterials).toBeGreaterThanOrEqual(1);
+    expect(coldStatus.fallbackMaterials).toBe(2);
     const coldCubeBox = coldStatus.worldBoxes.find(b => Math.abs(b[0] - (-0.5)) < 0.01);
     expect(coldCubeBox).toBeDefined();
     expect(coldCubeBox[3] - coldCubeBox[0]).toBeCloseTo(1, 3);
@@ -687,7 +707,9 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
     expect(coldCubeBox[5] - coldCubeBox[2]).toBeCloseTo(1, 3);
 
     // Move the 1 m cube to X = -2.5 m in Stage Designer, Apply, verify 3D world bounds shifted, then Studio Undo restores X = 0!
+    // M1: Stage Designer overview immediately announces the fallback-material model BEFORE selecting any object.
     const coldDesigner = await openDesigner(coldPage);
+    await expect(coldDesigner.getByTestId('stage-models-overview-notice')).toContainText(/Amber fallback material on:.*unsupported-mat-prop/i);
     const cubeOptVal = await coldDesigner
       .getByLabel('Plan objects')
       .locator('optgroup[label="Custom 3D models"] option', { hasText: 'test-cube-1m' })
@@ -788,6 +810,8 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
   });
 
   const legacyDesigner = await openDesigner(page);
+  // M1: Overview notice immediately names `legacy-overcap` BEFORE selecting the model in Plan objects!
+  await expect(legacyDesigner.getByTestId('stage-models-overview-notice')).toContainText(/Placeholder 3D models:.*legacy-overcap/i);
   const legacyModelId = legacyShow.stage.layout.models[0].id;
   await legacyDesigner.getByLabel('Plan objects').selectOption(`m:${legacyModelId}`);
   await expect(legacyDesigner.getByTestId('selected-model-validation-error')).toContainText(/model exceeds current GLB limits.*65 images/i);

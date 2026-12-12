@@ -65,6 +65,7 @@ const {
   USER_GLB_FALLBACK_COLOR,
   USER_GLB_FALLBACK_EMISSIVE,
 } = await compiler.ssrLoadModule('/src/engine/userGlbParse.ts');
+const { summarizeStageModelsHealth } = await compiler.ssrLoadModule('/src/data/userGlbLoader.ts');
 const { UserModelManager } = await compiler.ssrLoadModule('/src/engine/userModels.ts');
 const { evaluateRigLoads } = await compiler.ssrLoadModule('/src/data/rigLoads.ts');
 const { computePowerReport } = await compiler.ssrLoadModule('/src/data/powerReport.ts');
@@ -911,8 +912,9 @@ test('V3 cap and cap+1 pre-allocation matrix covers every byte, JSON, accessor, 
   }, png1024));
   assert.equal(multiSampler1024.decodedTextureBytes, single1024Bytes * 4);
 
-  // Same 1024x1024 image used as both sRGB (baseColorTexture) and linear (normalTexture) charges 2x.
-  const dualRole1024 = validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+  // Same untransformed 1024x1024 texture shared across sRGB (baseColorTexture) and linear (normalTexture)
+  // reuses one THREE.Texture object in GLTFLoader (1x), whereas KHR_texture_transform clones distinct colorSpace variants (2x).
+  const sharedRole1024 = validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
     doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png1024.byteLength });
     doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
     doc.textures = [{ source: 0 }];
@@ -921,7 +923,21 @@ test('V3 cap and cap+1 pre-allocation matrix covers every byte, JSON, accessor, 
       normalTexture: { index: 0 },
     }];
   }, png1024));
-  assert.equal(dualRole1024.decodedTextureBytes, single1024Bytes * 2);
+  assert.equal(sharedRole1024.decodedTextureBytes, single1024Bytes);
+
+  const transformedDualRole1024 = validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png1024.byteLength });
+    doc.extensionsUsed = ['KHR_texture_transform'];
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.textures = [{ source: 0 }];
+    doc.materials = [{
+      pbrMetallicRoughness: {
+        baseColorTexture: { index: 0, extensions: { KHR_texture_transform: { scale: [2, 2] } } },
+      },
+      normalTexture: { index: 0, extensions: { KHR_texture_transform: { scale: [1, 1] } } },
+    }];
+  }, png1024));
+  assert.equal(transformedDualRole1024.decodedTextureBytes, single1024Bytes * 2);
 
   // Single 2048x2048 image behind 4 distinct samplers (~85.76 MiB > 64 MiB) is rejected before decoder allocation!
   assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
@@ -1094,7 +1110,15 @@ test('V3 unsupported material extensions render with visible amber fallback, zer
     assert.equal(settled.loaded, 1);
     assert.equal(settled.placeholder, 1);
     assert.equal(settled.failed, 1);
-    assert.ok(settled.fallbackMaterials >= 2);
+    assert.equal(settled.fallbackMaterials, 3);
+    assert.match(settled.loadErrors?.[overCapDigest] ?? '', /65 images/);
+
+    const overviewSummary = await summarizeStageModelsHealth(
+      [okModel, legacyOverCapModel],
+      (d) => (d === digestBefore ? glbBytes : d === overCapDigest ? overCapImagesGlb : undefined),
+    );
+    assert.match(overviewSummary ?? '', /Placeholder 3D models: Legacy Over-Cap/);
+    assert.match(overviewSummary ?? '', /Amber fallback material on: Fallback Prop/);
   } finally {
     manager.dispose();
   }
@@ -1274,4 +1298,230 @@ test('V3 untrusted custom GLB prop meshes are excluded from structural rigging l
     );
     assert.equal(preflightModels.canArm, preflightBase.canArm);
   }
+});
+
+test('QA regressions: C1 multi-JSON chunk & URL guard, H1 prototype-key accessor bypass, H2 JPEG 0xFF fill-byte header spoof, M2 unparseable scene/alignment/primitives, and L3 index range checks', async () => {
+  const packMultiChunkGlb = (chunks) => {
+    let total = 12;
+    const encoded = chunks.map(({ type, data }) => {
+      let bytes;
+      if (typeof data === 'string' || (!ArrayBuffer.isView(data) && typeof data === 'object')) {
+        const raw = new TextEncoder().encode(typeof data === 'string' ? data : JSON.stringify(data));
+        const pad = (4 - (raw.byteLength % 4)) % 4;
+        bytes = new Uint8Array(raw.byteLength + pad);
+        bytes.set(raw, 0);
+        bytes.fill(0x20, raw.byteLength);
+      } else {
+        const pad = (4 - (data.byteLength % 4)) % 4;
+        bytes = new Uint8Array(data.byteLength + pad);
+        bytes.set(data, 0);
+      }
+      total += 8 + bytes.byteLength;
+      return { type, bytes };
+    });
+    const out = new Uint8Array(total);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, 0x46546c67, true);
+    dv.setUint32(4, 2, true);
+    dv.setUint32(8, total, true);
+    let off = 12;
+    for (const c of encoded) {
+      dv.setUint32(off, c.bytes.byteLength, true);
+      dv.setUint32(off + 4, c.type, true);
+      out.set(c.bytes, off + 8);
+      off += 8 + c.bytes.byteLength;
+    }
+    return out;
+  };
+
+  const posBytes = new Uint8Array(new Float32Array([-0.5, 0, -0.5, 0.5, 0, -0.5, 0, 1, 0.5]).buffer);
+  const cleanJson = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, mode: 4 }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength }],
+    buffers: [{ byteLength: posBytes.byteLength }],
+  };
+
+  // C1a: Second JSON chunk attempting to shadow Chunk 0 with an external buffer URI is rejected!
+  const hostileSecondJsonGlb = packMultiChunkGlb([
+    { type: 0x4e4f534a, data: cleanJson },
+    { type: 0x004e4942, data: posBytes },
+    {
+      type: 0x4e4f534a,
+      data: {
+        ...cleanJson,
+        buffers: [{ byteLength: posBytes.byteLength, uri: 'https://example.invalid/x.bin' }],
+      },
+    },
+  ]);
+  assert.throws(() => validateUserGlb(hostileSecondJsonGlb), /multiple JSON chunks/);
+
+  // C1b: Unknown non-BIN trailing chunk and duplicate BIN chunk are both rejected.
+  const unknownChunkGlb = packMultiChunkGlb([
+    { type: 0x4e4f534a, data: cleanJson },
+    { type: 0x004e4942, data: posBytes },
+    { type: 0x54534554, data: new Uint8Array(4) },
+  ]);
+  assert.throws(() => validateUserGlb(unknownChunkGlb), /unsupported binary chunk type/);
+
+  const duplicateBinGlb = packMultiChunkGlb([
+    { type: 0x4e4f534a, data: cleanJson },
+    { type: 0x004e4942, data: posBytes },
+    { type: 0x004e4942, data: posBytes },
+  ]);
+  assert.throws(() => validateUserGlb(duplicateBinGlb), /multiple BIN chunks/);
+
+  // C1c: Defense-in-depth LoadingManager blocks non-blob: URLs before fetch even if parseUserGlbScene is called directly.
+  let fetchCalled = false;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    fetchCalled = true;
+    return origFetch(...args);
+  };
+  try {
+    const unvalidatedExtGlb = packMultiChunkGlb([
+      {
+        type: 0x4e4f534a,
+        data: { ...cleanJson, buffers: [{ byteLength: posBytes.byteLength, uri: 'https://example.invalid/x.bin' }] },
+      },
+    ]);
+    await assert.rejects(
+      () => parseUserGlbScene(unvalidatedExtGlb, { fallbackMaterialIndices: [], unsupportedMaterialExtensions: [] }),
+      /External or data URLs are blocked/,
+    );
+    assert.equal(fetchCalled, false);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // H1: Prototype property names on accessor.type / componentType cannot poison totalAccessorBytes with NaN.
+  for (const badAcc of [
+    { bufferView: 0, componentType: 5126, count: 1, type: 'constructor' },
+    { bufferView: 0, componentType: 5126, count: 1, type: '__proto__' },
+    { bufferView: 0, componentType: 'toString', count: 1, type: 'VEC3' },
+  ]) {
+    assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+      doc.accessors.unshift(badAcc);
+      doc.meshes[0].primitives[0].attributes.POSITION = 1;
+      delete doc.meshes[0].primitives[0].indices;
+    })), /invalid accessor/);
+  }
+  const bigChunk = new Uint8Array(11 * 1024 * 1024); // 11 MiB bufferView reused 3x = 33 MiB > 30 MiB cap
+  const overBudgetReuseGlb = packMultiChunkGlb([
+    {
+      type: 0x4e4f534a,
+      data: {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, mode: 4 }] }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+          { bufferView: 1, componentType: 5121, count: bigChunk.byteLength, type: 'SCALAR' },
+          { bufferView: 1, componentType: 5121, count: bigChunk.byteLength, type: 'SCALAR' },
+          { bufferView: 1, componentType: 5121, count: bigChunk.byteLength, type: 'SCALAR' },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+          { buffer: 0, byteOffset: posBytes.byteLength, byteLength: bigChunk.byteLength },
+        ],
+        buffers: [{ byteLength: posBytes.byteLength + bigChunk.byteLength }],
+      },
+    },
+    {
+      type: 0x004e4942,
+      data: (() => {
+        const b = new Uint8Array(posBytes.byteLength + bigChunk.byteLength);
+        b.set(posBytes, 0);
+        return b;
+      })(),
+    },
+  ]);
+  assert.throws(() => validateUserGlb(overBudgetReuseGlb), /decoded geometry buffer budget/);
+
+  // H2: JPEG with repeated 0xFF fill bytes + standalone marker before a COM segment carrying fake 1x1 SOF0 bytes
+  // followed by a real 16000x16000 SOF0 is caught and rejected!
+  const spoofedFillJpeg = new Uint8Array([
+    0xff, 0xd8, // SOI
+    0xff, 0xff, 0xd0, // fill byte + standalone RST0 marker (no length payload)
+    0xff, 0xff, 0xfe, 0x00, 0x0d, // fill byte + COM segment (length = 13 bytes incl. length field)
+    // Inside COM payload: fake 1x1 SOF0 bytes that a naive non-fill-skipping parser could land on
+    0x00, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01,
+    // Real SOF0: 16000 x 16000 (0x3e80 x 0x3e80)
+    0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x3e, 0x80, 0x3e, 0x80, 0x01, 0x01, 0x11, 0x00,
+    0xff, 0xd9,
+  ]);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: spoofedFillJpeg.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/jpeg' }];
+  }, spoofedFillJpeg)), /16000×16000px.*2048×2048px/);
+
+  // Malformed JPEG byte-stuffing (0xFF 0x00 outside entropy data) is rejected cleanly.
+  const badFramingJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: badFramingJpeg.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/jpeg' }];
+  }, badFramingJpeg)), /not a readable PNG, JPEG, or WebP/);
+
+  // M2: Missing/empty scenes, multi-scene, unaligned accessor byteOffset, and missing/empty mesh.primitives all reject.
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { delete doc.scenes; })), /no active scene/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.scenes = []; })), /no active scene/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.scenes = [{ nodes: [0] }, { nodes: [0] }]; })), /Multi-scene/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: 16 });
+    doc.accessors.push({ bufferView: 1, byteOffset: 2, componentType: 5126, count: 1, type: 'VEC3' });
+  }, new Uint8Array(16))), /not aligned to its 4-byte component type/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { delete doc.meshes[0].primitives; })), /contains no primitives/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.meshes[0].primitives = []; })), /contains no primitives/);
+
+  // L3: Index accessor must be unsigned integer SCALAR with all indices < POSITION.count and !== restart sentinel.
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: 4 });
+    doc.accessors.push({ bufferView: 1, componentType: 5123, count: 1, type: 'VEC2' });
+    doc.meshes[0].primitives[0].indices = 1;
+  }, new Uint8Array(4))), /unsigned integer SCALAR/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: 12 });
+    doc.accessors.push({ bufferView: 1, componentType: 5126, count: 3, type: 'SCALAR' });
+    doc.meshes[0].primitives[0].indices = 1;
+  }, new Uint8Array(new Float32Array([0, 1, 2]).buffer))), /unsigned integer SCALAR/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    const oobIdx = new Uint8Array(new Uint16Array([0, 1, 99]).buffer);
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: oobIdx.byteLength });
+    doc.accessors.push({ bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' });
+    doc.meshes[0].primitives[0].indices = 1;
+  }, new Uint8Array(new Uint16Array([0, 1, 99]).buffer))), /out-of-range vertex/);
+  // WebGL2 primitive-restart sentinel 0xffff rejected even when POSITION.count > 65535.
+  const largePos = new Uint8Array(new Float32Array(65537 * 3).buffer);
+  const restartIdx = new Uint8Array(new Uint16Array([0, 1, 0xffff]).buffer);
+  const combinedRestartBin = new Uint8Array(largePos.byteLength + restartIdx.byteLength);
+  combinedRestartBin.set(largePos, 0);
+  combinedRestartBin.set(restartIdx, largePos.byteLength);
+  assert.throws(() => validateUserGlb(packMultiChunkGlb([
+    {
+      type: 0x4e4f534a,
+      data: {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, mode: 4 }] }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 65537, type: 'VEC3' },
+          { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: largePos.byteLength },
+          { buffer: 0, byteOffset: largePos.byteLength, byteLength: restartIdx.byteLength },
+        ],
+        buffers: [{ byteLength: combinedRestartBin.byteLength }],
+      },
+    },
+    { type: 0x004e4942, data: combinedRestartBin },
+  ])), /out-of-range vertex/);
 });

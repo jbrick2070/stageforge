@@ -169,6 +169,7 @@ type EditorProps = {
   availableAssetDigests?: readonly string[];
   retainedAssetBytes?: number;
   resolveAssetBytes?: (digest: string) => Uint8Array | undefined;
+  modelLoadErrors?: Readonly<Record<string, string>>;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (
     rig: RigConfig,
@@ -508,7 +509,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
 
 export function StageDesigner({
   rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView,
-  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, onChange, onClose,
+  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, onChange, onClose,
 }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
@@ -557,15 +558,6 @@ export function StageDesigner({
     applyGateRef.current?.invalidate();
   }, []);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
-  const unappliedChangeCount = history.past.length;
-  const requestClose = () => {
-    cancelPendingApply();
-    if (unappliedChangeCount > 0) {
-      setConfirmDiscardOpen(true);
-    } else {
-      onClose();
-    }
-  };
   useEffect(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     let active = true;
@@ -760,6 +752,16 @@ export function StageDesigner({
     onError: setMessage,
     onStatus: setMessage,
   });
+  const unappliedChangeCount = history.past.length + (glbPreview.pendingPreview ? 1 : 0);
+  const requestClose = () => {
+    if (glbPreview.placing) return;
+    cancelPendingApply();
+    if (unappliedChangeCount > 0) {
+      setConfirmDiscardOpen(true);
+    } else {
+      onClose();
+    }
+  };
   const planAudienceZone = useMemo(
     () => (showAudienceZone ? computeVenueBounds(shownRig).audienceZone : null),
     [showAudienceZone, shownRig],
@@ -1384,7 +1386,7 @@ export function StageDesigner({
     return ticks;
   };
   const apply = () => {
-    if (applying) return;
+    if (applying || glbPreview.pendingPreview || glbPreview.placing) return;
     const invalid = dialog.current?.querySelector<HTMLInputElement>(
       'input:invalid, input[aria-invalid="true"]',
     );
@@ -2162,6 +2164,7 @@ export function StageDesigner({
                 preview={glbPreview.pendingPreview}
                 displayUnit={displayUnit}
                 placing={glbPreview.placing}
+                validating={glbPreview.validating}
                 onChangeUnit={glbPreview.setPreviewUnit}
                 onChangeAutoGround={glbPreview.setPreviewAutoGround}
                 onConfirmPlace={() => void glbPreview.confirmPlace()}
@@ -2480,6 +2483,7 @@ export function StageDesigner({
                     selectedModel={selectedModel}
                     availableDigests={allAvailableDigests}
                     resolveAssetBytes={resolveDesignerAssetBytes}
+                    modelLoadErrors={modelLoadErrors}
                     displayUnit={displayUnit}
                     previewController={glbPreview}
                     onUpdateModel={editModel}
@@ -2492,6 +2496,7 @@ export function StageDesigner({
                       models={layoutModels}
                       availableDigests={allAvailableDigests}
                       resolveAssetBytes={resolveDesignerAssetBytes}
+                      modelLoadErrors={modelLoadErrors}
                       displayUnit={displayUnit}
                       previewController={glbPreview}
                       onUpdateModel={editModel}
@@ -2686,8 +2691,12 @@ export function StageDesigner({
         </div>
         <footer className="sd-footer">
           <p role="status">{message || context}</p>
-          <button onClick={requestClose}>Cancel</button>
-          <button className="sd-apply" disabled={applying || !!drag || points.length > 0} onClick={apply}>
+          <button disabled={glbPreview.placing} onClick={requestClose}>Cancel</button>
+          <button
+            className="sd-apply"
+            disabled={applying || !!drag || points.length > 0 || Boolean(glbPreview.pendingPreview) || glbPreview.placing}
+            onClick={apply}
+          >
             <Check />
             Apply design
           </button>

@@ -29,6 +29,7 @@ export interface UserModelLoadStatus {
   fallbackMaterials: number;
   settled: boolean;
   worldBoxes?: ReadonlyArray<readonly [number, number, number, number, number, number]>;
+  loadErrors?: Readonly<Record<string, string>>;
 }
 
 interface CachedTemplate {
@@ -94,6 +95,7 @@ function collectAndCalibrateTemplate(
   root: THREE.Group,
   triangles: number,
   decodedTextureBytes: number,
+  fallbackMaterials = 0,
 ): CachedTemplate {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
@@ -171,13 +173,6 @@ function collectAndCalibrateTemplate(
   });
   for (const node of stripNodes) node.removeFromParent();
 
-  let fallbackMaterials = 0;
-  for (const mat of materials) {
-    if ((mat.userData as { fallbackMaterial?: boolean } | undefined)?.fallbackMaterial) {
-      fallbackMaterials++;
-    }
-  }
-
   return {
     digest,
     scene: root,
@@ -217,19 +212,18 @@ const PLACEHOLDER_IDENTITY_QUAT = new THREE.Quaternion();
 const PLACEHOLDER_LOCAL_MAT = new THREE.Matrix4();
 const PLACEHOLDER_WORLD_MAT = new THREE.Matrix4();
 
-function computePlaceholderMatrix(root: THREE.Group, model: StageLayoutModel, out: THREE.Matrix4): THREE.Matrix4 {
+function setPlaceholderVectors(model: StageLayoutModel, pos: THREE.Vector3, scale: THREE.Vector3): void {
   const dims = modelScaledDimensions(model);
-  const centerX = ((model.bounds.min[0] + model.bounds.max[0]) / 2) * model.scale;
-  const centerZ = ((model.bounds.min[2] + model.bounds.max[2]) / 2) * model.scale;
-  const centerY = model.autoGround
-    ? dims.height / 2
-    : ((model.bounds.min[1] + model.bounds.max[1]) / 2) * model.scale;
-  PLACEHOLDER_LOCAL_POS.set(centerX, centerY, centerZ);
-  PLACEHOLDER_LOCAL_SCALE.set(
-    Math.max(0.05, dims.width),
-    Math.max(0.05, dims.height),
-    Math.max(0.05, dims.depth),
+  pos.set(
+    ((model.bounds.min[0] + model.bounds.max[0]) / 2) * model.scale,
+    model.autoGround ? dims.height / 2 : ((model.bounds.min[1] + model.bounds.max[1]) / 2) * model.scale,
+    ((model.bounds.min[2] + model.bounds.max[2]) / 2) * model.scale,
   );
+  scale.set(Math.max(0.05, dims.width), Math.max(0.05, dims.height), Math.max(0.05, dims.depth));
+}
+
+function computePlaceholderMatrix(root: THREE.Group, model: StageLayoutModel, out: THREE.Matrix4): THREE.Matrix4 {
+  setPlaceholderVectors(model, PLACEHOLDER_LOCAL_POS, PLACEHOLDER_LOCAL_SCALE);
   PLACEHOLDER_LOCAL_MAT.compose(PLACEHOLDER_LOCAL_POS, PLACEHOLDER_IDENTITY_QUAT, PLACEHOLDER_LOCAL_SCALE);
   root.updateMatrix();
   return out.multiplyMatrices(root.matrix, PLACEHOLDER_LOCAL_MAT);
@@ -264,6 +258,7 @@ export class UserModelManager {
   private readonly templates = new Map<string, CachedTemplate>();
   private readonly inflightTemplates = new Map<string, Promise<CachedTemplate | null>>();
   private readonly pendingWaiters = new Map<string, number>();
+  private loadErrors: Record<string, string> = {};
   private syncGeneration = 0;
   private minAcceptedGeneration = 0;
   private nextLoadToken = 0;
@@ -292,22 +287,15 @@ export class UserModelManager {
     this.rebuildPlaceholderBatch();
   }
 
+  private applyPlaceholderProxyPose(proxy: THREE.Mesh, model: StageLayoutModel): void {
+    proxy.name = `Missing model placeholder proxy (${model.name})`;
+    setPlaceholderVectors(model, proxy.position, proxy.scale);
+  }
+
   private syncPlaceholderProxy(root: THREE.Group, model: StageLayoutModel): void {
-    const dims = modelScaledDimensions(model);
-    const centerX = ((model.bounds.min[0] + model.bounds.max[0]) / 2) * model.scale;
-    const centerZ = ((model.bounds.min[2] + model.bounds.max[2]) / 2) * model.scale;
-    const centerY = model.autoGround
-      ? dims.height / 2
-      : ((model.bounds.min[1] + model.bounds.max[1]) / 2) * model.scale;
     const existing = root.children[0];
     if (existing instanceof THREE.Mesh && existing.userData.placeholder) {
-      existing.name = `Missing model placeholder proxy (${model.name})`;
-      existing.position.set(centerX, centerY, centerZ);
-      existing.scale.set(
-        Math.max(0.05, dims.width),
-        Math.max(0.05, dims.height),
-        Math.max(0.05, dims.depth),
-      );
+      this.applyPlaceholderProxyPose(existing, model);
       return;
     }
     root.clear();
@@ -323,21 +311,9 @@ export class UserModelManager {
       // while preserving exact Raycaster picking, Box3 bounds, and Studio transform gizmo previews.
       this.placeholderProxyMat = new THREE.MeshBasicMaterial({ visible: false });
     }
-    const dims = modelScaledDimensions(model);
-    const centerX = ((model.bounds.min[0] + model.bounds.max[0]) / 2) * model.scale;
-    const centerZ = ((model.bounds.min[2] + model.bounds.max[2]) / 2) * model.scale;
-    const centerY = model.autoGround
-      ? dims.height / 2
-      : ((model.bounds.min[1] + model.bounds.max[1]) / 2) * model.scale;
     const proxy = new THREE.Mesh(this.placeholderGeo, this.placeholderProxyMat);
-    proxy.name = `Missing model placeholder proxy (${model.name})`;
     proxy.userData.placeholder = true;
-    proxy.position.set(centerX, centerY, centerZ);
-    proxy.scale.set(
-      Math.max(0.05, dims.width),
-      Math.max(0.05, dims.height),
-      Math.max(0.05, dims.depth),
-    );
+    this.applyPlaceholderProxyPose(proxy, model);
     proxy.castShadow = false;
     proxy.receiveShadow = false;
     root.add(proxy);
@@ -517,6 +493,7 @@ export class UserModelManager {
       fallbackMaterials,
       settled: loading === 0,
       worldBoxes,
+      loadErrors: this.loadErrors,
     };
   }
 
@@ -857,14 +834,18 @@ export class UserModelManager {
         const { loadValidatedUserGlb } = await import('../data/userGlbLoader');
         if (this.disposed) return null;
         const { stats, scene } = await loadValidatedUserGlb(bytes);
+        const template = collectAndCalibrateTemplate(
+          digest, scene, stats.triangles, stats.decodedTextureBytes, stats.fallbackMaterialIndices.length,
+        );
         if (this.disposed) {
-          disposeTemplate(collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes));
+          disposeTemplate(template);
           return null;
         }
-        const template = collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes);
+        delete this.loadErrors[digest];
         this.templates.set(digest, template);
         return template;
-      } catch {
+      } catch (err) {
+        if (!this.disposed) this.loadErrors[digest] = (err as Error)?.message || 'Load failed';
         return null;
       } finally {
         this.inflightTemplates.delete(digest);
@@ -925,6 +906,7 @@ export class UserModelManager {
     }
     this.templates.clear();
     this.inflightTemplates.clear();
+    this.loadErrors = {};
     this.group.clear();
   }
 }

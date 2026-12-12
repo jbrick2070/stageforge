@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getCachedAsset, putCachedAsset } from '../data/assetCache';
+import { summarizeStageModelsHealth } from '../data/userGlbLoader';
 import { MAX_RETAINED_BUNDLE_ASSET_BYTES, sha256, type BundleAssetInput } from '../data/bundleAssets';
 import { formatMetresOrFeet } from '../data/fixtureDrag';
 import type { StageLayoutModel } from '../data/showFile';
@@ -166,12 +167,10 @@ export function useGlbImportPreview({
     const token = ++validationTokenRef.current;
     const initial = latestRef.current;
     if (initial.models.length >= MAX_STAGE_MODELS) {
-      setPendingPreview(null);
       initial.onError(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
       return;
     }
     if (file.size > MAX_USER_GLB_BYTES) {
-      setPendingPreview(null);
       initial.onError(`This GLB exceeds the ${MAX_USER_GLB_BYTES / (1024 * 1024)} MiB per-model limit.`);
       return;
     }
@@ -221,7 +220,6 @@ export function useGlbImportPreview({
       );
     } catch (error) {
       if (mountedRef.current && validationTokenRef.current === token) {
-        setPendingPreview(null);
         latestRef.current.onError(error instanceof Error ? error.message : 'Could not import this GLB model.');
       }
     } finally {
@@ -232,7 +230,7 @@ export function useGlbImportPreview({
   };
 
   const confirmPlace = async (): Promise<void> => {
-    if (!pendingPreview || placingRef.current) return;
+    if (!pendingPreview || placingRef.current || validating) return;
     const candidate = pendingPreview;
     const clickGeneration = latestRef.current.draftGeneration;
     placingRef.current = true;
@@ -295,7 +293,7 @@ export function useGlbImportPreview({
       const accepted = latestRef.current.onImportModel(model, bundleInput, placedStats, clickGeneration);
       if (accepted === false) return;
 
-      setPendingPreview(null);
+      setPendingPreview(prev => (prev === candidate ? null : prev));
       const warningSuffix = candidate.rawStats.warnings.length > 0 ? ` ${candidate.rawStats.warnings.join(' ')}` : '';
       latestRef.current.onStatus(
         cachedOk
@@ -330,6 +328,7 @@ export function GlbImportPreviewCard({
   preview,
   displayUnit,
   placing,
+  validating = false,
   onChangeUnit,
   onChangeAutoGround,
   onConfirmPlace,
@@ -338,11 +337,13 @@ export function GlbImportPreviewCard({
   preview: PendingGlbImportPreview;
   displayUnit: 'm' | 'ft';
   placing: boolean;
+  validating?: boolean;
   onChangeUnit: (unit: ModelSourceUnit) => void;
   onChangeAutoGround: (autoGround: boolean) => void;
   onConfirmPlace: () => void;
   onCancel: () => void;
 }) {
+  const busy = placing || validating;
   const scaledBounds = scaleBoundsByUnit(preview.rawStats.rawBounds, preview.sourceUnit);
   const dims = modelScaledDimensions({ bounds: scaledBounds, scale: 1 });
   const baseShiftM = round4(-scaledBounds.min[1]);
@@ -372,7 +373,7 @@ export function GlbImportPreviewCard({
         <select
           aria-label="Preview model unit"
           value={preview.sourceUnit}
-          disabled={placing}
+          disabled={busy}
           onChange={e => onChangeUnit(e.target.value as ModelSourceUnit)}
         >
           {MODEL_SOURCE_UNITS.map(u => (
@@ -385,7 +386,7 @@ export function GlbImportPreviewCard({
           type="checkbox"
           aria-label="Preview auto-ground pivot"
           checked={preview.autoGround}
-          disabled={placing}
+          disabled={busy}
           onChange={e => onChangeAutoGround(e.target.checked)}
         />
         <span>Auto-ground base to stage / floor</span>
@@ -406,7 +407,7 @@ export function GlbImportPreviewCard({
         <button
           type="button"
           className="sd-positive"
-          disabled={placing}
+          disabled={busy}
           onClick={onConfirmPlace}
         >
           {placing ? 'Placing…' : 'Place model'}
@@ -428,6 +429,7 @@ interface StageModelInspectorProps {
   selectedModel?: StageLayoutModel;
   availableDigests?: readonly string[];
   resolveAssetBytes?: (digest: string) => Uint8Array | undefined;
+  modelLoadErrors?: Readonly<Record<string, string>>;
   displayUnit: 'm' | 'ft';
   previewController: GlbImportPreviewController;
   onUpdateModel: (patch: Partial<StageLayoutModel>) => void;
@@ -445,6 +447,7 @@ export function StageModelInspector({
   selectedModel,
   availableDigests,
   resolveAssetBytes,
+  modelLoadErrors,
   displayUnit,
   previewController,
   onUpdateModel,
@@ -453,14 +456,30 @@ export function StageModelInspector({
   const inputRef = useRef<HTMLInputElement>(null);
   const [nameDraft, setNameDraft] = useState(selectedModel?.name ?? '');
   const [assetHealth, setAssetHealth] = useState<StoredAssetHealth>({ status: 'checking' });
+  const [overviewNotice, setOverviewNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setNameDraft(selectedModel?.name ?? '');
   }, [selectedModel?.id, selectedModel?.name]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!models.length) {
+      setOverviewNotice(null);
+      return;
+    }
+    void summarizeStageModelsHealth(models, resolveAssetBytes, modelLoadErrors).then(notice => {
+      if (!cancelled) setOverviewNotice(notice);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [models, availableDigests, resolveAssetBytes, modelLoadErrors]);
+
   const selectedDigest = selectedModel?.assetSha256;
   const selectedUnit = selectedModel?.sourceUnit ?? 'm';
   const digestListedInMemory = Boolean(selectedDigest && availableDigests?.includes(selectedDigest));
+  const selectedRuntimeLoadError = selectedDigest ? modelLoadErrors?.[selectedDigest] : undefined;
 
   useEffect(() => {
     if (!selectedDigest) {
@@ -470,6 +489,10 @@ export function StageModelInspector({
     let cancelled = false;
     setAssetHealth({ status: 'checking' });
     (async () => {
+      if (selectedRuntimeLoadError) {
+        if (!cancelled) setAssetHealth({ status: 'invalid', error: selectedRuntimeLoadError });
+        return;
+      }
       let bytes = resolveAssetBytes?.(selectedDigest);
       if (!bytes) {
         const cached = await getCachedAsset(selectedDigest);
@@ -495,7 +518,7 @@ export function StageModelInspector({
     return () => {
       cancelled = true;
     };
-  }, [selectedDigest, selectedUnit, digestListedInMemory, resolveAssetBytes]);
+  }, [selectedDigest, selectedUnit, digestListedInMemory, resolveAssetBytes, selectedRuntimeLoadError]);
 
   const dims = selectedModel ? modelScaledDimensions(selectedModel) : null;
   const busy = previewController.validating || previewController.placing;
@@ -542,6 +565,11 @@ export function StageModelInspector({
         <p className="sd-note">
           Uncompressed glTF 2.0 (.glb) up to 15 MiB / 150k tris. Save as Show Bundle to share with another device.
         </p>
+        {overviewNotice && (
+          <p className="sd-note text-amber-300" role="status" data-testid="stage-models-overview-notice">
+            {overviewNotice}
+          </p>
+        )}
       </div>
 
       {selectedModel && dims && (
