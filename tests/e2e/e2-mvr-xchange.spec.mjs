@@ -112,6 +112,9 @@ const showV20 = overrides => upload({ ...local, version: 20, $schema: local.$sch
 
 async function openShow(page, source = upload(local)) {
   const files = await showFiles(page);
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles(source);
   await expect(files).toBeHidden();
 }

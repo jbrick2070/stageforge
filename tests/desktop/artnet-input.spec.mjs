@@ -130,6 +130,9 @@ test('desktop Art-Net input monitors pinned U3, keeps Timecode listening, emits 
     await button(drawer, 'Close DMX monitor').click();
     await button(page, 'Show files').click();
     const files = page.getByRole('dialog', { name: 'Show files' });
+    if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+      page.once('dialog', (d) => void d.accept());
+    }
     await files.getByLabel('Open show file').setInputFiles(show);
     await expect(files).toBeHidden();
     const reopened = await openInput(page);

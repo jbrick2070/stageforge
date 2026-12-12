@@ -421,6 +421,9 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
   const showFile = fileURLToPath(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url));
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const filesDialog = page.getByRole('dialog', { name: 'Show files' });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await filesDialog.getByLabel('Open show file').setInputFiles(showFile);
   await expect(filesDialog).toBeHidden();
   await waitFrames(page, 4);

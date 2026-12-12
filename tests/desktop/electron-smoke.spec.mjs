@@ -170,7 +170,7 @@ test.beforeAll(async () => {
       return state.nextOpen ? { canceled: false, filePaths: [state.nextOpen] } : { canceled: true, filePaths: [] };
     };
     dialog.showErrorBox = (title, content) => { state.errorBox = `${title}: ${content}`; };
-    dialog.showMessageBoxSync = () => 1;
+    dialog.showMessageBoxSync = (_win, opts) => (opts?.buttons?.[0] === 'Discard changes' ? 0 : 1);
   });
   await page.waitForLoadState('domcontentloaded');
 });

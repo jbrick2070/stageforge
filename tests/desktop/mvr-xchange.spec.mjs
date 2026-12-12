@@ -33,6 +33,9 @@ async function openFiles(page) {
 
 async function openShow(page, source, asViewer = false) {
   const files = await openFiles(page);
+  if (!asViewer && (await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel(asViewer ? 'Open show in viewer' : 'Open show file', { exact: true }).setInputFiles(source);
   await expect(files).toBeHidden();
 }

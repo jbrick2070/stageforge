@@ -312,6 +312,9 @@ test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle',
   // Actual UI entry points: GLB, DXF, MVR and paperwork remain invariant with the renderer-only batch.
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   let files = page.getByRole('dialog', { name: 'Show files' });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles(authoredShow);
   await expect(files).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().neonFrame.deckInstances)).toBeGreaterThan(0);
@@ -360,6 +363,9 @@ async function openNeonBenchmark(page) {
   await openNeonArena(page);
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles(authoredShow);
   await expect(files).toBeHidden();
   await page.evaluate(() => window.stageforgeProbe.patchShowState({ blackout: false, masterDimmer: 1, primaryColor: '#eaa64e', accentColor: '#6fbbff' }));

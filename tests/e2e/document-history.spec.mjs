@@ -12,6 +12,9 @@ const propId = '00000000-0000-4000-8000-000000000001';
 async function openShow(page, document = authoredShow) {
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles({
     name: 'history.stageforge.show.json',
     mimeType: 'application/json',

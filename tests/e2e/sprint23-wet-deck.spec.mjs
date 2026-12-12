@@ -196,6 +196,9 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety', async ({ pa
 
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   let files = page.getByRole('dialog', { name: 'Show files' });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles(authoredShow);
   await expect(files).toBeHidden();
   const offExports = await actualExports(page);
@@ -245,6 +248,9 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety', async ({ pa
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   files = page.getByRole('dialog', { name: 'Show files' });
   // Reopen the show with the layout IDs assigned by the first MVR export.
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles({
     name: 'authored.stageforge.show.json', mimeType: 'application/json', buffer: offExports.show,
   });

@@ -17,6 +17,9 @@ async function exportOpenShow(page) {
 
 async function openShow(page, show, viewer = false) {
   await button(page, 'Show files').press('Enter');
+  if (!viewer && (await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files(page).getByLabel(viewer ? 'Open show in viewer' : 'Open show file').setInputFiles(showPayload(show));
   await expect(files(page)).toBeHidden();
 }

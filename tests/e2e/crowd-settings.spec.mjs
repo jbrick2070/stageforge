@@ -7,6 +7,9 @@ const crowd = page => page.evaluate(() => window.stageforgeProbe.crowd());
 async function openShow(page, show) {
   const files = page.getByRole('dialog', { name: 'Show files' });
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles({
     name: 'crowd-settings.stageforge.show.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(show)),

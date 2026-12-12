@@ -39,6 +39,9 @@ test('a live override keeps GO, timed follow, Xbox D-pad and the saved show on t
   const files = page.getByRole('dialog', { name: 'Show files' });
   const showFile = async file => {
     await page.getByRole('button', { name: 'Show files' }).press('Enter');
+    if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+      page.once('dialog', (d) => void d.accept());
+    }
     await files.getByLabel('Open show file').setInputFiles(file);
     await expect(files).toBeHidden();
   };

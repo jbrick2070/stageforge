@@ -42,6 +42,9 @@ test('per-projector beams, pattern resolution and two independent colors survive
   const files = page.getByRole('dialog', { name: 'Show files' });
   const open = async data => {
     await button('Show files').click();
+    if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+      page.once('dialog', (d) => void d.accept());
+    }
     await files.getByLabel('Open show file').setInputFiles({ name: 'lasers.stageforge.show.json',
       mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
     await expect(files).toBeHidden();
@@ -160,9 +163,14 @@ test('deleting and regrowing a projector retires legacy and UUID settings in the
   await page.goto('/?probe');
   const button = name => page.getByRole('button', { name, exact: true });
   const files = page.getByRole('dialog', { name: 'Show files' });
-  const upload = data => files.getByLabel('Open show file').setInputFiles({
-    name: 'laser-identity.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
-  });
+  const upload = async data => {
+    if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+      page.once('dialog', (d) => void d.accept());
+    }
+    await files.getByLabel('Open show file').setInputFiles({
+      name: 'laser-identity.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
+    });
+  };
   const save = async () => {
     await button('Show files').click();
     const pending = page.waitForEvent('download');

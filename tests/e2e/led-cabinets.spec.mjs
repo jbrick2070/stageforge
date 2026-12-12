@@ -37,6 +37,9 @@ test('an authored cabinet wall keeps its requested grid and exports each install
   const { nodes } = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
   expect(nodes.find(n => n.name === 'LED wall').extras).toMatchObject({ cabinetGrid: [8, 7], canvasPixels: [128, 56] });
   expect(nodes.find(n => n.name.startsWith('LED wing')).extras).toMatchObject({ cabinetGrid: [6, 6], canvasPixels: [96, 48] });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await dialog.getByLabel('Open show file').setInputFiles({ name: 'Cabinets.stageforge.show.json',
     mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
   await expect(dialog).toBeHidden();

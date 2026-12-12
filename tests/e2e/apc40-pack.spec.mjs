@@ -1391,6 +1391,9 @@ test('batched desk edits survive MIDI flashes and a document fence rejects queue
   const autoLd = page.getByTitle('Auto-LD runs show cues automatically');
   const otherShow = JSON.parse(await readFile(new URL(
     '../../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'));
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await page.evaluate(async source => {
     window.apcTest.burst([[0xb0, 0x0e, 53], [0xb0, 0x0e, 124], [0x90, 0x33, 127], [0xb0, 0x0d, 1]]);
     await window.openReplacementRig(source);

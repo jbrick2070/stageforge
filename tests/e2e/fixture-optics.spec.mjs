@@ -63,6 +63,9 @@ test('import a chosen GDTF emitter, change its lumens, keep the DMX dimmer and r
   const saved = JSON.parse(bytes);
   expect(saved.rig.trussPods[0].fixtures[0].optics).toEqual({ lumens: 0,
     profile: { manufacturer: 'StageForge', fixture: 'Optics rehearsal', geometry: 'Wash', beamAngle: 30 } });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles({ name: 'Optics.stageforge.show.json', mimeType: 'application/json', buffer: bytes });
   await expect(files).toBeHidden();
   await expect.poll(async () => (await reading()).lumens).toBe(0);

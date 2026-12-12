@@ -149,6 +149,9 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety',
   const offViews = await captureViews(page, views);
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   let files = page.getByRole('dialog', { name: 'Show files' });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles(authoredShow); await expect(files).toBeHidden();
   const offExports = await actualExports(page);
   const offShow = JSON.parse(offExports.show.toString('utf8'));
@@ -222,6 +225,9 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety',
   // Renderer-only setting leaves real UI export entry points byte/canonically identical.
   await page.getByRole('button', { name: 'Show files', exact: true }).click(); files = page.getByRole('dialog', { name: 'Show files' });
   // Reopen the show with the layout IDs assigned by the first MVR export.
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles({
     name: 'authored.stageforge.show.json', mimeType: 'application/json', buffer: offExports.show,
   }); await expect(files).toBeHidden();

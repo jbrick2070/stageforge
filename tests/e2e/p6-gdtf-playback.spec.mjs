@@ -145,6 +145,9 @@ async function openFiles(page) {
 
 async function importMvr(page) {
   const panel = await openFiles(page);
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await panel.getByLabel('Open show file', { exact: true }).setInputFiles(mvr);
   const preflight = page.getByRole('dialog', { name: 'MVR import preflight', exact: true });
   await button(preflight, 'Import').click();
@@ -176,6 +179,9 @@ function bundleContents(payload) {
 
 async function openBundle(page, payload) {
   const panel = await openFiles(page);
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await panel.getByLabel('Open show file', { exact: true }).setInputFiles(payload);
   await expect(panel).toBeHidden({ timeout: 15_000 });
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe(rigName);
