@@ -3,7 +3,7 @@
 - **Date:** 2026-12-12
 - **Release:** `stageforge-3d@1.6.1`
 - **Pre-Sprint 43 HEAD:** `642b177` (Sprint 42 receipt; Wave 1 base `743f824`)
-- **Re-baseline Reference Commit:** `f11f68a`
+- **Re-baseline Reference Commit:** `d6ac358`
 - **Released Schemas (`src/schemas/show-v1.schema.json` .. `show-v24.schema.json`):** Byte-identical (all 24 SHA-256 hashes pinned in `tests/show-file.test.mjs`).
 - **`scripts/check-bundle.mjs` Thresholds:** Unchanged (`MAX_RAW_BYTES = 1_870_000`, `maxDeltaBytes = 1536`, `warnDeltaBytes = 600`, `maxSchemaDeltaBytes = 80000`).
 
@@ -33,13 +33,13 @@ Sprint 43 splits schema loading into two layers so adding a new schema version a
 
 ## 2. Startup Bundle Before vs After Sprint 43
 
-| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`f11f68a`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
+| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`d6ac358`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
 | --- | ---: | ---: | ---: | ---: |
 | `xr-show.html` static closure (raw) | `1,852,172 B` | **`1,852,172 B`** | **`+0 B`** | `1,852,304 B` |
 | `xr-show.html` static closure (gzip) | `537,691 B` | **`537,691 B`** | **`+0 B`** | `537,714 B` |
-| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,048,550 B`** | **`+2,130 B`** | `3,048,671 B` |
+| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,051,283 B`** | **`+4,863 B`** | `3,051,404 B` |
 | `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`47,409 B`** | **`-691,097 B` (`-93.58%`)** | `47,409 B` |
-| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,095,959 B`** | **`-688,967 B` (`-18.20%`)** | `3,096,080 B` |
+| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,098,692 B`** | **`-686,234 B` (`-18.13%`)** | `3,098,813 B` |
 | Schemas in `xr-show.html` startup closure | `0` | **`0`** | `0` | `0` |
 | Schemas in `index.html` startup closure | `24` (`694.2 KB`) | **`0`** (`0 B`) | **`-24`** | `0` |
 | Per-version schema chunks in `sw.js` `xrPrecache` | `1` monolithic (`738,506 B`) | **`24` per-version + loader** | All 24 offline-ready | `24` per-version + loader |
@@ -104,13 +104,13 @@ The detached scratch worktree was removed cleanly after capturing the measuremen
 
 ## 5. `docs/receipts/wave-f-bundle-baseline.json` Re-Baseline
 
-| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, `f11f68a`) | Policy |
+| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, `d6ac358`) | Policy |
 | --- | ---: | ---: | --- |
 | `xr.totalRawBytes` | `1,855,379` | `1,852,172` | Re-baselined (`-3,207 B`) |
 | `xr.totalGzipBytes` | `538,269` | `537,691` | Re-baselined (`-578 B`) |
-| `index.nonSchemaRawBytes` | `3,045,338` | `3,048,550` | Re-baselined (`+3,212 B`, includes Sprint 42 Studio manifest `<link>` + Sprint 43 async schema/recovery/save guards) |
+| `index.nonSchemaRawBytes` | `3,045,338` | `3,051,283` | Re-baselined (`+5,945 B`, includes Sprint 42 Studio manifest `<link>` + Sprint 43 async schema/open/restore/save & coalesced recovery guards) |
 | `index.schemaChunkRawBytes` | `674,477` | `47,409` | Re-baselined (`-627,068 B`, schema-free validator) |
-| `index.totalRawBytes` | `3,719,815` | `3,095,959` | Re-baselined (`-623,856 B`) |
+| `index.totalRawBytes` | `3,719,815` | `3,098,692` | Re-baselined (`-621,123 B`) |
 | `index.maxSchemaDeltaBytes` | `80,000` | `80,000` | **Unchanged** |
 | `maxDeltaBytes` | `1,536` | `1,536` | **Unchanged** |
 | `warnDeltaBytes` | `600` | `600` | **Unchanged** |
@@ -128,6 +128,6 @@ The detached scratch worktree was removed cleanly after capturing the measuremen
   - Synthetic `scripts/check-bundle.mjs` negative tests reject `$defs` or `show-vN.schema-*.js` leaks in `index.html` startup closure, leaked SSR `preloadAllShowSchemas` calls in client `showFile-*.js`, and missing per-version schema chunks in `sw.js` `xrPrecache`.
 - **`tests/show-file.test.mjs`:** All 24 frozen schema SHA-256 hashes and `v1..v23` write-lowest golden SHA-256 digests + `v24` spectacle round-trips pass unchanged.
 - **`tests/e2e/e2-mvr-xchange.spec.mjs` (`PW_PRODUCTION=1`, `@safety`):** `7/7` passed (`16.2s`), confirming cold production MVR-xchange review and accept paths load all required schema versions with zero warnings or losses.
-- **`tests/e2e/show-file.spec.mjs` (`@safety`):** `4/4` passed, verifying slow-boot (`> 3s`) saved-design auto-restore installs a rig-only `v18 -> v1` design without self-cancelling while preserving both IndexedDB take recovery and a still-loading `v3` session crash checkpoint (verified directly in `stageforge-session-recovery-v1` IndexedDB), `pendingSessionOfferRef` blocks debounced autosave while the crash checkpoint schema loads, cold `StageDesigner` `Apply` disables while loading and drops its continuation on `Cancel -> Discard`, and cold `New Show`, `Restore take`, `Restore saved design`, and `Save show JSON` cancel cleanly (emitting `0` stale downloads) when an authored edit occurs before their schema chunks resolve.
+- **`tests/e2e/show-file.spec.mjs` (`@safety`):** `4/4` passed, verifying slow-boot (`> 3s`) saved-design auto-restore installs a rig-only `v18 -> v1` design without self-cancelling while preserving both IndexedDB take recovery and a still-loading `v3` session crash checkpoint (verified directly in `stageforge-session-recovery-v1` IndexedDB), `pendingSessionOfferRef` / `sessionBootLoadInFlightRef` block debounced autosave while the crash checkpoint schema loads, cold `StageDesigner` `Apply` disables while loading and drops its continuation on `Cancel -> Discard`, cold `New Show`, `Restore take`, `Restore saved design`, `ShowFiles` JSON/example opens, and `Save show JSON` cancel cleanly (emitting `0` stale downloads and preserving authored edits) when `ShowFiles` closes or an authored edit occurs before their schema chunks resolve, and rapid back-to-back edits across a cold-schema checkpoint coalesce cleanly and persist the newest snapshot without conflict.
 - **`tests/e2e/xr2-pwa.spec.mjs` (`@safety`):** Cold Studio load issues `0` `show-v*.schema-*.js` window requests; Service Worker cache holds `showSchemaLoaders-*.js` + all 24 `show-v1..v24.schema-*.js` chunks with bounded `<= 5` concurrent install fetches (leaving at least one of Chromium's 6 per-origin HTTP/1.1 sockets open for foreground requests and aborting sibling workers immediately on the first failed fetch); while 100% offline (both server socket destroy and Chromium offline mode), opening legacy `native-authoring-v3.stageforge.show.json`, saving as local design, reloading Studio on frame 0, and launching `Walk in VR` (`/stageforge/xr-show.html?walk=<id>`) all succeed from the SW cache with zero failed or leaked requests.
 - **`npm run gate:fast` & `npm run gate:wave`:** Passed completely (`typecheck`, `1,208/1,208` unit tests, `build`, `bundle` on both `./` and `/stageforge/`, `74/74` `@safety` browser tests, `465/465` active 4-worker hardware browser tests, `14/14` `@serial-perf` tests, and `31/31` active Electron desktop tests).
