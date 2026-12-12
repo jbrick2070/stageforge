@@ -901,50 +901,170 @@ After `HARDENING COMPLETE`, the runner continues with the sprint queue, and from
 
 ## Backlog (in this order)
 
-### Current plan (owner-approved 2026-12-11, hardened v2): Sprints 40 to 65, run in waves
-Sprints 0 to 24 below are done; the Overnight log records them. This is the owner adding cards to the queue, as the "Not queued" notes below require. This section replaces the first version of the plan (`0df85df`).
-**Source:** the status ledger and dependency table in [docs/implementation-plan.md](docs/implementation-plan.md), the owner's decisions of 2026-12-11, and two independent reviews (an Antigravity read-only review whose claims were checked against the repo, and an advisor consult). The old order below this section is stale.
-**Who runs it:** `scripts\overnight.ps1 -Sprints <numbers>` on the owner's PC, with Codex and `agy`, one writer at a time in this checkout, as above. One wave is one run. Sprint numbers are IDs: run the ones in the wave's list, in the order listed. Start with Wave 0.
+### Current plan (owner-authorized re-baseline 2026-12-12): Sprints 40 to 89
 
-**Waves.** Each wave groups sprints that touch the same area, so one integrated gate and one review cover them all. A wave is at most 3 sprints, so one run and one review diff stay small. Size `-Hours` at about 3 per sprint; it is only a ceiling.
-| Wave | `-Sprints` | Area | Why together |
-| --- | --- | --- | --- |
-| 0 | `40` | Ledger triage, docs only | Corrects the plan before any feature code |
-| 1 | `41,42,43` | Release job, Studio install manifest, show-schema loader | Ship surfaces and bundle plumbing; 43 must land before any later schema bump |
-| 2 | `44,45,46` | User-GLB path: V3 close-out, Quest budgets, Quest codecs | All on `src/data/userGlb*` |
-| 3 | `47,48` | D4 Slice B | Custom fields and exports, then colour overlays |
-| 4 | `49,50` | D6 | Label tokens, then templates; reads D4's custom fields |
-| 5 | `51,52` | Custom person import | Schema, bundle assets and crowd; after 43 |
-| 6 | `53,54` | Cable book G1, G2 | One schema bump for the wave, defined in 53 |
-| 7 | `55,56` | Cable book G3 | Schedules, then diagrams |
-| 8 | `57,58` | Venue V4 | One schema bump for the wave, defined in 57 |
-| 9 | `59,60` | Venue V5 | Sightlines, then stairs, ramps and drapes |
-| 10 | `61,62,63` | AV: A1, A2 | LED, projectors, camera frustums; one schema bump defined in 61 |
-| 11 | `64,65` | AV: A3, A4 | Live capture, pixel map; one schema bump defined in 64 |
+**Source.** This plan draws on:
+- the owner's decisions of 2026-12-11 and 2026-12-12;
+- `main` at `a522824`;
+- the [implementation plan and status ledger](docs/implementation-plan.md) and the [Quest checklist](docs/quest-prep-checklist.md);
+- the 2026-12-12 repository review and graphics review (GPT-6.3-Astra, read-only);
+- the look plan, and the Opus graphics convergence. The last three are kept outside the repo in `C:\Users\jeffr\stageforge-backups-20261211\`.
 
-**Test policy (replaces "the full gate" and the per-sprint Codex QA for Sprints 40 to 65; owner OK 2026-12-11):**
-- **While coding:** `npx tsc --noEmit -p .` and only the unit and browser spec files for the code you touch. Checkpoint-commit as the rules above require.
-- **Sprint end, every sprint that changes code:** `npm test`, then `npm run build:web` and `node scripts/check-bundle.mjs` (a few seconds, no browser), plus the sprint's own new or changed browser specs. The bundle check runs every sprint because the startup headroom is only a few hundred bytes.
-- **Run `npm run gate:fast` instead of the browser specs alone** when the sprint touches `src/engine/StageEngine.ts`, `src/App.tsx`, the Stage Designer, the Pitch Viewer, the service worker or `scripts/xr2-pwa.mjs`, arming, the flash limiter, interlocks, DMX, Art-Net, sACN or MIDI output, import or export, or a show schema. It carries the `@safety` browser cohort. When unsure, run it.
-- **Review (owner OK 2026-12-11; overrides the repeat step in quality gate 1, the Codex QA gate, and the Claude review wording in `scripts/overnight.ps1`):** each sprint that changes code gets one Claude Sonnet 5.5 review of its diff. Verify each finding in the code and fix the real ones with regression tests. Do not run a second pass, except one re-check of the fix when a verified finding is Critical or High. No per-sprint or per-wave Codex QA. If the Claude CLI is unavailable, mark the review pending in the Overnight log.
-- **Wave end:** one `npm run gate:wave` (it includes typecheck, unit, build, bundle check, the whole browser suite, the serial perf pass and desktop). The wave review is by Antigravity, run by whoever started the wave after the runner exits: `agy-qa.ps1 -Base <commit before the wave>` (outside the repo, in `%LOCALAPPDATA%\stageforge-overnight\codex-morning\`). Fix every real finding with a regression test. Re-run only the failed gate step with `npm run gate:wave -- --from <step>`.
-- **Docs-only sprint (40):** `npm test` only.
-- **Never cut:** the safety suites (arming, flash limiter, interlocks, laser and CO2 holds, the AI-bridge interlock), the bundle check, and an export-and-reopen test of every prior show version whenever a schema changes. `gate:ship` runs only before a tag.
-- The `$common` prompt and follow-up text in `scripts/overnight.ps1` say "the full gate" and ask for Claude reviews: read that as this policy.
+Where this section disagrees with the previous queue, wave list, test cadence or push instructions, this section wins. **Plan check (2026-12-12):** drafted by GPT-6.3-Astra (ultra), converged by Claude Opus 5.5, checked by the lead session and an advisor consult. Verdict: go. The owner pre-approved it in chat ("I pre approve the re baseline e sprint", "let the schedule run"), so plan mode's approval card was skipped to keep the schedule unattended. Sprints 0 to 24 and the older sections below this one are history.
 
-**Rules for every sprint here:**
-- One sprint per round. At pickup, re-read the Overnight log and `HEAD`: if the sprint is already done, change nothing and say so; if a prerequisite is missing, change nothing and log BLOCKED naming it.
-- **Bundle headroom (measured 2026-12-11 on `782c9e6`):** the startup `index.html` non-schema closure is at +1,082 B of the 1,536 B allowance (about 333 B on the `/stageforge/` base). The deferred `showFile-*.js` schema chunk is at +64,029 B of its 80,000 B allowance (15,971 B left), and each new full show schema adds about as much as the latest (`show-v24.schema.json` is 96,275 B raw and about 52,600 B minified in the chunk). So all new UI and importers load lazily (0 B at startup), and a sprint that adds a show schema before Sprint 43 is done is BLOCKED.
-- One show-schema version per wave at most, defined by the wave's first sprint with every field the wave's later sprints need, and declared at pickup with its minimum writer version; every prior version must still open.
-- **Pinned files.** `tests/f6-lagoon.test.mjs` pins the SHA-256 of `src/data/presets.ts`, `src/data/demoLooks.ts`, `src/engine/StageEngine.ts` and `src/schemas/show-v24.schema.json` (Wave F's freeze). If a sprint genuinely must edit one of the first three, update its digest in that test in the same commit and log the file, the reason and the old and new digest in the Overnight log, and never skip or delete the test. `show-v24.schema.json` and every other released schema never change (`tests/show-file.test.mjs` pins all of them).
-- **Push every round (owner, 2026-12-12; replaces "push at wave end").** In the owner's words: "Every round, QA, push, commit. Don't leave things locally just hanging out. And don't leave any straggling branches." A round is one sprint: QA, commit, then the lead session pushes `main`, before the next sprint starts. QA comes first because a push to `main` deploys the site. Unattended agents still never push and the runner keeps its push guards, so the runner is given one sprint at a time and the push happens between runs. `main` is the only branch.
-- Hardware or external-tool checks that cannot run here (APC40, a Quest headset, a packaged installer) become a checklist in the docs and never hold the queue.
-- Reply `DONE` only when everything is committed and the sprint's gate (above) is green.
-- **End of a wave:** when every sprint of the wave is done or logged BLOCKED, finish the wave gate and review, then create an empty file named `STOP` in the folder `$env:TEMP\stageforge-overnight\` (the same folder as `opus-status.txt` and `runner.log`) and reply `DONE`. The runner checks for `STOP` before each round and ends cleanly. If the runner ever asks you to choose work yourself, create `STOP`, make no other change and reply `DONE`. Never start a card from "Not queued".
-- Never push, tag or change CI beyond what a sprint below names. Never weaken a safety control to pass a test.
-**Logging:** record each as "Sprint 40" and so on. Plan cards also get "Plan card G1" and so on. Card IDs are separate from sprint numbers.
-**Not queued (owner adds them later):** E1, E4, V1, P7 and P5's multicast slice, A5, A7, G4, the baked show package (`24d`, waits for a go-native trigger), and a dead-control audit with an offline conference runbook beyond Sprint 42's.
-**Owner steps that run alongside and never hold the queue:** the Quest headset checklist (`docs/quest-prep-checklist.md`); buying signing for Windows and macOS; the APC40 smoke test; which terms `public/demo/track.mp3` is published under (the owner said on 2026-12-11 that the track is theirs; `docs/assets.md` still lists the licence terms as pending, so do not edit that file or pick terms for them); and approving any change to Electron's display-media or permission handlers, which Sprint 64's Desktop capture needs. Already approved by the owner on 2026-12-11: `'wasm-unsafe-eval'` in the desktop CSP, for Sprint 46 only.
+**Objective.**
+- Protect existing work first, then land the owner's graphics upgrades as early as safety allows: "Especially, I want those graphic updates added."
+- Fix light and picture before new shapes. New shapes come before the 50 new gear housings and the 60 rebuilt crowd figures.
+- Then deliver the rest of the authorized queue with as little repeated testing as is safe.
+- QA, commit and push `main` every round. A push deploys the live site.
+
+**Who runs it.**
+- The lead session coordinates Codex and Antigravity on the owner's PC.
+- `scripts\overnight.ps1 -Sprints N -Hours 3` runs **one numeric sprint per invocation**, with one writer in the checkout.
+- The unattended agent commits locally. The lead checks the result and pushes after the runner exits.
+- A wave is an integration and review boundary that spans several invocations.
+
+**Current position.**
+- Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
+- Start at **Sprint 66**.
+- Sprint 69 builds on `a522824`, which pins full frame rate in the two sprint23 phone CPU checks.
+- The `xr2-pwa` first-install flake held Sprint 45's `gate:wave` again; Sprint 70 owns it (finding 28).
+
+#### Waves
+
+Read top to bottom. The numbers are IDs, not an order; pass each one to the runner separately. Allow about three hours per sprint, QA included.
+
+| Wave | `-Sprints` | Work | Show-schema owner | Full gate before push |
+|---|---|---|---|---|
+| Complete | `40,41,42,43,44,45` | Ledger, release preview, manifests, schema loader, V3, Quest asset report | Shipped through v24 | Closed |
+| A | `66,69` | Unsaved work; reliable performance tests and explicit safety coverage | None | 66 and 69 |
+| Look 1 | `83,73,74` | Look-sheet tool and neon off; beams, haze, bloom; grounding | None | 74 |
+| B | `67,68,70` | Native file transactions; whole-document preservation; PWA install, update and offline media | None | 70 |
+| Look 2 | `84,76,85` | Cameras, first views, LED walls; decks, risers, stairs, rails; truss, metal, reflections | None | 85 |
+| C | `71,72,46` | Portable assets and MVR; GLB identity and Quest texture memory; compressed GLBs | None | 46 |
+| D | `75` | XR budget enforcement, cue fidelity, immersive warning | None | 75 |
+| Look 3 | `77,86,89` | Gear housings: loader and moving heads; fixtures and FX; speakers, booth, hoists, scenery | None | 89 |
+| Look 4 | `78,87,88` | Crowd figures: contract, 21 costume slots and 13 rebuilds; 26 new characters and the frame-rate check; poses, seating, sky | None | 88 |
+| Owner, parallel | — | Quest 3S checklist after Look 4, then packaging when eligible | None | Separate qualification |
+| F | `79,80,81` | Recording and export efficiency, video accuracy, OSC and controller integrity | None | 81 |
+| G | `51,52` | Custom performers and audience members (needs 78) | 51 | 52 |
+| H | `47,48` | D4 custom fields, filtered drawings, overlays | None, uses v20 | 48 |
+| I | `49,50` | D6 labels and production templates | 49 only if indispensable | 50 |
+| J | `53,54` | G1 and G2 cable graph, routes, diagnostics | 53, covering 53 to 56 | 54 |
+| K | `55,56` | G3 schedules and diagrams | None | 56 |
+| L | `57,58` | V4 authored venue and seating | 57 | 58 |
+| M | `59,60` | V5 sightlines, stairs, ramps, drapes (60 reuses 76's stair builder) | 59 | 60 |
+| N | `61,62,63` | A1 and A2: LED geometry, projectors, cameras | 61 | 63 |
+| O | `64,65` | A3 browser capture, A4 pixel-map preview | 64 | 65 |
+| P (conditional) | `82` | A3 Desktop capture, only after explicit owner permission | None, reuses 64 | 82 |
+
+**Why this order.**
+- Findings 1 to 3 (silent loss of unsaved work) go first, as the review found.
+- 69 is paired with them because every later wave's push depends on gates that pass or fail for real. Two recent `gate:wave` runs were held by timing noise and a first-install flake.
+- Graphics then alternates with the remaining integrity waves. The first visible upgrade lands in round 3 (Sprint 83), not round 9 as in the draft.
+- 75 (XR budget enforcement) lands before any new model.
+- 78 lands before 51, because 51 validates against the bundled-human contract that 78 changes.
+
+Keep Wave P out of the runner until it is authorized. Its absence never blocks Wave O. If the owner gives permission early, run 82 right after 65.
+
+#### Test policy
+
+This policy replaces the general full-gate wording in the runner prompt, its follow-ups and earlier handoff instructions for this queue.
+
+**While coding**
+
+- Run `npm run typecheck` and the affected unit and browser files. Use the existing Vite unit setup. Checkpoint-commit as needed.
+- Run focused experiments before expensive suites. Leave the GPU machine idle during performance measurements.
+- Develop regression coverage alongside each fix. Do not run a complete browser sweep to diagnose one failing case.
+
+**Pre-push tier — every ordinary sprint**
+
+1. Run `npm run gate:fast` once on the final candidate. It already runs typecheck, all units including packaging, the production web build, the default bundle guard, four-worker hardware browser `@safety` tests and the one-worker `@safety` / `@serial-perf` intersection. Do not run those steps separately again.
+2. Run the sprint’s new, changed and directly affected browser tests outside that cohort, against the production build with `PW_PRODUCTION=1` and `PW_HARDWARE=1`. Use four workers for ordinary cases and one for `@serial-perf`. Exclude already-covered tests.
+3. Include all remaining safety cases on every push. Until Sprint 69 has completed the coverage inventory, explicitly include the untagged flash-governor, pre-flight, output-stop, APC40 hold and release, laser, CO2, blackout and offline-render safety cases. Relevant files include `sprint15-graphics`, `sprint20-lit-puffs`, `showcase`, `apc40-pack`, `measure-overlay`, `graphical-patch`, `p4-fixture-preview`, `e4a-offline-engine` and `e4b-offline-export`. Preserve every applicable safety assertion in the other graphics suites too.
+4. Run `npm run desktop:prepare:built` once, then the built Electron safety and interlock cases using `playwright.desktop.config.mjs`, including `electron-smoke.spec.mjs` coverage for live-output protection, Viewer isolation and the AI bridge, plus affected Desktop specs. Keep Desktop serial. Use mocks and isolated loopback fixtures exclusively.
+5. Check the actual deployment base last with `npm run build:web -- --base=/stageforge/` followed by `node scripts/check-bundle.mjs dist --expect-base=/stageforge/`. Record both startup deltas. The normal gate checks the default build and cannot substitute for this deployment-base check.
+6. Apply the additional schema, asset and rendering checks below whenever applicable.
+
+**Full pre-push tier — wave ends and exceptional risk**
+
+Run `npm run gate:wave` on the final candidate at every full-gate position in the table. It covers the fast tier’s standard steps and both safety cohorts, the entire production hardware browser suite, single-worker performance tests and the complete built Electron suite. Run the separate Pages-base check and any additional acceptance checks that the wave gate does not perform. **Do not run `gate:fast` as well.**
+
+Promote an ordinary sprint to the full tier if its actual diff changes any of the following.
+
+- Physical-output authorization, arming, interlock ownership, flash-governor logic, emergency blackout or hold-release semantics.
+- Electron permission boundaries, CSP, preload privileges or external network exposure.
+- Service-worker installation, activation, cache ownership or deployment routing.
+- Shared schema loading, migration or validation behavior across existing versions, or destructive recovery-store migration.
+- Gate selection or test infrastructure in a way that could silently omit required tests.
+
+Routine use of an existing editor, engine, export or schema extension point receives the ordinary tier and its affected tests. Adding a version through Sprint 43’s existing loader requires the complete compatibility matrix below. It does not automatically require two full sweeps within the same wave.
+
+Sprint 66 gets a full gate because it changes the protection of unsaved work across the application, and Sprint 69 because it changes which tests run. Sprint 46 receives full security and Desktop coverage at its wave end.
+
+**What the lighter tier does not check before a push (the live-site risk).** `gate:fast` (see `scripts/run-gate.mjs` `fastSteps`) runs typecheck, unit, build, bundle, the `@safety` browser cohort and the `@safety @serial-perf` intersection. Compared with `gate:wave` (`unifiedShipSteps`: typecheck, unit, build, bundle, browser, perf, desktop), an ordinary push does **not** run the following. Counts are test-title lines found by grep on 2026-12-12 and are approximate, because some tags sit on `describe` blocks.
+- About 410 of the roughly 485 test entries in `tests/e2e`: only the 74 tagged `@safety` run, plus whatever the sprint selects in step 2.
+- 13 of the 14 `@serial-perf` entries: only the one tagged both `@safety` and `@serial-perf` runs.
+- Every Desktop test (32 in `tests/desktop`) except what step 4 runs by hand. `gate:fast` itself never uses `playwright.desktop.config.mjs`.
+
+The Pages workflow (`.github/workflows/pages.yml`) runs only `npm test` (with `STAGEFORGE_CPU_BUDGET_SCALE=4`), typecheck, the Pages-base build and `check-bundle.mjs`. It never runs a browser or Desktop test, and it relaxes CPU budgets 4x. So a frame-time regression, a broken non-safety panel, a visual regression or a Desktop-only break can reach the live site and be caught only at the next wave gate. For graphics sprints, the sprint's named look, render-budget and XR specs are therefore mandatory in step 2.
+
+**Live-site rule** — An ordinary push can deploy a regression in an unrelated browser workflow, a performance-sensitive scene or a Desktop integration that the selected tests did not exercise. The complete sweep may discover it one or two deployments later. The Pages workflow does not run the complete browser suite. The owner accepts that interval in exchange for faster delivery. Safety, bundle and required compatibility checks remain pre-deployment obligations. If a wave gate discovers an already-deployed regression, suspend feature work and prioritize a tested corrective commit or a normal revert commit on `main`. Never rewrite history.
+
+**Failures and retries**
+
+- A failed or inconclusive required check is not green. Keep its trace, raw measurements, input and revision.
+- Diagnose the failing test first. Re-run its focused case, then resume the appropriate gate from the earliest invalidated step using, for example, `npm run gate:wave -- --from perf`. `--from` runs that step and every later step.
+- Preserve successful evidence only where the subsequent change could not have invalidated it. Rebuild and repeat affected checks after code fixes.
+- Never raise a performance threshold, introduce a pass-by-retry rule, silently skip a test or use CI’s relaxed CPU scale on the owner’s machine.
+- `gate:ship` is reserved for a release tag. `gate:nightly` is optional diagnostic coverage and does not replace a required gate.
+
+**Reviews**
+
+- Every code sprint receives one Claude Sonnet 5.5 review of the complete sprint diff. Verify each finding against the candidate and add regression coverage for real defects. Allow one targeted re-check for a verified Critical or High fix.
+- At the end of each wave, the lead runs one Antigravity review over the integrated diff using `%LOCALAPPDATA%\stageforge-overnight\codex-morning\agy-qa.ps1 -Base <commit-before-wave>`, after the runner exits and before the final wave push.
+- Resolve real findings and revalidate affected code. Record an unavailable review as pending and have the lead resolve it before declaring the round reviewed.
+- No extra routine Codex QA cycle. No second complete gate after a review that caused no code changes.
+
+#### Rules for every sprint
+
+1. **Pickup.** Check the actual `HEAD`, clean `main`, upstream position, completed sprint entries, prerequisites and relevant ledger rows. Record the wave base before its first sprint. If already complete, skip without editing. If a prerequisite is missing, record `BLOCKED` with the exact dependency and continue independent work at the next lead dispatch.
+2. **One writer.** One active implementation checkout, one sprint per invocation and no side branches. Read-only research and reviews may proceed independently. Use the owner’s wired-first network rules for cross-machine work.
+3. **Stop every round.** Before returning from every invocation, including a blocked or already-complete sprint, create the empty file `$env:TEMP\stageforge-overnight\STOP`. The runner clears an old STOP at startup and otherwise proceeds into self-directed rounds after its supplied list. Its same-conversation follow-up checks still apply. If prompted to choose work independently, create STOP immediately and do no implementation.
+4. **Commit and push discipline.** The unattended agent never pushes, removes guards, changes the push URL, uses `--no-verify`, tags or rewrites history. Finish QA, commit the implementation and Overnight log locally, and return `DONE` only with a clean tree and green required checks. After the runner exits and restores its guards, the lead checks the final diff, review evidence and unchanged upstream, pushes `main`, verifies the remote SHA and checks the resulting Pages deployment before beginning the next sprint. No partial implementation or failed candidate is pushed.
+5. **Safety.** No physical DMX or laser hardware is connected. Never arm real output. Only test doubles, isolated loopback and simulated fixtures may exercise output paths. Preserve arming, flash limits, output interlocks, laser and CO2 holds, emergency blackout and AI-bridge mutual exclusion. Keep Pitch Viewer read-only.
+6. **Document integrity.** Validate untrusted data before installation or expensive allocation. Structural mutations execute the synchronous `stopLiveOutputBeforeStructuralChange` barrier, invalidate pre-flight acknowledgements and require fresh authorization. Preserve D2 Undo/Redo, durable references and the previous usable document on rejection.
+7. **Schema ownership.** At most one new show-schema version per wave, defined by its first sprint with all later fields needed by that wave. Declare the actual next version, the minimum writer with each feature present, and the lower writer when absent. Allocate versions consecutively from the current registry. Avoid unused bumps. Version bundle assets independently where required.
+8. **Compatibility.** Upon every show-schema change, export and cold-reopen a representative show for **every** previous version, initially v1–v24 and subsequently every released successor, plus the new version. Extend `tests/show-schema-loader.test.mjs` to exercise actual serialized writer output, cold readers, lowest-version selection, mixed fields, legacy fixture hashes and applicable bundle/recovery/MVR/Viewer/XR paths. Exercise offline schema availability. A parse-only fixture test is insufficient.
+9. **Frozen files.** Released schemas never change. `tests/show-file.test.mjs` retains every published digest. If editing `src/data/presets.ts`, `src/data/demoLooks.ts` or `src/engine/StageEngine.ts` is necessary, update its normalized SHA-256 in `tests/f6-lagoon.test.mjs` in the same commit and log the path, reason, old digest and new digest. Never remove the freeze test. `src/schemas/show-v24.schema.json` remains immutable.
+10. **Bundle budget.** Sprint 43 superseded the old 333 B Pages estimate: its [receipt](docs/receipts/sprint-43-schema-loader.md) left about 1,415 B of Studio headroom on `/stageforge/` (non-schema `+121 B` of 1,536 B). Sprints 44 and 45 have since used about 500 B. Measured 2026-12-12 on the Sprint 45 code, `/stageforge/` base: `index.html` non-schema is +842 B (**694 B left**, already past the 600 B warning) and `xr-show.html` +477 B (**1,059 B left**). `StageEngine` is imported statically by `App.tsx`, so engine, shader and geometry-builder code counts at startup; graphics sprints put new builders and loaders in lazy chunks (`src/engine/stageDetail.ts`, `src/engine/gearModels.ts`). Re-measure at pickup. The current limits remain +1,536 B against [the baseline](docs/receipts/wave-f-bundle-baseline.json), +80,000 B for the separately measured validator and 1,870,000 B for XR startup. Keep UI, importers, model data, codecs and optional render features lazy. Target zero added startup bytes. Recover space through extraction where necessary. Never raise a budget or move a baseline to pass.
+11. **Rendering evidence.** From Sprint 83 on, use `node scripts/look-sheet.mjs` and its `--compare` flag (until Sprint 83 creates it, capture by hand as below); keep pictures in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-N\` and commit only `docs/receipts/look-sprint-N.json`. Each visual sprint captures matching before-and-after pictures using fixed camera, cue, time, seed, resolution and tier. Use Arena Rock bright and dim cues, front row, FOH, side and overhead, plus relevant `z-crowd`, `z-truss`, `z-deck` and Detroit views. Use `stageforgeProbe.redrawAndCapture()` and `measureFrames()` with 60 warmup and 240 measured frames, counterbalanced A/B/B/A comparisons, CPU/GPU p50, p95 and p99, frame rate, calls, triangles and textures. Include feature-off cost, phone checks and disposal evidence.
+12. **Quest budget.** At most **165 calls and 420,000 triangles per eye**, with the existing static admission reserve and stricter subordinate budgets preserved. Historical Signal Tower peaks are 149 calls and 415,130 triangles. Detroit peaks are 149 and 416,798. That leaves 4,870 and 3,202 triangles respectively. Every Quest replacement must cost no more than the geometry it replaces. Measure the worst eye in both scenes after each relevant change. Desktop XR results are provisional until the Quest 3S witness. **XR gate:** new models, figures and decorative geometry load only when the engine is not the standalone XR show engine (`xrShowLighting` option, `StageEngine.ts:1275`) and no main-app WebXR session is active. Render tier alone does not protect Quest: `resolveRenderTier` returns `high` without a coarse pointer or small window. Check with `tests/e2e/xr2-show.spec.mjs` and `stageforgeXrShowProbe.xrBudgetPeak()`.
+13. **Rights and assets.** The externally built models are incoming assets in `C:\Users\jeffr\stageforge-backups-20261211\model-rebuild\`. The runner may read that folder (`overnight.ps1` allows non-workspace access); each model sprint names the exact files it copies and the records that go with them. Verify delivery, source, redistribution rights, hashes and technical suitability before committing them. Preserve existing attribution and the respectful-crowd rules. Keep source-authoring tools and unused reference geometry out of the deployed application.
+14. **Cards.** Read the relevant status row, acceptance criteria, dependency table and implementation gate in `docs/implementation-plan.md`. Update the ledger with dated evidence. Register new Desktop file filters and export suffixes. Deliver the full stated slice with units and a browser spec for UI. A card becomes COMPLETE only when every acceptance criterion is demonstrated.
+15. **Review findings.** Findings 1–3 are confirmed. For each finding 4–29, reproduce or verify the relevant code path before changing it. Record confirmed, already fixed, disproved or blocked, with supporting evidence. Fix confirmed findings and add a regression test. Preserve the assigned number in the log.
+16. **Scope and logging.** Log `Sprint N`, applicable `Plan card` IDs, review finding numbers, revisions, tests, timings, performance receipts, pending witnesses and deployment outcome. No CI or workflow change without explicit owner approval. No automatic expansion into parked work.
+
+#### Completed baseline
+
+| Sprint | Evidence in the snapshot | Disposition |
+|---|---|---|
+| 40 | Dated status ledger, V3 audit, D4 audit and A2/A3 overlap audit in `docs/implementation-plan.md` | Complete |
+| 41 | `publish-preview-draft` in `.github/workflows/desktop-release.yml`, job-scoped write permission, preview-push condition, checksums, release checklist and workflow tests | Complete |
+| 42 | Separate Studio and XR manifests, HTML links, PWA precache, offline spec, `docs/android.md` and `docs/conference-demo.md` | Complete |
+| 43 | Per-version schema loaders, asynchronous entry points, offline precache, compatibility tests and the Sprint 43 bundle receipt | Complete |
+| 44 | GLB preview and placement, allocation limits, material fallback, Desktop picker, cold bundle reopen, Undo and structural-load exclusion evidence | Complete, V3 closed |
+| 45 | `userGlbQuestProfile.ts`, advisory report, Quest profile tests and asset documentation (`439fef8`, `b41f02c`, `5114ec1`, log `55f2684`) | Complete, pushed |
+
+#### Earlier owner requests already on main
+
+| Request | Verified implementation | Remaining work |
+|---|---|---|
+| Computer audio | `AudioEngine.startSystemAudio`, Studio Computer audio control, `tests/e2e/system-audio.spec.mjs` | Browser sharing and loopback exist. Desktop uses a loopback recording device. Preserve both. |
+| Live window or virtual camera on LED wall | `src/data/liveWall.ts`, `App.tsx`, `tests/e2e/live-wall.spec.mjs` | Browser main wall supports window capture and virtual cameras such as OBS. Extend in 64 and conditionally 82. Direct Spout integration is absent and unnecessary for the requested OBS route. |
+| Non-APC controller presets and learn | `ApcPerformance.tsx`, `controllerPresets.ts`, APC40 browser tests | On-screen learning, device-local named presets and JSON import/export exist. Verify representative hardware separately. |
+| Every APC40 mkII button | `apc40Pack.ts`, `apc40Midi.ts`, `tests/apc40-pack.test.mjs` | 147 logical controls, including 65 additional buttons, are mapped. Physical completeness remains a witness. A "Stop note 92" discrepancy is claimed but was not found in `docs/apc40-deep-house.md` or `src/input/apc40*.ts`; Sprint 81 first locates its source and logs "not found" if there is none. |
+| Forward assigned controls to Resolume | `resolumeMidi.ts`, `apc40Midi.ts`, controller UI and browser routing tests | Lights, Resolume, Both and Video page already exist. Preserve the implemented routing and verify its isolation. No new native bridge or forwarding redesign. |
 
 #### Sprint 40: plan-ledger triage (no feature code)
 Audit every card in `docs/implementation-plan.md` that is not marked COMPLETE (D4 Slice B, D6, V1, V3, V4, V5, A1 to A5, A7, G1 to G4, E1, E4, P5 multicast, P7) against `main`. Read the code and tests, and update the ledger with an accurate dated status (done, partly done with what is missing, or not started) and the evidence. Check three in detail:
@@ -972,8 +1092,499 @@ Implement only what Sprint 40 found missing for V3, then mark V3 COMPLETE in the
 #### Sprint 45: Quest asset profile (budgets and import report)
 Full brief: `C:\Users\jeffr\stageforge-backups-20261211\briefs\24c-quest-asset-profile.md` (read it first, but where it differs from this paragraph, this paragraph wins). Recommended per-asset tiers, never new hard caps: hero model 12,000 to 25,000 triangles, ordinary prop 1,500 to 6,000, background up to 1,500, one material per mesh, textures 2K / 1K / 512. The scene-level "Quest OK" limits are StageForge's own enforced XR ceilings (`XR_SHOW_MAX_*`, `docs/concert-optics.md`, `docs/quest-prep-checklist.md`): at most 165 draw calls and 420,000 triangles per view (330 and 840,000 across both eyes). Do not use any other budget numbers. The existing hard caps in `src/data/userGlbConstants.ts` (15 MiB per model, 150,000 triangles per model, 400,000 total, 64 MiB decoded textures, 2048 px) stay; every tier fits inside them. Add an import report ("Desktop OK", "Quest OK", "Over the Quest budget: what and by how much") that warns and never blocks. Document a build-time `gltf-transform` recipe in `docs/assets.md`. Lazy-loaded, 0 B at startup.
 
+#### Sprint 66: protect unsaved work and recovery ownership
+
+**Startup size first** — only 694 B of `/stageforge/` startup headroom is left, and this guard lives in `App.tsx`. Move enough existing code that is not needed at first paint into a lazy chunk before adding to startup, and log the bytes recovered and added. Never raise the budget or move the baseline.
+
+**Scope** — Findings **1, 2, 3 and 7**. Introduce one revision-aware replacement guard for Files, examples, drop, New Show and other document replacement paths. Obtain discard consent for the current revision and revalidate immediately before installation. Mark persisted desk changes dirty and schedule their recovery. Distinguish acknowledged writes from requested browser downloads. Make session and take checkpoint removal transactional and conditional on the presented owner, document and revision.
+
+**Also** (logged `qa-82` R1): "Open in viewer" does not watch for edits, so a slow load can enter Pitch Viewer after later edits.
+
+**Done when** — Cancelled opens and downloads retain dirty state, history and recoverable work. A successful acknowledged write clears only its own matching checkpoint. Editing while an open or save is pending invalidates its old consent. Two tabs cannot delete each other’s current or previous recovery slots. BPM, volume and Beat sync edits checkpoint correctly. Automated slow-operation, cancellation, two-tab and reload cases pass. Run the full gate before this first corrective push.
+
+#### Sprint 69: stabilize performance tests and make safety coverage explicit
+
+**Scope** — Finding **29** and the local pre-push test inventory. Build on `a522824`, which already pins full frame rate (`phoneFrameRate: 'full'`) in both sprint23 phone CPU checks with budgets and sample counts unchanged. Share a controlled phone measurement helper between `sprint23-look-output.spec.mjs` and `sprint23-wet-deck.spec.mjs`. Retain 4× throttling, warm both settings, assert tier, pacing, path and sample count, alternate AB/BA order and use the median paired delta. Add identical-setting A/A noise evidence and structural verification of the low-tier wet-deck bypass.
+
+Inventory all required safety tests, including untagged browser and Desktop cases. Add missing `@safety` annotations to existing browser cases where appropriate and document exact focused Desktop selections. Keep the runner’s existing serial unit isolation and shared browser-source preparation. Do not change CI.
+
+**Done when** — Both phone budgets remain **0.20 ms** and **0.30 ms** respectively. Repeated controlled runs produce interpretable raw evidence and flag excessive noise as inconclusive. A deliberately expensive positive control fails. The documented fast-plus-focused selection demonstrably includes every mandatory safety case without duplicate execution. Record timings before and after.
+
+#### Sprint 83: look-sheet tool and automatic neon off
+
+**Scope**
+- **New `scripts/look-sheet.mjs`.** It uses Playwright, as the e2e suite does, and is not part of the startup bundle.
+  - Start a clean browser profile (so no "Recovered unsaved session" banner), open `?probe`, and fix the setup: Balanced, a 1920x1080 drawing buffer, a fixed particle seed and a fixed show time.
+  - Capture each view with `stageforgeProbe.redrawAndCapture()`.
+  - Views and cues:
+    - Signal Tower in "04 Arena Rock" (stored haze) and in one dim cue with haze 0.
+    - From Front of house, Front row, Stage side, PA close-up, Overhead and Wide arena.
+    - The close-ups `z-crowd`, `z-deck` and `z-truss`, with their camera poses stored in the script.
+    - Detroit Concert Act 1 (Grand Fox Theatre) at its landing view, and a festival wide shot.
+  - Compose one labelled PNG in a browser canvas (no new dependency).
+  - Run `measureFrames()` per view (60 warmup, 240 measured frames) and write `docs/receipts/look-sprint-N.json` (CPU and GPU p50 and p95, calls, triangles, textures).
+  - A `--compare <dir>` flag puts before and after side by side.
+  - Pictures live outside the repo, in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-N\`.
+- **`src/engine/renderSettings.ts`:** set `lookNeonFrame: false`. Add a one-time migration: stored settings without a new `lookRevision` field drop their stored `lookNeonFrame`. This is needed because `saveRenderSettings` writes every field for Custom profiles (`App.tsx:849,872`). Keep the existing toggle (`DisplaySettingsPopover.tsx:647`).
+- **Seed the festival stars** (`geometryBuilders.ts:1841` uses `Math.random()`) with `prng.ts`, so sheets repeat exactly.
+- **Capture "before" sheets** for Sprints 73, 74, 84, 76 and 85 at this commit, and keep them.
+
+**Done when**
+- One command makes the full sheet, and two runs on one commit match by pixel difference (particles excepted).
+- Neon is off for a new profile and for a stored Custom profile from before the change, and the toggle still turns it back on.
+- The sheet shows the deck lines, the unsupported side diagonals and the screen frames gone, with the LED content unchanged.
+- Startup bytes are logged for both `index.html` and `xr-show.html`.
+
+**Quest cost:** none. At most one fewer draw if the XR path drew neon.
+
+**Tests:** `tests/sprint23-neon-frame.test.mjs` and `tests/e2e/sprint23-neon-frame.spec.mjs` updated to the new default, plus the migration case; `tests/sprint15-graphics.test.mjs`. Light tier.
+
+**Owner taste call:** neon off. Optional variant on the sheet: keep only the deck-front line.
+
+#### Sprint 73: beams, haze and bloom
+
+**Scope:** `src/engine/shaders.ts` and `src/engine/renderSettings.ts` only (`StageEngine.ts` is untouched).
+- **`VOLUMETRIC_BEAM_FRAG`:**
+  - Weight the beam body by face with `gl_FrontFacing`. The cones are double-sided additive (`StageEngine.ts:7454-7458`), so today each beam counts twice.
+  - Set the body's haze floor (`airDensity` `0.022 + 0.978*haze`, `shaders.ts:84`) to 0 at zero haze. Keep a small lens glow.
+  - Soften the forward-scatter cap from 4.8 (`shaders.ts:212`) to about 2.5.
+  - Widen the edge softening so beams stop reading as solid tubes.
+  - Raise the near-eye fade from 0.3-1.0 m to about 0.6-3.0 m, so the front row is not inside white volumes.
+- **Bloom:** after the beams, retune `resolveEffectiveLookOutput`. Start at threshold 0.74 to 0.90 and strength 0.72 to 0.50, keep exposure, and choose from the sheet.
+- Every value is a named constant.
+
+**Done when**
+- Front row in Arena Rock shows individual shafts through their crossings, with readable LED text.
+- Haze 0 shows no beam bodies; lenses still glow.
+- Dim close-ups keep PA and truss detail.
+- 5080 frame time is unchanged or better.
+- Blackout, true colour, reduced effects and the flash limiter behave as before.
+- The sheet has three columns: before, the chosen setting, and a stronger variant.
+
+**Quest cost:** 0 draws, 0 triangles, slightly less shader work. The XR show uses the same beam shader, so headset beams calm too; the headset checklist judges that.
+
+**Tests:**
+- Beam and optics units: `tests/sprint2-fixture-optics.test.mjs`, `tests/sprint3-gobos-and-profiles.test.mjs`, `tests/sprint16-prism.test.mjs`.
+- Bloom values in `tests/sprint23-look-output.test.mjs`, `tests/fixtures/demo-synth-golden.json` and `tests/e2e/showcase.spec.mjs`, updated with a logged reason.
+- `tests/e2e/sprint2-optics-blackout.spec.mjs` and `tests/e2e/sprint15-graphics.spec.mjs`.
+
+**Owner taste calls:** beam strength; bloom strength.
+
+#### Sprint 74: grounding — beams, shadows and lights land on the real stage
+
+**Scope**
+- **Contact shadows** (`src/engine/venueGrounding.ts` `ContactShadowSystem.rebuildFromRig`, lines 383-444). Today the pads are evenly spread guesses, all at `rig.stageHeight`. On Signal Tower that floats the booth's pad about 0.6 m above its 2.25 m console island and the downstage wedges' pads about 1.35 m above the 1.5 m apron. Place pads from `monitorPositions()`, `stageSurfaceHeight()`, the real sub-wall layout, the booth, the floor FX and the platform edges, within the existing capacity.
+- **Per-level beam termination.** `beamDeckY` is the highest platform (`StageEngine.ts:6577-6588`), so on Signal Tower the beams end about 1 m above the 1.8 m main deck. Replace the single `uStageDeckBounds`/`uStageDeckY` with a fixed array of up to 6 deck rectangles (largest tops first), fed from `rebuildRig`, and cap the loop at 2 rectangles in the XR show engine.
+- **Proxy steering.** Aim the two existing proxy spots at the landing points of the brightest lit fixtures, with hysteresis (`surfaceLighting.ts` and the per-frame proxy code in `StageEngine.ts` around lines 1710-1750 and `updateScene`). Slightly reduce the generic fill.
+- **Pinned file:** update the `f6-lagoon` digest for `StageEngine.ts`.
+
+**Done when**
+- Beams end on the main deck.
+- Wedge and booth shadows sit under the wedges and the booth (z-crowd, Stage side).
+- Lit hardware follows the beams in a moving cue.
+- 5080 frame time stays within 0.2 ms.
+- XR frame-time p95 is recorded before and after.
+- Sheet before and after.
+
+**Quest cost:** shader-only, 0 draws, 0 triangles, with the 2-rectangle cap. The XR show keeps its current grounding (contact grounding is a desktop extra).
+
+**Tests:** `tests/e2e/d3-surface-lighting.spec.mjs`; new units for pad layout (Signal Tower and a legacy deck) and for deck-rectangle selection; `f6-lagoon`.
+
+#### Sprint 67: native file transactions and save correctness
+
+**Scope** — Findings **4, 6, 13 and 14**. Carry Sprint 66’s document revision through Electron before native reads begin. Serialize writes by canonical destination and check freshness before atomic replacement. Resolve outstanding import tokens safely before Viewer isolation takes effect. Validate serialized UTF-8 sizes consistently for plain and loose JSON and bundle metadata. Compact JSON when it fits within the reader limit.
+
+**Done when** — A deliberately delayed older save cannot overwrite the newer file. Editing during native Open or Recent Files preserves the edit. Pending relink followed by Viewer entry and exit cannot strand Save or Save As. Boundary-sized documents reopen and oversized output fails visibly without clearing dirty state. Electron file-menu and browser regressions pass.
+
+#### Sprint 68: preserve complete documents across Concert, Viewer and show changes
+
+**Scope** — Findings **5, 8 and 9**. Suspend and restore the entire authored document and its asset leases during Detroit Concert and Pitch Viewer. Flush the editor checkpoint before suspension, retain close protection and isolate media bindings by document identity.
+
+**Also** (logged `qa-82` R2 and R3): a slow show load can replace a take recording started while it loaded, and a take save can record the previous LED wall media.
+
+**Done when** — A custom bundled show returns from Concert with crowd, interchange, cue references, attachments and media intact. Immediate Viewer entry and window close preserve recoverability. Two unrelated shows using `intro.mp4` cannot silently reuse or export each other’s bytes. Save and cold-reopen demonstrate document equality. Output remains disarmed.
+
+#### Sprint 70: reliable PWA installation, updates and offline media
+
+**Scope** — Findings **28, 18 and 19**. Diagnose first-install failure in `register.ts`, `sw.ts` and `xr2-pwa.spec.mjs`. Observe registration exceptions, installer state, controller changes and failed precache URLs from before navigation. Log requests at both start and completion. Give the two independent cold installs separate deadlines. Check the current controller immediately, then wait on lifecycle events. Reacquire a failed registration with bounded recovery while respecting the kill switch.
+
+Protect old running editors’ immutable lazy assets through a controlled update transition. Bound concert audio downloads while streaming and verify shipped byte sizes and hashes before publishing offline readiness.
+
+**Also** (logged `qa-88` R1 and R2): a request still open when the test fails is missing from `[PWA_REQUESTS]`, and a file error is listed twice. The first-install flake also held Sprint 45's `gate:wave` on 2026-12-12 (no worker registered; the file passed 18 of 18 alone).
+
+**Done when** — Cold Studio and XR installations acquire their controllers without reload tricks. Injected fetch and cache failures recover or fail promptly with useful diagnostics. An old open editor can load a previously unused lazy panel offline after an update without losing work. Obsolete assets are eventually released. HTML masquerading as MP3, truncation and oversized responses never produce Offline Ready. Run the full gate.
+
+#### Sprint 84: cameras, first views and LED walls
+
+**Scope**
+- **Overhead** (`StageEngine.setCameraPreset`, the `'overhead'` case). Arena, warehouse and festival have no `room`, so the camera sits at (0.5, 22, 20) above the 15.8 m roof steel. Capping it at `roofY - 0.6` is not enough, because Signal Tower's trusses reach 14.6 m. Place the eye below the lowest roof steel and above the highest truss trim, framed with `fitAuthoredFoh`'s bounds so the whole deck shows. Check theatre and club against their trusses too.
+- **Detroit Concert Act 1 first view** (Grand Fox Theatre, `concertSetlist.ts:62`; `venue2` sheet). The stage fills about a fifth of the frame width, the house is black, and the phone lights are the brightest thing in frame.
+  - Start from the theatre `foh` branch (`StageEngine.ts:5504-5514`) and the concert landing pick (`concertSetlist.ts:473`), and frame the stage at 60-70% of the frame width.
+  - Lift the theatre house level slightly.
+  - Shrink and dim the phone points.
+- **LED** (`shaders.ts` `LED_WALL_FRAG`):
+  - Darken the mode 6 typography background.
+  - Mode 0 (the receding portals and the louver banks) gets a soft lit background and glow, so it reads as video, not line art. These lines are most of the "drawing" look in dim cues; neon off does not remove them.
+  - Add a small, stable brightness variation per cabinet.
+  - Lower `DESKTOP_LED_HDR_EMISSIVE_GAIN` (`surfaceLighting.ts:5`) from 1.6 to about 1.25.
+- **Tour text:** remove the `strokeRect` border (`StageEngine.ts:5611-5614`; today it makes a double frame with the screen). Give the wings a different line or the secondary content, not a repeat.
+- **Pinned file:** update the `f6-lagoon` digest.
+
+**Done when**
+- Overhead shows the whole deck with no roof beam across it.
+- Detroit Act 1's stage is at least about 3x larger in frame.
+- Dim-cue portals read as filled video.
+- No double borders.
+- A first-time visitor's Signal Tower front-of-house view (`activeCamera` `'foh'`) shows the LED text cleanly.
+- Sheet before and after.
+
+**Quest cost:** 0 draws, 0 triangles. The LED shader change also applies in XR, at the same order of shader cost.
+
+**Tests:** `tests/e2e/led-cabinets.spec.mjs`, `tests/e2e/sprint17-led-response.spec.mjs`, `tests/e2e/b5-detroit-showcase.spec.mjs`; a new unit that the overhead eye is below `roofY` and above the highest truss in every venue; `f6-lagoon`.
+
+**Owner taste calls:** LED brightness; overhead angle; how bright the theatre house is.
+
+#### Sprint 76: decks, risers, stairs and rails, drawn by code
+
+**Scope.** The stage structure stays procedural, because people pick any stage size. The Meshy renders in `C:\Users\jeffr\stageforge-backups-20261211\model-rebuild\props\prop-{riser,stairs,rail,base}\out\*.png` are visual references only; no file from there is committed.
+- **Lazy chunk.** Decorative builders go in a new lazy module, `src/engine/stageDetail.ts`, because `StageEngine` is in the startup closure, which has about 914 B of headroom left. It loads after the first frame. The deck rebuilds once when it arrives; until then today's deck stands in.
+- **Deck detail** (`buildPlatformDeck`). Today a deck is bare tops plus `fixtureBody` fascia (`geometryBuilders.ts:319`).
+  - Add an aluminium edge frame on every exposed edge.
+  - Replace the flat fascia with a pleated black skirt, using velvet shading from `scenicFabrics.ts` on desktop.
+  - Give the tops a 1 x 2 m panel seam pattern and scuffed roughness through the existing deck material path.
+  - These parts get export role `preview`.
+- **New `buildDeckAccess(rig, mats)`:** stairs with stringers, treads and both handrails, plus guard rails on open upstage and side edges above 1 m.
+  - Placement: one stair at each downstage-side corner of the lowest floor-touching deck, and one between touching levels that differ by more than 0.4 m.
+  - Risers about 0.18 m.
+  - Export role `stage`.
+  - Replace the legacy four-block stairs (`StageEngine.ts:6647-6655`) with one call.
+  - Platform decks, Signal Tower's included, have no stairs today.
+- **Speed:** keep live drag rebuilds fast (`StageEngine.ts:6400` rebuilds the deck on every drag).
+- **Pinned file:** update the `f6-lagoon` digest.
+- **Hand-off:** Sprint 60 later makes user-authored stairs on `buildDeckAccess`.
+
+**Done when**
+- Signal Tower and a legacy-deck preset show framed, skirted decks with stairs and rails.
+- Decks from 2 x 1 m to 40 x 20 m, at heights from 0.2 to 3 m, get stairs that reach the floor, with no gaps or floating treads.
+- A 40-platform drag rebuild stays under 4 ms.
+- **MVR round trip:** export, re-import, and get the same platform set with no new unmatched-object findings. If that cannot hold, give generated access parts a role that MVR export skips.
+- GLB and DXF exports open.
+- Sheet before and after (z-crowd, Stage side, FOH).
+
+**Quest cost:** the XR show engine keeps today's deck and stairs; check with `xr2-show.spec.mjs` `xrBudgetPeak()`.
+
+**Tests:** `tests/v2-builder-glb.test.mjs`, the MVR export and import tests, `tests/e2e/sprint18-deck-sheen.spec.mjs`, Stage Designer specs; a new unit for stair placement and step counts across sizes; `f6-lagoon`.
+
+**Owner taste call:** pleated skirt or exposed legs and bracing. Both go on one sheet; ship the skirt.
+
+#### Sprint 85: truss joints, corner blocks, tower bases, brushed metal and reflections
+
+**Scope.** Meshy references (pictures only): `prop-{truss,corner,base}\out\*.png`. Do not instance the truss module.
+
+Truss detail goes in `stageDetail.ts`, applied from `buildTrussGeometry`, `buildTrussPath` and the festival towers:
+- Spigot couplers at path and circle section joints.
+- A real corner block instead of the chevron hub box (`geometryBuilders.ts:546-548`) and at path corners.
+- End plates with bolts.
+- **Festival towers** (`geometryBuilders.ts:1818-1819` scale a box truss by 1.7 on two axes, making the tubes 1.7x thick and oval): build them at the right profile size, and add base plates with outriggers.
+- Brushed-metal grain along the tubes, reusing the brushed band in `hardwareMaterials.ts`.
+- Reuse the `chrome`, `darkSteel` and `aluminumTruss` materials, so `batchHardware` adds no draws.
+
+Reflections (`src/engine/wetDeck.ts` `stageEnvironmentPlan`, `buildStageEnvironment`): replace the five neutral cards with a venue-shaped plan (dark ceiling, bright rig strips at truss height, dim walls). Keep one PMREM at today's size.
+
+**Done when**
+- z-truss and the festival wide shot show couplers, corner blocks, true-diameter festival chords and base plates.
+- Metal and the wet deck show rig strips.
+- Desktop draws are unchanged and the triangle increase is logged.
+- Sheet before and after.
+
+**Quest cost:** the XR show engine builds today's truss; 0 change.
+
+**Tests:** `tests/truss-mounts.test.mjs` (mounts and hoist anchors unchanged), `tests/render-budget-bank.test.mjs` (the festival count changes only with a logged reason; arena stays at 1,768), `tests/e2e/sprint23-wet-deck.spec.mjs`.
+
+#### Sprint 71: preserve attached assets and reconcile MVR imports
+
+**Scope** — Findings **10, 12 and 23**. Preserve trajectory and other required assets owned by retained document layers when replacing rigs or interchange data. Independently verify required document references before serialization. Compare supported MVR UUIDs in both directions and require review of unsupported external additions. Harden GDTF optics extraction with unique canonical description selection, bounded entry counts and aggregate expanded-byte limits before inflation.
+
+**Done when** — A drone show survives rig and MVR imports and a clean-profile bundle reopen. Added external trusses and screens are preserved or explicitly presented for review. Duplicate or over-budget descriptions fail before inflation and leave the current show unchanged. Valid existing MVR and GDTF fixtures remain compatible.
+
+#### Sprint 72: content-addressed GLBs and Quest texture admission
+
+**Scope** — Findings **11, 22 and 24**. Make model replacement update the digest, asset identity, bounds, dimensions and all placements atomically, or disable generic replacement for these models until that operation is safe. Preserve exact-digest relinking. Deduplicate bundle bytes before getter access and bound cache concurrency. Reserve decoded XR texture memory by unique digest before expensive work, in deterministic stage order.
+
+**Also** (logged `qa-85` R1 to R4 and `qa-89` R1 and R2): stale healthy or cross-show model notices, a short `buffers[0]` accepted, status recomputed on every render, a cancelled preview leaving a GLB looking available, and tier labels shown for a picked role. Reports are in `%LOCALAPPDATA%\stageforge-overnight\codex-inbox\`.
+
+**Done when** — Replaced models reopen correctly in an empty browser profile and standalone XR. Repeated aliases do not multiply full model copies or writes. The aggregate 64 MiB decoded texture limit includes deferred XR mounts, with deterministic shared placeholders for overflow. Invalid replacements preserve the old model.
+
 #### Sprint 46: Quest codecs (KTX2 and Meshopt) in user GLBs
 Support `KHR_texture_basisu` and `EXT_meshopt_compression` in user GLBs through three's `KTX2Loader` and `MeshoptDecoder`, behind the existing limits and before any GPU allocation, lazy-loaded, with the decoders bundled locally (zero network fetches, never a CDN), `scripts/check-bundle.mjs` still passing, licences MIT, ISC, BSD or Apache-2.0 and listed in `THIRD_PARTY_NOTICES.md`. The web app has no CSP, so it works there. The desktop CSP in `desktop/protocol.cjs` has `script-src 'self'` without `'wasm-unsafe-eval'`, which the WebAssembly decoders need. **The owner approved this change in chat on 2026-12-11, for this sprint only:** add exactly the token `'wasm-unsafe-eval'` to `script-src` in `desktop/protocol.cjs` and nothing else. Never add `'unsafe-eval'`, `'unsafe-inline'` for scripts, a remote origin or a CDN, and leave every other directive as it is. Add a test that the served CSP equals the exact expected string and that `script-src` has no other token, run the packaged desktop smoke (the Electron suite in the wave gate), confirm a compressed GLB imports on Desktop with zero network requests, and record the old and new CSP strings in the Overnight log. This is a security change: Sprint 46 also runs `gate:fast`.
+
+#### Sprint 75: XR budget enforcement, cue fidelity and explicit warning
+
+**Scope** — Findings **17 and 25**. Clear interrupted fades on snap cues and advance delayed events using their elapsed offset. Evaluate base-venue admission even with no imported models. Correct sustained triangle-only overload handling with and without confetti. Preserve hysteresis, the existing static reserve and deterministic fallback.
+
+The standalone XR landing page currently shows a limiter badge. Add a conspicuous flashing-light, photosensitivity, motion and simulated-laser warning before immersive entry, consistent with Studio. Immersive entry already needs one trusted click (`tests/e2e/xr2-show.spec.mjs`, "starts immersive VR from one trusted click"); keep that and put the warning before it, so the confirming click is the trusted gesture that calls `requestSession`.
+
+**Done when** — Linear playback and seeking agree for interrupted and delayed fades. Boundary tests cover 165/166 calls and 420,000/420,001 triangles per eye, base-only scenes, overload recovery and the final fallback. Stock showcase scenes remain usable within budget. Cold starts, deep links, offline launches, handoffs and resumes cannot enter immersive VR past the warning automatically. Cancellation is safe. Run the full gate.
+
+#### Sprint 77: gear housings 1 — loader and moving heads
+
+**Models taken in.** The runner reads the model folder directly; `overnight.ps1` allows non-workspace access. Let `SRC` = `C:\Users\jeffr\stageforge-backups-20261211\model-rebuild`. Copy these 14 GLBs, unchanged, into `public/models/gear/`:
+- `SRC\props\prop-fx-head-{bmfl,macultra,megapointe,perseo,sharpy,t1,wash19,wash7}\out\prop-fx-head-*.glb` (8)
+- `SRC\props\prop-fx-yoke-{round,slim,straight}\out\*.glb` (3)
+- `SRC\props\prop-fx-base-small\out\prop-fx-base-small.glb`
+- `SRC\props\prop-head\out\prop-head.glb`
+- `SRC\props\prop-head-base\out\prop-head-base.glb`
+
+**Records that go with them:**
+- `assets-src/gear/provenance.json`: the matching `prop-*` entries from `SRC\provenance.json` (Meshy task ids, source-picture SHA-256, prompts), plus each committed file's SHA-256.
+- `assets-src/gear/fixtures-real.json`: a copy of `SRC\fixtures-real.json`, used for true sizes.
+- One row per file in `docs/assets.md`: made with Meshy 7.5 image-to-3D; licence CC0-1.0, the same as the figures (owner, 2026-12-11); record it and continue unless the owner says otherwise; the Meshy AI label kept.
+- Check that each texture still carries the Meshy XMP label (`SRC\props\prop-*\label.xmp` is the reference).
+- Do not copy the `.png` check pictures, `input.png` or the raw models.
+
+**Scope**
+- New lazy module `src/engine/gearModels.ts` (dynamic import, 0 B at startup). It:
+  - loads and validates each GLB: one mesh, one material, triangles at or below the `finish-props.sh` table (head 1,400, wash19 2,200, wash7 1,600, yokes 300 to 600, bases 600 to 900);
+  - scales each to the `fixtureModels.ts` spec size;
+  - hands base, yoke and head housings to `FixtureModelCache`.
+- Engine lenses, lamps, zoom lens, beam origins and pivots stay exactly as they are; batching stays in the existing compound batches (`renderBatcher.ts`).
+- Fall back to the procedural housing when a file is missing, loading or invalid, or when the XR gate applies.
+- **Exports keep the procedural housings**, so no Meshy textures go into user files and export goldens stay unchanged.
+
+**Done when**
+- Signal Tower and Arena show the new heads.
+- A unit test proves identical lens and pivot positions for each moving fixture before and after.
+- GLB and MVR exports are byte-identical with the models loaded and not loaded.
+- 5080 frame time and draws are logged. The lead measures the 4060 between rounds; this never holds the queue. If the draw increase is over 16 on Signal Tower, file a texture-atlas follow-up (atlas packing needs Blender on the Mac).
+- The XR show never requests `/models/gear/`, checked in the network log, and the files are not in the XR precache.
+- Sheet: Stage side, z-truss, and one close-up of each head.
+
+**Quest cost:** 0 (XR gate).
+
+**Tests:** `tests/render-budget-bank.test.mjs`, `tests/e2e/render-budget.spec.mjs`, `tests/sprint2-fixture-optics.test.mjs`, `tests/e2e/xr2-show.spec.mjs`, `tests/xr2-pwa.test.mjs`; a new `tests/gear-models.test.mjs` covering validation, scale, fallback, lens and pivot parity, and export parity.
+
+#### Sprint 86: gear housings 2 — fixed fixtures, effects and lens counts
+
+**Models taken in** (into `public/models/gear/`, with records as in Sprint 77). These 23 files:
+- `SRC\props\prop-fx-{atme,atomic,bar-base,bar-head,co2,jdc1,laser-big,laser-club,molefay,par-can,par-source,strike4,theone,unique,viper,zr45}\out\*.glb` (16)
+- `SRC\props\prop-{blinder,par,strobe,laser,co2-jet,fogger,hazer}\out\*.glb` (7)
+
+**Scope**
+- Map each file to its catalogue entries and body family through a table in `gearModels.ts`, scaled from `assets-src/gear/fixtures-real.json`.
+- Keep the procedural lenses, strips and cells.
+- Fix in `fixtureModels.ts`:
+  - Spiider and Aura XB get 19 lenses in a honeycomb.
+  - LEDBeam 150, Rogue R1 and Aura XIP get 7.
+  - Molefay is maroon with a chrome yoke.
+
+**Done when**
+- z-crowd, the floor FX and the side views show the housings.
+- Lens counts are right.
+- Frame time is logged.
+- The XR show is unchanged.
+- Sheet before and after.
+
+**Quest cost:** 0 (XR gate).
+
+**Tests:** as Sprint 77, plus the multi-cell face units and `tests/e2e/p4-fixture-preview.spec.mjs`.
+
+#### Sprint 89: gear housings 3 — speakers, booth, hoists, barricade and scenery
+
+**Models taken in** (into `public/models/gear/`, with records as in Sprint 77). These 13 files:
+- `SRC\props\prop-{line-array,subwoofer,wedge,dj-booth,hoist,barricade,arch,foil-star,marquee,tentacle}\out\*.glb` (10)
+- `SRC\props\prop-{castle,spire,fountain}\out\*.glb` (3), taken only if a matching object already exists in the app (for example in the Lagoon spectacle). Otherwise log them as parked; do not add a new prop kind, because that needs a schema.
+
+This completes the 50 housings (28 `prop-fx-*` and 22 generic). `prop-{truss,riser,stairs,rail,corner,base}` are references only and are not copied. `prop-{flame,drone,projector,camera}` are not queued.
+
+**Scope**
+- Line arrays and subs keep each profile's cabinet sizes (`SPEAKER_PROFILES`).
+- The hoist keeps its chain mesh and anchor.
+- The barricade keeps the `AUDIENCE_FRONT_RAILS` height and offset.
+- Props keep their `StagePropKind` (`tentacle`, `star`, `arch`, `marquee`) footprints.
+
+**Done when**
+- PA close-up, FOH and the front of the stage show the housings.
+- Load calculations, plot and exports are unchanged.
+- Frame time is logged.
+- The XR show is unchanged.
+- Sheet before and after.
+
+**Quest cost:** 0 (XR gate).
+
+**Tests:** as Sprint 77, plus the rig-load and plot-plan units and `tests/e2e/b5-detroit-showcase.spec.mjs`.
+
+#### Sprint 78: crowd figures 1 — contract, 21 costume slots and 13 ordinary-people rebuilds
+
+**How the 60 map to the app.** The mapping comes from `SRC\rebuild-plan.md`; `SRC` is `C:\Users\jeffr\stageforge-backups-20261211\model-rebuild`. The runner reads that folder directly (`overnight.ps1` allows non-workspace access).
+- The app has 16 ordinary people and 21 costume slots.
+- The 60 rebuilt figures are 21 costume slots and 39 crowd figures.
+- Of the 39 crowd figures, 13 rebuild existing ordinary people: the 12 `w-<slot>` figures, plus `windbreaker`.
+- The other 26 are new characters (Sprint 87).
+- `cropped-jacket`, `denim` and `hearing-aid` have no rebuild and stay as they are.
+- `grey-bob`, `head-wrap` and `wide-leg` (no `w-` prefix) are second builds of the same three people as `w-grey-bob`, `w-head-wrap` and `w-wide-leg` (same prompt text). Sprint 87 adds them as extra characters, `grey-bob-2`, `head-wrap-2` and `wide-leg-2`, so all 60 go in (owner decision).
+
+**Models taken in.**
+- Copy each figure's four files, `SRC\roster\<id>\small\<id>-{relaxed,attentive}-{near,far}.glb`, into `public/models/humans/`, renamed to the app's existing file pattern (`<characterId>-<pose>-<lod>.glb`) for the target characterId. Replace the old files with the same names.
+- **Costume slots (21).** Five map to `costume-stageforge-<name>-v1`: m-alien to `alien`, m-fox to `fox`, m-moth to `moth`, m-robot to `robot`, m-ticket-taker to `ticket-taker`. The other 16 map to `costume-stageforge-steamboat-1928-` plus:
+
+  | Figure | Slot suffix |
+  |---|---|
+  | m-cat | `galley-cat` |
+  | m-cow | `cow-thin` |
+  | m-cow-round | `cow-round` |
+  | m-dock-bird | `dock-bird-upright` |
+  | m-dock-bird-leaning | `dock-bird-leaning` |
+  | m-duck | `waterfowl` |
+  | m-goat | `goat` |
+  | m-minnie | `minnie` |
+  | m-minnie-ukulele | `minnie-with-ukulele` |
+  | m-mouse-bare | `mickey-bare` |
+  | m-mouse-capped | `mickey-capped` |
+  | m-parrot | `parrot` |
+  | m-pete | `pete` |
+  | m-piglet | `piglet-light` |
+  | m-piglet-dark | `piglet-dark` |
+  | m-sow | `sow` |
+
+- **Ordinary people (13).** These figures map to these characterIds:
+
+  | Figure | characterId |
+  |---|---|
+  | w-button-up | `button-up` |
+  | w-cargo | `cargo` |
+  | w-dastar | `dastar` |
+  | w-flannel | `flannel` |
+  | w-grey-bob | `grey-bob` |
+  | w-head-wrap | `head-wrap` |
+  | w-hijab | `hijab` |
+  | w-kippah | `kippah` |
+  | w-kurta | `kurta` |
+  | w-sweater | `sweater` |
+  | w-undercut | `undercut` |
+  | w-wide-leg | `wide-leg` |
+  | windbreaker | `windbreaker` |
+
+- Regenerate `public/models/crowd-thumbnails/<characterId>.webp` for these 13 from `SRC\roster\<id>\still.png`, at the existing thumbnail size, using a browser canvas if the repo has no converter.
+- Do not copy `rigged.glb`, `sparkle\`, or `answer.txt`.
+
+**Records**
+- One manifest row per variant, with the existing `license: CC0-1.0` and `sha256` fields.
+- `docs/assets.md` rows: Meshy task id, source-picture SHA-256 and prompt, from `SRC\provenance.json` and `SRC\roster\<id>\prompt.txt`.
+- The derived-figure notes from `SRC\rebuild-plan.md`:
+  - m-minnie comes from pilot minnie01-75, and m-pete from pete01-t25.
+  - m-minnie-ukulele, m-dock-bird-leaning and m-piglet-dark are derived.
+  - m-mouse-capped and m-mouse-bare are modelled by hand in `mouse.py`, with no AI mesh.
+- The note that CC0 gives no trademark rights in the 1928 characters.
+- The Meshy XMP label kept in every texture.
+- Copy `SRC\finish.py` and `SRC\shrink.py` to `assets-src/humans/`.
+
+**Scope**
+- `src/data/detailedCrowdModels.ts` and `scripts/verify-humans.mjs` change together:
+  - Accept a Meshy provenance record alongside MPFB.
+  - Set the content caps to the measured size of the final set (37 existing characters plus 26 new, about 252 variants), rounded up: `MAX_HUMAN_MANIFEST_ENTRIES` at most 320, `MAX_HUMAN_MANIFEST_BYTES` at most 256 KiB, `MAX_HUMAN_DIRECTORY_BYTES` at most 128 MiB.
+  - Raise the height cap to 2.6 m for the potted-plant figures.
+- The loader rejects the whole manifest over the cap (`src/engine/detailedHumans.ts`, around line 256), so the caps land in this sprint.
+- Runtime budgets do not change: 1,200,000 triangles, 96 draws, 384 MiB textures.
+
+**Done when**
+- `npm run verify:humans` passes.
+- The costume and replaced figures render near and far in the Detroit acts and the Stage Designer crowd.
+- `public/models/humans` is not in the XR precache.
+- Sheet: FOH, z-crowd, a Detroit act.
+
+**Quest cost:** 0. Detailed humans run only when `renderTier === 'high'` (`StageEngine.ts:1324`), and tier alone does not guarantee that on Quest. So add the XR gate, and test that the XR show loads no `/models/humans/` file.
+
+**Tests:** `tests/detailed-humans.test.mjs`, `tests/e2e/detailed-humans.spec.mjs`, `tests/desktop/detailed-humans-offline.spec.mjs`, `tests/xr2-pwa.test.mjs`.
+
+#### Sprint 87: crowd figures 2 — 26 new characters and the frame-rate check
+
+**Models taken in** (files and records as in Sprint 78; 104 GLBs). The new characterId is the figure id, except for the three second builds:
+- `f-bird-flamingo`, `f-bird-toucan`, `f-dino-green`, `f-dino-purple`, `f-mushroom-blue`, `f-mushroom-red`, `f-wig-dad`, `f-wig-mid`, `f-wig-short`, `f-wig-tall`, `f-wig-tall-woman` (11)
+- `mime-short`, `mime-stout`, `mime-tall` (3)
+- `p-cactus`, `p-monstera`, `p-sunflower` (3)
+- `v-cream`, `v-drama`, `v-hearts`, `v-sax`, `v-tank`, `v-vamp` (6)
+- `grey-bob` as `grey-bob-2`, `head-wrap` as `head-wrap-2`, `wide-leg` as `wide-leg-2` (3)
+
+Thumbnails go to `public/models/crowd-thumbnails/<characterId>.webp`, made as in Sprint 78.
+
+**Scope**
+- Add the characters to the default audience mix and the crowd picker (`src/data/crowdModels.ts` and the placement code). Keep the respectful-crowd rules in `docs/assets.md`: no race or ethnicity labels or sliders.
+- Measure Festival Mainstage with a full crowd, before and after, on the 5080. The lead measures the 4060 too.
+- If p95 frame time worsens by more than 10%, lower how many figures show in near detail at once (never the roster or a budget), and log it.
+
+**Done when**
+- All 60 rebuilt figures are in the manifest and appear in generated crowds.
+- `npm run verify:humans` passes.
+- Frame-rate receipts are recorded.
+- Sheet: FOH, z-crowd, festival wide.
+
+**Quest cost:** 0 (XR gate, as in 78).
+
+**Tests:** as Sprint 78, plus `tests/crowd-6b.test.mjs`.
+
+**Owner taste calls**
+- The sparkle versions of w-cargo, w-grey-bob, w-flannel and w-undercut: `SRC\sequin-outfits.png`, files in `SRC\roster\<id>\sparkle\`. They are not copied unless chosen.
+- Whether the three second builds stay or are dropped.
+- If frame rate forces a cut: which figures to show less often.
+
+#### Sprint 88: crowd poses, seating, sky and curtains
+
+**Scope**
+- **Crowd poses:** `src/data/crowdPlacement.ts` `defaultAudienceHouse` uses the existing concert figure and pose set for generated standing crowds (varied arms, tint and response timing; authored crowds untouched). Measure triangles per figure in the XR show. If the concert figure is cheaper (the review says 224 against 260; unverified), use it there and record the Quest triangles saved. This is the plan's one source of new Quest headroom.
+- **Arena seating** (`buildVenueArchitecture`): row tint variation through vertex colours, aisle step lights, and `evaluateArchitecturalAo` corner darkening.
+- **Festival:** a horizon gradient behind the seeded stars.
+- **Curtains:** darker fold roots.
+- Keep it small; Sprints 57 and 58 reuse these materials.
+
+**Done when**
+- Wide arena and FOH show readable seat banks.
+- The festival sky has a gradient.
+- Poses visibly vary.
+- `xrBudgetPeak()` is at or below the receipt, with any saving recorded.
+- Sheet before and after.
+
+**Quest cost:** neutral or negative.
+
+**Tests:** `tests/render-budget-bank.test.mjs` (update the 1,768 arena count only with a logged reason), `tests/crowd-6b.test.mjs`, `tests/e2e/xr2-show.spec.mjs`.
+
+#### Quest 3S owner checklist and packaging — unnumbered, never blocks the queue
+
+After Sprints 46, 75 and all graphics waves (Look 1 to Look 4: 83, 73, 74, 84, 76, 85, 77, 86, 89, 78, 87, 88) have landed, hand the owner the deployed build and [Quest preparation checklist](docs/quest-prep-checklist.md). The owner will open the Quest 3S at this point.
+
+Complete all six checklist sections on real hardware. Record the exact build, headset and browser versions, online and offline startup, warning and gesture behavior, standalone rendering, Studio entry and exit over five cycles, camera isolation, navigation, audio, flash limiter, blackout and a ten-minute endurance run. Attach actual headset frame-time and thermal evidence under `docs/receipts/`. Record owner approval.
+
+After checklist sign-off, package the existing web application with Meta's Bubblewrap tool (decided 2026-12-12, at the owner's request, after Claude Opus and Fable consults agreed on packaging behind a headset test). Reuse the web renderer, existing XR shell and PWA. No native rewrite. Preserve the explicit warning and user gesture on every immersive entry route.
+
+Packaging requires the owner’s verified Meta developer account, permanent HTTPS origin with `/.well-known/assetlinks.json` at the origin root, signing key and demo-track licence decision. Verify the installed package, association, offline behavior and headset launch before making distribution claims.
+
+Continue the numbered queue while any of these items are outstanding.
+
+#### Sprint 79: reduce recording, recovery and export overhead
+
+**Scope** — Findings **26 and 27**, including both parts of 27. Reject permanently oversized media by `File.size` before reading it, remember rejected file identities during recording and retain relink information. Avoid duplicating a full archive buffer for browser saves. Materialize binary IPC bytes only where required. Replace repeated forward timeline scans during offline export with a stateful event cursor and deterministic backward reconstruction.
+
+**Done when** — Oversized media is not reread every checkpoint. Browser bundle downloads avoid the redundant archive-sized copy. Forward export scales with events and frames rather than their product. Backward seek, cancellation and re-export match the existing resolver. Record time and memory comparisons for a representative large show.
+
+#### Sprint 80: match offline video to live playback
+
+**Scope** — Findings **15 and 16**. Apply the resolved LED video binding, clip-relative time, pause state and media readiness at each transition. Apply visual cue-preview interpolation through the existing engine APIs. Restore the original media and preview states after completion, cancellation or failure.
+
+**Done when** — A clip launched ten seconds into a show exports its second second at show time twelve seconds. Clip changes, pauses, backward seeks and cue fades match Studio frame samples. Cancellation restores the original desk. Flash and physical-output protections remain unchanged.
+
+#### Sprint 81: OSC shutdown, feedback consent and controller completeness
+
+**Scope** — Findings **20 and 21**. Make native OSC receive shutdown independent of invalid feedback configuration, reconcile UI with confirmed listener state, and discard events from disabled receivers. Require distinct, default-off browser feedback consent and clear it on disconnect.
+
+Preserve existing computer audio, controller learn, APC40 and Resolume functionality. First locate the source of the claimed APC40 "Stop note 92" discrepancy (not found in `docs/apc40-deep-house.md` or `src/input/apc40*.ts` on 2026-12-12); if it exists, reconcile it with the mkII control surface and the existing mapping, otherwise log "not found". Implement an appropriate action only for a verified missing physical control. This is a bounded controller-completeness check.
+
+**Done when** — Fault-injected OSC configuration failures cannot leave a hidden active receiver. Browser input alone transmits no feedback. Mock MIDI exercises the complete mapped control set, learning, disconnect, held-effect release, device replacement and forwarding. Master, clear and blackout remain lighting controls. Supply the remaining physical APC40, other-controller and Resolume checklist. Run the full gate.
+
+#### Sprint 51: custom person import, validator and performer
+Let the operator add their own person model (GLB) as a performer on stage. Validate it against the same contract and limits as the bundled detailed humans before any GPU allocation (one mesh, one material, size, triangles, texture size, no external resources, a sensible height), light it like the other performers, save it in the `.stageforge.zip` bundle through `src/data/bundleAssets.ts`, and exclude it from the stage GLB export (export roles). As of 2026-12-11 no person import exists in `src`. Needs Sprint 43. The respectful-crowd rules in `docs/assets.md` still apply.
+**Added 2026-12-12:** needs Sprint 78 (bundled-human contract with Meshy provenance and new caps); log BLOCKED without it.
+
+#### Sprint 52: custom person import, crowd integration
+Let the operator place their own person model as an audience member with the crowd lighting, a far version or a clear fallback, and no race or ethnicity labels or sliders anywhere.
 
 #### Sprint 47: D4 Slice B, custom fields and exports
 Card D4 slice B, first half: bounded exportable custom fields and optional layer-parent editing in Stage Designer, and layer mapping into filtered CSV, SVG, DXF and MVR exports, built on `main`'s D4 Slice A and the v20 contract and on Sprint 40's findings. Use a schema bump only if Sprint 40 showed one is needed.
@@ -986,12 +1597,6 @@ Card D6, first slice: label tokens with a bounded allowlist and a deterministic 
 
 #### Sprint 50: D6 production templates
 Card D6, second slice: reusable rig and stage production templates, built on Sprint 49.
-
-#### Sprint 51: custom person import, validator and performer
-Let the operator add their own person model (GLB) as a performer on stage. Validate it against the same contract and limits as the bundled detailed humans before any GPU allocation (one mesh, one material, size, triangles, texture size, no external resources, a sensible height), light it like the other performers, save it in the `.stageforge.zip` bundle through `src/data/bundleAssets.ts`, and exclude it from the stage GLB export (export roles). As of 2026-12-11 no person import exists in `src`. Needs Sprint 43. The respectful-crowd rules in `docs/assets.md` still apply.
-
-#### Sprint 52: custom person import, crowd integration
-Let the operator place their own person model as an audience member with the crowd lighting, a far version or a clear fallback, and no race or ethnicity labels or sliders anywhere.
 
 #### Sprint 53: cable book G1, devices, ports and runs
 Card G1. Define in this sprint's schema bump every field that Sprints 54 to 56 need (devices, ports, runs, route waypoints, stock rules), so the cable-book waves add no further schema. D1 and D2 are complete.
@@ -1007,18 +1612,22 @@ Card G3, second slice: branching and cyclic DMX, power, AV and network diagrams.
 
 #### Sprint 57: venue V4 slice 1
 Card V4: enclosing walls, doors and ceiling. This sprint defines the wave's one schema bump, with the fields Sprint 58 needs (seating rows, rake, aisles, accessibility, seat inventory).
+**Added 2026-12-12:** reuse Sprint 88's seating materials for authored seats.
 
 #### Sprint 58: venue V4 slice 2
 Card V4: seating rows, rake, aisles, accessibility and seat inventory, on Sprint 57's schema.
+**Added 2026-12-12:** reuse Sprint 88's seating materials for authored seats.
 
 #### Sprint 59: venue V5 slice 1
 Card V5: sightlines and obstruction overlays. This sprint defines the wave's one schema bump, with the fields Sprint 60 needs.
 
 #### Sprint 60: venue V5 slice 2
 Card V5: parametric stairs, ramps and drapes, on Sprint 59's schema.
+**Added 2026-12-12:** build authored stairs on Sprint 76's `buildDeckAccess` (in `src/engine/stageDetail.ts`) instead of a second stair builder.
 
 #### Sprint 61: AV A1, pitched LED surfaces
 Card A1. This sprint defines the wave's one schema bump, with the fields Sprints 62 and 63 need (projectors, camera sensor and lens).
+**Added 2026-12-12:** keep Sprint 84's LED shader changes (mode 0 background, cabinet variation, typography) on pitched surfaces.
 
 #### Sprint 62: AV A2 slice 1, projectors
 Card A2: projector throw, lens shift, footprint and a two-projector blend.
@@ -1028,11 +1637,64 @@ Card A2: camera sensor and lens frustums with an optional picture-in-picture. Ex
 
 #### Sprint 64: AV A3, live image and screen capture
 Card A3. Never grant capture in the Pitch Viewer or in headless CI without mocked media tracks, and verify every track stops on close, switch or deny. Do not change Electron's display-media or permission handlers without the owner's OK (log the Desktop half BLOCKED). This sprint defines the wave's one schema bump, with the fields Sprint 65 needs.
+**Added 2026-12-12:** the Desktop half is conditional Sprint 82 (owner approval of Electron display-media and permission handler changes); the browser half closes here.
 
 #### Sprint 65: AV A4, pixel-map preview
 Card A4, on Sprint 64's schema and the shipped P2 network contract.
 
 **Card sprints (44 and 47 to 65):** read the card's row in `docs/implementation-plan.md`, its "Scheduling after the first milestone" table and "Implementation gate and handoff" section. Deliver the first demonstrable vertical slice, with unit tests and a browser spec for anything with UI. Update the ledger, and mark a card COMPLETE only when every acceptance criterion is met.
+
+#### Sprint 82: AV A3, Desktop capture permissions — conditional
+
+**Scope** — BLOCKED until the owner explicitly approves Electron camera and display-media handler changes. After approval, implement camera permission checks and requests, the applicable macOS camera prompt, and an explicit display-source chooser for the authenticated active editor only. Reuse Sprint 64’s wall targeting, placeholder and teardown paths. Do not expand other permissions or change CSP.
+
+**Done when** — Built Electron tests cover editor-only access, denial, cancellation, revocation, device loss, late callbacks, Viewer isolation, window destruction and show replacement using mocked capture. No headless real-media grants. Every track is released and the saved show remains private. Document the physical camera/window smoke test. Run the full gate and close A3 when all acceptance evidence is available.
+
+#### Parked work (not queued)
+
+These cards are outside the authorized runner queue. The owner can add a card by its ID. Allocate the next available numeric sprint IDs when it is authorized.
+
+Sizes are planning estimates in approximately three-hour rounds.
+
+| Card | Parked scope | Rough size | Natural insertion point |
+|---|---|---:|---|
+| E1 | Declarative equipment packs, digest-based identity, offline resolution and controlled upgrades | 2–3 rounds | After Wave C or G, using the portable asset contract |
+| E4 | Data-only importer mappings and paperwork templates, capability and containment feasibility | 2–3 | After E1 and Wave I |
+| V1 | Bounded DXF reference-plan import, units, layers and alignment | 2–3 | Before Wave L, or alongside a later venue extension |
+| P5 remainder | Receive-only multicast interface joins and real-console capture qualification | 1–2 plus witness | After Wave F, independently of physical output |
+| P7 | Wider physical-network output across U1–U16 | 3–5 plus separate release authorization | After P5 qualification and a dedicated physical-output decision |
+| A5 | Speaker dispersion, aiming, coverage and characterized acoustic estimates | 2–3 | After Wave L supplies listening planes |
+| A7 | Truss arcs, snap relationships and MVR Support export | 2–3 | After Wave Look 2 (Sprints 76 and 85), using the shipped A6 foundation |
+| G4 | Rack elevations, slot/depth validation and printable layouts | 1–2 | After Wave K |
+| 24d | Baked show package and native runtime handoff | 3–5 | Only after an explicit go-native trigger and Quest evidence |
+| Dead-control audit | Application-wide control audit and extended offline conference runbook | 1–2 | After Wave O or P, ahead of a conference build |
+| D4 remainder | Fixture model, universe, phase, weight and patch overlay modes | 1 | Immediately after 48 if requested |
+| E5 | Elective IFC, NDI and BCF integrations | 2–4 per elected integration | After the relevant V3, A3 or E2 workflow, independently |
+
+The last two rows preserve the additional unqueued boundaries already recorded in the implementation ledger.
+| Gear texture atlas | Pack the gear housings' 512 px textures into one or two atlases (needs Blender on the Mac) | 1 | Only if Sprint 77's draw measurement asks for it |
+| Drawn cables | Render cable runs from the cable book | 1 | After Wave K |
+| Meshy effects models | `prop-flame`, `prop-drone` (nearest drones only), `prop-projector`, `prop-camera` | 1 | After Wave N |
+| Cinematic preset work | Shadow maps, SSAO, planar reflections | — | Cut: little visible return |
+
+**Not queued (owner adds them later):** E1, E4, V1, P7 and P5's multicast slice, A5, A7, G4, the baked show package (`24d`, waits for a go-native trigger), and a dead-control audit with an offline conference runbook beyond Sprint 42's.
+
+**Owner steps that run alongside and never hold the queue:** the Quest headset checklist (`docs/quest-prep-checklist.md`); buying signing for Windows and macOS; the APC40 smoke test; which terms `public/demo/track.mp3` is published under (the owner said on 2026-12-11 that the track is theirs; `docs/assets.md` still lists the licence terms as pending, so do not edit that file or pick terms for them); and approving any change to Electron's display-media or permission handlers, which Sprint 64's Desktop capture needs. Already approved by the owner on 2026-12-11: `'wasm-unsafe-eval'` in the desktop CSP, for Sprint 46 only (Sprint 46's existing text carries the exact rule). Owner looks at each graphics sheet after its push; their verdict never holds the queue (each look value is one named constant).
+
+#### Finding coverage (repository review 2026-12-12)
+| Findings | Sprint | Area |
+|---|---:|---|
+| 1, 2, 3, 7 | 66 | Unsaved work and recovery ownership |
+| 4, 6, 13, 14 | 67 | Native file transactions and serialized-size limits |
+| 5, 8, 9 | 68 | Session suspension and document isolation |
+| 29 | 69 | Phone performance benchmark reliability |
+| 18, 19, 28 | 70 | PWA lifecycle and offline media |
+| 10, 12, 23 | 71 | Attachment integrity, MVR and GDTF |
+| 11, 22, 24 | 72 | GLB identity, allocation and Quest memory |
+| 17, 25 | 75 | XR playback and budget enforcement |
+| 26, 27 | 79 | Recording, save and export efficiency |
+| 15, 16 | 80 | Offline video fidelity |
+| 20, 21 | 81 | OSC shutdown and privacy |
 
 ### Sprint 0: whole-codebase QA sweep
 
@@ -3161,3 +3823,11 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
     - Pages `--base=/stageforge/`: `xr-show.html` `1,852,409 B` raw (**`+0 B` vs `8ce5d2d`**), `index.html` non-schema `3,051,905 B` raw (**`+0 B` vs `8ce5d2d`**), `showFile-*.js` `47,409 B` (`+0 B`), `HTML base-path guard (/stageforge/): PASS`, `XR bundle guard: PASS` (`dist/` rebuilt back to default `./`).
   - **Hardware boundary:** No physical Meta Quest headset was connected during this unattended run; per-tier and XR ceiling numbers match `HANDOFF.md:973` and `XR_SHOW_MAX_*` unchanged.
   - `git diff --check` & `git status --short`: clean; zero stray `node.exe` / `electron.exe` processes; pre-existing `$env:TEMP\stageforge-overnight\STOP` left intact (Wave 2 continues with **Sprint 46** next).
+
+### 2026-12-12 Sprint 45 lead QA and push; queue re-baselined (Sprints 40 to 89)
+- **`gate:wave` on `a522824`:** typecheck, unit, build and bundle passed; browser 475 passed, 1 failed (`xr2-pwa` first install, no worker registered; Sprint 45 touched no PWA code). That spec file then passed 18 of 18 (`--repeat-each=3`), and `--from perf` passed: perf 14 of 14, desktop 31 passed, 1 skipped.
+- **`a522824`** pins `phoneFrameRate: 'full'` in the two sprint23 phone CPU checks; budgets and sample counts are unchanged. A trial at ten pairs ran past the 5-minute test timeout and was dropped before commit.
+- **agy `qa-89` (`8ce5d2d..a522824`): NO BLOCKERS.** Logged, not fixed: R1 Medium (preview then cancel leaves a GLB looking available) and R2 Low (tier labels for a picked role). Both are in Sprint 72.
+- **Pushed** `main` at `a522824`.
+- **Startup size** on the `/stageforge/` base: `index.html` non-schema +842 B of 1,536 (694 B left).
+- **Plan:** re-baselined with the owner's pre-approval; drafted by GPT-6.3-Astra (ultra), converged by Claude Opus 5.5.

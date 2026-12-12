@@ -1,10 +1,12 @@
 # StageForge 3D implementation plan
 
-> Written by Codex on 2026-11-25 against `a0d399d`; original source line links below are as of that commit unless dated `2026-12-11`. What is queued to be built is set in [HANDOFF.md](../HANDOFF.md#current-plan-owner-approved-2026-12-11-hardened-v2-sprints-40-to-65-run-in-waves). Review notes: [reviews/codex-implementation-plan-2026-11-25.md](reviews/codex-implementation-plan-2026-11-25.md).
+> Written by Codex on 2026-11-25 against `a0d399d`; original source line links below are as of that commit unless dated `2026-12-11`. What is queued to be built is set in [HANDOFF.md](../HANDOFF.md#current-plan-owner-authorized-re-baseline-2026-12-12-sprints-40-to-89). Review notes: [reviews/codex-implementation-plan-2026-11-25.md](reviews/codex-implementation-plan-2026-11-25.md).
 
 **First milestone.** Console-driven lighting preview shipped in P1–P4. An operator can open a show, see two fixtures respond independently to a loopback console, stop the source, and return to the desk. The acceptance test observes the rendered result and the absence of physical transmission.
 
-**Scheduling as of 2026-12-11 (Sprint 40 ledger triage at `ad54382`).** `main` is at `ad54382` with app `1.6.1` and Show JSON `v1–v24`. Sprints `40–65` run in Waves `0–11` as defined in [HANDOFF.md](../HANDOFF.md#current-plan-owner-approved-2026-12-11-hardened-v2-sprints-40-to-65-run-in-waves). The **Status ledger (2026-12-11)** immediately below is the single authoritative status and gap reference for every non-complete card; re-read `HANDOFF.md`, this ledger, and `HEAD` at pickup, skip completed work, and update a card to `COMPLETE` here only when every acceptance criterion is backed by passing tests. [Show format](show-format.md)
+**Scheduling as of 2026-12-12.** The queue was re-baselined with the owner's pre-approval: Sprints `40–89`, in the order of [HANDOFF.md](../HANDOFF.md#current-plan-owner-authorized-re-baseline-2026-12-12-sprints-40-to-89). This replaces the wave numbers in the 2026-12-11 note below. Graphics upgrades land early. The Quest app is the existing web app packaged with Meta's Bubblewrap tool, after the owner's headset checklist.
+
+**Scheduling as of 2026-12-11 (Sprint 40 ledger triage at `ad54382`).** `main` is at `ad54382` with app `1.6.1` and Show JSON `v1–v24`. Sprints `40–65` run in Waves `0–11` as defined in [HANDOFF.md](../HANDOFF.md#current-plan-owner-authorized-re-baseline-2026-12-12-sprints-40-to-89). The **Status ledger (2026-12-11)** immediately below is the single authoritative status and gap reference for every non-complete card; re-read `HANDOFF.md`, this ledger, and `HEAD` at pickup, skip completed work, and update a card to `COMPLETE` here only when every acceptance criterion is backed by passing tests. [Show format](show-format.md)
 
 ## Status ledger (2026-12-11)
 
