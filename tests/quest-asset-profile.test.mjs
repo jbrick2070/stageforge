@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
@@ -29,6 +30,7 @@ const { UserModelManager } = await compiler.ssrLoadModule('/src/engine/userModel
 const { createStageModel } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
 const { sha256 } = await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { admitXrCustomModels } = await compiler.ssrLoadModule('/src/xr/xrAssetAdmission.ts');
 const {
   evaluateQuestAssetProfile,
   getQuestAssetTier,
@@ -61,6 +63,25 @@ function packGlb(jsonObj, bin = new Uint8Array(0)) {
     out.set(bin, off + 8);
   }
   return out;
+}
+
+/** Build a synthetic WebP VP8X header buffer of exact declared dimensions (1..16384). */
+function makeWebpHeader(width, height) {
+  const buf = new Uint8Array(30);
+  buf.set([0x52, 0x49, 0x46, 0x46], 0); // "RIFF"
+  const view = new DataView(buf.buffer);
+  view.setUint32(4, 22, true);
+  buf.set([0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58], 8); // "WEBPVP8X"
+  view.setUint32(16, 10, true);
+  const wMinus1 = width - 1;
+  const hMinus1 = height - 1;
+  buf[24] = wMinus1 & 0xff;
+  buf[25] = (wMinus1 >> 8) & 0xff;
+  buf[26] = (wMinus1 >> 16) & 0xff;
+  buf[27] = hMinus1 & 0xff;
+  buf[28] = (hMinus1 >> 8) & 0xff;
+  buf[29] = (hMinus1 >> 16) & 0xff;
+  return buf;
 }
 
 /** Build a synthetic PNG header buffer of exact declared dimensions (sufficient for inspectImageHeader). */
@@ -399,7 +420,7 @@ test('validateUserGlb distinguishes multi-material meshes from split same-materi
   const multiReport = evaluateQuestAssetProfile(multiStats);
   assert.equal(multiReport.questOk, false);
   assert.match(multiReport.questHeadline, /\+2 over 1 material per mesh; 2 meshes exceed 1/);
-  assert.ok(multiReport.tips.some(t => /1 unused embedded image — run gltf-transform prune/.test(t)));
+  assert.ok(multiReport.tips.some(t => /1 embedded image is not used by active materials/.test(t)));
 
   // 3. KHR_materials_unlit ignores normalTexture in GLTFLoader, so normalTexture does not inflate maxTextureDim.
   const unlitGlb = packGlb({
@@ -552,5 +573,176 @@ test('scene-level XR ceilings warn on single-model and cumulative custom-model e
   );
   assert.match(cumulativeReport.questHeadline, /Custom models together use 180 draw calls per view \(\+15 over the 165 per-view XR ceiling\)/);
   assert.match(cumulativeReport.questHeadline, /Custom models together use 440,000 rendered triangles per view \(\+20,000 over the 420,000 per-view XR ceiling\)/);
-  assert.match(cumulativeReport.sceneBudgetNote, /The venue and lighting rig share this XR ceiling; models that do not fit in XR Show render as grey placeholders\./);
+  assert.equal(cumulativeReport.sceneBudgetNote.includes('grey placeholders'), false);
+  assert.match(cumulativeReport.sceneBudgetNote, /XR safety reserve share this ceiling; models that do not fit in XR Show render as bounding-box placeholders\./);
+});
+
+test('QA regressions: WebP dim over PNG fallback, empty scene.nodes, U+061C/U+2060/non-string names, omissions/duplicates, 415k reserve, FAN/POINTS/non-indexed parity, and built bundle isolation', async () => {
+  // M1: 400-tri background mesh with 2048 px texture in auto mode emits explicit texture-promotion tip.
+  const promoted400 = evaluateQuestAssetProfile(validateUserGlb(makeTriangleCountGlb(400, { textureDim: 2048 })));
+  assert.equal(promoted400.questOk, true);
+  assert.equal(promoted400.matchedTier?.id, 'hero');
+  assert.ok(promoted400.tips.some(t => /Texture resolution \(2,048 px\) promotes a 400-triangle mesh from Background prop to Hero model/.test(t)));
+
+  // Low 1: Dual-source EXT_texture_webp (512 px WebP + 2048 px PNG fallback) reports 512 px (matching GLTFLoader).
+  const posBytes = new Uint8Array(new Float32Array([-0.5, 0, -0.5, 0.5, 0, -0.5, 0, 1, 0.5]).buffer);
+  const png2048 = makePngHeader(2048, 2048);
+  const webp512 = makeWebpHeader(512, 512);
+  const offPng = posBytes.byteLength;
+  const offWebp = offPng + png2048.byteLength;
+  const dualBin = new Uint8Array(offWebp + webp512.byteLength);
+  dualBin.set(posBytes, 0);
+  dualBin.set(png2048, offPng);
+  dualBin.set(webp512, offWebp);
+  const dualWebpGlb = packGlb({
+    asset: { version: '2.0' },
+    extensionsUsed: ['EXT_texture_webp'],
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0, mode: 4 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    textures: [{ source: 0, extensions: { EXT_texture_webp: { source: 1 } } }],
+    images: [
+      { bufferView: 1, mimeType: 'image/png' },
+      { bufferView: 2, mimeType: 'image/webp' },
+    ],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+      { buffer: 0, byteOffset: offPng, byteLength: png2048.byteLength },
+      { buffer: 0, byteOffset: offWebp, byteLength: webp512.byteLength },
+    ],
+    buffers: [{ byteLength: dualBin.byteLength }],
+  }, dualBin);
+  const dualStats = validateUserGlb(dualWebpGlb);
+  assert.equal(dualStats.maxTextureDim, 512);
+  assert.equal(dualStats.unusedImageCount, 0);
+  assert.equal(evaluateQuestAssetProfile(dualStats).matchedTier?.id, 'background');
+
+  // Low 2: Empty scene.nodes (`scenes: [{}]`) with 200 unreferenced meshes reports 1 draw call (matching GLTFLoader empty Group).
+  const emptyScene200MeshesGlb = makeTriangleCountGlb(1, {
+    mutate(doc) {
+      const prim = doc.meshes[0].primitives[0];
+      doc.meshes = Array.from({ length: 200 }, () => ({ primitives: [prim] }));
+      doc.scenes = [{}];
+    },
+  });
+  const emptySceneStats = validateUserGlb(emptyScene200MeshesGlb);
+  assert.equal(emptySceneStats.drawCallsPerView, 1);
+  assert.equal(emptySceneStats.maxMaterialsPerMesh, 0);
+  const emptyRuntime = await measureRealRuntimeXrCost(emptyScene200MeshesGlb, emptySceneStats);
+  assert.equal(emptySceneStats.drawCallsPerView, emptyRuntime.drawCalls);
+  assert.equal(emptySceneStats.trianglesPerView, emptyRuntime.renderedTriangles);
+
+  // Static vs runtime parity for TRIANGLE_FAN (mode 6), POINTS (mode 0), and non-indexed TRIANGLES (mode 4).
+  const fanVerts = new Float32Array([
+    0, 0, 0,  1, 0, 0,  1, 0, 1,  0, 0, 1,  -1, 0, 1,  -1, 0, 0,
+  ]);
+  const fanBytes = new Uint8Array(fanVerts.buffer);
+  const fanPointsGlb = packGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{
+      primitives: [
+        { attributes: { POSITION: 0 }, mode: 6 }, // TRIANGLE_FAN: 6 verts -> 4 tris, 1 call
+        { attributes: { POSITION: 0 }, material: 0, mode: 0 }, // POINTS + doubleSided BLEND: 0 tris, 2 calls
+        { attributes: { POSITION: 0 }, mode: 4 }, // Non-indexed TRIANGLES: 6 verts -> 2 tris, 1 call
+      ],
+    }],
+    materials: [{ alphaMode: 'BLEND', doubleSided: true }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 6, type: 'VEC3', min: [-1, 0, 0], max: [1, 0, 1] }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: fanBytes.byteLength }],
+    buffers: [{ byteLength: fanBytes.byteLength }],
+  }, fanBytes);
+  const fanPointsStats = validateUserGlb(fanPointsGlb);
+  assert.equal(fanPointsStats.triangles, 6); // 4 + 0 + 2
+  assert.equal(fanPointsStats.drawCallsPerView, 4); // 1 + 2 + 1
+  const fanPointsRuntime = await measureRealRuntimeXrCost(fanPointsGlb, fanPointsStats);
+  assert.equal(fanPointsStats.drawCallsPerView, fanPointsRuntime.drawCalls);
+  assert.equal(fanPointsStats.trianglesPerView, fanPointsRuntime.renderedTriangles);
+
+  // Low 8 & numeric name TypeError hardening: U+061C, U+2066, U+2060 stripped; non-string names rejected cleanly.
+  const formatCharsGlb = makeTriangleCountGlb(2, {
+    mutate(doc) {
+      doc.materials = [{ name: 'A' }, { name: 'B' }];
+      const p = doc.meshes[0].primitives[0];
+      doc.meshes[0].name = 'Riser\u061c\u2066\u2060Top\ufeff';
+      doc.meshes[0].primitives = [{ ...p, material: 0 }, { ...p, material: 1 }];
+    },
+  });
+  const fmtStats = validateUserGlb(formatCharsGlb);
+  assert.equal(fmtStats.worstMaterialMesh?.name, 'Riser Top');
+
+  for (const [label, mut] of [
+    ['numeric mesh.name', d => { d.meshes[0].name = 42; }],
+    ['numeric node.name', d => { d.nodes[0].name = 99; }],
+    ['numeric material.name', d => { d.materials = [{ name: 7 }]; }],
+    ['numeric scene.name', d => { d.scenes[0].name = 123; }],
+  ]) {
+    assert.throws(() => validateUserGlb(makeTriangleCountGlb(1, { mutate: mut })), /non-string name|invalid scene/i, label);
+  }
+
+  // Low 5 & Low 6: Omitted uncached models disclosure, duplicate placement summing, and 415k XR reserve cross-check.
+  const singlePlacement = {
+    triangles: 207_500,
+    drawCallsPerView: 10,
+    trianglesPerView: 207_500,
+    maxMaterialsPerMesh: 1,
+    multiMaterialMeshCount: 0,
+    worstMaterialMesh: null,
+    splitSameMaterialMeshCount: 0,
+    maxTextureDim: 512,
+    unusedImageCount: 0,
+    doubleSidedBlendMaterialCount: 0,
+  };
+  const dupTotalsWithOmitted = sumCustomModelsSceneTotals([singlePlacement, singlePlacement], 2);
+  assert.deepEqual(dupTotalsWithOmitted, {
+    modelCount: 4,
+    drawCallsPerView: 20,
+    trianglesPerView: 415_000,
+    omittedModelCount: 2,
+  });
+  const nearLimitReport = evaluateQuestAssetProfile(singlePlacement, { customModelsTotals: dupTotalsWithOmitted });
+  assert.match(nearLimitReport.sceneBudgetNote, /2 uncached\/placeholder models not included in mesh totals/);
+  assert.match(nearLimitReport.sceneBudgetNote, /XR safety reserve/);
+  const xrDecision = admitXrCustomModels('xr-show', { calls: 0, triangles: 0 }, [
+    { id: 'm1', name: 'M1', digest: 'a', calls: 10, triangles: 207_500, available: true },
+    { id: 'm2', name: 'M2', digest: 'a', calls: 10, triangles: 207_500, available: true },
+  ]);
+  assert.equal(xrDecision.admittedIds.size, 1);
+  assert.equal(xrDecision.placeholderIds.has('m2'), true);
+
+  // Built bundle check: if dist/xr-closure.json exists, verify ZERO XR startup chunks, ZERO index startup chunks,
+  // and ZERO XR userGlbLoader chunks contain Quest report strings (stays 100% isolated to lazy StageDesigner).
+  const root = new URL('../', import.meta.url);
+  const closureUrl = new URL('dist/xr-closure.json', root);
+  if (existsSync(closureUrl)) {
+    const closure = JSON.parse(await readFile(closureUrl, 'utf8'));
+    for (const asset of closure.assets) {
+      if (!asset.path.endsWith('.js')) continue;
+      const code = await readFile(new URL(`dist/${asset.path}`, root), 'utf8');
+      assert.equal(code.includes('Over the Quest budget'), false, `Quest report leaked into XR startup chunk ${asset.path}`);
+    }
+    const indexHtmlUrl = new URL('dist/index.html', root);
+    if (existsSync(indexHtmlUrl)) {
+      const indexHtml = await readFile(indexHtmlUrl, 'utf8');
+      const startupRefs = [...indexHtml.matchAll(/(?:src|href)=["']([^"']*assets\/[^"']+\.js)["']/g)].map(m => m[1]);
+      for (const ref of startupRefs) {
+        const rel = ref.slice(ref.indexOf('assets/'));
+        const code = await readFile(new URL(`dist/${rel}`, root), 'utf8');
+        assert.equal(code.includes('Over the Quest budget'), false, `Quest report leaked into index startup chunk ${rel}`);
+      }
+    }
+    const swUrl = new URL('dist/sw.js', root);
+    if (existsSync(swUrl)) {
+      const swText = await readFile(swUrl, 'utf8');
+      const loaderMatch = /assets\/userGlbLoader-[^"']+\.js/.exec(swText);
+      assert.ok(loaderMatch, 'Expected userGlbLoader chunk in dist/sw.js');
+      const loaderCode = await readFile(new URL(`dist/${loaderMatch[0]}`, root), 'utf8');
+      assert.equal(loaderCode.includes('Over the Quest budget'), false, 'Quest report leaked into XR userGlbLoader chunk');
+    }
+  }
 });

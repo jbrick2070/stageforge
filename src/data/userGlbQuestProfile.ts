@@ -87,6 +87,7 @@ export interface CustomModelsSceneTotals {
   readonly modelCount: number;
   readonly drawCallsPerView: number;
   readonly trianglesPerView: number;
+  readonly omittedModelCount?: number;
 }
 
 export type QuestOverageKind =
@@ -144,6 +145,7 @@ export function getQuestAssetTier(id: QuestAssetTierId): QuestAssetTier {
 
 export function sumCustomModelsSceneTotals(
   placements: ReadonlyArray<Pick<ValidatedUserGlb, 'drawCallsPerView' | 'trianglesPerView'>>,
+  omittedModelCount = 0,
 ): CustomModelsSceneTotals {
   let drawCallsPerView = 0;
   let trianglesPerView = 0;
@@ -151,10 +153,12 @@ export function sumCustomModelsSceneTotals(
     drawCallsPerView += nonNegInt(item.drawCallsPerView);
     trianglesPerView += nonNegInt(item.trianglesPerView);
   }
+  const omitted = nonNegInt(omittedModelCount);
   return {
-    modelCount: placements.length,
+    modelCount: placements.length + omitted,
     drawCallsPerView,
     trianglesPerView,
+    ...(omitted > 0 ? { omittedModelCount: omitted } : {}),
   };
 }
 
@@ -182,11 +186,13 @@ export function evaluateQuestAssetProfile(
   const doubleSidedBlendMaterialCount = nonNegInt(stats.doubleSidedBlendMaterialCount);
 
   const rawTotals = options?.customModelsTotals;
+  const omittedModels = nonNegInt(rawTotals?.omittedModelCount ?? 0);
   const customModelsTotals: CustomModelsSceneTotals = rawTotals
     ? {
         modelCount: Math.max(1, nonNegInt(rawTotals.modelCount)),
         drawCallsPerView: Math.max(drawCallsPerView, nonNegInt(rawTotals.drawCallsPerView)),
         trianglesPerView: Math.max(trianglesPerView, nonNegInt(rawTotals.trianglesPerView)),
+        ...(omittedModels > 0 ? { omittedModelCount: omittedModels } : {}),
       }
     : {
         modelCount: 1,
@@ -310,6 +316,12 @@ export function evaluateQuestAssetProfile(
   }
 
   const tips: string[] = [];
+  if (targetTier === 'auto' && decidingFactor === 'texture' && triTierIdx >= 0 && autoMatchedTier) {
+    const lowerTier = QUEST_ASSET_TIERS[triTierIdx];
+    tips.push(
+      `Texture resolution (${fmt(maxTextureDim)} px) promotes a ${fmt(triangles)}-triangle mesh from ${lowerTier.label} to ${autoMatchedTier.label} — resize to ${fmt(lowerTier.maxTextureDim)} px if used as a ${lowerTier.label.toLowerCase()}.`,
+    );
+  }
   if (splitSameMaterialMeshCount > 0) {
     tips.push(
       `${fmt(splitSameMaterialMeshCount)} ${splitSameMaterialMeshCount === 1 ? 'mesh splits' : 'meshes split'} one material across multiple primitives — run gltf-transform join to merge static draw calls.`,
@@ -317,7 +329,7 @@ export function evaluateQuestAssetProfile(
   }
   if (unusedImageCount > 0) {
     tips.push(
-      `${fmt(unusedImageCount)} unused embedded ${unusedImageCount === 1 ? 'image' : 'images'} — run gltf-transform prune to shrink texture memory.`,
+      `${fmt(unusedImageCount)} embedded ${unusedImageCount === 1 ? 'image is' : 'images are'} not used by active materials — strip unused textures or run gltf-transform prune to shrink texture memory.`,
     );
   }
   if (doubleSidedBlendMaterialCount > 0) {
@@ -346,11 +358,15 @@ export function evaluateQuestAssetProfile(
     questHeadline = `Over the Quest budget: ${overages.map(o => o.message).join('; ')}`;
   }
 
+  const omittedSuffix = omittedModels > 0
+    ? ` (${fmt(omittedModels)} uncached/placeholder ${omittedModels === 1 ? 'model' : 'models'} not included in mesh totals.)`
+    : '';
   const sceneBudgetNote =
     `Custom models use ${fmt(customModelsTotals.drawCallsPerView)} of ${fmt(QUEST_SCENE_BUDGET.maxDrawCallsPerView)} draw calls ` +
     `and ${fmt(customModelsTotals.trianglesPerView)} of ${fmt(QUEST_SCENE_BUDGET.maxTrianglesPerView)} triangles per view ` +
     `(${fmt(QUEST_SCENE_BUDGET.maxStereoDrawCalls)} calls / ${fmt(QUEST_SCENE_BUDGET.maxStereoTriangles)} triangles across both eyes). ` +
-    'The venue and lighting rig share this XR ceiling; models that do not fit in XR Show render as grey placeholders.';
+    'The venue, lighting rig, and XR safety reserve share this ceiling; models that do not fit in XR Show render as bounding-box placeholders.' +
+    omittedSuffix;
 
   return {
     desktopOk: true,

@@ -22,9 +22,11 @@ import {
 } from '../data/userGlb';
 import {
   evaluateQuestAssetProfile,
+  QUEST_ASSET_TIERS,
   sumCustomModelsSceneTotals,
   type CustomModelsSceneTotals,
-  type QuestAssetImportReport,
+  type QuestAssetStatsInput,
+  type QuestTargetTier,
 } from '../data/userGlbQuestProfile';
 
 export interface PendingGlbImportPreview {
@@ -68,6 +70,34 @@ interface UseGlbImportPreviewOptions {
 
 function round4(n: number): number {
   return Number(n.toFixed(4));
+}
+
+const MAX_VALIDATED_GLB_CACHE = 128;
+const validatedGlbByDigest = new Map<string, ValidatedUserGlb | Error>();
+
+function validateUserGlbCached(digest: string, bytes: Uint8Array, unit: ModelSourceUnit = 'm'): ValidatedUserGlb {
+  const existing = validatedGlbByDigest.get(digest);
+  if (existing) {
+    if (existing instanceof Error) throw existing;
+    return unit === 'm' ? existing : { ...existing, bounds: scaleBoundsByUnit(existing.rawBounds, unit) };
+  }
+  try {
+    const parsedM = validateUserGlb(bytes, 'm');
+    if (validatedGlbByDigest.size >= MAX_VALIDATED_GLB_CACHE) {
+      const oldest = validatedGlbByDigest.keys().next().value;
+      if (oldest !== undefined) validatedGlbByDigest.delete(oldest);
+    }
+    validatedGlbByDigest.set(digest, parsedM);
+    return unit === 'm' ? parsedM : { ...parsedM, bounds: scaleBoundsByUnit(parsedM.rawBounds, unit) };
+  } catch (err) {
+    const errorObj = err instanceof Error ? err : new Error('Stored GLB exceeds current validation limits.');
+    if (validatedGlbByDigest.size >= MAX_VALIDATED_GLB_CACHE) {
+      const oldest = validatedGlbByDigest.keys().next().value;
+      if (oldest !== undefined) validatedGlbByDigest.delete(oldest);
+    }
+    validatedGlbByDigest.set(digest, errorObj);
+    throw errorObj;
+  }
 }
 
 /**
@@ -119,6 +149,7 @@ export function useGlbImportPreview({
   const [validating, setValidating] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [pendingPreview, setPendingPreview] = useState<PendingGlbImportPreview | null>(null);
+  const [, setStatsCacheRev] = useState(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -128,7 +159,8 @@ export function useGlbImportPreview({
     };
   }, []);
 
-  const populateExistingModelStats = async (currentModels: readonly StageLayoutModel[]): Promise<void> => {
+  const populateExistingModelStats = async (currentModels: readonly StageLayoutModel[]): Promise<boolean> => {
+    let added = false;
     for (const existing of currentModels) {
       if (statsCacheRef.current.has(existing.assetSha256)) continue;
       let existingBytes = latestRef.current.resolveAssetBytes?.(existing.assetSha256);
@@ -138,19 +170,35 @@ export function useGlbImportPreview({
       }
       if (existingBytes) {
         try {
-          const s = validateUserGlb(existingBytes, existing.sourceUnit);
+          const s = validateUserGlbCached(existing.assetSha256, existingBytes, existing.sourceUnit);
           statsCacheRef.current.set(existing.assetSha256, {
             triangles: s.triangles,
             decodedTextureBytes: s.decodedTextureBytes,
             drawCallsPerView: s.drawCallsPerView,
             trianglesPerView: s.trianglesPerView,
           });
+          added = true;
         } catch {
           // Invalid legacy bytes stay placeholder at runtime.
         }
       }
     }
+    return added;
   };
+
+  const modelsPlacementKey = models.map(m => `${m.id}:${m.assetSha256}`).join('|');
+  useEffect(() => {
+    if (!pendingPreview) return;
+    let cancelled = false;
+    void populateExistingModelStats(models).then(added => {
+      if (!cancelled && added && mountedRef.current) {
+        setStatsCacheRev(r => r + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [Boolean(pendingPreview), modelsPlacementKey]);
 
   const setImportUnit = (unit: ModelSourceUnit) => {
     setImportUnitState(unit);
@@ -198,6 +246,16 @@ export function useGlbImportPreview({
       const rawStats = validateUserGlb(bytes, unitAtParse);
       const digest = await sha256(bytes);
       if (!mountedRef.current || validationTokenRef.current !== token) return;
+      if (!validatedGlbByDigest.has(digest)) {
+        if (validatedGlbByDigest.size >= MAX_VALIDATED_GLB_CACHE) {
+          const oldest = validatedGlbByDigest.keys().next().value;
+          if (oldest !== undefined) validatedGlbByDigest.delete(oldest);
+        }
+        validatedGlbByDigest.set(
+          digest,
+          unitAtParse === 'm' ? rawStats : { ...rawStats, bounds: scaleBoundsByUnit(rawStats.rawBounds, 'm') },
+        );
+      }
 
       const currentModels = latestRef.current.models;
       if (currentModels.length >= MAX_STAGE_MODELS) {
@@ -221,14 +279,14 @@ export function useGlbImportPreview({
       const budget = checkSceneModelBudgets([...liveModels.map(m => m.assetSha256), digest], statsCacheRef.current);
       if (budget.error) throw new Error(budget.error);
 
+      const existingEntries = liveModels.map(m => statsCacheRef.current.get(m.assetSha256));
       const placements = [
-        ...liveModels
-          .map(m => statsCacheRef.current.get(m.assetSha256))
-          .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
+        ...existingEntries.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
         rawStats,
       ];
+      const omittedExisting = existingEntries.filter(entry => entry === undefined).length;
       const previewReport = evaluateQuestAssetProfile(rawStats, {
-        customModelsTotals: sumCustomModelsSceneTotals(placements),
+        customModelsTotals: sumCustomModelsSceneTotals(placements, omittedExisting),
       });
       const questStatusSuffix = previewReport.questOk
         ? ` (${previewReport.desktopBadge} · ${previewReport.questBadge})`
@@ -341,14 +399,13 @@ export function useGlbImportPreview({
     }
   };
 
-  const previewSceneTotals: CustomModelsSceneTotals | undefined = pendingPreview
-    ? sumCustomModelsSceneTotals([
-        ...models
-          .map(m => statsCacheRef.current.get(m.assetSha256))
-          .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
-        pendingPreview.rawStats,
-      ])
-    : undefined;
+  const previewSceneTotals: CustomModelsSceneTotals | undefined = (() => {
+    if (!pendingPreview) return undefined;
+    const entries = models.map(m => statsCacheRef.current.get(m.assetSha256));
+    const known = entries.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
+    const omitted = entries.length - known.length;
+    return sumCustomModelsSceneTotals([...known, pendingPreview.rawStats], omitted);
+  })();
 
   return {
     pendingPreview,
@@ -366,35 +423,64 @@ export function useGlbImportPreview({
 }
 
 function QuestAssetReportBlock({
-  report,
+  stats,
+  customModelsTotals,
+  resetKey,
   testIdPrefix,
 }: {
-  report: QuestAssetImportReport;
+  stats: QuestAssetStatsInput;
+  customModelsTotals?: CustomModelsSceneTotals;
+  resetKey: string;
   testIdPrefix: 'glb-preview' | 'selected-model';
 }) {
+  const [targetTier, setTargetTier] = useState<QuestTargetTier>('auto');
+  useEffect(() => {
+    setTargetTier('auto');
+  }, [resetKey]);
+  const report = evaluateQuestAssetProfile(stats, { targetTier, customModelsTotals });
+
   return (
     <div
       className="rounded border border-white/10 bg-black/25 px-2 py-1.5 space-y-1"
       data-testid={`${testIdPrefix}-quest-report`}
       data-quest-ok={String(report.questOk)}
     >
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span
-          className="inline-flex items-center rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200"
-          data-testid={`${testIdPrefix}-desktop-badge`}
-        >
-          {report.desktopBadge}
-        </span>
-        <span
-          className={
-            report.questOk
-              ? 'inline-flex items-center rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200'
-              : 'inline-flex items-center rounded bg-amber-500/20 border border-amber-400/45 px-1.5 py-0.5 text-[11px] font-medium text-amber-200'
-          }
-          data-testid={`${testIdPrefix}-quest-badge`}
-        >
-          {report.questBadge}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className="inline-flex items-center rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200"
+            data-testid={`${testIdPrefix}-desktop-badge`}
+          >
+            {report.desktopBadge}
+          </span>
+          <span
+            className={
+              report.questOk
+                ? 'inline-flex items-center rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200'
+                : 'inline-flex items-center rounded bg-amber-500/20 border border-amber-400/45 px-1.5 py-0.5 text-[11px] font-medium text-amber-200'
+            }
+            data-testid={`${testIdPrefix}-quest-badge`}
+          >
+            {report.questBadge}
+          </span>
+        </div>
+        <label className="flex items-center gap-1 text-[11px] text-zinc-300">
+          <span>Role</span>
+          <select
+            aria-label="Quest budget role"
+            data-testid={`${testIdPrefix}-quest-role`}
+            className="rounded border border-white/15 bg-zinc-900 px-1 py-0.5 text-[11px] text-zinc-100"
+            value={targetTier}
+            onChange={e => setTargetTier(e.target.value as QuestTargetTier)}
+          >
+            <option value="auto">Auto tier</option>
+            {QUEST_ASSET_TIERS.map(t => (
+              <option key={t.id} value={t.id}>
+                {t.label} (≤{t.maxTriangles.toLocaleString('en-US')} tris, {t.textureLabel})
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <p
         className={report.questOk ? 'sd-note text-emerald-200' : 'sd-note text-amber-300'}
@@ -442,7 +528,6 @@ export function GlbImportPreviewCard({
   const dims = modelScaledDimensions({ bounds: scaledBounds, scale: 1 });
   const baseShiftM = round4(-scaledBounds.min[1]);
   const cleanLabel = preview.fileName.replace(/\.glb$/i, '').trim() || 'Custom 3D model';
-  const questReport = evaluateQuestAssetProfile(preview.rawStats, { customModelsTotals });
 
   return (
     <div
@@ -463,7 +548,12 @@ export function GlbImportPreviewCard({
       <p className="sd-note">
         {preview.rawStats.triangles.toLocaleString()} tris · {preview.rawStats.meshes} {preview.rawStats.meshes === 1 ? 'mesh' : 'meshes'} · {preview.rawStats.materials} {preview.rawStats.materials === 1 ? 'material' : 'materials'} · {preview.rawStats.textureCount} {preview.rawStats.textureCount === 1 ? 'texture' : 'textures'}
       </p>
-      <QuestAssetReportBlock report={questReport} testIdPrefix="glb-preview" />
+      <QuestAssetReportBlock
+        stats={preview.rawStats}
+        customModelsTotals={customModelsTotals}
+        resetKey={preview.digest}
+        testIdPrefix="glb-preview"
+      />
       <label className="sd-field">
         <span>Preview source unit</span>
         <select
@@ -535,7 +625,12 @@ interface StageModelInspectorProps {
 type StoredAssetHealth =
   | { status: 'checking' }
   | { status: 'missing' }
-  | { status: 'valid'; warnings: string[]; questReport: QuestAssetImportReport }
+  | {
+      status: 'valid';
+      warnings: string[];
+      stats: ValidatedUserGlb;
+      customModelsTotals?: CustomModelsSceneTotals;
+    }
   | { status: 'invalid'; error: string }
   | { status: 'load-failed'; error: string };
 
@@ -551,9 +646,6 @@ export function StageModelInspector({
   onDeleteModel,
 }: StageModelInspectorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const inspectorPerViewCacheRef = useRef(
-    new Map<string, Pick<ValidatedUserGlb, 'drawCallsPerView' | 'trianglesPerView'>>(),
-  );
   const [nameDraft, setNameDraft] = useState(selectedModel?.name ?? '');
   const [assetHealth, setAssetHealth] = useState<StoredAssetHealth>({ status: 'checking' });
   const [overviewNotice, setOverviewNotice] = useState<string | null>(null);
@@ -588,6 +680,7 @@ export function StageModelInspector({
   const selectedUnit = selectedModel?.sourceUnit ?? 'm';
   const digestListedInMemory = Boolean(selectedDigest && availableDigests?.includes(selectedDigest));
   const selectedRuntimeLoadError = selectedDigest ? modelLoadErrors?.[selectedDigest] : undefined;
+  const modelsPlacementKey = models.map(m => `${m.id}:${m.assetSha256}`).join('|');
 
   useEffect(() => {
     if (!selectedDigest) {
@@ -595,76 +688,118 @@ export function StageModelInspector({
       return;
     }
     let cancelled = false;
-    setAssetHealth({ status: 'checking' });
-    (async () => {
-      let bytes = resolveAssetBytesRef.current?.(selectedDigest);
-      if (!bytes) {
-        const cached = await getCachedAsset(selectedDigest);
-        bytes = cached?.bytes;
-      }
-      if (cancelled) return;
-      if (!bytes) {
-        setAssetHealth(
-          selectedRuntimeLoadError
-            ? { status: 'load-failed', error: selectedRuntimeLoadError }
-            : { status: 'missing' },
-        );
-        return;
-      }
-      try {
-        const stats = validateUserGlb(bytes, selectedUnit);
-        inspectorPerViewCacheRef.current.set(selectedDigest, {
-          drawCallsPerView: stats.drawCallsPerView,
-          trianglesPerView: stats.trianglesPerView,
-        });
-        const placements: Array<Pick<ValidatedUserGlb, 'drawCallsPerView' | 'trianglesPerView'>> = [];
-        for (const m of models) {
-          let entry = inspectorPerViewCacheRef.current.get(m.assetSha256);
-          if (!entry) {
-            let otherBytes = resolveAssetBytesRef.current?.(m.assetSha256);
-            if (!otherBytes) {
-              const cachedOther = await getCachedAsset(m.assetSha256);
-              otherBytes = cachedOther?.bytes;
-            }
-            if (cancelled) return;
-            if (otherBytes) {
-              try {
-                const otherStats = validateUserGlb(otherBytes, m.sourceUnit ?? 'm');
-                entry = {
-                  drawCallsPerView: otherStats.drawCallsPerView,
-                  trianglesPerView: otherStats.trianglesPerView,
-                };
-                inspectorPerViewCacheRef.current.set(m.assetSha256, entry);
-              } catch {
-                // Invalid legacy bytes render as placeholder and are omitted from full-mesh totals.
-              }
-            }
-          }
-          if (entry) placements.push(entry);
+    const buildTotalsFromCache = () => {
+      const known: Array<Pick<ValidatedUserGlb, 'drawCallsPerView' | 'trianglesPerView'>> = [];
+      let omitted = 0;
+      for (const m of models) {
+        const entry = validatedGlbByDigest.get(m.assetSha256);
+        if (entry && !(entry instanceof Error)) {
+          known.push(entry);
+        } else {
+          omitted++;
         }
-        const questReport = evaluateQuestAssetProfile(stats, {
-          customModelsTotals: placements.length > 0 ? sumCustomModelsSceneTotals(placements) : undefined,
-        });
-        if (!cancelled) {
+      }
+      return { known, omitted };
+    };
+
+    const cachedSelected = validatedGlbByDigest.get(selectedDigest);
+    if (!cachedSelected) {
+      setAssetHealth({ status: 'checking' });
+    }
+    (async () => {
+      let stats: ValidatedUserGlb;
+      if (cachedSelected) {
+        if (cachedSelected instanceof Error) {
+          if (!cancelled) {
+            setAssetHealth({ status: 'invalid', error: cachedSelected.message });
+          }
+          return;
+        }
+        stats = selectedUnit === 'm'
+          ? cachedSelected
+          : { ...cachedSelected, bounds: scaleBoundsByUnit(cachedSelected.rawBounds, selectedUnit) };
+      } else {
+        let bytes = resolveAssetBytesRef.current?.(selectedDigest);
+        if (!bytes) {
+          const cached = await getCachedAsset(selectedDigest);
+          bytes = cached?.bytes;
+        }
+        if (cancelled) return;
+        if (!bytes) {
           setAssetHealth(
             selectedRuntimeLoadError
               ? { status: 'load-failed', error: selectedRuntimeLoadError }
-              : { status: 'valid', warnings: stats.warnings, questReport },
+              : { status: 'missing' },
           );
+          return;
         }
-      } catch (err) {
-        if (!cancelled) {
-          setAssetHealth({
-            status: 'invalid',
-            error: err instanceof Error ? err.message : 'Stored GLB exceeds current validation limits.',
-          });
+        try {
+          stats = validateUserGlbCached(selectedDigest, bytes, selectedUnit);
+        } catch (err) {
+          if (!cancelled) {
+            setAssetHealth({
+              status: 'invalid',
+              error: err instanceof Error ? err.message : 'Stored GLB exceeds current validation limits.',
+            });
+          }
+          return;
         }
+      }
+
+      if (selectedRuntimeLoadError) {
+        if (!cancelled) setAssetHealth({ status: 'load-failed', error: selectedRuntimeLoadError });
+        return;
+      }
+
+      // Immediately publish the selected model's health before awaiting any uncached sibling models.
+      const initialTotals = buildTotalsFromCache();
+      const uncachedSiblings = models.filter(m => !validatedGlbByDigest.has(m.assetSha256));
+      if (!cancelled) {
+        setAssetHealth({
+          status: 'valid',
+          warnings: stats.warnings,
+          stats,
+          customModelsTotals: initialTotals.known.length > 0
+            ? sumCustomModelsSceneTotals(initialTotals.known, initialTotals.omitted)
+            : undefined,
+        });
+      }
+      if (uncachedSiblings.length === 0) return;
+
+      let learnedSibling = false;
+      for (const m of uncachedSiblings) {
+        if (validatedGlbByDigest.has(m.assetSha256)) continue;
+        let otherBytes = resolveAssetBytesRef.current?.(m.assetSha256);
+        if (!otherBytes) {
+          const cachedOther = await getCachedAsset(m.assetSha256);
+          otherBytes = cachedOther?.bytes;
+        }
+        if (cancelled) return;
+        if (otherBytes) {
+          try {
+            validateUserGlbCached(m.assetSha256, otherBytes, m.sourceUnit ?? 'm');
+            learnedSibling = true;
+          } catch {
+            // Invalid legacy bytes remain counted as omitted placeholder models.
+          }
+        }
+      }
+      if (learnedSibling && !cancelled) {
+        const updatedTotals = buildTotalsFromCache();
+        setAssetHealth({
+          status: 'valid',
+          warnings: stats.warnings,
+          stats,
+          customModelsTotals: updatedTotals.known.length > 0
+            ? sumCustomModelsSceneTotals(updatedTotals.known, updatedTotals.omitted)
+            : undefined,
+        });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [selectedDigest, selectedUnit, digestListedInMemory, selectedRuntimeLoadError, modelsHealthKey]);
+  }, [selectedDigest, selectedUnit, digestListedInMemory, selectedRuntimeLoadError, modelsPlacementKey]);
 
   const dims = selectedModel ? modelScaledDimensions(selectedModel) : null;
   const busy = previewController.validating || previewController.placing;
@@ -739,7 +874,12 @@ export function StageModelInspector({
             </p>
           )}
           {assetHealth.status === 'valid' && (
-            <QuestAssetReportBlock report={assetHealth.questReport} testIdPrefix="selected-model" />
+            <QuestAssetReportBlock
+              stats={assetHealth.stats}
+              customModelsTotals={assetHealth.customModelsTotals}
+              resetKey={`${selectedModel.id}:${selectedModel.assetSha256}`}
+              testIdPrefix="selected-model"
+            />
           )}
           {assetHealth.status === 'valid' && assetHealth.warnings.length > 0 && (
             <div className="space-y-1" role="status" data-testid="selected-model-warnings">

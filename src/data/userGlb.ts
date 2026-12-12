@@ -181,6 +181,7 @@ interface GltfPrimitive {
 }
 interface GltfMesh { name?: unknown; primitives?: GltfPrimitive[]; weights?: unknown }
 interface GltfNode {
+  name?: unknown;
   mesh?: number;
   children?: number[];
   skin?: unknown;
@@ -190,7 +191,7 @@ interface GltfNode {
   rotation?: number[];
   scale?: number[];
 }
-interface GltfScene { nodes?: number[] }
+interface GltfScene { name?: unknown; nodes?: number[] }
 interface GltfDocument {
   asset?: { version?: unknown };
   extensions?: Record<string, unknown>;
@@ -290,7 +291,7 @@ function round4(n: number): number {
 function sanitizeMeshLabel(raw: unknown, fallbackIndex: number): string {
   if (typeof raw === 'string') {
     const cleaned = raw
-      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .replace(/(?:[\p{Cc}]|(?!\u200d)\p{Cf})+/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (cleaned.length > 0) {
@@ -563,6 +564,9 @@ export function validateUserGlb(
     const mat = materials[mi];
     if (!isPlainObject(mat)) {
       throw new Error(`This GLB has an invalid material entry (${mi}).`);
+    }
+    if (asRecord(mat).name !== undefined && typeof asRecord(mat).name !== 'string') {
+      throw new Error(`This GLB material (${mi}) has a non-string name.`);
     }
     inspectMaterialExtensions(mat, mi, `root.materials[${mi}]`, 1);
   }
@@ -865,10 +869,8 @@ export function validateUserGlb(
     }
     textureStdSource[i] = stdSource ?? -1;
     textureWebpSource[i] = webpSource ?? -1;
-    resolvedTextureMaxDim[i] = Math.max(
-      stdSource !== undefined ? imageMaxDims[stdSource] : 0,
-      webpSource !== undefined ? imageMaxDims[webpSource] : 0,
-    );
+    // Three.js 0.187.0 GLTFTextureWebPExtension unconditionally loads `EXT_texture_webp.source` when present.
+    resolvedTextureMaxDim[i] = imageMaxDims[(webpSource ?? stdSource)!];
     const samplerDef = tex.sampler !== undefined ? samplers[tex.sampler as number] : undefined;
     resolvedTextureSamplerKey[i] = samplerCacheKey(samplerDef);
   }
@@ -1019,6 +1021,9 @@ export function validateUserGlb(
     if (!isPlainObject(mesh)) {
       throw new Error(`This GLB contains an invalid mesh entry (${mi}).`);
     }
+    if (mesh.name !== undefined && typeof mesh.name !== 'string') {
+      throw new Error(`This GLB mesh (${mi}) has a non-string name.`);
+    }
     if (mesh.weights !== undefined) {
       throw new Error('Morph target weights are not supported. Export a static mesh GLB.');
     }
@@ -1152,6 +1157,9 @@ export function validateUserGlb(
     if (!isPlainObject(node)) {
       throw new Error(`This GLB contains an invalid node entry (${idx}).`);
     }
+    if (node.name !== undefined && typeof node.name !== 'string') {
+      throw new Error(`This GLB node (${idx}) has a non-string name.`);
+    }
     if (node.skin !== undefined) {
       throw new Error('Skinned/rigged glTF nodes are not supported.');
     }
@@ -1193,7 +1201,12 @@ export function validateUserGlb(
 
   const sceneIdx = typeof doc.scene === 'number' ? doc.scene : 0;
   const activeScene = Array.isArray(doc.scenes) ? doc.scenes[sceneIdx] : undefined;
-  if (activeScene !== undefined && (!isPlainObject(activeScene) || (activeScene.nodes !== undefined && !Array.isArray(activeScene.nodes)))) {
+  if (
+    activeScene !== undefined &&
+    (!isPlainObject(activeScene)
+      || (activeScene.nodes !== undefined && !Array.isArray(activeScene.nodes))
+      || (activeScene.name !== undefined && typeof activeScene.name !== 'string'))
+  ) {
     throw new Error('This GLB has an invalid scene definition.');
   }
   const rootNodes = Array.isArray(activeScene?.nodes) ? activeScene!.nodes! : [];
@@ -1225,12 +1238,10 @@ export function validateUserGlb(
     const rootIdentity = identityMat4();
     for (const r of rootNodes) walk(r, rootIdentity);
   } else {
-    // Fallback when no scene roots are declared: sum all meshes directly.
+    // Fallback when no scene roots are declared: GLTFLoader.loadScene builds an empty Group (0 rendered meshes,
+    // clamped to 1 draw call by UserModelManager), while we keep the conservative mesh-sum for triangle cap & bounds.
     for (let mi = 0; mi < meshes.length; mi++) {
-      activeMeshVisited[mi] = 1;
       triangles += meshTriangles[mi];
-      rawDrawCalls += meshDrawCalls[mi];
-      rawTrianglesPerView += meshTrianglesPerView[mi];
       const b = meshBounds[mi];
       if (b) expandBox(b, identityMat4());
     }

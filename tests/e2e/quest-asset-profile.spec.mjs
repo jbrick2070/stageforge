@@ -161,11 +161,33 @@ test('@safety Quest asset profile reports Quest OK and Over the Quest budget wit
     'Custom models use 1 of 165 draw calls and 2,400 of 420,000 triangles per view',
   );
 
+  // M1 UI check: switching Role from Auto tier to Background prop warns immediately against the 1,500-triangle tier while Place model stays enabled!
+  await dialog.getByTestId('glb-preview-quest-role').selectOption('background');
+  await expect(previewReport).toHaveAttribute('data-quest-ok', 'false');
+  await expect(dialog.getByTestId('glb-preview-quest-headline')).toContainText(
+    'Over the Quest budget: 2,400 triangles (+900 over the 1,500 background prop budget)',
+  );
+  await expect(dialog.getByRole('button', { name: 'Place model', exact: true })).toBeEnabled();
+  await dialog.getByTestId('glb-preview-quest-role').selectOption('auto');
+  await expect(previewReport).toHaveAttribute('data-quest-ok', 'true');
+
   await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
   const inspectorReport = dialog.getByTestId('selected-model-quest-report');
   await expect(inspectorReport).toBeVisible();
   await expect(inspectorReport).toHaveAttribute('data-quest-ok', 'true');
   await expect(dialog.getByTestId('selected-model-quest-headline')).toContainText('Quest OK · Ordinary prop');
+
+  // Low 9 UI check: renaming, deselecting, and reselecting keeps the cached Quest report stable without flickering to missing/invalid.
+  const nameInput = dialog.getByLabel('Model name');
+  await nameInput.fill('Main Stage Riser');
+  await nameInput.press('Enter');
+  await expect(inspectorReport).toHaveAttribute('data-quest-ok', 'true');
+  const firstModelVal = await dialog.getByLabel('Plan objects').inputValue();
+  await dialog.getByLabel('Plan objects').selectOption('');
+  await expect(inspectorReport).toHaveCount(0);
+  await dialog.getByLabel('Plan objects').selectOption(firstModelVal);
+  await expect(inspectorReport).toBeVisible();
+  await expect(inspectorReport).toHaveAttribute('data-quest-ok', 'true');
 
   // 2. Import an Over-the-Quest-budget model (30,000 tris + 2-material mesh with doubleSided BLEND + 1 unused image).
   // Must warn clearly with exact excesses while keeping "Place model" enabled!
@@ -191,7 +213,7 @@ test('@safety Quest asset profile reports Quest OK and Over the Quest budget wit
   await expect(dialog.getByTestId('glb-preview-quest-scene-note')).toContainText(
     'Custom models use 4 of 165 draw calls and 32,401 of 420,000 triangles per view',
   );
-  await expect(dialog.getByTestId('glb-preview-quest-tips')).toContainText('1 unused embedded image — run gltf-transform prune');
+  await expect(dialog.getByTestId('glb-preview-quest-tips')).toContainText('1 embedded image is not used by active materials');
   await expect(dialog.getByTestId('glb-preview-quest-tips')).toContainText('1 double-sided alpha-blended material renders in 2 passes per view');
 
   const placeBtn = dialog.getByRole('button', { name: 'Place model', exact: true });
@@ -201,13 +223,21 @@ test('@safety Quest asset profile reports Quest OK and Over the Quest budget wit
   await expect(inspectorReport).toHaveAttribute('data-quest-ok', 'false');
   await expect(dialog.getByTestId('selected-model-quest-headline')).toContainText('+5,000 over the 25,000 hero model budget');
 
-  // 3. Preview a 164-node model (164 draw calls/view <= 165 alone, 4 + 164 = 168 > 165 together) -> triggers cumulative XR ceiling warning without blocking!
+  // 3. Low 6 UI check: Delete the over-budget model, preview a 164-node model (1 + 164 = 165 <= 165 -> Quest OK!),
+  // then click Stage Designer Undo while the preview is open -> restored model bumps cumulative total to 4 + 164 = 168 > 165!
+  await dialog.getByRole('button', { name: 'Delete model', exact: true }).click();
   const cumulativeOverGlb = buildQuestFixtureGlb({ triangles: 1, nodeInstances: 164 });
   await upload.setInputFiles({
     name: 'many-clamps.glb',
     mimeType: 'model/gltf-binary',
     buffer: cumulativeOverGlb,
   });
+  await expect(previewReport).toHaveAttribute('data-quest-ok', 'true');
+  await expect(dialog.getByTestId('glb-preview-quest-scene-note')).toContainText(
+    'Custom models use 165 of 165 draw calls',
+  );
+
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(previewReport).toHaveAttribute('data-quest-ok', 'false');
   await expect(dialog.getByTestId('glb-preview-quest-headline')).toContainText(
     'Over the Quest budget: Custom models together use 168 draw calls per view (+3 over the 165 per-view XR ceiling)',

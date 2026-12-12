@@ -78,12 +78,13 @@ After a `.glb` passes the desktop safety caps, Stage Designer evaluates it again
 | **Ordinary prop** (`prop`) | 1,500 – 6,000 | 1K (1024 px) | 1 | Scenic set pieces, console desks, podiums |
 | **Hero model** (`hero`) | 12,000 – 25,000 | 2K (2048 px) | 1 | Focal centrepiece sculpture or custom DJ booth |
 
-- **Scene-level Quest XR ceilings (`XR_SHOW_MAX_*` in `src/data/concertOptics.ts`):** at most **165 draw calls** and **420,000 triangles per view** (**330 draw calls** and **840,000 triangles** across both eyes), shared across the venue, lighting rig, crowd, and all placed custom 3D models (see [`docs/concert-optics.md`](concert-optics.md) and [`docs/quest-prep-checklist.md`](quest-prep-checklist.md)). In `xr-show.html`, custom models are admitted in deterministic stage order (`src/xr/xrAssetAdmission.ts`), and models that exceed the remaining per-eye budget render as shared grey bounding-box placeholders.
-- **XR lighting profile:** WebXR on Quest uses baked/emissive venue surfaces and additive volumetric fixture beams with zero dynamic shadow maps or real-time global illumination (`shadowMap.enabled = false` in XR).
+- **Automatic tier matching & role check:** in `Auto tier` mode, Stage Designer picks the smallest tier whose triangle, texture-dimension, and 1-material-per-mesh ceilings cover the model (models between **6,001 and 11,999** triangles classify under the **Hero model** `≤ 25,000` ceiling as `Quest OK`). Operators can also switch the report's **Role** selector (`Background prop`, `Ordinary prop`, or `Hero model`) to check a model against a specific intended tier.
+- **Scene-level Quest XR ceilings (`XR_SHOW_MAX_*` in `src/data/concertOptics.ts`):** at most **165 draw calls** and **420,000 triangles per view** (**330 draw calls** and **840,000 triangles** across both eyes), shared across the venue, lighting rig, crowd, XR safety reserve, and all placed custom 3D models (see [`docs/concert-optics.md`](concert-optics.md) and [`docs/quest-prep-checklist.md`](quest-prep-checklist.md)). In `xr-show.html`, custom models are admitted in deterministic stage order (`src/xr/xrAssetAdmission.ts`), and models that exceed the remaining per-eye budget render as shared bounding-box placeholders.
+- **XR lighting profile:** WebXR on Quest uses baked/emissive venue surfaces and additive volumetric fixture beams with zero dynamic shadow maps or real-time global illumination (`HeroShadows` is excluded from `xr-show.html` and released on Studio WebXR entry so `renderer.shadowMap.enabled` stays `false`).
 
 ### Offline Build-Time `gltf-transform` Recipe
 
-Use `@gltf-transform/cli` (MIT) offline at asset-authoring time via `npx` — **never add `@gltf-transform/*` as a runtime or repository `package.json` dependency**.
+Use `@gltf-transform/cli` (MIT, for example `@gltf-transform/cli@4.3.0`) offline at asset-authoring time via `npx` — **never add `@gltf-transform/*` as a runtime or repository `package.json` dependency**.
 
 1. **ORM channel packing & material consolidation (in Blender or your DCC before export):**
    - Pack Ambient Occlusion (`R`), Roughness (`G`), and Metalness (`B`) into a single linear texture so `occlusionTexture` and `pbrMetallicRoughness.metallicRoughnessTexture` reference the same image/sampler entry (charged once in GPU texture memory).
@@ -91,32 +92,32 @@ Use `@gltf-transform/cli` (MIT) offline at asset-authoring time via `npx` — **
 2. **Standard WebP/PNG optimisation (imports into StageForge today):**
 
    ```sh
-   npx @gltf-transform/cli@4 inspect raw.glb
-   npx @gltf-transform/cli@4 dedup raw.glb step1-dedup.glb
-   npx @gltf-transform/cli@4 prune step1-dedup.glb step2-prune.glb
-   npx @gltf-transform/cli@4 flatten step2-prune.glb step3-flat.glb
-   npx @gltf-transform/cli@4 join step3-flat.glb step4-joined.glb
+   npx @gltf-transform/cli@4.3.0 inspect raw.glb
+   npx @gltf-transform/cli@4.3.0 dedup raw.glb step1-dedup.glb
+   npx @gltf-transform/cli@4.3.0 prune step1-dedup.glb step2-prune.glb
+   npx @gltf-transform/cli@4.3.0 flatten step2-prune.glb step3-flat.glb
+   npx @gltf-transform/cli@4.3.0 join step3-flat.glb step4-joined.glb
    # Resize to target tier: 2048 (hero), 1024 (ordinary prop), or 512 (background)
-   npx @gltf-transform/cli@4 resize step4-joined.glb step5-resized.glb --width 1024 --height 1024
-   npx @gltf-transform/cli@4 webp step5-resized.glb prop-ready.glb
+   npx @gltf-transform/cli@4.3.0 resize step4-joined.glb step5-resized.glb --width 1024 --height 1024
+   npx @gltf-transform/cli@4.3.0 webp step5-resized.glb prop-ready.glb
    ```
 
 3. **Quest KTX2 + Meshopt compression recipe (requires KTX-Software 4.4.0+ with `ktx` on `PATH`):**
 
    ```sh
    # UASTC for normal and linear ORM maps; ETC1S for remaining baseColor/emissive maps
-   npx @gltf-transform/cli@4 uastc step5-resized.glb step6-uastc.glb \
+   npx @gltf-transform/cli@4.3.0 uastc step5-resized.glb step6-uastc.glb \
      --slots "{normalTexture,occlusionTexture,metallicRoughnessTexture}" \
      --level 4 --rdo --rdo-lambda 4 --zstd 18
-   npx @gltf-transform/cli@4 etc1s step6-uastc.glb step7-ktx2.glb --quality 255
-   npx @gltf-transform/cli@4 meshopt step7-ktx2.glb prop-quest.glb --level medium
+   npx @gltf-transform/cli@4.3.0 etc1s step6-uastc.glb step7-ktx2.glb --quality 255
+   npx @gltf-transform/cli@4.3.0 meshopt step7-ktx2.glb prop-quest.glb --level medium
    ```
 
    > **Codec compatibility note:** `validateUserGlb` currently accepts uncompressed geometry with embedded PNG, JPEG, or WebP (`EXT_texture_webp`) textures (step 2 above). Runtime user-GLB decoding for `KHR_texture_basisu` (KTX2) and `EXT_meshopt_compression` (note `gltf-transform meshopt` also marks `KHR_mesh_quantization` required) is tracked in Sprint 46; until Sprint 46 lands, import `prop-ready.glb` from step 2.
 
 4. **Important `gltf-transform` caveats:**
    - **Never run `gltf-transform instance`:** it emits `EXT_mesh_gpu_instancing`, which StageForge rejects on user GLBs.
-   - **Avoid bare `gltf-transform optimize` defaults:** check `npx @gltf-transform/cli@4 help optimize` for your CLI version and pass explicit `--compress false --instance false` flags so unsupported Draco, quantization, or GPU-instancing extensions are not added unexpectedly.
+   - **Avoid bare `gltf-transform optimize` defaults:** inspect `npx @gltf-transform/cli@4.3.0 help optimize` for your CLI version and disable compression and GPU instancing explicitly so unsupported Draco, quantization, or `EXT_mesh_gpu_instancing` extensions are not added unexpectedly.
    - **`join` only merges primitives that share a material:** if a mesh still reports `> 1` material per mesh in Stage Designer's import report, merge or atlas those materials in your 3D editor first.
 5. **Shipped asset provenance:** any asset folder committed to StageForge must carry a provenance file recording upstream source, tool versions, exact build commands, and permissive/CC0 licence evidence (following `assets-src/humans/provenance.json`).
 
