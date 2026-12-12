@@ -3118,3 +3118,11 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
 - **Gate on `c8c3fdc`:** browser 473 passed, 2 failed: `sbs-stereo.spec.mjs:23` (L/R disparity 0.020, needs > 0.05, first time) and `xr2-pwa` first-install, which ended with **no service worker registered**. Alone, the stereo test passed 10 of 10 and the offline specs 24 of 24 four at a time.
 - **Open flake, older than Sprint 44:** the `xr2-pwa` first-install test failed in 3 of 6 gates that reached the browser step tonight, including on `762087e`. The retry is not shown to fix it. The spec now prints every server request (`[PWA_REQUESTS]`) when it fails: read that before changing anything.
 - **Gate hygiene:** tonight's gates overlapped agy or Opus runs. Run the gate alone, then the review.
+
+### 2026-12-12, lead session: final gate on `7092124`, push held for the owner
+
+- **Gate on `7092124`, run alone:** typecheck, unit, build and bundle passed; browser 475 passed, 11 skipped (the offline first-install passed); **perf failed 2 of 14**: `sprint23-look-output.spec.mjs:386` (0.25 ms, limit 0.2) and `sprint23-wet-deck.spec.mjs:397` (0.9 ms, limit 0.3). Desktop step run separately: 31 passed, 1 skipped.
+- **Same two tests alone on an idle PC:** look output failed 1 of 5, wet deck 2 of 10.
+- **Wet deck phone delta, 10 runs each, alternating builds:** live `121e8ff` median 0.05 ms, range -1.0 to 0.3, 0 over the limit; new `7092124` median 0.0, range -0.6 to 0.6, 3 over. The noise is larger than the limit: no clear slowdown, too few runs to rule out a small one. Only this feature's cost was compared.
+- **agy `qa-88` (`c8c3fdc..7092124`): NO BLOCKERS.** Logged, not fixed: a request still open when a test fails is missing from `[PWA_REQUESTS]` (so "never requested" can mean "still pending"), and a file error is listed twice.
+- **Not pushed:** `gate:wave` is not green, so the lead session stopped and asked the owner. Sprint 45 not started. Do not loosen the CPU budgets without the owner's OK.
