@@ -47,7 +47,7 @@ Chrome for Android supports the W3C Web MIDI API (`navigator.requestMIDIAccess`)
 
 ### Hardware & USB power setup
 
-- **Use a powered USB-C hub:** the **Akai APC40 mkII** is **USB bus-powered** (its rear switch controls incoming USB bus power; there is no external DC power jack). Driving all 40 RGB clip pads and 16 LED knob rings draws full USB bus current, which can brown out an unpowered phone USB-C port and cause pad flicker or spontaneous disconnects.
+- **Use a powered USB-C hub:** an **Akai APC40 mkII** takes its power over USB (check the manual for your unit), so lighting its pads and knob rings can ask more of a phone USB-C port than it supplies, which can cause pad flicker or disconnects. This has not been tried on an Android phone here.
 - **Recommended cabling:**
   1. Plug a **USB-C power delivery (PD) charger or power bank** into a **powered USB-C hub** (or USB-C OTG adapter with PD charging pass-through).
   2. Connect the APC40 mkII to one of the hub's USB-A data ports using its standard USB-B to USB-A cable (verify the cable/adapter carries USB data, not charge-only).

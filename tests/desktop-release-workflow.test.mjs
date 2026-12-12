@@ -383,6 +383,7 @@ test('Sprint 41: desktop-release.yml parses cleanly, preserves both build lanes,
 
   const guardStep = job.steps[0];
   assert.equal(guardStep.if, undefined, 'Guard step must never have a conditional if: override');
+  assert.equal(guardStep['continue-on-error'], undefined, 'a failed guard must stop the job');
   assert.deepEqual(guardStep.env, {
     EVENT_NAME: '${{ github.event_name }}',
     REF_TYPE: '${{ github.ref_type }}',
