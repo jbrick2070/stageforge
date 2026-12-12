@@ -541,24 +541,33 @@ test('validateUserGlb accepts clean and textured GLBs and rejects every hostile 
     doc.extensionsUsed = ['KHR_materials_unlit', 'KHR_texture_transform'];
   })));
 
-  // Pass-4 hardening regressions: material & texture extensions omitted from extensionsUsed
-  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+  // Pass-4 + Sprint 44 V3 material fallback vs hard-blocked texture codec regressions:
+  // Non-allowlisted material-only extensions succeed in validateUserGlb with fallback indices + warnings,
+  // while texture-codec extensions (like KHR_texture_basisu) and invalid texture indices remain hard-blocked.
+  const transStats = validateUserGlb(makeMinimalGlb(doc => {
     doc.materials = [{ extensions: { KHR_materials_transmission: { transmissionFactor: 1 } } }];
-  })), /KHR_materials_transmission/i);
-  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+  }));
+  assert.deepEqual(transStats.fallbackMaterialIndices, [0]);
+  assert.deepEqual(transStats.unsupportedMaterialExtensions, ['KHR_materials_transmission']);
+  const volStats = validateUserGlb(makeMinimalGlb(doc => {
     doc.materials = [{ extensions: { KHR_materials_volume: { thicknessFactor: 1 } } }];
-  })), /KHR_materials_volume/i);
+  }));
+  assert.deepEqual(volStats.fallbackMaterialIndices, [0]);
+  assert.deepEqual(volStats.unsupportedMaterialExtensions, ['KHR_materials_volume']);
   assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
     doc.textures = [{ extensions: { KHR_texture_basisu: { source: 0 } } }];
   })), /KHR_texture_basisu/i);
-  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb(doc => {
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: pngHeader.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.textures = [{ source: 0 }];
     doc.materials = [{
       extensions: { KHR_materials_unlit: {} },
       pbrMetallicRoughness: {
         baseColorTexture: { index: 0, extensions: { KHR_texture_transform: { scale: [1, 1] } } },
       },
     }];
-  })));
+  }, pngHeader)));
 
   // Auto-place enforces MAX_RIG_FIXTURE_UNITS (1024) cap across the rig
   const nearFullRig = structuredClone(Object.values(RIG_TEMPLATES)[0]);

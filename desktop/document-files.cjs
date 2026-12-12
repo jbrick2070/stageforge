@@ -99,6 +99,14 @@ function extractOpenPathFromArgv(argv) {
  * Read a document file with bounded size checks and suffix + magic-byte validation (DL14-DL15).
  */
 async function readValidatedDocumentFile(filePath, { viewerOnly = false, allowGenericDialogExt = true } = {}) {
+  const lowerPath = typeof filePath === 'string' ? filePath.trim().toLowerCase() : '';
+  if (lowerPath.endsWith('.glb')) {
+    throw new Error(
+      viewerOnly
+        ? 'Pitch viewer opens StageForge shows (.sfshow, .stageforge.zip, .stageforge.show.json) and is read-only. Import 3D prop models (.glb) in the editor via Stage Designer → Import GLB 3D model.'
+        : '3D prop models (.glb) are imported into a stage via Stage Designer → Import GLB 3D model, not opened as standalone shows.',
+    );
+  }
   const info = classifyDocumentSuffix(filePath, { allowGenericDialogExt });
   if (!info) {
     throw new Error(

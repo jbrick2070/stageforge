@@ -1,0 +1,81 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ALLOWED_GLTF_EXTENSIONS, type ValidatedUserGlb } from '../data/userGlb';
+
+export const USER_GLB_FALLBACK_COLOR = 0xf59e0b;
+export const USER_GLB_FALLBACK_EMISSIVE = 0x78350f;
+export const USER_GLB_FALLBACK_EMISSIVE_INTENSITY = 0.6;
+
+interface GltfParserLike {
+  json: {
+    extensionsUsed?: string[];
+    extensionsRequired?: string[];
+    materials?: Array<{ name?: string; doubleSided?: boolean }>;
+  };
+}
+
+function createVisibleFallbackMaterial(doubleSided: boolean): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    name: 'StageForge unsupported-material fallback',
+    color: USER_GLB_FALLBACK_COLOR,
+    emissive: USER_GLB_FALLBACK_EMISSIVE,
+    emissiveIntensity: USER_GLB_FALLBACK_EMISSIVE_INTENSITY,
+    roughness: 0.55,
+    metalness: 0.1,
+    side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  mat.userData = { fallbackMaterial: true };
+  return mat;
+}
+
+/**
+ * Parse an already-validated user GLB into a Three.js `Group` without mutating the caller's `bytes`.
+ * Uses a fresh per-parse `GLTFLoader` instance with a `loadMaterial` plugin hook so any material
+ * flagged in `stats.fallbackMaterialIndices` resolves directly to a clearly visible diagnostic
+ * fallback material before Three's built-in material extensions (e.g. transmission passes) can run,
+ * and strips non-allowlisted material extension names from the parsed JSON in memory so `GLTFLoader`
+ * never logs unknown-extension `console.warn` noise.
+ */
+export async function parseUserGlbScene(
+  bytes: Uint8Array,
+  stats: Pick<ValidatedUserGlb, 'fallbackMaterialIndices' | 'unsupportedMaterialExtensions'>,
+): Promise<THREE.Group> {
+  const loader = new GLTFLoader();
+  const fallbackSet = new Set<number>(stats.fallbackMaterialIndices);
+  const hasFallbacks = fallbackSet.size > 0 || stats.unsupportedMaterialExtensions.length > 0;
+
+  if (hasFallbacks) {
+    let frontFallback: THREE.MeshStandardMaterial | null = null;
+    let doubleFallback: THREE.MeshStandardMaterial | null = null;
+
+    loader.register((rawParser: unknown) => {
+      const parser = rawParser as GltfParserLike;
+      if (Array.isArray(parser.json.extensionsUsed)) {
+        parser.json.extensionsUsed = parser.json.extensionsUsed.filter(ext => ALLOWED_GLTF_EXTENSIONS.has(ext));
+      }
+      if (Array.isArray(parser.json.extensionsRequired)) {
+        parser.json.extensionsRequired = parser.json.extensionsRequired.filter(ext => ALLOWED_GLTF_EXTENSIONS.has(ext));
+      }
+      return {
+        name: 'SF_material_fallback',
+        loadMaterial(materialIndex: number): Promise<THREE.Material> | null {
+          if (!fallbackSet.has(materialIndex)) return null;
+          const matDef = parser.json.materials?.[materialIndex];
+          const isDouble = matDef?.doubleSided === true;
+          if (isDouble) {
+            if (!doubleFallback) doubleFallback = createVisibleFallbackMaterial(true);
+            return Promise.resolve(doubleFallback);
+          }
+          if (!frontFallback) frontFallback = createVisibleFallbackMaterial(false);
+          return Promise.resolve(frontFallback);
+        },
+      };
+    });
+  }
+
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+    loader.parse(buffer, '', resolve as (gltf: unknown) => void, reject);
+  });
+  return gltf.scene;
+}

@@ -53,7 +53,10 @@ export async function parseViewerSource(source: File | string | Uint8Array, opti
     const lower = source.name.toLowerCase();
     if (!lower.endsWith('.json')) {
       const mvr = lower.endsWith('.mvr') ? ' Exit viewer to import MVR files.' : '';
-      throw new Error('Pitch viewer opens StageForge shows (.sfshow, .stageforge.show.json) and bundles (.stageforge.zip).' + mvr);
+      const glb = lower.endsWith('.glb')
+        ? ' Pitch viewer is read-only — exit viewer and use Stage Designer → Import GLB 3D model to add 3D props.'
+        : '';
+      throw new Error('Pitch viewer opens StageForge shows (.sfshow, .stageforge.show.json) and bundles (.stageforge.zip).' + mvr + glb);
     }
     if (source.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
   }

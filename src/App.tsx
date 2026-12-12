@@ -3694,6 +3694,7 @@ export const App: React.FC = () => {
         objectUrls: mediaUrls.current.size + retiredMediaUrls.current.size,
         viewer: viewerModeRef.current,
         userModels: engine.userModelDiagnostics(),
+        userModelStatus: engine.userModelLoadStatus(),
       }),
       setSecondaryScreenStates: (states: Readonly<Record<string, SecondaryScreenState>>) =>
         engine.syncSecondaryScreens(states),

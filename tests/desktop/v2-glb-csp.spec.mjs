@@ -102,6 +102,8 @@ test('textured custom GLB loads under Electron CSP and survives reload via Index
       mimeType: 'model/gltf-binary',
       buffer: buildTexturedGlb(),
     });
+    await expect(dialog.getByTestId('glb-import-preview')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
     await expect(dialog.getByTestId('selected-model-inspector')).toBeVisible();
     await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
     await expect(dialog).toBeHidden();

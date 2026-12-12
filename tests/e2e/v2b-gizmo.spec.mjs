@@ -70,6 +70,8 @@ test('@safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures
     mimeType: 'model/gltf-binary',
     buffer: buildTestGlb(),
   });
+  await expect(dialog.getByTestId('glb-import-preview')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
   await expect(dialog.getByTestId('selected-model-inspector')).toBeVisible();
   await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
   await expect(dialog).toBeHidden();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { MAX_LOGICAL_DMX_UNIVERSE } from '../data/dmxUniverses';
 import { parseRigJson } from '../data/rigImport';
@@ -57,7 +57,7 @@ import {
   upsertStageModel,
 } from '../data/stageModels';
 import { FixtureAutoPlacePanel } from './FixtureAutoPlacePanel';
-import { StageModelInspector } from './StageModelInspector';
+import { GlbImportPreviewCard, StageModelInspector, useGlbImportPreview } from './StageModelInspector';
 import {
   CROWD_MODEL_PRESETS,
   crowdModelMix,
@@ -746,6 +746,20 @@ export function StageDesigner({
     setSelected({ kind: 'model', id: model.id });
     return true;
   };
+  const resolveDesignerAssetBytes = useCallback(
+    (digest: string) => stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest),
+    [stagedAssets, resolveAssetBytes],
+  );
+  const glbPreview = useGlbImportPreview({
+    models: layoutModels,
+    availableDigests: allAvailableDigests,
+    retainedBytes: totalRetainedAssetBytes,
+    resolveAssetBytes: resolveDesignerAssetBytes,
+    draftGeneration,
+    onImportModel: handleImportModel,
+    onError: setMessage,
+    onStatus: setMessage,
+  });
   const planAudienceZone = useMemo(
     () => (showAudienceZone ? computeVenueBounds(shownRig).audienceZone : null),
     [showAudienceZone, shownRig],
@@ -1284,6 +1298,10 @@ export function StageDesigner({
         setConfirmDiscardOpen(false);
         return;
       }
+      if (glbPreview.pendingPreview) {
+        glbPreview.cancelPreview();
+        return;
+      }
       if (drag || tool !== 'select') {
         choose('select');
       } else requestClose();
@@ -1560,6 +1578,8 @@ export function StageDesigner({
         e.preventDefault();
         if (confirmDiscardOpen) {
           setConfirmDiscardOpen(false);
+        } else if (glbPreview.pendingPreview) {
+          glbPreview.cancelPreview();
         } else if (tool !== 'select' || drag) {
           choose('select');
         } else {
@@ -2137,6 +2157,17 @@ export function StageDesigner({
               {tool === 'path' ? 'Draw truss path' : tool === 'platform' ? 'Draw platform' : tool === 'span' ? 'Draw layout truss'
                 : tool === 'wall' ? 'Place screen' : tool === 'hang' ? 'Place speaker hang' : tool === 'prop' ? 'Place layout prop' : tool === 'crowd' ? 'Place crowd characters' : 'Selection'}
             </h3>
+            {glbPreview.pendingPreview && (
+              <GlbImportPreviewCard
+                preview={glbPreview.pendingPreview}
+                displayUnit={displayUnit}
+                placing={glbPreview.placing}
+                onChangeUnit={glbPreview.setPreviewUnit}
+                onChangeAutoGround={glbPreview.setPreviewAutoGround}
+                onConfirmPlace={() => void glbPreview.confirmPlace()}
+                onCancel={() => glbPreview.cancelPreview()}
+              />
+            )}
             {inspectedElevation !== undefined && <p>
               {draft.venue === 'club' ? 'Ceiling' : 'Rigging grid'} {gridHeight} m
               {inspectedElevation > gridHeight - 0.3 &&
@@ -2448,17 +2479,11 @@ export function StageDesigner({
                     models={layoutModels}
                     selectedModel={selectedModel}
                     availableDigests={allAvailableDigests}
-                    retainedBytes={totalRetainedAssetBytes}
-                    resolveAssetBytes={(digest) =>
-                      stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
-                    }
+                    resolveAssetBytes={resolveDesignerAssetBytes}
                     displayUnit={displayUnit}
-                    draftGeneration={draftGeneration}
-                    onImportModel={handleImportModel}
+                    previewController={glbPreview}
                     onUpdateModel={editModel}
                     onDeleteModel={remove}
-                    onError={setMessage}
-                    onStatus={setMessage}
                   />
                 ) : (
                   <>
@@ -2466,17 +2491,11 @@ export function StageDesigner({
                     <StageModelInspector
                       models={layoutModels}
                       availableDigests={allAvailableDigests}
-                      retainedBytes={totalRetainedAssetBytes}
-                      resolveAssetBytes={(digest) =>
-                        stagedAssets.find(a => a.entry.sha256 === digest)?.data ?? resolveAssetBytes?.(digest)
-                      }
+                      resolveAssetBytes={resolveDesignerAssetBytes}
                       displayUnit={displayUnit}
-                      draftGeneration={draftGeneration}
-                      onImportModel={handleImportModel}
+                      previewController={glbPreview}
                       onUpdateModel={editModel}
                       onDeleteModel={remove}
-                      onError={setMessage}
-                      onStatus={setMessage}
                     />
                     <label className="sd-check">
                       <input

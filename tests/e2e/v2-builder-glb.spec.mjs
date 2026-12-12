@@ -259,6 +259,8 @@ test('custom 3D GLB drop-in survives reload, exports in Show Bundle v21, falls b
     mimeType: 'model/gltf-binary',
     buffer: glbBuffer,
   });
+  await expect(dialog.getByTestId('glb-import-preview')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
   await expect(dialog.getByTestId('selected-model-inspector')).toBeVisible();
   await expect(dialog.getByLabel('Model name')).toHaveValue('tour-riser');
   await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();

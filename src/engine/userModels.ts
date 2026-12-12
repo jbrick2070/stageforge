@@ -26,7 +26,9 @@ export interface UserModelLoadStatus {
   loaded: number;
   placeholder: number;
   failed: number;
+  fallbackMaterials: number;
   settled: boolean;
+  worldBoxes?: ReadonlyArray<readonly [number, number, number, number, number, number]>;
 }
 
 interface CachedTemplate {
@@ -36,6 +38,7 @@ interface CachedTemplate {
   triangles: number;
   renderedTriangles: number;
   decodedTextureBytes: number;
+  fallbackMaterials: number;
   geometries: Set<THREE.BufferGeometry>;
   materials: Set<THREE.Material>;
   textures: Set<THREE.Texture>;
@@ -59,16 +62,7 @@ interface ActiveModelEntry {
 }
 
 const DEG_TO_RAD = Math.PI / 180;
-
-type GltfLoaderCtor = typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader;
-let cachedLoaderPromise: Promise<InstanceType<GltfLoaderCtor>> | null = null;
-
-async function getGltfLoader() {
-  if (!cachedLoaderPromise) {
-    cachedLoaderPromise = import('three/examples/jsm/loaders/GLTFLoader.js').then(mod => new mod.GLTFLoader());
-  }
-  return cachedLoaderPromise;
-}
+const STATUS_BOX = new THREE.Box3();
 
 function clampTextureDimension(texture: THREE.Texture): THREE.Texture {
   const image = texture.image as { width?: number; height?: number } | undefined;
@@ -155,7 +149,9 @@ function collectAndCalibrateTemplate(
         if (!mat) continue;
         materials.add(mat);
         // Calibrate PBR materials so models read cleanly under theatrical stage lighting without an HDR env map.
-        if (mat instanceof THREE.MeshStandardMaterial) {
+        // Skip calibration on StageForge diagnostic fallback materials so their high-contrast amber appearance stays exact.
+        const isFallback = Boolean((mat.userData as { fallbackMaterial?: boolean } | undefined)?.fallbackMaterial);
+        if (mat instanceof THREE.MeshStandardMaterial && !isFallback) {
           if (mat.metalness > 0.75) mat.metalness = 0.75;
           if (mat.roughness < 0.25) mat.roughness = 0.25;
           if (!mat.emissiveMap && mat.emissive.getHex() === 0x000000) {
@@ -175,6 +171,13 @@ function collectAndCalibrateTemplate(
   });
   for (const node of stripNodes) node.removeFromParent();
 
+  let fallbackMaterials = 0;
+  for (const mat of materials) {
+    if ((mat.userData as { fallbackMaterial?: boolean } | undefined)?.fallbackMaterial) {
+      fallbackMaterials++;
+    }
+  }
+
   return {
     digest,
     scene: root,
@@ -182,6 +185,7 @@ function collectAndCalibrateTemplate(
     triangles,
     renderedTriangles: Math.max(triangles, renderedTriangles),
     decodedTextureBytes,
+    fallbackMaterials,
     geometries,
     materials,
     textures,
@@ -484,10 +488,23 @@ export class UserModelManager {
     let loaded = 0;
     let placeholder = 0;
     let failed = 0;
+    let fallbackMaterials = 0;
+    const worldBoxes: Array<[number, number, number, number, number, number]> = [];
     for (const entry of this.entries.values()) {
       if (entry.loading) loading++;
       if (entry.placeholder) placeholder++;
-      else loaded++;
+      else {
+        loaded++;
+        fallbackMaterials += entry.template?.fallbackMaterials ?? 0;
+        entry.root.updateMatrixWorld(true);
+        STATUS_BOX.setFromObject(entry.root);
+        if (!STATUS_BOX.isEmpty()) {
+          worldBoxes.push([
+            STATUS_BOX.min.x, STATUS_BOX.min.y, STATUS_BOX.min.z,
+            STATUS_BOX.max.x, STATUS_BOX.max.y, STATUS_BOX.max.z,
+          ]);
+        }
+      }
       if (entry.failed) failed++;
     }
     return {
@@ -497,7 +514,9 @@ export class UserModelManager {
       loaded,
       placeholder,
       failed,
+      fallbackMaterials,
       settled: loading === 0,
+      worldBoxes,
     };
   }
 
@@ -835,24 +854,14 @@ export class UserModelManager {
         }
         if (!bytes || this.disposed) return null;
 
-        // Re-validate untrusted GLB bytes before handing to Three.js GLTFLoader.
-        const { validateUserGlb } = await import('../data/userGlbLoader');
+        const { loadValidatedUserGlb } = await import('../data/userGlbLoader');
         if (this.disposed) return null;
-        const stats = validateUserGlb(bytes, 'm');
-
-        const loader = await getGltfLoader();
-        if (this.disposed) return null;
-
-        const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-        const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-          loader.parse(buffer, '', resolve as (gltf: unknown) => void, reject);
-        });
+        const { stats, scene } = await loadValidatedUserGlb(bytes);
         if (this.disposed) {
-          const temp = collectAndCalibrateTemplate(digest, gltf.scene, stats.triangles, stats.decodedTextureBytes);
-          disposeTemplate(temp);
+          disposeTemplate(collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes));
           return null;
         }
-        const template = collectAndCalibrateTemplate(digest, gltf.scene, stats.triangles, stats.decodedTextureBytes);
+        const template = collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes);
         this.templates.set(digest, template);
         return template;
       } catch {

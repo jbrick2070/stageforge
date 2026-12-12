@@ -74,6 +74,8 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
     mimeType: 'model/gltf-binary',
     buffer: makeUnitCubeGlb(),
   });
+  await expect(designer.getByTestId('glb-import-preview')).toBeVisible({ timeout: 10_000 });
+  await designer.getByRole('button', { name: 'Place model', exact: true }).click();
   await expect(designer.getByLabel('Model name')).toBeVisible({ timeout: 10_000 });
   await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
   await expect(designer).toBeHidden();
