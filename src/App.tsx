@@ -1834,6 +1834,12 @@ export const App: React.FC = () => {
   const pendingDesktopSavesRef = useRef<PendingDesktopDownloadSave[]>([]);
   useEffect(() => acquireRecoveryTabLease(sessionTabIdRef.current), []);
   const sessionTimerRef = useRef<number | undefined>(undefined);
+  const clearSessionTimer = useCallback(() => {
+    window.clearTimeout(sessionTimerRef.current);
+    sessionTimerRef.current = undefined;
+  }, []);
+  const sessionSaveLoopPromiseRef = useRef<Promise<void> | null>(null);
+  const scheduleSessionCheckpointRef = useRef<() => void>(() => {});
   const sessionRecoveryEpochRef = useRef(0);
   const physicalBumpTrackerRef = useRef(createPhysicalBumpTracker());
   const recoveryTimerRef = useRef<number | undefined>(undefined);
@@ -3778,8 +3784,28 @@ export const App: React.FC = () => {
           cinematic: { ...resolvedQualityRef.current.cinematic },
         },
       }),
-      measureFrames: (options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }) =>
-        engine.measureFrames(options),
+      measureFrames: async (options?: { warmupFrames?: number; sampleFrames?: number; gpu?: boolean }) => {
+        const deferredCheckpoint = sessionTimerRef.current !== undefined;
+        if (deferredCheckpoint) {
+          clearSessionTimer();
+        }
+        try {
+          if (sessionSaveLoopPromiseRef.current) {
+            await sessionSaveLoopPromiseRef.current;
+          }
+          return await engine.measureFrames(options);
+        } finally {
+          if (
+            deferredCheckpoint
+            && engineRef.current === engine
+            && fileDirtyRef.current
+            && capabilitiesRef.current.edit
+            && !viewerModeRef.current
+          ) {
+            scheduleSessionCheckpointRef.current();
+          }
+        }
+      },
       setRenderSettings: (patch: Partial<RenderSettings>) => updateRenderSettings(patch, false),
       setQualityPreset: (preset: QualityPreset, persist = false) => handleSelectQualityPreset(preset, persist),
       setPrefersReducedMotion: (enabled: boolean) => applyPrefersReducedMotion(Boolean(enabled)),
@@ -7309,7 +7335,6 @@ export const App: React.FC = () => {
   const takeSaveLoopPromiseRef = useRef<Promise<void> | null>(null);
   const takeSavePendingRef = useRef<{ requested: boolean; nonDraftRequested: boolean }>({ requested: false, nonDraftRequested: false });
   const sessionSaveSeqRef = useRef(0);
-  const sessionSaveLoopPromiseRef = useRef<Promise<void> | null>(null);
   const sessionSavePendingRef = useRef<{ requested: boolean; forceOverwrite: boolean }>({ requested: false, forceOverwrite: false });
   const saveTakeRecoveryNow = useCallback((isDraft = false): Promise<void> => {
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return Promise.resolve();
@@ -7544,7 +7569,7 @@ export const App: React.FC = () => {
   // --- Wave D DL7-DL9: Transactional IndexedDB session recovery (stageforge.session.v1) ---
   // Assigned on every render (no stale closure over readScreen / activeCamera / volume, QA H3); single-writer loop coalesces overlapping edits/transactions (qa-80 R2).
   const saveSessionCheckpointNow = (forceOverwrite = false): Promise<void> => {
-    window.clearTimeout(sessionTimerRef.current);
+    clearSessionTimer();
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return Promise.resolve();
     if (!forceOverwrite && (!fileDirtyRef.current || hasPendingSessionOffer())) return Promise.resolve();
     sessionSavePendingRef.current.requested = true;
@@ -7569,7 +7594,7 @@ export const App: React.FC = () => {
             const showFile = await deskShowFileAsyncRef.current(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
             if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current || (!runForce && (!fileDirtyRef.current || hasPendingSessionOffer()))) continue;
             if (saveSeq !== sessionSaveSeqRef.current || sessionDirtyMutationRevRef.current !== snapDirtyRev) {
-              window.clearTimeout(sessionTimerRef.current);
+              clearSessionTimer();
               sessionSavePendingRef.current.requested = true;
               if (runForce) sessionSavePendingRef.current.forceOverwrite = true;
               continue;
@@ -7578,7 +7603,7 @@ export const App: React.FC = () => {
           } catch (err) {
             if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current) continue;
             if (saveSeq !== sessionSaveSeqRef.current || sessionDirtyMutationRevRef.current !== snapDirtyRev) {
-              window.clearTimeout(sessionTimerRef.current);
+              clearSessionTimer();
               sessionSavePendingRef.current.requested = true;
               if (runForce) sessionSavePendingRef.current.forceOverwrite = true;
               continue;
@@ -7620,7 +7645,7 @@ export const App: React.FC = () => {
             // Once we have written our own checkpoint for this document, we own the latest envelope directly;
             // keep any dead-owner lineage captured via `clearOwned` by updating `adoptedSessionRef` only if none.
             if (fileDirtyRef.current && sessionDirtyMutationRevRef.current !== snapDirtyRev) {
-              window.clearTimeout(sessionTimerRef.current);
+              clearSessionTimer();
               sessionSavePendingRef.current.requested = true;
               continue;
             }
@@ -7650,11 +7675,13 @@ export const App: React.FC = () => {
     // Pause checkpoint writes while an undecided boot recovery offer is still displayed or loading (QA H2, Wave-1 M2)
     // so stray edits never hide or clobber the crash checkpoint before Restore/Dismiss.
     if (hasPendingSessionOffer()) return;
-    window.clearTimeout(sessionTimerRef.current);
+    clearSessionTimer();
     sessionTimerRef.current = window.setTimeout(() => {
+      sessionTimerRef.current = undefined;
       void saveSessionCheckpointNowRef.current(false);
     }, 750);
-  }, []);
+  }, [clearSessionTimer]);
+  scheduleSessionCheckpointRef.current = scheduleSessionCheckpoint;
 
   const captureCurrentSaveOwnership = useCallback((): ConfirmedSaveOwnership => ({
     session: {
@@ -7685,7 +7712,7 @@ export const App: React.FC = () => {
   const markConfirmedDiskSave = useCallback((ownership?: ConfirmedSaveOwnership) => {
     const resolved = ownership ?? captureCurrentSaveOwnership();
     const recordingTake = timelineRef.current.isRecording();
-    window.clearTimeout(sessionTimerRef.current);
+    clearSessionTimer();
     sessionSavePendingRef.current = { requested: false, forceOverwrite: false };
     sessionBootLoadInFlightRef.current = false;
     sessionRecoveryEpochRef.current += 1;
@@ -7717,7 +7744,7 @@ export const App: React.FC = () => {
   }, [captureCurrentSaveOwnership]);
 
   const flushSessionCheckpoint = useCallback(async (timeoutMs = 1500) => {
-    window.clearTimeout(sessionTimerRef.current);
+    clearSessionTimer();
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
     if (!fileDirtyRef.current || hasPendingSessionOffer()) return;
     const work = saveSessionCheckpointNowRef.current(false);
@@ -7728,7 +7755,7 @@ export const App: React.FC = () => {
   }, []);
 
   const resetSessionForSwitch = useCallback((preservePendingOffer = false) => {
-    window.clearTimeout(sessionTimerRef.current);
+    clearSessionTimer();
     sessionSavePendingRef.current = { requested: false, forceOverwrite: false };
     sessionSaveSeqRef.current += 1;
     if (!preservePendingOffer) {
@@ -7815,8 +7842,8 @@ export const App: React.FC = () => {
   }, [capabilities.edit, viewerMode, showToast, scheduleSessionCheckpoint]);
 
   useEffect(() => () => {
-    window.clearTimeout(sessionTimerRef.current);
-  }, []);
+    clearSessionTimer();
+  }, [clearSessionTimer]);
 
   // Browser dirty-close warning (editor only; never Pitch Viewer, DL9).
   useEffect(() => {
@@ -7923,7 +7950,7 @@ export const App: React.FC = () => {
 
   const handleDismissRecoveredSession = useCallback(() => {
     const dismissed = recoverableSessionRef.current ?? pendingSessionOfferRef.current;
-    window.clearTimeout(sessionTimerRef.current);
+    clearSessionTimer();
     sessionSavePendingRef.current = { requested: false, forceOverwrite: false };
     sessionBootLoadInFlightRef.current = false;
     sessionRecoveryEpochRef.current += 1;
