@@ -132,6 +132,54 @@ test('production builds emit a relative manifest and scoped precache under /stag
     if (index === 0) {
       const repeat = await build({ base, logLevel: 'error', build: { write: false } });
       assert.equal(repeat.output.find((item) => item.fileName === 'sw.js').source, source);
+
+      // Verify bounded install concurrency (<= 12) and partial-cache deletion on failed fetch against fresh sw.js.
+      let active = 0;
+      let peak = 0;
+      const stored = [];
+      let deletedCache = null;
+      let poolSkipped = false;
+      const dispatchOk = workerEvents(
+        source,
+        { registration: { scope }, skipWaiting: async () => { poolSkipped = true; } },
+        {
+          async open(name) {
+            assert.equal(name, settings.cacheName);
+            return {
+              put: async (req) => { stored.push(req.url); },
+              addAll: async () => { assert.fail('Expected bounded cache.put pool when cache.put is available'); },
+            };
+          },
+          async delete(name) { deletedCache = name; },
+        },
+        {
+          fetch: async () => {
+            active += 1;
+            peak = Math.max(peak, active);
+            await new Promise((r) => setTimeout(r, 2));
+            active -= 1;
+            return { ok: true, status: 200, type: 'basic' };
+          },
+        },
+      );
+      await dispatchOk('install');
+      assert.equal(poolSkipped, true);
+      assert.equal(deletedCache, null);
+      assert.ok(peak <= 12, `Expected peak install fetch concurrency <= 12, got ${peak}`);
+      assert.equal(stored.length, paths.length);
+
+      let failDeleted = null;
+      const dispatchFail = workerEvents(
+        source,
+        { registration: { scope }, skipWaiting: async () => {} },
+        {
+          async open() { return { put: async () => {} }; },
+          async delete(name) { failDeleted = name; },
+        },
+        { fetch: async () => ({ ok: false, status: 503, type: 'basic' }) },
+      );
+      await assert.rejects(() => dispatchFail('install'), /Precache failed/);
+      assert.equal(failDeleted, settings.cacheName);
     }
   }
 });
@@ -385,69 +433,4 @@ test('Android and conference demo docs stay coupled to shipped manifests, shortc
   ]) {
     assert.ok(demoDoc.includes(token), `docs/conference-demo.md missing expected token: ${token}`);
   }
-});
-
-test('SW install caps concurrent precache fetches at <= 12 and deletes partial cache on failed fetch', async (t) => {
-  let swSource;
-  try {
-    swSource = await readFile(new URL('../dist/sw.js', import.meta.url), 'utf8');
-  } catch {
-    const outDir = await mkdtemp(join(tmpdir(), 'stageforge-pwa-concurrency-'));
-    t.after(() => rm(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
-    await build({ base: './', logLevel: 'error', build: { outDir } });
-    swSource = await readFile(join(outDir, 'sw.js'), 'utf8');
-  }
-  const settings = JSON.parse(/^const STAGEFORGE_PWA = (.+);/m.exec(swSource)[1]);
-  const scope = 'https://stageforge.example/';
-
-  let active = 0;
-  let peak = 0;
-  const stored = [];
-  let deletedCache = null;
-  let skipped = false;
-
-  const dispatchOk = workerEvents(
-    swSource,
-    { registration: { scope }, skipWaiting: async () => { skipped = true; } },
-    {
-      async open(name) {
-        assert.equal(name, settings.cacheName);
-        return {
-          put: async (req) => { stored.push(req.url); },
-          addAll: async () => { assert.fail('Expected bounded cache.put pool when cache.put is available'); },
-        };
-      },
-      async delete(name) { deletedCache = name; },
-    },
-    {
-      fetch: async () => {
-        active += 1;
-        peak = Math.max(peak, active);
-        await new Promise((r) => setTimeout(r, 2));
-        active -= 1;
-        return { ok: true, status: 200, type: 'basic' };
-      },
-    },
-  );
-  await dispatchOk('install');
-  assert.equal(skipped, true);
-  assert.equal(deletedCache, null);
-  assert.ok(peak <= 12, `Expected peak install fetch concurrency <= 12, got ${peak}`);
-  assert.equal(stored.length, settings.xrPrecache.length + settings.editorPrecache.length);
-
-  // Any 500 or opaqueredirect response deletes the partial cache and rejects install.
-  let failDeleted = null;
-  const dispatchFail = workerEvents(
-    swSource,
-    { registration: { scope }, skipWaiting: async () => {} },
-    {
-      async open() { return { put: async () => {} }; },
-      async delete(name) { failDeleted = name; },
-    },
-    {
-      fetch: async () => ({ ok: false, status: 503, type: 'basic' }),
-    },
-  );
-  await assert.rejects(() => dispatchFail('install'), /Precache failed/);
-  assert.equal(failDeleted, settings.cacheName);
 });

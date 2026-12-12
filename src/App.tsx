@@ -87,7 +87,7 @@ import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
   type LayerViewAction,
 } from './data/stageOrganization';
-import { ensureShowSchemas, estimateShowFileVersion, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadAllShowSchemas, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, STAGE_DESIGNER_SCHEMA_VERSIONS, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadAllShowSchemas, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, STAGE_DESIGNER_SCHEMA_VERSIONS, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -249,7 +249,10 @@ const loadCaptureSession = () => import('./capture/captureSession');
 const ShowFiles = deferredComponent(() => Promise.all([
   import('./components/ShowFiles'),
   loadShowBundle(),
-  preloadAllShowSchemas().catch(() => {}),
+  Promise.race([
+    preloadAllShowSchemas().catch(() => {}),
+    new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+  ]),
 ]).then(([m]) => m.ShowFiles));
 const LooseAssetRelink = deferredComponent(() => import('./components/ShowFiles').then((m) => m.LooseAssetRelink));
 const PitchViewer = deferredComponent(() => import('./components/PitchViewer').then((m) => m.PitchViewer));
@@ -259,7 +262,7 @@ const MvrXchangeReviewHost = deferredComponent(() => import('./components/MvrXch
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
 const StageDesigner = deferredComponent(() => Promise.all([
   import('./components/StageDesigner'),
-  ensureShowSchemas(STAGE_DESIGNER_SCHEMA_VERSIONS),
+  ensureShowSchemas([...STAGE_DESIGNER_SCHEMA_VERSIONS, ...SAVED_DESIGN_SCHEMA_VERSIONS]).catch(() => {}),
 ]).then(([m]) => m.StageDesigner));
 const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
 
@@ -2865,28 +2868,6 @@ export const App: React.FC = () => {
       flushDesign();
     };
   }, [flushDesign]);
-
-  const reloadDeferredSavedDesign = useCallback(async (toastOnError: boolean, isCancelled?: () => boolean) => {
-    const needed = peekSavedDesignSchemaVersions();
-    if (needed.length === 0) return;
-    try {
-      await ensureShowSchemas(needed);
-    } catch (error) {
-      if (toastOnError) showToast(error instanceof Error ? error.message : 'Could not load the local design format.');
-      return;
-    }
-    if (isCancelled?.()) return;
-    const next = readSavedDesign();
-    savedDesignRef.current = next;
-    setSavedDesign(next);
-  }, [showToast]);
-
-  useEffect(() => {
-    if (savedDesign.status !== 'schema-unavailable') return;
-    let cancelled = false;
-    void reloadDeferredSavedDesign(false, () => cancelled);
-    return () => { cancelled = true; };
-  }, [savedDesign.status, reloadDeferredSavedDesign]);
 
   useEffect(() => () => {
     for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
@@ -6725,6 +6706,47 @@ export const App: React.FC = () => {
     return true;
   };
 
+  const reloadDeferredSavedDesign = async (toastOnError: boolean, isCancelled?: () => boolean) => {
+    const needed = peekSavedDesignSchemaVersions();
+    if (needed.length === 0) return;
+    try {
+      await ensureShowSchemas(needed);
+    } catch (error) {
+      if (toastOnError) showToast(error instanceof Error ? error.message : 'Could not load the local design format.');
+      return;
+    }
+    if (isCancelled?.()) return;
+    const next = readSavedDesign();
+    savedDesignRef.current = next;
+    setSavedDesign(next);
+    if (next.status !== 'ready') return;
+    if (!viewerModeRef.current && localDesignMode.current === 'preset' && !fileDirtyRef.current && !designerOpenRef.current && capabilitiesRef.current.edit && timelineRef.current.mode === 'idle') {
+      const epoch = sessionEpochRef.current;
+      const req = openRequestRef.current;
+      try {
+        const recoveryShow = await makeDesignRecoveryShowAsync(next.record.current);
+        await ensureShowSchemas([recoveryShow.version]);
+        if (isCancelled?.() || epoch !== sessionEpochRef.current || req !== openRequestRef.current || viewerModeRef.current || localDesignMode.current !== 'preset' || fileDirtyRef.current || designerOpenRef.current) return;
+        openDocument(JSON.stringify(recoveryShow));
+        localDesignMode.current = 'attached';
+        showToast(`Restored ${next.record.current.rig.name}.`);
+      } catch {
+        showToast('Saved local design loaded — restore it in Show files.');
+      }
+    } else {
+      showToast('Saved local design loaded — restore it in Show files.');
+    }
+  };
+  const reloadDeferredSavedDesignRef = useRef(reloadDeferredSavedDesign);
+  reloadDeferredSavedDesignRef.current = reloadDeferredSavedDesign;
+
+  useEffect(() => {
+    if (savedDesign.status !== 'schema-unavailable') return;
+    let cancelled = false;
+    void reloadDeferredSavedDesignRef.current(false, () => cancelled);
+    return () => { cancelled = true; };
+  }, [savedDesign.status]);
+
   const rigExportIssue = standaloneRigExportIssue(rig);
   useEffect(() => {
     window.stageforgeDesktop?.setRigExportState?.(Boolean(rigExportIssue));
@@ -6753,15 +6775,12 @@ export const App: React.FC = () => {
   };
   const pendingLocalEdit = designSaveFailed && pendingDesign.current && 'current' in pendingDesign.current
     ? pendingDesign.current : undefined;
-  const localDesignNotice = savedDesign.status === 'corrupt' ? 'The local design is unreadable and has been preserved.'
-    : savedDesign.status === 'newer' ? 'The local design was saved by a newer version and has been preserved.'
-    : savedDesign.status === 'schema-unavailable' ? 'Could not load the local design format. Reload StageForge or retry to restore your saved design.'
-    : savedDesign.status === 'inaccessible' ? 'Local design storage is unavailable. Save Show JSON or a Show Bundle.'
-    : pendingLocalEdit?.awaitingRetry ? 'A later save is in place. Retry to save your edit and keep that design as its previous version.'
-    : pendingLocalEdit && localDesignMode.current !== 'attached'
-      ? 'An earlier local design is waiting to be saved. Save Show JSON to keep changes to the open show.'
-    : designSaveFailed ? 'Could not save the latest design. The previous save remains intact.'
-    : undefined;
+  const localDesignNotice = formatLocalDesignNotice(
+    savedDesign.status,
+    Boolean(pendingLocalEdit?.awaitingRetry),
+    Boolean(pendingLocalEdit && localDesignMode.current !== 'attached'),
+    designSaveFailed,
+  );
   const localDesignControls = {
     notice: localDesignNotice,
     restore: savedDesign.status === 'ready' && (localDesignMode.current !== 'attached' || designSaveFailed) ? () => restoreLocalDesign('current') : undefined,
@@ -7296,21 +7315,21 @@ export const App: React.FC = () => {
       if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
       if (result.warning) showToast(result.warning);
       if (!result.current) return;
+      recoverableSessionRef.current = result.current;
       try {
         await parseShowFileAsync(result.current.showJson);
       } catch (error) {
         if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
         if (isShowSchemaLoadingError(error)) {
-          recoverableSessionRef.current = result.current;
           setRecoverableSession(result.current);
           showToast(error.message);
           return;
         }
+        if (recoverableSessionRef.current === result.current) recoverableSessionRef.current = null;
         showToast('Ignored corrupt local session checkpoint.');
         return;
       }
       if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
-      recoverableSessionRef.current = result.current;
       setRecoverableSession(result.current);
     }).catch(() => {});
     return () => { cancelled = true; };
@@ -7437,9 +7456,16 @@ export const App: React.FC = () => {
     }
     walkInVrBusyRef.current = true;
     const startSessionEpoch = sessionEpochRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const startOpenReq = openRequestRef.current;
+    const walkStale = () =>
+      sessionEpochRef.current !== startSessionEpoch
+      || desktopDocEpochRef.current !== startDocEpoch
+      || openRequestRef.current !== startOpenReq
+      || timelineRef.current.isRecording();
     try {
       await Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]);
-      if (sessionEpochRef.current !== startSessionEpoch || timelineRef.current.isRecording()) return;
+      if (walkStale()) return;
       if (concertActIndexRef.current !== null && !options?.preferRecordedTake) {
         window.location.assign(
           `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
@@ -7447,7 +7473,7 @@ export const App: React.FC = () => {
         return;
       }
       const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
-      if (sessionEpochRef.current !== startSessionEpoch || timelineRef.current.isRecording()) return;
+      if (walkStale()) return;
       const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
       const saved = await saveCustomStageForXrWalk({
         showFile: file,
@@ -7471,31 +7497,30 @@ export const App: React.FC = () => {
   const serializeCurrentShow = async (format: 'sfshow' | 'bundle' | 'show' | 'loose-show') => {
     const startSessionEpoch = sessionEpochRef.current;
     const startDocEpoch = desktopDocEpochRef.current;
+    const startOpenReq = openRequestRef.current;
+    const isStale = () =>
+      sessionEpochRef.current !== startSessionEpoch
+      || desktopDocEpochRef.current !== startDocEpoch
+      || openRequestRef.current !== startOpenReq;
     const rigName = rig.name;
     const bundledMedia = new Map(assets.current);
     const looseEntries = [...(activeBundleAssets.current?.entries ?? [])];
     const reference = (format === 'sfshow' || format === 'bundle') ? activeBundleAssets.current?.retain() : undefined;
     try {
       const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
-      if (sessionEpochRef.current !== startSessionEpoch || desktopDocEpochRef.current !== startDocEpoch) {
-        return null;
-      }
+      if (isStale()) return null;
       if (format === 'sfshow' || format === 'bundle') {
         const { createShowBundle } = await loadShowBundle();
         const blob = await createShowBundle(file, bundledMedia, reference);
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (sessionEpochRef.current !== startSessionEpoch || desktopDocEpochRef.current !== startDocEpoch) {
-          return null;
-        }
+        if (isStale()) return null;
         return { file, blob, bytes, rigName, startDocEpoch };
       }
       if (format === 'loose-show') {
         const text = looseEntries.length
           ? (await loadShowBundle()).serializeLooseShow(file, looseEntries)
           : JSON.stringify(file, null, 2) + '\n';
-        if (sessionEpochRef.current !== startSessionEpoch || desktopDocEpochRef.current !== startDocEpoch) {
-          return null;
-        }
+        if (isStale()) return null;
         return { file, text, rigName, startDocEpoch };
       }
       return { file, text: JSON.stringify(file, null, 2) + '\n', rigName, startDocEpoch };

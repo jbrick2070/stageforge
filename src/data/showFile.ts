@@ -346,6 +346,22 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
   }
 }
 
+export function formatLocalDesignNotice(
+  status: SavedDesignRead['status'],
+  awaitingRetry: boolean,
+  detachedPending: boolean,
+  saveFailed: boolean,
+): string | undefined {
+  return status === 'corrupt' ? 'The local design is unreadable and has been preserved.'
+    : status === 'newer' ? 'The local design was saved by a newer version and has been preserved.'
+    : status === 'schema-unavailable' ? 'Could not load the local design format. Reload StageForge or retry to restore your saved design.'
+    : status === 'inaccessible' ? 'Local design storage is unavailable. Save Show JSON or a Show Bundle.'
+    : awaitingRetry ? 'A later save is in place. Retry to save your edit and keep that design as its previous version.'
+    : detachedPending ? 'An earlier local design is waiting to be saved. Save Show JSON to keep changes to the open show.'
+    : saveFailed ? 'Could not save the latest design. The previous save remains intact.'
+    : undefined;
+}
+
 export function writeSavedDesign(record: SavedDesignRecord, storage?: Pick<Storage, 'setItem'>) {
   const cleanRecord: SavedDesignRecord = {
     current: canonicalSavedDesignContent(record.current),
