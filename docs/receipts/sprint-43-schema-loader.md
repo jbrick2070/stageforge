@@ -3,7 +3,7 @@
 - **Date:** 2026-12-11
 - **Release:** `stageforge-3d@1.6.1`
 - **Pre-Sprint 43 HEAD:** `642b177` (Sprint 42 receipt; Wave 1 base `743f824`)
-- **Re-baseline Reference Commit:** `b0e13fa`
+- **Re-baseline Reference Commit:** `a530ee0`
 - **Released Schemas (`src/schemas/show-v1.schema.json` .. `show-v24.schema.json`):** Byte-identical (all 24 SHA-256 hashes pinned in `tests/show-file.test.mjs`).
 - **`scripts/check-bundle.mjs` Thresholds:** Unchanged (`MAX_RAW_BYTES = 1_870_000`, `maxDeltaBytes = 1536`, `warnDeltaBytes = 600`, `maxSchemaDeltaBytes = 80000`).
 
@@ -15,7 +15,7 @@ Prior to Sprint 43, `src/data/showFile.ts` statically imported all 24 JSON Schem
 
 Sprint 43 splits schema loading into two layers so adding a new schema version adds **`+0 B`** to every startup counter forever:
 
-1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `46,961 B` raw):**
+1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `46,888 B` raw):**
    - Contains zero static schema imports and zero inline `$defs`.
    - Reaches per-version dynamic imports exclusively through one dynamic `import('../schemas/showSchemaLoaders')` so Vite's `__vite__mapDeps` table inside `showFile-*.js` never lists the 24 per-version chunk filenames (`+0 B` per future schema release).
    - Derives `SHOW_SCHEMA_VERSIONS` in `src/schemas/registry.ts` via `Array.from({ length: LATEST_SHOW_SCHEMA_VERSION }, (_, index) => index + 1)` so bumping `LATEST_SHOW_SCHEMA_VERSION` adds `+0 B` at runtime while preserving the exact `ShowSchemaVersion` TypeScript union (`1..24`).
@@ -33,13 +33,13 @@ Sprint 43 splits schema loading into two layers so adding a new schema version a
 
 ## 2. Startup Bundle Before vs After Sprint 43
 
-| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`b0e13fa`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
+| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`a530ee0`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
 | --- | ---: | ---: | ---: | ---: |
 | `xr-show.html` static closure (raw) | `1,852,172 B` | **`1,852,172 B`** | **`+0 B`** | `1,852,304 B` |
-| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,687 B`** | **`-4 B`** | `537,710 B` |
-| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,046,019 B`** | **`-401 B`** | `3,046,140 B` |
-| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`46,961 B`** | **`-691,545 B` (`-93.64%`)** | `46,961 B` |
-| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,092,980 B`** | **`-691,946 B` (`-18.28%`)** | `3,093,101 B` |
+| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,688 B`** | **`-3 B`** | `537,710 B` |
+| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,045,925 B`** | **`-495 B`** | `3,046,046 B` |
+| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`46,888 B`** | **`-691,618 B` (`-93.65%`)** | `46,888 B` |
+| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,092,813 B`** | **`-692,113 B` (`-18.29%`)** | `3,092,934 B` |
 | Schemas in `xr-show.html` startup closure | `0` | **`0`** | `0` | `0` |
 | Schemas in `index.html` startup closure | `24` (`694.2 KB`) | **`0`** (`0 B`) | **`-24`** | `0` |
 | Per-version schema chunks in `sw.js` `xrPrecache` | `1` monolithic (`738,506 B`) | **`24` per-version + loader** | All 24 offline-ready | `24` per-version + loader |
@@ -104,13 +104,13 @@ The detached scratch worktree was removed cleanly after capturing the measuremen
 
 ## 5. `docs/receipts/wave-f-bundle-baseline.json` Re-Baseline
 
-| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, `b0e13fa`) | Policy |
+| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, `a530ee0`) | Policy |
 | --- | ---: | ---: | --- |
 | `xr.totalRawBytes` | `1,855,379` | `1,852,172` | Re-baselined (`-3,207 B`) |
-| `xr.totalGzipBytes` | `538,269` | `537,687` | Re-baselined (`-582 B`) |
-| `index.nonSchemaRawBytes` | `3,045,338` | `3,046,019` | Re-baselined (`+681 B`, includes Sprint 42 Studio manifest `<link>`) |
-| `index.schemaChunkRawBytes` | `674,477` | `46,961` | Re-baselined (`-627,516 B`, schema-free validator) |
-| `index.totalRawBytes` | `3,719,815` | `3,092,980` | Re-baselined (`-626,835 B`) |
+| `xr.totalGzipBytes` | `538,269` | `537,688` | Re-baselined (`-581 B`) |
+| `index.nonSchemaRawBytes` | `3,045,338` | `3,045,925` | Re-baselined (`+587 B`, includes Sprint 42 Studio manifest `<link>`) |
+| `index.schemaChunkRawBytes` | `674,477` | `46,888` | Re-baselined (`-627,589 B`, schema-free validator) |
+| `index.totalRawBytes` | `3,719,815` | `3,092,813` | Re-baselined (`-627,002 B`) |
 | `index.maxSchemaDeltaBytes` | `80,000` | `80,000` | **Unchanged** |
 | `maxDeltaBytes` | `1,536` | `1,536` | **Unchanged** |
 | `warnDeltaBytes` | `600` | `600` | **Unchanged** |
