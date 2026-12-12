@@ -529,6 +529,97 @@ siteTest('XR2 PWA runs the shipped track and cinema show offline @safety', async
   expect(failures).toEqual([]);
 });
 
+siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline saved-design boot, legacy v3 open, and custom XR walk load schemas from SW cache @safety', async ({ context, page, site }, testInfo) => {
+  testInfo.setTimeout(90_000);
+  const legacyV3 = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
+  await installFakeWebXr(page, { supported: false });
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  const onlinePageSchemaRequests = [];
+  page.on('request', (request) => {
+    // Only record top-level window requests (exclude the Service Worker's own install precache fetches).
+    if (!request.frame()) return;
+    const pathname = new URL(request.url()).pathname;
+    if (/show-v\d+\.schema-[^/]+\.js$/.test(pathname)) {
+      onlinePageSchemaRequests.push(pathname);
+    }
+  });
+
+  await page.goto(`${site.url}?ui=focused&probe`, { waitUntil: 'networkidle' });
+  await expectRelease(page, 'A');
+  await expectController(page);
+  expect(onlinePageSchemaRequests).toEqual([]);
+
+  const cacheAudit = await page.evaluate(async () => {
+    const cacheName = (await caches.keys()).find((name) => name.startsWith('stageforge-pwa-'));
+    const cache = cacheName ? await caches.open(cacheName) : null;
+    const keys = cache ? (await cache.keys()).map((req) => new URL(req.url).pathname) : [];
+    const schemaVersions = [];
+    for (let v = 1; v <= 24; v++) {
+      if (keys.some((p) => new RegExp(`/show-v${v}\\.schema-[^/]+\\.js$`).test(p))) schemaVersions.push(v);
+    }
+    return {
+      hasLoadersChunk: keys.some((p) => /\/showSchemaLoaders-[^/]+\.js$/.test(p)),
+      schemaVersions,
+    };
+  });
+  expect(cacheAudit.hasLoadersChunk).toBe(true);
+  expect(cacheAudit.schemaVersions).toHaveLength(24);
+
+  const failures = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') failures.push(message.text());
+  });
+  page.on('requestfailed', (request) => {
+    const url = new URL(request.url());
+    const error = request.failure()?.errorText;
+    if (url.protocol === 'blob:' && error === 'net::ERR_ABORTED') return;
+    failures.push(`${request.url()} ${error}`);
+  });
+
+  // Cut all network access (both server socket destroy and Chromium offline state).
+  site.setServerOffline(true);
+  await context.setOffline(true);
+
+  // 1. Open a legacy v3 show JSON 100% offline -> loads showSchemaLoaders + show-v3.schema-*.js from SW cache.
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const filesDialog = page.getByRole('dialog', { name: 'Show files' });
+  await expect(filesDialog).toBeVisible(pollOptions);
+  await filesDialog.getByLabel('Open show file').setInputFiles({
+    name: 'native-authoring-v3.stageforge.show.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(legacyV3)),
+  });
+  await expect(filesDialog).toBeHidden(pollOptions);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.name), pollOptions)
+    .toBe(legacyV3.rig.name);
+
+  // 2. Adopt it as the local design 100% offline -> loads show-v18.schema-*.js from SW cache and writes localStorage.
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  await expect(filesDialog).toBeVisible(pollOptions);
+  await filesDialog.getByRole('button', { name: 'Save as local design', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.localStorage.getItem('stageforge.design.v1'))), pollOptions)
+    .toBe(true);
+
+  // 3. Reload Studio 100% offline -> main.tsx preloads only the saved design schema before first render.
+  const reloadNav = await page.reload({ waitUntil: 'domcontentloaded' });
+  expect(reloadNav?.fromServiceWorker()).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.name), pollOptions)
+    .toBe(legacyV3.rig.name);
+  await expect(page.getByText(/saved local design could not be read/i)).toHaveCount(0);
+
+  // 4. Walk in VR 100% offline -> stages IndexedDB handoff and verifies show schema inside xr-show.html?walk=<id>.
+  await page.getByTestId('mode-rail-vr').click();
+  await expect(page).toHaveURL(/\/stageforge\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, pollOptions);
+  await expect(page.getByRole('heading', { name: legacyV3.rig.name, exact: true })).toBeVisible(pollOptions);
+  await expect(page.getByText(/STAGEFORGE 3D · (?:CUSTOM STAGE|RECORDED TAKE) VR/)).toBeVisible(pollOptions);
+  await expect(page.getByText('App shell cached', { exact: true })).toBeVisible(pollOptions);
+
+  expect(site.offlineBlockedRequests().filter((p) => p !== `${mount}sw.js`)).toEqual([]);
+  expect(failures).toEqual([]);
+});
+
 siteTest('XR2 PWA recovers from a stalled HTML response in three seconds @safety', async ({ page, site }) => {
   const show = site.url + xrUrl;
   await page.goto(show);

@@ -64,7 +64,10 @@ function shellPaths(bundle, base, entry, htmlAssetReferences, extraLazyModules =
   for (const lazyModule of modules) {
     if (!lazyModule) continue;
     const chunk = Object.values(bundle).find((item) =>
-      item.type === 'chunk' && item.facadeModuleId?.replace(/\\/g, '/').endsWith(lazyModule));
+      item.type === 'chunk' && (
+        item.facadeModuleId?.replace(/\\/g, '/').endsWith(lazyModule) ||
+        item.moduleIds?.some((id) => id.replace(/\\/g, '/').endsWith(lazyModule))
+      ));
     if (!chunk) throw new Error(`Missing emitted PWA lazy module chunk: ${lazyModule}`);
     add(chunk.fileName);
   }
@@ -145,13 +148,13 @@ export function stageForgePwa(htmlAssetReferences) {
         for (const file of publicPaths(config.publicDir, 'icons')) xrPaths.add(file);
 
         const xrPrecache = [...xrPaths].sort();
-        // The editor's first-visit StartPanel and legacy ?ldi splash are lazy, but both must render offline.
+        // The editor's first-visit StartPanel, legacy ?ldi splash, and ShowFiles modal are lazy, yet must render offline.
         const editorPrecache = [...shellPaths(
           bundle,
           config.base,
           'index.html',
           htmlAssetReferences,
-          ['/src/components/StartPanel.tsx', '/src/components/LdiVegasSplash.tsx'],
+          ['/src/components/StartPanel.tsx', '/src/components/LdiVegasSplash.tsx', '/src/components/ShowFiles.tsx'],
         )]
           .filter((file) => !xrPaths.has(file)).sort();
         const code = await compileWorker();
