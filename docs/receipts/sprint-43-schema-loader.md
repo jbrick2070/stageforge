@@ -3,7 +3,7 @@
 - **Date:** 2026-12-11
 - **Release:** `stageforge-3d@1.6.1`
 - **Pre-Sprint 43 HEAD:** `642b177` (Sprint 42 receipt; Wave 1 base `743f824`)
-- **Re-baseline Reference Commit:** `29a28b3`
+- **Re-baseline Reference Commit:** `b0e13fa`
 - **Released Schemas (`src/schemas/show-v1.schema.json` .. `show-v24.schema.json`):** Byte-identical (all 24 SHA-256 hashes pinned in `tests/show-file.test.mjs`).
 - **`scripts/check-bundle.mjs` Thresholds:** Unchanged (`MAX_RAW_BYTES = 1_870_000`, `maxDeltaBytes = 1536`, `warnDeltaBytes = 600`, `maxSchemaDeltaBytes = 80000`).
 
@@ -15,7 +15,7 @@ Prior to Sprint 43, `src/data/showFile.ts` statically imported all 24 JSON Schem
 
 Sprint 43 splits schema loading into two layers so adding a new schema version adds **`+0 B`** to every startup counter forever:
 
-1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `46,274 B` raw):**
+1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `46,961 B` raw):**
    - Contains zero static schema imports and zero inline `$defs`.
    - Reaches per-version dynamic imports exclusively through one dynamic `import('../schemas/showSchemaLoaders')` so Vite's `__vite__mapDeps` table inside `showFile-*.js` never lists the 24 per-version chunk filenames (`+0 B` per future schema release).
    - Derives `SHOW_SCHEMA_VERSIONS` in `src/schemas/registry.ts` via `Array.from({ length: LATEST_SHOW_SCHEMA_VERSION }, (_, index) => index + 1)` so bumping `LATEST_SHOW_SCHEMA_VERSION` adds `+0 B` at runtime while preserving the exact `ShowSchemaVersion` TypeScript union (`1..24`).
@@ -33,13 +33,13 @@ Sprint 43 splits schema loading into two layers so adding a new schema version a
 
 ## 2. Startup Bundle Before vs After Sprint 43
 
-| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`v1.6.1`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
+| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`b0e13fa`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
 | --- | ---: | ---: | ---: | ---: |
 | `xr-show.html` static closure (raw) | `1,852,172 B` | **`1,852,172 B`** | **`+0 B`** | `1,852,304 B` |
-| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,692 B`** | **`+1 B`** | `537,713 B` |
-| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,045,989 B`** | **`-431 B`** | `3,046,110 B` |
-| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`46,274 B`** | **`-692,232 B` (`-93.73%`)** | `46,274 B` |
-| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,092,263 B`** | **`-692,663 B` (`-18.30%`)** | `3,092,384 B` |
+| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,687 B`** | **`-4 B`** | `537,710 B` |
+| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,046,019 B`** | **`-401 B`** | `3,046,140 B` |
+| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`46,961 B`** | **`-691,545 B` (`-93.64%`)** | `46,961 B` |
+| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,092,980 B`** | **`-691,946 B` (`-18.28%`)** | `3,093,101 B` |
 | Schemas in `xr-show.html` startup closure | `0` | **`0`** | `0` | `0` |
 | Schemas in `index.html` startup closure | `24` (`694.2 KB`) | **`0`** (`0 B`) | **`-24`** | `0` |
 | Per-version schema chunks in `sw.js` `xrPrecache` | `1` monolithic (`738,506 B`) | **`24` per-version + loader** | All 24 offline-ready | `24` per-version + loader |
@@ -104,13 +104,13 @@ The detached scratch worktree was removed cleanly after capturing the measuremen
 
 ## 5. `docs/receipts/wave-f-bundle-baseline.json` Re-Baseline
 
-| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, post-QA) | Policy |
+| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, `b0e13fa`) | Policy |
 | --- | ---: | ---: | --- |
 | `xr.totalRawBytes` | `1,855,379` | `1,852,172` | Re-baselined (`-3,207 B`) |
-| `xr.totalGzipBytes` | `538,269` | `537,692` | Re-baselined (`-577 B`) |
-| `index.nonSchemaRawBytes` | `3,045,338` | `3,045,989` | Re-baselined (`+651 B`, includes Sprint 42 Studio manifest `<link>`) |
-| `index.schemaChunkRawBytes` | `674,477` | `46,274` | Re-baselined (`-628,203 B`, schema-free validator) |
-| `index.totalRawBytes` | `3,719,815` | `3,092,263` | Re-baselined (`-627,552 B`) |
+| `xr.totalGzipBytes` | `538,269` | `537,687` | Re-baselined (`-582 B`) |
+| `index.nonSchemaRawBytes` | `3,045,338` | `3,046,019` | Re-baselined (`+681 B`, includes Sprint 42 Studio manifest `<link>`) |
+| `index.schemaChunkRawBytes` | `674,477` | `46,961` | Re-baselined (`-627,516 B`, schema-free validator) |
+| `index.totalRawBytes` | `3,719,815` | `3,092,980` | Re-baselined (`-626,835 B`) |
 | `index.maxSchemaDeltaBytes` | `80,000` | `80,000` | **Unchanged** |
 | `maxDeltaBytes` | `1,536` | `1,536` | **Unchanged** |
 | `warnDeltaBytes` | `600` | `600` | **Unchanged** |
@@ -122,8 +122,11 @@ The detached scratch worktree was removed cleanly after capturing the measuremen
 - **`tests/show-schema-loader.test.mjs`:**
   - Hostile, oversized (`> 32 MiB`), malformed JSON, non-object, missing-version, and out-of-range version (`0`, `25`, `1.5`, `'24'`) inputs fail fast before requesting any schema chunk (`0` loader calls).
   - Cold-store `parseShowFileAsync` and `makeShowFileAsync` across all 24 released versions (`v1` through `v24`) load strictly `[v]` (or `[1]`/`[1, 2]` for `makeShowFileAsync` v1 downgrade checks) and round-trip cleanly.
-  - `ShowSchemaNotReadyError` is never swallowed by `makeShowFile` v1 downgrade `try/catch`, `readSavedDesign` (returns `{ status: 'inaccessible' }`, never `'corrupt'`), or `writeSavedDesign`.
-  - Concurrent `ensureShowSchemas` / `parseShowFileAsync` calls share a single in-flight promise; simulated chunk load failures wrap in `ShowSchemaLoadError` and evict the failed entry for clean retry; `withShowSchemas` executes synchronously in the same tick when warm.
+  - `ShowSchemaNotReadyError` is never swallowed by `makeShowFile` v1 downgrade `try/catch`, `importMvr` legacy payload parsing, `readSavedDesign` (returns `{ status: 'schema-unavailable' }`, never `'corrupt'` or misleading `'inaccessible'`), or `writeSavedDesign`.
+  - Cold-store `importMvr` and `createMvrXchangeProposal` across payload `v1`, `v5`, `v6`, and third-party MVR with `MVR_XCHANGE_SCHEMA_VERSIONS` pass with zero `payload-damaged` warnings; `StageDesigner` `finalizeStage` passes across `v3`, `v19`, `v20`, and `v21` with `STAGE_DESIGNER_SCHEMA_VERSIONS`; `resolveVerifiedCustomWalk` preserves IndexedDB records and audio pins on `ShowSchemaLoadError`.
+  - Concurrent `ensureShowSchemas` / `parseShowFileAsync` calls share a single in-flight promise; simulated chunk load failures wrap in `ShowSchemaLoadError` and evict the failed entry for clean retry; `withShowSchemas` executes synchronously in the same tick when warm and forwards synchronous callback errors to `onError`.
   - Synthetic `scripts/check-bundle.mjs` negative tests reject `$defs` or `show-vN.schema-*.js` leaks in `index.html` startup closure, leaked SSR `preloadAllShowSchemas` calls in client `showFile-*.js`, and missing per-version schema chunks in `sw.js` `xrPrecache`.
 - **`tests/show-file.test.mjs`:** All 24 frozen schema SHA-256 hashes and `v1..v23` write-lowest golden SHA-256 digests + `v24` spectacle round-trips pass unchanged.
-- **`tests/e2e/xr2-pwa.spec.mjs` (`@safety`):** Cold Studio load issues `0` `show-v*.schema-*.js` window requests; Service Worker cache holds `showSchemaLoaders-*.js` + all 24 `show-v1..v24.schema-*.js` chunks; while 100% offline (both server socket destroy and Chromium offline mode), authoring + reloading a saved local design restores on frame 0, opening legacy `native-authoring-v3.stageforge.show.json` loads `show-v3` from SW cache, and `Walk in VR` hands off and verifies `/stageforge/xr-show.html?walk=<id>` offline with zero failed or leaked requests.
+- **`tests/e2e/e2-mvr-xchange.spec.mjs` (`PW_PRODUCTION=1`, `@safety`):** `7/7` passed (`16.2s`), confirming cold production MVR-xchange review and accept paths load all required schema versions with zero warnings or losses.
+- **`tests/e2e/xr2-pwa.spec.mjs` (`@safety`):** Cold Studio load issues `0` `show-v*.schema-*.js` window requests; Service Worker cache holds `showSchemaLoaders-*.js` + all 24 `show-v1..v24.schema-*.js` chunks with bounded `<= 12` concurrent install fetches; while 100% offline (both server socket destroy and Chromium offline mode), opening legacy `native-authoring-v3.stageforge.show.json`, saving as local design, reloading Studio on frame 0, and launching `Walk in VR` (`/stageforge/xr-show.html?walk=<id>`) all succeed from the SW cache with zero failed or leaked requests.
+- **`npm run gate:fast`:** Passed completely (`118.5s`: `typecheck`, `1,208/1,208` unit tests, `build`, `bundle`, `73/73` `@safety` browser tests, and `1/1` `@safety @serial-perf` test).
