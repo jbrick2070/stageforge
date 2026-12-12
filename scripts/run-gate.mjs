@@ -25,8 +25,10 @@ if (gate === 'unit') {
   ];
   const parallelFiles = allFiles.filter((file) => !serialSet.has(file));
   const serialFiles = SERIAL_UNIT_FILES.filter((file) => allFiles.includes(file));
+  // Keeps test processes from fighting over Vite's dependency cache; see tests/support/vite-unit-shim.mjs.
+  const viteDefaults = new URL('../tests/support/vite-unit-defaults.mjs', import.meta.url).href;
   const runNodeTest = (args) => {
-    const { status, signal, error } = spawnSync(process.execPath, ['--test', ...args], { stdio: 'inherit' });
+    const { status, signal, error } = spawnSync(process.execPath, ['--import', viteDefaults, '--test', ...args], { stdio: 'inherit' });
     if (error) {
       console.error(error.message);
       return 1;
