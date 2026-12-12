@@ -23,6 +23,9 @@ test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and dis
       args: installed ? [config] : [staged, config], timeout: 20_000,
     });
     if (installed) expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true);
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBoxSync = (_win, opts) => (opts?.buttons?.[0] === 'Discard changes' ? 0 : 1);
+    });
     const page = await app.firstWindow({ timeout: 12_000 });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 900));
     page.setDefaultTimeout(12_000);
