@@ -190,9 +190,10 @@ test('production builds emit a relative manifest and scoped precache under /stag
         },
       );
       await assert.rejects(() => dispatchFail('install'), /Precache failed/);
+      await new Promise((r) => setTimeout(r, 35));
       assert.equal(failDeleted, settings.cacheName);
-      assert.ok(failCachePuts <= 4, `Expected first failed fetch to prevent sibling cache.put drain, got ${failCachePuts}`);
-      assert.ok(failFetchCalls <= 6, `Expected first failed fetch to stop sibling workers at <= 6 calls, got ${failFetchCalls}`);
+      assert.equal(failCachePuts, 0, `Expected first failed fetch to abort all sibling cache.put calls even after fetch settles, got ${failCachePuts}`);
+      assert.equal(failFetchCalls, 5, `Expected first failed fetch to stop sibling workers at 5 initial pool calls, got ${failFetchCalls}`);
     }
   }
 });

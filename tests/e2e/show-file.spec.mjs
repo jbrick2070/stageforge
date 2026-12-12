@@ -512,4 +512,129 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
   } finally {
     await ctx5.close();
   }
+
+  // 6. Cold-schema ShowFiles JSON open & Example open cancel cleanly when Show files closes and the show is edited (qa-80 R1).
+  const ctx6 = await browser.newContext();
+  try {
+    const page6 = await ctx6.newPage();
+    let holdOpenV3 = true;
+    const openV3Hit = Promise.withResolvers();
+    const releaseOpenV3 = Promise.withResolvers();
+    let holdExampleV1 = true;
+    const exampleV1Hit = Promise.withResolvers();
+    const releaseExampleV1 = Promise.withResolvers();
+
+    await page6.route(v3Pattern, async (route) => {
+      if (holdOpenV3) {
+        openV3Hit.resolve();
+        await releaseOpenV3.promise;
+      }
+      await route.continue();
+    });
+    await page6.route(v1Pattern, async (route) => {
+      if (holdExampleV1) {
+        exampleV1Hit.resolve();
+        await releaseExampleV1.promise;
+      }
+      await route.continue();
+    });
+
+    await page6.goto('/?probe&no-sw');
+    const baseCues6 = await page6.locator('.cue-list-row').count();
+
+    // 6a. Select v3 JSON in Show files -> close Show files while v3 is held -> store cue -> release v3 -> no replacement!
+    let files6 = await openFiles(page6);
+    await files6.getByLabel('Open show file').setInputFiles(nativeFile);
+    await openV3Hit.promise;
+    await files6.getByRole('button', { name: 'Close Show files' }).click();
+    await expect(files6).toBeHidden();
+
+    await page6.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await page6.getByRole('button', { name: /Store cue/i }).click();
+    await page6.getByTestId('store-next-cue-btn').click();
+    await expect(page6.locator('.cue-list-row')).toHaveCount(baseCues6 + 1);
+
+    holdOpenV3 = false;
+    releaseOpenV3.resolve();
+    await page6.waitForTimeout(200);
+    expect(await page6.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Signal Tower Broadcast Rig');
+    await expect(page6.locator('.cue-list-row')).toHaveCount(baseCues6 + 1);
+
+    // 6b. Click Open Amber Walk-on example (v1 held) -> close Show files -> store second cue -> release v1 -> no replacement!
+    files6 = await openFiles(page6);
+    await files6.getByRole('button', { name: 'Open Amber Walk-on example', exact: true }).click();
+    await exampleV1Hit.promise;
+    await files6.getByRole('button', { name: 'Close Show files' }).click();
+    await expect(files6).toBeHidden();
+
+    await page6.getByRole('button', { name: /Store cue/i }).click();
+    await page6.getByTestId('store-next-cue-btn').click();
+    await expect(page6.locator('.cue-list-row')).toHaveCount(baseCues6 + 2);
+
+    holdExampleV1 = false;
+    releaseExampleV1.resolve();
+    await page6.waitForTimeout(200);
+    expect(await page6.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Signal Tower Broadcast Rig');
+    await expect(page6.locator('.cue-list-row')).toHaveCount(baseCues6 + 2);
+    await page6.unrouteAll({ behavior: 'ignoreErrors' });
+  } finally {
+    await ctx6.close();
+  }
+
+  // 7. Cold-schema session checkpoint across two rapid edits coalesces and writes the newest snapshot without conflict (qa-80 R2).
+  const ctx7 = await browser.newContext();
+  try {
+    const page7 = await ctx7.newPage();
+    let holdCkptSchema = true;
+    const ckptSchemaHit = Promise.withResolvers();
+    const releaseCkptSchema = Promise.withResolvers();
+    await page7.route(anySchemaPattern, async (route) => {
+      if (holdCkptSchema) {
+        ckptSchemaHit.resolve();
+        await releaseCkptSchema.promise;
+      }
+      await route.continue();
+    });
+
+    await page7.goto('/?probe&no-sw');
+    const baseCues7 = await page7.locator('.cue-list-row').count();
+
+    // Edit A triggers 750ms session checkpoint -> pauses inside deskShowFileAsync on schema load!
+    await page7.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await page7.getByRole('button', { name: /Store cue/i }).click();
+    await page7.getByTestId('store-next-cue-btn').click();
+    await expect(page7.locator('.cue-list-row')).toHaveCount(baseCues7 + 1);
+    await ckptSchemaHit.promise;
+
+    // Make Edit B while Edit A's schema import is held, then immediately release BEFORE Edit B's 750ms debounce fires!
+    await page7.getByRole('button', { name: /Store cue/i }).click();
+    await page7.getByTestId('store-next-cue-btn').click();
+    await expect(page7.locator('.cue-list-row')).toHaveCount(baseCues7 + 2);
+    holdCkptSchema = false;
+    releaseCkptSchema.resolve();
+
+    await expect(page7.locator('main')).toHaveAttribute('data-session-recovery', 'saved');
+    const latestCkpt = await page7.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const req = window.indexedDB.open('stageforge-session-recovery-v1');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('snapshots', 'readonly');
+          const getReq = tx.objectStore('snapshots').get('current');
+          getReq.onsuccess = () => resolve(getReq.result);
+          getReq.onerror = () => reject(getReq.error);
+        });
+      } finally {
+        db.close();
+      }
+    });
+    expect(latestCkpt?.cueCount).toBe(baseCues7 + 2);
+    expect(JSON.parse(latestCkpt.showJson).cues).toHaveLength(baseCues7 + 2);
+    await page7.unrouteAll({ behavior: 'ignoreErrors' });
+  } finally {
+    await ctx7.close();
+  }
 });
