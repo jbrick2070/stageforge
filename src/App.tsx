@@ -6641,6 +6641,16 @@ export const App: React.FC = () => {
   };
   const installShowDocumentRef = useRef(installShowDocument);
   installShowDocumentRef.current = installShowDocument;
+  const fileOpenCancelled = (epoch: number, request: number | undefined, startDirtyRev: number, startDocEpoch: number): boolean => {
+    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || viewerModeRef.current || (request !== undefined && request !== openRequestRef.current)) {
+      return true;
+    }
+    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
+      showToast('File open cancelled because the current show changed while loading.');
+      return true;
+    }
+    return false;
+  };
   const openBundleBytes = async (
     bytes: Uint8Array,
     request?: number,
@@ -6655,12 +6665,7 @@ export const App: React.FC = () => {
     if (!hasZipContainerMagic(bytes)) throw new Error('This StageForge show file is not a valid ZIP archive.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
     const bundle = await openShowBundle(bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return false;
-    if (request !== undefined && request !== openRequestRef.current) return false;
-    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-      showToast('File open cancelled because the current show changed while loading.');
-      return false;
-    }
+    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
     const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
     for (const asset of bundle.assets) {
@@ -6681,11 +6686,7 @@ export const App: React.FC = () => {
     startDocEpoch = desktopDocEpochRef.current,
   ): Promise<'show' | 'loose' | 'rig' | 'pending-loose' | 'cancelled'> => {
     const [{ parseLooseShow }] = await Promise.all([loadShowBundle(), preloadShowSchemaForDocumentJson(text)]);
-    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return 'cancelled';
-    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-      showToast('File open cancelled because the current show changed while loading.');
-      return 'cancelled';
-    }
+    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return 'cancelled';
     if (designerOpenRef.current) throw new Error('Close the stage plan before opening a file.');
     const fromDesktopPipeline = Boolean(desktopOpenToken);
     const loose = parseLooseShow(text);
@@ -7069,12 +7070,7 @@ export const App: React.FC = () => {
     const normalized = normalizeDesign(result.rig);
     const assets = await mvrBundleAssets(resources, fileName, undefined, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     const req = request ?? openRequestRef.current;
-    if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return 'cancelled';
-    if (request !== undefined && request !== openRequestRef.current) return 'cancelled';
-    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-      showToast('File open cancelled because the current show changed while loading.');
-      return 'cancelled';
-    }
+    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return 'cancelled';
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return 'cancelled'; }
     const bundleAssets = assets.length ? bundleAssetStore.retain(assets) : undefined;
     const pending: PendingMvr = { result, bundleAssets, normalized, request: req, fileName, gdtf, desktopOpenToken };
@@ -7098,21 +7094,13 @@ export const App: React.FC = () => {
       setPendingMvr(null);
       setPendingLooseShow(null);
       const file = typeof input === 'function' ? await input() : input;
-      if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return false;
-      if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-        showToast('File open cancelled because the current show changed while loading.');
-        return false;
-      }
+      if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.mvr')) {
         const { MAX_ARCHIVE_BYTES } = await import('./interchange/mvr/archive');
         if (file.size > MAX_ARCHIVE_BYTES) throw new Error('This MVR file exceeds the 512 MiB limit.');
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return false;
-        if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-          showToast('File open cancelled because the current show changed while loading.');
-          return false;
-        }
+        if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
         if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
         const outcome = await openMvrBytes(bytes, request, file.name, undefined, startDirtyRev, startDocEpoch);
         return outcome !== 'cancelled';
@@ -7121,11 +7109,7 @@ export const App: React.FC = () => {
         const { MAX_BUNDLE_BYTES } = await loadShowBundle();
         if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return false;
-        if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-          showToast('File open cancelled because the current show changed while loading.');
-          return false;
-        }
+        if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
         if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
         return await openBundleBytes(bytes, request, false, startDirtyRev, startDocEpoch);
       }
@@ -7134,11 +7118,7 @@ export const App: React.FC = () => {
       }
       if (file.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
       const text = await file.text();
-      if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return false;
-      if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-        showToast('File open cancelled because the current show changed while loading.');
-        return false;
-      }
+      if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return false;
       if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return false; }
       const outcome = await openLooseOrDocument(text, request, epoch, undefined, startDirtyRev, startDocEpoch);
       return outcome !== 'cancelled';
@@ -8038,11 +8018,7 @@ export const App: React.FC = () => {
     if (!show.ok || (video && !video.ok)) throw new Error('The example files could not be opened.');
     const [json, videoBlob] = await Promise.all([show.text(), video?.blob()]);
     await preloadShowSchemaForDocumentJson(json);
-    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return;
-    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
-      showToast('File open cancelled because the current show changed while loading.');
-      return;
-    }
+    if (fileOpenCancelled(epoch, request, startDirtyRev, startDocEpoch)) return;
     if (designerOpenRef.current) { showToast('Close the stage plan before opening a file.'); return; }
     openDocument(json, videoBlob && mediaName ? [{ kind: 'video', file: new File([videoBlob], mediaName, { type: 'video/mp4' }) }] : []);
     if (name === 'deep-house') { apcOpenRef.current = true; setApcOpen(true); setApcPanel(true); }
