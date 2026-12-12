@@ -584,6 +584,9 @@ test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled
   // 1. Desktop 1280x720 warmed A/B benchmark (Arena Rock, high tier = 2 show lights)
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
+    // Settle preview blackout-recovery governor after playSynthDemo's opening blackout (> 333 ms)
+    probe.stepAndReadLuminance(220);
+    probe.stepAndReadLuminance(220);
     probe.setRenderSettings({ crowdLighting: true });
     probe.redrawAndCapture();
     probe.setRenderSettings({ crowdLighting: false });
@@ -703,7 +706,10 @@ test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled
 
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
-    probe.setRenderSettings({ crowdLighting: true });
+    // Settle preview blackout-recovery governor after playSynthDemo's opening blackout (> 333 ms)
+    probe.stepAndReadLuminance(220);
+    probe.stepAndReadLuminance(220);
+    probe.setRenderSettings({ phoneFrameRate: 'full', crowdLighting: true });
     probe.redrawAndCapture();
     probe.setRenderSettings({ crowdLighting: false });
     probe.redrawAndCapture();

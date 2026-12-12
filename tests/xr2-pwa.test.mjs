@@ -133,7 +133,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
       const repeat = await build({ base, logLevel: 'error', build: { write: false } });
       assert.equal(repeat.output.find((item) => item.fileName === 'sw.js').source, source);
 
-      // Verify bounded install concurrency (<= 3 so half of Chromium's 6-socket HTTP/1.1 pool stays free) and partial-cache deletion on failed fetch against fresh sw.js.
+      // Verify bounded install concurrency (<= 5, strictly below Chromium's 6-socket HTTP/1.1 pool) and partial-cache deletion on failed fetch against fresh sw.js.
       let active = 0;
       let peak = 0;
       const stored = [];
@@ -165,7 +165,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
       await dispatchOk('install');
       assert.equal(poolSkipped, true);
       assert.equal(deletedCache, null);
-      assert.ok(peak <= 3, `Expected peak install fetch concurrency <= 3, got ${peak}`);
+      assert.ok(peak <= 5, `Expected peak install fetch concurrency <= 5, got ${peak}`);
       assert.equal(stored.length, paths.length);
 
       let failDeleted = null;

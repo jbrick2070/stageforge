@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { statSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -48,6 +48,12 @@ async function buildRelease(outDir, version, killSwitch) {
         },
       }],
     });
+    // Pre-read emitted files once during beforeAll so Windows Defender / OS file-cache scans don't bill the first SW install test.
+    const entries = await readdir(outDir, { recursive: true, withFileTypes: true });
+    const files = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
+    for (let i = 0; i < files.length; i += 16) {
+      await Promise.all(files.slice(i, i + 16).map((file) => readFile(file)));
+    }
   } finally {
     if (previous === undefined) delete process.env.STAGEFORGE_SW_KILLSWITCH;
     else process.env.STAGEFORGE_SW_KILLSWITCH = previous;

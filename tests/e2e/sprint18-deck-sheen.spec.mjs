@@ -353,6 +353,7 @@ test('Sprint 18: default-off parity, close grazing & far FOH specular response, 
       laser: { enabled: false, intensity: 0 },
     });
     probe.stepAndReadLuminance(220);
+    probe.stepAndReadLuminance(220);
     probe.setCameraPose([1.2, platY + 0.75, 4.5], [-0.8, platY, -1.2]);
     const urlOff = probe.redrawAndCapture();
     const statsOff = probe.graphicsProbe();
@@ -458,6 +459,9 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
   // 1. Desktop 1280x720 warmed A/B benchmark (Arena Rock)
   await page.evaluate(() => {
     const probe = window.stageforgeProbe;
+    // Settle preview blackout-recovery governor after playSynthDemo's opening blackout (> 333 ms)
+    probe.stepAndReadLuminance(220);
+    probe.stepAndReadLuminance(220);
     // Pre-warm MeshStandardMaterial roughness+normal shader variant so steady-state frame cost is measured cleanly
     probe.setRenderSettings({ deckSheen: true });
     probe.redrawAndCapture();
@@ -579,7 +583,10 @@ test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128
 
   const phoneProbeOff = await page.evaluate(() => {
     const probe = window.stageforgeProbe;
-    probe.setRenderSettings({ deckSheen: true });
+    // Settle preview blackout-recovery governor after playSynthDemo's opening blackout (> 333 ms)
+    probe.stepAndReadLuminance(220);
+    probe.stepAndReadLuminance(220);
+    probe.setRenderSettings({ phoneFrameRate: 'full', deckSheen: true });
     probe.redrawAndCapture();
     probe.setRenderSettings({ deckSheen: false });
     probe.redrawAndCapture();
