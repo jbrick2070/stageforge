@@ -103,6 +103,7 @@ test('reopening a paused bundle holds the main LED offset, and removing wall-onl
 
   // 2. Open native v3, relink, scrub to 8.5s (main-led paused at 2.0s), save bundle, reopen fresh and verify held state.
   files = await openFiles(page);
+  page.once('dialog', (d) => void d.accept());
   await files.getByLabel('Open show file').setInputFiles(fileURLToPath(fixture));
   await expect(files).toBeHidden();
   await page.getByRole('button', { name: 'Show cues', exact: true }).click();

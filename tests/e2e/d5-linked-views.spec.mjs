@@ -49,6 +49,9 @@ async function openFiles(page) {
 
 async function openShow(page, show, viewer = false) {
   const files = await openFiles(page);
+  if (!viewer && (await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel(viewer ? 'Open show in viewer' : 'Open show file').setInputFiles({
     name: 'linked-views.stageforge.show.json',
     mimeType: 'application/json',

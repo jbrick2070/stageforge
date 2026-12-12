@@ -798,6 +798,9 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
   expect(fixture.filmIds).toHaveLength(16);
   expect(fixture.sameSlots && fixture.othersIdentical).toBe(true);
   expect(fixture.total).toBe(crowd.count);
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles({
     name: 'Arena-mixed-cast.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture.show)),
   });
@@ -1043,6 +1046,9 @@ async function stereoLandmarkFixture(page, venue) {
 async function openStereoLandmarkShow(page, fixture, empty = false) {
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files.getByLabel('Open show file').setInputFiles({ name: 'audience-landmarks.stageforge.show.json',
     mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(empty ? fixture.empty : fixture.show)) });
   await expect(files).toBeHidden({ timeout: 30_000 });

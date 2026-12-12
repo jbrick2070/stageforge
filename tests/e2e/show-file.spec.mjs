@@ -106,6 +106,7 @@ test('open an authored show, run and edit its cues, reject an invalid file durin
   const before = await saveShow(page, files, info.outputPath('before-invalid.stageforge.show.json'));
   expect(before.media.music.playing).toBe(true);
   const bad = { ...before, rig: { ...before.rig, name: 'Must not load' }, activeCueId: 'missing' };
+  page.once('dialog', (d) => void d.accept());
   await files.getByLabel('Open show file').setInputFiles({
     name: 'invalid.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bad)),
   });
@@ -205,6 +206,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
   await files.getByRole('button', { name: 'Save as local design', exact: true }).click();
   await expect.poll(() => page.evaluate(() => Boolean(window.localStorage.getItem('stageforge.design.v1')))).toBe(true);
 
+  page.once('dialog', (d) => void d.accept());
   await files.getByLabel('Open show file').setInputFiles(nativeFile);
   await expect(files).toBeHidden();
 
@@ -445,6 +447,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
 
     // 4b. Open nativeFile (v3, detaches from local design while v7 stays held), click Restore saved design (awaits held v7), close Show files & edit cues -> cancels!
     files4 = await openFiles(page4b);
+    page4b.once('dialog', (d) => void d.accept());
     await files4.getByLabel('Open show file').setInputFiles(nativeFile);
     await expect(files4).toBeHidden();
     expect(await page4b.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Split Rig rehearsal');
@@ -562,6 +565,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
 
     // 6b. Click Open Amber Walk-on example (v1 held) -> close Show files -> store second cue -> release v1 -> no replacement!
     files6 = await openFiles(page6);
+    page6.once('dialog', (d) => void d.accept());
     await files6.getByRole('button', { name: 'Open Amber Walk-on example', exact: true }).click();
     await exampleV1Hit.promise;
     await files6.getByRole('button', { name: 'Close Show files' }).click();

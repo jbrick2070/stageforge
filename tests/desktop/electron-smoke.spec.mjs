@@ -897,6 +897,9 @@ test('live DMX output stays off by default, streams on enable, stays visible in 
       await dmxPage.getByRole('button', { name: 'Show files', exact: true }).click();
       const showFilesDialog = dmxPage.getByRole('dialog', { name: 'Show files' });
       await expect(showFilesDialog).toBeVisible();
+      if ((await dmxPage.locator('main').getAttribute('data-file-dirty')) === 'true') {
+        dmxPage.once('dialog', (d) => void d.accept());
+      }
       await showFilesDialog.getByLabel('Open show file').setInputFiles({
         name: 'HotBlinderImport.stageforge.show.json',
         mimeType: 'application/json',

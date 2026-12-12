@@ -381,6 +381,9 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
         iconStatuses,
         hasStartPanelChunk: keys.some((p) => p.includes('StartPanel')),
         hasLdiSplashChunk: keys.some((p) => p.includes('LdiVegasSplash')),
+        hasShortcutOverlayChunk: keys.some((p) => p.includes('ShortcutOverlay')),
+        hasLinkedPlanPaneChunk: keys.some((p) => p.includes('LinkedPlanPane')),
+        hasTakeEditChunk: keys.some((p) => p.includes('takeEdit')),
       };
     });
 
@@ -395,6 +398,9 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       xrStartUrl: './xr-show.html',
       hasStartPanelChunk: true,
       hasLdiSplashChunk: true,
+      hasShortcutOverlayChunk: true,
+      hasLinkedPlanPaneChunk: true,
+      hasTakeEditChunk: true,
     });
     for (const icon of offlineManifestAudit.iconStatuses) {
       expect(icon.status, icon.src).toBe(200);

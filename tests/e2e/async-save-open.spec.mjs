@@ -87,6 +87,7 @@ test('a checkpoint queued behind a show switch is still written @safety', async 
   await storeCue(page);
   await formats.hit;
   const files = await openFiles(page);
+  page.once('dialog', (d) => void d.accept());
   await files.getByLabel('Open show file').setInputFiles(nativeFile);
   await expect.poll(() => rigName(page)).toBe('Split Rig rehearsal');
   await expect(files).toBeHidden();

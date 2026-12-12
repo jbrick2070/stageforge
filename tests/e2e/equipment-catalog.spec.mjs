@@ -106,6 +106,7 @@ test('select a real catalogue moving head, LED panel preset, verify DMX warning 
     dmxChannels: 39,
   });
 
+  page.once('dialog', (d) => void d.accept());
   await files.getByLabel('Open show file').setInputFiles({
     name: 'CatalogV6.stageforge.show.json',
     mimeType: 'application/json',

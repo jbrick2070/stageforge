@@ -378,9 +378,14 @@ test('native layout IDs survive reopening and every recreated object gets a fres
     await files.getByRole('button', { name: 'Close Show files' }).click();
     return show;
   };
-  const upload = show => files.getByLabel('Open show file').setInputFiles({
-    name: 'layout-identity.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
-  });
+  const upload = async show => {
+    if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+      page.once('dialog', (d) => void d.accept());
+    }
+    return files.getByLabel('Open show file').setInputFiles({
+      name: 'layout-identity.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+    });
+  };
 
   const before = await save();
   expect(before.version).toBe(3);
@@ -438,6 +443,9 @@ test('Rig Builder preserves legacy MVR hang UUIDs on first edit and retires them
   const files = page.getByRole('dialog', { name: 'Show files' });
   const open = async () => {
     await button('Show files').click();
+    if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+      page.once('dialog', (d) => void d.accept());
+    }
     await files.getByLabel('Open show file').setInputFiles({
       name: 'legacy-layout.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacy)),
     });

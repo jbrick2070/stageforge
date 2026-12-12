@@ -576,6 +576,7 @@ test('cues and takes save the authored wall while live, and cue media or a new s
   await button(page, 'Live window').click();
   await expect.poll(async () => (await screen(page)).playing).toBe(true);
   await button(page, 'Show files').click();
+  page.once('dialog', (d) => void d.accept());
   await page.getByLabel('Open show file').setInputFiles('public/examples/amber-walk-on.stageforge.show.json');
   await expect(files).toBeHidden();
   expect(await lastTrack(page)).toBe('ended');

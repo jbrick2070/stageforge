@@ -6373,10 +6373,10 @@ export const App: React.FC = () => {
     source: File | string | Uint8Array,
     request: number,
     startEpoch: number,
-    startedOutsideViewer: boolean,
-    startDirtyRev: number,
-    startDocEpoch: number,
   ): Promise<boolean> => {
+    const startedOutsideViewer = !viewerModeRef.current;
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
     const checkViewerEntryStale = (): boolean => {
       if (
         request !== openRequestRef.current
@@ -6503,8 +6503,7 @@ export const App: React.FC = () => {
     return true;
   };
   const openViewerPayload = async (source: File | string | Uint8Array): Promise<boolean> => {
-    const startedOutsideViewer = !viewerModeRef.current;
-    if (startedOutsideViewer) {
+    if (!viewerModeRef.current) {
       if (designerOpenRef.current) {
         showToast('Apply or cancel the open stage plan before opening a show in the viewer.');
         return false;
@@ -6514,19 +6513,10 @@ export const App: React.FC = () => {
         return false;
       }
     }
-    const startDirtyRev = sessionDirtyMutationRevRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
     const request = ++openRequestRef.current;
     beginApcDocumentRequest(request);
     try {
-      return await openVerifiedViewerPayload(
-        source,
-        request,
-        sessionEpochRef.current,
-        startedOutsideViewer,
-        startDirtyRev,
-        startDocEpoch,
-      );
+      return await openVerifiedViewerPayload(source, request, sessionEpochRef.current);
     } finally {
       finishApcDocumentRequest(request);
     }

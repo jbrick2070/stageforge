@@ -194,10 +194,33 @@ test.describe('Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic 
           return { canceled: true, filePath: undefined };
         };
       });
+      // Sprint 66 (Finding 2): dirty the detached show, wait for recovery checkpoint, then cancel native Save As ->
+      // dirty state, D2 Undo history, and IndexedDB session checkpoint MUST remain intact!
+      await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+      await page.getByRole('button', { name: /Store cue/i }).click();
+      await page.getByTestId('store-next-cue-btn').click();
+      await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+      await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saved', { timeout: 5000 });
       await app1.evaluate(({ Menu }) => {
         Menu.getApplicationMenu().getMenuItemById('file-save').click();
       });
       await expect.poll(() => app1.evaluate(() => globalThis.__d5SaveDialogs.length), { timeout: 10_000 }).toBe(1);
+      expect(Buffer.compare(await readFile(mvrBeforeSaveTarget), savedMvrSfshowBeforeExample)).toBe(0);
+      await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+      await expect(page.getByRole('button', { name: 'Undo document edit' })).toBeEnabled();
+
+      // Completing native Save As clears dirty state and matching session checkpoint without touching saved-from-mvr.sfshow!
+      const detachedSaveTarget = path.join(tmp, 'detached-amber.sfshow');
+      await app1.evaluate(({ dialog }, target) => {
+        dialog.showSaveDialog = async (_win, opts) => {
+          globalThis.__d5SaveDialogs.push(opts);
+          return { canceled: false, filePath: target };
+        };
+      }, detachedSaveTarget);
+      await app1.evaluate(({ Menu }) => {
+        Menu.getApplicationMenu().getMenuItemById('file-save').click();
+      });
+      await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false', { timeout: 15_000 });
       expect(Buffer.compare(await readFile(mvrBeforeSaveTarget), savedMvrSfshowBeforeExample)).toBe(0);
 
       // 8. Copy Diagnostics Report returns version, effective quality preset, GPU timer, native services

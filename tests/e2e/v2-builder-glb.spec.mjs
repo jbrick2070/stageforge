@@ -314,6 +314,7 @@ test('custom 3D GLB drop-in survives reload, exports in Show Bundle v21, falls b
   missingDigestShow.stage.layout.models[0].assetSha256 = 'f'.repeat(64);
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const filesDialog2 = page.getByRole('dialog', { name: 'Show files' });
+  page.once('dialog', (d) => void d.accept());
   await filesDialog2.getByLabel('Open show file').setInputFiles({
     name: 'missing-model.stageforge.show.json',
     mimeType: 'application/json',
@@ -798,6 +799,9 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
     name: 'legacy-overcap',
     assetSha256: legacyDigest,
   }];
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await filesDialog.getByLabel('Open show file').setInputFiles({
     name: 'legacy-overcap.stageforge.show.json',
     mimeType: 'application/json',

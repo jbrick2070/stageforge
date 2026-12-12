@@ -420,6 +420,7 @@ export class TakeRecoveryStore {
     const stagingPin = `recovery:staging:${input.ownerTabId || 'anon'}:${++stagingPinSeq}`;
     const currentDigests = new Set<string>();
     let reusedExistingPin = false;
+    let stagedPinUsed = false;
 
     try {
       for (const item of input.mediaFiles ?? []) {
@@ -442,6 +443,7 @@ export class TakeRecoveryStore {
             continue;
           }
           const raw = new Uint8Array(await item.file.arrayBuffer());
+          stagedPinUsed = true;
           const putRes = await this.mediaPool.put({
             bytes: raw,
             name: item.file.name,
@@ -472,6 +474,7 @@ export class TakeRecoveryStore {
       }
 
       if (reusedExistingPin && currentDigests.size > 0) {
+        stagedPinUsed = true;
         await this.mediaPool.replacePins(stagingPin, currentDigests);
       }
 
@@ -492,10 +495,16 @@ export class TakeRecoveryStore {
 
         const txOut = await this.runBackendTransact<{
           outcome: SaveTakeRecoveryResult;
+          hadAnyMedia: boolean;
           surviving: { current: TakeRecoveryEnvelope | null; previous: TakeRecoveryEnvelope | null } | null;
         }>((existing, liveTabs) => {
           const existingCurrent = existing.current;
           const existingPrevious = existing.previous;
+          const hadAnyMedia = Boolean(
+            mediaRefs.length > 0
+            || existingCurrent?.mediaRefs.length
+            || existingPrevious?.mediaRefs.length,
+          );
           if (
             !input.forceOverwrite
             && input.ownerTabId
@@ -512,6 +521,7 @@ export class TakeRecoveryStore {
                   remote: existingCurrent,
                   message: 'Another open StageForge tab owns local take recovery. Save a Show Bundle to preserve this take.',
                 },
+                hadAnyMedia,
                 surviving: null,
               },
             };
@@ -538,12 +548,13 @@ export class TakeRecoveryStore {
             previous: prevMutation,
             result: {
               outcome: { ok: true, envelope },
+              hadAnyMedia,
               surviving,
             },
           };
         });
 
-        if (txOut.surviving) {
+        if (txOut.surviving && txOut.hadAnyMedia) {
           await this.syncPinsForPair(txOut.surviving);
         }
         return txOut.outcome;
@@ -555,7 +566,9 @@ export class TakeRecoveryStore {
         message: 'Could not save take recovery checkpoint.',
       };
     } finally {
-      await this.mediaPool.replacePins(stagingPin, new Set());
+      if (stagedPinUsed) {
+        await this.mediaPool.replacePins(stagingPin, new Set());
+      }
     }
   }
 

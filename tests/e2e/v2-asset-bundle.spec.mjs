@@ -153,11 +153,17 @@ test('corrupt and missing required V2 assets leave the active desk unchanged @sa
   const before = await snapshot();
   const changed = Buffer.from(candidate[asset.path]);
   changed[changed.length - 1] ^= 1;
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await panel.getByLabel('Open show file').setInputFiles(zipUpload({ ...candidate, [asset.path]: changed }, 'corrupt.stageforge.zip'));
   await expect(panel.getByRole('status').filter({ hasText: /integrity|digest|hash/i })).toContainText(resourceName);
   expect(await snapshot()).toEqual(before);
 
   delete candidate[asset.path];
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await panel.getByLabel('Open show file').setInputFiles(zipUpload(candidate, 'missing.stageforge.zip'));
   await expect(panel.getByRole('status').filter({ hasText: /missing|required/i })).toContainText(resourceName);
   expect(await snapshot()).toEqual(before);
@@ -178,6 +184,9 @@ test('loose relink validates required assets, keeps the desk on Cancel and shows
   const saved = await downloadFile(page, panel, 'Save loose show + assets');
   expect(saved.name).toMatch(/\.stageforge\.loose\.json$/);
   await panel.getByRole('button', { name: 'Close Show files', exact: true }).click();
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await importMvr(page, secondMesh, 'Existing tour');
 
   const showName = () => page.evaluate(() => window.stageforgeProbe.rig().name);
@@ -185,6 +194,9 @@ test('loose relink validates required assets, keeps the desk on Cancel and shows
   const relink = page.getByRole('dialog', { name: 'Relink assets for Loose tour', exact: true });
   const openLoose = async upload => {
     panel = await files(page);
+    if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+      page.once('dialog', (d) => void d.accept());
+    }
     await panel.getByLabel('Open show file').setInputFiles(upload);
     await expect(relink).toBeVisible();
   };
@@ -269,6 +281,9 @@ test('same-named MVR replacements survive Viewer, undo and redo before all asset
   await assertOutputsOff(page);
 
   const clean = { ...legacyShow, timeline: undefined, cues: legacyShow.cues.map(({ screen, ...cue }) => cue), media: undefined };
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await panel.getByLabel('Open show file').setInputFiles(asUpload('asset-free.stageforge.show.json', 'application/json', strToU8(JSON.stringify(clean))));
   await expect(panel).toBeHidden();
   await expect(undo(page)).toBeDisabled();

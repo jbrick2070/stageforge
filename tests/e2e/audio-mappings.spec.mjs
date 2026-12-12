@@ -247,6 +247,7 @@ test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in p
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioModulation().entries.length)).toBe(0);
 
     await page.getByRole('button', { name: 'Show files', exact: true }).click();
+    page.once('dialog', (d) => void d.accept());
     await filesDialog.locator('input[type="file"]').first().setInputFiles(savedPath);
     await expect(filesDialog).toBeHidden();
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioModulation().entries.length)).toBe(3);

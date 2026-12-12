@@ -197,6 +197,9 @@ test('APC40 Deep House opens silently and plays independent rendered lighting, l
   expect(show.look.motors.mode).toBe('manual');
   expect(show.look.led).toMatchObject({ visualMode: 'plasma', brightness: 1 });
   expect(show.activeCueId).toBe('deep-house-groove');
+  if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
+    page.once('dialog', (d) => void d.accept());
+  }
   await files(page).getByLabel('Open show file').setInputFiles({
     name: 'reopen.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(saved),
   });
