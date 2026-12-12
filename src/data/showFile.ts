@@ -1,30 +1,6 @@
 import { fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE } from './dmxPatch';
 import { LIVE_WALL_URL } from './liveWall';
-import { LATEST_SHOW_SCHEMA_VERSION, showSchemaUrl, type ShowSchemaVersion } from '../schemas/registry';
-import schemaV1 from '../schemas/show-v1.schema.json';
-import schemaV2 from '../schemas/show-v2.schema.json';
-import schemaV3 from '../schemas/show-v3.schema.json';
-import schemaV4 from '../schemas/show-v4.schema.json';
-import schemaV5 from '../schemas/show-v5.schema.json';
-import schemaV6 from '../schemas/show-v6.schema.json';
-import schemaV7 from '../schemas/show-v7.schema.json';
-import schemaV8 from '../schemas/show-v8.schema.json';
-import schemaV9 from '../schemas/show-v9.schema.json';
-import schemaV10 from '../schemas/show-v10.schema.json';
-import schemaV11 from '../schemas/show-v11.schema.json';
-import schemaV12 from '../schemas/show-v12.schema.json';
-import schemaV13 from '../schemas/show-v13.schema.json';
-import schemaV14 from '../schemas/show-v14.schema.json';
-import schemaV15 from '../schemas/show-v15.schema.json';
-import schemaV16 from '../schemas/show-v16.schema.json';
-import schemaV17 from '../schemas/show-v17.schema.json';
-import schemaV18 from '../schemas/show-v18.schema.json';
-import schemaV19 from '../schemas/show-v19.schema.json';
-import schemaV20 from '../schemas/show-v20.schema.json';
-import schemaV21 from '../schemas/show-v21.schema.json';
-import schemaV22 from '../schemas/show-v22.schema.json';
-import schemaV23 from '../schemas/show-v23.schema.json';
-import schemaV24 from '../schemas/show-v24.schema.json';
+import { LATEST_SHOW_SCHEMA_VERSION, SHOW_SCHEMA_VERSIONS, showSchemaUrl, type ShowSchemaVersion } from '../schemas/registry';
 import type { AudioLtcConfig, SpectacleBinding, SpectacleDocument, SpectacleShowFields } from '../types/spectacleTypes';
 import {
   cloneAudioLtc,
@@ -235,35 +211,156 @@ interface Rule {
 }
 
 type ShowSchema = Rule & { $defs: Record<string, Rule> };
-const versions: Record<ShowSchemaVersion, ShowSchema> = {
-  1: schemaV1 as ShowSchema,
-  2: schemaV2 as ShowSchema,
-  3: schemaV3 as ShowSchema,
-  4: schemaV4 as ShowSchema,
-  5: schemaV5 as ShowSchema,
-  6: schemaV6 as ShowSchema,
-  7: schemaV7 as ShowSchema,
-  8: schemaV8 as ShowSchema,
-  9: schemaV9 as ShowSchema,
-  10: schemaV10 as ShowSchema,
-  11: schemaV11 as ShowSchema,
-  12: schemaV12 as ShowSchema,
-  13: schemaV13 as ShowSchema,
-  14: schemaV14 as ShowSchema,
-  15: schemaV15 as ShowSchema,
-  16: schemaV16 as ShowSchema,
-  17: schemaV17 as ShowSchema,
-  18: schemaV18 as ShowSchema,
-  19: schemaV19 as ShowSchema,
-  20: schemaV20 as ShowSchema,
-  21: schemaV21 as ShowSchema,
-  22: schemaV22 as ShowSchema,
-  23: schemaV23 as ShowSchema,
-  24: schemaV24 as ShowSchema,
-};
 const compiledPatterns = new Map<string, RegExp>();
 
 class ShowFormatError extends Error {}
+
+export class ShowSchemaNotReadyError extends Error {
+  readonly version: ShowSchemaVersion;
+  constructor(version: ShowSchemaVersion) {
+    super(`Show format v${version} is still loading. Try again in a moment.`);
+    this.name = 'ShowSchemaNotReadyError';
+    this.version = version;
+  }
+}
+
+export class ShowSchemaLoadError extends Error {
+  readonly version: ShowSchemaVersion;
+  constructor(version: ShowSchemaVersion, cause?: unknown) {
+    super(`Could not load show format v${version}. Reload StageForge and try again.`, cause !== undefined ? { cause } : undefined);
+    this.name = 'ShowSchemaLoadError';
+    this.version = version;
+  }
+}
+
+export function isShowSchemaVersion(value: unknown): value is ShowSchemaVersion {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= LATEST_SHOW_SCHEMA_VERSION;
+}
+
+export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21];
+export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20];
+export const MVR_XCHANGE_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [4, 21];
+
+export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 {
+  return formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
+}
+
+export function peekSavedDesignJsonSchemaVersions(raw: string | null, maxLen: number): ShowSchemaVersion[] {
+  if (raw === null || raw.length > maxLen) return [];
+  try {
+    const value = JSON.parse(raw);
+    if (value?.format !== 'stageforge-local-design' || ![1, 2, 3, 4, 5, 6, 7].includes(value.version)) return [];
+    return [savedDesignFormatSchemaVersion(value.version)];
+  } catch {
+    return [];
+  }
+}
+
+const loadedSchemas = new Map<ShowSchemaVersion, ShowSchema>();
+const inFlightSchemas = new Map<ShowSchemaVersion, Promise<ShowSchema>>();
+let loaderMapPromise: Promise<Readonly<Record<ShowSchemaVersion, () => Promise<unknown>>>> | null = null;
+let customSchemaLoaderForTests: ((version: ShowSchemaVersion) => Promise<unknown>) | null = null;
+
+function schemaFor(version: ShowSchemaVersion): ShowSchema {
+  const schema = loadedSchemas.get(version);
+  if (!schema) throw new ShowSchemaNotReadyError(version);
+  return schema;
+}
+
+export function showSchemasReady(versions: readonly ShowSchemaVersion[] = SHOW_SCHEMA_VERSIONS): boolean {
+  return versions.every((v) => loadedSchemas.has(v));
+}
+
+function loadSingleShowSchema(version: ShowSchemaVersion): Promise<ShowSchema> {
+  const existing = loadedSchemas.get(version);
+  if (existing) return Promise.resolve(existing);
+  const pending = inFlightSchemas.get(version);
+  if (pending) return pending;
+  const load = (async () => {
+    try {
+      let raw: unknown;
+      if (customSchemaLoaderForTests) {
+        raw = await customSchemaLoaderForTests(version);
+      } else {
+        if (!loaderMapPromise) {
+          loaderMapPromise = import('../schemas/showSchemaLoaders').then(
+            (m) => m.SHOW_SCHEMA_LOADERS,
+            (err) => {
+              loaderMapPromise = null;
+              throw err;
+            },
+          );
+        }
+        const loaders = await loaderMapPromise;
+        raw = await loaders[version]();
+      }
+      if (!raw || typeof raw !== 'object' || !('$defs' in raw)) {
+        throw new Error(`Invalid show schema payload for v${version}.`);
+      }
+      const schema = raw as ShowSchema;
+      loadedSchemas.set(version, schema);
+      return schema;
+    } catch (err) {
+      throw err instanceof ShowSchemaLoadError ? err : new ShowSchemaLoadError(version, err);
+    } finally {
+      inFlightSchemas.delete(version);
+    }
+  })();
+  inFlightSchemas.set(version, load);
+  return load;
+}
+
+export async function ensureShowSchemas(versions: readonly ShowSchemaVersion[]): Promise<void> {
+  const missing: ShowSchemaVersion[] = [];
+  for (const v of versions) {
+    if (isShowSchemaVersion(v) && !loadedSchemas.has(v) && !missing.includes(v)) {
+      missing.push(v);
+    }
+  }
+  if (missing.length === 0) return;
+  await Promise.all(missing.map((v) => loadSingleShowSchema(v)));
+}
+
+export function preloadAllShowSchemas(): Promise<void> {
+  return ensureShowSchemas(SHOW_SCHEMA_VERSIONS);
+}
+
+/**
+ * Run `fn` synchronously in the current tick when `versions` are already loaded; otherwise
+ * load only the missing version chunk(s) first and invoke `fn` once ready.
+ */
+export function withShowSchemas<T>(
+  versions: readonly ShowSchemaVersion[],
+  fn: () => T,
+  onError?: (error: unknown) => void,
+): T | Promise<T> {
+  if (showSchemasReady(versions)) return fn();
+  return ensureShowSchemas(versions).then(fn, (err) => {
+    if (onError) {
+      onError(err);
+      return undefined as T;
+    }
+    throw err;
+  });
+}
+
+export async function ensureAiProposalSchemas(tool: string, rawShow: unknown): Promise<void> {
+  if (tool === 'propose_show') {
+    const v = rawShow && typeof rawShow === 'object' && 'version' in rawShow ? (rawShow as { version?: unknown }).version : undefined;
+    if (isShowSchemaVersion(v)) await ensureShowSchemas([v]);
+    return;
+  }
+  await ensureShowSchemas([LATEST_SHOW_SCHEMA_VERSION]);
+}
+
+export function __resetShowSchemaStoreForTests(
+  customLoader?: ((version: ShowSchemaVersion) => Promise<unknown>) | null,
+): void {
+  loadedSchemas.clear();
+  inFlightSchemas.clear();
+  loaderMapPromise = null;
+  customSchemaLoaderForTests = customLoader ?? null;
+}
 
 function invalid(path: string, reason: string): never {
   throw new ShowFormatError(path + ' ' + reason + '.');
@@ -537,7 +634,7 @@ function checkInterchange(interchange: ShowInterchange, path: string) {
 
 /** Validate a standalone interchange block (for example from an embedded MVR payload). */
 export function parseInterchange(value: unknown): ShowInterchange {
-  const schema = versions[4];
+  const schema = schemaFor(4);
   const parsed = read(value, schema.$defs.interchange, 'interchange', false, schema) as ShowInterchange;
   checkInterchange(parsed, 'interchange');
   return parsed;
@@ -688,7 +785,7 @@ export function parseDesignContent(value: unknown, { schemaVersion, unitOverride
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('rig' in value) ||
       Object.keys(value).some(key => !allowedKeys.includes(key))) invalid('design', 'is invalid');
   const { rig: rawRig, ...layout } = value;
-  const schema = versions[schemaVersion];
+  const schema = schemaFor(schemaVersion);
   const properties: Record<string, Rule> = {
     stage: { $ref: '#/$defs/nativeStage' },
     crowd: { $ref: '#/$defs/crowd' },
@@ -714,8 +811,8 @@ export function parseDesignContent(value: unknown, { schemaVersion, unitOverride
 
 function decode(value: unknown, writing: boolean): StageForgeShowFile {
   const version = value && typeof value === 'object' && 'version' in value ? value.version : undefined;
-  if (typeof version !== 'number' || !Object.hasOwn(versions, version)) invalid('show.version', 'has an unsupported value');
-  const schema = versions[version as ShowSchemaVersion];
+  if (!isShowSchemaVersion(version)) invalid('show.version', 'has an unsupported value');
+  const schema = schemaFor(version);
   const show = read(value, schema, 'show', writing, schema) as StageForgeShowFile;
   // Share ID, geometry, patch count and motor-range checks with the legacy rig reader.
   const rig = parseRigJson(JSON.stringify(show.rig), version >= 15 ? MAX_LOGICAL_DMX_UNIVERSE : 2, version >= 18 ? 2 : version >= 17 ? 1 : 0);
@@ -830,14 +927,19 @@ function eventHasContent(event: TimelineEvent) {
   return Object.entries(event).some(([key, value]) => key !== 'atMs' && value !== undefined);
 }
 
-export function makeShowFile(
+interface PlannedShowFile {
+  version: ShowSchemaVersion;
+  candidate: Record<string, unknown>;
+}
+
+function planShowFile(
   rig: RigConfig, cues: ShowCue[], look: ShowState, activeCueId: string | null,
   controls?: ShowControls, timeline?: ShowTimeline, media?: ShowMedia, stage?: NativeStage,
   interchange?: ShowInterchange,
   crowd?: CrowdLayout,
   cameraShots?: readonly ShowCameraShot[],
   spectacleFields?: SpectacleShowFields,
-): StageForgeShowFile {
+): PlannedShowFile {
   // Write-lowest (FL10): empty spectacle containers and dangling program bindings never force v24.
   const cleanSpectacle = normalizeSpectacle(spectacleFields?.spectacle);
   const cleanAudioLtc = hasMeaningfulAudioLtc(spectacleFields?.audioLtc) ? cloneAudioLtc(spectacleFields.audioLtc) : undefined;
@@ -933,21 +1035,33 @@ export function makeShowFile(
     spectacle: hasV24,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
-  const show = decode({
-    $schema, format: 'stageforge-show', version, rig, stage, crowd, interchange: cleanInterchange,
-    ...(cleanCameraShots ? { cameraShots: cleanCameraShots } : {}),
-    ...(cleanSpectacle ? { spectacle: cleanSpectacle } : {}),
-    ...(cleanAudioLtc ? { audioLtc: cleanAudioLtc } : {}),
-    cues: cleanCues,
-    look: cleanLook, activeCueId, controls,
-    timeline: cleanTimeline,
-    media: media && { music: portableMedia(media.music), screen: portableMedia(media.screen) },
-  }, true);
+  return {
+    version,
+    candidate: {
+      $schema, format: 'stageforge-show', version, rig, stage, crowd, interchange: cleanInterchange,
+      ...(cleanCameraShots ? { cameraShots: cleanCameraShots } : {}),
+      ...(cleanSpectacle ? { spectacle: cleanSpectacle } : {}),
+      ...(cleanAudioLtc ? { audioLtc: cleanAudioLtc } : {}),
+      cues: cleanCues,
+      look: cleanLook, activeCueId, controls,
+      timeline: cleanTimeline,
+      media: media && { music: portableMedia(media.music), screen: portableMedia(media.screen) },
+    },
+  };
+}
+
+function requiredWriteSchemas(version: ShowSchemaVersion): ShowSchemaVersion[] {
+  return version <= 2 ? [1, version] : [version];
+}
+
+function commitPlannedShowFile({ version, candidate }: PlannedShowFile): StageForgeShowFile {
+  const show = decode(candidate, true);
   if (version > 2) return show;
   // Emit the oldest schema that represents every field, including saved cues and takes.
+  const v1Schema = schemaFor(1);
   const legacy = { ...show, version: 1 as const, $schema: SHOW_SCHEMA_URL };
   try {
-    read(legacy, versions[1], 'show', false, versions[1]);
+    read(legacy, v1Schema, 'show', false, v1Schema);
     return legacy;
   } catch (error) {
     if (!(error instanceof ShowFormatError)) throw error;
@@ -955,7 +1069,30 @@ export function makeShowFile(
   }
 }
 
-export function parseShowFile(source: string): StageForgeShowFile {
+export function makeShowFile(
+  rig: RigConfig, cues: ShowCue[], look: ShowState, activeCueId: string | null,
+  controls?: ShowControls, timeline?: ShowTimeline, media?: ShowMedia, stage?: NativeStage,
+  interchange?: ShowInterchange,
+  crowd?: CrowdLayout,
+  cameraShots?: readonly ShowCameraShot[],
+  spectacleFields?: SpectacleShowFields,
+): StageForgeShowFile {
+  return commitPlannedShowFile(planShowFile(
+    rig, cues, look, activeCueId, controls, timeline, media, stage, interchange, crowd, cameraShots, spectacleFields,
+  ));
+}
+
+export function planShowFileVersions(...args: Parameters<typeof makeShowFile>): ShowSchemaVersion[] {
+  return requiredWriteSchemas(planShowFile(...args).version);
+}
+
+export async function makeShowFileAsync(...args: Parameters<typeof makeShowFile>): Promise<StageForgeShowFile> {
+  const planned = planShowFile(...args);
+  await ensureShowSchemas(requiredWriteSchemas(planned.version));
+  return commitPlannedShowFile(planned);
+}
+
+function prepareShowSource(source: string): { value: unknown; version: ShowSchemaVersion } {
   const clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   if (clean.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(clean).length > MAX_SHOW_JSON_BYTES) {
     throw new Error('This show JSON file exceeds the 32 MiB limit.');
@@ -966,7 +1103,46 @@ export function parseShowFile(source: string): StageForgeShowFile {
   } catch {
     throw new Error('Choose a valid StageForge show JSON file.');
   }
+  const version = value && typeof value === 'object' && 'version' in value
+    ? (value as { version?: unknown }).version
+    : undefined;
+  if (!isShowSchemaVersion(version)) invalid('show.version', 'has an unsupported value');
+  return { value, version };
+}
+
+export function parseShowFile(source: string): StageForgeShowFile {
+  const { value } = prepareShowSource(source);
   return decode(value, false);
+}
+
+export async function parseShowFileAsync(source: string): Promise<StageForgeShowFile> {
+  const { value, version } = prepareShowSource(source);
+  await ensureShowSchemas([version]);
+  return decode(value, false);
+}
+
+/**
+ * Preload only the single schema version needed by a raw show JSON or loose-bundle JSON string.
+ * Oversized, malformed, rig-only, or unsupported-version inputs return without fetching any chunk
+ * so synchronous downstream callers preserve their exact context-specific validation errors.
+ */
+export async function preloadShowSchemaForDocumentJson(rawJson: string): Promise<void> {
+  const clean = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;
+  if (clean.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(clean).length > MAX_SHOW_JSON_BYTES) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(clean);
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('format' in parsed)) return;
+  const record = parsed as Record<string, unknown>;
+  const target = record.format === 'stageforge-loose-bundle' && record.show && typeof record.show === 'object'
+    ? (record.show as Record<string, unknown>).version
+    : record.version;
+  if (isShowSchemaVersion(target)) {
+    await ensureShowSchemas([target]);
+  }
 }
 
 /**
@@ -975,14 +1151,14 @@ export function parseShowFile(source: string): StageForgeShowFile {
  * so unknown keys, out-of-range numbers, and invalid references are rejected rather than stripped.
  */
 export function validateLookFragmentForRig(value: unknown, rig: RigConfig, path = 'patch'): Partial<ShowState> {
-  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
+  const schema = schemaFor(LATEST_SHOW_SCHEMA_VERSION);
   const parsed = read(value, schema.$defs.cueState, path, false, schema) as Partial<ShowState>;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
 }
 
 export function validateFullLookForRig(value: unknown, rig: RigConfig, path = 'look'): ShowState {
-  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
+  const schema = schemaFor(LATEST_SHOW_SCHEMA_VERSION);
   const parsed = read(value, schema.$defs.look, path, false, schema) as ShowState;
   checkLook(parsed, rigReferences(rig), path);
   return parsed;
@@ -995,7 +1171,7 @@ export function validateCueListForRig(
   cameraShots?: readonly ShowCameraShot[],
   spectacle?: SpectacleDocument,
 ): ShowCue[] {
-  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
+  const schema = schemaFor(LATEST_SHOW_SCHEMA_VERSION);
   const parsed = read(value, { type: 'array', maxItems: 500, items: { $ref: '#/$defs/cue' } }, path, false, schema) as ShowCue[];
   const refs = rigReferences(rig);
   const ids = new Set<string>();
@@ -1027,7 +1203,7 @@ export function validateTimelineForRig(
   cameraShots?: readonly ShowCameraShot[],
   spectacle?: SpectacleDocument,
 ): ShowTimeline {
-  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
+  const schema = schemaFor(LATEST_SHOW_SCHEMA_VERSION);
   const parsed = read(value, schema.$defs.timeline, path, false, schema) as ShowTimeline;
   const refs = rigReferences(rig);
   const shotIds = new Set((cameraShots ?? []).map((s) => s.id));
@@ -1054,7 +1230,7 @@ export function validateAudioMapForRig(
   rig: RigConfig,
   path = 'audioMap',
 ): NonNullable<ShowState['audioMap']> {
-  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
+  const schema = schemaFor(LATEST_SHOW_SCHEMA_VERSION);
   const parsed = read(value, schema.$defs.audioMap, path, false, schema) as NonNullable<ShowState['audioMap']>;
   checkLook({ audioMap: parsed }, rigReferences(rig), path);
   return parsed;
@@ -1065,11 +1241,15 @@ export function validateSecondaryScreenEventForStage(
   stage: NativeStage | undefined,
   path = 'event',
 ) {
-  const schema = versions[LATEST_SHOW_SCHEMA_VERSION];
+  const schema = schemaFor(LATEST_SHOW_SCHEMA_VERSION);
   const parsed = read(value, schema.$defs.secondaryScreenEvent, path, false, schema) as NativeStage['screenEvents'][number];
   const walls = new Set((stage?.walls ?? []).map((w) => w.id));
   if (!walls.has(parsed.target) || parsed.target === 'main-led') {
     invalid(`${path}.target`, 'must identify an existing secondary wall');
   }
   return parsed;
+}
+
+if (import.meta.env.SSR) {
+  await preloadAllShowSchemas();
 }

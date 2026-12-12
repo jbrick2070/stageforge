@@ -486,7 +486,8 @@ test('stock venues keep stage-front and floor XR landings clear with a packed de
   test.setTimeout(120_000);
   await boot(page);
   const shows = await page.evaluate(async () => {
-    const { makeShowFile } = await import('/src/data/showFile.ts');
+    const { makeShowFile, preloadAllShowSchemas } = await import('/src/data/showFile.ts');
+    await preloadAllShowSchemas();
     const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
     const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     return Object.entries(RIG_TEMPLATES).map(([name, rig]) => [name, makeShowFile(
@@ -757,7 +758,8 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
   const fixture = await page.evaluate(async (source) => {
     const { resolveCrowdLayout } = await import('/src/data/crowdPlacement.ts');
     const { STEAMBOAT_MODEL_IDS, STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS } = await import('/src/data/crowdFilmCast.ts');
-    const { parseShowFile, V14_SCHEMA_URL } = await import('/src/data/showFile.ts');
+    const { parseShowFile, preloadAllShowSchemas, V14_SCHEMA_URL } = await import('/src/data/showFile.ts');
+    await preloadAllShowSchemas();
     const original = resolveCrowdLayout(source.rig, source.crowd);
     const roles = [...STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS];
     roles.push(...STEAMBOAT_MODEL_IDS.filter(id => !roles.includes(id)));
@@ -961,7 +963,8 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
 
 async function stereoLandmarkFixture(page, venue) {
   return page.evaluate(async venue => {
-    const { makeShowFile, parseShowFile } = await import('/src/data/showFile.ts');
+    const { makeShowFile, parseShowFile, preloadAllShowSchemas } = await import('/src/data/showFile.ts');
+    await preloadAllShowSchemas();
     const { RIG_TEMPLATES } = await import('/src/data/presets.ts');
     const { INITIAL_SHOW_STATE } = await import('/src/data/showSeed.ts');
     const { deriveAudienceViewpoints } = await import('/src/xr/audienceExperience.ts');

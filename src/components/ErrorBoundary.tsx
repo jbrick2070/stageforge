@@ -1,6 +1,6 @@
 import React from 'react';
 import { downloadStageFile } from '../data/rigImport';
-import { makeDesignRecoveryShow, readSavedDesign } from '../data/savedDesign';
+import { loadSavedDesignRecoveryShow } from '../data/savedDesign';
 import { isViewerUrlSearch } from '../viewer/capabilities';
 
 interface ErrorBoundaryProps {
@@ -39,10 +39,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   private exportShow = () => {
     try {
       if (this.props.onExportShow) return this.props.onExportShow();
-      const saved = readSavedDesign();
-      if (saved.status !== 'ready') throw new Error('No readable local design is available for recovery.');
-      const file = makeDesignRecoveryShow(saved.record.current);
-      downloadStageFile(file.rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
+      void loadSavedDesignRecoveryShow().then(
+        (file) => downloadStageFile(file.rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })),
+        (err) => this.setState({ exportError: err instanceof Error ? err.message : 'Could not export the recovery show.' }),
+      );
     } catch (error) {
       this.setState({ exportError: error instanceof Error ? error.message : 'Could not export the recovery show.' });
     }

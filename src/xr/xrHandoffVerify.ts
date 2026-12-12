@@ -16,7 +16,7 @@ import {
 import { clampXrShowState } from '../data/demoLooks';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import { defaultMediaPool, type MediaPool } from '../data/mediaPool';
-import { parseShowFile, type StageForgeShowFile } from '../data/showFile';
+import { parseShowFileAsync, type StageForgeShowFile } from '../data/showFile';
 import { hasMeaningfulSpectacle } from '../data/spectacleSemantics';
 import { decodeSfTrajectory } from '../spectacle/drones/sfTrajectory';
 import {
@@ -112,13 +112,13 @@ export async function verifyXrHandoffRecord(
   record: XrHandoffRecord,
   nowMs = Date.now(),
 ): Promise<
-  | { ok: true; parsed: ReturnType<typeof parseShowFile>; assetDigests: string[]; audioAssets: XrHandoffAudioAsset[] }
+  | { ok: true; parsed: StageForgeShowFile; assetDigests: string[]; audioAssets: XrHandoffAudioAsset[] }
   | { ok: false; expired?: boolean; reason: string }
 > {
   const envelope = await verifyXrHandoffEnvelope(record, nowMs);
   if (!envelope.ok) return envelope;
   try {
-    const parsed = parseShowFile(record.showJson);
+    const parsed = await parseShowFileAsync(record.showJson);
     return {
       ok: true,
       parsed,
@@ -143,9 +143,9 @@ export async function resolveVerifiedCustomWalk(
   mediaPool: MediaPool = defaultMediaPool,
   readCachedAsset: (digest: string) => Promise<{ bytes: Uint8Array } | null> = getCachedAsset,
 ): Promise<ResolvedXrWalk> {
-  let parsed: ReturnType<typeof parseShowFile>;
+  let parsed: StageForgeShowFile;
   try {
-    parsed = parseShowFile(record.showJson);
+    parsed = await parseShowFileAsync(record.showJson);
   } catch {
     void deleteXrHandoff(walkId);
     if (audioAssetRefs.length > 0) {

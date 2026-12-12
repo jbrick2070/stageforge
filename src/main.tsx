@@ -2,12 +2,14 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App, { webXrPageLatchDiagnostics } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { peekSavedDesignSchemaVersions } from './data/savedDesign';
+import { ensureShowSchemas } from './data/showFile';
 import { registerStageForgePwa } from './pwa/register';
 import './index.css';
 
 const rootElement = document.getElementById('root')!;
 let root = ReactDOM.createRoot(rootElement);
-let mounted = true;
+let mounted = false;
 
 function appTree() {
   return (
@@ -19,8 +21,19 @@ function appTree() {
   );
 }
 
-root.render(appTree());
-void registerStageForgePwa();
+function mountInitialApp() {
+  if (mounted) return;
+  mounted = true;
+  root.render(appTree());
+  void registerStageForgePwa();
+}
+
+const bootDesignSchemas = peekSavedDesignSchemaVersions();
+if (bootDesignSchemas.length > 0) {
+  void ensureShowSchemas(bootDesignSchemas).catch(() => {}).finally(mountInitialApp);
+} else {
+  mountInitialApp();
+}
 
 if (new URLSearchParams(window.location.search).has('probe')) {
   window.stageforgeReactProbe = {

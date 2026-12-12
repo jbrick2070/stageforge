@@ -4,7 +4,7 @@ import {
   optionalBundleAssetWarning, parseBundleAssetEntries, portableBundleName, requiredBundleAssetError, sha256,
   verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetBudgetOptions, type BundleAssetInput, type BundleAssetManifestEntry,
 } from './bundleAssets';
-import { MAX_SHOW_JSON_BYTES, parseShowFile, referencedFiles, type StageForgeShowFile } from './showFile';
+import { MAX_SHOW_JSON_BYTES, parseShowFile, parseShowFileAsync, preloadShowSchemaForDocumentJson, referencedFiles, type StageForgeShowFile } from './showFile';
 
 export { relinkBundleAssets, type BundleAssetManifestEntry } from './bundleAssets';
 
@@ -309,7 +309,7 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
   }
   const showBytes = new Uint8Array(extract('show.json')!);
   if (await sha256(showBytes) !== manifest.show.sha256) throw integrityError('show.json');
-  const show = parseShowFile(strFromU8(showBytes));
+  const show = await parseShowFileAsync(strFromU8(showBytes));
   const selectedProfiles = new Set(Object.values(show.interchange?.mvr?.fixtureSpecs ?? {}).map(({ spec }) => gdtfSpecKey(spec)));
   const recoverable = new Set<string>();
   const strict = new Set<string>();
@@ -386,4 +386,9 @@ export function parseLooseShow(source: string): { show: StageForgeShowFile; entr
   const { version, show, assets } = raw as Record<string, unknown>;
   if (version !== 2 || !show) throw new Error('Unsupported StageForge loose bundle manifest.');
   return { show: parseShowFile(JSON.stringify(show)), entries: parseBundleAssetEntries(assets) };
+}
+
+export async function parseLooseShowAsync(source: string): Promise<{ show: StageForgeShowFile; entries: readonly BundleAssetManifestEntry[] } | undefined> {
+  await preloadShowSchemaForDocumentJson(source);
+  return parseLooseShow(source);
 }

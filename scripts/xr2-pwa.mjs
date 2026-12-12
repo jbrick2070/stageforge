@@ -114,6 +114,30 @@ export function stageForgePwa(htmlAssetReferences) {
         // Signal Tower's static startup closure, yet must be precached so offline XR sessions never fail.
         const xrLazyModules = XR_LAZY_PRECACHE_MODULES.map((entry) => entry.facadeSuffix);
         const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences, xrLazyModules);
+        const schemaDir = fileURLToPath(new URL('../src/schemas', import.meta.url));
+        const expectedSchemaCount = readdirSync(schemaDir).filter((name) => /^show-v\d+\.schema\.json$/.test(name)).length;
+        const loaderChunk = Object.values(bundle).find((item) =>
+          item.type === 'chunk' && item.facadeModuleId?.replace(/\\/g, '/').endsWith('/src/schemas/showSchemaLoaders.ts'));
+        if (!loaderChunk || loaderChunk.type !== 'chunk') {
+          throw new Error('Missing emitted PWA showSchemaLoaders chunk.');
+        }
+        const addDynamicClosure = (file) => {
+          if (xrPaths.has(file) || !bundle[file]) return;
+          xrPaths.add(file);
+          const chunk = bundle[file];
+          if (chunk.type !== 'chunk') return;
+          for (const dep of chunk.imports) addDynamicClosure(dep);
+          for (const dyn of chunk.dynamicImports) addDynamicClosure(dyn);
+          for (const css of chunk.viteMetadata?.importedCss ?? []) addDynamicClosure(css);
+          for (const asset of chunk.viteMetadata?.importedAssets ?? []) addDynamicClosure(asset);
+        };
+        addDynamicClosure(loaderChunk.fileName);
+        const emittedSchemaChunks = [...xrPaths].filter((file) => /(?:^|\/)show-v\d+\.schema-[^/]+\.js$/.test(file));
+        if (emittedSchemaChunks.length !== expectedSchemaCount) {
+          throw new Error(
+            `Expected ${expectedSchemaCount} per-version show schema chunks in xrPrecache, found ${emittedSchemaChunks.length}.`,
+          );
+        }
         for (const file of PUBLIC_FILES) xrPaths.add(file);
         for (const file of publicPaths(config.publicDir, 'fonts')) {
           if (/\.(?:woff2?|ttf|otf)$/i.test(file)) xrPaths.add(file);

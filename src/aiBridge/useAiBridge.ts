@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioMetrics, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
-import type { NativeStage, ShowInterchange, ShowTimeline } from '../data/showFile';
+import { ensureAiProposalSchemas, type NativeStage, type ShowInterchange, type ShowTimeline } from '../data/showFile';
 import type { PreflightReport } from '../data/preflight';
 import { allows, type ClockMode } from '../showControl/clockOwner';
 import {
@@ -411,6 +411,8 @@ export function useAiBridge(
       case 'propose_take':
       case 'propose_wall_cue':
       case 'propose_audio_mapping': {
+        await ensureAiProposalSchemas(tool, args.show);
+        verifyActive();
         const summaryArg = typeof args.summary === 'string' ? args.summary : undefined;
         let compiled: { summary: string; diffLines: string[]; candidate: AiProposalCandidate };
         if (tool === 'propose_show') {

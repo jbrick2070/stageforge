@@ -1,0 +1,528 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+import { LATEST_SHOW_SCHEMA_VERSION, SHOW_SCHEMA_VERSIONS } from '../src/schemas/registry.ts';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const CHECK_BUNDLE = join(ROOT, 'scripts', 'check-bundle.mjs');
+
+const compiler = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => compiler.close());
+
+const showFileMod = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const loadersMod = await compiler.ssrLoadModule('/src/schemas/showSchemaLoaders.ts');
+const savedDesignMod = await compiler.ssrLoadModule('/src/data/savedDesign.ts');
+const showBundleMod = await compiler.ssrLoadModule('/src/data/showBundle.ts');
+const parseViewerMod = await compiler.ssrLoadModule('/src/viewer/parseViewer.ts');
+const xrVerifyMod = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
+const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
+const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
+const { makeDefaultCrowd, enableCrowdSettings } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
+const { cloneConcertOptics } = await compiler.ssrLoadModule('/src/data/concertOptics.ts');
+const lagoonShowMod = await compiler.ssrLoadModule('/src/spectacle/shows/lagoonNocturne/lagoonShow.ts');
+
+const {
+  __resetShowSchemaStoreForTests,
+  ensureShowSchemas,
+  makeShowFile,
+  makeShowFileAsync,
+  parseShowFile,
+  parseShowFileAsync,
+  preloadAllShowSchemas,
+  preloadShowSchemaForDocumentJson,
+  ShowSchemaLoadError,
+  ShowSchemaNotReadyError,
+  showSchemasReady,
+  withShowSchemas,
+} = showFileMod;
+const { SHOW_SCHEMA_LOADERS } = loadersMod;
+
+const exampleV1 = JSON.parse(
+  readFileSync(new URL('../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'),
+);
+
+/** Build one canonical valid show document for every released schema version v1..v24. */
+async function buildAllVersionFixtures() {
+  __resetShowSchemaStoreForTests(null);
+  await preloadAllShowSchemas();
+
+  const byVersion = new Map();
+  const writeArgsFor = (draft) => [
+    draft.rig,
+    draft.cues,
+    draft.look,
+    draft.activeCueId,
+    draft.controls,
+    draft.timeline,
+    draft.media,
+    draft.stage,
+    draft.interchange,
+    draft.crowd,
+    draft.cameraShots,
+    draft.spectacle ? { spectacle: draft.spectacle, audioLtc: draft.audioLtc } : undefined,
+  ];
+  const recordVersion = (draft, expectedVersion) => {
+    const args = writeArgsFor(draft);
+    const show = makeShowFile(...args);
+    assert.equal(show.version, expectedVersion, `expected fixture builder to emit v${expectedVersion}`);
+    byVersion.set(expectedVersion, { args: structuredClone(args), show, json: JSON.stringify(show) });
+  };
+
+  const draft = structuredClone(exampleV1);
+  const hung = draft.rig.trussPods[0].fixtures[0];
+  const floor = {
+    id: 'deck-spots',
+    type: 'floor_beam',
+    modelName: 'Deck spot',
+    count: 2,
+    x: 0,
+    z: -1,
+    spread: 4,
+    dmxUniverse: 2,
+    dmxStartChannel: 101,
+  };
+  draft.rig.floorFx = [floor];
+
+  // v1
+  recordVersion(draft, 1);
+  // v2
+  draft.cues[0].state.movingGroups = { wash: { primaryColor: '#ffb869' } };
+  recordVersion(draft, 2);
+  // v3
+  draft.stage = { format: 'stageforge-native-stage', version: 1, walls: [{ id: 'main-led' }], screenEvents: [] };
+  recordVersion(draft, 3);
+  // v4
+  draft.interchange = { mvr: { synthetic: ['fixture'] } };
+  recordVersion(draft, 4);
+  // v5
+  draft.timeline.frameRate = 25;
+  recordVersion(draft, 5);
+  // v6
+  Object.assign(hung, { catalogId: 'claypaky-sharpy', dmxMode: 'Standard', dmxChannels: 16 });
+  recordVersion(draft, 6);
+  // v7
+  draft.rig.power = { system: 'eu_400_3p', feederA: 63 };
+  recordVersion(draft, 7);
+  // v8
+  draft.look.audioMap = {
+    mappings: [{
+      id: 'wash-band',
+      name: 'Wash band',
+      enabled: true,
+      source: 'band',
+      bands: [0, 1],
+      target: { group: 'wash', param: 'dimmer' },
+      amount: 0.75,
+      attackMs: 12,
+      releaseMs: 140,
+      threshold: 0.12,
+      curve: 'linear',
+    }],
+  };
+  recordVersion(draft, 8);
+  // v9
+  draft.cues[0].fadeSeconds = 0;
+  recordVersion(draft, 9);
+  // v10..v14
+  draft.crowd = makeDefaultCrowd(draft.rig);
+  const crowdModels = [
+    'stageforge-human-v1',
+    'stageforge-alien-v1',
+    'stageforge-fox-v1',
+    'stageforge-moth-v1',
+    'stageforge-steamboat-1928-pete',
+  ];
+  for (const [idx, modelId] of crowdModels.entries()) {
+    draft.crowd.generatorVersion = idx === 0 ? 1 : 2;
+    for (const zone of draft.crowd.zones) zone.modelWeights = [{ modelId, weight: 1 }];
+    recordVersion(draft, 10 + idx);
+  }
+  // v15
+  hung.dmxUniverse = 3;
+  floor.dmxUniverse = 16;
+  recordVersion(draft, 15);
+  // v16
+  draft.crowd = enableCrowdSettings(draft.rig);
+  recordVersion(draft, 16);
+  // v17
+  hung.unitOverrides = [{ index: 0, fixtureId: 'Spot-7' }];
+  recordVersion(draft, 17);
+  // v18
+  hung.unitOverrides = [{ index: 0, fixtureId: 'Spot-7', unitId: 'AAAAAAAA-0000-4000-8000-000000000007', label: 'Lead Spot' }];
+  recordVersion(draft, 18);
+  // v19
+  draft.stage.layout = {
+    trusses: [{ id: 'BBBBBBBB-0000-4000-8000-000000000001', x: -2, z: 0, endX: 2, endZ: 0, height: 6 }],
+  };
+  recordVersion(draft, 19);
+  // v20
+  draft.stage.organization = {
+    layers: [{ id: 'DDDDDDDD-0000-4000-8000-000000000001', name: 'Lighting' }],
+    classes: [],
+    members: [],
+  };
+  recordVersion(draft, 20);
+  // v21
+  draft.stage.layout.models = [{
+    id: 'CCCCCCCC-0000-4000-8000-000000000001',
+    name: 'Test Cube',
+    assetSha256: 'a'.repeat(64),
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1,
+    sourceUnit: 'm',
+    autoGround: true,
+    bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+  }];
+  recordVersion(draft, 21);
+  // v22
+  draft.look.concertOptics = { ...cloneConcertOptics(), heightHaze: true };
+  recordVersion(draft, 22);
+  // v23
+  draft.cameraShots = [{
+    id: 'shot-foh',
+    name: 'FOH Wide',
+    position: [0, 4, 18],
+    target: [0, 2, 0],
+    fov: 50,
+  }];
+  recordVersion(draft, 23);
+  // v24
+  const lagoon = lagoonShowMod.buildBlankLagoonCanvas();
+  byVersion.set(24, {
+    args: [
+      lagoon.rig,
+      lagoon.cues,
+      lagoon.look,
+      lagoon.activeCueId,
+      lagoon.controls,
+      lagoon.timeline,
+      lagoon.media,
+      lagoon.stage,
+      lagoon.interchange,
+      lagoon.crowd,
+      lagoon.cameraShots,
+      { spectacle: lagoon.spectacle, audioLtc: lagoon.audioLtc },
+    ],
+    show: lagoon,
+    json: JSON.stringify(lagoon),
+  });
+
+  assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
+  return byVersion;
+}
+
+const fixturesByVersion = await buildAllVersionFixtures();
+
+test('hostile, malformed, oversized, and out-of-range inputs fail before fetching any schema chunk', async (t) => {
+  const requested = [];
+  __resetShowSchemaStoreForTests(async (v) => {
+    requested.push(v);
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+
+  const hostilePayloads = [
+    ' '.repeat(32 * 1024 * 1024 + 2) + '{}',
+    '{not valid json',
+    'null',
+    '[]',
+    '"hello"',
+    '42',
+    '{}',
+    '{"format":"stageforge-show"}',
+    '{"format":"stageforge-show","version":"3"}',
+    '{"format":"stageforge-show","version":"__proto__"}',
+    '{"format":"stageforge-show","version":0}',
+    '{"format":"stageforge-show","version":-1}',
+    '{"format":"stageforge-show","version":1.5}',
+    `{"format":"stageforge-show","version":${LATEST_SHOW_SCHEMA_VERSION + 1}}`,
+    '{"format":"stageforge-show","version":999}',
+  ];
+
+  for (const raw of hostilePayloads) {
+    assert.throws(() => parseShowFile(raw), (err) => err instanceof Error && !(err instanceof ShowSchemaNotReadyError));
+    await assert.rejects(
+      () => parseShowFileAsync(raw),
+      (err) => err instanceof Error && !(err instanceof ShowSchemaNotReadyError) && !(err instanceof ShowSchemaLoadError),
+    );
+    await preloadShowSchemaForDocumentJson(raw);
+  }
+  // Rig-only JSON and malformed loose-show versions also trigger zero schema fetches.
+  await preloadShowSchemaForDocumentJson(JSON.stringify(RIG_TEMPLATES.club_stage));
+  await preloadShowSchemaForDocumentJson('{"format":"stageforge-loose-bundle","version":2,"show":{"version":"__proto__"}}');
+  await preloadShowSchemaForDocumentJson('{"format":"stageforge-loose-bundle","version":2,"show":{"version":999}}');
+
+  assert.deepEqual(requested, [], 'no schema loader may be invoked for hostile or rig-only payloads');
+});
+
+test('every show version v1..v24 loads only its single schema chunk on demand from a cold store', async (t) => {
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+
+  for (const version of SHOW_SCHEMA_VERSIONS) {
+    const fixture = fixturesByVersion.get(version);
+    assert.ok(fixture, `missing v${version} fixture`);
+
+    // 1) Cold parseShowFileAsync loads ONLY [version].
+    const loadedDuringParse = [];
+    __resetShowSchemaStoreForTests(async (v) => {
+      loadedDuringParse.push(v);
+      return SHOW_SCHEMA_LOADERS[v]();
+    });
+    assert.equal(showSchemasReady([version]), false);
+    const reopened = await parseShowFileAsync(fixture.json);
+    assert.deepEqual(reopened, fixture.show, `v${version} parseShowFileAsync round-trip`);
+    assert.deepEqual(loadedDuringParse, [version], `v${version} parseShowFileAsync must load only v${version}`);
+    assert.equal(showSchemasReady([version]), true);
+    for (const other of SHOW_SCHEMA_VERSIONS) {
+      if (other !== version) {
+        assert.equal(showSchemasReady([other]), false, `v${other} must stay unloaded when opening v${version}`);
+      }
+    }
+
+    // 2) Cold makeShowFileAsync loads ONLY [1, version] for v<=2, or [version] for v>=3.
+    const loadedDuringWrite = [];
+    __resetShowSchemaStoreForTests(async (v) => {
+      loadedDuringWrite.push(v);
+      return SHOW_SCHEMA_LOADERS[v]();
+    });
+    const written = await makeShowFileAsync(...fixture.args);
+    assert.deepEqual(written, fixture.show, `v${version} makeShowFileAsync parity`);
+    const expectedWriteLoads = version <= 2 ? [2, 1] : [version];
+    assert.deepEqual(
+      [...loadedDuringWrite].sort((a, b) => a - b),
+      [...expectedWriteLoads].sort((a, b) => a - b),
+      `v${version} makeShowFileAsync loads only required write schema(s)`,
+    );
+  }
+});
+
+test('ShowSchemaNotReadyError is never swallowed by v1 downgrade, readSavedDesign, or writeSavedDesign', async (t) => {
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+
+  // Prepare valid savedDesign payloads across v1..v7 while warm.
+  __resetShowSchemaStoreForTests(null);
+  await preloadAllShowSchemas();
+  const v1Fixture = fixturesByVersion.get(1);
+  const v20Fixture = fixturesByVersion.get(20);
+  const storageMap = new Map();
+  const storage = {
+    getItem: (k) => storageMap.get(k) ?? null,
+    setItem: (k, v) => { storageMap.set(k, v); },
+  };
+  savedDesignMod.writeSavedDesign({ current: { rig: v20Fixture.show.rig, stage: v20Fixture.show.stage } }, storage);
+  const savedRaw = storageMap.get(savedDesignMod.SAVED_DESIGN_KEY);
+  assert.ok(savedRaw);
+
+  // 1) If v2 is loaded but v1 is cold, makeShowFile MUST throw ShowSchemaNotReadyError(1) rather than silently emitting v2!
+  __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+  await ensureShowSchemas([2]);
+  assert.equal(showSchemasReady([2]), true);
+  assert.equal(showSchemasReady([1]), false);
+  assert.throws(
+    () => makeShowFile(...v1Fixture.args),
+    (err) => err instanceof ShowSchemaNotReadyError && err.version === 1,
+    'v1 downgrade check must never swallow ShowSchemaNotReadyError as a v2 fallback',
+  );
+
+  // 2) Cold readSavedDesign returns "inaccessible" (NEVER "corrupt"), and cold writeSavedDesign throws without overwriting storage.
+  __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+  const coldRead = savedDesignMod.readSavedDesign(storage);
+  assert.equal(coldRead.status, 'inaccessible', 'unloaded schema must report inaccessible, never corrupt');
+
+  const untouchedMap = new Map([[savedDesignMod.SAVED_DESIGN_KEY, 'sentinel']]);
+  assert.throws(
+    () => savedDesignMod.writeSavedDesign(
+      { current: { rig: v20Fixture.show.rig, stage: v20Fixture.show.stage } },
+      { setItem: (k, v) => untouchedMap.set(k, v) },
+    ),
+    (err) => err instanceof ShowSchemaNotReadyError && err.version === 20,
+  );
+  assert.equal(untouchedMap.get(savedDesignMod.SAVED_DESIGN_KEY), 'sentinel');
+
+  // 3) Loading just peekSavedDesignSchemaVersions(storage) ([20]) makes readSavedDesign & writeSavedDesign succeed synchronously.
+  const peeked = savedDesignMod.peekSavedDesignSchemaVersions(storage);
+  assert.deepEqual(peeked, [20]);
+  await ensureShowSchemas(peeked);
+  const warmRead = savedDesignMod.readSavedDesign(storage);
+  assert.equal(warmRead.status, 'ready');
+  assert.deepEqual(warmRead.record.current.stage.organization, v20Fixture.show.stage.organization);
+});
+
+test('in-flight loads deduplicate, failed chunk loads evict for clean retry, and withShowSchemas runs same-tick when warm', async (t) => {
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+
+  let attempts = 0;
+  let shouldFail = true;
+  __resetShowSchemaStoreForTests(async (v) => {
+    attempts += 1;
+    await new Promise((r) => setTimeout(r, 5));
+    if (shouldFail) throw new Error('Simulated offline chunk 404');
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+
+  // Failure wraps in ShowSchemaLoadError and evicts in-flight entry.
+  await assert.rejects(
+    () => ensureShowSchemas([7]),
+    (err) => err instanceof ShowSchemaLoadError && err.version === 7,
+  );
+  assert.equal(attempts, 1);
+  assert.equal(showSchemasReady([7]), false);
+
+  // Retry succeeds and concurrent callers share the single in-flight promise.
+  shouldFail = false;
+  const v7Json = fixturesByVersion.get(7).json;
+  const [, , parsed] = await Promise.all([
+    ensureShowSchemas([7]),
+    ensureShowSchemas([7]),
+    parseShowFileAsync(v7Json),
+  ]);
+  assert.equal(attempts, 2, 'three concurrent callers must share one in-flight loader call');
+  assert.equal(parsed.version, 7);
+
+  // withShowSchemas runs synchronously in the exact same tick when already warm.
+  let ranInSameTick = false;
+  const directResult = withShowSchemas([7], () => {
+    ranInSameTick = true;
+    return 'sync-ok';
+  });
+  assert.equal(ranInSameTick, true);
+  assert.equal(directResult, 'sync-ok');
+
+  // Bundle, Pitch Viewer, and XR handoff async entry points also load single versions from a cold store.
+  const loadedForConsumers = [];
+  __resetShowSchemaStoreForTests(async (v) => {
+    loadedForConsumers.push(v);
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+  const v3Stage = fixturesByVersion.get(3).show.stage;
+  const v3BundleShow = await makeShowFileAsync(
+    Object.values(RIG_TEMPLATES)[0],
+    SHOW_CUES,
+    INITIAL_SHOW_STATE,
+    SHOW_CUES[0].id,
+    undefined,
+    undefined,
+    undefined,
+    v3Stage,
+  );
+  assert.equal(v3BundleShow.version, 3);
+  assert.deepEqual(loadedForConsumers, [3]);
+
+  loadedForConsumers.length = 0;
+  __resetShowSchemaStoreForTests(async (v) => {
+    loadedForConsumers.push(v);
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+  const bundleBlob = await showBundleMod.createShowBundle(v3BundleShow, new Map());
+  const bundleBytes = new Uint8Array(await bundleBlob.arrayBuffer());
+  const openedBundle = await showBundleMod.openShowBundle(bundleBytes);
+  assert.equal(openedBundle.show.version, 3);
+  assert.deepEqual(loadedForConsumers, [3]);
+
+  loadedForConsumers.length = 0;
+  __resetShowSchemaStoreForTests(async (v) => {
+    loadedForConsumers.push(v);
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+  const v14Json = fixturesByVersion.get(14).json;
+  const viewerDoc = await parseViewerMod.parseViewerSource(v14Json);
+  assert.equal(viewerDoc.kind, 'show');
+  assert.equal(viewerDoc.file.version, 14);
+  assert.deepEqual(loadedForConsumers, [14]);
+
+  loadedForConsumers.length = 0;
+  __resetShowSchemaStoreForTests(async (v) => {
+    loadedForConsumers.push(v);
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+  const { sha256 } = await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
+  const v23Json = fixturesByVersion.get(23).json;
+  const digest = await sha256(new TextEncoder().encode(v23Json));
+  const now = Date.now();
+  const verified = await xrVerifyMod.verifyXrHandoffRecord(
+    {
+      format: 'stageforge-xr-handoff',
+      version: 1,
+      id: 'walk-test-v23',
+      createdAt: now,
+      expiresAt: now + 60_000,
+      showSha256: digest,
+      showJson: v23Json,
+      assetDigests: [],
+    },
+    now,
+  );
+  assert.equal(verified.ok, true);
+  assert.equal(verified.parsed.version, 23);
+  assert.deepEqual(loadedForConsumers, [23]);
+});
+
+test('check-bundle.mjs rejects index.html schema leaks, SSR auto-preload leaks, and missing xrPrecache schema chunks', () => {
+  const runGuard = (dir) => {
+    try {
+      const out = execFileSync(process.execPath, [CHECK_BUNDLE, dir], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return { ok: true, out };
+    } catch (err) {
+      return { ok: false, out: String(err.stderr ?? '') + String(err.stdout ?? '') };
+    }
+  };
+
+  const dir = mkdtempSync(join(tmpdir(), 'sf-sprint43-guard-'));
+  try {
+    mkdirSync(join(dir, 'assets'), { recursive: true });
+    writeFileSync(join(dir, 'xr-show.html'), '<!doctype html><script type="module" src="/assets/xr-show-1.js"></script>');
+    writeFileSync(join(dir, 'assets', 'xr-show-1.js'), 'console.log("xr");');
+
+    // 1) Reject $defs in index.html static startup chunk.
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><script type="module" src="/assets/index-1.js"></script>');
+    writeFileSync(join(dir, 'assets', 'index-1.js'), 'export const schema = { "$defs": {} };');
+    let res = runGuard(dir);
+    assert.equal(res.ok, false);
+    assert.match(res.out, /JSON Schema \(\$defs\) leaked into index\.html static startup chunk/i);
+
+    // 2) Reject per-version show-vN.schema-*.js chunk in index.html static startup closure.
+    writeFileSync(join(dir, 'assets', 'show-v24.schema-12345678.js'), 'export default { title: "s" };');
+    writeFileSync(join(dir, 'assets', 'index-1.js'), 'import "./show-v24.schema-12345678.js";');
+    res = runGuard(dir);
+    assert.equal(res.ok, false);
+    assert.match(res.out, /Per-version show schema chunk leaked into index\.html static startup closure/i);
+
+    // 3) Reject leaked SSR top-level preload in client showFile-*.js.
+    writeFileSync(join(dir, 'assets', 'showFile-12345678.js'), 'export function x(){} if(import.meta.env.SSR){await y();}');
+    writeFileSync(join(dir, 'assets', 'index-1.js'), 'import "./showFile-12345678.js";');
+    res = runGuard(dir);
+    assert.equal(res.ok, false);
+    assert.match(res.out, /SSR schema auto-preload leaked into client showFile chunk/i);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

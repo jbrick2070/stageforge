@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -99,6 +99,8 @@ const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadow
 // `consolePanels` is the shared lazy chunk for the Camera Track + Spectacle builder console tabs.
 const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|TimelineOverview|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcDecoder|ltcWorklet|ltcWorkletProcessor|ltcHostClock|ltcTrackMap|LtcEditor|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor|fireworkSystem|fireworkShader|shellCompiler|effectLibrary|finale3dImport|boomBank|boomMix|FireworksEditor|droneSwarm|sfTrajectory|formationPlanner|clearanceQa|clearanceWorker|clearanceRunner|formationWorker|formationRunner|skybrushSpec|skybrushImport|boundedZip|droneCsvImport|droneImportCommon|droneImportWorker|droneImportRunner|DroneEditor|lagoonVenue|lagoonShow)/i;
 const INDEX_SCHEMA_CHUNK_RE = /(?:^|\/)showFile-[^/]+\.js$/;
+const PER_VERSION_SCHEMA_CHUNK_RE = /(?:^|\/)show-v(\d+)\.schema-[^/]+\.js$/;
+const INDEX_SCHEMA_DEFS_RE = /["']?\$defs["']?\s*:/;
 
 // Worker / worklet URLs are not static imports, so scan for them explicitly
 // (`new URL("./x.js", import.meta.url)`, `new Worker("x.js")`, `audioWorklet.addModule("x.js")`).
@@ -155,6 +157,16 @@ function extractStaticJsImports(code) {
   const staticImportRe = /(?:\bimport|\bexport)\s*(?:[^'"()]*?\bfrom\s*)?["'](\.{1,2}\/[^"']+\.js)["']/g;
   let match;
   while ((match = staticImportRe.exec(code)) !== null) {
+    imports.push(match[1]);
+  }
+  return imports;
+}
+
+function extractDynamicJsImports(code) {
+  const imports = [];
+  const dynamicImportRe = /\bimport\s*\(\s*["'`](.{1,2}\/[^"'`]+\.js)["'`]\s*\)/g;
+  let match;
+  while ((match = dynamicImportRe.exec(code)) !== null) {
     imports.push(match[1]);
   }
   return imports;
@@ -317,7 +329,12 @@ if (existsSync(swPath)) {
         }
         const text = readFileSync(abs, 'utf8');
         if (SCHEMA_MARKER_RE.test(text)) foundDeferredSchema = true;
-        for (const spec of extractStaticJsImports(text)) {
+        const followSchemaDynamics = lazyMod.requireDeferredSchema
+          && (INDEX_SCHEMA_CHUNK_RE.test(rel) || /(?:^|\/)showSchemaLoaders-[^/]+\.js$/.test(rel));
+        const nextSpecs = followSchemaDynamics
+          ? [...extractStaticJsImports(text), ...extractDynamicJsImports(text)]
+          : extractStaticJsImports(text);
+        for (const spec of nextSpecs) {
           const targetRel = join(dirname(rel), spec).replace(/\\/g, '/');
           if (!modVisited.has(targetRel)) {
             modVisited.add(targetRel);
@@ -327,6 +344,29 @@ if (existsSync(swPath)) {
       }
       if (lazyMod.requireDeferredSchema && !foundDeferredSchema) {
         violations.push(`dist/sw.js xrPrecache ${lazyMod.id} closure does not include the show schema validator.`);
+      }
+    }
+    const emittedSchemasDir = join(DIST_DIR, 'schemas');
+    if (existsSync(emittedSchemasDir)) {
+      const publicSchemas = readdirSync(emittedSchemasDir)
+        .map((name) => /^show-v(\d+)\.schema\.json$/.exec(name)?.[1])
+        .filter(Boolean);
+      for (const ver of publicSchemas) {
+        const chunkRe = new RegExp(`(?:^|/)show-v${ver}\\.schema-[^/]+\\.js$`);
+        const schemaChunk = xrPrecacheJs.find((rel) => chunkRe.test(rel));
+        if (!schemaChunk) {
+          violations.push(`dist/sw.js xrPrecache is missing per-version schema chunk for show-v${ver}.schema.json.`);
+          continue;
+        }
+        if (visited.has(schemaChunk)) {
+          violations.push(`Per-version schema chunk ${schemaChunk} leaked into xr-show.html static startup closure.`);
+        }
+        const absSchemaChunk = join(DIST_DIR, schemaChunk);
+        if (!existsSync(absSchemaChunk)) {
+          violations.push(`dist/sw.js xrPrecache schema chunk missing on disk: ${schemaChunk}`);
+        } else if (!SCHEMA_MARKER_RE.test(readFileSync(absSchemaChunk, 'utf8'))) {
+          violations.push(`Emitted schema chunk ${schemaChunk} does not carry expected JSON Schema markers.`);
+        }
       }
     }
   }
@@ -397,6 +437,9 @@ if (existsSync(INDEX_HTML_PATH)) {
     if (F_LAZY_CHUNK_RE.test(rel)) {
       violations.push(`Wave F lazy chunk leaked into index.html static startup closure: ${rel}`);
     }
+    if (PER_VERSION_SCHEMA_CHUNK_RE.test(rel)) {
+      violations.push(`Per-version show schema chunk leaked into index.html static startup closure: ${rel}`);
+    }
     const abs = join(DIST_DIR, rel);
     if (!existsSync(abs)) {
       violations.push(`Missing index.html startup asset on disk: ${rel}`);
@@ -408,6 +451,12 @@ if (existsSync(INDEX_HTML_PATH)) {
     else indexNonSchemaRaw += buf.byteLength;
     if (!rel.endsWith('.js')) continue;
     const text = buf.toString('utf8');
+    if (INDEX_SCHEMA_DEFS_RE.test(text)) {
+      violations.push(`JSON Schema ($defs) leaked into index.html static startup chunk: ${rel}`);
+    }
+    if (INDEX_SCHEMA_CHUNK_RE.test(rel) && /(?:import\.meta\.env\.SSR|;\s*await\s+[A-Za-z_$][\w$]*\(\s*\)\s*;)/.test(text)) {
+      violations.push(`SSR schema auto-preload leaked into client showFile chunk: ${rel}`);
+    }
     for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS, ...F_FORBIDDEN_MARKERS]) {
       if (marker.pattern.test(text)) {
         violations.push(`${marker.label} leaked into index.html static startup chunk: ${rel}`);

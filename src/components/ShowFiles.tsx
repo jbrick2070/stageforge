@@ -134,8 +134,8 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   recentFiles?: ReadonlyArray<{ id: string; displayName: string; title: string }>;
   onOpenRecent?: (recentId: string) => Promise<void>;
   localDesign?: {
-    notice?: string; restore?: () => boolean; previous?: () => boolean; adopt?: () => void; retry?: () => void;
-    recoveryDownload?: { name: string; download: () => void };
+    notice?: string; restore?: () => boolean | Promise<boolean>; previous?: () => boolean | Promise<boolean>; adopt?: () => void; retry?: () => void;
+    recoveryDownload?: { name: string; download: () => void | Promise<void> };
   };
 }) {
   const [note, setNote] = useState('');
@@ -223,11 +223,11 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       <h3>Local design</h3>
       {localDesign.notice && <p role="status">{localDesign.notice}</p>}
       <div className="file-actions">
-        {localDesign.restore && <button disabled={busy} onClick={() => void job(async () => { if (localDesign.restore?.()) onClose(); })}>Restore saved design</button>}
-        {localDesign.previous && <button disabled={busy} onClick={() => void job(async () => { if (localDesign.previous?.()) onClose(); })}>Restore previous design</button>}
+        {localDesign.restore && <button disabled={busy} onClick={() => void job(async () => { if (await localDesign.restore?.()) onClose(); })}>Restore saved design</button>}
+        {localDesign.previous && <button disabled={busy} onClick={() => void job(async () => { if (await localDesign.previous?.()) onClose(); })}>Restore previous design</button>}
         {localDesign.adopt && <button disabled={busy} onClick={localDesign.adopt}>Save as local design</button>}
         {localDesign.retry && <button disabled={busy} onClick={localDesign.retry}>Retry local design save</button>}
-        {localDesign.recoveryDownload && <button disabled={busy} onClick={() => void job(async () => localDesign.recoveryDownload?.download())}>
+        {localDesign.recoveryDownload && <button disabled={busy} onClick={() => void job(async () => { await localDesign.recoveryDownload?.download(); })}>
           Download unsaved design JSON · {localDesign.recoveryDownload.name}
         </button>}
       </div>

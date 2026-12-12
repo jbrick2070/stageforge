@@ -1,6 +1,6 @@
 import { normalizeDesign } from '../data/stageDesign';
 import { parseRigJson } from '../data/rigImport';
-import { MAX_SHOW_JSON_BYTES, parseShowFile } from '../data/showFile';
+import { MAX_SHOW_JSON_BYTES, parseShowFile, preloadShowSchemaForDocumentJson } from '../data/showFile';
 import type { BundleAsset } from '../data/showBundle';
 import type { BundleAssetBudgetOptions, BundleAssetInput } from '../data/bundleAssets';
 import type { RigConfig } from '../types/show';
@@ -58,6 +58,7 @@ export async function parseViewerSource(source: File | string | Uint8Array, opti
     if (source.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
   }
   const text = typeof source === 'string' ? source : await source.text();
+  await preloadShowSchemaForDocumentJson(text);
   const { parseLooseShow, relinkBundleAssets } = await import('../data/showBundle');
   const loose = parseLooseShow(text);
   if (!loose) return parseViewerJson(text);
