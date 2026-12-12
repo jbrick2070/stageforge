@@ -12,7 +12,78 @@ export const SESSION_RECOVERY_FORMAT = 'stageforge.session.v1' as const;
 export const SESSION_RECOVERY_DB_NAME = 'stageforge-session-recovery-v1';
 export const SESSION_RECOVERY_STORE_NAME = 'snapshots';
 export const MAX_SESSION_SNAPSHOT_BYTES = 4 * 1024 * 1024; // 4 MiB UTF-8 cap
+export const RECOVERY_TAB_LOCK_PREFIX = 'stageforge-tab:';
 const SESSION_LOCK_NAME = 'stageforge-session-recovery-v1';
+
+interface WebLocksLike {
+  request<R>(name: string, cb: () => Promise<R>): Promise<R>;
+  query?(): Promise<{ held?: readonly { name?: string }[] }>;
+}
+
+function getWebLocks(): WebLocksLike | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  return (navigator as Navigator & { locks?: WebLocksLike }).locks;
+}
+
+const inProcessTabLeases = new Map<string, number>();
+
+/**
+ * Hold a lifetime lease for `tabId` across same-origin tabs (via Web Locks when available,
+ * plus an in-process map for Node unit tests). When a tab closes, reloads, or crashes, the
+ * browser releases its Web Lock automatically so surviving tabs can distinguish live vs dead owners.
+ */
+export function acquireRecoveryTabLease(tabId: string): () => void {
+  if (!tabId) return () => {};
+  inProcessTabLeases.set(tabId, (inProcessTabLeases.get(tabId) ?? 0) + 1);
+  let released = false;
+  let releaseWebLock: (() => void) | null = null;
+  const locks = getWebLocks();
+  if (locks && typeof locks.request === 'function') {
+    void locks
+      .request(`${RECOVERY_TAB_LOCK_PREFIX}${tabId}`, () => new Promise<void>((resolve) => {
+        if (released) {
+          resolve();
+          return;
+        }
+        releaseWebLock = resolve;
+      }))
+      .catch(() => {});
+  }
+  return () => {
+    if (released) return;
+    released = true;
+    const count = (inProcessTabLeases.get(tabId) ?? 1) - 1;
+    if (count <= 0) inProcessTabLeases.delete(tabId);
+    else inProcessTabLeases.set(tabId, count);
+    releaseWebLock?.();
+    releaseWebLock = null;
+  };
+}
+
+/**
+ * Snapshot currently live recovery tab IDs. Returns `null` only when neither Web Locks `query()`
+ * nor any in-process tab lease is active (legacy single-store unit tests).
+ */
+export async function readLiveRecoveryTabIds(): Promise<ReadonlySet<string> | null> {
+  const locks = getWebLocks();
+  const hasWebQuery = Boolean(locks && typeof locks.query === 'function');
+  if (!hasWebQuery && inProcessTabLeases.size === 0) return null;
+  const live = new Set<string>(inProcessTabLeases.keys());
+  if (hasWebQuery && locks?.query) {
+    try {
+      const state = await locks.query();
+      for (const item of state.held ?? []) {
+        if (typeof item.name === 'string' && item.name.startsWith(RECOVERY_TAB_LOCK_PREFIX)) {
+          const id = item.name.slice(RECOVERY_TAB_LOCK_PREFIX.length);
+          if (id) live.add(id);
+        }
+      }
+    } catch {
+      if (inProcessTabLeases.size === 0) return null;
+    }
+  }
+  return live;
+}
 
 export interface SessionRecoveryMediaMeta {
   readonly kind: 'file' | 'image' | 'video';
@@ -33,10 +104,35 @@ export interface SessionRecoveryEnvelope {
   readonly mediaMeta: readonly SessionRecoveryMediaMeta[];
 }
 
+export interface SessionAdoptedIdentity {
+  readonly ownerTabId?: string;
+  readonly documentId: string;
+  readonly revision: number;
+  readonly contentHash: string;
+}
+
+export interface SessionOwnershipMatch {
+  readonly ownerTabId: string;
+  readonly documentId: string;
+  readonly maxRevision: number;
+  readonly adopted?: SessionAdoptedIdentity | null;
+}
+
+export interface SessionClearPresentedInput {
+  readonly requesterTabId?: string;
+  readonly envelope: SessionAdoptedIdentity;
+}
+
+export interface SessionClearResult {
+  readonly cleared: boolean;
+  readonly liveOwner?: boolean;
+}
+
 export interface SessionSaveInput {
   readonly documentId: string;
   readonly ownerTabId?: string;
   readonly ownedDocumentIds?: ReadonlySet<string>;
+  readonly adopted?: SessionAdoptedIdentity | null;
   readonly expectedRevision: number;
   readonly nextRevision: number;
   readonly rigName: string;
@@ -60,8 +156,10 @@ export interface SessionLoadResult {
   readonly warning?: string;
 }
 
+export type SessionSlotMutation = SessionRecoveryEnvelope | 'keep' | null;
+
 export type SessionTransactDecision =
-  | { readonly action: 'write'; readonly current: SessionRecoveryEnvelope; readonly previous: SessionRecoveryEnvelope | null; readonly result: SessionSaveResult }
+  | { readonly action: 'write'; readonly current: SessionSlotMutation; readonly previous: SessionSlotMutation; readonly result: SessionSaveResult }
   | { readonly action: 'abort'; readonly result: SessionSaveResult };
 
 export interface SessionStorageBackend {
@@ -71,7 +169,7 @@ export interface SessionStorageBackend {
    * readwrite transaction (eliminating cross-tab TOCTOU races), and commit writes if approved.
    */
   transactSave(
-    evaluate: (existing: { current: unknown; previous: unknown }) => SessionTransactDecision,
+    evaluate: (existing: { current: unknown; previous: unknown }, liveTabs: ReadonlySet<string> | null) => SessionTransactDecision,
   ): Promise<SessionSaveResult>;
   clearAll(): Promise<void>;
 }
@@ -163,7 +261,7 @@ export function parseSessionRecoveryEnvelope(raw: unknown): {
 }
 
 function withOptionalWebLock<T>(fn: () => Promise<T>): Promise<T> {
-  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request: <R>(name: string, cb: () => Promise<R>) => Promise<R> } }).locks : undefined;
+  const locks = getWebLocks();
   if (locks && typeof locks.request === 'function') {
     return locks.request(SESSION_LOCK_NAME, fn);
   }
@@ -224,7 +322,7 @@ function createIndexedDbBackend(): SessionStorageBackend | null {
     },
     async transactSave(evaluate) {
       return await withOptionalWebLock(async () => {
-        const db = await openDb();
+        const [db, liveTabs] = await Promise.all([openDb(), readLiveRecoveryTabIds()]);
         return await new Promise<SessionSaveResult>((resolve, reject) => {
           const tx = db.transaction(SESSION_RECOVERY_STORE_NAME, 'readwrite');
           const store = tx.objectStore(SESSION_RECOVERY_STORE_NAME);
@@ -236,11 +334,16 @@ function createIndexedDbBackend(): SessionStorageBackend | null {
 
           const maybeCommit = () => {
             if (!curReady || !prevReady) return;
-            decision = evaluate({ current: curVal, previous: prevVal });
+            decision = evaluate({ current: curVal, previous: prevVal }, liveTabs);
             if (decision.action === 'write') {
-              store.put(decision.current, 'current');
-              if (decision.previous) store.put(decision.previous, 'previous');
-              else store.delete('previous');
+              if (decision.current !== 'keep') {
+                if (decision.current) store.put(decision.current, 'current');
+                else store.delete('current');
+              }
+              if (decision.previous !== 'keep') {
+                if (decision.previous) store.put(decision.previous, 'previous');
+                else store.delete('previous');
+              }
             }
           };
 
@@ -299,14 +402,22 @@ export function createMemorySessionBackend(): SessionStorageBackend & {
       return { current: structuredClone(current), previous: structuredClone(previous) };
     },
     async transactSave(evaluate) {
-      const decision = evaluate({
-        current: structuredClone(current),
-        previous: structuredClone(previous),
-      });
+      const liveTabs = await readLiveRecoveryTabIds();
+      const decision = evaluate(
+        {
+          current: structuredClone(current),
+          previous: structuredClone(previous),
+        },
+        liveTabs,
+      );
       if (decision.action === 'abort') return decision.result;
       if (failWrites) throw new Error('Simulated storage write failure');
-      current = structuredClone(decision.current);
-      previous = decision.previous ? structuredClone(decision.previous) : null;
+      if (decision.current !== 'keep') {
+        current = decision.current ? structuredClone(decision.current) : null;
+      }
+      if (decision.previous !== 'keep') {
+        previous = decision.previous ? structuredClone(decision.previous) : null;
+      }
       return decision.result;
     },
     async clearAll() {
@@ -329,7 +440,55 @@ export function createMemorySessionBackend(): SessionStorageBackend & {
 export interface SessionRecoveryStore {
   load(): Promise<SessionLoadResult>;
   save(input: SessionSaveInput): Promise<SessionSaveResult>;
+  clearOwned(match: SessionOwnershipMatch): Promise<SessionClearResult>;
+  clearPresented(input: SessionClearPresentedInput): Promise<SessionClearResult>;
   clear(): Promise<void>;
+}
+
+const DUMMY_ABORT_RESULT: SessionSaveResult = {
+  ok: false,
+  reason: 'unavailable',
+  message: 'No matching session checkpoint to clear.',
+};
+
+function matchesAdoptedExact(env: SessionRecoveryEnvelope, adopted: SessionAdoptedIdentity): boolean {
+  return (
+    env.ownerTabId === adopted.ownerTabId
+    && env.documentId === adopted.documentId
+    && env.revision === adopted.revision
+    && env.contentHash === adopted.contentHash
+  );
+}
+
+function matchesDeadLineage(env: SessionRecoveryEnvelope, target: SessionAdoptedIdentity): boolean {
+  return (
+    env.ownerTabId === target.ownerTabId
+    && env.documentId === target.documentId
+    && env.revision <= target.revision
+  );
+}
+
+function planSlotRemoval(
+  existing: { current: unknown; previous: unknown },
+  cur: SessionRecoveryEnvelope | null,
+  prev: SessionRecoveryEnvelope | null,
+  curMatched: boolean,
+  prevMatched: boolean,
+): { changed: false } | { changed: true; current: SessionSlotMutation; previous: SessionSlotMutation } {
+  if (!curMatched && !prevMatched) return { changed: false };
+  if (curMatched && prevMatched) {
+    return { changed: true, current: null, previous: null };
+  }
+  if (curMatched) {
+    // `prev` did not match: promote surviving valid `prev` into `current` (or preserve raw if corrupt/unknown).
+    if (prev) return { changed: true, current: prev, previous: null };
+    if (existing.previous !== null && detectIncompatibleSessionFormat(existing.previous)) {
+      return { changed: true, current: null, previous: 'keep' };
+    }
+    return { changed: true, current: null, previous: null };
+  }
+  // Only `previous` matched: leave `current` completely untouched.
+  return { changed: true, current: 'keep', previous: null };
 }
 
 /**
@@ -337,8 +496,8 @@ export interface SessionRecoveryStore {
  * - Reads, checks conflicts/format compatibility, and commits `current` + `previous`
  *   in ONE atomic `readwrite` transaction (plus Web Lock when available).
  * - Enforces <= 4 MiB UTF-8 cap without corrupting the previous valid checkpoint.
- * - Tracks per-tab ownership (`ownerTabId` / `ownedDocumentIds`) so same-tab document switches
- *   never trigger false conflicts while genuine cross-tab conflicts and newer formats are protected.
+ * - Tracks per-tab ownership (`ownerTabId` / `ownedDocumentIds` / `adopted`) and live tab leases
+ *   so two open tabs cannot delete or overwrite each other's `current` or `previous` recovery slots.
  */
 export function createSessionRecoveryStore(backendOverride?: SessionStorageBackend | null): SessionRecoveryStore {
   let queue: Promise<unknown> = Promise.resolve();
@@ -403,7 +562,7 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
           mediaMeta: input.mediaMeta ? [...input.mediaMeta] : [],
         };
         try {
-          return await backend.transactSave((existing): SessionTransactDecision => {
+          return await backend.transactSave((existing, liveTabs): SessionTransactDecision => {
             if (!input.forceOverwrite) {
               const foreignFormat = detectIncompatibleSessionFormat(existing.current);
               if (foreignFormat) {
@@ -419,14 +578,31 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
               }
             }
             const remoteCurrent = parseSessionRecoveryEnvelope(existing.current).envelope;
+            const existingPrev = parseSessionRecoveryEnvelope(existing.previous).envelope;
             if (!input.forceOverwrite && remoteCurrent) {
-              const ownedByThisTab = Boolean(
-                (input.ownerTabId && remoteCurrent.ownerTabId && remoteCurrent.ownerTabId === input.ownerTabId)
-                || input.ownedDocumentIds?.has(remoteCurrent.documentId),
+              const foreignOwner = Boolean(
+                input.ownerTabId && remoteCurrent.ownerTabId && remoteCurrent.ownerTabId !== input.ownerTabId,
               );
+              const foreignLiveCurrent = Boolean(
+                foreignOwner && remoteCurrent.ownerTabId && liveTabs?.has(remoteCurrent.ownerTabId),
+              );
+              const sameOwnerTab = Boolean(
+                input.ownerTabId && remoteCurrent.ownerTabId && remoteCurrent.ownerTabId === input.ownerTabId,
+              );
+              const adoptedDeadMatch = Boolean(
+                !foreignLiveCurrent
+                && input.adopted
+                && matchesAdoptedExact(remoteCurrent, input.adopted),
+              );
+              const ownedDocMatch = Boolean(
+                !foreignOwner && input.ownedDocumentIds?.has(remoteCurrent.documentId),
+              );
+              const ownedByThisTab = sameOwnerTab || adoptedDeadMatch || ownedDocMatch;
               const differentDoc = remoteCurrent.documentId !== input.documentId;
               const newerRev = remoteCurrent.documentId === input.documentId && remoteCurrent.revision > input.expectedRevision;
-              if ((!ownedByThisTab && differentDoc) || newerRev) {
+              // If another open tab owns `current`, or a foreign tab owns `current` without adoption, block overwrite.
+              const unownedForeignSameDoc = Boolean(foreignOwner && !adoptedDeadMatch);
+              if (foreignLiveCurrent || unownedForeignSameDoc || (!ownedByThisTab && differentDoc) || newerRev) {
                 return {
                   action: 'abort',
                   result: {
@@ -438,7 +614,14 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
                 };
               }
             }
-            const nextPrevious = remoteCurrent ?? parseSessionRecoveryEnvelope(existing.previous).envelope;
+            const foreignLivePrev = Boolean(
+              !input.forceOverwrite
+              && input.ownerTabId
+              && existingPrev?.ownerTabId
+              && existingPrev.ownerTabId !== input.ownerTabId
+              && liveTabs?.has(existingPrev.ownerTabId),
+            );
+            const nextPrevious = foreignLivePrev ? existingPrev : (remoteCurrent ?? existingPrev);
             return {
               action: 'write',
               current: nextEnvelope,
@@ -453,6 +636,99 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
             message: 'Could not write local session checkpoint. Your previous checkpoint is preserved — save to file to be safe.',
           };
         }
+      });
+    },
+
+    clearOwned(match) {
+      return runSerialized(async (): Promise<SessionClearResult> => {
+        const backend = resolveBackend();
+        if (!backend) return { cleared: false };
+        let outcome: SessionClearResult = { cleared: false };
+        try {
+          await backend.transactSave((existing, liveTabs): SessionTransactDecision => {
+            const cur = parseSessionRecoveryEnvelope(existing.current).envelope;
+            const prev = parseSessionRecoveryEnvelope(existing.previous).envelope;
+            const adoptedLiveForeign = Boolean(
+              match.adopted?.ownerTabId
+              && match.adopted.ownerTabId !== match.ownerTabId
+              && liveTabs?.has(match.adopted.ownerTabId),
+            );
+            const matchesSlot = (env: SessionRecoveryEnvelope | null): boolean => {
+              if (!env) return false;
+              if (
+                env.ownerTabId === match.ownerTabId
+                && env.documentId === match.documentId
+                && env.revision <= match.maxRevision
+              ) {
+                return true;
+              }
+              if (match.adopted && !adoptedLiveForeign) {
+                if (matchesAdoptedExact(env, match.adopted) || matchesDeadLineage(env, match.adopted)) {
+                  return true;
+                }
+              }
+              return false;
+            };
+            const plan = planSlotRemoval(existing, cur, prev, matchesSlot(cur), matchesSlot(prev));
+            if (!plan.changed) {
+              outcome = { cleared: false, ...(adoptedLiveForeign ? { liveOwner: true } : {}) };
+              return { action: 'abort', result: DUMMY_ABORT_RESULT };
+            }
+            outcome = { cleared: true };
+            return {
+              action: 'write',
+              current: plan.current,
+              previous: plan.previous,
+              result: DUMMY_ABORT_RESULT,
+            };
+          });
+        } catch {
+          return { cleared: false };
+        }
+        return outcome;
+      });
+    },
+
+    clearPresented(input) {
+      return runSerialized(async (): Promise<SessionClearResult> => {
+        const backend = resolveBackend();
+        if (!backend) return { cleared: false };
+        let outcome: SessionClearResult = { cleared: false };
+        try {
+          await backend.transactSave((existing, liveTabs): SessionTransactDecision => {
+            const target = input.envelope;
+            const liveForeignOwner = Boolean(
+              target.ownerTabId
+              && target.ownerTabId !== input.requesterTabId
+              && liveTabs?.has(target.ownerTabId),
+            );
+            if (liveForeignOwner) {
+              outcome = { cleared: false, liveOwner: true };
+              return { action: 'abort', result: DUMMY_ABORT_RESULT };
+            }
+            const cur = parseSessionRecoveryEnvelope(existing.current).envelope;
+            const prev = parseSessionRecoveryEnvelope(existing.previous).envelope;
+            const curMatched = Boolean(cur && matchesAdoptedExact(cur, target));
+            const prevMatched = Boolean(
+              prev && (matchesAdoptedExact(prev, target) || matchesDeadLineage(prev, target)),
+            );
+            const plan = planSlotRemoval(existing, cur, prev, curMatched, prevMatched);
+            if (!plan.changed) {
+              outcome = { cleared: false };
+              return { action: 'abort', result: DUMMY_ABORT_RESULT };
+            }
+            outcome = { cleared: true };
+            return {
+              action: 'write',
+              current: plan.current,
+              previous: plan.previous,
+              result: DUMMY_ABORT_RESULT,
+            };
+          });
+        } catch {
+          return { cleared: false };
+        }
+        return outcome;
       });
     },
 
