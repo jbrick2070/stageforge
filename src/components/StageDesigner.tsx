@@ -2162,6 +2162,7 @@ export function StageDesigner({
             {glbPreview.pendingPreview && (
               <GlbImportPreviewCard
                 preview={glbPreview.pendingPreview}
+                customModelsTotals={glbPreview.previewSceneTotals}
                 displayUnit={displayUnit}
                 placing={glbPreview.placing}
                 validating={glbPreview.validating}

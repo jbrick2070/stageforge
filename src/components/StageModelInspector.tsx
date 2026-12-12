@@ -20,6 +20,12 @@ import {
   type ModelSourceUnit,
   type ValidatedUserGlb,
 } from '../data/userGlb';
+import {
+  evaluateQuestAssetProfile,
+  sumCustomModelsSceneTotals,
+  type CustomModelsSceneTotals,
+  type QuestAssetImportReport,
+} from '../data/userGlbQuestProfile';
 
 export interface PendingGlbImportPreview {
   fileName: string;
@@ -32,6 +38,7 @@ export interface PendingGlbImportPreview {
 
 export interface GlbImportPreviewController {
   pendingPreview: PendingGlbImportPreview | null;
+  previewSceneTotals: CustomModelsSceneTotals | undefined;
   importUnit: ModelSourceUnit;
   setImportUnit: (unit: ModelSourceUnit) => void;
   validating: boolean;
@@ -81,7 +88,12 @@ export function useGlbImportPreview({
   const mountedRef = useRef(true);
   const validationTokenRef = useRef(0);
   const placingRef = useRef(false);
-  const statsCacheRef = useRef(new Map<string, Pick<ValidatedUserGlb, 'triangles' | 'decodedTextureBytes'>>());
+  const statsCacheRef = useRef(
+    new Map<
+      string,
+      Pick<ValidatedUserGlb, 'triangles' | 'decodedTextureBytes' | 'drawCallsPerView' | 'trianglesPerView'>
+    >(),
+  );
   const latestRef = useRef({
     models,
     availableDigests,
@@ -130,6 +142,8 @@ export function useGlbImportPreview({
           statsCacheRef.current.set(existing.assetSha256, {
             triangles: s.triangles,
             decodedTextureBytes: s.decodedTextureBytes,
+            drawCallsPerView: s.drawCallsPerView,
+            trianglesPerView: s.trianglesPerView,
           });
         } catch {
           // Invalid legacy bytes stay placeholder at runtime.
@@ -200,10 +214,25 @@ export function useGlbImportPreview({
       statsCacheRef.current.set(digest, {
         triangles: rawStats.triangles,
         decodedTextureBytes: rawStats.decodedTextureBytes,
+        drawCallsPerView: rawStats.drawCallsPerView,
+        trianglesPerView: rawStats.trianglesPerView,
       });
       const liveModels = latestRef.current.models;
       const budget = checkSceneModelBudgets([...liveModels.map(m => m.assetSha256), digest], statsCacheRef.current);
       if (budget.error) throw new Error(budget.error);
+
+      const placements = [
+        ...liveModels
+          .map(m => statsCacheRef.current.get(m.assetSha256))
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
+        rawStats,
+      ];
+      const previewReport = evaluateQuestAssetProfile(rawStats, {
+        customModelsTotals: sumCustomModelsSceneTotals(placements),
+      });
+      const questStatusSuffix = previewReport.questOk
+        ? ` (${previewReport.desktopBadge} · ${previewReport.questBadge})`
+        : ` (${previewReport.desktopBadge} · ${previewReport.questHeadline})`;
 
       setPendingPreview({
         fileName: file.name,
@@ -215,8 +244,8 @@ export function useGlbImportPreview({
       });
       latestRef.current.onStatus(
         rawStats.warnings.length > 0
-          ? `Review ${file.name} before placing — ${rawStats.warnings[0]}`
-          : `Review ${file.name} dimensions, unit, and pivot, then click Place model.`,
+          ? `Review ${file.name} before placing — ${rawStats.warnings[0]}${questStatusSuffix}`
+          : `Review ${file.name} dimensions, unit, and pivot, then click Place model.${questStatusSuffix}`,
       );
     } catch (error) {
       if (mountedRef.current && validationTokenRef.current === token) {
@@ -255,6 +284,8 @@ export function useGlbImportPreview({
       statsCacheRef.current.set(candidate.digest, {
         triangles: candidate.rawStats.triangles,
         decodedTextureBytes: candidate.rawStats.decodedTextureBytes,
+        drawCallsPerView: candidate.rawStats.drawCallsPerView,
+        trianglesPerView: candidate.rawStats.trianglesPerView,
       });
       const liveModels = latestRef.current.models;
       if (liveModels.length >= MAX_STAGE_MODELS) {
@@ -310,8 +341,18 @@ export function useGlbImportPreview({
     }
   };
 
+  const previewSceneTotals: CustomModelsSceneTotals | undefined = pendingPreview
+    ? sumCustomModelsSceneTotals([
+        ...models
+          .map(m => statsCacheRef.current.get(m.assetSha256))
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
+        pendingPreview.rawStats,
+      ])
+    : undefined;
+
   return {
     pendingPreview,
+    previewSceneTotals,
     importUnit,
     setImportUnit,
     validating,
@@ -324,8 +365,60 @@ export function useGlbImportPreview({
   };
 }
 
+function QuestAssetReportBlock({
+  report,
+  testIdPrefix,
+}: {
+  report: QuestAssetImportReport;
+  testIdPrefix: 'glb-preview' | 'selected-model';
+}) {
+  return (
+    <div
+      className="rounded border border-white/10 bg-black/25 px-2 py-1.5 space-y-1"
+      data-testid={`${testIdPrefix}-quest-report`}
+      data-quest-ok={String(report.questOk)}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="inline-flex items-center rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200"
+          data-testid={`${testIdPrefix}-desktop-badge`}
+        >
+          {report.desktopBadge}
+        </span>
+        <span
+          className={
+            report.questOk
+              ? 'inline-flex items-center rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200'
+              : 'inline-flex items-center rounded bg-amber-500/20 border border-amber-400/45 px-1.5 py-0.5 text-[11px] font-medium text-amber-200'
+          }
+          data-testid={`${testIdPrefix}-quest-badge`}
+        >
+          {report.questBadge}
+        </span>
+      </div>
+      <p
+        className={report.questOk ? 'sd-note text-emerald-200' : 'sd-note text-amber-300'}
+        data-testid={`${testIdPrefix}-quest-headline`}
+      >
+        {report.questHeadline}
+      </p>
+      <p className="sd-note text-zinc-400" data-testid={`${testIdPrefix}-quest-scene-note`}>
+        {report.sceneBudgetNote}
+      </p>
+      {report.tips.length > 0 && (
+        <div className="space-y-0.5" data-testid={`${testIdPrefix}-quest-tips`}>
+          {report.tips.map((tip, idx) => (
+            <p key={idx} className="sd-note text-zinc-400">{tip}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function GlbImportPreviewCard({
   preview,
+  customModelsTotals,
   displayUnit,
   placing,
   validating = false,
@@ -335,6 +428,7 @@ export function GlbImportPreviewCard({
   onCancel,
 }: {
   preview: PendingGlbImportPreview;
+  customModelsTotals?: CustomModelsSceneTotals;
   displayUnit: 'm' | 'ft';
   placing: boolean;
   validating?: boolean;
@@ -348,6 +442,7 @@ export function GlbImportPreviewCard({
   const dims = modelScaledDimensions({ bounds: scaledBounds, scale: 1 });
   const baseShiftM = round4(-scaledBounds.min[1]);
   const cleanLabel = preview.fileName.replace(/\.glb$/i, '').trim() || 'Custom 3D model';
+  const questReport = evaluateQuestAssetProfile(preview.rawStats, { customModelsTotals });
 
   return (
     <div
@@ -368,6 +463,7 @@ export function GlbImportPreviewCard({
       <p className="sd-note">
         {preview.rawStats.triangles.toLocaleString()} tris · {preview.rawStats.meshes} {preview.rawStats.meshes === 1 ? 'mesh' : 'meshes'} · {preview.rawStats.materials} {preview.rawStats.materials === 1 ? 'material' : 'materials'} · {preview.rawStats.textureCount} {preview.rawStats.textureCount === 1 ? 'texture' : 'textures'}
       </p>
+      <QuestAssetReportBlock report={questReport} testIdPrefix="glb-preview" />
       <label className="sd-field">
         <span>Preview source unit</span>
         <select
@@ -439,7 +535,7 @@ interface StageModelInspectorProps {
 type StoredAssetHealth =
   | { status: 'checking' }
   | { status: 'missing' }
-  | { status: 'valid'; warnings: string[] }
+  | { status: 'valid'; warnings: string[]; questReport: QuestAssetImportReport }
   | { status: 'invalid'; error: string }
   | { status: 'load-failed'; error: string };
 
@@ -455,6 +551,9 @@ export function StageModelInspector({
   onDeleteModel,
 }: StageModelInspectorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const inspectorPerViewCacheRef = useRef(
+    new Map<string, Pick<ValidatedUserGlb, 'drawCallsPerView' | 'trianglesPerView'>>(),
+  );
   const [nameDraft, setNameDraft] = useState(selectedModel?.name ?? '');
   const [assetHealth, setAssetHealth] = useState<StoredAssetHealth>({ status: 'checking' });
   const [overviewNotice, setOverviewNotice] = useState<string | null>(null);
@@ -514,11 +613,43 @@ export function StageModelInspector({
       }
       try {
         const stats = validateUserGlb(bytes, selectedUnit);
+        inspectorPerViewCacheRef.current.set(selectedDigest, {
+          drawCallsPerView: stats.drawCallsPerView,
+          trianglesPerView: stats.trianglesPerView,
+        });
+        const placements: Array<Pick<ValidatedUserGlb, 'drawCallsPerView' | 'trianglesPerView'>> = [];
+        for (const m of models) {
+          let entry = inspectorPerViewCacheRef.current.get(m.assetSha256);
+          if (!entry) {
+            let otherBytes = resolveAssetBytesRef.current?.(m.assetSha256);
+            if (!otherBytes) {
+              const cachedOther = await getCachedAsset(m.assetSha256);
+              otherBytes = cachedOther?.bytes;
+            }
+            if (cancelled) return;
+            if (otherBytes) {
+              try {
+                const otherStats = validateUserGlb(otherBytes, m.sourceUnit ?? 'm');
+                entry = {
+                  drawCallsPerView: otherStats.drawCallsPerView,
+                  trianglesPerView: otherStats.trianglesPerView,
+                };
+                inspectorPerViewCacheRef.current.set(m.assetSha256, entry);
+              } catch {
+                // Invalid legacy bytes render as placeholder and are omitted from full-mesh totals.
+              }
+            }
+          }
+          if (entry) placements.push(entry);
+        }
+        const questReport = evaluateQuestAssetProfile(stats, {
+          customModelsTotals: placements.length > 0 ? sumCustomModelsSceneTotals(placements) : undefined,
+        });
         if (!cancelled) {
           setAssetHealth(
             selectedRuntimeLoadError
               ? { status: 'load-failed', error: selectedRuntimeLoadError }
-              : { status: 'valid', warnings: stats.warnings },
+              : { status: 'valid', warnings: stats.warnings, questReport },
           );
         }
       } catch (err) {
@@ -533,7 +664,7 @@ export function StageModelInspector({
     return () => {
       cancelled = true;
     };
-  }, [selectedDigest, selectedUnit, digestListedInMemory, selectedRuntimeLoadError]);
+  }, [selectedDigest, selectedUnit, digestListedInMemory, selectedRuntimeLoadError, modelsHealthKey]);
 
   const dims = selectedModel ? modelScaledDimensions(selectedModel) : null;
   const busy = previewController.validating || previewController.placing;
@@ -606,6 +737,9 @@ export function StageModelInspector({
             <p className="sd-note text-amber-300" role="status" data-testid="selected-model-load-error">
               Showing bounding-box placeholder — model could not be loaded ({assetHealth.error})
             </p>
+          )}
+          {assetHealth.status === 'valid' && (
+            <QuestAssetReportBlock report={assetHealth.questReport} testIdPrefix="selected-model" />
           )}
           {assetHealth.status === 'valid' && assetHealth.warnings.length > 0 && (
             <div className="space-y-1" role="status" data-testid="selected-model-warnings">

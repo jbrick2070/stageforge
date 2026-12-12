@@ -132,6 +132,24 @@ export interface ValidatedUserGlb {
   unsupportedMaterialExtensions: string[];
   /** Non-blocking user-facing warnings (e.g. unsupported material fallback, unmeasured scene bounds). */
   warnings: string[];
+  /** Per-view draw calls matching Three.js GLTFLoader + UserModelManager runtime calibration (`>= 1`). */
+  drawCallsPerView: number;
+  /** Per-view rendered triangles matching UserModelManager runtime calibration (includes 2× double-sided BLEND passes). */
+  trianglesPerView: number;
+  /** Maximum distinct material slots (`prim.material ?? default`) on any active-scene mesh (`0` if scene visits no meshes). */
+  maxMaterialsPerMesh: number;
+  /** Number of distinct active-scene meshes that reference more than 1 material slot. */
+  multiMaterialMeshCount: number;
+  /** Sanitized name and material count of the worst multi-material active-scene mesh, or `null` when all active meshes use `<= 1` material. */
+  worstMaterialMesh: { name: string; materials: number } | null;
+  /** Number of distinct active-scene meshes split into `> 1` primitives that all share 1 material (`gltf-transform join` candidate). */
+  splitSameMaterialMeshCount: number;
+  /** Largest width or height (px) among textures actually loaded by active-scene non-fallback materials (`0` when untextured). */
+  maxTextureDim: number;
+  /** Number of embedded images not referenced by any active-scene non-fallback material texture (`gltf-transform prune` candidate). */
+  unusedImageCount: number;
+  /** Number of active-scene non-fallback materials using `alphaMode: "BLEND"` with `doubleSided: true` (2 passes per view). */
+  doubleSidedBlendMaterialCount: number;
 }
 
 interface GltfBuffer { byteLength?: number; uri?: unknown }
@@ -161,7 +179,7 @@ interface GltfPrimitive {
   targets?: unknown;
   extensions?: Record<string, unknown>;
 }
-interface GltfMesh { primitives?: GltfPrimitive[]; weights?: unknown }
+interface GltfMesh { name?: unknown; primitives?: GltfPrimitive[]; weights?: unknown }
 interface GltfNode {
   mesh?: number;
   children?: number[];
@@ -267,6 +285,20 @@ function transformPoint(m: Mat4, x: number, y: number, z: number): [number, numb
 
 function round4(n: number): number {
   return Number(n.toFixed(4));
+}
+
+function sanitizeMeshLabel(raw: unknown, fallbackIndex: number): string {
+  if (typeof raw === 'string') {
+    const cleaned = raw
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length > 0) {
+      const chars = Array.from(cleaned);
+      return chars.length > 40 ? `${chars.slice(0, 40).join('')}…` : cleaned;
+    }
+  }
+  return `Mesh ${fallbackIndex}`;
 }
 
 const ALLOWED_IMAGE_MIMES = new Set<string>(['image/png', 'image/jpeg', 'image/webp']);
@@ -746,6 +778,7 @@ export function validateUserGlb(
 
   // Validate images: reject ALL URIs (external or data:), allowlist PNG/JPEG/WebP, reject oversize texture bombs.
   const imageDecodedBytes = new Array<number>(images.length).fill(0);
+  const imageMaxDims = new Array<number>(images.length).fill(0);
   let baseImagesBytes = 0;
   for (let i = 0; i < images.length; i++) {
     const img = images[i];
@@ -782,6 +815,7 @@ export function validateUserGlb(
     // Include ~34% mipmap overhead in decoded GPU texture memory budget.
     const imgBytes = Math.ceil(header.width * header.height * 4 * 1.34);
     imageDecodedBytes[i] = imgBytes;
+    imageMaxDims[i] = Math.max(header.width, header.height);
     baseImagesBytes += imgBytes;
     if (baseImagesBytes > MAX_TOTAL_USER_GLB_TEXTURE_BYTES) {
       throw new Error(`This GLB exceeds the ${MAX_TOTAL_USER_GLB_TEXTURE_BYTES / (1024 * 1024)} MiB decoded texture memory budget.`);
@@ -791,6 +825,9 @@ export function validateUserGlb(
   // Validate texture entries (sampler & image source indices, including allowlisted EXT_texture_webp).
   const resolvedTextureImage = new Array<number>(textures.length).fill(0);
   const resolvedTextureSamplerKey = new Array<string>(textures.length).fill('');
+  const resolvedTextureMaxDim = new Array<number>(textures.length).fill(0);
+  const textureStdSource = new Array<number>(textures.length).fill(-1);
+  const textureWebpSource = new Array<number>(textures.length).fill(-1);
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
     if (!isPlainObject(tex)) {
@@ -826,6 +863,12 @@ export function validateUserGlb(
     } else {
       resolvedTextureImage[i] = (webpSource ?? stdSource)!;
     }
+    textureStdSource[i] = stdSource ?? -1;
+    textureWebpSource[i] = webpSource ?? -1;
+    resolvedTextureMaxDim[i] = Math.max(
+      stdSource !== undefined ? imageMaxDims[stdSource] : 0,
+      webpSource !== undefined ? imageMaxDims[webpSource] : 0,
+    );
     const samplerDef = tex.sampler !== undefined ? samplers[tex.sampler as number] : undefined;
     resolvedTextureSamplerKey[i] = samplerCacheKey(samplerDef);
   }
@@ -835,7 +878,15 @@ export function validateUserGlb(
   // and `WebGLTextures.getTextureCacheKey` (one GPU WebGLTexture per unique Source + samplerParams + colorSpace).
   const gpuVariantsByImage: Array<Set<string>> = Array.from({ length: images.length }, () => new Set<string>());
   const unclonedLoaderTextures = new Map<string, { imgIdx: number; samplerKey: string; colorSpace: 'srgb' | 'linear' }>();
-  const checkTextureInfoSlot = (slotObj: unknown, slotName: string, matIdx: number, chargeGpu: boolean): void => {
+  const materialLoadedTextures: Array<number[]> = Array.from({ length: materials.length }, () => []);
+  const materialPassMult = new Uint8Array(materials.length).fill(1);
+  const checkTextureInfoSlot = (
+    slotObj: unknown,
+    slotName: string,
+    matIdx: number,
+    chargeGpu: boolean,
+    loadedByRuntime = chargeGpu,
+  ): void => {
     if (slotObj === undefined) return;
     const slotRec = isPlainObject(slotObj) ? asRecord(slotObj) : null;
     if (!slotRec || !isSafeInt(slotRec.index) || slotRec.index < 0 || slotRec.index >= textures.length) {
@@ -843,6 +894,9 @@ export function validateUserGlb(
     }
     if (slotRec.texCoord !== undefined && (!isSafeInt(slotRec.texCoord) || slotRec.texCoord < 0 || slotRec.texCoord > 3)) {
       throw new Error(`This GLB material (${matIdx}) "${slotName}" has an invalid texCoord channel.`);
+    }
+    if (loadedByRuntime) {
+      materialLoadedTextures[matIdx].push(slotRec.index);
     }
     if (chargeGpu) {
       const texIdx = slotRec.index;
@@ -875,40 +929,44 @@ export function validateUserGlb(
       continue;
     }
     const mat = asRecord(materials[mi]);
+    if (mat.alphaMode === 'BLEND' && mat.doubleSided === true) {
+      materialPassMult[mi] = 2;
+    }
+    const isUnlit = isPlainObject(mat.extensions) && asRecord(mat.extensions).KHR_materials_unlit !== undefined;
     if (mat.pbrMetallicRoughness !== undefined) {
       if (!isPlainObject(mat.pbrMetallicRoughness)) {
         throw new Error(`This GLB material (${mi}) has an invalid pbrMetallicRoughness object.`);
       }
       const pbr = asRecord(mat.pbrMetallicRoughness);
-      checkTextureInfoSlot(pbr.baseColorTexture, 'baseColorTexture', mi, true);
-      checkTextureInfoSlot(pbr.metallicRoughnessTexture, 'metallicRoughnessTexture', mi, true);
+      checkTextureInfoSlot(pbr.baseColorTexture, 'baseColorTexture', mi, true, true);
+      checkTextureInfoSlot(pbr.metallicRoughnessTexture, 'metallicRoughnessTexture', mi, true, !isUnlit);
     }
-    checkTextureInfoSlot(mat.normalTexture, 'normalTexture', mi, true);
-    checkTextureInfoSlot(mat.occlusionTexture, 'occlusionTexture', mi, true);
-    checkTextureInfoSlot(mat.emissiveTexture, 'emissiveTexture', mi, true);
+    checkTextureInfoSlot(mat.normalTexture, 'normalTexture', mi, true, !isUnlit);
+    checkTextureInfoSlot(mat.occlusionTexture, 'occlusionTexture', mi, true, !isUnlit);
+    checkTextureInfoSlot(mat.emissiveTexture, 'emissiveTexture', mi, true, !isUnlit);
     if (isPlainObject(mat.extensions)) {
       const matExts = asRecord(mat.extensions);
       const clearcoat = matExts.KHR_materials_clearcoat;
       if (clearcoat !== undefined) {
         if (!isPlainObject(clearcoat)) throw new Error(`This GLB material (${mi}) has an invalid KHR_materials_clearcoat object.`);
         const cc = asRecord(clearcoat);
-        checkTextureInfoSlot(cc.clearcoatTexture, 'clearcoatTexture', mi, true);
-        checkTextureInfoSlot(cc.clearcoatRoughnessTexture, 'clearcoatRoughnessTexture', mi, true);
-        checkTextureInfoSlot(cc.clearcoatNormalTexture, 'clearcoatNormalTexture', mi, true);
+        checkTextureInfoSlot(cc.clearcoatTexture, 'clearcoatTexture', mi, true, !isUnlit);
+        checkTextureInfoSlot(cc.clearcoatRoughnessTexture, 'clearcoatRoughnessTexture', mi, true, !isUnlit);
+        checkTextureInfoSlot(cc.clearcoatNormalTexture, 'clearcoatNormalTexture', mi, true, !isUnlit);
       }
       const sheen = matExts.KHR_materials_sheen;
       if (sheen !== undefined) {
         if (!isPlainObject(sheen)) throw new Error(`This GLB material (${mi}) has an invalid KHR_materials_sheen object.`);
         const sh = asRecord(sheen);
-        checkTextureInfoSlot(sh.sheenColorTexture, 'sheenColorTexture', mi, true);
-        checkTextureInfoSlot(sh.sheenRoughnessTexture, 'sheenRoughnessTexture', mi, true);
+        checkTextureInfoSlot(sh.sheenColorTexture, 'sheenColorTexture', mi, true, !isUnlit);
+        checkTextureInfoSlot(sh.sheenRoughnessTexture, 'sheenRoughnessTexture', mi, true, !isUnlit);
       }
       const specular = matExts.KHR_materials_specular;
       if (specular !== undefined) {
         if (!isPlainObject(specular)) throw new Error(`This GLB material (${mi}) has an invalid KHR_materials_specular object.`);
         const sp = asRecord(specular);
-        checkTextureInfoSlot(sp.specularTexture, 'specularTexture', mi, true);
-        checkTextureInfoSlot(sp.specularColorTexture, 'specularColorTexture', mi, true);
+        checkTextureInfoSlot(sp.specularTexture, 'specularTexture', mi, true, !isUnlit);
+        checkTextureInfoSlot(sp.specularColorTexture, 'specularColorTexture', mi, true, !isUnlit);
       }
     }
   }
@@ -947,6 +1005,11 @@ export function validateUserGlb(
 
   let totalPrimitives = 0;
   const meshTriangles = new Array<number>(meshes.length).fill(0);
+  const meshDrawCalls = new Array<number>(meshes.length).fill(0);
+  const meshTrianglesPerView = new Array<number>(meshes.length).fill(0);
+  const meshDistinctMaterialCount = new Array<number>(meshes.length).fill(0);
+  const meshPrimitiveCount = new Array<number>(meshes.length).fill(0);
+  const meshActiveMaterials: Array<number[]> = Array.from({ length: meshes.length }, () => []);
   const meshBounds: Array<ModelBounds | null> = new Array(meshes.length).fill(null);
 
   const positionBoundsCache = new Map<number, ModelBounds>();
@@ -969,6 +1032,8 @@ export function validateUserGlb(
     }
     let mMinX = Infinity, mMinY = Infinity, mMinZ = Infinity;
     let mMaxX = -Infinity, mMaxY = -Infinity, mMaxZ = -Infinity;
+    const meshMaterialSlots = new Set<number>();
+    meshPrimitiveCount[mi] = prims.length;
     for (const prim of prims) {
       if (!isPlainObject(prim)) {
         throw new Error('This GLB mesh contains an invalid primitive entry.');
@@ -1058,7 +1123,19 @@ export function validateUserGlb(
           throw new Error(`This GLB primitive attribute "${attrName}" count does not match POSITION count.`);
         }
       }
-      meshTriangles[mi] += primitiveTriangles(prim as GltfPrimitive, accessors);
+      const primTris = primitiveTriangles(prim as GltfPrimitive, accessors);
+      const matSlot = typeof prim.material === 'number' ? prim.material : -1;
+      meshMaterialSlots.add(matSlot);
+      const passMult = matSlot >= 0 ? materialPassMult[matSlot] : 1;
+      meshTriangles[mi] += primTris;
+      meshDrawCalls[mi] += passMult;
+      meshTrianglesPerView[mi] += primTris * passMult;
+    }
+    meshDistinctMaterialCount[mi] = meshMaterialSlots.size;
+    for (const matSlot of meshMaterialSlots) {
+      if (matSlot >= 0 && !fallbackMaterialSet.has(matSlot)) {
+        meshActiveMaterials[mi].push(matSlot);
+      }
     }
     if (Number.isFinite(mMinX)) {
       meshBounds[mi] = { min: [mMinX, mMinY, mMinZ], max: [mMaxX, mMaxY, mMaxZ] };
@@ -1096,6 +1173,9 @@ export function validateUserGlb(
 
   // Walk active scene graph to accumulate exact instanced triangle count & world-space raw bounds.
   let triangles = 0;
+  let rawDrawCalls = 0;
+  let rawTrianglesPerView = 0;
+  const activeMeshVisited = new Uint8Array(meshes.length);
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   const expandBox = (b: ModelBounds, m: Mat4) => {
@@ -1130,7 +1210,10 @@ export function validateUserGlb(
       const node = nodes[nodeIdx];
       const worldMat = mulMat4(parentMat, trsMat4(node));
       if (node.mesh !== undefined) {
+        activeMeshVisited[node.mesh] = 1;
         triangles += meshTriangles[node.mesh];
+        rawDrawCalls += meshDrawCalls[node.mesh];
+        rawTrianglesPerView += meshTrianglesPerView[node.mesh];
         if (triangles > MAX_USER_GLB_TRIANGLES) {
           throw new Error(`This GLB has over ${MAX_USER_GLB_TRIANGLES.toLocaleString()} triangles (maximum is ${MAX_USER_GLB_TRIANGLES.toLocaleString()} per model).`);
         }
@@ -1144,7 +1227,10 @@ export function validateUserGlb(
   } else {
     // Fallback when no scene roots are declared: sum all meshes directly.
     for (let mi = 0; mi < meshes.length; mi++) {
+      activeMeshVisited[mi] = 1;
       triangles += meshTriangles[mi];
+      rawDrawCalls += meshDrawCalls[mi];
+      rawTrianglesPerView += meshTrianglesPerView[mi];
       const b = meshBounds[mi];
       if (b) expandBox(b, identityMat4());
     }
@@ -1153,6 +1239,56 @@ export function validateUserGlb(
   if (triangles > MAX_USER_GLB_TRIANGLES) {
     throw new Error(`This GLB has ${triangles.toLocaleString()} triangles (maximum is ${MAX_USER_GLB_TRIANGLES.toLocaleString()} per model).`);
   }
+
+  let maxMaterialsPerMesh = 0;
+  let multiMaterialMeshCount = 0;
+  let worstMaterialMesh: { name: string; materials: number } | null = null;
+  let splitSameMaterialMeshCount = 0;
+  const activeMaterialSet = new Set<number>();
+  for (let mi = 0; mi < meshes.length; mi++) {
+    if (!activeMeshVisited[mi]) continue;
+    const matCount = meshDistinctMaterialCount[mi];
+    if (matCount > maxMaterialsPerMesh) {
+      maxMaterialsPerMesh = matCount;
+    }
+    if (matCount > 1) {
+      multiMaterialMeshCount++;
+      if (!worstMaterialMesh || matCount > worstMaterialMesh.materials) {
+        worstMaterialMesh = {
+          name: sanitizeMeshLabel(meshes[mi].name, mi),
+          materials: matCount,
+        };
+      }
+    } else if (meshPrimitiveCount[mi] > 1) {
+      splitSameMaterialMeshCount++;
+    }
+    for (const matSlot of meshActiveMaterials[mi]) {
+      activeMaterialSet.add(matSlot);
+    }
+  }
+
+  let doubleSidedBlendMaterialCount = 0;
+  let maxTextureDim = 0;
+  const activeUsedImages = new Uint8Array(images.length);
+  for (const matIdx of activeMaterialSet) {
+    if (materialPassMult[matIdx] === 2) {
+      doubleSidedBlendMaterialCount++;
+    }
+    for (const texIdx of materialLoadedTextures[matIdx]) {
+      if (resolvedTextureMaxDim[texIdx] > maxTextureDim) {
+        maxTextureDim = resolvedTextureMaxDim[texIdx];
+      }
+      if (textureStdSource[texIdx] >= 0) activeUsedImages[textureStdSource[texIdx]] = 1;
+      if (textureWebpSource[texIdx] >= 0) activeUsedImages[textureWebpSource[texIdx]] = 1;
+    }
+  }
+  let unusedImageCount = 0;
+  for (let i = 0; i < images.length; i++) {
+    if (!activeUsedImages[i]) unusedImageCount++;
+  }
+
+  const drawCallsPerView = Math.max(1, rawDrawCalls);
+  const trianglesPerView = Math.max(triangles, rawTrianglesPerView);
 
   const boundsKnown = Number.isFinite(minX);
   const rawBounds: ModelBounds = boundsKnown
@@ -1187,6 +1323,15 @@ export function validateUserGlb(
     fallbackMaterialIndices,
     unsupportedMaterialExtensions,
     warnings,
+    drawCallsPerView,
+    trianglesPerView,
+    maxMaterialsPerMesh,
+    multiMaterialMeshCount,
+    worstMaterialMesh,
+    splitSameMaterialMeshCount,
+    maxTextureDim,
+    unusedImageCount,
+    doubleSidedBlendMaterialCount,
   };
 }
 
