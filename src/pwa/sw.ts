@@ -33,14 +33,19 @@ worker.addEventListener('install', (event) => {
         let failed = false;
         // Keep background precache <= 5 sockets (< Chromium's 6-socket HTTP/1.1 pool) so a foreground socket stays free.
         const concurrency = Math.min(5, requests.length);
+        const download = async (req: Request) => {
+          const response = await fetch(req);
+          if (!response.ok || response.type === 'opaqueredirect') {
+            throw new Error(`Precache failed for ${req.url}: ${response.status}`);
+          }
+          return response;
+        };
         await Promise.all(Array.from({ length: concurrency }, async () => {
           while (!failed && cursor < requests.length) {
             const req = requests[cursor++];
             try {
-              const response = await fetch(req);
-              if (!response.ok || response.type === 'opaqueredirect') {
-                throw new Error(`Precache failed for ${req.url}: ${response.status}`);
-              }
+              // One retry: a single dropped request on a weak link must not cost the whole offline install.
+              const response = await download(req).catch(() => download(req));
               if (failed) return;
               await cache.put(req, response);
             } catch (err) {

@@ -157,9 +157,13 @@ function projectCaches(page) {
   return page.evaluate(async () => (await caches.keys()).filter(name => name.startsWith('stageforge-pwa-')));
 }
 
-function expectController(page) {
-  return expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL), pollOptions)
-    .toBe(new URL('sw.js', page.url()).href);
+// With no controller, reports the registration state, so a failed install reads differently from a slow one.
+function expectController(page, timeout = pollOptions.timeout) {
+  return expect.poll(() => page.evaluate(async () => {
+    const r = await navigator.serviceWorker.getRegistration();
+    return navigator.serviceWorker.controller?.scriptURL
+      ?? `none: ${!r ? 'unregistered' : r.installing ? 'installing' : r.waiting ? 'waiting' : r.active?.state ?? 'redundant'}`;
+  }), { timeout }).toBe(new URL('sw.js', page.url()).href);
 }
 
 async function expectOnlineShowReady(page) {
@@ -251,7 +255,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
 
     await studioPage.goto(site.url);
     await expectRelease(studioPage, 'A');
-    await expectController(studioPage);
+    await expectController(studioPage, 60_000); // first install downloads the whole precache
     await expect.poll(() => workerPrecacheReady(studioPage), pollOptions).toBe(true);
 
     await xrPage.goto(site.url + xrUrl);

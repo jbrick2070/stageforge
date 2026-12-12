@@ -192,9 +192,32 @@ test('production builds emit a relative manifest and scoped precache under /stag
       assert.ok(peak <= 5, `Expected peak install fetch concurrency <= 5, got ${peak}`);
       assert.equal(stored.length, paths.length);
 
+      // One dropped download is retried, so the install still completes.
+      let dropped = 0;
+      const retried = [];
+      let retryDeleted = null;
+      const dispatchRetry = workerEvents(
+        source,
+        { registration: { scope }, skipWaiting: async () => {} },
+        {
+          async open() { return { put: async (req) => { retried.push(req.url); } }; },
+          async delete(name) { retryDeleted = name; },
+        },
+        {
+          fetch: async () => {
+            if (dropped === 0) { dropped += 1; throw new TypeError('connection reset'); }
+            return { ok: true, status: 200, type: 'basic' };
+          },
+        },
+      );
+      await dispatchRetry('install');
+      assert.equal(retryDeleted, null);
+      assert.equal(retried.length, paths.length);
+
       let failDeleted = null;
       let failFetchCalls = 0;
       let failCachePuts = 0;
+      let failUrl = null;
       const dispatchFail = workerEvents(
         source,
         { registration: { scope }, skipWaiting: async () => {} },
@@ -203,9 +226,10 @@ test('production builds emit a relative manifest and scoped precache under /stag
           async delete(name) { failDeleted = name; },
         },
         {
-          fetch: async () => {
-            const callIndex = ++failFetchCalls;
-            if (callIndex === 1) {
+          fetch: async (req) => {
+            failFetchCalls += 1;
+            failUrl ??= req.url;
+            if (req.url === failUrl) {
               return { ok: false, status: 503, type: 'basic' };
             }
             await new Promise((r) => setTimeout(r, 15));
@@ -217,7 +241,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
       await new Promise((r) => setTimeout(r, 35));
       assert.equal(failDeleted, settings.cacheName);
       assert.equal(failCachePuts, 0, `Expected first failed fetch to abort all sibling cache.put calls even after fetch settles, got ${failCachePuts}`);
-      assert.equal(failFetchCalls, 5, `Expected first failed fetch to stop sibling workers at 5 initial pool calls, got ${failFetchCalls}`);
+      assert.equal(failFetchCalls, 6, `Expected 5 initial pool calls and 1 retry before siblings stop, got ${failFetchCalls}`);
     }
   }
 });

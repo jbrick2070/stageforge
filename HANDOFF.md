@@ -3101,3 +3101,11 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
     - Default `./` base (left in `dist/`): `xr-show.html` **`+105 B`** (`1,852,277 B` raw / `537,802 B` gzip; budget `1,870,000 B`), `index.html` non-schema **`+501 B`** (`3,051,784 B` raw; warn `> +600 B`, fail `> +1,536 B`), `showFile-*.js` **`+0 B`** (`47,409 B`), **`0` warnings**, `XR bundle guard: PASS`.
     - Pages `--base=/stageforge/`: `xr-show.html` **`+237 B`** (`1,852,409 B` raw / `537,836 B` gzip), `index.html` non-schema **`+622 B`** (`3,051,905 B` raw; `914 B` below `+1,536 B` fail cap), `showFile-*.js` **`+0 B`**, `HTML base-path guard (/stageforge/): PASS`, `XR bundle guard: PASS` (`dist/` immediately rebuilt to default `./`).
   - `git diff --check` & `git status --short`: clean; zero stray processes; pre-existing `$env:TEMP\stageforge-overnight\STOP` left intact.
+
+### 2026-12-12, lead session: Sprint 44 QA, two gate flakes fixed
+
+- **`gate:wave` on `83dfb3a`:** first run stopped in unit (the Vite cache crash, two files); second run unit passed, browser 474 passed, 1 failed (`xr2-pwa.spec.mjs:214`, no service worker controller within 20 s).
+- **Unit crash fixed:** `run-gate.mjs` loads `tests/support/vite-unit-defaults.mjs`, which turns Vite's browser dependency prebundling off in unit tests. 10 of 10 runs clean from an empty cache.
+- **Offline install:** one failed download discarded the whole install until the next page load; each precache file is now retried once, and the spec reports the registration state if it fails again. Likely cause of the gate failure, not proven.
+- **agy review of `121e8ff..83dfb3a` (`qa-85`): NO BLOCKERS.** Logged, not fixed: R1 Medium, a cached "healthy" verdict can hide the "(not cached)" notice; R2 Medium, one show's model notice can appear over the next show; R3 Low, `bufferViews` accepted with a missing or short `buffers[0]`; R4 Low, model load status is recomputed on every App render while Stage Designer is open.
+- **Size:** `index.html` non-schema +501 B (+622 B on `/stageforge/`), past the 600 B warning there; fail line 1,536 B.
