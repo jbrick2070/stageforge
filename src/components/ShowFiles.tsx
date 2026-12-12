@@ -160,6 +160,8 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   useEffect(() => {
     if (focusAction === 'open') openBtnRef.current?.focus();
   }, [focusAction]);
+  // A window closed during a load must not close the one opened after it.
+  const done = () => { if (mounted.current) onClose(); };
   const job = async (fn: () => Promise<void>) => {
     setBusy(true); setNote('');
     try { await fn(); } catch (e) {
@@ -204,16 +206,16 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       <button disabled={busy} onClick={() => void job(() => onSave('bundle'))}>Save show bundle</button>
       {onOpenMvrXchange && <button disabled={busy} onClick={onOpenMvrXchange}>MVR-xchange</button>}
       <input type="file" hidden ref={picker} accept=".sfshow,.json,.zip,.mvr,application/json,application/zip" aria-label="Open show file"
-        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpen(f); onClose(); }); }}/>
+        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpen(f); done(); }); }}/>
       {onOpenInViewer && <input type="file" hidden ref={viewerPicker} accept=".sfshow,.json,.zip,application/json,application/zip" aria-label="Open show in viewer"
-        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpenInViewer(f); onClose(); }); }}/>}
+        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { await onOpenInViewer(f); done(); }); }}/>}
     </div>
     <p>Portable <code>.sfshow</code> files and <code>.stageforge.zip</code> show bundles include the rig, cues, linked media and attached assets for offline use.</p>
     {recentFiles && recentFiles.length > 0 && onOpenRecent && <>
       <h3>Recent shows</h3>
       <div className="file-actions">
         {recentFiles.slice(0, 6).map(item => (
-          <button key={item.id} disabled={busy} onClick={() => void job(async () => { await onOpenRecent(item.id); onClose(); })}>
+          <button key={item.id} disabled={busy} onClick={() => void job(async () => { await onOpenRecent(item.id); done(); })}>
             {item.title || item.displayName} <small>{item.displayName}</small>
           </button>
         ))}
@@ -223,8 +225,8 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       <h3>Local design</h3>
       {localDesign.notice && <p role="status">{localDesign.notice}</p>}
       <div className="file-actions">
-        {localDesign.restore && <button disabled={busy} onClick={() => void job(async () => { if (await localDesign.restore?.()) onClose(); })}>Restore saved design</button>}
-        {localDesign.previous && <button disabled={busy} onClick={() => void job(async () => { if (await localDesign.previous?.()) onClose(); })}>Restore previous design</button>}
+        {localDesign.restore && <button disabled={busy} onClick={() => void job(async () => { if (await localDesign.restore?.()) done(); })}>Restore saved design</button>}
+        {localDesign.previous && <button disabled={busy} onClick={() => void job(async () => { if (await localDesign.previous?.()) done(); })}>Restore previous design</button>}
         {localDesign.adopt && <button disabled={busy} onClick={localDesign.adopt}>Save as local design</button>}
         {localDesign.retry && <button disabled={busy} onClick={localDesign.retry}>Retry local design save</button>}
         {localDesign.recoveryDownload && <button disabled={busy} onClick={() => void job(async () => { await localDesign.recoveryDownload?.download(); })}>
@@ -233,17 +235,17 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       </div>
     </>}
     <div className="file-actions">
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('amber-walk-on'); onClose(); })}>Open Amber Walk-on example</button>
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('split-rig'); onClose(); })}>Open Split Rig rehearsal</button>
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('steamboat-willie'); onClose(); })}>Open Steamboat Willie example</button>
-      <button disabled={busy} onClick={() => void job(async () => { await onExample('deep-house'); onClose(); })}>Open Deep House rehearsal</button>
+      <button disabled={busy} onClick={() => void job(async () => { await onExample('amber-walk-on'); done(); })}>Open Amber Walk-on example</button>
+      <button disabled={busy} onClick={() => void job(async () => { await onExample('split-rig'); done(); })}>Open Split Rig rehearsal</button>
+      <button disabled={busy} onClick={() => void job(async () => { await onExample('steamboat-willie'); done(); })}>Open Steamboat Willie example</button>
+      <button disabled={busy} onClick={() => void job(async () => { await onExample('deep-house'); done(); })}>Open Deep House rehearsal</button>
       <button disabled={busy} data-testid="show-files-open-lagoon-nocturne" onClick={() => void job(async () => {
         await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('lagoon-nocturne')));
-        onClose();
+        done();
       })}>Open Lagoon Nocturne (360 s flagship)</button>
       <button disabled={busy} data-testid="show-files-open-blank-lagoon" onClick={() => void job(async () => {
         await onOpen(() => import('../spectacle/shows/lagoonNocturne/lagoonShow').then((m) => m.createLagoonShowFile('blank-lagoon')));
-        onClose();
+        done();
       })}>Open Blank Lagoon Canvas</button>
       <a href="https://github.com/jbrick2070/stageforge/blob/main/docs/show-format.md" target="_blank" rel="noreferrer">Format &amp; source</a>
     </div>

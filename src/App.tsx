@@ -2554,6 +2554,9 @@ export const App: React.FC = () => {
     rig: ShowFileArgs[0], cues: ShowFileArgs[1], look: ShowFileArgs[2], activeCueId: ShowFileArgs[3],
     take: ShowFileArgs[5], media?: ShowFileArgs[6], stage?: NativeStage, controls?: ShowFileArgs[4],
   ) => makeShowFileAsync(...deskShowFileArgs(rig, cues, look, activeCueId, take, media, stage, controls));
+  // The queued save loops outlive the render that started them.
+  const deskShowFileAsyncRef = useRef(deskShowFileAsync);
+  deskShowFileAsyncRef.current = deskShowFileAsync;
   const cueScreen = (): ScreenRef => {
     const ref = readScreen();
     return ref.kind === 'video' && !captureVideoPosition ? { ...ref, offsetSeconds: 0 } : ref;
@@ -6852,26 +6855,15 @@ export const App: React.FC = () => {
     Boolean(pendingLocalEdit && localDesignMode.current !== 'attached'),
     designSaveFailed,
   );
-  const showFilesBusyCountRef = useRef(0);
-  const runFromShowFiles = async <T,>(fn: () => Promise<T>): Promise<T> => {
-    showFilesBusyCountRef.current += 1;
-    try {
-      return await fn();
-    } finally {
-      showFilesBusyCountRef.current = Math.max(0, showFilesBusyCountRef.current - 1);
-    }
-  };
+  // Closing the window does not cancel a load already picked; an edit or a newer load still does.
   const closeShowFilesModal = () => {
-    if (showFilesBusyCountRef.current > 0) {
-      openRequestRef.current += 1;
-    }
     setShowFilesFocusAction(undefined);
     setFilesOpen(false);
   };
   const localDesignControls = {
     notice: localDesignNotice,
-    restore: savedDesign.status === 'ready' && (localDesignMode.current !== 'attached' || designSaveFailed) ? () => runFromShowFiles(() => restoreLocalDesign('current')) : undefined,
-    previous: savedDesign.status === 'ready' && savedDesign.record.previous ? () => runFromShowFiles(() => restoreLocalDesign('previous')) : undefined,
+    restore: savedDesign.status === 'ready' && (localDesignMode.current !== 'attached' || designSaveFailed) ? () => restoreLocalDesign('current') : undefined,
+    previous: savedDesign.status === 'ready' && savedDesign.record.previous ? () => restoreLocalDesign('previous') : undefined,
     adopt: localDesignMode.current !== 'attached' && (savedDesign.status === 'ready' || savedDesign.status === 'missing')
       ? () => queueDesign(rigRef.current, true, true) : undefined,
     retry: savedDesign.status === 'schema-unavailable'
@@ -7165,8 +7157,8 @@ export const App: React.FC = () => {
           const base = runIsDraft ? undefined : timelineRef.current.readTakeSnapshot().base;
           if (runIsDraft) draftSaveInFlightRef.current = true;
           try {
-            const showFile = await deskShowFileAsync(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, take, { music: musicRef, screen: screenRefVal });
-            if (epoch !== recoveryEpochRef.current) return;
+            const showFile = await deskShowFileAsyncRef.current(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, take, { music: musicRef, screen: screenRefVal });
+            if (epoch !== recoveryEpochRef.current) continue;
             if (runIsDraft && !timelineRef.current.isRecording()) continue;
             if (!runIsDraft && (saveSeq !== takeSaveSeqRef.current || sessionDirtyMutationRevRef.current !== snapDirtyRev || historyEditRevisionRef.current !== snapHistoryRev)) {
               window.clearTimeout(recoveryTimerRef.current);
@@ -7191,7 +7183,7 @@ export const App: React.FC = () => {
               isDraft: runIsDraft,
               mediaFiles,
             });
-            if (epoch !== recoveryEpochRef.current) return;
+            if (epoch !== recoveryEpochRef.current) continue;
             if (!runIsDraft && (sessionDirtyMutationRevRef.current !== snapDirtyRev || historyEditRevisionRef.current !== snapHistoryRev)) {
               window.clearTimeout(recoveryTimerRef.current);
               takeSavePendingRef.current = { requested: true, nonDraftRequested: true };
@@ -7351,8 +7343,8 @@ export const App: React.FC = () => {
           const snapCueCount = cuesRef.current.length;
           let showJson: string;
           try {
-            const showFile = await deskShowFileAsync(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
-            if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current || (!runForce && (!fileDirtyRef.current || hasPendingSessionOffer()))) return;
+            const showFile = await deskShowFileAsyncRef.current(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
+            if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current || (!runForce && (!fileDirtyRef.current || hasPendingSessionOffer()))) continue;
             if (saveSeq !== sessionSaveSeqRef.current || sessionDirtyMutationRevRef.current !== snapDirtyRev) {
               window.clearTimeout(sessionTimerRef.current);
               sessionSavePendingRef.current.requested = true;
@@ -7361,13 +7353,14 @@ export const App: React.FC = () => {
             }
             showJson = JSON.stringify(showFile);
           } catch (err) {
-            if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current) return;
+            if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current) continue;
             if (saveSeq !== sessionSaveSeqRef.current || sessionDirtyMutationRevRef.current !== snapDirtyRev) {
               window.clearTimeout(sessionTimerRef.current);
               sessionSavePendingRef.current.requested = true;
               if (runForce) sessionSavePendingRef.current.forceOverwrite = true;
               continue;
             }
+            if (sessionSavePendingRef.current.requested) continue;
             setSessionStatus('failed');
             setSessionStatusMsg(err instanceof Error ? err.message : 'Unable to serialize local recovery snapshot.');
             return;
@@ -7396,7 +7389,7 @@ export const App: React.FC = () => {
             mediaMeta,
             forceOverwrite: runForce,
           });
-          if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current) return;
+          if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current) continue;
           if (result.ok) {
             ownedSessionDocIdsRef.current.add(result.envelope.documentId);
             sessionRevisionRef.current = result.envelope.revision;
@@ -10386,7 +10379,7 @@ export const App: React.FC = () => {
           const res = await window.stageforgeDesktop?.documentAction?.({ type: 'openRecent', recentId }) as { ok?: boolean; error?: string } | undefined;
           if (res && res.ok === false && res.error) throw new Error(res.error);
         } : undefined}
-        onOpen={(input) => runFromShowFiles(() => openFile(input)).then(() => {})} onOpenInViewer={(source) => runFromShowFiles(() => openViewerPayload(source))} onWalkInVr={handleWalkInVr} onExample={(name) => runFromShowFiles(() => openExample(name))} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={closeShowFilesModal}/></ErrorBoundary>}
+        onOpen={(input) => openFile(input).then(() => {})} onOpenInViewer={(source) => openViewerPayload(source)} onWalkInVr={handleWalkInVr} onExample={(name) => openExample(name)} onSave={saveDocument} onRelink={onRelink} onError={showToast} onClose={closeShowFilesModal}/></ErrorBoundary>}
       {mvrXchange.available && mvrXchangeOpen && !remoteMvr && <ErrorBoundary label="MVR-xchange" onReset={() => setMvrXchangeOpen(false)} {...recoveryExports}>
         <MvrXchangePanel exchange={mvrXchange} showId={mvrShowId} onOffer={offerRemoteMvr} onClose={() => setMvrXchangeOpen(false)} />
       </ErrorBoundary>}
