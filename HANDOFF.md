@@ -3126,3 +3126,4 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
 - **Wet deck phone delta, 10 runs each, alternating builds:** live `121e8ff` median 0.05 ms, range -1.0 to 0.3, 0 over the limit; new `7092124` median 0.0, range -0.6 to 0.6, 3 over. The noise is larger than the limit: no clear slowdown, too few runs to rule out a small one. Only this feature's cost was compared.
 - **agy `qa-88` (`c8c3fdc..7092124`): NO BLOCKERS.** Logged, not fixed: a request still open when a test fails is missing from `[PWA_REQUESTS]` (so "never requested" can mean "still pending"), and a file error is listed twice.
 - **Not pushed:** `gate:wave` is not green, so the lead session stopped and asked the owner. Sprint 45 not started. Do not loosen the CPU budgets without the owner's OK.
+- **Owner OK'd the push** on 2026-12-12 with those two perf checks red: `0ebf36b` is on `origin/main` and the Pages deploy passed. That OK covers that push only.
