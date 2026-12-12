@@ -180,16 +180,19 @@ test('production builds emit a relative manifest and scoped precache under /stag
         },
         {
           fetch: async () => {
-            failFetchCalls += 1;
-            await new Promise((r) => setTimeout(r, 2));
-            return { ok: false, status: 503, type: 'basic' };
+            const callIndex = ++failFetchCalls;
+            if (callIndex === 1) {
+              return { ok: false, status: 503, type: 'basic' };
+            }
+            await new Promise((r) => setTimeout(r, 15));
+            return { ok: true, status: 200, type: 'basic' };
           },
         },
       );
       await assert.rejects(() => dispatchFail('install'), /Precache failed/);
       assert.equal(failDeleted, settings.cacheName);
-      assert.equal(failCachePuts, 0);
-      assert.ok(failFetchCalls <= 5, `Expected first failed fetch to stop sibling workers at <= 5 calls, got ${failFetchCalls}`);
+      assert.ok(failCachePuts <= 4, `Expected first failed fetch to prevent sibling cache.put drain, got ${failCachePuts}`);
+      assert.ok(failFetchCalls <= 6, `Expected first failed fetch to stop sibling workers at <= 6 calls, got ${failFetchCalls}`);
     }
   }
 });

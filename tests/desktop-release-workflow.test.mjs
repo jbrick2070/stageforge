@@ -39,12 +39,12 @@ function unquoteYamlScalar(raw) {
 function parseWorkflowYaml(text) {
   const lf = text.replace(/\r\n/g, '\n');
   const rawLines = lf.split('\n');
-  for (let idx = 0; idx < rawLines.length; idx += 1) {
-    assert.ok(!/^\s*\t/.test(rawLines[idx]), `Tab indentation on line ${idx + 1}`);
-  }
 
   const isIgnorable = (line) => line.trim() === '' || /^\s*#/.test(line);
-  const indentOf = (line) => line.match(/^ */)[0].length;
+  const indentOf = (line, lineNum = 0) => {
+    assert.ok(!/^\s*\t/.test(line), `Tab indentation on line ${lineNum}`);
+    return line.match(/^ */)[0].length;
+  };
 
   const parseBlockScalar = (startIdx, blockIndent) => {
     const out = [];
@@ -56,7 +56,11 @@ function parseWorkflowYaml(text) {
         i += 1;
         continue;
       }
-      if (indentOf(line) < blockIndent) break;
+      const leadingSpaces = line.match(/^ */)[0].length;
+      if (leadingSpaces < blockIndent) {
+        assert.ok(!/^\s*\t/.test(line), `Tab indentation on line ${i + 1}`);
+        break;
+      }
       out.push(line.slice(blockIndent));
       i += 1;
     }
@@ -398,6 +402,10 @@ test('Sprint 41: desktop-release.yml parses cleanly, preserves both build lanes,
   assert.equal(attachStep.env.GH_REPO, '${{ github.repository }}');
   assert.equal(attachStep.env.TAG, '${{ github.ref_name }}');
   assert.equal(attachStep.env.COMMIT_SHA, '${{ github.sha }}');
+  // Verify parseWorkflowYaml permits literal tabs inside `|` bash block scalars while rejecting leading-tab YAML indentation.
+  const tabInScriptDoc = parseWorkflowYaml('jobs:\n  demo:\n    steps:\n      - name: tab-ok\n        run: |\n          \tprintf "a\\tb\\n"\n');
+  assert.match(tabInScriptDoc.jobs.demo.steps[0].run, /\tprintf/);
+  assert.throws(() => parseWorkflowYaml('jobs:\n\tdemo:\n'), /Tab indentation/);
   assert.match(attachStep.run, /\bgh release create\b/);
   assert.match(attachStep.run, /--draft\b/);
   assert.match(attachStep.run, /--prerelease\b/);

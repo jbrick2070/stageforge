@@ -585,6 +585,9 @@ export function StageDesigner({
   const [stagedAssets, setStagedAssets] = useState<BundleAssetInput[]>([]);
   const [points, setPoints] = useState<PlanPoint[]>([]);
   const [drag, setDrag] = useState<Drag>();
+  useEffect(() => {
+    if (drag || points.length > 0) cancelPendingApply();
+  }, [drag, points.length]);
   const [nextPoint, setNextPoint] = useState<PlanPoint>({ x: 0, z: 0 });
   const [hover, setHover] = useState<PlanPoint>();
   const [snap, setSnap] = useState(0.5);
@@ -1394,14 +1397,13 @@ export function StageDesigner({
         nextStage = finalizeStage(next, stageDraft);
         nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
         if (nextCrowd) resolveCrowdLayout(next, nextCrowd);
+        const activeModelDigests = new Set((nextStage?.layout?.models ?? []).map(m => m.assetSha256));
+        const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
+        if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
+        onClose();
       } catch (error) {
         setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
-        return;
       }
-      const activeModelDigests = new Set((nextStage?.layout?.models ?? []).map(m => m.assetSha256));
-      const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
-      if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
-      onClose();
     }, (error) => {
       if (!gate.isActive(token)) return;
       gate.invalidate();

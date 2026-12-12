@@ -1510,8 +1510,15 @@ export const App: React.FC = () => {
   designerOpenRef.current = !!designerRig;
   const openRequestRef = useRef(0);
   const [filesOpen, setFilesOpen] = useState(false);
+  const filesOpenRef = useRef(false);
+  filesOpenRef.current = filesOpen;
+  const restoreDesignSeqRef = useRef(0);
   useEffect(() => {
-    if (!filesOpen || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    if (!filesOpen) {
+      restoreDesignSeqRef.current += 1;
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     let active = true;
     void warmShowSchemasInPairs(undefined, () => active).catch(() => {});
     return () => { active = false; };
@@ -1760,6 +1767,8 @@ export const App: React.FC = () => {
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Map<number, number>>(new Map());
   const [recoverableTake, setRecoverableTake] = useState<TakeRecoveryEnvelope | null>(null);
+  const recoverableTakeRef = useRef<TakeRecoveryEnvelope | null>(null);
+  recoverableTakeRef.current = recoverableTake;
   const [recoverableSession, setRecoverableSession] = useState<SessionRecoveryEnvelope | null>(null);
   const recoverableSessionRef = useRef<SessionRecoveryEnvelope | null>(null);
   recoverableSessionRef.current = recoverableSession;
@@ -6588,10 +6597,10 @@ export const App: React.FC = () => {
         void defaultTakeRecoveryStore.clear();
       }
       if (!options?.preserveSession) {
-        if (recoverableSessionRef.current || pendingSessionOfferRef.current) {
-          // Replacing an undecided boot recovery offer via file open / take restore acts as explicit Dismiss (QA M1)
-          // so the old foreign checkpoint is cleared before any subsequent autosave runs.
-          pendingSessionOfferRef.current = null;
+        pendingSessionOfferRef.current = null;
+        if (recoverableSessionRef.current) {
+          // Replacing an undecided displayed boot recovery offer via file open / take restore acts as explicit Dismiss (QA M1)
+          // so the old foreign checkpoint is cleared before any subsequent autosave runs, without deleting an unseen still-loading offer.
           recoverableSessionRef.current = null;
           setRecoverableSession(null);
           void defaultSessionRecoveryStore.clear();
@@ -6703,9 +6712,16 @@ export const App: React.FC = () => {
     )) return false;
     const epoch = sessionEpochRef.current;
     const request = ++openRequestRef.current;
+    const restoreSeq = ++restoreDesignSeqRef.current;
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
     const recoveryShow = await makeDesignRecoveryShowAsync(content);
     await ensureShowSchemas([recoveryShow.version]);
-    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || designerOpenRef.current) {
+    if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || restoreSeq !== restoreDesignSeqRef.current || !filesOpenRef.current || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current) {
+      return false;
+    }
+    if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
+      showToast('Local design restore cancelled because the current show changed while loading.');
       return false;
     }
     const json = JSON.stringify(recoveryShow);
@@ -7178,17 +7194,27 @@ export const App: React.FC = () => {
   }, [pendingDraftPromote]);
 
   const handleRestoreRecoveredTake = useCallback(async () => {
-    const env = recoverableTake;
-    if (!env || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    const env = recoverableTakeRef.current;
+    if (!env || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
     const epoch = recoveryEpochRef.current;
+    const startSessionEpoch = sessionEpochRef.current;
+    const startOpenReq = openRequestRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
     try {
       const parsed = await parseShowFileAsync(env.showJson);
       const hydrated = await defaultTakeRecoveryStore.hydrateMediaFiles(env);
-      if (epoch !== recoveryEpochRef.current || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+      if (epoch !== recoveryEpochRef.current || startSessionEpoch !== sessionEpochRef.current || startOpenReq !== openRequestRef.current || desktopDocEpochRef.current !== startDocEpoch || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
+      if (sessionDirtyMutationRevRef.current !== startDirtyRev) {
+        showToast('Take restore cancelled because the current show changed while loading.');
+        return;
+      }
+      if (recoverableTakeRef.current !== env) return;
       const bundled: BundleAsset[] = hydrated.files.map(item => ({ kind: item.kind, file: item.file }));
       const warnings = hydrated.missing.length
         ? [`Missing cached media: ${hydrated.missing.join(', ')}.`]
         : [];
+      recoverableTakeRef.current = null;
       setRecoverableTake(null);
       installShowDocumentRef.current(parsed, bundled, undefined, warnings, {
         preserveRecovery: true,
@@ -7325,6 +7351,7 @@ export const App: React.FC = () => {
 
   const resetSessionForSwitch = useCallback((preservePendingOffer = false) => {
     window.clearTimeout(sessionTimerRef.current);
+    sessionSaveSeqRef.current += 1;
     if (!preservePendingOffer) {
       sessionRecoveryEpochRef.current += 1;
       pendingSessionOfferRef.current = null;
@@ -7434,10 +7461,20 @@ export const App: React.FC = () => {
 
   const handleRestoreRecoveredSession = useCallback(async () => {
     const env = recoverableSessionRef.current;
-    if (!env || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+    if (!env || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
+    const startRecoveryEpoch = sessionRecoveryEpochRef.current;
+    const startSessionEpoch = sessionEpochRef.current;
+    const startOpenReq = openRequestRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
     try {
       const parsed = await parseShowFileAsync(env.showJson);
-      if (recoverableSessionRef.current !== env || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
+      if (startRecoveryEpoch !== sessionRecoveryEpochRef.current || startSessionEpoch !== sessionEpochRef.current || startOpenReq !== openRequestRef.current || desktopDocEpochRef.current !== startDocEpoch || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
+      if (sessionDirtyMutationRevRef.current !== startDirtyRev) {
+        showToast('Session restore cancelled because the current show changed while loading.');
+        return;
+      }
+      if (recoverableSessionRef.current !== env) return;
       recoverableSessionRef.current = null;
       setRecoverableSession(null);
       installShowDocumentRef.current(parsed, [], undefined, [], {
@@ -7460,6 +7497,7 @@ export const App: React.FC = () => {
         : '';
       showToast(`Recovered unsaved session (${parsed.cues.length} cues${mediaNote}).`);
     } catch (error) {
+      if (startRecoveryEpoch !== sessionRecoveryEpochRef.current) return;
       if (isShowSchemaLoadingError(error)) {
         showToast(error.message);
         return;
@@ -7513,10 +7551,13 @@ export const App: React.FC = () => {
     const startSessionEpoch = sessionEpochRef.current;
     const startDocEpoch = desktopDocEpochRef.current;
     const startOpenReq = openRequestRef.current;
-    const walkStale = () =>
+    const walkStale = (expectedDirtyRev?: number) =>
       sessionEpochRef.current !== startSessionEpoch
       || desktopDocEpochRef.current !== startDocEpoch
       || openRequestRef.current !== startOpenReq
+      || (expectedDirtyRev !== undefined && sessionDirtyMutationRevRef.current !== expectedDirtyRev)
+      || viewerModeRef.current
+      || designerOpenRef.current
       || timelineRef.current.isRecording();
     try {
       await Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]);
@@ -7527,8 +7568,9 @@ export const App: React.FC = () => {
         );
         return;
       }
+      const postFlushDirtyRev = sessionDirtyMutationRevRef.current;
       const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
-      if (walkStale()) return;
+      if (walkStale(postFlushDirtyRev)) return;
       const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
       const saved = await saveCustomStageForXrWalk({
         showFile: file,
@@ -7536,6 +7578,7 @@ export const App: React.FC = () => {
         resolveTrajectoryBytes: id => activeBundleAssets.current?.read('drone-trajectory', id),
         resolveAudioFile: name => assets.current.get('file:' + name)?.file,
       });
+      if (walkStale(postFlushDirtyRev)) return;
       if (!saved.ok || !saved.id) {
         showToast(saved.reason ?? 'Could not prepare custom stage VR handoff.');
         return;
@@ -7549,14 +7592,18 @@ export const App: React.FC = () => {
     }
   }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
 
-  const serializeCurrentShow = async (format: 'sfshow' | 'bundle' | 'show' | 'loose-show') => {
+  const serializeCurrentShow = async (
+    format: 'sfshow' | 'bundle' | 'show' | 'loose-show',
+    expectedDirtyRev = sessionDirtyMutationRevRef.current,
+  ) => {
     const startSessionEpoch = sessionEpochRef.current;
     const startDocEpoch = desktopDocEpochRef.current;
     const startOpenReq = openRequestRef.current;
     const isStale = () =>
       sessionEpochRef.current !== startSessionEpoch
       || desktopDocEpochRef.current !== startDocEpoch
-      || openRequestRef.current !== startOpenReq;
+      || openRequestRef.current !== startOpenReq
+      || sessionDirtyMutationRevRef.current !== expectedDirtyRev;
     const rigName = rig.name;
     const bundledMedia = new Map(assets.current);
     const looseEntries = [...(activeBundleAssets.current?.entries ?? [])];
@@ -7597,15 +7644,15 @@ export const App: React.FC = () => {
     const startDocEpoch = desktopDocEpochRef.current;
     const startSessionEpoch = sessionEpochRef.current;
     const docState = await bridge.documentAction({ type: 'getState' });
-    if (desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch) {
+    if (desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch || sessionDirtyMutationRevRef.current !== saveStartRev) {
       showToast(STALE_SAVE_MSG);
       return;
     }
     const targetFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' =
       docState.canDirectSave && docState.saveFormat ? docState.saveFormat : 'sfshow';
-    const serialized = await serializeCurrentShow(targetFormat);
-    // M1: Fail closed if another document opened/detached while bundle serialization was running.
-    if (!serialized || desktopDocEpochRef.current !== startDocEpoch) {
+    const serialized = await serializeCurrentShow(targetFormat, saveStartRev);
+    // M1 & Wave-1 R3: Fail closed if another document opened/detached or an edit raced while serialization was running.
+    if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionDirtyMutationRevRef.current !== saveStartRev) {
       showToast(STALE_SAVE_MSG);
       return;
     }
@@ -7690,8 +7737,9 @@ export const App: React.FC = () => {
       const saveStartRev = sessionDirtyMutationRevRef.current;
       const startDocEpoch = desktopDocEpochRef.current;
       const startSessionEpoch = sessionEpochRef.current;
-      const serialized = await serializeCurrentShow('sfshow');
-      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch) {
+      const startOpenReq = openRequestRef.current;
+      const serialized = await serializeCurrentShow('sfshow', saveStartRev);
+      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch || openRequestRef.current !== startOpenReq || sessionDirtyMutationRevRef.current !== saveStartRev) {
         showToast(STALE_SAVE_MSG);
         return;
       }
@@ -7726,9 +7774,10 @@ export const App: React.FC = () => {
       const saveStartRev = sessionDirtyMutationRevRef.current;
       const startDocEpoch = desktopDocEpochRef.current;
       const startSessionEpoch = sessionEpochRef.current;
+      const startOpenReq = openRequestRef.current;
       const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
-      const serialized = await serializeCurrentShow(action);
-      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch) {
+      const serialized = await serializeCurrentShow(action, saveStartRev);
+      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch || openRequestRef.current !== startOpenReq || sessionDirtyMutationRevRef.current !== saveStartRev) {
         showToast(STALE_SAVE_MSG);
         return;
       }
@@ -8662,10 +8711,13 @@ export const App: React.FC = () => {
     }
     const needed = deskShowFileVersions(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, trimmed.timeline, undefined, trimmed.stage);
     const startHistoryRev = historyEditRevisionRef.current;
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
     const startEpoch = sessionEpochRef.current;
+    const startOpenReq = openRequestRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
     void withShowSchemas(needed, () => {
-      if (startEpoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
-      if (startHistoryRev !== historyEditRevisionRef.current || timelineRef.current.mode !== 'idle') {
+      if (startEpoch !== sessionEpochRef.current || startOpenReq !== openRequestRef.current || startDocEpoch !== desktopDocEpochRef.current || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current) return;
+      if (startHistoryRev !== historyEditRevisionRef.current || startDirtyRev !== sessionDirtyMutationRevRef.current || timelineRef.current.mode !== 'idle') {
         showToast('The take changed while loading; trim again.');
         return;
       }
@@ -10554,6 +10606,7 @@ export const App: React.FC = () => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;
             if (mountedAt.session !== sessionEpochRef.current || mountedAt.openReq !== openRequestRef.current || mountedAt.docEpoch !== desktopDocEpochRef.current) {
+              showToast('The active show changed while Stage Designer was open; close and reopen Stage Designer.');
               return false;
             }
             // A new blank design replaces the authored overlay and its wall cues, even if the user then

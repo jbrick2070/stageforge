@@ -192,6 +192,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
   const nativeFile = fileURLToPath(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url));
   const v18Pattern = /(?:\/assets\/show-v18\.schema-[^/]+\.js|\/src\/schemas\/show-v18\.schema\.json)(?:\?|$)/;
   const v3Pattern = /(?:\/assets\/show-v3\.schema-[^/]+\.js|\/src\/schemas\/show-v3\.schema\.json)(?:\?|$)/;
+  const v1Pattern = /(?:\/assets\/show-v1\.schema-[^/]+\.js|\/src\/schemas\/show-v1\.schema\.json)(?:\?|$)/;
   const anySchemaPattern = /(?:\/assets\/show-v\d+\.schema-[^/]+\.js|\/src\/schemas\/show-v\d+\.schema\.json)(?:\?|$)/;
 
   // 1. Seed a real rig-only v18 saved design ("Small Proscenium Theatre", whose recovery show needs v1),
@@ -263,6 +264,27 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
   await page.getByRole('button', { name: /Store cue/i }).click();
   await page.getByTestId('store-next-cue-btn').click();
   await page.waitForTimeout(1000);
+
+  // Directly inspect IndexedDB before releasing v3 to verify the stored crash checkpoint record was not overwritten!
+  const storedCheckpoint = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = window.indexedDB.open('stageforge-session-recovery-v1');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('snapshots', 'readonly');
+        const getReq = tx.objectStore('snapshots').get('current');
+        getReq.onsuccess = () => resolve(getReq.result);
+        getReq.onerror = () => reject(getReq.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+  expect(storedCheckpoint?.rigName).toBe('Split Rig rehearsal');
+  expect(storedCheckpoint?.cueCount).toBe(v3CueCount + 1);
 
   holdV3 = false;
   releaseV3.resolve();
@@ -356,5 +378,138 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
     await page3.unrouteAll({ behavior: 'ignoreErrors' });
   } finally {
     await ctx3.close();
+  }
+
+  // 4. Cold-schema Restore take, Restore saved design, and Save show JSON cancel cleanly if edited before schema resolves.
+  const ctx4 = await browser.newContext();
+  try {
+    const page4 = await ctx4.newPage();
+
+    // Seed default Mainstage Arena as saved local design (format schema v18 at boot, recovery show v1/v2) + v3 recorded take ("Split Rig rehearsal").
+    await page4.goto('/?probe&no-sw');
+    let files4 = await openFiles(page4);
+    await files4.getByRole('button', { name: 'Save as local design', exact: true }).click();
+    await files4.getByLabel('Open show file').setInputFiles(nativeFile);
+    await expect(files4).toBeHidden();
+    await page4.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await page4.getByRole('button', { name: /^Record (?:new )?take$/ }).click();
+    await page4.waitForTimeout(700);
+    await page4.getByRole('button', { name: 'Stop recording', exact: true }).click();
+    await expect(page4.getByRole('button', { name: 'Replay take', exact: true })).toBeEnabled();
+
+    // Open a fresh tab in ctx4: boot only loads show-v18 for SAVED_DESIGN_FORMAT, leaving v3 and v7 cold in loadedSchemas.
+    const page4b = await ctx4.newPage();
+    let holdTakeV3 = true;
+    const takeV3Hit = Promise.withResolvers();
+    const releaseTakeV3 = Promise.withResolvers();
+    let holdRestoreV7 = true;
+    const restoreV7Hit = Promise.withResolvers();
+    const releaseRestoreV7 = Promise.withResolvers();
+    const v7Pattern = /(?:\/assets\/show-v7\.schema-[^/]+\.js|\/src\/schemas\/show-v7\.schema\.json)(?:\?|$)/;
+
+    await page4b.route(v3Pattern, async (route) => {
+      if (holdTakeV3) {
+        takeV3Hit.resolve();
+        await releaseTakeV3.promise;
+      }
+      await route.continue();
+    });
+    await page4b.route(v7Pattern, async (route) => {
+      if (holdRestoreV7) {
+        restoreV7Hit.resolve();
+        await releaseRestoreV7.promise;
+      }
+      await route.continue();
+    });
+
+    await page4b.goto('/?probe&no-sw');
+    await expect.poll(() => page4b.evaluate(() => window.stageforgeProbe?.rig().name)).toBe('Signal Tower Broadcast Rig');
+
+    // 4a. Click Restore take (holds on v3), edit cues before v3 resolves -> Take restore cancels!
+    const takeBanner = page4b.getByTestId('take-recovery-banner');
+    await expect(takeBanner).toBeVisible({ timeout: 10_000 });
+    const startCues4b = await page4b.locator('.cue-list-row').count();
+    await takeBanner.getByRole('button', { name: 'Restore take', exact: true }).click();
+    await takeV3Hit.promise;
+
+    await page4b.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await page4b.getByRole('button', { name: /Store cue/i }).click();
+    await page4b.getByTestId('store-next-cue-btn').click();
+    await expect(page4b.locator('.cue-list-row')).toHaveCount(startCues4b + 1);
+
+    holdTakeV3 = false;
+    releaseTakeV3.resolve();
+    await expect(page4b.getByTestId('toast-queue')).toContainText('Take restore cancelled because the current show changed while loading.');
+    expect(await page4b.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Signal Tower Broadcast Rig');
+    await expect(page4b.locator('.cue-list-row')).toHaveCount(startCues4b + 1);
+
+    // 4b. Open nativeFile (v3, detaches from local design while v7 stays held), click Restore saved design (awaits held v7), close Show files & edit cues -> cancels!
+    files4 = await openFiles(page4b);
+    await files4.getByLabel('Open show file').setInputFiles(nativeFile);
+    await expect(files4).toBeHidden();
+    expect(await page4b.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Split Rig rehearsal');
+    const detachedCues = await page4b.locator('.cue-list-row').count();
+
+    files4 = await openFiles(page4b);
+    page4b.once('dialog', (d) => void d.accept());
+    await files4.getByRole('button', { name: 'Restore saved design', exact: true }).click();
+    await restoreV7Hit.promise;
+    await files4.getByRole('button', { name: 'Close Show files' }).click();
+    await expect(files4).toBeHidden();
+
+    await page4b.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await page4b.getByRole('button', { name: /Store cue/i }).click();
+    await page4b.getByTestId('store-next-cue-btn').click();
+    await expect(page4b.locator('.cue-list-row')).toHaveCount(detachedCues + 1);
+
+    holdRestoreV7 = false;
+    releaseRestoreV7.resolve();
+    await page4b.waitForTimeout(150);
+    expect(await page4b.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Split Rig rehearsal');
+    await expect(page4b.locator('.cue-list-row')).toHaveCount(detachedCues + 1);
+    await page4b.unrouteAll({ behavior: 'ignoreErrors' });
+  } finally {
+    await ctx4.close();
+  }
+
+  // 5. Cold-schema Save show JSON followed by an edit before schema resolves emits 0 downloads and shows STALE_SAVE_MSG.
+  const ctx5 = await browser.newContext();
+  try {
+    const page5 = await ctx5.newPage();
+    let holdSaveSchema = true;
+    const saveSchemaHit = Promise.withResolvers();
+    const releaseSaveSchema = Promise.withResolvers();
+    await page5.route(anySchemaPattern, async (route) => {
+      if (holdSaveSchema) {
+        saveSchemaHit.resolve();
+        await releaseSaveSchema.promise;
+      }
+      await route.continue();
+    });
+
+    let downloadsCount = 0;
+    page5.on('download', () => { downloadsCount += 1; });
+
+    await page5.goto('/?probe&no-sw');
+    const files5 = await openFiles(page5);
+    await files5.getByRole('button', { name: 'Save show JSON', exact: true }).click();
+    await saveSchemaHit.promise;
+    await files5.getByRole('button', { name: 'Close Show files' }).click();
+    await expect(files5).toBeHidden();
+
+    await page5.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await page5.getByRole('button', { name: /Store cue/i }).click();
+    await page5.getByTestId('store-next-cue-btn').click();
+    await expect(page5.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+
+    holdSaveSchema = false;
+    releaseSaveSchema.resolve();
+    await expect(page5.getByTestId('toast-queue')).toContainText('The active show changed while saving; save again.');
+    await page5.waitForTimeout(150);
+    expect(downloadsCount).toBe(0);
+    await expect(page5.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+    await page5.unrouteAll({ behavior: 'ignoreErrors' });
+  } finally {
+    await ctx5.close();
   }
 });
