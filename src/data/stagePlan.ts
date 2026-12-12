@@ -1,5 +1,6 @@
 import type { NativeStage } from './showFile';
-import { makeShowFile } from './showFile';
+import { makeShowFile, planShowFileVersions } from './showFile';
+import type { ShowSchemaVersion } from '../schemas/registry';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { GRID_HEIGHT } from './stageEquipment';
 import { INITIAL_SHOW_STATE } from './showSeed';
@@ -297,6 +298,11 @@ export function stagePlanPoints(rig: RigConfig, stage?: NativeStage): PlanPoint[
  * Prepare the stage for Apply: drop an empty overlay, and prove it round-trips through the
  * v3 show schema with this rig (throws with the schema reader's message otherwise).
  */
+export function finalizeStageVersions(rig: RigConfig, stage: NativeStage | undefined): ShowSchemaVersion[] {
+  const pruned = pruneNativeStage(stage && structuredClone(stage));
+  return pruned ? planShowFileVersions(rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, pruned) : [];
+}
+
 export function finalizeStage(rig: RigConfig, stage: NativeStage | undefined): NativeStage | undefined {
   const pruned = pruneNativeStage(stage && structuredClone(stage));
   if (!pruned) return undefined;

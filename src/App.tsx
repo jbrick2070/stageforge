@@ -87,7 +87,7 @@ import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
   type LayerViewAction,
 } from './data/stageOrganization';
-import { ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadAllShowSchemas, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, STAGE_DESIGNER_SCHEMA_VERSIONS, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -250,8 +250,8 @@ const ShowFiles = deferredComponent(() => Promise.all([
   import('./components/ShowFiles'),
   loadShowBundle(),
   Promise.race([
-    preloadAllShowSchemas().catch(() => {}),
-    new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+    ensureShowSchemas([4, 6, 18, 19, 20, 21]).catch(() => {}),
+    new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
   ]),
 ]).then(([m]) => m.ShowFiles));
 const LooseAssetRelink = deferredComponent(() => import('./components/ShowFiles').then((m) => m.LooseAssetRelink));
@@ -260,16 +260,10 @@ const MvrImportReportDialog = deferredComponent(() => import('./components/MvrIm
 const MvrXchangePanel = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangePanel));
 const MvrXchangeReviewHost = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangeReviewHost));
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
-const StageDesigner = deferredComponent(() => Promise.all([
-  import('./components/StageDesigner'),
-  ensureShowSchemas([...STAGE_DESIGNER_SCHEMA_VERSIONS, ...SAVED_DESIGN_SCHEMA_VERSIONS]).catch(() => {}),
-]).then(([m]) => m.StageDesigner));
+const StageDesigner = deferredComponent(() => import('./components/StageDesigner').then((m) => m.StageDesigner));
 const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
 
-const RigBuilderDrawer = deferredComponent(() => Promise.all([
-  import('./components/RigBuilderDrawer'),
-  ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {}),
-]).then(([m]) => m.RigBuilderDrawer));
+const RigBuilderDrawer = deferredComponent(() => import('./components/RigBuilderDrawer').then((m) => m.RigBuilderDrawer));
 const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitorDrawer').then((m) => m.DmxMonitorDrawer));
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));

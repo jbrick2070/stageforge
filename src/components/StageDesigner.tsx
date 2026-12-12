@@ -81,6 +81,7 @@ import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { placeFixtures } from '../data/fixturePlacement';
 import { computeReachMap, computeVenueBounds, evaluateLaserZones } from '../data/measure';
 import { INITIAL_SHOW_STATE } from '../data/showSeed';
+import { SAVED_DESIGN_SCHEMA_VERSIONS, withShowSchemas } from '../data/showFile';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
 import {
   createSecondaryWall,
@@ -101,6 +102,7 @@ import {
   effectiveHangs,
   facing,
   finalizeStage,
+  finalizeStageVersions,
   hangAimHandle,
   HANG_COVERAGE_DEG,
   MAX_LAYOUT_ITEMS,
@@ -1348,21 +1350,31 @@ export function StageDesigner({
       return;
     }
     let next: RigConfig;
-    let nextStage: NativeStage | undefined;
-    let nextCrowd: CrowdLayout | undefined;
     try {
       next = normalizeDesign(parseRigJson(JSON.stringify(draft), MAX_LOGICAL_DMX_UNIVERSE, 2));
-      nextStage = finalizeStage(next, stageDraft);
-      nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
-      if (nextCrowd) resolveCrowdLayout(next, nextCrowd);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
       return;
     }
-    const activeModelDigests = new Set((nextStage?.layout?.models ?? []).map(m => m.assetSha256));
-    const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
-    if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
-    onClose();
+    const needed = [...finalizeStageVersions(next, stageDraft), ...SAVED_DESIGN_SCHEMA_VERSIONS];
+    void withShowSchemas(needed, () => {
+      let nextStage: NativeStage | undefined;
+      let nextCrowd: CrowdLayout | undefined;
+      try {
+        nextStage = finalizeStage(next, stageDraft);
+        nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
+        if (nextCrowd) resolveCrowdLayout(next, nextCrowd);
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
+        return;
+      }
+      const activeModelDigests = new Set((nextStage?.layout?.models ?? []).map(m => m.assetSha256));
+      const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
+      if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
+      onClose();
+    }, (error) => {
+      setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
+    });
   };
   const selectedKey = selected && (platform || truss || wall || hang || span || prop || selectedModel) ? `${PREFIX[selected.kind]}:${selected.id}` : '';
   const toolHints: Partial<Record<Tool, string>> = {

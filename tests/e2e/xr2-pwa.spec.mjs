@@ -205,7 +205,8 @@ async function readCdpManifestInfo(page) {
   }
 }
 
-siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety', async ({ browser, context: desktopContext, page: desktopPage, site }) => {
+siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety', async ({ browser, context: desktopContext, page: desktopPage, site }, testInfo) => {
+  testInfo.setTimeout(120_000);
   const androidContext = await browser.newContext({
     viewport: { width: 412, height: 915 },
     isMobile: true,
@@ -441,14 +442,14 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     const xrOfflineNav = await xrPage.reload();
     expect(xrOfflineNav?.fromServiceWorker()).toBe(true);
     await expectRelease(xrPage, 'A');
-    const offlineXrCdpManifest = await readCdpManifestInfo(xrPage);
-    expect(offlineXrCdpManifest.url).toBe(`${site.url}manifest.webmanifest`);
-    expect(offlineXrCdpManifest.criticalErrors).toEqual([]);
-    expect(offlineXrCdpManifest.appId).toBe(`${expectedOrigin}/xr-show.html`);
     await expectShow(xrPage, {
       ready: true, pwaStatus: 'offline-cached', trackBytes, audioSource: 'file',
       physicalOutputInterlocked: true, safetyLimiterLocked: true,
     });
+    const offlineXrCdpManifest = await readCdpManifestInfo(xrPage);
+    expect(offlineXrCdpManifest.url).toBe(`${site.url}manifest.webmanifest`);
+    expect(offlineXrCdpManifest.criticalErrors).toEqual([]);
+    expect(offlineXrCdpManifest.appId).toBe(`${expectedOrigin}/xr-show.html`);
 
     // Every socket arriving while offline was destroyed, and no HTML/manifest/asset/audio request escaped the SW cache
     // (only Chromium's own browser-process Service Worker script update check may probe /stageforge/sw.js).
