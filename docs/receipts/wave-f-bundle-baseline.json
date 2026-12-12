@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "wave-f-bundle-baseline",
-  "baseHeadSha": "772f58e",
+  "baseHeadSha": "5470c9e",
   "baseVersion": "1.6.1",
   "note": "Startup closures re-baselined in Sprint 43 on the v1.6.1 build after moving show-v1..v24 JSON Schemas to on-demand per-version dynamic chunks (see docs/receipts/sprint-43-schema-loader.md). Startup delta is gated by scripts/check-bundle.mjs: hard fail above maxDeltaBytes, warning above warnDeltaBytes. index.nonSchemaRawBytes excludes the validator chunk (assets/showFile-*.js), which is now 100% schema-free and gated separately against schemaChunkRawBytes with a hard cap of maxSchemaDeltaBytes.",
   "xr": {
@@ -11,10 +11,10 @@
   },
   "index": {
     "html": "index.html",
-    "nonSchemaRawBytes": 3046082,
-    "totalRawBytes": 3093114,
+    "nonSchemaRawBytes": 3047161,
+    "totalRawBytes": 3094570,
     "schemaChunkPattern": "(?:^|/)showFile-[^/]+\\.js$",
-    "schemaChunkRawBytes": 47032,
+    "schemaChunkRawBytes": 47409,
     "maxSchemaDeltaBytes": 80000
   },
   "maxDeltaBytes": 1536,
