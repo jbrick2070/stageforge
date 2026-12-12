@@ -74,13 +74,14 @@ const siteTest = test.extend({
     let serverOffline = false;
     let stalledNavigations = 0;
     const workerRequests = [];
-    const servedWhileServerOffline = [];
+    const offlineBlockedRequests = [];
     const server = createServer(async (request, response) => {
+      const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
       if (serverOffline) {
+        offlineBlockedRequests.push(pathname);
         request.socket.destroy();
         return;
       }
-      const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
       if (!pathname.startsWith(mount)) {
         response.writeHead(404).end();
         return;
@@ -97,7 +98,6 @@ const siteTest = test.extend({
         if (file === 'sw.js' && request.headers['service-worker'] === 'script') workerRequests.push(directory);
         const body = await readFile(join(builds, directory, file));
         if (serverOffline) {
-          servedWhileServerOffline.push(pathname);
           request.socket.destroy();
           return;
         }
@@ -123,7 +123,7 @@ const siteTest = test.extend({
         setServerOffline: (offline) => { serverOffline = offline; },
         stalledNavigations: () => stalledNavigations,
         workerRequests: () => [...workerRequests],
-        servedWhileServerOffline: () => [...servedWhileServerOffline],
+        offlineBlockedRequests: () => [...offlineBlockedRequests],
       });
     } finally {
       const closed = once(server, 'close');
@@ -450,8 +450,9 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       physicalOutputInterlocked: true, safetyLimiterLocked: true,
     });
 
-    // Zero HTTP responses were served by the Node server during the entire offline phase (sockets destroyed on sight).
-    expect(site.servedWhileServerOffline()).toEqual([]);
+    // Every socket arriving while offline was destroyed, and no HTML/manifest/asset/audio request escaped the SW cache
+    // (only Chromium's own browser-process Service Worker script update check may probe /stageforge/sw.js).
+    expect(site.offlineBlockedRequests().filter((p) => p !== `${mount}sw.js`)).toEqual([]);
     expect(failures).toEqual([]);
   } finally {
     await androidContext.close();
