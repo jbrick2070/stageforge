@@ -346,3 +346,23 @@ test('F1 first gizmo of a session: switched off while its code loads, it never a
   await page.waitForTimeout(3000); // well past the held load
   expect(await attached()).toBe(false);
 });
+
+test('F1 Move button follows the engine when something else clears the gizmo, while loading or attached', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { attached, loads } = await openSpectacleWithSlowGizmoCode(page);
+  const move = page.getByTestId('spectacle-gizmo-move');
+  const clearFromOutside = () => page.evaluate(() => {
+    window.stageforgeProbe.getOfflineSessionHost().setTransformGizmo(null, null, null, 0);
+  });
+  await move.click();
+  await expect.poll(() => loads.length, POLL).toBe(1);
+  await clearFromOutside(); // the held attach is cancelled
+  await expect(move).toHaveAttribute('aria-pressed', 'false', POLL);
+  await page.waitForTimeout(2000);
+  expect(await attached()).toBe(false);
+  await move.click();
+  await expect.poll(attached, POLL).toBe(true);
+  await expect(move).toHaveAttribute('aria-pressed', 'true');
+  await clearFromOutside();
+  await expect(move).toHaveAttribute('aria-pressed', 'false', POLL);
+});

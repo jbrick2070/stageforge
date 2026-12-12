@@ -3057,3 +3057,8 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
 
 - **`npm run gate:wave` on `3582b4d`:** typecheck, unit, build and bundle passed; browser 472 passed, 11 skipped; serial perf 14 passed; desktop 31 passed, 1 skipped.
 - **agy review of `96aa040..3582b4d` (`qa-83`): NO BLOCKERS.** R1 and R2 Medium, checked in code, fixed next: while the first gizmo loads, the panel cannot see that another gizmo call cancelled it (Move stays lit with nothing attached), and its own cancel can hit the desk's pending gizmo.
+
+### 2026-12-12, lead session: `qa-83` R1 and R2 closed (pinned file changed)
+
+- The engine now reports the target of an attach that is still waiting for the gizmo code (`pendingTargetKey`). The spectacle panel reads that instead of keeping its own record, so another gizmo call turns Move off, and the panel only cancels its own pending attach. Move and Rotate expose `aria-pressed`.
+- **Pinned file:** `src/engine/StageEngine.ts`, for the field above. SHA-256 old `e83584227f0aac631332da630c9d50f2c07bdd8ef714c00d777f404ce95be874`, new `b37cb77bbede4aa291133b4f5a44f1f2c39005a97bab0efd469bc732576341c5`; `tests/f6-lagoon.test.mjs` updated in the same commit.

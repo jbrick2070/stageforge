@@ -134,8 +134,6 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
   const [programId, setProgramId] = useState<string | null>(null);
   const [cueId, setCueId] = useState<string>('');
   const [gizmoMode, setGizmoMode] = useState<GizmoMode | null>(null);
-  // True once the engine has shown our gizmo since it was last armed.
-  const gizmoShownRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [master, setMaster] = useState(() => host.engine.getSpectacleMaster());
   const [stats, setStats] = useState<SpectaclePanelStats | null>(null);
@@ -273,8 +271,6 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
       x, y, z, yawRad: (selectedFixture.yawDeg * Math.PI) / 180, authoredY: y,
     };
     if (!engine.setTransformGizmo(gizmoMode, pose, GIZMO_CAPS, 0)) setGizmoMode(null);
-    // Already true unless this is the session's first gizmo, whose code is still loading.
-    gizmoShownRef.current = engine.getSpectacleStats()?.gizmoKey === pose.organizationKey;
     return () => { engine.detachTransformGizmoIfTarget(pose.organizationKey); };
   }, [gizmoMode, selectedFixture, host.engine]);
 
@@ -289,10 +285,9 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
   // `L6`: App (selection change, blocked edit, another gizmo) may detach the engine gizmo; mirror it in the toggle.
   const selectedKey = selectedFixture ? keyOf(selectedFixture.ref) : null;
   useEffect(() => {
-    if (!gizmoMode || !stats) return;
-    if (stats.gizmoKey === selectedKey) gizmoShownRef.current = true;
-    // "Nothing attached" before the first sighting is the first load still running, not a detach.
-    else if (gizmoShownRef.current || stats.gizmoKey !== null) setGizmoMode(null);
+    // Read the engine now: the sample that triggered this can be older than the gizmo request.
+    const now = gizmoMode ? host.engine.getSpectacleStats() : null;
+    if (now && now.gizmoKey !== selectedKey) setGizmoMode(null);
     // Only re-check when a fresh stats sample arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stats]);
@@ -661,8 +656,8 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
               </div>
               {/* Actions */}
               <div className={C.row}>
-                <button type="button" className={gizmoMode === 'translate' ? C.btnOn : C.btn} data-testid="spectacle-gizmo-move" onClick={() => setGizmoMode((m) => (m === 'translate' ? null : 'translate'))}>Move gizmo</button>
-                <button type="button" className={gizmoMode === 'rotate' ? C.btnOn : C.btn} data-testid="spectacle-gizmo-rotate" onClick={() => setGizmoMode((m) => (m === 'rotate' ? null : 'rotate'))}>Rotate gizmo</button>
+                <button type="button" className={gizmoMode === 'translate' ? C.btnOn : C.btn} data-testid="spectacle-gizmo-move" aria-pressed={gizmoMode === 'translate'} onClick={() => setGizmoMode((m) => (m === 'translate' ? null : 'translate'))}>Move gizmo</button>
+                <button type="button" className={gizmoMode === 'rotate' ? C.btnOn : C.btn} data-testid="spectacle-gizmo-rotate" aria-pressed={gizmoMode === 'rotate'} onClick={() => setGizmoMode((m) => (m === 'rotate' ? null : 'rotate'))}>Rotate gizmo</button>
                 <button type="button" className={C.btn} data-testid="spectacle-duplicate" onClick={() => run('Spectacle fixture duplicated', (d) => duplicateSpectacleFixture(d, ref))}>Duplicate</button>
                 <button
                   type="button"

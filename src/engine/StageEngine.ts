@@ -681,6 +681,8 @@ export class StageEngine {
   private transformGizmo: ViewportTransformController | null = null;
   private transformGizmoPromise: Promise<ViewportTransformController> | null = null;
   private transformGizmoRequestId = 0;
+  // Target of an attach still waiting for the gizmo code to load.
+  private transformGizmoPendingKey: string | null = null;
   private rigRebuildCount = 0;
   private gizmoOrbitSaved: { main: boolean; ortho?: boolean } | null = null;
   private gizmoListener?: {
@@ -3378,6 +3380,7 @@ export class StageEngine {
   private detachTransformGizmo(revert = true, notify = false): void {
     const wasAttached = this.transformGizmo?.isAttached() ?? false;
     this.transformGizmoRequestId++;
+    this.transformGizmoPendingKey = null;
     this.transformGizmo?.detach(revert);
     if (revert) this.userModels?.syncPlaceholderVisibility();
     this.setGizmoOrbitLocked(false);
@@ -3421,6 +3424,7 @@ export class StageEngine {
     docRevision: number,
   ): boolean {
     const requestId = ++this.transformGizmoRequestId;
+    this.transformGizmoPendingKey = null;
     if (!mode || !startPose || !caps || this.disposed || this.contextLost || this.webXrLease || this.spotlight || !this.currentRig) {
       this.transformGizmo?.detach(true);
       this.setGizmoOrbitLocked(false);
@@ -3450,6 +3454,7 @@ export class StageEngine {
       if (this.disposed || this.contextLost || this.webXrLease || this.spotlight || requestId !== this.transformGizmoRequestId) {
         return;
       }
+      this.transformGizmoPendingKey = null;
       if (this.layerAccess.locked.has(key) || this.layerAccess.hidden.has(key)) {
         controller.detach(true);
         return;
@@ -3478,7 +3483,10 @@ export class StageEngine {
     if (this.transformGizmo) {
       attachNow(this.transformGizmo);
     } else {
-      void this.loadTransformGizmo().then(attachNow, () => {});
+      this.transformGizmoPendingKey = key;
+      void this.loadTransformGizmo().then(attachNow, () => {
+        if (requestId === this.transformGizmoRequestId) this.transformGizmoPendingKey = null;
+      });
     }
     return true;
   }
@@ -3505,6 +3513,7 @@ export class StageEngine {
         dragging: false,
         axis: null,
         targetKey: null,
+        pendingTargetKey: this.transformGizmoPendingKey,
         previewKind: null,
         boundsPreviewVisible: false,
         helperInScene: false,
@@ -10214,6 +10223,7 @@ export class StageEngine {
     this.luxListener = undefined;
     this.endFixtureDrag3D(false);
     this.transformGizmoRequestId++;
+    this.transformGizmoPendingKey = null;
     this.transformGizmo?.dispose();
     this.transformGizmo = null;
     this.transformGizmoPromise = null;

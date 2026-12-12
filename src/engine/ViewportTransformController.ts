@@ -54,6 +54,8 @@ export interface GizmoDiagnosticsSnapshot {
   dragging: boolean;
   axis: string | null;
   targetKey: string | null;
+  /** Set by the engine while an attach waits for this module to load. */
+  pendingTargetKey?: string | null;
   previewKind: 'root' | 'bounds' | null;
   boundsPreviewVisible: boolean;
   helperInScene: boolean;
