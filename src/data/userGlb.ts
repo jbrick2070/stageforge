@@ -444,10 +444,12 @@ export function validateUserGlb(
     throw new Error('Only glTF 2.0 (.glb) models are supported.');
   }
 
-  // Walk remaining chunks strictly (glTF 2.0 §4.4): Chunk 0 is JSON; at most one optional BIN chunk may follow.
-  // Reject any second JSON chunk or unknown chunk type so GLTFLoader can never overwrite Chunk 0's validated JSON.
+  // Walk remaining chunks strictly per glTF 2.0 §4.4: Chunk 0 is JSON; Chunk 1 (if BIN) must immediately follow
+  // Chunk 0; duplicate JSON or BIN chunks (or BIN after an unknown chunk) are rejected; well-formed unknown
+  // trailing vendor chunks are ignored just as GLTFLoader (§4.4) ignores them.
   let offset = 20 + jsonLen;
   let binBytes: Uint8Array | null = null;
+  let sawUnknownChunk = false;
   while (offset < bytes.byteLength) {
     if (offset + 8 > bytes.byteLength) {
       throw new Error('This GLB contains a truncated trailing chunk header.');
@@ -462,13 +464,17 @@ export function validateUserGlb(
     if (chunkType === CHUNK_JSON) {
       throw new Error('This GLB contains multiple JSON chunks.');
     }
-    if (chunkType !== CHUNK_BIN) {
-      throw new Error('This GLB contains an unsupported binary chunk type.');
+    if (chunkType === CHUNK_BIN) {
+      if (binBytes) {
+        throw new Error('This GLB contains multiple BIN chunks.');
+      }
+      if (sawUnknownChunk) {
+        throw new Error('This GLB BIN chunk must immediately follow the JSON chunk.');
+      }
+      binBytes = bytes.subarray(dataStart, dataEnd);
+    } else {
+      sawUnknownChunk = true;
     }
-    if (binBytes) {
-      throw new Error('This GLB contains multiple BIN chunks.');
-    }
-    binBytes = bytes.subarray(dataStart, dataEnd);
     offset = dataEnd;
   }
 
@@ -824,23 +830,42 @@ export function validateUserGlb(
     resolvedTextureSamplerKey[i] = samplerCacheKey(samplerDef);
   }
 
-  // Validate material textureInfo indices and compute GPU texture memory per distinct (image, samplerParams, colorRole)
-  // upload variant (Three.js WebGLTextures uploads one GPU copy per unique Source + sampler/colorSpace cache key).
+  // Validate material textureInfo indices and compute exact GPU texture memory matching Three.js 0.187.0
+  // GLTFLoader (`textureCache[bufferView:sampler]` + `assignTexture` clones for `texCoord > 0` / `KHR_texture_transform`)
+  // and `WebGLTextures.getTextureCacheKey` (one GPU WebGLTexture per unique Source + samplerParams + colorSpace).
   const gpuVariantsByImage: Array<Set<string>> = Array.from({ length: images.length }, () => new Set<string>());
+  const unclonedLoaderTextures = new Map<string, { imgIdx: number; samplerKey: string; colorSpace: 'srgb' | 'linear' }>();
   const checkTextureInfoSlot = (slotObj: unknown, slotName: string, matIdx: number, chargeGpu: boolean): void => {
     if (slotObj === undefined) return;
     const slotRec = isPlainObject(slotObj) ? asRecord(slotObj) : null;
     if (!slotRec || !isSafeInt(slotRec.index) || slotRec.index < 0 || slotRec.index >= textures.length) {
       throw new Error(`This GLB material (${matIdx}) "${slotName}" references an invalid texture index.`);
     }
+    if (slotRec.texCoord !== undefined && (!isSafeInt(slotRec.texCoord) || slotRec.texCoord < 0 || slotRec.texCoord > 3)) {
+      throw new Error(`This GLB material (${matIdx}) "${slotName}" has an invalid texCoord channel.`);
+    }
     if (chargeGpu) {
       const texIdx = slotRec.index;
+      const texDef = textures[texIdx];
       const imgIdx = resolvedTextureImage[texIdx];
-      // GLTFLoader shares a single THREE.Texture object per (bufferView, sampler) unless KHR_texture_transform
-      // clones the texture wrapper, in which case sRGB vs linear clones carry distinct colorSpace keys on the GPU.
+      const samplerKey = resolvedTextureSamplerKey[texIdx];
+      const isSrgb = SRGB_TEXTURE_SLOTS.has(slotName);
       const hasTransform = isPlainObject(slotRec.extensions) && asRecord(slotRec.extensions).KHR_texture_transform !== undefined;
-      const roleKey = hasTransform ? (SRGB_TEXTURE_SLOTS.has(slotName) ? 'xform-srgb' : 'xform-linear') : 'shared';
-      gpuVariantsByImage[imgIdx].add(`${resolvedTextureSamplerKey[texIdx]}:${roleKey}`);
+      const hasAltTexCoord = typeof slotRec.texCoord === 'number' && slotRec.texCoord > 0;
+      if (hasTransform || hasAltTexCoord) {
+        // GLTFLoader.assignTexture clones the THREE.Texture wrapper before assigning colorSpace.
+        gpuVariantsByImage[imgIdx].add(`${samplerKey}:${isSrgb ? 'srgb' : 'linear'}`);
+      } else {
+        // Uncloned slots share GLTFLoader's cached THREE.Texture object keyed by (imageSource, textureDef.sampler);
+        // sRGB slots mutate `texture.colorSpace = SRGBColorSpace`, while linear slots leave `colorSpace` untouched.
+        const loaderObjKey = `${imgIdx}:${String(texDef.sampler)}`;
+        const existing = unclonedLoaderTextures.get(loaderObjKey);
+        if (!existing) {
+          unclonedLoaderTextures.set(loaderObjKey, { imgIdx, samplerKey, colorSpace: isSrgb ? 'srgb' : 'linear' });
+        } else if (isSrgb) {
+          existing.colorSpace = 'srgb';
+        }
+      }
     }
   };
 
@@ -888,6 +913,10 @@ export function validateUserGlb(
     }
   }
 
+  for (const obj of unclonedLoaderTextures.values()) {
+    gpuVariantsByImage[obj.imgIdx].add(`${obj.samplerKey}:${obj.colorSpace}`);
+  }
+
   let decodedTextureBytes = 0;
   for (let i = 0; i < images.length; i++) {
     const copies = Math.max(1, gpuVariantsByImage[i].size);
@@ -921,6 +950,7 @@ export function validateUserGlb(
   const meshBounds: Array<ModelBounds | null> = new Array(meshes.length).fill(null);
 
   const positionBoundsCache = new Map<number, ModelBounds>();
+  const maxIndexValueCache = new Map<number, number>();
   for (let mi = 0; mi < meshes.length; mi++) {
     const mesh = meshes[mi];
     if (!isPlainObject(mesh)) {
@@ -980,24 +1010,35 @@ export function validateUserGlb(
       }
       const posCount = posAccessor.count!;
       if (prim.indices !== undefined && binBytes) {
-        const idxAcc = accessors[prim.indices];
-        const idxBv = bufferViews[idxAcc.bufferView!];
-        const idxElemBytes = COMPONENT_BYTES[idxAcc.componentType!];
-        const idxStride = idxBv.byteStride ?? idxElemBytes;
-        const idxBase = (idxBv.byteOffset ?? 0) + (idxAcc.byteOffset ?? 0);
-        const idxView = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength);
-        const idxCount = idxAcc.count!;
-        const restartSentinel = idxAcc.componentType === 5121 ? 0xff : idxAcc.componentType === 5123 ? 0xffff : 0xffffffff;
-        for (let ii = 0; ii < idxCount; ii++) {
-          const off = idxBase + ii * idxStride;
-          const v = idxAcc.componentType === 5121
-            ? idxView.getUint8(off)
-            : idxAcc.componentType === 5123
-              ? idxView.getUint16(off, true)
-              : idxView.getUint32(off, true);
-          if (v >= posCount || v === restartSentinel) {
-            throw new Error('This GLB primitive index buffer references an out-of-range vertex.');
+        let maxIndex = maxIndexValueCache.get(prim.indices);
+        if (maxIndex === undefined) {
+          const idxAcc = accessors[prim.indices];
+          const idxBv = bufferViews[idxAcc.bufferView!];
+          if (idxBv.byteStride !== undefined) {
+            throw new Error('This GLB index bufferView must not define byteStride.');
           }
+          const idxElemBytes = COMPONENT_BYTES[idxAcc.componentType!];
+          const idxBase = (idxBv.byteOffset ?? 0) + (idxAcc.byteOffset ?? 0);
+          const idxView = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength);
+          const idxCount = idxAcc.count!;
+          const restartSentinel = idxAcc.componentType === 5121 ? 0xff : idxAcc.componentType === 5123 ? 0xffff : 0xffffffff;
+          maxIndex = 0;
+          for (let ii = 0; ii < idxCount; ii++) {
+            const off = idxBase + ii * idxElemBytes;
+            const v = idxAcc.componentType === 5121
+              ? idxView.getUint8(off)
+              : idxAcc.componentType === 5123
+                ? idxView.getUint16(off, true)
+                : idxView.getUint32(off, true);
+            if (v === restartSentinel) {
+              throw new Error('This GLB primitive index buffer references an out-of-range vertex.');
+            }
+            if (v > maxIndex) maxIndex = v;
+          }
+          maxIndexValueCache.set(prim.indices, maxIndex);
+        }
+        if (maxIndex >= posCount) {
+          throw new Error('This GLB primitive index buffer references an out-of-range vertex.');
         }
       }
       let b = positionBoundsCache.get(posIdx as number);

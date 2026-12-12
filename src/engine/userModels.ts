@@ -493,7 +493,7 @@ export class UserModelManager {
       fallbackMaterials,
       settled: loading === 0,
       worldBoxes,
-      loadErrors: this.loadErrors,
+      loadErrors: { ...this.loadErrors },
     };
   }
 

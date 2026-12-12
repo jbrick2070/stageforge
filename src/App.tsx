@@ -6648,7 +6648,7 @@ export const App: React.FC = () => {
         void import('./data/userGlbLoader').then(async m => {
           const n = await m.summarizeStageModelsHealth(mdls, d => activeBundleAssets.current?.read('venue-prop-glb', d));
           if (n && sessionEpochRef.current === ep) showToast(`${baseToast} ${n}`);
-        });
+        }).catch(() => {});
       }
     }, { mode: 'switch', preserveSession: options?.preserveSession });
   };

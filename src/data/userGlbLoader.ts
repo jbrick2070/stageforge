@@ -10,6 +10,8 @@ export async function loadValidatedUserGlb(bytes: Uint8Array) {
   return { stats, scene };
 }
 
+const validatedDigestHealthCache = new Map<string, { fallback: boolean; invalid: boolean }>();
+
 export async function summarizeStageModelsHealth(
   models: ReadonlyArray<{ name: string; assetSha256: string; sourceUnit?: ModelSourceUnit }>,
   resolveBytes?: (digest: string) => Uint8Array | undefined,
@@ -24,22 +26,35 @@ export async function summarizeStageModelsHealth(
         placeholderNames.push(`${m.name} (${loadErrors[m.assetSha256]})`);
         continue;
       }
-      let bytes = resolveBytes?.(m.assetSha256);
-      if (!bytes) {
-        const cached = await getCachedAsset(m.assetSha256);
-        bytes = cached?.bytes;
-      }
-      if (!bytes) {
-        placeholderNames.push(`${m.name} (not cached)`);
-        continue;
-      }
-      try {
-        const stats = validateUserGlb(bytes, m.sourceUnit ?? 'm');
-        if (stats.fallbackMaterialIndices.length > 0) {
-          fallbackNames.push(m.name);
+      const unit = m.sourceUnit ?? 'm';
+      const cacheKey = `${m.assetSha256}:${unit}`;
+      let cachedVerdict = validatedDigestHealthCache.get(cacheKey);
+      if (!cachedVerdict) {
+        let bytes = resolveBytes?.(m.assetSha256);
+        if (!bytes) {
+          const cached = await getCachedAsset(m.assetSha256);
+          bytes = cached?.bytes;
         }
-      } catch {
+        if (!bytes) {
+          placeholderNames.push(`${m.name} (not cached)`);
+          continue;
+        }
+        try {
+          const stats = validateUserGlb(bytes, unit);
+          cachedVerdict = { fallback: stats.fallbackMaterialIndices.length > 0, invalid: false };
+        } catch {
+          cachedVerdict = { fallback: false, invalid: true };
+        }
+        if (validatedDigestHealthCache.size >= 128) {
+          const oldest = validatedDigestHealthCache.keys().next().value;
+          if (oldest !== undefined) validatedDigestHealthCache.delete(oldest);
+        }
+        validatedDigestHealthCache.set(cacheKey, cachedVerdict);
+      }
+      if (cachedVerdict.invalid) {
         placeholderNames.push(`${m.name} (exceeds current GLB limits)`);
+      } else if (cachedVerdict.fallback) {
+        fallbackNames.push(m.name);
       }
     }
     const parts: string[] = [];

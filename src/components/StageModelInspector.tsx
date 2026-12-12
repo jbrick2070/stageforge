@@ -440,7 +440,8 @@ type StoredAssetHealth =
   | { status: 'checking' }
   | { status: 'missing' }
   | { status: 'valid'; warnings: string[] }
-  | { status: 'invalid'; error: string };
+  | { status: 'invalid'; error: string }
+  | { status: 'load-failed'; error: string };
 
 export function StageModelInspector({
   models,
@@ -462,19 +463,27 @@ export function StageModelInspector({
     setNameDraft(selectedModel?.name ?? '');
   }, [selectedModel?.id, selectedModel?.name]);
 
+  const modelsHealthKey = models.map(m => `${m.id}:${m.name}:${m.assetSha256}:${m.sourceUnit}`).join('|');
+  const availableKey = availableDigests?.join(',') ?? '';
+  const loadErrorsKey = modelLoadErrors
+    ? Object.entries(modelLoadErrors).map(([k, v]) => `${k}:${v}`).join('|')
+    : '';
+  const resolveAssetBytesRef = useRef(resolveAssetBytes);
+  resolveAssetBytesRef.current = resolveAssetBytes;
+
   useEffect(() => {
     let cancelled = false;
     if (!models.length) {
       setOverviewNotice(null);
       return;
     }
-    void summarizeStageModelsHealth(models, resolveAssetBytes, modelLoadErrors).then(notice => {
+    void summarizeStageModelsHealth(models, d => resolveAssetBytesRef.current?.(d), modelLoadErrors).then(notice => {
       if (!cancelled) setOverviewNotice(notice);
     });
     return () => {
       cancelled = true;
     };
-  }, [models, availableDigests, resolveAssetBytes, modelLoadErrors]);
+  }, [modelsHealthKey, availableKey, loadErrorsKey]);
 
   const selectedDigest = selectedModel?.assetSha256;
   const selectedUnit = selectedModel?.sourceUnit ?? 'm';
@@ -489,23 +498,29 @@ export function StageModelInspector({
     let cancelled = false;
     setAssetHealth({ status: 'checking' });
     (async () => {
-      if (selectedRuntimeLoadError) {
-        if (!cancelled) setAssetHealth({ status: 'invalid', error: selectedRuntimeLoadError });
-        return;
-      }
-      let bytes = resolveAssetBytes?.(selectedDigest);
+      let bytes = resolveAssetBytesRef.current?.(selectedDigest);
       if (!bytes) {
         const cached = await getCachedAsset(selectedDigest);
         bytes = cached?.bytes;
       }
       if (cancelled) return;
       if (!bytes) {
-        setAssetHealth({ status: 'missing' });
+        setAssetHealth(
+          selectedRuntimeLoadError
+            ? { status: 'load-failed', error: selectedRuntimeLoadError }
+            : { status: 'missing' },
+        );
         return;
       }
       try {
         const stats = validateUserGlb(bytes, selectedUnit);
-        if (!cancelled) setAssetHealth({ status: 'valid', warnings: stats.warnings });
+        if (!cancelled) {
+          setAssetHealth(
+            selectedRuntimeLoadError
+              ? { status: 'load-failed', error: selectedRuntimeLoadError }
+              : { status: 'valid', warnings: stats.warnings },
+          );
+        }
       } catch (err) {
         if (!cancelled) {
           setAssetHealth({
@@ -518,7 +533,7 @@ export function StageModelInspector({
     return () => {
       cancelled = true;
     };
-  }, [selectedDigest, selectedUnit, digestListedInMemory, resolveAssetBytes, selectedRuntimeLoadError]);
+  }, [selectedDigest, selectedUnit, digestListedInMemory, selectedRuntimeLoadError]);
 
   const dims = selectedModel ? modelScaledDimensions(selectedModel) : null;
   const busy = previewController.validating || previewController.placing;
@@ -585,6 +600,11 @@ export function StageModelInspector({
           {assetHealth.status === 'invalid' && (
             <p className="sd-note text-amber-300" role="status" data-testid="selected-model-validation-error">
               Showing bounding-box placeholder — model exceeds current GLB limits ({assetHealth.error})
+            </p>
+          )}
+          {assetHealth.status === 'load-failed' && (
+            <p className="sd-note text-amber-300" role="status" data-testid="selected-model-load-error">
+              Showing bounding-box placeholder — model could not be loaded ({assetHealth.error})
             </p>
           )}
           {assetHealth.status === 'valid' && assetHealth.warnings.length > 0 && (

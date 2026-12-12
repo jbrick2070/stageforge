@@ -939,6 +939,54 @@ test('V3 cap and cap+1 pre-allocation matrix covers every byte, JSON, accessor, 
   }, png1024));
   assert.equal(transformedDualRole1024.decodedTextureBytes, single1024Bytes * 2);
 
+  // Pass 2 Medium 1a: texCoord > 0 clones the THREE.Texture in GLTFLoader.assignTexture and charges a second GPU copy (2x).
+  const texCoordClone1024 = validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png1024.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.textures = [{ source: 0 }];
+    doc.materials = [{
+      pbrMetallicRoughness: { baseColorTexture: { index: 0, texCoord: 1 } },
+      normalTexture: { index: 0 },
+    }];
+  }, png1024));
+  assert.equal(texCoordClone1024.decodedTextureBytes, single1024Bytes * 2);
+
+  // Two 2048x2048 images cloned across sRGB (texCoord: 1) and linear (~85.76 MiB > 64 MiB) fail before decoder allocation!
+  const twoPng2048 = new Uint8Array(png2048.byteLength * 2);
+  twoPng2048.set(png2048, 0);
+  twoPng2048.set(png2048, png2048.byteLength);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push(
+      { buffer: 0, byteOffset: vertLen, byteLength: png2048.byteLength },
+      { buffer: 0, byteOffset: vertLen + png2048.byteLength, byteLength: png2048.byteLength },
+    );
+    doc.images = [
+      { bufferView: 1, mimeType: 'image/png' },
+      { bufferView: 2, mimeType: 'image/png' },
+    ];
+    doc.textures = [{ source: 0 }, { source: 1 }];
+    doc.materials = [{
+      pbrMetallicRoughness: { baseColorTexture: { index: 0, texCoord: 1 } },
+      normalTexture: { index: 0 },
+      emissiveTexture: { index: 1, texCoord: 1 },
+      occlusionTexture: { index: 1 },
+    }];
+  }, twoPng2048)), /64 MiB/);
+
+  // Pass 2 Medium 1b: Distinct textureDef.sampler indices (undefined vs sampler 0 with `{}`) produce separate
+  // GLTFLoader textureCache objects, so sRGB on one and linear on the other uploads 2 GPU copies (2x).
+  const distinctSamplerIndex1024 = validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png1024.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.samplers = [{}];
+    doc.textures = [{ source: 0 }, { source: 0, sampler: 0 }];
+    doc.materials = [{
+      normalTexture: { index: 0 },
+      pbrMetallicRoughness: { baseColorTexture: { index: 1 } },
+    }];
+  }, png1024));
+  assert.equal(distinctSamplerIndex1024.decodedTextureBytes, single1024Bytes * 2);
+
   // Single 2048x2048 image behind 4 distinct samplers (~85.76 MiB > 64 MiB) is rejected before decoder allocation!
   assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
     doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png2048.byteLength });
@@ -1360,13 +1408,21 @@ test('QA regressions: C1 multi-JSON chunk & URL guard, H1 prototype-key accessor
   ]);
   assert.throws(() => validateUserGlb(hostileSecondJsonGlb), /multiple JSON chunks/);
 
-  // C1b: Unknown non-BIN trailing chunk and duplicate BIN chunk are both rejected.
-  const unknownChunkGlb = packMultiChunkGlb([
+  // C1b: Per glTF 2.0 §4.4, well-formed unknown trailing vendor chunks after BIN are ignored (matching GLTFLoader),
+  // whereas BIN placed after an unknown chunk or duplicate BIN chunks are rejected.
+  const vendorTrailingChunkGlb = packMultiChunkGlb([
     { type: 0x4e4f534a, data: cleanJson },
     { type: 0x004e4942, data: posBytes },
     { type: 0x54534554, data: new Uint8Array(4) },
   ]);
-  assert.throws(() => validateUserGlb(unknownChunkGlb), /unsupported binary chunk type/);
+  assert.equal(validateUserGlb(vendorTrailingChunkGlb).triangles, 1);
+
+  const binAfterUnknownGlb = packMultiChunkGlb([
+    { type: 0x4e4f534a, data: cleanJson },
+    { type: 0x54534554, data: new Uint8Array(4) },
+    { type: 0x004e4942, data: posBytes },
+  ]);
+  assert.throws(() => validateUserGlb(binAfterUnknownGlb), /BIN chunk must immediately follow/);
 
   const duplicateBinGlb = packMultiChunkGlb([
     { type: 0x4e4f534a, data: cleanJson },
@@ -1524,4 +1580,70 @@ test('QA regressions: C1 multi-JSON chunk & URL guard, H1 prototype-key accessor
     },
     { type: 0x004e4942, data: combinedRestartBin },
   ])), /out-of-range vertex/);
+
+  // Strided index bufferView is forbidden by glTF 2.0 §3.6.2.4 and rejected cleanly.
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    const idx4 = new Uint8Array(12);
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: idx4.byteLength, byteStride: 4 });
+    doc.accessors.push({ bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' });
+    doc.meshes[0].primitives[0].indices = 1;
+  }, new Uint8Array(12))), /index bufferView must not define byteStride/);
+
+  // Pass 2 Medium 2: 512 primitives sharing a large index accessor validate in O(indices + primitives) (< 350 ms, not seconds),
+  // and summarizeStageModelsHealth memoizes validated digests so 60 Hz model drags perform zero redundant re-validations.
+  const sharedIdxCount = 150_000 * 3; // 450,000 uint16 indices
+  const sharedIdxBytes = new Uint8Array(new Uint16Array(sharedIdxCount).buffer);
+  const sharedBin = new Uint8Array(posBytes.byteLength + sharedIdxBytes.byteLength);
+  sharedBin.set(posBytes, 0);
+  sharedBin.set(sharedIdxBytes, posBytes.byteLength);
+  const sharedPrimGlb = packMultiChunkGlb([
+    {
+      type: 0x4e4f534a,
+      data: {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }], // active scene references mesh 0 (150k tris); mesh 1 holds 511 shared primitives
+        meshes: [
+          { primitives: [{ attributes: { POSITION: 0 }, indices: 1, mode: 4 }] },
+          {
+            primitives: Array.from({ length: 511 }, () => ({
+              attributes: { POSITION: 0 },
+              indices: 1,
+              mode: 4,
+            })),
+          },
+        ],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+          { bufferView: 1, componentType: 5123, count: sharedIdxCount, type: 'SCALAR' },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+          { buffer: 0, byteOffset: posBytes.byteLength, byteLength: sharedIdxBytes.byteLength },
+        ],
+        buffers: [{ byteLength: sharedBin.byteLength }],
+      },
+    },
+    { type: 0x004e4942, data: sharedBin },
+  ]);
+  const t0 = performance.now();
+  const sharedStats = validateUserGlb(sharedPrimGlb, 'm');
+  const elapsedMs = performance.now() - t0;
+  assert.equal(sharedStats.primitives, 512);
+  assert.ok(elapsedMs < 350, `Expected cached index validation < 350 ms for 512 shared primitives, took ${elapsedMs.toFixed(1)} ms`);
+
+  const cachedDigest = 'a'.repeat(64);
+  let resolveCount = 0;
+  for (let iter = 0; iter < 50; iter++) {
+    const res = await summarizeStageModelsHealth(
+      [{ name: 'Dragged Prop', assetSha256: cachedDigest, sourceUnit: 'm' }],
+      () => {
+        resolveCount++;
+        return sharedPrimGlb;
+      },
+    );
+    assert.equal(res, null);
+  }
+  assert.equal(resolveCount, 1);
 });

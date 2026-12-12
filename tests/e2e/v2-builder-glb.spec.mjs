@@ -804,6 +804,8 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
     buffer: Buffer.from(JSON.stringify(legacyShow)),
   });
   await expect(filesDialog).toBeHidden();
+  // Show-open toast immediately names the downgraded custom 3D model before opening Stage Designer!
+  await expect(page.getByTestId('toast-queue')).toContainText(/Placeholder 3D models:.*legacy-overcap/i);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModels)).toEqual({
     entries: 1,
     cachedTemplates: 0,
