@@ -17,15 +17,15 @@ This runbook covers preparing, running, and recovering a StageForge booth or tal
 3. **Stage anything outside the base precache before disconnecting:**
    - **Included in the offline PWA precache:** Studio (`index.html`), **Start a Show**, the **Signal Tower** arena rig, `demo/track.json` + `demo/track.mp3`, **Play synth demo**, the **APC40 performance** desk + Web MIDI, Lighting / Show cues / Motors & FX controls, Camera views, and **StageForge XR** (`xr-show.html`) including **Open .stageforge.zip** and all lazy XR optics/spectacle modules.
    - **On-demand (load or configure while still online if needed):**
-     - *Custom shows or bundled examples:* Studio's lazy authoring dialogs (**Files**, **Design stage**, **Rig builder**, **Help**) and `public/examples/*.stageforge.show.json` (such as **Open Deep House rehearsal**) are fetched on demand rather than precached. If you want a custom stage or **Deep House rehearsal** in the browser PWA offline, open/apply it while online so it is saved in local browser storage (or export a `.stageforge.zip` bundle to open via **StageForge XR → Open .stageforge.zip**), or keep the tab open.
-     - *Desktop browser Detailed Humans (`38.9 MB` GLBs):* Android phones automatically use the low-tier procedural crowd (`0` network fetches). On a high-tier desktop/laptop browser running the PWA offline, open **Display & safety** (top bar) and uncheck **Detailed humans** before going offline so Studio uses the procedural crowd cleanly without logging a missing-manifest warning.
+     - *Custom shows or bundled examples:* Studio's lazy authoring dialogs/overlays (**Files**, **Design stage**, **Rig builder**, **Measure**, **Help**) and `public/examples/*.stageforge.show.json` (such as **Open Deep House rehearsal**) are fetched on demand rather than precached, and opening an example document intentionally does **not** overwrite your saved local design in `localStorage`. To demo **Deep House rehearsal** or a custom show offline in a browser, either **keep that tab open**, adopt a custom layout into local design (**Files → Save as local design**) while online, or export a `.stageforge.zip` bundle while online and open it offline via **StageForge XR → Open .stageforge.zip**.
+     - *Desktop browser Detailed Humans (`38.9 MB` GLBs):* Android phones and low-tier touch devices automatically use the procedural crowd (`0` network fetches). On a high-tier desktop/laptop browser running the PWA offline, open **Display & safety** (top bar) and uncheck **Detailed humans** before going offline so Studio uses the procedural crowd cleanly without logging a missing-manifest warning.
      - *Detroit 7-Act Concert audio:* the 7 Detroit MP3s (`public/demo/detroit/*.mp3`) are opt-in (`stageforge-concert-media-v1`), not part of the base precache. Stick to **Signal Tower** or **Play synth demo** for offline PWA runs unless Detroit tracks have been cached explicitly.
 4. **Mandatory Airplane-Mode dry run (do not skip):**
    - Turn **Airplane Mode ON** (or disable Wi-Fi), completely close and relaunch **StageForge** (and **StageForge XR**), start **Play Signal Tower**, verify audio and lighting run smoothly, and leave Airplane Mode ON if heading straight to the stage.
 
 ### Option B — Packaged Desktop App (Windows or Apple Silicon Mac)
 
-- For laptop podium or booth demos that also show **Files**, **Design stage**, **Rig builder**, MVR/DXF/GLB exports, or paperwork offline, carry the packaged Electron app (`StageForge-*-win-x64-portable.exe` or `StageForge.app`). It bundles every lazy module, font, schema, example, detailed crowd figure, and `demo/track.mp3` locally under `stageforge://app/` with physical DMX/Art-Net/sACN outputs interlocked off by default (see [`docs/release-checklist.md`](release-checklist.md)).
+- For laptop podium or booth demos that also show **Files**, **Design stage**, **Rig builder**, **Measure**, MVR/DXF/GLB exports, or paperwork offline, carry the packaged Electron app (`StageForge-*-win-x64-portable.exe` or `StageForge.app`). It bundles every lazy module, font, schema, example, detailed crowd figure, and `demo/track.mp3` locally under `stageforge://app/` with physical DMX/Art-Net/sACN outputs interlocked off by default (see [`docs/release-checklist.md`](release-checklist.md)).
 
 ### Physical booth checklist
 
@@ -41,16 +41,18 @@ This runbook covers preparing, running, and recovering a StageForge booth or tal
    - Avoids waiting 3 seconds on congested conference Wi-Fi during cold navigation (see §3).
 2. **Launch StageForge (`StageForge 3D`).**
    - On **Start a Show**, point out the safety posture (*"Physical DMX/laser outputs default OFF on every launch"*), then tap **Play Signal Tower** (or tap **Enter Live Stage** to show the silent, dark 83-fixture / 7-laser arena first and press **Play demo**).
-3. **Let the opening build run (`0:00` → `0:45`):**
-   - `0:00` — 96 ms count-in and two dark bars, followed by the warm amber backlight reveal (**Walk-on**, 8 bars) and motorized truss trim lift (**Rising**, 8 bars).
-   - `~0:31.6` (Bar 17, **Kick enters**) — angled pods roll in, CO₂ jets and brief flash-governed strobes fire, secondary broadcast LED screens boot, and the camera cuts wide automatically.
-4. **Demonstrate live operator takeover & Auto-LD rejoin:**
+3. **Let the restrained opening rock-build arc run (`0:00` → `0:45`):**
+   - `0:00` (**Walk-on**, bars 1–8) — 96 ms count-in and two dark walk-on bars, followed by a quiet 2-beam center `2700 K` tungsten reveal.
+   - `~0:15.8` (**Rising**, bars 9–16) — overhead ACL beams expand from 2 to 4 to 6 shafts as the monochrome palette cools from tungsten to steel and the canopy begins rising.
+   - `~0:31.6` (Bar 17, **Kick enters**, bars 17–32) — subtractive hand-off into a cool-steel **floor-beam solo**, then an **8-shaft overhead ACL beam solo** with an automatic **Wide arena** camera cut (deliberately holding back LED walls until **Broadcast Grid**, lasers until the **Breakdown** blackout solo, and blinders/CO₂ until **Full Spectrum**, with zero strobe throughout).
+4. **Demonstrate live operator takeover, Blackout & Auto-LD rejoin:**
    - Open the APC40 desk: tap **Show desk** (on a phone, tap **Show desk** [eye icon] in the top bar first to reveal the HUD, then **Show desk** [grid icon] on the APC40 bar).
-   - Trigger a colour pad, move a track fader, or press **Stop All Clips** (**Blackout**) — either on the physical APC40 mkII or on screen. Point out the toast **`Desk took over from Auto-LD`** while the 122 BPM music continues unbroken.
-   - Tap **Auto-LD** (or press **Session** on the APC40 mkII) to hand lighting direction smoothly back to the current musical section.
+   - Trigger a colour pad or move a track fader — either on the physical APC40 mkII or on screen. Point out the toast **`Desk took over from Auto-LD`** while the 122 BPM music continues unbroken.
+   - Press **Stop All Clips** (**Blackout** on screen, or `Space` on a laptop keyboard) to cut the stage to dark immediately, then press **Stop All Clips** (**End blackout** / `Space`) again to bring the look right back. *(Operator blackout is independent of Auto-LD and stays active until toggled off.)*
+   - Re-enable **Auto-LD** via **Pro Tools & I/O → Auto-LD** in the default focused toolbar (or press **Session** under **More controls** on the APC40 desk, or the top-bar **Auto-LD** button in Full toolbar mode) to rejoin the current musical section seamlessly.
 5. **Switch cameras & 360° Cinema / VR view:**
    - Select **Front row**, **Stage side**, **Overhead**, or **PA close-up** (keys `1–7`, or drag/pinch to orbit); manual camera selection holds until **Replay track**.
-   - Launch **StageForge XR** (or tap **One-Tap XR Show** / **Shows → Signal Tower in 360° VR →**), point out **`Offline Show Ready`**, and tap **Enter 360° Cinema Show**.
+   - Launch **StageForge XR** from the home screen — or directly from Studio via **Walk in VR** in the top mode rail or **Shows → Signal Tower in 360° VR →** (or **One-Tap XR Show** if **Start a Show** is still open) — point out **`Offline Show Ready`**, and tap **Enter 360° Cinema Show**.
 
 ---
 
@@ -63,7 +65,8 @@ This runbook covers preparing, running, and recovering a StageForge booth or tal
 - **Never append `?no-sw` or `?sw-reset=1` while offline:**
   - `?no-sw` bypasses the service worker, and `?sw-reset=1` deletes the offline caches and unregisters the worker. Use `?sw-reset=1` **only** when connected to reliable internet to repair a stale install.
 - **Recorded demo track unavailable (uncached browser profile without internet):**
-  - If `public/demo/track.json` or `public/demo/track.mp3` cannot be fetched, **Play demo** automatically falls back to the built-in 64-bar procedural **Play synth demo** (128 BPM) and shows why. You can also launch it explicitly from **Audio → Play synth demo** (or **Shows → Signal Tower · Synth Timeline**).
+  - In the main transport bar, **Play demo** automatically falls back to the built-in 64-bar procedural synth demo (128 BPM) and shows why if `public/demo/track.json` or `public/demo/track.mp3` cannot be fetched. *(On **Start a Show**, **Play Signal Tower** disables itself when `track.json` is unavailable and displays an inline alert if `track.mp3` fails — click **Enter Live Stage** and use **Play demo** or **Shows → Signal Tower · Synth Timeline** instead.)*
+  - You can also start the procedural score anytime via **Shows → Signal Tower · Synth Timeline** (available in Cinema mode too) or **Audio → Play synth demo** (on phones in Cinema mode, tap **Show desk** [eye icon] first to reach **Audio**).
 
 ---
 
@@ -72,16 +75,17 @@ This runbook covers preparing, running, and recovering a StageForge booth or tal
 | Symptom | Cause | Fast booth recovery |
 | --- | --- | --- |
 | `No MIDI input is connected.` or pads flash once and die | Unpowered USB-C OTG adapter brownout, charge-only USB-C cable, rear APC40 mkII power switch off, or another app holding exclusive USB MIDI | Move the bus-powered APC40 mkII onto a **powered USB-C hub**, verify a data-capable cable, cycle the rear switch, close background DAWs, and tap **Connect now**. |
-| `MIDI disconnected` / `APC40 mkII disconnected` after opening a menu | Opening show-mutating dialogs (**Files**, **Design stage**, **Edit cue list**), changing shows, or bumping the USB plug intentionally drops the binding and releases holds | Close the dialog (or reseat the plug) and tap **Connect now** on the APC40 bar for a one-tap rebind. |
-| `Controller connected, no lights` | Chrome's **SysEx** permission was denied (or a non-APC40 MIDI controller is connected) | **Keep going** — all 40 pads, scenes, faders, knobs, and **Stop All Clips** blackout still control the show without SysEx. Only reset Chrome's site MIDI permission between demos when reload is safe. |
+| `APC40 mkII disconnected` / `Controller disconnected` after bumping USB, or `No controller connected` after opening a dialog | Unplugging marks the link lost (`APC40 mkII disconnected`); opening show-mutating dialogs (**Files**, **Design stage**, **Edit cue list**) or changing shows resets the MIDI session to `No controller connected` and releases holds | Close the dialog (or reseat the plug). On phones, if the APC40 panel is closed, tap **Show desk** (grid icon) first to reveal its header, then tap **Connect now** for a one-tap rebind. |
+| `Controller connected, no lights` | Basic MIDI connected without **SysEx** (`sysex: false` fallback) or a non-APC40 MIDI controller is attached | **Keep going** — all 40 pads, scenes, faders, knobs, and **Stop All Clips** blackout still control the show without SysEx. Only adjust Chrome's site MIDI permission between demos when reload is safe. |
+| `MIDI access was denied or is unavailable. Use the on-screen controls.` | Browser MIDI permission prompt was blocked/dismissed | Re-allow MIDI devices in Chrome's site settings (tune/lock icon in the address bar) when safe to reload, or continue immediately on the on-screen APC40 desk below. |
 | `Playback owns the desk. Blackout is available.` | Active cue-chase or recorded-take replay owns faders/pads | Stop/pause recorded-take replay (or switch to **Signal Tower** demo playback, where any pad/fader move takes over from **Auto-LD**). **Blackout** always works. |
 | `The controller needs a valid patch in the editor and physical output off.` | Pitch Viewer (`?view`) is open, DMX patch has an invalid state, or live physical DMX output is armed | Exit Pitch Viewer, ensure live DMX output is disarmed/off, or click **New Show** / reload **Signal Tower**. |
-| `No MIDI in this browser` or dead USB hardware | Browser lacks Web MIDI (iOS/iPadOS Safari, Firefox) or hardware failure | Pivot immediately to one of the three built-in zero-MIDI control surfaces below. |
+| `No MIDI in this browser` or dead USB hardware | Browser lacks Web MIDI (iOS/iPadOS browsers, Firefox for Android) or hardware failure | Pivot immediately to one of the three built-in zero-MIDI control surfaces below. |
 
 ### Zero-MIDI fallback control surfaces (always ready offline)
 
 1. **On-screen APC40 performance desk (touch or mouse):** every pad, scene button, channel stop, track fader, and **More controls** hold button on screen triggers the exact same lighting, laser, wall, hoist, and blackout actions as the hardware APC40 mkII.
-2. **Laptop keyboard live triggers:** `Space` (blackout), `B` / `S` (hold blinders / strobe), `C` / `F` (hold CO₂ / smoke), `L` / `D` (hold laser hit / rig drop), `1–7` (show cameras), `H` (cinema mode), `M` (live measurements & safety zones).
+2. **Laptop keyboard live triggers:** `Space` (operator blackout), `B` / `C` / `F` / `L` (hold blinders / CO₂ / smoke / laser hit), `Shift + S` / `Shift + D` (hold strobe / rig motor drop — `Shift`-gated so bare `WASD` stays 3D camera movement), `1–7` (show cameras), `H` (cinema mode), `?` (shortcut reference).
 3. **USB or Bluetooth game controller (Xbox / PlayStation / Switch Pro):** press any button to connect (`A` / `✕` play/pause, D-pad left/right cues, D-pad up/down master dimmer, `LB` / `RB` cameras, right stick orbit, `B` / `X` / `Y` / `LT` / `RT` momentary FX holds).
 
 ---
@@ -90,9 +94,9 @@ This runbook covers preparing, running, and recovering a StageForge booth or tal
 
 Check [`docs/assets.md` — Demo Track Provenance](assets.md#demo-track-provenance) before livestreaming, recording, or redistributing booth audio:
 
-- **Code, procedural visuals, and section map (`MIT`):** all StageForge source code, documentation, procedural 3D hardware/textures, the built-in Web Audio synth score, and `public/demo/track.json` are covered by the repository's **MIT** licence (and bundled detailed crowd GLBs are **CC0 1.0**).
-- **Bundled demo audio (`public/demo/track.mp3`):** as written in [`docs/assets.md`](assets.md#demo-track-provenance), **`public/demo/track.mp3` is not covered by this repository's MIT licence, and licence terms for the audio file are pending owner decision.** Several provenance items in `docs/assets.md` (prompt/style tags/lyrics, confirmation of any outside DAW recording/editing/arrangement, and the audio file's licence terms inside this MIT repository) remain open for the project owner to fill in. Do not assert MIT coverage or assume specific licence terms for `public/demo/track.mp3` unless and until the owner records them in `docs/assets.md`.
+- **Application code, procedural visuals, and section map (`MIT`):** StageForge's application, desktop code, documentation, tests, procedural 3D hardware/figures/textures, the built-in Web Audio synth score, and `public/demo/track.json` use **MIT** (bundled detailed crowd GLBs use **CC0 1.0**, and the separate offline Blender authoring script under `assets-src/humans/` uses **GPL-3.0-or-later** and is not shipped in app builds; see [`docs/assets.md`](assets.md#licence-and-input-evidence)).
+- **Bundled demo audio (`public/demo/track.mp3`):** as written in [`docs/assets.md`](assets.md#demo-track-provenance), **`public/demo/track.mp3` is not covered by this repository's MIT licence, and licence terms for the audio file are pending owner decision.** Several provenance items in `docs/assets.md` (prompt/style tags/lyrics, confirmation of any outside DAW recording/editing/arrangement, and the audio file's licence terms inside this MIT repository) remain open for the project owner to fill in. Always check `docs/assets.md` for the authoritative status and do not assert MIT coverage or assume specific licence terms for `public/demo/track.mp3`.
 - **When a talk, livestream, or recorded booth capture requires strictly MIT-cleared or presenter-cleared audio:**
-  1. Open **Audio → Play synth demo** (or **Shows → Signal Tower · Synth Timeline**) to run the 64-bar procedural Web Audio demo (100% StageForge MIT code, zero bundled audio recording), **or**
-  2. Load your own cleared track locally via **Audio → Load track** (kept in local browser memory only), **or**
+  1. Open **Shows → Signal Tower · Synth Timeline** (or tap **Show desk** [eye icon] on phones, then **Audio → Play synth demo**) to run the 64-bar procedural Web Audio demo (100% StageForge MIT application code, zero bundled audio recording), **or**
+  2. Load your own cleared track locally via **Audio → Load track** (kept in local browser memory only; tap **Show desk** first on phones), **or**
   3. Set **Audio → Volume** to `0%` for a silent visual showcase.

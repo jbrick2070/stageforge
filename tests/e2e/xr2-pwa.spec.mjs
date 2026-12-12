@@ -210,8 +210,14 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
 
     const studioPage = await androidContext.newPage();
     const xrPage = await androidContext.newPage();
-    await installFakeWebXr(studioPage, { supported: false });
     await installFakeWebXr(xrPage, { supported: false });
+    await studioPage.addInitScript(() => {
+      try {
+        window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+      } catch {
+        // Ignore storage restrictions.
+      }
+    });
 
     await studioPage.goto(site.url);
     await expectRelease(studioPage, 'A');
@@ -237,7 +243,8 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       name: 'StageForge 3D',
       short_name: 'StageForge',
     });
-    expect(studioManifest.appId).toMatch(/\/index\.html$/);
+    const expectedOrigin = new URL(site.url).origin;
+    expect(studioManifest.appId).toBe(`${expectedOrigin}/index.html`);
 
     expect(xrManifest.url).toBe(`${site.url}manifest.webmanifest`);
     expect(xrManifest.criticalErrors).toEqual([]);
@@ -250,11 +257,12 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       name: 'StageForge 3D · XR Show',
       short_name: 'StageForge XR',
     });
-    expect(xrManifest.appId).toMatch(/\/xr-show\.html$/);
+    expect(xrManifest.appId).toBe(`${expectedOrigin}/xr-show.html`);
     expect(studioManifest.appId).not.toBe(xrManifest.appId);
 
     const failures = [];
-    for (const activePage of [studioPage, xrPage]) {
+    const offlineSwAudioResponses = [];
+    const trackPageErrors = (activePage) => {
       activePage.on('pageerror', (error) => failures.push(error.message));
       activePage.on('console', (message) => {
         if (message.type() === 'error') failures.push(message.text());
@@ -265,7 +273,17 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
         if (url.protocol === 'blob:' && error === 'net::ERR_ABORTED') return;
         failures.push(`${request.url()} ${error}`);
       });
-    }
+      activePage.on('response', (response) => {
+        if (response.url().endsWith('/demo/track.mp3')) {
+          offlineSwAudioResponses.push({
+            status: response.status(),
+            fromSw: response.fromServiceWorker(),
+          });
+        }
+      });
+    };
+    trackPageErrors(studioPage);
+    trackPageErrors(xrPage);
 
     await androidContext.setOffline(true);
 
@@ -278,7 +296,13 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       await expectRelease(studioPage, 'A');
     }
 
-    // Both manifests, all manifest icons, and lazy Studio StartPanel / splash chunks resolve from the SW cache offline.
+    // Both manifests, all manifest icons, and lazy Studio StartPanel / splash chunks resolve from the SW cache offline,
+    // and Chromium's own CDP manifest parser reads studio.webmanifest cleanly while offline.
+    const offlineStudioCdpManifest = await readCdpManifestInfo(studioPage);
+    expect(offlineStudioCdpManifest.url).toBe(`${site.url}studio.webmanifest`);
+    expect(offlineStudioCdpManifest.criticalErrors).toEqual([]);
+    expect(offlineStudioCdpManifest.appId).toBe(`${expectedOrigin}/index.html`);
+
     const offlineManifestAudit = await studioPage.evaluate(async () => {
       const studioRes = await fetch('studio.webmanifest');
       const xrRes = await fetch('manifest.webmanifest');
@@ -324,22 +348,57 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       expect(icon.bytes, icon.src).toBeGreaterThan(0);
     }
 
-    // Phone player opens in Cinema mode; verify offline Signal Tower demo playback + two-step Show desk -> APC40 MIDI drawer.
+    // Phone player opens in Cinema mode; verify offline recorded-track (NOT synth fallback) Signal Tower playback
+    // + two-step Show desk -> APC40 MIDI drawer.
     await expect.poll(() => studioPage.evaluate(() => window.stageforgeProbe?.rig()?.name), pollOptions)
       .toBe('Signal Tower Broadcast Rig');
     await studioPage.getByRole('button', { name: 'Play demo', exact: true }).click();
     await expect.poll(() => studioPage.evaluate(() => window.stageforgeProbe?.audioPlaybackTime() ?? 0), pollOptions)
       .toBeGreaterThan(0.15);
+    await expect.poll(() => studioPage.evaluate(() => window.stageforgeProbe?.beatGrid()), pollOptions)
+      .toMatchObject({ bpm: 122, offsetMs: 96 });
+    expect(await studioPage.evaluate(() => window.stageforgeProbe?.demoTrackAvailable()?.bpm)).toBe(122);
+    expect(offlineSwAudioResponses.some((entry) => entry.fromSw && (entry.status === 200 || entry.status === 206))).toBe(true);
 
     await studioPage.getByTitle('Show desk (H)', { exact: true }).click();
     const apcSection = studioPage.getByRole('complementary', { name: 'APC40 mkII Signal Tower performance' });
     await apcSection.getByRole('button', { name: 'Show desk', exact: true }).click();
     await expect(apcSection.getByText('MIDI controller connection', { exact: true })).toBeVisible();
 
-    // Offline XR cold launch in the same offline Android context.
+    // Desktop-viewport offline Studio launch + real non-webdriver Start a Show -> Play Signal Tower runbook path.
+    const desktopOfflinePage = await androidContext.newPage();
+    await desktopOfflinePage.setViewportSize({ width: 1280, height: 900 });
+    await desktopOfflinePage.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true });
+      try {
+        window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+      } catch {
+        // Ignore storage restrictions.
+      }
+    });
+    trackPageErrors(desktopOfflinePage);
+
+    const beforeDesktopMp3Count = offlineSwAudioResponses.length;
+    const desktopNav = await desktopOfflinePage.goto(site.url, { waitUntil: 'networkidle' });
+    expect(desktopNav?.fromServiceWorker()).toBe(true);
+    await expectRelease(desktopOfflinePage, 'A');
+    const startDialog = desktopOfflinePage.getByTestId('start-panel');
+    await expect(startDialog).toBeVisible();
+    const playSignalTowerBtn = desktopOfflinePage.getByTestId('start-play-signal-tower');
+    await expect(playSignalTowerBtn).toBeEnabled();
+    await playSignalTowerBtn.click();
+    await expect(startDialog).toHaveCount(0);
+    await expect(desktopOfflinePage.getByRole('button', { name: 'Pause', exact: true })).toBeVisible(pollOptions);
+    expect(offlineSwAudioResponses.slice(beforeDesktopMp3Count).some((entry) => entry.fromSw)).toBe(true);
+
+    // Offline XR cold launch + offline CDP manifest parse in the same offline context.
     const xrOfflineNav = await xrPage.reload();
     expect(xrOfflineNav?.fromServiceWorker()).toBe(true);
     await expectRelease(xrPage, 'A');
+    const offlineXrCdpManifest = await readCdpManifestInfo(xrPage);
+    expect(offlineXrCdpManifest.url).toBe(`${site.url}manifest.webmanifest`);
+    expect(offlineXrCdpManifest.criticalErrors).toEqual([]);
+    expect(offlineXrCdpManifest.appId).toBe(`${expectedOrigin}/xr-show.html`);
     await expectShow(xrPage, {
       ready: true, pwaStatus: 'offline-cached', trackBytes, audioSource: 'file',
       physicalOutputInterlocked: true, safetyLimiterLocked: true,

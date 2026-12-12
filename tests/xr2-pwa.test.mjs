@@ -231,10 +231,13 @@ test('PWA registration is restricted to production HTTPS or the two HTTP loopbac
   }
 });
 
-test('Android and conference demo docs stay coupled to shipped manifests, APC40 UI labels, and track.mp3 licence notice', async () => {
+test('Android and conference demo docs stay coupled to shipped manifests, shortcuts, choreography, APC40 UI, and track.mp3 licence notice', async () => {
   const root = new URL('../', import.meta.url);
   const [
-    studioRaw, xrRaw, androidDoc, demoDoc, assetsDoc, apcSource, useApcSource, topBarSource,
+    studioRaw, xrRaw, androidDoc, demoDoc, assetsDoc, apcSource, useApcSource, topBarSource, cssSource,
+    { SHIFT_GATED_BUMP_CODES, SHORTCUT_SECTIONS },
+    { DEMO_SHOW_PHRASES },
+    { resolveRenderTier },
   ] = await Promise.all([
     readFile(new URL('public/studio.webmanifest', root), 'utf8'),
     readFile(new URL('public/manifest.webmanifest', root), 'utf8'),
@@ -244,6 +247,10 @@ test('Android and conference demo docs stay coupled to shipped manifests, APC40 
     readFile(new URL('src/components/ApcPerformance.tsx', root), 'utf8'),
     readFile(new URL('src/input/useApc40.ts', root), 'utf8'),
     readFile(new URL('src/components/TopBar.tsx', root), 'utf8'),
+    readFile(new URL('src/index.css', root), 'utf8'),
+    loader.ssrLoadModule('/src/input/hotkeyPolicy.ts'),
+    loader.ssrLoadModule('/src/data/demoLooks.ts'),
+    loader.ssrLoadModule('/src/engine/hardwareMaterials.ts'),
   ]);
 
   const studio = JSON.parse(studioRaw);
@@ -254,7 +261,7 @@ test('Android and conference demo docs stay coupled to shipped manifests, APC40 
   assert.equal(xr.id, './xr-show.html');
   assert.equal(xr.start_url, './xr-show.html');
 
-  // Verify docs/android.md references real manifest entries and real APC40 / Chrome UI labels.
+  // Verify docs/android.md references real manifest entries, CSS breakpoints, render-tier rules, and APC40 / Chrome UI labels.
   for (const token of [
     'studio.webmanifest',
     'manifest.webmanifest',
@@ -270,31 +277,90 @@ test('Android and conference demo docs stay coupled to shipped manifests, APC40 
     'Enable MIDI access',
     'APC40 mkII connected',
     'Controller connected, no lights',
+    'MIDI access was denied or is unavailable. Use the on-screen controls.',
+    'APC40 mkII disconnected',
+    'No controller connected',
     'Last message',
     'USB-C',
     'Web MIDI',
     'powered USB-C hub',
+    '>= 1080 px',
+    '<= 640 px',
+    '<= 820 px',
   ]) {
     assert.ok(androidDoc.includes(token), `docs/android.md missing expected token: ${token}`);
   }
-  for (const uiLabel of ['Connect now', 'MIDI controller connection', 'Enable MIDI access', 'APC40 mkII connected', 'Controller connected, no lights']) {
+  assert.ok(cssSource.includes('@media (min-width: 1080px)') && cssSource.includes('.apc-desk .apc-layout-toggle'));
+  assert.equal(resolveRenderTier({ width: 412, height: 915, coarsePointer: true }), 'low');
+  assert.equal(resolveRenderTier({ width: 1024, height: 768, coarsePointer: true }), 'low');
+  assert.equal(resolveRenderTier({ width: 1280, height: 900, coarsePointer: false }), 'high');
+
+  for (const uiLabel of [
+    'Connect now',
+    'MIDI controller connection',
+    'Enable MIDI access',
+    'APC40 mkII connected',
+    'Controller connected, no lights',
+    'MIDI access was denied or is unavailable. Use the on-screen controls.',
+    'APC40 mkII disconnected',
+    'No controller connected',
+  ]) {
     assert.ok(apcSource.includes(uiLabel) || useApcSource.includes(uiLabel), `APC40 source missing documented label: ${uiLabel}`);
   }
   assert.ok(topBarSource.includes('Show desk') && apcSource.includes('Show desk'));
 
-  // Verify docs/conference-demo.md covers offline install, demo playback, network/MIDI fallbacks, and faithful non-decisional track.mp3 licence status.
-  assert.ok(assetsDoc.includes('`public/demo/track.mp3` is **not** covered by this repository\'s MIT licence'));
-  assert.ok(assetsDoc.includes('pending owner decision'));
+  // Regression (H2): Shift-gated strobe/motor-drop hotkeys in docs/conference-demo.md must match hotkeyPolicy.ts.
+  assert.equal(SHIFT_GATED_BUMP_CODES.has('KeyS'), true);
+  assert.equal(SHIFT_GATED_BUMP_CODES.has('KeyD'), true);
+  const fxShortcuts = SHORTCUT_SECTIONS.find((section) => section.id === 'fx');
+  assert.ok(fxShortcuts?.entries.some((entry) => entry.keys.includes('Shift + S / Shift + D')));
+  assert.ok(demoDoc.includes('Shift + S') && demoDoc.includes('Shift + D'));
+  assert.equal(/`B`\s*\/\s*`S`/.test(demoDoc), false, 'Strobe requires Shift + S, not bare S');
+  assert.equal(/`L`\s*\/\s*`D`/.test(demoDoc), false, 'Rig drop requires Shift + D, not bare D');
+
+  // Regression (H1): Kick enters choreography in docs/conference-demo.md must match DEMO_SHOW_PHRASES.kick.
+  assert.deepEqual(
+    DEMO_SHOW_PHRASES.kick.map((phrase) => phrase.negativeSpace),
+    ['floor_beam_solo', 'overhead_eight'],
+  );
+  for (const phrase of DEMO_SHOW_PHRASES.kick) {
+    assert.deepEqual(phrase.led, [0, 0]);
+    assert.deepEqual(phrase.laserLevel, [0, 0]);
+    assert.equal(phrase.secondaryWalls, 'off');
+  }
+  assert.ok(demoDoc.includes('floor-beam solo') && demoDoc.includes('8-shaft overhead ACL beam solo'));
+
+  // Regression (M7 & M9): Licence summary in docs/conference-demo.md stays coupled to docs/assets.md without brittle hardcoding.
+  const provenanceStart = assetsDoc.indexOf('## Demo Track Provenance');
+  assert.notEqual(provenanceStart, -1, 'docs/assets.md must have a Demo Track Provenance section');
+  const provenanceSection = assetsDoc.slice(provenanceStart, assetsDoc.indexOf('\n## ', provenanceStart + 1));
+  const assetsTrackNotMit = provenanceSection.includes('not** covered by this repository\'s MIT licence')
+    || provenanceSection.includes('Not covered by repository MIT licence');
+  const assetsTrackPending = /pending owner decision/i.test(provenanceSection);
+  if (assetsTrackNotMit) {
+    assert.ok(demoDoc.includes('not covered by this repository\'s MIT licence'),
+      'docs/conference-demo.md must reflect that public/demo/track.mp3 is not covered by MIT while docs/assets.md says so');
+  }
+  if (assetsTrackPending) {
+    assert.ok(/pending owner decision/i.test(demoDoc),
+      'docs/conference-demo.md must reflect pending owner decision while docs/assets.md says so');
+  }
+  if (assetsDoc.includes('GPL-3.0-or-later')) {
+    assert.ok(demoDoc.includes('GPL-3.0-or-later') && !/\ball StageForge source code\b/i.test(demoDoc),
+      'docs/conference-demo.md must preserve the assets-src/humans GPL-3.0-or-later distinction from docs/assets.md');
+  }
+
   for (const token of [
     'Offline Show Ready',
     'Airplane Mode',
     'Play Signal Tower',
     'Play synth demo',
+    'Signal Tower · Synth Timeline',
     'NETWORK_NAVIGATION_TIMEOUT_MS = 3000',
+    'Pro Tools & I/O → Auto-LD',
+    'Walk in VR',
     'Connect now',
     'public/demo/track.mp3',
-    'not covered by this repository\'s MIT licence',
-    'pending owner decision',
     'docs/assets.md',
   ]) {
     assert.ok(demoDoc.includes(token), `docs/conference-demo.md missing expected token: ${token}`);
