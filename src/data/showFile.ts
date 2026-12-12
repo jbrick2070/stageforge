@@ -233,13 +233,18 @@ export class ShowSchemaLoadError extends Error {
   }
 }
 
+export function isShowSchemaLoadingError(error: unknown): error is ShowSchemaNotReadyError | ShowSchemaLoadError {
+  return error instanceof ShowSchemaNotReadyError || error instanceof ShowSchemaLoadError;
+}
+
 export function isShowSchemaVersion(value: unknown): value is ShowSchemaVersion {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= LATEST_SHOW_SCHEMA_VERSION;
 }
 
 export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21];
-export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20];
-export const MVR_XCHANGE_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [4, 21];
+export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20, 21];
+export const MVR_XCHANGE_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = MVR_IMPORT_SCHEMA_VERSIONS;
+export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22];
 
 export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 {
   return formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
@@ -270,15 +275,89 @@ export function versionForSavedDesign(design: DesignContent): number {
     : 1 + fixtureUnitOverrideLevel(design.rig);
 }
 
-export function peekSavedDesignJsonSchemaVersions(raw: string | null, maxLen: number): ShowSchemaVersion[] {
+export const SAVED_DESIGN_KEY = 'stageforge.design.v1';
+const SAVED_DESIGN_FORMAT = 'stageforge-local-design';
+const SAVED_DESIGN_VERSION = 7;
+const MAX_SAVED_DESIGN_LENGTH = 64 * 1024 * 1024;
+
+export interface SavedDesignRecord {
+  current: DesignContent;
+  previous?: DesignContent;
+}
+
+export type SavedDesignRead =
+  | { status: 'ready'; record: SavedDesignRecord }
+  | { status: 'missing' | 'corrupt' | 'newer' | 'inaccessible' | 'schema-unavailable' };
+
+export function peekSavedDesignJsonSchemaVersions(raw: string | null, maxLen = MAX_SAVED_DESIGN_LENGTH): ShowSchemaVersion[] {
   if (raw === null || raw.length > maxLen) return [];
   try {
     const value = JSON.parse(raw);
-    if (value?.format !== 'stageforge-local-design' || ![1, 2, 3, 4, 5, 6, 7].includes(value.version)) return [];
+    if (value?.format !== SAVED_DESIGN_FORMAT || ![1, 2, 3, 4, 5, 6, 7].includes(value.version)) return [];
     return [savedDesignFormatSchemaVersion(value.version)];
   } catch {
     return [];
   }
+}
+
+export function peekSavedDesignSchemaVersions(storage?: Pick<Storage, 'getItem'>): ShowSchemaVersion[] {
+  try {
+    return peekSavedDesignJsonSchemaVersions((storage ?? localStorage).getItem(SAVED_DESIGN_KEY), MAX_SAVED_DESIGN_LENGTH);
+  } catch {
+    return [];
+  }
+}
+
+export function savedDesignRecordSchemaVersions(record: SavedDesignRecord): ShowSchemaVersion[] {
+  const cleanCurrent = canonicalSavedDesignContent(record.current);
+  const cleanPrevious = record.previous !== undefined ? canonicalSavedDesignContent(record.previous) : undefined;
+  return [savedDesignFormatSchemaVersion(Math.max(versionForSavedDesign(cleanCurrent), cleanPrevious ? versionForSavedDesign(cleanPrevious) : 1))];
+}
+
+export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesignRead {
+  let raw: string | null;
+  try {
+    raw = (storage ?? localStorage).getItem(SAVED_DESIGN_KEY);
+  } catch {
+    return { status: 'inaccessible' };
+  }
+  if (raw === null) return { status: 'missing' };
+  if (raw.length > MAX_SAVED_DESIGN_LENGTH) return { status: 'corrupt' };
+  try {
+    const value = JSON.parse(raw);
+    if (value?.format !== SAVED_DESIGN_FORMAT) {
+      return { status: 'ready', record: { current: { rig: parseRigJson(raw) } } };
+    }
+    if (Number.isSafeInteger(value.version) && value.version > SAVED_DESIGN_VERSION) return { status: 'newer' };
+    if ((![1, 2, 3, 4, 5, 6, SAVED_DESIGN_VERSION].includes(value.version)) ||
+        Object.keys(value).some(key => !['format', 'version', 'current', 'previous'].includes(key))) {
+      return { status: 'corrupt' };
+    }
+    const schemaVersion = savedDesignFormatSchemaVersion(value.version);
+    const compatibility = { schemaVersion, unitOverrideLevel: Math.min(value.version - 1, 2) } as const;
+    const current = parseDesignContent(value.current, compatibility);
+    const previous = value.previous === undefined ? undefined : parseDesignContent(value.previous, compatibility);
+    return { status: 'ready', record: { current, previous } };
+  } catch (error) {
+    if (isShowSchemaLoadingError(error)) {
+      return { status: 'schema-unavailable' };
+    }
+    return { status: 'corrupt' };
+  }
+}
+
+export function writeSavedDesign(record: SavedDesignRecord, storage?: Pick<Storage, 'setItem'>) {
+  const cleanRecord: SavedDesignRecord = {
+    current: canonicalSavedDesignContent(record.current),
+    ...(record.previous !== undefined ? { previous: canonicalSavedDesignContent(record.previous) } : {}),
+  };
+  const version = Math.max(versionForSavedDesign(cleanRecord.current), cleanRecord.previous ? versionForSavedDesign(cleanRecord.previous) : 1);
+  const schemaVersion = savedDesignFormatSchemaVersion(version);
+  if (!showSchemasReady([schemaVersion])) throw new ShowSchemaNotReadyError(schemaVersion);
+  const json = JSON.stringify({ format: SAVED_DESIGN_FORMAT, version, ...cleanRecord });
+  if (json.length > MAX_SAVED_DESIGN_LENGTH) throw new Error('The local design is too large. Save Show JSON or a Show Bundle.');
+  if (readSavedDesign({ getItem: () => json }).status !== 'ready') throw new Error('The local design is not valid for recovery.');
+  (storage ?? localStorage).setItem(SAVED_DESIGN_KEY, json);
 }
 
 const loadedSchemas = new Map<ShowSchemaVersion, ShowSchema>();
@@ -359,8 +438,16 @@ export function withShowSchemas<T>(
   fn: () => T,
   onError?: (error: unknown) => void,
 ): T | Promise<T> {
-  if (showSchemasReady(versions)) return fn();
-  return ensureShowSchemas(versions).then(fn, (err) => {
+  if (showSchemasReady(versions)) {
+    if (!onError) return fn();
+    try {
+      return fn();
+    } catch (err) {
+      onError(err);
+      return undefined as T;
+    }
+  }
+  return ensureShowSchemas(versions).then(fn).catch((err) => {
     if (onError) {
       onError(err);
       return undefined as T;
@@ -372,10 +459,10 @@ export function withShowSchemas<T>(
 export async function ensureAiProposalSchemas(tool: string, rawShow: unknown): Promise<void> {
   if (tool === 'propose_show') {
     const v = rawShow && typeof rawShow === 'object' && 'version' in rawShow ? (rawShow as { version?: unknown }).version : undefined;
-    if (isShowSchemaVersion(v)) await ensureShowSchemas([v]);
+    await ensureShowSchemas(isShowSchemaVersion(v) ? [v, ...SAVED_DESIGN_SCHEMA_VERSIONS] : SAVED_DESIGN_SCHEMA_VERSIONS);
     return;
   }
-  await ensureShowSchemas([LATEST_SHOW_SCHEMA_VERSION]);
+  await ensureShowSchemas([LATEST_SHOW_SCHEMA_VERSION, ...SAVED_DESIGN_SCHEMA_VERSIONS]);
 }
 
 export function __resetShowSchemaStoreForTests(
@@ -1109,6 +1196,19 @@ export function makeShowFile(
 
 export function planShowFileVersions(...args: Parameters<typeof makeShowFile>): ShowSchemaVersion[] {
   return requiredWriteSchemas(planShowFile(...args).version);
+}
+
+export function estimateShowFileVersion(...args: Parameters<typeof makeShowFile>): ShowSchemaVersion {
+  const planned = planShowFile(...args);
+  const needed = requiredWriteSchemas(planned.version);
+  if (showSchemasReady(needed)) return commitPlannedShowFile(planned).version;
+  void ensureShowSchemas(needed).catch(() => {});
+  if (planned.version > 2) return planned.version;
+  const [, cues, look, , , timeline] = args;
+  const hasMovingGroups = look.movingGroups !== undefined
+    || cues.some((cue) => cue.state.movingGroups !== undefined)
+    || (timeline?.events.some((event) => event.look?.movingGroups !== undefined) ?? false);
+  return hasMovingGroups ? 2 : 1;
 }
 
 export async function makeShowFileAsync(...args: Parameters<typeof makeShowFile>): Promise<StageForgeShowFile> {

@@ -29,12 +29,20 @@ const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/dat
 const { makeDefaultCrowd, enableCrowdSettings } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 const { cloneConcertOptics } = await compiler.ssrLoadModule('/src/data/concertOptics.ts');
 const lagoonShowMod = await compiler.ssrLoadModule('/src/spectacle/shows/lagoonNocturne/lagoonShow.ts');
+const { exportMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
+const { importMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/importMvr.ts');
+const { createMvrXchangeProposal } = await compiler.ssrLoadModule('/src/interchange/mvr/mvrXchangeReview.ts');
+const { readArchive, writeArchive, utf8 } = await compiler.ssrLoadModule('/src/interchange/mvr/archive.ts');
+const { finalizeStage } = await compiler.ssrLoadModule('/src/data/stagePlan.ts');
 
 const {
   __resetShowSchemaStoreForTests,
   ensureShowSchemas,
+  estimateShowFileVersion,
   makeShowFile,
   makeShowFileAsync,
+  MVR_IMPORT_SCHEMA_VERSIONS,
+  MVR_XCHANGE_SCHEMA_VERSIONS,
   parseShowFile,
   parseShowFileAsync,
   preloadAllShowSchemas,
@@ -42,6 +50,7 @@ const {
   ShowSchemaLoadError,
   ShowSchemaNotReadyError,
   showSchemasReady,
+  STAGE_DESIGNER_SCHEMA_VERSIONS,
   withShowSchemas,
 } = showFileMod;
 const { SHOW_SCHEMA_LOADERS } = loadersMod;
@@ -347,10 +356,10 @@ test('ShowSchemaNotReadyError is never swallowed by v1 downgrade, readSavedDesig
     'v1 downgrade check must never swallow ShowSchemaNotReadyError as a v2 fallback',
   );
 
-  // 2) Cold readSavedDesign returns "inaccessible" (NEVER "corrupt"), and cold writeSavedDesign throws without overwriting storage.
+  // 2) Cold readSavedDesign returns "schema-unavailable" (NEVER "corrupt" or misleading "inaccessible"), and cold writeSavedDesign throws without overwriting storage.
   __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
   const coldRead = savedDesignMod.readSavedDesign(storage);
-  assert.equal(coldRead.status, 'inaccessible', 'unloaded schema must report inaccessible, never corrupt');
+  assert.equal(coldRead.status, 'schema-unavailable', 'unloaded schema must report schema-unavailable, never corrupt');
 
   const untouchedMap = new Map([[savedDesignMod.SAVED_DESIGN_KEY, 'sentinel']]);
   assert.throws(
@@ -525,4 +534,163 @@ test('check-bundle.mjs rejects index.html schema leaks, SSR auto-preload leaks, 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('QA regressions (C1, H1, M1, L3, L4, L5): cold MVR import & MVR-xchange v1..v6 + third-party, StageDesigner finalizeStage, XR handoff schema-load preservation, withShowSchemas fn error handling, and cold v1/v2 estimate', async (t) => {
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+
+  // Build valid MVR archives across payload v1, v4, v5, v6, and a third-party MVR without StageForge UserData.
+  await preloadAllShowSchemas();
+  const baseV3 = fixturesByVersion.get(3).show;
+  const v4Show = fixturesByVersion.get(4).show;
+  const v19Show = fixturesByVersion.get(19).show;
+  const v20Show = fixturesByVersion.get(20).show;
+
+  const mvrV1 = exportMvr(baseV3.rig, baseV3.stage, '1', v4Show.interchange);
+  const mvrV5 = exportMvr(v19Show.rig, v19Show.stage, '1', v19Show.interchange);
+  const mvrV6 = exportMvr(v20Show.rig, v20Show.stage, '1', v20Show.interchange);
+
+  // Strip StageForge UserData from mvrV1 XML to produce a clean third-party MVR archive.
+  const entries = readArchive(mvrV1);
+  const xmlEntry = entries.get('generalscenedescription.xml');
+  const thirdPartyXml = utf8.decode(xmlEntry.data).replace(/<UserData>[\s\S]*?<\/UserData>/, '');
+  const thirdPartyEntries = [];
+  for (const [entryName, val] of entries.entries()) {
+    thirdPartyEntries.push({
+      name: entryName,
+      data: entryName === 'generalscenedescription.xml' ? utf8.encode(thirdPartyXml) : val.data,
+    });
+  }
+  const mvrThirdParty = writeArchive(thirdPartyEntries);
+
+  // M1: Cold importMvr on payload v1 MUST rethrow ShowSchemaNotReadyError (never swallow it as payload-damaged!).
+  __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+  assert.throws(
+    () => importMvr(mvrV1),
+    (err) => err instanceof ShowSchemaNotReadyError,
+    'cold importMvr on payload v1 must never swallow ShowSchemaNotReadyError as payload-damaged',
+  );
+
+  // C1 + L5: Preloading MVR_XCHANGE_SCHEMA_VERSIONS / MVR_IMPORT_SCHEMA_VERSIONS from a cold store succeeds cleanly
+  // across payload v1, v5, v6, and third-party MVR with zero payload-damaged warnings.
+  const localDesk = {
+    rig: baseV3.rig,
+    stage: baseV3.stage,
+    cues: baseV3.cues,
+    look: baseV3.look,
+  };
+  for (const [label, archive] of [
+    ['payload-v1', mvrV1],
+    ['payload-v5', mvrV5],
+    ['payload-v6', mvrV6],
+    ['third-party', mvrThirdParty],
+  ]) {
+    __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+    await ensureShowSchemas(MVR_XCHANGE_SCHEMA_VERSIONS);
+    const imported = importMvr(archive);
+    assert.equal(
+      imported.report.findings.some((f) => f.code === 'payload-damaged'),
+      false,
+      `${label}: importMvr must not emit payload-damaged when MVR_XCHANGE_SCHEMA_VERSIONS are loaded`,
+    );
+    const proposal = await createMvrXchangeProposal(
+      archive,
+      {
+        showId: 'show-1',
+        localDocumentRevision: 1,
+        peerSessionId: 'peer-1',
+        commitUuid: '11111111-1111-4111-8111-111111111111',
+        fileName: `${label}.mvr`,
+        comment: label,
+        fileSize: archive.byteLength,
+      },
+      localDesk,
+    );
+    assert.equal(
+      proposal.report.findings.some((f) => f.code === 'payload-damaged'),
+      false,
+      `${label}: createMvrXchangeProposal must not emit payload-damaged`,
+    );
+  }
+
+  // L5: StageDesigner finalizeStage succeeds from a cold store with ONLY STAGE_DESIGNER_SCHEMA_VERSIONS loaded
+  // across basic stage (v3), durable IDs (v19), organization (v20), and custom GLB models (v21).
+  const v3WithWall = {
+    ...baseV3,
+    stage: {
+      ...baseV3.stage,
+      walls: [{ id: 'main-led' }, { id: 'side-led', label: 'Side', x: 3, y: 2, z: -4, yaw: 12, width: 2, height: 1 }],
+    },
+  };
+  const v21Show = fixturesByVersion.get(21).show;
+  for (const [label, sample] of [
+    ['v3', v3WithWall],
+    ['v19', v19Show],
+    ['v20', v20Show],
+    ['v21', v21Show],
+  ]) {
+    __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+    await ensureShowSchemas(STAGE_DESIGNER_SCHEMA_VERSIONS);
+    const finalized = finalizeStage(sample.rig, sample.stage);
+    assert.ok(finalized, `StageDesigner finalizeStage must succeed on ${label} with STAGE_DESIGNER_SCHEMA_VERSIONS`);
+  }
+
+  // H1: resolveVerifiedCustomWalk preserves audio pins and reports the schema-load error when schema chunk fetch fails,
+  // whereas genuinely corrupt showJson unpins audio.
+  const { sha256 } = await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
+  const v14Json = fixturesByVersion.get(14).json;
+  const v14Digest = await sha256(new TextEncoder().encode(v14Json));
+  const now = Date.now();
+  const handoffRecord = {
+    format: 'stageforge-xr-handoff',
+    version: 1,
+    id: 'walk-h1-regression',
+    createdAt: now,
+    expiresAt: now + 60_000,
+    showSha256: v14Digest,
+    showJson: v14Json,
+    assetDigests: [],
+    audioAssets: [{ name: 'track.wav', sha256: 'a'.repeat(64), byteLength: 1024, mime: 'audio/wav' }],
+  };
+  let replacePinsCalls = 0;
+  const fakeMediaPool = {
+    replacePins: async () => { replacePinsCalls += 1; },
+    getRecord: async () => null,
+  };
+  __resetShowSchemaStoreForTests(async () => {
+    throw new Error('Simulated 404 after mid-session deploy');
+  });
+  const loadFailedWalk = await xrVerifyMod.resolveVerifiedCustomWalk(
+    handoffRecord.id,
+    handoffRecord,
+    [],
+    handoffRecord.audioAssets,
+    fakeMediaPool,
+    async () => null,
+  );
+  assert.equal(replacePinsCalls, 0, 'ShowSchemaLoadError must NOT unpin XR walk audio assets');
+  assert.match(loadFailedWalk.fallbackNotice ?? '', /Could not load show format v14/i);
+
+  // L3: withShowSchemas forwards synchronous errors thrown inside fn() to onError on both warm and cold stores.
+  __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+  let coldCaught = null;
+  await withShowSchemas([1], () => {
+    throw new Error('inside-fn-cold');
+  }, (err) => { coldCaught = err; });
+  assert.equal(coldCaught?.message, 'inside-fn-cold');
+
+  let warmCaught = null;
+  withShowSchemas([1], () => {
+    throw new Error('inside-fn-warm');
+  }, (err) => { warmCaught = err; });
+  assert.equal(warmCaught?.message, 'inside-fn-warm');
+
+  // L4: estimateShowFileVersion distinguishes v1 from v2 even when the schema store is completely cold.
+  __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+  assert.equal(estimateShowFileVersion(...fixturesByVersion.get(1).args), 1);
+  __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+  assert.equal(estimateShowFileVersion(...fixturesByVersion.get(2).args), 2);
 });

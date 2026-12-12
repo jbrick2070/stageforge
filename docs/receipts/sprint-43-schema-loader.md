@@ -15,11 +15,11 @@ Prior to Sprint 43, `src/data/showFile.ts` statically imported all 24 JSON Schem
 
 Sprint 43 splits schema loading into two layers so adding a new schema version adds **`+0 B`** to every startup counter forever:
 
-1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `44,335 B` raw):**
+1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `46,239 B` raw):**
    - Contains zero static schema imports and zero inline `$defs`.
    - Reaches per-version dynamic imports exclusively through one dynamic `import('../schemas/showSchemaLoaders')` so Vite's `__vite__mapDeps` table inside `showFile-*.js` never lists the 24 per-version chunk filenames (`+0 B` per future schema release).
    - Derives `SHOW_SCHEMA_VERSIONS` in `src/schemas/registry.ts` via `Array.from({ length: LATEST_SHOW_SCHEMA_VERSION }, (_, index) => index + 1)` so bumping `LATEST_SHOW_SCHEMA_VERSION` adds `+0 B` at runtime while preserving the exact `ShowSchemaVersion` TypeScript union (`1..24`).
-   - Maintains an in-memory `loadedSchemas` store with deduplicated `inFlightSchemas` promises, failure eviction for clean retries, and distinct error classes (`ShowSchemaNotReadyError` and `ShowSchemaLoadError`, never `ShowFormatError`) so `makeShowFile`'s v1 downgrade `try/catch` and `savedDesign.ts` never misclassify an unloaded chunk as corrupt user data.
+   - Maintains an in-memory `loadedSchemas` store with deduplicated `inFlightSchemas` promises, failure eviction for clean retries, and distinct error classes (`ShowSchemaNotReadyError` and `ShowSchemaLoadError`, never `ShowFormatError`) so `makeShowFile`'s v1 downgrade `try/catch`, `importMvr` legacy payload parsing, recovery restores, and `savedDesign.ts` (`{ status: 'schema-unavailable' }`) never misclassify an unloaded chunk as corrupt user data.
    - Retains `if (import.meta.env.SSR) { await preloadAllShowSchemas(); }` (compile-time dead-code eliminated from production client builds and guarded by `scripts/check-bundle.mjs`) so all 126 Node/Vite SSR unit test files keep synchronous `parseShowFile` / `makeShowFile` semantics unchanged.
 2. **Lazy per-version loader map (`src/schemas/showSchemaLoaders.ts` -> `assets/showSchemaLoaders-*.js`, `1,891 B` raw) + 24 individual schema chunks (`assets/show-v1.schema-*.js` .. `assets/show-v24.schema-*.js`):**
    - Cold Studio startup (`localStorage` empty) fetches **0** schema chunks (`0 B`).
@@ -33,13 +33,13 @@ Sprint 43 splits schema loading into two layers so adding a new schema version a
 
 ## 2. Startup Bundle Before vs After Sprint 43
 
-| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`29a28b3`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
+| Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`v1.6.1`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
 | --- | ---: | ---: | ---: | ---: |
 | `xr-show.html` static closure (raw) | `1,852,172 B` | **`1,852,172 B`** | **`+0 B`** | `1,852,304 B` |
-| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,691 B`** | **`+0 B`** | `537,715 B` |
-| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,045,990 B`** | **`-430 B`** | `3,046,111 B` |
-| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`44,335 B`** | **`-694,171 B` (`-94.00%`)** | `44,335 B` |
-| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,090,325 B`** | **`-694,601 B` (`-18.35%`)** | `3,090,446 B` |
+| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,693 B`** | **`+2 B`** | `537,713 B` |
+| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,045,959 B`** | **`-461 B`** | `3,046,080 B` |
+| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`46,239 B`** | **`-692,267 B` (`-93.74%`)** | `46,239 B` |
+| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,092,198 B`** | **`-692,728 B` (`-18.30%`)** | `3,092,319 B` |
 | Schemas in `xr-show.html` startup closure | `0` | **`0`** | `0` | `0` |
 | Schemas in `index.html` startup closure | `24` (`694.2 KB`) | **`0`** (`0 B`) | **`-24`** | `0` |
 | Per-version schema chunks in `sw.js` `xrPrecache` | `1` monolithic (`738,506 B`) | **`24` per-version + loader** | All 24 offline-ready | `24` per-version + loader |
@@ -104,13 +104,13 @@ The detached scratch worktree was removed cleanly after capturing the measuremen
 
 ## 5. `docs/receipts/wave-f-bundle-baseline.json` Re-Baseline
 
-| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, `29a28b3`) | Policy |
+| Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, post-QA) | Policy |
 | --- | ---: | ---: | --- |
 | `xr.totalRawBytes` | `1,855,379` | `1,852,172` | Re-baselined (`-3,207 B`) |
-| `xr.totalGzipBytes` | `538,269` | `537,691` | Re-baselined (`-578 B`) |
-| `index.nonSchemaRawBytes` | `3,045,338` | `3,045,990` | Re-baselined (`+652 B`, includes Sprint 42 Studio manifest `<link>`) |
-| `index.schemaChunkRawBytes` | `674,477` | `44,335` | Re-baselined (`-630,142 B`, schema-free validator) |
-| `index.totalRawBytes` | `3,719,815` | `3,090,325` | Re-baselined (`-629,490 B`) |
+| `xr.totalGzipBytes` | `538,269` | `537,693` | Re-baselined (`-576 B`) |
+| `index.nonSchemaRawBytes` | `3,045,338` | `3,045,959` | Re-baselined (`+621 B`, includes Sprint 42 Studio manifest `<link>`) |
+| `index.schemaChunkRawBytes` | `674,477` | `46,239` | Re-baselined (`-628,238 B`, schema-free validator) |
+| `index.totalRawBytes` | `3,719,815` | `3,092,198` | Re-baselined (`-627,617 B`) |
 | `index.maxSchemaDeltaBytes` | `80,000` | `80,000` | **Unchanged** |
 | `maxDeltaBytes` | `1,536` | `1,536` | **Unchanged** |
 | `warnDeltaBytes` | `600` | `600` | **Unchanged** |

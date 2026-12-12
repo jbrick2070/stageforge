@@ -30,7 +30,14 @@ function mountInitialApp() {
 
 const bootDesignSchemas = peekSavedDesignSchemaVersions();
 if (bootDesignSchemas.length > 0) {
-  void ensureShowSchemas(bootDesignSchemas).catch(() => {}).finally(mountInitialApp);
+  let bootTimeout = 0;
+  void Promise.race([
+    ensureShowSchemas(bootDesignSchemas).catch(() => {}),
+    new Promise<void>((resolve) => { bootTimeout = window.setTimeout(resolve, 3000); }),
+  ]).finally(() => {
+    window.clearTimeout(bootTimeout);
+    mountInitialApp();
+  });
 } else {
   mountInitialApp();
 }

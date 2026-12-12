@@ -16,7 +16,7 @@ import {
 import { clampXrShowState } from '../data/demoLooks';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import { defaultMediaPool, type MediaPool } from '../data/mediaPool';
-import { parseShowFileAsync, type StageForgeShowFile } from '../data/showFile';
+import { isShowSchemaLoadingError, parseShowFileAsync, type StageForgeShowFile } from '../data/showFile';
 import { hasMeaningfulSpectacle } from '../data/spectacleSemantics';
 import { decodeSfTrajectory } from '../spectacle/drones/sfTrajectory';
 import {
@@ -146,7 +146,10 @@ export async function resolveVerifiedCustomWalk(
   let parsed: StageForgeShowFile;
   try {
     parsed = await parseShowFileAsync(record.showJson);
-  } catch {
+  } catch (err) {
+    if (isShowSchemaLoadingError(err)) {
+      return defaultSignalTowerWalk(err.message);
+    }
     void deleteXrHandoff(walkId);
     if (audioAssetRefs.length > 0) {
       void mediaPool.replacePins(xrHandoffPinId(walkId), new Set()).catch(() => {});

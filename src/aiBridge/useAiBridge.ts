@@ -413,33 +413,34 @@ export function useAiBridge(
       case 'propose_audio_mapping': {
         await ensureAiProposalSchemas(tool, args.show);
         verifyActive();
+        const freshDesk = cbRef.current.getDeskSnapshot();
         const summaryArg = typeof args.summary === 'string' ? args.summary : undefined;
         let compiled: { summary: string; diffLines: string[]; candidate: AiProposalCandidate };
         if (tool === 'propose_show') {
-          compiled = compileShowProposal(args.show, summaryArg, desk);
+          compiled = compileShowProposal(args.show, summaryArg, freshDesk);
         } else if (tool === 'propose_look') {
-          compiled = compileLookProposal(args.patch, summaryArg, desk);
+          compiled = compileLookProposal(args.patch, summaryArg, freshDesk);
         } else if (tool === 'propose_cue') {
           compiled = compileCueProposal(
             args as Parameters<typeof compileCueProposal>[0],
-            desk,
+            freshDesk,
           );
         } else if (tool === 'propose_take') {
-          compiled = compileTakeProposal(args.timeline, summaryArg, desk);
+          compiled = compileTakeProposal(args.timeline, summaryArg, freshDesk);
         } else if (tool === 'propose_wall_cue') {
           compiled = compileWallCueProposal(
             args as Parameters<typeof compileWallCueProposal>[0],
-            desk,
+            freshDesk,
           );
         } else {
           compiled = compileAudioMappingProposal(
             args as Parameters<typeof compileAudioMappingProposal>[0],
-            desk,
+            freshDesk,
           );
         }
 
         verifyActive();
-        const baseRevision = computeAuthoredRevision(desk);
+        const baseRevision = computeAuthoredRevision(freshDesk);
         const proposalId = crypto.randomUUID();
         const rec = proposalStoreRef.current.add({
           id: proposalId,

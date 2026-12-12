@@ -87,7 +87,7 @@ import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
   type LayerViewAction,
 } from './data/stageOrganization';
-import { ensureShowSchemas, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, showSchemasReady, STAGE_DESIGNER_SCHEMA_VERSIONS, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { ensureShowSchemas, estimateShowFileVersion, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, STAGE_DESIGNER_SCHEMA_VERSIONS, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -260,7 +260,10 @@ const StageDesigner = deferredComponent(() => Promise.all([
 ]).then(([m]) => m.StageDesigner));
 const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
 
-const RigBuilderDrawer = deferredComponent(() => import('./components/RigBuilderDrawer').then((m) => m.RigBuilderDrawer));
+const RigBuilderDrawer = deferredComponent(() => Promise.all([
+  import('./components/RigBuilderDrawer'),
+  ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {}),
+]).then(([m]) => m.RigBuilderDrawer));
 const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitorDrawer').then((m) => m.DmxMonitorDrawer));
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
@@ -961,6 +964,8 @@ export const App: React.FC = () => {
   const initialDesign = !viewerMode && savedDesign.status === 'ready' ? savedDesign.record.current : undefined;
   const localDesignMode = useRef<'attached' | 'document' | 'preset'>(initialDesign ? 'attached' : 'preset');
   const [designSaveFailed, setDesignSaveFailed] = useState(false);
+  const designSaveFailedRef = useRef(false);
+  designSaveFailedRef.current = designSaveFailed;
   const [initialStage] = useState(() => initialDesign ? initialDesign.stage : structuredClone(SIGNAL_TOWER_STAGE));
   const nativeStage = useRef<NativeStage | undefined>(initialStage);
   const crowdRef = useRef<CrowdLayout | undefined>(initialDesign?.crowd);
@@ -2678,7 +2683,13 @@ export const App: React.FC = () => {
         : savedDesignRecordSchemaVersions(pending)),
     ];
     if (!showSchemasReady(neededSchemas)) {
-      void ensureShowSchemas(neededSchemas).then(() => flushDesign(trigger), () => {});
+      void ensureShowSchemas(neededSchemas).then(
+        () => flushDesign(trigger),
+        () => {
+          designSaveFailedRef.current = true;
+          setDesignSaveFailed(true);
+        },
+      );
       return;
     }
     // Preserve opaque data even if a different tab changed the slot after this desk opened.
@@ -2738,15 +2749,17 @@ export const App: React.FC = () => {
     let pending = pendingDesign.current;
     if (detached && pending && !('restore' in pending)) {
       // This edit belongs to the open show. Let the first draft reach disk before attaching it.
+      const pendingSchemas = [...peekSavedDesignSchemaVersions(), ...savedDesignRecordSchemaVersions(pending)];
+      const schemasWereReady = showSchemasReady(pendingSchemas);
       flushDesign();
       pending = pendingDesign.current;
-      if (pending) {
+      if (pending && (schemasWereReady || designSaveFailedRef.current || ('awaitingRetry' in pending && pending.awaitingRetry))) {
         showToast('An earlier local design is waiting. Retry or download it in Show files. Save Show JSON to keep changes to the open show.');
         return;
       }
     }
     const saved = savedDesignRef.current;
-    if (saved.status === 'corrupt' || saved.status === 'newer') return;
+    if (saved.status === 'corrupt' || saved.status === 'newer' || saved.status === 'schema-unavailable') return;
     const base = pending ? ('restore' in pending ? pending.restore.record : pending)
       : (saved.status === 'ready' ? saved.record : undefined);
     const authoredOptics = showStateRef.current.concertOptics;
@@ -2770,7 +2783,7 @@ export const App: React.FC = () => {
     };
     pendingDesign.current = queued;
     localDesignMode.current = 'attached';
-    void ensureShowSchemas([...peekSavedDesignSchemaVersions(), ...savedDesignRecordSchemaVersions(queued)]).catch(() => {});
+    void ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {});
     window.clearTimeout(saveTimer.current);
     if (immediate) flushDesign();
     else saveTimer.current = window.setTimeout(flushDesign, 250);
@@ -2849,6 +2862,28 @@ export const App: React.FC = () => {
       flushDesign();
     };
   }, [flushDesign]);
+
+  const reloadDeferredSavedDesign = useCallback(async (toastOnError: boolean, isCancelled?: () => boolean) => {
+    const needed = peekSavedDesignSchemaVersions();
+    if (needed.length === 0) return;
+    try {
+      await ensureShowSchemas(needed);
+    } catch (error) {
+      if (toastOnError) showToast(error instanceof Error ? error.message : 'Could not load the local design format.');
+      return;
+    }
+    if (isCancelled?.()) return;
+    const next = readSavedDesign();
+    savedDesignRef.current = next;
+    setSavedDesign(next);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (savedDesign.status !== 'schema-unavailable') return;
+    let cancelled = false;
+    void reloadDeferredSavedDesign(false, () => cancelled);
+    return () => { cancelled = true; };
+  }, [savedDesign.status, reloadDeferredSavedDesign]);
 
   useEffect(() => () => {
     for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
@@ -3801,10 +3836,10 @@ export const App: React.FC = () => {
         interchange: interchangeRef.current, cameraShots: cameraShotsRef.current,
       }),
       cameraTrackState: () => {
-        const needed = deskShowFileVersions(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read(), undefined, undefined, { camera: activeCameraRef.current, volume: volumeRef.current });
-        const version = showSchemasReady(needed)
-          ? deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read(), undefined, undefined, { camera: activeCameraRef.current, volume: volumeRef.current }).version
-          : needed[needed.length - 1];
+        const version = estimateShowFileVersion(...deskShowFileArgs(
+          rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current,
+          timelineRef.current.read(), undefined, undefined, { camera: activeCameraRef.current, volume: volumeRef.current },
+        ));
         return structuredClone({
           shots: cameraShotsRef.current,
           director: cameraDirectorRef.current?.getStatus() ?? { enabled: false, pausedByOrbit: false, activeShotId: null },
@@ -6316,6 +6351,15 @@ export const App: React.FC = () => {
       discardDemoTrackProbe();
       setAvailableDemoTrack(null);
       // Flush any pending legitimate desk edit before viewer disables autosave.
+      if (pendingDesign.current) {
+        await ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {});
+        if (request !== openRequestRef.current || startEpoch !== sessionEpochRef.current || viewerModeRef.current) {
+          if (!viewerModeRef.current && pendingViewerEntriesRef.current === 0) {
+            void syncDesktopViewerMode(false);
+          }
+          return;
+        }
+      }
       flushDesign();
       stopTakeTransport();
       const deskTimeline = timelineRef.current.read();
@@ -6708,6 +6752,7 @@ export const App: React.FC = () => {
     ? pendingDesign.current : undefined;
   const localDesignNotice = savedDesign.status === 'corrupt' ? 'The local design is unreadable and has been preserved.'
     : savedDesign.status === 'newer' ? 'The local design was saved by a newer version and has been preserved.'
+    : savedDesign.status === 'schema-unavailable' ? 'Could not load the local design format. Reload StageForge or retry to restore your saved design.'
     : savedDesign.status === 'inaccessible' ? 'Local design storage is unavailable. Save Show JSON or a Show Bundle.'
     : pendingLocalEdit?.awaitingRetry ? 'A later save is in place. Retry to save your edit and keep that design as its previous version.'
     : pendingLocalEdit && localDesignMode.current !== 'attached'
@@ -6720,7 +6765,9 @@ export const App: React.FC = () => {
     previous: savedDesign.status === 'ready' && savedDesign.record.previous ? () => restoreLocalDesign('previous') : undefined,
     adopt: localDesignMode.current !== 'attached' && (savedDesign.status === 'ready' || savedDesign.status === 'missing')
       ? () => queueDesign(rigRef.current, true, true) : undefined,
-    retry: designSaveFailed ? () => flushDesign('retry') : undefined,
+    retry: savedDesign.status === 'schema-unavailable'
+      ? () => { void reloadDeferredSavedDesign(true); }
+      : (designSaveFailed ? () => flushDesign('retry') : undefined),
     recoveryDownload: pendingLocalEdit && { name: pendingLocalEdit.current.rig.name, download: () => downloadDesignRecovery(pendingLocalEdit.current) },
   };
   prepareRemoteMvr.current = async (offer, bytes, digestSha256, isCurrent) => {
@@ -6963,10 +7010,13 @@ export const App: React.FC = () => {
     }
   };
   const walkInVrBusyRef = useRef(false);
+  const takeSaveSeqRef = useRef(0);
+  const sessionSaveSeqRef = useRef(0);
   const saveTakeRecoveryNow = useCallback(async (isDraft = false): Promise<void> => {
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
     if (isDraft && draftSaveInFlightRef.current) return;
     const epoch = recoveryEpochRef.current;
+    const saveSeq = ++takeSaveSeqRef.current;
     const take = isDraft ? timelineRef.current.snapshot() : timelineRef.current.read();
     if (!take || (take.events.length === 0 && take.durationMs <= 0)) {
       if (!isDraft) {
@@ -6980,7 +7030,7 @@ export const App: React.FC = () => {
     if (isDraft) draftSaveInFlightRef.current = true;
     try {
       const showFile = await deskShowFileAsync(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, take, { music: musicRef, screen: screenRefVal });
-      if (epoch !== recoveryEpochRef.current) return;
+      if (epoch !== recoveryEpochRef.current || saveSeq !== takeSaveSeqRef.current) return;
       if (isDraft && !timelineRef.current.isRecording()) return;
       const referenced = referencedFiles(showFile.media, showFile.cues, showFile.timeline, showFile.stage);
       const mediaFiles: { kind: 'file' | 'image' | 'video'; file: File }[] = [];
@@ -7092,8 +7142,12 @@ export const App: React.FC = () => {
         setPendingDraftPromote(n => n + 1);
       }
       showToast(env.isDraft ? 'Recovered recording draft (stopped).' : 'Recovered saved take.');
-    } catch {
+    } catch (error) {
       if (epoch !== recoveryEpochRef.current) return;
+      if (isShowSchemaLoadingError(error)) {
+        showToast(error.message);
+        return;
+      }
       setRecoverableTake(null);
       void defaultTakeRecoveryStore.clear();
       showToast('Recovered take data was invalid and could not be restored.');
@@ -7114,13 +7168,14 @@ export const App: React.FC = () => {
     // Re-check undecided boot recovery offer before any non-forced write (QA L1).
     if (!forceOverwrite && recoverableSessionRef.current) return;
     const epoch = sessionRecoveryEpochRef.current;
+    const saveSeq = ++sessionSaveSeqRef.current;
     let showJson: string;
     try {
       const showFile = await deskShowFileAsync(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
-      if (epoch !== sessionRecoveryEpochRef.current) return;
+      if (epoch !== sessionRecoveryEpochRef.current || saveSeq !== sessionSaveSeqRef.current) return;
       showJson = JSON.stringify(showFile);
     } catch (err) {
-      if (epoch !== sessionRecoveryEpochRef.current) return;
+      if (epoch !== sessionRecoveryEpochRef.current || saveSeq !== sessionSaveSeqRef.current) return;
       setSessionStatus('failed');
       setSessionStatusMsg(err instanceof Error ? err.message : 'Unable to serialize local recovery snapshot.');
       return;
@@ -7240,8 +7295,14 @@ export const App: React.FC = () => {
       if (!result.current) return;
       try {
         await parseShowFileAsync(result.current.showJson);
-      } catch {
+      } catch (error) {
         if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
+        if (isShowSchemaLoadingError(error)) {
+          recoverableSessionRef.current = result.current;
+          setRecoverableSession(result.current);
+          showToast(error.message);
+          return;
+        }
         showToast('Ignored corrupt local session checkpoint.');
         return;
       }
@@ -7321,7 +7382,11 @@ export const App: React.FC = () => {
         ? ` · Relink media: ${missingMediaNames.slice(0, 3).join(', ')}${missingMediaNames.length > 3 ? ` (+${missingMediaNames.length - 3})` : ''}`
         : '';
       showToast(`Recovered unsaved session (${parsed.cues.length} cues${mediaNote}).`);
-    } catch {
+    } catch (error) {
+      if (isShowSchemaLoadingError(error)) {
+        showToast(error.message);
+        return;
+      }
       recoverableSessionRef.current = null;
       setRecoverableSession(null);
       void defaultSessionRecoveryStore.clear();
@@ -7368,8 +7433,10 @@ export const App: React.FC = () => {
       if (!ok) return;
     }
     walkInVrBusyRef.current = true;
+    const startSessionEpoch = sessionEpochRef.current;
     try {
       await Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]);
+      if (sessionEpochRef.current !== startSessionEpoch || timelineRef.current.isRecording()) return;
       if (concertActIndexRef.current !== null && !options?.preferRecordedTake) {
         window.location.assign(
           `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
@@ -7377,6 +7444,7 @@ export const App: React.FC = () => {
         return;
       }
       const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
+      if (sessionEpochRef.current !== startSessionEpoch || timelineRef.current.isRecording()) return;
       const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
       const saved = await saveCustomStageForXrWalk({
         showFile: file,
@@ -7398,28 +7466,42 @@ export const App: React.FC = () => {
   }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
 
   const serializeCurrentShow = async (format: 'sfshow' | 'bundle' | 'show' | 'loose-show') => {
-    const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
-    if (format === 'sfshow' || format === 'bundle') {
-      const reference = activeBundleAssets.current?.retain();
-      const bundledMedia = new Map(assets.current);
-      try {
+    const startSessionEpoch = sessionEpochRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const rigName = rig.name;
+    const bundledMedia = new Map(assets.current);
+    const looseEntries = [...(activeBundleAssets.current?.entries ?? [])];
+    const reference = (format === 'sfshow' || format === 'bundle') ? activeBundleAssets.current?.retain() : undefined;
+    try {
+      const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
+      if (sessionEpochRef.current !== startSessionEpoch || desktopDocEpochRef.current !== startDocEpoch) {
+        return null;
+      }
+      if (format === 'sfshow' || format === 'bundle') {
         const { createShowBundle } = await loadShowBundle();
         const blob = await createShowBundle(file, bundledMedia, reference);
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        return { file, blob, bytes };
-      } finally {
-        reference?.release();
+        if (sessionEpochRef.current !== startSessionEpoch || desktopDocEpochRef.current !== startDocEpoch) {
+          return null;
+        }
+        return { file, blob, bytes, rigName, startDocEpoch };
       }
+      if (format === 'loose-show') {
+        const text = looseEntries.length
+          ? (await loadShowBundle()).serializeLooseShow(file, looseEntries)
+          : JSON.stringify(file, null, 2) + '\n';
+        if (sessionEpochRef.current !== startSessionEpoch || desktopDocEpochRef.current !== startDocEpoch) {
+          return null;
+        }
+        return { file, text, rigName, startDocEpoch };
+      }
+      return { file, text: JSON.stringify(file, null, 2) + '\n', rigName, startDocEpoch };
+    } finally {
+      reference?.release();
     }
-    if (format === 'loose-show') {
-      const entries = activeBundleAssets.current?.entries ?? [];
-      const text = entries.length
-        ? (await loadShowBundle()).serializeLooseShow(file, entries)
-        : JSON.stringify(file, null, 2) + '\n';
-      return { file, text };
-    }
-    return { file, text: JSON.stringify(file, null, 2) + '\n' };
   };
+
+  const STALE_SAVE_MSG = 'The active show changed while saving; save again.';
 
   const handleDesktopSave = async () => {
     if (!capabilitiesRef.current.save) return;
@@ -7430,32 +7512,37 @@ export const App: React.FC = () => {
     }
     const saveStartRev = sessionDirtyMutationRevRef.current;
     const startDocEpoch = desktopDocEpochRef.current;
+    const startSessionEpoch = sessionEpochRef.current;
     const docState = await bridge.documentAction({ type: 'getState' });
+    if (desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch) {
+      showToast(STALE_SAVE_MSG);
+      return;
+    }
     const targetFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' =
       docState.canDirectSave && docState.saveFormat ? docState.saveFormat : 'sfshow';
     const serialized = await serializeCurrentShow(targetFormat);
     // M1: Fail closed if another document opened/detached while bundle serialization was running.
-    if (desktopDocEpochRef.current !== startDocEpoch) {
-      showToast('The active show changed while saving; save again.');
+    if (!serialized || desktopDocEpochRef.current !== startDocEpoch) {
+      showToast(STALE_SAVE_MSG);
       return;
     }
     const res = await bridge.documentAction({
       type: 'saveCurrent',
       format: targetFormat,
-      suggestedName: rig.name,
-      title: rig.name,
+      suggestedName: serialized.rigName,
+      title: serialized.rigName,
       expectedDocGeneration: docState.canDirectSave ? (docState.docGeneration ?? null) : null,
       ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
     });
     if (res.stale && !res.saved) {
-      showToast('The active show changed while saving; save again.');
+      showToast(STALE_SAVE_MSG);
       return;
     }
     if (res.saved) {
       if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
         markConfirmedDiskSave();
       }
-      showToast(`Saved ${res.displayName || rig.name}.`);
+      showToast(`Saved ${res.displayName || serialized.rigName}.`);
     }
   };
 
@@ -7474,35 +7561,37 @@ export const App: React.FC = () => {
     }
     const epoch = sessionEpochRef.current;
     const request = ++openRequestRef.current;
-    void withShowSchemas([7], () => {
-      if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return;
-      if (designerOpenRef.current || captureRecordingActiveRef.current) return;
-      stopLiveOutputBeforeStructuralChange('Started a new show');
-      clearConcertSession(true);
-      const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
-      const nextStage = structuredClone(SIGNAL_TOWER_STAGE);
-      const nextLook: ShowState = {
-        ...structuredClone(INITIAL_SHOW_STATE),
-        laser: signalTowerLaser(INITIAL_SHOW_STATE.laser),
-        led: { ...INITIAL_SHOW_STATE.led, tourText: 'SIGNAL TOWER // LIVE FEED' },
-      };
-      const fresh = makeShowFile(
-        nextRig,
-        presetCues(nextRig),
-        nextLook,
-        null,
-        { camera: 'foh', volume: 0.72 },
-        undefined,
-        { music: NO_MUSIC, screen: NO_SCREEN },
-        nextStage,
-      );
-      installShowDocument(fresh, [], undefined, []);
-      markConfirmedDiskSave();
-      void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
-      showToast('Started a new show.');
-    }, (error) => {
-      showToast(error instanceof Error ? error.message : 'Could not start a new show.');
-    });
+    void (async () => {
+      try {
+        const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
+        const nextStage = structuredClone(SIGNAL_TOWER_STAGE);
+        const nextLook: ShowState = {
+          ...structuredClone(INITIAL_SHOW_STATE),
+          laser: signalTowerLaser(INITIAL_SHOW_STATE.laser),
+          led: { ...INITIAL_SHOW_STATE.led, tourText: 'SIGNAL TOWER // LIVE FEED' },
+        };
+        const fresh = await makeShowFileAsync(
+          nextRig,
+          presetCues(nextRig),
+          nextLook,
+          null,
+          { camera: 'foh', volume: 0.72 },
+          undefined,
+          { music: NO_MUSIC, screen: NO_SCREEN },
+          nextStage,
+        );
+        if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return;
+        if (designerOpenRef.current || captureRecordingActiveRef.current) return;
+        stopLiveOutputBeforeStructuralChange('Started a new show');
+        clearConcertSession(true);
+        installShowDocument(fresh, [], undefined, []);
+        markConfirmedDiskSave();
+        void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
+        showToast('Started a new show.');
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Could not start a new show.');
+      }
+    })();
   };
 
   const saveDocument = async (action: FileAction) => {
@@ -7510,65 +7599,66 @@ export const App: React.FC = () => {
     if (action === 'rig') return downloadRig(rig);
     if (action === 'sfshow') {
       const saveStartRev = sessionDirtyMutationRevRef.current;
+      const startDocEpoch = desktopDocEpochRef.current;
+      const startSessionEpoch = sessionEpochRef.current;
       const serialized = await serializeCurrentShow('sfshow');
+      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch) {
+        showToast(STALE_SAVE_MSG);
+        return;
+      }
       const bridge = window.stageforgeDesktop;
       if (bridge?.documentAction) {
-        const startDocEpoch = desktopDocEpochRef.current;
         const res = await bridge.documentAction({
           type: 'saveAs',
           format: 'sfshow',
-          suggestedName: rig.name,
-          title: rig.name,
+          suggestedName: serialized.rigName,
+          title: serialized.rigName,
           bytes: serialized.bytes,
         });
         if (res.stale && !res.saved) {
-          showToast('The active show changed while saving; save again.');
+          showToast(STALE_SAVE_MSG);
           return;
         }
         if (res.saved) {
           if (!res.stale && desktopDocEpochRef.current === startDocEpoch && sessionDirtyMutationRevRef.current === saveStartRev) {
             markConfirmedDiskSave();
           }
-          showToast(`Saved ${res.displayName || `${rig.name}.sfshow`}.`);
+          showToast(`Saved ${res.displayName || `${serialized.rigName}.sfshow`}.`);
         }
         return;
       }
-      downloadStageFile(rig.name, 'sfshow', serialized.blob!);
-      if (sessionDirtyMutationRevRef.current === saveStartRev) {
+      downloadStageFile(serialized.rigName, 'sfshow', serialized.blob!);
+      if (sessionDirtyMutationRevRef.current === saveStartRev && sessionEpochRef.current === startSessionEpoch) {
         markConfirmedDiskSave();
       }
       return;
     }
     if (action === 'show' || action === 'loose-show' || action === 'bundle') {
       const saveStartRev = sessionDirtyMutationRevRef.current;
+      const startDocEpoch = desktopDocEpochRef.current;
+      const startSessionEpoch = sessionEpochRef.current;
       const hasDesktopConfirm = Boolean(window.stageforgeDesktop?.onSaveDownloadDone);
-      const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
+      const serialized = await serializeCurrentShow(action);
+      if (!serialized || desktopDocEpochRef.current !== startDocEpoch || sessionEpochRef.current !== startSessionEpoch) {
+        showToast(STALE_SAVE_MSG);
+        return;
+      }
       if (hasDesktopConfirm) {
         pendingDesktopSaveRevRef.current = saveStartRev;
       }
       if (action === 'bundle') {
-        const reference = activeBundleAssets.current?.retain();
-        const bundledMedia = new Map(assets.current);
-        try {
-          const { createShowBundle } = await loadShowBundle();
-          downloadStageFile(rig.name, 'stageforge.zip', await createShowBundle(file, bundledMedia, reference));
-        }
-        finally { reference?.release(); }
+        downloadStageFile(serialized.rigName, 'stageforge.zip', serialized.blob!);
       } else if (action === 'loose-show') {
-        const entries = activeBundleAssets.current?.entries ?? [];
-        const json = entries.length
-          ? (await loadShowBundle()).serializeLooseShow(file, entries)
-          : JSON.stringify(file, null, 2) + '\n';
-        downloadStageFile(rig.name, 'stageforge.loose.json', new Blob([json], { type: 'application/json' }));
+        downloadStageFile(serialized.rigName, 'stageforge.loose.json', new Blob([serialized.text!], { type: 'application/json' }));
       } else {
-        downloadStageFile(rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' }));
-        if (file.stage?.layout?.models?.length) {
+        downloadStageFile(serialized.rigName, 'stageforge.show.json', new Blob([serialized.text!], { type: 'application/json' }));
+        if (serialized.file.stage?.layout?.models?.length) {
           showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).');
         }
       }
       // On desktop, wait for Electron's `will-download` `done` state === 'completed' so canceling the Save dialog
       // never wipes dirty state or the local checkpoint (QA High-1 / DL9). On web, clear only if no edits raced.
-      if (!hasDesktopConfirm && sessionDirtyMutationRevRef.current === saveStartRev) {
+      if (!hasDesktopConfirm && sessionDirtyMutationRevRef.current === saveStartRev && sessionEpochRef.current === startSessionEpoch) {
         markConfirmedDiskSave();
       }
     } else if (action === 'glb') {
@@ -8485,7 +8575,9 @@ export const App: React.FC = () => {
     const startHistoryRev = historyEditRevisionRef.current;
     const startEpoch = sessionEpochRef.current;
     void withShowSchemas(needed, () => {
-      if (startEpoch !== sessionEpochRef.current || startHistoryRev !== historyEditRevisionRef.current || !capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') {
+      if (startEpoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
+      if (startHistoryRev !== historyEditRevisionRef.current || timelineRef.current.mode !== 'idle') {
+        showToast('The take changed while loading; trim again.');
         return;
       }
       try {

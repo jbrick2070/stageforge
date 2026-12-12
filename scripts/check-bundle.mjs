@@ -347,10 +347,15 @@ if (existsSync(swPath)) {
       }
     }
     const emittedSchemasDir = join(DIST_DIR, 'schemas');
-    if (existsSync(emittedSchemasDir)) {
+    if (!existsSync(emittedSchemasDir)) {
+      violations.push('Missing emitted dist/schemas directory; cannot verify per-version schema precache.');
+    } else {
       const publicSchemas = readdirSync(emittedSchemasDir)
         .map((name) => /^show-v(\d+)\.schema\.json$/.exec(name)?.[1])
         .filter(Boolean);
+      if (publicSchemas.length < 24) {
+        violations.push(`Expected at least 24 emitted show-v*.schema.json files in dist/schemas, found ${publicSchemas.length}.`);
+      }
       for (const ver of publicSchemas) {
         const chunkRe = new RegExp(`(?:^|/)show-v${ver}\\.schema-[^/]+\\.js$`);
         const schemaChunk = xrPrecacheJs.find((rel) => chunkRe.test(rel));

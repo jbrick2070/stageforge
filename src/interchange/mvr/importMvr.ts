@@ -1,4 +1,5 @@
 import {
+  isShowSchemaLoadingError,
   MAX_PASSTHROUGH_BYTES,
   normalizeInterchange,
   parseInterchange,
@@ -631,7 +632,7 @@ function restore(
     try {
       interchange = normalizeInterchange(parseInterchange(payload.interchange));
     } catch (error) {
-      if (payload.version >= 4) throw error;
+      if (isShowSchemaLoadingError(error) || payload.version >= 4) throw error;
       collector.add('warn', 'payload-damaged', 'The interchange metadata in this MVR file was unreadable and was left out.', 1);
     }
   }
@@ -706,7 +707,7 @@ function restore(
       : undefined;
     stage = candidate ? finalizeStage(rig, candidate) : undefined;
   } catch (error) {
-    if (payload.version >= 4) throw error;
+    if (isShowSchemaLoadingError(error) || payload.version >= 4) throw error;
     stageReadable = false;
     collector.add('warn', 'payload-damaged', 'The StageForge screens, screen cues and layout in this file were unreadable and were left out.', 1);
   }
@@ -721,7 +722,8 @@ function restore(
         itemsOf(exportMvr(rig, stageReadable ? stage : undefined, '1', interchange, resources)).map((i) => [i.uuid, i]),
       );
     }
-  } catch {
+  } catch (error) {
+    if (isShowSchemaLoadingError(error)) throw error;
     collector.add(
       'warn',
       'payload-damaged',
