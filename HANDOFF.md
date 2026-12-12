@@ -3052,3 +3052,8 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
   - R2 Low: a slow show load can replace a take recording started while it loaded.
   - R3 Low (wider than the note in the entry above): `saveTakeRecoveryNow` passes a screen value read through a stale callback, so any take save can record the previous LED wall media.
 - **Branches:** `main` is the only branch. 17 merged remote branches were deleted; `archive/local-only-20261211` is now a tag with the same commit. Sprints are now pushed one at a time (see "Current plan").
+
+### 2026-12-12, lead session: Wave 1 gate on `3582b4d`, pushed
+
+- **`npm run gate:wave` on `3582b4d`:** typecheck, unit, build and bundle passed; browser 472 passed, 11 skipped; serial perf 14 passed; desktop 31 passed, 1 skipped.
+- **agy review of `96aa040..3582b4d` (`qa-83`): NO BLOCKERS.** R1 and R2 Medium, checked in code, fixed next: while the first gizmo loads, the panel cannot see that another gizmo call cancelled it (Move stays lit with nothing attached), and its own cancel can hit the desk's pending gizmo.
