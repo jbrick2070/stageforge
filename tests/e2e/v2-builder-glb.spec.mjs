@@ -325,3 +325,472 @@ test('custom 3D GLB drop-in survives reload, exports in Show Bundle v21, falls b
     cachedTemplates: 0,
   });
 });
+
+function packTestGlb(doc, bin = new Uint8Array(0)) {
+  const pad4 = n => (4 - (n % 4)) % 4;
+  const rawJson = new TextEncoder().encode(JSON.stringify(doc));
+  const jsonPad = pad4(rawJson.byteLength);
+  const jsonLen = rawJson.byteLength + jsonPad;
+  const binPad = pad4(bin.byteLength);
+  const binLen = bin.byteLength + binPad;
+  const hasBin = bin.byteLength > 0;
+  const total = 12 + 8 + jsonLen + (hasBin ? 8 + binLen : 0);
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, total, true);
+  view.setUint32(12, jsonLen, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  out.set(rawJson, 20);
+  out.fill(0x20, 20 + rawJson.byteLength, 20 + jsonLen);
+  if (hasBin) {
+    const off = 20 + jsonLen;
+    view.setUint32(off, binLen, true);
+    view.setUint32(off + 4, 0x004e4942, true);
+    out.set(bin, off + 8);
+  }
+  return Buffer.from(out);
+}
+
+/** Build a centered box GLB spanning [-half, -half, -half] .. [half, half, half] in raw units. */
+function buildCenteredCubeGlb(half, mutate = () => {}) {
+  const pos = new Float32Array([
+    -half, -half, -half,  half, -half, -half,  half,  half, -half, -half,  half, -half,
+    -half, -half,  half,  half, -half,  half,  half,  half,  half, -half,  half,  half,
+  ]);
+  const idx = new Uint16Array([
+    0, 1, 2, 0, 2, 3,  4, 6, 5, 4, 7, 6,
+    0, 4, 5, 0, 5, 1,  2, 6, 7, 2, 7, 3,
+    0, 3, 7, 0, 7, 4,  1, 5, 6, 1, 6, 2,
+  ]);
+  const posBytes = new Uint8Array(pos.buffer);
+  const idxBytes = new Uint8Array(idx.buffer);
+  const bin = new Uint8Array(posBytes.byteLength + idxBytes.byteLength);
+  bin.set(posBytes, 0);
+  bin.set(idxBytes, posBytes.byteLength);
+  const doc = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, mode: 4 }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: 'VEC3', min: [-half, -half, -half], max: [half, half, half] },
+      { bufferView: 1, componentType: 5123, count: 36, type: 'SCALAR' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+      { buffer: 0, byteOffset: posBytes.byteLength, byteLength: idxBytes.byteLength },
+    ],
+    buffers: [{ byteLength: bin.byteLength }],
+  };
+  mutate(doc);
+  return packTestGlb(doc, bin);
+}
+
+async function countCachedAssetsInIdb(page) {
+  return await page.evaluate(async () => {
+    const dbs = await indexedDB.databases();
+    if (!dbs.some(d => d.name === 'stageforge-asset-cache')) return 0;
+    return await new Promise((resolve) => {
+      const req = indexedDB.open('stageforge-asset-cache', 1);
+      req.onerror = () => resolve(0);
+      req.onsuccess = () => {
+        const db = req.result;
+        try {
+          if (!db.objectStoreNames.contains('assets')) {
+            db.close();
+            resolve(0);
+            return;
+          }
+          const tx = db.transaction('assets', 'readonly');
+          const cReq = tx.objectStore('assets').count();
+          cReq.onsuccess = () => { db.close(); resolve(cReq.result); };
+          cReq.onerror = () => { db.close(); resolve(0); };
+        } catch {
+          db.close();
+          resolve(0);
+        }
+      };
+    });
+  });
+}
+
+test('@safety V3 over-cap and external/data-URI GLBs fail before decoder allocation with zero outbound fetches, zero GLTFLoader loads, and zero partial state', async ({ page }) => {
+  await openDesk(page);
+  const dialog = await openDesigner(page);
+  const appOrigin = new URL(page.url()).origin;
+
+  const postOpenRequests = [];
+  page.on('request', req => postOpenRequests.push(req.url()));
+
+  const upload = dialog.getByLabel('Upload custom GLB 3D model');
+  const statusRegion = dialog.locator('footer p[role="status"]');
+
+  // 1. Over 15 MiB file byte cap
+  await upload.setInputFiles({
+    name: 'oversized.glb',
+    mimeType: 'model/gltf-binary',
+    buffer: Buffer.alloc(15 * 1024 * 1024 + 16),
+  });
+  await expect(statusRegion).toContainText(/15 MiB/i);
+
+  // 2. Over 64-image count cap
+  const png1x1 = Buffer.alloc(32);
+  png1x1.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  png1x1.writeUInt32BE(1, 16);
+  png1x1.writeUInt32BE(1, 20);
+  const posBytes = new Uint8Array(new Float32Array([-0.5, 0, -0.5, 0.5, 0, -0.5, 0, 1, 0.5]).buffer);
+  const bin65 = new Uint8Array(posBytes.byteLength + png1x1.byteLength);
+  bin65.set(posBytes, 0);
+  bin65.set(png1x1, posBytes.byteLength);
+  const overImagesGlb = packTestGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, mode: 4 }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+      { buffer: 0, byteOffset: posBytes.byteLength, byteLength: png1x1.byteLength },
+    ],
+    buffers: [{ byteLength: bin65.byteLength }],
+    images: Array.from({ length: 65 }, () => ({ bufferView: 1, mimeType: 'image/png' })),
+  }, bin65);
+  await upload.setInputFiles({ name: 'many-images.glb', mimeType: 'model/gltf-binary', buffer: overImagesGlb });
+  await expect(statusRegion).toContainText(/65 images.*maximum is 64/i);
+
+  // 3. Over 150,000-triangle cap
+  const overTriIndices = new Uint8Array(new Uint16Array(150_001 * 3).buffer);
+  const binTri = new Uint8Array(posBytes.byteLength + overTriIndices.byteLength);
+  binTri.set(posBytes, 0);
+  binTri.set(overTriIndices, posBytes.byteLength);
+  const overTrisGlb = packTestGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, mode: 4 }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 150_001 * 3, type: 'SCALAR' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+      { buffer: 0, byteOffset: posBytes.byteLength, byteLength: overTriIndices.byteLength },
+    ],
+    buffers: [{ byteLength: binTri.byteLength }],
+  }, binTri);
+  await upload.setInputFiles({ name: 'over-tris.glb', mimeType: 'model/gltf-binary', buffer: overTrisGlb });
+  await expect(statusRegion).toContainText(/150,000/);
+
+  // 4. External buffer URI, external image URI, and data: URI GLBs
+  const extBufGlb = buildCenteredCubeGlb(0.5, (doc) => {
+    doc.buffers[0].uri = 'http://127.0.0.1:9/hostile.bin';
+  });
+  await upload.setInputFiles({ name: 'ext-buf.glb', mimeType: 'model/gltf-binary', buffer: extBufGlb });
+  await expect(statusRegion).toContainText(/URI/i);
+
+  const extImgGlb = buildCenteredCubeGlb(0.5, (doc) => {
+    doc.images = [{ uri: 'https://evil.invalid/leak.png' }];
+  });
+  await upload.setInputFiles({ name: 'ext-img.glb', mimeType: 'model/gltf-binary', buffer: extImgGlb });
+  await expect(statusRegion).toContainText(/URI/i);
+
+  const dataImgGlb = buildCenteredCubeGlb(0.5, (doc) => {
+    doc.images = [{ uri: 'data:image/png;base64,AAAA' }];
+  });
+  await upload.setInputFiles({ name: 'data-img.glb', mimeType: 'model/gltf-binary', buffer: dataImgGlb });
+  await expect(statusRegion).toContainText(/URI/i);
+
+  // Zero off-origin or data: requests, and zero GLTFLoader / userGlbParse decoder chunk requests!
+  expect(postOpenRequests.filter(u => !u.startsWith(appOrigin))).toEqual([]);
+  expect(postOpenRequests.filter(u => /GLTFLoader|userGlbParse/i.test(u))).toEqual([]);
+
+  // Zero preview state, zero draft models, zero scene entries, zero IndexedDB entries.
+  await expect(dialog.getByTestId('glb-import-preview')).toHaveCount(0);
+  await expect(dialog.getByLabel('Plan objects').locator('optgroup[label="Custom 3D models"]')).toHaveCount(0);
+  expect(await countCachedAssetsInIdb(page)).toBe(0);
+  expect(await page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModels)).toEqual({
+    entries: 0,
+    cachedTemplates: 0,
+  });
+});
+
+test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cancel 0-IDB), 2D/3D stage scale, cold V2 bundle reopen, move and Undo, and unsupported-material visible fallback', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const consoleNoise = [];
+  page.on('console', msg => {
+    if (msg.type() === 'error' || /THREE\.GLTFLoader/i.test(msg.text())) {
+      consoleNoise.push(`${msg.type()}: ${msg.text()}`);
+    }
+  });
+  page.on('pageerror', err => consoleNoise.push(err.message));
+
+  await openDesk(page);
+  const dialog = await openDesigner(page);
+
+  // Build a centered 100 x 100 x 100 cube ([-50..50]) authored in centimetres (= exact 1 x 1 x 1 m when unit = 'cm').
+  const cube100Cm = buildCenteredCubeGlb(50);
+  const cubeSha256 = createHash('sha256').update(cube100Cm).digest('hex');
+
+  // 1. Upload with initial unit 'm' -> pre-placement preview opens with 0 IndexedDB writes and 0 draft models.
+  const upload = dialog.getByLabel('Upload custom GLB 3D model');
+  await upload.setInputFiles({ name: 'test-cube-1m.glb', mimeType: 'model/gltf-binary', buffer: cube100Cm });
+  const preview = dialog.getByTestId('glb-import-preview');
+  await expect(preview).toBeVisible();
+  await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('100 m W × 100 m D × 100 m H');
+  expect(await countCachedAssetsInIdb(page)).toBe(0);
+
+  // Selecting a truss on the plan must NOT unmount or lose the pending GLB preview!
+  const firstTrussId = await dialog.locator('[data-item="truss"]').first().getAttribute('data-id');
+  await dialog.getByLabel('Plan objects').selectOption(`t:${firstTrussId}`);
+  await expect(preview).toBeVisible();
+  await dialog.getByLabel('Plan objects').selectOption('');
+  await expect(preview).toBeVisible();
+
+  // Switch preview unit to 'cm' -> live-recomputes 1 x 1 x 1 m bounds and +0.5 m base pivot shift!
+  await preview.getByLabel('Preview model unit').selectOption('cm');
+  await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('1 m W × 1 m D × 1 m H');
+  await expect(dialog.getByTestId('glb-preview-bounds')).toContainText('X [-0.5 .. 0.5], Y [-0.5 .. 0.5], Z [-0.5 .. 0.5]');
+  await expect(dialog.getByTestId('glb-preview-pivot')).toContainText('shifts Y by +0.5 m');
+
+  // Toggle auto-ground pivot off and back on.
+  const pivotCheck = preview.getByLabel('Preview auto-ground pivot');
+  await pivotCheck.uncheck();
+  await expect(dialog.getByTestId('glb-preview-pivot')).toContainText('Origin pivot');
+  await pivotCheck.check();
+  await expect(dialog.getByTestId('glb-preview-pivot')).toContainText('shifts Y by +0.5 m');
+
+  // Escape cancels the preview FIRST (keeping Stage Designer open) with 0 IndexedDB writes.
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  expect(await countCachedAssetsInIdb(page)).toBe(0);
+
+  // Re-upload same file (proving input value cleared!) and test Cancel import button -> still 0 IndexedDB writes.
+  await upload.setInputFiles({ name: 'test-cube-1m.glb', mimeType: 'model/gltf-binary', buffer: cube100Cm });
+  await expect(preview).toBeVisible();
+  await preview.getByRole('button', { name: 'Cancel import', exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  expect(await countCachedAssetsInIdb(page)).toBe(0);
+
+  // 2. Re-upload 1 m cube (importUnit remained 'cm') and click Place model -> verify 2D SVG footprint is 1 m x 1 m!
+  await upload.setInputFiles({ name: 'test-cube-1m.glb', mimeType: 'model/gltf-binary', buffer: cube100Cm });
+  await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('1 m W × 1 m D × 1 m H');
+  await preview.getByRole('button', { name: 'Place model', exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(dialog.getByTestId('selected-model-inspector')).toBeVisible();
+  expect(await countCachedAssetsInIdb(page)).toBe(1);
+
+  const planPointsAttr = await dialog.locator('[data-item="model"] polygon').first().getAttribute('points');
+  expect(planPointsAttr).toBeTruthy();
+  const planCoords = planPointsAttr.trim().split(/\s+/).map(pair => pair.split(',').map(Number));
+  const xs2d = planCoords.map(c => c[0]);
+  const zs2d = planCoords.map(c => c[1]);
+  expect(Math.max(...xs2d) - Math.min(...xs2d)).toBeCloseTo(1, 3);
+  expect(Math.max(...zs2d) - Math.min(...zs2d)).toBeCloseTo(1, 3);
+
+  // Also upload a second GLB with unsupported material extensions (`KHR_materials_transmission` + required `KHR_materials_pbrSpecularGlossiness`).
+  const fallbackGlb = buildCenteredCubeGlb(0.5, (doc) => {
+    doc.extensionsUsed = ['KHR_materials_transmission', 'KHR_materials_pbrSpecularGlossiness'];
+    doc.extensionsRequired = ['KHR_materials_pbrSpecularGlossiness'];
+    doc.materials = [
+      { name: 'Glass', extensions: { KHR_materials_transmission: { transmissionFactor: 1 } } },
+      { name: 'SpecGloss', extensions: { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [1, 1, 1, 1] } } },
+    ];
+    doc.meshes[0].primitives = [
+      { ...doc.meshes[0].primitives[0], material: 0 },
+      { ...doc.meshes[0].primitives[0], material: 1 },
+    ];
+  });
+  const fallbackSha256 = createHash('sha256').update(fallbackGlb).digest('hex');
+
+  await dialog.getByLabel('Import model unit').selectOption('m');
+  await upload.setInputFiles({ name: 'unsupported-mat-prop.glb', mimeType: 'model/gltf-binary', buffer: fallbackGlb });
+  await expect(preview).toBeVisible();
+  await expect(dialog.getByTestId('glb-preview-warnings')).toContainText(/KHR_materials_pbrSpecularGlossiness.*KHR_materials_transmission.*amber fallback/i);
+  await preview.getByRole('button', { name: 'Place model', exact: true }).click();
+  await expect(dialog.getByTestId('selected-model-warnings')).toContainText(/amber fallback/i);
+  await dialog.getByLabel('Model X (m)').fill('3');
+
+  // Apply design and verify 3D world bounds of the 1 m cube + fallbackMaterials count + zero console warnings.
+  await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect.poll(() => page.evaluate(() => {
+    const s = window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus;
+    return s?.settled && s?.loaded === 2 ? s : null;
+  })).toBeTruthy();
+
+  const liveStatus = await page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus);
+  expect(liveStatus.placeholder).toBe(0);
+  expect(liveStatus.fallbackMaterials).toBeGreaterThanOrEqual(1);
+  // First model is the 1 m cube at X = 0, Z = 0 -> world box [-0.5..0.5] in X and Z, and exact 1.0 m height!
+  const cubeBox = liveStatus.worldBoxes.find(b => Math.abs(b[0] - (-0.5)) < 0.01);
+  expect(cubeBox).toBeDefined();
+  expect(cubeBox[3] - cubeBox[0]).toBeCloseTo(1, 3);
+  expect(cubeBox[4] - cubeBox[1]).toBeCloseTo(1, 3);
+  expect(cubeBox[5] - cubeBox[2]).toBeCloseTo(1, 3);
+  expect(cubeBox[1]).toBeGreaterThan(0); // sits cleanly on top of the raised stage deck surface
+
+  // 3. Export Show Bundle (.stageforge.zip) and verify original SHA-256 bytes of BOTH models are unmutated.
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const filesDialog = page.getByRole('dialog', { name: 'Show files' });
+  await expect(filesDialog).toBeVisible();
+  const dlPromise = page.waitForEvent('download');
+  await filesDialog.getByRole('button', { name: /Save show bundle/i }).click();
+  const zipPath = await (await dlPromise).path();
+  const zipBytes = new Uint8Array(await readFile(zipPath));
+  const archive = unzipSync(zipBytes);
+  expect(Buffer.from(archive[`assets/${cubeSha256}`]).equals(cube100Cm)).toBe(true);
+  expect(Buffer.from(archive[`assets/${fallbackSha256}`]).equals(fallbackGlb)).toBe(true);
+
+  // 4. Cold reopen in a brand-new isolated BrowserContext (empty IndexedDB & empty localStorage), then move & Undo!
+  const coldContext = await browser.newContext();
+  const coldConsoleNoise = [];
+  try {
+    const coldPage = await coldContext.newPage();
+    coldPage.on('console', msg => {
+      if (msg.type() === 'error' || /THREE\.GLTFLoader/i.test(msg.text())) {
+        coldConsoleNoise.push(`${msg.type()}: ${msg.text()}`);
+      }
+    });
+    coldPage.on('pageerror', err => coldConsoleNoise.push(err.message));
+
+    await openDesk(coldPage);
+    expect(await countCachedAssetsInIdb(coldPage)).toBe(0);
+
+    await coldPage.getByRole('button', { name: 'Show files', exact: true }).click();
+    const coldFiles = coldPage.getByRole('dialog', { name: 'Show files' });
+    await coldFiles.getByLabel('Open show file').setInputFiles({
+      name: 'cold-reopen.stageforge.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(zipBytes),
+    });
+    await expect(coldFiles).toBeHidden();
+
+    await expect.poll(() => coldPage.evaluate(() => {
+      const s = window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus;
+      return s?.settled && s?.loaded === 2 ? s : null;
+    })).toBeTruthy();
+
+    const coldStatus = await coldPage.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus);
+    expect(coldStatus.placeholder).toBe(0);
+    expect(coldStatus.fallbackMaterials).toBeGreaterThanOrEqual(1);
+    const coldCubeBox = coldStatus.worldBoxes.find(b => Math.abs(b[0] - (-0.5)) < 0.01);
+    expect(coldCubeBox).toBeDefined();
+    expect(coldCubeBox[3] - coldCubeBox[0]).toBeCloseTo(1, 3);
+    expect(coldCubeBox[4] - coldCubeBox[1]).toBeCloseTo(1, 3);
+    expect(coldCubeBox[5] - coldCubeBox[2]).toBeCloseTo(1, 3);
+
+    // Move the 1 m cube to X = -2.5 m in Stage Designer, Apply, verify 3D world bounds shifted, then Studio Undo restores X = 0!
+    const coldDesigner = await openDesigner(coldPage);
+    const cubeOptVal = await coldDesigner
+      .getByLabel('Plan objects')
+      .locator('optgroup[label="Custom 3D models"] option', { hasText: 'test-cube-1m' })
+      .getAttribute('value');
+    await coldDesigner.getByLabel('Plan objects').selectOption(cubeOptVal);
+    await coldDesigner.getByLabel('Model X (m)').fill('-2.5');
+    await coldDesigner.getByRole('button', { name: 'Apply design', exact: true }).click();
+    await expect(coldDesigner).toBeHidden();
+
+    await expect.poll(() => coldPage.evaluate(() => {
+      const boxes = window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus.worldBoxes;
+      return boxes.some(b => Math.abs(b[0] - (-3.0)) < 0.01 && Math.abs(b[3] - (-2.0)) < 0.01);
+    })).toBe(true);
+
+    const studioUndo = coldPage.getByRole('button', { name: /^Undo/ });
+    await expect(studioUndo).toBeEnabled();
+    await studioUndo.click();
+
+    await expect.poll(() => coldPage.evaluate(() => {
+      const boxes = window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus.worldBoxes;
+      return boxes.some(b => Math.abs(b[0] - (-0.5)) < 0.01 && Math.abs(b[3] - 0.5) < 0.01);
+    })).toBe(true);
+
+    expect(await coldPage.evaluate(() => ({
+      live: window.stageforgeProbe.dmxLive(),
+      armed: window.stageforgeProbe.dmxArmed(),
+    }))).toEqual({ live: false, armed: false });
+    expect(coldConsoleNoise).toEqual([]);
+  } finally {
+    await coldContext.close();
+  }
+
+  // 5. Stored asset breaking a cap (e.g. 65 images > 64 cap) loads as a bounding-box placeholder AND surfaces a clear status notice in Stage Designer.
+  const png1 = Buffer.alloc(32);
+  png1.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  png1.writeUInt32BE(1, 16);
+  png1.writeUInt32BE(1, 20);
+  const pos3 = new Uint8Array(new Float32Array([-0.5, 0, -0.5, 0.5, 0, -0.5, 0, 1, 0.5]).buffer);
+  const binStored = new Uint8Array(pos3.byteLength + png1.byteLength);
+  binStored.set(pos3, 0);
+  binStored.set(png1, pos3.byteLength);
+  const legacyOverCapGlb = packTestGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, mode: 4 }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: pos3.byteLength },
+      { buffer: 0, byteOffset: pos3.byteLength, byteLength: png1.byteLength },
+    ],
+    buffers: [{ byteLength: binStored.byteLength }],
+    images: Array.from({ length: 65 }, () => ({ bufferView: 1, mimeType: 'image/png' })),
+  }, binStored);
+  const legacyDigest = createHash('sha256').update(legacyOverCapGlb).digest('hex');
+
+  await page.evaluate(async ({ digest, bytes }) => {
+    await new Promise((resolve, reject) => {
+      const req = indexedDB.open('stageforge-asset-cache', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('assets')) db.createObjectStore('assets', { keyPath: 'sha256' });
+      };
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('assets', 'readwrite');
+        tx.objectStore('assets').put({
+          sha256: digest,
+          bytes: new Uint8Array(bytes),
+          mime: 'model/gltf-binary',
+          name: 'legacy-overcap.glb',
+          storedAt: Date.now(),
+        });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }, { digest: legacyDigest, bytes: [...legacyOverCapGlb] });
+
+  const exportedShow = JSON.parse(new TextDecoder().decode(archive['show.json']));
+  const legacyShow = structuredClone(exportedShow);
+  legacyShow.stage.layout.models = [{
+    ...legacyShow.stage.layout.models[0],
+    name: 'legacy-overcap',
+    assetSha256: legacyDigest,
+  }];
+  await filesDialog.getByLabel('Open show file').setInputFiles({
+    name: 'legacy-overcap.stageforge.show.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(legacyShow)),
+  });
+  await expect(filesDialog).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModels)).toEqual({
+    entries: 1,
+    cachedTemplates: 0,
+  });
+
+  const legacyDesigner = await openDesigner(page);
+  const legacyModelId = legacyShow.stage.layout.models[0].id;
+  await legacyDesigner.getByLabel('Plan objects').selectOption(`m:${legacyModelId}`);
+  await expect(legacyDesigner.getByTestId('selected-model-validation-error')).toContainText(/model exceeds current GLB limits.*65 images/i);
+
+  expect(consoleNoise).toEqual([]);
+});

@@ -27,13 +27,32 @@ const {
   countReplacedIdentities,
   previewAutoPlace,
 } = await compiler.ssrLoadModule('/src/data/fixtureAutoPlace.ts');
+const THREE = await compiler.ssrLoadModule('three');
 const {
   checkSceneModelBudgets,
+  MAX_TOTAL_USER_GLB_TEXTURE_BYTES,
+  MAX_TOTAL_USER_GLB_TRIANGLES,
+  MAX_USER_GLB_ACCESSOR_BYTES,
   MAX_USER_GLB_BYTES,
+  MAX_USER_GLB_IMAGES,
+  MAX_USER_GLB_JSON_BYTES,
+  MAX_USER_GLB_MATERIALS,
+  MAX_USER_GLB_MESHES,
+  MAX_USER_GLB_NODES,
+  MAX_USER_GLB_PRIMITIVE_ATTRIBUTES,
+  MAX_USER_GLB_PRIMITIVES,
+  MAX_USER_GLB_SAMPLERS,
+  MAX_USER_GLB_SCENE_NODE_VISITS,
+  MAX_USER_GLB_TEXTURE_DIM,
+  MAX_USER_GLB_TEXTURES,
+  MAX_USER_GLB_TRIANGLES,
+  MODEL_SOURCE_UNITS,
+  scaleBoundsByUnit,
   validateUserGlb,
 } = await compiler.ssrLoadModule('/src/data/userGlb.ts');
 const {
   convertModelBoundsUnit,
+  createModelGlbBundleAsset,
   createStageModel,
   modelPlanFootprint,
   modelScaledDimensions,
@@ -41,6 +60,18 @@ const {
   removeStageModel,
   upsertStageModel,
 } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
+const {
+  parseUserGlbScene,
+  USER_GLB_FALLBACK_COLOR,
+  USER_GLB_FALLBACK_EMISSIVE,
+} = await compiler.ssrLoadModule('/src/engine/userGlbParse.ts');
+const { UserModelManager } = await compiler.ssrLoadModule('/src/engine/userModels.ts');
+const { evaluateRigLoads } = await compiler.ssrLoadModule('/src/data/rigLoads.ts');
+const { computePowerReport } = await compiler.ssrLoadModule('/src/data/powerReport.ts');
+const { calculateProductionEstimate } = await compiler.ssrLoadModule('/src/data/productionEstimator.ts');
+const { evaluatePreflight } = await compiler.ssrLoadModule('/src/data/preflight.ts');
+const { createShowBundle, openShowBundle } = await compiler.ssrLoadModule('/src/data/showBundle.ts');
+const { parseViewerSource } = await compiler.ssrLoadModule('/src/viewer/parseViewer.ts');
 const { makeShowFile, parseShowFile, V21_SCHEMA_URL } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { readSavedDesign, writeSavedDesign } = await compiler.ssrLoadModule('/src/data/savedDesign.ts');
 const { finalizeStage, moveStageItem, removeStageItem } = await compiler.ssrLoadModule('/src/data/stagePlan.ts');
@@ -623,4 +654,624 @@ test('validateUserGlb computes bounds from binary float32 vertices over spoofed 
     view.setFloat32(8, Number.POSITIVE_INFINITY, true);
   });
   assert.throws(() => validateUserGlb(infGlb, 'm'), /non-finite/i);
+});
+
+/** Build a valid PNG header slice of declared width × height. */
+function makePngHeader(width, height) {
+  const buf = new Uint8Array(32);
+  buf.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const view = new DataView(buf.buffer);
+  view.setUint32(16, width, false);
+  view.setUint32(20, height, false);
+  return buf;
+}
+
+/** Build an arbitrary box GLB spanning [minX, minY, minZ] .. [maxX, maxY, maxZ] (12 triangles). */
+function makeCustomBoundsBoxGlb([minX, minY, minZ], [maxX, maxY, maxZ]) {
+  const pos = new Float32Array([
+    minX, minY, minZ,  maxX, minY, minZ,  maxX, maxY, minZ,  minX, maxY, minZ,
+    minX, minY, maxZ,  maxX, minY, maxZ,  maxX, maxY, maxZ,  minX, maxY, maxZ,
+  ]);
+  const idx = new Uint16Array([
+    0, 1, 2, 0, 2, 3,  4, 6, 5, 4, 7, 6,
+    0, 4, 5, 0, 5, 1,  2, 6, 7, 2, 7, 3,
+    0, 3, 7, 0, 7, 4,  1, 5, 6, 1, 6, 2,
+  ]);
+  const posBytes = new Uint8Array(pos.buffer);
+  const idxBytes = new Uint8Array(idx.buffer);
+  const bin = new Uint8Array(posBytes.byteLength + idxBytes.byteLength);
+  bin.set(posBytes, 0);
+  bin.set(idxBytes, posBytes.byteLength);
+  return packGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, mode: 4 }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: 'VEC3', min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+      { bufferView: 1, componentType: 5123, count: 36, type: 'SCALAR' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+      { buffer: 0, byteOffset: posBytes.byteLength, byteLength: idxBytes.byteLength },
+    ],
+    buffers: [{ byteLength: bin.byteLength }],
+  }, bin);
+}
+
+test('V3 cap and cap+1 pre-allocation matrix covers every byte, JSON, accessor, node, mesh, primitive, attribute, material, image, sampler, texture, triangle, and multi-sampler GPU budget', () => {
+  // 1. File byte cap: exact 15 MiB valid GLB passes; 15 MiB + 4 B fails before JSON parse.
+  const baseMin = makeMinimalGlb();
+  // Growing `buffers[0].byteLength` from 2 digits (`36`) to 8 digits (`15728336`) adds 6 JSON bytes -> +4 padded JSON bytes.
+  const exactBinPad = MAX_USER_GLB_BYTES - baseMin.byteLength - 4;
+  assert.equal(exactBinPad % 4, 0);
+  const exactMaxFileGlb = makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.buffers[0].byteLength = vertLen + exactBinPad;
+  }, new Uint8Array(exactBinPad));
+  assert.equal(exactMaxFileGlb.byteLength, MAX_USER_GLB_BYTES);
+  assert.equal(validateUserGlb(exactMaxFileGlb).bytes, MAX_USER_GLB_BYTES);
+  assert.throws(() => validateUserGlb(new Uint8Array(MAX_USER_GLB_BYTES + 4)), /15 MiB/);
+
+  // 2. JSON chunk cap: exact 4 MiB JSON chunk passes; 4 MiB + 4 B fails.
+  const buildWithJsonLen = (targetJsonLen) => {
+    const verts = new Float32Array([-1, 0, -0.5, 1, 0, -0.5, 0, 2, 0.5]);
+    const bin = new Uint8Array(verts.buffer);
+    const rawJson = new TextEncoder().encode(JSON.stringify({
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, mode: 4 }] }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength }],
+      buffers: [{ byteLength: bin.byteLength }],
+    }));
+    const total = 20 + targetJsonLen + 8 + bin.byteLength;
+    const out = new Uint8Array(total);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, 0x46546c67, true);
+    view.setUint32(4, 2, true);
+    view.setUint32(8, total, true);
+    view.setUint32(12, targetJsonLen, true);
+    view.setUint32(16, 0x4e4f534a, true);
+    out.set(rawJson, 20);
+    out.fill(0x20, 20 + rawJson.byteLength, 20 + targetJsonLen);
+    const binOff = 20 + targetJsonLen;
+    view.setUint32(binOff, bin.byteLength, true);
+    view.setUint32(binOff + 4, 0x004e4942, true);
+    out.set(bin, binOff + 8);
+    return out;
+  };
+  assert.doesNotThrow(() => validateUserGlb(buildWithJsonLen(MAX_USER_GLB_JSON_BYTES)));
+  assert.throws(() => validateUserGlb(buildWithJsonLen(MAX_USER_GLB_JSON_BYTES + 4)), /4 MiB|JSON/);
+
+  // 3. Decoded accessor byte budget (30 MiB): exact 30 MiB via shared bufferView passes; +12 B fails.
+  const chunkFloats = 1024 * 1024; // 1,048,576 bytes = 1 MiB (divisible by 16 for VEC4)
+  const oneMibBuf = new Uint8Array(chunkFloats - 36);
+  const exact30MibGlb = makeMinimalGlb((doc) => {
+    // Base POSITION accessor[0] is 3 * 12 = 36 bytes. Add 29 x 1 MiB + (1 MiB - 36 B) = exact 30 MiB.
+    doc.bufferViews.push({ buffer: 0, byteOffset: 0, byteLength: chunkFloats });
+    for (let i = 0; i < 29; i++) {
+      doc.accessors.push({ bufferView: 1, componentType: 5126, count: chunkFloats / 4, type: 'SCALAR' });
+    }
+    doc.accessors.push({ bufferView: 1, componentType: 5126, count: (chunkFloats - 36) / 4, type: 'SCALAR' });
+  }, oneMibBuf);
+  assert.doesNotThrow(() => validateUserGlb(exact30MibGlb));
+  const over30MibGlb = makeMinimalGlb((doc) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: 0, byteLength: chunkFloats });
+    for (let i = 0; i < 30; i++) {
+      doc.accessors.push({ bufferView: 1, componentType: 5126, count: chunkFloats / 4, type: 'SCALAR' });
+    }
+  }, oneMibBuf);
+  assert.equal(MAX_USER_GLB_ACCESSOR_BYTES, 30 * 1024 * 1024);
+  assert.throws(() => validateUserGlb(over30MibGlb), /decoded geometry buffer budget/);
+
+  // 4. Nodes: 1,024 passes; 1,025 fails.
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc) => {
+    doc.nodes = Array.from({ length: MAX_USER_GLB_NODES }, (_, i) => (i === 0 ? { mesh: 0 } : {}));
+  })));
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc) => {
+    doc.nodes = Array.from({ length: MAX_USER_GLB_NODES + 1 }, (_, i) => (i === 0 ? { mesh: 0 } : {}));
+  })), /1024/);
+
+  // 5. Scene node visits: exact 8,192 passes; 8,193 fails.
+  // A 13-level binary DAG (`1 + 2 + 4 + ... + 4096 = 8,191` visits) + 1 extra root = exact 8,192 visits!
+  const buildVisitDag = (extraRoots) => makeMinimalGlb((doc) => {
+    const levels = 13; // 2^13 - 1 = 8191 visits from node 0
+    doc.nodes = Array.from({ length: levels }, (_, i) => (i < levels - 1 ? { children: [i + 1, i + 1] } : {}));
+    doc.nodes[0].mesh = 0;
+    doc.scenes = [{ nodes: [0, ...Array.from({ length: extraRoots }, () => levels - 1)] }];
+  });
+  assert.equal(MAX_USER_GLB_SCENE_NODE_VISITS, 8192);
+  assert.doesNotThrow(() => validateUserGlb(buildVisitDag(1)));
+  assert.throws(() => validateUserGlb(buildVisitDag(2)), /8192/);
+
+  // 6. Meshes: 256 passes; 257 fails.
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc) => {
+    const prim = doc.meshes[0].primitives[0];
+    doc.meshes = Array.from({ length: MAX_USER_GLB_MESHES }, () => ({ primitives: [prim] }));
+  })));
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc) => {
+    const prim = doc.meshes[0].primitives[0];
+    doc.meshes = Array.from({ length: MAX_USER_GLB_MESHES + 1 }, () => ({ primitives: [prim] }));
+  })), /256/);
+
+  // 7. Mesh primitives: 512 passes; 513 fails.
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc) => {
+    const prim = doc.meshes[0].primitives[0];
+    doc.meshes = [{ primitives: Array.from({ length: MAX_USER_GLB_PRIMITIVES }, () => prim) }];
+  })));
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc) => {
+    const prim = doc.meshes[0].primitives[0];
+    doc.meshes = [{ primitives: Array.from({ length: MAX_USER_GLB_PRIMITIVES + 1 }, () => prim) }];
+  })), /512/);
+
+  // 8. Vertex attributes per primitive: 16 passes; 17 fails.
+  const buildAttrGlb = (count) => makeMinimalGlb((doc) => {
+    const attrs = { POSITION: 0 };
+    for (let i = 1; i < count; i++) attrs[`_ATTR_${i}`] = 0;
+    doc.meshes[0].primitives[0].attributes = attrs;
+  });
+  assert.doesNotThrow(() => validateUserGlb(buildAttrGlb(MAX_USER_GLB_PRIMITIVE_ATTRIBUTES)));
+  assert.throws(() => validateUserGlb(buildAttrGlb(MAX_USER_GLB_PRIMITIVE_ATTRIBUTES + 1)), /16/);
+
+  // 9. Materials: 128 passes; 129 fails.
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc) => {
+    doc.materials = Array.from({ length: MAX_USER_GLB_MATERIALS }, () => ({}));
+  })));
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc) => {
+    doc.materials = Array.from({ length: MAX_USER_GLB_MATERIALS + 1 }, () => ({}));
+  })), /128/);
+
+  // 10. Images, samplers, and textures: exact cap passes; cap + 1 fails.
+  const tinyPng = makePngHeader(1, 1);
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: tinyPng.byteLength });
+    doc.images = Array.from({ length: MAX_USER_GLB_IMAGES }, () => ({ bufferView: 1, mimeType: 'image/png' }));
+    doc.samplers = Array.from({ length: MAX_USER_GLB_SAMPLERS }, () => ({}));
+    doc.textures = Array.from({ length: MAX_USER_GLB_TEXTURES }, (_, i) => ({ source: i % MAX_USER_GLB_IMAGES, sampler: i }));
+  }, tinyPng)));
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: tinyPng.byteLength });
+    doc.images = Array.from({ length: MAX_USER_GLB_IMAGES + 1 }, () => ({ bufferView: 1, mimeType: 'image/png' }));
+  }, tinyPng)), /64/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc) => {
+    doc.samplers = Array.from({ length: MAX_USER_GLB_SAMPLERS + 1 }, () => ({}));
+  })), /128/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: tinyPng.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.textures = Array.from({ length: MAX_USER_GLB_TEXTURES + 1 }, () => ({ source: 0 }));
+  }, tinyPng)), /128/);
+
+  // 11. Per-model triangles (150,000 passes; 150,001 fails) and scene total triangles (400,000 passes; 400,001 fails).
+  const exact150kBytes = new Uint8Array(new Uint16Array(MAX_USER_GLB_TRIANGLES * 3).buffer);
+  const exact150kGlb = makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: exact150kBytes.byteLength });
+    doc.accessors.push({ bufferView: 1, componentType: 5123, count: MAX_USER_GLB_TRIANGLES * 3, type: 'SCALAR' });
+    doc.meshes[0].primitives[0].indices = 1;
+  }, exact150kBytes);
+  assert.equal(validateUserGlb(exact150kGlb).triangles, MAX_USER_GLB_TRIANGLES);
+
+  const d1 = '1'.repeat(64);
+  const d2 = '2'.repeat(64);
+  const exactSceneStats = new Map([
+    [d1, { triangles: 150_000, decodedTextureBytes: 1024 }],
+    [d2, { triangles: 100_000, decodedTextureBytes: 1024 }],
+  ]);
+  assert.equal(checkSceneModelBudgets([d1, d1, d2], exactSceneStats).error, undefined);
+  assert.equal(checkSceneModelBudgets([d1, d1, d2], exactSceneStats).totalTriangles, MAX_TOTAL_USER_GLB_TRIANGLES);
+  const overSceneStats = new Map([
+    [d1, { triangles: 150_000, decodedTextureBytes: 1024 }],
+    [d2, { triangles: 100_001, decodedTextureBytes: 1024 }],
+  ]);
+  assert.match(checkSceneModelBudgets([d1, d1, d2], overSceneStats).error, /400,000/);
+
+  // 12. Texture dimensions (2048x2048 passes; 2049x1 and 1x2049 fail).
+  const png2048 = makePngHeader(MAX_USER_GLB_TEXTURE_DIM, MAX_USER_GLB_TEXTURE_DIM);
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png2048.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+  }, png2048)));
+  for (const [w, h] of [[MAX_USER_GLB_TEXTURE_DIM + 1, 1], [1, MAX_USER_GLB_TEXTURE_DIM + 1]]) {
+    const overDimPng = makePngHeader(w, h);
+    assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+      doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: overDimPng.byteLength });
+      doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    }, overDimPng)), /2048/);
+  }
+
+  // 13. Decoded RGBA texture memory (64 MiB with x1.34 mipmaps) AND multi-sampler / multi-colorSpace GPU copy charging.
+  // Two 2048x2048 images (~42.88 MiB) pass; three (~64.32 MiB > 64 MiB) fail.
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png2048.byteLength });
+    doc.images = [{ bufferView: 1 }, { bufferView: 1 }];
+  }, png2048)));
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png2048.byteLength });
+    doc.images = [{ bufferView: 1 }, { bufferView: 1 }, { bufferView: 1 }];
+  }, png2048)), /64 MiB/);
+
+  // Single 1024x1024 image behind 4 distinct samplers charges 4x; single 2048x2048 image behind 4 samplers exceeds 64 MiB!
+  const png1024 = makePngHeader(1024, 1024);
+  const single1024Bytes = Math.ceil(1024 * 1024 * 4 * 1.34);
+  const fourSamplers = [
+    { wrapS: 10497, wrapT: 10497 },
+    { wrapS: 33071, wrapT: 10497 },
+    { wrapS: 33648, wrapT: 10497 },
+    { wrapS: 33071, wrapT: 33071 },
+  ];
+  const multiSampler1024 = validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png1024.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.samplers = fourSamplers;
+    doc.textures = fourSamplers.map((_, i) => ({ source: 0, sampler: i }));
+    doc.materials = fourSamplers.map((_, i) => ({ pbrMetallicRoughness: { baseColorTexture: { index: i } } }));
+  }, png1024));
+  assert.equal(multiSampler1024.decodedTextureBytes, single1024Bytes * 4);
+
+  // Same 1024x1024 image used as both sRGB (baseColorTexture) and linear (normalTexture) charges 2x.
+  const dualRole1024 = validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png1024.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.textures = [{ source: 0 }];
+    doc.materials = [{
+      pbrMetallicRoughness: { baseColorTexture: { index: 0 } },
+      normalTexture: { index: 0 },
+    }];
+  }, png1024));
+  assert.equal(dualRole1024.decodedTextureBytes, single1024Bytes * 2);
+
+  // Single 2048x2048 image behind 4 distinct samplers (~85.76 MiB > 64 MiB) is rejected before decoder allocation!
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: png2048.byteLength });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }];
+    doc.samplers = fourSamplers;
+    doc.textures = fourSamplers.map((_, i) => ({ source: 0, sampler: i }));
+    doc.materials = fourSamplers.map((_, i) => ({ pbrMetallicRoughness: { baseColorTexture: { index: i } } }));
+  }, png2048)), /64 MiB/);
+
+  // Aggregate scene texture memory budget: exact 64 MiB passes; 64 MiB + 1 fails.
+  const exactTexMap = new Map([
+    [d1, { triangles: 12, decodedTextureBytes: 32 * 1024 * 1024 }],
+    [d2, { triangles: 12, decodedTextureBytes: 32 * 1024 * 1024 }],
+  ]);
+  assert.equal(checkSceneModelBudgets([d1, d2], exactTexMap).totalTextureBytes, MAX_TOTAL_USER_GLB_TEXTURE_BYTES);
+  assert.equal(checkSceneModelBudgets([d1, d2], exactTexMap).error, undefined);
+  const overTexMap = new Map([
+    [d1, { triangles: 12, decodedTextureBytes: 32 * 1024 * 1024 }],
+    [d2, { triangles: 12, decodedTextureBytes: 32 * 1024 * 1024 + 1 }],
+  ]);
+  assert.match(checkSceneModelBudgets([d1, d2], overTexMap).error, /64 MiB/);
+
+  // 14. New structural, index, morph-target, non-float32 POSITION, and JSON-depth rejections.
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.textures = [{ source: 0 }]; })), /out-of-range image source/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb((doc, _bin, vertLen) => {
+    doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: tinyPng.byteLength });
+    doc.images = [{ bufferView: 1 }];
+    doc.textures = [{ source: 0, sampler: 0 }];
+  }, tinyPng)), /out-of-range sampler/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.textures = [{}];
+  })), /missing a valid image source/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.extensionsUsed = ['EXT_texture_webp'];
+    doc.textures = [{ extensions: { EXT_texture_webp: { source: 0 } } }];
+  })), /EXT_texture_webp image source/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }];
+  })), /invalid texture index/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.meshes[0].primitives[0].material = 0;
+  })), /invalid material index/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.meshes[0].weights = [1];
+  })), /Morph target/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.meshes[0].primitives[0].targets = [{ POSITION: 0 }];
+  })), /Morph target/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.scene = 3;
+  })), /out-of-range active scene/);
+  // Non-float32 POSITION rejected so preview bounds always come from float32 binary vertices.
+  const uint16PosBytes = new Uint8Array(new Uint16Array(9).buffer);
+  const paddedUint16 = new Uint8Array(20);
+  paddedUint16.set(uint16PosBytes, 0);
+  assert.throws(() => validateUserGlb(packGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, mode: 4 }] }],
+    accessors: [{ bufferView: 0, componentType: 5123, count: 3, type: 'VEC3', min: [-1, 0, -1], max: [1, 1, 1] }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 18 }],
+    buffers: [{ byteLength: 20 }],
+  }, paddedUint16)), /32-bit float VEC3/);
+
+  // Deeply nested object (> 32 levels outside extras) throws readable Error rather than silently stopping traversal.
+  let nested = { KHR_texture_basisu: {} };
+  for (let d = 0; d < 36; d++) nested = { child: nested };
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.materials = [{ pbrMetallicRoughness: nested }];
+  })), /nesting depth/);
+});
+
+test('V3 unsupported material extensions render with visible amber fallback, zero console.warn, zero transmission passes, and unchanged SHA-256 bytes', async () => {
+  const glbBytes = makeMinimalGlb((doc) => {
+    doc.extensionsUsed = [
+      'KHR_materials_transmission',
+      'KHR_materials_pbrSpecularGlossiness',
+      'VENDOR_stage_shader',
+    ];
+    doc.extensionsRequired = ['KHR_materials_pbrSpecularGlossiness'];
+    doc.materials = [
+      { name: 'ValidEmerald', pbrMetallicRoughness: { baseColorFactor: [0.1, 0.8, 0.4, 1], metallicFactor: 0.2, roughnessFactor: 0.6 } },
+      { name: 'GlassPanel', doubleSided: true, extensions: { KHR_materials_transmission: { transmissionFactor: 1 } } },
+      { name: 'LegacySpecGloss', extensions: { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [1, 1, 1, 1] } } },
+      { name: 'VendorCustom', extensions: { VENDOR_stage_shader: { mode: 'neon' } } },
+    ];
+    const basePrim = doc.meshes[0].primitives[0];
+    doc.meshes = [{
+      primitives: [
+        { ...basePrim, material: 0 },
+        { ...basePrim, material: 1 },
+        { ...basePrim, material: 2 },
+        { ...basePrim, material: 3 },
+      ],
+    }];
+  });
+  const originalSnapshot = new Uint8Array(glbBytes);
+  const digestBefore = await sha256(glbBytes);
+
+  const stats = validateUserGlb(glbBytes, 'm');
+  assert.deepEqual(stats.fallbackMaterialIndices, [1, 2, 3]);
+  assert.deepEqual(stats.unsupportedMaterialExtensions, [
+    'KHR_materials_pbrSpecularGlossiness',
+    'KHR_materials_transmission',
+    'VENDOR_stage_shader',
+  ]);
+  assert.equal(stats.warnings.length, 1);
+  assert.match(stats.warnings[0], /3 materials use unsupported glTF material extensions/);
+
+  // Intercept console.warn and console.error during GLTFLoader parse to verify zero warning leakage.
+  const warnings = [];
+  const errors = [];
+  const origWarn = console.warn;
+  const origError = console.error;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  console.error = (...args) => errors.push(args.join(' '));
+  let scene;
+  try {
+    scene = await parseUserGlbScene(glbBytes, stats);
+  } finally {
+    console.warn = origWarn;
+    console.error = origError;
+  }
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(errors, []);
+
+  // Original bytes and SHA-256 remain 100% untouched.
+  assert.deepEqual(glbBytes, originalSnapshot);
+  assert.equal(await sha256(glbBytes), digestBefore);
+
+  // Verify material 0 kept authored green while materials 1..3 received the visible amber fallback (with DoubleSide on #1).
+  const meshMats = [];
+  scene.traverse((obj) => {
+    if (obj.isMesh) {
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of list) meshMats.push(m);
+    }
+  });
+  assert.equal(meshMats.length, 4);
+  assert.equal( Boolean(meshMats[0].userData?.fallbackMaterial), false);
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(meshMats[i].userData?.fallbackMaterial, true, `primitive ${i} must use fallback material`);
+    assert.equal(meshMats[i].color.getHex(), USER_GLB_FALLBACK_COLOR);
+    assert.equal(meshMats[i].emissive.getHex(), USER_GLB_FALLBACK_EMISSIVE);
+    assert.equal('transmission' in meshMats[i] ? meshMats[i].transmission : 0, 0);
+  }
+  assert.equal(meshMats[1].side, THREE.DoubleSide);
+  assert.equal(meshMats[2].side, THREE.FrontSide);
+
+  // Also verify UserModelManager preserves fallback color/emissive without PBR auto-calibration overwriting it,
+  // and downgrades a stored over-cap GLB cleanly to a placeholder instead of crashing.
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const manager = new UserModelManager();
+  try {
+    const okModel = createStageModel({ name: 'Fallback Prop', assetSha256: digestBefore, bounds: stats.bounds });
+    const overCapImagesGlb = makeMinimalGlb((doc, _bin, vertLen) => {
+      const p = makePngHeader(1, 1);
+      doc.bufferViews.push({ buffer: 0, byteOffset: vertLen, byteLength: p.byteLength });
+      doc.images = Array.from({ length: MAX_USER_GLB_IMAGES + 1 }, () => ({ bufferView: 1, mimeType: 'image/png' }));
+    }, makePngHeader(1, 1));
+    const overCapDigest = await sha256(overCapImagesGlb);
+    const legacyOverCapModel = createStageModel({ name: 'Legacy Over-Cap', assetSha256: overCapDigest, bounds: stats.bounds });
+
+    manager.sync(rig, [okModel, legacyOverCapModel], (d) => (d === digestBefore ? glbBytes : d === overCapDigest ? overCapImagesGlb : undefined));
+    const settled = await manager.waitForModelsSettled();
+    assert.equal(settled.total, 2);
+    assert.equal(settled.loaded, 1);
+    assert.equal(settled.placeholder, 1);
+    assert.equal(settled.failed, 1);
+    assert.ok(settled.fallbackMaterials >= 2);
+  } finally {
+    manager.dispose();
+  }
+
+  // Hard-blocked extensions inside materials (KHR_materials_variants, KHR_texture_basisu) still fail validation.
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.materials = [{ extensions: { KHR_materials_variants: {} } }];
+  })), /KHR_materials_variants/);
+  assert.throws(() => validateUserGlb(makeMinimalGlb(doc => {
+    doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0, extensions: { KHR_texture_basisu: { source: 0 } } } } }];
+  })), /KHR_texture_basisu/);
+});
+
+test('V3 1 m test cube matches stage scale across units, exercises autoGround vs origin pivot over raised deck, survives V2 bundle round-trip, and flags unknown bounds', async () => {
+  // Centered 1 m cube [-0.5, -0.5, -0.5] .. [0.5, 0.5, 0.5] so autoGround shift (+0.5 m) is non-zero and distinct from fallback.
+  const centeredCubeM = makeCustomBoundsBoxGlb([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]);
+  const statsM = validateUserGlb(centeredCubeM, 'm');
+  assert.equal(statsM.boundsKnown, true);
+  assert.equal(statsM.triangles, 12);
+  assert.deepEqual(statsM.bounds, { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] });
+
+  // Off-origin 1 m cube [2, 3, 4] .. [3, 4, 5] proves real vertex bounds (cannot match [-0.5,0,-0.5]..[0.5,1,0.5] fallback).
+  const offOriginCube = makeCustomBoundsBoxGlb([2, 3, 4], [3, 4, 5]);
+  const offStats = validateUserGlb(offOriginCube, 'm');
+  assert.equal(offStats.boundsKnown, true);
+  assert.deepEqual(offStats.bounds, { min: [2, 3, 4], max: [3, 4, 5] });
+
+  // 100 cm cube in 'cm' and 1000 mm cube in 'mm' both resolve to exact 1 x 1 x 1 m.
+  const cube100Cm = makeCustomBoundsBoxGlb([-50, -50, -50], [50, 50, 50]);
+  assert.deepEqual(validateUserGlb(cube100Cm, 'cm').bounds, { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] });
+  const cube1000Mm = makeCustomBoundsBoxGlb([-500, -500, -500], [500, 500, 500]);
+  assert.deepEqual(validateUserGlb(cube1000Mm, 'mm').bounds, { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] });
+
+  // Preview `scaleBoundsByUnit` and inspector `convertModelBoundsUnit` agree across all 5 units.
+  for (const unit of MODEL_SOURCE_UNITS) {
+    assert.deepEqual(
+      scaleBoundsByUnit(offStats.rawBounds, unit),
+      convertModelBoundsUnit(offStats.bounds, 'm', unit),
+      `preview vs inspector unit conversion mismatch for ${unit}`,
+    );
+  }
+
+  // Meshless active scene reports boundsKnown === false + warning.
+  const meshlessSceneGlb = makeMinimalGlb((doc) => {
+    doc.nodes = [{}]; // node 0 has no mesh reference
+    doc.scenes = [{ nodes: [0] }];
+  });
+  const meshlessStats = validateUserGlb(meshlessSceneGlb, 'm');
+  assert.equal(meshlessStats.boundsKnown, false);
+  assert.ok(meshlessStats.warnings.some(w => /no positioned mesh vertices/i.test(w)));
+
+  // Mount centered 1 m cube over a raised stage deck (stageHeight = 1.2 m) at (x: 2, y: 0.25, z: -1).
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  rig.stageHeight = 1.2;
+  delete rig.platforms;
+  const cubeDigest = await sha256(centeredCubeM);
+  const groundedModel = createStageModel({
+    name: '1m Cube Grounded',
+    assetSha256: cubeDigest,
+    bounds: statsM.bounds,
+    x: 2,
+    y: 0.25,
+    z: -1,
+    sourceUnit: 'm',
+    autoGround: true,
+  });
+  const originModel = createStageModel({
+    name: '1m Cube Origin',
+    assetSha256: cubeDigest,
+    bounds: statsM.bounds,
+    x: -2,
+    y: 0.25,
+    z: -1,
+    sourceUnit: 'm',
+    autoGround: false,
+  });
+
+  assert.deepEqual(modelScaledDimensions(groundedModel), { width: 1, depth: 1, height: 1 });
+  const fp = modelPlanFootprint(groundedModel);
+  const fpMinX = Math.min(...fp.map(p => p.x));
+  const fpMaxX = Math.max(...fp.map(p => p.x));
+  const fpMinZ = Math.min(...fp.map(p => p.z));
+  const fpMaxZ = Math.max(...fp.map(p => p.z));
+  assert.ok(Math.abs((fpMaxX - fpMinX) - 1) < 1e-6 && Math.abs((fpMaxZ - fpMinZ) - 1) < 1e-6);
+
+  const manager = new UserModelManager();
+  try {
+    manager.sync(rig, [groundedModel, originModel], (d) => (d === cubeDigest ? centeredCubeM : undefined));
+    const status = await manager.waitForModelsSettled();
+    assert.equal(status.loaded, 2);
+    assert.equal(status.placeholder, 0);
+
+    const groundedBox = new THREE.Box3().setFromObject(manager.getRoots().get(groundedModel.id));
+    // autoGround: true -> base sits at stageHeight (1.2) + y (0.25) = 1.45, top at 2.45!
+    assert.ok(Math.abs(groundedBox.min.x - 1.5) < 1e-4 && Math.abs(groundedBox.max.x - 2.5) < 1e-4);
+    assert.ok(Math.abs(groundedBox.min.y - 1.45) < 1e-4 && Math.abs(groundedBox.max.y - 2.45) < 1e-4);
+    assert.ok(Math.abs(groundedBox.min.z - (-1.5)) < 1e-4 && Math.abs(groundedBox.max.z - (-0.5)) < 1e-4);
+
+    const originBox = new THREE.Box3().setFromObject(manager.getRoots().get(originModel.id));
+    // autoGround: false -> model origin sits at y (0.25), so centered cube spans [-0.25 .. 0.75] in Y!
+    assert.ok(Math.abs(originBox.min.x - (-2.5)) < 1e-4 && Math.abs(originBox.max.x - (-1.5)) < 1e-4);
+    assert.ok(Math.abs(originBox.min.y - (-0.25)) < 1e-4 && Math.abs(originBox.max.y - 0.75) < 1e-4);
+    assert.ok(Math.abs(originBox.min.z - (-1.5)) < 1e-4 && Math.abs(originBox.max.z - (-0.5)) < 1e-4);
+  } finally {
+    manager.dispose();
+  }
+
+  // V2 Show Bundle round-trip preserves the 1 m cube and its exact SHA-256 bytes, and Pitch Viewer rejects raw .glb files.
+  const stageWithCube = finalizeStage(rig, upsertStageModel(rig, undefined, groundedModel));
+  const showDoc = makeShowFile(rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id, undefined, undefined, undefined, stageWithCube);
+  const assetInput = await createModelGlbBundleAsset('cube-1m.glb', centeredCubeM, cubeDigest);
+  const bundleBlob = await createShowBundle(showDoc, [], [assetInput]);
+  const bundleZip = new Uint8Array(await bundleBlob.arrayBuffer());
+  const reopened = await openShowBundle(bundleZip);
+  assert.equal(reopened.show.version, 21);
+  assert.deepEqual(reopened.show.stage.layout.models[0].bounds, statsM.bounds);
+  const reopenedAsset = reopened.assets.find(a => a.entry.sha256 === cubeDigest);
+  assert.ok(reopenedAsset);
+  assert.deepEqual(reopenedAsset.data, centeredCubeM);
+
+  const rawGlbFile = new File([centeredCubeM], 'prop.glb', { type: 'model/gltf-binary' });
+  await assert.rejects(
+    () => parseViewerSource(rawGlbFile),
+    /Pitch viewer.*read-only.*Stage Designer → Import GLB 3D model/,
+  );
+});
+
+test('V3 untrusted custom GLB prop meshes are excluded from structural rigging loads, CoG, power, production estimates, and preflight', () => {
+  for (const templateKey of ['club_stage', 'arena_mainstage']) {
+    const rig = structuredClone(RIG_TEMPLATES[templateKey]);
+    const baseStage = finalizeStage(rig, {
+      format: 'stageforge-native-stage',
+      version: 1,
+      walls: [],
+      screenEvents: [],
+      layout: {
+        props: [{ id: '11111111-1111-4111-8111-111111111111', x: 0, z: -2, type: 'scenic', height: 2.5 }],
+      },
+    });
+    let stageWithModels = structuredClone(baseStage);
+    for (let i = 0; i < 10; i++) {
+      const m = createStageModel({
+        name: `Heavy Scenic Tower ${i + 1}`,
+        assetSha256: String(i).repeat(64).slice(0, 64),
+        bounds: { min: [-4, 0, -4], max: [4, 12, 4] },
+        x: -9 + i * 2,
+        y: 0,
+        z: -3 + (i % 3),
+        scale: 2.5,
+      });
+      stageWithModels = upsertStageModel(rig, stageWithModels, m);
+    }
+    stageWithModels = finalizeStage(rig, stageWithModels);
+    assert.equal(stageWithModels.layout.models.length, 10);
+
+    assert.deepEqual(
+      evaluateRigLoads(rig, stageWithModels),
+      evaluateRigLoads(rig, baseStage),
+      `${templateKey}: custom GLB props must never alter hoist reactions, span moments, or suspended/roof CoG`,
+    );
+    assert.deepEqual(
+      computePowerReport(rig, stageWithModels),
+      computePowerReport(rig, baseStage),
+      `${templateKey}: custom GLB props must never alter electrical loads or phase balance`,
+    );
+    assert.deepEqual(
+      calculateProductionEstimate(rig, stageWithModels),
+      calculateProductionEstimate(rig, baseStage),
+      `${templateKey}: custom GLB props must never alter production weight, watts, or trucking estimates`,
+    );
+    const preflightBase = evaluatePreflight({ rig, stage: baseStage, cues: SHOW_CUES, showState: INITIAL_SHOW_STATE, evaluatedAtIso: '2026-12-12T00:00:00Z' });
+    const preflightModels = evaluatePreflight({ rig, stage: stageWithModels, cues: SHOW_CUES, showState: INITIAL_SHOW_STATE, evaluatedAtIso: '2026-12-12T00:00:00Z' });
+    assert.deepEqual(
+      preflightModels.rows.filter(r => r.kind === 'rigging' || r.kind === 'power'),
+      preflightBase.rows.filter(r => r.kind === 'rigging' || r.kind === 'power'),
+      `${templateKey}: preflight rigging and power rows invariant`,
+    );
+    assert.equal(preflightModels.canArm, preflightBase.canArm);
+  }
 });

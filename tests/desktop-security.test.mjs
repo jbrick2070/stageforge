@@ -812,9 +812,12 @@ test('DL14-DL15: document-files validates .sfshow/.mvr magic bytes, argv extract
   assert.equal(classifyDocumentSuffix('plain.zip', { allowGenericDialogExt: false }), null);
   assert.equal(classifyDocumentSuffix('plain.json', { allowGenericDialogExt: false }), null);
   assert.equal(classifyDocumentSuffix('plain.zip', { allowGenericDialogExt: true })?.kind, 'bundle');
+  // V3 desktop open-filter contract: .glb is imported via Stage Designer, never classified as a standalone show or argv target.
+  assert.equal(classifyDocumentSuffix('prop.glb', { allowGenericDialogExt: false }), null);
+  assert.equal(classifyDocumentSuffix('prop.glb', { allowGenericDialogExt: true }), null);
 
-  // Argv extraction ignores flags, executable, and generic .zip/.json; picks first StageForge file.
-  assert.equal(extractOpenPathFromArgv(['StageForge.exe', '--user-data-dir=foo', 'plain.zip', 'notes.json']), null);
+  // Argv extraction ignores flags, executable, generic .zip/.json, and .glb props; picks first StageForge file.
+  assert.equal(extractOpenPathFromArgv(['StageForge.exe', '--user-data-dir=foo', 'plain.zip', 'notes.json', 'prop.glb']), null);
   const picked = extractOpenPathFromArgv(['StageForge.exe', '--flag', 'demo/live.sfshow', 'other.mvr']);
   assert.ok(picked && picked.endsWith(path.join('demo', 'live.sfshow')));
 
@@ -849,6 +852,23 @@ test('DL14-DL15: document-files validates .sfshow/.mvr magic bytes, argv extract
       () => readValidatedDocumentFile(mvrPath, { viewerOnly: true, allowGenericDialogExt: true }),
       /Pitch viewer opens StageForge shows/,
     );
+    // V3 desktop open-filter contract: opening a .glb as a standalone document or in Pitch Viewer fails closed
+    // with an explicit redirect to Stage Designer → Import GLB 3D model, and neither openFilters nor viewerOpenFilters lists 'glb'.
+    const glbPath = path.join(tmp, 'scenic-prop.glb');
+    await writeFileAtomic(glbPath, new Uint8Array([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00]));
+    await assert.rejects(
+      () => readValidatedDocumentFile(glbPath, { viewerOnly: false, allowGenericDialogExt: true }),
+      /Stage Designer → Import GLB 3D model/,
+    );
+    await assert.rejects(
+      () => readValidatedDocumentFile(glbPath, { viewerOnly: true, allowGenericDialogExt: true }),
+      /Pitch viewer opens StageForge shows.*read-only.*Stage Designer → Import GLB 3D model/,
+    );
+    const mainSource = await readFile(path.join(root, 'desktop', 'main.cjs'), 'utf8');
+    const openFilterMatch = /const openFilters\s*=\s*\[([\s\S]*?)\];/.exec(mainSource);
+    const viewerFilterMatch = /const viewerOpenFilters\s*=\s*\[([\s\S]*?)\];/.exec(mainSource);
+    assert.ok(openFilterMatch && !/['"]glb['"]/.test(openFilterMatch[1]), 'openFilters must stay whole-document-only');
+    assert.ok(viewerFilterMatch && !/['"]glb['"]/.test(viewerFilterMatch[1]), 'viewerOpenFilters must stay read-only show/bundle-only');
 
     const updates = [];
     const session = createDocumentSessionManager({

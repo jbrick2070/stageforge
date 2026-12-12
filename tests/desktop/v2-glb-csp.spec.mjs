@@ -102,7 +102,20 @@ test('textured custom GLB loads under Electron CSP and survives reload via Index
       mimeType: 'model/gltf-binary',
       buffer: buildTexturedGlb(),
     });
-    await expect(dialog.getByTestId('glb-import-preview')).toBeVisible();
+    const preview = dialog.getByTestId('glb-import-preview');
+    await expect(preview).toBeVisible();
+    await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('2 m W × 1 m D × 2 m H');
+    // Cancel leaves zero models in the draft; re-uploading the same file and clicking Place model commits cleanly.
+    await preview.getByRole('button', { name: 'Cancel import', exact: true }).click();
+    await expect(preview).toHaveCount(0);
+    await expect(dialog.getByLabel('Plan objects').locator('optgroup[label="Custom 3D models"]')).toHaveCount(0);
+
+    await dialog.getByLabel('Upload custom GLB 3D model').setInputFiles({
+      name: 'electron-csp-prop.glb',
+      mimeType: 'model/gltf-binary',
+      buffer: buildTexturedGlb(),
+    });
+    await expect(preview).toBeVisible();
     await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
     await expect(dialog.getByTestId('selected-model-inspector')).toBeVisible();
     await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
