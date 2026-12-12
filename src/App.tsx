@@ -45,7 +45,6 @@ import {
 } from './audio/tempoEngine';
 import { CAMERAS, TopBar, type TempoControlProps } from './components/TopBar';
 import { LinkedViewsBar } from './components/LinkedViewsBar';
-import { LinkedPlanPane, LinkedSelectionInspector } from './components/LinkedPlanPane';
 import { linkedFixtureTarget, linkedSelectionKey, linkedSelectionObjects, type LinkedSelectionObject, type LinkedSelectionTarget } from './data/linkedSelection';
 import { placeFixtures } from './data/fixturePlacement';
 import { LINKED_SPLIT_MIN_WIDTH, linkedWorkspaceLayout, type LinkedPane } from './data/linkedWorkspace';
@@ -118,7 +117,6 @@ import { createModelGlbBundleAsset } from './data/stageModels';
 import { useShowTimeline, type TakeSnapshot } from './input/useShowTimeline';
 import type { PlaybackTarget } from './input/showTransport';
 import type { TransportFrame } from './data/showClock';
-import { trimShowTake } from './data/takeEdit';
 import { defaultTakeRecoveryStore, type TakeRecoveryEnvelope } from './data/takeRecovery';
 import {
   defaultSessionRecoveryStore,
@@ -132,9 +130,7 @@ import {
   isInteractiveControlTarget,
   resolveStageForgeHotkey,
 } from './input/hotkeyPolicy';
-import { ShortcutOverlay } from './components/ShortcutOverlay';
 import { useWallClock } from './input/useWallClock';
-import { patchCsv } from './data/patchCsv';
 import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
 import { GdtfPlayback, type GdtfAttachment, type GdtfProfileRead } from './dmx/gdtfPlayback';
 import { BUNDLED_GDTF_PROFILES } from './dmx/gdtfPersonality';
@@ -268,6 +264,10 @@ const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitor
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
 const LuxOverlayLegend = deferredComponent(() => import('./components/LuxOverlayLegend').then((m) => m.LuxOverlayLegend));
+const loadLinkedPlanPane = () => import('./components/LinkedPlanPane');
+const LinkedPlanPane = deferredComponent(() => loadLinkedPlanPane().then((m) => m.LinkedPlanPane));
+const LinkedSelectionInspector = deferredComponent(() => loadLinkedPlanPane().then((m) => m.LinkedSelectionInspector));
+const ShortcutOverlay = deferredComponent(() => import('./components/ShortcutOverlay').then((m) => m.ShortcutOverlay));
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
 const CaptureExportModal = deferredComponent(() => import('./components/CaptureExportModal').then((m) => m.CaptureExportModal));
@@ -7998,6 +7998,7 @@ export const App: React.FC = () => {
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'cue-sheet.csv', new Blob([cueSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else {
+      const { patchCsv } = await import('./data/patchCsv');
       downloadStageFile(rig.name, 'patch.csv', new Blob([patchCsv(rig)], { type: 'text/csv;charset=utf-8' }));
     }
   };
@@ -8854,6 +8855,10 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit || timelineRef.current.mode !== 'idle') return;
     const snap = timelineRef.current.readTakeSnapshot();
     if (!snap.timeline || (snap.timeline.events.length === 0 && snap.timeline.durationMs <= 0)) return;
+    const snapTimeline = snap.timeline;
+    const snapStage = nativeStage.current;
+    const snapCues = cuesRef.current;
+    const snapPrograms = fxRef.current.spectacle?.programs;
     const fallbackBase: TransportFrame = snap.base ?? {
       look: showStateRef.current,
       cueId: activeCueIdRef.current,
@@ -8863,66 +8868,69 @@ export const App: React.FC = () => {
       music: readMusic(),
       screen: readScreen(),
     };
-    let trimmed: ReturnType<typeof trimShowTake>;
-    try {
-      trimmed = trimShowTake(snap.timeline, nativeStage.current, startMs, endMs, fallbackBase, cuesRef.current, fxRef.current.spectacle?.programs);
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not trim take.');
-      return;
-    }
-    const needed = deskShowFileVersions(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, trimmed.timeline, undefined, trimmed.stage);
     const startHistoryRev = historyEditRevisionRef.current;
     const startDirtyRev = sessionDirtyMutationRevRef.current;
     const startEpoch = sessionEpochRef.current;
     const startOpenReq = openRequestRef.current;
     const startDocEpoch = desktopDocEpochRef.current;
-    void withShowSchemas(needed, () => {
-      if (startEpoch !== sessionEpochRef.current || startOpenReq !== openRequestRef.current || startDocEpoch !== desktopDocEpochRef.current || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current) return;
-      if (startHistoryRev !== historyEditRevisionRef.current || startDirtyRev !== sessionDirtyMutationRevRef.current || timelineRef.current.mode !== 'idle') {
-        showToast('The take changed while loading; trim again.');
-        return;
-      }
+    void (async () => {
+      let trimmed: ReturnType<(typeof import('./data/takeEdit'))['trimShowTake']>;
       try {
-        const candidateShow = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, trimmed.timeline, undefined, trimmed.stage);
-        parseShowFile(JSON.stringify(candidateShow));
+        const { trimShowTake } = await import('./data/takeEdit');
+        trimmed = trimShowTake(snapTimeline, snapStage, startMs, endMs, fallbackBase, snapCues, snapPrograms);
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Could not trim take.');
         return;
       }
-      const stageChanged = trimmed.stage !== nativeStage.current;
-      window.clearTimeout(recoveryTimerRef.current);
-      takeSavePendingRef.current = { requested: false, nonDraftRequested: false };
-      recoveryEpochRef.current += 1;
-      const recorded = applyDocumentEdit('Take trimmed', () => {
-        if (stageChanged) {
-          installStage(trimmed.stage);
-          queueDesign(rigRef.current);
+      const needed = deskShowFileVersions(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, trimmed.timeline, undefined, trimmed.stage);
+      withShowSchemas(needed, () => {
+        if (startEpoch !== sessionEpochRef.current || startOpenReq !== openRequestRef.current || startDocEpoch !== desktopDocEpochRef.current || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current) return;
+        if (startHistoryRev !== historyEditRevisionRef.current || startDirtyRev !== sessionDirtyMutationRevRef.current || timelineRef.current.mode !== 'idle') {
+          showToast('The take changed while loading; trim again.');
+          return;
         }
-        timelineRef.current.replaceTakeSnapshot({ timeline: trimmed.timeline, base: trimmed.base });
-        showControlRef.current.syncFromShowTimeline(trimmed.timeline);
-        const nextEnd = Math.max(trimmed.timeline.durationMs, trimmed.stage?.screenEvents.at(-1)?.atMs ?? 0);
-        wallClock.set(0, false, nextEnd || Infinity);
-      }, { takeOnly: !stageChanged });
-      const expectedRev = historyEditRevisionRef.current;
-      setPlaybackTarget('take');
-      setRecoverableTake(null);
-      void saveTakeRecoveryNow(false);
-      if (recorded) {
-        showToast('Take trimmed', {
-          label: 'Undo',
-          onClick: () => {
-            clearToasts();
-            if (historyEditRevisionRef.current === expectedRev) {
-              stepDocumentHistory('undo');
-            }
-          },
-        }, 6000);
-      } else {
-        showToast('Take trimmed.');
-      }
-    }, (error) => {
-      showToast(error instanceof Error ? error.message : 'Could not trim take.');
-    });
+        try {
+          const candidateShow = deskShowFile(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, trimmed.timeline, undefined, trimmed.stage);
+          parseShowFile(JSON.stringify(candidateShow));
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : 'Could not trim take.');
+          return;
+        }
+        const stageChanged = trimmed.stage !== nativeStage.current;
+        window.clearTimeout(recoveryTimerRef.current);
+        takeSavePendingRef.current = { requested: false, nonDraftRequested: false };
+        recoveryEpochRef.current += 1;
+        const recorded = applyDocumentEdit('Take trimmed', () => {
+          if (stageChanged) {
+            installStage(trimmed.stage);
+            queueDesign(rigRef.current);
+          }
+          timelineRef.current.replaceTakeSnapshot({ timeline: trimmed.timeline, base: trimmed.base });
+          showControlRef.current.syncFromShowTimeline(trimmed.timeline);
+          const nextEnd = Math.max(trimmed.timeline.durationMs, trimmed.stage?.screenEvents.at(-1)?.atMs ?? 0);
+          wallClock.set(0, false, nextEnd || Infinity);
+        }, { takeOnly: !stageChanged });
+        const expectedRev = historyEditRevisionRef.current;
+        setPlaybackTarget('take');
+        setRecoverableTake(null);
+        void saveTakeRecoveryNow(false);
+        if (recorded) {
+          showToast('Take trimmed', {
+            label: 'Undo',
+            onClick: () => {
+              clearToasts();
+              if (historyEditRevisionRef.current === expectedRev) {
+                stepDocumentHistory('undo');
+              }
+            },
+          }, 6000);
+        } else {
+          showToast('Take trimmed.');
+        }
+      }, (error) => {
+        showToast(error instanceof Error ? error.message : 'Could not trim take.');
+      });
+    })();
   };
   const stopTake = () => {
     if (timeline.mode !== 'idle') cancelDemoLoads();
@@ -10016,45 +10024,49 @@ export const App: React.FC = () => {
             )}
           </div>
           {workspaceLayout !== 'stage' && <div className="linked-workspace-plan">
-            <LinkedPlanPane
-              objects={linkedObjects}
-              selected={linkedSelection?.target ?? null}
-              filter={selectionFilter}
-              onFilterChange={setSelectionFilter}
-              onSelect={setLinkedTarget}
-            />
+            <ErrorBoundary label="Linked plan pane" onReset={() => setLinkedEnabled(false)} {...recoveryExports}>
+              <LinkedPlanPane
+                objects={linkedObjects}
+                selected={linkedSelection?.target ?? null}
+                filter={selectionFilter}
+                onFilterChange={setSelectionFilter}
+                onSelect={setLinkedTarget}
+              />
+            </ErrorBoundary>
           </div>}
         </div>
         {linkedWorkspaceActive && <div className="linked-workspace-inspector">
-          <LinkedSelectionInspector
-            selection={linkedSelection}
-            selectionFilter={selectionFilter}
-            onFilterChange={setSelectionFilter}
-            showFilterBar={workspaceLayout === 'stage'}
-            moveFixtureActive={moveFixture3D}
-            onToggleMoveFixture={() => {
-              setGizmoMode(null);
-              setMoveFixture3D(prev => !prev);
-            }}
-            gizmoMode={gizmoMode}
-            gizmoCaps={gizmoBlocked
-              ? {
-                supported: false,
-                translate: false,
-                rotate: false,
-                axes: { x: false, y: false, z: false },
-                reason: '3D transform gizmo is disabled while live output, VR, timeline, or Stage Designer is active.',
-              }
-              : selectedGizmoCaps}
-            onSelectGizmoMode={(next) => {
-              if (next) setMoveFixture3D(false);
-              setGizmoMode(next);
-            }}
-            onEdit={target => {
-              setDesignerLinkedTarget(target);
-              setDesignerRig(rig);
-            }}
-          />
+          <ErrorBoundary label="Linked selection inspector" onReset={() => setLinkedEnabled(false)} {...recoveryExports}>
+            <LinkedSelectionInspector
+              selection={linkedSelection}
+              selectionFilter={selectionFilter}
+              onFilterChange={setSelectionFilter}
+              showFilterBar={workspaceLayout === 'stage'}
+              moveFixtureActive={moveFixture3D}
+              onToggleMoveFixture={() => {
+                setGizmoMode(null);
+                setMoveFixture3D(prev => !prev);
+              }}
+              gizmoMode={gizmoMode}
+              gizmoCaps={gizmoBlocked
+                ? {
+                  supported: false,
+                  translate: false,
+                  rotate: false,
+                  axes: { x: false, y: false, z: false },
+                  reason: '3D transform gizmo is disabled while live output, VR, timeline, or Stage Designer is active.',
+                }
+                : selectedGizmoCaps}
+              onSelectGizmoMode={(next) => {
+                if (next) setMoveFixture3D(false);
+                setGizmoMode(next);
+              }}
+              onEdit={target => {
+                setDesignerLinkedTarget(target);
+                setDesignerRig(rig);
+              }}
+            />
+          </ErrorBoundary>
         </div>}
       </div>
       {!hasPreviewedRig && linkedDesk && !linkedEnabled && !luxActive && viewMode === 'perspective' && !section.enabled && isSignalTower(rig) &&
@@ -11249,10 +11261,12 @@ export const App: React.FC = () => {
       {rigSheetStatus ? createPortal(<>{outputBadge}{toastStatus}</>, rigSheetStatus) : toastStatus}
 
       {shortcutsOpen && (
-        <ShortcutOverlay
-          viewerMode={viewerMode}
-          onClose={() => setShortcutsOpen(false)}
-        />
+        <ErrorBoundary label="Keyboard shortcuts" onReset={() => setShortcutsOpen(false)} {...recoveryExports}>
+          <ShortcutOverlay
+            viewerMode={viewerMode}
+            onClose={() => setShortcutsOpen(false)}
+          />
+        </ErrorBoundary>
       )}
 
       {!viewerMode && (captureOpen || captureRecordingActive) && (

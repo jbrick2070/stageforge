@@ -148,13 +148,21 @@ export function stageForgePwa(htmlAssetReferences) {
         for (const file of publicPaths(config.publicDir, 'icons')) xrPaths.add(file);
 
         const xrPrecache = [...xrPaths].sort();
-        // The editor's first-visit StartPanel, legacy ?ldi splash, and ShowFiles modal are lazy, yet must render offline.
+        // The editor's first-visit StartPanel, legacy ?ldi splash, ShowFiles modal, ShortcutOverlay,
+        // LinkedPlanPane, and takeEdit helper are lazy, yet must continue to work offline.
         const editorPrecache = [...shellPaths(
           bundle,
           config.base,
           'index.html',
           htmlAssetReferences,
-          ['/src/components/StartPanel.tsx', '/src/components/LdiVegasSplash.tsx', '/src/components/ShowFiles.tsx'],
+          [
+            '/src/components/StartPanel.tsx',
+            '/src/components/LdiVegasSplash.tsx',
+            '/src/components/ShowFiles.tsx',
+            '/src/components/ShortcutOverlay.tsx',
+            '/src/components/LinkedPlanPane.tsx',
+            '/src/data/takeEdit.ts',
+          ],
         )]
           .filter((file) => !xrPaths.has(file)).sort();
         const code = await compileWorker();
