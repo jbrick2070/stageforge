@@ -12,6 +12,7 @@ const mount = '/stageforge/';
 const xrUrl = 'xr-show.html?probe';
 const trackBytes = statSync(new URL('../../public/demo/track.mp3', import.meta.url)).size;
 const pollOptions = { timeout: 20_000 };
+const firstInstallTimeout = 60_000; // a cold install downloads the whole precache
 const contentTypes = {
   '.css': 'text/css',
   '.html': 'text/html; charset=utf-8',
@@ -169,7 +170,7 @@ function expectController(page, timeout = pollOptions.timeout) {
 async function expectOnlineShowReady(page) {
   await expectShow(page, { ready: true, pwaStatus: 'ready', audioSource: 'file', trackBytes });
   await expect(page.getByText('Offline Show Ready', { exact: true })).toBeVisible();
-  await expectController(page);
+  await expectController(page, firstInstallTimeout);
 }
 
 function workerPrecacheReady(page) {
@@ -255,7 +256,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
 
     await studioPage.goto(site.url);
     await expectRelease(studioPage, 'A');
-    await expectController(studioPage, 60_000); // first install downloads the whole precache
+    await expectController(studioPage, firstInstallTimeout);
     await expect.poll(() => workerPrecacheReady(studioPage), pollOptions).toBe(true);
 
     await xrPage.goto(site.url + xrUrl);
@@ -264,7 +265,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     // Prime the separate fine-pointer desktop context online too so its own SW cache is ready before disconnecting.
     await desktopPage.goto(site.url);
     await expectRelease(desktopPage, 'A');
-    await expectController(desktopPage);
+    await expectController(desktopPage, firstInstallTimeout);
     await expect.poll(() => workerPrecacheReady(desktopPage), pollOptions).toBe(true);
 
     const [studioManifest, xrManifest] = await Promise.all([
@@ -565,7 +566,7 @@ siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline sa
 
   await page.goto(`${site.url}?ui=focused&probe`, { waitUntil: 'networkidle' });
   await expectRelease(page, 'A');
-  await expectController(page);
+  await expectController(page, firstInstallTimeout);
   expect(onlinePageSchemaRequests).toEqual([]);
 
   const cacheAudit = await page.evaluate(async () => {
@@ -664,7 +665,7 @@ siteTest('XR2 PWA serves release B editor and XR HTML on first online navigation
   expect(initialEditor?.fromServiceWorker()).toBe(false);
   expect(await initialEditor?.headerValue('Cache-Control')).toBe('public, max-age=600');
   await expectRelease(page, 'A');
-  await expectController(page);
+  await expectController(page, firstInstallTimeout);
   const before = await projectCaches(page);
   expect(before).toHaveLength(1);
 

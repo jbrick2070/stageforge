@@ -192,20 +192,31 @@ test('production builds emit a relative manifest and scoped precache under /stag
       assert.ok(peak <= 5, `Expected peak install fetch concurrency <= 5, got ${peak}`);
       assert.equal(stored.length, paths.length);
 
-      // One dropped download is retried, so the install still completes.
-      let dropped = 0;
+      // One dropped request, and one body cut off while it is being cached, are each retried.
+      let droppedUrl = null;
+      let cutUrl = null;
       const retried = [];
       let retryDeleted = null;
       const dispatchRetry = workerEvents(
         source,
         { registration: { scope }, skipWaiting: async () => {} },
         {
-          async open() { return { put: async (req) => { retried.push(req.url); } }; },
+          async open() {
+            return {
+              put: async (req) => {
+                if (cutUrl === null && req.url !== droppedUrl) {
+                  cutUrl = req.url;
+                  throw new TypeError('body stream reset');
+                }
+                retried.push(req.url);
+              },
+            };
+          },
           async delete(name) { retryDeleted = name; },
         },
         {
-          fetch: async () => {
-            if (dropped === 0) { dropped += 1; throw new TypeError('connection reset'); }
+          fetch: async (req) => {
+            if (droppedUrl === null) { droppedUrl = req.url; throw new TypeError('connection reset'); }
             return { ok: true, status: 200, type: 'basic' };
           },
         },
@@ -213,6 +224,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
       await dispatchRetry('install');
       assert.equal(retryDeleted, null);
       assert.equal(retried.length, paths.length);
+      assert.ok(droppedUrl && cutUrl, 'expected both failures to happen');
 
       let failDeleted = null;
       let failFetchCalls = 0;
@@ -233,7 +245,8 @@ test('production builds emit a relative manifest and scoped precache under /stag
               return { ok: false, status: 503, type: 'basic' };
             }
             await new Promise((r) => setTimeout(r, 15));
-            return { ok: true, status: 200, type: 'basic' };
+            // A sibling that fails after the install is already lost must not retry.
+            return callIndex === 3 ? { ok: false, status: 503, type: 'basic' } : { ok: true, status: 200, type: 'basic' };
           },
         },
       );
