@@ -3062,3 +3062,5 @@ Continue the approved VR graphics pass to close Crowd 6B. Keep the viewport clea
 
 - The engine now reports the target of an attach that is still waiting for the gizmo code (`pendingTargetKey`). The spectacle panel reads that instead of keeping its own record, so another gizmo call turns Move off, and the panel only cancels its own pending attach. Move and Rotate expose `aria-pressed`.
 - **Pinned file:** `src/engine/StageEngine.ts`, for the field above. SHA-256 old `e83584227f0aac631332da630c9d50f2c07bdd8ef714c00d777f404ce95be874`, new `b37cb77bbede4aa291133b4f5a44f1f2c39005a97bab0efd469bc732576341c5`; `tests/f6-lagoon.test.mjs` updated in the same commit.
+- **Gate on `762087e`:** typecheck, unit, build and bundle passed; browser 472 passed, 1 failed (`xr2-pwa.spec.mjs:214`, the service worker did not take control within 20 s under 4-worker load; 4 of 4 alone). Size on the `/stageforge/` base: `index.html` non-schema +341 B, `xr-show.html` +453 B (warn 600, fail 1,536).
+- **`qa-84` (`66cf57e..762087e`): NO BLOCKERS.** R1 Low, added: unit cases for cancelling while another object's load is pending.

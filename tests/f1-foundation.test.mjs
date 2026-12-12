@@ -742,10 +742,11 @@ test('M5: the engine-side adapters hand the runtime / panel narrow frozen facade
 
   let detachedCalls = 0;
   let activeKey = 'model:truss-1';
+  let pendingKey = null;
   const mockPanelEngine = {
     spectacleMaster: 1,
     renderer: { domElement: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } },
-    gizmoDiagnostics: () => ({ targetKey: activeKey }),
+    gizmoDiagnostics: () => ({ targetKey: activeKey, pendingTargetKey: pendingKey }),
     setTransformGizmo: (mode) => { if (mode === null) detachedCalls++; return true; },
   };
   const panel = panelMod.createSpectaclePanelEngine({ current: mockPanelEngine });
@@ -756,6 +757,15 @@ test('M5: the engine-side adapters hand the runtime / panel narrow frozen facade
   activeKey = 'spectacle:flame:flame-1';
   panel.detachTransformGizmoIfTarget('spectacle:flame:flame-1');
   assert.equal(detachedCalls, 1, 'L1: detaches only when the spectacle target still owns the gizmo');
+  // While the gizmo code loads there is no target yet, only a pending one.
+  activeKey = null;
+  panel.detachTransformGizmoIfTarget('spectacle:flame:flame-1');
+  pendingKey = 'model:truss-1';
+  panel.detachTransformGizmoIfTarget('spectacle:flame:flame-1');
+  assert.equal(detachedCalls, 1, 'L1: does not cancel a load that another object is waiting for');
+  pendingKey = 'spectacle:flame:flame-1';
+  panel.detachTransformGizmoIfTarget('spectacle:flame:flame-1');
+  assert.equal(detachedCalls, 2, 'cancels its own load while it is still waiting');
   assert.equal(panel.getSpectacleMarkerAt(10, 10), null);
 });
 

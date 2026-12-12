@@ -356,6 +356,7 @@ test('F1 Move button follows the engine when something else clears the gizmo, wh
   });
   await move.click();
   await expect.poll(() => loads.length, POLL).toBe(1);
+  await expect(move).toHaveAttribute('aria-pressed', 'true');
   await clearFromOutside(); // the held attach is cancelled
   await expect(move).toHaveAttribute('aria-pressed', 'false', POLL);
   await page.waitForTimeout(2000);
