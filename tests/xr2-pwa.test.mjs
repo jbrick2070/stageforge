@@ -234,8 +234,9 @@ test('PWA registration is restricted to production HTTPS or the two HTTP loopbac
 test('Android and conference demo docs stay coupled to shipped manifests, shortcuts, choreography, APC40 UI, and track.mp3 licence notice', async () => {
   const root = new URL('../', import.meta.url);
   const [
-    studioRaw, xrRaw, androidDoc, demoDoc, assetsDoc, apcSource, useApcSource, topBarSource, cssSource,
-    { SHIFT_GATED_BUMP_CODES, SHORTCUT_SECTIONS },
+    studioRaw, xrRaw, androidDoc, demoDoc, assetsDoc, apcSource, useApcSource, topBarSource, xrShowSource, cssSource,
+    { SHIFT_GATED_BUMP_CODES, SHORTCUT_SECTIONS, isInteractiveControlTarget },
+    { APC_BUTTON_GROUPS },
     { DEMO_SHOW_PHRASES },
     { resolveRenderTier },
   ] = await Promise.all([
@@ -247,8 +248,10 @@ test('Android and conference demo docs stay coupled to shipped manifests, shortc
     readFile(new URL('src/components/ApcPerformance.tsx', root), 'utf8'),
     readFile(new URL('src/input/useApc40.ts', root), 'utf8'),
     readFile(new URL('src/components/TopBar.tsx', root), 'utf8'),
+    readFile(new URL('src/xr/XrShowApp.tsx', root), 'utf8'),
     readFile(new URL('src/index.css', root), 'utf8'),
     loader.ssrLoadModule('/src/input/hotkeyPolicy.ts'),
+    loader.ssrLoadModule('/src/input/apc40Pack.ts'),
     loader.ssrLoadModule('/src/data/demoLooks.ts'),
     loader.ssrLoadModule('/src/engine/hardwareMaterials.ts'),
   ]);
@@ -330,21 +333,38 @@ test('Android and conference demo docs stay coupled to shipped manifests, shortc
   }
   assert.ok(demoDoc.includes('floor-beam solo') && demoDoc.includes('8-shaft overhead ACL beam solo'));
 
-  // Regression (M7 & M9): Licence summary in docs/conference-demo.md stays coupled to docs/assets.md without brittle hardcoding.
+  // Regression (Pass 2 H1, H2, M3, M5, L6):
+  // - Focused ordinary buttons own Space in hotkeyPolicy.ts, so conference-demo.md must warn about focused buttons & recommend Blackout / Stop All Clips.
+  const fakeButton = { closest: (selector) => (selector.includes('button') ? { matches: () => false } : null) };
+  assert.equal(isInteractiveControlTarget(fakeButton, 'Space', 'blackout'), true);
+  assert.ok(demoDoc.includes('Stop All Clips') && demoDoc.includes('focus is not on an interactive `<button>`'));
+  // - Local design storage only persists rig/stage layout (not cues/takes), so conference-demo.md must not advise "Save as local design" for cue shows.
+  assert.equal(demoDoc.includes('Save as local design'), false);
+  // - Walk in VR sets isCustom=true and renders "App shell cached" in XrShowApp.tsx, whereas default Signal Tower XR renders "Offline Show Ready".
+  assert.ok(xrShowSource.includes('App shell cached') && xrShowSource.includes('Offline Show Ready'));
+  assert.ok(demoDoc.includes('App shell cached') && demoDoc.includes('Offline Show Ready'));
+  // - APC40 More controls labels note 0x66 "Auto-LD" on screen (hardware "Session").
+  const musicGroup = APC_BUTTON_GROUPS.find((group) => group.name === 'Music and tempo');
+  assert.ok(musicGroup?.hardware.includes('Session'));
+  assert.ok(musicGroup?.buttons.some((btn) => btn.label === 'Auto-LD'));
+
+  // Regression (M7, M9 & Pass 2 M5): Bidirectional licence coupling to docs/assets.md.
   const provenanceStart = assetsDoc.indexOf('## Demo Track Provenance');
   assert.notEqual(provenanceStart, -1, 'docs/assets.md must have a Demo Track Provenance section');
   const provenanceSection = assetsDoc.slice(provenanceStart, assetsDoc.indexOf('\n## ', provenanceStart + 1));
   const assetsTrackNotMit = provenanceSection.includes('not** covered by this repository\'s MIT licence')
     || provenanceSection.includes('Not covered by repository MIT licence');
   const assetsTrackPending = /pending owner decision/i.test(provenanceSection);
-  if (assetsTrackNotMit) {
-    assert.ok(demoDoc.includes('not covered by this repository\'s MIT licence'),
-      'docs/conference-demo.md must reflect that public/demo/track.mp3 is not covered by MIT while docs/assets.md says so');
-  }
-  if (assetsTrackPending) {
-    assert.ok(/pending owner decision/i.test(demoDoc),
-      'docs/conference-demo.md must reflect pending owner decision while docs/assets.md says so');
-  }
+  assert.equal(
+    demoDoc.includes('not covered by this repository\'s MIT licence'),
+    assetsTrackNotMit,
+    'docs/conference-demo.md MIT-exclusion statement for public/demo/track.mp3 must stay in sync with docs/assets.md',
+  );
+  assert.equal(
+    /pending owner decision/i.test(demoDoc),
+    assetsTrackPending,
+    'docs/conference-demo.md pending-licence statement for public/demo/track.mp3 must stay in sync with docs/assets.md',
+  );
   if (assetsDoc.includes('GPL-3.0-or-later')) {
     assert.ok(demoDoc.includes('GPL-3.0-or-later') && !/\ball StageForge source code\b/i.test(demoDoc),
       'docs/conference-demo.md must preserve the assets-src/humans GPL-3.0-or-later distinction from docs/assets.md');

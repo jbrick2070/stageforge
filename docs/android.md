@@ -16,8 +16,9 @@ Both apps share one service worker (`sw.js`) and one offline precache (`stagefor
 1. **Open Chrome for Android over HTTPS.** Visit [`https://jbrick2070.github.io/stageforge/`](https://jbrick2070.github.io/stageforge/) to install **StageForge 3D** (Studio).
    - Service worker precaching and Web MIDI both require a secure context (`https://`, or `http://localhost` / `http://127.0.0.1` during local USB port-forwarded development).
 2. **Install Studio from Chrome's menu.** Tap Chrome's **⋮** menu → **Add to Home screen** → **Install** (or accept Chrome's install prompt). Android creates a standalone **StageForge** app icon that opens `./` (`index.html`), not the XR viewer.
-3. **Optional — install StageForge XR too.** Open [`https://jbrick2070.github.io/stageforge/xr-show.html`](https://jbrick2070.github.io/stageforge/xr-show.html) in Chrome, wait until **`Offline Show Ready`** appears on the landing card (confirming the shared offline cache is complete for **both** Studio and XR), and tap **⋮ → Add to Home screen → Install** to add **StageForge XR**.
-4. **Verify offline launch.** Turn on **Airplane Mode**, launch **StageForge** from the home screen, and tap **Play Signal Tower** (or **Play demo**).
+3. **Confirm offline cache readiness (`Offline Show Ready`).** Open [`https://jbrick2070.github.io/stageforge/xr-show.html`](https://jbrick2070.github.io/stageforge/xr-show.html) in Chrome and wait until **`Offline Show Ready`** appears on the landing card. That badge confirms the shared service-worker precache has finished installing for **both** Studio and XR.
+4. **Optional — install StageForge XR too.** While on `xr-show.html`, tap **⋮ → Add to Home screen → Install** if you also want a standalone **StageForge XR** home-screen icon.
+5. **Verify offline launch.** Turn on **Airplane Mode**, launch **StageForge** from the home screen, and tap **Play Signal Tower** (or **Play demo**).
 
 ### Dual-install & shared-scope notes
 
@@ -36,7 +37,7 @@ On phone-sized touch screens (`(pointer: coarse)` up to `700 px` wide or `500 px
 1. Dismiss **Start a Show** via **Enter Live Stage** (or **Close**), or tap **Play Signal Tower** to start the show immediately.
 2. Tap **Show desk** (eye icon, top player bar) to exit Cinema mode and reveal the Studio transport bar and bottom lighting console.
 3. Tap **Show desk** (grid icon, APC40 performance bar) to open the **APC40 mkII Signal Tower** (or **Deep House**) performance desk.
-   - Phone screens automatically format the APC40 desk into a scrollable 4-pad-wide touch layout with a **Close** button in its header (closing the panel keeps any connected MIDI controller live). On wide tablet or desktop viewports (`>= 1080 px`), the header also exposes **Compact view** and **Hide desk**.
+   - Phone screens automatically format the APC40 desk into a scrollable 4-pad-wide touch layout with a **Close** button in its header (closing the panel keeps any connected MIDI controller live). Non-phone viewports keep a **Hide desk** toggle on the APC40 bar, and wide viewports (`>= 1080 px`) also expose **Compact view** in the APC40 desk header.
 
 ---
 
@@ -63,7 +64,7 @@ Chrome for Android supports the W3C Web MIDI API (`navigator.requestMIDIAccess`)
    - StageForge requests `navigator.requestMIDIAccess({ sysex: true })` first so Chrome asks for permission to access MIDI devices and send/receive **system exclusive (SysEx)** messages (`full control of MIDI devices`).
    - **With SysEx allowed (`sysex: true`):** StageForge sends a Universal Device Inquiry, switches an identified APC40 mkII into host-controlled mode, and lights its RGB pads, scene buttons, channel stops, and 16 encoder rings (`APC40 mkII connected`). When selecting ports manually under **MIDI controller connection**, select both **MIDI input** and **MIDI output**, then tap **Connect controller** (`Connect now` pairs matching input/output ports automatically).
    - **If only SysEx is unavailable (`sysex: false` fallback):** when a browser grants basic MIDI while rejecting `sysex: true`, StageForge automatically falls back to `requestMIDIAccess({ sysex: false })` (`Controller connected, no lights` / `Select your controller’s MIDI input. SysEx is off, so an APC40 mkII cannot be identified or lit.`). Every pad, scene button, fader, knob, and **Stop All Clips** blackout still plays the desk normally without LED feedback.
-   - **If MIDI permission is blocked outright:** both requests reject and the panel displays **`MIDI access was denied or is unavailable. Use the on-screen controls.`** Re-enable MIDI permission in Chrome's site settings (tune/lock icon next to the URL) or play the identical on-screen desk by touch.
+   - **If MIDI permission is blocked outright:** both requests reject and the **MIDI controller connection** section displays **`MIDI access was denied or is unavailable. Use the on-screen controls.`** *(Because that detailed status text lives inside the collapsible **MIDI controller connection** `<details>` section, expand **MIDI controller connection** whenever **Connect now** leaves the header pill unchanged.)* Re-enable MIDI permission in Chrome's site settings (tune/lock icon next to the URL) or play the identical on-screen desk by touch.
 5. **Check live input & pickup:**
    - Expand **MIDI controller connection** and move a fader or press a pad to verify **`Last message`** updates (for example, `90 00 7F · note 0 on, channel 1 · used by the desk`).
    - Absolute faders and knobs use soft pickup (they take over cleanly once they reach or cross the current software level).

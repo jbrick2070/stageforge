@@ -71,9 +71,15 @@ const siteTest = test.extend({
     let release = 'A';
     let killSwitch = false;
     let stallXr = false;
+    let serverOffline = false;
     let stalledNavigations = 0;
     const workerRequests = [];
+    const servedWhileServerOffline = [];
     const server = createServer(async (request, response) => {
+      if (serverOffline) {
+        request.socket.destroy();
+        return;
+      }
       const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
       if (!pathname.startsWith(mount)) {
         response.writeHead(404).end();
@@ -90,6 +96,11 @@ const siteTest = test.extend({
         const directory = file === 'sw.js' && killSwitch ? 'kill' : release;
         if (file === 'sw.js' && request.headers['service-worker'] === 'script') workerRequests.push(directory);
         const body = await readFile(join(builds, directory, file));
+        if (serverOffline) {
+          servedWhileServerOffline.push(pathname);
+          request.socket.destroy();
+          return;
+        }
         response.writeHead(200, {
           'Content-Type': contentTypes[extname(file)] ?? 'application/octet-stream',
           'Content-Length': body.length,
@@ -109,8 +120,10 @@ const siteTest = test.extend({
         deploy: version => { release = version; },
         deployKillSwitch: () => { killSwitch = true; },
         stallXr: () => { stallXr = true; },
+        setServerOffline: (offline) => { serverOffline = offline; },
         stalledNavigations: () => stalledNavigations,
         workerRequests: () => [...workerRequests],
+        servedWhileServerOffline: () => [...servedWhileServerOffline],
       });
     } finally {
       const closed = once(server, 'close');
@@ -192,7 +205,7 @@ async function readCdpManifestInfo(page) {
   }
 }
 
-siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety', async ({ browser, site }) => {
+siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety', async ({ browser, context: desktopContext, page: desktopPage, site }) => {
   const androidContext = await browser.newContext({
     viewport: { width: 412, height: 915 },
     isMobile: true,
@@ -203,6 +216,16 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     await androidContext.addInitScript(() => {
       try {
         window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+      } catch {
+        // Ignore storage restrictions.
+      }
+    });
+    await desktopContext.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true });
+      try {
+        window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+        window.localStorage.removeItem('stageforge.startPanelDismissed.v1');
+        window.sessionStorage.removeItem('stageforge.startPanelDismissed.v1');
       } catch {
         // Ignore storage restrictions.
       }
@@ -226,6 +249,12 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
 
     await xrPage.goto(site.url + xrUrl);
     await expectOnlineShowReady(xrPage);
+
+    // Prime the separate fine-pointer desktop context online too so its own SW cache is ready before disconnecting.
+    await desktopPage.goto(site.url);
+    await expectRelease(desktopPage, 'A');
+    await expectController(desktopPage);
+    await expect.poll(() => workerPrecacheReady(desktopPage), pollOptions).toBe(true);
 
     const [studioManifest, xrManifest] = await Promise.all([
       readCdpManifestInfo(studioPage),
@@ -284,8 +313,11 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     };
     trackPageErrors(studioPage);
     trackPageErrors(xrPage);
+    trackPageErrors(desktopPage);
 
     await androidContext.setOffline(true);
+    await desktopContext.setOffline(true);
+    site.setServerOffline(true);
 
     // Offline Studio cold launches across its installed start_url (`./`), `./index.html`, and `?probe`.
     // Wait for `networkidle` on each offline navigation so App's post-load idle `demo/track.json` probe
@@ -365,33 +397,47 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     await apcSection.getByRole('button', { name: 'Show desk', exact: true }).click();
     await expect(apcSection.getByText('MIDI controller connection', { exact: true })).toBeVisible();
 
-    // Desktop-viewport offline Studio launch + real non-webdriver Start a Show -> Play Signal Tower runbook path.
-    const desktopOfflinePage = await androidContext.newPage();
-    await desktopOfflinePage.setViewportSize({ width: 1280, height: 900 });
-    await desktopOfflinePage.addInitScript(() => {
+    // Real non-webdriver Start a Show -> Play Signal Tower runbook path on the Android phone viewport.
+    const phoneStartPage = await androidContext.newPage();
+    await phoneStartPage.addInitScript(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true });
       try {
         window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+        window.localStorage.removeItem('stageforge.startPanelDismissed.v1');
+        window.sessionStorage.removeItem('stageforge.startPanelDismissed.v1');
       } catch {
         // Ignore storage restrictions.
       }
     });
-    trackPageErrors(desktopOfflinePage);
+    trackPageErrors(phoneStartPage);
+    const phoneStartNav = await phoneStartPage.goto(site.url, { waitUntil: 'networkidle' });
+    expect(phoneStartNav?.fromServiceWorker()).toBe(true);
+    const phoneStartDialog = phoneStartPage.getByTestId('start-panel');
+    await expect(phoneStartDialog).toBeVisible();
+    await expect(phoneStartPage.getByTestId('start-play-signal-tower')).toBeEnabled();
+    await phoneStartPage.getByTestId('start-play-signal-tower').click();
+    await expect(phoneStartDialog).toHaveCount(0);
+    await expect(phoneStartPage.getByRole('button', { name: 'Pause', exact: true })).toBeVisible(pollOptions);
 
+    // Separate fine-pointer desktop context (1280x900, non-mobile, non-touch) offline Studio launch:
+    // Start a Show -> Play Signal Tower -> Walk in VR (`App shell cached`).
     const beforeDesktopMp3Count = offlineSwAudioResponses.length;
-    const desktopNav = await desktopOfflinePage.goto(site.url, { waitUntil: 'networkidle' });
+    const desktopNav = await desktopPage.reload({ waitUntil: 'networkidle' });
     expect(desktopNav?.fromServiceWorker()).toBe(true);
-    await expectRelease(desktopOfflinePage, 'A');
-    const startDialog = desktopOfflinePage.getByTestId('start-panel');
+    await expectRelease(desktopPage, 'A');
+    const startDialog = desktopPage.getByTestId('start-panel');
     await expect(startDialog).toBeVisible();
-    const playSignalTowerBtn = desktopOfflinePage.getByTestId('start-play-signal-tower');
+    const playSignalTowerBtn = desktopPage.getByTestId('start-play-signal-tower');
     await expect(playSignalTowerBtn).toBeEnabled();
     await playSignalTowerBtn.click();
     await expect(startDialog).toHaveCount(0);
-    await expect(desktopOfflinePage.getByRole('button', { name: 'Pause', exact: true })).toBeVisible(pollOptions);
+    await expect(desktopPage.getByRole('button', { name: 'Pause', exact: true })).toBeVisible(pollOptions);
     expect(offlineSwAudioResponses.slice(beforeDesktopMp3Count).some((entry) => entry.fromSw)).toBe(true);
 
-    // Offline XR cold launch + offline CDP manifest parse in the same offline context.
+    await desktopPage.getByTestId('mode-rail-vr').click();
+    await expect(desktopPage.getByText('App shell cached', { exact: true })).toBeVisible(pollOptions);
+
+    // Offline XR cold launch + offline CDP manifest parse in the Android offline context.
     const xrOfflineNav = await xrPage.reload();
     expect(xrOfflineNav?.fromServiceWorker()).toBe(true);
     await expectRelease(xrPage, 'A');
@@ -404,6 +450,8 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       physicalOutputInterlocked: true, safetyLimiterLocked: true,
     });
 
+    // Zero HTTP responses were served by the Node server during the entire offline phase (sockets destroyed on sight).
+    expect(site.servedWhileServerOffline()).toEqual([]);
     expect(failures).toEqual([]);
   } finally {
     await androidContext.close();
