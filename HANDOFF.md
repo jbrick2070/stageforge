@@ -74,7 +74,7 @@ After Sprint 3, each round works like this. **Sprint 24 (hardening) comes before
   - Graphical DMX patching (D3), durable layers and classes (D4a), linked plan and 3D views (D5), rigging center of gravity (A6), Live MVR-xchange review (E2), PSN tracking (E3), GDTF playback (P6), and digest-verified asset bundles (V2).
 - **Godot is retired.** It is preserved at tag `native-v0.1.0`. three.js is the only 3D engine, so don't add another.
 - **Plan of record:** `docs/open-standards-roadmap.md`. Read it before Sprint 1.
-- **Current sprint plan (2026-12-11):** Sprints 40 to 59 at the top of the Backlog section. Sprints 0 to 24 below it are done.
+- **Current sprint plan (2026-12-11, hardened v2):** Sprints 40 to 65, in waves, at the top of the Backlog section. Sprints 0 to 24 below it are done.
 
 ## Non-negotiables
 
@@ -901,53 +901,137 @@ After `HARDENING COMPLETE`, the runner continues with the sprint queue, and from
 
 ## Backlog (in this order)
 
-### Current plan (owner-approved 2026-12-11): Sprints 40 to 59, run these in this order
-Sprints 0 to 24 below are done; the Overnight log records them. This is the owner adding cards to the queue, as the "Not queued" notes below require.
-**Source:** the status ledger and dependency table in [docs/implementation-plan.md](docs/implementation-plan.md), and the owner's decisions of 2026-12-11. The old order below this section is stale.
-**Who runs it:** `scripts\overnight.ps1 -Sprints <numbers>` on the owner's PC, with Codex and `agy`, one at a time in this checkout, as above. Start with Sprint 40.
-**Rules for every sprint here:** one sprint or one card slice per round. Follow the gate and the Codex QA gate above (`%LOCALAPPDATA%\stageforge-overnight\codex-morning\codex-qa.ps1`). Claude is unavailable, so the Sonnet review stays marked pending in the log. Never push. At pickup, re-read the Overnight log and `HEAD`: if the sprint is already done, change nothing and say so; if a prerequisite is missing, change nothing and log BLOCKED naming it. Hardware or external-tool checks that cannot run here (APC40, a Quest headset, a Windows or macOS installer) become a checklist in the docs and never hold the queue. Reply `DONE` only when everything is committed and the full gate is green.
+### Current plan (owner-approved 2026-12-11, hardened v2): Sprints 40 to 65, run in waves
+Sprints 0 to 24 below are done; the Overnight log records them. This is the owner adding cards to the queue, as the "Not queued" notes below require. This section replaces the first version of the plan (`0df85df`).
+**Source:** the status ledger and dependency table in [docs/implementation-plan.md](docs/implementation-plan.md), the owner's decisions of 2026-12-11, and two independent reviews (an Antigravity read-only review whose claims were checked against the repo, and an advisor consult). The old order below this section is stale.
+**Who runs it:** `scripts\overnight.ps1 -Sprints <numbers>` on the owner's PC, with Codex and `agy`, one writer at a time in this checkout, as above. One wave is one run. Sprint numbers are IDs: run the ones in the wave's list, in the order listed. Start with Wave 0.
+
+**Waves.** Each wave groups sprints that touch the same area, so one integrated gate and one review cover them all. A wave is at most 3 sprints, so one run and one review diff stay small. Size `-Hours` at about 3 per sprint; it is only a ceiling.
+| Wave | `-Sprints` | Area | Why together |
+| --- | --- | --- | --- |
+| 0 | `40` | Ledger triage, docs only | Corrects the plan before any feature code |
+| 1 | `41,42,43` | Release job, Studio install manifest, show-schema loader | Ship surfaces and bundle plumbing; 43 must land before any later schema bump |
+| 2 | `44,45,46` | User-GLB path: V3 close-out, Quest budgets, Quest codecs | All on `src/data/userGlb*` |
+| 3 | `47,48` | D4 Slice B | Custom fields and exports, then colour overlays |
+| 4 | `49,50` | D6 | Label tokens, then templates; reads D4's custom fields |
+| 5 | `51,52` | Custom person import | Schema, bundle assets and crowd; after 43 |
+| 6 | `53,54` | Cable book G1, G2 | One schema bump for the wave, defined in 53 |
+| 7 | `55,56` | Cable book G3 | Schedules, then diagrams |
+| 8 | `57,58` | Venue V4 | One schema bump for the wave, defined in 57 |
+| 9 | `59,60` | Venue V5 | Sightlines, then stairs, ramps and drapes |
+| 10 | `61,62,63` | AV: A1, A2 | LED, projectors, camera frustums; one schema bump defined in 61 |
+| 11 | `64,65` | AV: A3, A4 | Live capture, pixel map; one schema bump defined in 64 |
+
+**Test policy (replaces "the full gate" and the per-sprint Codex QA for Sprints 40 to 65; owner OK 2026-12-11):**
+- **While coding:** `npx tsc --noEmit -p .` and only the unit and browser spec files for the code you touch. Checkpoint-commit as the rules above require.
+- **Sprint end, every sprint that changes code:** `npm test`, then `npm run build:web` and `node scripts/check-bundle.mjs` (a few seconds, no browser), plus the sprint's own new or changed browser specs. The bundle check runs every sprint because the startup headroom is only a few hundred bytes.
+- **Run `npm run gate:fast` instead of the browser specs alone** when the sprint touches `src/engine/StageEngine.ts`, `src/App.tsx`, the Stage Designer, the Pitch Viewer, the service worker or `scripts/xr2-pwa.mjs`, arming, the flash limiter, interlocks, DMX, Art-Net, sACN or MIDI output, import or export, or a show schema. It carries the `@safety` browser cohort. When unsure, run it.
+- **Wave end:** one `npm run gate:wave` (it includes typecheck, unit, build, bundle check, the whole browser suite, the serial perf pass and desktop) and one `codex-qa.ps1 -Base <commit before the wave>`. Fix every real finding with a regression test. Re-run only the failed gate step with `npm run gate:wave -- --from <step>`.
+- **Docs-only sprint (40):** `npm test` only.
+- **Never cut:** the safety suites (arming, flash limiter, interlocks, laser and CO2 holds, the AI-bridge interlock), the bundle check, and an export-and-reopen test of every prior show version whenever a schema changes. `gate:ship` runs only before a tag.
+- The `$common` prompt and follow-up text in `scripts/overnight.ps1` say "the full gate" and mention Claude reviews: read that as this policy. Claude is unavailable, so the Sonnet review stays marked pending in the Overnight log.
+
+**Rules for every sprint here:**
+- One sprint per round. At pickup, re-read the Overnight log and `HEAD`: if the sprint is already done, change nothing and say so; if a prerequisite is missing, change nothing and log BLOCKED naming it.
+- **Bundle headroom (measured 2026-12-11 on `782c9e6`):** the startup `index.html` non-schema closure is at +1,082 B of the 1,536 B allowance (about 333 B on the `/stageforge/` base). The deferred `showFile-*.js` schema chunk is at +64,029 B of its 80,000 B allowance (15,971 B left), and each new full show schema adds about as much as the latest (`show-v24.schema.json` is 96,275 B raw and about 52,600 B minified in the chunk). So all new UI and importers load lazily (0 B at startup), and a sprint that adds a show schema before Sprint 43 is done is BLOCKED.
+- One show-schema version per wave at most, defined by the wave's first sprint with every field the wave's later sprints need, and declared at pickup with its minimum writer version; every prior version must still open.
+- **Pinned files.** `tests/f6-lagoon.test.mjs` pins the SHA-256 of `src/data/presets.ts`, `src/data/demoLooks.ts`, `src/engine/StageEngine.ts` and `src/schemas/show-v24.schema.json` (Wave F's freeze). If a sprint genuinely must edit one of the first three, update its digest in that test in the same commit and log the file, the reason and the old and new digest in the Overnight log, and never skip or delete the test. `show-v24.schema.json` and every other released schema never change (`tests/show-file.test.mjs` pins all of them).
+- **Push at wave end.** Per `HANDOFF.md`, a `DONE` reply lets the owner's pusher send the last commit, which deploys the site. With waves, the owner pushes once at the end of each wave, after the wave gate is green, not after each sprint.
+- Hardware or external-tool checks that cannot run here (APC40, a Quest headset, a packaged installer) become a checklist in the docs and never hold the queue.
+- Reply `DONE` only when everything is committed and the sprint's gate (above) is green.
+- **End of a wave:** when every sprint of the wave is done or logged BLOCKED, finish the wave gate and review, then create an empty file named `STOP` in the folder `$env:TEMP\stageforge-overnight\` (the same folder as `opus-status.txt` and `runner.log`) and reply `DONE`. The runner checks for `STOP` before each round and ends cleanly. If the runner ever asks you to choose work yourself, create `STOP`, make no other change and reply `DONE`. Never start a card from "Not queued".
+- Never push, tag or change CI beyond what a sprint below names. Never weaken a safety control to pass a test.
 **Logging:** record each as "Sprint 40" and so on. Plan cards also get "Plan card G1" and so on. Card IDs are separate from sprint numbers.
-**Not queued (owner adds them later):** E1, E4, V1, P7, A5, A7, G4, and the baked show package (`24d`, waits for a go-native trigger).
-**Owner steps that run alongside and never hold the queue:** the Quest headset checklist (`docs/quest-prep-checklist.md`), buying signing for Windows and macOS, the APC40 smoke test, the conference date.
+**Not queued (owner adds them later):** E1, E4, V1, P7 and P5's multicast slice, A5, A7, G4, the baked show package (`24d`, waits for a go-native trigger), and a dead-control audit with an offline conference runbook beyond Sprint 42's.
+**Owner steps that run alongside and never hold the queue:** the Quest headset checklist (`docs/quest-prep-checklist.md`); buying signing for Windows and macOS; the APC40 smoke test; the licence of `public/demo/track.mp3` (`docs/assets.md` says the terms are pending the owner's decision, which matters for any public demo); approving `'wasm-unsafe-eval'` in the desktop CSP, which Sprint 46's Desktop half needs; and approving any change to Electron's display-media or permission handlers, which Sprint 64's Desktop capture needs.
 
 #### Sprint 40: plan-ledger triage (no feature code)
-Audit every card in `docs/implementation-plan.md` that is not marked COMPLETE (D4 Slice B, D6, V1, V3, V4, V5, A1 to A5, A7, G1 to G4, E1, E4, P7) against `main`. Read the code and tests, and update the ledger with an accurate dated status (done, partly done with what is missing, or not started) and the evidence. Check two in detail:
+Audit every card in `docs/implementation-plan.md` that is not marked COMPLETE (D4 Slice B, D6, V1, V3, V4, V5, A1 to A5, A7, G1 to G4, E1, E4, P5 multicast, P7) against `main`. Read the code and tests, and update the ledger with an accurate dated status (done, partly done with what is missing, or not started) and the evidence. Check three in detail:
 - **V3.** A user GLB import already exists (`src/data/userGlb*.ts`, `tests/v2-builder-glb.test.mjs`, `tests/e2e/v2-builder-glb.spec.mjs`) but the card is not marked complete. Check it against V3's acceptance criteria: a 1 m test cube matches stage scale, survives a v2 bundle export and reopen, moves and undoes; files just above each cap fail before allocation with zero network requests and no partial scene state; unsupported materials fall back visibly; untrusted prop meshes are excluded from structural load calculations by default. List exactly what is missing.
-- **D4 Slice B** (custom fields, DXF/MVR layer mapping, colour overlays). The v20 contract defines bounded custom fields; check what exists. An older, unmerged attempt is in the GitHub branch `archive/local-only-20261211` (the `14b` work); use it only as reference, do not port it.
+- **D4 Slice B** (custom fields, DXF/MVR layer mapping, colour overlays). The v20 contract already defines bounded custom fields and optional layer parents; check what exists and whether Slice B needs a new schema at all. An older, unmerged attempt is in the remote branch `origin/archive/local-only-20261211` (the `14b` work; run `git fetch origin` first); use it only as reference.
+- **A2 slice 2** (camera sensor and lens frustums): `src/data/cameraTrack.ts` and `show.cameraShots` (schema v23) already ship a camera track. Record exactly what overlaps so Sprint 63 extends it instead of duplicating it.
+Also run `npm run build:web` and `node scripts/check-bundle.mjs` and record the headroom numbers in the ledger.
 **Out:** feature code. **Done when:** every open card has a dated, evidence-backed status and the Overnight log has a short "what is left" list.
 
 #### Sprint 41: release preview publish job
-`.github/workflows/desktop-release.yml` builds the Windows installers (NSIS and portable) and the macOS installers (DMG and ZIP, arm64 and x64); its preview lane passed on 2026-12-11. It only uploads build artifacts. Add a final job that attaches the installers and a SHA-256 checksum file to a **draft pre-release** for preview tags. Leave the signed lane as it is. Write the smoke checklist in `docs/release-checklist.md`: open the app, open a show, open the desk, play the demo, confirm DMX, Art-Net and sACN output stay interlocked off, quit, reopen a saved show. Including Sprint 41 in `-Sprints` counts as the owner's OK to edit this workflow. Never push or create a tag; the owner does that.
-**Done when:** the workflow parses, both lanes are unchanged apart from the new job, and the checklist exists.
+`.github/workflows/desktop-release.yml` builds the Windows installers (NSIS and portable) and the macOS installers (DMG and ZIP, arm64 and x64); its preview lane passed on 2026-12-11. It only uploads build artifacts, and its top-level permission is `contents: read`. Add a final job that attaches the installers and a SHA-256 checksum file to a **draft pre-release**. Give only that job `permissions: contents: write`, make it depend on the build jobs, and gate it with `if: github.event_name == 'push' && contains(github.ref_name, '-preview')` so a manual run or a signed-lane tag never creates a release. Use the built-in `GITHUB_TOKEN` and the `gh` CLI, never publish (draft only), and add no third-party action. Leave both build lanes unchanged. Write the smoke checklist in `docs/release-checklist.md`: open the app, open a show, open the desk, play the demo, confirm DMX, Art-Net and sACN output stay interlocked off, quit, reopen a saved show. Including Sprint 41 in `-Sprints` counts as the owner's OK to edit this workflow. Never push or create a tag; the owner does that.
+**Done when:** the workflow parses, both build lanes are unchanged apart from the new job and its gate, and the checklist exists.
 
-#### Sprint 42: Android demo (run only when the owner includes it)
-`public/manifest.webmanifest` starts at `./xr-show.html` ("StageForge XR"), so installing from Android opens the XR viewer. Add a Studio manifest (start at `./`, name "StageForge 3D") linked from `index.html`; keep the XR manifest for `xr-show.html`. Keep `tests/e2e/xr2-pwa.spec.mjs` passing, add a test that each page links the right manifest, and add no bytes to the startup bundle. Add `docs/android.md`: installing from Chrome, and using an APC40 through USB-C with Web MIDI. Including Sprint 42 in `-Sprints` counts as the owner's OK for this manifest change.
+#### Sprint 42: Studio install manifest, Android doc and demo runbook
+`public/manifest.webmanifest` has `id` and `start_url` `./xr-show.html` ("StageForge XR"), so installing from Android opens the XR viewer. Add a Studio manifest with its own distinct `id` (`./index.html`), `start_url` `./` and name "StageForge 3D", and link it from `index.html` (at most about 100 B added to the startup closure). Keep the XR manifest for `xr-show.html`. Add the new manifest to `PUBLIC_FILES` in `scripts/xr2-pwa.mjs` so it is precached, and extend `tests/e2e/xr2-pwa.spec.mjs` to cover offline install of both. Add `docs/android.md` (installing from Chrome; using an APC40 over USB-C with Web MIDI) and `docs/conference-demo.md` (an offline run-through: install, open the demo, what to do if the network or MIDI fails, and the `track.mp3` licence status as written in `docs/assets.md`, without deciding it). Including Sprint 42 in `-Sprints` counts as the owner's OK for the manifest change.
 
-#### Sprint 43: V3 close-out
+#### Sprint 43: show-schema loader and bundle re-baseline
+`src/data/showFile.ts` statically imports all 24 `show-vNN.schema.json` files into one deferred chunk (`showFile-*.js`, 738,506 B), which `scripts/check-bundle.mjs` caps at +80,000 B over `docs/receipts/wave-f-bundle-baseline.json`. Make validation load only what it needs, so a new schema stops growing a shared chunk, then re-baseline `docs/receipts/wave-f-bundle-baseline.json` to the current release with a receipt in `docs/receipts/`. Constraints you must respect: `parseShowFile` is synchronous and is called from `src/App.tsx`, `src/data/showBundle.ts`, `src/viewer/parseViewer.ts`, `src/aiBridge/aiBridgeProtocol.ts` and `src/xr/xrHandoffVerify.ts`; the XR startup closure must not contain any show schema (`tests/xr2-pwa.test.mjs` asserts it), yet the service worker's `xrPrecache` must still include the schema validator closure for offline walks (the same test, and `scripts/check-bundle.mjs`, assert that); every released schema stays byte-identical (`tests/show-file.test.mjs` already pins their hashes, so keep that test as it is); startup bytes stay at +0 B. Stripping annotation keys from the bundled copies saves only about 8%, so do not rely on it.
+Begin with a short written design (a Codex `gpt-6-astra` consult, as the team rules allow) naming how the sync callers are kept working, for example a synchronous path for the current schema and a lazily loaded pack for older versions with the open-file call sites made asynchronous. If the design cannot be finished safely in one round, log it BLOCKED with the design and leave the tree untouched; never leave the migration half done. Do not raise a threshold in `scripts/check-bundle.mjs` except the baseline numbers the re-baseline needs. A re-baseline alone is not a fix, because it only moves the cliff.
+**Done when:** adding a dummy 100 KB schema file in a scratch test would not raise any startup byte count and would still pass the bundle check (show this in the receipt); every prior show version still opens; the offline XR walk still verifies; `gate:fast` is green.
+
+#### Sprint 44: V3 close-out
 Implement only what Sprint 40 found missing for V3, then mark V3 COMPLETE in the ledger once every acceptance criterion is met with test evidence.
 
-#### Sprint 44: Quest asset profile
-Full brief: `C:\Users\jeffr\stageforge-backups-20261211\briefs\24c-quest-asset-profile.md` (read it first; if it is missing, use this summary). Add Quest budget tiers as recommended budgets, never new hard caps: hero model 12,000 to 25,000 triangles, ordinary prop 1,500 to 6,000, background up to 1,500, one material per mesh, textures 2K / 1K / 512, scene under 500 draw calls and 750,000 triangles per frame, texture memory under 1.5 to 2 GiB. Add an import report ("Desktop OK", "Quest OK", "Over the Quest budget: what and by how much") that warns and never blocks. Support `KHR_texture_basisu` and `EXT_meshopt_compression` in user GLBs through three's `KTX2Loader` and `MeshoptDecoder`, behind the existing limits, lazy-loaded, with `scripts/check-bundle.mjs` still passing, licences MIT, ISC, BSD or Apache-2.0 and listed in `THIRD_PARTY_NOTICES.md`. Document a build-time `gltf-transform` recipe in `docs/assets.md`. The numbers are unverified guidance until the owner's headset run.
+#### Sprint 45: Quest asset profile (budgets and import report)
+Full brief: `C:\Users\jeffr\stageforge-backups-20261211\briefs\24c-quest-asset-profile.md` (read it first, but where it differs from this paragraph, this paragraph wins). Recommended per-asset tiers, never new hard caps: hero model 12,000 to 25,000 triangles, ordinary prop 1,500 to 6,000, background up to 1,500, one material per mesh, textures 2K / 1K / 512. The scene-level "Quest OK" limits are StageForge's own enforced XR ceilings (`XR_SHOW_MAX_*`, `docs/concert-optics.md`, `docs/quest-prep-checklist.md`): at most 165 draw calls and 420,000 triangles per view (330 and 840,000 across both eyes). Do not use any other budget numbers. The existing hard caps in `src/data/userGlbConstants.ts` (15 MiB per model, 150,000 triangles per model, 400,000 total, 64 MiB decoded textures, 2048 px) stay; every tier fits inside them. Add an import report ("Desktop OK", "Quest OK", "Over the Quest budget: what and by how much") that warns and never blocks. Document a build-time `gltf-transform` recipe in `docs/assets.md`. Lazy-loaded, 0 B at startup.
 
-#### Sprint 45: D4 Slice B
-Card D4, slice B: bounded exportable custom fields, layer mapping into DXF and MVR, and colour overlays, built on `main`'s D4 Slice A and the v20 contract and on Sprint 40's findings.
+#### Sprint 46: Quest codecs (KTX2 and Meshopt) in user GLBs
+Support `KHR_texture_basisu` and `EXT_meshopt_compression` in user GLBs through three's `KTX2Loader` and `MeshoptDecoder`, behind the existing limits and before any GPU allocation, lazy-loaded, with the decoders bundled locally (zero network fetches, never a CDN), `scripts/check-bundle.mjs` still passing, licences MIT, ISC, BSD or Apache-2.0 and listed in `THIRD_PARTY_NOTICES.md`. The web app has no CSP, so it works there. The desktop CSP in `desktop/protocol.cjs` has `script-src 'self'` without `'wasm-unsafe-eval'`, and the rules above forbid changing the CSP unasked. So until the owner approves that change: on Desktop, detect the missing capability and show "not supported in Desktop yet" at import, never failing silently, and log the Desktop half BLOCKED on approval in the Overnight log. Do not edit the CSP.
 
-#### Sprint 46: custom person import
-Let the operator add their own person model (GLB) as a performer on stage or as an audience member. Validate it against the same contract and limits as the bundled detailed humans before any GPU allocation (one mesh, one material, size, triangles, texture size, no external resources, a sensible height), light it with the crowd lighting, give it a far version or a clear fallback, save it in the `.stageforge.zip` bundle, and exclude it from the stage GLB export (export roles). The respectful-crowd rules in `docs/assets.md` still apply. As of 2026-12-11 no person import exists in `src`.
+#### Sprint 47: D4 Slice B, custom fields and exports
+Card D4 slice B, first half: bounded exportable custom fields and optional layer-parent editing in Stage Designer, and layer mapping into filtered CSV, SVG, DXF and MVR exports, built on `main`'s D4 Slice A and the v20 contract and on Sprint 40's findings. Use a schema bump only if Sprint 40 showed one is needed.
 
-#### Sprints 47 to 49: cable book
-One card per round, in order: 47 = G1 devices, ports and runs; 48 = G2 route length and diagnostics; 49 = G3 cable schedules and diagrams. D1 and D2 are complete.
+#### Sprint 48: D4 Slice B, colour overlays
+Card D4 slice B, second half: the viewport colour overlays (by layer, class and custom field) with a legend, as bounded read-only views over Sprint 47's data.
 
-#### Sprints 50 and 51: D6
-50 = label tokens with a bounded allowlist and deterministic fallback; 51 = reusable rig and stage production templates.
+#### Sprint 49: D6 label tokens
+Card D6, first slice: label tokens with a bounded allowlist and a deterministic fallback for plot and fixture labels, reading D4's custom fields from Sprints 47 and 48. Keep label settings in `localStorage` (as `stageforge.titleBlock` does) unless they must travel with the show, in which case they use the wave's one schema bump, which this sprint defines.
 
-#### Sprints 52 to 54: venue
-52 = V4 slice 1 (enclosing walls, doors, ceiling); 53 = V4 slice 2 (seating rows, rake, aisles, accessibility, seat inventory); 54 = V5 (sightlines, stairs, ramps, drapes).
+#### Sprint 50: D6 production templates
+Card D6, second slice: reusable rig and stage production templates, built on Sprint 49.
 
-#### Sprints 55 to 59: AV
-55 = A1 pitched LED surfaces; 56 = A2 slice 1 (projector throw, lens shift, footprint, two-projector blend); 57 = A2 slice 2 (camera sensor and lens frustums); 58 = A3 live image and screen capture; 59 = A4 pixel-map preview.
+#### Sprint 51: custom person import, validator and performer
+Let the operator add their own person model (GLB) as a performer on stage. Validate it against the same contract and limits as the bundled detailed humans before any GPU allocation (one mesh, one material, size, triangles, texture size, no external resources, a sensible height), light it like the other performers, save it in the `.stageforge.zip` bundle through `src/data/bundleAssets.ts`, and exclude it from the stage GLB export (export roles). As of 2026-12-11 no person import exists in `src`. Needs Sprint 43. The respectful-crowd rules in `docs/assets.md` still apply.
 
-**Card sprints (47 to 59, and 45):** read the card's row in `docs/implementation-plan.md`, its "Scheduling after the first milestone" table and "Implementation gate and handoff" section. Deliver the first demonstrable vertical slice behind the gate, with unit tests and a browser spec for anything with UI. Update the ledger, and mark a card COMPLETE only when every acceptance criterion is met.
+#### Sprint 52: custom person import, crowd integration
+Let the operator place their own person model as an audience member with the crowd lighting, a far version or a clear fallback, and no race or ethnicity labels or sliders anywhere.
+
+#### Sprint 53: cable book G1, devices, ports and runs
+Card G1. Define in this sprint's schema bump every field that Sprints 54 to 56 need (devices, ports, runs, route waypoints, stock rules), so the cable-book waves add no further schema. D1 and D2 are complete.
+
+#### Sprint 54: cable book G2, route length and diagnostics
+Card G2, on Sprint 53's data: route lengths, over-length and over-capacity diagnostics.
+
+#### Sprint 55: cable book G3, schedules
+Card G3, first slice: sorted cable schedules, CSV export and sheet numbering through the export suffix registry.
+
+#### Sprint 56: cable book G3, diagrams
+Card G3, second slice: branching and cyclic DMX, power, AV and network diagrams.
+
+#### Sprint 57: venue V4 slice 1
+Card V4: enclosing walls, doors and ceiling. This sprint defines the wave's one schema bump, with the fields Sprint 58 needs (seating rows, rake, aisles, accessibility, seat inventory).
+
+#### Sprint 58: venue V4 slice 2
+Card V4: seating rows, rake, aisles, accessibility and seat inventory, on Sprint 57's schema.
+
+#### Sprint 59: venue V5 slice 1
+Card V5: sightlines and obstruction overlays. This sprint defines the wave's one schema bump, with the fields Sprint 60 needs.
+
+#### Sprint 60: venue V5 slice 2
+Card V5: parametric stairs, ramps and drapes, on Sprint 59's schema.
+
+#### Sprint 61: AV A1, pitched LED surfaces
+Card A1. This sprint defines the wave's one schema bump, with the fields Sprints 62 and 63 need (projectors, camera sensor and lens).
+
+#### Sprint 62: AV A2 slice 1, projectors
+Card A2: projector throw, lens shift, footprint and a two-projector blend.
+
+#### Sprint 63: AV A2 slice 2, camera frustums
+Card A2: camera sensor and lens frustums with an optional picture-in-picture. Extend the shipped v23 `cameraShots` and `src/data/cameraTrack.ts`, never duplicate them, using what Sprint 40 recorded.
+
+#### Sprint 64: AV A3, live image and screen capture
+Card A3. Never grant capture in the Pitch Viewer or in headless CI without mocked media tracks, and verify every track stops on close, switch or deny. Do not change Electron's display-media or permission handlers without the owner's OK (log the Desktop half BLOCKED). This sprint defines the wave's one schema bump, with the fields Sprint 65 needs.
+
+#### Sprint 65: AV A4, pixel-map preview
+Card A4, on Sprint 64's schema and the shipped P2 network contract.
+
+**Card sprints (44 and 47 to 65):** read the card's row in `docs/implementation-plan.md`, its "Scheduling after the first milestone" table and "Implementation gate and handoff" section. Deliver the first demonstrable vertical slice, with unit tests and a browser spec for anything with UI. Update the ledger, and mark a card COMPLETE only when every acceptance criterion is met.
 
 ### Sprint 0: whole-codebase QA sweep
 
