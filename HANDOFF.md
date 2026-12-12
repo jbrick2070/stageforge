@@ -74,6 +74,7 @@ After Sprint 3, each round works like this. **Sprint 24 (hardening) comes before
   - Graphical DMX patching (D3), durable layers and classes (D4a), linked plan and 3D views (D5), rigging center of gravity (A6), Live MVR-xchange review (E2), PSN tracking (E3), GDTF playback (P6), and digest-verified asset bundles (V2).
 - **Godot is retired.** It is preserved at tag `native-v0.1.0`. three.js is the only 3D engine, so don't add another.
 - **Plan of record:** `docs/open-standards-roadmap.md`. Read it before Sprint 1.
+- **Current sprint plan (2026-12-11):** Sprints 40 to 59 at the top of the Backlog section. Sprints 0 to 24 below it are done.
 
 ## Non-negotiables
 
@@ -899,6 +900,54 @@ After `HARDENING COMPLETE`, the runner continues with the sprint queue, and from
 **Logging:** record each one in the Overnight log as "Plan card P1" and so on. Card IDs are separate from sprint numbers.
 
 ## Backlog (in this order)
+
+### Current plan (owner-approved 2026-12-11): Sprints 40 to 59, run these in this order
+Sprints 0 to 24 below are done; the Overnight log records them. This is the owner adding cards to the queue, as the "Not queued" notes below require.
+**Source:** the status ledger and dependency table in [docs/implementation-plan.md](docs/implementation-plan.md), and the owner's decisions of 2026-12-11. The old order below this section is stale.
+**Who runs it:** `scripts\overnight.ps1 -Sprints <numbers>` on the owner's PC, with Codex and `agy`, one at a time in this checkout, as above. Start with Sprint 40.
+**Rules for every sprint here:** one sprint or one card slice per round. Follow the gate and the Codex QA gate above (`%LOCALAPPDATA%\stageforge-overnight\codex-morning\codex-qa.ps1`). Claude is unavailable, so the Sonnet review stays marked pending in the log. Never push. At pickup, re-read the Overnight log and `HEAD`: if the sprint is already done, change nothing and say so; if a prerequisite is missing, change nothing and log BLOCKED naming it. Hardware or external-tool checks that cannot run here (APC40, a Quest headset, a Windows or macOS installer) become a checklist in the docs and never hold the queue. Reply `DONE` only when everything is committed and the full gate is green.
+**Logging:** record each as "Sprint 40" and so on. Plan cards also get "Plan card G1" and so on. Card IDs are separate from sprint numbers.
+**Not queued (owner adds them later):** E1, E4, V1, P7, A5, A7, G4, and the baked show package (`24d`, waits for a go-native trigger).
+**Owner steps that run alongside and never hold the queue:** the Quest headset checklist (`docs/quest-prep-checklist.md`), buying signing for Windows and macOS, the APC40 smoke test, the conference date.
+
+#### Sprint 40: plan-ledger triage (no feature code)
+Audit every card in `docs/implementation-plan.md` that is not marked COMPLETE (D4 Slice B, D6, V1, V3, V4, V5, A1 to A5, A7, G1 to G4, E1, E4, P7) against `main`. Read the code and tests, and update the ledger with an accurate dated status (done, partly done with what is missing, or not started) and the evidence. Check two in detail:
+- **V3.** A user GLB import already exists (`src/data/userGlb*.ts`, `tests/v2-builder-glb.test.mjs`, `tests/e2e/v2-builder-glb.spec.mjs`) but the card is not marked complete. Check it against V3's acceptance criteria: a 1 m test cube matches stage scale, survives a v2 bundle export and reopen, moves and undoes; files just above each cap fail before allocation with zero network requests and no partial scene state; unsupported materials fall back visibly; untrusted prop meshes are excluded from structural load calculations by default. List exactly what is missing.
+- **D4 Slice B** (custom fields, DXF/MVR layer mapping, colour overlays). The v20 contract defines bounded custom fields; check what exists. An older, unmerged attempt is in the GitHub branch `archive/local-only-20261211` (the `14b` work); use it only as reference, do not port it.
+**Out:** feature code. **Done when:** every open card has a dated, evidence-backed status and the Overnight log has a short "what is left" list.
+
+#### Sprint 41: release preview publish job
+`.github/workflows/desktop-release.yml` builds the Windows installers (NSIS and portable) and the macOS installers (DMG and ZIP, arm64 and x64); its preview lane passed on 2026-12-11. It only uploads build artifacts. Add a final job that attaches the installers and a SHA-256 checksum file to a **draft pre-release** for preview tags. Leave the signed lane as it is. Write the smoke checklist in `docs/release-checklist.md`: open the app, open a show, open the desk, play the demo, confirm DMX, Art-Net and sACN output stay interlocked off, quit, reopen a saved show. Including Sprint 41 in `-Sprints` counts as the owner's OK to edit this workflow. Never push or create a tag; the owner does that.
+**Done when:** the workflow parses, both lanes are unchanged apart from the new job, and the checklist exists.
+
+#### Sprint 42: Android demo (run only when the owner includes it)
+`public/manifest.webmanifest` starts at `./xr-show.html` ("StageForge XR"), so installing from Android opens the XR viewer. Add a Studio manifest (start at `./`, name "StageForge 3D") linked from `index.html`; keep the XR manifest for `xr-show.html`. Keep `tests/e2e/xr2-pwa.spec.mjs` passing, add a test that each page links the right manifest, and add no bytes to the startup bundle. Add `docs/android.md`: installing from Chrome, and using an APC40 through USB-C with Web MIDI. Including Sprint 42 in `-Sprints` counts as the owner's OK for this manifest change.
+
+#### Sprint 43: V3 close-out
+Implement only what Sprint 40 found missing for V3, then mark V3 COMPLETE in the ledger once every acceptance criterion is met with test evidence.
+
+#### Sprint 44: Quest asset profile
+Full brief: `C:\Users\jeffr\stageforge-backups-20261211\briefs\24c-quest-asset-profile.md` (read it first; if it is missing, use this summary). Add Quest budget tiers as recommended budgets, never new hard caps: hero model 12,000 to 25,000 triangles, ordinary prop 1,500 to 6,000, background up to 1,500, one material per mesh, textures 2K / 1K / 512, scene under 500 draw calls and 750,000 triangles per frame, texture memory under 1.5 to 2 GiB. Add an import report ("Desktop OK", "Quest OK", "Over the Quest budget: what and by how much") that warns and never blocks. Support `KHR_texture_basisu` and `EXT_meshopt_compression` in user GLBs through three's `KTX2Loader` and `MeshoptDecoder`, behind the existing limits, lazy-loaded, with `scripts/check-bundle.mjs` still passing, licences MIT, ISC, BSD or Apache-2.0 and listed in `THIRD_PARTY_NOTICES.md`. Document a build-time `gltf-transform` recipe in `docs/assets.md`. The numbers are unverified guidance until the owner's headset run.
+
+#### Sprint 45: D4 Slice B
+Card D4, slice B: bounded exportable custom fields, layer mapping into DXF and MVR, and colour overlays, built on `main`'s D4 Slice A and the v20 contract and on Sprint 40's findings.
+
+#### Sprint 46: custom person import
+Let the operator add their own person model (GLB) as a performer on stage or as an audience member. Validate it against the same contract and limits as the bundled detailed humans before any GPU allocation (one mesh, one material, size, triangles, texture size, no external resources, a sensible height), light it with the crowd lighting, give it a far version or a clear fallback, save it in the `.stageforge.zip` bundle, and exclude it from the stage GLB export (export roles). The respectful-crowd rules in `docs/assets.md` still apply. As of 2026-12-11 no person import exists in `src`.
+
+#### Sprints 47 to 49: cable book
+One card per round, in order: 47 = G1 devices, ports and runs; 48 = G2 route length and diagnostics; 49 = G3 cable schedules and diagrams. D1 and D2 are complete.
+
+#### Sprints 50 and 51: D6
+50 = label tokens with a bounded allowlist and deterministic fallback; 51 = reusable rig and stage production templates.
+
+#### Sprints 52 to 54: venue
+52 = V4 slice 1 (enclosing walls, doors, ceiling); 53 = V4 slice 2 (seating rows, rake, aisles, accessibility, seat inventory); 54 = V5 (sightlines, stairs, ramps, drapes).
+
+#### Sprints 55 to 59: AV
+55 = A1 pitched LED surfaces; 56 = A2 slice 1 (projector throw, lens shift, footprint, two-projector blend); 57 = A2 slice 2 (camera sensor and lens frustums); 58 = A3 live image and screen capture; 59 = A4 pixel-map preview.
+
+**Card sprints (47 to 59, and 45):** read the card's row in `docs/implementation-plan.md`, its "Scheduling after the first milestone" table and "Implementation gate and handoff" section. Deliver the first demonstrable vertical slice behind the gate, with unit tests and a browser spec for anything with UI. Update the ledger, and mark a card COMPLETE only when every acceptance criterion is met.
 
 ### Sprint 0: whole-codebase QA sweep
 
