@@ -298,6 +298,31 @@ export function stagePlanPoints(rig: RigConfig, stage?: NativeStage): PlanPoint[
  * Prepare the stage for Apply: drop an empty overlay, and prove it round-trips through the
  * v3 show schema with this rig (throws with the schema reader's message otherwise).
  */
+export interface DesignerApplyGate {
+  begin(): number;
+  invalidate(): void;
+  isActive(token: number): boolean;
+}
+
+export function createDesignerApplyGate(): DesignerApplyGate {
+  let current = 0;
+  let pending = false;
+  return {
+    begin() {
+      pending = true;
+      current += 1;
+      return current;
+    },
+    invalidate() {
+      pending = false;
+      current += 1;
+    },
+    isActive(token: number) {
+      return pending && token === current;
+    },
+  };
+}
+
 export function finalizeStageVersions(rig: RigConfig, stage: NativeStage | undefined): ShowSchemaVersion[] {
   const pruned = pruneNativeStage(stage && structuredClone(stage));
   return pruned ? planShowFileVersions(rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, pruned) : [];

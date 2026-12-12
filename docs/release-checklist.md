@@ -69,7 +69,7 @@ Complete every step below on **Windows (x64)** and **macOS (`arm64`, plus `x64` 
     ```text
     Native Services: DMX=off, ShowControl=off, ArtNetRx=off, PSN=off, MVRx=off, AIBridge=off
     ```
-  - Open **Pro Tools & I/O → DMX monitor** in the top bar *(or click **DMX** directly if Classic toolbar density is enabled)*:
+  - Open **Pro Tools & I/O → DMX monitor** in the top bar *(or click **DMX** directly if **Full toolbar** / **Full studio bar** is enabled in **Display & safety**)*:
     - Confirm the **`OUTPUT`** header pill reads **`OFF`**.
     - On a fresh profile, confirm **`Advanced: live output to real lights (experimental)`** is collapsed by default.
     - Expand **`Advanced: live output to real lights (experimental)`** and inspect **sACN**, **Art-Net 4**, and **USB Pro** (renderer Web Serial): confirm all three transports are idle/off (no packets or serial frames transmitted) and **Arm output** / **Go live** remain interlocked (cannot go live without running Pre-flight, resolving/acknowledging checks, and completing two-step arming). **Do not enable live output**; collapse the section again.

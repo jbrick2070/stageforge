@@ -186,3 +186,175 @@ test('Resume demo continues the saved score position under the authored manual l
   expect(playing.media.music.demoStep).toBeGreaterThanOrEqual(saved.media.music.demoStep);
   expect(Math.abs(playing.media.music.demoStep - expectedStep)).toBeLessThan(stepsPerSecond);
 });
+
+test('Sprint 43 async schema guards: slow-boot saved-design restore preserves take/session recovery, pending session offer blocks autosave, and stale New Show / StageDesigner Apply cancel cleanly @safety', async ({ browser, page }) => {
+  test.setTimeout(120_000);
+  const nativeFile = fileURLToPath(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url));
+  const v18Pattern = /(?:\/assets\/show-v18\.schema-[^/]+\.js|\/src\/schemas\/show-v18\.schema\.json)(?:\?|$)/;
+  const v3Pattern = /(?:\/assets\/show-v3\.schema-[^/]+\.js|\/src\/schemas\/show-v3\.schema\.json)(?:\?|$)/;
+  const anySchemaPattern = /(?:\/assets\/show-v\d+\.schema-[^/]+\.js|\/src\/schemas\/show-v\d+\.schema\.json)(?:\?|$)/;
+
+  // 1. Seed a real rig-only v18 saved design ("Small Proscenium Theatre", whose recovery show needs v1),
+  //    a real recorded take in IndexedDB, and a real v3 unsaved crash checkpoint ("Split Rig Rehearsal").
+  await page.goto('/?probe&no-sw');
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  await page.getByRole('button', { name: /Small Proscenium Theatre/ }).click();
+  await page.getByRole('button', { name: 'Close Rig Builder' }).click();
+  let files = await openFiles(page);
+  await files.getByRole('button', { name: 'Save as local design', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.localStorage.getItem('stageforge.design.v1')))).toBe(true);
+
+  await files.getByLabel('Open show file').setInputFiles(nativeFile);
+  await expect(files).toBeHidden();
+
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  await page.getByRole('button', { name: /^Record (?:new )?take$/ }).click();
+  await page.waitForTimeout(700);
+  await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Replay take', exact: true })).toBeEnabled();
+
+  const v3CueCount = await page.locator('.cue-list-row').count();
+  await page.getByRole('button', { name: /Store cue/i }).click();
+  await page.getByTestId('store-next-cue-btn').click();
+  await expect(page.locator('.cue-list-row')).toHaveCount(v3CueCount + 1);
+  await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saved', { timeout: 5000 });
+
+  // Hold both show-v18 (saved design) and show-v3 (session crash checkpoint) across reload so main.tsx hits its 3s boot timeout.
+  let holdV18 = true;
+  let holdV3 = true;
+  const v18Hit = Promise.withResolvers();
+  const releaseV18 = Promise.withResolvers();
+  const v3Hit = Promise.withResolvers();
+  const releaseV3 = Promise.withResolvers();
+
+  await page.route(v18Pattern, async (route) => {
+    if (holdV18) {
+      v18Hit.resolve();
+      await releaseV18.promise;
+    }
+    await route.continue();
+  });
+  await page.route(v3Pattern, async (route) => {
+    if (holdV3) {
+      v3Hit.resolve();
+      await releaseV3.promise;
+    }
+    await route.continue();
+  });
+
+  await page.reload();
+  await v18Hit.promise;
+  // Boot rendered on fallback preset after 3s timeout while v18 is still in flight; take recovery banner is already visible.
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Signal Tower Broadcast Rig');
+  await expect(page.getByTestId('take-recovery-banner')).toBeVisible({ timeout: 10_000 });
+  await v3Hit.promise;
+
+  // Release v18 while keeping v3 held: deferred auto-restore must install Small Proscenium Theatre (fetching v1 without self-cancelling)
+  // AND preserve both the take recovery banner and the still-loading v3 session crash checkpoint!
+  holdV18 = false;
+  releaseV18.resolve();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name), { timeout: 10_000 }).toBe('Small Proscenium Theatre');
+  await expect(page.getByTestId('take-recovery-banner')).toBeVisible();
+  await expect(page.getByTestId('session-recovery-banner')).toHaveCount(0);
+
+  // Edit the show while v3 session checkpoint is STILL loading: pendingSessionOfferRef must block the 750ms autosave from clobbering IndexedDB!
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  await page.getByRole('button', { name: /Store cue/i }).click();
+  await page.getByTestId('store-next-cue-btn').click();
+  await page.waitForTimeout(1000);
+
+  holdV3 = false;
+  releaseV3.resolve();
+  const sessionBanner = page.getByTestId('session-recovery-banner');
+  await expect(sessionBanner).toBeVisible({ timeout: 10_000 });
+  await expect(sessionBanner).toContainText(`${v3CueCount + 1} cues`);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+
+  // 2. Fresh isolated context: verify cold StageDesigner Apply -> Cancel/Discard drops late callback,
+  //    and cold New Show -> post-confirmation edit cancels New Show without clearing dirty state.
+  const ctx2 = await browser.newContext();
+  try {
+    await ctx2.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true });
+    });
+    const page2 = await ctx2.newPage();
+    let gateV18 = true;
+    let v18Intercepted = Promise.withResolvers();
+    let unblockV18 = Promise.withResolvers();
+    await page2.route(v18Pattern, async (route) => {
+      if (gateV18) {
+        v18Intercepted.resolve();
+        await unblockV18.promise;
+      }
+      await route.continue();
+    });
+
+    await page2.goto('/?probe&no-sw&ui=full');
+
+    // 2a. StageDesigner Apply while v18 is cold -> Apply button disables -> Cancel -> Discard -> release v18 -> 0 mutations!
+    await page2.getByRole('button', { name: 'Design stage' }).click();
+    const designer = page2.getByRole('dialog', { name: 'Stage designer' });
+    await expect(designer).toBeVisible();
+    await v18Intercepted.promise;
+    await designer.getByLabel('Authored crowd').check();
+    const applyBtn = designer.getByRole('button', { name: 'Apply design' });
+    await applyBtn.click();
+    await expect(applyBtn).toBeDisabled();
+    await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await designer.getByTestId('stage-designer-discard-confirm').getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(designer).toBeHidden();
+
+    gateV18 = false;
+    unblockV18.resolve();
+    await page2.waitForTimeout(150);
+    expect(await page2.evaluate(() => window.stageforgeProbe.crowd().authored)).toBe(false);
+    await expect(page2.getByRole('button', { name: 'Undo document edit' })).toBeDisabled();
+    await page2.unrouteAll({ behavior: 'ignoreErrors' });
+  } finally {
+    await ctx2.close();
+  }
+
+  // 3. Fresh cold context with Start a Show visible and schema loading gated: click New Show, then edit cues before schema resolves -> New Show cancels!
+  const ctx3 = await browser.newContext();
+  try {
+    await ctx3.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true });
+    });
+    const page3 = await ctx3.newPage();
+    let gateNewShow = true;
+    const newShowIntercepted = Promise.withResolvers();
+    const unblockNewShow = Promise.withResolvers();
+    await page3.route(anySchemaPattern, async (route) => {
+      if (gateNewShow) {
+        newShowIntercepted.resolve();
+        await unblockNewShow.promise;
+      }
+      await route.continue();
+    });
+
+    await page3.goto('/?no-sw&ui=full');
+    const startDialog = page3.getByRole('dialog', { name: /Start a Show/i });
+    await expect(startDialog).toBeVisible();
+    const baseCues = await page3.locator('.cue-list-row').count();
+
+    await startDialog.getByTestId('start-new-show').click();
+    await expect(startDialog).toBeHidden();
+    await newShowIntercepted.promise;
+
+    await page3.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await page3.getByRole('button', { name: /Store cue/i }).click();
+    await page3.getByTestId('store-next-cue-btn').click();
+    await expect(page3.locator('.cue-list-row')).toHaveCount(baseCues + 1);
+    await expect(page3.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+
+    gateNewShow = false;
+    unblockNewShow.resolve();
+    await expect(page3.getByTestId('toast-queue')).toContainText('New show cancelled because the current show changed while loading.');
+    await expect(page3.locator('.cue-list-row')).toHaveCount(baseCues + 1);
+    await expect(page3.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+    await page3.unrouteAll({ behavior: 'ignoreErrors' });
+  } finally {
+    await ctx3.close();
+  }
+});

@@ -1506,6 +1506,7 @@ export const App: React.FC = () => {
   const [designerLinkedTarget, setDesignerLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
   const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); setDesignerLinkedTarget(null); };
   const designerOpenRef = useRef(false);
+  const wasDesignerOpen = designerOpenRef.current;
   designerOpenRef.current = !!designerRig;
   const openRequestRef = useRef(0);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -1518,6 +1519,14 @@ export const App: React.FC = () => {
   const [pendingMvr, setPendingMvrState] = useState<PendingMvr | null>(null);
   const pendingMvrRef = useRef<PendingMvr | null>(null);
   const desktopDocEpochRef = useRef(0);
+  const designerMountEpochRef = useRef({ session: 0, openReq: 0, docEpoch: 0 });
+  if (designerOpenRef.current && !wasDesignerOpen) {
+    designerMountEpochRef.current = {
+      session: sessionEpochRef.current,
+      openReq: openRequestRef.current,
+      docEpoch: desktopDocEpochRef.current,
+    };
+  }
   const detachDesktopDocument = useCallback(() => {
     desktopDocEpochRef.current += 1;
     void window.stageforgeDesktop?.documentAction?.({ type: 'markUntitled' })?.catch(() => {});
@@ -1754,6 +1763,8 @@ export const App: React.FC = () => {
   const [recoverableSession, setRecoverableSession] = useState<SessionRecoveryEnvelope | null>(null);
   const recoverableSessionRef = useRef<SessionRecoveryEnvelope | null>(null);
   recoverableSessionRef.current = recoverableSession;
+  const pendingSessionOfferRef = useRef<SessionRecoveryEnvelope | null>(null);
+  const hasPendingSessionOffer = () => Boolean(recoverableSessionRef.current || pendingSessionOfferRef.current);
   const [fileDirty, setFileDirty] = useState(false);
   const fileDirtyRef = useRef(false);
   fileDirtyRef.current = fileDirty;
@@ -5593,9 +5604,9 @@ export const App: React.FC = () => {
   };
   const applyDocumentEdit = (
     reason: string, apply: () => void,
-    { mode = 'edit', wallMedia, replaceLook, resetShowcaseLook, gesture, takeOnly }: {
+    { mode = 'edit', wallMedia, replaceLook, resetShowcaseLook, gesture, takeOnly, preserveSession }: {
       mode?: 'edit' | 'switch' | 'restore'; wallMedia?: WallMediaSlot; replaceLook?: boolean; gesture?: symbol;
-      resetShowcaseLook?: boolean; takeOnly?: boolean;
+      resetShowcaseLook?: boolean; takeOnly?: boolean; preserveSession?: boolean;
     } = {},
   ): boolean => {
     if (!capabilitiesRef.current.edit) return false;
@@ -5612,7 +5623,7 @@ export const App: React.FC = () => {
         documentHistory.clear();
         capturedAiProbe.current?.reference.release();
         capturedAiProbe.current = undefined;
-        resetSessionForSwitchRef.current();
+        resetSessionForSwitchRef.current(Boolean(preserveSession));
       } else {
         markSessionDirtyRef.current();
       }
@@ -6577,9 +6588,10 @@ export const App: React.FC = () => {
         void defaultTakeRecoveryStore.clear();
       }
       if (!options?.preserveSession) {
-        if (recoverableSessionRef.current) {
+        if (recoverableSessionRef.current || pendingSessionOfferRef.current) {
           // Replacing an undecided boot recovery offer via file open / take restore acts as explicit Dismiss (QA M1)
           // so the old foreign checkpoint is cleared before any subsequent autosave runs.
+          pendingSessionOfferRef.current = null;
           recoverableSessionRef.current = null;
           setRecoverableSession(null);
           void defaultSessionRecoveryStore.clear();
@@ -6618,7 +6630,7 @@ export const App: React.FC = () => {
       const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
       const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
       showToast(`Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`);
-    }, { mode: 'switch' });
+    }, { mode: 'switch', preserveSession: options?.preserveSession });
   };
   const installShowDocumentRef = useRef(installShowDocument);
   installShowDocumentRef.current = installShowDocument;
@@ -6706,28 +6718,52 @@ export const App: React.FC = () => {
     return true;
   };
 
+  const appMountedRef = useRef(true);
+  useEffect(() => {
+    appMountedRef.current = true;
+    return () => { appMountedRef.current = false; };
+  }, []);
+  const deferredDesignBootHandledRef = useRef(false);
+
   const reloadDeferredSavedDesign = async (toastOnError: boolean, isCancelled?: () => boolean) => {
     const needed = peekSavedDesignSchemaVersions();
     if (needed.length === 0) return;
+    const startEpoch = sessionEpochRef.current;
+    const startReq = openRequestRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
     try {
       await ensureShowSchemas(needed);
     } catch (error) {
       if (toastOnError) showToast(error instanceof Error ? error.message : 'Could not load the local design format.');
       return;
     }
-    if (isCancelled?.()) return;
+    if (!appMountedRef.current || isCancelled?.()) return;
     const next = readSavedDesign();
     savedDesignRef.current = next;
     setSavedDesign(next);
     if (next.status !== 'ready') return;
-    if (!viewerModeRef.current && localDesignMode.current === 'preset' && !fileDirtyRef.current && !designerOpenRef.current && capabilitiesRef.current.edit && timelineRef.current.mode === 'idle') {
-      const epoch = sessionEpochRef.current;
-      const req = openRequestRef.current;
+    const canAutoRestore = () => appMountedRef.current
+      && !isCancelled?.()
+      && !viewerModeRef.current
+      && localDesignMode.current === 'preset'
+      && !fileDirtyRef.current
+      && sessionDirtyMutationRevRef.current === startDirtyRev
+      && startEpoch === sessionEpochRef.current
+      && startReq === openRequestRef.current
+      && startDocEpoch === desktopDocEpochRef.current
+      && !designerOpenRef.current
+      && capabilitiesRef.current.edit
+      && timelineRef.current.mode === 'idle';
+    if (canAutoRestore()) {
       try {
         const recoveryShow = await makeDesignRecoveryShowAsync(next.record.current);
         await ensureShowSchemas([recoveryShow.version]);
-        if (isCancelled?.() || epoch !== sessionEpochRef.current || req !== openRequestRef.current || viewerModeRef.current || localDesignMode.current !== 'preset' || fileDirtyRef.current || designerOpenRef.current) return;
-        openDocument(JSON.stringify(recoveryShow));
+        if (!canAutoRestore()) {
+          showToast('Saved local design loaded — restore it in Show files.');
+          return;
+        }
+        installShowDocument(recoveryShow, [], undefined, [], { preserveRecovery: true, preserveSession: true });
         localDesignMode.current = 'attached';
         showToast(`Restored ${next.record.current.rig.name}.`);
       } catch {
@@ -6741,10 +6777,9 @@ export const App: React.FC = () => {
   reloadDeferredSavedDesignRef.current = reloadDeferredSavedDesign;
 
   useEffect(() => {
-    if (savedDesign.status !== 'schema-unavailable') return;
-    let cancelled = false;
-    void reloadDeferredSavedDesignRef.current(false, () => cancelled);
-    return () => { cancelled = true; };
+    if (savedDesign.status !== 'schema-unavailable' || deferredDesignBootHandledRef.current) return;
+    deferredDesignBootHandledRef.current = true;
+    void reloadDeferredSavedDesignRef.current(false, () => !appMountedRef.current);
   }, [savedDesign.status]);
 
   const rigExportIssue = standaloneRigExportIssue(rig);
@@ -7187,14 +7222,14 @@ export const App: React.FC = () => {
   // Assigned on every render (no stale closure over readScreen / activeCamera / volume, QA H3).
   const saveSessionCheckpointNow = async (forceOverwrite = false) => {
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
-    // Re-check undecided boot recovery offer before any non-forced write (QA L1).
-    if (!forceOverwrite && recoverableSessionRef.current) return;
+    // Re-check undecided boot recovery offer before and after async serialization (QA L1, Wave-1 M2).
+    if (!forceOverwrite && hasPendingSessionOffer()) return;
     const epoch = sessionRecoveryEpochRef.current;
     const saveSeq = ++sessionSaveSeqRef.current;
     let showJson: string;
     try {
       const showFile = await deskShowFileAsync(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
-      if (epoch !== sessionRecoveryEpochRef.current || saveSeq !== sessionSaveSeqRef.current) return;
+      if (epoch !== sessionRecoveryEpochRef.current || saveSeq !== sessionSaveSeqRef.current || (!forceOverwrite && hasPendingSessionOffer())) return;
       showJson = JSON.stringify(showFile);
     } catch (err) {
       if (epoch !== sessionRecoveryEpochRef.current || saveSeq !== sessionSaveSeqRef.current) return;
@@ -7246,9 +7281,9 @@ export const App: React.FC = () => {
 
   const scheduleSessionCheckpoint = useCallback(() => {
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
-    // Pause checkpoint writes while an undecided boot recovery offer is still displayed (QA H2)
+    // Pause checkpoint writes while an undecided boot recovery offer is still displayed or loading (QA H2, Wave-1 M2)
     // so stray edits never hide or clobber the crash checkpoint before Restore/Dismiss.
-    if (recoverableSessionRef.current) return;
+    if (recoverableSessionRef.current || pendingSessionOfferRef.current) return;
     window.clearTimeout(sessionTimerRef.current);
     sessionTimerRef.current = window.setTimeout(() => {
       void saveSessionCheckpointNowRef.current(false);
@@ -7280,7 +7315,7 @@ export const App: React.FC = () => {
   const flushSessionCheckpoint = useCallback(async (timeoutMs = 1500) => {
     window.clearTimeout(sessionTimerRef.current);
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
-    if (!fileDirtyRef.current || recoverableSessionRef.current) return;
+    if (!fileDirtyRef.current || recoverableSessionRef.current || pendingSessionOfferRef.current) return;
     const work = saveSessionCheckpointNowRef.current(false);
     await Promise.race([
       work,
@@ -7288,9 +7323,12 @@ export const App: React.FC = () => {
     ]);
   }, []);
 
-  const resetSessionForSwitch = useCallback(() => {
+  const resetSessionForSwitch = useCallback((preservePendingOffer = false) => {
     window.clearTimeout(sessionTimerRef.current);
-    sessionRecoveryEpochRef.current += 1;
+    if (!preservePendingOffer) {
+      sessionRecoveryEpochRef.current += 1;
+      pendingSessionOfferRef.current = null;
+    }
     const nextDocId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `doc-${Date.now()}`;
@@ -7315,24 +7353,41 @@ export const App: React.FC = () => {
       if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
       if (result.warning) showToast(result.warning);
       if (!result.current) return;
-      recoverableSessionRef.current = result.current;
+      const offer = result.current;
+      pendingSessionOfferRef.current = offer;
       try {
-        await parseShowFileAsync(result.current.showJson);
+        await parseShowFileAsync(offer.showJson);
       } catch (error) {
-        if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
+        if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) {
+          if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
+          return;
+        }
         if (isShowSchemaLoadingError(error)) {
-          setRecoverableSession(result.current);
+          recoverableSessionRef.current = offer;
+          if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
+          setRecoverableSession(offer);
           showToast(error.message);
           return;
         }
-        if (recoverableSessionRef.current === result.current) recoverableSessionRef.current = null;
+        if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
+        if (recoverableSessionRef.current === offer) recoverableSessionRef.current = null;
         showToast('Ignored corrupt local session checkpoint.');
         return;
       }
-      if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) return;
-      setRecoverableSession(result.current);
-    }).catch(() => {});
-    return () => { cancelled = true; };
+      if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) {
+        if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
+        return;
+      }
+      recoverableSessionRef.current = offer;
+      if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
+      setRecoverableSession(offer);
+    }).catch(() => {
+      pendingSessionOfferRef.current = null;
+    });
+    return () => {
+      cancelled = true;
+      pendingSessionOfferRef.current = null;
+    };
   }, [capabilities.edit, viewerMode, showToast]);
 
   useEffect(() => () => {
@@ -7589,6 +7644,8 @@ export const App: React.FC = () => {
     }
     const epoch = sessionEpochRef.current;
     const request = ++openRequestRef.current;
+    const startDirtyRev = sessionDirtyMutationRevRef.current;
+    const startDocEpoch = desktopDocEpochRef.current;
     void (async () => {
       try {
         const nextRig = structuredClone(RIG_TEMPLATES.signal_tower);
@@ -7609,6 +7666,10 @@ export const App: React.FC = () => {
           nextStage,
         );
         if (epoch !== sessionEpochRef.current || request !== openRequestRef.current || !capabilitiesRef.current.edit || viewerModeRef.current) return;
+        if (sessionDirtyMutationRevRef.current !== startDirtyRev || desktopDocEpochRef.current !== startDocEpoch) {
+          showToast('New show cancelled because the current show changed while loading.');
+          return;
+        }
         if (designerOpenRef.current || captureRecordingActiveRef.current) return;
         stopLiveOutputBeforeStructuralChange('Started a new show');
         clearConcertSession(true);
@@ -10490,7 +10551,11 @@ export const App: React.FC = () => {
             retainedAssetBytes={bundleAssetStore.diagnostics().retainedBytes}
             resolveAssetBytes={digest => activeBundleAssets.current?.read('venue-prop-glb', digest)}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
-            if (!capabilitiesRef.current.edit) return;
+            if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
+            const mountedAt = designerMountEpochRef.current;
+            if (mountedAt.session !== sessionEpochRef.current || mountedAt.openReq !== openRequestRef.current || mountedAt.docEpoch !== desktopDocEpochRef.current) {
+              return false;
+            }
             // A new blank design replaces the authored overlay and its wall cues, even if the user then
             // drew new screens or hangs; ask first, and keep the designer open if they decline.
             const replacingDesign = replacing || Boolean(designerSavedDraft);

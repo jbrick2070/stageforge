@@ -169,17 +169,27 @@ test('production builds emit a relative manifest and scoped precache under /stag
       assert.equal(stored.length, paths.length);
 
       let failDeleted = null;
+      let failFetchCalls = 0;
+      let failCachePuts = 0;
       const dispatchFail = workerEvents(
         source,
         { registration: { scope }, skipWaiting: async () => {} },
         {
-          async open() { return { put: async () => {} }; },
+          async open() { return { put: async () => { failCachePuts += 1; } }; },
           async delete(name) { failDeleted = name; },
         },
-        { fetch: async () => ({ ok: false, status: 503, type: 'basic' }) },
+        {
+          fetch: async () => {
+            failFetchCalls += 1;
+            await new Promise((r) => setTimeout(r, 2));
+            return { ok: false, status: 503, type: 'basic' };
+          },
+        },
       );
       await assert.rejects(() => dispatchFail('install'), /Precache failed/);
       assert.equal(failDeleted, settings.cacheName);
+      assert.equal(failCachePuts, 0);
+      assert.ok(failFetchCalls <= 5, `Expected first failed fetch to stop sibling workers at <= 5 calls, got ${failFetchCalls}`);
     }
   }
 });

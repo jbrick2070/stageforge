@@ -81,7 +81,7 @@ import { FixtureUnitEditor } from './FixtureUnitEditor';
 import { placeFixtures } from '../data/fixturePlacement';
 import { computeReachMap, computeVenueBounds, evaluateLaserZones } from '../data/measure';
 import { INITIAL_SHOW_STATE } from '../data/showSeed';
-import { SAVED_DESIGN_SCHEMA_VERSIONS, STAGE_DESIGNER_SCHEMA_VERSIONS, warmShowSchemasInPairs, withShowSchemas } from '../data/showFile';
+import { SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, STAGE_DESIGNER_SCHEMA_VERSIONS, warmShowSchemasInPairs, withShowSchemas } from '../data/showFile';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
 import {
   createSecondaryWall,
@@ -99,10 +99,12 @@ import {
   canAddHang,
   canAddWall,
   convertLayoutTruss,
+  createDesignerApplyGate,
   effectiveHangs,
   facing,
   finalizeStage,
   finalizeStageVersions,
+  type DesignerApplyGate,
   hangAimHandle,
   HANG_COVERAGE_DEG,
   MAX_LAYOUT_ITEMS,
@@ -544,9 +546,20 @@ export function StageDesigner({
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const applyGateRef = useRef<DesignerApplyGate | null>(null);
+  if (!applyGateRef.current) applyGateRef.current = createDesignerApplyGate();
+  const cancelPendingApply = () => {
+    applyGateRef.current?.invalidate();
+    setApplying(false);
+  };
+  useEffect(() => () => {
+    applyGateRef.current?.invalidate();
+  }, []);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const unappliedChangeCount = history.past.length;
   const requestClose = () => {
+    cancelPendingApply();
     if (unappliedChangeCount > 0) {
       setConfirmDiscardOpen(true);
     } else {
@@ -810,6 +823,7 @@ export function StageDesigner({
       setMessage('Show and unlock the affected objects before editing them.');
       return false;
     }
+    cancelPendingApply();
     next = { ...next, stage: pruneOrganization(next.rig, next.stage) };
     if (replacing || newDesignDrafts.current.has(draft)) newDesignDrafts.current.add(next.rig);
     setHistory((h) => ({ past: [...h.past.slice(-79), h.now], now: next, future: [] }));
@@ -884,6 +898,7 @@ export function StageDesigner({
   // after the list changes; drop such a selection whenever history moves.
   const dropIndexSelection = () => setSelected((s) => (s && ['hang', 'span', 'prop'].includes(s.kind) ? undefined : s));
   const undo = () => {
+    cancelPendingApply();
     resetGesture();
     dropIndexSelection();
     setHistory((h) =>
@@ -893,6 +908,7 @@ export function StageDesigner({
     );
   };
   const redo = () => {
+    cancelPendingApply();
     resetGesture();
     dropIndexSelection();
     setHistory((h) =>
@@ -1347,6 +1363,7 @@ export function StageDesigner({
     return ticks;
   };
   const apply = () => {
+    if (applying) return;
     const invalid = dialog.current?.querySelector<HTMLInputElement>(
       'input:invalid, input[aria-invalid="true"]',
     );
@@ -1363,7 +1380,14 @@ export function StageDesigner({
       return;
     }
     const needed = [...finalizeStageVersions(next, stageDraft), ...SAVED_DESIGN_SCHEMA_VERSIONS];
+    const warm = showSchemasReady(needed);
+    const gate = applyGateRef.current!;
+    const token = gate.begin();
+    if (!warm) setApplying(true);
     void withShowSchemas(needed, () => {
+      if (!gate.isActive(token)) return;
+      gate.invalidate();
+      if (!warm) setApplying(false);
       let nextStage: NativeStage | undefined;
       let nextCrowd: CrowdLayout | undefined;
       try {
@@ -1379,6 +1403,9 @@ export function StageDesigner({
       if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
       onClose();
     }, (error) => {
+      if (!gate.isActive(token)) return;
+      gate.invalidate();
+      if (!warm) setApplying(false);
       setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
     });
   };
@@ -2639,7 +2666,7 @@ export function StageDesigner({
         <footer className="sd-footer">
           <p role="status">{message || context}</p>
           <button onClick={requestClose}>Cancel</button>
-          <button className="sd-apply" disabled={!!drag || points.length > 0} onClick={apply}>
+          <button className="sd-apply" disabled={applying || !!drag || points.length > 0} onClick={apply}>
             <Check />
             Apply design
           </button>
@@ -2671,6 +2698,7 @@ export function StageDesigner({
                 <button
                   type="button"
                   onClick={() => {
+                    cancelPendingApply();
                     setConfirmDiscardOpen(false);
                     onClose();
                   }}

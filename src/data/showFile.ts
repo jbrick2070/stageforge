@@ -1224,17 +1224,41 @@ export function planShowFileVersions(...args: Parameters<typeof makeShowFile>): 
   return requiredWriteSchemas(planShowFile(...args).version);
 }
 
+function hasV2OnlyShowState(state?: Partial<ShowState>): boolean {
+  if (!state) return false;
+  if (state.movingGroups !== undefined) return true;
+  const laser = state.laser;
+  if (!laser) return false;
+  return (
+    laser.patternSegments !== undefined ||
+    laser.colorA !== undefined ||
+    laser.colorB !== undefined ||
+    laser.projectors !== undefined ||
+    (laser.beamCount !== undefined && laser.beamCount < 4) ||
+    laser.colorMode === 'custom' ||
+    laser.colorMode === 'custom_dual'
+  );
+}
+
+function hasV2OnlyFields(candidate: Record<string, unknown>): boolean {
+  const rig = candidate.rig as RigConfig;
+  if (rig.ledWall.cabinets !== undefined) return true;
+  if (rig.trussPods.some((pod) => pod.fixtures.some((f) => f.optics !== undefined))) return true;
+  if (rig.floorFx.some((f) => f.optics !== undefined)) return true;
+  if (hasV2OnlyShowState(candidate.look as Partial<ShowState> | undefined)) return true;
+  const cues = candidate.cues as ShowCue[];
+  if (cues.some((cue) => hasV2OnlyShowState(cue.state))) return true;
+  const timeline = candidate.timeline as ShowTimeline | undefined;
+  return timeline?.events.some((event) => hasV2OnlyShowState(event.look)) ?? false;
+}
+
 export function estimateShowFileVersion(...args: Parameters<typeof makeShowFile>): ShowSchemaVersion {
   const planned = planShowFile(...args);
   const needed = requiredWriteSchemas(planned.version);
   if (showSchemasReady(needed)) return commitPlannedShowFile(planned).version;
   void ensureShowSchemas(needed).catch(() => {});
   if (planned.version > 2) return planned.version;
-  const [, cues, look, , , timeline] = args;
-  const hasMovingGroups = look.movingGroups !== undefined
-    || cues.some((cue) => cue.state.movingGroups !== undefined)
-    || (timeline?.events.some((event) => event.look?.movingGroups !== undefined) ?? false);
-  return hasMovingGroups ? 2 : 1;
+  return hasV2OnlyFields(planned.candidate) ? 2 : 1;
 }
 
 export async function makeShowFileAsync(...args: Parameters<typeof makeShowFile>): Promise<StageForgeShowFile> {

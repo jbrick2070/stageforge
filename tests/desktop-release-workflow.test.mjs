@@ -40,7 +40,6 @@ function parseWorkflowYaml(text) {
   const lf = text.replace(/\r\n/g, '\n');
   const rawLines = lf.split('\n');
   for (let idx = 0; idx < rawLines.length; idx += 1) {
-    assert.ok(!/\t/.test(rawLines[idx].replace(/^\s+/, (m) => m)), `Tab indentation on line ${idx + 1}`);
     assert.ok(!/^\s*\t/.test(rawLines[idx]), `Tab indentation on line ${idx + 1}`);
   }
 
@@ -378,6 +377,16 @@ test('Sprint 41: desktop-release.yml parses cleanly, preserves both build lanes,
     }
   }
 
+  const guardStep = job.steps[0];
+  assert.equal(guardStep.if, undefined, 'Guard step must never have a conditional if: override');
+  assert.deepEqual(guardStep.env, {
+    EVENT_NAME: '${{ github.event_name }}',
+    REF_TYPE: '${{ github.ref_type }}',
+    TAG: '${{ github.ref_name }}',
+    LANE: '${{ needs.resolve-lane.outputs.lane }}',
+    SIGNED: '${{ needs.resolve-lane.outputs.signed }}',
+  });
+
   const downloadStep = job.steps[1];
   assert.equal(downloadStep.uses, 'actions/download-artifact@v4');
   assert.equal(downloadStep.with.pattern, 'stageforge-*-preview');
@@ -388,6 +397,7 @@ test('Sprint 41: desktop-release.yml parses cleanly, preserves both build lanes,
   assert.equal(attachStep.env.GH_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
   assert.equal(attachStep.env.GH_REPO, '${{ github.repository }}');
   assert.equal(attachStep.env.TAG, '${{ github.ref_name }}');
+  assert.equal(attachStep.env.COMMIT_SHA, '${{ github.sha }}');
   assert.match(attachStep.run, /\bgh release create\b/);
   assert.match(attachStep.run, /--draft\b/);
   assert.match(attachStep.run, /--prerelease\b/);
@@ -436,14 +446,20 @@ test('Sprint 41: publish-preview-draft bash steps execute cleanly across create,
         },
       });
 
+    const expectGuardRejected = (envOverrides, pattern) => {
+      const out = runGuard(envOverrides);
+      assert.notEqual(out.status, 0, `Expected guard rejection exit code !== 0 for ${JSON.stringify(envOverrides)}`);
+      assert.match(out.stderr, pattern);
+    };
+
     assert.equal(runGuard({}).status, 0);
-    assert.match(runGuard({ EVENT_NAME: 'workflow_dispatch' }).stderr, /outside a tag push/);
-    assert.match(runGuard({ REF_TYPE: 'branch' }).stderr, /outside a tag push/);
-    assert.match(runGuard({ TAG: 'v1.6.1' }).stderr, /non-preview tag/);
-    assert.match(runGuard({ TAG: 'v1.6.1-PREVIEW.1' }).stderr, /non-preview tag/);
-    assert.match(runGuard({ TAG: 'v1.6.1-preview 1' }).stderr, /whitespace or control characters/);
-    assert.match(runGuard({ LANE: 'signed-release' }).stderr, /non-preview lane/);
-    assert.match(runGuard({ SIGNED: '1' }).stderr, /non-preview lane/);
+    expectGuardRejected({ EVENT_NAME: 'workflow_dispatch' }, /outside a tag push/);
+    expectGuardRejected({ REF_TYPE: 'branch' }, /outside a tag push/);
+    expectGuardRejected({ TAG: 'v1.6.1' }, /non-preview tag/);
+    expectGuardRejected({ TAG: 'v1.6.1-PREVIEW.1' }, /non-preview tag/);
+    expectGuardRejected({ TAG: 'v1.6.1-preview 1' }, /whitespace or control characters/);
+    expectGuardRejected({ LANE: 'signed-release' }, /non-preview lane/);
+    expectGuardRejected({ SIGNED: '1' }, /non-preview lane/);
 
     // 2. Realistic mock `gh` enforcing `--paginate` + `--jq` projection, multi-page listing, API error propagation,
     //    mid-run publish race simulation, and post-upload corruption injection.
@@ -704,6 +720,10 @@ for (const file of args) {
           },
         },
       );
+      assert.ok(
+        !res.stdout.includes('test-token') && !res.stderr.includes('test-token'),
+        'Publish script must never echo GH_TOKEN to stdout or stderr',
+      );
       const finalState = JSON.parse(readFileSync(mockStatePath, 'utf8'));
       return { res, finalState };
     };
@@ -859,6 +879,16 @@ for (const file of args) {
     assert.match(outF3.res.stderr, /Invalid or empty installer artifact/);
     assert.equal(outF3.finalState.calls.length, 0);
 
+    const caseF4Dir = path.join(tmp, 'case-f4');
+    populateArtifactsDir(caseF4Dir, (artDir) => {
+      rmSync(path.join(artDir, 'StageForge-1.6.1-win-x64-portable.exe'));
+      writeFileSync(path.join(artDir, 'StageForge-1.6.1#bad-win-x64-portable.exe'), 'hash-name', 'utf8');
+    });
+    const outF4 = runPublish(caseF4Dir, []);
+    assert.notEqual(outF4.res.status, 0);
+    assert.match(outF4.res.stderr, /Invalid or empty installer artifact/);
+    assert.equal(outF4.finalState.calls.length, 0);
+
     // Case G (L4 & post-upload verification regressions): truncated byte count, bad state, wrong name, or non-draft after upload.
     const expectedPostErrors = {
       bad_size: /upload verification failed/,
@@ -907,6 +937,8 @@ test('Sprint 41: docs/release-checklist.md matches real desktop UI labels and co
   assert.ok(topBarTsx.includes('Play demo') && md.includes('Play demo'));
   assert.ok(topBarTsx.includes('Show desk') && md.includes('Show desk'));
   assert.ok(topBarTsx.includes('Pro Tools &amp; I/O') && md.includes('Pro Tools & I/O → DMX monitor'));
+  assert.ok(topBarTsx.includes('Full toolbar') && md.includes('Full toolbar'));
+  assert.equal(md.includes('Classic toolbar'), false);
   assert.ok(topBarTsx.includes('DMX monitor') && md.includes('DMX monitor'));
   assert.ok(
     dmxOutputTsx.includes('Advanced: live output to real lights (experimental)') &&

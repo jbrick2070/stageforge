@@ -33,7 +33,7 @@ const { exportMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/exportM
 const { importMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/importMvr.ts');
 const { createMvrXchangeProposal } = await compiler.ssrLoadModule('/src/interchange/mvr/mvrXchangeReview.ts');
 const { readArchive, writeArchive, utf8 } = await compiler.ssrLoadModule('/src/interchange/mvr/archive.ts');
-const { finalizeStage } = await compiler.ssrLoadModule('/src/data/stagePlan.ts');
+const { createDesignerApplyGate, finalizeStage } = await compiler.ssrLoadModule('/src/data/stagePlan.ts');
 
 const {
   __resetShowSchemaStoreForTests,
@@ -705,9 +705,99 @@ test('QA regressions (C1, H1, M1, L3, L4, L5): cold MVR import & MVR-xchange v1.
   }, (err) => { warmCaught = err; });
   assert.equal(warmCaught?.message, 'inside-fn-warm');
 
-  // L4: estimateShowFileVersion distinguishes v1 from v2 even when the schema store is completely cold.
+  // L4 & Wave-1 R3: estimateShowFileVersion distinguishes v1 from ALL v2-only fields (movingGroups, cabinets, optics, and v2 laser fields) when cold.
   __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
   assert.equal(estimateShowFileVersion(...fixturesByVersion.get(1).args), 1);
   __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
   assert.equal(estimateShowFileVersion(...fixturesByVersion.get(2).args), 2);
+
+  const baseV1Show = fixturesByVersion.get(1).show;
+  const v2ColdVariants = [
+    [
+      'ledWall.cabinets',
+      {
+        ...baseV1Show.rig,
+        ledWall: {
+          ...baseV1Show.rig.ledWall,
+          cabinets: { columns: 8, rows: 4, widthMm: 500, heightMm: 500, pixelsWide: 1024, pixelsHigh: 512 },
+        },
+      },
+      baseV1Show.cues,
+      baseV1Show.look,
+      baseV1Show.timeline,
+    ],
+    [
+      'fixture.optics',
+      {
+        ...baseV1Show.rig,
+        trussPods: baseV1Show.rig.trussPods.map((pod, idx) => idx === 0
+          ? { ...pod, fixtures: pod.fixtures.map((f, fIdx) => fIdx === 0 ? { ...f, optics: { lumens: 18000, beamAngle: 12 } } : f) }
+          : pod),
+      },
+      baseV1Show.cues,
+      baseV1Show.look,
+      baseV1Show.timeline,
+    ],
+    [
+      'floorFx.optics',
+      {
+        ...baseV1Show.rig,
+        floorFx: baseV1Show.rig.floorFx.map((f, idx) => idx === 0 ? { ...f, optics: { lumens: 9500 } } : f),
+      },
+      baseV1Show.cues,
+      baseV1Show.look,
+      baseV1Show.timeline,
+    ],
+    [
+      'look.laser.patternSegments & colorMode custom',
+      baseV1Show.rig,
+      baseV1Show.cues,
+      { ...baseV1Show.look, laser: { ...baseV1Show.look.laser, patternSegments: 48, colorMode: 'custom', colorA: '#ff3366' } },
+      baseV1Show.timeline,
+    ],
+    [
+      'cue.state.laser.beamCount < 4',
+      baseV1Show.rig,
+      baseV1Show.cues.map((c, idx) => idx === 0 ? { ...c, state: { ...c.state, laser: { ...baseV1Show.look.laser, beamCount: 2 } } } : c),
+      baseV1Show.look,
+      baseV1Show.timeline,
+    ],
+  ];
+  for (const [label, rigArg, cuesArg, lookArg, timelineArg] of v2ColdVariants) {
+    __resetShowSchemaStoreForTests((v) => SHOW_SCHEMA_LOADERS[v]());
+    assert.equal(
+      estimateShowFileVersion(rigArg, cuesArg, lookArg, baseV1Show.activeCueId, baseV1Show.controls, timelineArg, baseV1Show.media),
+      2,
+      `Cold estimateShowFileVersion must return 2 for v2-only ${label}`,
+    );
+    const written = await makeShowFileAsync(rigArg, cuesArg, lookArg, baseV1Show.activeCueId, baseV1Show.controls, timelineArg, baseV1Show.media);
+    assert.equal(written.version, 2, `makeShowFileAsync must also emit v2 for ${label}`);
+  }
+
+  // Wave-1 R2 / Sonnet M1: createDesignerApplyGate invalidates pending async Apply tokens on Cancel/Discard/edit/unmount or second Apply.
+  __resetShowSchemaStoreForTests(async (v) => {
+    await new Promise((r) => setTimeout(r, 15));
+    return SHOW_SCHEMA_LOADERS[v]();
+  });
+  const gate = createDesignerApplyGate();
+  let appliedCalls = 0;
+  const token1 = gate.begin();
+  const pending1 = withShowSchemas([18], () => {
+    if (!gate.isActive(token1)) return;
+    gate.invalidate();
+    appliedCalls += 1;
+  });
+  // Simulate user clicking Cancel -> Discard before schema v18 finishes loading.
+  gate.invalidate();
+  assert.equal(gate.isActive(token1), false);
+  await pending1;
+  assert.equal(appliedCalls, 0, 'Discarded StageDesigner Apply continuation must never invoke onChange');
+
+  // Superseding token invalidates earlier token and auto-invalidates once consumed.
+  const tokenA = gate.begin();
+  const tokenB = gate.begin();
+  assert.equal(gate.isActive(tokenA), false);
+  assert.equal(gate.isActive(tokenB), true);
+  gate.invalidate();
+  assert.equal(gate.isActive(tokenB), false);
 });

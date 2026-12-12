@@ -30,16 +30,23 @@ worker.addEventListener('install', (event) => {
     try {
       if (typeof cache.put === 'function') {
         let cursor = 0;
+        let failed = false;
         // Keep background precache <= 5 sockets (< Chromium's 6-socket HTTP/1.1 pool) so a foreground socket stays free.
         const concurrency = Math.min(5, requests.length);
         await Promise.all(Array.from({ length: concurrency }, async () => {
-          while (cursor < requests.length) {
+          while (!failed && cursor < requests.length) {
             const req = requests[cursor++];
-            const response = await fetch(req);
-            if (!response.ok || response.type === 'opaqueredirect') {
-              throw new Error(`Precache failed for ${req.url}: ${response.status}`);
+            try {
+              const response = await fetch(req);
+              if (!response.ok || response.type === 'opaqueredirect') {
+                throw new Error(`Precache failed for ${req.url}: ${response.status}`);
+              }
+              if (failed) return;
+              await cache.put(req, response);
+            } catch (err) {
+              failed = true;
+              throw err;
             }
-            await cache.put(req, response);
           }
         }));
       } else {
