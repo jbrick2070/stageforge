@@ -39,10 +39,22 @@ test('production builds emit a relative manifest and scoped precache under /stag
   for (const [index, base] of ['/stageforge/', '/', './'].entries()) {
     const outDir = join(output, String(index));
     await build({ base, logLevel: 'error', build: { outDir } });
-    const manifest = JSON.parse(await readFile(join(outDir, 'manifest.webmanifest'), 'utf8'));
-    assert.deepEqual([manifest.start_url, manifest.scope, manifest.display], ['./xr-show.html', './', 'standalone']);
-    assert.deepEqual(manifest.icons.filter(({ type }) => type === 'image/png').map(({ sizes }) => sizes).sort(),
+    const xrManifest = JSON.parse(await readFile(join(outDir, 'manifest.webmanifest'), 'utf8'));
+    assert.deepEqual(
+      [xrManifest.id, xrManifest.start_url, xrManifest.scope, xrManifest.display, xrManifest.name, xrManifest.short_name],
+      ['./xr-show.html', './xr-show.html', './', 'standalone', 'StageForge 3D · XR Show', 'StageForge XR'],
+    );
+    assert.deepEqual(xrManifest.icons.filter(({ type }) => type === 'image/png').map(({ sizes }) => sizes).sort(),
       ['192x192', '512x512']);
+
+    const studioManifest = JSON.parse(await readFile(join(outDir, 'studio.webmanifest'), 'utf8'));
+    assert.deepEqual(
+      [studioManifest.id, studioManifest.start_url, studioManifest.scope, studioManifest.display, studioManifest.name, studioManifest.short_name],
+      ['./index.html', './', './', 'standalone', 'StageForge 3D', 'StageForge'],
+    );
+    assert.notEqual(studioManifest.id, xrManifest.id);
+    assert.notEqual(studioManifest.start_url, xrManifest.start_url);
+    assert.deepEqual(studioManifest.icons, xrManifest.icons);
 
     const scope = new URL(base, 'https://stageforge.example/').href;
     const source = await readFile(join(outDir, 'sw.js'), 'utf8');
@@ -52,12 +64,17 @@ test('production builds emit a relative manifest and scoped precache under /stag
     assert.equal(new Set(paths).size, paths.length);
     assert.ok(paths.every((path) => !/^\/|^[\w-]+:/.test(path)));
     for (const path of paths) assert.ok((await stat(join(outDir, path))).isFile(), path);
-    for (const file of ['xr-show.html', 'demo/track.json', 'demo/track.mp3', 'fonts/fonts.css', 'favicon.svg']) {
+    for (const file of [
+      'xr-show.html', 'manifest.webmanifest', 'studio.webmanifest',
+      'demo/track.json', 'demo/track.mp3', 'fonts/fonts.css', 'favicon.svg',
+    ]) {
       assert.ok(settings.xrPrecache.includes(file), file);
     }
-    for (const { src } of manifest.icons) {
-      assert.ok(src.startsWith('./'));
-      assert.ok(settings.xrPrecache.includes(src.slice(2)), src);
+    for (const manifest of [xrManifest, studioManifest]) {
+      for (const { src } of manifest.icons) {
+        assert.ok(src.startsWith('./'));
+        assert.ok(settings.xrPrecache.includes(src.slice(2)), src);
+      }
     }
 
     let requests;
@@ -75,13 +92,17 @@ test('production builds emit a relative manifest and scoped precache under /stag
     assert.equal(skipped, true);
     assert.deepEqual(requests, paths.map((path) => scope + path));
 
-    for (const shell of ['xr-show.html', 'index.html']) {
+    for (const [shell, expectedManifest, otherManifest] of [
+      ['xr-show.html', 'manifest.webmanifest', 'studio.webmanifest'],
+      ['index.html', 'studio.webmanifest', 'manifest.webmanifest'],
+    ]) {
       const html = await readFile(join(outDir, shell), 'utf8');
       const references = htmlAssetReferences(html);
       const assets = references.filter((url) => url.startsWith(base + 'assets/'));
       assert.ok(assets.some((url) => url.endsWith('.js')));
       assert.ok(assets.some((url) => url.endsWith('.css')));
-      assert.ok(references.includes(base + 'manifest.webmanifest'));
+      assert.ok(references.includes(base + expectedManifest), `${shell} must link ${expectedManifest}`);
+      assert.equal(references.includes(base + otherManifest), false, `${shell} must not link ${otherManifest}`);
       for (const ref of references) assert.ok(requests.includes(new URL(ref, scope).href), ref);
     }
 
@@ -207,5 +228,75 @@ test('PWA registration is restricted to production HTTPS or the two HTTP loopbac
   }
   for (const url of ['stageforge://app/', 'file:///index.html', 'http://stageforge.example/', 'http://[::1]/']) {
     assert.equal(shouldRegisterPwa(true, new URL(url)), false, url);
+  }
+});
+
+test('Android and conference demo docs stay coupled to shipped manifests, APC40 UI labels, and track.mp3 licence notice', async () => {
+  const root = new URL('../', import.meta.url);
+  const [
+    studioRaw, xrRaw, androidDoc, demoDoc, assetsDoc, apcSource, useApcSource, topBarSource,
+  ] = await Promise.all([
+    readFile(new URL('public/studio.webmanifest', root), 'utf8'),
+    readFile(new URL('public/manifest.webmanifest', root), 'utf8'),
+    readFile(new URL('docs/android.md', root), 'utf8'),
+    readFile(new URL('docs/conference-demo.md', root), 'utf8'),
+    readFile(new URL('docs/assets.md', root), 'utf8'),
+    readFile(new URL('src/components/ApcPerformance.tsx', root), 'utf8'),
+    readFile(new URL('src/input/useApc40.ts', root), 'utf8'),
+    readFile(new URL('src/components/TopBar.tsx', root), 'utf8'),
+  ]);
+
+  const studio = JSON.parse(studioRaw);
+  const xr = JSON.parse(xrRaw);
+  assert.equal(studio.id, './index.html');
+  assert.equal(studio.start_url, './');
+  assert.equal(studio.name, 'StageForge 3D');
+  assert.equal(xr.id, './xr-show.html');
+  assert.equal(xr.start_url, './xr-show.html');
+
+  // Verify docs/android.md references real manifest entries and real APC40 / Chrome UI labels.
+  for (const token of [
+    'studio.webmanifest',
+    'manifest.webmanifest',
+    './index.html',
+    './xr-show.html',
+    'StageForge 3D',
+    'StageForge XR',
+    'Add to Home screen',
+    'Offline Show Ready',
+    'Show desk',
+    'Connect now',
+    'MIDI controller connection',
+    'Enable MIDI access',
+    'APC40 mkII connected',
+    'Controller connected, no lights',
+    'Last message',
+    'USB-C',
+    'Web MIDI',
+    'powered USB-C hub',
+  ]) {
+    assert.ok(androidDoc.includes(token), `docs/android.md missing expected token: ${token}`);
+  }
+  for (const uiLabel of ['Connect now', 'MIDI controller connection', 'Enable MIDI access', 'APC40 mkII connected', 'Controller connected, no lights']) {
+    assert.ok(apcSource.includes(uiLabel) || useApcSource.includes(uiLabel), `APC40 source missing documented label: ${uiLabel}`);
+  }
+  assert.ok(topBarSource.includes('Show desk') && apcSource.includes('Show desk'));
+
+  // Verify docs/conference-demo.md covers offline install, demo playback, network/MIDI fallbacks, and faithful non-decisional track.mp3 licence status.
+  assert.ok(assetsDoc.includes('`public/demo/track.mp3` is **not** covered by this repository\'s MIT licence'));
+  assert.ok(assetsDoc.includes('pending owner decision'));
+  for (const token of [
+    'Offline Show Ready',
+    'Airplane Mode',
+    'Play Signal Tower',
+    'Play synth demo',
+    'NETWORK_NAVIGATION_TIMEOUT_MS = 3000',
+    'Connect now',
+    'public/demo/track.mp3',
+    'not covered by this repository\'s MIT licence',
+    'pending owner decision',
+    'docs/assets.md',
+  ]) {
+    assert.ok(demoDoc.includes(token), `docs/conference-demo.md missing expected token: ${token}`);
   }
 });

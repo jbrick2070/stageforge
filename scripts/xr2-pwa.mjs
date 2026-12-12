@@ -9,7 +9,7 @@ const CACHE_PREFIX = 'stageforge-pwa-';
 const CONCERT_MEDIA_CACHE = 'stageforge-concert-media-v1';
 const WORKER_ENTRY = fileURLToPath(new URL('../src/pwa/sw.ts', import.meta.url));
 const PUBLIC_FILES = [
-  'favicon.svg', 'manifest.webmanifest', 'fonts/fonts.css',
+  'favicon.svg', 'manifest.webmanifest', 'studio.webmanifest', 'fonts/fonts.css',
   'demo/track.json', 'demo/track.mp3', 'ldi-vegas-backdrop.webp',
 ];
 

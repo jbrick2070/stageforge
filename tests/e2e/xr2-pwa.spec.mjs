@@ -149,6 +149,208 @@ async function expectOnlineShowReady(page) {
   await expectController(page);
 }
 
+function workerPrecacheReady(page) {
+  return page.evaluate(() => new Promise((resolve) => {
+    const controller = navigator.serviceWorker.controller;
+    if (!controller) {
+      resolve(false);
+      return;
+    }
+    const { port1, port2 } = new MessageChannel();
+    const timer = setTimeout(() => {
+      port1.close();
+      resolve(false);
+    }, 3_000);
+    port1.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(data?.type === 'stageforge-pwa-status' && data.ready === true);
+    };
+    controller.postMessage({ type: 'stageforge-pwa-status' }, [port2]);
+  }));
+}
+
+async function readCdpManifestInfo(page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const [manifest, appId, installability] = await Promise.all([
+      cdp.send('Page.getAppManifest'),
+      cdp.send('Page.getAppId'),
+      cdp.send('Page.getInstallabilityErrors'),
+    ]);
+    return {
+      url: manifest.url,
+      data: manifest.data ? JSON.parse(manifest.data) : null,
+      criticalErrors: (manifest.errors ?? []).filter((entry) => entry.critical),
+      appId: appId.appId ?? null,
+      recommendedId: appId.recommendedId ?? null,
+      installabilityErrors: (installability.installabilityErrors ?? [])
+        .filter((entry) => entry.errorId !== 'in-incognito'),
+    };
+  } finally {
+    await cdp.detach();
+  }
+}
+
+siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety', async ({ browser, site }) => {
+  const androidContext = await browser.newContext({
+    viewport: { width: 412, height: 915 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 2.625,
+  });
+  try {
+    await androidContext.addInitScript(() => {
+      try {
+        window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+      } catch {
+        // Ignore storage restrictions.
+      }
+    });
+
+    const studioPage = await androidContext.newPage();
+    const xrPage = await androidContext.newPage();
+    await installFakeWebXr(studioPage, { supported: false });
+    await installFakeWebXr(xrPage, { supported: false });
+
+    await studioPage.goto(site.url);
+    await expectRelease(studioPage, 'A');
+    await expectController(studioPage);
+    await expect.poll(() => workerPrecacheReady(studioPage), pollOptions).toBe(true);
+
+    await xrPage.goto(site.url + xrUrl);
+    await expectOnlineShowReady(xrPage);
+
+    const [studioManifest, xrManifest] = await Promise.all([
+      readCdpManifestInfo(studioPage),
+      readCdpManifestInfo(xrPage),
+    ]);
+
+    expect(studioManifest.url).toBe(`${site.url}studio.webmanifest`);
+    expect(studioManifest.criticalErrors).toEqual([]);
+    expect(studioManifest.installabilityErrors).toEqual([]);
+    expect(studioManifest.data).toMatchObject({
+      id: './index.html',
+      start_url: './',
+      scope: './',
+      display: 'standalone',
+      name: 'StageForge 3D',
+      short_name: 'StageForge',
+    });
+    expect(studioManifest.appId).toMatch(/\/index\.html$/);
+
+    expect(xrManifest.url).toBe(`${site.url}manifest.webmanifest`);
+    expect(xrManifest.criticalErrors).toEqual([]);
+    expect(xrManifest.installabilityErrors).toEqual([]);
+    expect(xrManifest.data).toMatchObject({
+      id: './xr-show.html',
+      start_url: './xr-show.html',
+      scope: './',
+      display: 'standalone',
+      name: 'StageForge 3D · XR Show',
+      short_name: 'StageForge XR',
+    });
+    expect(xrManifest.appId).toMatch(/\/xr-show\.html$/);
+    expect(studioManifest.appId).not.toBe(xrManifest.appId);
+
+    const failures = [];
+    for (const activePage of [studioPage, xrPage]) {
+      activePage.on('pageerror', (error) => failures.push(error.message));
+      activePage.on('console', (message) => {
+        if (message.type() === 'error') failures.push(message.text());
+      });
+      activePage.on('requestfailed', (request) => {
+        const url = new URL(request.url());
+        const error = request.failure()?.errorText;
+        if (url.protocol === 'blob:' && error === 'net::ERR_ABORTED') return;
+        failures.push(`${request.url()} ${error}`);
+      });
+    }
+
+    await androidContext.setOffline(true);
+
+    // Offline Studio cold launches across its installed start_url (`./`), `./index.html`, and `?probe`.
+    // Wait for `networkidle` on each offline navigation so App's post-load idle `demo/track.json` probe
+    // resolves from the SW cache before the next navigation unloads the document.
+    for (const studioTarget of [site.url, `${site.url}index.html`, `${site.url}?probe`]) {
+      const nav = await studioPage.goto(studioTarget, { waitUntil: 'networkidle' });
+      expect(nav?.fromServiceWorker()).toBe(true);
+      await expectRelease(studioPage, 'A');
+    }
+
+    // Both manifests, all manifest icons, and lazy Studio StartPanel / splash chunks resolve from the SW cache offline.
+    const offlineManifestAudit = await studioPage.evaluate(async () => {
+      const studioRes = await fetch('studio.webmanifest');
+      const xrRes = await fetch('manifest.webmanifest');
+      const studioJson = await studioRes.json();
+      const xrJson = await xrRes.json();
+      const iconStatuses = [];
+      for (const icon of [...studioJson.icons, ...xrJson.icons]) {
+        const res = await fetch(icon.src);
+        iconStatuses.push({ src: icon.src, status: res.status, bytes: (await res.arrayBuffer()).byteLength });
+      }
+      const cacheName = (await caches.keys()).find((name) => name.startsWith('stageforge-pwa-'));
+      const cache = cacheName ? await caches.open(cacheName) : null;
+      const keys = cache ? (await cache.keys()).map((req) => new URL(req.url).pathname) : [];
+      return {
+        studioStatus: studioRes.status,
+        studioType: studioRes.headers.get('Content-Type'),
+        studioId: studioJson.id,
+        studioStartUrl: studioJson.start_url,
+        xrStatus: xrRes.status,
+        xrType: xrRes.headers.get('Content-Type'),
+        xrId: xrJson.id,
+        xrStartUrl: xrJson.start_url,
+        iconStatuses,
+        hasStartPanelChunk: keys.some((p) => p.includes('StartPanel')),
+        hasLdiSplashChunk: keys.some((p) => p.includes('LdiVegasSplash')),
+      };
+    });
+
+    expect(offlineManifestAudit).toMatchObject({
+      studioStatus: 200,
+      studioType: 'application/manifest+json',
+      studioId: './index.html',
+      studioStartUrl: './',
+      xrStatus: 200,
+      xrType: 'application/manifest+json',
+      xrId: './xr-show.html',
+      xrStartUrl: './xr-show.html',
+      hasStartPanelChunk: true,
+      hasLdiSplashChunk: true,
+    });
+    for (const icon of offlineManifestAudit.iconStatuses) {
+      expect(icon.status, icon.src).toBe(200);
+      expect(icon.bytes, icon.src).toBeGreaterThan(0);
+    }
+
+    // Phone player opens in Cinema mode; verify offline Signal Tower demo playback + two-step Show desk -> APC40 MIDI drawer.
+    await expect.poll(() => studioPage.evaluate(() => window.stageforgeProbe?.rig()?.name), pollOptions)
+      .toBe('Signal Tower Broadcast Rig');
+    await studioPage.getByRole('button', { name: 'Play demo', exact: true }).click();
+    await expect.poll(() => studioPage.evaluate(() => window.stageforgeProbe?.audioPlaybackTime() ?? 0), pollOptions)
+      .toBeGreaterThan(0.15);
+
+    await studioPage.getByTitle('Show desk (H)', { exact: true }).click();
+    const apcSection = studioPage.getByRole('complementary', { name: 'APC40 mkII Signal Tower performance' });
+    await apcSection.getByRole('button', { name: 'Show desk', exact: true }).click();
+    await expect(apcSection.getByText('MIDI controller connection', { exact: true })).toBeVisible();
+
+    // Offline XR cold launch in the same offline Android context.
+    const xrOfflineNav = await xrPage.reload();
+    expect(xrOfflineNav?.fromServiceWorker()).toBe(true);
+    await expectRelease(xrPage, 'A');
+    await expectShow(xrPage, {
+      ready: true, pwaStatus: 'offline-cached', trackBytes, audioSource: 'file',
+      physicalOutputInterlocked: true, safetyLimiterLocked: true,
+    });
+
+    expect(failures).toEqual([]);
+  } finally {
+    await androidContext.close();
+  }
+});
+
 async function reloadWithWorkerUpdate(page) {
   // Run a real browser update check at the deployment boundary without relying on its scheduler.
   const session = await page.context().newCDPSession(page);
