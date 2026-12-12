@@ -255,7 +255,10 @@ function evaluateSimpleGithubIf(expr, context) {
     }
     const containsMatch = /^contains\(\s*([A-Za-z0-9_.]+)\s*,\s*('[^']*')\s*\)$/.exec(clause);
     if (containsMatch) {
-      return String(resolveVal(containsMatch[1])).includes(String(resolveVal(containsMatch[2])));
+      // GitHub Actions `contains()` string comparison is case-insensitive.
+      return String(resolveVal(containsMatch[1]))
+        .toLowerCase()
+        .includes(String(resolveVal(containsMatch[2])).toLowerCase());
     }
     throw new Error(`Unsupported clause in job.if: ${clause}`);
   });
@@ -315,6 +318,11 @@ test('Sprint 41: desktop-release.yml parses cleanly, preserves both build lanes,
   assert.equal(doc.jobs['build-windows'].needs, 'resolve-lane');
   assert.equal(doc.jobs['build-macos'].needs, 'resolve-lane');
   assert.match(doc.jobs['build-macos'].strategyRaw, /arch:\s*\[arm64,\s*x64\]/);
+
+  const winSignGuard = doc.jobs['build-windows'].steps.find((s) => s.name?.includes('Verify signing secrets'));
+  const macSignGuard = doc.jobs['build-macos'].steps.find((s) => s.name?.includes('Verify Apple signing'));
+  assert.equal(winSignGuard?.if, "needs.resolve-lane.outputs.signed == '1'");
+  assert.equal(macSignGuard?.if, "needs.resolve-lane.outputs.signed == '1'");
 
   const winUpload = doc.jobs['build-windows'].steps.find((s) => s.uses?.startsWith('actions/upload-artifact@'));
   const macUpload = doc.jobs['build-macos'].steps.find((s) => s.uses?.startsWith('actions/upload-artifact@'));
@@ -429,12 +437,13 @@ test('Sprint 41: publish-preview-draft bash steps execute cleanly across create,
       });
 
     assert.equal(runGuard({}).status, 0);
-    assert.notEqual(runGuard({ EVENT_NAME: 'workflow_dispatch' }).status, 0);
-    assert.notEqual(runGuard({ REF_TYPE: 'branch' }).status, 0);
-    assert.notEqual(runGuard({ TAG: 'v1.6.1' }).status, 0);
-    assert.notEqual(runGuard({ TAG: 'v1.6.1-preview 1' }).status, 0);
-    assert.notEqual(runGuard({ LANE: 'signed-release' }).status, 0);
-    assert.notEqual(runGuard({ SIGNED: '1' }).status, 0);
+    assert.match(runGuard({ EVENT_NAME: 'workflow_dispatch' }).stderr, /outside a tag push/);
+    assert.match(runGuard({ REF_TYPE: 'branch' }).stderr, /outside a tag push/);
+    assert.match(runGuard({ TAG: 'v1.6.1' }).stderr, /non-preview tag/);
+    assert.match(runGuard({ TAG: 'v1.6.1-PREVIEW.1' }).stderr, /non-preview tag/);
+    assert.match(runGuard({ TAG: 'v1.6.1-preview 1' }).stderr, /whitespace or control characters/);
+    assert.match(runGuard({ LANE: 'signed-release' }).stderr, /non-preview lane/);
+    assert.match(runGuard({ SIGNED: '1' }).stderr, /non-preview lane/);
 
     // 2. Realistic mock `gh` enforcing `--paginate` + `--jq` projection, multi-page listing, API error propagation,
     //    mid-run publish race simulation, and post-upload corruption injection.
@@ -699,6 +708,15 @@ for (const file of args) {
       return { res, finalState };
     };
 
+    // Case A0: Fresh draft pre-release on an empty repository (`0` existing releases).
+    const caseA0Dir = path.join(tmp, 'case-a0');
+    populateArtifactsDir(caseA0Dir);
+    const { res: resA0, finalState: stateA0 } = runPublish(caseA0Dir, []);
+    assert.equal(resA0.status, 0, `Empty-repo draft creation failed: ${resA0.stderr}`);
+    assert.equal(stateA0.releases.length, 1);
+    assert.equal(stateA0.releases[0].draft, true);
+    assert.equal(stateA0.releases[0].prerelease, true);
+
     // Case A: Fresh draft pre-release across paginated existing unrelated releases.
     const caseADir = path.join(tmp, 'case-a');
     const artA = populateArtifactsDir(caseADir);
@@ -725,12 +743,19 @@ for (const file of args) {
     });
     assert.deepEqual(parsedSums, expectedInstallers);
 
-    // Case B1 (L1 + L2 regression): Existing draft with prerelease=true and tester notes -> zero PATCH calls, preserves body, clobbers 7 assets.
+    // Case B1 (L1 + L2 regression): Existing draft with prerelease=true, partial expected assets, and tester notes -> zero PATCH calls, preserves body, clobbers 7 assets.
     const caseB1Dir = path.join(tmp, 'case-b1');
     populateArtifactsDir(caseB1Dir);
     const { res: resB1, finalState: stateB1 } = runPublish(caseB1Dir, [
       { id: 100, tag_name: 'native-v0.1.0', draft: false, prerelease: true, assets: [] },
-      { id: 4242, tag_name: 'v1.6.1-preview.1', draft: true, prerelease: true, body: 'Tester notes: Win11 passed', assets: [] },
+      {
+        id: 4242,
+        tag_name: 'v1.6.1-preview.1',
+        draft: true,
+        prerelease: true,
+        body: 'Tester notes: Win11 passed',
+        assets: [{ name: 'SHA256SUMS.txt', size: 12, state: 'uploaded' }],
+      },
     ]);
     assert.equal(resB1.status, 0, `Existing draft clobber failed: ${resB1.stderr}`);
     const updatedB1 = stateB1.releases.find((r) => r.id === 4242);
@@ -805,6 +830,7 @@ for (const file of args) {
     populateArtifactsDir(caseEDir);
     const { res: resE, finalState: stateE } = runPublish(caseEDir, [], { MOCK_GH_FAIL_LIST: '1' });
     assert.notEqual(resE.status, 0);
+    assert.match(resE.stderr, /HTTP 500 from GitHub Releases list/);
     assert.ok(!stateE.calls.some((c) => c[0] === 'release'));
 
     // Case F: Missing installer, duplicate glob match, or empty 0-byte installer -> fails closed before invoking `gh`.
@@ -812,6 +838,7 @@ for (const file of args) {
     populateArtifactsDir(caseF1Dir, (artDir) => rmSync(path.join(artDir, 'StageForge-1.6.1-mac-x64.dmg')));
     const outF1 = runPublish(caseF1Dir, []);
     assert.notEqual(outF1.res.status, 0);
+    assert.match(outF1.res.stderr, /Expected exactly 1 file matching/);
     assert.equal(outF1.finalState.calls.length, 0);
 
     const caseF2Dir = path.join(tmp, 'case-f2');
@@ -820,6 +847,7 @@ for (const file of args) {
     );
     const outF2 = runPublish(caseF2Dir, []);
     assert.notEqual(outF2.res.status, 0);
+    assert.match(outF2.res.stderr, /Expected exactly 1 file matching/);
     assert.equal(outF2.finalState.calls.length, 0);
 
     const caseF3Dir = path.join(tmp, 'case-f3');
@@ -828,14 +856,23 @@ for (const file of args) {
     );
     const outF3 = runPublish(caseF3Dir, []);
     assert.notEqual(outF3.res.status, 0);
+    assert.match(outF3.res.stderr, /Invalid or empty installer artifact/);
     assert.equal(outF3.finalState.calls.length, 0);
 
     // Case G (L4 & post-upload verification regressions): truncated byte count, bad state, wrong name, or non-draft after upload.
-    for (const mode of ['bad_size', 'bad_state', 'wrong_name', 'not_draft', 'list_not_draft']) {
+    const expectedPostErrors = {
+      bad_size: /upload verification failed/,
+      bad_state: /upload verification failed/,
+      wrong_name: /Release asset names mismatch/,
+      not_draft: /Expected draft=true and prerelease=true/,
+      list_not_draft: /Post-upload release state check failed/,
+    };
+    for (const [mode, errPattern] of Object.entries(expectedPostErrors)) {
       const caseGDir = path.join(tmp, `case-g-${mode}`);
       populateArtifactsDir(caseGDir);
       const { res: resG } = runPublish(caseGDir, [], { MOCK_GH_CORRUPT_POST: mode });
       assert.notEqual(resG.status, 0, `Post-upload check should fail closed for mode=${mode}`);
+      assert.match(resG.stderr, errPattern);
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -884,6 +921,14 @@ test('Sprint 41: docs/release-checklist.md matches real desktop UI labels and co
     md.slice(step4Idx, step5Idx).includes('File → New show'),
     'Step 4 must instruct resetting via File → New show so Play demo is guaranteed to appear',
   );
+
+  const step6Idx = md.indexOf('**6. Save a show and quit**');
+  const step7Idx = md.indexOf('**7. Reopen the saved show**');
+  assert.ok(step6Idx > step5Idx && step7Idx > step6Idx);
+  const step6Body = md.slice(step6Idx, step7Idx);
+  assert.ok(step6Body.includes('File → Save As (.sfshow)…'));
+  assert.ok(step6Body.includes('rather than **File → Save show as…**'));
+  assert.ok(md.slice(step7Idx).includes('does not register OS file associations'));
 
   for (const requiredToken of [
     'StageForge-<version>-win-x64-setup.exe',

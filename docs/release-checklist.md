@@ -85,6 +85,6 @@ Complete every step below on **Windows (x64)** and **macOS (`arm64`, plus `x64` 
 
 - [ ] **7. Reopen the saved show**
   - Relaunch **StageForge**.
-  - Reopen the `.sfshow` file saved in step 6 via **Recent Shows** in **Start a Show**, **File → Open Recent**, **File → Open show or rig…**, or double-clicking the saved `.sfshow` file in File Explorer / Finder.
+  - Reopen the `.sfshow` file saved in step 6 via **Recent Shows** in **Start a Show**, **File → Open Recent**, **File → Open show or rig…**, or (on the Windows NSIS-installed build and macOS) double-clicking the saved `.sfshow` file in File Explorer / Finder *(the standalone Windows portable `.exe` does not register OS file associations; reopen from **Recent Shows** or **File → Open show or rig…** there)*.
   - Confirm your saved rig, cues, and edits restore accurately.
   - Confirm **no red `LIVE` output badge** appears on reopen, the **`OUTPUT`** pill in **Pro Tools & I/O → DMX monitor** still reads **`OFF`**, and **Help → Copy Diagnostics Report** again verifies `Native Services: DMX=off, ShowControl=off, ArtNetRx=off, PSN=off, MVRx=off, AIBridge=off`.
