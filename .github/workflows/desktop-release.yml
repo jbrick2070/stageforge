@@ -283,6 +283,7 @@ jobs:
           cat SHA256SUMS.txt
 
           assets=( "${sorted_installers[@]}" "SHA256SUMS.txt" )
+          expected_assets="$(printf '%s\n' "${assets[@]}")"
           title="StageForge ${TAG} (preview, unsigned)"
           notes="$(printf '%s\n' \
             "Unsigned / ad-hoc signed internal preview build for \`${TAG}\` (commit \`${COMMIT_SHA}\`)." \
@@ -328,11 +329,32 @@ jobs:
               echo "Invalid release ID returned from lookup: ${release_id}" >&2
               exit 1
             fi
-            gh api --method PATCH "repos/${GH_REPO}/releases/${release_id}" \
-              -F draft=true \
-              -F prerelease=true \
-              -f name="$title" \
-              -f body="$notes" >/dev/null
+            # Re-verify the release is still a draft, has no unexpected extra assets, and check whether prerelease needs setting.
+            needs_prerelease="$(
+              gh api "repos/${GH_REPO}/releases/${release_id}" \
+                | EXPECTED_ASSETS="$expected_assets" node -e '
+                    const fs = require("node:fs");
+                    const rel = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
+                    if (rel.draft !== true) {
+                      console.error(`Release ${rel.id} is no longer a draft (draft=${rel.draft}); refusing to modify.`);
+                      process.exit(1);
+                    }
+                    const allowed = new Set((process.env.EXPECTED_ASSETS || "").trim().split(/\r?\n/).filter(Boolean));
+                    const unexpected = (Array.isArray(rel.assets) ? rel.assets : [])
+                      .map((a) => a.name)
+                      .filter((name) => !allowed.has(name));
+                    if (unexpected.length > 0) {
+                      console.error(`Existing draft ${rel.id} has unexpected assets (${unexpected.join(", ")}); refusing to overwrite.`);
+                      process.exit(1);
+                    }
+                    console.log(rel.prerelease === true ? "0" : "1");
+                  '
+            )"
+            if [ "$needs_prerelease" = "1" ]; then
+              # Only promote prerelease=true; never pass draft=true (cannot un-publish a raced release) or overwrite tester notes.
+              gh api --method PATCH "repos/${GH_REPO}/releases/${release_id}" \
+                -F prerelease=true >/dev/null
+            fi
             gh release upload "$TAG" --repo "$GH_REPO" --clobber "${assets[@]}"
           else
             echo "Unexpected release lookup state: ${existing_state}" >&2
@@ -359,7 +381,6 @@ jobs:
             exit 1
           fi
 
-          expected_assets="$(printf '%s\n' "${assets[@]}")"
           gh api "repos/${GH_REPO}/releases/${release_id}" \
             | EXPECTED_ASSETS="$expected_assets" node -e '
                 const fs = require("node:fs");
@@ -369,6 +390,7 @@ jobs:
                   console.error(`Expected draft=true and prerelease=true, got draft=${rel.draft}, prerelease=${rel.prerelease}`);
                   process.exit(1);
                 }
+                const expectedSizes = new Map(expected.map((name) => [name, fs.statSync(name).size]));
                 const assets = Array.isArray(rel.assets) ? rel.assets : [];
                 const actual = assets.map((a) => a.name).sort();
                 if (actual.length !== expected.length || actual.some((n, i) => n !== expected[i])) {
@@ -376,8 +398,9 @@ jobs:
                   process.exit(1);
                 }
                 for (const a of assets) {
-                  if (a.state !== "uploaded" || !(typeof a.size === "number" && a.size > 0)) {
-                    console.error(`Asset ${a.name} not cleanly uploaded (state=${a.state}, size=${a.size})`);
+                  const localBytes = expectedSizes.get(a.name);
+                  if (a.state !== "uploaded" || typeof a.size !== "number" || a.size <= 0 || a.size !== localBytes) {
+                    console.error(`Asset ${a.name} upload verification failed (state=${a.state}, size=${a.size}, expectedSize=${localBytes})`);
                     process.exit(1);
                   }
                 }

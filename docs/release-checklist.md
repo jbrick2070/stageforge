@@ -37,7 +37,7 @@ Confirm the GitHub Release page for the `v*-preview*` tag is marked **Draft** an
 Preview lane builds (`v*-preview*`) are intentionally unsigned on Windows (`signExecutable: false`) and ad-hoc signed without Apple notarization on macOS (`identity: '-'`):
 
 - **Windows SmartScreen:** Click **More info → Run anyway**.
-- **macOS Gatekeeper:** Right-click **StageForge.app → Open** (or open **System Settings → Privacy & Security** and click **Open Anyway**).
+- **macOS Gatekeeper:** After the initial unverified-developer prompt (**Done**), open **System Settings → Privacy & Security** and click **Open Anyway** next to StageForge *(on macOS 14 Sonoma and earlier, Control-click **StageForge.app → Open** also works)*.
 
 ## 2. Core Functional & Safety Interlock Smoke Checklist
 
@@ -54,28 +54,30 @@ Complete every step below on **Windows (x64)** and **macOS (`arm64`, plus `x64` 
   - Confirm the stage geometry, fixtures, and cue list load cleanly with zero error dialogs.
 
 - [ ] **3. Open the desk**
-  - Dismiss **Start a Show** via **Enter Live Stage** or **Close** (`Esc`), or if Cinema mode (`H`) is active, click **Show desk** (or press `H`) to reveal the bottom lighting desk.
+  - If **Start a Show** is still open, click **Enter Live Stage** or **Close** (`Esc`); if Cinema mode (`H`) is active, click **Show desk** (or press `H`) to reveal the bottom lighting desk.
   - Step through the bottom console tabs (**Show cues**, **Lighting**, **Lasers**, **Motors & FX**, **Cameras**) and move faders (`MAST`, `BEAM`, `WASH`) or trigger cues. Confirm the 3D viewport responds smoothly.
 
 - [ ] **4. Play the demo**
-  - Click **Play demo** in the top transport bar (or launch **Play Signal Tower** / **Watch Detroit** from **Start a Show**).
+  - Choose **File → New show** (`Ctrl+N` / `⌘N`) so the clean default stage is active and the top transport button reads **Play demo** *(shows with linked audio files display **Play track** or **Live input** instead)*.
+  - Click **Play demo** in the top transport bar.
   - Confirm demo audio plays and the two-bar dark opening transitions into synchronized 3D lighting cues, LED wall visuals, and motorized truss movement.
   - Click **Pause** and resume playback to confirm transport clock stability.
 
 - [ ] **5. Confirm DMX, Art-Net and sACN output stay interlocked off**
-  - Confirm **no `LIVE` badge** is visible in the top-right corner of the window at any point during launch, show open, desk edits, or demo playback.
-  - Choose **Help → Copy Diagnostics Report** (or **Help → About StageForge → Copy Diagnostics**), paste into a text editor, and verify every native network/output service reports `off`:
+  - Confirm **no red `LIVE` output badge** appears in the top-right corner of the window at any point during launch, show open, desk edits, or demo playback *(distinct from the `DMX512 LIVE MONITOR` drawer title)*.
+  - Choose **Help → Copy Diagnostics Report** (or **Help → About StageForge → Copy Diagnostics**), paste into a text editor, and verify every main-process network/output service reports `off`:
     ```text
     Native Services: DMX=off, ShowControl=off, ArtNetRx=off, PSN=off, MVRx=off, AIBridge=off
     ```
-  - Click **DMX** (`DMX monitor`) in the top bar:
-    - Confirm **`Advanced: live output to real lights (experimental)`** is collapsed by default.
-    - Expand **`Advanced: live output to real lights (experimental)`** and inspect **sACN**, **Art-Net 4**, and **USB Pro**: confirm output status is idle/off (no packets transmitted) and **Arm output** / **Go live** remain interlocked (cannot go live without running Pre-flight, resolving/acknowledging checks, and completing two-step arming). **Do not enable live output**; collapse the section again.
+  - Open **Pro Tools & I/O → DMX monitor** in the top bar *(or click **DMX** directly if Classic toolbar density is enabled)*:
+    - Confirm the **`OUTPUT`** header pill reads **`OFF`**.
+    - On a fresh profile, confirm **`Advanced: live output to real lights (experimental)`** is collapsed by default.
+    - Expand **`Advanced: live output to real lights (experimental)`** and inspect **sACN**, **Art-Net 4**, and **USB Pro** (renderer Web Serial): confirm all three transports are idle/off (no packets or serial frames transmitted) and **Arm output** / **Go live** remain interlocked (cannot go live without running Pre-flight, resolving/acknowledging checks, and completing two-step arming). **Do not enable live output**; collapse the section again.
     - Confirm **Art-Net input** (and **sACN (IPv4 unicast)** input mode) also starts stopped/off by default.
 
 - [ ] **6. Save a show and quit**
   - Make a visible change to the show (for example, adjust a lighting look or store/rename a cue in **Show cues → Edit cue list**).
-  - Save to disk using **File → Save As (.sfshow)…** (`Ctrl+Shift+S` / `⌘⇧S`) or **File → Save show as…** (`.stageforge.show.json`) and confirm the save confirmation toast appears.
+  - Save a desktop show archive using **File → Save As (.sfshow)…** (`Ctrl+Shift+S` / `⌘⇧S`) and confirm the `Saved <name>.sfshow.` toast appears *(use `.sfshow` rather than **File → Save show as…** JSON export so the desktop document session records the file in **Recent Shows** / **Open Recent**)*.
   - Quit the app cleanly:
     - **Windows:** **File → Exit** (or `Alt+F4`).
     - **macOS:** **StageForge → Quit StageForge** (or `⌘Q`).
@@ -83,6 +85,6 @@ Complete every step below on **Windows (x64)** and **macOS (`arm64`, plus `x64` 
 
 - [ ] **7. Reopen the saved show**
   - Relaunch **StageForge**.
-  - Reopen the file saved in step 6 via **Recent Shows** in **Start a Show**, **File → Open Recent**, **File → Open show or rig…**, or double-clicking the saved `.sfshow` file in File Explorer / Finder.
+  - Reopen the `.sfshow` file saved in step 6 via **Recent Shows** in **Start a Show**, **File → Open Recent**, **File → Open show or rig…**, or double-clicking the saved `.sfshow` file in File Explorer / Finder.
   - Confirm your saved rig, cues, and edits restore accurately.
-  - Confirm **no `LIVE` badge** appears on reopen, and run **Help → Copy Diagnostics Report** once more to verify `Native Services: DMX=off, ShowControl=off, ArtNetRx=off, PSN=off, MVRx=off, AIBridge=off` remains intact after relaunch.
+  - Confirm **no red `LIVE` output badge** appears on reopen, the **`OUTPUT`** pill in **Pro Tools & I/O → DMX monitor** still reads **`OFF`**, and **Help → Copy Diagnostics Report** again verifies `Native Services: DMX=off, ShowControl=off, ArtNetRx=off, PSN=off, MVRx=off, AIBridge=off`.
