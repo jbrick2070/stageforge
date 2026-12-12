@@ -245,6 +245,31 @@ export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 |
   return formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
 }
 
+export function canonicalSavedDesignContent(design: DesignContent): DesignContent {
+  const optics = design.look?.concertOptics;
+  if (optics !== undefined && !isDefaultConcertOptics(optics)) {
+    return {
+      rig: design.rig,
+      ...(design.stage !== undefined ? { stage: design.stage } : {}),
+      ...(design.crowd !== undefined ? { crowd: design.crowd } : {}),
+      look: { concertOptics: normalizeConcertOptics(optics) },
+    };
+  }
+  return {
+    rig: design.rig,
+    ...(design.stage !== undefined ? { stage: design.stage } : {}),
+    ...(design.crowd !== undefined ? { crowd: design.crowd } : {}),
+  };
+}
+
+export function versionForSavedDesign(design: DesignContent): number {
+  return design.look?.concertOptics !== undefined && !isDefaultConcertOptics(design.look.concertOptics) ? 7
+    : design.stage?.layout?.models?.length ? 6
+    : design.stage?.organization ? 5
+    : layoutObjects(design.stage?.layout).some(item => item.id !== undefined) ? 4
+    : 1 + fixtureUnitOverrideLevel(design.rig);
+}
+
 export function peekSavedDesignJsonSchemaVersions(raw: string | null, maxLen: number): ShowSchemaVersion[] {
   if (raw === null || raw.length > maxLen) return [];
   try {
