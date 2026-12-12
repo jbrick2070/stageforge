@@ -55,6 +55,8 @@ export function getSharedLiveBoomAudioContextForTests(): unknown {
 
 export function createSpectaclePanelEngine(ref: { readonly current: object | null }): SpectaclePanelEngine {
   const engine = () => ref.current as EnginePanelFields | null;
+  // The session's first gizmo attaches only after its code loads; until then the engine reports no target.
+  let requestedKey: string | null = null;
   return Object.freeze({
     getSpectacleMaster: () => {
       const m = engine()?.spectacleMaster ?? 1;
@@ -70,11 +72,17 @@ export function createSpectaclePanelEngine(ref: { readonly current: object | nul
       if (!e || !s) return null;
       return { active: s.active, fixtures: s.fixtures, markers: s.markers, governorGain: s.governorGain, gizmoKey: e.gizmoDiagnostics().targetKey };
     },
-    setTransformGizmo: (mode: GizmoMode | null, pose: GizmoStartPose | null, caps: GizmoCapabilities | null, docRevision: number) =>
-      engine()?.setTransformGizmo(mode, pose, caps, docRevision) ?? false,
+    setTransformGizmo: (mode: GizmoMode | null, pose: GizmoStartPose | null, caps: GizmoCapabilities | null, docRevision: number) => {
+      requestedKey = mode && pose ? pose.organizationKey : null;
+      return engine()?.setTransformGizmo(mode, pose, caps, docRevision) ?? false;
+    },
     detachTransformGizmoIfTarget: (organizationKey: string) => {
       const e = engine();
-      if (e && e.gizmoDiagnostics().targetKey === organizationKey) {
+      if (!e) return;
+      const target = e.gizmoDiagnostics().targetKey;
+      // With no target yet, clearing the gizmo also cancels an attach that is waiting for its code.
+      if (target === organizationKey || (target === null && requestedKey === organizationKey)) {
+        requestedKey = null;
         e.setTransformGizmo(null, null, null, 0);
       }
     },

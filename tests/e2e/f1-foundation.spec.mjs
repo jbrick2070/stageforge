@@ -310,3 +310,39 @@ test('F1 Spectacle tab: banner, place a fixture, move it, Undo/Redo, and the sta
 
   expect(errors).toEqual([]);
 });
+
+// The session's first gizmo attaches only after its code chunk loads; hold that chunk back.
+async function openSpectacleWithSlowGizmoCode(page) {
+  const loads = [];
+  await page.route(/ViewportTransformController[^/]*\.(js|ts)/, async (route) => {
+    loads.push(route.request().url());
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await openStudio(page);
+  await page.getByRole('button', { name: 'Spectacle', exact: true }).click();
+  await page.getByTestId('spectacle-add-flame').click();
+  await expect(page.getByTestId('spectacle-fixture-flame-1')).toBeVisible(POLL);
+  const attached = () => page.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().gizmoDiagnostics().attached);
+  return { attached, loads };
+}
+
+test('F1 first gizmo of a session: a slow code load leaves the Move button on, so one click removes it', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { attached, loads } = await openSpectacleWithSlowGizmoCode(page);
+  await page.getByTestId('spectacle-gizmo-move').click();
+  await expect.poll(attached, POLL).toBe(true);
+  expect(loads).toHaveLength(1); // the gizmo really waited for its code
+  await page.getByTestId('spectacle-gizmo-move').click();
+  await expect.poll(attached, POLL).toBe(false);
+});
+
+test('F1 first gizmo of a session: switched off while its code loads, it never attaches', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { attached, loads } = await openSpectacleWithSlowGizmoCode(page);
+  await page.getByTestId('spectacle-gizmo-move').click();
+  await expect.poll(() => loads.length, POLL).toBe(1);
+  await page.getByTestId('spectacle-gizmo-move').click();
+  await page.waitForTimeout(3000); // well past the held load
+  expect(await attached()).toBe(false);
+});
