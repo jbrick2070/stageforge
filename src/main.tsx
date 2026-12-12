@@ -25,8 +25,9 @@ function mountInitialApp() {
   if (mounted) return;
   mounted = true;
   root.render(appTree());
-  void registerStageForgePwa();
 }
+
+void registerStageForgePwa();
 
 const bootDesignSchemas = peekSavedDesignSchemaVersions();
 if (bootDesignSchemas.length > 0) {

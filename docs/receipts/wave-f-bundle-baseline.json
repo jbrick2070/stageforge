@@ -7,14 +7,14 @@
   "xr": {
     "html": "xr-show.html",
     "totalRawBytes": 1852172,
-    "totalGzipBytes": 537693
+    "totalGzipBytes": 537692
   },
   "index": {
     "html": "index.html",
-    "nonSchemaRawBytes": 3045959,
-    "totalRawBytes": 3092198,
+    "nonSchemaRawBytes": 3045989,
+    "totalRawBytes": 3092263,
     "schemaChunkPattern": "(?:^|/)showFile-[^/]+\\.js$",
-    "schemaChunkRawBytes": 46239,
+    "schemaChunkRawBytes": 46274,
     "maxSchemaDeltaBytes": 80000
   },
   "maxDeltaBytes": 1536,

@@ -26,8 +26,24 @@ const precache = new Set([...xrPrecache, ...STAGEFORGE_PWA.editorPrecache.map(sc
 worker.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
+    const requests = Array.from(precache, (url) => new Request(url, { cache: 'reload', redirect: 'error' }));
     try {
-      await cache.addAll(Array.from(precache, (url) => new Request(url, { cache: 'reload', redirect: 'error' })));
+      if (typeof cache.put === 'function') {
+        let cursor = 0;
+        const concurrency = Math.min(12, requests.length);
+        await Promise.all(Array.from({ length: concurrency }, async () => {
+          while (cursor < requests.length) {
+            const req = requests[cursor++];
+            const response = await fetch(req);
+            if (!response.ok || response.type === 'opaqueredirect') {
+              throw new Error(`Precache failed for ${req.url}: ${response.status}`);
+            }
+            await cache.put(req, response);
+          }
+        }));
+      } else {
+        await cache.addAll(requests);
+      }
     } catch (error) {
       await caches.delete(cacheName);
       throw error;

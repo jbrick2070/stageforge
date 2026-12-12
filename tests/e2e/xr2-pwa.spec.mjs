@@ -533,6 +533,13 @@ siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline sa
   testInfo.setTimeout(90_000);
   const legacyV3 = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
   await installFakeWebXr(page, { supported: false });
+  await page.addInitScript(() => {
+    try {
+      window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+    } catch {
+      // Ignore storage restrictions.
+    }
+  });
   await page.setViewportSize({ width: 1280, height: 800 });
 
   const onlinePageSchemaRequests = [];

@@ -15,7 +15,7 @@ Prior to Sprint 43, `src/data/showFile.ts` statically imported all 24 JSON Schem
 
 Sprint 43 splits schema loading into two layers so adding a new schema version adds **`+0 B`** to every startup counter forever:
 
-1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `46,239 B` raw):**
+1. **Zero-schema validator chunk (`src/data/showFile.ts` -> `assets/showFile-*.js`, `46,274 B` raw):**
    - Contains zero static schema imports and zero inline `$defs`.
    - Reaches per-version dynamic imports exclusively through one dynamic `import('../schemas/showSchemaLoaders')` so Vite's `__vite__mapDeps` table inside `showFile-*.js` never lists the 24 per-version chunk filenames (`+0 B` per future schema release).
    - Derives `SHOW_SCHEMA_VERSIONS` in `src/schemas/registry.ts` via `Array.from({ length: LATEST_SHOW_SCHEMA_VERSION }, (_, index) => index + 1)` so bumping `LATEST_SHOW_SCHEMA_VERSION` adds `+0 B` at runtime while preserving the exact `ShowSchemaVersion` TypeScript union (`1..24`).
@@ -36,10 +36,10 @@ Sprint 43 splits schema loading into two layers so adding a new schema version a
 | Metric | Pre-Sprint 43 (`642b177`, `./`) | Post-Sprint 43 (`v1.6.1`, `./`) | Delta (`./`) | Post-Sprint 43 (`--base=/stageforge/`) |
 | --- | ---: | ---: | ---: | ---: |
 | `xr-show.html` static closure (raw) | `1,852,172 B` | **`1,852,172 B`** | **`+0 B`** | `1,852,304 B` |
-| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,693 B`** | **`+2 B`** | `537,713 B` |
-| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,045,959 B`** | **`-461 B`** | `3,046,080 B` |
-| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`46,239 B`** | **`-692,267 B` (`-93.74%`)** | `46,239 B` |
-| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,092,198 B`** | **`-692,728 B` (`-18.30%`)** | `3,092,319 B` |
+| `xr-show.html` static closure (gzip) | `537,691 B` | **`537,692 B`** | **`+1 B`** | `537,713 B` |
+| `index.html` non-schema closure (raw) | `3,046,420 B` | **`3,045,989 B`** | **`-431 B`** | `3,046,110 B` |
+| `assets/showFile-*.js` chunk (raw) | `738,506 B` | **`46,274 B`** | **`-692,232 B` (`-93.73%`)** | `46,274 B` |
+| `index.html` total startup closure (raw) | `3,784,926 B` | **`3,092,263 B`** | **`-692,663 B` (`-18.30%`)** | `3,092,384 B` |
 | Schemas in `xr-show.html` startup closure | `0` | **`0`** | `0` | `0` |
 | Schemas in `index.html` startup closure | `24` (`694.2 KB`) | **`0`** (`0 B`) | **`-24`** | `0` |
 | Per-version schema chunks in `sw.js` `xrPrecache` | `1` monolithic (`738,506 B`) | **`24` per-version + loader** | All 24 offline-ready | `24` per-version + loader |
@@ -107,10 +107,10 @@ The detached scratch worktree was removed cleanly after capturing the measuremen
 | Field | Previous (`v1.5.0`, `74ae970`) | New (`v1.6.1`, post-QA) | Policy |
 | --- | ---: | ---: | --- |
 | `xr.totalRawBytes` | `1,855,379` | `1,852,172` | Re-baselined (`-3,207 B`) |
-| `xr.totalGzipBytes` | `538,269` | `537,693` | Re-baselined (`-576 B`) |
-| `index.nonSchemaRawBytes` | `3,045,338` | `3,045,959` | Re-baselined (`+621 B`, includes Sprint 42 Studio manifest `<link>`) |
-| `index.schemaChunkRawBytes` | `674,477` | `46,239` | Re-baselined (`-628,238 B`, schema-free validator) |
-| `index.totalRawBytes` | `3,719,815` | `3,092,198` | Re-baselined (`-627,617 B`) |
+| `xr.totalGzipBytes` | `538,269` | `537,692` | Re-baselined (`-577 B`) |
+| `index.nonSchemaRawBytes` | `3,045,338` | `3,045,989` | Re-baselined (`+651 B`, includes Sprint 42 Studio manifest `<link>`) |
+| `index.schemaChunkRawBytes` | `674,477` | `46,274` | Re-baselined (`-628,203 B`, schema-free validator) |
+| `index.totalRawBytes` | `3,719,815` | `3,092,263` | Re-baselined (`-627,552 B`) |
 | `index.maxSchemaDeltaBytes` | `80,000` | `80,000` | **Unchanged** |
 | `maxDeltaBytes` | `1,536` | `1,536` | **Unchanged** |
 | `warnDeltaBytes` | `600` | `600` | **Unchanged** |
