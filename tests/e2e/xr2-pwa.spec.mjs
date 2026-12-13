@@ -1025,7 +1025,7 @@ siteTest('An explicit PWA reset clears offline caches even when registration loo
   await page.goto(`${site.url}${xrUrl}&sw-reset=1`);
   await expectShow(page, { pwaStatus: 'disabled' });
   await expect.poll(() => page.evaluate(() => caches.keys()), pollOptions).toEqual(['unrelated-e2e-cache']);
-  expect(site.lifecycle()).toContainEqual(expect.stringContaining('Injected registration lookup failure'));
+  await expect.poll(() => site.lifecycle(), pollOptions).toContainEqual(expect.stringContaining('Injected registration lookup failure'));
 });
 
 siteTest('PWA reset loads the deployed shell when the old worker is still active @serial-perf', async ({ context, page, site }) => {
