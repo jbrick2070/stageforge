@@ -289,10 +289,13 @@ test('Closing the window immediately after entering Viewer preserves the unsaved
       return 0;
     };
   });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-  await expect.poll(() => app.evaluate(() => globalThis.discardPrompts.length)).toBe(1);
-  await expect(page.getByRole('button', { name: 'Exit viewer', exact: true })).toBeVisible();
-  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await expect.poll(() => app.evaluate(() => globalThis.discardPrompts.length)).toBe(1);
+    await expect(page.getByRole('button', { name: 'Exit viewer', exact: true })).toBeVisible();
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+  }
   const disposed = page.waitForEvent('close');
   await app.close();
   await disposed;
@@ -300,6 +303,7 @@ test('Closing the window immediately after entering Viewer preserves the unsaved
     executablePath: require('electron'),
     args: [path.join(root, 'desktop/build/app'), `--user-data-dir=${path.join(tmp, 'profile')}`],
   });
+  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
   page = await app.firstWindow();
   const recovery = page.getByTestId('session-recovery-banner');
   await expect(recovery).toContainText('First native show');
