@@ -336,3 +336,38 @@ test('Concert protects the native Save binding until the authored show is restor
   expect(saved.rig.name).toBe('First native show');
   expect(saved.cues).toHaveLength(fixture.cues.length + 1);
 });
+
+test('Concert video capture preserves the native close warning for preview edits @safety', async () => {
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  const audio = page.getByRole('button', { name: 'Audio settings', exact: true });
+  await audio.click();
+  await page.getByRole('group', { name: 'Detroit 7-Act Concert' }).getByRole('button', { name: /Play Concert/i }).click();
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
+  if (await audio.getAttribute('aria-expanded') === 'true') await audio.click();
+  const cues = page.getByRole('button', { name: 'Show cues', exact: true });
+  if (await cues.getAttribute('aria-selected') !== 'true') await cues.click();
+  await page.getByRole('button', { name: /Store cue/i }).click();
+  await page.getByTestId('store-next-cue-btn').click();
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+
+  await page.getByTestId('topbar-capture-toggle').click();
+  await page.getByTestId('capture-start-recording').click();
+  await expect(page.getByTestId('capture-recording-status')).toBeVisible();
+  await page.getByTestId('capture-minimize-recording').click();
+  await page.getByTestId('capture-pill-cancel').click();
+  await expect(page.getByTestId('capture-rec-pill')).toHaveCount(0);
+
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = (_window, options) => {
+      if (options.title === 'Unsaved show changes') globalThis.discardPrompts.push(options.message);
+      return 0;
+    };
+  });
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await expect.poll(() => app.evaluate(() => globalThis.discardPrompts.length)).toBe(1);
+    await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
+  } finally {
+    if (!page.isClosed()) await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+  }
+});

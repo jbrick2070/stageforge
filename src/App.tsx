@@ -11635,7 +11635,7 @@ export const App: React.FC = () => {
           onRecordingActiveChange={(active) => {
             if (active && !captureRecordingActiveRef.current) {
               sessionDirtyMutationRevRef.current++;
-              publishDesktopDocument(fileDirtyRef.current, true);
+              publishDesktopDocument(fileDirtyRef.current || concertEditedRef.current, true);
             }
             captureRecordingActiveRef.current = active;
             setCaptureRecordingActive(active);
