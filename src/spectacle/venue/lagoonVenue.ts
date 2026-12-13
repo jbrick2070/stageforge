@@ -410,20 +410,24 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
       // Inner flanking spire towers (y = 28 m stone + 10 m spire = 38 m)
       cylPart(2.8, 3.3, 25.5, 10, -14.5, castleBaseY + 12.75, castleZ + 0.8),
       cylPart(2.8, 3.3, 25.5, 10, 14.5, castleBaseY + 12.75, castleZ + 0.8),
-      // Curtain walls extending to outer bastions
-      boxPart(14.0, 13.5, 4.4, -22.0, castleBaseY + 6.75, castleZ + 1.5),
-      boxPart(14.0, 13.5, 4.4, 22.0, castleBaseY + 6.75, castleZ + 1.5),
       // Outer bastion towers (y = 21 m stone + 8.5 m spire = 29.5 m)
       cylPart(3.1, 3.6, 19.5, 10, -29.0, castleBaseY + 9.75, castleZ + 2.5),
       cylPart(3.1, 3.6, 19.5, 10, 29.0, castleBaseY + 9.75, castleZ + 2.5),
+    ];
+    const castleWingParts = [
+      // Curtain walls extending to outer bastions
+      boxPart(14.0, 13.5, 4.4, -22.0, castleBaseY + 6.75, castleZ + 1.5),
+      boxPart(14.0, 13.5, 4.4, 22.0, castleBaseY + 6.75, castleZ + 1.5),
       // Low flanking colonnade wings framing the lagoon
       boxPart(10.0, 7.5, 3.8, -36.5, castleBaseY + 3.75, castleZ + 4.0, 0.16),
       boxPart(10.0, 7.5, 3.8, 36.5, castleBaseY + 3.75, castleZ + 4.0, -0.16),
     ];
-    const castleStoneGeo = trackGeo(mergeStaticGeometries(castleStoneParts));
+    const wingStart = castleStoneParts.reduce((total, part) => total + countTriangles(part) * 3, 0);
+    const castleStoneGeo = trackGeo(mergeStaticGeometries([...castleStoneParts, ...castleWingParts]));
     const castleStoneMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x353c4d, roughness: 0.78, metalness: 0.10 }));
     const castleStoneMesh = withExportRole(new THREE.Mesh(castleStoneGeo, castleStoneMat), 'stage');
     castleStoneMesh.name = 'lagoon-castle-arch';
+    castleStoneMesh.userData.wingStart = wingStart;
     group.add(castleStoneMesh);
 
     // Conical dark-slate spires crowning the 5 towers (central spire tip at y = 45.0 m!)

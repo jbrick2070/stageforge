@@ -47,7 +47,10 @@ test('opening Lagoon in Studio installs the castle, spire and fountain housings'
   await page.getByTestId('show-files-open-lagoon-nocturne').click();
   await Promise.all(assets);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.name)).toBe('Lagoon Nocturne');
-  await expect.poll(async () => (await stats(page))?.gearMeshes).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.stageforgeProbe.getOfflineSessionHost().scene;
+    return ['castle', 'spire', 'fountain'].every(id => scene.getObjectByName('Stock ' + id + ' housing'));
+  })).toBe(true);
 });
 
 test('the Studio releases loaded gear and makes no gear requests during a WebXR lease', async ({ page }) => {

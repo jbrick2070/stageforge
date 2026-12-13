@@ -50,11 +50,10 @@ export function missingExportRoles(root: THREE.Object3D) {
 export function createGearPreview(
   batcher: RenderBatcher, engine: object,
 ): FixtureGearPreview {
-  const { rigGroup: root } = engine as { rigGroup: THREE.Group };
   const updateBatches = (change: () => void) => {
     batcher.clear();
     change();
-    batcher.rebuild(root);
+    batcher.rebuild((engine as { rigGroup: THREE.Group }).rigGroup);
   };
   let loading = false;
   let offline = false;

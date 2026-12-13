@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CatalogBodyFamily, HardwareType } from '../data/equipmentCatalog';
+import type { SpectacleDocument } from '../types/spectacleTypes';
 import { validateUserGlb } from '../data/userGlb';
 import { exportRoleOf, withExportRole } from './exportRole';
 import { countTriangles, resolveModelSpec, type FixtureGearPreview, type FixtureGearTarget, type ModelSpec } from './fixtureModels';
@@ -474,7 +475,11 @@ export class GearModels {
   }[] = [];
   private targets: readonly FixtureGearTarget[] = [];
   private scene: THREE.Object3D | null = null;
-  private engine?: Omit<AssemblyContext, 'rig'> & { rigGroup: THREE.Group; currentRig?: AssemblyContext['rig'] };
+  private engine?: Omit<AssemblyContext, 'rig'> & {
+    rigGroup: THREE.Group;
+    currentRig?: AssemblyContext['rig'];
+    spectacleInput?: readonly [SpectacleDocument | null | undefined, unknown];
+  };
   private reconcile?: () => void;
   private queued = false;
 
@@ -512,7 +517,8 @@ export class GearModels {
   setFixtures(fixtures: Parameters<FixtureGearPreview['setTargets']>[0], root = this.engine?.rigGroup) {
     this.reconcile = () => this.setFixtures(fixtures, root);
     const layouts = new Map(fixtures.map(({ gear, localCells }) => [gear, localCells]));
-    const context = this.engine && { rig: this.engine.currentRig, mats: this.engine.mats, roofY: this.engine.roofY };
+    const context = this.engine && { rig: this.engine.currentRig, mats: this.engine.mats, roofY: this.engine.roofY,
+      spectacle: this.engine.spectacleInput?.[0] };
     this.setTargets(fixtures.map(fixture => fixture.gear), root, layouts, context);
   }
 
@@ -548,21 +554,33 @@ export class GearModels {
         for (const { target, source } of bodies) {
           if (source) this.swapStatic(target, source);
         }
-        for (const { target, source } of scenery) {
-          if (source) this.swapAssembly(target, source);
+        if (context) {
+          const models = new Map(scenery.map(({ target, source }) =>
+            [target.id, source && this.getAssemblyModel(target, source, context.mats.hardwareBody)]));
+          for (const { target } of scenery) {
+            const model = models.get(target.id);
+            if (model && (!target.requires || models.get(target.requires))) {
+              this.swapAssembly(target, model, context.mats.hardwareBody);
+            }
+          }
         }
       });
     });
   }
 
-  private swapAssembly(target: GearAssembly, source: Housing) {
+  private getAssemblyModel(target: GearAssembly, source: Housing, hazeSource: THREE.MeshStandardMaterial) {
     let model = this.assemblyModels.get(target.id);
     if (model === undefined) {
       model = createAssemblyModel(source);
+      if (model) followHardwareHaze(hazeSource, model.material);
       this.assemblyModels.set(target.id, model);
     }
-    if (!model) return;
-    const { mesh: preview, dispose } = target.place(model);
+    return model;
+  }
+
+  private swapAssembly(target: GearAssembly, model: Housing, hazeSource: THREE.MeshStandardMaterial) {
+    const { mesh: preview, dispose, material } = target.place(model);
+    if (material) followHardwareHaze(hazeSource, material);
     preview.traverse(node => { node.raycast = () => {}; });
     const originals = target.originals.map(mesh => ({ mesh, mask: mesh.layers.mask }));
     for (const { mesh } of originals) mesh.layers.set(BATCH_HIDDEN_LAYER);

@@ -86,9 +86,12 @@ export default async function syncEngineSpectacle(engine: object): Promise<void>
   const e = engine as EngineSpectacleFields;
   if (e.disposed) return;
   const [doc, assets] = e.spectacleInput ?? [];
+  const hadLagoon = e.spectacle?.getGroup().getObjectByName('spectacle-lagoon-venue');
   if (doc && !e.spectacle) e.spectacle = createSpectacleRuntime(createSpectacleHostBridge(engine));
   await e.spectacle?.prepare(doc ?? null, assets ?? null);
-  if (!e.disposed && !e.xrShowLighting && !e.webXrLease) e.modelCache?.gear?.setTargets(e.movingFixtures);
+  if (!e.disposed && !e.xrShowLighting && !e.webXrLease && (hadLagoon || doc?.environment?.kind === 'lagoon-night')) {
+    e.modelCache?.gear?.setTargets(e.movingFixtures);
+  }
 }
 
 export { syncEngineSpectacle };

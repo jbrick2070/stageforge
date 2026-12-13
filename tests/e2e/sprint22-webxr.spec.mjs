@@ -173,8 +173,9 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   await expect(page.locator('[data-testid="dmx-output-arm"]:visible')).toBeDisabled();
   await page.getByRole('button', { name: 'Close DMX monitor' }).click();
   await exit(page);
-  // Desktop-only housing buffers and textures are restored after asynchronous decoding.
-  await expect.poll(async () => (await xrState(page)).memory.textures).toBe(baseline.memory.textures);
+  // The first lease uploads procedural geometry and textures that remain cached for future leases.
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const warmedAfterFirst = await xrState(page);
 
   // A slow browser end keeps both UI and renderer interlocks fail-closed until the lease restores.
@@ -258,7 +259,6 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(restored.rendererXrEnabled).toBe(baseline.rendererXrEnabled);
   // The first lease uploads procedural fallback geometry that stays cached for future leases.
   expect(restored.memory).toEqual(warmedAfterFirst.memory);
-  expect(restored.memory.textures).toBe(baseline.memory.textures);
   expect(restored.camera).toEqual(baseline.camera);
   expect(restored.controlsTarget).toEqual(baseline.controlsTarget);
   expect(restored.composerPasses).toEqual(baseline.composerPasses);
@@ -834,6 +834,8 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
   const captureCrowd = (ids) => page.evaluate(async (ids) => {
     const { crowdModel } = await import('/src/data/crowdModels.ts');
     const probe = window.stageforgeProbe;
+    // Keep close-up cameras behind the opaque concert barricade.
+    const audienceEdge = probe.rig().stageDepth / 2 + 2.4 + 0.45 / 2;
     const transforms = probe.crowd().transforms;
     const shots = [];
     const decode = async (url) => {
@@ -859,7 +861,7 @@ test('the equal-density original and 1928 cast crowds render within both Arena s
       const side = historical ? distance * 0.12 : 0.25;
       probe.setCameraPose(
         [person.x + forwardX * distance + forwardZ * side, person.y + (historical ? height * 0.72 : 1.26),
-          person.z + forwardZ * distance - forwardX * side],
+          Math.max(audienceEdge + 0.1, person.z + forwardZ * distance - forwardX * side)],
         [person.x, person.y + (historical ? height * 0.51 : 0.91), person.z],
       );
       const settings = { hideBeams: true, hidePools: true, hideParticles: true };

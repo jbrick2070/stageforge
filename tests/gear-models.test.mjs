@@ -26,7 +26,10 @@ const { hasShaderHook } = await load('engine/shaderHookRegistry');
 const { classifyHeroShadowMesh } = await load('engine/heroShadows');
 const { withExportRole } = await load('engine/exportRole');
 const { createSharedMaterials, createLineArray, createAuthoredLineArray, createSubwoofer,
-  createChainHoistUnit, createDjBooth } = await load('engine/geometryBuilders');
+  createChainHoistUnit, createDjBooth, buildVenueArchitecture, createMonitorWedge } = await load('engine/geometryBuilders');
+const { buildScenicPiece } = await load('engine/scenicProps');
+const { createLagoonVenueSystem } = await load('spectacle/venue/lagoonVenue');
+const { buildLagoonNocturneShow } = await load('spectacle/shows/lagoonNocturne/lagoonShow');
 const { SPEAKER_PROFILES } = await load('data/speakerProfiles');
 const { AUDIENCE_FRONT_RAILS } = await load('data/venueBounds');
 const hiddenLayer = 2 ** BATCH_HIDDEN_LAYER;
@@ -380,11 +383,23 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
   stage.name = 'Stage and PA';
   const booth = createDjBooth(stageMats).group;
   booth.name = 'DJ booth';
-  stage.add(booth);
+  const array = createLineArray(-1, stageMats);
+  array.userData = { kind: 'lineArray', cabinets: 9 };
+  const sub = createSubwoofer(stageMats);
+  sub.userData.kind = 'subwoofer';
+  const wedge = createMonitorWedge(stageMats);
+  wedge.userData.kind = 'monitor';
+  stage.add(booth, array, sub, wedge);
   const hoist = createChainHoistUnit(stageMats);
   hoist.root.name = 'Chain hoist 1';
-  fixed.add(stage, hoist.root);
-  const roots = [root, washRoot, fixed];
+  const { group: venue } = buildVenueArchitecture(rig.venue, 0, stageMats, rig.stageWidth, rig.stageDepth, rig.stageHeight);
+  venue.name = 'Venue';
+  fixed.add(stage, hoist.root, venue);
+  const scenicProp = rig.props[0];
+  const scenic = buildScenicPiece(scenicProp, stageMats.fixtureBody).root;
+  scenic.userData.scenicProp = scenicProp;
+  const scene = new THREE.Scene().add(fixed, scenic);
+  const roots = [root, washRoot, fixed, scenic];
   const priorReader = globalThis.FileReader;
   globalThis.FileReader = class {
     readAsArrayBuffer(blob) {
@@ -412,7 +427,7 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
     const beforeMvr = exportMvr(rig);
     gear.setTargets([target, wash], fixed, undefined, { rig, mats: stageMats, roofY: 16 });
     await settle();
-    assert.equal(gear.housingCount, 11);
+    assert.equal(gear.housingCount, 16);
     assert.deepEqual(await glb(), beforeGlb);
     assert.deepEqual(exportMvr(rig), beforeMvr);
     assert.equal(yoke.rotation.y, -0.6);
@@ -429,7 +444,7 @@ test('speaker housings follow both profile envelopes, fly points and splay while
     const rig = { ...RIG_TEMPLATES.arena_mainstage, audioRig: { speakerProfile: profile } };
     const stage = new THREE.Group();
     stage.name = 'Stage and PA';
-    const venue = new THREE.Group();
+    const { group: venue } = buildVenueArchitecture(rig.venue, 0, building, rig.stageWidth, rig.stageDepth, rig.stageHeight);
     venue.name = 'Venue';
     const authored = createAuthoredLineArray({ x: 3, y: 10, z: 4, yaw: 10, tilt: 2, splay: 4, count: 6 }, building, profile);
     const legacy = createLineArray(-1, building, 9, 5, profile);
@@ -443,6 +458,8 @@ test('speaker housings follow both profile envelopes, fly points and splay while
     hoist.position.set(2, 8, -1);
     chainMesh.scale.y = 6;
     const root = new THREE.Group().add(venue, stage, hoist);
+    const railOriginal = venue.children.find(child => child.material === building.darkSteel);
+    const baseChildren = venue.children.length;
     const chain = chainMesh.clone();
     const original = authored.children[5].children[0];
     const gear = new GearModels(change => change(), async () => fakeHousing());
@@ -458,20 +475,94 @@ test('speaker housings follow both profile envelopes, fly points and splay while
     const { width, height, depth } = SPEAKER_PROFILES[profile].sub;
     assert.deepEqual(sub.children.at(-1).scale.toArray(), [width, height, depth]);
     const rail = AUDIENCE_FRONT_RAILS.concert;
-    const barricadeCount = venue.children.length;
-    assert.ok(barricadeCount > 0);
-    const [barrier] = venue.children;
+    const barrier = venue.getObjectByName('Stock barricade housing');
+    assert.ok(barrier);
     assert.equal(barrier.position.z, rig.stageDepth / 2 + rail.offset);
     assert.equal(barrier.position.y + barrier.scale.y / 2, rail.height);
+    assert.equal(railOriginal.layers.mask, hiddenLayer);
+    assert.equal(railOriginal.geometry.drawRange.count, Infinity);
     assert.equal(chainMesh.layers.mask, 1);
     assert.deepEqual(chainMesh.scale.toArray(), chain.scale.toArray());
     assert.deepEqual(hoist.position.toArray(), [2, 8, -1]);
     assert.equal(original.layers.mask, hiddenLayer);
     gear.setTargets([], root, undefined, context);
     await settle();
-    assert.equal(venue.children.length, barricadeCount);
+    assert.equal(venue.children.length, baseChildren + 1);
     gear.dispose(true);
     assert.equal(original.layers.mask, 1);
-    assert.equal(venue.children.length, 0);
+    assert.equal(railOriginal.layers.mask, 1);
+    assert.equal(venue.children.length, baseChildren);
   }
+});
+
+test('stock scenery follows authored colours and the hardware haze hook without replacing the prop transform', async () => {
+  const mats = createSharedMaterials();
+  const scene = new THREE.Scene();
+  const rigGroup = new THREE.Group();
+  scene.add(rigGroup);
+  const kinds = ['tentacle', 'star', 'arch', 'marquee'];
+  const props = kinds.map((kind, index) => ({ kind, id: kind, x: index, z: 1, color: '#e5d7a0', scale: 1.2, rotation: 7 }));
+  const roots = props.map((prop, index) => {
+    const { root } = buildScenicPiece(prop, mats.fixtureBody);
+    root.userData.scenicProp = prop;
+    root.position.set(index, 0, 1);
+    root.scale.setScalar(prop.scale);
+    scene.add(root);
+    return root;
+  });
+  const gear = new GearModels(change => change(), async () => fakeHousing());
+  gear.setTargets([], rigGroup, undefined, { mats, roofY: 16 });
+  await settle();
+  for (const [index, root] of roots.entries()) {
+    const id = kinds[index] === 'star' ? 'foil-star' : kinds[index];
+    const mesh = root.getObjectByName('Stock ' + id + ' housing');
+    assert.ok(mesh);
+    assert.equal(mesh.material.color.getHexString(), 'e5d7a0');
+    root.userData.scenicProp = { ...root.userData.scenicProp, color: '#08ab6d' };
+    mesh.onBeforeRender();
+    assert.equal(mesh.material.color.getHexString(), '08ab6d');
+    assert.deepEqual(root.position.toArray(), [index, 0, 1]);
+    attachHeightHazeHook(mats.hardwareBody, createHeightHazeUniforms());
+    mesh.material.onBeforeRender();
+    assert.ok(hasShaderHook(mesh.material, HEIGHT_HAZE_HOOK_ID));
+    assert.ok(hasShaderHook(mesh.material, 'stock-scenery-tint'));
+    detachHeightHazeHook(mats.hardwareBody);
+    mesh.material.onBeforeRender();
+    assert.ok(!hasShaderHook(mesh.material, HEIGHT_HAZE_HOOK_ID));
+  }
+  gear.dispose(true);
+  for (const root of roots) assert.equal(root.children[0].layers.mask, 1);
+});
+
+test('Lagoon keeps castle wings and installs matched bodies and spires together', async () => {
+  const scene = new THREE.Scene();
+  const rigGroup = new THREE.Group();
+  const venue = createLagoonVenueSystem(scene);
+  scene.add(rigGroup, venue.group);
+  const spectacle = buildLagoonNocturneShow().spectacle;
+  venue.prepare(spectacle, null, { xr: false });
+  const original = venue.group.getObjectByName('lagoon-castle-arch');
+  const spires = venue.group.getObjectByName('lagoon-castle-spires');
+  const context = { mats: createSharedMaterials(), roofY: 16, spectacle };
+  const gear = new GearModels(change => change(), async id => {
+    if (id === 'spire') throw new Error('Missing spire');
+    return fakeHousing();
+  });
+  gear.setTargets([], rigGroup, undefined, context);
+  await settle();
+  assert.equal(original.layers.mask, 1);
+  assert.equal(spires.layers.mask, 1);
+  assert.ok(venue.group.getObjectByName('Stock fountain housing'));
+  gear.dispose(true);
+  const full = new GearModels(change => change(), async () => fakeHousing());
+  full.setTargets([], rigGroup, undefined, context);
+  await settle();
+  const wings = venue.group.getObjectByName('Lagoon curtain walls and wings');
+  assert.equal(wings.geometry.drawRange.count, 4 * 36);
+  assert.equal(original.layers.mask, hiddenLayer);
+  assert.equal(spires.layers.mask, hiddenLayer);
+  full.dispose(true);
+  assert.equal(original.layers.mask, 1);
+  assert.equal(spires.layers.mask, 1);
+  venue.dispose();
 });

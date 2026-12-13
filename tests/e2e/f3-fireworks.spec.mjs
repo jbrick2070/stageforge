@@ -30,6 +30,11 @@ test('F3 render: Test Launch burst is non-black, readPixels 0 on blackout, zero 
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   await openStudio(page);
+  // Warm the optional Studio housings before measuring the fireworks program count.
+  await expect.poll(() => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    return probe.graphicsProbe().tier === 'low' || probe.renderStats().gearMeshes > 0;
+  }), POLL).toBe(true);
 
   const r = await page.evaluate(async () => {
     const engine = window.stageforgeProbe.getOfflineSessionHost();

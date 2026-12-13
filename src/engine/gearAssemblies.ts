@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
 import { AUDIENCE_FRONT_RAILS } from '../data/venueBounds';
 import type { RigConfig } from '../types/show';
+import type { SpectacleDocument } from '../types/spectacleTypes';
 import { exportRoleOf, withExportRole } from './exportRole';
 import { createLineArray, type SharedMaterials } from './geometryBuilders';
+import { registerShaderHook } from './shaderHookRegistry';
 
 export const assemblyLimits = {
   'line-array': 900, subwoofer: 800, wedge: 700, 'dj-booth': 3000,
@@ -17,15 +19,18 @@ export interface AssemblyContext {
   rig?: RigConfig;
   roofY: number;
   mats: SharedMaterials;
+  spectacle?: SpectacleDocument | null;
 }
 interface Placement {
   mesh: THREE.Object3D;
   dispose?: () => void;
+  material?: THREE.MeshStandardMaterial;
 }
 export interface GearAssembly {
   id: AssemblyId;
   parent: THREE.Object3D;
   originals: readonly THREE.Mesh[];
+  requires?: AssemblyId;
   place(model: Model): Placement;
 }
 
@@ -131,35 +136,120 @@ function scenicHousing(root: THREE.Object3D): GearAssembly | undefined {
     // The lamp row and pedestal keep their original animated material and floor contact.
     const body = root.children.filter((child, index): child is THREE.Mesh =>
       index !== 0 && child instanceof THREE.Mesh && !(child instanceof THREE.InstancedMesh) && exportRoleOf(child) === 'stage');
-    return housing('marquee', root, body, [0.93, 4.35, 0.41], [0, 2.335, -0.04]);
+    return tintScenery(housing('marquee', root, body, [0.93, 4.35, 0.41], [0, 2.335, -0.04]), root);
   }
   if (prop.kind !== 'tentacle' && prop.kind !== 'arch' && prop.kind !== 'star') return;
   const id = prop.kind === 'star' ? 'foil-star' : prop.kind;
   const originals = stageMeshes(air);
   // Attach the stock shell to the same moving air node, retaining tie-downs and feet.
-  return housing(id, air, originals);
+  return tintScenery(housing(id, air, originals), root);
 }
 
-function lagoonHousings(scene: THREE.Object3D): GearAssembly[] {
+function tintScenery(assembly: GearAssembly, root: THREE.Object3D): GearAssembly {
+  return {
+    ...assembly,
+    place(model) {
+      const { mesh } = assembly.place(model) as { mesh: Model };
+      const material = model.material.clone();
+      // Use the atlas for surface details and leave the authored fabric colour in control of albedo.
+      registerShaderHook(material, {
+        id: 'stock-scenery-tint',
+        cacheKey: '|stock-scenery-tint',
+        order: 0,
+        patch(shader) {
+          const map = THREE.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;', `
+            float detail = dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+            diffuseColor *= vec4(vec3(mix(0.72, 1.0, detail)), sampledDiffuseColor.a);
+          `);
+          shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', map);
+        },
+      });
+      const sync = () => material.color.set(root.userData.scenicProp.color);
+      sync();
+      mesh.material = material;
+      mesh.onBeforeRender = sync;
+      return { mesh, material, dispose: () => material.dispose() };
+    },
+  };
+}
+
+function lagoonHousings(scene: THREE.Object3D, spectacle?: SpectacleDocument | null): GearAssembly[] {
   const lagoon = scene.getObjectByName('spectacle-lagoon-venue');
   const stone = lagoon?.getObjectByName('lagoon-castle-arch');
   const spires = lagoon?.getObjectByName('lagoon-castle-spires');
   const water = lagoon?.getObjectByName('lagoon-water-surface');
-  if (!lagoon || !water || !(stone instanceof THREE.Mesh) || !(spires instanceof THREE.Mesh)) return [];
+  if (!lagoon || !water || !(stone instanceof THREE.Mesh) || !(spires instanceof THREE.Mesh) ||
+      !stone.geometry.index || !Number.isInteger(stone.userData.wingStart)) return [];
   const base = water.position.y + 2.5;
   const towers: Array<[number, number, number, number]> = [
     [0, -63.5, 9, 42.7], [-14.5, -61.2, 6.8, 35.5], [14.5, -61.2, 6.8, 35.5],
     [-29, -59.5, 7.6, 27.7], [29, -59.5, 7.6, 27.7],
   ];
+  const castle = housing('castle', lagoon, [stone], [26.5, 30.9, 7.5], [0, base + 15.45, -62]);
   return [
-    housing('castle', lagoon, [stone], [26.5, 30.9, 7.5], [0, base + 15.45, -62]),
+    {
+      ...castle,
+      requires: 'spire',
+      place(model) {
+        const wings = stone.geometry.clone();
+        const start = stone.userData.wingStart;
+        wings.setDrawRange(start, wings.index!.count - start);
+        const retained = withExportRole(new THREE.Mesh(wings, stone.material), 'preview');
+        retained.name = 'Lagoon curtain walls and wings';
+        return { mesh: withExportRole(new THREE.Group().add(castle.place(model).mesh, retained), 'preview'),
+          dispose: () => wings.dispose() };
+      },
+    },
     ...towers.map(([x, z, diameter, height], index) =>
-      housing('spire', lagoon, index === 0 ? [spires] : [],
-        [diameter, height, diameter], [x, base + height / 2, z])),
+      ({ ...housing('spire', lagoon, index === 0 ? [spires] : [],
+        [diameter, height, diameter], [x, base + height / 2, z]), requires: 'castle' as const })),
     // The existing manifold and moving jet meshes retain their position and timing.
-    ...[-6.5, 6.5].map(x =>
-      housing('fountain', lagoon, [], [1.8, 0.42, 1.8], [x, water.position.y + 0.01, -16])),
+    ...(spectacle?.fountains ?? []).filter(fountain => fountain.kind === 'fan').map(fountain =>
+      housing('fountain', lagoon, [], [1.8, 0.42, 1.8], [...fountain.positionM])),
   ];
+}
+
+function barricade(venue: THREE.Object3D, rig: RigConfig, material: THREE.Material): GearAssembly | undefined {
+  if (rig.venue === 'theatre' || rig.venue === 'club') return;
+  const width = rig.stageWidth + (rig.venue === 'warehouse' ? 2 : 6);
+  const rail = AUDIENCE_FRONT_RAILS.concert;
+  const z = rig.stageDepth / 2 + rail.offset;
+  const postGaps = Math.min(96, Math.floor(width / 2.2));
+  const railIndices = 36 * (postGaps + 2);
+  // The venue builder appends the top rail and posts last, then merges them by material.
+  // Confirm that the tail is still in the barricade envelope before masking the canonical mesh.
+  const original = venue.children.find(child => {
+    if (!(child instanceof THREE.Mesh) || child.material !== material || exportRoleOf(child) !== 'stage') return false;
+    const position = child.geometry.getAttribute('position');
+    const index = child.geometry.index;
+    const end = index?.count ?? position.count;
+    const epsilon = 1e-4;
+    if (end < railIndices) return false;
+    for (let i = end - railIndices; i < end; i++) {
+      const vertex = index ? index.getX(i) : i;
+      if (Math.abs(position.getX(vertex)) > width / 2 + 0.04 + epsilon ||
+          Math.abs(position.getZ(vertex) - z) > rail.depth / 2 + epsilon ||
+          position.getY(vertex) < -epsilon || position.getY(vertex) > rail.height + 0.05 + epsilon) return false;
+    }
+    return true;
+  }) as THREE.Mesh | undefined;
+  if (!original) return;
+  const count = Math.max(1, Math.min(96, Math.ceil(width / 2.2)));
+  const size: Triple = [width / count, rail.height, rail.depth];
+  return {
+    id: 'barricade', parent: venue, originals: [original],
+    place(model) {
+      const geometry = original.geometry.clone();
+      geometry.setDrawRange(0, (geometry.index?.count ?? geometry.getAttribute('position').count) - railIndices);
+      const remainder = withExportRole(new THREE.Mesh(geometry, original.material), 'preview');
+      const group = withExportRole(new THREE.Group().add(remainder), 'preview');
+      for (let index = 0; index < count; index++) {
+        const x = -width / 2 + (index + 0.5) * size[0];
+        group.add(fit(model, 'barricade', size, [x, rail.height / 2, z], Math.PI));
+      }
+      return { mesh: group, dispose: () => geometry.dispose() };
+    },
+  };
 }
 
 export function discoverGearAssemblies(root: THREE.Group, context: AssemblyContext): GearAssembly[] {
@@ -181,7 +271,7 @@ export function discoverGearAssemblies(root: THREE.Group, context: AssemblyConte
         installed.getCenter(new THREE.Vector3()).toArray(), Math.PI));
     } else if (node.name === 'DJ booth') {
       const body = stageMeshes(node).filter(mesh => !(mesh.material instanceof THREE.MeshBasicMaterial));
-      result.push(housing('dj-booth', node, body, [3.8, 1.29, 1.45], [0, 0.645, 0]));
+      result.push(housing('dj-booth', node, body, [3.8, 1.22, 1.45], [0, 0.61, 0]));
     }
   }
   root.traverse(node => {
@@ -190,16 +280,8 @@ export function discoverGearAssemblies(root: THREE.Group, context: AssemblyConte
     result.push(housing('hoist', node, body));
   });
   const venue = root.children.find(node => node.name === 'Venue');
-  if (venue && rig && rig.venue !== 'theatre' && rig.venue !== 'club') {
-    const width = rig.stageWidth + (rig.venue === 'warehouse' ? 2 : 6);
-    const count = Math.max(1, Math.min(96, Math.ceil(width / 2.2)));
-    const rail = AUDIENCE_FRONT_RAILS.concert;
-    const size: Triple = [width / count, rail.height, rail.depth];
-    for (let index = 0; index < count; index++) {
-      const x = -width / 2 + (index + 0.5) * size[0];
-      result.push(housing('barricade', venue, [], size, [x, rail.height / 2, rig.stageDepth / 2 + rail.offset]));
-    }
-  }
+  const rail = venue && rig && barricade(venue, rig, context.mats.darkSteel);
+  if (rail) result.push(rail);
   const scene = root.parent;
   if (scene) {
     for (const node of scene.children) {
@@ -207,7 +289,7 @@ export function discoverGearAssemblies(root: THREE.Group, context: AssemblyConte
       const target = scenicHousing(node);
       if (target) result.push(target);
     }
-    result.push(...lagoonHousings(scene));
+    result.push(...lagoonHousings(scene, context.spectacle));
   }
   return result;
 }

@@ -155,7 +155,14 @@ async function openBloomPhone(page) {
 
 test('Sprint 23A: restrained bloom, accessibility policy, export parity, localized references @safety', async ({ page }, testInfo) => {
   test.setTimeout(300_000);
+  // Keep the reference Arena scenery for the calibrated screen-space lighting samples.
+  // The stock tentacle's different silhouette and surface change the number of pixels in the reference region.
+  await page.route(/\/models\/gear\/prop-tentacle\.glb$/, route => route.fulfill({ status: 404 }));
   await openBloomDesktop(page);
+  await expect.poll(() => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    return probe.graphicsProbe().tier === 'low' || probe.renderStats().gearMeshes > 0;
+  })).toBe(true);
 
   const visual = await page.evaluate(async () => {
     const p = window.stageforgeProbe;
