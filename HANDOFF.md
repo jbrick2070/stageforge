@@ -909,23 +909,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-12 Sprint 73 — Beams, haze and bloom
-
-- Scope `d0b30ab..0fb5028`. Cone bodies split across faces, disappear at zero haze, and fade per eye from 0.6 to 3 m. The aperture glow stays close to the lens.
-- Chose bloom strength 0.50× and threshold 0.90 after comparing the brighter variant. Exposure and authored cue values retain their existing settings, including 0.38 in the synth golden fixture.
-- Sonnet 5.5 reviewed the full `d0b30ab..a31cef9` diff read-only in `sprint-73-qa-a31cef9.md`. The verdict was 0 Critical, 0 High, 2 Medium and 2 Low.
-- M1 verified. The separate pixel-bar curtain shader retains its 0.28 haze floor and 0.45–1.65 m fade, outside Sprint 73’s production scope.
-- M2 verified. Reduced effects can admit luminance below the new normal cutoff. Its existing 0.80 threshold, 0.36 strength and half-resolution cap preserve the sprint’s reduced-effects behavior.
-- L1 verified. The CPU scatter model retains a 4.8 cap and has only test callers. The shipping cone shader caps scatter at 2.5.
-- Full fast gate and Pages bundle check passed on `a31cef9`. Browser safety had 305 passes and 7 skips, and all 12 serial safety tests passed. See `gate-fast-20261212-224812.log` and `pages-bundle-20261212-224812.log`.
-- L2 verified. The D3D11 observation was one RGB step. `8e6913a` restores exact export parity and uses hardware Vulkan with software WebCodecs encoding for that Windows flagship test only. Other tests keep their existing rendering backend. It also restores the 0.005 beam-signal floor and sets the Laser Tunnel parity scene to a fixed 0.85 haze.
-- Focused hardware browser 15 ordinary and 3 serial passed, including Signal Tower and Detroit stereo budgets. Built Desktop 21 safety passed with 1 skip across the cohort and two isolated passes of the stale-input case. Both focused Desktop checks passed.
-- Startup deltas against the Wave F baseline for Studio and XR were +975 B and +1,187 B at the default base, and +1,096 B and +1,319 B at `/stageforge/`.
-- The three-column sheet has 14 views, including dim PA and truss close-ups. The verified PNG is under `%LOCALAPPDATA%\stageforge-overnight\look\sprint-73\comparison.png`. [Look receipt](docs/receipts/look-sprint-73.json)
-- RTX 5080 A/B/B/A frame intervals held at about 4.3 ms. Median GPU time fell from 1.48 to 1.44 ms at front row and from 1.28 to 1.20 ms at FOH. Draws and triangles held steady.
-- Sonnet cleared `8e6913a`. The two affected specs passed seven tests. The resumed fast gate passed 305 ordinary safety cases with 7 skips and all 12 serial safety cases. The PowerShell Pages bundle check passed at the same byte deltas and restored the default local build.
-- Physical Quest 3S and owner look review are pending. The candidate is ready for Pages.
-
 ### 2026-12-13 Sprint 74 — Ground beams, shadows, and proxy lights
 
 - Scope `87fbcdd..47a484f`. Signal Tower pads follow the 1.5 m apron and 2.25 m booth island. Beam cones and curtain blades use up to six finite tops in Studio and up to two in the standalone XR engine. The two desktop spots track lit fixtures with stage hits and 20% hysteresis.
@@ -991,3 +974,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The final wave passed typecheck, units, build, and bundle. Browser and serial recovery preserved the thresholds. `e3de52b` settles the Cinematic opaque scene, and `0543b22` waits for the PWA reset diagnostic. Seven four-worker graphics cases and the two focused serial cases passed. The unchanged atmosphere check measured +0.10 ms phone against +0.20 ms. The other 484 browser and 29 serial cases passed with 11 configured browser skips.
 - Built Desktop passed 40 cases including the close warning, with one configured skip. `a7db1ea` paces native APC fader pointer events by render frames. Its focused Desktop case and 24 browser APC cases passed with exact end values. See `gate-wave-20261213-083126.log`, `gate-wave-20261213-084401.log`, `gate-wave-20261213-085010.log` and `wave-b-apc-fader-validation.log` for the split checks.
 - Final startup deltas were −381 B Studio and −51 B XR by default, and −282 B Studio and +70 B XR on `/stageforge/` in `wave-b-final-pages-bundle.log`. The default build was restored. Physical Android WebAPK and Quest 3S witnesses remain pending.
+
+### 2026-12-13 Sprint 75 — XR budget, cue fidelity, and entry warning
+
+- Scope `09f32b6..1d2a081` on local `main`. Confirmed findings 17 and 25.
+- Recorded fades use the event’s elapsed offset. Snap cues and zero-duration interruptions clear the preview. Cue-ID-only edits preserve the fade, including during a running seek.
+- Standalone admission measures base-only venues after their scenery and crowd settle. The 10,000-triangle reserve and 165-call ceiling apply to the measured base. Lagoon measures its XR water and excludes effects with independent runtime admission.
+- Standalone generated audiences use 96.5% of authored density to keep the stock scenes within the reserve. Sustained triangle-only pressure advances the existing ladder when confetti reductions run out.
+- The landing warning covers flashing lights, photosensitivity, motion and simulated lasers. One trusted acknowledgement enters XR. Tests cover cold starts, deep links, offline launches, handoffs, chooser cancellation and visibility resume.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-75-design-astra-reply.md`. Its checkout read failed. Verified the reserve and confetti progression in source and exercised active Detroit venue swaps under the same headset lease.
+- Sonnet 5.5 found 0 Critical, 0 High, 2 Medium and 0 Low in `sprint-75-qa-09f32b6.md`. Fixed cue-ID-only handling and scenery readiness with regressions.
+- `src/engine/StageEngine.ts` normalized SHA-256 `34840cec5c8ed1af6c4dc3c8bc0c7fd74b2e1ea29c307ab1cb47e1cc1dc16cb2` → `718f6af1bffbb4a1f95bd835a1adcfa106760744afccbdaecfd6b337cf1ea48e` for the XR base measurement, generated crowd budget and scenery readiness.
+- `gate-wave-20261213-092635.log` passed 1,185 units, 486 browser cases with 11 configured skips, 31 serial cases, and 41 built Desktop cases with 1 configured skip. The focused built Desktop handoff also passed.
+- Startup deltas were −221 B Studio and +1,373 B XR by default, and −122 B Studio and +1,494 B XR on `/stageforge/`. The Pages guard passed and the default build was restored.
+- Physical Quest 3S witness pending. The checkout stays on local `main`.

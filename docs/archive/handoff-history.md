@@ -3015,3 +3015,20 @@ Only if the user asks:
 - Refreshed baselines for 73, 74, 76, 84 and 85 under %LOCALAPPDATA%\stageforge-overnight\look\sprint-N\before. Pass the sprint number explicitly for later captures.
 - Low items remain around stricter crowd and comparison assertions, mandatory sprint numbering, and crowd-clock invalidation on probe context restore. Reference hashes identify the comparison images.
 - Physical Quest 3S witness pending. Local main only with deployment pending.
+
+### 2026-12-12 Sprint 73 — Beams, haze and bloom
+
+- Scope `d0b30ab..0fb5028`. Cone bodies split across faces, disappear at zero haze, and fade per eye from 0.6 to 3 m. The aperture glow stays close to the lens.
+- Chose bloom strength 0.50× and threshold 0.90 after comparing the brighter variant. Exposure and authored cue values retain their existing settings, including 0.38 in the synth golden fixture.
+- Sonnet 5.5 reviewed the full `d0b30ab..a31cef9` diff read-only in `sprint-73-qa-a31cef9.md`. The verdict was 0 Critical, 0 High, 2 Medium and 2 Low.
+- M1 verified. The separate pixel-bar curtain shader retains its 0.28 haze floor and 0.45–1.65 m fade, outside Sprint 73’s production scope.
+- M2 verified. Reduced effects can admit luminance below the new normal cutoff. Its existing 0.80 threshold, 0.36 strength and half-resolution cap preserve the sprint’s reduced-effects behavior.
+- L1 verified. The CPU scatter model retains a 4.8 cap and has only test callers. The shipping cone shader caps scatter at 2.5.
+- Full fast gate and Pages bundle check passed on `a31cef9`. Browser safety had 305 passes and 7 skips, and all 12 serial safety tests passed. See `gate-fast-20261212-224812.log` and `pages-bundle-20261212-224812.log`.
+- L2 verified. The D3D11 observation was one RGB step. `8e6913a` restores exact export parity and uses hardware Vulkan with software WebCodecs encoding for that Windows flagship test only. Other tests keep their existing rendering backend. It also restores the 0.005 beam-signal floor and sets the Laser Tunnel parity scene to a fixed 0.85 haze.
+- Focused hardware browser 15 ordinary and 3 serial passed, including Signal Tower and Detroit stereo budgets. Built Desktop 21 safety passed with 1 skip across the cohort and two isolated passes of the stale-input case. Both focused Desktop checks passed.
+- Startup deltas against the Wave F baseline for Studio and XR were +975 B and +1,187 B at the default base, and +1,096 B and +1,319 B at `/stageforge/`.
+- The three-column sheet has 14 views, including dim PA and truss close-ups. The verified PNG is under `%LOCALAPPDATA%\stageforge-overnight\look\sprint-73\comparison.png`. [Look receipt](docs/receipts/look-sprint-73.json)
+- RTX 5080 A/B/B/A frame intervals held at about 4.3 ms. Median GPU time fell from 1.48 to 1.44 ms at front row and from 1.28 to 1.20 ms at FOH. Draws and triangles held steady.
+- Sonnet cleared `8e6913a`. The two affected specs passed seven tests. The resumed fast gate passed 305 ordinary safety cases with 7 skips and all 12 serial safety cases. The PowerShell Pages bundle check passed at the same byte deltas and restored the default local build.
+- Physical Quest 3S and owner look review are pending. The candidate is ready for Pages.
