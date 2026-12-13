@@ -722,7 +722,7 @@ function k2Cabinet(mats: SharedMaterials) {
 
 // An optional pickup height sets the suspension termination relative to the fly frame.
 export function createLineArray(side: -1 | 1, mats: SharedMaterials, boxCount = 9,
-                                pickupHeight = 4.4, profile: SpeakerProfileId = 'touring') {
+                                pickupHeight = 4.4, profile: SpeakerProfileId = 'touring', housing?: THREE.Mesh) {
   const group = new THREE.Group();
   const referenced = profile === 'k2';
   const front = referenced ? SPEAKER_PROFILES.k2.array.depth / 2 : 0.365;
@@ -739,7 +739,7 @@ export function createLineArray(side: -1 | 1, mats: SharedMaterials, boxCount = 
   }
 
   const count = THREE.MathUtils.clamp(Math.round(boxCount) || 9, 4, 12);
-  const prototype = referenced ? k2Cabinet(mats) : touringArrayCabinet(mats);
+  const prototype = housing ?? (referenced ? k2Cabinet(mats) : touringArrayCabinet(mats));
   const k2Angles = [0.25, 1, 2, 3, 4, 5, 7.5, 10];
   let pitch = 0.025;
   let hingeY = -0.095;

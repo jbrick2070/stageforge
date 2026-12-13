@@ -17,7 +17,7 @@ test('built Desktop loads and renders the gear housings through the app protocol
     page.on('console', message => {
       if (/THREE\.WebGLProgram/.test(message.text())) errors.push(message.text());
     });
-    const models = ['fx-head-megapointe', 'fx-atme', 'fx-co2'].map(id =>
+    const models = ['fx-head-megapointe', 'fx-atme', 'fx-co2', 'line-array', 'subwoofer', 'dj-booth', 'barricade'].map(id =>
       page.waitForResponse(response => response.url() === `stageforge://app/models/gear/prop-${id}.glb` && response.ok()));
     await page.goto('stageforge://app/?probe');
     await Promise.all(models);

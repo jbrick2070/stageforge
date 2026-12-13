@@ -9,8 +9,10 @@ import { detachHeightHazeHook, HEIGHT_HAZE_HOOK_ID } from './heightHaze';
 import type { LocalCellDescriptor } from './multiCellFaces';
 import { BATCH_HIDDEN_LAYER, registerCompoundBatch } from './renderBatcher';
 import { copyShaderHooks, hasShaderHook, registerShaderHook } from './shaderHookRegistry';
+import { assemblyLimits, createAssemblyModel, discoverGearAssemblies, type AssemblyContext, type GearAssembly } from './gearAssemblies';
 
 const limits = {
+  ...assemblyLimits,
   'fx-head-bmfl': 1400,
   'fx-head-macultra': 1400,
   'fx-head-megapointe': 1400,
@@ -193,8 +195,10 @@ function staticTargets(root: THREE.Group | undefined) {
 
 export function validateGearGlb(bytes: ArrayBuffer | Uint8Array, id: AssetId) {
   const stats = validateUserGlb(bytes);
+  const textureLimit = id === 'dj-booth' || id === 'barricade' ? Math.ceil(2048 ** 2 * 4 * 1.34)
+    : id === 'castle' ? Math.ceil(1024 ** 2 * 4 * 1.34) : 2 * 1024 * 1024;
   if (stats.meshes !== 1 || stats.primitives !== 1 || stats.materials !== 1 || stats.nodes !== 1 ||
-      stats.textureCount !== 1 || stats.decodedTextureBytes > 2 * 1024 * 1024 ||
+      stats.textureCount !== 1 || stats.decodedTextureBytes > textureLimit ||
       stats.drawCallsPerView !== 1 || stats.triangles < 1 || stats.trianglesPerView > limits[id] ||
       !stats.boundsKnown || stats.fallbackMaterialIndices.length) {
     throw new Error('Invalid gear housing mesh, material, texture or triangle count.');
@@ -233,6 +237,7 @@ async function loadHousing(id: AssetId, signal: AbortSignal): Promise<Housing> {
       const bitmap = await createImageBitmap(new Blob([buffer], { type: image.mimeType }), {
         colorSpaceConversion: 'none',
         premultiplyAlpha: 'none',
+        ...(id === 'dj-booth' || id === 'barricade' ? { resizeWidth: 1024, resizeHeight: 1024 } : {}),
       });
       if (signal.aborted) {
         bitmap.close();
@@ -460,29 +465,66 @@ export class GearModels {
   private readonly fitted = new Map<string, FittedHousing | null>();
   private readonly cellFaces = new Map<string, THREE.BufferGeometry>();
   private readonly swaps: Swap[] = [];
+  private readonly assemblyModels = new Map<GearAssembly['id'], Housing | null>();
+  private readonly assemblies: {
+    parent: THREE.Object3D;
+    preview: THREE.Object3D;
+    originals: { mesh: THREE.Mesh; mask: number }[];
+    dispose?: () => void;
+  }[] = [];
   private targets: readonly FixtureGearTarget[] = [];
+  private scene: THREE.Object3D | null = null;
+  private engine?: Omit<AssemblyContext, 'rig'> & { rigGroup: THREE.Group; currentRig?: AssemblyContext['rig'] };
+  private reconcile?: () => void;
+  private queued = false;
 
   constructor(
     private readonly updateBatches: (change: () => void) => void,
     private readonly load = loadHousing,
-  ) {}
-
-  get housingCount() {
-    return this.swaps.filter(({ preview }) => preview?.material instanceof THREE.MeshStandardMaterial).length;
+    engine?: object,
+  ) {
+    this.engine = engine as GearModels['engine'];
+    this.scene = this.engine?.rigGroup.parent ?? null;
+    this.scene?.addEventListener('childadded', this.sceneryChanged);
+    this.scene?.addEventListener('childremoved', this.sceneryChanged);
   }
 
-  setFixtures(fixtures: Parameters<FixtureGearPreview['setTargets']>[0], root: THREE.Group) {
+  static studio(updateBatches: (change: () => void) => void, engine: object) {
+    return new GearModels(updateBatches, loadHousing, engine);
+  }
+
+  get housingCount() {
+    return this.assemblies.length +
+      this.swaps.filter(({ preview }) => preview?.material instanceof THREE.MeshStandardMaterial).length;
+  }
+
+  private sceneryChanged = ({ child }: { child: THREE.Object3D }) => {
+    if (!child.userData.scenicProp) return;
+    if (!child.parent) this.removeAssembly(child);
+    if (this.queued) return;
+    this.queued = true;
+    queueMicrotask(() => {
+      this.queued = false;
+      this.reconcile?.();
+    });
+  };
+
+  setFixtures(fixtures: Parameters<FixtureGearPreview['setTargets']>[0], root = this.engine?.rigGroup) {
+    this.reconcile = () => this.setFixtures(fixtures, root);
     const layouts = new Map(fixtures.map(({ gear, localCells }) => [gear, localCells]));
-    this.setTargets(fixtures.map(fixture => fixture.gear), root, layouts);
+    const context = this.engine && { rig: this.engine.currentRig, mats: this.engine.mats, roofY: this.engine.roofY };
+    this.setTargets(fixtures.map(fixture => fixture.gear), root, layouts, context);
   }
 
   setTargets(
     targets: readonly FixtureGearTarget[], root?: THREE.Group,
     layouts?: ReadonlyMap<FixtureGearTarget, readonly LocalCellDescriptor[]>,
+    context?: AssemblyContext,
   ) {
     this.targets = targets;
     const bodies = staticTargets(root);
-    if (!targets.length && !bodies.length && !this.swaps.length) return;
+    const assemblies = root && context ? discoverGearAssemblies(root, context) : [];
+    if (!targets.length && !bodies.length && !assemblies.length && !this.swaps.length && !this.assemblies.length) return;
     const moving = Promise.all(targets.map(async target => ({
       target,
       parts: await Promise.all(Object.entries(selectAssets(target, target.base.parent?.userData.catalogId)).map(async ([part, id]) => ({
@@ -492,7 +534,8 @@ export class GearModels {
     const fixed = Promise.all(bodies.map(async target => ({
       target, source: await this.getSource(target.id),
     })));
-    void Promise.all([moving, fixed]).then(([rows, bodies]) => {
+    const scenery = Promise.all(assemblies.map(async target => ({ target, source: await this.getSource(target.id) })));
+    void Promise.all([moving, fixed, scenery]).then(([rows, bodies, scenery]) => {
       if (this.controller.signal.aborted || this.targets !== targets) return;
       this.updateBatches(() => {
         this.clearSwaps();
@@ -505,8 +548,42 @@ export class GearModels {
         for (const { target, source } of bodies) {
           if (source) this.swapStatic(target, source);
         }
+        for (const { target, source } of scenery) {
+          if (source) this.swapAssembly(target, source);
+        }
       });
     });
+  }
+
+  private swapAssembly(target: GearAssembly, source: Housing) {
+    let model = this.assemblyModels.get(target.id);
+    if (model === undefined) {
+      model = createAssemblyModel(source);
+      this.assemblyModels.set(target.id, model);
+    }
+    if (!model) return;
+    const { mesh: preview, dispose } = target.place(model);
+    preview.traverse(node => { node.raycast = () => {}; });
+    const originals = target.originals.map(mesh => ({ mesh, mask: mesh.layers.mask }));
+    for (const { mesh } of originals) mesh.layers.set(BATCH_HIDDEN_LAYER);
+    target.parent.add(preview);
+    this.assemblies.push({ parent: target.parent, originals, preview, dispose });
+  }
+
+  private removeAssembly(root: THREE.Object3D) {
+    for (let index = this.assemblies.length - 1; index >= 0; index--) {
+      const entry = this.assemblies[index];
+      if (entry.parent === root || entry.parent.parent === root) {
+        this.releaseAssembly(entry);
+        this.assemblies.splice(index, 1);
+      }
+    }
+  }
+
+  private releaseAssembly({ originals, preview, dispose }: GearModels['assemblies'][number]) {
+    preview.removeFromParent();
+    for (const { mesh, mask } of originals) mesh.layers.mask = mask;
+    dispose?.();
   }
 
   private getSource(id: AssetId) {
@@ -601,10 +678,13 @@ export class GearModels {
 
   clearTargets() {
     this.targets = [];
+    this.reconcile = undefined;
     this.clearSwaps();
   }
 
   private clearSwaps() {
+    this.assemblies.forEach(entry => this.releaseAssembly(entry));
+    this.assemblies.length = 0;
     for (const { original, preview, layerMask } of this.swaps) {
       preview?.removeFromParent();
       original.layers.mask = layerMask;
@@ -614,7 +694,9 @@ export class GearModels {
 
   dispose(restoreBatches: boolean) {
     this.controller.abort();
-    if (restoreBatches && this.swaps.length) this.updateBatches(() => this.clearTargets());
+    this.scene?.removeEventListener('childadded', this.sceneryChanged);
+    this.scene?.removeEventListener('childremoved', this.sceneryChanged);
+    if (restoreBatches && (this.swaps.length || this.assemblies.length)) this.updateBatches(() => this.clearTargets());
     else this.clearTargets();
     for (const fitted of this.fitted.values()) {
       if (!fitted) continue;
@@ -626,6 +708,8 @@ export class GearModels {
       }
     }
     this.loaded.forEach(releaseHousing);
+    this.assemblyModels.forEach(model => model?.geometry.dispose());
+    this.assemblyModels.clear();
     this.cellFaces.forEach(geometry => geometry.dispose());
     this.cellFaces.clear();
     this.fitted.clear();

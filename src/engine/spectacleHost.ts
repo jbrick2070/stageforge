@@ -6,6 +6,7 @@ import type { SpectacleHostBridge, SpectacleRuntime, SpectacleXrEyeStats } from 
 import type { SpectacleDocument } from '../types/spectacleTypes';
 import type { ShowTimeline } from '../data/showFile';
 import type { ShowCue } from '../types/show';
+import type { FixtureGearPreview } from './fixtureModels';
 
 /**
  * Wave F engine-side spectacle adapter (lazy, `0 B` in the startup closures; loaded by
@@ -24,6 +25,8 @@ interface EngineSpectacleFields {
   readonly webXrLease?: unknown;
   readonly xrShowLighting?: boolean;
   readonly offlineSession?: boolean;
+  readonly modelCache?: { gear?: FixtureGearPreview };
+  readonly movingFixtures: Parameters<FixtureGearPreview['setTargets']>[0];
   /** Previous XR frame's per-eye maxima, written after each XR frame (so read before the next `info.reset()`). */
   readonly webXrMaxEyeCalls?: number;
   readonly webXrMaxEyeTriangles?: number;
@@ -85,6 +88,7 @@ export default async function syncEngineSpectacle(engine: object): Promise<void>
   const [doc, assets] = e.spectacleInput ?? [];
   if (doc && !e.spectacle) e.spectacle = createSpectacleRuntime(createSpectacleHostBridge(engine));
   await e.spectacle?.prepare(doc ?? null, assets ?? null);
+  if (!e.disposed && !e.xrShowLighting && !e.webXrLease) e.modelCache?.gear?.setTargets(e.movingFixtures);
 }
 
 export { syncEngineSpectacle };

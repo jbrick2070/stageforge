@@ -1402,7 +1402,7 @@ export class StageEngine {
     this.rigGroup.matrixAutoUpdate = false;
     this.batcher = new RenderBatcher(this.scene);
     if (!this.xrShowLighting && this.renderTier !== 'low') {
-      this.modelCache.gear = this.runtime?.createGearPreview?.(this.batcher, this.rigGroup);
+      this.modelCache.gear = this.runtime?.createGearPreview?.(this.batcher, this);
     }
     this.batcher.registerShaderProxy(volumetricBeamProxy);
     this.neonFrame = new NeonFrameController(this.scene, this.renderTier, this.renderer.domElement.height);

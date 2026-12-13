@@ -25,6 +25,8 @@ test('Signal Tower and Arena render the textured housings and keep their fixture
   expect([...models]).toEqual(expect.arrayContaining([
     'prop-fx-atme.glb', 'prop-fx-zr45.glb', 'prop-fx-co2.glb', 'prop-fx-laser-club.glb',
     'prop-fx-bar-head.glb', 'prop-fx-bar-base.glb',
+    'prop-line-array.glb', 'prop-subwoofer.glb', 'prop-wedge.glb', 'prop-dj-booth.glb',
+    'prop-hoist.glb', 'prop-barricade.glb',
   ]));
   await expect.poll(async () => (await stats(page)).batching.instances).toBeGreaterThan(300);
 
@@ -35,6 +37,17 @@ test('Signal Tower and Arena render the textured housings and keep their fixture
   await expect.poll(async () => (await stats(page))?.gearMeshes).toBe(loaded.gearMeshes);
   await expect.poll(async () => (await renderedStats(page)).textures).toBe(loaded.textures);
   expect(errors).toEqual([]);
+});
+
+test('opening Lagoon in Studio installs the castle, spire and fountain housings', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const assets = ['castle', 'spire', 'fountain'].map(id => page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith('/models/gear/prop-' + id + '.glb') && response.ok()));
+  await page.getByTestId('show-files-open-lagoon-nocturne').click();
+  await Promise.all(assets);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.name)).toBe('Lagoon Nocturne');
+  await expect.poll(async () => (await stats(page))?.gearMeshes).toBeGreaterThan(0);
 });
 
 test('the Studio releases loaded gear and makes no gear requests during a WebXR lease', async ({ page }) => {

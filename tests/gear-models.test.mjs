@@ -25,6 +25,10 @@ const { attachHeightHazeHook, createHeightHazeUniforms, detachHeightHazeHook, HE
 const { hasShaderHook } = await load('engine/shaderHookRegistry');
 const { classifyHeroShadowMesh } = await load('engine/heroShadows');
 const { withExportRole } = await load('engine/exportRole');
+const { createSharedMaterials, createLineArray, createAuthoredLineArray, createSubwoofer,
+  createChainHoistUnit, createDjBooth } = await load('engine/geometryBuilders');
+const { SPEAKER_PROFILES } = await load('data/speakerProfiles');
+const { AUDIENCE_FRONT_RAILS } = await load('data/venueBounds');
 const hiddenLayer = 2 ** BATCH_HIDDEN_LAYER;
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -51,9 +55,9 @@ function fakeHousing() {
   return new THREE.Mesh(new THREE.BoxGeometry(2, 2, 4), new THREE.MeshStandardMaterial({ map: new THREE.Texture() }));
 }
 
-test('all 37 unchanged GLBs meet their declared budgets and retain Meshy texture labels', async () => {
+test('all 50 unchanged GLBs meet their declared budgets and retain Meshy texture labels', async () => {
   const records = JSON.parse(await readFile(new URL('../assets-src/gear/provenance.json', import.meta.url), 'utf8'));
-  assert.equal(Object.keys(records).length, 37);
+  assert.equal(Object.keys(records).length, 50);
   for (const [file, provenance] of Object.entries(records)) {
     const bytes = await readFile(new URL('../public/models/gear/' + file + '.glb', import.meta.url));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), provenance.glbSha256);
@@ -371,6 +375,15 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
   const blinder = StageEngine.prototype.createBlinderBank.call(fixtureContext, 'mole-richardson-molefay-4lite').group;
   blinder.userData = { ...blinder.userData, catalogId: 'mole-richardson-molefay-4lite', kind: 'blinder', unitId: 'blinder:1' };
   fixed.add(blinder);
+  const stageMats = createSharedMaterials();
+  const stage = new THREE.Group();
+  stage.name = 'Stage and PA';
+  const booth = createDjBooth(stageMats).group;
+  booth.name = 'DJ booth';
+  stage.add(booth);
+  const hoist = createChainHoistUnit(stageMats);
+  hoist.root.name = 'Chain hoist 1';
+  fixed.add(stage, hoist.root);
   const roots = [root, washRoot, fixed];
   const priorReader = globalThis.FileReader;
   globalThis.FileReader = class {
@@ -397,9 +410,9 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
     yoke.rotation.y = -0.6;
     head.rotation.x = 0.8;
     const beforeMvr = exportMvr(rig);
-    gear.setTargets([target, wash], fixed);
+    gear.setTargets([target, wash], fixed, undefined, { rig, mats: stageMats, roofY: 16 });
     await settle();
-    assert.equal(gear.housingCount, 9);
+    assert.equal(gear.housingCount, 11);
     assert.deepEqual(await glb(), beforeGlb);
     assert.deepEqual(exportMvr(rig), beforeMvr);
     assert.equal(yoke.rotation.y, -0.6);
@@ -407,5 +420,58 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
   } finally {
     gear.dispose(true);
     globalThis.FileReader = priorReader;
+  }
+});
+
+test('speaker housings follow both profile envelopes, fly points and splay while a hoist keeps its chain', async () => {
+  for (const profile of ['touring', 'k2']) {
+    const building = createSharedMaterials();
+    const rig = { ...RIG_TEMPLATES.arena_mainstage, audioRig: { speakerProfile: profile } };
+    const stage = new THREE.Group();
+    stage.name = 'Stage and PA';
+    const venue = new THREE.Group();
+    venue.name = 'Venue';
+    const authored = createAuthoredLineArray({ x: 3, y: 10, z: 4, yaw: 10, tilt: 2, splay: 4, count: 6 }, building, profile);
+    const legacy = createLineArray(-1, building, 9, 5, profile);
+    legacy.position.y = 11;
+    legacy.userData = { kind: 'lineArray', cabinets: 9 };
+    const sub = createSubwoofer(building, profile);
+    sub.userData.kind = 'subwoofer';
+    stage.add(authored, legacy, sub);
+    const { root: hoist, chainMesh } = createChainHoistUnit(building);
+    hoist.name = 'Chain hoist 1';
+    hoist.position.set(2, 8, -1);
+    chainMesh.scale.y = 6;
+    const root = new THREE.Group().add(venue, stage, hoist);
+    const chain = chainMesh.clone();
+    const original = authored.children[5].children[0];
+    const gear = new GearModels(change => change(), async () => fakeHousing());
+    const context = { rig, mats: building, roofY: 16 };
+    gear.setTargets([], root, undefined, context);
+    await settle();
+    for (const cabinet of authored.children) {
+      const { width, height, depth } = SPEAKER_PROFILES[profile].array;
+      assert.deepEqual(cabinet.children.at(-1).scale.toArray(), [width, height, depth]);
+    }
+    assert.equal(authored.children[5].rotation.x, THREE.MathUtils.degToRad(-20));
+    assert.ok(legacy.getObjectByName('Stock line-array housing'));
+    const { width, height, depth } = SPEAKER_PROFILES[profile].sub;
+    assert.deepEqual(sub.children.at(-1).scale.toArray(), [width, height, depth]);
+    const rail = AUDIENCE_FRONT_RAILS.concert;
+    const barricadeCount = venue.children.length;
+    assert.ok(barricadeCount > 0);
+    const [barrier] = venue.children;
+    assert.equal(barrier.position.z, rig.stageDepth / 2 + rail.offset);
+    assert.equal(barrier.position.y + barrier.scale.y / 2, rail.height);
+    assert.equal(chainMesh.layers.mask, 1);
+    assert.deepEqual(chainMesh.scale.toArray(), chain.scale.toArray());
+    assert.deepEqual(hoist.position.toArray(), [2, 8, -1]);
+    assert.equal(original.layers.mask, hiddenLayer);
+    gear.setTargets([], root, undefined, context);
+    await settle();
+    assert.equal(venue.children.length, barricadeCount);
+    gear.dispose(true);
+    assert.equal(original.layers.mask, 1);
+    assert.equal(venue.children.length, 0);
   }
 });

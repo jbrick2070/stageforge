@@ -301,11 +301,13 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 npm run test:desktop
 ```
 
-## Moving-head housings
+## Stock gear housings
 
 The owner dedicated these Meshy 7.5 image-to-3D models to CC0-1.0 on 2026-12-11, the same licence as the figures. Each shipped texture retains its Meshy AI-generated XMP label. Task IDs, source-picture hashes, prompts and shipped SHA-256 hashes are in [gear provenance](../assets-src/gear/provenance.json). [Fixture dimensions](../assets-src/gear/fixtures-real.json) record the manufacturer and community references used alongside the engine’s housing dimensions.
 
 The preview uses procedural housings when the files are unavailable, including a cold offline editor session. The low render tier, XR, and deterministic offline renders also use procedural housings.
+
+Studio fits the speaker, booth, hoist, barricade and scenery models to the existing rig. The shipping booth and barricade images retain their original 2048 px atlases and decode to 1024 px for preview.
 
 | Shipped GLB | Process | Licence | Texture label |
 | --- | --- | --- | --- |
@@ -342,6 +344,19 @@ The preview uses procedural housings when the files are unavailable, including a
 | `prop-fx-unique.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
 | `prop-fx-viper.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
 | `prop-fx-zr45.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-line-array.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-subwoofer.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-wedge.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-dj-booth.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-hoist.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-barricade.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-arch.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-foil-star.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-marquee.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-tentacle.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-castle.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-spire.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fountain.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
 | `prop-hazer.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
 | `prop-laser.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
 | `prop-par.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |

@@ -47,7 +47,10 @@ export function missingExportRoles(root: THREE.Object3D) {
   return missing;
 }
 
-export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): FixtureGearPreview {
+export function createGearPreview(
+  batcher: RenderBatcher, engine: object,
+): FixtureGearPreview {
+  const { rigGroup: root } = engine as { rigGroup: THREE.Group };
   const updateBatches = (change: () => void) => {
     batcher.clear();
     change();
@@ -59,13 +62,13 @@ export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): Fi
   let targets: Parameters<FixtureGearPreview['setTargets']>[0] | undefined;
   const sync = () => {
     if (offline || !targets) return;
-    if (model) model.setFixtures(targets, root);
+    if (model) model.setFixtures(targets);
     else if (!loading) {
       loading = true;
-      void import('./gearModels').then(({ GearModels }) => {
+      import('./gearModels').then(({ GearModels }) => {
         if (offline || !targets) return;
-        model = new GearModels(updateBatches);
-        model.setFixtures(targets, root);
+        model = GearModels.studio(updateBatches, engine);
+        model.setFixtures(targets);
       }).catch(() => {
         // Keep the procedural housing if the optional chunk is unavailable.
       }).finally(() => { loading = false; });

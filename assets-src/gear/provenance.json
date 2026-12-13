@@ -266,5 +266,109 @@
     "remeshTaskId": "01a26947-5000-7555-a80e-32704b944735",
     "prompt": "One rectangular stage strobe light: a wide flat black housing with one long horizontal tube in a shiny ridged reflector, on a U-shaped bracket.",
     "glbSha256": "33ae40f315e90cff9c88aef5ffeaf9d85cb112b06de8124456cbcac662e340c7"
+  },
+  "prop-arch": {
+    "sourcePictureSha256": "df09241bedafe54a309bb8f8315e781f2703c41c2a78f13b25f2960767dfc237",
+    "drawTaskId": "01a26941-2b97-751e-8c37-86d3be6b309b",
+    "genTaskId": "01a26948-9622-739a-9612-12203f54e338",
+    "remeshTaskId": "01a26949-27a4-741c-aac7-546dccd3aa46",
+    "prompt": "A large inflatable festival entrance arch standing on two thick feet, in bold rainbow stripes, with visible seams.",
+    "glbSha256": "0df76e84ce8ba449626d0b69e7a33944a03b2e4d059e49a7ea6ffb24f6f84981"
+  },
+  "prop-barricade": {
+    "sourcePictureSha256": "b9218968a303f4008db5cc8b5bc11629a82a90db4924c840936ea5658eb86a76",
+    "drawTaskId": "01a26940-05a3-71d3-ab31-322421889669",
+    "genTaskId": "01a26943-5e9e-73b2-ab81-753780a05a42",
+    "remeshTaskId": "01a26944-54b0-7619-9503-88eb27aba6c9",
+    "prompt": "One straight section of an aluminium concert crowd barrier: a solid front sheet, a thick rounded top rail, angled rear braces and a flat step plate at the back.",
+    "glbSha256": "680dca6f4d4e7aad7ea38d408858f8c2f203467cb7e8d36b882c04035196de2b"
+  },
+  "prop-castle": {
+    "sourcePictureSha256": "1411c6f02abf3e75a16e83aeb20cc3dbd07a80a50800006af1ba370bb37e9c69",
+    "drawTaskId": "01a26941-6902-71bb-8e78-e1154eb91cc1",
+    "genTaskId": "01a26949-08b8-72f8-b14d-4a7363c645f0",
+    "remeshTaskId": "01a2694a-06ae-74d8-831d-5fbc0edc1471",
+    "prompt": "A whimsical storybook castle gateway for a lakeside stage: a wide pointed arch between two slim turrets with tall blue cone roofs, cream stone, small lit windows. An original design.",
+    "glbSha256": "b13c7d8a09f5d9c8b10b869ca6b7b3783e3f64b3a175adf0e37ad875cfb27696"
+  },
+  "prop-dj-booth": {
+    "sourcePictureSha256": "68b9c5efd4d8ed6ebffbdf48adfcdcabc2b9fe54b2c1ec21ca7d6671e0b93428",
+    "drawTaskId": "01a2693f-c78e-76ae-b0b5-d7f766b63605",
+    "genTaskId": "01a26942-7233-72b4-86f9-4a244d3681ea",
+    "remeshTaskId": "01a26943-1f91-7490-8c24-b536e4fc9e41",
+    "prompt": "A professional DJ booth: a waist-high black table with a flat front panel, two media players with large round jog wheels and small screens, a mixer in the middle with knobs and faders, thin purple light strips along the front edges.",
+    "glbSha256": "2df810e19f982bbd80a53216dd9b0a2d77922bde9400e2855effdf437c672e09"
+  },
+  "prop-foil-star": {
+    "sourcePictureSha256": "c54fc68cebfce7eb34bebc76c5770be3cd78baef32d0f40e4e4546fe89011ab4",
+    "drawTaskId": "01a26941-2424-70a0-9613-2b563dd152e2",
+    "genTaskId": "01a26948-15d4-7056-adcd-ba0a965f8271",
+    "remeshTaskId": "01a26948-c9f2-74dd-a703-5baa10258176",
+    "prompt": "A giant puffy five-pointed star balloon in shiny gold foil with visible seams.",
+    "glbSha256": "f97a573f1a4ebfa86b0b26c71f65dbe7c34ee952f456206cea59199de3b0be1d"
+  },
+  "prop-fountain": {
+    "sourcePictureSha256": "67025ac0199c9c1c33792492ff18dd0a27b284a2ca7e81f07f834c8ef9ff534d",
+    "drawTaskId": "01a26941-8fe3-71ba-9824-196f9834926b",
+    "genTaskId": "01a26949-5c64-71a1-883b-c8cdbb311e5e",
+    "remeshTaskId": "01a2694a-c586-7032-9cae-df584af981c9",
+    "prompt": "A low round show-fountain fixture: a circular black steel frame carrying a ring of chrome water nozzles with small round underwater lights between them.",
+    "glbSha256": "b83f108102ad372ca19bfa4c4e5bef138cc6340877f99219298cd434cf2f9181"
+  },
+  "prop-hoist": {
+    "sourcePictureSha256": "cdce58a74c135aaf5d7da65f4312f7cb1015f1e5cf379ae8fbb8dc43c8ed42dc",
+    "drawTaskId": "01a26940-8113-7231-9b80-ad9015bc2c5a",
+    "genTaskId": "01a26945-c24e-745f-a32c-d3fcf168996f",
+    "remeshTaskId": "01a26946-8456-76b5-947e-64e61bbbed78",
+    "prompt": "One electric chain hoist motor for stage rigging: a compact yellow and black motor body with a fabric chain bag, a short chain and a steel hook.",
+    "glbSha256": "e754dd8fe936499db948e2d81fe2dcb2ddb9d1f1b22e0eef3766b09c5f19fe84"
+  },
+  "prop-line-array": {
+    "sourcePictureSha256": "ab87ba6e6f51ff11a21814cecbde6b9e9e6c055fbc013c21235c2a86a78a1855",
+    "drawTaskId": "01a2693f-c791-76a0-977f-1539db9a1741",
+    "genTaskId": "01a26942-7241-7775-9b05-5e5844f8a017",
+    "remeshTaskId": "01a26944-005b-73dd-83ec-9c9199734f93",
+    "prompt": "One flown line-array loudspeaker cabinet: a wide, low, slightly wedge-shaped black box with a perforated steel grille across the front, metal rigging plates on both sides and recessed handles.",
+    "glbSha256": "44f814dc45cf96cc84a3fb2d5a6f91c3cde5318925334148f194395043e3a8dd"
+  },
+  "prop-marquee": {
+    "sourcePictureSha256": "83a0482135ff3321fc757aeff6c6ab67184e7f59b16d5897d311f62c2c6ac37e",
+    "drawTaskId": "01a26941-5201-715b-9c06-bf06c173e30d",
+    "genTaskId": "01a26948-df46-71d7-9bd5-174592f70174",
+    "remeshTaskId": "01a26949-8d12-7113-9ee9-b0e1b99e13a4",
+    "prompt": "A tall vintage carnival marquee tower: a slim red and gold column with rows of round light bulbs around blank panels and a starburst on top.",
+    "glbSha256": "417d4f0833d560d7721815eaee4b333322b5a9864fa28cd14be30b3719a96859"
+  },
+  "prop-spire": {
+    "sourcePictureSha256": "20457627a8f2ff66c946a28583489f92f94c4b053217b879f506425199fd9df6",
+    "drawTaskId": "01a26941-7566-763a-8b4a-a025d13f4d5f",
+    "genTaskId": "01a26949-1fdd-71d6-81bd-0aca379bb1da",
+    "remeshTaskId": "01a26949-d394-74c2-950a-c2b75e373175",
+    "prompt": "One tall storybook castle tower: a slim round cream stone tower with small lit windows and a very tall pointed blue cone roof. An original design.",
+    "glbSha256": "547189584ae2cad1d4f0813e59d2d26df80df9e561db33c62632b5465206983a"
+  },
+  "prop-subwoofer": {
+    "sourcePictureSha256": "b4499733f6e0cec20b9f8c9b3db1ff6086914f77e1b1fdfc1005e1892314d91a",
+    "drawTaskId": "01a2693f-c7ac-73ed-af19-664f50279eb5",
+    "genTaskId": "01a26942-722d-745e-a352-ffdf0a6a0048",
+    "remeshTaskId": "01a26944-fe4a-7727-ba24-f85cb9e4dd57",
+    "prompt": "One large touring subwoofer cabinet: a black box with textured paint, a perforated steel grille front, metal corner protectors and side handles.",
+    "glbSha256": "9585b6772d951cdd6821dd11efcfb5eb8cb117f0d3238c3d1434d6e85ea4eacf"
+  },
+  "prop-tentacle": {
+    "sourcePictureSha256": "1bcab14f89dc2b0da7b42c462885ad73c7886d4e9a5f1f9c9fa170d47034b8f3",
+    "drawTaskId": "01a26941-1459-77b3-a04d-da71ffd8ba07",
+    "genTaskId": "01a26947-a2b7-7142-95f7-c8c5d67d465d",
+    "remeshTaskId": "01a26948-3e97-7744-8a87-86e602b3fdd5",
+    "prompt": "A giant inflatable octopus tentacle stage prop standing on a small round base, curling upwards, glossy bright purple with big pink suckers.",
+    "glbSha256": "196cac00a07695c79c9047545037d2353cef4588db0803cc830fb79b6a714b7c"
+  },
+  "prop-wedge": {
+    "sourcePictureSha256": "66d932da8a31cf01910301845a42ade1457e442f92b6d3645adac43b62a7696b",
+    "drawTaskId": "01a26940-05a2-76e2-8e74-53698af69a7b",
+    "genTaskId": "01a26942-727c-7195-a6c4-8d41656b3019",
+    "remeshTaskId": "01a26944-9c4f-748a-9739-02cb1a03c4b1",
+    "prompt": "One stage monitor wedge loudspeaker resting on the floor: a low angled black wedge with a sloped perforated steel grille.",
+    "glbSha256": "36cb7b17b50ffd5f5dbc3a202a57dd4b1e21eee728b205d5595a906a60ccbe64"
   }
 }
