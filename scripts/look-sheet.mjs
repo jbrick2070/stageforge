@@ -186,7 +186,7 @@ async function measure(page, viewId) {
   }
 }
 
-async function countChangedPixels(page, before, after) {
+async function comparePixels(page, before, after) {
   return page.evaluate(async ({ before, after }) => {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -203,11 +203,21 @@ async function countChangedPixels(page, before, after) {
     const b = await pixels(after);
     if (a.width !== b.width || a.height !== b.height) throw new Error('Capture dimensions differ');
     let changed = 0;
+    let maxChannelDelta = 0;
     for (let i = 0; i < a.data.length; i += 4) {
-      if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1]
-        || a.data[i + 2] !== b.data[i + 2] || a.data[i + 3] !== b.data[i + 3]) changed++;
+      const delta = Math.max(
+        Math.abs(a.data[i] - b.data[i]),
+        Math.abs(a.data[i + 1] - b.data[i + 1]),
+        Math.abs(a.data[i + 2] - b.data[i + 2]),
+        Math.abs(a.data[i + 3] - b.data[i + 3]),
+      );
+      if (delta) changed++;
+      maxChannelDelta = Math.max(maxChannelDelta, delta);
     }
-    return changed;
+    return {
+      changedPixelsWithoutParticles: changed,
+      maxChannelDeltaWithoutParticles: maxChannelDelta,
+    };
   }, { before, after });
 }
 
@@ -257,9 +267,9 @@ async function main() {
         results.push({
           id: view.id, label, ...snapshot,
           particleFreeSha256: createHash('sha256').update(fromDataUrl(particleFree)).digest('hex'),
-          ...(compareDir && { changedPixelsWithoutParticles: await countChangedPixels(
+          ...(compareDir && await comparePixels(
             page, asDataUrl(await readFile(join(compareDir, particleFreeFile(view.id)))), particleFree,
-          ) }),
+          )),
           cpuMs: percentiles(report.cpuTotalMs),
           gpuMs: percentiles(report.gpuMs),
           gpuTimerStatus: report.gpuTimerStatus,

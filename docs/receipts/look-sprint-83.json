@@ -1,0 +1,815 @@
+{
+  "sprint": 83,
+  "baseRevision": "30492b3",
+  "drawingBufferSize": {
+    "width": 1920,
+    "height": 1080
+  },
+  "seed": 600886014,
+  "showTimeMs": 24000,
+  "warmupFrames": 60,
+  "measuredFrames": 240,
+  "views": [
+    {
+      "id": "foh",
+      "label": "04 Arena Rock Â· Front of house",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ]
+      },
+      "counts": {
+        "calls": 168,
+        "triangles": 399480,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "3b44d71980009eb0762e70c2e94abb1c2cbaaa434bbb7f4bdd6110734087c306",
+      "changedPixelsWithoutParticles": 27,
+      "cpuMs": {
+        "p50": 1.0999999940395355,
+        "p95": 1.300000011920929,
+        "p99": 6.300000011920929,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.146432,
+        "p95": 1.30096,
+        "p99": 1.731328,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.4000000059604645,
+        "p99": 9.400000005960464,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 220,
+      "meanTriangles": 806523.0833333334,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "front-row",
+      "label": "04 Arena Rock Â· Front row",
+      "camera": {
+        "position": [
+          0,
+          6.42593434923683,
+          11.882244389170799
+        ],
+        "target": [
+          0,
+          6.199999999999999,
+          -2.5
+        ]
+      },
+      "counts": {
+        "calls": 136,
+        "triangles": 392072,
+        "textures": 24
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "65691725dac9e6e66ba61db96c9d5d6ac5b9ade2c20c53e2962ab0203f069997",
+      "changedPixelsWithoutParticles": 67,
+      "cpuMs": {
+        "p50": 1.199999988079071,
+        "p95": 1.5,
+        "p99": 11.400000005960464,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.34592,
+        "p95": 1.464256,
+        "p99": 1.627904,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.5,
+        "p99": 14.100000023841858,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 209,
+      "meanTriangles": 1502551.5416666667,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "stage-side",
+      "label": "04 Arena Rock Â· Stage side",
+      "camera": {
+        "position": [
+          -17,
+          7.500000000000001,
+          18
+        ],
+        "target": [
+          0,
+          6,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 168,
+        "triangles": 399480,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "2cf772a44749dd6738f7c06bdbec7b0fe48611bb111972037c1e628dd383fc32",
+      "changedPixelsWithoutParticles": 132,
+      "cpuMs": {
+        "p50": 1.2000000178813934,
+        "p95": 1.5,
+        "p99": 7.700000017881393,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 2.38016,
+        "p95": 2.591872,
+        "p99": 2.730336,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.5,
+        "p99": 10.800000011920929,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 248,
+      "meanTriangles": 1465004.5,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "pa-close-up",
+      "label": "04 Arena Rock Â· PA close-up",
+      "camera": {
+        "position": [
+          -16.76117753682964,
+          9.906847286995708,
+          11.723112872766368
+        ],
+        "target": [
+          -13.799999999999999,
+          9.8,
+          5.6
+        ]
+      },
+      "counts": {
+        "calls": 141,
+        "triangles": 395732,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "a0b2308a42f5abc13aab363c1905f4a073d38f4352f87abaa58d255bbb531b4d",
+      "changedPixelsWithoutParticles": 280,
+      "cpuMs": {
+        "p50": 1,
+        "p95": 1.2000000178813934,
+        "p99": 8.100000023841858,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.087712,
+        "p95": 1.236576,
+        "p99": 1.32528,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.4000000059604645,
+        "p99": 11.300000011920929,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 160,
+      "meanTriangles": 802933.5333333333,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "overhead",
+      "label": "04 Arena Rock Â· Overhead",
+      "camera": {
+        "position": [
+          0.5000000000000002,
+          22,
+          20.00000000000001
+        ],
+        "target": [
+          0,
+          3.7999999999999994,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 168,
+        "triangles": 399480,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "3b9baee2f48422da57d5dd22b39c561e23b36549d4df804dd72556547dd4342a",
+      "changedPixelsWithoutParticles": 882,
+      "cpuMs": {
+        "p50": 1.0999999940395355,
+        "p95": 1.300000011920929,
+        "p99": 5.9000000059604645,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.129472,
+        "p95": 1.27664,
+        "p99": 1.738528,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.4000000059604645,
+        "p99": 8.900000005960464,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 215,
+      "meanTriangles": 766083.5083333333,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "wide-arena",
+      "label": "04 Arena Rock Â· Wide arena",
+      "camera": {
+        "position": [
+          21.999999999999993,
+          12.800000000000002,
+          30.499999999999996
+        ],
+        "target": [
+          0,
+          5.2,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 168,
+        "triangles": 399480,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "9beb00d7bc6ab913a25d50c69fd7c1a591920bdb09fa849a30791b92843e320f",
+      "changedPixelsWithoutParticles": 294,
+      "cpuMs": {
+        "p50": 1.100000023841858,
+        "p95": 1.5,
+        "p99": 6.0999999940395355,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.214624,
+        "p95": 1.411936,
+        "p99": 2.127264,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.4000000059604645,
+        "p99": 9.099999994039536,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 224,
+      "meanTriangles": 816483.125,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "z-crowd",
+      "label": "04 Arena Rock Â· z-crowd",
+      "camera": {
+        "position": [
+          2,
+          1.9,
+          16
+        ],
+        "target": [
+          0,
+          1.6000000000000005,
+          10
+        ]
+      },
+      "counts": {
+        "calls": 145,
+        "triangles": 380500,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "9588b68cb72f10e46520b10c0f098f3fca6e6876ea21adcd6b9cb8650cfa1af1",
+      "changedPixelsWithoutParticles": 580,
+      "cpuMs": {
+        "p50": 1.100000023841858,
+        "p95": 1.4000000059604645,
+        "p99": 11.700000017881393,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.510848,
+        "p95": 1.87888,
+        "p99": 2.218112,
+        "samples": 239
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.5,
+        "p99": 14.699999988079071,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 231,
+      "meanTriangles": 1560049.575,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "z-deck",
+      "label": "04 Arena Rock Â· z-deck",
+      "camera": {
+        "position": [
+          5.000000000000001,
+          2.7,
+          7.999999999999999
+        ],
+        "target": [
+          0,
+          2.1,
+          1
+        ]
+      },
+      "counts": {
+        "calls": 127,
+        "triangles": 376056,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "0247205be7dd9bd08bc08e31a34ecc9ad3966f1c70e7570659cde1bffae5953e",
+      "changedPixelsWithoutParticles": 59,
+      "cpuMs": {
+        "p50": 1,
+        "p95": 1.300000011920929,
+        "p99": 10.099999994039536,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.132704,
+        "p95": 1.308,
+        "p99": 1.783072,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.5,
+        "p99": 13.199999988079071,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 177,
+      "meanTriangles": 1365544.55,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "z-truss",
+      "label": "04 Arena Rock Â· z-truss",
+      "camera": {
+        "position": [
+          -10.030154537737701,
+          11.127606849075034,
+          7.0527704410409795
+        ],
+        "target": [
+          -6,
+          11,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 127,
+        "triangles": 387790,
+        "textures": 24
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "6b2066c81053608b1b778137f50e93495dcf39c9cce1ca73c541a1ae6fff59c7",
+      "changedPixelsWithoutParticles": 11,
+      "cpuMs": {
+        "p50": 0.9000000059604645,
+        "p95": 1.199999988079071,
+        "p99": 6.699999988079071,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.062592,
+        "p95": 1.18112,
+        "p99": 1.332288,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.4000000059604645,
+        "p99": 9.899999976158142,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 139,
+      "meanTriangles": 604164.3833333333,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "dim",
+      "label": "01 Liquid Sky Â· dim Â· haze 0",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ]
+      },
+      "counts": {
+        "calls": 173,
+        "triangles": 415426,
+        "textures": 24
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 0,
+        "brightness": 0.2016
+      },
+      "particleFreeSha256": "8f2dbd66461a1aef6a5242426205cb46224a7189940b43b09f1fff20d06dbaa1",
+      "changedPixelsWithoutParticles": 14,
+      "cpuMs": {
+        "p50": 1.2000000178813934,
+        "p95": 1.5999999940395355,
+        "p99": 6.799999982118607,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.191936,
+        "p95": 1.394688,
+        "p99": 1.756448,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.5,
+        "p99": 9.799999982118607,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 225,
+      "meanTriangles": 822456.1,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "detroit",
+      "label": "Detroit Act 1 Â· Grand Fox Theatre",
+      "camera": {
+        "position": [
+          0,
+          8.87267097723531,
+          21.5
+        ],
+        "target": [
+          0,
+          5.055,
+          2.8975500017404556
+        ]
+      },
+      "counts": {
+        "calls": 72,
+        "triangles": 132562,
+        "textures": 28
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 9,
+        "wingInstances": 4,
+        "screenInstances": 0,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {},
+      "particleFreeSha256": "d02a74c3c0be5d70f6035b72becf1c8769d2af802563f38d0c3b746307f5dca2",
+      "changedPixelsWithoutParticles": 6,
+      "cpuMs": {
+        "p50": 0.7000000178813934,
+        "p95": 0.9000000059604645,
+        "p99": 1,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 0.810112,
+        "p95": 2.950368,
+        "p99": 4.107872,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.300000011920929,
+        "p99": 4.5,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 72,
+      "meanTriangles": 132562,
+      "maxChannelDeltaWithoutParticles": 1
+    },
+    {
+      "id": "festival",
+      "label": "Festival Mainstage Â· Wide arena",
+      "camera": {
+        "position": [
+          21.999999999999993,
+          12.800000000000002,
+          30.499999999999996
+        ],
+        "target": [
+          0,
+          5.2,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 134,
+        "triangles": 435516,
+        "textures": 25
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 1,
+        "wingInstances": 4,
+        "screenInstances": 12,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "345e93cbf1ed47ffc65484810e0b4c0f6d30fa0c8b3ebbca319bbfdf5e90a17c",
+      "changedPixelsWithoutParticles": 350,
+      "cpuMs": {
+        "p50": 1.0999999940395355,
+        "p95": 1.4000000059604645,
+        "p99": 8.200000017881393,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.050368,
+        "p95": 1.215424,
+        "p99": 1.65536,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 4.5,
+        "p99": 11.400000005960464,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 191,
+      "meanTriangles": 896930.2166666667,
+      "maxChannelDeltaWithoutParticles": 1
+    }
+  ]
+}
