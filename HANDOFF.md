@@ -909,22 +909,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 68 — Document suspension and media isolation
-
-- Scope `d277453..a4f8e87` in Wave B. Confirmed and fixed findings 5, 8 and 9 and qa-82 R2/R3.
-- Concert and Viewer share a suspended desk snapshot with independent media bindings and retained attachments. A saved bundle cold-reopened with identical show JSON and asset bytes.
-- An acknowledged checkpoint gates suspension of a dirty desk. The native Save binding and close prompt survive. Concert preview edits require discard consent, and Viewer and take recording are available after leaving Concert.
-- Show replacement clears prior filename bindings. Starting a recording invalidates older open requests, and take recovery captures the current wall reference and media bytes together.
-- GPT-6.3 Astra approved with changes in `sprint-68-design-astra-reply.md`. Windows denied its file reads, so the transition and recovery call sites were checked locally.
-- Sonnet 5.5 reported 0 Critical, 1 High, 3 Medium and 3 Low in `sprint-68-qa-b38f235.md`. `79fe0a8` addressed recording loss, preview edits, stale refs, checkpoint guidance and entry rollback.
-- The initial recheck `sprint-68-recheck-79fe0a8.md` reported 0 Critical, 2 High, 1 Medium and 1 Low. `7ba70f2` isolates AI proposals and Revert, closes MVR reviews, and releases live capture. Declined the checkpoint bypass because suspension requires a current recovery write.
-- The automatic full-diff Sonnet QA `sprint-68-qa-b0f5fa5.md` found one High and four Low. `a4f8e87` restores Concert act changes during video capture and fixes shot identity, preset cancellation, capture exit guards and history controls. The read-only full-diff recheck `sprint-68-recheck-a4f8e87.md` verified all five fixes and the capture regression and returned CLEAN.
-- The fixture-axis test sampled the zero-tilt pose before slew. `d2a83cd` now waits for the commanded tilt. Three focused repetitions and the resumed gate passed. Failure evidence is in `sprint68-fixture-axis-first-failure`.
-- Fast gate on `a4f8e87` passed 1,240 unit checks, 305 browser safety cases with 7 skips, and all 12 serial cases. One offline schema request was aborted on the first run, then the case passed three focused repetitions and the serial step passed. See `gate-fast-20261213-052754.log` and `gate-fast-20261213-053655.log`.
-- Default startup deltas were +1,365 B Studio and +1,143 B XR. Pages passed at +1,475 B Studio and +1,275 B XR in `pages-bundle-20261213-053655.log`.
-- Six focused production browser cases and two built Desktop document cases passed on `a4f8e87`, including real video capture across automatic and manual act changes. On `7ba70f2`, production browser passed 8 focused cases, and built Windows Desktop passed 21 safety cases with 1 configured skip and all 8 focused cases. The checks used mocks and loopback for output.
-- macOS native close and Pages deployment remain pending. Local main only with upstream at `d277453`.
-
 ### 2026-12-13 Sprint 70 — PWA installation, updates, and offline media
 
 - Wave B scope `394b5d0..3a7e325`. Confirmed findings 18, 19, and 28 and fixed qa-88 R1/R2.
@@ -985,3 +969,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Follow-up Sonnet QA of `7824070..ec2bfc4` found zero Critical or High, two Medium and one Low. Fixed floor and hung PAR support and aligned Spiider, Aura XIP and Rogue R1 lenses to the existing pixel positions, with regression assertions. Reduced the lazy gear chunk from 37.69 kB to 12.96 kB.
 - Final read-only Sonnet QA `sprint-86-follow-up-final-qa-ec2bfc4.md` was CLEAN on the full diff plus the staged fixes. Its two Low findings cover possible PAR overlap at steep tilt and future dimensions-table drift. All 18 current dimensions match their references, including the documented cradle measurement.
 - Follow-up `gate-fast-20261213-132440.log` passed 1,253 units, 305 ordinary browser safety cases with seven configured skips, and all 12 serial safety cases. Pages passed at +1,524 B Studio and +1,492 B XR. The default build was restored. Focused browser passed six ordinary, eight serial and the development-only P4 case. Built Desktop passed 22 safety cases with one installed-app skip and the gear-protocol regression.
+
+### 2026-12-13 Sprint 89 — PA, stage gear and scenery housings
+
+- Scope `63e35f3..37faf8e` completes the 50 stock housings with 13 unchanged GLBs, SHA-256 provenance and embedded Meshy XMP. Lagoon already supplied castle, spire and fountain positions.
+- Studio fits speaker profiles and cabinet splay, keeps hoist chains and anchors live, and fits the barricade to the concert rail. Scenic shells follow authored colour, animation and footprint. Tests verified GLB/MVR byte parity, rig load and plot geometry.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-89-design-astra-reply.md`. Verified reversible layers, load cancellation, XR release and offline fallback in source.
+- Sonnet 5.5 found 0 Critical, 2 High, 2 Medium and 2 Low in `sprint-89-qa-f469421.md`. `eb1bd73` fixes colour, Lagoon wings and paired fallback, barricade overlap and height haze.
+- Recheck `sprint-89-recheck-eb1bd73.md` cleared both High findings. `37faf8e` fixes its Medium barricade shadow issue with a real instanced-batch test. Deferred the Low download-order change because the swaps share one batch rebuild and retain procedural fallback during loading.
+- `StageEngine.ts` normalized SHA-256 is `1043122032854adf154accc11171e813d17ca836a9a25dcfaf13779387c19558`. The gear kit stays outside XR requests and precache. The Studio lease cancels downloads and releases preview textures and buffers.
+- `gate-wave-20261213-150510.log` passed 1,256 units, 490 browser cases with 11 skips, 31 serial cases, and 42 built Desktop cases with one installed-app skip. The first sweep identified scene warm-up, bloom-reference and XR camera/memory assumptions that were corrected and rerun.
+- Final shadow naming passed 13 gear units and 11 focused browser cases, including Hero Shadows and XR entry, plus the focused built Desktop gear check. Default startup deltas were +1,404 B Studio and +1,390 B XR. Final Pages passed at +1,503 B Studio and +1,511 B XR. The default build was restored.
+- RTX 5080 frame-interval p95 in ms in before/after/after/before order was PA 5.0/5.2/5.1/5.3, FOH 5.1/5.0/5.3/5.4, front row 5.0/5.2/5.2/5.4, deck 5.1/5.5/5.1/5.2, barricade 5.3/5.4/5.0/5.4. FOH draws fell from 219 to 175 and PA from 159 to 136.
+- The five-view comparison and receipt are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-89\final`. The lead's 4060 check, physical Quest 3S witness and Pages deployment remain pending. Local main only, with upstream at `63e35f3`.
