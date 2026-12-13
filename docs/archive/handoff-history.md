@@ -2999,3 +2999,19 @@ Only if the user asks:
 - **Lead review:** the one caller of `confirmDiscardBeforeOpen` handles its new return shape; the longer test timeouts are all in the new spec file; the `measureFrames` checkpoint deferral runs only under `?probe` and reschedules in `finally`.
 - **Logged, not fixed (Low), for the Wave A agy review:** on Desktop, an edit made while the native file read is in flight, after the user already chose to discard, is dropped without a second prompt.
 - **Pushed** `main` with Sprint 66. The Wave A agy review runs after Sprint 69, from base `f0e27e6`.
+
+### 2026-12-12 Sprint 83 — Look sheets and default-off neon
+
+- Scope `ae1b784..c72ad89`. Added the Playwright sheet with fixed cameras, simulation time and festival stars.
+- Neon defaults off in Studio and standalone XR. Legacy Custom follows the new default. Studio and Desktop preserve revised opt-ins across reloads.
+- StageEngine.ts probe and crowd-clock digest b37cb77bbede4aa291133b4f5a44f1f2c39005a97bab0efd469bc732576341c5 → b428e008d7f72b0b0981f084055ac2551a8dee02672ebfc516a938f3c366690c.
+- Sonnet 5.5 reviewed the full diff from ae1b784 read-only. The 87d66bc review had 0 Critical and 0 High. Final c72ad89 verdict was CLEAN with 0 Critical, 0 High and 0 Medium.
+- Regenerated the receipt, fixed provenance, settled the detailed crowd before capture, and reset the crowd clock before normal probe resume.
+- Final fast gate passed on c72ad89. Safety 305 passed and 7 skipped. Serial safety 12 passed.
+- Prior focused production checks passed 10 ordinary and 2 serial cases. Neon CPU p50 opt-in cost was 0 ms desktop and 0.3 ms phone. Built Desktop safety 21 passed and 1 skipped, plus the migration regression.
+- Startup deltas against the Wave F baseline for index.html and xr-show.html respectively. Default +187 B and +399 B. Pages +308 B and +531 B, leaving 1,228 B and 1,005 B headroom.
+- [Look receipt](docs/receipts/look-sprint-83.json) records 12 Balanced 1920×1080 Vulkan views with 60 warmup and 240 measured frames each. Two runs produced 12 byte-identical PNGs with particles hidden.
+- The Signal Tower and Festival captures contain 612 and 680 detailed crowd members respectively. The neon comparison saves one draw per view and preserves the primary LED mode and brightness.
+- Refreshed baselines for 73, 74, 76, 84 and 85 under %LOCALAPPDATA%\stageforge-overnight\look\sprint-N\before. Pass the sprint number explicitly for later captures.
+- Low items remain around stricter crowd and comparison assertions, mandatory sprint numbering, and crowd-clock invalidation on probe context restore. Reference hashes identify the comparison images.
+- Physical Quest 3S witness pending. Local main only with deployment pending.

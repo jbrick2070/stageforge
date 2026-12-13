@@ -908,23 +908,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-12 Sprint 83 — Look sheets and default-off neon
-
-- Scope `ae1b784..c72ad89`. Added the Playwright sheet with fixed cameras, simulation time and festival stars.
-- Neon defaults off in Studio and standalone XR. Legacy Custom follows the new default. Studio and Desktop preserve revised opt-ins across reloads.
-- StageEngine.ts probe and crowd-clock digest b37cb77bbede4aa291133b4f5a44f1f2c39005a97bab0efd469bc732576341c5 → b428e008d7f72b0b0981f084055ac2551a8dee02672ebfc516a938f3c366690c.
-- Sonnet 5.5 reviewed the full diff from ae1b784 read-only. The 87d66bc review had 0 Critical and 0 High. Final c72ad89 verdict was CLEAN with 0 Critical, 0 High and 0 Medium.
-- Regenerated the receipt, fixed provenance, settled the detailed crowd before capture, and reset the crowd clock before normal probe resume.
-- Final fast gate passed on c72ad89. Safety 305 passed and 7 skipped. Serial safety 12 passed.
-- Prior focused production checks passed 10 ordinary and 2 serial cases. Neon CPU p50 opt-in cost was 0 ms desktop and 0.3 ms phone. Built Desktop safety 21 passed and 1 skipped, plus the migration regression.
-- Startup deltas against the Wave F baseline for index.html and xr-show.html respectively. Default +187 B and +399 B. Pages +308 B and +531 B, leaving 1,228 B and 1,005 B headroom.
-- [Look receipt](docs/receipts/look-sprint-83.json) records 12 Balanced 1920×1080 Vulkan views with 60 warmup and 240 measured frames each. Two runs produced 12 byte-identical PNGs with particles hidden.
-- The Signal Tower and Festival captures contain 612 and 680 detailed crowd members respectively. The neon comparison saves one draw per view and preserves the primary LED mode and brightness.
-- Refreshed baselines for 73, 74, 76, 84 and 85 under %LOCALAPPDATA%\stageforge-overnight\look\sprint-N\before. Pass the sprint number explicitly for later captures.
-- Low items remain around stricter crowd and comparison assertions, mandatory sprint numbering, and crowd-clock invalidation on probe context restore. Reference hashes identify the comparison images.
-- Physical Quest 3S witness pending. Local main only with deployment pending.
-
-
 ### 2026-12-12 Sprint 73 — Beams, haze and bloom
 
 - Scope `d0b30ab..0fb5028`. Cone bodies split across faces, disappear at zero haze, and fade per eye from 0.6 to 3 m. The aperture glow stays close to the lens.
@@ -989,3 +972,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Default startup deltas were +1,365 B Studio and +1,143 B XR. Pages passed at +1,475 B Studio and +1,275 B XR in `pages-bundle-20261213-053655.log`.
 - Six focused production browser cases and two built Desktop document cases passed on `a4f8e87`, including real video capture across automatic and manual act changes. On `7ba70f2`, production browser passed 8 focused cases, and built Windows Desktop passed 21 safety cases with 1 configured skip and all 8 focused cases. The checks used mocks and loopback for output.
 - macOS native close and Pages deployment remain pending. Local main only with upstream at `d277453`.
+
+### 2026-12-13 Sprint 70 — PWA installation, updates, and offline media
+
+- Wave B scope `394b5d0..d21a734`. Confirmed findings 18, 19, and 28 and fixed qa-88 R1/R2.
+- The Sprint 45 trace `gate-wave-20261212-170359.log` recorded 54 requests, an unregistered client, and no `sw.js` request. New diagnostics record registration and controller events, failed precache URLs, and every request from start through completion.
+- Cold Studio and XR use independent deadlines and acquire control without reloads. Recovery allows three cold attempts per connection, respects the kill switch, and times precache work by inactivity.
+- A waiting update preserves the controlling generation, the open Studio tab’s offline lazy panels, and its unsaved cue. Obsolete assets retire after the last old client closes. Shell pinning applies once Sprint 70 controls the tab.
+- Detroit opt-in verifies all seven shipped sizes and SHA-256 digests while bounding downloads. HTML, truncation, oversized streams, and altered bytes fail verification.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-70-design-astra-reply.md`. Its Windows sandbox could not read the checkout. Verified native waiting, generation pinning, and kill-aware recovery against source.
+- Sonnet 5.5 found 0 Critical, 1 High, 1 Medium, and 4 Low in `sprint-70-qa-5cbe8e3.md`. `1d2aed6` addressed H1, M1 and L1–L4. The single recheck `sprint-70-recheck-1d2aed6.md` returned CLEAN.
+- Recheck Low remains. Cancel during the saved-track scan can hide Remove until remount. The cache survives and remount rescans it. Emitted-worker probes verified failed rollback cache retention and decoded-response headers.
+- Focused Chromium passed 13 PWA and Detroit cases. Two built Electron smoke checks passed. The wave exposed an LTC guard that checked Studio entries and a gizmo memory sample that included background crowd loading. The corrected guard passed and V2b/V2c passed three focused runs each.
+- Final `gate-wave-20261213-065447.log` passed 1,241 unit tests, build, bundle, and 485 browser cases with 11 skips. Sprint 23A’s phone comparison was inconclusive at 0.400 ms baseline noise against a 0.300 ms ceiling. It passed in isolation and on resume.
+- `gate-wave-20261213-071025.log` passed all 30 serial cases and 40 built Electron cases with 1 configured skip. Startup deltas for Studio and XR were −393 B and −51 B by default, and −294 B and +70 B in `pages-bundle-20261213-071025.log`.
+- Physical Android WebAPK and Quest 3S witnesses and the live Pages deployment remain pending. Local main only with upstream at `394b5d0`.
