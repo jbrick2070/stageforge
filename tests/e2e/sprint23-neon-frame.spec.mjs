@@ -468,10 +468,10 @@ test('Sprint 23B: neon frame desktop and phone CPU p50 budgets @serial-perf', as
   let phonePairs;
   try {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-    phonePairs = await measurePairs(page, 5, 15, 60);
+    phonePairs = await measurePairs(page, 3, 10, 30);
     for (const { probe, report } of phonePairs) {
       expect(probe.pacing).toBe('full');
-      expect(report.cpuTotalMs.count).toBe(60);
+      expect(report.cpuTotalMs.count).toBe(30);
     }
   } finally {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});

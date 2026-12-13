@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 test.describe('Wave D1 — Planet Zoo Cinema Nav, Live Steamboat Crowd, Safe Hotkeys & Session Recovery', () => {
   test('Non-VR 360° Cinema Show mode supports WASD walk, wheel dolly, right-drag pan, R reset, and stays within XR budget with Steamboat Willie cast', async ({ page }) => {
     test.setTimeout(90_000);
+    await page.clock.install();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.addInitScript(() => {
@@ -38,16 +39,17 @@ test.describe('Wave D1 — Planet Zoo Cinema Nav, Live Steamboat Crowd, Safe Hot
 
     // 1. WASD forward walk moves walkOffset cleanly without holding mouse buttons
     await page.evaluate(() => document.activeElement?.blur?.());
-    await page.keyboard.down('KeyW');
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    let afterWalk;
     try {
-      await expect.poll(() => page.evaluate(() => {
-        const { x, y, z } = window.stageforgeXrShowProbe.read().cinemaLook.walkOffset;
-        return Math.hypot(x, y, z);
-      }), { timeout: 5_000 }).toBeGreaterThan(0.35);
+      await page.keyboard.down('KeyW');
+      await page.clock.runFor(360);
+      afterWalk = await page.evaluate(() => window.stageforgeXrShowProbe.read().cinemaLook.walkOffset);
     } finally {
       await page.keyboard.up('KeyW');
+      await page.clock.resume();
     }
-    const afterWalk = await page.evaluate(() => window.stageforgeXrShowProbe.read().cinemaLook.walkOffset);
+    expect(Math.hypot(afterWalk.x, afterWalk.y, afterWalk.z)).toBeGreaterThan(0.35);
 
     // 2. Mouse wheel scroll dollies smoothly (cursor over upper stage viewport, clear of bottom .xr-hud)
     const canvas = page.locator('canvas').first();
