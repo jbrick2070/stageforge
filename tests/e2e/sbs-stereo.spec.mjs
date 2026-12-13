@@ -273,6 +273,19 @@ test('B4: default-off Spatial Audio + dismissible hint, CinemaLookInput drag, Ha
   // Hide HUD briefly so we measure pure unobstructed Left vs Right eye disparity pixels from the real composited PNG.
   await page.locator('#xr-ctl-hide-hud-sbs-l').click();
   await expect(page.locator('#xr-hud-sbs-l')).toHaveCount(0);
+  // Main drop starts at about 142 s. Sample after its transition and use
+  // fresh stereo frames so CPU load cannot pick the dark transition frame.
+  const beforeCapture = await page.evaluate(() => {
+    const show = window.stageforgeXrShowProbe;
+    show.seekToSeconds(145);
+    return show.sbsStats().frames;
+  });
+  await expect.poll(() => page.evaluate(frame => {
+    const show = window.stageforgeXrShowProbe;
+    const status = show.read();
+    return status.sectionLabel === 'Main drop' && status.timeSeconds >= 145
+      && show.sbsStats().frames >= frame + 2;
+  }, beforeCapture), pollOpts).toBe(true);
   const sbsPng = await page.locator('.xr-viewport canvas').screenshot({
     path: testInfo.outputPath('sbs-full-3840x1080-pair.png'),
   });
