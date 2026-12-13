@@ -78,10 +78,14 @@ const AIR_GLSL = /* glsl */ `
                mix(hashAir(i + vec2(0.0, 1.0)), hashAir(i + 1.0), w.x), w.y);
   }
 
-  float airDensity(vec3 world, float time, float haze) {
+  float airDensityVariation(vec3 world, float time) {
     float broad = airNoise(world.xz * 0.19 + world.y * vec2(0.12, -0.18) + vec2(-0.07, 0.04) * time);
     float fine = airNoise(world.xy * vec2(0.66, 0.85) + world.z * 0.31 + vec2(0.09, -0.11) * time);
-    return (0.022 + 0.978 * haze) * (0.34 + 1.08 * broad + 0.44 * fine);
+    return 0.34 + 1.08 * broad + 0.44 * fine;
+  }
+
+  float airDensity(vec3 world, float time, float haze) {
+    return (0.022 + 0.978 * haze) * airDensityVariation(world, time);
   }
 `;
 
@@ -199,6 +203,15 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   ${PRISM_AERIAL_GLSL}
   ${GOBO_PROJECTION_GLSL}
 
+  const float BEAM_FRONT_WEIGHT = 0.40;
+  const float BEAM_SCATTER_CAP = 2.50;
+  const float BEAM_EDGE_SOFTNESS = 0.58;
+  const float BEAM_NEAR_FADE_START_M = 0.60;
+  const float BEAM_NEAR_FADE_END_M = 3.00;
+  const float BEAM_LENS_GAIN = 0.30;
+  const float BEAM_LENS_FALLOFF = 35.0;
+  const float BEAM_LENS_HAZE_FLOOR = 0.06;
+
   float beamHgPhase(float mu) {
     const float g = 0.62;
     const float g2 = g * g;
@@ -209,7 +222,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   float beamHazeScatter(float mu) {
     const float p90 = 0.72 * ((1.0 - 0.3844) / (12.5663706 * 1.6288811)) + 0.28 / 12.5663706;
     float pMix = 0.72 * beamHgPhase(mu) + 0.28 / 12.5663706;
-    return min(4.8, pMix / p90);
+    return min(BEAM_SCATTER_CAP, pMix / p90);
   }
 
   void main() {
@@ -279,7 +292,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     float attenuation = endFade / (1.0 + reach * mix(4.2, 8.5, wash));
     float mu = clamp(dot(eye, vAxis), -1.0, 1.0);
     float scatter = 0.80 * beamHazeScatter(mu);
-    float edgeSoft = smoothstep(0.0, 0.22, chord);
+    float edgeSoft = smoothstep(0.0, BEAM_EDGE_SOFTNESS, chord);
     // Finite analytic soft intersections against floor, bounded stage deck, and oriented back wall.
     float floorFade = smoothstep(-0.04, 0.28, vWorld.y - uFloorY);
     float inDeck = step(uStageDeckBounds.x, vWorld.x) * step(vWorld.x, uStageDeckBounds.y)
@@ -305,10 +318,12 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
       }
     }
     float clipFade = floorFade * deckFade * wallFade * scrimAtten;
-    float density = airDensity(vWorld, uTime, uHaze);
-    float body = mix(0.38, 0.20, wash) * density * attenuation * profile * edgeSoft * scatter * clipFade;
-    float lens = 0.30 * exp(-35.0 * reach) * profile * (0.06 + uHaze);
-    float nearEyeFade = smoothstep(0.30, 1.00, length(cameraPosition - vWorld));
+    // Split one volume's energy between its entry and exit surfaces. The exit also renders from inside the cone.
+    float faceWeight = gl_FrontFacing ? BEAM_FRONT_WEIGHT : 1.0 - BEAM_FRONT_WEIGHT;
+    float density = uHaze > 0.0 ? uHaze * airDensityVariation(vWorld, uTime) : 0.0;
+    float body = mix(0.38, 0.20, wash) * density * attenuation * profile * edgeSoft * scatter * clipFade * faceWeight;
+    float lens = BEAM_LENS_GAIN * exp(-BEAM_LENS_FALLOFF * reach) * profile * (BEAM_LENS_HAZE_FLOOR + uHaze);
+    float nearEyeFade = smoothstep(BEAM_NEAR_FADE_START_M, BEAM_NEAR_FADE_END_M, length(cameraPosition - vWorld));
     // AdditiveBlending applies source alpha: supply straight linear RGB once per face.
     gl_FragColor = vec4(uColor, clamp((body + lens) * uIntensity * nearEyeFade, 0.0, 1.0));
     ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}

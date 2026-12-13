@@ -54,7 +54,8 @@ describe('Sprint 23A: colour/output policy', () => {
     const normal = settings.resolveEffectiveLookOutput(base, 'high', false);
     assert.equal(normal.videoSrgbDecode, true);
     assert.equal(normal.bloomScaleCap, 1);
-    assert.equal(normal.bloomStrengthScale, 0.72);
+    assert.equal(normal.bloomStrengthScale, 0.50);
+    assert.equal(normal.bloomThreshold, 0.90);
     assert.equal(settings.resolveEffectiveBloomScale(base, 'high', false), 1);
 
     const low = settings.resolveEffectiveLookOutput(base, 'low', false);
@@ -69,6 +70,7 @@ describe('Sprint 23A: colour/output policy', () => {
     const preference = settings.resolveEffectiveLookOutput({ ...base, reducedEffects: true }, 'high', false);
     assert.equal(preference.reducedReason, 'preference');
     assert.equal(preference.bloomStrengthScale, 0.36);
+    assert.equal(preference.bloomThreshold, 0.80);
 
     const trueColour = settings.resolveEffectiveLookOutput({ ...base, trueColour: true }, 'high', false);
     assert.equal(trueColour.trueColour, true);

@@ -302,6 +302,10 @@ test('Show cues, palette, quick levels and bump bank drive the playing stage @sa
   if (await bloom.isEnabled()) {
     await bloom.fill('0.45');
     await expect.poll(async () => (await read(page, 'graphicsProbe')).bloomStrength).toBeCloseTo(0.54, 2);
+    const { lookOutput } = await read(page, 'graphicsProbe');
+    if (lookOutput.enabled && !lookOutput.reducedEffects && !lookOutput.trueColour) {
+      expect(lookOutput).toMatchObject({ bloomStrengthScale: 0.50, bloomThreshold: 0.90 });
+    }
   } else {
     await expect(bloom).toHaveAttribute('title', /.+/);
   }

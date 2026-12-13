@@ -186,7 +186,7 @@ describe('Sprint 15: renderSettings & policy', () => {
     });
     const normalLook = renderSettings.resolveEffectiveLookOutput({ ...def, lookOutput: true }, 'high', false);
     assert.equal(normalLook.videoSrgbDecode, true);
-    assert.equal(normalLook.bloomStrengthScale, 0.72);
+    assert.equal(normalLook.bloomStrengthScale, 0.50);
     assert.equal(normalLook.bloomScaleCap, 1);
     const lowLook = renderSettings.resolveEffectiveLookOutput({ ...def, lookOutput: true }, 'low', false);
     assert.equal(lowLook.reducedReason, 'low-tier');

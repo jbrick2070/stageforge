@@ -212,6 +212,9 @@ export interface EffectiveLookOutputPolicy {
   bloomThreshold: number;
 }
 
+const LOOK_BLOOM_STRENGTH_SCALE = 0.50;
+const LOOK_BLOOM_THRESHOLD = 0.90;
+
 /**
  * Resolve device/accessibility overrides without mutating requested preferences or authored show state.
  * `lookOutput=false` is the exact pre-Sprint-23A output path used for visual and performance A/B evidence.
@@ -253,9 +256,9 @@ export function resolveEffectiveLookOutput(
     // Colour-correct media decoding is not cosmetic and remains active in True colour.
     videoSrgbDecode: settings.videoSrgbDecode,
     bloomScaleCap: trueColour ? 0 : reducedEffects ? 0.5 : 1,
-    bloomStrengthScale: trueColour ? 0 : reducedEffects ? 0.36 : 0.72,
+    bloomStrengthScale: trueColour ? 0 : reducedEffects ? 0.36 : LOOK_BLOOM_STRENGTH_SCALE,
     bloomRadius: reducedEffects ? 0.18 : 0.26,
-    bloomThreshold: reducedEffects ? 0.80 : 0.74,
+    bloomThreshold: reducedEffects ? 0.80 : LOOK_BLOOM_THRESHOLD,
   };
 }
 

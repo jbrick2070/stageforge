@@ -1,6 +1,53 @@
 import { expect, test } from '@playwright/test';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 
+test('Arena Rock keeps illuminated lenses while zero haze removes the beam bodies', async ({ page }) => {
+  await page.goto('/?probe&look-sheet&no-sw');
+  await page.waitForFunction(() => window.stageforgeProbe?.redrawAndCapture);
+  await page.getByRole('button', { name: /^Cue 4, Arena Rock,/ }).first().click();
+  await page.getByRole('combobox', { name: 'Camera view' }).selectOption('front_row');
+  const samples = await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    const { position, target } = probe.cameraPose(true);
+    probe.setCameraPose(position, target);
+    // Use the source meshes so the probe can hide each cone for its control frame.
+    probe.setBatching(false);
+    probe.setRenderSettings({ bloom: 'off' });
+    const decode = async (url) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    };
+    const capture = async (hazeLevel) => {
+      probe.patchShowState({
+        autoDirector: false,
+        audioReactive: false,
+        atmo: { hazeLevel, smokeOutput: 0, co2Active: false, co2AutoOnDrop: false },
+      });
+      for (let tick = 0; tick <= 20; tick++) probe.stepAndReadLuminance(250, undefined, 19_000 + tick * 250);
+      const withBeams = probe.redrawAndCapture({ hideParticles: true });
+      const withoutBeams = probe.redrawAndCapture({ hideBeams: true, hideParticles: true });
+      const lens = probe.beamLevels().some(beam => beam.visible && Math.max(...beam.lens) > 0.2);
+      const [a, b] = await Promise.all([decode(withBeams), decode(withoutBeams)]);
+      let changed = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (Math.max(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) > 3) changed++;
+      }
+      return { changedFraction: changed / (a.length / 4), lens };
+    };
+    return { hazy: await capture(0.75), dry: await capture(0) };
+  });
+  expect(samples.hazy.changedFraction).toBeGreaterThan(0.025);
+  expect(samples.dry.changedFraction).toBeLessThan(0.005);
+  expect(samples.dry.lens).toBe(true);
+});
+
 test('Sprint 2: optical lens glare, tungsten thermal lag, static proxy merge, and 1-LSB blackout parity @safety', async ({ page }) => {
   const glErrors = [];
   page.on('pageerror', (err) => glErrors.push(err.message));
