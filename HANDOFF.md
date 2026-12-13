@@ -80,7 +80,7 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 
 **Current position.**
 - Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
-- Handoff snapshot (2026-12-12) — Wave A base `f0e27e6`. Sprint 69, the recovery fixes and the fresh Chrome serial test split are validated. See [the Wave A receipt](docs/receipts/sprint-69.md). Next **83** after confirming the Pages deployment.
+- Handoff snapshot (2026-12-12) — Look 1 began at `ae1b784`. Sprint 83 shipped at `d0b30ab`. Sprint 73 is validated through `8e6913a`. Next **74** after confirming the Sprint 73 Pages deployment.
 - Sprint 69 builds on `a522824`, which pins full frame rate in the two sprint23 phone CPU checks.
 - The `xr2-pwa` first-install flake held Sprint 45's `gate:wave` again; Sprint 70 owns it (finding 28).
 
@@ -996,9 +996,10 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - M2 verified. Reduced effects can admit luminance below the new normal cutoff. Its existing 0.80 threshold, 0.36 strength and half-resolution cap preserve the sprint’s reduced-effects behavior.
 - L1 verified. The CPU scatter model retains a 4.8 cap and has only test callers. The shipping cone shader caps scatter at 2.5.
 - Full fast gate and Pages bundle check passed on `a31cef9`. Browser safety had 305 passes and 7 skips, and all 12 serial safety tests passed. See `gate-fast-20261212-224812.log` and `pages-bundle-20261212-224812.log`.
-- L2 verified. One RGB byte differed by 1 LSB in the sampled D3D11 production/qualification comparison. The test allows that bound only on D3D11. Repeated qualification remains byte-exact.
+- L2 verified. The D3D11 observation was one RGB step. `8e6913a` restores exact export parity and uses hardware Vulkan with software WebCodecs encoding for that Windows flagship test only. Other tests keep their existing rendering backend. It also restores the 0.005 beam-signal floor and sets the Laser Tunnel parity scene to a fixed 0.85 haze.
 - Focused hardware browser 15 ordinary and 3 serial passed, including Signal Tower and Detroit stereo budgets. Built Desktop 21 safety passed with 1 skip across the cohort and two isolated passes of the stale-input case. Both focused Desktop checks passed.
 - Startup deltas against the Wave F baseline for Studio and XR were +975 B and +1,187 B at the default base, and +1,096 B and +1,319 B at `/stageforge/`.
 - The three-column sheet has 14 views, including dim PA and truss close-ups. The verified PNG is under `%LOCALAPPDATA%\stageforge-overnight\look\sprint-73\comparison.png`. [Look receipt](docs/receipts/look-sprint-73.json)
 - RTX 5080 A/B/B/A frame intervals held at about 4.3 ms. Median GPU time fell from 1.48 to 1.44 ms at front row and from 1.28 to 1.20 ms at FOH. Draws and triangles held steady.
-- Physical Quest 3S and owner look review are pending with deployment. Local `main` only.
+- Sonnet cleared `8e6913a`. The two affected specs passed seven tests. The resumed fast gate passed 305 ordinary safety cases with 7 skips and all 12 serial safety cases. The PowerShell Pages bundle check passed at the same byte deltas and restored the default local build.
+- Physical Quest 3S and owner look review are pending. The candidate is ready for Pages.
