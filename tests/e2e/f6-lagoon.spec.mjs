@@ -3,6 +3,19 @@ import { strToU8, zipSync } from 'fflate';
 import { analyzeRollingFlashRate } from '../../src/engine/renderProbe.ts';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
+// Match the look-sheet hardware backend on Windows. D3D11 can round
+// consecutive frozen-frame readbacks differently by one RGB code value.
+const useVulkan = process.platform === 'win32' && process.env.PW_HARDWARE === '1';
+const flagshipTest = useVulkan ? test.extend({
+  launchOptions: [async ({ launchOptions }, use) => {
+    // Keep WebCodecs on software encode for this Vulkan pixel comparison.
+    await use({
+      ...launchOptions,
+      args: [...(launchOptions.args ?? []), '--use-angle=vulkan', '--enable-features=Vulkan', '--disable-accelerated-video-encode'],
+    });
+  }, { scope: 'worker' }],
+}) : test;
+
 function syntheticSkyc(n = 8) {
   const lights = Buffer.from([0x0c, 3, 0x04, 255, 160, 40, 25, 0x06, 25, 0x0d, 0x00]).toString('base64');
   const show = {
@@ -104,10 +117,14 @@ test('F6 Blank Lagoon Canvas: Planet Coaster authoring, category filter, timelin
   expect(errors).toEqual([]);
 });
 
-test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11 farClip 690<->220, FL12 0 shader compiles & 0 new lights, EL8 <= 256 MiB at 4K, double 60 fps deterministic + <= 3 Hz flash @safety', async ({ page }) => {
+flagshipTest('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11 farClip 690<->220, FL12 0 shader compiles & 0 new lights, EL8 <= 256 MiB at 4K, double 60 fps deterministic + <= 3 Hz flash @safety', async ({ page }) => {
   test.setTimeout(180_000);
   const errors = collectErrors(page);
   await openStudio(page);
+  if (useVulkan) {
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.graphicsProbe()?.debugRenderer))
+      .toMatch(/^(?!.*SwiftShader).*Vulkan/i);
+  }
 
   const baselineState = await page.evaluate(() => {
     const engine = window.stageforgeProbe.getOfflineSessionHost();
@@ -202,10 +219,10 @@ test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11
 
     // H3 & H2: Immediately after opening Lagoon Nocturne (WITHOUT pressing Play and with ZERO hostOverrides!),
     // run production `runOfflineExport` on the Act 5 finale window (`282–283.5 s`, capturing firework booms after 282.8 s)
-    // and verify (1) audioMode !== 'none' & boomMixReport.mixed > 0, AND (2) matching pre-encode RGBA frames
+    // and verify (1) audioMode !== 'none' & boomMixReport.mixed > 0, AND (2) bit-identical pre-encode RGBA SHA-256 frames
     // between `runOfflineExport({ includeAudio: true, onPreEncodeFrame })` and `qualifyOfflineFrameSequence({ includeAudio: true })`.
     const { offlineExport } = await window.stageforgeProbe.loadOfflineExportKit();
-    const exportPreEncodeFrames = new Map();
+    const exportPreEncodeHashes = [];
     const prodFinaleExport = await window.stageforgeProbe.runOfflineExportForTest({
       resolution: '720p',
       fpsPreset: '60',
@@ -217,11 +234,14 @@ test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11
       destination: 'memory-blob',
       skipAutoDownload: true,
       onPreEncodeFrame: async ({ frameIndex, pixels }) => {
-        if (frameIndex % 15 === 0) exportPreEncodeFrames.set(frameIndex, pixels.slice());
+        if (frameIndex % 15 === 0) {
+          const digest = await crypto.subtle.digest('SHA-256', pixels);
+          exportPreEncodeHashes.push(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''));
+        }
       },
     });
 
-    const preEncodeComparisons = [];
+    const qualPreEncodeHashes = [];
     const qualHost = window.stageforgeProbe.createOfflineExportHostForTest();
     const qualFinaleSeq = await offlineExport.qualifyOfflineFrameSequence(qualHost, {
       resolutionPreset: '720p',
@@ -233,20 +253,10 @@ test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11
       includeAudio: true,
       useShowCameraTrack: true,
       onPreEncodeFrame: async ({ frameIndex, pixels }) => {
-        if (frameIndex % 15 !== 0) return;
-        const exported = exportPreEncodeFrames.get(frameIndex);
-        if (exported?.length !== pixels.length) throw new Error(`Mismatched pre-encode frame size at ${frameIndex}`);
-        let differingChannels = 0;
-        let maxRgbDelta = 0;
-        let maxAlphaDelta = 0;
-        for (let i = 0; i < pixels.length; i++) {
-          const delta = Math.abs(pixels[i] - exported[i]);
-          if (!delta) continue;
-          differingChannels++;
-          if (i % 4 === 3) maxAlphaDelta = Math.max(maxAlphaDelta, delta);
-          else maxRgbDelta = Math.max(maxRgbDelta, delta);
+        if (frameIndex % 15 === 0) {
+          const digest = await crypto.subtle.digest('SHA-256', pixels);
+          qualPreEncodeHashes.push(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''));
         }
-        preEncodeComparisons.push({ frameIndex, differingChannels, maxRgbDelta, maxAlphaDelta });
       },
     });
 
@@ -360,9 +370,8 @@ test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11
       },
       qualFinaleAudioKind: qualFinaleSeq.audioKind,
       qualFinaleBoomMixed: qualFinaleSeq.boomMixReport?.mixed ?? 0,
-      exportPreEncodeFrameCount: exportPreEncodeFrames.size,
-      preEncodeComparisons,
-      debugRenderer: window.stageforgeProbe.graphicsProbe().debugRenderer,
+      exportPreEncodeHashes,
+      qualPreEncodeHashes,
       pass1FlashSamples: pass1.flashSamples,
       pass1Hashes: pass1.hashes,
       pass2Hashes: pass2.hashes,
@@ -387,17 +396,9 @@ test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11
   expect(actAudit.prodFinaleExport.boomMixed).toBeGreaterThan(0);
   expect(actAudit.qualFinaleAudioKind).toBe('demo');
   expect(actAudit.qualFinaleBoomMixed).toBeGreaterThan(0);
-  // ANGLE D3D11 can round one RGB byte by 1 LSB across the sampled production and qualification frames.
-  // All other backends and all alpha channels require exact equality.
-  const d3d11Tolerance = /D3D11/i.test(actAudit.debugRenderer) ? 1 : 0;
-  expect(actAudit.exportPreEncodeFrameCount).toBe(6);
-  expect(actAudit.preEncodeComparisons.map(frame => frame.frameIndex)).toEqual([0, 15, 30, 45, 60, 75]);
-  expect(actAudit.preEncodeComparisons.reduce((sum, frame) => sum + frame.differingChannels, 0))
-    .toBeLessThanOrEqual(d3d11Tolerance);
-  for (const { maxRgbDelta, maxAlphaDelta } of actAudit.preEncodeComparisons) {
-    expect(maxRgbDelta).toBeLessThanOrEqual(d3d11Tolerance);
-    expect(maxAlphaDelta).toBe(0);
-  }
+  // H2: production runOfflineExport pre-encode frames match qualifyOfflineFrameSequence bit-for-bit with audio ON
+  expect(actAudit.exportPreEncodeHashes.length).toBe(6);
+  expect(actAudit.exportPreEncodeHashes).toEqual(actAudit.qualPreEncodeHashes);
   // L1 / R4-L3: canonical `analyzeRollingFlashRate` (monotonic extrema + general + red + whole-frame <= 3 Hz)
   const canonicalFlash = analyzeRollingFlashRate(actAudit.pass1FlashSamples);
   expect(canonicalFlash.maxGeneralFlashesPerSec).toBeLessThanOrEqual(3);

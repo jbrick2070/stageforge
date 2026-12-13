@@ -101,6 +101,10 @@ test('frozen-frame pixel parity: instanced beams match unbatched rendering withi
 
   const checkPresetParity = async (presetName) => {
     await page.getByRole('button', { name: new RegExp(presetName) }).first().click();
+    // Use a clearly visible haze fixture for the prism parity positive control.
+    if (presetName === 'Laser Tunnel') {
+      await page.evaluate(() => window.stageforgeProbe.patchShowState({ atmo: { hazeLevel: 0.85 } }));
+    }
     await expect.poll(async () => page.evaluate(() =>
       window.stageforgeProbe.beamAxes().filter((b) => b.optics.emitted > 0.001).length
     )).toBeGreaterThanOrEqual(40);
@@ -188,8 +192,7 @@ test('frozen-frame pixel parity: instanced beams match unbatched rendering withi
   expect(laser.statsOn.batching.proxied).toBe(44);
   expect(laser.statsOn.batching.released).toBe(0);
   expect(laser.statsBeamsOff.calls - laser.statsOn.calls).toBeGreaterThanOrEqual(40);
-  // The softer beam look lowers the absolute signal. Keep the 10% signal-relative parity limit.
-  expect(laser.beamSignal).toBeGreaterThan(0.004);
+  expect(laser.beamSignal).toBeGreaterThan(0.005);
   expect(laser.diffOnVsOff).toBeLessThan(0.01);
   expect(laser.diffOnVsOff).toBeLessThan(laser.beamSignal * 0.1);
   expect(laser.diffOnVsBeamsOff).toBeLessThan(0.01);
