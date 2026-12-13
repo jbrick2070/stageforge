@@ -311,3 +311,28 @@ test('Closing the window immediately after entering Viewer preserves the unsaved
   await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
   await expect(recovery).toBeHidden();
 });
+
+test('Concert protects the native Save binding until the authored show is restored', async () => {
+  const original = await readFile(first, 'utf8');
+  await storeCue();
+  await page.getByRole('button', { name: 'Audio settings', exact: true }).click();
+  await page.getByRole('group', { name: 'Detroit 7-Act Concert' }).getByRole('button', { name: /Play Concert/i }).click();
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
+
+  const saveAlert = page.waitForEvent('dialog', { timeout: 10_000 });
+  await menu('file-save');
+  const alert = await saveAlert;
+  const message = alert.message();
+  await alert.dismiss();
+  expect(message).toBe('Exit Detroit Concert before saving the show.');
+  expect(await readFile(first, 'utf8')).toBe(original);
+
+  await page.getByRole('button', { name: 'Shows and demos', exact: true }).click();
+  await page.getByTestId('shows-exit-detroit').click();
+  await expect(page.getByTestId('studio-concert-bar')).toHaveCount(0);
+  await menu('file-save');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  const saved = JSON.parse(await readFile(first, 'utf8'));
+  expect(saved.rig.name).toBe('First native show');
+  expect(saved.cues).toHaveLength(fixture.cues.length + 1);
+});
