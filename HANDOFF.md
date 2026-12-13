@@ -909,22 +909,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 74 — Ground beams, shadows, and proxy lights
-
-- Scope `87fbcdd..47a484f`. Signal Tower pads follow the 1.5 m apron and 2.25 m booth island. Beam cones and curtain blades use up to six finite tops in Studio and up to two in the standalone XR engine. The two desktop spots track lit fixtures with stage hits and 20% hysteresis.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-74-design-astra-reply.md`. Used its finite first-hit advice for spotlight targets and kept fragment clipping for wide cones.
-- Sonnet 5.5 reviewed `66a1342` in `sprint-74-qa-66a1342.md`. Verdict 0 Critical, 0 High, 2 Medium, 2 Low. Fixed M1 platform seams and L1 pending grounding import on XR exit, both with regressions.
-- Sonnet 5.5 follow-up `sprint-74-qa-8be29df.md` reviewed `87fbcdd..8be29df` read-only and found 0 Critical, 0 High, 1 Medium and 3 Low. The seam and XR restore fixes were included.
-- Follow-up M1 deferred. Hysteresis applies to lit fixtures with valid hits. Slots release immediately when a fixture loses eligibility, so fill-to-spot changes can snap. A fade needs cue and instant-blackout validation. Equal brightness uses deterministic rig order as noted in the initial L2.
-- Follow-up L1 remains a Quest witness for Studio WebXR, which uses its existing shader variant across a lease. L2 is the specified cap on analytic fade rectangles. Smaller decks outside the cap keep ordinary scene depth occlusion. Fixed L3 in `bb446ce`, which checks Cinema displacement after exactly 360 ms on the browser clock.
-- `src/engine/StageEngine.ts` normalized SHA-256 for the beam and proxy integration changed from `b428e008d7f72b0b0981f084055ac2551a8dee02672ebfc516a938f3c366690c` to `34840cec5c8ed1af6c4dc3c8bc0c7fd74b2e1ea29c307ab1cb47e1cc1dc16cb2`.
-- Wave passed typecheck, 1,235 unit tests, build and bundle in `gate-wave-20261213-004557.log`, then 477 browser passes, 25 serial passes and 32 Electron passes in `gate-wave-20261213-010612.log`. Focused production browser, built Desktop optics/Spotlight/D5, and three isolated P4 loopback runs passed.
-- The `bb446ce` follow-up restored the original phone neon and wet-deck sample windows, kept full pacing, and passed a focused Cinema test. Sonnet cleared the diff with no findings in `sprint-74-baseline-verification-qa-bb446ce.md`. The wave resumed from perf in `gate-wave-20261213-021454.log` and passed all 25 serial tests and 32 Electron tests with one configured skip.
-- The startup deltas were +1,139 B Studio and +1,143 B XR at the default base, and +1,260 B Studio and +1,275 B XR on `/stageforge/`. The follow-up wave tail passed 32 Electron tests with one configured skip in `gate-wave-20261213-013143.log` and confirmed the same Pages deltas. The wrapper restored the default local build.
-- RTX 5080 A/B/B/A frame p95 held at 5.50 ms FOH and went from 5.45 to 5.25 ms at front row. Median changes were at most 0.05 ms. Performance preset p95 held at 5.30 ms with the proxy spots and contact pads off.
-- Mock stereo frame p95 went from 4.25 to 4.20 ms for Signal Tower and 4.30 to 4.20 ms for Detroit. Worst sampled eyes were 146 calls / 398,180 triangles and 58 / 130,030, respectively. XR pad counts held at zero and 20.
-- Neon integrated Look 1 review `ae1b784..354a2c1` found no blockers in `look-1-agy-354a2c1.md`. Reduced Effects keeps its existing bloom threshold. Mixed deck counts within a single beam batch are a future case, and unit coverage for curtain deck-count transitions remains open. The clean `bb446ce` rebuild reproduced all 12 particle-free capture hashes and retains the earlier A/B/B/A evidence. Physical Quest 3S and owner look review are pending. [Look receipt](docs/receipts/look-sprint-74.json)
-
 ### 2026-12-13 Sprint 67 — Native file transactions
 
 - Wave B starts at `183beba`. Findings 4, 6, 13 and 14 were confirmed and fixed in `eb9a9db`, `1782bd6` and `9636991`.
@@ -988,3 +972,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - `gate-wave-20261213-092635.log` passed 1,243 units, 486 browser cases with 11 configured skips, 31 serial cases, and 41 built Desktop cases with 1 configured skip. The focused built Desktop handoff also passed.
 - Startup deltas were −221 B Studio and +1,373 B XR by default, and −122 B Studio and +1,494 B XR on `/stageforge/`. The Pages guard passed and the default build was restored.
 - Final Sonnet review `sprint-75-qa-11a30ce.md` found no Critical, High or Medium defects. Five Low findings cover scenery-load failure and stalls, the pending-admission label and visual recovery after triangle pressure. Integrated Neon review `wave-d-agy-11a30ce.md` found no blockers, flagged 42 B of remaining XR startup headroom, and noted the pending label and lack of a browser base-only refusal case. Unit tests cover base-only refusal. Physical Quest 3S witness remains pending.
+
+### 2026-12-13 Sprint 77 — Moving-head housings (Q02)
+
+- Scope `1531813..7bd4f6b` verifies 14 unchanged GLBs, attribution and embedded Meshy XMP. Studio batches the fitted base, clamp, yoke and head with the existing optical transforms. GLB and MVR bytes match with the preview on and off.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-77-design-astra-reply.md`. Verified the load-generation and XR advice in source. The mount keeps the original atlas in the same compound draw.
+- Sonnet 5.5 found 0 Critical, 1 High, 2 Medium and 3 Low in `sprint-77-qa-dea9b36.md`. Fixed picking, height haze, shadow classification, retry and warmed budget sampling. Cold offline web uses the documented procedural fallback, so no extra precache was needed.
+- Sonnet recheck `sprint-77-recheck-6588d12.md` was CLEAN with two Low findings. Fixed premature or skipped gear restoration on failed offline starts and loop restarts. Added repeat-swap and exact warmed XR memory checks.
+- `StageEngine.ts` normalized SHA-256 `718f6af1bffbb4a1f95bd835a1adcfa106760744afccbdaecfd6b337cf1ea48e` → `71ae2c2c01257069955bf2482253f60da3a8abf16e24861fd2c5768cc4e3a032` for housing integration, Studio-only diagnostics and snapshot poses.
+- `gate-fast-20261213-110928.log` passed 1,249 units and 305 four-worker safety cases with seven configured skips. The offline request guard passed typecheck and 13 affected units, and `gate-fast-20261213-111808.log` passed all 12 serial safety cases and Pages.
+- Startup deltas were +1,437 B Studio and +1,369 B XR by default, and +1,536 B Studio and +1,490 B XR on `/stageforge/`. The default build was restored.
+- Focused production browser checks passed nine ordinary and three serial cases. Built Desktop passed 22 safety cases with one configured skip and the dedicated gear-render check.
+- RTX 5080 Laptop GPU FOH A/B/B/A frame-interval p95 measured 6.65→6.45 ms at 168 calls in Signal Tower and 6.45→6.55 ms at 127 calls in Arena. No atlas follow-up was triggered. [Look receipt](docs/receipts/look-sprint-77.json)
+- The Stage side, z-truss and nine head close-ups are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-77\look-sheet.png`. XR request, precache and Studio lease release checks passed. Repeat them at Look 3 close. The lead's 4060 run and physical Quest 3S witness remain pending. Upstream remains `1531813`.

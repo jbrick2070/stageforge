@@ -39,6 +39,10 @@ Every remaining card or unshipped slice in this 35-card plan was audited against
 | **E4** (extension feasibility) | **NOT STARTED** | Not queued | Built-in CSV/Skybrush importers (`src/importers/`) and the interlocked MCP AI bridge (`src/aiBridge/`) exist, with no declarative user import-mapping/paperwork-template extension format, web/Electron capability matrix, or sandbox containment prototype. |
 | **E5** (external interoperability: IFC, NDI, BCF) | **NOT STARTED** | Not queued (elective) | Zero IFC geometry converter, external NDI capture relay, or BCF issue exchange exists in `src/` or `desktop/` (note: E5 is elective in this plan and omitted from `HANDOFF.md`'s Wave 0–11 queue). |
 
+### Look 3 evidence (2026-12-13)
+
+Sprint 77 implemented the lazy Q02 moving-head housing preview. Desktop Studio uses the new bases, yokes and heads with the existing fixture batches and optical transforms. Phone-tier preview, XR and exports use the procedural housings. The RTX 5080 comparison measured 168 mean draw calls for Signal Tower and 127 for Arena with either housing set. Repeat the XR request and precache checks at the Look 3 close. The lead's 4060 measurement and the physical Quest 3S witness are pending. [Sprint 77 receipt](receipts/look-sprint-77.json)
+
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 
 Measured via `npm run build:web` + `node scripts/check-bundle.mjs` (default base) and `npm run build:web -- --base="/stageforge/"` + `node scripts/check-bundle.mjs dist --expect-base="/stageforge/"` (GitHub Pages CI deploy base, against [`docs/receipts/wave-f-bundle-baseline.json`](receipts/wave-f-bundle-baseline.json)):

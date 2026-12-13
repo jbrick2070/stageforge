@@ -1,0 +1,546 @@
+{
+  "sprint": 77,
+  "card": "Q02",
+  "base": "1531813",
+  "measuredCode": "6588d12",
+  "artifactFolder": "%LOCALAPPDATA%\\stageforge-overnight\\look\\sprint-77",
+  "visualSheet": {
+    "file": "look-sheet.png",
+    "sha256": "a2f30d1807a4b6500905f6c771213caeefce4a92a85c062eb638ad9e94ccb8be"
+  },
+  "cameraCaptures": [
+    {
+      "file": "stage-side-procedural.png",
+      "label": "Signal Tower · Stage side · procedural",
+      "sha256": "b60775af0872863bebdf8d1edb917d777ae4fe4e464b363fea81013817ce837c",
+      "camera": {
+        "position": [
+          -17,
+          7.500000000000001,
+          18
+        ],
+        "target": [
+          0,
+          6,
+          0
+        ]
+      },
+      "calls": 156,
+      "triangles": 397570
+    },
+    {
+      "file": "z-truss-procedural.png",
+      "label": "Signal Tower · z-truss · procedural",
+      "sha256": "d6c54bd43a4262f20612d10ca61daaec775340d5aad89b9f1a5a097137da8be1",
+      "camera": {
+        "position": [
+          -10.030154537737701,
+          11.127606849075034,
+          7.0527704410409795
+        ],
+        "target": [
+          -6,
+          11,
+          0
+        ]
+      },
+      "calls": 115,
+      "triangles": 385880
+    },
+    {
+      "file": "stage-side-gear.png",
+      "label": "Signal Tower · Stage side · gear",
+      "sha256": "391f4b73d3e25b0b05392caf23281aece0bc5b3b035f86a4e335469bc6d95cb6",
+      "camera": {
+        "position": [
+          -17,
+          7.500000000000001,
+          18
+        ],
+        "target": [
+          0,
+          6,
+          0
+        ]
+      },
+      "calls": 156,
+      "triangles": 480422
+    },
+    {
+      "file": "z-truss-gear.png",
+      "label": "Signal Tower · z-truss · gear",
+      "sha256": "7b99b43c91d8b321685393455f686f2afea50543ddf54fe41cbc7fe29311d722",
+      "camera": {
+        "position": [
+          -10.030154537737701,
+          11.127606849075034,
+          7.0527704410409795
+        ],
+        "target": [
+          -6,
+          11,
+          0
+        ]
+      },
+      "calls": 115,
+      "triangles": 468732
+    }
+  ],
+  "fixtureCloseups": [
+    {
+      "file": "close-robe-bmfl-spot.png",
+      "label": "BMFL",
+      "sha256": "58e1f64826d9e8534e5f9ff1dd2c1483c299ffecaa2e463fbc22d32106187cea",
+      "camera": {
+        "position": [
+          -6.409062486045719,
+          1.5844243531218014,
+          1.7275740436369842
+        ],
+        "target": [
+          -7.2,
+          0.96,
+          0
+        ]
+      },
+      "calls": 24,
+      "triangles": 28777
+    },
+    {
+      "file": "close-martin-mac-ultra-performance.png",
+      "label": "MAC Ultra",
+      "sha256": "470abe29a1986493c62ae688a8158f7abf2a08acf32db599e9b0a115456d76dd",
+      "camera": {
+        "position": [
+          -4.609062486045719,
+          1.5844243531218014,
+          1.7275740436369842
+        ],
+        "target": [
+          -5.4,
+          0.9600000000000001,
+          0
+        ]
+      },
+      "calls": 29,
+      "triangles": 31874
+    },
+    {
+      "file": "close-robe-megapointe.png",
+      "label": "MegaPointe",
+      "sha256": "dec289bc577dd154fd3dde7412e5bab80fd72d6d708dd6a7bf86b6d6164572c9",
+      "camera": {
+        "position": [
+          -2.8090624860457183,
+          1.5844243531218014,
+          1.7275740436369842
+        ],
+        "target": [
+          -3.6,
+          0.96,
+          0
+        ]
+      },
+      "calls": 29,
+      "triangles": 31569
+    },
+    {
+      "file": "close-ayrton-perseo-profile.png",
+      "label": "Perseo",
+      "sha256": "52f1818e2fbc0e271200b9c7236a86b08d0513fd2b9368a13ea1e722b9ed502c",
+      "camera": {
+        "position": [
+          -1.009062486045718,
+          1.584424353121801,
+          1.727574043636984
+        ],
+        "target": [
+          -1.8,
+          0.9599999999999996,
+          0
+        ]
+      },
+      "calls": 29,
+      "triangles": 31570
+    },
+    {
+      "file": "close-claypaky-sharpy.png",
+      "label": "Sharpy",
+      "sha256": "6c5bb593cf552d91e1c9464a4c58ba171e86c86333b2d52c4db958dc6f9147d2",
+      "camera": {
+        "position": [
+          0.7909375139542818,
+          1.5844243531218014,
+          1.727574043636984
+        ],
+        "target": [
+          0,
+          0.96,
+          0
+        ]
+      },
+      "calls": 31,
+      "triangles": 32911
+    },
+    {
+      "file": "close-robe-t1-profile.png",
+      "label": "T1",
+      "sha256": "799a7b1572e4e53b8378c5b8af7734ad4cd87ef2f4d31eb8fcfe9bbde9cd13a2",
+      "camera": {
+        "position": [
+          2.590937513954282,
+          1.584424353121801,
+          1.727574043636984
+        ],
+        "target": [
+          1.8,
+          0.9599999999999996,
+          0
+        ]
+      },
+      "calls": 29,
+      "triangles": 31279
+    },
+    {
+      "file": "close-robe-spiider.png",
+      "label": "Wash 19",
+      "sha256": "53fb5a3e0b1e1f25bb6ec79f5359cda7072295db852b2fb82d35ab0bae225430",
+      "camera": {
+        "position": [
+          4.4505167445655065,
+          2.5314146346236415,
+          1.8182509200059849
+        ],
+        "target": [
+          3.618064516129032,
+          2.5,
+          0
+        ]
+      },
+      "calls": 30,
+      "triangles": 31575
+    },
+    {
+      "file": "close-martin-mac-aura-xb.png",
+      "label": "Wash 7",
+      "sha256": "0f2cdc5d20a7bbbe3490d1db02e5421608dd753cab39d88ebfb299172256f158",
+      "camera": {
+        "position": [
+          6.250516744565507,
+          2.5314146346236415,
+          1.8182509200059846
+        ],
+        "target": [
+          5.418064516129032,
+          2.5,
+          0
+        ]
+      },
+      "calls": 36,
+      "triangles": 34202
+    },
+    {
+      "file": "close-robe-ledbeam-150.png",
+      "label": "Generic head",
+      "sha256": "0174dfdac016242f4879b2d02f44b0a46a530136ccb0e7f3fa177bea4f0e1c2e",
+      "camera": {
+        "position": [
+          7.9909375139542815,
+          1.5844243531218014,
+          1.7275740436369842
+        ],
+        "target": [
+          7.2,
+          0.96,
+          0
+        ]
+      },
+      "calls": 26,
+      "triangles": 29353
+    }
+  ],
+  "desktopMeasurement": {
+    "adapter": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "camera": "Front of house",
+    "cue": "Arena Rock",
+    "viewportPixels": [
+      1600,
+      900
+    ],
+    "quality": "Balanced",
+    "detailedHumans": false,
+    "warmupFrames": 60,
+    "measuredFrames": 240,
+    "orderPerRig": [
+      "procedural",
+      "gear",
+      "gear",
+      "procedural"
+    ],
+    "proceduralControl": "Gear GLB requests returned 404 in the same build",
+    "summary": {
+      "Signal Tower": {
+        "procedural": {
+          "meanCalls": 168,
+          "meanTriangles": 399579.7208333333,
+          "meanCpuP95Ms": 1.399999976158142,
+          "meanGpuP95Ms": 6.4795359999999995,
+          "meanFrameIntervalP95Ms": 6.649999976158142
+        },
+        "gear": {
+          "meanCalls": 168,
+          "meanTriangles": 482431.37916666665,
+          "meanCpuP95Ms": 1.449999988079071,
+          "meanGpuP95Ms": 7.015616,
+          "meanFrameIntervalP95Ms": 6.450000017881393
+        }
+      },
+      "Arena": {
+        "procedural": {
+          "meanCalls": 127,
+          "meanTriangles": 351852.9166666666,
+          "meanCpuP95Ms": 1.0999999642372131,
+          "meanGpuP95Ms": 5.98784,
+          "meanFrameIntervalP95Ms": 6.450000017881393
+        },
+        "gear": {
+          "meanCalls": 127,
+          "meanTriangles": 438719.07499999995,
+          "meanCpuP95Ms": 1.149999976158142,
+          "meanGpuP95Ms": 6.3307839999999995,
+          "meanFrameIntervalP95Ms": 6.550000011920929
+        }
+      }
+    },
+    "runs": [
+      {
+        "stage": "Signal Tower",
+        "gear": false,
+        "renderTier": "high",
+        "housingPreviewMeshes": 0,
+        "calls": 168,
+        "triangles": 399579.7916666667,
+        "textures": 25,
+        "cpuMs": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.399999976158142,
+          "p99": 1.5
+        },
+        "gpuMs": {
+          "count": 239,
+          "p50": 4.055104,
+          "p95": 5.839584,
+          "p99": 7.727168
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 5.899999976158142,
+          "p95": 6.599999964237213,
+          "p99": 6.699999988079071
+        },
+        "medianFps": 169.49152610864286
+      },
+      {
+        "stage": "Signal Tower",
+        "gear": true,
+        "renderTier": "high",
+        "housingPreviewMeshes": 168,
+        "calls": 168,
+        "triangles": 482431.35833333334,
+        "textures": 31,
+        "cpuMs": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.5,
+          "p99": 1.600000023841858
+        },
+        "gpuMs": {
+          "count": 239,
+          "p50": 4.19792,
+          "p95": 6.228128,
+          "p99": 9.111904
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 6,
+          "p95": 6.5,
+          "p99": 6.899999976158142
+        },
+        "medianFps": 166.66666666666666
+      },
+      {
+        "stage": "Signal Tower",
+        "gear": true,
+        "renderTier": "high",
+        "housingPreviewMeshes": 168,
+        "calls": 168,
+        "triangles": 482431.4,
+        "textures": 31,
+        "cpuMs": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.399999976158142,
+          "p99": 1.5
+        },
+        "gpuMs": {
+          "count": 238,
+          "p50": 4.125312,
+          "p95": 7.803104,
+          "p99": 8.515488
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 5.899999976158142,
+          "p95": 6.400000035762787,
+          "p99": 6.600000023841858
+        },
+        "medianFps": 169.49152610864286
+      },
+      {
+        "stage": "Signal Tower",
+        "gear": false,
+        "renderTier": "high",
+        "housingPreviewMeshes": 0,
+        "calls": 168,
+        "triangles": 399579.65,
+        "textures": 25,
+        "cpuMs": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.399999976158142,
+          "p99": 1.5
+        },
+        "gpuMs": {
+          "count": 239,
+          "p50": 4.03184,
+          "p95": 7.119488,
+          "p99": 8.736544
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 5.899999976158142,
+          "p95": 6.699999988079071,
+          "p99": 6.899999976158142
+        },
+        "medianFps": 169.49152610864286
+      },
+      {
+        "stage": "Arena",
+        "gear": false,
+        "renderTier": "high",
+        "housingPreviewMeshes": 0,
+        "calls": 127,
+        "triangles": 351852.76666666666,
+        "textures": 25,
+        "cpuMs": {
+          "count": 240,
+          "p50": 0.800000011920929,
+          "p95": 1.0999999642372131,
+          "p99": 1.2000000476837158
+        },
+        "gpuMs": {
+          "count": 238,
+          "p50": 4.234496,
+          "p95": 5.209152,
+          "p99": 8.56448
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 5.899999976158142,
+          "p95": 6.400000035762787,
+          "p99": 6.699999988079071
+        },
+        "medianFps": 169.49152610864286
+      },
+      {
+        "stage": "Arena",
+        "gear": true,
+        "renderTier": "high",
+        "housingPreviewMeshes": 176,
+        "calls": 127,
+        "triangles": 438719.06666666665,
+        "textures": 30,
+        "cpuMs": {
+          "count": 240,
+          "p50": 0.8999999761581421,
+          "p95": 1.199999988079071,
+          "p99": 1.399999976158142
+        },
+        "gpuMs": {
+          "count": 238,
+          "p50": 4.205152,
+          "p95": 5.137216,
+          "p99": 5.768224
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 5.900000035762787,
+          "p95": 6.5,
+          "p99": 6.800000011920929
+        },
+        "medianFps": 169.49152439635776
+      },
+      {
+        "stage": "Arena",
+        "gear": true,
+        "renderTier": "high",
+        "housingPreviewMeshes": 176,
+        "calls": 127,
+        "triangles": 438719.0833333333,
+        "textures": 30,
+        "cpuMs": {
+          "count": 240,
+          "p50": 0.800000011920929,
+          "p95": 1.0999999642372131,
+          "p99": 1.100000023841858
+        },
+        "gpuMs": {
+          "count": 239,
+          "p50": 4.191392,
+          "p95": 7.524352,
+          "p99": 9.092288
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 5.900000035762787,
+          "p95": 6.600000023841858,
+          "p99": 6.800000011920929
+        },
+        "medianFps": 169.49152439635776
+      },
+      {
+        "stage": "Arena",
+        "gear": false,
+        "renderTier": "high",
+        "housingPreviewMeshes": 0,
+        "calls": 127,
+        "triangles": 351853.06666666665,
+        "textures": 25,
+        "cpuMs": {
+          "count": 240,
+          "p50": 0.800000011920929,
+          "p95": 1.0999999642372131,
+          "p99": 1.2000000476837158
+        },
+        "gpuMs": {
+          "count": 238,
+          "p50": 4.198688,
+          "p95": 6.766528,
+          "p99": 8.50496
+        },
+        "frameIntervalMs": {
+          "count": 240,
+          "p50": 5.800000011920929,
+          "p95": 6.5,
+          "p99": 6.699999988079071
+        },
+        "medianFps": 172.41379274908059
+      }
+    ]
+  },
+  "pendingWitnesses": [
+    "4060 laptop lead measurement",
+    "Physical Quest 3S"
+  ]
+}
