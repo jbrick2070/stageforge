@@ -414,7 +414,7 @@ test('Sprint 23B: neon draw and phone buffer budgets', async ({ page }) => {
 
 const measurePairs = async (page, pairs, warmupFrames, sampleFrames) => {
   const out = [];
-  for (let i = 0; i < pairs; i++) for (const enabled of [false, true]) {
+  for (let i = 0; i < pairs; i++) for (const enabled of i % 2 ? [true, false] : [false, true]) {
     await settleLook(page, enabled);
     const report = sampleFrames ? await page.evaluate(
       ({ warmupFrames: warm, sampleFrames: samples }) => window.stageforgeProbe.measureFrames({ warmupFrames: warm, sampleFrames: samples, gpu: true }),

@@ -648,9 +648,7 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
                     onChange={(e) => onChangeSettings({ lookNeonFrame: e.target.checked })}
                     className="h-4 w-4 accent-cyan-400"
                   />
-                  <span>
-                    Neon architectural framing <span className="text-zinc-400">(default)</span>
-                  </span>
+                  <span>Neon architectural framing</span>
                 </label>
 
                 <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">

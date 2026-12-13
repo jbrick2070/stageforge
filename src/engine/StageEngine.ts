@@ -4064,6 +4064,11 @@ export class StageEngine {
     physicalDmxU2: number[];
   } {
     if (this.standby) throw new Error('stepAndReadLuminance called while StageEngine is in standby');
+    if (elapsedMs !== undefined && (
+      !Number.isFinite(elapsedMs) || elapsedMs < 0 || this.rafId !== null || this.dmxFrameListener || this.webXrLease
+    )) {
+      throw new Error('Fixed-time capture requires a paused, isolated preview and a nonnegative time.');
+    }
     const safeDtMs = Math.max(1, Math.min(250, Number.isFinite(dtMs) ? dtMs : 16.667));
     const dt = safeDtMs / 1000;
     this.elapsed = elapsedMs === undefined ? this.elapsed + dt : elapsedMs / 1000;

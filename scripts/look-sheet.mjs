@@ -3,7 +3,7 @@
 import { chromium, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, createServer, preview } from 'vite';
@@ -26,7 +26,7 @@ if (!process.env.LOCALAPPDATA) throw new Error('LOCALAPPDATA is required for loo
 
 const size = { width: 1920, height: 1080 };
 const seed = 0x23d0cafe;
-const showTimeMs = 8000;
+const showTimeMs = 24_000;
 const lookRoot = join(process.env.LOCALAPPDATA, 'stageforge-overnight', 'look');
 const directory = join(lookRoot, `sprint-${values.sprint}`, values.neon === 'on' ? 'neon-on' : '');
 const captureFile = id => `${id}.png`;
@@ -70,6 +70,7 @@ async function prepareView(page, view) {
       await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name))
         .toBe('Signal Tower Broadcast Rig');
     }
+    await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
     const dim = view.scene === 'dim';
     const cue = page.getByRole('button', { name: dim ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
     if (view.scene !== 'festival' || await cue.count()) await cue.click();
@@ -103,8 +104,9 @@ async function capture(page) {
     probe.setPreviewFramesPaused(true);
     try {
       probe.resetParticles(seed);
-      const tickMs = 1000 / 60;
-      for (let i = 60; i >= 0; i--) probe.stepAndReadLuminance(tickMs, undefined, showTimeMs - i * tickMs);
+      // Settle history-dependent motors and lighting before the final fixed-time frame.
+      const tickMs = 250;
+      for (let i = 48; i >= 0; i--) probe.stepAndReadLuminance(tickMs, undefined, showTimeMs - i * tickMs);
       const image = probe.redrawAndCapture();
       const diagnostics = probe.graphicsProbe();
       const particleFree = probe.redrawAndCapture({ hideParticles: true });
@@ -171,6 +173,20 @@ function percentiles(summary) {
   return summary.count ? { p50: summary.p50, p95: summary.p95, p99: summary.p99, samples: summary.count } : null;
 }
 
+async function measure(page, viewId) {
+  let timer;
+  try {
+    return await Promise.race([
+      page.evaluate(() => window.stageforgeProbe.measureFrames({ warmupFrames: 60, sampleFrames: 240, gpu: true })),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Frame measurement timed out for ${viewId}`)), 120_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function countChangedPixels(page, before, after) {
   return page.evaluate(async ({ before, after }) => {
     const canvas = document.createElement('canvas');
@@ -201,7 +217,7 @@ async function main() {
   if (compareDir === resolve(directory)) throw new Error('--compare must point to a different capture directory');
   if (compareDir) {
     await Promise.all(views.flatMap(view => [captureFile(view.id), particleFreeFile(view.id)]
-      .map(file => readFile(join(compareDir, file)))));
+      .map(file => access(join(compareDir, file)))));
   }
   if (!values.dev && !values.built) await build({ logLevel: 'warn' });
   const server = values.dev
@@ -221,13 +237,13 @@ async function main() {
         const page = await context.newPage();
         await page.goto(`${baseURL}/?probe`);
         await page.waitForFunction(() => window.stageforgeProbe?.measureFrames);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
         await page.addStyleTag({ content: '.stage-viewport { width: 1920px !important; height: 1080px !important; }' });
         await page.evaluate(() => window.stageforgeProbe.setQualityPreset('balanced'));
         await prepareView(page, view);
         const { image, particleFree, ...snapshot } = await capture(page);
         if (snapshot.quality !== 'balanced') throw new Error(`Expected Balanced for ${view.id}`);
-        const report = await page.evaluate(() =>
-          window.stageforgeProbe.measureFrames({ warmupFrames: 60, sampleFrames: 240, gpu: true }));
+        const report = await measure(page, view.id);
         if (report.recordedFrames !== 240) throw new Error(`Incomplete frame sample for ${view.id}`);
         await writeFile(join(directory, captureFile(view.id)), fromDataUrl(image));
         await writeFile(join(directory, particleFreeFile(view.id)), fromDataUrl(particleFree));
@@ -253,8 +269,13 @@ async function main() {
         await context.close();
       }
     }
-    const sheet = join(directory, compareDir ? 'comparison.png' : 'look-sheet.png');
-    await writeFile(sheet, await compose(browser, rows, Boolean(compareDir)));
+    const sheet = join(directory, 'look-sheet.png');
+    await writeFile(sheet, await compose(browser, rows, false));
+    if (compareDir) {
+      const comparison = join(directory, 'comparison.png');
+      await writeFile(comparison, await compose(browser, rows, true));
+      console.log(comparison);
+    }
     const receipt = {
       sprint: Number(values.sprint),
       baseRevision: execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(),

@@ -315,21 +315,34 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
 });
 
 test('the built renderer migrates legacy neon settings and persists an explicit opt-in', async () => {
-  await page.evaluate(() => {
-    localStorage.setItem('stageforge.render.v1', JSON.stringify({ lookNeonFrame: true, bloom: 'half' }));
-  });
-  await page.reload();
-  await page.getByTestId('display-settings-toggle').click();
-  await page.getByTestId('display-advanced-summary').click();
-  const checkbox = page.getByTestId('render-neon-frame-checkbox');
-  await expect(checkbox).not.toBeChecked();
-  await checkbox.check();
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('stageforge.render.v1'))))
-    .toMatchObject({ lookRevision: 1, lookNeonFrame: true, bloom: 'half' });
-  await page.reload();
-  await page.getByTestId('display-settings-toggle').click();
-  await page.getByTestId('display-advanced-summary').click();
-  await expect(checkbox).toBeChecked();
+  const keys = ['stageforge.render.v1', 'stageforge.quality.v1'];
+  const previous = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
+  const openNeonSettings = async () => {
+    await page.getByTestId('display-settings-toggle').click();
+    await page.getByTestId('display-advanced-summary').click();
+    return page.getByTestId('render-neon-frame-checkbox');
+  };
+  try {
+    await page.evaluate(key => {
+      localStorage.setItem(key, JSON.stringify({ lookNeonFrame: true, bloom: 'half' }));
+    }, keys[0]);
+    await page.reload();
+    const checkbox = await openNeonSettings();
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)), keys[0]))
+      .toMatchObject({ lookRevision: 1, lookNeonFrame: true, bloom: 'half' });
+    await page.reload();
+    await expect(await openNeonSettings()).toBeChecked();
+  } finally {
+    await page.evaluate(({ keys, previous }) => {
+      keys.forEach((key, index) => {
+        if (previous[index] === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous[index]);
+      });
+    }, { keys, previous });
+    await page.reload();
+  }
 });
 
 test('the packaged XR show opens from the splash with no native bridge or file commands @safety', async () => {
