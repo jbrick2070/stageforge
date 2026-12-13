@@ -1,11 +1,12 @@
+import { sha256 } from '../data/bundleAssets';
 import { DETROIT_CONCERT_ACTS, DETROIT_CONCERT_AUDIO_DIR } from '../data/concertSetlist';
+import { DETROIT_TRACK_INTEGRITY } from './detroitTrackIntegrity';
 import { CONCERT_MEDIA_CACHE_NAME, DETROIT_AUDIO_PATH_RE } from './swLogic';
 
 export { CONCERT_MEDIA_CACHE_NAME } from './swLogic';
 export const MAX_CONCERT_TRACK_BYTES = 16 * 1024 * 1024;
 export const MAX_CONCERT_TOTAL_BYTES = 48 * 1024 * 1024;
 export const CONCERT_QUOTA_HEADROOM_BYTES = 8 * 1024 * 1024;
-const ESTIMATED_BYTES_PER_TRACK = 5 * 1024 * 1024;
 
 export interface DetroitOfflineTrackEntry {
   readonly actNumber: number;
@@ -13,6 +14,8 @@ export interface DetroitOfflineTrackEntry {
   readonly title: string;
   readonly relativePath: string;
   readonly url: string;
+  readonly bytes: number;
+  readonly sha256: string;
 }
 
 export interface DetroitOfflineStatus {
@@ -45,8 +48,9 @@ export function resolveDetroitOfflineTracks(baseUrl: string, baseHref: string): 
   const scope = new URL(baseUrl, baseHref);
   return DETROIT_CONCERT_ACTS.map((act) => {
     const relativePath = `${DETROIT_CONCERT_AUDIO_DIR}${act.file}`;
-    if (!DETROIT_AUDIO_PATH_RE.test(relativePath)) {
-      throw new Error(`Invalid Detroit concert track path: ${relativePath}`);
+    const integrity = DETROIT_TRACK_INTEGRITY[act.file];
+    if (!DETROIT_AUDIO_PATH_RE.test(relativePath) || !integrity) {
+      throw new Error(`Unknown Detroit concert track: ${relativePath}`);
     }
     return {
       actNumber: act.actNumber,
@@ -54,6 +58,7 @@ export function resolveDetroitOfflineTracks(baseUrl: string, baseHref: string): 
       title: act.title,
       relativePath,
       url: new URL(relativePath, scope).href,
+      ...integrity,
     };
   });
 }
@@ -63,23 +68,83 @@ function defaultCacheStorage(): CacheStorage | undefined {
 }
 
 function defaultStorageManager(): Pick<StorageManager, 'estimate' | 'persist'> | undefined {
-  return typeof navigator !== 'undefined' && navigator.storage ? navigator.storage : undefined;
+  return typeof navigator !== 'undefined' ? navigator.storage : undefined;
 }
 
-async function responseByteLength(response: Response): Promise<number> {
-  const headerLen = response.headers.get('content-length');
-  if (headerLen && /^\d+$/.test(headerLen.trim())) {
-    const parsed = Number(headerLen.trim());
-    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+async function verifyTrack(
+  response: Response,
+  track: DetroitOfflineTrackEntry,
+  remainingBytes: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const length = response.headers.get('content-length');
+  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  const maxBytes = Math.min(track.bytes, MAX_CONCERT_TRACK_BYTES, remainingBytes);
+  const body = response.body;
+  try {
+    if (response.status !== 200 || response.redirected || (response.url && response.url !== track.url)) {
+      throw new Error(`Unexpected audio response (HTTP ${response.status}).`);
+    }
+    if (type !== 'audio/mpeg' && type !== 'audio/mp3' && type !== 'application/octet-stream') {
+      throw new Error('The server did not return MP3 audio.');
+    }
+    if (!body || track.bytes > maxBytes || (length !== null && Number(length) !== track.bytes)) {
+      throw new Error('The audio byte size does not match the shipped track.');
+    }
+    signal?.throwIfAborted();
+  } catch (error) {
+    void body?.cancel().catch(() => {});
+    throw error;
   }
-  const buf = await response.clone().arrayBuffer();
-  return buf.byteLength;
+
+  const data = new Uint8Array(track.bytes);
+  const reader = body.getReader();
+  const abort = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', abort, { once: true });
+  let offset = 0;
+  try {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      signal?.throwIfAborted();
+      if (offset + chunk.value.byteLength > maxBytes) {
+        throw new Error('The audio exceeds the shipped byte size.');
+      }
+      data.set(chunk.value, offset);
+      offset += chunk.value.byteLength;
+    }
+    signal?.throwIfAborted();
+    if (offset !== track.bytes) throw new Error('The audio download is truncated.');
+    if (await sha256(data) !== track.sha256) throw new Error('The audio SHA-256 does not match the shipped track.');
+    signal?.throwIfAborted();
+    return data;
+  } catch (error) {
+    abort();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', abort);
+    reader.releaseLock();
+  }
 }
 
-/**
- * Inspect how many of the 7 Detroit concert tracks are verified in `stageforge-concert-media-v1`.
- * Never creates an empty cache when none exists.
- */
+async function verifiedTracks(cache: Cache, tracks: readonly DetroitOfflineTrackEntry[], signal?: AbortSignal) {
+  const verified = new Set<string>();
+  let totalBytes = 0;
+  for (const track of tracks) {
+    signal?.throwIfAborted();
+    const response = await cache.match(track.url);
+    if (!response) continue;
+    try {
+      await verifyTrack(response, track, MAX_CONCERT_TOTAL_BYTES - totalBytes, signal);
+      verified.add(track.url);
+      totalBytes += track.bytes;
+    } catch {
+      signal?.throwIfAborted();
+      // Re-download an unverified legacy entry on the next explicit save.
+    }
+  }
+  return { verified, totalBytes };
+}
+
+/** Inspect the actual cached bytes without creating an empty cache. */
 export async function inspectDetroitOfflineCache(
   baseUrl: string,
   baseHref: string,
@@ -87,39 +152,18 @@ export async function inspectDetroitOfflineCache(
 ): Promise<DetroitOfflineStatus> {
   const tracks = resolveDetroitOfflineTracks(baseUrl, baseHref);
   const store = deps?.cacheStorage ?? defaultCacheStorage();
-  if (!store) {
-    return { supported: false, cachedCount: 0, totalCount: tracks.length, totalBytes: 0, ready: false };
-  }
+  const empty = { supported: !!store, cachedCount: 0, totalCount: tracks.length, totalBytes: 0, ready: false };
   try {
-    const exists = await store.has(CONCERT_MEDIA_CACHE_NAME);
-    if (!exists) {
-      return { supported: true, cachedCount: 0, totalCount: tracks.length, totalBytes: 0, ready: false };
-    }
+    if (!store || !await store.has(CONCERT_MEDIA_CACHE_NAME)) return empty;
     const cache = await store.open(CONCERT_MEDIA_CACHE_NAME);
-    let cachedCount = 0;
-    let totalBytes = 0;
-    for (const track of tracks) {
-      const matched = await cache.match(track.url);
-      if (!matched || matched.status !== 200) continue;
-      const bytes = await responseByteLength(matched);
-      if (bytes <= 0 || bytes > MAX_CONCERT_TRACK_BYTES) continue;
-      cachedCount++;
-      totalBytes += bytes;
-    }
-    const ready = cachedCount === tracks.length && totalBytes <= MAX_CONCERT_TOTAL_BYTES;
-    return { supported: true, cachedCount, totalCount: tracks.length, totalBytes, ready };
+    const { verified, totalBytes } = await verifiedTracks(cache, tracks);
+    return { ...empty, cachedCount: verified.size, totalBytes, ready: verified.size === tracks.length };
   } catch {
-    return { supported: false, cachedCount: 0, totalCount: tracks.length, totalBytes: 0, ready: false };
+    return { ...empty, supported: false };
   }
 }
 
-/**
- * Sequentially download and verify the 7 Detroit MP3 tracks into `stageforge-concert-media-v1`.
- * - Enforces same-origin non-redirected `200`, `<= 16 MiB/file`, `<= 48 MiB` aggregate.
- * - Checks `navigator.storage.estimate()` free `>= remaining + 8 MiB` when available.
- * - Calls best-effort `navigator.storage.persist()`.
- * - Preserves already-completed tracks on cancellation; reports `ready` only when all 7 are verified.
- */
+/** Download verified, bounded copies while keeping completed tracks available on cancellation. */
 export async function downloadDetroitOfflineCache(
   baseUrl: string,
   baseHref: string,
@@ -132,226 +176,74 @@ export async function downloadDetroitOfflineCache(
   const tracks = resolveDetroitOfflineTracks(baseUrl, baseHref);
   const store = options?.deps?.cacheStorage ?? defaultCacheStorage();
   const fetchFn = options?.deps?.fetchFn ?? fetch;
-  const storageMgr = options?.deps?.storageManager ?? defaultStorageManager();
-  const expectedOrigin = new URL(baseUrl, baseHref).origin;
-
-  if (!store) {
-    return {
-      supported: false,
-      cachedCount: 0,
-      totalCount: tracks.length,
-      totalBytes: 0,
-      ready: false,
-      status: 'error',
-      message: 'Offline storage is unavailable in this browser.',
-    };
-  }
-
-  try {
-    await storageMgr?.persist?.().catch(() => false);
-  } catch {
-    // Persistence is best-effort.
-  }
-
-  const checkQuota = async (remainingTracks: number): Promise<string | null> => {
-    if (!storageMgr?.estimate) return null;
-    try {
-      const est = await storageMgr.estimate();
-      if (typeof est.quota === 'number' && typeof est.usage === 'number' && Number.isFinite(est.quota) && Number.isFinite(est.usage)) {
-        const free = Math.max(0, est.quota - est.usage);
-        const remainingBytes = remainingTracks * ESTIMATED_BYTES_PER_TRACK;
-        const needed = remainingBytes + CONCERT_QUOTA_HEADROOM_BYTES;
-        if (free < needed) {
-          const remainingMiB = Math.max(1, Math.ceil(remainingBytes / (1024 * 1024)));
-          return `Not enough free browser storage for offline Detroit audio (needs ~${remainingMiB} MiB + 8 MiB headroom).`;
-        }
-      }
-    } catch {
-      // Proceed if storage estimate is blocked.
-    }
-    return null;
-  };
-
-  let cache: Cache;
-  try {
-    cache = await store.open(CONCERT_MEDIA_CACHE_NAME);
-  } catch {
-    return {
-      supported: false,
-      cachedCount: 0,
-      totalCount: tracks.length,
-      totalBytes: 0,
-      ready: false,
-      status: 'error',
-      message: 'Could not open offline concert cache.',
-    };
-  }
-
+  const storage = options?.deps?.storageManager ?? defaultStorageManager();
+  const signal = options?.signal;
   let cachedCount = 0;
   let totalBytes = 0;
-  const cachedByUrl = new Map<string, number>();
+  const result = (status: DetroitOfflineDownloadResult['status'], message?: string): DetroitOfflineDownloadResult => ({
+    supported: !!store, cachedCount, totalCount: tracks.length, totalBytes, ready: status === 'ready', status, message,
+  });
 
-  for (const track of tracks) {
-    const existing = await cache.match(track.url);
-    if (existing && existing.status === 200) {
-      const bytes = await responseByteLength(existing);
-      if (bytes > 0 && bytes <= MAX_CONCERT_TRACK_BYTES) {
-        cachedByUrl.set(track.url, bytes);
-        cachedCount++;
-        totalBytes += bytes;
-      }
+  if (!store) return result('error', 'Offline storage is unavailable in this browser.');
+  let activeTrack: DetroitOfflineTrackEntry | undefined;
+  try {
+    signal?.throwIfAborted();
+    await storage?.persist?.().catch(() => false);
+    const cache = await store.open(CONCERT_MEDIA_CACHE_NAME);
+    const existing = await verifiedTracks(cache, tracks, signal);
+    cachedCount = existing.verified.size;
+    totalBytes = existing.totalBytes;
+    const remaining = tracks.filter((track) => !existing.verified.has(track.url));
+    const remainingBytes = remaining.reduce((total, track) => total + track.bytes, 0);
+    if (totalBytes + remainingBytes > MAX_CONCERT_TOTAL_BYTES) {
+      return result('error', 'Detroit offline concert audio exceeds the 48 MiB total cache limit.');
     }
-  }
-
-  if (cachedCount === tracks.length && totalBytes <= MAX_CONCERT_TOTAL_BYTES) {
-    return { supported: true, cachedCount, totalCount: tracks.length, totalBytes, ready: true, status: 'ready' };
-  }
-
-  const quotaError = await checkQuota(tracks.length - cachedCount);
-  if (quotaError) {
-    return {
-      supported: true,
-      cachedCount,
-      totalCount: tracks.length,
-      totalBytes,
-      ready: false,
-      status: 'error',
-      message: quotaError,
-    };
-  }
-
-  for (let i = 0; i < tracks.length; i++) {
-    const track = tracks[i];
-    if (options?.signal?.aborted) {
-      return {
-        supported: true,
-        cachedCount,
-        totalCount: tracks.length,
-        totalBytes,
-        ready: false,
-        status: 'cancelled',
-      };
+    const estimate = remaining.length ? await storage?.estimate?.().catch(() => undefined) : undefined;
+    const { quota, usage } = estimate ?? {};
+    if (typeof quota === 'number' && typeof usage === 'number' &&
+        Number.isFinite(quota) && Number.isFinite(usage) && quota - usage < remainingBytes + CONCERT_QUOTA_HEADROOM_BYTES) {
+      return result('error', 'Not enough free browser storage for Detroit concert audio and 8 MiB headroom.');
     }
-    if (cachedByUrl.has(track.url)) continue;
 
-    options?.onProgress?.({
-      cachedCount,
-      totalCount: tracks.length,
-      totalBytes,
-      currentActTitle: track.title,
-    });
-
-    try {
-      const response = await fetchFn(track.url, {
-        cache: 'no-store',
-        redirect: 'error',
-        signal: options?.signal,
+    for (const track of remaining) {
+      signal?.throwIfAborted();
+      activeTrack = track;
+      options?.onProgress?.({ cachedCount, totalCount: tracks.length, totalBytes, currentActTitle: track.title });
+      const response = await fetchFn(track.url, { cache: 'reload', redirect: 'error', signal });
+      const data = await verifyTrack(response, track, MAX_CONCERT_TOTAL_BYTES - totalBytes, signal);
+      signal?.throwIfAborted();
+      const headers = new Headers({
+        'Content-Type': 'audio/mpeg', 'Content-Length': String(data.byteLength), 'Accept-Ranges': 'bytes',
       });
-      if (options?.signal?.aborted) {
-        return { supported: true, cachedCount, totalCount: tracks.length, totalBytes, ready: false, status: 'cancelled' };
+      for (const name of ['ETag', 'Last-Modified']) {
+        const value = response.headers.get(name);
+        if (value) headers.set(name, value);
       }
-      if (response.status !== 200 || response.redirected) {
-        return {
-          supported: true,
-          cachedCount,
-          totalCount: tracks.length,
-          totalBytes,
-          ready: false,
-          status: 'error',
-          message: `Act ${track.actNumber} audio returned an unexpected response (${response.status}).`,
-        };
-      }
-      const resolvedUrl = response.url ? new URL(response.url, track.url) : new URL(track.url);
-      if (resolvedUrl.origin !== expectedOrigin) {
-        return {
-          supported: true,
-          cachedCount,
-          totalCount: tracks.length,
-          totalBytes,
-          ready: false,
-          status: 'error',
-          message: `Act ${track.actNumber} audio did not match same-origin policy.`,
-        };
-      }
-
-      const data = await response.arrayBuffer();
-      if (options?.signal?.aborted) {
-        return { supported: true, cachedCount, totalCount: tracks.length, totalBytes, ready: false, status: 'cancelled' };
-      }
-      const size = data.byteLength;
-      if (size <= 0 || size > MAX_CONCERT_TRACK_BYTES) {
-        return {
-          supported: true,
-          cachedCount,
-          totalCount: tracks.length,
-          totalBytes,
-          ready: false,
-          status: 'error',
-          message: `Act ${track.actNumber} audio exceeds the 16 MiB track limit.`,
-        };
-      }
-      if (totalBytes + size > MAX_CONCERT_TOTAL_BYTES) {
-        return {
-          supported: true,
-          cachedCount,
-          totalCount: tracks.length,
-          totalBytes,
-          ready: false,
-          status: 'error',
-          message: 'Detroit offline concert audio exceeds the 48 MiB total cache limit.',
-        };
-      }
-
-      const headers = new Headers();
-      const ct = response.headers.get('content-type');
-      headers.set('Content-Type', ct && /^audio\//i.test(ct) ? ct : 'audio/mpeg');
-      headers.set('Content-Length', String(size));
-      headers.set('Accept-Ranges', 'bytes');
-      const etag = response.headers.get('etag');
-      if (etag) headers.set('ETag', etag);
-      const lastModified = response.headers.get('last-modified');
-      if (lastModified) headers.set('Last-Modified', lastModified);
-
       await cache.put(track.url, new Response(data, { status: 200, headers }));
-      cachedByUrl.set(track.url, size);
       cachedCount++;
-      totalBytes += size;
-      options?.onProgress?.({
-        cachedCount,
-        totalCount: tracks.length,
-        totalBytes,
-        currentActTitle: track.title,
-      });
-    } catch (error) {
-      if (options?.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
-        return { supported: true, cachedCount, totalCount: tracks.length, totalBytes, ready: false, status: 'cancelled' };
-      }
-      return {
-        supported: true,
-        cachedCount,
-        totalCount: tracks.length,
-        totalBytes,
-        ready: false,
-        status: 'error',
-        message: `Could not download Act ${track.actNumber} (${track.title}). Check your connection and try again.`,
-      };
+      totalBytes += data.byteLength;
     }
-  }
 
-  const verified = await inspectDetroitOfflineCache(baseUrl, baseHref, options?.deps);
-  return {
-    ...verified,
-    status: verified.ready ? 'ready' : 'error',
-    ...(verified.ready ? {} : { message: 'Some Detroit offline tracks could not be verified.' }),
-  };
+    signal?.throwIfAborted();
+    const checked = await inspectDetroitOfflineCache(baseUrl, baseHref, options?.deps);
+    signal?.throwIfAborted();
+    return {
+      ...checked,
+      status: checked.ready ? 'ready' : 'error',
+      message: checked.ready ? undefined : 'Some Detroit offline tracks could not be verified.',
+    };
+  } catch (error) {
+    if (signal?.aborted) return result('cancelled');
+    const detail = error instanceof Error ? error.message : String(error);
+    return result('error', activeTrack ? `Act ${activeTrack.actNumber} (${activeTrack.title}): ${detail}` : detail);
+  }
 }
 
-/** Delete the opt-in Detroit concert media cache (`stageforge-concert-media-v1`). */
+/** Delete the opt-in Detroit concert media cache. */
 export async function removeDetroitOfflineCache(deps?: Pick<DetroitOfflineDeps, 'cacheStorage'>): Promise<boolean> {
   const store = deps?.cacheStorage ?? defaultCacheStorage();
-  if (!store) return false;
   try {
-    return await store.delete(CONCERT_MEDIA_CACHE_NAME);
+    return await store?.delete(CONCERT_MEDIA_CACHE_NAME) ?? false;
   } catch {
     return false;
   }

@@ -321,8 +321,8 @@ showcase.spec.mjs > Signal Tower full screen stack and lasers meet the hardware 
 xr2-pwa.spec.mjs > Sprint 43: cold Studio startup fetches 0 schema chunks, and offline saved-design boot, legacy v3 open, and custom XR walk load schemas from SW cache @safety @serial-perf
 xr2-pwa.spec.mjs > Studio and XR manifests install with distinct IDs and launch offline @safety @serial-perf
 xr2-pwa.spec.mjs > XR2 PWA recovers from a stalled HTML response in three seconds @safety @serial-perf
+xr2-pwa.spec.mjs > XR2 PWA retains the open editor offline until release B can retire release A @safety @serial-perf
 xr2-pwa.spec.mjs > XR2 PWA runs the shipped track and cinema show offline @safety @serial-perf
-xr2-pwa.spec.mjs > XR2 PWA serves release B editor and XR HTML on first online navigation and purges release A @safety @serial-perf
 xr2-pwa.spec.mjs > XR2 PWA stable worker URL tears down its registration and every project cache @safety @serial-perf
 xr2-show.spec.mjs > XR2 preloads the shipped track and starts immersive VR from one trusted click @safety @serial-perf
 

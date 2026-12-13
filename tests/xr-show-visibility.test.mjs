@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -117,13 +118,19 @@ test('XrVisibilityPauseController pauses on document/xr visibility blocks and au
   assert.equal(ctrl.setBlocked('xr', false, false), 'none');
 });
 
-test('concertMediaCache validates Detroit tracks, enforces quota & caps, preserves partial progress on cancel, and supports remove', async () => {
+test('concertMediaCache verifies shipped tracks, preserves partial progress on cancel, and supports remove', async () => {
   const base = 'https://stageforge.example/stageforge/';
   const tracks = resolveDetroitOfflineTracks('./', base);
   assert.equal(tracks.length, 7);
   assert.ok(tracks.every(t => isDetroitAudioAssetPath(t.relativePath)));
   assert.equal(isDetroitAudioAssetPath('demo/track.mp3'), false);
   assert.equal(isDetroitAudioAssetPath('demo/detroit/../evil.mp3'), false);
+  const shipped = new Map(await Promise.all(tracks.map(async (track) => {
+    const bytes = await readFile(new URL(`../public/${track.relativePath}`, import.meta.url));
+    assert.equal(track.bytes, bytes.byteLength);
+    assert.equal(track.sha256, createHash('sha256').update(bytes).digest('hex'));
+    return [track.url, bytes];
+  })));
 
   const cacheStorage = createFakeCacheStorage();
   const initial = await inspectDetroitOfflineCache('./', base, { cacheStorage });
@@ -161,8 +168,7 @@ test('concertMediaCache validates Detroit tracks, enforces quota & caps, preserv
       fetchFn: async (url) => {
         fetched++;
         if (fetched === 3) abortCtrl.abort();
-        const bytes = new Uint8Array(2048).fill(fetched);
-        return new Response(bytes, {
+        return new Response(shipped.get(url), {
           status: 200,
           headers: { 'Content-Type': 'audio/mpeg', 'ETag': `"act-${fetched}"` },
         });
@@ -183,9 +189,9 @@ test('concertMediaCache validates Detroit tracks, enforces quota & caps, preserv
         estimate: async () => ({ quota: 500 * 1024 * 1024, usage: 0 }),
         persist: async () => true,
       },
-      fetchFn: async () => {
+      fetchFn: async (url) => {
         resumeFetches++;
-        return new Response(new Uint8Array(2048).fill(9), {
+        return new Response(shipped.get(url), {
           status: 200,
           headers: { 'Content-Type': 'audio/mpeg', 'ETag': `"res-${resumeFetches}"` },
         });
@@ -196,6 +202,20 @@ test('concertMediaCache validates Detroit tracks, enforces quota & caps, preserv
   assert.equal(full.status, 'ready');
   assert.equal(full.ready, true);
   assert.equal(full.cachedCount, 7);
+
+  const cache = await cacheStorage.open(CONCERT_MEDIA_CACHE_NAME);
+  const first = tracks[0];
+  const incorrect = Uint8Array.from(shipped.get(first.url));
+  incorrect[0] ^= 1;
+  await cache.put(first.url, new Response(incorrect, {
+    headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(first.bytes) },
+  }));
+  assert.equal((await inspectDetroitOfflineCache('./', base, { cacheStorage })).cachedCount, 6);
+  const corrupt = await downloadDetroitOfflineCache('./', base, {
+    deps: { cacheStorage, fetchFn: async () => new Response(incorrect, { headers: { 'Content-Type': 'audio/mpeg' } }) },
+  });
+  assert.equal(corrupt.ready, false);
+  assert.match(corrupt.message, /SHA-256/);
 
   // Rejects non-200 / redirected responses cleanly
   const badCache = createFakeCacheStorage();
@@ -211,6 +231,32 @@ test('concertMediaCache validates Detroit tracks, enforces quota & caps, preserv
 
   // Remove deletes the cache bucket cleanly
   assert.equal(await removeDetroitOfflineCache({ cacheStorage }), true);
+  assert.equal((await inspectDetroitOfflineCache('./', base, { cacheStorage })).cachedCount, 0);
+});
+
+test('concertMediaCache cancels a lying oversized body before consuming later chunks', async () => {
+  const base = 'https://stageforge.example/stageforge/';
+  const track = resolveDetroitOfflineTracks('./', base)[0];
+  const cacheStorage = createFakeCacheStorage();
+  let chunks = 0;
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      chunks++;
+      controller.enqueue(new Uint8Array(chunks === 1 ? track.bytes : 1));
+    },
+    cancel() { cancelled = true; },
+  });
+  const result = await downloadDetroitOfflineCache('./', base, {
+    deps: {
+      cacheStorage,
+      fetchFn: async () => new Response(body, { headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(track.bytes) } }),
+    },
+  });
+  assert.equal(result.ready, false);
+  assert.match(result.message, /exceeds the shipped byte size/);
+  assert.equal(cancelled, true);
+  assert.ok(chunks <= 3, `Expected at most one read-ahead chunk, got ${chunks}`);
   assert.equal((await inspectDetroitOfflineCache('./', base, { cacheStorage })).cachedCount, 0);
 });
 

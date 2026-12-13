@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { statSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -39,6 +39,7 @@ async function buildRelease(outDir, version, killSwitch) {
       build: { outDir },
       plugins: [{
         name: 'stageforge-e2e-release',
+        enforce: 'pre',
         transformIndexHtml: () => [{
           tag: 'meta', attrs: { name: 'stageforge-e2e-build', content: version }, injectTo: 'head',
         }],
@@ -46,15 +47,12 @@ async function buildRelease(outDir, version, killSwitch) {
           if (id.endsWith('/src/main.tsx') || id.endsWith('/src/xrShowMain.tsx')) {
             return `${source}\ndocument.documentElement.dataset.testBuild = ${JSON.stringify(version)};\n`;
           }
+          if (id.endsWith('/src/components/ShortcutOverlay.tsx')) {
+            return source.replace('Keyboard &amp; 3D Navigation Shortcuts', `Keyboard &amp; 3D Navigation Shortcuts (${version})`);
+          }
         },
       }],
     });
-    // Pre-read emitted files once during beforeAll so Windows Defender / OS file-cache scans don't bill the first SW install test.
-    const entries = await readdir(outDir, { recursive: true, withFileTypes: true });
-    const files = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
-    for (let i = 0; i < files.length; i += 16) {
-      await Promise.all(files.slice(i, i + 16).map((file) => readFile(file)));
-    }
   } finally {
     if (previous === undefined) delete process.env.STAGEFORGE_SW_KILLSWITCH;
     else process.env.STAGEFORGE_SW_KILLSWITCH = previous;
@@ -76,21 +74,37 @@ test.afterAll(async () => {
 });
 
 const siteTest = test.extend({
-  site: async ({}, use, testInfo) => {
+  site: async ({ context }, use, testInfo) => {
     let release = 'A';
     let killSwitch = false;
     let stallXr = false;
     let serverOffline = false;
     let stalledNavigations = 0;
+    let failedWorkerScripts = 0;
+    let precacheFault;
+    let cacheWriteFault;
+    let audioFault;
     const workerRequests = [];
     const offlineBlockedRequests = [];
-    const requestLog = []; // printed when a test fails: which download broke, and how
+    const requestLog = [];
+    const lifecycle = [];
+    const watchContext = async (target, label) => watchPwaLifecycle(target, (line) => lifecycle.push(`${label}: ${line}`));
+    await watchContext(context, 'default');
     const server = createServer(async (request, response) => {
       const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
-      response.on('close', () => requestLog.push(`${response.writableFinished ? response.statusCode : 'cut'} ${pathname}`));
+      const record = { pathname, start: Date.now() };
+      requestLog.push(record);
+      response.on('close', () => {
+        record.end = Date.now();
+        record.status = response.writableFinished ? response.statusCode : 'cut';
+      });
       if (serverOffline) {
         offlineBlockedRequests.push(pathname);
         request.socket.destroy();
+        return;
+      }
+      if (pathname === '/outside-scope') {
+        response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Cache observer</title>');
         return;
       }
       if (!pathname.startsWith(mount)) {
@@ -106,21 +120,63 @@ const siteTest = test.extend({
 
       try {
         const directory = file === 'sw.js' && killSwitch ? 'kill' : release;
-        if (file === 'sw.js' && request.headers['service-worker'] === 'script') workerRequests.push(directory);
-        const body = await readFile(join(builds, directory, file));
+        const isWorker = file === 'sw.js' && request.headers['service-worker'] === 'script';
+        if (isWorker) {
+          workerRequests.push(directory);
+          if (failedWorkerScripts > 0) {
+            failedWorkerScripts--;
+            response.writeHead(503).end();
+            return;
+          }
+        }
+        if (precacheFault?.remaining > 0 && file.includes(precacheFault.path)) {
+          precacheFault.remaining--;
+          response.writeHead(503).end();
+          return;
+        }
+        let body = await readFile(join(builds, directory, file));
+        let contentType = contentTypes[extname(file)] ?? 'application/octet-stream';
+        if (isWorker && cacheWriteFault && !killSwitch) {
+          const fault = JSON.stringify(cacheWriteFault);
+          body = Buffer.concat([Buffer.from(`
+            const injectedPut = Cache.prototype.put;
+            const injectedFault = ${fault};
+            Cache.prototype.put = function (request, response) {
+              if (request.url.includes(injectedFault.path) && injectedFault.remaining > 0) {
+                injectedFault.remaining--;
+                return Promise.reject(new Error('Injected cache write failure'));
+              }
+              return injectedPut.call(this, request, response);
+            };
+          `), body]);
+        }
+        if (audioFault && file === 'demo/detroit/01-intro.mp3') {
+          if (audioFault === 'html') {
+            body = Buffer.from('<!DOCTYPE html><title>Missing audio</title>');
+            contentType = 'text/html';
+          } else if (audioFault === 'truncated') {
+            body = body.subarray(0, body.length - 1);
+          } else {
+            // No Content-Length. The downloader must stop reading when the stream exceeds the known size.
+            response.writeHead(200, { 'Content-Type': contentType });
+            response.write(body);
+            response.end(Buffer.alloc(1024));
+            return;
+          }
+        }
         if (serverOffline) {
           request.socket.destroy();
           return;
         }
         response.writeHead(200, {
-          'Content-Type': contentTypes[extname(file)] ?? 'application/octet-stream',
+          'Content-Type': contentType,
           'Content-Length': body.length,
           Connection: 'close',
           // Cache release A's HTML in the browser to exercise the worker's no-store fetch on upgrade.
           'Cache-Control': file.endsWith('.html') ? 'public, max-age=600' : 'no-cache',
         }).end(body);
       } catch (error) {
-        requestLog.push(`${error.code} ${pathname}`);
+        record.error = error.code;
         response.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
       }
     });
@@ -131,6 +187,12 @@ const siteTest = test.extend({
         url: `http://127.0.0.1:${server.address().port}${mount}`,
         deploy: version => { release = version; },
         deployKillSwitch: () => { killSwitch = true; },
+        failWorkerScripts: count => { failedWorkerScripts = count; },
+        failPrecache: (path, remaining) => { precacheFault = { path, remaining }; },
+        failCacheWrite: (path, remaining) => { cacheWriteFault = { path, remaining }; },
+        failDetroitAudio: fault => { audioFault = fault; },
+        watchContext,
+        lifecycle: () => [...lifecycle],
         stallXr: () => { stallXr = true; },
         setServerOffline: (offline) => { serverOffline = offline; },
         stalledNavigations: () => stalledNavigations,
@@ -139,10 +201,17 @@ const siteTest = test.extend({
       });
     } finally {
       if (testInfo.status !== testInfo.expectedStatus) {
-        const worker = requestLog.filter((line) => line.endsWith('/sw.js')).join(' | ') || 'never requested';
-        const odd = requestLog.filter((line) => !line.startsWith('200 ')).slice(0, 12).join(' | ') || 'none';
-        console.log(`[PWA_REQUESTS] ${requestLog.length} requests; sw.js: ${worker}; not 200: ${odd}`);
-        await testInfo.attach('server-requests', { body: requestLog.join('\n'), contentType: 'text/plain' });
+        const summarize = ({ pathname, start, end, status, error }) =>
+          `${status ?? 'open'} ${pathname} (+${(end ?? Date.now()) - start} ms${error ? `, ${error}` : ''})`;
+        const isWorkerRequest = ({ pathname }) => pathname.endsWith('/sw.js');
+        const otherRequests = requestLog.filter(record => !isWorkerRequest(record));
+        const worker = requestLog.filter(isWorkerRequest).map(summarize).join(' | ') || 'never requested';
+        const open = otherRequests.filter(({ end }) => end === undefined).map(summarize).join(' | ') || 'none';
+        const odd = otherRequests.filter(({ status }) => status !== undefined && status !== 200).slice(0, 12).map(summarize).join(' | ') || 'none';
+        console.log(`[PWA_REQUESTS] ${requestLog.length} requests; sw.js: ${worker}; open: ${open}; failed: ${odd}`);
+        console.log(`[PWA_LIFECYCLE] ${lifecycle.slice(-30).join(' | ') || 'no lifecycle events'}`);
+        await testInfo.attach('server-requests', { body: JSON.stringify(requestLog, null, 2), contentType: 'application/json' });
+        await testInfo.attach('worker-lifecycle', { body: lifecycle.join('\n'), contentType: 'text/plain' });
       }
       const closed = once(server, 'close');
       server.close();
@@ -169,13 +238,86 @@ function projectCaches(page) {
   return page.evaluate(async () => (await caches.keys()).filter(name => name.startsWith('stageforge-pwa-')));
 }
 
-// With no controller, reports the registration state, so a failed install reads differently from a slow one.
-function expectController(page, timeout = pollOptions.timeout) {
-  return expect.poll(() => page.evaluate(async () => {
-    const r = await navigator.serviceWorker.getRegistration();
-    return navigator.serviceWorker.controller?.scriptURL
-      ?? `none: ${!r ? 'unregistered' : r.installing ? 'installing' : r.waiting ? 'waiting' : r.active?.state ?? 'redundant'}`;
-  }), { timeout }).toBe(new URL('sw.js', page.url()).href);
+async function watchPwaLifecycle(context, record) {
+  await context.exposeBinding('__recordPwa', ({ frame }, event) => record(`${new URL(frame.url()).pathname} ${event}`));
+  await context.addInitScript(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const record = (event) => { void window.__recordPwa(event).catch(() => {}); };
+    const seenWorkers = new WeakSet();
+    const seenRegistrations = new WeakSet();
+    const observeWorker = (worker) => {
+      if (!worker || seenWorkers.has(worker)) return;
+      seenWorkers.add(worker);
+      const state = () => record(`worker ${worker.state} ${worker.scriptURL}`);
+      worker.addEventListener('statechange', state);
+      state();
+    };
+    const observeRegistration = (registration) => {
+      if (!registration || seenRegistrations.has(registration)) return;
+      seenRegistrations.add(registration);
+      const observe = () => {
+        observeWorker(registration.installing);
+        observeWorker(registration.waiting);
+        observeWorker(registration.active);
+      };
+      registration.addEventListener('updatefound', observe);
+      observe();
+    };
+    const controller = () => record(`controller ${sw.controller?.state ?? 'none'} ${sw.controller?.scriptURL ?? ''}`);
+    sw.addEventListener('controllerchange', controller);
+    sw.addEventListener('message', ({ data }) => {
+      if (data?.type === 'stageforge-pwa-install-error') record(data.error);
+      if (data?.type === 'stageforge-sw-killswitch') record(data.type);
+    });
+    controller();
+    const nativeRegister = sw.register.bind(sw);
+    sw.register = async (...args) => {
+      record(`register ${args[0]}`);
+      try {
+        const registration = await nativeRegister(...args);
+        observeRegistration(registration);
+        return registration;
+      } catch (error) {
+        record(`register rejected ${error}`);
+        throw error;
+      }
+    };
+    const nativeGetRegistration = sw.getRegistration.bind(sw);
+    sw.getRegistration = async (...args) => {
+      const registration = await nativeGetRegistration(...args);
+      observeRegistration(registration);
+      return registration;
+    };
+  });
+  context.on('console', (message) => {
+    if (message.text().startsWith('[StageForge PWA]')) record(message.text());
+  });
+}
+
+async function expectController(page, timeout = pollOptions.timeout) {
+  const url = new URL('sw.js', page.url()).href;
+  const controller = await page.evaluate(({ url, timeout }) => new Promise((resolve) => {
+    const sw = navigator.serviceWorker;
+    const changed = () => {
+      if (sw.controller?.scriptURL === url) finish(url);
+    };
+    const finish = (state) => {
+      clearTimeout(timer);
+      sw.removeEventListener('controllerchange', changed);
+      resolve(state);
+    };
+    let registration;
+    let lookupError;
+    const timer = setTimeout(() => {
+      const r = registration;
+      finish(sw.controller?.scriptURL ?? `none (${r?.installing?.state ?? r?.waiting?.state ?? r?.active?.state ?? lookupError ?? 'unregistered'})`);
+    }, timeout);
+    sw.addEventListener('controllerchange', changed);
+    changed();
+    if (!sw.controller) sw.getRegistration().then(value => { registration = value; }, error => { lookupError = String(error); });
+  }), { url, timeout });
+  expect(controller).toBe(url);
 }
 
 async function expectOnlineShowReady(page) {
@@ -228,7 +370,7 @@ async function readCdpManifestInfo(page) {
 }
 
 siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety @serial-perf', async ({ browser, context: desktopContext, page: desktopPage, site }, testInfo) => {
-  testInfo.setTimeout(120_000);
+  testInfo.setTimeout(190_000);
   const androidContext = await browser.newContext({
     viewport: { width: 412, height: 915 },
     isMobile: true,
@@ -236,6 +378,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     deviceScaleFactor: 2.625,
   });
   try {
+    await site.watchContext(androidContext, 'android');
     await androidContext.addInitScript(() => {
       try {
         window.localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
@@ -265,19 +408,19 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
       }
     });
 
+    await test.step('Cold desktop Studio installation', async () => {
+      await desktopPage.goto(site.url);
+      await expectController(desktopPage, firstInstallTimeout);
+      await expectRelease(desktopPage, 'A');
+      await expect.poll(() => workerPrecacheReady(desktopPage), pollOptions).toBe(true);
+    }, { timeout: 85_000 });
+    await test.step('Cold Android XR installation', async () => {
+      await xrPage.goto(site.url + xrUrl);
+      await expectOnlineShowReady(xrPage);
+    }, { timeout: 85_000 });
     await studioPage.goto(site.url);
     await expectRelease(studioPage, 'A');
-    await expectController(studioPage, firstInstallTimeout);
-    await expect.poll(() => workerPrecacheReady(studioPage), pollOptions).toBe(true);
-
-    await xrPage.goto(site.url + xrUrl);
-    await expectOnlineShowReady(xrPage);
-
-    // Prime the separate fine-pointer desktop context online too so its own SW cache is ready before disconnecting.
-    await desktopPage.goto(site.url);
-    await expectRelease(desktopPage, 'A');
-    await expectController(desktopPage, firstInstallTimeout);
-    await expect.poll(() => workerPrecacheReady(desktopPage), pollOptions).toBe(true);
+    await expectController(studioPage);
 
     const [studioManifest, xrManifest] = await Promise.all([
       readCdpManifestInfo(studioPage),
@@ -490,19 +633,6 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
   }
 });
 
-async function reloadWithWorkerUpdate(page) {
-  // Run a real browser update check at the deployment boundary without relying on its scheduler.
-  const session = await page.context().newCDPSession(page);
-  await session.send('ServiceWorker.enable');
-  await session.send('ServiceWorker.setForceUpdateOnPageLoad', { forceUpdateOnPageLoad: true });
-  try {
-    await page.reload({ waitUntil: 'domcontentloaded' });
-  } finally {
-    await session.send('ServiceWorker.setForceUpdateOnPageLoad', { forceUpdateOnPageLoad: false });
-    await session.detach();
-  }
-}
-
 siteTest('XR2 PWA runs the shipped track and cinema show offline @safety @serial-perf', async ({ context, page, site }) => {
   test.setTimeout(120_000);
   await installFakeWebXr(page, { supported: false });
@@ -677,8 +807,7 @@ siteTest('XR2 PWA recovers from a stalled HTML response in three seconds @safety
   await expectShow(page, { ready: true, audioSource: 'file', trackBytes, physicalOutputInterlocked: true });
 });
 
-siteTest('XR2 PWA serves release B editor and XR HTML on first online navigation and purges release A @safety @serial-perf', async ({ context, page, site }, testInfo) => {
-  // Chromium may finish an in-flight update job before the forced reload can check release B.
+siteTest('XR2 PWA retains the open editor offline until release B can retire release A @safety @serial-perf', async ({ context, page, site }, testInfo) => {
   testInfo.setTimeout(120_000);
   const editor = `${site.url}?probe`;
   const show = site.url + xrUrl;
@@ -689,33 +818,105 @@ siteTest('XR2 PWA serves release B editor and XR HTML on first online navigation
   await expectController(page, firstInstallTimeout);
   const before = await projectCaches(page);
   expect(before).toHaveLength(1);
+  await expect(page.getByTestId('studio-shortcuts-btn')).toBeVisible();
+  const initialCues = await page.locator('.cue-list-row').count();
+  await page.getByRole('button', { name: /Store cue/i }).click();
+  await page.getByTestId('store-next-cue-btn').click();
+  await expect(page.locator('.cue-list-row')).toHaveCount(initialCues + 1);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  expect(await page.evaluate(() => performance.getEntriesByType('resource').some(({ name }) => name.includes('ShortcutOverlay')))).toBe(false);
 
   site.deploy('B');
-  // Keep the initial worker's client alive while the next release opens in the same browser context.
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state), pollOptions).toBe('installed');
+  await expect.poll(site.workerRequests, pollOptions).toContain('B');
+  expect(await projectCaches(page)).toEqual(expect.arrayContaining(before));
+
+  // New tabs use the controlling generation even though the server already has B.
   const editorPage = await context.newPage();
   const showPage = await context.newPage();
   const upgradedEditor = await editorPage.goto(editor);
   expect(upgradedEditor?.fromServiceWorker()).toBe(true);
-  await expectRelease(editorPage, 'B');
-  await expect.poll(() => editorPage.evaluate(() => !!window.stageforgeReactProbe), pollOptions).toBe(true);
+  await expectRelease(editorPage, 'A');
   const upgradedShow = await showPage.goto(show);
   expect(upgradedShow?.fromServiceWorker()).toBe(true);
-  await expectRelease(showPage, 'B');
+  await expectRelease(showPage, 'A');
 
-  await reloadWithWorkerUpdate(page);
-  await expect.poll(site.workerRequests, pollOptions).toContain('B');
+  await context.setOffline(true);
+  site.setServerOffline(true);
+  const lazyResponse = page.waitForResponse(response => response.url().includes('ShortcutOverlay'));
+  await page.getByTestId('studio-shortcuts-btn').click();
+  await expect(page.getByTestId('shortcut-overlay')).toContainText('Keyboard & 3D Navigation Shortcuts (A)');
+  expect((await lazyResponse).fromServiceWorker()).toBe(true);
+  await expect(page.locator('.cue-list-row')).toHaveCount(initialCues + 1);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  expect(await projectCaches(page)).toEqual(expect.arrayContaining(before));
 
-  await expect.poll(async () => (await projectCaches(showPage)).filter(name => !before.includes(name)), pollOptions).toHaveLength(1);
-  await expect.poll(async () => (await projectCaches(showPage)).filter(name => before.includes(name)), pollOptions).toEqual([]);
-  await expectOnlineShowReady(showPage);
-  const cachedRelease = await showPage.evaluate(async () => {
-    const cacheName = (await caches.keys()).find(name => name.startsWith('stageforge-pwa-'));
-    const cachedShell = await (await caches.open(cacheName)).match('xr-show.html');
-    const html = await cachedShell.text();
-    return new DOMParser().parseFromString(html, 'text/html')
-      .querySelector('meta[name="stageforge-e2e-build"]').content;
-  });
-  expect(cachedRelease).toBe('B');
+  await context.setOffline(false);
+  site.setServerOffline(false);
+  const observer = await context.newPage();
+  await observer.goto(new URL('/outside-scope', site.url).href);
+  await editorPage.close();
+  await showPage.close();
+  await page.close();
+  await expect.poll(async () => (await projectCaches(observer)).filter(name => before.includes(name)), pollOptions).toEqual([]);
+  expect(await projectCaches(observer)).toHaveLength(1);
+  await context.setOffline(true);
+  site.setServerOffline(true);
+  expect((await observer.goto(show))?.fromServiceWorker()).toBe(true);
+  await expectRelease(observer, 'B');
+  await expectShow(observer, { ready: true, pwaStatus: 'offline-cached', trackBytes, audioSource: 'file' });
+});
+
+siteTest('Cold XR recovers from a rejected registration and a failed precache @serial-perf', async ({ page, site }) => {
+  site.failWorkerScripts(1);
+  site.failPrecache('ShortcutOverlay-', 2);
+  site.failCacheWrite('LinkedPlanPane-', 1);
+  await page.goto(site.url + xrUrl);
+  await expectOnlineShowReady(page);
+  expect(site.workerRequests()).toEqual(['A', 'A', 'A']);
+  expect(site.lifecycle()).toEqual(expect.arrayContaining([
+    expect.stringContaining('register rejected'),
+    expect.stringMatching(/Precache failed.*ShortcutOverlay-.*HTTP 503/),
+    expect.stringContaining('worker redundant'),
+  ]));
+  expect(await projectCaches(page)).toHaveLength(1);
+});
+
+siteTest('Cold Studio stops after bounded cache write failures @serial-perf', async ({ page, site }) => {
+  site.failCacheWrite('ShortcutOverlay-', 100);
+  await page.goto(`${site.url}?probe`);
+  await expect.poll(() => site.lifecycle().filter(line => line.includes('worker redundant')).length, pollOptions).toBe(3);
+  expect(site.workerRequests()).toEqual(['A', 'A', 'A']);
+  expect(site.lifecycle()).toContainEqual(expect.stringMatching(/Precache failed.*ShortcutOverlay-.*Injected cache write failure/));
+  expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
+  expect(await projectCaches(page)).toEqual([]);
+});
+
+siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @serial-perf', async ({ context, page, site }) => {
+  test.setTimeout(120_000);
+  const detroit = `${site.url}xr-show.html?probe&concert=detroit`;
+  await installFakeWebXr(page, { supported: false });
+  await page.goto(detroit);
+  await expectController(page, firstInstallTimeout);
+  const save = page.getByRole('button', { name: 'Save Detroit audio offline' });
+  const ready = page.getByText('Detroit Offline Ready', { exact: true });
+  for (const [fault, error] of [
+    ['html', 'did not return MP3 audio'], ['truncated', 'does not match the shipped track'], ['oversized', 'exceeds the shipped byte size'],
+  ]) {
+    site.failDetroitAudio(fault);
+    await save.click();
+    await expect(page.getByText(error, { exact: false })).toBeVisible();
+    await expect(ready).toHaveCount(0);
+  }
+  site.failDetroitAudio(null);
+  await save.click();
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await context.setOffline(true);
+  site.setServerOffline(true);
+  await page.reload();
+  await expect(ready).toBeVisible(pollOptions);
+  await expectShow(page, { ready: true, pwaStatus: 'offline-cached', audioSource: 'file' });
 });
 
 siteTest('XR2 PWA stable worker URL tears down its registration and every project cache @safety @serial-perf', async ({ page, site }) => {
@@ -734,10 +935,11 @@ siteTest('XR2 PWA stable worker URL tears down its registration and every projec
   expect(await projectCaches(page)).toHaveLength(2);
 
   site.deployKillSwitch();
-  await reloadWithWorkerUpdate(page);
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await expect.poll(site.workerRequests, pollOptions).toContain('kill');
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('stageforge-killswitch-witness')), pollOptions).toBe('received');
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), pollOptions).toBe(0);
   await expect.poll(() => projectCaches(page), pollOptions).toEqual([]);
   expect(await page.evaluate(() => caches.keys())).toEqual(['unrelated-e2e-cache']);
+  expect((await readShow(page)).pwaStatus).toBe('disabled');
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { StageEngine } from '../engine/StageEngine';
 import {
   clampConcertActIndex,
@@ -65,6 +65,7 @@ import {
 } from './xrShowInput';
 import type { WebXrShowScene } from './xrShowScene';
 
+const DetroitOfflineAudio = lazy(() => import('./DetroitOfflineAudio'));
 const OPENING = getDemoPosition(0);
 const XR_MODEL_LOAD_ESCAPE_MS = 15_000;
 const SPATIAL_HINT_STORAGE_KEY = 'stageforge.xr.spatialHintDismissed';
@@ -2147,6 +2148,9 @@ export function XrShowApp() {
               <p className="xr-offline-ready" role="status">
                 {concertActive || view.isCustom ? 'App shell cached' : 'Offline Show Ready'}
               </p>
+            )}
+            {concertActive && (pwaStatus === 'ready' || pwaStatus === 'offline-cached' || pwaStatus === 'updating') && (
+              <Suspense fallback={null}><DetroitOfflineAudio /></Suspense>
             )}
             {view.phase === 'ready' && (
               <>

@@ -23,7 +23,7 @@ test.after(() => loader.close());
 function workerEvents(source, self, caches, extraGlobals = {}) {
   const listeners = new Map();
   self.addEventListener = (event, listener) => listeners.set(event, listener);
-  runInNewContext(source, { self, caches, Request, URL, ...extraGlobals }, { filename: 'sw.js' });
+  runInNewContext(source, { self, caches, Request, URL, AbortController, setTimeout, clearTimeout, ...extraGlobals }, { filename: 'sw.js' });
   return (event) => new Promise((resolve) => listeners.get(event)({ waitUntil: resolve }));
 }
 
@@ -77,20 +77,24 @@ test('production builds emit a relative manifest and scoped precache under /stag
       }
     }
 
-    let requests;
+    const requests = [];
     let skipped = false;
     const dispatch = workerEvents(source, {
       registration: { scope },
       skipWaiting: async () => { skipped = true; },
     }, {
+      async has() { return false; },
       async open(name) {
         assert.equal(name, settings.cacheName);
-        return { addAll: async (entries) => { requests = Array.from(entries, (entry) => entry.url); } };
+        return { put: async (request) => { requests.push(request.url); } };
       },
+    }, {
+      fetch: async () => ({ ok: true, status: 200, type: 'basic' }),
     });
     await dispatch('install');
-    assert.equal(skipped, true);
-    assert.deepEqual(requests, paths.map((path) => scope + path));
+    assert.equal(skipped, false);
+    assert.deepEqual(requests.sort(), paths.map((path) => scope + path).sort());
+    assert.ok(paths.every(path => !path.startsWith('demo/detroit/')));
 
     for (const [shell, expectedManifest, otherManifest] of [
       ['xr-show.html', 'manifest.webmanifest', 'studio.webmanifest'],
@@ -167,6 +171,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         source,
         { registration: { scope }, skipWaiting: async () => { poolSkipped = true; } },
         {
+          async has() { return false; },
           async open(name) {
             assert.equal(name, settings.cacheName);
             return {
@@ -187,7 +192,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         },
       );
       await dispatchOk('install');
-      assert.equal(poolSkipped, true);
+      assert.equal(poolSkipped, false, 'Ordinary updates must leave current clients on their active worker');
       assert.equal(deletedCache, null);
       assert.ok(peak <= 5, `Expected peak install fetch concurrency <= 5, got ${peak}`);
       assert.equal(stored.length, paths.length);
@@ -201,6 +206,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         source,
         { registration: { scope }, skipWaiting: async () => {} },
         {
+          async has() { return false; },
           async open() {
             return {
               put: async (req) => {
@@ -234,6 +240,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         source,
         { registration: { scope }, skipWaiting: async () => {} },
         {
+          async has() { return false; },
           async open() { return { put: async () => { failCachePuts += 1; } }; },
           async delete(name) { failDeleted = name; },
         },
@@ -251,10 +258,33 @@ test('production builds emit a relative manifest and scoped precache under /stag
         },
       );
       await assert.rejects(() => dispatchFail('install'), /Precache failed/);
-      await new Promise((r) => setTimeout(r, 35));
       assert.equal(failDeleted, settings.cacheName);
       assert.equal(failCachePuts, 0, `Expected first failed fetch to abort all sibling cache.put calls even after fetch settles, got ${failCachePuts}`);
       assert.equal(failFetchCalls, 6, `Expected 5 initial pool calls and 1 retry before siblings stop, got ${failFetchCalls}`);
+
+      let cacheWriteSettled = false;
+      const dispatchDelayedWrite = workerEvents(source, { registration: { scope } }, {
+        async has() { return false; },
+        async open() {
+          return {
+            async put() {
+              await new Promise(resolve => setTimeout(resolve, 25));
+              cacheWriteSettled = true;
+            },
+          };
+        },
+        async delete() { assert.ok(cacheWriteSettled, 'Delete only after in-flight cache writes finish'); },
+      }, {
+        async fetch(req) {
+          if (req.url === failUrl) {
+            await new Promise(resolve => setTimeout(resolve, 3));
+            return { ok: false, status: 503 };
+          }
+          return { ok: true, status: 200 };
+        },
+      });
+      await assert.rejects(() => dispatchDelayedWrite('install'), /Precache failed/);
+      assert.ok(cacheWriteSettled);
     }
   }
 });
@@ -338,7 +368,7 @@ test('kill-switch skips waiting, deletes the StageForge cache family, unregister
   });
   await dispatch('install');
   await dispatch('activate');
-  assert.deepEqual(calls, ['skip', ...names.slice(0, 2), 'unregister', 'stageforge-sw-killswitch']);
+  assert.deepEqual(calls, ['skip', 'stageforge-sw-killswitch', ...names.slice(0, 2), 'unregister']);
 });
 
 test('PWA registration is restricted to production HTTPS or the two HTTP loopback hosts', () => {

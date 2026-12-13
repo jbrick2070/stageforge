@@ -22,49 +22,78 @@ const editorShell = scopedUrl(EDITOR_SHELL_PATH);
 const track = scopedUrl(XR_TRACK_PATH);
 const xrPrecache = STAGEFORGE_PWA.xrPrecache.map(scopedUrl);
 const precache = new Set([...xrPrecache, ...STAGEFORGE_PWA.editorPrecache.map(scopedUrl)]);
+const PRECACHE_TIMEOUT_MS = 8000;
 
-worker.addEventListener('install', (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(cacheName);
-    const requests = Array.from(precache, (url) => new Request(url, { cache: 'reload', redirect: 'error' }));
+async function storePrecacheEntry(cache: Cache, request: Request, installSignal: AbortSignal) {
+  installSignal.throwIfAborted();
+  const attempt = new AbortController();
+  const abort = () => attempt.abort(installSignal.reason);
+  installSignal.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(() => attempt.abort(new Error('Precache request timed out')), PRECACHE_TIMEOUT_MS);
+  try {
+    const response = await fetch(request, { signal: attempt.signal });
     try {
-      if (typeof cache.put === 'function') {
-        let cursor = 0;
-        let failed = false;
-        // Keep background precache <= 5 sockets (< Chromium's 6-socket HTTP/1.1 pool) so a foreground socket stays free.
-        const concurrency = Math.min(5, requests.length);
-        // The body is still streaming when fetch resolves, so a retry has to cover the cache write too.
-        const store = async (req: Request) => {
-          const response = await fetch(req);
-          if (!response.ok || response.type === 'opaqueredirect') {
-            throw new Error(`Precache failed for ${req.url}: ${response.status}`);
-          }
-          if (!failed) await cache.put(req, response);
-        };
-        await Promise.all(Array.from({ length: concurrency }, async () => {
-          while (!failed && cursor < requests.length) {
-            const req = requests[cursor++];
-            try {
-              // One retry: a single dropped connection on a weak link must not cost the whole offline install.
-              await store(req).catch((err) => {
-                if (failed) throw err;
-                return store(req);
-              });
-            } catch (err) {
-              failed = true;
-              throw err;
-            }
-          }
-        }));
-      } else {
-        await cache.addAll(requests);
-      }
+      if (!response.ok || response.type === 'opaqueredirect') throw new Error(`HTTP ${response.status}`);
+      attempt.signal.throwIfAborted();
+      await cache.put(request, response);
     } catch (error) {
-      await caches.delete(cacheName);
+      if (!response.bodyUsed) void response.body?.cancel().catch(() => {});
       throw error;
     }
-    await worker.skipWaiting();
-  })());
+  } finally {
+    clearTimeout(timeout);
+    installSignal.removeEventListener('abort', abort);
+  }
+}
+
+async function installPrecache() {
+  // A rollback can install the same generation that is still serving existing clients.
+  const alreadyPresent = await caches.has(cacheName);
+  try {
+    const cache = await caches.open(cacheName);
+    const requests = Array.from(precache, (url) => new Request(url, { cache: 'reload', redirect: 'error' }));
+    const install = new AbortController();
+    let cursor = 0;
+    let failure: Error | undefined;
+    // Keep one of Chromium's six HTTP/1.1 sockets free for foreground requests.
+    await Promise.all(Array.from({ length: Math.min(5, requests.length) }, async () => {
+      while (!failure && cursor < requests.length) {
+        const request = requests[cursor++];
+        try {
+          if (alreadyPresent && await cache.match(request)) continue;
+          await storePrecacheEntry(cache, request, install.signal).catch((error) => {
+            if (failure) throw error;
+            return storePrecacheEntry(cache, request, install.signal);
+          });
+        } catch (error) {
+          if (!failure) {
+            failure = new Error(`Precache failed for ${request.url}: ${error}`, { cause: error });
+            install.abort();
+          }
+        }
+      }
+    }));
+    if (failure) throw failure;
+  } catch (error) {
+    if (!alreadyPresent) await caches.delete(cacheName).catch(() => {});
+    throw error;
+  }
+}
+
+worker.addEventListener('install', (event) => {
+  // The browser activates an initial worker automatically. Updates wait for the old clients to close.
+  event.waitUntil(installPrecache().catch(async (error) => {
+    console.error('[StageForge PWA] Install failed', error);
+    try {
+      const clients = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        if (client.url.startsWith(scope.href)) {
+          client.postMessage({ type: 'stageforge-pwa-install-error', error: String(error) });
+        }
+      }
+    } catch { /* Worker shutdown can prevent delivery to the page. */ }
+    throw error;
+  }));
 });
 
 worker.addEventListener('activate', (event) => {
@@ -84,14 +113,21 @@ worker.addEventListener('message', (event) => {
   })());
 });
 
-async function cacheXrShell(response: Response, cache: Promise<Cache | undefined>): Promise<void> {
-  const active = await cache;
-  if (!active) return;
-  const html = await response.clone().text();
-  const references = htmlAssetReferences(html);
-  // A navigation can receive the next deployment before its worker finishes installing.
-  if (!references.length || !references.every((href) => precache.has(new URL(href, xrShell).href))) return;
-  await active.put(xrShell, response);
+async function versionedNavigation(request: Request, shell: string): Promise<Response> {
+  const fallback = () => caches.match(shell, { cacheName });
+  return networkFirstNavigation(request, fallback, {
+    async fetch(input, options) {
+      const response = await fetch(input, options);
+      if (response.status !== 200 || response.redirected ||
+          !response.headers.get('content-type')?.includes('text/html')) return response;
+      // Keep new tabs on the controlling generation when the server publishes a different shell.
+      const references = htmlAssetReferences(await response.clone().text());
+      if (references.some((href) => !precache.has(new URL(href, shell).href))) {
+        return await fallback() ?? response;
+      }
+      return response;
+    },
+  });
 }
 
 async function cacheFirst(request: Request): Promise<Response> {
@@ -120,30 +156,13 @@ worker.addEventListener('fetch', (event) => {
   if (isHtmlNavigation(request)) {
     if (url.searchParams.has('no-sw') && url.searchParams.get('sw-reset') !== '1') return;
     const isXr = url.pathname === xrUrl.pathname;
-    // Hold the current cache handle before fetching so a late response cannot reopen a retired cache.
-    const cache = isXr ? caches.has(cacheName)
-      .then((present) => present ? caches.open(cacheName) : undefined)
-      .catch(() => undefined) : undefined;
-    let refresh: Promise<void> | undefined;
-    const navigation = networkFirstNavigation(
-      request,
-      () => caches.match(isXr ? xrShell : editorShell, { cacheName }),
-      {
-        onFresh(response) {
-          if (cache && response.status === 200 && !response.redirected &&
-              response.headers.get('content-type')?.includes('text/html')) {
-            refresh = cacheXrShell(response.clone(), cache).catch(() => {});
-          }
-        },
-      },
-    );
-    event.respondWith(navigation);
-    event.waitUntil(navigation.then(() => refresh));
+    event.respondWith(versionedNavigation(request, isXr ? xrShell : editorShell));
     return;
   }
 
   const assetPath = url.pathname.slice(scope.pathname.length);
   if (isDetroitAudioAssetPath(assetPath)) {
+    if (request.cache === 'reload') return; // The explicit downloader must be able to replace corrupt entries.
     event.respondWith(concertMediaCacheFirst(request, new URL(assetPath, scope).href));
     return;
   }

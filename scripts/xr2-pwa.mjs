@@ -19,13 +19,13 @@ export function generateKillSwitchWorker() {
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const names = (await caches.keys()).filter((name) => name.startsWith(${JSON.stringify(CACHE_PREFIX)}) || name === ${JSON.stringify(CONCERT_MEDIA_CACHE)});
-    await Promise.all(names.map((name) => caches.delete(name)));
-    await self.registration.unregister();
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of clients) {
       if (client.url.startsWith(self.registration.scope)) client.postMessage({ type: 'stageforge-sw-killswitch' });
     }
+    const names = (await caches.keys()).filter((name) => name.startsWith(${JSON.stringify(CACHE_PREFIX)}) || name === ${JSON.stringify(CONCERT_MEDIA_CACHE)});
+    await Promise.all(names.map((name) => caches.delete(name)));
+    await self.registration.unregister();
   })());
 });
 `;
@@ -38,7 +38,7 @@ function publicPaths(publicDir, dir) {
     .map((entry) => relative(publicDir, join(entry.parentPath, entry.name)).split(sep).join('/'));
 }
 
-function shellPaths(bundle, base, entry, htmlAssetReferences, extraLazyModules = []) {
+function shellPaths(bundle, base, entry, htmlAssetReferences, { lazyModules = [], includeDynamic = false } = {}) {
   const scope = new URL(base, 'https://stageforge.invalid/');
   const shell = bundle[entry];
   if (shell?.type !== 'asset') throw new Error(`Missing emitted PWA shell: ${entry}`);
@@ -50,6 +50,7 @@ function shellPaths(bundle, base, entry, htmlAssetReferences, extraLazyModules =
     const chunk = bundle[file];
     if (chunk.type !== 'chunk') return;
     for (const dependency of chunk.imports) add(dependency);
+    if (includeDynamic) for (const dependency of chunk.dynamicImports) add(dependency);
     for (const css of chunk.viteMetadata?.importedCss ?? []) add(css);
     for (const asset of chunk.viteMetadata?.importedAssets ?? []) add(asset);
   }
@@ -60,9 +61,7 @@ function shellPaths(bundle, base, entry, htmlAssetReferences, extraLazyModules =
       add(url.pathname.slice(scope.pathname.length));
     }
   }
-  const modules = Array.isArray(extraLazyModules) ? extraLazyModules : [extraLazyModules];
-  for (const lazyModule of modules) {
-    if (!lazyModule) continue;
+  for (const lazyModule of lazyModules) {
     const chunk = Object.values(bundle).find((item) =>
       item.type === 'chunk' && (
         item.facadeModuleId?.replace(/\\/g, '/').endsWith(lazyModule) ||
@@ -115,8 +114,13 @@ export function stageForgePwa(htmlAssetReferences) {
 
         // Lazy XR runtime modules (custom-walk handoff verifier, procedural optics, scenery) stay out of
         // Signal Tower's static startup closure, yet must be precached so offline XR sessions never fail.
-        const xrLazyModules = XR_LAZY_PRECACHE_MODULES.map((entry) => entry.facadeSuffix);
-        const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences, xrLazyModules);
+        const xrPaths = shellPaths(bundle, config.base, 'xr-show.html', htmlAssetReferences, {
+          lazyModules: [
+            ...XR_LAZY_PRECACHE_MODULES.map((entry) => entry.facadeSuffix),
+            '/src/pwa/registerWorker.ts',
+            '/src/xr/DetroitOfflineAudio.tsx',
+          ],
+        });
         const schemaDir = fileURLToPath(new URL('../src/schemas', import.meta.url));
         const expectedSchemaCount = readdirSync(schemaDir).filter((name) => /^show-v\d+\.schema\.json$/.test(name)).length;
         const loaderChunk = Object.values(bundle).find((item) =>
@@ -148,22 +152,13 @@ export function stageForgePwa(htmlAssetReferences) {
         for (const file of publicPaths(config.publicDir, 'icons')) xrPaths.add(file);
 
         const xrPrecache = [...xrPaths].sort();
-        // The editor's first-visit StartPanel, legacy ?ldi splash, ShowFiles modal, ShortcutOverlay,
-        // LinkedPlanPane, takeEdit, and patchCsv helpers are lazy, yet must continue to work offline.
+        // The complete editor chunk graph remains available when a running desk goes offline mid-update.
         const editorPrecache = [...shellPaths(
           bundle,
           config.base,
           'index.html',
           htmlAssetReferences,
-          [
-            '/src/components/StartPanel.tsx',
-            '/src/components/LdiVegasSplash.tsx',
-            '/src/components/ShowFiles.tsx',
-            '/src/components/ShortcutOverlay.tsx',
-            '/src/components/LinkedPlanPane.tsx',
-            '/src/data/takeEdit.ts',
-            '/src/data/patchCsv.ts',
-          ],
+          { includeDynamic: true },
         )]
           .filter((file) => !xrPaths.has(file)).sort();
         const code = await compileWorker();
