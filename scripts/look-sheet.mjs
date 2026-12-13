@@ -120,6 +120,7 @@ async function capture(page) {
         },
         tier: diagnostics.tier,
         quality: diagnostics.quality.effectivePreset,
+        renderer: diagnostics.debugRenderer,
         neon: diagnostics.neonFrame,
         mainWall: { mode: wallMode, brightness: wallBrightness },
       };
@@ -244,7 +245,10 @@ async function main() {
   try {
     if (values.dev) await server.listen();
     const baseURL = `http://127.0.0.1:${server.httpServer.address().port}`;
-    browser = await chromium.launch({ channel: 'chrome' });
+    // On the Windows capture host, ANGLE Direct3D11 varies by one channel value even on
+    // consecutive redraws of a frozen scene. Hardware Vulkan keeps those pixels stable.
+    const args = process.platform === 'win32' ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : [];
+    browser = await chromium.launch({ channel: 'chrome', args });
     await mkdir(directory, { recursive: true });
     const rows = [];
     const results = [];
