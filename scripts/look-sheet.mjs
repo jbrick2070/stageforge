@@ -222,6 +222,9 @@ async function comparePixels(page, before, after) {
 }
 
 async function main() {
+  const dirty = Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim());
+  const baseRevision = values.built ? null
+    : execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
   const compareDir = values.compare && resolve(values.compare);
   if (compareDir) {
     await mkdir(directory, { recursive: true });
@@ -292,7 +295,7 @@ async function main() {
     }
     const receipt = {
       sprint: Number(values.sprint),
-      baseRevision: execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(),
+      baseRevision, dirty, source: values.built ? 'existing-dist' : values.dev ? 'dev' : 'fresh-build',
       drawingBufferSize: size, seed, showTimeMs, warmupFrames: 60, measuredFrames: 240,
       views: results,
     };

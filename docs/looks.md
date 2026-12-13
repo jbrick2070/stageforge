@@ -1,7 +1,7 @@
 # StageForge Look — Sprint 23A–D Default Look
 
-Sprint 23 delivers the default cyberpunk-club look without adding a selectable look preset. Slices A (colour and
-output), B (neon architecture), C (wet-deck composition), and D (coloured atmospheric depth) are promoted.
+Sprint 23 delivers the default cyberpunk-club look without adding a selectable look preset. Colour and output,
+wet-deck composition, and coloured atmospheric depth remain on by default. Sprint 83 makes neon framing opt-in.
 
 ## Promoted output foundation
 
@@ -59,10 +59,10 @@ The capture writes WebP files to the test’s `looks` directory under `test-resu
 
 The three WebP files total 76,644 bytes, below the 600 KB documentation allowance.
 
-## Promoted neon architectural framing
+## Optional neon architectural framing
 
-Sprint 23B adds one renderer-only `InstancedMesh`, promoted through the device-local `lookNeonFrame` flag after
-its localized visual, lifecycle, export, safety, and repeated-budget checks passed. The batch draws long,
+Sprint 23B adds one renderer-only `InstancedMesh`. In Studio, enable **Neon architectural framing** in advanced
+Display settings. The standalone XR show uses the default-off setting. The batch draws long,
 continuous lines rather than outlining production equipment: one exposed stage lip across the legacy deck or
 the exposed front edges of authored platforms, a restrained two-line wing at each side, and four-line frames
 around the main, stock-wing, and authored secondary screens. The fixed cyan/magenta appearance in the approved
@@ -83,7 +83,7 @@ invariant. The setting remains absent from show schemas and bundle data.
 
 ### Approved Sprint 23B references
 
-The left half has framing disabled and the right half has the promoted static batch enabled. I deliberately
+The left half has framing disabled and the right half has the static batch enabled. I deliberately
 re-approved all three fixed-camera panels after checking that the long lip, side wings, and screen silhouette
 remain visible without flattening dark space or disguising the lines as authored fixtures.
 

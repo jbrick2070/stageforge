@@ -65,7 +65,7 @@ export const DEFAULT_RENDER_SETTINGS: Readonly<RenderSettings> = Object.freeze({
   phoneFrameRate: 'auto',
   // Promoted by Sprint 23A after localized visual, lifecycle and measured-budget evidence.
   lookOutput: true,
-  // Promoted by Sprint 23B after localized visual, lifecycle and measured-budget evidence.
+  // Sprint 83 makes the Sprint 23B framing opt-in.
   lookNeonFrame: false,
   // Promoted by Sprint 23C after localized visual, lifecycle and measured-budget evidence.
   lookWetDeck: true,
