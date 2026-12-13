@@ -50,6 +50,7 @@ const views = [
 ];
 
 async function prepareView(page, view) {
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
   if (view.scene === 'detroit') {
     await page.evaluate(() => window.stageforgeProbe.startConcertAct(0));
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId))
@@ -57,7 +58,7 @@ async function prepareView(page, view) {
     const pause = page.getByRole('button', { name: 'Pause', exact: true });
     if (await pause.isVisible()) await pause.click();
     await page.evaluate(ms => window.stageforgeProbe.seekConcertTrack(ms / 1000), showTimeMs);
-    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.previewTiming().controlTime))
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime()))
       .toBe(showTimeMs / 1000);
   } else {
     if (view.scene === 'festival') {
@@ -70,7 +71,6 @@ async function prepareView(page, view) {
       await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name))
         .toBe('Signal Tower Broadcast Rig');
     }
-    await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
     const dim = view.scene === 'dim';
     const cue = page.getByRole('button', { name: dim ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
     if (view.scene !== 'festival' || await cue.count()) await cue.click();
