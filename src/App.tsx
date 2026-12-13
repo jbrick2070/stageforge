@@ -3468,7 +3468,8 @@ export const App: React.FC = () => {
       triggerConcertAutoAdvanceRef.current();
     });
     audioEngineRef.current = audio;
-    const probe = new URLSearchParams(window.location.search).has('probe');
+    const query = new URLSearchParams(window.location.search);
+    const probe = query.has('probe');
     let framePlaybackTime: number | null = null;
     let renderedPlaybackTime: number | null = null;
     let frameMusicBeat: number | null = null;
@@ -3641,6 +3642,7 @@ export const App: React.FC = () => {
       audioEngineRef.current = null;
       throw error;
     }
+    if (probe && query.has('look-sheet')) engine.setPreviewFramesPausedForTest(true);
     engineRef.current = engine;
     engine.spectacleShowClock = timelineRef;
     engine.spectacleCues = cuesRef;

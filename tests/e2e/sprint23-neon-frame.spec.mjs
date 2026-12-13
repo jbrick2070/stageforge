@@ -141,7 +141,9 @@ test('look-sheet steps use an exact time only in a paused preview', async ({ pag
   await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 6, 24], [0, 5, 0]));
   await expect(page.evaluate(() => window.stageforgeProbe.stepAndReadLuminance(16, undefined, 24_000)))
     .rejects.toThrow('paused, isolated preview');
-  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
+  await page.goto('/?probe&look-sheet');
+  await page.waitForFunction(() => window.stageforgeProbe?.stepAndReadLuminance);
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 6, 24], [0, 5, 0]));
   for (const time of [-1, NaN]) {
     await expect(page.evaluate(time => window.stageforgeProbe.stepAndReadLuminance(16, undefined, time), time))
       .rejects.toThrow('nonnegative time');

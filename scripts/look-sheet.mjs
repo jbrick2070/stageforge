@@ -50,7 +50,6 @@ const views = [
 ];
 
 async function prepareView(page, view) {
-  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
   if (view.scene === 'detroit') {
     await page.evaluate(() => window.stageforgeProbe.startConcertAct(0));
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId))
@@ -240,7 +239,7 @@ async function main() {
       const context = await browser.newContext({ viewport: size, deviceScaleFactor: 1, reducedMotion: 'no-preference' });
       try {
         const page = await context.newPage();
-        await page.goto(`${baseURL}/?probe`);
+        await page.goto(`${baseURL}/?probe&look-sheet`);
         await page.waitForFunction(() => window.stageforgeProbe?.measureFrames);
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
         await page.addStyleTag({ content: '.stage-viewport { width: 1920px !important; height: 1080px !important; }' });

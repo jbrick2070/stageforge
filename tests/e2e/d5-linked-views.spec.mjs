@@ -383,7 +383,7 @@ test('orthographic views preserve perspective and resources and clip only the ac
     expect(await redraw()).not.toEqual(unclippedImage);
     await plan(page).locator(':scope > svg').click({ position: { x: 2, y: 2 } });
     await expect.poll(async () => (await diagnostics(page)).visibleSelected).toBeNull();
-    expect(await redraw()).toEqual(unclippedImage);
+    await expect.poll(redraw).toEqual(unclippedImage);
     expect((await diagnostics(page)).rendererMemory).toEqual(idleMemory);
   }
   await expect(stageCanvas(page)).toHaveCount(1);
