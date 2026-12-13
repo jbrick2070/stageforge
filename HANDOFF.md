@@ -975,15 +975,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-13 Sprint 70 — PWA installation, updates, and offline media
 
-- Wave B scope `394b5d0..d21a734`. Confirmed findings 18, 19, and 28 and fixed qa-88 R1/R2.
+- Wave B scope `394b5d0..3a7e325`. Confirmed findings 18, 19, and 28 and fixed qa-88 R1/R2.
 - The Sprint 45 trace `gate-wave-20261212-170359.log` recorded 54 requests, an unregistered client, and no `sw.js` request. New diagnostics record registration and controller events, failed precache URLs, and every request from start through completion.
 - Cold Studio and XR use independent deadlines and acquire control without reloads. Recovery allows three cold attempts per connection, respects the kill switch, and times precache work by inactivity.
 - A waiting update preserves the controlling generation, the open Studio tab’s offline lazy panels, and its unsaved cue. Obsolete assets retire after the last old client closes. Shell pinning applies once Sprint 70 controls the tab.
 - Detroit opt-in verifies all seven shipped sizes and SHA-256 digests while bounding downloads. HTML, truncation, oversized streams, and altered bytes fail verification.
 - GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-70-design-astra-reply.md`. Its Windows sandbox could not read the checkout. Verified native waiting, generation pinning, and kill-aware recovery against source.
 - Sonnet 5.5 found 0 Critical, 1 High, 1 Medium, and 4 Low in `sprint-70-qa-5cbe8e3.md`. `1d2aed6` addressed H1, M1 and L1–L4. The single recheck `sprint-70-recheck-1d2aed6.md` returned CLEAN.
-- Recheck Low remains. Cancel during the saved-track scan can hide Remove until remount. The cache survives and remount rescans it. Emitted-worker probes verified failed rollback cache retention and decoded-response headers.
-- Focused Chromium passed 13 PWA and Detroit cases. Two built Electron smoke checks passed. The wave exposed an LTC guard that checked Studio entries and a gizmo memory sample that included background crowd loading. The corrected guard passed and V2b/V2c passed three focused runs each.
-- Final `gate-wave-20261213-065447.log` passed 1,241 unit tests, build, bundle, and 485 browser cases with 11 skips. Sprint 23A’s phone comparison was inconclusive at 0.400 ms baseline noise against a 0.300 ms ceiling. It passed in isolation and on resume.
-- `gate-wave-20261213-071025.log` passed all 30 serial cases and 40 built Electron cases with 1 configured skip. Startup deltas for Studio and XR were −393 B and −51 B by default, and −294 B and +70 B in `pages-bundle-20261213-071025.log`.
+- Automatic read-only Sonnet 5.5 reviewed `394b5d0..41b3c78` in `sprint-70-qa-41b3c78.md` and reported 0 Critical, 0 High, 1 Medium, and 4 Low. The original H1 idle-timeout regression remains covered by the streamed precache test.
+- `cc3f90e` makes reset use the deployed shell while an older worker still controls the site. Detroit explains that leaving cancels the transfer and rescans saved tracks after Cancel. Regression tests cover reset during an update, early Cancel, corrupt-cache replacement, rollback retention, and decoded response headers. A failed registration chunk still requires a reload. Closing all windows to apply an update is documented in `docs/android.md`.
+- `gate-wave-20261213-072755.log` passed typecheck, 1,241 units, build, bundle, and 485 browser cases with 11 skips. An offline test reloaded before its cached schema response finished. `3a7e325` waits for it and passed three focused runs and the resumed 28-case serial cohort in `gate-wave-20261213-074338.log`.
+- Sprint 23A’s phone run was inconclusive at 0.500 ms baseline noise against a 0.300 ms ceiling. The full three-case phone cohort passed in isolation in `sprint70-followup-phone-benchmark.log` with the same thresholds. The wave resumed at Desktop in `gate-wave-20261213-075022.log` and passed 40 cases with 1 configured skip.
+- Startup deltas for Studio and XR were −393 B and −51 B by default, and −294 B and +70 B on `/stageforge/` in `pages-bundle-20261213-075022.log`. The Pages guard passed and the wrapper restored the default build.
 - Physical Android WebAPK and Quest 3S witnesses and the live Pages deployment remain pending. Local main only with upstream at `394b5d0`.
