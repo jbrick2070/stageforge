@@ -111,8 +111,8 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
     if (/webXrAudience/i.test(request.url())) xrChunkRequests.push(request.url());
   });
   await boot(page);
-  // XR pauses detailed-human loading. Keep the crowd representation fixed for the lease memory checks.
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
+  // Opt in to neon so the lease checks still cover it, and keep the XR crowd representation fixed.
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false, lookNeonFrame: true }));
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
