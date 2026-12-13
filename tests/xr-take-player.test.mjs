@@ -210,6 +210,65 @@ test('XrTakePlayer sanitizes hostile looks/walls, ignores camera & live audio, r
   assert.deepEqual(player.currentBump(), EMPTY_BUMP_STATE);
 });
 
+test('XR take playback and seeking agree across late fades and snap interruptions', () => {
+  let now = 10_000;
+  const start = { beamIntensity: 0.1, washIntensity: 0.2 };
+  const target = { beamIntensity: 0.7, washIntensity: 0.8 };
+  const snap = { beamIntensity: 0.25, washIntensity: 0.3 };
+  const cueFade = { from: start, to: target, durationMs: 1200 };
+  const config = {
+    timeline: {
+      durationMs: 6000,
+      events: [
+        { atMs: 100, look: target, cueId: 'fade', cueFade },
+        { atMs: 700, cueId: 'stored-during-fade' },
+        { atMs: 1200, look: target, cueFade },
+        { atMs: 1600, cueFade: { ...cueFade, durationMs: 0 } },
+        { atMs: 1800, look: target, cueFade },
+        { atMs: 2400, look: snap, cueId: 'snap-look' },
+        { atMs: 2700, look: target, cueFade },
+      ],
+    },
+    baseLook: { ...INITIAL_SHOW_STATE, ...start },
+    cues: [],
+    audioAssets: new Map(),
+    onApplyBump: () => {},
+    now: () => now,
+  };
+  const playback = new XrTakePlayer({ ...config, audio: createMockAudioDriver() });
+  const seeking = new XrTakePlayer({ ...config, audio: createMockAudioDriver() });
+  const playingSeek = new XrTakePlayer({ ...config, audio: createMockAudioDriver() });
+  playback.tick();
+  playingSeek.tick();
+  for (const [time, expected] of [
+    [400, { beamIntensity: 0.25, washIntensity: 0.35 }],
+    [550, { beamIntensity: 0.325, washIntensity: 0.425 }],
+    [750, { beamIntensity: 0.425, washIntensity: 0.525 }],
+    [1400, { beamIntensity: 0.2, washIntensity: 0.3 }],
+    [1650, target],
+    [1950, { beamIntensity: 0.175, washIntensity: 0.275 }],
+    [2450, snap],
+    [4000, target],
+  ]) {
+    now = 10_000 + time;
+    playback.tick();
+    seeking.seekMs(time);
+    playingSeek.seekMs(time - 50);
+    now += 50;
+    // The seek happened 50 ms into the past. The running fade must advance during that interval.
+    const playingLevels = playingSeek.currentLook();
+    now -= 50;
+    for (const channel of ['beamIntensity', 'washIntensity']) {
+      assert.ok(Math.abs(playback.currentLook()[channel] - expected[channel]) < 1e-9, `playback ${channel} at ${time} ms`);
+      assert.ok(Math.abs(seeking.currentLook()[channel] - expected[channel]) < 1e-9, `seek ${channel} at ${time} ms`);
+      assert.ok(Math.abs(playingLevels[channel] - expected[channel]) < 1e-9, `playing seek ${channel} at ${time} ms`);
+    }
+  }
+  playback.dispose();
+  seeking.dispose();
+  playingSeek.dispose();
+});
+
 test('XrShowAudio authored-file supports independent duration, Spatial PA extension, and drift correction without fake DemoTrackMap', () => {
   const prevAudio = globalThis.Audio;
   const prevAudioContext = globalThis.AudioContext;

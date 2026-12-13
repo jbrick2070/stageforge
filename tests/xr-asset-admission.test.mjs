@@ -76,6 +76,24 @@ try {
     assert.equal(decision.notice, '1 of 2 custom models shown as placeholders to hold the VR frame budget');
   });
 
+  test('enforces the per-eye call ceiling and triangle reserve for venues without models', () => {
+    for (const [calls, triangles, allowed] of [
+      [165, 410_000, true],
+      [166, 410_000, false],
+      [165, 410_001, false],
+      [165, 420_000, false],
+      [165, 420_001, false],
+    ]) {
+      const decision = admitXrCustomModels('xr-show', { calls, triangles }, []);
+      assert.equal(decision.entryAllowed, allowed, `${calls} calls and ${triangles} triangles`);
+      assert.equal(decision.effectiveMaxTriangles, 410_000);
+      assert.equal(decision.projectedCalls, calls);
+      assert.equal(decision.projectedTriangles, triangles);
+      assert.equal(decision.placeholderIds.size, 0);
+      if (!allowed) assert.match(decision.notice, /Base venue exceeds the VR frame budget/);
+    }
+  });
+
   test('refuses xr-show immersive entry cleanly when base venue + placeholders still exceeds VR cap', () => {
     const decision = admitXrCustomModels(
       'xr-show',

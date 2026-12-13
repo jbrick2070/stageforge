@@ -641,7 +641,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
 
 siteTest('XR2 PWA runs the shipped track and cinema show offline @safety @serial-perf', async ({ context, page, site }) => {
   test.setTimeout(120_000);
-  await installFakeWebXr(page, { supported: false });
+  await installFakeWebXr(page);
   await page.goto(site.url + xrUrl);
   await expectOnlineShowReady(page);
 
@@ -675,11 +675,14 @@ siteTest('XR2 PWA runs the shipped track and cinema show offline @safety @serial
   });
   expect(partial).toEqual({ status: 206, range: `bytes 1024-2047/${trackBytes}`, type: 'audio/mpeg', length: 1024 });
 
-  await page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: 'Before entering immersive VR' })).toBeVisible();
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
+  await page.getByRole('button', { name: '360° Cinema Mode', exact: true }).click();
   await expectShow(page, {
     mode: 'cinema', phase: 'running', audioState: 'playing', orientationFadeComplete: true,
     physicalOutputInterlocked: true, safetyLimiterLocked: true,
   });
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
   await expect.poll(async () => (await readShow(page)).timeSeconds, pollOptions).toBeGreaterThan(0.25);
 
   // Sprint 6: verify every lazy XR optics module precached in sw.js loads dynamically while 100% offline.

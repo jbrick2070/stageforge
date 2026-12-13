@@ -12,7 +12,7 @@ const GOLDEN_BLANK_LAGOON_SHA256 = '173457f65e2fa26e330a77a938ba532cfa78fa971a5a
 const FROZEN_WAVE_F_FILE_SHA256 = {
   'src/data/presets.ts': 'f9864de08427fb2715a75f0f03f5912107adb7a7d6ca0735a14143f208a9fbb2',
   'src/data/demoLooks.ts': 'bdfbf509b7f2be13926153e87d2f41d3e827f0a33222e22d3f26d489ea0b91b5',
-  'src/engine/StageEngine.ts': '34840cec5c8ed1af6c4dc3c8bc0c7fd74b2e1ea29c307ab1cb47e1cc1dc16cb2',
+  'src/engine/StageEngine.ts': '718f6af1bffbb4a1f95bd835a1adcfa106760744afccbdaecfd6b337cf1ea48e',
   'src/schemas/show-v24.schema.json': '1afc3979e8abf8232c3c3226f6b6ec2c5251a11cc6f890342d0c41a33cbbb1e8',
 };
 
@@ -459,6 +459,19 @@ test('SpectacleRuntime integrates Lagoon venue: farClipM 690 m <-> 220 m restore
   assert.equal(venueSub.group.visible, false, 'master=0 hides Lagoon venue completely (FL4)');
   const waterMesh = venueSub.group.getObjectByName('lagoon-water-surface');
   assert.equal(waterMesh.material.uniforms.uMaster.value, 0, 'master=0 zeroes emissive water shader');
+
+  const previewWater = waterMesh.geometry;
+  const markers = rt.getGroup().getObjectByName('stageforge-spectacle-markers');
+  markers.visible = true;
+  const restore = rt.showXrBaseVenue();
+  assert.equal(venueSub.group.visible, true, 'admission counts the venue even when the opening frame blacks it out');
+  assert.equal(markers.visible, false, 'admission excludes desktop placement markers');
+  assert.notEqual(waterMesh.geometry, previewWater, 'admission uses the XR water geometry');
+  restore();
+  assert.equal(venueSub.group.visible, false);
+  assert.equal(markers.visible, true);
+  assert.equal(waterMesh.geometry, previewWater);
+  assert.equal(waterMesh.material.uniforms.uMaster.value, 0, 'admission preserves the blackout state');
 
   // Restore master = 1 and test XR frame-0 admission (FL3): venue stays visible on frame 0 while effects stay suppressed.
   host.spectacleMaster = 1;

@@ -106,7 +106,16 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   await expectShow(page, {
     ready: true, phase: 'ready', mode: 'landing', audioSource: 'file', trackBytes,
     physicalOutputInterlocked: true, safetyLimiterLocked: true,
+    xrAdmission: { entryAllowed: true, admittedCount: 0, placeholderCount: 0 },
   });
+  const warning = page.getByRole('complementary', { name: 'Before entering immersive VR' });
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText(/flashing lights.*photosensitive reactions/i);
+  await expect(warning).toContainText(/immersive motion.*motion sickness/i);
+  await expect(warning).toContainText(/lasers are simulated/i);
+  await expect(immersiveButton(page)).toHaveAccessibleDescription(/photosensitive reactions/i);
+  await immersiveButton(page).evaluate(button => button.click());
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
   await addActivationWitness(page);
   await enterXr(page);
   expect(await page.evaluate(() => window.xr2Activation.slice(0, 3))).toEqual([
@@ -203,6 +212,19 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(fake.sessions).toBe(2);
   expect(fake.listenerBalances).toEqual([0, 0]);
   expect(fake.rafCounts).toEqual([0, 0]);
+  expect(fake.requests).toHaveLength(2);
+  await expect(warning).toBeVisible();
+
+  // Cancel the platform chooser, then verify landing still requires a fresh trusted click.
+  await page.evaluate(() => window.__fakeWebXr.deferNext());
+  await immersiveButton(page).click();
+  await expectShow(page, { phase: 'entering' });
+  await page.evaluate(() => window.__fakeWebXr.rejectPending());
+  await expectShow(page, { phase: 'ready', mode: 'landing', audioState: 'ready', xr: { active: false } });
+  await expect(warning).toBeVisible();
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot())).toMatchObject({
+    active: false, sessions: 2, pending: 0,
+  });
   expect(errors).toEqual([]);
 });
 

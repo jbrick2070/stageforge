@@ -247,6 +247,8 @@ export interface SpectacleRuntime {
   restoreSession(snapshot: unknown): void;
   getStats(): SpectacleStats;
   getGroup(): THREE.Group;
+  /** Temporarily match the XR base frame used for spectacle's own admission. */
+  showXrBaseVenue(): () => void;
   getMarkerRef(object: THREE.Object3D | null): SpectacleFixtureRef | null;
   /** Raycast the visible Studio placement markers at normalized device coordinates (`-1..1`). */
   pickMarker(ndcX: number, ndcY: number): SpectacleFixtureRef | null;

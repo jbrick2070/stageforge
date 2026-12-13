@@ -54,6 +54,7 @@ test('C5 headset visibility pause/resume, zero-draw HUD controls (ownedTextures=
     audioState: 'playing',
     visibilityBlocked: false,
   });
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toHaveLength(1);
 
   // User pause suppresses auto-resume across hidden -> visible cycle
   await tapXr(page, 'play-pause');

@@ -16,6 +16,7 @@ import {
 import type { BoomAudioPrepOptions, BoomMixReport, LiveBoomAudioContext, LiveBoomScheduler, PlannedBoom } from '../audio/boomMix';
 import type { FireworkSystem } from '../fireworks/fireworkSystem';
 import type { DroneSwarmSystem } from '../drones/droneSwarm';
+import type { LagoonVenueSubsystem } from '../venue/lagoonVenue';
 import type {
   FountainDanceStyle,
   SpectacleAudioPrepHook,
@@ -197,7 +198,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
   private readonly markerRefs = new WeakMap<THREE.Object3D, SpectacleFixtureRef>();
   private readonly subsystems = new Map<string, SpectacleSubsystem>();
   /** F6 lazy outdoor Lagoon venue (base scene geometry, hidden on blackout FL4, kept visible during XR frame-0 admission). */
-  private venue: SpectacleSubsystem | null = null;
+  private venue: LagoonVenueSubsystem | null = null;
   private readonly governor = new RoomFlashGovernor();
   private readonly channels: RoomFlashChannels = createRoomFlashChannels();
   private readonly request: SpectacleFlashRequest = { channel: 'flames', r: 0, g: 0, b: 0 };
@@ -993,6 +994,22 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
       prepared: this.prepared,
       hydratedDrones: (this.subsystems.get(AUTO_DRONES) as { hydratedDroneCount?: number } | undefined)?.hydratedDroneCount ?? 0,
       drawnDrones: (this.subsystems.get(AUTO_DRONES) as { drawnDroneCount?: number } | undefined)?.drawnDroneCount ?? 0,
+    };
+  }
+
+  showXrBaseVenue(): () => void {
+    const venue = this.venue;
+    const venueVisible = venue?.group.visible;
+    const previousXrGeometry = venue?.setXrGeometry(true);
+    if (venue) venue.group.visible = true;
+    const hidden = this.root.children.filter(child => child !== venue?.group && child.visible);
+    for (const child of hidden) child.visible = false;
+    return () => {
+      for (const child of hidden) child.visible = true;
+      if (venue && previousXrGeometry !== undefined) {
+        venue.setXrGeometry(previousXrGeometry);
+        venue.group.visible = Boolean(venueVisible);
+      }
     };
   }
 

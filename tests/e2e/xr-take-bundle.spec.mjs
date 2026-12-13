@@ -117,6 +117,9 @@ test('Studio recorded take + custom audio hands off via Shows picker Play in VR,
   // 5. Verify the same recorded take inside stereo WebXR stays strictly <= 165 calls / <= 420k triangles per eye
   await installFakeWebXr(page);
   await page.goto(`${walkUrl}&probe&no-sw`);
+  await page.waitForFunction(() => window.stageforgeXrShowProbe?.read().ready);
+  const admission = await page.evaluate(() => window.stageforgeXrShowProbe.read().xrAdmission);
+  expect(admission, JSON.stringify(admission)).toMatchObject({ entryAllowed: true, admittedCount: 0 });
   const enterXrBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
   await expect(enterXrBtn).toBeEnabled({ timeout: 15_000 });
   await enterXrBtn.click();

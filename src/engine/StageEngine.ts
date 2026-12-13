@@ -2083,22 +2083,29 @@ export class StageEngine {
     await this.setCrowdPresentation('concert', { skipRebuild: true });
   }
 
-  public setDetroitActOpticalScenery(
+  public async setDetroitActOpticalScenery(
     actId: string | null | undefined,
     options?: { skipCrowdRebuild?: boolean },
   ) {
+    let crowdReady: Promise<void> | undefined;
     if (actId) {
       if (this.preDetroitCrowdPresentation === null) {
         this.preDetroitCrowdPresentation = this.crowdPresentation;
       }
       void this.preloadBeamProfileResolver();
-      void this.setCrowdPresentation('concert', { skipRebuild: options?.skipCrowdRebuild });
+      crowdReady = this.setCrowdPresentation('concert', { skipRebuild: options?.skipCrowdRebuild });
     } else if (this.preDetroitCrowdPresentation !== null) {
       const restore = this.preDetroitCrowdPresentation;
       this.preDetroitCrowdPresentation = null;
-      void this.setCrowdPresentation(restore, { skipRebuild: options?.skipCrowdRebuild });
+      crowdReady = this.setCrowdPresentation(restore, { skipRebuild: options?.skipCrowdRebuild });
     }
-    return this.opticsDirector.setDetroitActOpticalScenery(actId);
+    const [optics, crowd] = await Promise.allSettled([
+      this.opticsDirector.setDetroitActOpticalScenery(actId),
+      crowdReady,
+    ]);
+    if (optics.status === 'rejected') throw optics.reason;
+    if (crowd.status === 'rejected') throw crowd.reason;
+    return optics.value;
   }
 
   public releaseDetroitOpticsOverride(reapplyAuthored = true, options?: { skipCrowdRebuild?: boolean }) {
@@ -3103,6 +3110,7 @@ export class StageEngine {
     if (this.linkedHighlight) this.linkedHighlight.visible = false;
 
     const prevTarget = this.renderer.getRenderTarget();
+    const restoreSpectacle = this.xrShowLighting && this.spectacle?.showXrBaseVenue();
     try {
       this.renderer.setRenderTarget(null);
       this.renderer.info.reset();
@@ -3112,6 +3120,7 @@ export class StageEngine {
         triangles: this.renderer.info.render.triangles,
       };
     } finally {
+      if (restoreSpectacle) restoreSpectacle();
       this.userModels.group.visible = prevModelsVisible;
       for (const item of savedDetailed) item.mesh.visible = item.visible;
       if (this.linkedHighlight) this.linkedHighlight.visible = savedHighlightVisible!;
@@ -6300,7 +6309,8 @@ export class StageEngine {
     let resolved: ReturnType<typeof resolveCrowdLayout> | undefined;
     let layout: CrowdLayout | undefined;
     try {
-      layout = defaultAudienceCrowd(rig, effectivePresentation, castMode);
+      // A slightly leaner generated house leaves the standalone admission reserve for show effects.
+      layout = defaultAudienceCrowd(rig, effectivePresentation, castMode, this.xrShowLighting ? 0.965 : 1);
       if (layout) {
         const candidate = resolveCrowdLayout(rig, layout);
         if (crowdResourceAdmission(candidate.placements, this.renderTier, undefined, effectivePresentation).admitted) resolved = candidate;

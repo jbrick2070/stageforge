@@ -544,6 +544,11 @@ test('F6 Walk in VR (xr-show.html): Lagoon Nocturne loads with XR-lite caps and 
   const walkUrl = page.url();
   await installFakeWebXr(page);
   await page.goto(`${walkUrl}&probe&no-sw`);
+  await page.waitForFunction(() => window.stageforgeXrShowProbe?.read().ready, undefined, POLL);
+  const admission = await page.evaluate(() => window.stageforgeXrShowProbe.read().xrAdmission);
+  expect(admission, JSON.stringify(admission)).toMatchObject({ entryAllowed: true, admittedCount: 0, placeholderCount: 0 });
+  expect(admission.projectedCalls).toBeLessThanOrEqual(165);
+  expect(admission.projectedTriangles).toBeLessThanOrEqual(410_000);
   const enterXrBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
   await expect(enterXrBtn).toBeEnabled(POLL);
   await enterXrBtn.click();

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const appDir = path.join(root, 'desktop', 'build', 'app');
@@ -43,13 +44,18 @@ test('Electron Walk in VR confirms before tearing down active Show Control and l
     await expect(page).toHaveURL(/^stageforge:\/\/app\/$/);
 
     // Accepting confirm navigates cleanly to stageforge://app/xr-show.html?walk=<id> with zero native bridge
+    await installFakeWebXr(page);
     page.once('dialog', async d => {
       confirmMessages.push(d.message());
       await d.accept();
     });
     await filesDialog.getByTestId('show-files-walk-vr').click();
     await expect(page).toHaveURL(/^stageforge:\/\/app\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: /Enter (XR|360° Cinema) Show/ })).toBeEnabled({ timeout: 20_000 });
+    const enter = page.getByRole('button', { name: 'Enter XR Show', exact: true });
+    await expect(enter).toBeEnabled({ timeout: 20_000 });
+    await expect(page.getByRole('complementary', { name: 'Before entering immersive VR' })).toBeVisible();
+    await enter.evaluate(button => button.click());
+    expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
     expect(await page.evaluate(() => typeof window.stageforgeDesktop)).toBe('undefined');
     expect(errors).toEqual([]);
   } finally {

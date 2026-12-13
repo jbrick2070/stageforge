@@ -391,6 +391,9 @@ test('B5 XR showcase: Detroit concert exit to Signal Tower & all 11 Signal Tower
   await page.goto('/xr-show.html?concert=detroit&act=7&probe&no-sw');
   const enterBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
   await enterBtn.waitFor({ state: 'visible', timeout: 30_000 });
+  const warning = page.getByRole('complementary', { name: 'Before entering immersive VR' });
+  await expect(warning).toBeVisible();
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
   await enterBtn.click();
   await page.waitForFunction(() => {
     const s = window.stageforgeXrShowProbe?.read();
@@ -414,6 +417,11 @@ test('B5 XR showcase: Detroit concert exit to Signal Tower & all 11 Signal Tower
   }, undefined, { timeout: 25_000 });
 
   await enterBtn.waitFor({ state: 'visible', timeout: 15_000 });
+  await expect(warning).toBeVisible();
+  const admission = await page.evaluate(() => window.stageforgeXrShowProbe.read().xrAdmission);
+  expect(admission).toMatchObject({ entryAllowed: true, admittedCount: 0, placeholderCount: 0 });
+  expect(admission.projectedCalls).toBeLessThanOrEqual(165);
+  expect(admission.projectedTriangles).toBeLessThanOrEqual(410_000);
   await enterBtn.click();
   await page.waitForFunction(() => {
     const s = window.stageforgeXrShowProbe?.read();

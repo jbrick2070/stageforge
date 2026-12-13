@@ -174,6 +174,7 @@ export interface LagoonVenueSubsystem extends SpectacleSubsystem {
   readonly waterLevelM: number;
   readonly starCount: number;
   readonly geometryBytes: number;
+  setXrGeometry(xr: boolean): boolean;
   getVenueBreakdown(): {
     water: SpectacleCost;
     structures: SpectacleCost;
@@ -573,10 +574,23 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
     };
   };
 
+  function setXrGeometry(xr: boolean): boolean {
+    const previous = activeWaterXr;
+    if (waterMeshRef && waterGeoDesktop && waterGeoXr && xr !== previous) {
+      activeWaterXr = xr;
+      waterMeshRef.geometry = xr ? waterGeoXr : waterGeoDesktop;
+      if (starMat) starMat.size = xr ? 1.6 : 1.9;
+      breakdown.water.triangles = (xr ? waterTrisXr : waterTrisDesktop) + basinTris;
+      breakdown.total.triangles = breakdown.water.triangles + breakdown.structures.triangles + breakdown.skyline.triangles;
+    }
+    return previous;
+  }
+
   return {
     id: 'venue',
     channel: 'waterLights',
     group,
+    setXrGeometry,
     get waterLevelM() { return waterLevelM; },
     get starCount() { return LAGOON_STAR_COUNT; },
     get geometryBytes() { return geometryBytes; },
@@ -602,25 +616,15 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
       if (key !== builtKey) {
         buildVenue(env, doc.seed, Boolean(options?.xr));
         builtKey = key;
-      } else if (waterMeshRef && waterGeoDesktop && waterGeoXr && Boolean(options?.xr) !== activeWaterXr) {
-        activeWaterXr = Boolean(options?.xr);
-        waterMeshRef.geometry = activeWaterXr ? waterGeoXr : waterGeoDesktop;
-        if (starMat) starMat.size = activeWaterXr ? 1.6 : 1.9;
-        breakdown.water.triangles = (activeWaterXr ? waterTrisXr : waterTrisDesktop) + basinTris;
-        breakdown.total.triangles = breakdown.water.triangles + breakdown.structures.triangles + breakdown.skyline.triangles;
+      } else {
+        setXrGeometry(Boolean(options?.xr));
       }
       syncFestivalVenueMask();
     },
     evaluate(frame: SpectacleFrame, out: SpectacleFlashRequest) {
       if (disposed || !builtKey) return;
       syncFestivalVenueMask();
-      if (waterMeshRef && waterGeoDesktop && waterGeoXr && frame.xr !== activeWaterXr) {
-        activeWaterXr = frame.xr;
-        waterMeshRef.geometry = activeWaterXr ? waterGeoXr : waterGeoDesktop;
-        if (starMat) starMat.size = activeWaterXr ? 1.6 : 1.9;
-        breakdown.water.triangles = (activeWaterXr ? waterTrisXr : waterTrisDesktop) + basinTris;
-        breakdown.total.triangles = breakdown.water.triangles + breakdown.structures.triangles + breakdown.skyline.triangles;
-      }
+      setXrGeometry(frame.xr);
       currentShowSec = frame.showMs / 1000;
       currentMaster = clamp01(frame.master);
       if (waterMat) {

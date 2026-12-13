@@ -722,25 +722,19 @@ export class ConcertOpticsDirector {
       this.isFeatureAllowedInXr('confetti') &&
       !this.xrConfettiTriangleDisabled;
 
-    if (drawOver) {
+    if (drawOver || triOver) {
       this.xrBudgetRecoveryStreak = 0;
       this.xrBudgetOverloadStreak++;
       if (this.xrBudgetOverloadStreak >= XR_BUDGET_OVERLOAD_HYSTERESIS) {
         this.xrBudgetOverloadStreak = 0;
         this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
-        this.maybeLatchOscillatingStepUp();
-        return this.escalateXrBudgetFallback();
-      }
-    } else if (triOver && confettiActive) {
-      this.xrBudgetRecoveryStreak = 0;
-      this.xrBudgetOverloadStreak++;
-      if (this.xrBudgetOverloadStreak >= XR_BUDGET_OVERLOAD_HYSTERESIS) {
-        this.xrBudgetOverloadStreak = 0;
-        this.xrBudgetSettleCooldown = XR_BUDGET_SETTLE_FRAMES;
-        if (this.xrConfettiCapacityScale > 0.25) {
+        if (!drawOver && confettiActive && this.xrConfettiCapacityScale > 0.25) {
           this.xrConfettiCapacityScale = Math.max(0.25, this.xrConfettiCapacityScale * 0.5);
-        } else if (triangles > maxTriangles + 20_000) {
+        } else if (!drawOver && confettiActive && triangles > maxTriangles + 20_000) {
           this.xrConfettiTriangleDisabled = true;
+        } else {
+          this.maybeLatchOscillatingStepUp();
+          return this.escalateXrBudgetFallback();
         }
         this.maybeLatchOscillatingStepUp();
       }
@@ -783,7 +777,8 @@ export class ConcertOpticsDirector {
         (feature === 'mirrorSparkleFan' && !inXr && this.mirrorBallEnabled && this.mirrorBallSparkleFan) ||
         (feature === 'mirrorBall' && this.mirrorBallEnabled) ||
         feature === 'glare' ||
-        (feature === 'confetti' && (this.confettiEnabled || Boolean(this.timelineConfettiBurst?.active))) ||
+        (feature === 'confetti' && !this.xrConfettiTriangleDisabled &&
+          (this.confettiEnabled || Boolean(this.timelineConfettiBurst?.active))) ||
         (feature === 'curtainBlades' && this.curtainBladeBatch !== null);
       if (featureWasActive) break;
     }
@@ -1141,11 +1136,10 @@ export class ConcertOpticsDirector {
     const prevConfetti = this.confettiEnabled;
     this.confettiEnabled = wantsConfetti;
     this.handleConfettiTransition(prevConfetti, wantsConfetti);
-    if (this.activePixelFx.effect !== 'off') {
-      void this.preloadPixelFxSystems();
-    }
-
-    await this.preloadOpticalScenery();
+    await Promise.all([
+      this.preloadOpticalScenery(),
+      this.activePixelFx.effect !== 'off' ? this.preloadPixelFxSystems() : undefined,
+    ]);
     if (this.host.isDisposed() || gen !== this.detroitOpticsGen || !this.opticalSceneryModule) return null;
 
     const preset = this.opticalSceneryModule.resolveDetroitOpticalSceneryPreset(actId);

@@ -195,11 +195,12 @@ export function XrShowApp() {
     let actFetchAbort: AbortController | null = null;
     let prefetchAbort: AbortController | null = null;
     let prefetchActId: string | null = null;
+    let pendingScenery: Promise<unknown> | null = null;
     let transitionGen = 0;
     let autoAdvancedActIndex = -1;
     let mode: ShowMode = 'landing';
     let phase: ShowPhase = 'loading';
-    let immersive = false;
+    let xrSupported = false;
     let ready = false;
     let notice = '';
     let modelsLoading = 0;
@@ -216,6 +217,7 @@ export function XrShowApp() {
       maxTriangles: number;
       notice: string | null;
     } | null = null;
+    const canEnterXr = () => xrSupported && xrAdmissionDecision?.entryAllowed === true;
     let eyeMode: XrEyeMode = 'standing';
     let crowdDanceMode: CrowdDanceMode = 'auto';
     let vignette = false;
@@ -454,15 +456,25 @@ export function XrShowApp() {
       prefetchActId = null;
     }
 
+    function prepareConcertScenery(actId: string | null) {
+      const pending = engine!.setDetroitActOpticalScenery(actId, { skipCrowdRebuild: actId === null });
+      pendingScenery = pending;
+      const settled = () => {
+        if (pendingScenery === pending) pendingScenery = null;
+      };
+      return pending.then(settled, settled);
+    }
+
     function applyConcertVenue(act: ConcertActSpec, preserveSeat: boolean, preferredOverride?: string): XrShowViewpoint | undefined {
       if (!engine) return currentViewpoint;
       const bundle = resolveConcertActStage(act);
       activeRig = bundle.rig;
       activeStage = bundle.stage;
+      xrAdmissionDecision = null;
       const ambience = isSignalTower(bundle.rig) ? undefined : deriveXrCustomAmbience(bundle.rig, true);
       engine.setXrCustomAmbience(ambience);
       engine.rebuildRig(bundle.rig, bundle.stage);
-      void engine.setDetroitActOpticalScenery(act.id);
+      void prepareConcertScenery(act.id);
       engine.previewRig();
       spatialGraph?.configureVenue(bundle.rig, { isXr: mode === 'xr', authoredHangs: bundle.stage?.layout?.hangs });
       const { foh, obstacles } = engine.getWebXrViewpointContext();
@@ -476,6 +488,25 @@ export function XrShowApp() {
       cinemaLook?.reset(false);
       if (mode !== 'xr') setCinemaPose();
       return currentViewpoint;
+    }
+
+    function checkXrAdmission() {
+      if (!engine || engine.isContextLost()) {
+        xrAdmissionDecision = null;
+        return;
+      }
+      const decision = engine.applyXrModelBudgetAdmission('xr-show');
+      xrAdmissionDecision = {
+        entryAllowed: decision.entryAllowed,
+        admittedCount: decision.admittedIds.size,
+        placeholderCount: decision.placeholderIds.size,
+        budgetDowngradedCount: decision.budgetDowngradedCount,
+        projectedCalls: decision.projectedCalls,
+        projectedTriangles: decision.projectedTriangles,
+        maxCalls: decision.maxCalls,
+        maxTriangles: decision.maxTriangles,
+        notice: decision.notice,
+      };
     }
 
     function startPrefetchAct(nextAct: ConcertActSpec) {
@@ -655,11 +686,13 @@ export function XrShowApp() {
       const activeLookEntry = lookDeck?.looks[lookDeck.index];
       const takeDurationSeconds = takePlayer ? takePlayer.getStatus().durationMs / 1000 : 0;
       setView({
-        mode, phase, immersive, notice, isCustom, hasTake, title,
+        mode, phase, immersive: canEnterXr(),
+        notice: [notice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
+        isCustom, hasTake, title,
         lookMode: activeLookEntry?.mode ?? 'auto',
         takeDurationSeconds,
         bundleLoading,
-        showId, actIndex, actLoading,
+        showId, actIndex, actLoading: actLoading || (ready && xrAdmissionDecision === null),
         intermissionKicker: intermission?.kicker ?? '',
         intermissionTitle: intermission?.title ?? '',
         intermissionSubtitle: intermission?.subtitle ?? '',
@@ -1035,8 +1068,9 @@ export function XrShowApp() {
         title = 'Signal Tower';
         activeRig = SIGNAL_TOWER;
         activeStage = SIGNAL_TOWER_STAGE;
+        xrAdmissionDecision = null;
         engine.setXrCustomAmbience(undefined);
-        void engine.setDetroitActOpticalScenery(null, { skipCrowdRebuild: true });
+        void prepareConcertScenery(null);
         engine.rebuildRig(SIGNAL_TOWER, SIGNAL_TOWER_STAGE);
         engine.previewRig();
         spatialGraph?.configureVenue(SIGNAL_TOWER, { isXr: false, authoredHangs: SIGNAL_TOWER_STAGE?.layout?.hangs });
@@ -1117,7 +1151,8 @@ export function XrShowApp() {
     };
 
     enter.current = (requested) => {
-      if (phase !== 'ready' || actLoading || bundleLoading || !audio || !engine || engine.isContextLost()) return;
+      if (phase !== 'ready' || actLoading || bundleLoading || !xrAdmissionDecision || !audio || !engine || engine.isContextLost() ||
+        (requested === 'xr' && !canEnterXr())) return;
       notice = '';
       mode = requested;
       phase = 'entering';
@@ -1261,7 +1296,15 @@ export function XrShowApp() {
     }
 
     function onFrame() {
-      if (mode === 'landing' || !audio) return;
+      if (mode === 'landing') {
+        // Measure after the new venue has rendered with the selected track's opening look.
+        if (ready && !actLoading && !pendingScenery && !xrAdmissionDecision) {
+          checkXrAdmission();
+          publish();
+        }
+        return;
+      }
+      if (!audio) return;
       if (!isCustom && showId === DETROIT_CONCERT_ID && !intermission && audio.orientationFadeComplete) {
         const pos = audio.position;
         const nextIdx = actIndex + 1;
@@ -1516,8 +1559,7 @@ export function XrShowApp() {
           }
         }, () => {});
 
-        let markRendered!: () => void;
-        const rendered = new Promise<void>((resolve) => { markRendered = resolve; });
+        let markRendered: (() => void) | undefined;
         const customAmbience = !isSignalTower(activeRig)
           ? deriveXrCustomAmbience(activeRig, true)
           : undefined;
@@ -1580,7 +1622,7 @@ export function XrShowApp() {
             ),
             xrCustomAmbience: customAmbience,
             prefersReducedMotion,
-            onFrameRendered: () => { markRendered(); onFrame(); },
+            onFrameRendered: () => { markRendered?.(); onFrame(); },
           });
         engine.setCrowdCastMode(loadCrowdCastMode());
         if (walk.cachedModels.size > 0) {
@@ -1594,9 +1636,7 @@ export function XrShowApp() {
             if (!abort.signal.aborted) notice = `${notice ? `${notice} ` : ''}Spectacle effects unavailable offline.`;
           },
         );
-        if (bootDetroit && initialAct) {
-          void engine.setDetroitActOpticalScenery(initialAct.id);
-        }
+        const sceneryReady = bootDetroit && initialAct ? prepareConcertScenery(initialAct.id) : undefined;
         engine.previewRig();
         const { foh, obstacles } = engine.getWebXrViewpointContext();
         viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(activeRig, foh, obstacles), activeRig, foh);
@@ -1635,9 +1675,8 @@ export function XrShowApp() {
             return engine.waitForUserModelsSettled(abort.signal);
           })();
 
-        let supported = false;
         try {
-          [, supported] = await Promise.all([audioReady, vrReady, rendered, modelsReady, spectacleReady]);
+          [, xrSupported] = await Promise.all([audioReady, vrReady, modelsReady, spectacleReady, sceneryReady]);
         } finally {
           if (escapeTimer !== null) window.clearTimeout(escapeTimer);
           unsubscribeModelStatus?.();
@@ -1645,28 +1684,13 @@ export function XrShowApp() {
           canContinueWithPlaceholders = false;
         }
         if (abort.signal.aborted) return;
+        await new Promise<void>(resolve => { markRendered = resolve; });
+        markRendered = undefined;
+        if (abort.signal.aborted) return;
         const settledModelStatus = engine.userModelLoadStatus();
         modelsLoading = settledModelStatus.loading;
         modelsTotal = settledModelStatus.total;
-        let xrAdmissionAllowed = true;
-        if (modelsTotal > 0) {
-          const decision = engine.applyXrModelBudgetAdmission('xr-show');
-          xrAdmissionDecision = {
-            entryAllowed: decision.entryAllowed,
-            admittedCount: decision.admittedIds.size,
-            placeholderCount: decision.placeholderIds.size,
-            budgetDowngradedCount: decision.budgetDowngradedCount,
-            projectedCalls: decision.projectedCalls,
-            projectedTriangles: decision.projectedTriangles,
-            maxCalls: decision.maxCalls,
-            maxTriangles: decision.maxTriangles,
-            notice: decision.notice,
-          };
-          xrAdmissionAllowed = decision.entryAllowed;
-          if (decision.notice) {
-            notice = notice ? `${notice} ${decision.notice}` : decision.notice;
-          }
-        }
+        checkXrAdmission();
         const postAdmissionStatus = engine.userModelLoadStatus();
         if (takePlayer) {
           const openingLook = takePlayer.currentLook();
@@ -1677,7 +1701,6 @@ export function XrShowApp() {
         } else if (postAdmissionStatus.loaded > 0) {
           engine.previewRig();
         }
-        immersive = supported && xrAdmissionAllowed;
         ready = true;
         phase = 'ready';
         publish();
@@ -2166,11 +2189,25 @@ export function XrShowApp() {
                     <small>OLED display glasses · XREAL / VITURE / RayNeo · desktop / phone</small>
                   )}
                 </p>
+                {view.immersive && (
+                  <aside className="xr-entry-warning" aria-labelledby="xr-entry-warning-title">
+                    <h2 id="xr-entry-warning-title">Before entering immersive VR</h2>
+                    <div id="xr-entry-warning">
+                      <p>Flashing lights, strobes and rapid colour changes may trigger photosensitive reactions. Immersive motion may cause motion sickness or disorientation. Stop if you feel unwell.</p>
+                      <p>The flash limiter stays on and lasers are simulated. Keep your play area clear and follow your headset’s safety guidance.</p>
+                      <p>Select Enter XR Show to acknowledge this warning and start immersive VR.</p>
+                    </div>
+                  </aside>
+                )}
                 <button
                   type="button"
                   className="xr-primary"
+                  aria-describedby={view.immersive ? 'xr-entry-warning' : undefined}
                   disabled={view.actLoading || view.bundleLoading}
-                  onClick={() => enter.current(view.immersive ? 'xr' : 'cinema')}
+                  onClick={(event) => {
+                    if (view.immersive && !event.isTrusted) return;
+                    enter.current(view.immersive ? 'xr' : 'cinema');
+                  }}
                 >
                   {view.actLoading
                     ? `Loading Act ${activeAct.actNumber}: ${activeAct.title}…`

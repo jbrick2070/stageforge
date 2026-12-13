@@ -206,6 +206,18 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
 .xr-device { margin: 26px 0 12px; color: #eef6ff; font-weight: 650; }
 .xr-device small { display: block; margin-top: 4px; color: #bbc8da; font-weight: 400; }
 .xr-notice { color: #ffd6a6; line-height: 1.45; }
+.xr-entry-warning {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid #efb45e;
+  border-radius: 6px;
+  background: #302316;
+  color: #ffefd7;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.xr-entry-warning h2 { margin: 0; font-size: 1rem; color: #ffce83; }
+.xr-entry-warning p { margin: 6px 0 0; }
 .xr-primary, .xr-secondary, .xr-retry, .xr-show-tab, .xr-controls button {
   min-height: 38px;
   border: 1px solid #445c75;

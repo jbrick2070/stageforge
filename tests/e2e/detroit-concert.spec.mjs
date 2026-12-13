@@ -34,6 +34,49 @@ test('Signal Tower remains the default XR show and fetches zero Detroit audio on
   expect(errors).toEqual([]);
 });
 
+test('Detroit measures each landing venue after lazy scenery and crowd settle', async ({ page }) => {
+  test.setTimeout(120_000);
+  await installFakeWebXr(page);
+  await page.goto('/xr-show.html?probe&no-sw');
+  const immersive = page.getByRole('button', { name: 'Enter XR Show', exact: true });
+  await expect(immersive).toBeEnabled(pollOptions);
+
+  let releaseCrowd;
+  const crowdGate = new Promise(resolve => { releaseCrowd = resolve; });
+  const crowdChunk = /\/concertCrowdArchetypes(?:-[^/]+\.js|\.ts)(?:\?.*)?$/;
+  const crowdRequested = page.waitForRequest(crowdChunk);
+  await page.route(crowdChunk, async route => {
+    await crowdGate;
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: /Detroit · 7-Act VR Concert/i }).click();
+    await crowdRequested;
+    await expect.poll(() => readXrShow(page), pollOptions).toMatchObject({
+      showId: 'detroit-concert', actLoading: false, xrAdmission: null,
+    });
+    await expect(immersive).toHaveCount(0);
+  } finally {
+    releaseCrowd();
+  }
+
+  const acts = page.getByRole('group', { name: 'Detroit concert acts' }).getByRole('button');
+  for (let index = 0; index < 7; index++) {
+    if (index > 0) await acts.nth(index).click();
+    await page.waitForFunction(index => {
+      const show = window.stageforgeXrShowProbe?.read();
+      return show?.actIndex === index && show.xrAdmission !== null;
+    }, index, pollOptions);
+    const { actIndex, xrAdmission } = await readXrShow(page);
+    expect(actIndex).toBe(index);
+    expect(xrAdmission, JSON.stringify(xrAdmission)).toMatchObject({ entryAllowed: true, admittedCount: 0 });
+    expect(xrAdmission.projectedCalls).toBeLessThanOrEqual(165);
+    expect(xrAdmission.projectedTriangles).toBeLessThanOrEqual(410_000);
+    await expect(immersive).toBeEnabled(pollOptions);
+  }
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
+});
+
 test('Detroit 7-Act Cinema concert transforms venues, shows blackout intermission, preserves seat slot, and auto-advances @safety', async ({ page }) => {
   const errors = collectErrors(page);
   const requestedTracks = [];

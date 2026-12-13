@@ -1050,8 +1050,9 @@ export function defaultAudienceCrowd(
   rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth' | 'audioRig'>,
   presentation: CrowdPresentation = 'library',
   castMode?: CrowdCastMode,
+  densityScale = 1,
 ): CrowdLayout | undefined {
-  const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity));
+  const density = Math.max(0, Math.min(1, rig.audioRig.crowdDensity * densityScale));
   if (!(density > 0)) return undefined;
   const house = defaultAudienceHouse(rig, presentation, castMode);
   const zone = house.zones[0];

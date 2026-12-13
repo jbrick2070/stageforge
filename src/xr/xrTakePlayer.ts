@@ -222,11 +222,10 @@ export class XrTakePlayer {
     this.onApplyBump(EMPTY_BUMP_STATE);
   }
 
-  private applyLookFromEvent(event: TimelineEvent | ResolvedTakeFrame, running: boolean): void {
+  private applyLookFromEvent(event: TimelineEvent | ResolvedTakeFrame, running: boolean, lateMs = 0): void {
     if (event.look) {
       const next = applyTimelineLookPatch(this.look, event.look);
       this.look = sanitizeXrTakeLook(next);
-      if (!event.cueFade) this.activeFade = null;
     }
     if (this.isResolvedFrame(event)) {
       if (event.resolvedCuePreview && event.resolvedCuePreview.remainingMs > 0) {
@@ -255,8 +254,10 @@ export class XrTakePlayer {
       this.activeFade = {
         descriptor: event.cueFade,
         startedAtMs: this.now(),
-        fromOffsetMs: 0,
+        fromOffsetMs: lateMs,
       };
+    } else if (event.cueFade || event.look) {
+      this.activeFade = null;
     }
     if (event.cueId !== undefined) this.cueId = event.cueId;
   }
@@ -352,7 +353,7 @@ export class XrTakePlayer {
     const transportRunning = this.startingPlay || this.transport.getSnapshot().mode === 'playing';
     const running = isResolved ? transportRunning : true;
     // Recorded `camera` and `screen` events are intentionally ignored in XR (user owns viewpoint; walls map to spectrum).
-    this.applyLookFromEvent(event, running);
+    this.applyLookFromEvent(event, running, lateMs);
     if (event.volume !== undefined) {
       this.volume = Math.max(0, Math.min(1, event.volume));
       this.audio.setAuthoredVolume(this.volume);

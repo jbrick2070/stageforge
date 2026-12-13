@@ -161,6 +161,8 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
   await page.goto(`${walkUrl}&probe&no-sw`);
   const enterXrBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
   await expect(enterXrBtn).toBeEnabled({ timeout: 20_000 });
+  await expect(page.getByRole('complementary', { name: 'Before entering immersive VR' })).toBeVisible();
+  expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
   await enterXrBtn.click();
   await page.waitForFunction(() => {
     const s = window.stageforgeXrShowProbe?.read();
