@@ -280,6 +280,8 @@ sprint66-unsaved-work.spec.mjs > Finding 2: unacknowledged browser downloads and
 sprint66-unsaved-work.spec.mjs > Finding 3: two live tabs cannot delete or overwrite each other’s current or previous session and take recovery slots @safety
 sprint66-unsaved-work.spec.mjs > Finding 7 & qa-82 R1: BPM, volume, and Beat sync mark dirty and recover across reload; slow Open in viewer cancels on edit or Stage Designer draft @safety
 sprint66-unsaved-work.spec.mjs > Sonnet QA H2 & M1: restored take is protected against unprompted replacement, and APC40 momentary holds do not falsely mark a clean manual show dirty @safety
+sprint66-unsaved-work.spec.mjs > Wave A: discarding a document clears a checkpoint already waiting to write @safety
+sprint66-unsaved-work.spec.mjs > Wave A: returning from Pitch Viewer preserves the dirty desk and keeps checkpointing @safety
 stage-export-roles.spec.mjs > 1928 cast assigns an export role to every renderable @safety
 stage-export-roles.spec.mjs > Arena Rock assigns an export role to every renderable @safety
 stage-export-roles.spec.mjs > Festival Mainstage assigns an export role to every renderable @safety

@@ -6448,6 +6448,9 @@ export const App: React.FC = () => {
   ): Promise<boolean> => {
     if (!viewerModeRef.current) {
       if (checkViewerEntryStale()) return false;
+      // Preserve the desk's pending recovery before Viewer suspends writes.
+      await flushSessionCheckpoint();
+      if (checkViewerEntryStale()) return false;
       stopArtNetInput();
       invalidatePsnDocument();
       resetMvrDocument();
@@ -6756,7 +6759,8 @@ export const App: React.FC = () => {
         const outgoingSession: SessionOwnershipMatch = {
           ownerTabId: sessionTabIdRef.current,
           documentId: sessionDocIdRef.current,
-          maxRevision: sessionRevisionRef.current,
+          // Replacing this document also discards any save already queued for its ID.
+          maxRevision: Number.MAX_SAFE_INTEGER,
           adopted: adoptedSessionRef.current,
         };
         const presentedSession = recoverableSessionRef.current ?? pendingSessionOfferRef.current;
@@ -7791,7 +7795,9 @@ export const App: React.FC = () => {
         return;
       }
       if (result.warning) showToast(result.warning);
-      if (!result.current) {
+      const ownDesk = result.current?.ownerTabId === sessionTabIdRef.current
+        && result.current.documentId === sessionDocIdRef.current;
+      if (!result.current || ownDesk) {
         sessionBootLoadInFlightRef.current = false;
         if (fileDirtyRef.current && capabilitiesRef.current.edit && !viewerModeRef.current) {
           scheduleSessionCheckpoint();
@@ -7845,27 +7851,27 @@ export const App: React.FC = () => {
     clearSessionTimer();
   }, [clearSessionTimer]);
 
-  // Browser dirty-close warning (editor only; never Pitch Viewer, DL9).
+  // A temporary Viewer session may still have a dirty desk behind it.
+  const hasDirtyDesk = fileDirty && (capabilities.edit || (viewerMode && !!deskSnapshotRef.current));
   useEffect(() => {
-    if (!fileDirty || viewerMode || !capabilities.edit || window.stageforgeDesktop) return;
+    if (!hasDirtyDesk || window.stageforgeDesktop) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [fileDirty, viewerMode, capabilities.edit]);
+  }, [hasDirtyDesk]);
 
   // Desktop dirty-close coordination via IPC (main process prompts before stopping inputs/admissions, DL9).
   useEffect(() => {
     const bridge = window.stageforgeDesktop;
     if (!bridge?.setDocumentDirty) return;
-    const isDirty = Boolean(fileDirty && !viewerMode && capabilities.edit);
-    bridge.setDocumentDirty(isDirty);
+    bridge.setDocumentDirty(hasDirtyDesk);
     return () => {
       bridge.setDocumentDirty(false);
     };
-  }, [fileDirty, viewerMode, capabilities.edit]);
+  }, [hasDirtyDesk]);
 
   // Desktop confirmed-save signal: only clear dirty state & matching checkpoint when Electron reports `completed`
   // for a show/bundle file and no newer edits or document switches occurred while the Save dialog was open.

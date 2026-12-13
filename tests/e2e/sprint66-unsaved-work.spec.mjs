@@ -504,3 +504,48 @@ test('Sonnet QA H2 & M1: restored take is protected against unprompted replaceme
   await wallSlider.press('ArrowDown');
   await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
 });
+
+test('Wave A: returning from Pitch Viewer preserves the dirty desk and keeps checkpointing @safety', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await storeNextCue(page);
+  await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saved');
+  const before = (await readSessionDb(page)).current;
+  const files = await openFiles(page);
+  await files.getByLabel('Open show in viewer').setInputFiles(nativeV3File);
+  const exitViewer = page.getByRole('button', { name: 'Exit viewer', exact: true });
+  await expect(exitViewer).toBeVisible();
+  await exitViewer.click();
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await storeNextCue(page);
+  await expect.poll(async () => (await readSessionDb(page)).current?.cueCount).toBe(before.cueCount + 1);
+  const after = (await readSessionDb(page)).current;
+  expect(after.ownerTabId).toBe(before.ownerTabId);
+  expect(after.documentId).toBe(before.documentId);
+  expect(after.revision).toBeGreaterThan(before.revision);
+  await expect(page.getByTestId('session-recovery-banner')).toHaveCount(0);
+});
+
+test('Wave A: discarding a document clears a checkpoint already waiting to write @safety', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await storeNextCue(page);
+  await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saved');
+  await page.evaluate(() => new Promise(resolve => {
+    void navigator.locks.request('stageforge-session-recovery-v1', () => new Promise(release => {
+      window.releaseSessionWriteForTest = release;
+      resolve();
+    }));
+  }));
+  try {
+    await storeNextCue(page);
+    await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saving');
+    const files = await openFiles(page);
+    page.once('dialog', dlg => void dlg.accept());
+    await files.getByLabel('Open show file').setInputFiles(nativeV3File);
+    await expect(files).toBeHidden();
+    await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  } finally {
+    await page.evaluate(() => window.releaseSessionWriteForTest());
+  }
+  await expect.poll(async () => (await readSessionDb(page)).current).toBeNull();
+  expect((await readSessionDb(page)).previous).toBeNull();
+});

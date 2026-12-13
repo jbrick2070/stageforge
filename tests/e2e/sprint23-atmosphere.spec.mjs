@@ -317,11 +317,17 @@ test('Sprint 23D: atmosphere desktop and phone CPU p50 budgets @serial-perf', as
   const laptopPairs = await measurePairs(page, 5, 12, 48), laptop = summarize(laptopPairs);
   laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3)); laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
   await loadMode(page, true, 390, 844);
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
   const cdp = await page.context().newCDPSession(page);
   let phonePairs;
   try {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await measurePairs(page, 1, 60, 60);
     phonePairs = await measurePairs(page, 5, 10, 40);
+    for (const { probe, report } of phonePairs) {
+      expect(probe.pacing).toBe('full');
+      expect(report.cpuTotalMs.count).toBe(40);
+    }
   } finally {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
     await cdp.detach().catch(() => {});
