@@ -908,14 +908,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-12 Sprint 66 lead QA and push
-- **`gate:wave` on `24f1bcf`:** typecheck, unit, build and bundle passed; browser 480 passed, 11 skipped (as at Sprint 45), 1 failed (the `sprint23-look-output` draw count, carried to Sprint 69). That test then passed 6 of 6 alone, and `--from perf` passed: perf 14 of 14, desktop 31 passed, 1 skipped.
-- **Startup size** on `/stageforge/`: `index.html` non-schema -59 B, `xr-show.html` +237 B against the baseline, as the runner reported.
-- **Desktop recovery leases:** the built app loads `stageforge://app/` as a secure context, `navigator.locks` exists and the tab lease is held.
-- **Lead review:** the one caller of `confirmDiscardBeforeOpen` handles its new return shape; the longer test timeouts are all in the new spec file; the `measureFrames` checkpoint deferral runs only under `?probe` and reschedules in `finally`.
-- **Logged, not fixed (Low), for the Wave A agy review:** on Desktop, an edit made while the native file read is in flight, after the user already chose to discard, is dropped without a second prompt.
-- **Pushed** `main` with Sprint 66. The Wave A agy review runs after Sprint 69, from base `f0e27e6`.
-
 ### 2026-12-12 Sprint 83 — Look sheets and default-off neon
 
 - Scope `ae1b784..c72ad89`. Added the Playwright sheet with fixed cameras, simulation time and festival stars.
@@ -981,3 +973,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Focused production browser passed both cases. Built Desktop had 21 safety passes, 1 configured skip and 14 focused passes on `9636991`. All six Sprint 67 Desktop regressions passed on `778378e`, including the cancelled Save As case.
 - Default startup delta was +858 B Studio and +1,143 B XR. Pages passed at +979 B Studio and +1,275 B XR in `pages-bundle-20261213-034844.log`.
 - Windows and browser witnessed. macOS native picker and virtual-volume behavior remain unwitnessed. Upstream remains at `183beba`.
+
+### 2026-12-13 Sprint 68 — Document suspension and media isolation
+
+- Scope `d277453..7ba70f2` in Wave B. Confirmed and fixed findings 5, 8 and 9 and qa-82 R2/R3.
+- Concert and Viewer share a suspended desk snapshot with independent media bindings and retained attachments. A saved bundle cold-reopened with identical show JSON and asset bytes.
+- An acknowledged checkpoint gates suspension of a dirty desk. The native Save binding and close prompt survive. Concert preview edits require discard consent, and Viewer and take recording are available after leaving Concert.
+- Show replacement clears prior filename bindings. Starting a recording invalidates older open requests, and take recovery captures the current wall reference and media bytes together.
+- GPT-6.3 Astra approved with changes in `sprint-68-design-astra-reply.md`. Windows denied its file reads, so the transition and recovery call sites were checked locally.
+- Sonnet 5.5 reported 0 Critical, 1 High, 3 Medium and 3 Low in `sprint-68-qa-b38f235.md`. `79fe0a8` addressed recording loss, preview edits, stale refs, checkpoint guidance and entry rollback.
+- The sole recheck `sprint-68-recheck-79fe0a8.md` reported 0 Critical, 2 High, 1 Medium and 1 Low. `7ba70f2` isolates AI proposals and Revert, closes MVR reviews, and releases live capture. Declined the checkpoint bypass because suspension requires a current recovery write.
+- The fixture-axis test sampled the zero-tilt pose before slew. `d2a83cd` now waits for the commanded tilt. Three focused repetitions and the resumed gate passed. Failure evidence is in `sprint68-fixture-axis-first-failure`.
+- Final fast gate passed on `7ba70f2` with 1,240 unit checks, 305 browser safety passes, 7 skips and 12 serial safety passes in `gate-fast-20261213-050556.log`.
+- Default startup deltas were +1,321 B Studio and +1,143 B XR. Pages passed at +1,431 B Studio and +1,275 B XR in `pages-bundle-20261213-050556.log`.
+- Final focused production browser passed 8 cases including shared-window release. Built Windows Desktop passed 21 safety cases with 1 configured skip and all 8 focused cases. The checks used mocks and loopback with physical output disarmed.
+- macOS native close and Pages deployment remain pending. Local main only with upstream at `d277453`.

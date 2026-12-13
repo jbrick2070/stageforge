@@ -2990,3 +2990,12 @@ Only if the user asks:
 - **Full pre-push gate verification (`24f1bcf`, run solo with zero overlapping processes):**
   - `npm run gate:wave`: **PASS** across every step on `24f1bcf` (`typecheck` `1.2 s`; `unit` **`1,223/1,223`** [`58/58` serial Wave F + `1,165/1,165` parallel] in `25.6 s`; `build` `1.1 s`; `bundle` `0.3 s`; `browser` **`481 passed, 11 skipped, 0 failed`** in `480.7 s`; focused `sprint23-neon-frame.spec.mjs` `@serial-perf` re-check `1/1` in `8.6 s` [`laptop.deltaP50: -0.1 ms`, `phone.deltaP50: 0.0 ms`] after one 0.05 ms 4×-throttle bin jitter, followed per `HANDOFF.md:1017` by `npm run gate:wave -- --from perf`: `perf` **`14/14`** in `177.9 s` and `desktop` **`31 passed, 1 skipped, 0 failed`** in `117.5 s`).
   - **Pending witnesses & deployment outcome:** Committed locally on `main` only (push blocked by unattended overnight pre-push guard; lead session runs `agy-qa.ps1`, verifies upstream, pushes `main`, and checks Pages deployment). No physical DMX/laser hardware or Meta Quest headset connected (all output paths exercised exclusively via loopback/test doubles).
+
+
+### 2026-12-12 Sprint 66 lead QA and push
+- **`gate:wave` on `24f1bcf`:** typecheck, unit, build and bundle passed; browser 480 passed, 11 skipped (as at Sprint 45), 1 failed (the `sprint23-look-output` draw count, carried to Sprint 69). That test then passed 6 of 6 alone, and `--from perf` passed: perf 14 of 14, desktop 31 passed, 1 skipped.
+- **Startup size** on `/stageforge/`: `index.html` non-schema -59 B, `xr-show.html` +237 B against the baseline, as the runner reported.
+- **Desktop recovery leases:** the built app loads `stageforge://app/` as a secure context, `navigator.locks` exists and the tab lease is held.
+- **Lead review:** the one caller of `confirmDiscardBeforeOpen` handles its new return shape; the longer test timeouts are all in the new spec file; the `measureFrames` checkpoint deferral runs only under `?probe` and reschedules in `finally`.
+- **Logged, not fixed (Low), for the Wave A agy review:** on Desktop, an edit made while the native file read is in flight, after the user already chose to discard, is dropped without a second prompt.
+- **Pushed** `main` with Sprint 66. The Wave A agy review runs after Sprint 69, from base `f0e27e6`.
