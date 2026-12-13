@@ -8113,7 +8113,11 @@ export const App: React.FC = () => {
     try {
       const submitted = await preparation;
       const res = await submitted?.result;
-      if (superseded() || res?.cancelled) return;
+      if (superseded()) return;
+      if (res?.cancelled) {
+        if (!saveCopy && !copyCanConfirm) showToast('Save cancelled. Save again to write the current show.');
+        return;
+      }
       if (!submitted || res?.stale || isStale()) {
         showToast(STALE_SAVE_MSG);
       } else if (res?.saved) {

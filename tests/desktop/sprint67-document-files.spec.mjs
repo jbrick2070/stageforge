@@ -219,6 +219,26 @@ test('a cancelled copy and a copy to a different path leave an in-flight Save in
   expect(await readFile(first)).toEqual(await readFile(copy));
 });
 
+test('cancelling a binding Save As reports that an interrupted Save needs another attempt', async () => {
+  const initial = await readFile(first);
+  await storeCue();
+  await pauseFileOperation('sync');
+  await menu('file-save');
+  await expect.poll(filePauseCount).toBe(1);
+  await app.evaluate(({ dialog }) => {
+    dialog.showSaveDialog = async () => ({ canceled: true });
+  });
+  await menu('file-save-sfshow');
+  await expect(page.getByText('Save cancelled. Save again to write the current show.')).toBeVisible();
+  await releaseFileOperation(0);
+  await expect.poll(async () => (await readdir(tmp)).filter(name => name.startsWith('.stageforge-tmp-'))).toEqual([]);
+  expect(await readFile(first)).toEqual(initial);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await menu('file-save');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  expect(JSON.parse(await readFile(first, 'utf8')).cues).toHaveLength(fixture.cues.length + 1);
+});
+
 test('Viewer cancels a pending native relink and leaves both Save commands usable', async () => {
   const loose = path.join(tmp, 'pending.stageforge.loose.json');
   const sha256 = 'a'.repeat(64);
