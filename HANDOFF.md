@@ -80,44 +80,40 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 
 **Current position.**
 - Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
-- Handoff snapshot (2026-12-12) — Look 1 began at `ae1b784`. Sprint 83 shipped at `d0b30ab`. Sprint 73 is validated through `8e6913a`. Next **74** after confirming the Sprint 73 Pages deployment.
-- Sprint 69 builds on `a522824`, which pins full frame rate in the two sprint23 phone CPU checks.
-- The `xr2-pwa` first-install flake held Sprint 45's `gate:wave` again; Sprint 70 owns it (finding 28).
+- Wave A and Look 1 are shipped through `ae1b784` and `183beba`, respectively. Sprint 68 shipped at `394b5d0`. Sprint 70 closes Wave B after the final Pages check.
+- Next is Q01, Sprint 75. GPT-6.3 Astra approved the owner-requested reordering on 2026-12-13 in `sprint-queue-rebaseline-20261213-astra-reply.md`.
 
 #### Waves
 
-Read top to bottom. The numbers are IDs, not an order; pass each one to the runner separately. Allow about three hours per sprint, QA included.
+Run the Q positions in order. Within each wave, positions map to the listed Sprint IDs from left to right. Pass the Sprint ID to the runner one at a time. The existing IDs link to gates, evidence and approvals. Allow about three hours per sprint, QA included.
 
-| Wave | `-Sprints` | Work | Show-schema owner | Full gate before push |
-|---|---|---|---|---|
-| Complete | `40,41,42,43,44,45` | Ledger, release preview, manifests, schema loader, V3, Quest asset report | Shipped through v24 | Closed |
-| A | `66,69` | Unsaved work; reliable performance tests and explicit safety coverage | None | 66 and 69 |
-| Look 1 | `83,73,74` | Look-sheet tool and neon off; beams, haze, bloom; grounding | None | 74 |
-| B | `67,68,70` | Native file transactions; whole-document preservation; PWA install, update and offline media | None | 70 |
-| Look 2 | `84,76,85` | Cameras, first views, LED walls; decks, risers, stairs, rails; truss, metal, reflections | None | 85 |
-| C | `71,72,46` | Portable assets and MVR; GLB identity and Quest texture memory; compressed GLBs | None | 46 |
-| D | `75` | XR budget enforcement, cue fidelity, immersive warning | None | 75 |
-| Look 3 | `77,86,89` | Gear housings: loader and moving heads; fixtures and FX; speakers, booth, hoists, scenery | None | 89 |
-| Look 4 | `78,87,88` | Crowd figures: contract, 21 costume slots and 13 rebuilds; 26 new characters and the frame-rate check; poses, seating, sky | None | 88 |
-| Owner, parallel | — | Quest 3S checklist after Look 4, then packaging when eligible | None | Separate qualification |
-| F | `79,80,81` | Recording and export efficiency, video accuracy, OSC and controller integrity | None | 81 |
-| G | `51,52` | Custom performers and audience members (needs 78) | 51 | 52 |
-| H | `47,48` | D4 custom fields, filtered drawings, overlays | None, uses v20 | 48 |
-| I | `49,50` | D6 labels and production templates | 49 only if indispensable | 50 |
-| J | `53,54` | G1 and G2 cable graph, routes, diagnostics | 53, covering 53 to 56 | 54 |
-| K | `55,56` | G3 schedules and diagrams | None | 56 |
-| L | `57,58` | V4 authored venue and seating | 57 | 58 |
-| M | `59,60` | V5 sightlines, stairs, ramps, drapes (60 reuses 76's stair builder) | 59 | 60 |
-| N | `61,62,63` | A1 and A2: LED geometry, multi-surface projection, cameras | 61 | 63 |
-| O | `64,65` | A3 live browser sources for projection, A4 pixel-map preview | 64 | 65 |
-| P | `82` | A3 Desktop camera and display capture, owner-approved 2026-12-13 | None, reuses 64 | 82 |
+| Wave | `-Sprints` | Work | Show-schema owner | Full gate before push | Queue position |
+|---|---|---|---|---|---|
+| Complete | `40,41,42,43,44,45` | Ledger, release preview, manifests, schema loader, V3, Quest asset report | Shipped through v24 | Closed | — |
+| A | `66,69` | Unsaved work; reliable performance tests and explicit safety coverage | None | 66 and 69 | — |
+| Look 1 | `83,73,74` | Look-sheet tool and neon off; beams, haze, bloom; grounding | None | 74 | — |
+| B | `67,68,70` | Native file transactions; whole-document preservation; PWA install, update and offline media | None | 70 | — |
+| D | `75` | XR budget enforcement, cue fidelity, immersive warning | None | 75 | Q01 |
+| Look 3 | `77,86,89` | Gear housings: loader and moving heads; fixtures and FX; speakers, booth, hoists, scenery | None | 89 | Q02–Q04 |
+| Look 2 | `84,76,85` | Cameras, first views, LED walls; decks, risers, stairs, rails; truss, metal, reflections | None | 85 | Q05–Q07 |
+| Look 4 | `78,87,88` | Crowd figures: contract, 21 costume slots and 13 rebuilds; 26 new characters and the frame-rate check; poses, seating, sky | None | 88 | Q08–Q10 |
+| C | `71,72,46` | Portable assets and MVR; GLB identity and Quest texture memory; compressed GLBs | None | 46 | Q11–Q13 |
+| Owner, parallel | — | Quest 3S checklist after all Look waves, 75 and 46, then packaging when eligible | None | Separate qualification | — |
+| F | `79,80,81` | Recording and export efficiency, video accuracy, OSC and controller integrity | None | 81 | Q14–Q16 |
+| G | `51,52` | Custom performers and audience members (needs 78) | 51 | 52 | Q17–Q18 |
+| H | `47,48` | D4 custom fields, filtered drawings, overlays | None, uses v20 | 48 | Q19–Q20 |
+| I | `49,50` | D6 labels and production templates | 49 only if indispensable | 50 | Q21–Q22 |
+| J | `53,54` | G1 and G2 cable graph, routes, diagnostics | 53, covering 53 to 56 | 54 | Q23–Q24 |
+| K | `55,56` | G3 schedules and diagrams | None | 56 | Q25–Q26 |
+| L | `57,58` | V4 authored venue and seating | 57 | 58 | Q27–Q28 |
+| M | `59,60` | V5 sightlines, stairs, ramps, drapes (60 reuses 76's stair builder) | 59 | 60 | Q29–Q30 |
+| N | `61,62,63` | A1 and A2: LED geometry, multi-surface projection, cameras | 61 | 63 | Q31–Q33 |
+| O | `64,65` | A3 live browser sources for projection, A4 pixel-map preview | 64 | 65 | Q34–Q35 |
+| P | `82` | A3 Desktop camera and display capture, owner-approved 2026-12-13 | None, reuses 64 | 82 | Q36 |
 
-**Why this order.**
-- Findings 1 to 3 (silent loss of unsaved work) go first, as the review found.
-- 69 is paired with them because every later wave's push depends on gates that pass or fail for real. Two recent `gate:wave` runs were held by timing noise and a first-install flake.
-- Graphics then alternates with the remaining integrity waves. The first visible upgrade lands in round 3 (Sprint 83), not round 9 as in the draft.
-- 75 (XR budget enforcement) lands before any new model.
-- 78 lands before 51, because 51 validates against the bundled-human contract that 78 changes.
+Sprint 75 enforces the XR budget before new models land. Sprint 77 is next. Its 14 stock GLBs were inspected and use no glTF extensions, so the stock gear can ship ahead of user GLB codec work. Look 2 builds on the new gear, and 78 defines the crowd contract before 87, 88 and 51.
+
+Use the last deployed SHA of the preceding wave as each integrated review base. Sprint 75 starts from the signed-off Sprint 70 release. Look 3 starts from 75, Look 2 from 89, Look 4 from 85 and Wave C from 88. Recheck cumulative gear performance at the Look 2 and Look 4 closes.
 
 The owner approved Sprint 82 on 2026-12-13. Run it after 65. Approval covers the camera and display-media handlers specified below.
 
@@ -513,6 +509,7 @@ The standalone XR landing page currently shows a limiter badge. Add a conspicuou
 - GLB and MVR exports are byte-identical with the models loaded and not loaded.
 - 5080 frame time and draws are logged. The lead measures the 4060 between rounds; this never holds the queue. If the draw increase is over 16 on Signal Tower, file a texture-atlas follow-up (atlas packing needs Blender on the Mac).
 - The XR show never requests `/models/gear/`, checked in the network log, and the files are not in the XR precache.
+- Verify desktop-to-XR transitions release or skip loaded gear assets, including indirect dependencies. Repeat the XR request and precache checks at the Look 3 close.
 - Sheet: Stage side, z-truss, and one close-up of each head.
 
 **Quest cost:** 0 (XR gate).
