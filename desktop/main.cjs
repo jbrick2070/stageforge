@@ -34,11 +34,13 @@ const { createAiBridgeService } = require('./ai-bridge-service.cjs');
 const { createAiBridgeIpcHandlers } = require('./ai-bridge-ipc.cjs');
 const { formatShowSchemaRange } = require('./schema-registry.cjs');
 const {
+  createDocumentSaveQueue,
   createDocumentSessionManager,
   extractOpenPathFromArgv,
+  MAX_BINARY_BYTES,
+  MAX_TEXT_BYTES,
   normalizeSaveTargetPath,
   readValidatedDocumentFile,
-  writeFileAtomic,
 } = require('./document-files.cjs');
 const { loadWindowBounds, saveWindowBounds } = require('./window-state.cjs');
 const { checkLatestGithubRelease, isAllowedReleaseUrl, RELEASES_PAGE_PREFIX } = require('./release-check.cjs');
@@ -140,8 +142,9 @@ const viewerTracker = createViewerModeTracker();
 const grantedSerialDevices = new Map();
 const extendedPatchWindows = new Set();
 const dirtyWindows = new Set();
+const documentRevisions = new Map();
+const documentSaves = createDocumentSaveQueue();
 const confirmedCloseWindows = new Set();
-const confirmedOpenDiscardWindows = new Set();
 const loadedWebContents = new Set();
 const psnBlockedWindows = new Set();
 const mvrBlockedWindows = new Set();
@@ -179,11 +182,7 @@ function confirmCloseWindowIfDirty(win) {
 }
 
 function confirmDiscardBeforeOpen(win, displayName) {
-  if (!win || win.isDestroyed()) return { allowed: true, prompted: false };
-  const id = win.webContents?.id;
-  if (typeof id !== 'number' || !dirtyWindows.has(id)) return { allowed: true, prompted: false };
-  if (confirmedOpenDiscardWindows.has(id)) return { allowed: true, prompted: true };
-  const choice = dialog.showMessageBoxSync(win, {
+  return dialog.showMessageBoxSync(win, {
     type: 'warning',
     buttons: ['Keep editing', 'Discard & open'],
     defaultId: 0,
@@ -191,12 +190,7 @@ function confirmDiscardBeforeOpen(win, displayName) {
     title: 'Unsaved show changes',
     message: `Open "${displayName}" and discard unsaved changes?`,
     detail: 'Save your current show first, or discard unsaved edits to open the selected file.',
-  });
-  if (choice === 1) {
-    confirmedOpenDiscardWindows.add(id);
-    return { allowed: true, prompted: true };
-  }
-  return { allowed: false, prompted: true };
+  }) === 1;
 }
 
 const isViewerUrl = (url) => URL.canParse(url) && new URL(url).searchParams.has('view');
@@ -396,8 +390,13 @@ function sendWhenLoaded(win, fn) {
  * DL15: Single queued `openPath` pipeline shared by File -> Open, startup argv,
  * second-instance argv, macOS open-file, and Recent files.
  */
-async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog', allowGenericDialogExt = true, recentId } = {}) {
-  const win = getOrCreateEditorWindow();
+function captureDesktopOpen(win) {
+  const id = win.webContents.id;
+  return { win, epoch: docSession.getWindowEpoch(id), revision: documentRevisions.get(id) ?? 0 };
+}
+
+async function openPathInWindow(filePath, { viewerOnly = false, allowGenericDialogExt = true, recentId, openStart } = {}) {
+  const win = openStart?.win ?? getOrCreateEditorWindow();
   if (!win || win.isDestroyed()) return false;
   if (win.isMinimized()) win.restore();
   win.focus();
@@ -412,13 +411,16 @@ async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog
     return false;
   }
 
-  // Dirty guard for OS/Recent/menu opens so unsaved edits are never silently clobbered (DL9 + DL15).
-  let discardConfirmed = false;
-  if (!viewerOnly) {
-    const decision = confirmDiscardBeforeOpen(win, path.basename(filePath));
-    if (!decision.allowed) return false;
-    discardConfirmed = decision.prompted;
-  }
+  const start = openStart ?? captureDesktopOpen(win);
+  const isCurrent = () => docSession.getWindowEpoch(contents.id) === start.epoch &&
+    (documentRevisions.get(contents.id) ?? 0) === start.revision;
+  const reportChanged = () => {
+    dialog.showErrorBox('File open cancelled', 'The current show changed while opening the file. Open it again when ready.');
+    return false;
+  };
+  if (!viewerOnly && !isCurrent()) return reportChanged();
+  const discardConfirmed = !viewerOnly && dirtyWindows.has(contents.id);
+  if (discardConfirmed && !confirmDiscardBeforeOpen(win, path.basename(filePath))) return false;
 
   let doc;
   try {
@@ -438,6 +440,7 @@ async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog
     contents.send('stageforge:rig-command', 'openViewer', doc.source);
     return true;
   }
+  if (!isCurrent()) return reportChanged();
 
   const openToken = docSession.issueOpenToken(contents.id, doc);
   contents.send('stageforge:rig-command', doc.command, doc.source, {
@@ -446,6 +449,7 @@ async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog
     kind: doc.kind,
     canDirectSave: doc.canDirectSave,
     saveFormat: doc.saveFormat,
+    documentRevision: start.revision,
     ...(discardConfirmed ? { discardConfirmed: true } : {}),
   });
   return true;
@@ -453,18 +457,7 @@ async function openPathInWindow(filePath, { viewerOnly = false, origin = 'dialog
 
 async function drainQueuedOpens() {
   if (!docSession || !appReady) return;
-  try {
-    await docSession.drainOpenQueue(async (item) => {
-      return await openPathInWindow(item.filePath, {
-        viewerOnly: item.viewerOnly,
-        origin: item.origin,
-        allowGenericDialogExt: item.allowGenericDialogExt,
-        recentId: item.recentId,
-      });
-    });
-  } finally {
-    confirmedOpenDiscardWindows.clear();
-  }
+  await docSession.drainOpenQueue((item) => openPathInWindow(item.filePath, item));
 }
 
 function enqueueAndDrainOpen(filePath, origin, extraOptions = {}) {
@@ -472,7 +465,11 @@ function enqueueAndDrainOpen(filePath, origin, extraOptions = {}) {
     preReadyOpenPaths.push({ filePath, origin, ...extraOptions });
     return Promise.resolve(false);
   }
-  const promise = docSession.enqueueOpenPath(filePath, origin, extraOptions);
+  const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  const openStart = extraOptions.openStart ?? (!extraOptions.viewerOnly && win && !win.isDestroyed()
+    ? captureDesktopOpen(win)
+    : undefined);
+  const promise = docSession.enqueueOpenPath(filePath, origin, { ...extraOptions, openStart });
   void drainQueuedOpens();
   return promise;
 }
@@ -538,6 +535,7 @@ function createWindow(initialBounds) {
       mvrBlockedWindows.add(wcId);
       extendedPatchWindows.delete(wcId);
       dirtyWindows.delete(wcId);
+      documentRevisions.delete(wcId);
       confirmedCloseWindows.delete(wcId);
       docSession?.clearWindow(wcId);
       rendererDiagnosticsByWindow.delete(wcId);
@@ -579,6 +577,7 @@ function createWindow(initialBounds) {
     mvrBlockedWindows.add(wcId);
     extendedPatchWindows.delete(wcId);
     dirtyWindows.delete(wcId);
+    documentRevisions.delete(wcId);
     confirmedCloseWindows.delete(wcId);
     docSession?.clearWindow(wcId);
     rendererDiagnosticsByWindow.delete(wcId);
@@ -637,6 +636,7 @@ function createWindow(initialBounds) {
     mvrBlockedWindows.delete(wcId);
     extendedPatchWindows.delete(wcId);
     dirtyWindows.delete(wcId);
+    documentRevisions.delete(wcId);
     confirmedCloseWindows.delete(wcId);
     docSession?.clearWindow(wcId);
     rendererDiagnosticsByWindow.delete(wcId);
@@ -708,8 +708,7 @@ function createWindow(initialBounds) {
   return win;
 }
 
-async function runRigCommand(command) {
-  const win = getOrCreateEditorWindow();
+async function runRigCommand(command, win = getOrCreateEditorWindow()) {
   if (win.isDestroyed() || isSimulationPage(win.webContents.getURL())) return;
   const wcId = win.webContents.id;
   // Never dispatch mutating/export commands to a window currently in read-only pitch viewer mode.
@@ -717,6 +716,7 @@ async function runRigCommand(command) {
   if (command === 'open' || command === 'openViewer' || command === 'openMvrDialog') {
     const isViewer = command === 'openViewer';
     const isMvrOnly = command === 'openMvrDialog';
+    const openStart = isViewer ? undefined : captureDesktopOpen(win);
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
       title: isViewer ? 'Open show in pitch viewer' : isMvrOnly ? 'Import MVR scene' : 'Open show or rig',
       filters: isViewer ? viewerOpenFilters : isMvrOnly ? mvrOnlyFilters : openFilters,
@@ -726,6 +726,7 @@ async function runRigCommand(command) {
     await enqueueAndDrainOpen(filePaths[0], 'dialog', {
       viewerOnly: isViewer,
       allowGenericDialogExt: true,
+      openStart,
     });
     return;
   }
@@ -783,9 +784,10 @@ function registerDesktopIpc() {
     else extendedPatchWindows.delete(event.sender.id);
     syncMenuForWindow();
   });
-  ipcMain.on('stageforge:document-dirty', (event, dirty) => {
-    if (!isAuthorizedDmxSender(event) || typeof dirty !== 'boolean') return;
-    confirmedOpenDiscardWindows.delete(event.sender.id);
+  ipcMain.on('stageforge:document-dirty', (event, dirty, revision) => {
+    if (!isAuthorizedDmxSender(event) || typeof dirty !== 'boolean' ||
+        !Number.isSafeInteger(revision) || revision < (documentRevisions.get(event.sender.id) ?? 0)) return;
+    documentRevisions.set(event.sender.id, revision);
     if (dirty) {
       dirtyWindows.add(event.sender.id);
       confirmedCloseWindows.delete(event.sender.id);
@@ -811,10 +813,10 @@ function registerDesktopIpc() {
           recent: docSession.listPublicRecent(),
         };
       case 'openDialog':
-        await runRigCommand('open');
+        await runRigCommand('open', win);
         return { ok: true };
       case 'openMvrDialog':
-        await runRigCommand('openMvrDialog');
+        await runRigCommand('openMvrDialog', win);
         return { ok: true };
       case 'openRecent': {
         const targetPath = docSession.resolveRecentPath(command.recentId);
@@ -823,6 +825,7 @@ function registerDesktopIpc() {
           viewerOnly: false,
           allowGenericDialogExt: true,
           recentId: command.recentId,
+          openStart: captureDesktopOpen(win),
         });
         return { ok: opened };
       }
@@ -842,51 +845,57 @@ function registerDesktopIpc() {
         });
       case 'saveCurrent':
       case 'saveAs': {
-        const payload = command.bytes ?? command.text;
+        const isJson = command.format === 'show' || command.format === 'loose-show';
+        const payload = isJson ? command.text : command.bytes;
+        if (isJson) {
+          if (typeof payload !== 'string' || !payload) throw new Error('Expected show JSON.');
+          if (Buffer.byteLength(payload, 'utf8') > MAX_TEXT_BYTES) throw new Error('This show exceeds the 32 MiB JSON limit.');
+        } else if (!(payload instanceof Uint8Array) || !payload.byteLength || payload.byteLength > MAX_BINARY_BYTES) {
+          throw new Error('Expected a show bundle within the 512 MiB limit.');
+        }
+        const stale = { saved: false, stale: true };
         const startWindowEpoch = docSession.getWindowEpoch(wcId);
-        const current = command.type === 'saveCurrent' ? docSession.getCurrentDocument(wcId) : null;
-        let targetPath = null;
-        if (command.type === 'saveCurrent' && command.expectedDocGeneration) {
-          // M1: Fail closed if the active document changed while the renderer was serializing.
-          if (!current || current.docGeneration !== command.expectedDocGeneration || docSession.hasPendingOpens(wcId)) {
-            return { saved: false, stale: true };
+        const revisionMatches = () => command.documentRevision === (documentRevisions.get(wcId) ?? 0);
+        const current = docSession.getCurrentDocument(wcId);
+        if (!revisionMatches() || docSession.hasPendingOpens(wcId) ||
+            (command.type === 'saveCurrent' && (current?.canDirectSave ? current.docGeneration : null) !==
+              command.expectedDocGeneration)) return stale;
+        const transaction = documentSaves.begin(wcId);
+        try {
+          const canBind = () => transaction.isLatest() && !event.sender.isDestroyed() && !isRestricted(wcId) &&
+            docSession.getWindowEpoch(wcId) === startWindowEpoch && !docSession.hasPendingOpens(wcId);
+          const isCurrent = () => canBind() && revisionMatches();
+          let targetPath = command.type === 'saveCurrent' && command.expectedDocGeneration &&
+            current?.canDirectSave && current.saveFormat === command.format ? current.filePath : null;
+          if (!targetPath) {
+            const cfg = buildSaveDialogConfig(command.format, command.suggestedName);
+            const { canceled, filePath } = await dialog.showSaveDialog(win, {
+              title: cfg.title,
+              filters: cfg.filters,
+              defaultPath: path.join(app.getPath('documents'), cfg.defaultName),
+            });
+            if (canceled || !filePath) return { saved: false, cancelled: true };
+            if (!isCurrent()) return stale;
+            targetPath = normalizeSaveTargetPath(filePath, command.format);
           }
-          if (current.canDirectSave && current.filePath && current.saveFormat === command.format) {
-            targetPath = current.filePath;
-          }
+          if (!await transaction.write(targetPath, payload, isCurrent)) return stale;
+          const committed = canBind() ? await docSession.commitSavedPath(wcId, {
+            filePath: targetPath,
+            title: typeof command.title === 'string' ? command.title : undefined,
+            format: command.format,
+            expectedWindowEpoch: startWindowEpoch,
+          }) : null;
+          return {
+            saved: true,
+            stale: !committed || Boolean(committed.stale) || !transaction.isLatest() || !revisionMatches(),
+            docGeneration: committed?.docGeneration ?? null,
+            displayName: committed?.displayName ?? path.basename(targetPath),
+            canDirectSave: Boolean(committed?.canDirectSave),
+            saveFormat: committed?.saveFormat ?? null,
+          };
+        } finally {
+          transaction.finish();
         }
-        if (!targetPath) {
-          const cfg = buildSaveDialogConfig(command.format, command.suggestedName);
-          const { canceled, filePath } = await dialog.showSaveDialog(win, {
-            title: cfg.title,
-            filters: cfg.filters,
-            defaultPath: path.join(app.getPath('documents'), cfg.defaultName),
-          });
-          if (canceled || !filePath) {
-            return { saved: false, cancelled: true };
-          }
-          // Re-check after async Save As dialog: abort before writing if another show opened in the meantime.
-          if (docSession.getWindowEpoch(wcId) !== startWindowEpoch || docSession.hasPendingOpens(wcId)) {
-            return { saved: false, stale: true };
-          }
-          // M2: Validate & normalize target suffix against the serialized payload format before writing.
-          targetPath = normalizeSaveTargetPath(filePath, command.format);
-        }
-        await writeFileAtomic(targetPath, payload);
-        const committed = await docSession.commitSavedPath(wcId, {
-          filePath: targetPath,
-          title: typeof command.title === 'string' ? command.title : undefined,
-          format: command.format,
-          expectedWindowEpoch: startWindowEpoch,
-        });
-        return {
-          saved: true,
-          stale: Boolean(committed?.stale),
-          docGeneration: committed?.docGeneration ?? null,
-          displayName: committed?.displayName ?? path.basename(targetPath),
-          canDirectSave: Boolean(committed?.canDirectSave),
-          saveFormat: committed?.saveFormat ?? (committed?.stale ? null : command.format),
-        };
       }
       default:
         throw new Error('Unsupported document action.');
@@ -977,6 +986,7 @@ function registerDesktopIpc() {
   const onSetViewerMode = createViewerIpcHandler({
     tracker: viewerTracker,
     onEnterViewer: async (wcId) => {
+      docSession.invalidatePendingOpens(wcId);
       // The renderer can still be draining the USB port after synchronous detach.
       // Restrict its authority now and leave that reservation for its scoped release.
       outputInterlock?.revokeWindowDmxEligibility(wcId,

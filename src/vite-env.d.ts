@@ -264,6 +264,7 @@ interface DesktopOpenMetaBridge {
   kind: string;
   canDirectSave: boolean;
   saveFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' | null;
+  documentRevision: number;
   discardConfirmed?: boolean;
 }
 
@@ -306,6 +307,7 @@ type DesktopDocumentActionBridge =
       type: 'saveCurrent' | 'saveAs';
       format: 'sfshow' | 'bundle' | 'show' | 'loose-show';
       suggestedName: string;
+      documentRevision: number;
       title?: string;
       expectedDocGeneration?: string | null;
       bytes?: Uint8Array;
@@ -395,10 +397,10 @@ interface Window {
     onAiBridgeRequest(listener: (request: AiBridgeRequestBridge) => void): () => void;
     replyAiBridgeRequest(reply: AiBridgeReplyBridge): Promise<boolean>;
     outputClaim(command: OutputClaimCommandBridge): Promise<OutputClaimResultBridge>;
-    setDocumentDirty(dirty: boolean): void;
+    setDocumentDirty(dirty: boolean, revision: number): void;
     onSaveDownloadDone(listener: (result: { filename: string; state: 'completed' | 'cancelled' | 'interrupted' }) => void): () => void;
     documentAction(command: { type: 'getState' }): Promise<DesktopDocumentStateBridge>;
-    documentAction(command: { type: 'saveCurrent' | 'saveAs'; format: 'sfshow' | 'bundle' | 'show' | 'loose-show'; suggestedName: string; title?: string; expectedDocGeneration?: string | null; bytes?: Uint8Array; text?: string }): Promise<DesktopSaveResultBridge>;
+    documentAction(command: Extract<DesktopDocumentActionBridge, { type: 'saveCurrent' | 'saveAs' }>): Promise<DesktopSaveResultBridge>;
     documentAction(command: DesktopDocumentActionBridge): Promise<unknown>;
     onRecentFiles(listener: (recent: DesktopRecentFileBridge[]) => void): () => void;
     desktopDiagnostics(command: { type: 'copyReport' }): Promise<{ ok: boolean; report: string }>;

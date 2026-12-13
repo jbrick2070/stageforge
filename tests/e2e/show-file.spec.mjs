@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { showWithSizedTake } from '../support/large-show.mjs';
 
 const examplePath = fileURLToPath(new URL('../../public/examples/amber-walk-on.stageforge.show.json', import.meta.url));
 const example = JSON.parse(await readFile(examplePath, 'utf8'));
@@ -18,6 +19,43 @@ async function saveShow(page, dialog, path, expectedName = 'amber-walk-on.stagef
   await download.saveAs(path);
   return JSON.parse(await readFile(path, 'utf8'));
 }
+
+test('browser reopens a compact boundary show and keeps the desk dirty if the next save exceeds the UTF-8 limit', async ({ page }, info) => {
+  const limit = 32 * 1024 * 1024;
+  await page.goto('/');
+  await (await openFiles(page)).getByLabel('Open show file').setInputFiles(examplePath);
+  await expect(page.getByRole('dialog', { name: 'Show files' })).toBeHidden();
+  const files = await openFiles(page);
+  const normalized = await saveShow(page, files, info.outputPath('normalized.stageforge.show.json'));
+  const boundaryPath = info.outputPath('boundary.stageforge.show.json');
+  const boundary = showWithSizedTake(normalized, limit - 256);
+  await writeFile(boundaryPath, JSON.stringify(boundary));
+  await files.getByLabel('Open show file').setInputFiles(boundaryPath);
+  await expect(files).toBeHidden();
+
+  await openFiles(page);
+  const savedPath = info.outputPath('compacted.stageforge.show.json');
+  const compacted = await saveShow(page, files, savedPath);
+  const disk = await readFile(savedPath);
+  expect(disk.length).toBeGreaterThan(limit - 1024);
+  expect(disk.length).toBeLessThanOrEqual(limit);
+  expect(disk.includes(10)).toBe(false);
+  expect(compacted.timeline.events).toHaveLength(boundary.timeline.events.length);
+  await files.getByLabel('Open show file').setInputFiles(savedPath);
+  await expect(files).toBeHidden();
+
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  await page.getByRole('button', { name: /Store cue/i }).click();
+  await page.getByTestId('store-next-cue-btn').click();
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await openFiles(page);
+  const downloads = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  await files.getByRole('button', { name: 'Save show JSON' }).click();
+  await expect(files.getByRole('status')).toContainText('exceeds the 32 MiB JSON limit');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  expect(downloads).toEqual([]);
+});
 
 // A real one-minute PCM soundtrack gives the invalid-import check a live media clock.
 function rehearsalTrack() {

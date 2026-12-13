@@ -562,6 +562,7 @@ test('Sonnet QA M2: desktop preload sanitizeOpenMeta forwards discardConfirmed o
     kind: 'show',
     canDirectSave: true,
     saveFormat: 'show',
+    documentRevision: 0,
     discardConfirmed: 'spoofed',
   });
   assert.equal(received.length, 1);
@@ -574,8 +575,10 @@ test('Sonnet QA M2: desktop preload sanitizeOpenMeta forwards discardConfirmed o
     kind: 'show',
     canDirectSave: true,
     saveFormat: 'show',
+    documentRevision: 42,
     discardConfirmed: true,
   });
   assert.equal(received.length, 2);
   assert.equal(received[1][2].discardConfirmed, true);
+  assert.equal(received[1][2].documentRevision, 42);
 });

@@ -3,16 +3,71 @@ import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { showWithSizedTake } from './support/large-show.mjs';
 
 const compiler = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false },
   appType: 'custom', optimizeDeps: { noDiscovery: true } });
 after(() => compiler.close());
-const { createShowBundle, openShowBundle } = await compiler.ssrLoadModule('/src/data/showBundle.ts');
-const { parseShowFile, referencedFiles } = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const { createShowBundle, openShowBundle, parseLooseShow, relinkBundleAssets, serializeLooseShow, serializeShowJson } =
+  await compiler.ssrLoadModule('/src/data/showBundle.ts');
+const { MAX_SHOW_JSON_BYTES, parseShowFile, referencedFiles } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const show = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
 const refs = [...referencedFiles(show.media, show.cues, show.timeline, show.stage)];
 const media = new Map(refs.map(key => [key, { file: new File([key], key.slice(6), { type: 'video/mp4' }) }]));
 const bytes = async blob => new Uint8Array(await blob.arrayBuffer());
+
+test('plain show JSON and bundle show.json compact to the inclusive UTF-8 reader limit', async () => {
+  const boundary = showWithSizedTake(show, MAX_SHOW_JSON_BYTES);
+  const serialized = serializeShowJson(boundary);
+  assert.equal(Buffer.byteLength(serialized), MAX_SHOW_JSON_BYTES);
+  assert.equal(serialized.includes('\n'), false);
+  assert.equal(parseShowFile(serialized).timeline.events.length, boundary.timeline.events.length);
+  const restored = await openShowBundle(await bytes(await createShowBundle(boundary, media)));
+  assert.equal(restored.show.timeline.events.length, boundary.timeline.events.length);
+  const oversized = showWithSizedTake(show, MAX_SHOW_JSON_BYTES + 1);
+  assert.throws(() => serializeShowJson(oversized), /32 MiB JSON limit/);
+  await assert.rejects(createShowBundle(oversized, media), /show\.json exceeds the 32 MiB JSON limit/);
+});
+
+test('loose-show JSON applies the UTF-8 limit to the entire envelope', () => {
+  const sha256 = 'a'.repeat(64);
+  const entry = {
+    id: 'optional', role: 'reference-dxf', path: `assets/${sha256}`, name: 'plan.dxf', mime: '',
+    sha256, bytes: 1, required: false,
+    provenance: { source: 'file', importedAt: '2026-01-01T00:00:00Z', originalName: 'plan.dxf' },
+  };
+  const envelopeOverhead = Buffer.byteLength(JSON.stringify({
+    format: 'stageforge-loose-bundle', version: 2, show, assets: [entry],
+  })) - Buffer.byteLength(JSON.stringify(show));
+  const boundary = showWithSizedTake(show, MAX_SHOW_JSON_BYTES - envelopeOverhead);
+  const serialized = serializeLooseShow(boundary, [entry]);
+  assert.equal(Buffer.byteLength(serialized), MAX_SHOW_JSON_BYTES);
+  assert.deepEqual(parseLooseShow(serialized).entries, [entry]);
+  const oversized = showWithSizedTake(show, MAX_SHOW_JSON_BYTES - envelopeOverhead + 1);
+  assert.throws(() => serializeLooseShow(oversized, [entry]), /32 MiB JSON limit/);
+});
+
+test('bundle manifest sizing and final encoded metadata use the same compact representation', async () => {
+  const sha256 = 'b'.repeat(64);
+  const entry = {
+    id: '0000', role: 'reference-dxf', path: `assets/${sha256}`, name: '幕'.repeat(255), mime: '',
+    sha256, bytes: 1, required: false,
+    provenance: {
+      source: '幕'.repeat(128), importedAt: '2026-01-01T00:00:00Z',
+      originalName: '幕'.repeat(512), originNote: '幕'.repeat(1024),
+    },
+  };
+  const rowSize = Buffer.byteLength(JSON.stringify(entry)) + 1;
+  const count = Math.floor((MAX_SHOW_JSON_BYTES - 4096) / rowSize);
+  const entries = Array.from({ length: count + 2 }, (_, i) => ({ ...entry, id: String(i).padStart(4, '0') }));
+  const { assets } = await relinkBundleAssets(entries, []);
+  const archive = await bytes(await createShowBundle(show, media, assets.slice(0, count)));
+  const manifest = unzipSync(archive)['manifest.json'];
+  assert.ok(manifest.length <= MAX_SHOW_JSON_BYTES);
+  assert.equal(strFromU8(manifest).includes('\n'), false);
+  assert.equal((await openShowBundle(archive)).assets.length, count);
+  await assert.rejects(createShowBundle(show, media, assets), /manifest\.json exceeds the 32 MiB JSON limit/);
+});
 
 test('portable bundle indexes secondary-only media and preserves original bytes and wall controls', async () => {
   assert.deepEqual(refs.sort(), ['video:amber-clouds.mp4','video:blue-raster.mp4','video:guest-surface.mp4']);

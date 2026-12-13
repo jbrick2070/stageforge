@@ -1,0 +1,191 @@
+import { _electron as electron, expect, test } from '@playwright/test';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { strFromU8, unzipSync } from 'fflate';
+
+const root = path.resolve(import.meta.dirname, '..', '..');
+const fixture = JSON.parse(await readFile(path.join(root, 'tests/fixtures/native-authoring-v3.stageforge.show.json'), 'utf8'));
+const require = createRequire(import.meta.url);
+
+let app, page, tmp, first, second;
+
+async function menu(id) {
+  await app.evaluate(({ Menu }, id) => { Menu.getApplicationMenu().getMenuItemById(id).click(); }, id);
+}
+
+async function chooseOpen(target, id = 'file-open') {
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+  }, target);
+  await menu(id);
+}
+
+function state() {
+  return page.evaluate(() => window.stageforgeDesktop.documentAction({ type: 'getState' }));
+}
+
+async function storeCue() {
+  const tab = page.getByRole('button', { name: 'Show cues', exact: true });
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+  await page.getByRole('button', { name: /Store cue/i }).click();
+  await page.getByTestId('store-next-cue-btn').click();
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+}
+
+async function pauseFileOperation(method, times = 1) {
+  await app.evaluate(async (_electron, { method, times, seed }) => {
+    const { open } = process.getBuiltinModule('node:fs/promises');
+    const file = await open(seed);
+    const prototype = Object.getPrototypeOf(file);
+    await file.close();
+    const original = prototype[method];
+    globalThis.filePauses = [];
+    prototype[method] = async function (...args) {
+      if (globalThis.filePauses.length + 1 === times) prototype[method] = original;
+      await new Promise(resolve => globalThis.filePauses.push(resolve));
+      return original.apply(this, args);
+    };
+  }, { method, times, seed: first });
+}
+
+function releaseFileOperation(index) {
+  return app.evaluate((_electron, index) => { globalThis.filePauses[index](); }, index);
+}
+
+function filePauseCount() {
+  return app.evaluate(() => globalThis.filePauses.length);
+}
+
+test.beforeEach(async () => {
+  tmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-sprint67-'));
+  first = path.join(tmp, 'first.stageforge.show.json');
+  second = path.join(tmp, 'second.stageforge.show.json');
+  const show = structuredClone(fixture);
+  delete show.timeline;
+  show.stage.screenEvents = [];
+  show.media.music = { kind: 'none', name: '', playing: false };
+  show.media.screen = { ...show.media.screen, kind: 'none', name: '', playing: false };
+  for (const cue of show.cues) delete cue.screen;
+  for (const [file, name] of [[first, 'First native show'], [second, 'Second native show']]) {
+    show.rig.name = name;
+    await writeFile(file, JSON.stringify(show));
+  }
+  const profile = `--user-data-dir=${path.join(tmp, 'profile')}`;
+  app = await electron.launch({
+    executablePath: require('electron'),
+    args: [path.join(root, 'desktop/build/app'), profile, first],
+  });
+  page = await app.firstWindow();
+  await expect.poll(async () => (await state()).displayName).toBe(path.basename(first));
+  await app.evaluate(({ dialog }) => {
+    globalThis.fileErrors = [];
+    globalThis.discardPrompts = [];
+    dialog.showErrorBox = (title, message) => { globalThis.fileErrors.push({ title, message }); };
+    dialog.showMessageBoxSync = (_window, options) => {
+      if (options.title === 'Unsaved show changes') globalThis.discardPrompts.push(options.message);
+      return 1;
+    };
+  });
+});
+
+test.afterEach(async () => {
+  try { await app?.close(); }
+  finally {
+    if (tmp) await rm(tmp, { recursive: true, force: true });
+    app = undefined;
+    tmp = undefined;
+  }
+});
+
+test('edits during File Open and after Recent Files discard consent stay on the desk', async () => {
+  await chooseOpen(second);
+  await expect.poll(async () => (await state()).displayName).toBe(path.basename(second));
+  const recentFirst = (await state()).recent.find(item => item.displayName === path.basename(first));
+  await app.evaluate(({ dialog }) => {
+    dialog.showOpenDialog = () => new Promise(resolve => { globalThis.finishOpenDialog = resolve; });
+  });
+  await menu('file-open');
+  await expect.poll(() => app.evaluate(() => typeof globalThis.finishOpenDialog)).toBe('function');
+  await storeCue();
+  await app.evaluate((_electron, file) => {
+    globalThis.finishOpenDialog({ canceled: false, filePaths: [file] });
+  }, first);
+  await expect.poll(() => app.evaluate(() => globalThis.fileErrors.length)).toBe(1);
+
+  await pauseFileOperation('readFile');
+  await app.evaluate(({ Menu }, label) => {
+    const recent = Menu.getApplicationMenu().getMenuItemById('file-open-recent');
+    recent.submenu.items.find(item => item.label === label).click();
+  }, recentFirst.displayName);
+  await expect.poll(filePauseCount).toBe(1);
+  expect(await app.evaluate(() => globalThis.discardPrompts.length)).toBe(1);
+  await storeCue();
+  await releaseFileOperation(0);
+  await expect.poll(() => app.evaluate(() => globalThis.fileErrors.length)).toBe(2);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  expect(await state()).toMatchObject({ hasPendingOpen: false, displayName: path.basename(second) });
+
+  await menu('file-save');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  expect(JSON.parse(await readFile(second, 'utf8')).cues).toHaveLength(fixture.cues.length + 2);
+  expect(JSON.parse(await readFile(first, 'utf8')).cues).toHaveLength(fixture.cues.length);
+});
+
+test('a save delayed at fsync cannot replace the current file after another edit', async () => {
+  const initial = await readFile(first);
+  await storeCue();
+  await pauseFileOperation('sync', 2);
+  await menu('file-save');
+  await expect.poll(filePauseCount).toBe(1);
+  await storeCue();
+  await menu('file-save');
+  await releaseFileOperation(0);
+  await expect.poll(filePauseCount).toBe(2);
+  expect(await readFile(first)).toEqual(initial);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await releaseFileOperation(1);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  expect(JSON.parse(await readFile(first, 'utf8')).cues).toHaveLength(fixture.cues.length + 2);
+  expect((await readdir(tmp)).filter(name => name.startsWith('.stageforge-tmp-'))).toEqual([]);
+});
+
+test('Viewer cancels a pending native relink and leaves both Save commands usable', async () => {
+  const loose = path.join(tmp, 'pending.stageforge.loose.json');
+  const sha256 = 'a'.repeat(64);
+  await writeFile(loose, JSON.stringify({
+    format: 'stageforge-loose-bundle', version: 2,
+    show: JSON.parse(await readFile(second, 'utf8')),
+    assets: [{
+      id: 'missing', role: 'reference-dxf', name: 'plan.dxf', path: `assets/${sha256}`, mime: '',
+      bytes: 1, sha256, required: false,
+      provenance: { source: 'file', importedAt: '2026-01-01T00:00:00Z', originalName: 'plan.dxf' },
+    }],
+  }));
+  await chooseOpen(loose);
+  const relink = page.getByRole('dialog', { name: 'Relink assets for Second native show' });
+  await expect(relink).toBeVisible();
+  expect(await state()).toMatchObject({ hasPendingOpen: true, displayName: path.basename(first) });
+  await chooseOpen(second, 'file-open-viewer');
+  await expect(page.getByText('VIEW ONLY', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Exit viewer' }).click();
+  await expect(relink).toBeHidden();
+  await expect.poll(async () => (await state()).hasPendingOpen).toBe(false);
+  expect((await state()).displayName).toBe(path.basename(first));
+
+  await storeCue();
+  await menu('file-save');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  const saved = JSON.parse(await readFile(first, 'utf8'));
+  expect(saved.rig.name).toBe('First native show');
+  expect(saved.cues).toHaveLength(fixture.cues.length + 1);
+  const archive = path.join(tmp, 'from-viewer.sfshow');
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, archive);
+  await menu('file-save-sfshow');
+  await expect.poll(async () => (await state()).displayName).toBe(path.basename(archive));
+  const archived = unzipSync(new Uint8Array(await readFile(archive)));
+  expect(JSON.parse(strFromU8(archived['show.json'])).rig.name).toBe(saved.rig.name);
+});

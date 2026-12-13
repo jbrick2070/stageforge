@@ -1831,6 +1831,11 @@ export const App: React.FC = () => {
   const adoptedSessionRef = useRef<SessionAdoptedIdentity | null>(null);
   const adoptedTakeRef = useRef<TakeAdoptedIdentity | null>(null);
   const sessionDirtyMutationRevRef = useRef(0);
+  const desktopSaveRequestRef = useRef(0);
+  const publishDesktopDocument = useCallback((dirty: boolean, advanceRevision = false) => {
+    if (advanceRevision) sessionDirtyMutationRevRef.current += 1;
+    window.stageforgeDesktop?.setDocumentDirty?.(dirty, sessionDirtyMutationRevRef.current);
+  }, []);
   const pendingDesktopSavesRef = useRef<PendingDesktopDownloadSave[]>([]);
   useEffect(() => acquireRecoveryTabLease(sessionTabIdRef.current), []);
   const sessionTimerRef = useRef<number | undefined>(undefined);
@@ -6452,6 +6457,12 @@ export const App: React.FC = () => {
       // Preserve the desk's pending recovery before Viewer suspends writes.
       await flushSessionCheckpoint();
       if (checkViewerEntryStale()) return false;
+      if (pendingDesign.current) {
+        await ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {});
+        if (checkViewerEntryStale()) return false;
+      }
+      setPendingMvr(null);
+      setPendingLooseShow(null);
       stopArtNetInput();
       invalidatePsnDocument();
       resetMvrDocument();
@@ -6480,16 +6491,6 @@ export const App: React.FC = () => {
       cancelDemoLoads();
       discardDemoTrackProbe();
       setAvailableDemoTrack(null);
-      // Flush any pending legitimate desk edit before viewer disables autosave.
-      if (pendingDesign.current) {
-        await ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {});
-        if (checkViewerEntryStale()) {
-          if (!viewerModeRef.current && pendingViewerEntriesRef.current === 0) {
-            void syncDesktopViewerMode(false);
-          }
-          return false;
-        }
-      }
       flushDesign();
       stopTakeTransport();
       const deskTimeline = timelineRef.current.read();
@@ -6519,12 +6520,11 @@ export const App: React.FC = () => {
       setFilesOpen(false);
       setCueEditor(false);
       closeDesigner();
-      setPendingMvr(null);
-      setPendingLooseShow(null);
       setViewingMvrReport(false);
       setCinemaMode(false);
       clearAllBumps();
       sessionEpochRef.current++;
+      publishDesktopDocument(fileDirtyRef.current, true);
       viewerModeRef.current = true;
       capabilitiesRef.current = VIEWER_CAPABILITIES;
       engineRef.current?.setOperatorBlackout(false);
@@ -6560,6 +6560,7 @@ export const App: React.FC = () => {
     if (!viewerModeRef.current) return;
     cancelDemoLoads();
     sessionEpochRef.current++;
+    publishDesktopDocument(fileDirtyRef.current, true);
     openRequestRef.current++;
     timeline.stop();
     audioEngineRef.current?.stopAll();
@@ -6901,7 +6902,9 @@ export const App: React.FC = () => {
   };
   const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
     const { relinkBundleAssets } = await loadShowBundle();
+    if (pendingLooseShowRef.current !== pending) return;
     const linked = await relinkBundleAssets(pending.entries, files, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    if (pendingLooseShowRef.current !== pending) return;
     const recheck = reconfirmTwoStepReplacement(
       pending.consent,
       readReplacementSnapshot(),
@@ -7032,7 +7035,8 @@ export const App: React.FC = () => {
   const downloadDesignRecovery = async (design: DesignContent) => {
     try {
       const file = await makeDesignRecoveryShowAsync(design);
-      downloadStageFile(design.rig.name, 'stageforge.show.json', new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
+      const { serializeShowJson } = await loadShowBundle();
+      downloadStageFile(design.rig.name, 'stageforge.show.json', new Blob([serializeShowJson(file)], { type: 'application/json' }));
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not export recovery show.');
     }
@@ -7201,7 +7205,7 @@ export const App: React.FC = () => {
       'This MVR import was superseded by a newer file open.',
     );
     if (!recheck.ok) {
-      if (recheck.reason !== 'designer-open' && recheck.reason !== 'recording-active') {
+      if (pendingMvrRef.current === pending && recheck.reason !== 'designer-open' && recheck.reason !== 'recording-active') {
         setPendingMvr(null);
       }
       if (recheck.message) showToast(recheck.message);
@@ -7705,12 +7709,12 @@ export const App: React.FC = () => {
 
   const markSessionDirty = useCallback(() => {
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
-    sessionDirtyMutationRevRef.current += 1;
     pendingDesktopSavesRef.current = [];
     fileDirtyRef.current = true;
+    publishDesktopDocument(true, true);
     setFileDirty(true);
     scheduleSessionCheckpoint();
-  }, [scheduleSessionCheckpoint]);
+  }, [publishDesktopDocument, scheduleSessionCheckpoint]);
   const markSessionDirtyRef = useRef(markSessionDirty);
   markSessionDirtyRef.current = markSessionDirty;
 
@@ -7732,6 +7736,7 @@ export const App: React.FC = () => {
       if (!recordingTake) adoptedTakeRef.current = null;
     }
     fileDirtyRef.current = false;
+    publishDesktopDocument(false);
     setFileDirty(false);
     setSessionStatus('idle');
     setSessionStatusMsg(null);
@@ -7746,7 +7751,7 @@ export const App: React.FC = () => {
       ...resolved.take,
       maxRevision: recordingTake ? resolved.take.maxRevision : Number.MAX_SAFE_INTEGER,
     });
-  }, [captureCurrentSaveOwnership]);
+  }, [captureCurrentSaveOwnership, publishDesktopDocument]);
 
   const flushSessionCheckpoint = useCallback(async (timeoutMs = 1500) => {
     clearSessionTimer();
@@ -7777,10 +7782,11 @@ export const App: React.FC = () => {
     adoptedSessionRef.current = null;
     pendingDesktopSavesRef.current = [];
     fileDirtyRef.current = false;
+    publishDesktopDocument(false, true);
     setFileDirty(false);
     setSessionStatus('idle');
     setSessionStatusMsg(null);
-  }, []);
+  }, [publishDesktopDocument]);
   const resetSessionForSwitchRef = useRef(resetSessionForSwitch);
   resetSessionForSwitchRef.current = resetSessionForSwitch;
 
@@ -7864,16 +7870,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [hasDirtyDesk]);
 
-  // Desktop dirty-close coordination via IPC (main process prompts before stopping inputs/admissions, DL9).
-  useEffect(() => {
-    const bridge = window.stageforgeDesktop;
-    if (!bridge?.setDocumentDirty) return;
-    bridge.setDocumentDirty(hasDirtyDesk);
-    return () => {
-      bridge.setDocumentDirty(false);
-    };
-  }, [hasDirtyDesk]);
-
   // Desktop confirmed-save signal: only clear dirty state & matching checkpoint when Electron reports `completed`
   // for a show/bundle file and no newer edits or document switches occurred while the Save dialog was open.
   useEffect(() => {
@@ -7929,6 +7925,7 @@ export const App: React.FC = () => {
       };
       sessionRevisionRef.current = env.revision;
       fileDirtyRef.current = true;
+      publishDesktopDocument(true);
       setFileDirty(true);
       setSessionStatus('saved');
       setSessionStatusMsg(null);
@@ -8059,16 +8056,8 @@ export const App: React.FC = () => {
 
   const serializeCurrentShow = async (
     format: 'sfshow' | 'bundle' | 'show' | 'loose-show',
-    expectedDirtyRev = sessionDirtyMutationRevRef.current,
+    isStale: () => boolean,
   ) => {
-    const startSessionEpoch = sessionEpochRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
-    const startOpenReq = openRequestRef.current;
-    const isStale = () =>
-      sessionEpochRef.current !== startSessionEpoch
-      || desktopDocEpochRef.current !== startDocEpoch
-      || openRequestRef.current !== startOpenReq
-      || sessionDirtyMutationRevRef.current !== expectedDirtyRev;
     const rigName = rig.name;
     const bundledMedia = new Map(assets.current);
     const looseEntries = [...(activeBundleAssets.current?.entries ?? [])];
@@ -8081,16 +8070,12 @@ export const App: React.FC = () => {
         const blob = await createShowBundle(file, bundledMedia, reference);
         const bytes = new Uint8Array(await blob.arrayBuffer());
         if (isStale()) return null;
-        return { file, blob, bytes, rigName, startDocEpoch };
+        return { file, blob, bytes, rigName };
       }
-      if (format === 'loose-show') {
-        const text = looseEntries.length
-          ? (await loadShowBundle()).serializeLooseShow(file, looseEntries)
-          : JSON.stringify(file, null, 2) + '\n';
-        if (isStale()) return null;
-        return { file, text, rigName, startDocEpoch };
-      }
-      return { file, text: JSON.stringify(file, null, 2) + '\n', rigName, startDocEpoch };
+      const { serializeShowJson, serializeLooseShow } = await loadShowBundle();
+      if (isStale()) return null;
+      const text = format === 'loose-show' ? serializeLooseShow(file, looseEntries) : serializeShowJson(file);
+      return { file, text, rigName };
     } finally {
       reference?.release();
     }
@@ -8098,71 +8083,61 @@ export const App: React.FC = () => {
 
   const STALE_SAVE_MSG = 'The active show changed while saving; save again.';
 
-  const handleDesktopSave = async () => {
+  const captureSave = () => {
+    const dirtyRev = sessionDirtyMutationRevRef.current;
+    const docEpoch = desktopDocEpochRef.current;
+    const sessionEpoch = sessionEpochRef.current;
+    const openReq = openRequestRef.current;
+    const docId = sessionDocIdRef.current;
+    const ownership = captureCurrentSaveOwnership();
+    const isStale = () =>
+      sessionDirtyMutationRevRef.current !== dirtyRev
+      || desktopDocEpochRef.current !== docEpoch
+      || sessionEpochRef.current !== sessionEpoch
+      || openRequestRef.current !== openReq
+      || sessionDocIdRef.current !== docId;
+    return { dirtyRev, docEpoch, sessionEpoch, openReq, ownership, isStale };
+  };
+
+  const handleDesktopSave = async (type: 'saveCurrent' | 'saveAs' = 'saveCurrent') => {
     if (!capabilitiesRef.current.save) return;
     const bridge = window.stageforgeDesktop;
     if (!bridge?.documentAction) {
       await saveDocument('sfshow');
       return;
     }
-    const saveStartRev = sessionDirtyMutationRevRef.current;
-    const startDocEpoch = desktopDocEpochRef.current;
-    const startSessionEpoch = sessionEpochRef.current;
-    const startOpenReq = openRequestRef.current;
-    const saveStartDocId = sessionDocIdRef.current;
-    const ownership = captureCurrentSaveOwnership();
-    const docState = await bridge.documentAction({ type: 'getState' });
-    if (
-      desktopDocEpochRef.current !== startDocEpoch
-      || sessionEpochRef.current !== startSessionEpoch
-      || openRequestRef.current !== startOpenReq
-      || sessionDocIdRef.current !== saveStartDocId
-      || sessionDirtyMutationRevRef.current !== saveStartRev
-    ) {
+    const saveRequest = ++desktopSaveRequestRef.current;
+    const save = captureSave();
+    const superseded = () => desktopSaveRequestRef.current !== saveRequest;
+    const isStale = () => superseded() || save.isStale();
+    const docState = type === 'saveCurrent' ? await bridge.documentAction({ type: 'getState' }) : undefined;
+    if (superseded()) return;
+    if (isStale()) {
       showToast(STALE_SAVE_MSG);
       return;
     }
-    const targetFormat: 'sfshow' | 'bundle' | 'show' | 'loose-show' =
-      docState.canDirectSave && docState.saveFormat ? docState.saveFormat : 'sfshow';
-    const serialized = await serializeCurrentShow(targetFormat, saveStartRev);
-    // M1 & Wave-1 R3: Fail closed if another document opened/detached or an edit raced while serialization was running.
-    if (
-      !serialized
-      || desktopDocEpochRef.current !== startDocEpoch
-      || sessionEpochRef.current !== startSessionEpoch
-      || openRequestRef.current !== startOpenReq
-      || sessionDocIdRef.current !== saveStartDocId
-      || sessionDirtyMutationRevRef.current !== saveStartRev
-    ) {
+    const format = (docState?.canDirectSave && docState.saveFormat) || 'sfshow';
+    const serialized = await serializeCurrentShow(format, isStale);
+    if (superseded()) return;
+    if (!serialized || isStale()) {
       showToast(STALE_SAVE_MSG);
       return;
     }
     const res = await bridge.documentAction({
-      type: 'saveCurrent',
-      format: targetFormat,
+      type,
+      format,
       suggestedName: serialized.rigName,
       title: serialized.rigName,
-      expectedDocGeneration: docState.canDirectSave ? (docState.docGeneration ?? null) : null,
+      documentRevision: save.dirtyRev,
+      expectedDocGeneration: docState?.canDirectSave ? (docState.docGeneration ?? null) : null,
       ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
     });
-    if (res.stale && !res.saved) {
+    if (superseded() || res.cancelled) return;
+    if (res.stale || isStale()) {
       showToast(STALE_SAVE_MSG);
-      return;
-    }
-    if (res.saved) {
-      const stillMatches =
-        !res.stale
-        && desktopDocEpochRef.current === startDocEpoch
-        && sessionEpochRef.current === startSessionEpoch
-        && openRequestRef.current === startOpenReq
-        && sessionDocIdRef.current === saveStartDocId
-        && sessionDirtyMutationRevRef.current === saveStartRev;
-      if (stillMatches) {
-        markConfirmedDiskSave(ownership);
-        showToast(`Saved ${res.displayName || serialized.rigName}.`);
-      } else {
-        showToast(STALE_SAVE_MSG);
-      }
+    } else if (res.saved) {
+      markConfirmedDiskSave(save.ownership);
+      showToast(`Saved ${res.displayName || serialized.rigName}.`);
     }
   };
 
@@ -8205,19 +8180,9 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
     if (action === 'sfshow' || action === 'show' || action === 'loose-show' || action === 'bundle') {
-      const saveStartRev = sessionDirtyMutationRevRef.current;
-      const startDocEpoch = desktopDocEpochRef.current;
-      const startSessionEpoch = sessionEpochRef.current;
-      const startOpenReq = openRequestRef.current;
-      const saveStartDocId = sessionDocIdRef.current;
-      const ownership = captureCurrentSaveOwnership();
-      const isSaveStale = () =>
-        desktopDocEpochRef.current !== startDocEpoch
-        || sessionEpochRef.current !== startSessionEpoch
-        || openRequestRef.current !== startOpenReq
-        || sessionDocIdRef.current !== saveStartDocId
-        || sessionDirtyMutationRevRef.current !== saveStartRev;
       const bridge = window.stageforgeDesktop;
+      if (action === 'sfshow' && bridge?.documentAction) return handleDesktopSave('saveAs');
+      const { isStale, ...save } = captureSave();
 
       // On the web, open the File System Access picker synchronously in the click gesture before any await
       // so real disk writes can be acknowledged, while unacknowledged `<a download>` retains recovery.
@@ -8225,13 +8190,13 @@ export const App: React.FC = () => {
         ? ({ mode: 'fallback-download' } as const)
         : await openWebSavePicker(window as unknown as WebSavePickerWindow, rig.name, action);
       if (webPicker.mode === 'cancelled') return;
-      if (isSaveStale()) {
+      if (isStale()) {
         showToast(STALE_SAVE_MSG);
         return;
       }
 
-      const serialized = await serializeCurrentShow(action, saveStartRev);
-      if (!serialized || isSaveStale()) {
+      const serialized = await serializeCurrentShow(action, isStale);
+      if (!serialized || isStale()) {
         showToast(STALE_SAVE_MSG);
         return;
       }
@@ -8245,11 +8210,11 @@ export const App: React.FC = () => {
           if ((err as { name?: string } | null)?.name === 'AbortError') return;
           throw err;
         }
-        if (isSaveStale()) {
+        if (isStale()) {
           showToast(STALE_SAVE_MSG);
           return;
         }
-        markConfirmedDiskSave(ownership);
+        markConfirmedDiskSave(save.ownership);
         const savedLabel = webPicker.handle.name || `${serialized.rigName}.${stageArchiveExtension(action)}`;
         if (action === 'show' && serialized.file.stage?.layout?.models?.length) {
           showToast(`Saved ${savedLabel}. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).`);
@@ -8259,41 +8224,11 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (action === 'sfshow' && bridge?.documentAction) {
-        const res = await bridge.documentAction({
-          type: 'saveAs',
-          format: 'sfshow',
-          suggestedName: serialized.rigName,
-          title: serialized.rigName,
-          bytes: serialized.bytes,
-        });
-        if (res.stale && !res.saved) {
-          showToast(STALE_SAVE_MSG);
-          return;
-        }
-        if (res.saved) {
-          if (!res.stale && !isSaveStale()) {
-            markConfirmedDiskSave(ownership);
-            showToast(`Saved ${res.displayName || `${serialized.rigName}.sfshow`}.`);
-          } else {
-            showToast(STALE_SAVE_MSG);
-          }
-        }
-        return;
-      }
-
       const ext = stageArchiveExtension(action);
       const hasDesktopConfirm = Boolean(bridge?.onSaveDownloadDone);
       if (hasDesktopConfirm) {
         if (pendingDesktopSavesRef.current.length >= 8) pendingDesktopSavesRef.current.shift();
-        pendingDesktopSavesRef.current.push({
-          ext,
-          dirtyRev: saveStartRev,
-          docEpoch: startDocEpoch,
-          sessionEpoch: startSessionEpoch,
-          openReq: startOpenReq,
-          ownership,
-        });
+        pendingDesktopSavesRef.current.push({ ext, ...save });
       }
       const downloadBlob = serialized.blob ?? new Blob([serialized.text!], { type: 'application/json' });
       downloadStageFile(serialized.rigName, ext, downloadBlob);
@@ -8520,7 +8455,7 @@ export const App: React.FC = () => {
       return;
     }
     // Ignore all mutating/saving/exporting desktop menu commands while in pitch viewer mode.
-    if (viewerModeRef.current || !capabilitiesRef.current.edit) {
+    if (viewerModeRef.current || pendingViewerEntriesRef.current > 0 || !capabilitiesRef.current.edit) {
       ackDesktopOpen(meta?.openToken, false);
       return;
     }
@@ -8550,12 +8485,15 @@ export const App: React.FC = () => {
       window.alert('Stop recording before opening a file.');
       return;
     }
-    // Main sets `meta.discardConfirmed = true` only when it actually prompted (or reused an active batch confirmation)
-    // for a dirty window; if an edit happened during native file read on a previously clean window, prompt here (Sonnet QA M2).
-    const preconfirmed = Boolean(meta?.openToken && meta.discardConfirmed);
+    // Recheck after IPC delivery, before taking discard consent for this exact desk revision.
+    if (meta && meta.documentRevision !== sessionDirtyMutationRevRef.current) {
+      ackDesktopOpen(meta.openToken, false);
+      showToast('File open cancelled because the current show changed while opening.');
+      return;
+    }
     const consent = startReplacement('desktop-open', {
       label: meta?.displayName,
-      preconfirmed,
+      preconfirmed: meta?.discardConfirmed,
     });
     if (!consent) {
       ackDesktopOpen(meta?.openToken, false);

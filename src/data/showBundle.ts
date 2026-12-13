@@ -17,6 +17,22 @@ export type BundleAsset = { kind: AssetKind; file: File };
 // The browser implementation holds the archive in memory during import/export.
 export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
 const MAX_META = MAX_SHOW_JSON_BYTES;
+
+function encodeBoundedJson(value: unknown, label: string) {
+  const encoder = new TextEncoder();
+  let text = JSON.stringify(value, null, 2) + '\n';
+  let bytes = text.length <= MAX_META ? encoder.encode(text) : undefined;
+  if (!bytes || bytes.length > MAX_META) {
+    text = JSON.stringify(value);
+    bytes = text.length <= MAX_META ? encoder.encode(text) : undefined;
+  }
+  if (!bytes || bytes.length > MAX_META) throw new Error(`${label} exceeds the 32 MiB JSON limit.`);
+  return { text, bytes };
+}
+
+export function serializeShowJson(show: StageForgeShowFile): string {
+  return encodeBoundedJson(show, 'This show').text;
+}
 const DIGEST_STUB = '0'.repeat(64);
 const LOOSE_FORMAT = 'stageforge-loose-bundle';
 
@@ -99,10 +115,10 @@ async function writeShowBundle(
   const missing = refs.filter(key => !assets.has(key));
   if (missing.length) throw new Error('Relink these files before saving the bundle: ' + missing.map(key => keyParts(key).name).join(', '));
   const typedEntries = parseBundleAssetEntries(typedInputs.map(input => input.entry));
-  const showBytes = new Uint8Array(strToU8(JSON.stringify(show, null, 2) + '\n'));
-  if (showBytes.length > MAX_META || refs.length + typedEntries.length + 2 > MAX_BUNDLE_ENTRIES) {
-    throw new Error('Too many show entries or too much JSON for this bundle.');
+  if (refs.length + typedEntries.length + 2 > MAX_BUNDLE_ENTRIES) {
+    throw new Error('Too many show entries for this bundle.');
   }
+  const { bytes: showBytes } = encodeBoundedJson(show, 'Bundle show.json');
   const blobs = new Map<string, BundleAssetInput>();
   const present: BundleAssetManifestEntry[] = [];
   const version = typedEntries.length > 0 ? 2 : 1;
@@ -130,8 +146,7 @@ async function writeShowBundle(
     const durationSec = await readDuration(ref.kind, file);
     manifest.media.push({ ...ref, mime: file.type, durationSec, bytes: file.size, sha256: DIGEST_STUB });
   }
-  const manifestBytes = strToU8(JSON.stringify(manifest, null, 2) + '\n').length;
-  if (manifestBytes > MAX_META) throw new Error('Bundle metadata is too large.');
+  const manifestBytes = encodeBoundedJson(manifest, 'Bundle manifest.json').bytes.length;
   sizes.set('manifest.json', manifestBytes);
   if (archiveSize() > MAX_BUNDLE_BYTES) throw sizeError();
   showEntry.sha256 = await sha256(showBytes);
@@ -143,7 +158,7 @@ async function writeShowBundle(
     manifest.media[i].sha256 = await sha256(bytes);
   }
   for (const [path, input] of blobs) files[path] = input.data!;
-  files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2) + '\n');
+  files['manifest.json'] = encodeBoundedJson(manifest, 'Bundle manifest.json').bytes;
   // A fixed timestamp keeps bundles of identical shows byte-identical.
   let zip: Uint8Array;
   try {
@@ -372,9 +387,8 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
 /** The loose bundle envelope keeps the canonical Show JSON independently usable. */
 export function serializeLooseShow(show: StageForgeShowFile, entries: readonly BundleAssetManifestEntry[]): string {
   const snapshot = parseBundleAssetEntries(entries);
-  const source = JSON.stringify(snapshot.length ? { format: LOOSE_FORMAT, version: 2, show, assets: snapshot } : show, null, 2) + '\n';
-  if (source.length > MAX_META || strToU8(source).length > MAX_META) throw new Error('This loose show exceeds the 32 MiB JSON limit.');
-  return source;
+  if (!snapshot.length) return serializeShowJson(show);
+  return encodeBoundedJson({ format: LOOSE_FORMAT, version: 2, show, assets: snapshot }, 'This loose show').text;
 }
 
 export function parseLooseShow(source: string): { show: StageForgeShowFile; entries: readonly BundleAssetManifestEntry[] } | undefined {

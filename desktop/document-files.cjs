@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { open: openFileHandle, readFile, rename, unlink, mkdir } = require('node:fs/promises');
+const { open: openFileHandle, readFile, realpath, rename, unlink, mkdir } = require('node:fs/promises');
 const path = require('node:path');
 
 const MAX_TEXT_BYTES = 32 * 1024 * 1024;
@@ -184,13 +184,14 @@ async function readValidatedDocumentFile(filePath, { viewerOnly = false, allowGe
  * Atomic same-directory file save: writes to a temp file in the target directory, fsyncs, and
  * atomically renames over `targetPath` so a crash or power loss never leaves a half-written show.
  */
-async function writeFileAtomic(targetPath, data) {
+async function writeFileAtomic(targetPath, data, canReplace = () => true) {
   const resolved = path.resolve(targetPath);
   const dir = path.dirname(resolved);
   await mkdir(dir, { recursive: true });
   const tmpPath = path.join(dir, `.stageforge-tmp-${process.pid}-${randomUUID()}`);
   const fh = await openFileHandle(tmpPath, 'wx');
   let closed = false;
+  let replaced = false;
   try {
     if (typeof data === 'string') {
       await fh.writeFile(data, 'utf8');
@@ -202,14 +203,77 @@ async function writeFileAtomic(targetPath, data) {
     await fh.sync();
     await fh.close();
     closed = true;
+    if (!canReplace()) return false;
     await rename(tmpPath, resolved);
-  } catch (err) {
+    replaced = true;
+    return true;
+  } finally {
     if (!closed) {
       try { await fh.close(); } catch { /* ignore */ }
     }
-    try { await unlink(tmpPath); } catch { /* ignore */ }
-    throw err;
+    if (!replaced) {
+      try { await unlink(tmpPath); } catch { /* ignore */ }
+    }
   }
+}
+
+async function resolveSaveDirectory(directory) {
+  try {
+    return await realpath(directory);
+  } catch (error) {
+    const parent = path.dirname(directory);
+    if (error?.code !== 'ENOENT' || parent === directory) throw error;
+    return path.join(await resolveSaveDirectory(parent), path.basename(directory));
+  }
+}
+
+function createDocumentSaveQueue() {
+  let sequence = 0;
+  const active = new Set();
+  const latestByWindow = new Map();
+  const destinations = new Map();
+
+  function begin(wcId) {
+    const order = ++sequence;
+    active.add(order);
+    latestByWindow.set(wcId, order);
+    const isLatest = () => latestByWindow.get(wcId) === order;
+
+    async function write(targetPath, data, isCurrent) {
+      // Atomic rename replaces a directory entry. Resolve parent aliases without following a leaf symlink.
+      const directory = await resolveSaveDirectory(path.dirname(path.resolve(targetPath)));
+      const destination = path.join(directory, path.basename(targetPath));
+      const key = process.platform === 'win32' || process.platform === 'darwin'
+        ? destination.toLowerCase()
+        : destination;
+      if (!isLatest() || !isCurrent()) return false;
+      let lane = destinations.get(key);
+      if (!lane) {
+        lane = { latest: 0, tail: Promise.resolve() };
+        destinations.set(key, lane);
+      }
+      if (order < lane.latest) return false;
+      lane.latest = order;
+      const canReplace = () => order === lane.latest && isLatest() && isCurrent();
+      const written = lane.tail.then(() => canReplace() && writeFileAtomic(destination, data, canReplace));
+      lane.tail = written.catch(() => {});
+      return written;
+    }
+
+    function finish() {
+      if (isLatest()) latestByWindow.delete(wcId);
+      active.delete(order);
+      // Keep a completed destination's order while any older dialog may still choose it.
+      const oldest = active.values().next().value ?? Infinity;
+      for (const [key, lane] of destinations) {
+        if (lane.latest < oldest) destinations.delete(key);
+      }
+    }
+
+    return { isLatest, write, finish };
+  }
+
+  return { begin };
 }
 
 function sanitizeRecentEntries(raw) {
@@ -289,7 +353,7 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
   const pendingOpens = new Map();
   // Active validated document per window: wcId -> { docGeneration, filePath, displayName, kind, canDirectSave, saveFormat }
   const currentDocs = new Map();
-  // Monotonic per-window document epoch incremented on every document switch, clear, or committed save.
+  // Monotonic window epoch for document switches, path rebindings, and Viewer isolation.
   const windowEpochs = new Map();
   // Single serialized open queue: Array<{ request, resolve, reject }>
   const pendingQueue = [];
@@ -464,8 +528,10 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
     const saveFormat = format === 'loose-show' && (classified.kind === 'show-json' || classified.kind === 'loose-json')
       ? 'loose-show'
       : classified.saveFormat;
-    const docGeneration = `doc-gen-${++docGenSeq}`;
-    bumpWindowEpoch(wcId);
+    const current = getCurrentDocument(wcId);
+    const sameBinding = current?.filePath === resolved && current.saveFormat === saveFormat;
+    const docGeneration = sameBinding ? current.docGeneration : `doc-gen-${++docGenSeq}`;
+    if (!sameBinding) bumpWindowEpoch(wcId);
     const entry = {
       docGeneration,
       filePath: resolved,
@@ -503,12 +569,16 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
     };
   }
 
-  function clearWindow(wcId) {
+  function invalidatePendingOpens(wcId) {
     bumpWindowEpoch(wcId);
-    currentDocs.delete(wcId);
     for (const [token, entry] of pendingOpens) {
       if (entry.wcId === wcId) pendingOpens.delete(token);
     }
+  }
+
+  function clearWindow(wcId) {
+    invalidatePendingOpens(wcId);
+    currentDocs.delete(wcId);
   }
 
   function enqueueOpenPath(filePath, origin = 'os', extraOptions = {}) {
@@ -520,6 +590,7 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
         viewerOnly: Boolean(extraOptions.viewerOnly),
         allowGenericDialogExt: extraOptions.allowGenericDialogExt ?? (origin === 'dialog' || origin === 'recent'),
         recentId: extraOptions.recentId,
+        openStart: extraOptions.openStart,
         resolve,
       });
     });
@@ -569,6 +640,7 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
     getPublicDocumentState,
     getWindowEpoch,
     clearWindow,
+    invalidatePendingOpens,
     enqueueOpenPath,
     drainOpenQueue,
     queuedCount,
@@ -587,6 +659,7 @@ module.exports = {
   extractOpenPathFromArgv,
   readValidatedDocumentFile,
   writeFileAtomic,
+  createDocumentSaveQueue,
   normalizeSaveTargetPath,
   createDocumentSessionManager,
 };

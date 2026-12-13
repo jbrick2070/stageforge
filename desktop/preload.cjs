@@ -68,6 +68,7 @@ function deliver(listener, args) {
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const textWithin = (value, max) => typeof value === 'string' && value.length <= max;
+const isDocumentRevision = value => Number.isSafeInteger(value) && value >= 0;
 const mvrUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const tcpPort = value => Number.isInteger(value) && value >= 0 && value <= 65535;
 const mvrBytes = value => isBytes(value) && value.byteLength > 0 && value.buffer.byteLength <= MAX_MVR_IPC_BYTES;
@@ -156,7 +157,7 @@ function sanitizeOpenMeta(meta) {
     !textWithin(meta.openToken, 64) || !meta.openToken ||
     !textWithin(meta.displayName, 255) || !meta.displayName ||
     !textWithin(meta.kind, 32) ||
-    typeof meta.canDirectSave !== 'boolean'
+    typeof meta.canDirectSave !== 'boolean' || !isDocumentRevision(meta.documentRevision)
   ) return null;
   return {
     openToken: meta.openToken,
@@ -164,6 +165,7 @@ function sanitizeOpenMeta(meta) {
     kind: meta.kind,
     canDirectSave: meta.canDirectSave,
     saveFormat: typeof meta.saveFormat === 'string' && meta.saveFormat.length <= 32 ? meta.saveFormat : null,
+    documentRevision: meta.documentRevision,
     ...(meta.discardConfirmed === true ? { discardConfirmed: true } : {}),
   };
 }
@@ -217,11 +219,13 @@ function isValidDocumentAction(command) {
       );
     case 'saveCurrent':
     case 'saveAs': {
-      const validData =
-        (isBytes(command.bytes) && command.bytes.byteLength > 0 && command.bytes.byteLength <= MAX_SAVE_IPC_BYTES) ||
-        (typeof command.text === 'string' && command.text.length > 0 && command.text.length <= 32 * 1024 * 1024);
+      const isJson = command.format === 'show' || command.format === 'loose-show';
+      const validData = isJson
+        ? command.bytes === undefined && textWithin(command.text, 32 * 1024 * 1024) && command.text.length > 0
+        : command.text === undefined && isBytes(command.bytes) && command.bytes.byteLength > 0 && command.bytes.byteLength <= MAX_SAVE_IPC_BYTES;
       return (
         validData &&
+        isDocumentRevision(command.documentRevision) &&
         DOC_SAVE_FORMATS.has(command.format) &&
         textWithin(command.suggestedName, 255) &&
         (command.title === undefined || textWithin(command.title, 128)) &&
@@ -261,6 +265,7 @@ ipcRenderer.on('stageforge:rig-command', (_event, command, rawSource, rawMeta) =
     (command === 'openViewer' && (typeof source === 'string' || isBytes(source)));
   if (!opening && !['newShow', 'save', 'sfshow', 'export', 'show', 'bundle', 'dxf', 'glb', 'csv', 'mvr'].includes(command)) return;
   const meta = opening ? sanitizeOpenMeta(rawMeta) : null;
+  if (opening && command !== 'openViewer' && !meta) return;
   const args = opening ? (meta ? [command, source, meta] : [command, source]) : [command];
   if (!listeners.size) {
     if (pendingCommands.length >= 16) pendingCommands.shift();
@@ -486,9 +491,9 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
     }
     return ipcRenderer.invoke('stageforge:output-claim', command);
   },
-  setDocumentDirty(dirty) {
-    if (typeof dirty !== 'boolean') throw new TypeError('Expected a boolean dirty flag');
-    ipcRenderer.send('stageforge:document-dirty', dirty);
+  setDocumentDirty(dirty, revision) {
+    if (typeof dirty !== 'boolean' || !isDocumentRevision(revision)) throw new TypeError('Expected document dirty state and revision');
+    ipcRenderer.send('stageforge:document-dirty', dirty, revision);
   },
   onSaveDownloadDone(listener) {
     if (typeof listener !== 'function') throw new TypeError('Expected a save download listener');

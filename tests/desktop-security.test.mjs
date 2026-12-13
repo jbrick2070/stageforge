@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import Module, { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -205,12 +205,19 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   const fireStatus = ipcHandlers.get('stageforge:dmx-status');
   assert.ok(typeof fire === 'function');
   assert.ok(typeof fireStatus === 'function');
+  const openMeta = {
+    openToken: 'test-open', displayName: 'Test show', kind: 'show-json',
+    canDirectSave: true, saveFormat: 'show', documentRevision: 4,
+  };
 
   // Pending command queued before any listener registers is delivered once.
-  fire({}, 'open', '{"rig":true}');
+  fire({}, 'open', '{"rig":true}', openMeta);
   const firstReceived = [];
   const unsub1 = exposedApi.onRigCommand((...args) => firstReceived.push(args));
-  assert.deepEqual(firstReceived, [['open', '{"rig":true}']]);
+  assert.equal(firstReceived.length, 1);
+  assert.equal(firstReceived[0][0], 'open');
+  assert.equal(firstReceived[0][1], '{"rig":true}');
+  assert.deepEqual({ ...firstReceived[0][2] }, openMeta);
   const secondReceived = [];
   const unsub2 = exposedApi.onRigCommand((...args) => secondReceived.push(args));
   assert.deepEqual(secondReceived, [], 'pending command must only replay once');
@@ -218,6 +225,7 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   // Disallowed commands and mismatched payload types are dropped.
   fire({}, 'rm -rf', '/');
   fire({}, 'open', new Uint8Array([1, 2]));
+  fire({}, 'open', '{"rig":true}', { ...openMeta, documentRevision: '4' });
   fire({}, 'openBundle', 'not-bytes');
   fire({}, 'openMvr', 'not-bytes');
   fire({}, 'openViewer', 12345);
@@ -228,7 +236,7 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   // Valid ArrayBuffer payload for openMvr is converted to Uint8Array; openViewer accepts string, Uint8Array, or ArrayBuffer;
   // non-open commands strip extra payload.
   const buf = new Uint8Array([9, 8, 7]).buffer;
-  fire({}, 'openMvr', buf);
+  fire({}, 'openMvr', buf, { ...openMeta, kind: 'mvr', canDirectSave: false, saveFormat: null });
   fire({}, 'mvr', 'ignored-payload');
   fire({}, 'openViewer', '{"format":"stageforge-show"}');
   fire({}, 'openViewer', new Uint8Array([5, 6]).buffer);
@@ -940,6 +948,30 @@ test('DL14-DL15: document-files validates .sfshow/.mvr magic bytes, argv extract
     });
     assert.equal(staleCommit.stale, true);
     assert.equal(session.getCurrentDocument(1)?.displayName, 'gig.sfshow', 'Show B must remain currentDocument');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('an older native save cannot replace a newer file through a directory alias', async () => {
+  const { createDocumentSaveQueue, writeFileAtomic } = require('../desktop/document-files.cjs');
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-save-order-'));
+  try {
+    const directory = path.join(tmp, 'actual');
+    const alias = path.join(tmp, 'alias');
+    await mkdir(directory);
+    await symlink(directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const file = path.join(directory, 'show.stageforge.show.json');
+    const queue = createDocumentSaveQueue();
+    const older = queue.begin(1);
+    const newer = queue.begin(2);
+    assert.equal(await newer.write(path.join(alias, path.basename(file)), 'newer', () => true), true);
+    newer.finish();
+    assert.equal(await older.write(file, 'older', () => true), false);
+    older.finish();
+    assert.equal(await writeFileAtomic(file, 'stale after fsync', () => false), false);
+    assert.equal(await readFile(file, 'utf8'), 'newer');
+    assert.deepEqual(await readdir(directory), [path.basename(file)]);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
