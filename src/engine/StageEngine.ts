@@ -7875,6 +7875,7 @@ export class StageEngine {
       this.rafId = null;
     } else if (!paused) {
       this.lastFrameTime = 0;
+      this.detailedHumans?.invalidate();
       this.startLoop();
     }
   }

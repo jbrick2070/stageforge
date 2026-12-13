@@ -97,6 +97,21 @@ async function prepareView(page, view) {
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().drawingBufferSize)).toEqual(size);
 }
 
+async function prepareCrowd(page) {
+  // Let each asset batch finish before planning the next one at a fixed camera and time.
+  for (let tick = 0; tick < 8; tick++) {
+    await page.evaluate(time => window.stageforgeProbe.stepAndReadLuminance(250, undefined, time), tick * 250);
+    await expect.poll(() => page.evaluate(() => {
+      const crowd = window.stageforgeProbe.graphicsProbe().detailedHumans;
+      return crowd.manifest !== 'loading' && !Object.values(crowd.versions).includes('loading');
+    }), { timeout: 30_000 }).toBe(true);
+  }
+  const crowd = await page.evaluate(() => window.stageforgeProbe.graphicsProbe().detailedHumans);
+  if (crowd.warning || crowd.fallback['pending-frame'] || (crowd.manifest === 'ready' && !crowd.promoted)) {
+    throw new Error('Detailed crowd assets did not settle for the capture');
+  }
+}
+
 async function capture(page) {
   return page.evaluate(({ seed, showTimeMs }) => {
     const probe = window.stageforgeProbe;
@@ -121,6 +136,11 @@ async function capture(page) {
         tier: diagnostics.tier,
         quality: diagnostics.quality.effectivePreset,
         renderer: diagnostics.debugRenderer,
+        detailedHumans: {
+          manifest: diagnostics.detailedHumans.manifest,
+          promoted: diagnostics.detailedHumans.promoted,
+          triangles: diagnostics.detailedHumans.triangles,
+        },
         neon: diagnostics.neonFrame,
         mainWall: { mode: wallMode, brightness: wallBrightness },
       };
@@ -262,21 +282,27 @@ async function main() {
         await page.addStyleTag({ content: '.stage-viewport { width: 1920px !important; height: 1080px !important; }' });
         await page.evaluate(() => window.stageforgeProbe.setQualityPreset('balanced'));
         await prepareView(page, view);
+        await prepareCrowd(page);
         const { image, particleFree, ...snapshot } = await capture(page);
         if (snapshot.quality !== 'balanced') throw new Error(`Expected Balanced for ${view.id}`);
+        if (process.platform === 'win32' && !snapshot.renderer.includes('Vulkan')) {
+          throw new Error(`Expected Vulkan for ${view.id}, got ${snapshot.renderer}`);
+        }
         const report = await measure(page, view.id);
         if (report.recordedFrames !== 240) throw new Error(`Incomplete frame sample for ${view.id}`);
         await writeFile(join(directory, captureFile(view.id)), fromDataUrl(image));
         await writeFile(join(directory, particleFreeFile(view.id)), fromDataUrl(particleFree));
         const before = compareDir && asDataUrl(await readFile(join(compareDir, captureFile(view.id))));
+        const reference = compareDir && await readFile(join(compareDir, particleFreeFile(view.id)));
         const label = view.scene ? view.label : `04 Arena Rock · ${view.label}`;
         rows.push({ label, before, after: image });
         results.push({
           id: view.id, label, ...snapshot,
           particleFreeSha256: createHash('sha256').update(fromDataUrl(particleFree)).digest('hex'),
-          ...(compareDir && await comparePixels(
-            page, asDataUrl(await readFile(join(compareDir, particleFreeFile(view.id)))), particleFree,
-          )),
+          ...(reference && {
+            referenceParticleFreeSha256: createHash('sha256').update(reference).digest('hex'),
+            ...await comparePixels(page, asDataUrl(reference), particleFree),
+          }),
           cpuMs: percentiles(report.cpuTotalMs),
           gpuMs: percentiles(report.gpuMs),
           gpuTimerStatus: report.gpuTimerStatus,
