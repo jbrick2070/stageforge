@@ -773,9 +773,14 @@ siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline sa
   // 2. Adopt it as the local design 100% offline -> loads show-v18.schema-*.js from SW cache and writes localStorage.
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   await expect(filesDialog).toBeVisible(pollOptions);
+  const savedDesignSchema = page.waitForResponse(response => /\/show-v22\.schema-[^/]+\.js$/.test(new URL(response.url()).pathname));
   await filesDialog.getByRole('button', { name: 'Save as local design', exact: true }).click();
   await expect.poll(() => page.evaluate(() => Boolean(window.localStorage.getItem('stageforge.design.v1'))), pollOptions)
     .toBe(true);
+  // Saving writes localStorage before its background schema fetch has necessarily finished.
+  const schemaResponse = await savedDesignSchema;
+  expect(schemaResponse.fromServiceWorker()).toBe(true);
+  expect(await schemaResponse.finished()).toBeNull();
 
   // 3. Reload Studio 100% offline -> main.tsx preloads only the saved design schema before first render.
   const reloadNav = await page.reload({ waitUntil: 'domcontentloaded' });
