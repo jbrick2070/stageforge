@@ -30,6 +30,11 @@ function list(...args) {
 const parallel = list('--grep', '@safety', '--grep-invert', '@serial-perf');
 const serial = list('--grep', '(?=.*@safety)(?=.*@serial-perf)');
 const desktop = list('--config=playwright.desktop.config.mjs', '--grep', '@safety');
+const isolatedPhones = list('--grep', '@phone-benchmark');
+assert.deepEqual(isolatedPhones, list('--grep', '(?=.*@serial-perf)(?=.*@phone-benchmark)'));
+const serialBenchmarks = [...list('--grep', '@serial-perf', '--grep-invert', '@phone-benchmark'), ...isolatedPhones];
+assert.equal(new Set(serialBenchmarks).size, serialBenchmarks.length);
+assert.deepEqual(serialBenchmarks.sort(), list('--grep', '@serial-perf'));
 const browser = [...parallel, ...serial];
 assert.deepEqual(browser.sort(), list('--grep', '@safety'));
 const rows = [];

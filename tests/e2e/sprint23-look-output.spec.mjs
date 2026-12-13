@@ -394,7 +394,7 @@ const pairedDeltas = (samples) => samples
     return first.enabled ? delta : -delta;
   });
 
-test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf', async ({ page }, testInfo) => {
+test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf @phone-benchmark', async ({ page }, testInfo) => {
   test.setTimeout(300_000);
   await openBloomDesktop(page);
   await page.evaluate(() => {

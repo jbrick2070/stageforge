@@ -537,7 +537,7 @@ test('Sprint 23C: low-tier wet deck bypass and memory budget', async ({ page }) 
   expect(pixelParity.singleSampleAb.changedPixels).toBe(0);
 });
 
-test('Sprint 23C: wet deck phone CPU p50 budget @serial-perf', async ({ page }, testInfo) => {
+test('Sprint 23C: wet deck phone CPU p50 budget @serial-perf @phone-benchmark', async ({ page }, testInfo) => {
   test.setTimeout(480_000);
   // Prepare the phone scene at 1x speed; renderTier depends only on viewport, pointer, and memory.
   await loadMode(page, true, 390, 844);

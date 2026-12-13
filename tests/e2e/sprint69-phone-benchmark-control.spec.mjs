@@ -7,7 +7,7 @@ import {
 } from '../support/phone-perf-benchmark.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 
-test('Sprint 69: deliberately expensive positive control fails controlled phone CPU benchmark @serial-perf', async ({ page }, testInfo) => {
+test('Sprint 69: deliberately expensive positive control fails controlled phone CPU benchmark @serial-perf @phone-benchmark', async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?probe&no-sw');

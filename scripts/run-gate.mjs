@@ -237,7 +237,18 @@ const unifiedShipSteps = [
   {
     name: 'perf',
     usesSharedBrowserSources: true,
-    run: (env) => runSerialBrowser([...browser, '--grep', '@serial-perf', '--workers=1'], env),
+    run: (env) => {
+      const other = runSerialBrowser([
+        ...browser, '--grep', '@serial-perf', '--grep-invert', '@phone-benchmark', '--workers=1',
+      ], env);
+      // Use a fresh Chrome process after the heavier serial scenes. Keep the
+      // paired phone measurements and the deliberate regression together.
+      const phone = runSerialBrowser([
+        ...browser, '--grep', '(?=.*@serial-perf)(?=.*@phone-benchmark)', '--workers=1',
+        '--output=test-results/phone-benchmark',
+      ], env);
+      return other || phone;
+    },
   },
   {
     name: 'desktop',
