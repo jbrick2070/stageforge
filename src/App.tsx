@@ -77,7 +77,7 @@ import {
   type DemoTrackMap,
 } from './data/demoTrack';
 import { normalizeDesign } from './data/stageDesign';
-import { downloadRig, downloadStageFile, parseRigJson, standaloneRigExportIssue } from './data/rigImport';
+import { downloadRig, downloadStageFile, parseRigJson, stageDownloadFilename, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, makeDesignRecoveryShowAsync, peekSavedDesignSchemaVersions, readSavedDesign, SAVED_DESIGN_KEY, savedDesignRecordSchemaVersions, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
 import { cloneConcertOptics, isDefaultConcertOptics, type ConcertOptics } from './data/concertOptics';
 import { useConcertOptics } from './input/useConcertOptics';
@@ -561,14 +561,7 @@ interface ConfirmedSaveOwnership {
   readonly take: TakeOwnershipMatch;
 }
 
-interface PendingDesktopDownloadSave {
-  readonly ext: string;
-  readonly dirtyRev: number;
-  readonly docEpoch: number;
-  readonly sessionEpoch: number;
-  readonly openReq: number;
-  readonly ownership: ConfirmedSaveOwnership;
-}
+type ShowSaveFormat = 'sfshow' | 'bundle' | 'show' | 'loose-show';
 
 type AuthoredDocument = {
   rig: RigConfig;
@@ -1831,12 +1824,13 @@ export const App: React.FC = () => {
   const adoptedSessionRef = useRef<SessionAdoptedIdentity | null>(null);
   const adoptedTakeRef = useRef<TakeAdoptedIdentity | null>(null);
   const sessionDirtyMutationRevRef = useRef(0);
+  const desktopDocumentRevisionRef = useRef(0);
   const desktopSaveRequestRef = useRef(0);
+  // Viewer changes native file admission without changing the authored recovery snapshot.
   const publishDesktopDocument = useCallback((dirty: boolean, advanceRevision = false) => {
-    if (advanceRevision) sessionDirtyMutationRevRef.current += 1;
-    window.stageforgeDesktop?.setDocumentDirty?.(dirty, sessionDirtyMutationRevRef.current);
+    if (advanceRevision) desktopDocumentRevisionRef.current += 1;
+    window.stageforgeDesktop?.setDocumentDirty?.(dirty, desktopDocumentRevisionRef.current);
   }, []);
-  const pendingDesktopSavesRef = useRef<PendingDesktopDownloadSave[]>([]);
   useEffect(() => acquireRecoveryTabLease(sessionTabIdRef.current), []);
   const sessionTimerRef = useRef<number | undefined>(undefined);
   const clearSessionTimer = useCallback(() => {
@@ -7598,6 +7592,15 @@ export const App: React.FC = () => {
           const snapDocId = sessionDocIdRef.current;
           const snapRigName = rigRef.current.name;
           const snapCueCount = cuesRef.current.length;
+          const mediaMeta: SessionRecoveryMediaMeta[] = [];
+          for (const [key, item] of assets.current.entries()) {
+            const colon = key.indexOf(':');
+            const kind = colon > 0 ? key.slice(0, colon) : '';
+            const name = colon > 0 ? key.slice(colon + 1) : key;
+            if ((kind === 'file' || kind === 'image' || kind === 'video') && name) {
+              mediaMeta.push({ kind, name, byteLength: item.file.size });
+            }
+          }
           let showJson: string;
           try {
             const showFile = await deskShowFileAsyncRef.current(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
@@ -7621,15 +7624,6 @@ export const App: React.FC = () => {
             setSessionStatus('failed');
             setSessionStatusMsg(err instanceof Error ? err.message : 'Unable to serialize local recovery snapshot.');
             return;
-          }
-          const mediaMeta: SessionRecoveryMediaMeta[] = [];
-          for (const [key, item] of assets.current.entries()) {
-            const colon = key.indexOf(':');
-            const kind = colon > 0 ? key.slice(0, colon) : '';
-            const name = colon > 0 ? key.slice(colon + 1) : key;
-            if ((kind === 'file' || kind === 'image' || kind === 'video') && name) {
-              mediaMeta.push({ kind, name, byteLength: item.file.size });
-            }
           }
           const expectedRevision = sessionRevisionRef.current;
           const nextRevision = expectedRevision + 1;
@@ -7709,7 +7703,7 @@ export const App: React.FC = () => {
 
   const markSessionDirty = useCallback(() => {
     if (!capabilitiesRef.current.edit || viewerModeRef.current) return;
-    pendingDesktopSavesRef.current = [];
+    sessionDirtyMutationRevRef.current += 1;
     fileDirtyRef.current = true;
     publishDesktopDocument(true, true);
     setFileDirty(true);
@@ -7725,7 +7719,6 @@ export const App: React.FC = () => {
     sessionSavePendingRef.current = { requested: false, forceOverwrite: false };
     sessionBootLoadInFlightRef.current = false;
     sessionRecoveryEpochRef.current += 1;
-    pendingDesktopSavesRef.current = [];
     if (!recordingTake) {
       window.clearTimeout(recoveryTimerRef.current);
       takeSavePendingRef.current = { requested: false, nonDraftRequested: false };
@@ -7780,7 +7773,6 @@ export const App: React.FC = () => {
     ownedSessionDocIdsRef.current.add(nextDocId);
     sessionRevisionRef.current = 0;
     adoptedSessionRef.current = null;
-    pendingDesktopSavesRef.current = [];
     fileDirtyRef.current = false;
     publishDesktopDocument(false, true);
     setFileDirty(false);
@@ -7869,31 +7861,6 @@ export const App: React.FC = () => {
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [hasDirtyDesk]);
-
-  // Desktop confirmed-save signal: only clear dirty state & matching checkpoint when Electron reports `completed`
-  // for a show/bundle file and no newer edits or document switches occurred while the Save dialog was open.
-  useEffect(() => {
-    const bridge = window.stageforgeDesktop;
-    if (!bridge?.onSaveDownloadDone) return;
-    return bridge.onSaveDownloadDone(({ filename, state }) => {
-      const lower = filename.toLowerCase();
-      const idx = pendingDesktopSavesRef.current.findIndex((item) => lower.endsWith(`.${item.ext}`));
-      if (idx < 0) return;
-      const [pending] = pendingDesktopSavesRef.current.splice(idx, 1);
-      if (state !== 'completed') return;
-      if (
-        pending.dirtyRev === sessionDirtyMutationRevRef.current
-        && pending.docEpoch === desktopDocEpochRef.current
-        && pending.sessionEpoch === sessionEpochRef.current
-        && pending.openReq === openRequestRef.current
-        && pending.ownership.session.documentId === sessionDocIdRef.current
-      ) {
-        markConfirmedDiskSave(pending.ownership);
-      } else {
-        showToast('The active show changed while saving; save again.');
-      }
-    });
-  }, [markConfirmedDiskSave, showToast]);
 
   const handleRestoreRecoveredSession = useCallback(async () => {
     const env = recoverableSessionRef.current;
@@ -8055,7 +8022,7 @@ export const App: React.FC = () => {
   }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
 
   const serializeCurrentShow = async (
-    format: 'sfshow' | 'bundle' | 'show' | 'loose-show',
+    format: ShowSaveFormat,
     isStale: () => boolean,
   ) => {
     const rigName = rig.name;
@@ -8096,17 +8063,18 @@ export const App: React.FC = () => {
       || sessionEpochRef.current !== sessionEpoch
       || openRequestRef.current !== openReq
       || sessionDocIdRef.current !== docId;
-    return { dirtyRev, docEpoch, sessionEpoch, openReq, ownership, isStale };
+    return { ownership, isStale };
   };
 
-  const handleDesktopSave = async (type: 'saveCurrent' | 'saveAs' = 'saveCurrent') => {
+  const handleDesktopSave = async (type: 'saveCurrent' | 'saveAs' = 'saveCurrent', requestedFormat: ShowSaveFormat = 'sfshow') => {
     if (!capabilitiesRef.current.save) return;
     const bridge = window.stageforgeDesktop;
     if (!bridge?.documentAction) {
-      await saveDocument('sfshow');
+      await saveDocument(requestedFormat);
       return;
     }
     const saveRequest = ++desktopSaveRequestRef.current;
+    const documentRevision = desktopDocumentRevisionRef.current;
     const save = captureSave();
     const superseded = () => desktopSaveRequestRef.current !== saveRequest;
     const isStale = () => superseded() || save.isStale();
@@ -8116,7 +8084,7 @@ export const App: React.FC = () => {
       showToast(STALE_SAVE_MSG);
       return;
     }
-    const format = (docState?.canDirectSave && docState.saveFormat) || 'sfshow';
+    const format = (docState?.canDirectSave && docState.saveFormat) || requestedFormat;
     const serialized = await serializeCurrentShow(format, isStale);
     if (superseded()) return;
     if (!serialized || isStale()) {
@@ -8126,9 +8094,11 @@ export const App: React.FC = () => {
     const res = await bridge.documentAction({
       type,
       format,
-      suggestedName: serialized.rigName,
-      title: serialized.rigName,
-      documentRevision: save.dirtyRev,
+      suggestedName: type === 'saveAs' && format !== 'sfshow'
+        ? stageDownloadFilename(serialized.rigName.slice(0, 224), stageArchiveExtension(format))
+        : serialized.rigName.slice(0, 128),
+      title: serialized.rigName.slice(0, 128),
+      documentRevision,
       expectedDocGeneration: docState?.canDirectSave ? (docState.docGeneration ?? null) : null,
       ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
     });
@@ -8137,7 +8107,10 @@ export const App: React.FC = () => {
       showToast(STALE_SAVE_MSG);
     } else if (res.saved) {
       markConfirmedDiskSave(save.ownership);
-      showToast(`Saved ${res.displayName || serialized.rigName}.`);
+      const saved = `Saved ${res.displayName || serialized.rigName}.`;
+      showToast(format === 'show' && serialized.file.stage?.layout?.models?.length
+        ? saved + ' Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).'
+        : saved);
     }
   };
 
@@ -8181,8 +8154,8 @@ export const App: React.FC = () => {
     if (action === 'rig') return downloadRig(rig);
     if (action === 'sfshow' || action === 'show' || action === 'loose-show' || action === 'bundle') {
       const bridge = window.stageforgeDesktop;
-      if (action === 'sfshow' && bridge?.documentAction) return handleDesktopSave('saveAs');
-      const { isStale, ...save } = captureSave();
+      if (bridge?.documentAction) return handleDesktopSave('saveAs', action);
+      const { isStale, ownership } = captureSave();
 
       // On the web, open the File System Access picker synchronously in the click gesture before any await
       // so real disk writes can be acknowledged, while unacknowledged `<a download>` retains recovery.
@@ -8214,7 +8187,7 @@ export const App: React.FC = () => {
           showToast(STALE_SAVE_MSG);
           return;
         }
-        markConfirmedDiskSave(save.ownership);
+        markConfirmedDiskSave(ownership);
         const savedLabel = webPicker.handle.name || `${serialized.rigName}.${stageArchiveExtension(action)}`;
         if (action === 'show' && serialized.file.stage?.layout?.models?.length) {
           showToast(`Saved ${savedLabel}. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).`);
@@ -8225,11 +8198,6 @@ export const App: React.FC = () => {
       }
 
       const ext = stageArchiveExtension(action);
-      const hasDesktopConfirm = Boolean(bridge?.onSaveDownloadDone);
-      if (hasDesktopConfirm) {
-        if (pendingDesktopSavesRef.current.length >= 8) pendingDesktopSavesRef.current.shift();
-        pendingDesktopSavesRef.current.push({ ext, ...save });
-      }
       const downloadBlob = serialized.blob ?? new Blob([serialized.text!], { type: 'application/json' });
       downloadStageFile(serialized.rigName, ext, downloadBlob);
       if (action === 'show' && serialized.file.stage?.layout?.models?.length) {
@@ -8486,7 +8454,7 @@ export const App: React.FC = () => {
       return;
     }
     // Recheck after IPC delivery, before taking discard consent for this exact desk revision.
-    if (meta && meta.documentRevision !== sessionDirtyMutationRevRef.current) {
+    if (meta && meta.documentRevision !== desktopDocumentRevisionRef.current) {
       ackDesktopOpen(meta.openToken, false);
       showToast('File open cancelled because the current show changed while opening.');
       return;

@@ -743,7 +743,7 @@ function buildSaveDialogConfig(format, suggestedName) {
     : 'stageforge-show');
   if (format === 'show') {
     const name = safeBase.toLowerCase().endsWith('.json') ? safeBase : `${safeBase}.stageforge.show.json`;
-    return { title: 'Save show JSON', defaultName: name, filters: showFilters };
+    return { title: 'Save show', defaultName: name, filters: showFilters };
   }
   if (format === 'loose-show') {
     const name = safeBase.toLowerCase().endsWith('.json') ? safeBase : `${safeBase}.stageforge.loose.json`;
@@ -845,6 +845,7 @@ function registerDesktopIpc() {
         });
       case 'saveCurrent':
       case 'saveAs': {
+        const saveCopy = command.type === 'saveAs' && command.format !== 'sfshow';
         const isJson = command.format === 'show' || command.format === 'loose-show';
         const payload = isJson ? command.text : command.bytes;
         if (isJson) {
@@ -872,13 +873,16 @@ function registerDesktopIpc() {
             const { canceled, filePath } = await dialog.showSaveDialog(win, {
               title: cfg.title,
               filters: cfg.filters,
-              defaultPath: path.join(app.getPath('documents'), cfg.defaultName),
+              defaultPath: path.join(app.getPath(saveCopy ? 'downloads' : 'documents'), cfg.defaultName),
             });
             if (canceled || !filePath) return { saved: false, cancelled: true };
             if (!isCurrent()) return stale;
             targetPath = normalizeSaveTargetPath(filePath, command.format);
           }
           if (!await transaction.write(targetPath, payload, isCurrent)) return stale;
+          if (saveCopy) {
+            return { saved: true, stale: !isCurrent(), displayName: path.basename(targetPath) };
+          }
           const committed = canBind() ? await docSession.commitSavedPath(wcId, {
             filePath: targetPath,
             title: typeof command.title === 'string' ? command.title : undefined,

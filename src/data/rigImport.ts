@@ -354,11 +354,15 @@ export function downloadRig(rig: RigConfig) {
   downloadStageFile(rig.name, 'stageforge.json', new Blob([JSON.stringify(rig, null, 2)], { type: 'application/json' }));
 }
 
+export function stageDownloadFilename(name: string, extension: string) {
+  const filename = name.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '');
+  return `${filename || 'stage'}.${extension}`;
+}
+
 export function downloadStageFile(name: string, extension: string, blob: Blob) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  const filename = name.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '');
-  link.download = `${filename || 'stage'}.${extension}`;
+  link.download = stageDownloadFilename(name, extension);
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }

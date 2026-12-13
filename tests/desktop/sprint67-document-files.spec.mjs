@@ -133,11 +133,14 @@ test('edits during File Open and after Recent Files discard consent stay on the 
   expect(JSON.parse(await readFile(first, 'utf8')).cues).toHaveLength(fixture.cues.length);
 });
 
-test('a save delayed at fsync cannot replace the current file after another edit', async () => {
+test('a show copy delayed at fsync cannot overwrite a newer save to the same file', async () => {
   const initial = await readFile(first);
   await storeCue();
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+  }, first);
   await pauseFileOperation('sync', 2);
-  await menu('file-save');
+  await menu('file-save-show');
   await expect.poll(filePauseCount).toBe(1);
   await storeCue();
   await menu('file-save');
@@ -163,6 +166,7 @@ test('Viewer cancels a pending native relink and leaves both Save commands usabl
       provenance: { source: 'file', importedAt: '2026-01-01T00:00:00Z', originalName: 'plan.dxf' },
     }],
   }));
+  await storeCue();
   await chooseOpen(loose);
   const relink = page.getByRole('dialog', { name: 'Relink assets for Second native show' });
   await expect(relink).toBeVisible();
@@ -179,7 +183,7 @@ test('Viewer cancels a pending native relink and leaves both Save commands usabl
   await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
   const saved = JSON.parse(await readFile(first, 'utf8'));
   expect(saved.rig.name).toBe('First native show');
-  expect(saved.cues).toHaveLength(fixture.cues.length + 1);
+  expect(saved.cues).toHaveLength(fixture.cues.length + 2);
   const archive = path.join(tmp, 'from-viewer.sfshow');
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });

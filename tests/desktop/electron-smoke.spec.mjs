@@ -115,7 +115,7 @@ async function expectShowLoaded({ missing }) {
   await expect(files).toBeHidden();
 }
 
-// Saves through the File menu; an extra will-download listener (after main's) skips the native dialog.
+// Exports through the File menu and accepts the Chromium download's destination.
 async function saveThroughMenu(prefix, target) {
   await app.evaluate(({ session }, target) => {
     const record = globalThis.__stageforgeTest.download = { state: 'waiting' };
@@ -131,6 +131,18 @@ async function saveThroughMenu(prefix, target) {
   await clickFileMenu(prefix);
   await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.download.state), { timeout: 30_000 }).toBe('completed');
   return app.evaluate(() => globalThis.__stageforgeTest.download);
+}
+
+async function saveCopyThroughMenu(prefix, target) {
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async (_window, options) => {
+      globalThis.__stageforgeTest.saveOptions = options;
+      return { canceled: false, filePath: target };
+    };
+  }, target);
+  await clickFileMenu(prefix);
+  await expect(page.getByText(`Saved ${path.basename(target)}.`, { exact: true })).toBeVisible();
+  return app.evaluate(() => globalThis.__stageforgeTest.saveOptions);
 }
 
 function expectNoProblems() {
@@ -395,13 +407,11 @@ test('File → Open with a .stageforge.zip passes a Uint8Array through the prelo
 
 test('File → Save show bundle writes a verified .stageforge.zip that reopens through File → Open', async () => {
   const savedPath = path.join(tmp, 'saved.stageforge.zip');
-  const download = await saveThroughMenu('Save show bundle', savedPath);
-  expect(download.filename).toBe('split-rig-rehearsal.stageforge.zip');
-  // main's will-download handler set the native save dialog options.
-  expect(download.options).toMatchObject({
+  const options = await saveCopyThroughMenu('Save show bundle', savedPath);
+  expect(options).toMatchObject({
     title: 'Save show bundle', filters: [{ name: 'StageForge show bundle', extensions: ['zip'] }],
   });
-  expect(path.basename(download.options.defaultPath)).toBe('split-rig-rehearsal.stageforge.zip');
+  expect(path.basename(options.defaultPath)).toBe('split-rig-rehearsal.stageforge.zip');
 
   const entries = unzipSync(new Uint8Array(await readFile(savedPath)));
   expect(Object.keys(entries).sort()).toEqual(['manifest.json', ...MEDIA.map(name => 'media/video/' + name), 'show.json']);
@@ -437,13 +447,16 @@ test('File → Save show bundle writes a verified .stageforge.zip that reopens t
   expectNoProblems();
 });
 
-test('File → Save show as… writes the show JSON through the desktop download handler', async () => {
+test('File → Save show as… writes the show JSON without rebinding the active document', async () => {
   const savedPath = path.join(tmp, 'saved.stageforge.show.json');
-  const download = await saveThroughMenu('Save show as', savedPath);
-  expect(download.filename).toBe('split-rig-rehearsal.stageforge.show.json');
-  expect(download.options).toMatchObject({
+  const documentState = () => page.evaluate(() => window.stageforgeDesktop.documentAction({ type: 'getState' }));
+  const before = await documentState();
+  const options = await saveCopyThroughMenu('Save show as', savedPath);
+  expect(path.basename(options.defaultPath)).toBe('split-rig-rehearsal.stageforge.show.json');
+  expect(options).toMatchObject({
     title: 'Save show', filters: [{ name: `StageForge show JSON (${SHOW_SCHEMA_VERSION_RANGE})`, extensions: ['json'] }],
   });
+  expect(await documentState()).toEqual(before);
   const show = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(show).toMatchObject({ format: 'stageforge-show', version: 3, activeCueId: fixture.activeCueId });
   expect(show.rig.name).toBe(SHOW_NAME);
@@ -1769,7 +1782,7 @@ test('File menu keeps the v18 minimum, adds layout IDs in MVR v5, and reopens Sh
   await writeFile(source, JSON.stringify(show));
   await openThroughMenu(source);
   await expect(page.getByText('Opened Desktop fixture rehearsal', { exact: false }).first()).toBeVisible();
-  await saveThroughMenu('Save show as', savedPath);
+  await saveCopyThroughMenu('Save show as', savedPath);
   const readSavedShow = async () => JSON.parse(await readFile(savedPath, 'utf8'));
   const saved = await readSavedShow();
   expect(saved.version).toBe(18);
@@ -1794,7 +1807,7 @@ test('File menu keeps the v18 minimum, adds layout IDs in MVR v5, and reopens Sh
   await openThroughMenu(mvrPath);
   await expect(page.getByText(/Opened Desktop fixture rehearsal from MVR/)).toBeVisible();
   const reopenedPath = path.join(tmp, 'reopened-fixture-poses.stageforge.show.json');
-  await saveThroughMenu('Save show as', reopenedPath);
+  await saveCopyThroughMenu('Save show as', reopenedPath);
   const reopened = JSON.parse(await readFile(reopenedPath, 'utf8'));
   expect(reopened.version).toBe(19);
   expect(reopened.stage).toEqual(payload.stage);
@@ -1815,7 +1828,7 @@ test('File menu keeps the v18 minimum, adds layout IDs in MVR v5, and reopens Sh
   problems.splice(recorded, 1);
 
   const afterRejection = path.join(tmp, 'after-rejection.stageforge.show.json');
-  await saveThroughMenu('Save show as', afterRejection);
+  await saveCopyThroughMenu('Save show as', afterRejection);
   expect(JSON.parse(await readFile(afterRejection, 'utf8'))).toEqual(reopened);
   expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
     enabled: false, state: 'idle',
@@ -1841,7 +1854,7 @@ test('File menu opens and saves Show v20 organization without local view setting
   await expect(page.getByText('Opened Desktop layers rehearsal', { exact: false }).first()).toBeVisible();
   await page.locator('summary').filter({ hasText: /^Layers$/ }).click();
   await page.getByRole('checkbox', { name: 'Hide layer 1: Screens' }).check();
-  await saveThroughMenu('Save show as', savedPath);
+  await saveCopyThroughMenu('Save show as', savedPath);
   const saved = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(saved.version).toBe(20);
   expect(saved.stage.organization).toEqual(organization);
@@ -1879,7 +1892,7 @@ test('File menu opens and saves Show v22 concertOptics without session glare and
   await writeFile(sourcePath, JSON.stringify(show));
   await openThroughMenu(sourcePath);
   await expect(page.getByText('Opened Desktop optics v22 rehearsal', { exact: false }).first()).toBeVisible();
-  await saveThroughMenu('Save show as', savedPath);
+  await saveCopyThroughMenu('Save show as', savedPath);
   const saved = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(saved.version).toBe(22);
   expect(saved.look.concertOptics).toEqual(concertOptics);
