@@ -45,6 +45,10 @@ function buildTestGlb() {
 }
 
 async function openDesk(page) {
+  // Exclude asynchronous crowd model loads from the gizmo memory measurement.
+  await page.addInitScript(() => {
+    localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false }));
+  });
   await page.goto('/?probe&no-sw');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.gizmoDiagnostics), { timeout: 20_000 }).toBe('function');
   const showDesk = page.getByTitle('Show desk (H)', { exact: true });
@@ -189,12 +193,15 @@ test('@safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures
 
   // 6. Repeated attach/detach leaves helper removed and renderer memory stable.
   await page.keyboard.press('Escape');
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics().helperInScene)).toBe(false);
+  const helperInScene = () => page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics().helperInScene);
+  await expect.poll(helperInScene).toBe(false);
   const memBefore = await page.evaluate(() => window.stageforgeProbe.linkedViewDiagnostics().rendererMemory);
   for (let i = 0; i < 4; i++) {
     await translateBtn.click();
+    await expect.poll(helperInScene).toBe(true);
     await rotateBtn.click();
     await page.keyboard.press('Escape');
+    await expect.poll(helperInScene).toBe(false);
   }
   const memAfter = await page.evaluate(() => window.stageforgeProbe.linkedViewDiagnostics().rendererMemory);
   expect(memAfter.geometries - memBefore.geometries).toBeLessThanOrEqual(4);
