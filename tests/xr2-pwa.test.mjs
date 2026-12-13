@@ -301,7 +301,12 @@ test('production builds emit a relative manifest and scoped precache under /stag
         const dispatchStream = workerEvents(trackWorker, { registration: { scope } }, {
           async has() { return false; },
           async open() {
-            return { async put(_request, response) { storedBytes = (await response.arrayBuffer()).byteLength; } };
+            return { async put(_request, response) {
+              assert.equal(response.headers.get('Content-Encoding'), null);
+              assert.equal(response.headers.get('Content-Length'), null);
+              assert.equal(response.headers.get('Content-Type'), 'audio/mpeg');
+              storedBytes = (await response.arrayBuffer()).byteLength;
+            } };
           },
           async delete() {},
         }, {
@@ -330,7 +335,9 @@ test('production builds emit a relative manifest and scoped precache under /stag
                 if (signal.aborted) controller.error(signal.reason);
                 else controller.enqueue(new Uint8Array(1024));
               },
-            }, { highWaterMark: 0 }));
+            }, { highWaterMark: 0 }), {
+              headers: { 'Content-Encoding': 'gzip', 'Content-Length': '45', 'Content-Type': 'audio/mpeg' },
+            });
           },
         });
         if (idleMs === 3000) {
@@ -346,13 +353,15 @@ test('production builds emit a relative manifest and scoped precache under /stag
       }
 
       let existingMatched = 0;
+      let existingDeleted = false;
       const dispatchRollback = workerEvents(trackWorker, { registration: { scope } }, {
         async has() { return true; },
         async open() { return { async match() { return ++existingMatched === 1 ? new Response('old asset') : undefined; } }; },
-        async delete() { assert.fail('Do not delete the active generation if its reinstall fails'); },
+        async delete() { existingDeleted = true; },
       }, { fetch: async () => ({ ok: false, status: 503 }) });
       await dispatchRollback('install');
       await assert.rejects(() => dispatchRollback('install'), /demo\/track\.mp3.*HTTP 503/);
+      assert.equal(existingDeleted, false, 'Do not delete the active generation if its reinstall fails');
     }
   }
 });

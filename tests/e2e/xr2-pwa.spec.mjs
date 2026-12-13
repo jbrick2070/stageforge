@@ -930,11 +930,30 @@ siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @s
   site.stallSecondTrack(true);
   await save.click();
   await expect(page.getByText(/1\/7 saved/)).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel download' }).click();
+  await expect(page.getByText('Leaving this screen cancels the download.')).toBeVisible();
+  const cancel = page.getByRole('button', { name: 'Cancel download' });
+  await cancel.click();
   await expect(page.getByText('Download cancelled.')).toBeVisible();
-  await page.getByRole('button', { name: 'Remove offline audio' }).click();
+  const remove = page.getByRole('button', { name: 'Remove offline audio' });
+  await expect(remove).toBeVisible();
+  await page.evaluate(() => {
+    navigator.storage.persist = () => new Promise(resolve => { window.finishStorageCheck = resolve; });
+  });
+  await save.click();
+  await expect(page.getByText('Checking saved concert tracks…')).toBeVisible();
+  await cancel.click();
+  await page.evaluate(() => {
+    delete navigator.storage.persist;
+    window.finishStorageCheck(false);
+  });
+  await expect(page.getByText('Download cancelled.')).toBeVisible();
+  await remove.click();
   await expect.poll(() => page.evaluate(() => caches.has('stageforge-concert-media-v1')), pollOptions).toBe(false);
   site.stallSecondTrack(false);
+  await page.evaluate(async () => {
+    const cache = await caches.open('stageforge-concert-media-v1');
+    await cache.put('demo/detroit/01-intro.mp3', new Response('corrupt', { headers: { 'Content-Type': 'audio/mpeg' } }));
+  });
   await save.click();
   await expect(ready).toBeVisible({ timeout: 30_000 });
   await context.setOffline(true);
@@ -1002,4 +1021,24 @@ siteTest('An explicit PWA reset clears offline caches even when registration loo
   await expectShow(page, { pwaStatus: 'disabled' });
   await expect.poll(() => page.evaluate(() => caches.keys()), pollOptions).toEqual(['unrelated-e2e-cache']);
   expect(site.lifecycle()).toContainEqual(expect.stringContaining('Injected registration lookup failure'));
+});
+
+siteTest('PWA reset loads the deployed shell when the old worker is still active @serial-perf', async ({ context, page, site }) => {
+  await page.goto(site.url + xrUrl);
+  await expectOnlineShowReady(page);
+  await page.evaluate(async () => {
+    await caches.open('stageforge-concert-media-v1');
+    await caches.open('unrelated-e2e-cache');
+  });
+  site.deploy('B');
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state), pollOptions).toBe('installed');
+
+  const resetPage = await context.newPage();
+  const response = await resetPage.goto(`${site.url}${xrUrl}&sw-reset=1`);
+  expect(response?.fromServiceWorker()).toBe(false);
+  await expectRelease(resetPage, 'B');
+  await expectShow(resetPage, { pwaStatus: 'disabled' });
+  await expect.poll(() => resetPage.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), pollOptions).toBe(0);
+  await expect.poll(() => resetPage.evaluate(() => caches.keys()), pollOptions).toEqual(['unrelated-e2e-cache']);
 });

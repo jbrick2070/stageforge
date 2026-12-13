@@ -35,8 +35,10 @@ export default function DetroitOfflineAudio() {
       },
     });
     if (download.current !== controller) return;
+    const nextStatus = result.status === 'cancelled' ? await inspectDetroitOfflineCache(base, location.href) : result;
+    if (download.current !== controller) return;
     download.current = null;
-    setStatus(result);
+    setStatus(nextStatus);
     setMessage(result.status === 'cancelled' ? 'Download cancelled.' : result.message ?? '');
     setBusy(false);
   }
@@ -56,7 +58,10 @@ export default function DetroitOfflineAudio() {
       {status.ready && <p className="xr-offline-ready" role="status">Detroit Offline Ready</p>}
       {message && <p className="xr-notice" role="status">{message}</p>}
       {download.current && (
-        <button className="xr-secondary" type="button" onClick={() => download.current?.abort()}>Cancel download</button>
+        <>
+          <p>Leaving this screen cancels the download.</p>
+          <button className="xr-secondary" type="button" onClick={() => download.current?.abort()}>Cancel download</button>
+        </>
       )}
       {!download.current && !status.ready && (
         <button className="xr-secondary" type="button" disabled={busy} onClick={() => void save()}>Save Detroit audio offline</button>

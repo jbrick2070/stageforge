@@ -177,7 +177,8 @@ worker.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
 
   if (isHtmlNavigation(request)) {
-    if (url.searchParams.has('no-sw') && url.searchParams.get('sw-reset') !== '1') return;
+    // Recovery must reach the deployed shell even when this generation is broken.
+    if (url.searchParams.has('no-sw') || url.searchParams.get('sw-reset') === '1') return;
     const isXr = url.pathname === xrUrl.pathname;
     event.respondWith(versionedNavigation(request, isXr ? xrShell : editorShell));
     return;
