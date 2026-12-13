@@ -15,7 +15,8 @@ param(
   [switch]$Recheck
 )
 
-$ErrorActionPreference = 'Stop'
+# Windows PowerShell turns native stderr progress into error records.
+$ErrorActionPreference = 'Continue'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [Console]::InputEncoding = $utf8
 [Console]::OutputEncoding = $utf8
@@ -27,14 +28,18 @@ $qaDir = Join-Path $env:TEMP 'stageforge-qa'
 New-Item -ItemType Directory -Force $qaDir | Out-Null
 
 $head = (git rev-parse --short HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Git could not prepare the review range.' }
 $slug = ($Label -replace '[^a-zA-Z0-9_-]', '-').ToLowerInvariant()
 $suffix = if ($Recheck) { "recheck-$head" } else { "qa-$head" }
 $promptFile = Join-Path $qaDir "$slug-$suffix-prompt.md"
 $reportFile = Join-Path $qaDir "$slug-$suffix.md"
 
 $stat = (git diff --stat "$Base..HEAD" 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Git could not prepare the review range.' }
 $dirty = (git status --short 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Git could not prepare the review range.' }
 $commits = (git log --oneline "$Base..HEAD" 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Git could not prepare the review range.' }
 
 $modeNote = if ($Recheck) {
   'This is a targeted RE-CHECK after Critical/High fixes. Confirm whether prior Critical/High findings are fully resolved without regressions.'

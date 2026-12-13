@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import setupBrowserSources from '../tests/support/browser-source-setup.mjs';
 
@@ -86,6 +87,30 @@ function runNpm(args, env = process.env) {
     return 1;
   }
   return status ?? 1;
+}
+
+// Restrict only the serial browser process tree on the measured hybrid CPU.
+// Other hosts (and parallel workers, unit tests and Electron) keep their normal affinity.
+function runSerialBrowser(args, env) {
+  const processors = cpus();
+  if (process.platform !== 'win32' || env.COMPUTERNAME?.toUpperCase() !== 'IDREAM' ||
+      processors.length !== 24 || !processors[0].model.includes('275HX')) {
+    return runNpm(args, env);
+  }
+  console.log('[serial] iDream 275HX performance cores, affinity 0xC03C03');
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    '(Get-Process -Id $PID).ProcessorAffinity = 0xC03C03',
+    '$argv = ConvertFrom-Json $env:STAGEFORGE_SERIAL_ARGS',
+    '& $env:STAGEFORGE_NODE $env:npm_execpath @argv',
+    'exit $LASTEXITCODE',
+  ].join('\n');
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'inherit',
+    env: { ...env, STAGEFORGE_NODE: process.execPath, STAGEFORGE_SERIAL_ARGS: JSON.stringify(args) },
+  });
+  if (result.error) console.error(result.error.message);
+  return result.status ?? 1;
 }
 
 function runNode(scriptPath, args = [], env = process.env) {
@@ -212,7 +237,7 @@ const unifiedShipSteps = [
   {
     name: 'perf',
     usesSharedBrowserSources: true,
-    run: (env) => runNpm([...browser, '--grep', '@serial-perf', '--workers=1'], env),
+    run: (env) => runSerialBrowser([...browser, '--grep', '@serial-perf', '--workers=1'], env),
   },
   {
     name: 'desktop',
@@ -237,7 +262,7 @@ const fastSteps = [
   {
     name: 'safety-serial',
     usesSharedBrowserSources: true,
-    run: (env) => runNpm([...browser, '--grep', '(?=.*@safety)(?=.*@serial-perf)', '--workers=1'], env),
+    run: (env) => runSerialBrowser([...browser, '--grep', '(?=.*@safety)(?=.*@serial-perf)', '--workers=1'], env),
   },
 ];
 
@@ -250,6 +275,10 @@ const nightlySteps = [
 ];
 
 const fromStep = parseFromFlag(extraArgs);
+if (gate === 'wave' || gate === 'fast' || gate === 'ship') {
+  const inventory = runNode('scripts/check-safety-inventory.mjs');
+  if (inventory !== 0) process.exit(inventory);
+}
 
 switch (gate) {
   case 'fast':

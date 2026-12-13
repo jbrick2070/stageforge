@@ -18,7 +18,8 @@ param(
   [string]$OpusModel = 'claude-opus-5-5'
 )
 
-$ErrorActionPreference = 'Stop'
+# Windows PowerShell turns native stderr progress into error records.
+$ErrorActionPreference = 'Continue'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [Console]::InputEncoding = $utf8
 [Console]::OutputEncoding = $utf8
@@ -30,10 +31,13 @@ $qaDir = Join-Path $env:TEMP 'stageforge-qa'
 New-Item -ItemType Directory -Force $qaDir | Out-Null
 
 $head = (git rev-parse --short HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Git could not prepare the review range.' }
 $slug = ($Label -replace '[^a-zA-Z0-9_-]', '-').ToLowerInvariant()
 $reportFile = Join-Path $qaDir "$slug-$Reviewer-$head.md"
 $commits = (git log --oneline "$Base..HEAD" 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Git could not prepare the review range.' }
 $stat = (git diff --stat "$Base..HEAD" 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Git could not prepare the review range.' }
 
 $prompt = @"
 Read-only wave review of StageForge for **$Label** (``$Base..$head``).
@@ -69,6 +73,7 @@ switch ($Reviewer) {
     $usedModel = $AgyModel
   }
   'astra' {
+    if (Test-Path $reportFile) { Remove-Item -LiteralPath $reportFile -ErrorAction Stop }
     $null = ($prompt | & codex exec -m $AstraModel -c 'model_reasoning_effort=high' -s read-only --skip-git-repo-check --ephemeral -C $repo -o $reportFile - 2>&1 | Out-String)
     $reply = if (Test-Path $reportFile) { Get-Content $reportFile -Raw -Encoding utf8 } else { '' }
     $usedModel = $AstraModel

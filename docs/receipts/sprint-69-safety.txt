@@ -289,6 +289,7 @@ stage-organization.spec.mjs > authors durable layer and class IDs, restores hist
 stage-organization.spec.mjs > hidden fixture remains in DMX, preflight, loads and full exchange and invalid organization leaves the desk intact @safety
 stage-organization.spec.mjs > hidden main wall and strobe bars stop contributing to crowd lighting @safety
 stage-plan-authoring.spec.mjs > Rig Builder preserves legacy MVR hang UUIDs on first edit and retires them on reset @safety
+stage-plan-authoring.spec.mjs > authored crowd drafts cancel, apply, save offline, and stay isolated through Pitch Viewer @safety
 stage-plan-authoring.spec.mjs > native layout IDs survive reopening and every recreated object gets a fresh ID @safety
 system-audio.spec.mjs > Audio settings fits every source at each width and switches between live inputs @safety
 v2-asset-bundle.spec.mjs > a real MVR resource saves and reopens offline in a fresh profile @safety
@@ -308,7 +309,6 @@ venue-presets.spec.mjs > a first-time user edits the small theatre preset and ke
 wave-e-hardening.spec.mjs > Sprint E5 — Wave E Hardening: Golden Frames, XR Hitch & 4K RT Ledger Fuzz > Golden-frame isolated Depth FX/AO/Hero Shadows visual delta, visible 3D gizmo & measure overlays, and exact blackout 0.00 @safety
 xr2-show.spec.mjs > XR2 ends a late chooser session after WebGL context loss while keeping output interlocked @safety
 xr2-show.spec.mjs > XR2 gives OLED display glasses and a 375 × 667 browser the cinema HUD and host controls @safety
-xr2-show.spec.mjs > XR2 preloads the shipped track and starts immersive VR from one trusted click @safety
 
 [serial]
 crowd-profile.spec.mjs > Arena and Signal Tower crowd profiles @serial-perf @safety
@@ -322,6 +322,7 @@ xr2-pwa.spec.mjs > XR2 PWA recovers from a stalled HTML response in three second
 xr2-pwa.spec.mjs > XR2 PWA runs the shipped track and cinema show offline @safety @serial-perf
 xr2-pwa.spec.mjs > XR2 PWA serves release B editor and XR HTML on first online navigation and purges release A @safety @serial-perf
 xr2-pwa.spec.mjs > XR2 PWA stable worker URL tears down its registration and every project cache @safety @serial-perf
+xr2-show.spec.mjs > XR2 preloads the shipped track and starts immersive VR from one trusted click @safety @serial-perf
 
 [desktop]
 apc40-pack.spec.mjs > APC40 packaged rehearsal uses selected mocked MIDI, handles denial and disconnect, and never starts output @safety

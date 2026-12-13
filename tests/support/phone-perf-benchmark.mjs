@@ -369,6 +369,7 @@ export async function runControlledPhoneBenchmark(page, config) {
 
   const cdp = await page.context().newCDPSession(page);
   let evidence = null;
+  const captured = [];
   try {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttleRate });
 
@@ -404,6 +405,7 @@ export async function runControlledPhoneBenchmark(page, config) {
         );
         const probe = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
         const sample = { enabled, label, report, probe };
+        captured.push({ label, enabled, report, probe: probe && compactProbeSummary(probe) });
         assertBenchmarkWindowInvariants(sample, {
           name,
           expectedTier: 'low',
@@ -527,6 +529,15 @@ export async function runControlledPhoneBenchmark(page, config) {
     }
 
     return evidence;
+  } catch (error) {
+    if (!evidence && testInfo?.attach) {
+      await testInfo.attach(attachmentName, {
+        body: JSON.stringify({ name, revision: readGitHeadSha(), error: error.message,
+          input: { throttleRate, warmupFrames, sampleFrames, pairs, aaPairs, budgetMs }, windows: captured }),
+        contentType: 'application/json',
+      });
+    }
+    throw error;
   } finally {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
     await cdp.detach().catch(() => {});

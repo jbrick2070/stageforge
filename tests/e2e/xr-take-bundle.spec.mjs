@@ -133,7 +133,7 @@ test('Studio recorded take + custom audio hands off via Shows picker Play in VR,
   expect(errors).toEqual([]);
 });
 
-test('standalone .stageforge.zip upload on xr-show.html landing card plays authored take + audio without Studio, and invalid ZIP preserves active show', async ({ page }) => {
+test('standalone .stageforge.zip upload on xr-show.html landing card plays authored take + audio without Studio, and invalid ZIP preserves active show @serial-perf', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));

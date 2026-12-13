@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildInterleavedBenchmarkSchedule, classifyPhoneBenchmark, assertBenchmarkWindowInvariants,
+  buildInterleavedBenchmarkSchedule, classifyPhoneBenchmark, runControlledPhoneBenchmark, assertBenchmarkWindowInvariants,
 } from './support/phone-perf-benchmark.mjs';
 
 test('phone benchmark alternates order and interleaves matched controls', () => {
@@ -35,4 +35,24 @@ test('phone windows reject wrong tier, pacing, sample count, empty frames and wr
   }
   assert.throws(() => check({}, { recordedFrames: 39 }), /recorded/);
   assert.throws(() => check({}, {}, () => assert.fail('wrong path')), /wrong path/);
+});
+
+test('an invalid phone window retains raw evidence and restores CPU throttling', async () => {
+  const rates = [];
+  const session = { send: async (_, { rate }) => rates.push(rate), detach: async () => {} };
+  const results = [undefined, { ok: true }, { ok: true }, { recordedFrames: 40 }, { tier: 'high' }];
+  const page = {
+    evaluate: async () => results.shift(),
+    context: () => ({ newCDPSession: async () => session }),
+  };
+  let partial;
+  await assert.rejects(runControlledPhoneBenchmark(page, {
+    name: 'invalid-path', pairs: 2, aaPairs: 1, warmupPairs: 0, budgetMs: 0.20,
+    warmupFrames: 10, sampleFrames: 40, applySetting: async () => {},
+    testInfo: { attach: async (_, { body }) => { partial = JSON.parse(body); } },
+  }), /expected tier/);
+  assert.equal(partial.windows[0].probe.tier, 'high');
+  assert.equal(partial.windows[0].report.recordedFrames, 40);
+  assert.equal(partial.input.budgetMs, 0.20);
+  assert.deepEqual(rates, [4, 1]);
 });

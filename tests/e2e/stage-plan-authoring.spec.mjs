@@ -221,7 +221,7 @@ test('undo clears an index selection, and Delete never removes the rig LED wall'
   await designer.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 
-test('authored crowd drafts cancel, apply, save offline, and stay isolated through Pitch Viewer', async ({ page }, info) => {
+test('authored crowd drafts cancel, apply, save offline, and stay isolated through Pitch Viewer @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.goto('/?probe&no-sw');
   // Keep the viewer round trip small on Signal Tower while exercising all three crowd models.

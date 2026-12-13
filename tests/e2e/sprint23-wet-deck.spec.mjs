@@ -467,9 +467,12 @@ test('Sprint 23C: low-tier wet deck bypass and memory budget', async ({ page }) 
         return pixels;
       };
       const diffStats = (a, b) => {
+        let litA = 0, litB = 0;
         let maxAbsByteDiff = 0;
         let changedPixels = 0;
         for (let i = 0; i < a.length; i += 4) {
+          if (Math.max(a[i], a[i + 1], a[i + 2]) > 16) litA++;
+          if (Math.max(b[i], b[i + 1], b[i + 2]) > 16) litB++;
           const d = Math.max(
             Math.abs(a[i] - b[i]),
             Math.abs(a[i + 1] - b[i + 1]),
@@ -479,7 +482,7 @@ test('Sprint 23C: low-tier wet deck bypass and memory budget', async ({ page }) 
           if (d > 0) changedPixels += 1;
           if (d > maxAbsByteDiff) maxAbsByteDiff = d;
         }
-        return { maxAbsByteDiff, changedPixels, totalPixels: a.length / 4 };
+        return { litA, litB, maxAbsByteDiff, changedPixels, totalPixels: a.length / 4 };
       };
       // 1. Default low-tier MSAA + bloom pipeline: cross-setting diff stays within <= 1 LSB hardware ping-pong floor.
       p.setRenderSettings({ lookWetDeck: false, aa: 'auto', bloom: 'auto' });
@@ -524,6 +527,10 @@ test('Sprint 23C: low-tier wet deck bypass and memory budget', async ({ page }) 
   console.log('[SPRINT23C_LOW_TIER_PARITY]', JSON.stringify(pixelParity));
   expect(pixelParity.width).toBeGreaterThan(0);
   expect(pixelParity.height).toBeGreaterThan(0);
+  for (const pair of [pixelParity.msaaAa, pixelParity.msaaAb, pixelParity.singleSampleAb]) {
+    expect(Math.min(pair.litA, pair.litB)).toBeGreaterThan(pair.totalPixels * 0.01);
+  }
+  expect(pixelParity.msaaAa.maxAbsByteDiff).toBeLessThanOrEqual(1);
   expect(pixelParity.msaaAb.maxAbsByteDiff).toBeLessThanOrEqual(1);
   expect(pixelParity.msaaAb.changedPixels / pixelParity.msaaAb.totalPixels).toBeLessThan(0.0005);
   expect(pixelParity.singleSampleAb.maxAbsByteDiff).toBe(0);

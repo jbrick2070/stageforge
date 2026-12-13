@@ -4,7 +4,7 @@
 
 [Reviewed test names by cohort](sprint-69-safety.txt) come from Playwright discovery on the production configuration. Run `node scripts/check-safety-inventory.mjs` to compare the fast gate's two filters with all browser safety titles, reject duplicates, and check the focused Desktop list. Review title changes and new assertions before updating the list with `--write`. Discovery proves selection. The wave log records skips and execution.
 
-- 310 ordinary and 11 serial browser cases cover flash governors including post-processing and offline export, APC40 holds and releases, laser and CO2 effects, blackout, pre-flight, output stops, Viewer and XR isolation, and recovery. Mixed-purpose tests run in full. Five performance cases and the six PWA cases run with one worker. The PWA fixture builds three releases and primes their caches. Keeping it out of the parallel wave avoids competition with XR startup. The same six cases remain mandatory.
+- 310 ordinary and 12 serial browser cases cover flash governors including post-processing and offline export, APC40 holds and releases, laser and CO2 effects, blackout, pre-flight, output stops, Viewer and XR isolation, and recovery. Mixed-purpose tests run in full. Five performance cases, six PWA cases and the cold-start XR activation test run with one worker. The PWA fixture builds three releases and primes their caches. Keeping it out of the parallel wave avoids competition with XR startup. The same six cases remain mandatory.
 - 22 built Desktop cases cover live-output shutdown, renderer crash, Viewer, CSP, AI bridge, network input, controller, exchange, offline export and XR boundaries. Only loopback and simulated devices are used.
 
 Use the following from PowerShell on ordinary sprints. Keep shared browser-source preparation and serial unit isolation in the gate. For wave ends run `scripts/check-sprint.ps1 -Gate wave` alone.
@@ -38,3 +38,9 @@ The synthetic 6 ms WebGL delay produced a 7.1 ms regression and was correctly re
 The two CPU cases took 15.6 and 8.9 s in the 17:14 serial cohort. The separate audio mapping comparison straddled the automatic pacing transition (8 to 33 ms despite only 1.5 ms of CPU difference). With both arms pinned to full rate, three focused runs passed the original 8 ms limit using 36 samples at 4× throttle.
 
 The wet-deck structural probes use one frozen simulation instant. The extra pixel comparison uses five predetermined samples per arm with a per-channel median because the same setting can differ by one byte between draws. The single-sample non-bloom pass requires exact identity. Atmosphere reference captures reseed particles and step four fixed ticks per view. Both visual checks passed three consecutive focused runs.
+
+The fast and wave gates check the reviewed manifest and reject statically skipped or expected-failure safety tests. Discovery cannot detect every runtime condition. Seven selected cases require development probes in the production run and one packaged Desktop case requires the installed app. Record these skips separately. Broad tags include UI, paperwork and controller cases that check the output stays off or simulated state remains isolated.
+
+On iDream's 24-thread 275HX only, the runner applies mask 0xC03C03 to serial Playwright children. Both the 17:14 and 17:38 measurements used that mask. The parallel browser workers use normal scheduling.
+
+Cold XR preload, chooser recovery and standalone take upload run with one worker because their readiness depends on shared asset preparation. Their existing conditions and timeouts apply.

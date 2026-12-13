@@ -82,7 +82,7 @@ async function addActivationWitness(page) {
   });
 }
 
-test('XR2 preloads the shipped track and starts immersive VR from one trusted click @safety', async ({ page }) => {
+test('XR2 preloads the shipped track and starts immersive VR from one trusted click @safety @serial-perf', async ({ page }) => {
   await installFakeWebXr(page);
   const errors = collectErrors(page);
   let releaseTrack;
@@ -207,7 +207,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
 });
 
 for (const interrupt of ['rejected playback', 'a chooser pause']) {
-  test(`XR2 recovers from ${interrupt} with a HUD pinch on the same immersive session`, async ({ page }) => {
+  test(`XR2 recovers from ${interrupt} with a HUD pinch on the same immersive session @serial-perf`, async ({ page }) => {
     await installFakeWebXr(page);
     await page.addInitScript((rejectFirstPlay) => {
       const play = HTMLMediaElement.prototype.play;

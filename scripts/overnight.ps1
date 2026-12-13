@@ -384,9 +384,18 @@ WORKFLOW:
     # Safety net: if Sol committed code changes on Turn 1 without creating a Sonnet QA file, run qa-diff.ps1 now.
     $headNow = (git rev-parse --short HEAD).Trim()
     $qaSlug = ($label -replace '[^a-zA-Z0-9_-]', '-').ToLowerInvariant()
-    $expectedQaGlob = Join-Path $qaDir "$qaSlug-qa-$headNow.md"
+    $hasReceipt = $false
+    foreach ($file in (Get-ChildItem $qaDir -Filter "$qaSlug-*.md" -File)) {
+      if ($file.LastWriteTime -lt $started -or $file.Name -notmatch "^$qaSlug-(qa|recheck)-([0-9a-f]+)\.md$") { continue }
+      $reviewed = $Matches[2]
+      if (-not (Select-String -LiteralPath $file.FullName -Pattern '^VERDICT: (CLEAN|FINDINGS)' -Quiet)) { continue }
+      git merge-base --is-ancestor $reviewed HEAD
+      if ($LASTEXITCODE -ne 0) { continue }
+      git diff --quiet $reviewed HEAD -- . ':(exclude)HANDOFF.md' ':(exclude)docs/**'
+      if ($LASTEXITCODE -eq 0) { $hasReceipt = $true; break }
+    }
     $autoQaNote = ''
-    if ($headNow -ne $roundBase -and -not (Get-ChildItem -Path $expectedQaGlob -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $started })) {
+    if ($headNow -ne $roundBase -and -not $hasReceipt) {
       Write-RunLog "$label produced commits ($roundBase..$headNow) with no Sonnet QA receipt; running scripts\qa-diff.ps1 automatically..."
       $qaOut = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'qa-diff.ps1') -Base $roundBase -Label $label -Model $QaModel 2>&1 | Out-String).Trim()
       Write-RunLog "Auto Sonnet QA: $($qaOut -replace "`r?`n", ' | ')"
@@ -412,9 +421,13 @@ WORKFLOW:
 
     Stop-RepoProcesses
 
+    if ($result.status -ne 'SUCCESS' -or ("$($result.response)").Trim() -notmatch '^\W*DONE\b' -or $autoQaNote) {
+      Write-RunLog "$label did not finish successfully; stopping the queue."
+      exit 1
+    }
     if (git status --porcelain) {
       Write-RunLog "$label left uncommitted work; stopping."
-      break
+      exit 1
     }
     if ((git branch --show-current) -ne 'main') {
       Write-RunLog "Session moved to '$(git branch --show-current)'; switching back to main."

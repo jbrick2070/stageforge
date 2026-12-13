@@ -16,6 +16,7 @@ function list(...args) {
     const path = [...parents, suite.title];
     for (const spec of suite.specs) {
       for (const test of spec.tests) {
+        assert.equal(test.expectedStatus, 'passed', 'Disabled safety case: ' + spec.title);
         cases.push([...path, test.projectName, spec.title].filter(Boolean).join(' > '));
       }
     }
