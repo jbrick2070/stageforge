@@ -20,6 +20,11 @@ const { resolveMovingFixtureOptics } = await load('data/fixtureOptics');
 const { RIG_TEMPLATES } = await load('data/presets');
 const { exportStageGlb } = await load('engine/stageGlb');
 const { exportMvr } = await load('interchange/mvr/exportMvr');
+const { BATCH_HIDDEN_LAYER } = await load('engine/renderBatcher');
+const { attachHeightHazeHook, createHeightHazeUniforms, detachHeightHazeHook, HEIGHT_HAZE_HOOK_ID } = await load('engine/heightHaze');
+const { hasShaderHook } = await load('engine/shaderHookRegistry');
+const { classifyHeroShadowMesh } = await load('engine/heroShadows');
+const hiddenLayer = 2 ** BATCH_HIDDEN_LAYER;
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const material = new THREE.MeshStandardMaterial();
@@ -113,7 +118,7 @@ test('every moving fixture keeps the exact lens, aperture and pan/tilt pivots af
   await settle();
   assert.ok(gear.housingCount > 0);
   for (const fixture of fixtures.filter(fixture => fixture.gear.parts.spec.motion === 'pan-tilt')) {
-    assert.equal(fixture.gear.head.layers.mask, 0, fixture.gear.parts.spec.id);
+    assert.equal(fixture.gear.head.layers.mask, hiddenLayer, fixture.gear.parts.spec.id);
   }
   assert.deepEqual(fixtures.map(opticsPose), before);
   gear.dispose(true);
@@ -146,17 +151,54 @@ test('missing assets preserve their originals and late canceled loads dispose th
   assert.equal(gear.housingCount, 0);
   assert.equal(target.head.layers.mask, 1);
 
+  let yokeAttempts = 0;
   const partial = new GearModels(change => change(), async id => {
-    if (id.includes('yoke')) throw new Error('missing asset');
+    if (id.includes('yoke') && ++yokeAttempts === 1) throw new Error('missing asset');
     return fakeHousing();
   });
   partial.setTargets([target]);
   await settle();
   assert.equal(target.yoke.layers.mask, 1);
-  assert.equal(target.base.layers.mask, 0);
-  assert.equal(target.head.layers.mask, 0);
+  assert.equal(target.base.layers.mask, hiddenLayer);
+  assert.equal(target.head.layers.mask, hiddenLayer);
+  partial.clearTargets();
+  partial.setTargets([target]);
+  await settle();
+  assert.equal(target.yoke.layers.mask, hiddenLayer);
+  assert.equal(yokeAttempts, 2);
   partial.dispose(true);
   assert.equal(target.head.layers.mask, 1);
+});
+
+test('loaded housings preserve hardware picking, height haze and shadow classification', async () => {
+  const { gear: target, root } = fixture('claypaky-sharpy', false);
+  const gear = new GearModels(change => change(), async () => fakeHousing());
+  const uniforms = createHeightHazeUniforms();
+  attachHeightHazeHook(target.base.material, uniforms);
+  try {
+    gear.setTargets([target]);
+    await settle();
+    root.updateMatrixWorld(true);
+    const pick = new THREE.Raycaster(new THREE.Vector3(0, -0.06, 2), new THREE.Vector3(0, 0, -1));
+    pick.layers.enable(BATCH_HIDDEN_LAYER);
+    assert.equal(pick.intersectObject(target.base, false)[0].object, target.base);
+
+    const preview = root.children.find(child => child.name === target.base.name && child !== target.base);
+    assert.ok(hasShaderHook(preview.material, HEIGHT_HAZE_HOOK_ID));
+    assert.deepEqual(classifyHeroShadowMesh(preview, false, false), { eligible: true, cast: false, receive: true });
+    preview.name = 'Batch: ' + preview.name;
+    assert.equal(classifyHeroShadowMesh(preview, false, false).cast, false);
+
+    detachHeightHazeHook(target.base.material);
+    preview.material.onBeforeRender();
+    assert.ok(!hasShaderHook(preview.material, HEIGHT_HAZE_HOOK_ID));
+    attachHeightHazeHook(target.base.material, uniforms);
+    preview.material.onBeforeRender();
+    assert.ok(hasShaderHook(preview.material, HEIGHT_HAZE_HOOK_ID));
+  } finally {
+    detachHeightHazeHook(target.base.material);
+    gear.dispose(true);
+  }
 });
 
 test('GLB and MVR output bytes stay identical with loaded preview housings', async () => {
@@ -181,6 +223,11 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
     const focus = { yoke, head, currentPan: 0.4, currentTilt: -0.3 };
     const glb = async () => new Uint8Array(await (await exportStageGlb(rig, [root], mats, undefined, focus)).arrayBuffer());
     const beforeGlb = await glb();
+    yoke.rotation.y = focus.currentPan;
+    head.rotation.x = focus.currentTilt;
+    assert.deepEqual(new Uint8Array(await (await exportStageGlb(rig, [root], mats)).arrayBuffer()), beforeGlb);
+    yoke.rotation.y = -0.6;
+    head.rotation.x = 0.8;
     const beforeMvr = exportMvr(rig);
     gear.setTargets([target]);
     await settle();

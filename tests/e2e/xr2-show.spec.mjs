@@ -232,6 +232,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(await page.evaluate(() => window.__fakeWebXr.snapshot())).toMatchObject({
     active: false, sessions: 2, pending: 0,
   });
+  expect(gearRequests).toEqual([]);
   expect(errors).toEqual([]);
 });
 

@@ -606,6 +606,8 @@ export interface FixtureGearPreview {
   setTargets(fixtures: readonly { gear: FixtureGearTarget }[]): void;
   clearTargets(): void;
   suspend(): void;
+  beginOfflineSuspend(): void;
+  endOfflineSuspend(): void;
   dispose(): void;
 }
 

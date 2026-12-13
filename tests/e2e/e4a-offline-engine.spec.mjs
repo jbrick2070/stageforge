@@ -182,6 +182,7 @@ test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, supp
   await page.setViewportSize({ width: 960, height: 540 });
   await page.goto('/?probe&no-sw');
   await waitStudioReady(page);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
 
   const result = await page.evaluate(async () => {
     const { clock, session: sessionMod } = await window.stageforgeProbe.loadOfflineAudioKit();
@@ -225,6 +226,7 @@ test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, supp
     const runStrobeSweep = (durationMs) => {
       const offlineClock = new clock.OfflineClock(durationMs, clock.OFFLINE_FPS_PRESETS['30']);
       const sess = sessionMod.beginOfflineRenderSession(host);
+      const gearDuring = window.stageforgeProbe.renderStats().gearMeshes;
       const fullRateDuring = window.stageforgeProbe.getFullRateStrobeForTest();
       const dmxArmedDuring = window.stageforgeProbe.dmxArmed();
       const seqBefore = window.stageforgeProbe.controlLoopHealth().seq;
@@ -261,6 +263,7 @@ test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, supp
         const dmxCountAfter = mockDmx.getCount();
         return {
           totalFrames: offlineClock.totalFrames,
+          gearDuring,
           renderedCount,
           fullRateDuring,
           dmxArmedDuring,
@@ -328,6 +331,7 @@ test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, supp
       dmxFramesBeforeSession,
       fullRateBefore,
       totalFrames: run1.totalFrames,
+      gearDuring: run1.gearDuring,
       renderedCount: run1.renderedCount,
       fullRateDuring: run1.fullRateDuring,
       dmxArmedDuring: run1.dmxArmedDuring,
@@ -354,6 +358,7 @@ test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, supp
   expect(result.fullRateBefore).toBe(true);
   // Session interlock & suppression.
   expect(result.totalFrames).toBe(60);
+  expect(result.gearDuring).toBe(0);
   expect(result.renderedCount).toBe(60);
   expect(result.fullRateDuring).toBe(false);
   expect(result.dmxArmedDuring).toBe(false);

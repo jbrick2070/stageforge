@@ -147,6 +147,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         .filter((rel) => rel.endsWith('.js'));
       for (const rel of staticJs) {
         const code = await readFile(join(outDir, rel), 'utf8');
+        assert.ok(!code.includes('Invalid gear housing mesh'), shellName + ' bundled the gear loader at startup');
         assert.equal(glbParserMarkerRe.test(code), false, `${shellName} static chunk unexpectedly bundles userGlbParse: ${rel}`);
         assert.equal(gltfLoaderMarkerRe.test(code), false, `${shellName} static chunk unexpectedly bundles GLTFLoader: ${rel}`);
       }
@@ -155,6 +156,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
     let precachesGltfLoader = false;
     for (const rel of settings.xrPrecache.filter((file) => file.endsWith('.js'))) {
       const code = await readFile(join(outDir, rel), 'utf8');
+      assert.doesNotMatch(code, /models\/gear\/|Invalid gear housing mesh/);
       if (glbParserMarkerRe.test(code)) precachesGlbParse = true;
       if (gltfLoaderMarkerRe.test(code)) precachesGltfLoader = true;
     }

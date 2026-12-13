@@ -32,6 +32,7 @@ test('repeated rig parts draw as instanced batches: far fewer draw calls, same p
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await expect.poll(async () => (await frameStats(page)).calls).toBeGreaterThan(0);
+  await expect.poll(async () => (await frameStats(page)).gearMeshes).toBeGreaterThan(0);
 
   const on = await frameStats(page);
   await page.evaluate(() => window.stageforgeProbe.setBatching(true, { proxies: false }));

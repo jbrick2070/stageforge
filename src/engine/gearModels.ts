@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { validateUserGlb } from '../data/userGlb';
 import { withExportRole } from './exportRole';
 import { countTriangles, type FixtureGearTarget } from './fixtureModels';
-import { registerCompoundBatch } from './renderBatcher';
-import { parseUserGlbScene } from './userGlbParse';
+import { detachHeightHazeHook, HEIGHT_HAZE_HOOK_ID } from './heightHaze';
+import { BATCH_HIDDEN_LAYER, registerCompoundBatch } from './renderBatcher';
+import { copyShaderHooks, hasShaderHook, registerShaderHook } from './shaderHookRegistry';
 
 const limits = {
   'fx-head-bmfl': 1400,
@@ -78,18 +80,53 @@ async function loadHousing(id: AssetId, signal: AbortSignal): Promise<Housing> {
   if (!response.ok) throw new Error('Gear housing request failed.');
   const bytes = await response.arrayBuffer();
   signal.throwIfAborted();
-  const stats = validateGearGlb(bytes, id);
-  const scene = await parseUserGlbScene(new Uint8Array(bytes), stats);
-  const mesh = scene.children[0] as Housing;
-  if (signal.aborted || !mesh?.isMesh || !mesh.material.isMeshStandardMaterial ||
-      !mesh.material.map || !mesh.geometry.hasAttribute('normal') || !mesh.geometry.hasAttribute('uv') ||
-      countTriangles(mesh.geometry) > limits[id]) {
-    if (mesh?.isMesh) releaseHousing(mesh);
-    throw new Error('Gear housing decode failed or was canceled.');
+  validateGearGlb(bytes, id);
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier(() => { throw new Error('Gear textures must be embedded in their GLB.'); });
+  const loader = new GLTFLoader(manager);
+  let texture: THREE.Texture | undefined;
+  loader.register(parser => ({
+    name: 'StageForgeGearTexture',
+    async loadTexture(index) {
+      const image = parser.json.images[parser.json.textures[index].source];
+      const buffer: ArrayBuffer = await parser.getDependency('bufferView', image.bufferView);
+      signal.throwIfAborted();
+      const bitmap = await createImageBitmap(new Blob([buffer], { type: image.mimeType }), {
+        colorSpaceConversion: 'none',
+        premultiplyAlpha: 'none',
+      });
+      if (signal.aborted) {
+        bitmap.close();
+        signal.throwIfAborted();
+      }
+      texture = new THREE.Texture(bitmap);
+      texture.flipY = false;
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.needsUpdate = true;
+      return texture;
+    },
+  }));
+  let mesh: Housing | undefined;
+  try {
+    const { scene } = await loader.parseAsync(bytes, '');
+    mesh = scene.children[0] as Housing | undefined;
+    signal.throwIfAborted();
+    if (!mesh?.isMesh || !mesh.material.isMeshStandardMaterial || !texture || mesh.material.map !== texture ||
+        !mesh.geometry.hasAttribute('normal') || !mesh.geometry.hasAttribute('uv') ||
+        countTriangles(mesh.geometry) > limits[id]) throw new Error('Gear housing decode failed.');
+    mesh.updateMatrix();
+    mesh.geometry.applyMatrix4(mesh.matrix);
+    return mesh;
+  } catch (error) {
+    if (mesh?.isMesh) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    texture?.dispose();
+    const bitmap = texture?.image;
+    if (bitmap instanceof ImageBitmap) bitmap.close();
+    throw error;
   }
-  mesh.updateMatrix();
-  mesh.geometry.applyMatrix4(mesh.matrix);
-  return mesh;
 }
 
 export function fitGearGeometry(source: THREE.BufferGeometry, part: Part, target: FixtureGearTarget) {
@@ -135,6 +172,18 @@ interface FittedHousing {
   compound?: THREE.BufferGeometry;
 }
 
+function followHardwareHaze(hardware: THREE.MeshStandardMaterial, material: THREE.MeshStandardMaterial) {
+  let version = -1;
+  const sync = () => {
+    if (hardware.version === version) return;
+    version = hardware.version;
+    if (hasShaderHook(hardware, HEIGHT_HAZE_HOOK_ID)) copyShaderHooks(hardware, material);
+    else detachHeightHazeHook(material);
+  };
+  sync();
+  material.onBeforeRender = sync;
+}
+
 function fitHousing(source: Housing, part: Part, target: FixtureGearTarget): FittedHousing {
   const geometry = fitGearGeometry(source.geometry, part, target);
   if (part !== 'base') return { geometry, material: source.material };
@@ -143,22 +192,26 @@ function fitHousing(source: Housing, part: Part, target: FixtureGearTarget): Fit
   // separate range so its hardware atlas can be sampled without modifying either texture.
   const hardware = target.mount.material;
   const material = source.material.clone();
-  material.customProgramCacheKey = () => 'stageforge-gear-base-mount';
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.gearMountMap = { value: hardware.map };
-    shader.uniforms.gearMountColor = { value: hardware.color };
-    shader.uniforms.gearMountTextured = { value: hardware.map !== null };
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nuniform sampler2D gearMountMap;\nuniform vec3 gearMountColor;\nuniform bool gearMountTextured;')
-      .replace('#include <map_fragment>', [
-        'if (vMapUv.x > 1.5) {',
-        '  vec2 mountUv = vMapUv - vec2(2.0, 0.0);',
-        '  diffuseColor.rgb = gearMountColor * (gearMountTextured ? texture2D(gearMountMap, mountUv).rgb : vec3(1.0));',
-        '} else {',
-        '#include <map_fragment>',
-        '}',
-      ].join('\n'));
-  };
+  registerShaderHook(material, {
+    id: 'gear-base-mount',
+    cacheKey: '|gear-base-mount',
+    order: 10,
+    patch(shader) {
+      shader.uniforms.gearMountMap = { value: hardware.map };
+      shader.uniforms.gearMountColor = { value: hardware.color };
+      shader.uniforms.gearMountTextured = { value: hardware.map !== null };
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nuniform sampler2D gearMountMap;\nuniform vec3 gearMountColor;\nuniform bool gearMountTextured;')
+        .replace('#include <map_fragment>', [
+          'if (vMapUv.x > 1.5) {',
+          '  vec2 mountUv = vMapUv - vec2(2.0, 0.0);',
+          '  diffuseColor.rgb = gearMountColor * (gearMountTextured ? texture2D(gearMountMap, mountUv).rgb : vec3(1.0));',
+          '} else {',
+          '#include <map_fragment>',
+          '}',
+        ].join('\n'));
+    },
+  });
 
   const mount = target.mount.geometry.clone();
   const uv = mount.getAttribute('uv');
@@ -208,15 +261,15 @@ export class GearModels {
     const ready = Promise.all(desired.map(async ({ target, assets }) => ({
       target,
       parts: await Promise.all(Object.entries(assets!).map(async ([part, id]) => ({
-        part: part as Part, id, source: await this.getSource(id),
+        part: part as Part, source: await this.getSource(id),
       }))),
     })));
     void ready.then(rows => {
       if (this.controller.signal.aborted || this.targets !== targets ||
           !rows.some(row => row.parts.some(part => part.source))) return;
       this.updateBatches(() => {
-        for (const { target, parts } of rows) for (const { part, id, source } of parts) {
-          if (source) this.swap(target, part, id, source);
+        for (const { target, parts } of rows) for (const { part, source } of parts) {
+          if (source) this.swap(target, part, source);
         }
       });
     });
@@ -232,34 +285,42 @@ export class GearModels {
         }
         this.loaded.add(housing);
         return housing;
-      }, () => undefined);
+      }, () => {
+        this.source.delete(id);
+        return undefined;
+      });
       this.source.set(id, pending);
     }
     return pending;
   }
 
-  private swap(target: FixtureGearTarget, part: Part, id: AssetId, source: Housing) {
+  private swap(target: FixtureGearTarget, part: Part, source: Housing) {
     const key = target.parts.spec.id + '|' + Number(target.isFloor) + '|' + part;
     let fitted = this.fitted.get(key);
     if (fitted === undefined) {
-      try { fitted = fitHousing(source, part, target); }
+      try {
+        fitted = fitHousing(source, part, target);
+        followHardwareHaze(target[part].material, fitted.material);
+      }
       catch { fitted = null; }
       this.fitted.set(key, fitted);
     }
     if (!fitted) return;
-    const preview = this.replace(target[part], fitted.geometry, fitted.material, 'Gear ' + id);
+    const preview = this.replace(target[part], fitted.geometry, fitted.material);
     if (fitted.mount && fitted.compound) {
-      const mount = this.replace(target.mount, fitted.mount, fitted.material, target.mount.name);
+      const mount = this.replace(target.mount, fitted.mount, fitted.material);
       registerCompoundBatch(preview, mount, fitted.compound);
     }
   }
 
-  private replace(original: Housing, geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial, name: string) {
+  private replace(original: Housing, geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial) {
     const preview = withExportRole(new THREE.Mesh(geometry, material), 'preview');
-    preview.name = name;
+    // Match the procedural names so Hero Shadows preserves the original caster policy.
+    preview.name = original.name;
     preview.matrixAutoUpdate = false;
     this.swaps.push({ original, preview, layerMask: original.layers.mask });
-    original.layers.disableAll();
+    // The editor's raycaster still picks procedural fixture parts on this layer.
+    original.layers.set(BATCH_HIDDEN_LAYER);
     original.parent!.add(preview);
     return preview;
   }

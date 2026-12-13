@@ -74,6 +74,7 @@ test('Signal Tower stays within phone render counters alongside Arena @safety', 
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           return window.stageforgeProbe.graphicsProbe().stats;
         });
+        expect(stats.gearMeshes).toBe(0);
         counters.push({ seconds, ...Object.fromEntries(Object.keys(counterLimits).map(key => [key, stats[key]])) });
       }
       console.log(JSON.stringify({ stage, renderer, counters }));

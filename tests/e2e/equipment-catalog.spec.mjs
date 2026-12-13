@@ -68,6 +68,7 @@ test('select a real catalogue moving head, LED panel preset, verify DMX warning 
   await page.mouse.move(cbox.x + cbox.width / 2 + 20, cbox.y + cbox.height / 2);
   await page.mouse.up();
   await expect.poll(async () => (await page.evaluate(() => window.stageforgeProbe.renderStats())).calls).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
 
   const stats = await page.evaluate(async () => {
     const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));

@@ -54,23 +54,32 @@ export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): Fi
     batcher.rebuild(root);
   };
   let loading = false;
+  let offline = false;
   let model: GearModels | undefined;
   let targets: readonly FixtureGearTarget[] = [];
+  const sync = () => {
+    if (offline) return;
+    if (model) model.setTargets(targets);
+    else if (!loading && targets.length) {
+      loading = true;
+      void import('./gearModels').then(({ GearModels }) => {
+        if (offline || !targets.length) return;
+        model = new GearModels(updateBatches);
+        model.setTargets(targets);
+      }).catch(() => {
+        // Keep the procedural housing if the optional chunk is unavailable.
+      }).finally(() => { loading = false; });
+    }
+  };
+  const release = (restoreBatches: boolean) => {
+    model?.dispose(restoreBatches);
+    model = undefined;
+  };
   return {
     get housingCount() { return model?.housingCount ?? 0; },
     setTargets(fixtures) {
       targets = fixtures.map(fixture => fixture.gear);
-      if (model) model.setTargets(targets);
-      else if (!loading && targets.length) {
-        loading = true;
-        void import('./gearModels').then(({ GearModels }) => {
-          if (!targets.length) return;
-          model = new GearModels(updateBatches);
-          model.setTargets(targets);
-        }).catch(() => {
-          // Keep the procedural housing if the optional chunk is unavailable.
-        }).finally(() => { loading = false; });
-      }
+      sync();
     },
     clearTargets() {
       targets = [];
@@ -78,13 +87,19 @@ export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): Fi
     },
     suspend() {
       targets = [];
-      model?.dispose(true);
-      model = undefined;
+      release(true);
+    },
+    beginOfflineSuspend() {
+      offline = true;
+      release(true);
+    },
+    endOfflineSuspend() {
+      offline = false;
+      sync();
     },
     dispose() {
       targets = [];
-      model?.dispose(false);
-      model = undefined;
+      release(false);
     },
   };
 }

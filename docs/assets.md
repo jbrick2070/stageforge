@@ -305,6 +305,8 @@ npm run test:desktop
 
 The owner dedicated these Meshy 7.5 image-to-3D models to CC0-1.0 on 2026-12-11, the same licence as the figures. Each shipped texture retains its Meshy AI-generated XMP label. Task IDs, source-picture hashes, prompts and shipped SHA-256 hashes are in [gear provenance](../assets-src/gear/provenance.json). [Fixture dimensions](../assets-src/gear/fixtures-real.json) record the manufacturer and community references used alongside the engine’s housing dimensions.
 
+The preview uses procedural housings when the files are unavailable, including a cold offline editor session. The low render tier, XR, and deterministic offline renders also use procedural housings.
+
 | Shipped GLB | Process | Licence | Texture label |
 | --- | --- | --- | --- |
 | `prop-fx-head-bmfl.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |

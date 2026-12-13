@@ -3,6 +3,9 @@ import { installFakeWebXr } from '../support/fake-webxr.mjs';
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
 const stats = page => page.evaluate(() => window.stageforgeProbe?.renderStats());
+const renderedStats = page => page.evaluate(() => new Promise(resolve => {
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.stageforgeProbe.renderStats())));
+}));
 const gearPath = /\/models\/gear\/[^/?]+\.glb$/;
 
 test('Signal Tower and Arena render the textured housings and keep their fixtures batched', async ({ page }) => {
@@ -11,16 +14,17 @@ test('Signal Tower and Arena render the textured housings and keep their fixture
   page.on('console', message => {
     if (/THREE\.WebGLProgram/.test(message.text())) errors.push(message.text());
   });
+  await page.addInitScript(() => localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false })));
   await page.goto('/?probe&no-sw');
   await expect.poll(async () => (await stats(page))?.gearMeshes).toBeGreaterThan(0);
   await expect.poll(async () => (await stats(page)).batching.instances).toBeGreaterThan(300);
 
   await openLegacyArena(page);
   await expect.poll(async () => (await stats(page))?.gearMeshes).toBeGreaterThan(0);
-  const loaded = await stats(page);
+  const loaded = await renderedStats(page);
   await page.evaluate(() => window.stageforgeProbe.rebuildRig());
   await expect.poll(async () => (await stats(page))?.gearMeshes).toBe(loaded.gearMeshes);
-  await expect.poll(async () => (await stats(page)).textures).toBe(loaded.textures);
+  await expect.poll(async () => (await renderedStats(page)).textures).toBe(loaded.textures);
   expect(errors).toEqual([]);
 });
 
@@ -43,6 +47,31 @@ test('the Studio releases loaded gear and makes no gear requests during a WebXR 
   await expect.poll(async () => (await stats(page))?.gearMeshes).toBe(0);
   expect(requests).toHaveLength(xrRequests);
 
+  await page.getByTestId('webxr-exit').click();
+  await expect.poll(async () => (await stats(page))?.gearMeshes).toBeGreaterThan(0);
+});
+
+test('a pending gear response cannot install housings after entering WebXR', async ({ page }) => {
+  await installFakeWebXr(page);
+  let resume;
+  const pending = new Promise(resolve => { resume = resolve; });
+  await page.route(gearPath, async route => {
+    await pending;
+    await route.continue().catch(() => {});
+  });
+  const firstRequest = page.waitForRequest(gearPath);
+  await page.goto('/?probe&no-sw');
+  try {
+    await firstRequest;
+    expect((await stats(page)).gearMeshes).toBe(0);
+    await page.getByTestId('webxr-enter').click();
+    await page.getByTestId('webxr-warning-confirm').click();
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.webXr().phase)).toBe('active');
+  } finally {
+    resume();
+  }
+  await page.unrouteAll({ behavior: 'wait' });
+  expect((await renderedStats(page)).gearMeshes).toBe(0);
   await page.getByTestId('webxr-exit').click();
   await expect.poll(async () => (await stats(page))?.gearMeshes).toBeGreaterThan(0);
 });

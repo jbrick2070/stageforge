@@ -75,6 +75,7 @@ export interface OfflineSessionHost {
   blinderTungsten: TungstenFilamentState;
   crowdDanceTransport?: CrowdDanceTransport;
   detailedHumans?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } | null;
+  modelCache?: { gear?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } };
   atmosphereLook?: AtmosphereLookController | null;
   fog?: { color: { setRGB(r: number, g: number, b: number): unknown } } | null;
   particles?: { reset(): void } | null;
@@ -291,6 +292,7 @@ export function beginOfflineRenderSession(
   let rafWasRunning = false;
   let interlockEngaged = false;
   let detailedSuspended = false;
+  const gear = host.modelCache?.gear;
   let ended = false;
   let lastNowMs: number | null = null;
 
@@ -526,6 +528,7 @@ export function beginOfflineRenderSession(
     }
     host.setCaptureOutputInterlock(true);
     interlockEngaged = true;
+    gear?.beginOfflineSuspend();
 
     // Reset simulation & governor state to deterministic `initialElapsedSec` (0 for full shows, range start for range exports, H2/M1/R4-M10) without firing live `previewRig()` callbacks.
     const initialElapsed = options?.initialElapsedSec !== undefined && Number.isFinite(options.initialElapsedSec) && options.initialElapsedSec > 0
@@ -612,6 +615,7 @@ export function beginOfflineRenderSession(
       try { host.startLoop(); } catch { /* ignore */ }
     }
     activeHosts.delete(host);
+    gear?.endOfflineSuspend();
     throw err;
   }
 
@@ -635,6 +639,7 @@ export function beginOfflineRenderSession(
       if (rafWasRunning && !isHostBlocked(host)) {
         host.startLoop();
       }
+      gear?.endOfflineSuspend();
     }
   };
 

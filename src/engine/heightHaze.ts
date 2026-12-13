@@ -129,7 +129,7 @@ export function createHeightHazeUniforms(): HeightHazeUniforms {
   };
 }
 
-const HEIGHT_HAZE_HOOK_ID = 'height-haze';
+export const HEIGHT_HAZE_HOOK_ID = 'height-haze';
 const HEIGHT_HAZE_CACHE_KEY = '|stageforge-height-haze-v1';
 
 const HEIGHT_HAZE_GLSL = /* glsl */ `
