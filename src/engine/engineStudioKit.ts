@@ -7,6 +7,87 @@ import { exportStageGlb } from './stageGlb';
 import { computeFrameLuminanceGrid } from './renderProbe';
 import { surfaceLightingRuntime } from './surfaceLighting';
 import type { EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
+import type { FixtureGearPreview, FixtureGearTarget } from './fixtureModels';
+import type { GearModels } from './gearModels';
+import { exportRoleOf, requiresExportRole } from './exportRole';
+import type { RenderBatcher } from './renderBatcher';
+import type { LaserUnitInstance } from './StageEngine';
+
+export function laserPreviewColors(units: readonly LaserUnitInstance[]) {
+  return units.map(unit => ({
+    color: unit.sheetMat.uniforms.uColorA.value.toArray() as number[],
+    intensity: Number(unit.sheetMat.uniforms.uIntensity.value),
+    beamCount: Number(unit.sheetMat.uniforms.uBeamCount.value),
+    pitch: unit.root.rotation.x,
+    visible: unit.sheetMesh.visible || unit.coneMesh.visible,
+  }));
+}
+
+export function hangDiagnostics(root: THREE.Object3D) {
+  const out: Array<{ name: string; position: [number, number, number]; cabinets: number; yaw: number; tilt: number; splay: number }> = [];
+  root.traverse(object => {
+    if (object.userData.kind !== 'lineArray') return;
+    out.push({
+      name: object.name,
+      position: object.position.toArray(),
+      cabinets: Number(object.userData.cabinets ?? 0),
+      yaw: Number(object.userData.yaw ?? 0),
+      tilt: Number(object.userData.tilt ?? 0),
+      splay: Number(object.userData.splay ?? 0),
+    });
+  });
+  return out;
+}
+
+export function missingExportRoles(root: THREE.Object3D) {
+  const missing: string[] = [];
+  root.traverse(object => {
+    if (requiresExportRole(object) && !exportRoleOf(object)) missing.push(object.name || object.type);
+  });
+  return missing;
+}
+
+export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): FixtureGearPreview {
+  const updateBatches = (change: () => void) => {
+    batcher.clear();
+    change();
+    batcher.rebuild(root);
+  };
+  let loading = false;
+  let model: GearModels | undefined;
+  let targets: readonly FixtureGearTarget[] = [];
+  return {
+    get housingCount() { return model?.housingCount ?? 0; },
+    setTargets(fixtures) {
+      targets = fixtures.map(fixture => fixture.gear);
+      if (model) model.setTargets(targets);
+      else if (!loading && targets.length) {
+        loading = true;
+        void import('./gearModels').then(({ GearModels }) => {
+          if (!targets.length) return;
+          model = new GearModels(updateBatches);
+          model.setTargets(targets);
+        }).catch(() => {
+          // Keep the procedural housing if the optional chunk is unavailable.
+        }).finally(() => { loading = false; });
+      }
+    },
+    clearTargets() {
+      targets = [];
+      model?.clearTargets();
+    },
+    suspend() {
+      targets = [];
+      model?.dispose(true);
+      model = undefined;
+    },
+    dispose() {
+      targets = [];
+      model?.dispose(false);
+      model = undefined;
+    },
+  };
+}
 
 export interface StudioEngineRuntimeOptions {
   readonly onPostPipelineCreated?: (pipeline: EnginePostPipelineLike) => void;
@@ -20,6 +101,10 @@ export interface StudioEngineRuntimeOptions {
  */
 export function createStudioEngineRuntime(options?: StudioEngineRuntimeOptions): StageEngineRuntime {
   return {
+    createGearPreview,
+    hangDiagnostics,
+    missingExportRoles,
+    laserPreviewColors,
     createPostPipeline: (renderer, scene, camera, dpr, postOptions) => {
       const pipeline = createEnginePostPipeline(renderer, scene, camera, dpr, postOptions);
       options?.onPostPipelineCreated?.(pipeline);

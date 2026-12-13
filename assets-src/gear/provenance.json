@@ -1,0 +1,102 @@
+{
+  "prop-fx-head-bmfl": {
+    "sourcePictureSha256": "7e7399738eb9d9b0ba92844605180ce69050f0332fd469369fdb9b0f8330d213",
+    "drawTaskId": "01a26951-91b0-72fc-af76-26dd0ca34b13",
+    "genTaskId": "01a26954-0740-76a8-b7ca-c9f1b404a294",
+    "prompt": "Only the rotating head of a large moving-head spotlight: a long bulky black body, rounded and heavily vented at the rear, narrowing smoothly into a wide cylindrical snout ending in a large round front lens with a thick ring, round pivot covers on the sides. No arms, no base.",
+    "glbSha256": "a0f9de9af6f95737ba1e1cafcacf6c0558b6ad89dadae1026c07c69a7d7054ea"
+  },
+  "prop-fx-head-macultra": {
+    "sourcePictureSha256": "4c2ed939698ab6947903bd72d2e062026006cb74380386aacdca532b66730293",
+    "drawTaskId": "01a26951-cf82-70fe-b1ba-3bf1a3f54aa9",
+    "genTaskId": "01a26955-7955-76bc-9aa4-1ee88c5b2da7",
+    "prompt": "Only the rotating head of a very large profile moving light: a very long black body with a boxy rounded rear section, big vent grilles and two built-in hand grips, stepping down to a wide cylindrical front barrel with a very large round lens. No arms, no base.",
+    "glbSha256": "353f13a24d2bd38205d59cb50880afcf824153490d01ea7808c3c96e1893c670"
+  },
+  "prop-fx-head-megapointe": {
+    "sourcePictureSha256": "830ebd06a496cb2f530765cd6c1767502ab013be960018b1aff513d4898984b0",
+    "drawTaskId": "01a26951-919f-7163-a9a4-8d574e371cc1",
+    "genTaskId": "01a26954-0709-77d9-848b-c895b38d312f",
+    "prompt": "Only the rotating head of a moving-head beam light: a black barrel, wide and squared-rounded at the back, tapering toward a large round front lens sunk in a deep circular hood, rows of vent slots along the rear sides, a large flat round pivot cover on each side. No arms, no base.",
+    "glbSha256": "20e806268993644ae5a3aa88276cab2d27ecdbe1a6e9ded2193a103632dfc564"
+  },
+  "prop-fx-head-perseo": {
+    "sourcePictureSha256": "bd083a82bb04d9ad8bfd5e95dee6d2bf388cb78499b920234871d5371ade30ae",
+    "drawTaskId": "01a26951-cf9b-7309-942b-360b36db40fa",
+    "genTaskId": "01a26955-53ff-7653-8921-f31ab33f2279",
+    "prompt": "Only the rotating head of a weatherproof profile moving light: a black die-cast metal body with many deep parallel heatsink fins over the rear half, a smooth tapering front shell, a large round front lens with a ring, side pivot covers. No arms, no base.",
+    "glbSha256": "431f1f297162859bd2650e24f7ff9bb7bfd3228a570fd7c81ce2e802db903989"
+  },
+  "prop-fx-head-sharpy": {
+    "sourcePictureSha256": "199698c2c8af6709006b858b2400ec9bd1f8381843a1f9597c431d3d1551ca7e",
+    "drawTaskId": "01a26951-91a8-7325-88ca-4dc9b1351c39",
+    "genTaskId": "01a26954-0711-70dd-8fef-f09d2a9e7e85",
+    "prompt": "Only the rotating head of a compact beam moving light: a short rounded black drum, about as long as it is wide, whose front is almost entirely one big convex glass lens in a thick round bezel, a slightly domed rear cap with ring-shaped vents, a small round pivot boss on each side. No arms, no base.",
+    "glbSha256": "cc8ebdcad8ee8f9bdcd97820961667df8fa3a532a19021607e353929620b2876"
+  },
+  "prop-fx-head-t1": {
+    "sourcePictureSha256": "8d7a88b9a9d3d53adf4962cabcaf10f51d4f1cc051212c4e0b443b928a3522df",
+    "drawTaskId": "01a26951-91a5-72de-a79c-5d7402d87745",
+    "genTaskId": "01a26954-0700-76da-896c-f2a9f2429f14",
+    "prompt": "Only the rotating head of a profile moving light: a long smooth black body of rounded-square cross-section, slightly tapering to a single recessed round front lens, a few narrow vent slots near the back, round side pivot covers. No arms, no base.",
+    "glbSha256": "7b7d66edfd4e316a88ec595d792450a4d61a83c9440545f7a239db4ea693bddd"
+  },
+  "prop-fx-head-wash19": {
+    "sourcePictureSha256": "0ae2897f8d0c2515661054002976c0ab09a78d9fdb33f8f8a48cd34e6d081b23",
+    "drawTaskId": "01a26951-e34f-761a-9f43-afba54277e5e",
+    "genTaskId": "01a26955-98a8-7688-810a-b5c10a41d809",
+    "prompt": "Only the rotating head of an LED wash moving light: a short wide round black drum whose flat front face holds exactly nineteen round glass lenses packed in a honeycomb, one in the centre, six around it and twelve outside, a ribbed rim and a vented domed back. No arms, no base.",
+    "glbSha256": "3e16208c1739422fd6fc98e5b7f5a3020786ed9550903c69a768232f34ac5045"
+  },
+  "prop-fx-head-wash7": {
+    "sourcePictureSha256": "47c1f0edb207601063a2a4093c3973b20efc72b525cf87a5794e76dff8315658",
+    "drawTaskId": "01a26951-e357-7375-bfd9-90d7cd198585",
+    "genTaskId": "01a26955-99cc-7665-9edd-e82cd6aa8064",
+    "prompt": "Only the rotating head of a small LED wash moving light: a short squat round black drum whose flat front holds exactly seven large round glass lenses, one in the centre ringed by six, a vented back and small side pivot covers. No arms, no base.",
+    "glbSha256": "e23ab1f8113c23d63d6feec5a0a6c1105c4c644f39dba42719875a2289d2441b"
+  },
+  "prop-fx-yoke-round": {
+    "sourcePictureSha256": "82f4f85662ee7e58d1692cc4d68e1d1349dc0b52c855ca4e95f3fdbb4c6adfe6",
+    "drawTaskId": "01a26952-0db1-76e1-bfe3-2b68b0d69673",
+    "genTaskId": "01a26957-0261-739c-b088-1f95d3b19b07",
+    "prompt": "Only the U-shaped fork of a moving-head stage light, seen from the front: two broad black curved arms with rounded tops, joined at the bottom by a thick bridge with a round turntable under it, a round pivot hub on the inner side of each arm tip. Nothing held between the arms; no head, no base.",
+    "glbSha256": "c3984d324f43256d853411d0e9b918d5a9ffc422b2f8a7b6e8e0e166af9675b1"
+  },
+  "prop-fx-yoke-slim": {
+    "sourcePictureSha256": "4227f12a5e16a0665d0ef53dc20046e1e03d9d1fb921af018c01af81abf57de6",
+    "drawTaskId": "01a26952-3518-7508-987d-aa0abff5d78b",
+    "genTaskId": "01a26957-5865-744a-be4c-ffd7913beb12",
+    "prompt": "Only the U-shaped fork of a small moving stage light, seen from the front: two slim flat black arms with rounded tips joined by a narrow bridge, a small round pivot hub on the inner side of each tip. Nothing held between the arms; no head, no base.",
+    "glbSha256": "5de9156d6d5a6d750acd298a6437e524164061ddd99464bbcd32d9424844eef1"
+  },
+  "prop-fx-yoke-straight": {
+    "sourcePictureSha256": "e389eea692912ac7596f6c067e0d641b9c85c50d8ba4e061a2839d45b613051e",
+    "drawTaskId": "01a26952-213f-7252-be24-84562f5aab74",
+    "genTaskId": "01a26957-46a5-7063-99c1-ac63184a5268",
+    "prompt": "Only the U-shaped fork of a large moving-head stage light, seen from the front: two straight sturdy black cast-metal arms with moulded carry handles on their outer sides, joined by a thick flat bridge, a round pivot hub on the inner side of each arm tip. Nothing held between the arms; no head, no base.",
+    "glbSha256": "969e375a117278f7645f78d464123b743e0537b09374b83a52bb0d5ffda0dfd6"
+  },
+  "prop-fx-base-small": {
+    "sourcePictureSha256": "e3b27dd0239afd736358605229d0d933bd44544442f37a5383367f84b6e38adb",
+    "drawTaskId": "01a26952-48e1-73b9-a07f-3c5cac5de722",
+    "genTaskId": "01a26957-ece7-75eb-af06-ad16e49cc103",
+    "prompt": "Only the bottom base unit of a small moving stage light: a compact low black square box with softly rounded corners, a tiny screen and four buttons on the front, vent slots on the sides, four rubber feet and a flat round rotating plate on top.",
+    "glbSha256": "df1e094fbe38bdc24f5555970c5ffd64751c02374a3bdab74d0b68033afc2a16"
+  },
+  "prop-head": {
+    "sourcePictureSha256": "8fab8b3c9798c973d4c512148e9b7a79ddc55aa895970db4c37377eda5349ea9",
+    "drawTaskId": "01a26940-d68f-70ba-8347-7aea85ff11e3",
+    "genTaskId": "01a26947-31f8-74d0-8390-d1698155e58d",
+    "remeshTaskId": "01a26948-1b9a-70ca-997d-a9d8403830de",
+    "prompt": "Only the rotating head of a moving-head stage light, with no arms and no base: a smooth rounded black barrel with one very large glass lens at the front, cooling vents and a round pivot cap on each side.",
+    "glbSha256": "823e42fbc8633296022e0f752b92190f6e7435a8ae01b85c84b5053eb43dd6fb"
+  },
+  "prop-head-base": {
+    "sourcePictureSha256": "d54f9516e977401e33533069fef9395de5566b795c7ffa46c364f96b46abfa96",
+    "drawTaskId": "01a26940-da36-7133-aa29-81d156848691",
+    "genTaskId": "01a26947-3665-700b-9ced-ab61fb5ac7ce",
+    "remeshTaskId": "01a26948-29a1-74a5-bca0-bebcb0ae7913",
+    "prompt": "Only the bottom base unit of a moving-head stage light, with no arms and no head: a low rounded square black box with a small blank screen, buttons, carry handles and four rubber feet.",
+    "glbSha256": "e90ccc53dab0a841b001af89d44491d052a752212b15356800b62c2d4c5de7c6"
+  }
+}

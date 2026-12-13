@@ -6,7 +6,7 @@ import {
 } from '../data/concertOptics';
 import { EMPTY_LAYER_VIEW, organizationView, trussOrganizationKey, type LayerView } from '../data/stageOrganization';
 import { linkedLayoutIds, linkedSelectionKey, linkedSelectionObjects, resolveLinkedSelection, type LinkedSelectionTarget } from '../data/linkedSelection';
-import { exportRoleOf, requiresExportRole, withExportRole } from './exportRole';
+import { exportRoleOf, withExportRole } from './exportRole';
 import { LED_MODE_INDEX } from './ledModes';
 import { isSignalTower, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { LIVE_WALL_URL } from '../data/liveWall';
@@ -89,7 +89,7 @@ import {
   type VenueRoom,
 } from './geometryBuilders';
 import { crowdModel, crowdResourceAdmission, type CrowdPresentation, type CrowdResourceAdmission } from '../data/crowdModels';
-import { FixtureModelCache, type FixtureMotion } from './fixtureModels';
+import { FixtureModelCache, type FixtureGearTarget, type FixtureMotion } from './fixtureModels';
 import { detectRenderTier, maxPixelRatioForTier, type RenderTier } from './hardwareMaterials';
 import { FocusMark, PAN_LIMIT, TILT_LIMIT, aimAngles, aimTiltOnly, axisDmx, fixtureDefaultFocus, focusMarks, lookFocusPoint, reachablePan, type Vec3 } from './focusAim';
 import {
@@ -371,6 +371,7 @@ interface StagePropTransform {
 }
 
 interface MovingFixtureInstance {
+  gear: FixtureGearTarget;
   unitId: string;
   groupKey: string;
   fixtureNumber: number;
@@ -456,7 +457,7 @@ interface SpotlightLease {
   returned: () => void;
 }
 
-interface LaserUnitInstance {
+export interface LaserUnitInstance {
   key: string;
   ordinalKey: string;
   index: number;
@@ -1400,6 +1401,7 @@ export class StageEngine {
     this.scene.matrixAutoUpdate = false;
     this.rigGroup.matrixAutoUpdate = false;
     this.batcher = new RenderBatcher(this.scene);
+    if (!this.xrShowLighting) this.modelCache.gear = this.runtime?.createGearPreview?.(this.batcher, this.rigGroup);
     this.batcher.registerShaderProxy(volumetricBeamProxy);
     this.neonFrame = new NeonFrameController(this.scene, this.renderTier, this.renderer.domElement.height);
     this.glareSystem = new GlareAndHaloSystem(this.scene);
@@ -2325,6 +2327,7 @@ export class StageEngine {
     try {
       session.addEventListener('end', lease.endListener);
       session.addEventListener('visibilitychange', lease.visibilityListener);
+      this.modelCache.gear?.suspend();
       this.framePacing.forceFull(performance.now(), 'inactive');
       this.syncDetailedHumanPolicy();
       this.webXrLastLayerTargetPreserved = false;
@@ -2513,6 +2516,7 @@ export class StageEngine {
 
     this.camera.position.copy(lease.cameraPosition);
     this.syncDetailedHumanPolicy();
+    this.modelCache.gear?.setTargets(this.movingFixtures);
     this.camera.quaternion.copy(lease.cameraQuaternion);
     this.camera.scale.copy(lease.cameraScale);
     this.camera.up.copy(lease.cameraUp);
@@ -3681,6 +3685,7 @@ export class StageEngine {
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
       programs: this.renderer.info.programs?.length ?? 0,
+      gearMeshes: this.modelCache.gear?.housingCount ?? 0,
       objects,
       meshes,
       visibleMeshes,
@@ -3935,7 +3940,7 @@ export class StageEngine {
         atmosphereExtraGpuBytes: atmosphere.extraGpuBytes,
         sprint23ExtraGpuBytes: neonFrame.extraBufferBytes + wetDeck.extraGpuBytes + atmosphere.extraGpuBytes,
       },
-      gpuTimerStatus: this.gpuTimer?.getStatus() ?? (isWebGL2 ? (gl.getExtension('EXT_disjoint_timer_query_webgl2') ? 'ok' : 'unsupported') : 'unsupported'),
+      gpuTimerStatus: this.getGpuTimerStatus(),
       gpuTimerPending: this.gpuTimer?.pendingCount() ?? 0,
       contextLost: this.contextLost,
       debugRenderer,
@@ -3949,12 +3954,7 @@ export class StageEngine {
     lastGpuMs: number | null;
     disjoint: boolean;
   } {
-    const gl = this.renderer.getContext();
-    const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
-    const gpuTimerStatus: import('./renderProbe').GpuTimerStatus = this.contextLost
-      ? 'lost'
-      : (this.gpuTimer?.getStatus()
-        ?? (isWebGL2 ? (gl.getExtension('EXT_disjoint_timer_query_webgl2') ? 'ok' : 'unsupported') : 'unsupported'));
+    const gpuTimerStatus = this.contextLost ? 'lost' : this.getGpuTimerStatus();
     const disjoint = this.lastGpuWasDisjoint;
     const lastGpuMs = gpuTimerStatus === 'ok' && !disjoint && typeof this.lastGpuSampleMs === 'number' && Number.isFinite(this.lastGpuSampleMs) && this.lastGpuSampleMs > 0
       ? this.lastGpuSampleMs
@@ -3965,6 +3965,13 @@ export class StageEngine {
       lastGpuMs,
       disjoint,
     };
+  }
+
+  private getGpuTimerStatus(): import('./renderProbe').GpuTimerStatus {
+    if (this.gpuTimer) return this.gpuTimer.getStatus();
+    const gl = this.renderer.getContext();
+    return typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext &&
+      gl.getExtension('EXT_disjoint_timer_query_webgl2') ? 'ok' : 'unsupported';
   }
 
   /**
@@ -5273,13 +5280,7 @@ export class StageEngine {
   }
 
   public laserPreviewColorsForTest() {
-    return this.laserUnits.map(unit => ({
-      color: unit.sheetMat.uniforms.uColorA.value.toArray() as number[],
-      intensity: Number(unit.sheetMat.uniforms.uIntensity.value),
-      beamCount: Number(unit.sheetMat.uniforms.uBeamCount.value),
-      pitch: unit.root.rotation.x,
-      visible: unit.sheetMesh.visible || unit.coneMesh.visible,
-    }));
+    return this.runtime?.laserPreviewColors?.(this.laserUnits) ?? [];
   }
 
   public nudgeLightClock(deltaMs: number) {
@@ -5901,11 +5902,7 @@ export class StageEngine {
   }
 
   public missingExportRolesForTest(): string[] {
-    const missing: string[] = [];
-    this.scene.traverse(object => {
-      if (requiresExportRole(object) && !exportRoleOf(object)) missing.push(object.name || object.type);
-    });
-    return missing;
+    return this.runtime?.missingExportRoles?.(this.scene) ?? [];
   }
 
   public async exportCurrentStageGlb(): Promise<Blob> {
@@ -5913,20 +5910,7 @@ export class StageEngine {
     const exportGlb = this.runtime?.exportStageGlb ?? (await import('./stageGlb')).exportStageGlb;
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
-    const selected = this.spotlight?.unit;
-    const authoredProp = this.activePsnProp ?? undefined;
-    if (!selected) return exportGlb(this.currentRig, roots, this.mats, authoredProp);
-    const pan = selected.yoke.rotation.y;
-    const tilt = selected.head.rotation.x;
-    selected.yoke.rotation.y = selected.currentPan;
-    selected.head.rotation.x = selected.currentTilt;
-    try {
-      // exportStageGlb copies the stage synchronously before its first await.
-      return exportGlb(this.currentRig, roots, this.mats, authoredProp);
-    } finally {
-      selected.yoke.rotation.y = pan;
-      selected.head.rotation.x = tilt;
-    }
+    return exportGlb(this.currentRig, roots, this.mats, this.activePsnProp ?? undefined, this.spotlight?.unit);
   }
 
   private setStageScreens(walls?: StageScreen[]) {
@@ -5962,19 +5946,7 @@ export class StageEngine {
   }
 
   public hangDiagnostics() {
-    const out: Array<{ name: string; position: [number, number, number]; cabinets: number; yaw: number; tilt: number; splay: number }> = [];
-    this.rigGroup.traverse(obj => {
-      if (obj.userData?.kind !== 'lineArray') return;
-      out.push({
-        name: obj.name,
-        position: [obj.position.x, obj.position.y, obj.position.z],
-        cabinets: Number(obj.userData.cabinets ?? 0),
-        yaw: Number(obj.userData.yaw ?? 0),
-        tilt: Number(obj.userData.tilt ?? 0),
-        splay: Number(obj.userData.splay ?? 0),
-      });
-    });
-    return out;
+    return this.runtime?.hangDiagnostics?.(this.rigGroup) ?? [];
   }
 
   /** Read-only browser acceptance evidence; authored IDs remain in the pure resolver, not Three userData. */
@@ -6483,6 +6455,7 @@ export class StageEngine {
     this.lastMeasureTickMs = -Infinity;
     this.detachIldaMeshes();
     this.batcher?.clear();
+    this.modelCache.gear?.clearTargets();
     this.detailedHumans?.clearVenue();
     this.crowdLighting?.unbindVenue();
     this.endFixtureDrag3D(false);
@@ -7116,6 +7089,7 @@ export class StageEngine {
     // lazy Pixel FX + Curtain Blade preload whenever the rig contains multi-cell fixtures.
     this.syncCurtainBladeMode(false);
     this.batcher?.rebuild(this.rigGroup);
+    if (!this.webXrLease) this.modelCache.gear?.setTargets(this.movingFixtures);
     if (
       this.movingFixtures.some((fx) => fx.localCells.length > 0) ||
       this.strobes.some((st) => st.localCells.length > 0)
@@ -7500,6 +7474,7 @@ export class StageEngine {
       directedDimmer: 0,
       pivotY: parts.spec.pivotY,
       motion: parts.spec.motion,
+      gear: { parts, isFloor, base, mount, yoke: yokeMesh, head: headBody },
       root,
       yoke,
       head,
@@ -10242,6 +10217,7 @@ export class StageEngine {
     this.detachIldaMeshes();
     this.activeIldaClip = null;
     this.batcher?.dispose();
+    this.modelCache?.gear?.clearTargets();
     this.neonFrame?.dispose();
     this.sbsLoadGen++;
     this.sbsMode = 'off';

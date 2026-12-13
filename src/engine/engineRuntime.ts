@@ -2,8 +2,6 @@ import type * as THREE from 'three';
 import type { RenderTier } from './hardwareMaterials';
 import type { RenderSettings } from './renderSettings';
 import type { CinematicDepthFlags } from './qualityPolicy';
-import type { SharedMaterials } from './geometryBuilders';
-import type { RigConfig } from '../types/show';
 import type { DetailedHumans, DetailedHumanDisplay } from './detailedHumans';
 import type { CrowdDanceUniforms } from './crowdDanceShader';
 import type { computeFrameLuminanceGrid } from './renderProbe';
@@ -124,18 +122,16 @@ export interface EnginePostPipelineLike {
   dispose(): void;
 }
 
-export interface AuthoredPropTransformLike {
-  root: THREE.Object3D;
-  position: THREE.Vector3;
-  quaternion: THREE.Quaternion;
-}
-
 /**
  * Synchronous dependency-injection kit passed by desktop Studio (`engineStudioKit.ts`).
  * `xr-show.html` omits it completely so OrbitControls, EffectComposer/Bloom/FXAA,
  * DetailedHumans, GLTFExporter, and renderProbe stay strictly outside XR startup closure.
  */
 export interface StageEngineRuntime {
+  readonly createGearPreview?: typeof import('./engineStudioKit').createGearPreview;
+  readonly hangDiagnostics?: typeof import('./engineStudioKit').hangDiagnostics;
+  readonly missingExportRoles?: typeof import('./engineStudioKit').missingExportRoles;
+  readonly laserPreviewColors?: typeof import('./engineStudioKit').laserPreviewColors;
   readonly createPostPipeline?: (
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
@@ -152,12 +148,7 @@ export interface StageEngineRuntime {
     onBindLighting: () => void,
     crowdDance: CrowdDanceUniforms,
   ) => DetailedHumans;
-  readonly exportStageGlb?: (
-    rig: RigConfig,
-    roots: THREE.Object3D[],
-    mats: SharedMaterials,
-    authoredProp?: AuthoredPropTransformLike,
-  ) => Promise<Blob>;
+  readonly exportStageGlb?: typeof import('./stageGlb').exportStageGlb;
   readonly computeFrameLuminanceGrid?: typeof computeFrameLuminanceGrid;
   readonly surfaceLighting?: SurfaceLightingRuntime;
   /** DL13: 100% lazy capture session loader (0 B in main startup and xr-show.html). */

@@ -590,6 +590,25 @@ export interface MovingModelParts {
   glassGeo: THREE.BufferGeometry;
 }
 
+type GearHousingMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+
+export interface FixtureGearTarget {
+  parts: MovingModelParts;
+  isFloor: boolean;
+  base: GearHousingMesh;
+  mount: GearHousingMesh;
+  yoke: GearHousingMesh;
+  head: GearHousingMesh;
+}
+
+export interface FixtureGearPreview {
+  readonly housingCount: number;
+  setTargets(fixtures: readonly { gear: FixtureGearTarget }[]): void;
+  clearTargets(): void;
+  suspend(): void;
+  dispose(): void;
+}
+
 /** Lens face on the compact cell heads and the barrel or tapered moving heads. */
 export function movingZoomLens(spec: ModelSpec) {
   const { kind, len, dia } = spec.head;
@@ -1100,6 +1119,7 @@ export function buildLedCabinetBackGeometry(
  * across rebuilds without premature disposal in releaseGroup().
  */
 export class FixtureModelCache {
+  public gear?: FixtureGearPreview;
   private moving = new Map<string, MovingModelParts>();
   private staticModels = new Map<string, StaticModelParts>();
   private cabinetBacks = new Map<string, THREE.BufferGeometry>();
@@ -1199,6 +1219,7 @@ export class FixtureModelCache {
   }
 
   public dispose() {
+    this.gear?.dispose();
     this.forEachGeometry(geometry => geometry.dispose());
     this.moving.clear();
     this.staticModels.clear();

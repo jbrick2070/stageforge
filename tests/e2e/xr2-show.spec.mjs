@@ -85,6 +85,12 @@ async function addActivationWitness(page) {
 test('XR2 preloads the shipped track and starts immersive VR from one trusted click @safety @serial-perf', async ({ page }) => {
   await installFakeWebXr(page);
   const errors = collectErrors(page);
+  const gearRequests = [];
+  page.on('request', request => {
+    if (/\/models\/gear\/|\/gearModels-[^/]+\.js/.test(new URL(request.url()).pathname)) {
+      gearRequests.push(request.url());
+    }
+  });
   let releaseTrack;
   const trackGate = new Promise(resolve => { releaseTrack = resolve; });
   await page.route('**/demo/track.mp3', async route => {
@@ -138,6 +144,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(initialHud.controllerCount).toBe(2);
   expect(initialHud.ownedTextures).toBe(1);
   const initialXrStats = (await readShow(page)).xr;
+  expect(gearRequests).toEqual([]);
   expect(initialXrStats.lastCalls).toBeGreaterThan(0);
   expect(initialXrStats.lastCalls).toBeLessThanOrEqual(320);
   expect(Math.ceil(initialXrStats.lastCalls / Math.max(1, initialXrStats.lastViews))).toBeLessThanOrEqual(165);

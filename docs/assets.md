@@ -300,3 +300,24 @@ npm run desktop:prepare
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 npm run test:desktop
 ```
+
+## Moving-head housings
+
+The owner dedicated these Meshy 7.5 image-to-3D models to CC0-1.0 on 2026-12-11, the same licence as the figures. Each shipped texture retains its Meshy AI-generated XMP label. Task IDs, source-picture hashes, prompts and shipped SHA-256 hashes are in [gear provenance](../assets-src/gear/provenance.json). [Fixture dimensions](../assets-src/gear/fixtures-real.json) record the manufacturer and community references used alongside the engine’s housing dimensions.
+
+| Shipped GLB | Process | Licence | Texture label |
+| --- | --- | --- | --- |
+| `prop-fx-head-bmfl.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-head-macultra.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-head-megapointe.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-head-perseo.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-head-sharpy.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-head-t1.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-head-wash19.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-head-wash7.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-yoke-round.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-yoke-slim.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-yoke-straight.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-fx-base-small.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-head.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |
+| `prop-head-base.glb` | Meshy 7.5 image-to-3D | CC0-1.0 | Meshy XMP retained |

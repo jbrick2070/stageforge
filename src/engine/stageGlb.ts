@@ -20,8 +20,16 @@ interface AuthoredPropTransform {
   quaternion: THREE.Quaternion;
 }
 
+interface AuthoredFixturePose {
+  yoke: THREE.Group;
+  head: THREE.Group;
+  currentPan: number;
+  currentTilt: number;
+}
+
 /** Capture geometry, materials and local poses synchronously, before the show advances. */
-export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials, authoredProp?: AuthoredPropTransform) {
+export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
+  authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose) {
   const scene = new THREE.Scene();
   scene.name = rig.name;
   scene.userData = { application: 'StageForge', units: 'metres', venue: rig.venue };
@@ -147,6 +155,11 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
     } else {
       source.matrix.decompose(node.position, node.quaternion, node.scale);
     }
+    if (focusedFixture && (source === focusedFixture.yoke || source === focusedFixture.head)) {
+      node.rotation.copy(source.rotation);
+      if (source === focusedFixture.yoke) node.rotation.y = focusedFixture.currentPan;
+      else node.rotation.x = focusedFixture.currentTilt;
+    }
     children.forEach((child, i) => {
       const copy = copyNode(child, i);
       if (copy) node.add(copy);
@@ -163,8 +176,8 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
 }
 
 export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
-  authoredProp?: AuthoredPropTransform): Promise<Blob> {
-  const scene = stageSnapshot(rig, roots, mats, authoredProp);
+  authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose): Promise<Blob> {
+  const scene = stageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
   const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });
   if (!(binary instanceof ArrayBuffer)) throw new Error('The stage could not be encoded as a binary glTF.');

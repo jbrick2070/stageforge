@@ -1,0 +1,565 @@
+{
+  "claypaky-sharpy": {
+    "name": "Claypaky Sharpy (original 189 W) - size from a community library, not the maker",
+    "width_mm": 405,
+    "height_mm": 450,
+    "depth_mm": 330,
+    "lens_mm": null,
+    "features": [
+      "Two side carry handles on the base (maker page)",
+      "Aluminium and steel structure with plastic covers (maker page)",
+      "Quick-release clamps fit under the base (maker page)",
+      "(unverified) Short rounded head whose large front lens nearly fills the face",
+      "(unverified) Thick tapered yoke arms on a low rectangular base with a front display"
+    ],
+    "picture_prompt": "A compact black moving-head beam light: a short rounded drum-shaped head with one large convex front lens that nearly fills the face, held between two thick tapered yoke arms on a low rectangular base with a side handle at each end.",
+    "source_url": "https://open-fixture-library.org/clay-paky/sharpy",
+    "app_size_differs": "Height 0.56 m vs 450 mm (+24%)."
+  },
+  "robe-megapointe": {
+    "name": "Robe MegaPointe",
+    "width_mm": 396,
+    "height_mm": 640,
+    "depth_mm": 230,
+    "lens_mm": 150,
+    "features": [
+      "150 mm front output lens",
+      "Height quoted with head vertical",
+      "(unverified) Rounded tapered barrel head with a deep lens surround and vent slots toward the rear",
+      "(unverified) Two broad moulded yoke arms",
+      "(unverified) Black rectangular base with side handles and a small front display"
+    ],
+    "picture_prompt": "A black moving-head light with a rounded tapered barrel head, a large convex front lens in a deep circular surround and rows of vent slots at the back, carried by two broad curved yoke arms on a rectangular base with side handles and a small screen.",
+    "source_url": "https://www.robe.cz/res/downloads/catalogues/ROBE_MegaPointe_leaflet.pdf",
+    "app_size_differs": "Base depth 0.35 m vs overall 230 mm (at least +52%). Envelope depth also differs, but it follows head length while the maker quotes head-vertical depth."
+  },
+  "robe-ledbeam-150": {
+    "name": "Robe LEDBeam 150",
+    "width_mm": 244,
+    "height_mm": 337,
+    "depth_mm": 149,
+    "lens_mm": null,
+    "features": [
+      "Seven 40 W RGBW emitters",
+      "Very shallow body (depth well under width)",
+      "(unverified) Short drum head with seven round lenses, one centre and six around it",
+      "(unverified) Slim yoke arms on a small flat base with a display"
+    ],
+    "picture_prompt": "A very small black moving-head light with a short squat drum head whose flat front holds seven round lenses, one in the centre ringed by six, on slim yoke arms above a small flat base with a tiny screen.",
+    "source_url": "https://cdn.aws.robe.cz/print/en_product_668.pdf",
+    "app_size_differs": "Base depth 0.20 m vs overall 149 mm (at least +34%). App head has cells [3,1]; maker lists 7 emitters. Envelope depth also differs, but it follows head length while the maker quotes head-vertical depth."
+  },
+  "martin-mac-ultra-performance": {
+    "name": "Martin MAC Ultra Performance",
+    "width_mm": 520,
+    "height_mm": 864,
+    "depth_mm": 321,
+    "lens_mm": 160,
+    "features": [
+      "Head length 660 mm; base 468 x 312 mm; width across yoke 520 mm",
+      "Follow-spot handles permanently built in",
+      "Yoke carry handles",
+      "Black high-impact thermoplastic housing",
+      "Tool-free air-inlet filters"
+    ],
+    "picture_prompt": "A very large black moving-head profile light with a long head nearly three quarters of the total height, a wide circular front lens, built-in rear hand grips, thick yoke arms with moulded carry handles and a narrow rectangular base.",
+    "source_url": "https://www.martin.com/en-US/products/mac-ultra-performance",
+    "app_size_differs": "Base depth 0.44 m vs base 312 mm (+41%); head length 0.50 vs 660 mm (-24%)."
+  },
+  "robe-bmfl-spot": {
+    "name": "Robe BMFL Spot",
+    "width_mm": 483,
+    "height_mm": 813,
+    "depth_mm": 335,
+    "lens_mm": 160,
+    "features": [
+      "160 mm front lens",
+      "Height quoted with head vertical",
+      "(unverified) Long bulky head with a rounded vented rear and a tapered front nose",
+      "(unverified) Heavy moulded yoke arms",
+      "(unverified) Wide rectangular base with handles and display"
+    ],
+    "picture_prompt": "A large black moving-head spotlight with a long bulky head, rounded and vented at the rear and narrowing to a wide circular front lens, held by two heavy yoke arms on a broad rectangular base with carry handles.",
+    "source_url": "https://cdn.aws.robe.cz/print/en_product_644.pdf",
+    "app_size_differs": "Base depth 0.42 m vs overall 335 mm (at least +25%). Envelope depth also differs, but it follows head length while the maker quotes head-vertical depth."
+  },
+  "robe-t1-profile": {
+    "name": "Robe T1 Profile",
+    "width_mm": 400,
+    "height_mm": 726,
+    "depth_mm": 258,
+    "lens_mm": null,
+    "features": [
+      "Four-blade framing shutter module inside",
+      "Height quoted with head vertical",
+      "(unverified) Smooth elongated head with rounded-square cross-section",
+      "(unverified) Slim yoke arms and a compact rectangular base with side handles"
+    ],
+    "picture_prompt": "A black moving-head profile light with a smooth elongated head of rounded-square cross-section and a single recessed circular front lens, on two slim yoke arms above a compact rectangular base with side handles.",
+    "source_url": "https://www.robe.cz/t1-profile-fs",
+    "app_size_differs": "Base depth 0.36 m vs overall 258 mm (at least +40%). Envelope depth also differs, but it follows head length while the maker quotes head-vertical depth."
+  },
+  "ayrton-perseo-profile": {
+    "name": "Ayrton Perseo Profile",
+    "width_mm": 490,
+    "height_mm": 710,
+    "depth_mm": 330,
+    "lens_mm": 148,
+    "features": [
+      "148 mm front lens",
+      "Die-cast aluminium head skeleton, base and moulded covers, black finish",
+      "Two side transport handles and four heavy-duty feet on the base",
+      "Aluminium and copper heatsinks; sealed outdoor (IP65) body"
+    ],
+    "picture_prompt": "A rugged weatherproof black moving-head profile light with a die-cast metal head carrying visible heatsink fins, a circular front lens, straight sturdy yoke arms and a cast base with two side handles and four thick feet.",
+    "source_url": "https://www.ayrton.eu/produit/perseo-profile/",
+    "app_size_differs": "Base depth 0.40 m vs overall 330 mm (at least +21%). Envelope depth also differs, but it follows head length while the maker quotes head-vertical depth."
+  },
+  "robe-bmfl-followspot": {
+    "name": "Robe BMFL FollowSpot",
+    "width_mm": 483,
+    "height_mm": 813,
+    "depth_mm": 335,
+    "lens_mm": 160,
+    "features": [
+      "Same external size and 160 mm lens as the BMFL Spot",
+      "(unverified) Small forward-facing camera mounted on the head",
+      "(unverified) Long bulky head with vented rounded rear, heavy yoke, wide base"
+    ],
+    "picture_prompt": "A large black moving-head spotlight with a long bulky vented head, a wide circular front lens and a small camera module beside the lens, on two heavy yoke arms above a broad rectangular base with carry handles.",
+    "source_url": "https://cdn.aws.robe.cz/print/en_product_637.pdf",
+    "app_size_differs": "Base depth 0.42 m vs overall 335 mm (at least +25%). App draws rear handles; not confirmed either way (maker sells a separate side/rear handle follow-spot product) - check a photo."
+  },
+  "martin-mac-aura-xb": {
+    "name": "Martin MAC Aura XB",
+    "width_mm": 302,
+    "height_mm": 360,
+    "depth_mm": 163,
+    "lens_mm": 200,
+    "features": [
+      "Single large 200 mm front lens over one array of 19 emitters",
+      "Separate low-power backlight (30 small LEDs) glows as a surface behind the optics",
+      "Base 222 mm wide x 138 mm deep; head depth 163 mm",
+      "No pixel control of the face"
+    ],
+    "picture_prompt": "A small black moving-head wash light with a short flat drum head almost entirely filled by one large round lens with a softly glowing surface, on slim yoke arms above a narrow shallow base.",
+    "source_url": "https://www.martin.com/en-US/products/mac-aura-xb",
+    "app_size_differs": "Base 0.29 x 0.25 m vs 222 x 138 mm (width +31%, depth +81%); head length 0.19 vs 163 mm (+17%). App draws 4x4 cells; maker describes one lens over 19 emitters."
+  },
+  "martin-mac-aura-xip": {
+    "name": "Martin MAC Aura XIP",
+    "width_mm": 338,
+    "height_mm": 380,
+    "depth_mm": 226,
+    "lens_mm": 196,
+    "features": [
+      "196 mm front lens assembly",
+      "Seven large pixel beam emitters",
+      "Twelve separate backlight filament segments",
+      "IP54 sealed body; base 306 mm wide x 226 mm deep; head depth 205 mm",
+      "(unverified) Seven lenses laid out as one centre ringed by six"
+    ],
+    "picture_prompt": "A small sealed black moving-head wash light with a short drum head whose round face shows seven large lenses, one centre and six around, with thin glowing filament strips between them, on sturdy yoke arms above a compact base.",
+    "source_url": "https://www.martin.com/en-US/products/mac-aura-xip",
+    "app_size_differs": "Base depth 0.27 m vs 226 mm (+19%). App shows 4x4 cells; real face is 7 pixels plus 12 filaments."
+  },
+  "robe-spiider": {
+    "name": "Robe Spiider",
+    "width_mm": 390,
+    "height_mm": 477,
+    "depth_mm": 252,
+    "lens_mm": null,
+    "features": [
+      "19 emitters: one 60 W plus eighteen 40 W RGBW",
+      "Height quoted with head vertical",
+      "(unverified) Wide shallow round head with 19 lenses packed hexagonally (1 + 6 + 12)",
+      "(unverified) Short thick yoke arms on a rectangular base with side handles"
+    ],
+    "picture_prompt": "A black moving-head wash light with a wide shallow round head whose flat face is packed with nineteen round lenses in a honeycomb of one centre, six inner and twelve outer, on short thick yoke arms above a rectangular base.",
+    "source_url": "https://cdn.aws.robe.cz/print/en_product_667.pdf",
+    "app_size_differs": "Base depth 0.32 m vs overall 252 mm (at least +27%). App shows 5x4 cells; real count is 19."
+  },
+  "chauvet-rogue-r1-beamwash": {
+    "name": "Chauvet Professional Rogue R1 BeamWash",
+    "width_mm": 214,
+    "height_mm": 369,
+    "depth_mm": 160,
+    "lens_mm": null,
+    "features": [
+      "Seven 40 W quad-colour emitters",
+      "Black flame-retardant polymer housing",
+      "Quick-release omega-style mounting bracket supplied",
+      "(unverified) Short round head with seven lenses, one centre and six around",
+      "(unverified) Two slim yoke arms on a small boxy base with a display"
+    ],
+    "picture_prompt": "A small black plastic moving-head light with a short round head showing seven round lenses on its face, held by two slim yoke arms above a small boxy base with a display panel.",
+    "source_url": "https://chauvetprofessional.com/product/rogue-r1-beamwash/",
+    "app_size_differs": "Width 0.28 m vs 214 mm (+31%); base depth 0.22 vs overall 160 mm (at least +38%). App shows 3x3 cells; real count is 7. Maker lists 214 x 160 x 369 without axis names."
+  },
+  "chauvet-colorado-1-quad-zoom": {
+    "name": "Chauvet Professional COLORado 1-Quad Zoom",
+    "width_mm": 236,
+    "height_mm": 357,
+    "depth_mm": 190,
+    "lens_mm": null,
+    "features": [
+      "Die-cast aluminium black housing, IP65",
+      "Seven 15 W quad-colour emitters",
+      "191 mm accessory and gel frame holder on the front",
+      "(unverified) Short round finned can",
+      "(unverified) Double yoke bracket that also serves as a floor stand"
+    ],
+    "picture_prompt": "A weatherproof black cast-metal wash light shaped as a short finned can with a square-edged accessory frame holder around a face of seven round lenses, slung in a double U-shaped yoke bracket.",
+    "source_url": "https://chauvetprofessional.com/product/colorado-1-quad-zoom/",
+    "app_size_differs": "Width 0.28 m vs 236 mm (+19%); depth 0.30 vs 190 mm (+58%). Maker lists 357 x 236 x 190 without axis names; the assignment here is inferred."
+  },
+  "etc-colorsource-par": {
+    "name": "ETC ColorSource PAR",
+    "width_mm": 203,
+    "height_mm": 310,
+    "depth_mm": 240,
+    "lens_mm": 190,
+    "features": [
+      "190 mm front aperture (maker calls it aperture, not lens)",
+      "Black body; dimensions exclude mounting hardware",
+      "(unverified) Rounded can with a deep rear housing and vent slots",
+      "(unverified) Single U yoke and a front colour-frame slot"
+    ],
+    "picture_prompt": "A black stage wash light shaped as a rounded can with a wide circular front opening, a colour-frame holder around it and a vented rear, hung in a single U-shaped yoke.",
+    "source_url": "https://www.etcconnect.com/Products/Entertainment-Fixtures/ColorSource-PAR/Tech-Specs.aspx",
+    "app_size_differs": "Width 0.24 m vs 203 mm (+18%), but the maker excludes the yoke, so probably not a real mismatch (app head 0.18 m)."
+  },
+  "chauvet-colorado-pxl-bar-16": {
+    "name": "Chauvet Professional COLORado PXL Bar 16",
+    "width_mm": 1000,
+    "height_mm": 273,
+    "depth_mm": 139,
+    "lens_mm": null,
+    "features": [
+      "Sixteen 45 W quad-colour emitters in one row",
+      "Motorised tilt, 200 degrees",
+      "IP65 black body of aluminium alloy and polymer",
+      "(unverified) Sixteen large round zoom lenses edge to edge",
+      "(unverified) Bar pivots on end arms above a long flat base"
+    ],
+    "picture_prompt": "A one-metre black motorised light bar with a single row of sixteen round lenses, the slim bar pivoting between two end arms above a long flat base.",
+    "source_url": "https://chauvetprofessional.com/product/colorado-pxl-bar-16/",
+    "app_size_differs": "Envelope depth 0.18 m vs 139 mm (+29%); base depth 0.14 matches."
+  },
+  "glp-impression-x4-bar-20": {
+    "name": "GLP impression X4 Bar 20",
+    "width_mm": 1000,
+    "height_mm": 240,
+    "depth_mm": 100,
+    "lens_mm": null,
+    "features": [
+      "Twenty 15 W emitters packed tightly into a continuous line",
+      "Motorised tilt",
+      "Black thermoplastic and aluminium housing",
+      "Quarter-turn clamp locks and two safety-cable eyes",
+      "(unverified) Narrow tilting head between two end arms on a shallow base"
+    ],
+    "picture_prompt": "A very slim one-metre black motorised light bar with twenty small round lenses packed edge to edge in one row, tilting between two end arms on a shallow full-length base.",
+    "source_url": "https://glp.de/en/products/discontinued/impression-x4-bar-20-en",
+    "app_size_differs": "Base depth 0.13 m vs 100 mm (+30%); envelope 0.16 (+60%)."
+  },
+  "glp-jdc1": {
+    "name": "GLP JDC1",
+    "width_mm": 390,
+    "height_mm": 251,
+    "depth_mm": 150,
+    "lens_mm": null,
+    "features": [
+      "Central horizontal white strobe line in 12 cells",
+      "RGB LED plates above and below it, each 2 x 6 square cells (12 in all)",
+      "Head tilts 185 degrees in a yoke",
+      "Black housing"
+    ],
+    "picture_prompt": "A flat wide black strobe panel tilting in a yoke: a bright horizontal white tube-like line across the centre, with a row of six square coloured LED cells above it and another six below.",
+    "source_url": "https://www1.glp.de/en/products/discontinued/jdc1-en",
+    "app_size_differs": "Width 0.46 m vs 390 mm (+18%); height 0.32 vs 251 mm (+27%, head straight up). Base depth 0.16 matches 150 mm."
+  },
+  "martin-atomic-3000-led": {
+    "name": "Martin Atomic 3000 LED",
+    "width_mm": 425,
+    "height_mm": 240,
+    "depth_mm": 245,
+    "lens_mm": null,
+    "features": [
+      "Array of 228 white strobe LEDs inside a reflector",
+      "64 RGB backlight LEDs that fire into the reflector",
+      "Mounting bracket included in the quoted size",
+      "(unverified) Wide shallow black box with a faceted silver reflector and a white LED strip across the middle",
+      "(unverified) U bracket pivoting at the two short ends"
+    ],
+    "picture_prompt": "A wide black rectangular strobe box with a mirrored faceted reflector filling the front and a horizontal strip of dense white LEDs across its middle, held in a U-shaped bracket pivoting at both short ends.",
+    "source_url": "https://www.martin.com/en-US/products/atomic-3000-led",
+    "app_size_differs": ""
+  },
+  "mole-richardson-molefay-4lite": {
+    "name": "Mole-Richardson 2,600 W Four-Light Molefay (Type 5581)",
+    "width_mm": 356,
+    "height_mm": 279,
+    "depth_mm": 111,
+    "lens_mm": null,
+    "features": [
+      "Maroon powder-coat enamel with chrome plate (not black)",
+      "Solid and perforated sheet-steel body",
+      "Four toggle switches on the unit, one per lamp",
+      "Pivoting lamp modules and wire lamp guards",
+      "Aluminium yoke with a steel mounting pin",
+      "(unverified) Four round sealed-beam lamps in a 2 x 2 square"
+    ],
+    "picture_prompt": "A shallow maroon sheet-steel audience blinder with four round reflector lamps in a two-by-two grid behind wire guards, small toggle switches on the body, perforated vent panels and a simple chrome-finished yoke.",
+    "source_url": "https://www.mole.com/5581-2600w-four-light-molefay",
+    "app_size_differs": "Head width 0.42 m vs 356 mm (+18%). Envelope 0.46 x 0.46 x 0.22 is larger again, but the maker size (14 x 11 x 4 3/8 in, no axis names) appears to exclude the yoke."
+  },
+  "chauvet-strike-4": {
+    "name": "Chauvet Professional STRIKE 4",
+    "width_mm": 362,
+    "height_mm": 362,
+    "depth_mm": 163,
+    "lens_mm": null,
+    "features": [
+      "Four 100 W warm-white COB pods in a 2 x 2 square",
+      "Each pod pans by hand (plus or minus 24 degrees)",
+      "Black die-cast aluminium body",
+      "(unverified) Each pod is a round cup with a textured reflector and central emitter",
+      "(unverified) Single U yoke at the sides"
+    ],
+    "picture_prompt": "A square black cast-metal audience blinder holding four round reflector pods in a two-by-two grid, each pod a deep cup with a warm glowing centre, mounted in a U-shaped yoke.",
+    "source_url": "https://chauvetprofessional.com/product/strike-4/",
+    "app_size_differs": "Width and height 0.48 m vs 362 mm (+33%); depth 0.24 vs 163 mm (+47%)."
+  },
+  "roe-bp2-v2": {
+    "name": "ROE Visual Black Pearl BP2 V2",
+    "width_mm": 500,
+    "height_mm": 500,
+    "depth_mm": 90,
+    "lens_mm": null,
+    "features": [
+      "Square flat LED tile",
+      "Magnesium frame",
+      "Quick-lock connectors between tiles",
+      "Black surface-mount LEDs on the front",
+      "(unverified) Open rear frame with a central electronics box and hand grips"
+    ],
+    "picture_prompt": "A thin square LED video tile with a flat matte black front and, behind it, a light metal frame with a central electronics box, corner locking latches and hand grips.",
+    "source_url": "https://www.roevisual.com/nl-en/products/black-pearl",
+    "app_size_differs": ""
+  },
+  "roe-cb5": {
+    "name": "ROE Visual Carbon CB5 (original, not MarkII)",
+    "width_mm": 600,
+    "height_mm": 1200,
+    "depth_mm": 77,
+    "lens_mm": null,
+    "features": [
+      "Tall 1:2 LED tile",
+      "Carbon-fibre and magnesium-alloy frame",
+      "(unverified) Open see-through lattice rear",
+      "(unverified) Front made of horizontal LED strips with slim gaps"
+    ],
+    "picture_prompt": "A tall slim outdoor LED video tile twice as high as wide, with a black front of closely spaced horizontal LED strips and an open lightweight lattice frame at the back.",
+    "source_url": "https://www.roevisual.com/en/products/carbon",
+    "app_size_differs": "Depth 0.095 m vs 77 mm (+23%)."
+  },
+  "mdg-atme": {
+    "name": "MDG ATMe (catalogue variant; not the ATMe WPE)",
+    "width_mm": 180,
+    "height_mm": 300,
+    "depth_mm": 685,
+    "lens_mm": null,
+    "features": [
+      "Long, narrow, tall-ish box",
+      "Four-button LCD control panel",
+      "2.5 L internal fluid reservoir",
+      "Runs from an external compressed-gas bottle",
+      "(unverified) Small haze outlet at one end, carry handle on top"
+    ],
+    "picture_prompt": "A long narrow metal haze generator, about four times as long as it is wide, with a small screen and buttons on one end face, a small outlet nozzle at the other and a carry handle on top.",
+    "source_url": "https://www.mdgfog.com/en/atme",
+    "app_size_differs": "Width 0.30 m vs 180 mm (+67%)."
+  },
+  "mdg-theone": {
+    "name": "MDG theONE (generator unit without cradle)",
+    "width_mm": 250,
+    "height_mm": 610,
+    "depth_mm": 300,
+    "lens_mm": null,
+    "features": [
+      "Upright tower-shaped generator",
+      "Backlit LCD with five buttons",
+      "Docks in an aluminium-frame touring cradle 760 w x 1060 h x 610 d mm",
+      "Cradle also holds a fan, a tool drawer, fluid container and 9 kg gas bottles"
+    ],
+    "picture_prompt": "A tall upright rectangular fog-and-haze generator with a small screen and buttons, seated in an open tubular aluminium frame that also carries a fan, a drawer, a fluid container and gas cylinders.",
+    "source_url": "https://www.mdgfog.com/en/theone",
+    "app_size_differs": "vs generator: width 0.64 m vs 250 mm (+156%); height 0.46 vs 610 mm (-25%); depth 0.60 vs 300 mm (+100%). Also does not match the cradle (760 x 1060 x 610)."
+  },
+  "look-solutions-unique-21": {
+    "name": "Look Solutions Unique 2.1",
+    "width_mm": 250,
+    "height_mm": 250,
+    "depth_mm": 470,
+    "lens_mm": null,
+    "features": [
+      "Square-section box, 47 cm long",
+      "2 L fluid canister supplied",
+      "Strong internal fan",
+      "Button-operated controls",
+      "(unverified) Carry handle on top, wide outlet grille on the front"
+    ],
+    "picture_prompt": "A compact rectangular haze machine with a square cross-section, about twice as long as it is wide, with a wide outlet on the front, a small button panel at the back and a handle on top.",
+    "source_url": "https://www.looksolutions.com/products/unique_2_1/8.html",
+    "app_size_differs": ""
+  },
+  "martin-jem-zr45": {
+    "name": "Martin JEM ZR45",
+    "width_mm": 395,
+    "height_mm": 306,
+    "depth_mm": 602,
+    "lens_mm": null,
+    "features": [
+      "Long low box; 393 mm high with hanging bracket",
+      "Steel and aluminium construction",
+      "5 L fluid supply with quick-connect fitting",
+      "Bracket supplied for floor or truss use",
+      "(unverified) Round nozzle on the front face, control panel at the rear"
+    ],
+    "picture_prompt": "A long heavy black metal fog machine box with a round nozzle on the front face, a control panel with a screen at the rear, side vents and a hanging bracket that can swing over the top.",
+    "source_url": "https://martin.com/en-US/site_elements/jem-zr45-spec-sheet-english",
+    "app_size_differs": ""
+  },
+  "look-solutions-viper-nt": {
+    "name": "Look Solutions Viper NT",
+    "width_mm": 230,
+    "height_mm": 240,
+    "depth_mm": 470,
+    "lens_mm": null,
+    "features": [
+      "Compact long box, 47 x 23 x 24 cm",
+      "5 L fluid canister supplied",
+      "Optional hanging yoke with drip collecting tray",
+      "(unverified) Round nozzle on the front, handle on top"
+    ],
+    "picture_prompt": "A compact rectangular fog machine about twice as long as it is wide, with a short round nozzle on the front, a button panel at the back and a carry handle on top.",
+    "source_url": "https://www.looksolutions.com/products/viper_nt/8.html",
+    "app_size_differs": ""
+  },
+  "magicfx-co2jet-ii": {
+    "name": "MagicFX CO2Jet II",
+    "width_mm": 290,
+    "height_mm": 200,
+    "depth_mm": 290,
+    "lens_mm": null,
+    "features": [
+      "Low unit on a square 29 cm footprint",
+      "Black",
+      "Adjustable firing angle with lock and indicator (retailer)",
+      "Powder-coated steel base plate (retailer)",
+      "Optional extension tube and low-noise nozzle",
+      "(unverified) Short tilting nozzle barrel above a valve block with a hose fitting"
+    ],
+    "picture_prompt": "A small black gas-jet effect unit: a flat square steel base plate carrying a short tilting nozzle barrel on side brackets above a valve block with a high-pressure hose fitting.",
+    "source_url": "https://www.magicfx.eu/en/co2jet-ii-mfx1118",
+    "app_size_differs": "Width 0.20 m vs 290 mm (-31%). Height 0.38 vs 200 mm and depth may be a different nozzle orientation - check a photo. A retailer lists height 125 mm."
+  },
+  "laserworld-cs-500g": {
+    "name": "Laserworld CS-500G - size unconfirmed",
+    "width_mm": null,
+    "height_mm": null,
+    "depth_mm": null,
+    "lens_mm": null,
+    "features": [
+      "Small box",
+      "Green-only beam",
+      "One reseller lists 230 x 240 x 130 mm, 5 kg (unconfirmed, axes unnamed)",
+      "(unverified) Black metal case with one aperture window on the front",
+      "(unverified) Fan grille and connectors on the rear, U bracket underneath"
+    ],
+    "picture_prompt": "A small squat black metal laser projector box with one rectangular glass aperture on the front, a fan grille and sockets on the back and a U-shaped mounting bracket.",
+    "source_url": "http://www.iventrent.nl/product/laserworld-cs-500g-500-mw-laser/",
+    "app_size_differs": ""
+  },
+  "unity-raw-1-7": {
+    "name": "Unity Lasers RAW 1.7 (DMX+ILDA, manual revision 2024-11)",
+    "width_mm": 192,
+    "height_mm": 126,
+    "depth_mm": 238,
+    "lens_mm": null,
+    "features": [
+      "Very small box; longer than wide",
+      "5.3 kg",
+      "(unverified) Black case with a front aperture window and adjustable masking plate",
+      "(unverified) Rear panel with sockets and key switch, U bracket"
+    ],
+    "picture_prompt": "A very small black laser projector box, slightly longer than wide, with a front aperture window behind a sliding masking plate, a rear panel of sockets and a key switch, and a thin U-shaped bracket.",
+    "source_url": "https://download.pangolin.com/_Prn/Unity%20Manuals/RAW%20DMX%20and%20ILDA.pdf",
+    "app_size_differs": "Width 0.26 m vs 192 mm (+35%); height 0.16 vs 126 mm (+27%); depth 0.28 vs 238 mm (+18%). The 2020 manual revision gives 247 w x 148 h instead."
+  },
+  "laserworld-ds-3000rgb": {
+    "name": "Laserworld DS-3000RGB MK5",
+    "width_mm": 215,
+    "height_mm": 142,
+    "depth_mm": 210,
+    "lens_mm": null,
+    "features": [
+      "Small near-cube-footprint box, 5.5 kg",
+      "Sealed optics housing",
+      "(unverified) Black case with a front aperture window",
+      "(unverified) Rear connectors and fan, U bracket underneath"
+    ],
+    "picture_prompt": "A small black laser projector box with a near-square footprint, a clear aperture window on the front, a rear panel of sockets and a fan, and a U-shaped bracket.",
+    "source_url": "https://www.laserworld.com/en/laserworld-ds/laserworld-ds-3000rgb-mk5",
+    "app_size_differs": ""
+  },
+  "kvant-clubmax": {
+    "name": "KVANT Clubmax 6000 FB4",
+    "width_mm": 255,
+    "height_mm": 168,
+    "depth_mm": 359,
+    "lens_mm": null,
+    "features": [
+      "Box clearly longer than wide, 11.6 kg",
+      "Removable mounting bracket (width grows to about 339 mm with it)",
+      "(unverified) Black case with a front aperture and masking plate",
+      "(unverified) Rear panel with sockets, key switch and fan grilles"
+    ],
+    "picture_prompt": "A black laser projector box noticeably longer than it is wide and fairly low, with a front aperture window, a rear panel of sockets and fan grilles and a U-shaped bracket pivoting on both sides.",
+    "source_url": "https://cdn.shopify.com/s/files/1/2680/6950/files/LaserShowprojector.com-KVANT-Clubmax-FB4-series-user-manual-v22617.pdf",
+    "app_size_differs": "Width 0.36 m vs 255 mm (+41%); depth 0.28 vs 359 mm (-22%)."
+  },
+  "laserworld-pl-10000rgb": {
+    "name": "Laserworld PL-10.000RGB MK3 - size from resellers, not the maker",
+    "width_mm": 240,
+    "height_mm": 207,
+    "depth_mm": 345,
+    "lens_mm": null,
+    "features": [
+      "Tall-sided long box, 14.6 kg",
+      "Black, IP54 splash-resistant",
+      "Can be flown",
+      "(unverified) Front aperture window, rear sockets, U bracket"
+    ],
+    "picture_prompt": "A sturdy black weather-resistant laser projector box, longer than wide and fairly tall, with a front aperture window, capped sockets at the rear and a heavy U-shaped bracket.",
+    "source_url": "https://www.steinigke.at/en/mpn51743277-laserworld-pl-10000rgb-mk3.html",
+    "app_size_differs": "Width 0.35 m vs 240 mm (+46%)."
+  },
+  "kvant-spectrum": {
+    "name": "KVANT Spectrum 30 (older 36 kg LD chassis, matching the catalogue weight) - size from a reseller, not the maker",
+    "width_mm": 391,
+    "height_mm": 465,
+    "depth_mm": 260,
+    "lens_mm": null,
+    "features": [
+      "Large heavy projector, 36 kg",
+      "IP65 sealed",
+      "(unverified) Black thick-walled case with a wide front aperture window",
+      "(unverified) Heavy U bracket with clamps and side handles"
+    ],
+    "picture_prompt": "A large heavy sealed black laser projector with a wide front aperture window, thick weatherproof walls, side carry handles and a heavy U-shaped hanging bracket.",
+    "source_url": "https://www.lasersaga.com/equipment/ls-spectrum-30w-rgb-laser",
+    "app_size_differs": "Unsettled: reseller axes (H/D may be swapped) and chassis generation (a 27 kg listing says 471 x 267 x 336 mm). Do not resize without a maker drawing."
+  }
+}
