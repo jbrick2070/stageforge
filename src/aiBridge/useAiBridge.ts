@@ -40,6 +40,7 @@ export interface AiLocalDesignUndo {
 
 export interface AiBridgeCallbacks {
   getDeskSnapshot: () => AiDeskSnapshot;
+  deskSuspended: () => boolean;
   getSafetyReport: () => PreflightReport | null;
   getAudioLevels: () => AudioMetrics;
   captureFrame: (maxWidth?: number) => Promise<{ base64: string; width: number; height: number; byteLength: number }>;
@@ -190,8 +191,15 @@ export function useAiBridge(
     return proposal.baseRevision !== currentRev;
   }, []);
 
-  const acceptProposal = useCallback((id: string): boolean => {
+  const canChangeDesk = useCallback(() => {
     if (!capRef.current) return false;
+    if (!cbRef.current.deskSuspended()) return true;
+    cbRef.current.onToast('Exit Detroit Concert to use the AI bridge.');
+    return false;
+  }, []);
+
+  const acceptProposal = useCallback((id: string): boolean => {
+    if (!canChangeDesk()) return false;
     if (outputBlockingRef.current) {
       setError('Cannot accept AI proposals while live DMX output is armed or active.');
       return false;
@@ -297,7 +305,7 @@ export function useAiBridge(
     } finally {
       if (!retainedForRevert) preApplySnapshot.bundleAssets?.release();
     }
-  }, [snapshotCurrentDesk, syncPendingState]);
+  }, [canChangeDesk, snapshotCurrentDesk, syncPendingState]);
 
   const rejectProposal = useCallback((id: string) => {
     const rec = proposalStoreRef.current.transition(id, 'rejected');
@@ -308,7 +316,7 @@ export function useAiBridge(
   }, [syncPendingState]);
 
   const revertAiChanges = useCallback(() => {
-    if (!capRef.current) return;
+    if (!canChangeDesk()) return;
     const snap = revertSnapshotRef.current;
     if (!snap) return;
     clearPendingAndAutoAccept();
@@ -321,7 +329,7 @@ export function useAiBridge(
       snap.snapshot.bundleAssets?.release();
     }
     cbRef.current.onToast('Reverted desk to snapshot taken before first AI change.');
-  }, [clearPendingAndAutoAccept]);
+  }, [canChangeDesk, clearPendingAndAutoAccept]);
 
   const handleToolCall = useCallback(async (req: AiBridgeRequestBridge): Promise<unknown> => {
     const { tool, arguments: rawArgs, bridgeGeneration, deadlineMs } = req;
@@ -329,6 +337,7 @@ export function useAiBridge(
 
     const verifyActive = () => {
       if (!capRef.current) throw new Error('AI bridge is unavailable in pitch viewer mode.');
+      if (cbRef.current.deskSuspended()) throw new Error('Exit Detroit Concert to use the AI bridge.');
       if (!statusRef.current.enabled || statusRef.current.generation !== bridgeGeneration) {
         throw new Error('AI bridge was disabled or restarted.');
       }

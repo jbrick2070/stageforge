@@ -107,7 +107,7 @@ import {
   BundleAssetStore, bundleMvrResources, createBundleAsset, gdtfSpecKey, hasBundleAssetData, isGdtfBundleAsset, mvrBundleAssets, portableBundleName,
   type AssetBundleReference, type BundleAssetInput, type BundleAssetManifestEntry,
 } from './data/bundleAssets';
-import { getCachedAsset, putCachedAsset } from './data/assetCache';
+import { getCachedAsset } from './data/assetCache';
 import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
 import { commitGizmoPose, gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from './data/viewportTransform';
 import type { GizmoCommitPayload } from './engine/ViewportTransformController';
@@ -562,6 +562,7 @@ interface ConfirmedSaveOwnership {
 }
 
 type ShowSaveFormat = 'sfshow' | 'bundle' | 'show' | 'loose-show';
+const CONCERT_SAVE_MESSAGE = 'Exit Detroit Concert before saving the show.';
 
 type AuthoredDocument = {
   rig: RigConfig;
@@ -648,6 +649,7 @@ export const App: React.FC = () => {
   const artNetInput = useArtNetInput(!viewerMode);
   const { invalidateDocument: invalidateArtNetDocument, stop: stopArtNetInput } = artNetInput;
   const viewerModeRef = useRef(viewerMode);
+  const deskSnapshotRef = useRef<DeskSessionSnapshot | null>(null);
   viewerModeRef.current = viewerMode;
   const pendingViewerEntriesRef = useRef(0);
   const syncPsnPreview = useCallback((preview: PsnPreviewController) => engineRef.current?.setPsnPreview(preview), []);
@@ -678,7 +680,8 @@ export const App: React.FC = () => {
   type RemoteMvrDelivery = (offer: MvrXchangeOffer, bytes: Uint8Array, digest: string, isCurrent: () => boolean) => Promise<void>;
   const prepareRemoteMvr = useRef<RemoteMvrDelivery>(async () => {});
   const deliverRemoteMvr = useCallback<RemoteMvrDelivery>((...args) => prepareRemoteMvr.current(...args), []);
-  const mvrXchange = useMvrXchange(!viewerMode, editorInputAllowed, deliverRemoteMvr, clearRemoteMvr);
+  const deskExchangeAllowed = useCallback(() => editorInputAllowed() && !deskSnapshotRef.current, [editorInputAllowed]);
+  const mvrXchange = useMvrXchange(!viewerMode, deskExchangeAllowed, deliverRemoteMvr, clearRemoteMvr);
   const resetMvrDocument = () => {
     mvrXchange.invalidateDocument();
     mvrShowIdRef.current = nextMvrShowId();
@@ -981,7 +984,6 @@ export const App: React.FC = () => {
     apcDocumentRequest.current = null;
     setApcDocumentPending(false);
   };
-  const deskSnapshotRef = useRef<DeskSessionSnapshot | null>(null);
 
   const [savedDesign, setSavedDesign] = useState(readSavedDesign);
   const savedDesignRef = useRef(savedDesign);
@@ -4596,6 +4598,7 @@ export const App: React.FC = () => {
         deskSnapshotRef.current = captureDeskSession();
         suspended = true;
         concertActIndexRef.current = clamped;
+        resetMvrDocument();
         sessionEpochRef.current++;
         publishDesktopDocument(fileDirtyRef.current, true);
         revokeSessionMedia();
@@ -6325,6 +6328,7 @@ export const App: React.FC = () => {
   const resumeDeskSession = () => {
     const snap = deskSnapshotRef.current;
     deskSnapshotRef.current = null;
+    stopLiveWallRef.current();
     revokeSessionMedia();
     if (!snap) return false;
     try { restoreDeskSession(snap); }
@@ -6887,18 +6891,14 @@ export const App: React.FC = () => {
     fromDesktopPipeline = false,
   ): Promise<boolean> => {
     if (!capabilitiesRef.current.edit) return false;
-    const { MAX_BUNDLE_BYTES, openShowBundle } = await loadShowBundle();
+    const { MAX_BUNDLE_BYTES, openShowBundle, cacheOpenedVenueProps } = await loadShowBundle();
     if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
     if (!hasZipContainerMagic(bytes)) throw new Error('This StageForge show file is not a valid ZIP archive.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
     const bundle = await openShowBundle(bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     if (replacementCancelled(consent)) return false;
     const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
-    for (const asset of bundle.assets) {
-      if (asset.entry.role === 'venue-prop-glb' && asset.data) {
-        void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
-      }
-    }
+    cacheOpenedVenueProps(bundle.assets);
     try { installShowDocument(bundle.show, bundle.files, reference, bundle.warnings, { fromDesktopPipeline }); }
     finally { reference?.release(); }
     return true;
@@ -6925,7 +6925,7 @@ export const App: React.FC = () => {
     }
   };
   const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
-    const { relinkBundleAssets } = await loadShowBundle();
+    const { cacheOpenedVenueProps, relinkBundleAssets } = await loadShowBundle();
     if (pendingLooseShowRef.current !== pending) return;
     const linked = await relinkBundleAssets(pending.entries, files, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     if (pendingLooseShowRef.current !== pending) return;
@@ -6944,11 +6944,7 @@ export const App: React.FC = () => {
       return;
     }
     const reference = bundleAssetStore.retain(linked.assets);
-    for (const asset of linked.assets) {
-      if (asset.entry.role === 'venue-prop-glb' && asset.data) {
-        void putCachedAsset(asset.entry.sha256, asset.data, { mime: asset.entry.mime, name: asset.entry.name }).catch(() => {});
-      }
-    }
+    cacheOpenedVenueProps(linked.assets);
     const token = pending.desktopOpenToken;
     pending.desktopOpenToken = undefined;
     try { installShowDocument(pending.show, [], reference, linked.warnings, { fromDesktopPipeline: Boolean(token) }); }
@@ -7128,7 +7124,7 @@ export const App: React.FC = () => {
   };
   const acceptRemoteMvr = (remaps: Readonly<Record<string, string>>) => {
     const pending = remoteMvrRef.current;
-    if (!pending || !capabilitiesRef.current.edit || !editorInputAllowed()) return;
+    if (!pending || !deskExchangeAllowed()) return;
     if (designerOpenRef.current || timelineRef.current.isRecording() || timeline.mode === 'playing') {
       throw new Error('Close the stage plan and stop take recording or playback before accepting.');
     }
@@ -8104,7 +8100,7 @@ export const App: React.FC = () => {
 
   const handleDesktopSave = async (type: 'saveCurrent' | 'saveAs' = 'saveCurrent', requestedFormat: ShowSaveFormat = 'sfshow') => {
     if (!capabilitiesRef.current.save) return;
-    if (deskSnapshotRef.current) throw new Error('Exit Detroit Concert before saving the show.');
+    if (deskSnapshotRef.current) throw new Error(CONCERT_SAVE_MESSAGE);
     const bridge = window.stageforgeDesktop;
     if (!bridge?.documentAction) {
       await saveDocument(requestedFormat);
@@ -8204,7 +8200,7 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
     if (action === 'sfshow' || action === 'show' || action === 'loose-show' || action === 'bundle') {
-      if (deskSnapshotRef.current) throw new Error('Exit Detroit Concert before saving the show.');
+      if (deskSnapshotRef.current) throw new Error(CONCERT_SAVE_MESSAGE);
       const bridge = window.stageforgeDesktop;
       if (bridge?.documentAction) return handleDesktopSave('saveAs', action);
       const { isStale, ownership } = captureSave();
@@ -9578,6 +9574,7 @@ export const App: React.FC = () => {
   const aiBridge = useAiBridge(
     {
       getDeskSnapshot: getAiDeskSnapshot,
+      deskSuspended: () => Boolean(deskSnapshotRef.current),
       getSafetyReport: () => preflightRef.current?.() ?? null,
       getAudioLevels: () => live.audio.get(),
       captureFrame: async (maxWidth?: number) => {
@@ -10739,7 +10736,7 @@ export const App: React.FC = () => {
           blocks: lastMvrReport.report.findings.filter(f => f.severity === 'block').length,
         } : undefined}
         onViewMvrReport={() => setViewingMvrReport(true)}
-        onOpenMvrXchange={mvrXchange.available ? () => { closeShowFilesModal(); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
+        onOpenMvrXchange={mvrXchange.available && deskExchangeAllowed() ? () => { closeShowFilesModal(); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
         focusAction={showFilesFocusAction}
         recentFiles={window.stageforgeDesktop?.documentAction ? desktopRecentFiles : undefined}
         onOpenRecent={window.stageforgeDesktop?.documentAction ? async (recentId) => {

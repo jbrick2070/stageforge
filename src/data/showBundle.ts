@@ -6,6 +6,7 @@ import {
 } from './bundleAssets';
 import { MAX_SHOW_JSON_BYTES, parseShowFile, parseShowFileAsync, preloadShowSchemaForDocumentJson, referencedFiles, type StageForgeShowFile } from './showFile';
 import { parseRigJson } from './rigImport';
+import { putCachedAsset } from './assetCache';
 import type { ShowSaveArchiveFormat } from './documentReplacement';
 
 export { relinkBundleAssets, type BundleAssetManifestEntry } from './bundleAssets';
@@ -15,6 +16,15 @@ export type MediaEntry = { kind: AssetKind; name: string; path: string; mime: st
 type ManifestBody = { format: 'stageforge-bundle'; show: { bytes: number; sha256: string }; media: MediaEntry[] };
 type Manifest = ManifestBody & ({ version: 1 } | { version: 2; assets: readonly BundleAssetManifestEntry[] });
 export type BundleAsset = { kind: AssetKind; file: File };
+
+export function cacheOpenedVenueProps(assets: readonly BundleAssetInput[]) {
+  for (const asset of assets) {
+    const { entry } = asset;
+    if (entry.role !== 'venue-prop-glb') continue;
+    const data = asset.data;
+    if (data) void putCachedAsset(entry.sha256, data, { mime: entry.mime, name: entry.name }).catch(() => {});
+  }
+}
 
 export function parseImportedShowJson(rawJson: string) {
   const json = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;

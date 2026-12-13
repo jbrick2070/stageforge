@@ -74,6 +74,20 @@ async function openWallControls(page, ...more) {
   await button(page, 'Motors & FX').click();
 }
 
+test('leaving Detroit Concert releases its shared window before restoring the editor wall', async ({ page }) => {
+  await openWallControls(page);
+  await page.evaluate(() => window.stageforgeProbe.startConcertAct(2));
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
+  await button(page, 'Live window').click();
+  await expect(button(page, 'Stop live video')).toBeVisible();
+  expect(await lastTrack(page)).toBe('live');
+  await button(page, 'Shows and demos').click();
+  await page.getByTestId('shows-exit-detroit').click();
+  await expect(page.getByTestId('studio-concert-bar')).toHaveCount(0);
+  expect(await lastTrack(page)).toBe('ended');
+  await expect(button(page, 'Live window')).toBeVisible();
+});
+
 test('a shared window goes onto the LED wall as a live picture, is never saved, and comes off cleanly @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);

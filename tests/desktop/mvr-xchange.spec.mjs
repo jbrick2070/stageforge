@@ -187,6 +187,26 @@ test('E2 desktop peers transfer only on request and review, disarm, undo, save, 
     await openShow(page, acceptedPath);
     await expect.poll(async () => (await rig(page)).trussPods[0].x).toBe(remoteRig.trussPods[0].x);
 
+    const beforeConcert = await rig(page);
+    const concertSession = await startExchange(page);
+    await control({ type: 'connect', host: loopback, port: concertSession.port });
+    await control({ type: 'offer', fileName: 'concert-boundary.mvr', comment: 'Pending desktop revision', bytes });
+    const concertOffer = concertSession.panel.getByRole('listitem').filter({ hasText: 'Pending desktop revision' });
+    await button(concertOffer, 'Request transfer').click();
+    await expect(review).toBeVisible();
+    await button(page, 'Audio settings').click();
+    await page.getByRole('group', { name: 'Detroit 7-Act Concert' }).getByRole('button', { name: /Play Concert/i }).click();
+    await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
+    await expect(review).toBeHidden();
+    await expect.poll(() => canConnect(concertSession.port)).toBe(false);
+    const duringConcertFiles = await openFiles(page);
+    await expect(button(duringConcertFiles, 'MVR-xchange')).toHaveCount(0);
+    await button(duringConcertFiles, 'Close Show files').click();
+    await button(page, 'Shows and demos').click();
+    await page.getByTestId('shows-exit-detroit').click();
+    await expect.poll(() => rig(page)).toEqual(beforeConcert);
+    await expect(review).toBeHidden();
+
     const trackedViewer = await startExchange(page);
     await button(trackedViewer.panel, 'Close MVR-xchange').click();
     await openShow(page, baselinePath, true);

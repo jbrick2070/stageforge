@@ -1638,6 +1638,24 @@ test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/re
     const afterAcceptObj = JSON.parse(stateAfterAccept.json.result.content[0].text);
     expect(afterAcceptObj.look.primaryColor.toLowerCase()).toBe(targetColor);
 
+    await aiPage.getByRole('button', { name: 'Audio settings', exact: true }).click();
+    await aiPage.getByRole('group', { name: 'Detroit 7-Act Concert' }).getByRole('button', { name: /Play Concert/i }).click();
+    await expect(aiPage.getByTestId('studio-concert-bar')).toBeVisible();
+    const blockedProposal = await postMcp(aiPort, token, {
+      jsonrpc: '2.0', id: 60, method: 'tools/call',
+      params: { name: 'propose_look', arguments: { patch: { primaryColor: '#ff0000' } } },
+    }, sid);
+    expect(JSON.stringify(blockedProposal.json)).toContain('Exit Detroit Concert to use the AI bridge');
+    await expect(aiPage.getByTestId('ai-proposal-banner')).toHaveCount(0);
+    await aiPage.getByRole('button', { name: 'Show control', exact: true }).click();
+    await aiPage.getByTestId('ai-bridge-revert').click();
+    await expect(aiPage.getByTestId('toast-queue')).toContainText('Exit Detroit Concert to use the AI bridge.');
+    await expect(aiPage.getByTestId('ai-bridge-revert')).toBeEnabled();
+    await aiPage.getByRole('button', { name: 'Close show control', exact: true }).click();
+    await aiPage.getByRole('button', { name: 'Shows and demos', exact: true }).click();
+    await aiPage.getByTestId('shows-exit-detroit').click();
+    await expect(aiPage.getByTestId('studio-concert-bar')).toHaveCount(0);
+
     // Revert AI changes restores the exact prior state.
     await aiPage.getByRole('button', { name: 'Show control', exact: true }).click();
     await aiPage.getByTestId('ai-bridge-revert').click();
