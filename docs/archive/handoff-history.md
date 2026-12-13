@@ -2927,3 +2927,12 @@ Only if the user asks:
 - DXF import into the plan editor, with a small owned reader for LINE, LWPOLYLINE and INSERT;
 - block-aware DXF export;
 - MVR-xchange (mDNS + TCP).
+
+
+### 2026-12-12 Wave A / Sprint 69 and recovery review
+
+- Runner and archive installed in `9f32eef`. Sol, Astra, Sonnet and Opus probes passed. Verified rendered dry runs for 69 and 83,73,74.
+- Sprint 69 tests and inventory committed in `8e2c02f` and `f978126`. See [the receipt](../receipts/sprint-69.md) for phone timings, gates, retry results and review findings.
+- Wave review of `f0e27e6..f978126` confirmed recovery bugs reproduced by new tests. Fixed both in `8a13749`. Sonnet found zero Critical, High or Medium on those fixes.
+- The earlier Sprint 69 candidate passed the wave gate. Final candidate `8a13749` passed typecheck, unit and bundle, but the four-worker browser run had 15 failures, 458 passed and 11 skipped. Gate log `gate-wave-20261212-190411.log` in the runner log directory.
+- Push awaits final wave verification. The hourly continuation resumes Wave A before Sprint 83. The live site still serves Sprint 66.

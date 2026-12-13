@@ -908,15 +908,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-12 Wave A / Sprint 69 and recovery review
-
-- Runner and archive installed in `9f32eef`. Sol, Astra, Sonnet and Opus probes passed. Verified rendered dry runs for 69 and 83,73,74.
-- Sprint 69 tests and inventory committed in `8e2c02f` and `f978126`. See [the receipt](docs/receipts/sprint-69.md) for phone timings, gates, retry results and review findings.
-- Wave review of `f0e27e6..f978126` confirmed recovery bugs reproduced by new tests. Fixed both in `8a13749`. Sonnet found zero Critical, High or Medium on those fixes.
-- The earlier Sprint 69 candidate passed the wave gate. Final candidate `8a13749` passed typecheck, unit and bundle, but the four-worker browser run had 15 failures, 458 passed and 11 skipped. Gate log `gate-wave-20261212-190411.log` in the runner log directory.
-- Push awaits final wave verification. The hourly continuation resumes Wave A before Sprint 83. The live site still serves Sprint 66.
-
-
 ### 2026-12-12 Sprint 45 lead QA and push; queue re-baselined (Sprints 40 to 89)
 - **`gate:wave` on `a522824`:** typecheck, unit, build and bundle passed; browser 475 passed, 1 failed (`xr2-pwa` first install, no worker registered; Sprint 45 touched no PWA code). That spec file then passed 18 of 18 (`--repeat-each=3`), and `--from perf` passed: perf 14 of 14, desktop 31 passed, 1 skipped.
 - **`a522824`** pins `phoneFrameRate: 'full'` in the two sprint23 phone CPU checks; budgets and sample counts are unchanged. A trial at ten pairs ran past the 5-minute test timeout and was dropped before commit.
@@ -994,3 +985,19 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Refreshed baselines for 73, 74, 76, 84 and 85 under %LOCALAPPDATA%\stageforge-overnight\look\sprint-N\before. Pass the sprint number explicitly for later captures.
 - Low items remain around stricter crowd and comparison assertions, mandatory sprint numbering, and crowd-clock invalidation on probe context restore. Reference hashes identify the comparison images.
 - Physical Quest 3S witness pending. Local main only with deployment pending.
+
+
+### 2026-12-12 Sprint 73 — Beams, haze and bloom
+
+- Scope `d0b30ab..0fb5028`. Cone bodies split across faces, disappear at zero haze, and fade per eye from 0.6 to 3 m. The aperture glow stays close to the lens.
+- Chose bloom strength 0.50× and threshold 0.90 after comparing the brighter variant. Exposure and authored cue values retain their existing settings, including 0.38 in the synth golden fixture.
+- Sonnet 5.5 reviewed `cc31f54` with 0 Critical, 0 High, 1 Medium and 3 Low in `sprint-73-qa-cc31f54.md`. L2 gained rendered aperture checks and L3 gained a clean final receipt.
+- Declined M1 because pixel-bar curtains use the separate `curtainBladeBatch.ts` shader outside this sprint’s two-file production scope.
+- Declined L1 because reduced effects keeps its existing 0.80 threshold, 0.36 strength and half-resolution cap.
+- Fast gate passed on the final code from `unit` after the initial typecheck. 305 safety passed, 7 skipped, and 12 serial safety passed in `gate-fast-20261212-223338.log`.
+- Lagoon’s production/qualification comparison permits one RGB byte of 1 LSB on D3D11 only. The second render repeat remains byte-exact. The Laser Tunnel parity check retains its signal-relative bound.
+- Focused hardware browser 15 ordinary and 3 serial passed, including Signal Tower and Detroit stereo budgets. Built Desktop 21 safety passed with 1 skip across the cohort and two isolated passes of the stale-input case. Both focused Desktop checks passed.
+- Startup deltas against the Wave F baseline for Studio and XR were +975 B and +1,187 B at the default base, and +1,096 B and +1,319 B at `/stageforge/`.
+- The three-column sheet has 14 views, including dim PA and truss close-ups. The verified PNG is under `%LOCALAPPDATA%\stageforge-overnight\look\sprint-73\comparison.png`. [Look receipt](docs/receipts/look-sprint-73.json)
+- RTX 5080 A/B/B/A frame intervals held at about 4.3 ms. Median GPU time fell from 1.48 to 1.44 ms at front row and from 1.28 to 1.20 ms at FOH. Draws and triangles held steady.
+- Physical Quest 3S and owner look review are pending with deployment. Local `main` only.
