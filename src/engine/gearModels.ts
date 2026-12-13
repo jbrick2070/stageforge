@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import fixtureDimensions from '../../assets-src/gear/fixtures-real.json';
+import type { CatalogBodyFamily, HardwareType } from '../data/equipmentCatalog';
 import { validateUserGlb } from '../data/userGlb';
-import { withExportRole } from './exportRole';
-import { countTriangles, type FixtureGearTarget } from './fixtureModels';
+import { exportRoleOf, withExportRole } from './exportRole';
+import { countTriangles, resolveModelSpec, type FixtureGearTarget, type ModelSpec } from './fixtureModels';
 import { detachHeightHazeHook, HEIGHT_HAZE_HOOK_ID } from './heightHaze';
 import { BATCH_HIDDEN_LAYER, registerCompoundBatch } from './renderBatcher';
 import { copyShaderHooks, hasShaderHook, registerShaderHook } from './shaderHookRegistry';
@@ -23,6 +25,29 @@ const limits = {
   'fx-base-small': 600,
   head: 1500,
   'head-base': 900,
+  'fx-atme': 900,
+  'fx-atomic': 900,
+  'fx-bar-base': 500,
+  'fx-bar-head': 1200,
+  'fx-co2': 900,
+  'fx-jdc1': 1400,
+  'fx-laser-big': 1400,
+  'fx-laser-club': 1200,
+  'fx-molefay': 1400,
+  'fx-par-can': 1200,
+  'fx-par-source': 900,
+  'fx-strike4': 5000,
+  'fx-theone': 2500,
+  'fx-unique': 900,
+  'fx-viper': 1000,
+  'fx-zr45': 1000,
+  blinder: 1500,
+  par: 1200,
+  strobe: 900,
+  laser: 1200,
+  'co2-jet': 900,
+  fogger: 900,
+  hazer: 1000,
 } as const;
 
 type AssetId = keyof typeof limits;
@@ -38,21 +63,114 @@ const headIds: Readonly<Record<string, AssetId>> = {
   'claypaky-sharpy': 'fx-head-sharpy',
   'robe-t1-profile': 'fx-head-t1',
   'robe-spiider': 'fx-head-wash19',
-  'martin-mac-aura-xb': 'fx-head-wash7',
+  'martin-mac-aura-xb': 'fx-head-wash19',
   'martin-mac-aura-xip': 'fx-head-wash7',
+  'robe-ledbeam-150': 'fx-head-wash7',
+  'chauvet-rogue-r1-beamwash': 'fx-head-wash7',
   'legacy:beam': 'fx-head-sharpy',
   'legacy:floor_beam': 'fx-head-sharpy',
-  'legacy:wash': 'fx-head-wash7',
+  'legacy:wash': 'fx-head-wash19',
 };
 
-function selectAssets(target: FixtureGearTarget): Record<Part, AssetId> | undefined {
+interface FamilyHousings {
+  bodyName?: string;
+  fallback: AssetId;
+  models: Readonly<Record<string, AssetId>>;
+}
+
+const familyHousings: Partial<Record<CatalogBodyFamily, FamilyHousings>> = {
+  'led-par': { fallback: 'par', models: {
+    'chauvet-colorado-1-quad-zoom': 'fx-par-can',
+    'etc-colorsource-par': 'fx-par-source',
+  } },
+  'led-batten': { fallback: 'fx-bar-head', models: {
+    'chauvet-colorado-pxl-bar-16': 'fx-bar-head',
+    'glp-impression-x4-bar-20': 'fx-bar-head',
+  } },
+  'strobe-panel': { bodyName: 'Strobe housing', fallback: 'strobe', models: {
+    'glp-jdc1': 'fx-jdc1',
+    'martin-atomic-3000-led': 'fx-atomic',
+  } },
+  'blinder-4lite': { bodyName: 'Blinder housing', fallback: 'blinder', models: {
+    'mole-richardson-molefay-4lite': 'fx-molefay',
+    'chauvet-strike-4': 'fx-strike4',
+  } },
+  'hazer-box': { bodyName: 'Hazer chassis', fallback: 'hazer', models: {
+    'mdg-atme': 'fx-atme',
+    'mdg-theone': 'fx-theone',
+    'look-solutions-unique-21': 'fx-unique',
+  } },
+  'fogger-box': { bodyName: 'Fogger chassis', fallback: 'fogger', models: {
+    'martin-jem-zr45': 'fx-zr45',
+    'look-solutions-viper-nt': 'fx-viper',
+  } },
+  'co2-jet': { bodyName: 'CO2 jet body', fallback: 'co2-jet', models: {
+    'magicfx-co2jet-ii': 'fx-co2',
+  } },
+  'laser-head': { bodyName: 'Laser chassis', fallback: 'laser', models: {
+    'laserworld-cs-500g': 'fx-laser-club',
+    'unity-raw-1-7': 'fx-laser-club',
+    'laserworld-ds-3000rgb': 'fx-laser-club',
+    'kvant-clubmax': 'fx-laser-club',
+    'laserworld-pl-10000rgb': 'fx-laser-big',
+    'kvant-spectrum': 'fx-laser-big',
+  } },
+};
+
+function selectBody(family: FamilyHousings, catalogId?: string) {
+  return catalogId && Object.hasOwn(family.models, catalogId) ? family.models[catalogId] : family.fallback;
+}
+
+function selectAssets(target: FixtureGearTarget, catalogId?: string): Partial<Record<Part, AssetId>> {
   const spec = target.parts.spec;
-  if (spec.motion !== 'pan-tilt' || !spec.yoke) return;
+  if (spec.family === 'led-par') return { head: selectBody(familyHousings['led-par']!, catalogId) };
+  if (spec.family === 'led-batten') return {
+    base: 'fx-bar-base', head: selectBody(familyHousings['led-batten']!, catalogId),
+  };
+  if (spec.motion !== 'pan-tilt' || !spec.yoke) return {};
   return {
     base: spec.base.w <= 0.4 ? 'fx-base-small' : 'head-base',
     yoke: spec.yoke.armW < 0.06 ? 'fx-yoke-slim' : spec.family === 'moving-wash' ? 'fx-yoke-round' : 'fx-yoke-straight',
     head: headIds[spec.id] ?? 'head',
   };
+}
+
+type DimensionsMm = { width_mm: number | null; height_mm: number | null; depth_mm: number | null };
+const dimensions: Readonly<Record<string, DimensionsMm>> = fixtureDimensions;
+
+function realEnvelope(spec: ModelSpec) {
+  const mm = dimensions[spec.id];
+  const { w, h, d } = spec.envelope;
+  if (!mm || spec.id === 'kvant-spectrum') return { w, h, d };
+  // The stock theONE includes its cradle. The dimensions record lists the bare generator.
+  if (spec.id === 'mdg-theone') return { w: 0.76, h: 1.06, d: 0.61 };
+  return { w: (mm.width_mm ?? w * 1000) / 1000, h: (mm.height_mm ?? h * 1000) / 1000, d: (mm.depth_mm ?? d * 1000) / 1000 };
+}
+
+interface StaticTarget {
+  body: Housing;
+  spec: ModelSpec;
+  id: AssetId;
+  onDeck: boolean;
+  mountY: number;
+}
+
+function staticTargets(root: THREE.Group | undefined) {
+  const targets: StaticTarget[] = [];
+  root?.traverse(node => {
+    const body = node as Housing;
+    const fixture = body.parent;
+    if (!body.isMesh || !fixture?.userData.unitId || exportRoleOf(body) !== 'stage') return;
+    const { catalogId, kind } = fixture.userData as { catalogId?: string; kind: HardwareType };
+    const onDeck = kind === 'co2' || kind === 'smoke' || kind === 'hazer';
+    if (!onDeck && kind !== 'laser' && kind !== 'floor_laser' && kind !== 'strobe' && kind !== 'blinder') return;
+    const spec = resolveModelSpec(kind, catalogId);
+    const family = familyHousings[spec.family];
+    if (family?.bodyName === body.name) {
+      targets.push({ body, spec, id: selectBody(family, catalogId), onDeck, mountY: fixture.userData.mountOffsetY || 0 });
+    }
+  });
+  return targets;
 }
 
 export function validateGearGlb(bytes: ArrayBuffer | Uint8Array, id: AssetId) {
@@ -139,6 +257,34 @@ export function fitGearGeometry(source: THREE.BufferGeometry, part: Part, target
   const direction = isFloor ? 1 : -1;
   if (part === 'head') geometry.rotateX(-direction * Math.PI / 2);
   else if (!isFloor) geometry.rotateZ(Math.PI);
+  const size = centerHousing(geometry);
+
+  if (part === 'head') {
+    const par = spec.family === 'led-par' ? realEnvelope(spec) : undefined;
+    const length = par?.d ?? spec.head.len;
+    geometry.scale((par?.w ?? spec.head.width ?? spec.head.dia) / size.x, length / size.y, (par?.h ?? spec.head.dia) / size.z);
+    // PAR GLBs include the bracket below the aperture in the stock face plane.
+    const bracketOffset = par ? direction * par.h * 0.15 : 0;
+    geometry.translate(0, direction * (parts.lensOffsetY - 0.008 - length / 2), bracketOffset);
+  } else if (part === 'base') {
+    const bar = spec.family === 'led-batten' ? realEnvelope(spec) : undefined;
+    const w = bar?.w ?? spec.base.w;
+    const h = bar ? spec.pivotY : spec.base.h;
+    const d = bar?.d ?? spec.base.d;
+    geometry.scale(w / size.x, h / size.y, d / size.z);
+    geometry.translate(0, direction * (h / 2 + (isFloor ? 0.018 : 0)), 0);
+  } else {
+    const yoke = spec.yoke!;
+    const height = Math.max(parts.headY + 0.02, yoke.armH);
+    geometry.scale((yoke.gap + 2 * yoke.armW) / size.x, height / size.y, yoke.armD / size.z);
+    geometry.translate(0, direction * height / 2, 0);
+  }
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function centerHousing(geometry: THREE.BufferGeometry) {
   geometry.computeBoundingBox();
   const bounds = geometry.boundingBox!;
   const size = bounds.getSize(new THREE.Vector3());
@@ -148,21 +294,45 @@ export function fitGearGeometry(source: THREE.BufferGeometry, part: Part, target
   }
   const center = bounds.getCenter(new THREE.Vector3());
   geometry.translate(-center.x, -center.y, -center.z);
+  return size;
+}
 
-  if (part === 'head') {
-    const length = spec.head.len;
-    geometry.scale((spec.head.width ?? spec.head.dia) / size.x, length / size.y, spec.head.dia / size.z);
-    geometry.translate(0, direction * (parts.lensOffsetY - 0.008 - length / 2), 0);
-  } else if (part === 'base') {
-    const { w, h, d } = spec.base;
-    geometry.scale(w / size.x, h / size.y, d / size.z);
-    geometry.translate(0, direction * (h / 2 + (isFloor ? 0.018 : 0)), 0);
-  } else {
-    const yoke = spec.yoke!;
-    const height = Math.max(parts.headY + 0.02, yoke.armH);
-    geometry.scale((yoke.gap + 2 * yoke.armW) / size.x, height / size.y, yoke.armD / size.z);
-    geometry.translate(0, direction * height / 2, 0);
+function fitStaticGearGeometry(source: THREE.BufferGeometry, { body, spec, onDeck, id, mountY }: StaticTarget) {
+  const geometry = source.clone();
+  const panel = spec.family === 'strobe-panel' || spec.family === 'blinder-4lite';
+  if (panel) geometry.rotateZ(Math.PI);
+  const size = centerHousing(geometry);
+  const envelope = id.startsWith('fx-') ? realEnvelope(spec) : spec.envelope;
+  let width = envelope.w;
+  // Fit the installed CO₂ nozzle extension up to the existing plume origin.
+  const height = spec.family === 'co2-jet' ? spec.envelope.h : envelope.h;
+  const depth = envelope.d;
+  let bottom = 0;
+  let top = height;
+  let front = depth / 2;
+  if (!onDeck) {
+    const optics = new THREE.Box3();
+    const bounds = new THREE.Box3();
+    for (const sibling of body.parent!.children) {
+      const face = sibling as THREE.Mesh;
+      if (face === body || !face.isMesh || exportRoleOf(face) !== 'stage') continue;
+      if (face.matrixAutoUpdate) face.updateMatrix();
+      if (!face.geometry.boundingBox) face.geometry.computeBoundingBox();
+      optics.union(bounds.copy(face.geometry.boundingBox!).applyMatrix4(face.matrix));
+    }
+    front = panel ? spec.head.dia / 2 : spec.base.d / 2;
+    width = Math.max(width, 2 * Math.max(-optics.min.x, optics.max.x) + 0.004);
+    if (mountY) {
+      top = mountY;
+      bottom = Math.min(top - height, optics.min.y - 0.004);
+    } else {
+      // The laser root sits half a chassis above the deck, including foot clearance.
+      bottom = -spec.base.h / 2 - 0.02;
+      top = Math.max(bottom + height, optics.max.y + 0.004);
+    }
   }
+  geometry.scale(width / size.x, (top - bottom) / size.y, depth / size.z);
+  geometry.translate(0, (top + bottom) / 2, front - depth / 2);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;
@@ -233,9 +403,31 @@ function fitHousing(source: Housing, part: Part, target: FixtureGearTarget): Fit
   return { geometry, material, mount, compound };
 }
 
+/** Studio lens centres on a hexagonal lattice in the optical face plane. */
+export function fixtureLensCells(spec: ModelSpec, faceRadius: number) {
+  const count = spec.head.kind === 'stub-cells' ? spec.head.cells?.[0] : undefined;
+  const rings = count === 19 ? 2 : count === 7 ? 1 : 0;
+  if (!rings) return [];
+  const pitch = faceRadius / (rings + 0.5);
+  const cells = [{ x: 0, y: 0, radius: pitch * 0.44 }];
+  for (let ring = 1; ring <= rings; ring++) {
+    for (let side = 0; side < 6; side++) {
+      const angle = side * Math.PI / 3;
+      for (let step = 0; step < ring; step++) {
+        cells.push({
+          x: pitch * ((ring - step) * Math.cos(angle) + step * Math.cos(angle + Math.PI / 3)),
+          y: pitch * ((ring - step) * Math.sin(angle) + step * Math.sin(angle + Math.PI / 3)),
+          radius: pitch * 0.44,
+        });
+      }
+    }
+  }
+  return cells;
+}
+
 interface Swap {
   original: THREE.Mesh;
-  preview: THREE.Mesh;
+  preview?: THREE.Mesh;
   layerMask: number;
 }
 
@@ -244,6 +436,7 @@ export class GearModels {
   private readonly source = new Map<AssetId, Promise<Housing | undefined>>();
   private readonly loaded = new Set<Housing>();
   private readonly fitted = new Map<string, FittedHousing | null>();
+  private readonly cellFaces = new Map<string, THREE.BufferGeometry>();
   private readonly swaps: Swap[] = [];
   private targets: readonly FixtureGearTarget[] = [];
 
@@ -253,27 +446,38 @@ export class GearModels {
   ) {}
 
   get housingCount() {
-    return this.swaps.length;
+    return this.swaps.filter(({ preview }) => preview?.material instanceof THREE.MeshStandardMaterial).length;
   }
 
-  setTargets(targets: readonly FixtureGearTarget[]) {
+  setFixtures(fixtures: readonly { gear: FixtureGearTarget }[], root: THREE.Group) {
+    this.setTargets(fixtures.map(fixture => fixture.gear), root);
+  }
+
+  setTargets(targets: readonly FixtureGearTarget[], root?: THREE.Group) {
     this.targets = targets;
-    const desired = targets.map(target => ({ target, assets: selectAssets(target) }))
-      .filter(item => item.assets !== undefined);
-    if (!desired.length) return;
-    const ready = Promise.all(desired.map(async ({ target, assets }) => ({
+    const bodies = staticTargets(root);
+    if (!targets.length && !bodies.length && !this.swaps.length) return;
+    const moving = Promise.all(targets.map(async target => ({
       target,
-      parts: await Promise.all(Object.entries(assets!).map(async ([part, id]) => ({
-        part: part as Part, source: await this.getSource(id),
+      parts: await Promise.all(Object.entries(selectAssets(target, target.base.parent?.userData.catalogId)).map(async ([part, id]) => ({
+        part: part as Part, id, source: await this.getSource(id),
       }))),
     })));
-    void ready.then(rows => {
-      if (this.controller.signal.aborted || this.targets !== targets ||
-          !rows.some(row => row.parts.some(part => part.source))) return;
+    const fixed = Promise.all(bodies.map(async target => ({
+      target, source: await this.getSource(target.id),
+    })));
+    void Promise.all([moving, fixed]).then(([rows, bodies]) => {
+      if (this.controller.signal.aborted || this.targets !== targets) return;
       this.updateBatches(() => {
         this.clearSwaps();
-        for (const { target, parts } of rows) for (const { part, source } of parts) {
-          if (source) this.swap(target, part, source);
+        for (const { target, parts } of rows) {
+          this.swapLensFace(target);
+          for (const { part, id, source } of parts) {
+            if (source) this.swap(target, part, id, source);
+          }
+        }
+        for (const { target, source } of bodies) {
+          if (source) this.swapStatic(target, source);
         }
       });
     });
@@ -298,8 +502,8 @@ export class GearModels {
     return pending;
   }
 
-  private swap(target: FixtureGearTarget, part: Part, source: Housing) {
-    const key = target.parts.spec.id + '|' + Number(target.isFloor) + '|' + part;
+  private swap(target: FixtureGearTarget, part: Part, id: AssetId, source: Housing) {
+    const key = target.parts.spec.id + '|' + Number(target.isFloor) + '|' + part + '|' + id;
     let fitted = this.fitted.get(key);
     if (fitted === undefined) {
       try {
@@ -315,18 +519,60 @@ export class GearModels {
       const mount = this.replace(target.mount, fitted.mount, fitted.material);
       registerCompoundBatch(preview, mount, fitted.compound);
     }
+    if (part === 'base' && id === 'fx-bar-base') this.hide(target.yoke);
+    if (part === 'head' && target.parts.spec.family === 'led-par') {
+      this.hide(target.base);
+      this.hide(target.yoke);
+    }
   }
 
-  private replace(original: Housing, geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial) {
+  private swapStatic(target: StaticTarget, source: Housing) {
+    const key = target.spec.id + '|' + target.id + '|' + target.mountY + '|static';
+    let fitted = this.fitted.get(key);
+    if (fitted === undefined) {
+      try {
+        fitted = { geometry: fitStaticGearGeometry(source.geometry, target), material: source.material };
+        followHardwareHaze(target.body.material, fitted.material);
+      } catch {
+        fitted = null;
+      }
+      this.fitted.set(key, fitted);
+    }
+    if (fitted) this.replace(target.body, fitted.geometry, fitted.material);
+  }
+
+  private swapLensFace(target: FixtureGearTarget) {
+    const { spec, lensShape } = target.parts;
+    if (lensShape.kind !== 'circle') return;
+    let geometry = this.cellFaces.get(spec.id);
+    if (!geometry) {
+      const parts = fixtureLensCells(spec, lensShape.radius).map(({ x, y, radius }) =>
+        new THREE.CircleGeometry(radius, 8).translate(x, y, 0));
+      if (!parts.length) return;
+      geometry = mergeGeometries(parts);
+      for (const part of parts) part.dispose();
+      this.cellFaces.set(spec.id, geometry);
+    }
+    const lens = target.head.parent?.getObjectByName('Optical lens') as THREE.Mesh | undefined;
+    if (lens?.isMesh) this.replace(lens, geometry, lens.material);
+  }
+
+  private replace(original: THREE.Mesh, geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[]) {
     const preview = withExportRole(new THREE.Mesh(geometry, material), 'preview');
     // Match the procedural names so Hero Shadows preserves the original caster policy.
     preview.name = original.name;
     preview.matrixAutoUpdate = false;
+    if (original.matrixAutoUpdate) original.updateMatrix();
+    preview.matrix.copy(original.matrix);
+    this.hide(original, preview);
+    original.parent!.add(preview);
+    return preview;
+  }
+
+  private hide(original: THREE.Mesh, preview?: THREE.Mesh) {
     this.swaps.push({ original, preview, layerMask: original.layers.mask });
     // The editor's raycaster still picks procedural fixture parts on this layer.
     original.layers.set(BATCH_HIDDEN_LAYER);
-    original.parent!.add(preview);
-    return preview;
   }
 
   clearTargets() {
@@ -336,7 +582,7 @@ export class GearModels {
 
   private clearSwaps() {
     for (const { original, preview, layerMask } of this.swaps) {
-      preview.removeFromParent();
+      preview?.removeFromParent();
       original.layers.mask = layerMask;
     }
     this.swaps.length = 0;
@@ -356,6 +602,8 @@ export class GearModels {
       }
     }
     this.loaded.forEach(releaseHousing);
+    this.cellFaces.forEach(geometry => geometry.dispose());
+    this.cellFaces.clear();
     this.fitted.clear();
     this.loaded.clear();
     this.source.clear();

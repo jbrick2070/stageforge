@@ -11,7 +11,7 @@ const server = await createServer({
 });
 after(() => server.close());
 const load = path => server.ssrLoadModule('/src/' + path + '.ts');
-const { GearModels, fitGearGeometry, validateGearGlb } = await load('engine/gearModels');
+const { GearModels, fitGearGeometry, fixtureLensCells, validateGearGlb } = await load('engine/gearModels');
 const { StageEngine } = await load('engine/StageEngine');
 const { FixtureModelCache, MODEL_SPECS } = await load('engine/fixtureModels');
 const { createPreviewFlashState } = await load('engine/previewFlash');
@@ -24,6 +24,7 @@ const { BATCH_HIDDEN_LAYER } = await load('engine/renderBatcher');
 const { attachHeightHazeHook, createHeightHazeUniforms, detachHeightHazeHook, HEIGHT_HAZE_HOOK_ID } = await load('engine/heightHaze');
 const { hasShaderHook } = await load('engine/shaderHookRegistry');
 const { classifyHeroShadowMesh } = await load('engine/heroShadows');
+const { withExportRole } = await load('engine/exportRole');
 const hiddenLayer = 2 ** BATCH_HIDDEN_LAYER;
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -50,9 +51,9 @@ function fakeHousing() {
   return new THREE.Mesh(new THREE.BoxGeometry(2, 2, 4), new THREE.MeshStandardMaterial({ map: new THREE.Texture() }));
 }
 
-test('all 14 unchanged GLBs meet their declared budgets and retain Meshy texture labels', async () => {
+test('all 37 unchanged GLBs meet their declared budgets and retain Meshy texture labels', async () => {
   const records = JSON.parse(await readFile(new URL('../assets-src/gear/provenance.json', import.meta.url), 'utf8'));
-  assert.equal(Object.keys(records).length, 14);
+  assert.equal(Object.keys(records).length, 37);
   for (const [file, provenance] of Object.entries(records)) {
     const bytes = await readFile(new URL('../public/models/gear/' + file + '.glb', import.meta.url));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), provenance.glbSha256);
@@ -69,6 +70,141 @@ test('all 14 unchanged GLBs meet their declared budgets and retain Meshy texture
     assert.throws(() => validateGearGlb(bytes.subarray(0, -1), file.slice(5)));
     if (stats.triangles > 300) assert.throws(() => validateGearGlb(bytes, 'fx-yoke-slim'), /Invalid gear/);
   }
+});
+
+test('the Studio replaces the single glow disc with 7 or 19 tightly packed physical lenses', async () => {
+  const ids = new Map([
+    ['robe-spiider', 19], ['martin-mac-aura-xb', 19], ['robe-ledbeam-150', 7],
+    ['chauvet-rogue-r1-beamwash', 7], ['martin-mac-aura-xip', 7],
+  ]);
+  const fixtures = [...ids].flatMap(([id]) => [fixture(id, false), fixture(id, true)]);
+  const gear = new GearModels(change => change(), async () => { throw new Error('offline'); });
+  gear.setTargets(fixtures.map(fx => fx.gear));
+  await settle();
+
+  for (const { gear: { parts }, head } of fixtures) {
+    const count = ids.get(parts.spec.id);
+    const radius = parts.lensShape.radius;
+    const cells = fixtureLensCells(parts.spec, radius);
+    assert.equal(cells.length, count);
+    assert.equal(cells.filter(cell => cell.x === 0 && cell.y === 0).length, 1);
+    assert.ok(cells.every(cell => Math.hypot(cell.x, cell.y) + cell.radius <= radius));
+    for (const [index, a] of cells.entries()) for (const b of cells.slice(index + 1)) {
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > a.radius + b.radius);
+    }
+    const [original, preview] = head.children.filter(child => child.name === 'Optical lens');
+    assert.equal(original.layers.mask, hiddenLayer);
+    assert.equal(preview.geometry.index.count, count * 8 * 3);
+    assert.equal(preview.material, original.material);
+    assert.deepEqual(preview.matrix.elements, original.matrix.elements);
+  }
+  gear.dispose(true);
+  for (const { head } of fixtures) {
+    const lenses = head.children.filter(child => child.name === 'Optical lens');
+    assert.equal(lenses.length, 1);
+    assert.equal(lenses[0].layers.mask, 1);
+  }
+});
+
+test('a static-only rig chooses named and family housings, preserving procedural mounts and optical poses', async () => {
+  const create = StageEngine.prototype;
+  const jdc1 = create.createStrobeBar.call(fixtureContext, 0, 'glp-jdc1').mesh;
+  const molefay = create.createBlinderBank.call(fixtureContext, 'mole-richardson-molefay-4lite').group;
+  const co2 = create.createCo2JetUnit.call(fixtureContext, 'magicfx-co2jet-ii');
+  const genericFogger = create.createSmokeMachineUnit.call(fixtureContext);
+  const floorLaser = new THREE.Group();
+  const laserParts = fixtureContext.modelCache.getStatic('floor_laser', 'kvant-spectrum', true);
+  const chassis = withExportRole(new THREE.Mesh(laserParts.bodyGeo, material), 'stage');
+  chassis.name = 'Laser chassis';
+  floorLaser.add(chassis);
+  const root = new THREE.Group();
+  const rows = [
+    [jdc1, 'strobe', 'glp-jdc1', 'fx-jdc1'],
+    [molefay, 'blinder', 'mole-richardson-molefay-4lite', 'fx-molefay'],
+    [co2, 'co2', 'magicfx-co2jet-ii', 'fx-co2'],
+    [genericFogger, 'smoke', undefined, 'fogger'],
+    [floorLaser, 'floor_laser', 'kvant-spectrum', 'fx-laser-big'],
+  ];
+  const originals = rows.map(([group, kind, catalogId], i) => {
+    group.userData = { ...group.userData, kind, catalogId, unitId: String(i) };
+    root.add(group);
+    return group.children[0];
+  });
+  const optics = [jdc1, molefay].flatMap(group => group.children.slice(1));
+  const poses = optics.map(mesh => mesh.position.toArray());
+  const requested = [];
+  const gear = new GearModels(change => change(), async id => {
+    requested.push(id);
+    return fakeHousing();
+  });
+  gear.setFixtures([], root);
+  await settle();
+  assert.deepEqual(requested, rows.map(row => row[3]));
+  assert.equal(gear.housingCount, 5);
+  assert.ok(originals.every(body => body.layers.mask === hiddenLayer));
+  assert.deepEqual(optics.map(mesh => mesh.position.toArray()), poses);
+  for (const group of [jdc1, molefay]) {
+    const box = group.children.at(-1).geometry.boundingBox;
+    assert.ok(Math.abs(box.max.y - group.userData.mountOffsetY) < 1e-6);
+    assert.ok(box.max.z < Math.min(...group.children.slice(2, -1).map(lens => lens.position.z)));
+    for (const lens of group.children.slice(1, -1)) {
+      lens.geometry.computeBoundingBox();
+      const faceBox = lens.geometry.boundingBox.clone().translate(lens.position);
+      assert.ok(box.min.x <= faceBox.min.x && box.max.x >= faceBox.max.x, lens.name);
+      assert.ok(box.min.y <= faceBox.min.y && box.max.y >= faceBox.max.y, lens.name);
+    }
+  }
+  const stockCO2 = co2.children.at(-1).geometry.boundingBox;
+  assert.ok(Math.abs(stockCO2.min.y) < 1e-6);
+  assert.ok(Math.abs(stockCO2.max.y - 0.38) < 1e-6);
+  assert.ok(Math.abs(stockCO2.max.x - stockCO2.min.x - 0.29) < 1e-6);
+  const stockLaser = floorLaser.children.at(-1).geometry.boundingBox;
+  assert.ok(Math.abs(stockLaser.min.y + laserParts.spec.base.h / 2 + 0.02) < 1e-6);
+  gear.dispose(true);
+  assert.ok(originals.every(body => body.layers.mask === 1));
+});
+
+test('PARs and battens fit their assemblies and restore the original parts after disposal', async () => {
+  const par = fixture('chauvet-colorado-1-quad-zoom', false);
+  const bar = fixture('glp-impression-x4-bar-20', false);
+  par.root.userData.catalogId = 'chauvet-colorado-1-quad-zoom';
+  bar.root.userData.catalogId = 'glp-impression-x4-bar-20';
+  const requested = [];
+  const gear = new GearModels(change => change(), async id => {
+    requested.push(id);
+    return fakeHousing();
+  });
+  const before = [par, bar].map(opticsPose);
+  gear.setTargets([par.gear, bar.gear]);
+  await settle();
+  assert.deepEqual(requested, ['fx-par-can', 'fx-bar-base', 'fx-bar-head']);
+  assert.deepEqual([par, bar].map(opticsPose), before);
+  for (const item of [par, bar]) {
+    assert.equal(item.gear.base.layers.mask, hiddenLayer);
+    assert.equal(item.gear.yoke.layers.mask, hiddenLayer);
+  }
+  assert.equal(par.gear.mount.layers.mask, 1);
+  gear.dispose(true);
+  for (const item of [par, bar]) {
+    assert.equal(item.gear.base.layers.mask, 1);
+    assert.equal(item.gear.yoke.layers.mask, 1);
+  }
+});
+
+test('legacy washes select a housing with the same 19 physical lenses', async () => {
+  const optics = resolveMovingFixtureOptics({ type: 'wash' });
+  const legacy = StageEngine.prototype.createMovingFixture.call(fixtureContext, 'wash', 'wash', false,
+    0, 0, 1, 1, 16, null, optics);
+  const requested = [];
+  const gear = new GearModels(change => change(), async id => {
+    requested.push(id);
+    return fakeHousing();
+  });
+  gear.setTargets([legacy.gear]);
+  await settle();
+  assert.ok(requested.includes('fx-head-wash19'));
+  assert.equal(legacy.head.children.filter(node => node.name === 'Optical lens').at(-1).geometry.index.count, 19 * 8 * 3);
+  gear.dispose(true);
 });
 
 test('housing fit uses fixture dimensions and leaves the emission face in front of the housing', () => {
@@ -209,6 +345,12 @@ test('loaded housings preserve hardware picking, height haze and shadow classifi
 test('GLB and MVR output bytes stay identical with loaded preview housings', async () => {
   const rig = RIG_TEMPLATES.arena_mainstage;
   const { gear: target, root } = fixture('robe-megapointe', false);
+  const { gear: wash, root: washRoot } = fixture('martin-mac-aura-xb', false);
+  const fixed = new THREE.Group();
+  const blinder = StageEngine.prototype.createBlinderBank.call(fixtureContext, 'mole-richardson-molefay-4lite').group;
+  blinder.userData = { ...blinder.userData, catalogId: 'mole-richardson-molefay-4lite', kind: 'blinder', unitId: 'blinder:1' };
+  fixed.add(blinder);
+  const roots = [root, washRoot, fixed];
   const priorReader = globalThis.FileReader;
   globalThis.FileReader = class {
     readAsArrayBuffer(blob) {
@@ -226,17 +368,17 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
     yoke.rotation.y = -0.6;
     head.rotation.x = 0.8;
     const focus = { yoke, head, currentPan: 0.4, currentTilt: -0.3 };
-    const glb = async () => new Uint8Array(await (await exportStageGlb(rig, [root], mats, undefined, focus)).arrayBuffer());
+    const glb = async () => new Uint8Array(await (await exportStageGlb(rig, roots, mats, undefined, focus)).arrayBuffer());
     const beforeGlb = await glb();
     yoke.rotation.y = focus.currentPan;
     head.rotation.x = focus.currentTilt;
-    assert.deepEqual(new Uint8Array(await (await exportStageGlb(rig, [root], mats)).arrayBuffer()), beforeGlb);
+    assert.deepEqual(new Uint8Array(await (await exportStageGlb(rig, roots, mats)).arrayBuffer()), beforeGlb);
     yoke.rotation.y = -0.6;
     head.rotation.x = 0.8;
     const beforeMvr = exportMvr(rig);
-    gear.setTargets([target]);
+    gear.setTargets([target, wash], fixed);
     await settle();
-    assert.equal(gear.housingCount, 4);
+    assert.equal(gear.housingCount, 9);
     assert.deepEqual(await glb(), beforeGlb);
     assert.deepEqual(exportMvr(rig), beforeMvr);
     assert.equal(yoke.rotation.y, -0.6);

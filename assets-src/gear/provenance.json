@@ -98,5 +98,173 @@
     "remeshTaskId": "01a26948-29a1-74a5-bca0-bebcb0ae7913",
     "prompt": "Only the bottom base unit of a moving-head stage light, with no arms and no head: a low rounded square black box with a small blank screen, buttons, carry handles and four rubber feet.",
     "glbSha256": "e90ccc53dab0a841b001af89d44491d052a752212b15356800b62c2d4c5de7c6"
+  },
+  "prop-blinder": {
+    "sourcePictureSha256": "c70d44b9a4ef13fbb688ed97828f5e95a47ee594e18c206dbfccfe0e3164494e",
+    "drawTaskId": "01a26940-d2a1-7054-8a77-30bb8ede4ac9",
+    "genTaskId": "01a26946-cb72-7458-81d7-fac01d6e1c05",
+    "remeshTaskId": "01a26947-c296-7071-8843-7889900b1fef",
+    "prompt": "One four-lamp audience blinder light: a square black frame holding four large round silver reflector lamps in a two by two grid, on a U-shaped bracket.",
+    "glbSha256": "900444e299e17a7ec2b34d75001c4fc0c1e625ef2a202f33446257beb0ee80bf"
+  },
+  "prop-co2-jet": {
+    "sourcePictureSha256": "f88d4a47e29eb87fcc75f04e45f268dfe2aebb01c398ca33d078ef260de8b79c",
+    "drawTaskId": "01a26940-4363-7706-9b86-d7822b92c5a7",
+    "genTaskId": "01a26944-af86-76bc-b215-8f920d3b8984",
+    "remeshTaskId": "01a26945-5f6f-7454-894a-efafb5aa9758",
+    "prompt": "One stage CO2 jet cannon: a short black barrel pointing straight up from a sturdy square base with a chrome hose fitting.",
+    "glbSha256": "92a37152f819fdb81e5352a0dec30d73cb7c50e3f22baa5bd88f6ebb2e245b93"
+  },
+  "prop-fogger": {
+    "sourcePictureSha256": "ce57c41058bed74890c57cd976c6adb10be5bdd92253b7cb58321bb2593cc773",
+    "drawTaskId": "01a26940-43e5-720a-9284-d66d74bf5909",
+    "genTaskId": "01a26945-61af-723c-944b-32fb089779d9",
+    "remeshTaskId": "01a26946-2af2-73b2-8236-bd512d81ecce",
+    "prompt": "One stage fog machine: a black steel box with a round output nozzle on the front and a carry handle on top.",
+    "glbSha256": "e769e92ef4e8b7c1eeb0d2b0f7898eba53906f3d6648700630059b833cba3dc1"
+  },
+  "prop-fx-atme": {
+    "sourcePictureSha256": "23ee5ed2452e8f6e56743b757ce0212c313aa0c2240bcf95d32c4d80cd5ae852",
+    "drawTaskId": "01a26952-e31a-773a-9c81-69d97d1472e8",
+    "genTaskId": "01a2695a-3539-7736-82ef-74591183b99d",
+    "prompt": "A professional haze generator: a long rectangular purple painted metal box with a black carry handle on top, a brass filler cap, a small screen and buttons on one end and a short outlet nozzle at the other.",
+    "glbSha256": "db42b5265ae1ce216880f95e7f9026bfecc498f69221bcc54b1026b0bf149bf3"
+  },
+  "prop-fx-atomic": {
+    "sourcePictureSha256": "a2e07f3a19ad8213b8a991d9d6385dadeb5fc72e145ee44f1fd61b6a75596cd9",
+    "drawTaskId": "01a26952-86b9-7042-92cd-3518b2316436",
+    "genTaskId": "01a26959-386f-7527-b7ae-a30d11406aa4",
+    "prompt": "A wide black rectangular stage strobe: a deep box whose front is a honeycomb-textured diffuser over a silver reflector with one horizontal strip of white LEDs across the middle, held in a U-shaped black bracket pivoting at both short ends.",
+    "glbSha256": "a87eadb9f910d582a88ea323adc6907fa1f68fc536df1eae36ded60d9ad6c32b"
+  },
+  "prop-fx-bar-base": {
+    "sourcePictureSha256": "89c8eae94a9bc11f7645ba9b6b3abb6d183b96d7358224c2bd2932e39697edd6",
+    "drawTaskId": "01a26952-d896-70a5-858c-83146488c456",
+    "genTaskId": "01a26959-f2d3-7010-9571-30d56a5c5aa8",
+    "prompt": "A long flat black base rail for a motorised light bar: a slim rectangular box about ten times longer than it is tall with a small screen on the front and a short upright arm with a round pivot at each end, nothing between the arms.",
+    "glbSha256": "1e3e3c2164b7406afbfff1107cb220b66cdf19285d98fe1bc2b787a50620fc32"
+  },
+  "prop-fx-bar-head": {
+    "sourcePictureSha256": "189e2310cb897a92c9fd472d9e1d4b681fc62cd20cc6d8b84b0aebf7302e0861",
+    "drawTaskId": "01a26952-c4c9-7620-8690-f65e6e186c5b",
+    "genTaskId": "01a26959-af0c-71ea-b5bf-6b1fb77ab6a7",
+    "prompt": "Only the long head of a motorised LED light bar: a very slim black extruded aluminium bar about ten times longer than it is tall, a single row of exactly twenty small round lenses packed edge to edge along the front, ribs along the back, a round pivot cap at each end.",
+    "glbSha256": "31582524307d4aa5fb4de935da624c99a0ff7ddb451cbd2c00e181e3258efcb9"
+  },
+  "prop-fx-co2": {
+    "sourcePictureSha256": "13f876888b87bbaaa2a58a058c1cd45f32c778a5b2eb1688a661c252fe1ebbd5",
+    "drawTaskId": "01a26953-485c-7180-b19e-229994724f48",
+    "genTaskId": "01a2695b-2e9e-72f0-88bd-ca3ecbb18b8d",
+    "prompt": "A stage CO2 jet unit: a squat black steel box with a flat mounting bracket on one side, two sockets on the front, a ribbed silver hose coupling sticking out sideways and a short wide outlet on top.",
+    "glbSha256": "928a7ce1de4ffb75d930dac6069cd74d7dba1d7e870d7b50c53606b82418bce2"
+  },
+  "prop-fx-jdc1": {
+    "sourcePictureSha256": "748e5c0ff7653ba63cce958215bd720232357d045de0a5b85737ae6b2c37d413",
+    "drawTaskId": "01a26952-86b3-715f-861e-b230f70d0d17",
+    "genTaskId": "01a26958-643e-7226-9da1-d67448999e76",
+    "prompt": "A hybrid stage strobe: a wide flat black panel head whose face is a grid of many small white LED cells with one bright tube line across the middle, held by two short side arms on a deep black base box with a small screen, handles and vents.",
+    "glbSha256": "559b74591577eba5be4adf202812d592644b60a323642d61980b4c7b9fed886c"
+  },
+  "prop-fx-laser-big": {
+    "sourcePictureSha256": "29536944819dc6ad0fd8463e5dfadc57809b30d765e074d4bd1a96098bf0dae5",
+    "drawTaskId": "01a26953-5609-7622-b237-a18a04fb7e42",
+    "genTaskId": "01a2695b-a3b6-727c-aff4-883f3a34e15c",
+    "prompt": "A large weatherproof laser show projector: a heavy black sealed box with a ventilation grille low on the front and a square glass aperture above it, inside a protective black frame with a silver handle bar over the top.",
+    "glbSha256": "ed24fb9a7f02517f0710ec318c55aae5f681293e25eb3d735dce5e00a8263ed8"
+  },
+  "prop-fx-laser-club": {
+    "sourcePictureSha256": "1ffd81f6fe029ea260cf5f1062f7be0ca53112574b84ce1784d1bfec7cf26b08",
+    "drawTaskId": "01a26953-53c5-716a-b787-34b549a69cf3",
+    "genTaskId": "01a2695b-6d08-76c6-984e-c4bdae39b683",
+    "prompt": "A professional laser show projector: a black rectangular metal box, its front with a square glass aperture behind an adjustable black masking frame and two small plain yellow warning triangles, held in a brushed silver U-shaped bracket that arches over the top as a handle.",
+    "glbSha256": "4c81693a9b060760428f4b976f0dee28bbc652bd2ef5f854f9b8d24adabf8658"
+  },
+  "prop-fx-molefay": {
+    "sourcePictureSha256": "bd2e0cddb4a3fbda3bd7948c6bdd4b0dcafc653537f8e4c610410bac372e18bd",
+    "drawTaskId": "01a26952-9d6d-75e8-8b3a-65801d8acf16",
+    "genTaskId": "01a26959-848c-73bb-89f8-3fc0fbabdc05",
+    "prompt": "A classic four-lamp audience blinder: a shallow dark maroon painted sheet-steel box holding four round silver sealed-beam reflector lamps in a two by two grid, chrome rims with wire guards, a chrome U-shaped yoke.",
+    "glbSha256": "c0e5e67b97255313353509ff66786f29d20f52adcaba18e359fde375279ce15e"
+  },
+  "prop-fx-par-can": {
+    "sourcePictureSha256": "b57e587224ca37681c5a1f219c0a09c47d54923407a1d633728336c1984a487c",
+    "drawTaskId": "01a26952-4bdd-777e-8515-bc0addbbe246",
+    "genTaskId": "01a26958-4524-7110-a217-854011227df7",
+    "prompt": "A weatherproof black LED wash light shaped as a short finned round can with a frame holder around a face of exactly seven round lenses, hung in two flat black U-shaped bracket arms that pivot on its sides and can stand on the floor.",
+    "glbSha256": "9ca694b6677dbc5fece7a649c4876219b6ff81af34e4aeebf9617db1b8cc17da"
+  },
+  "prop-fx-par-source": {
+    "sourcePictureSha256": "28ce66f6fa3d17e4d6fdf2cce7d18b1a0c0343c04e24dbcaeed9e73c107d5d8a",
+    "drawTaskId": "01a26952-7346-7671-9af1-f4d48ce3c71a",
+    "genTaskId": "01a26958-5169-7327-b197-8c1ec94c9c31",
+    "prompt": "A black stage LED par light: a rounded can with a wide round front opening and one large frosted face, a square colour-frame holder with clips around it, a vented back, in a single U-shaped yoke.",
+    "glbSha256": "f6e16b1b63d9b5db3c4321cd3fe0a84c747ab7f4d2674cf1dff49945ff053210"
+  },
+  "prop-fx-strike4": {
+    "sourcePictureSha256": "5efe46991372e906416a10114df031fec384d0e45fee7442036af70e1738ca1d",
+    "drawTaskId": "01a26952-b158-7273-bd01-c81bfaa752e9",
+    "genTaskId": "01a26959-9958-700d-825d-0ec6bc4c2c5e",
+    "prompt": "A square black audience blinder made of four large round deep lamp pods arranged two by two in an open black cast frame, each pod with a fine grid guard and a warm golden centre, in a U-shaped yoke.",
+    "glbSha256": "0cd98d65f1e85080f6f99f0becafa18fc259146ac74ab88e3ff913e6d06004e5"
+  },
+  "prop-fx-theone": {
+    "sourcePictureSha256": "4eef1705f999df5709a9b6876d66e5a21718acf99db98bfd67a01e2883276cc1",
+    "drawTaskId": "01a26953-0267-72d7-832b-5bf3fc8d1368",
+    "genTaskId": "01a2695a-5bfb-71a6-baec-0e19fa993a46",
+    "prompt": "A large professional fog generator in an open black tubular steel frame on small wheels: inside it a tall black control unit with a screen, a round fan, a drawer, and two steel gas cylinders strapped to the side.",
+    "glbSha256": "8b549ba38584810684f2aa549098340853c2867e69d086a730198e9acde8f8f1"
+  },
+  "prop-fx-unique": {
+    "sourcePictureSha256": "f3bfa6a723cffc1c8a38fad0d48a91eef6d359e19f8b0c4b512466d4957a4f46",
+    "drawTaskId": "01a26953-0415-779a-9140-e5bb5c1646c1",
+    "genTaskId": "01a2695a-5f89-7324-8e82-227693da9203",
+    "prompt": "A compact haze machine: a boxy metal case with blue side panels and a black front, a top carry handle, an outlet with a fan grille on the front and a small control panel at the back.",
+    "glbSha256": "621b6ba0aad6bbfb366b4a50615b099602f77f44d7517c993426970f4b1024c4"
+  },
+  "prop-fx-viper": {
+    "sourcePictureSha256": "3962d6d330abe0010c531079bf903a671739dc28e0a9c551f5f8239b9d256159",
+    "drawTaskId": "01a26953-1643-75d4-8433-69afa3fe05c9",
+    "genTaskId": "01a2695a-eacb-73db-a3d0-6429ef3368ef",
+    "prompt": "A compact professional fog machine: a boxy blue metal case with black front and back panels, a round silver nozzle on the front, a white plastic fluid bottle standing on top and a button panel at the back.",
+    "glbSha256": "b8946c72d4449a4cecfe860f4f1150be1d1c65e01d67a8a5debd4ff1511da501"
+  },
+  "prop-fx-zr45": {
+    "sourcePictureSha256": "999d0d1f3a2ca8255ea8ea589eacb06a520e1342d7f48ffdde4f8c5c7a182f25",
+    "drawTaskId": "01a26953-408b-76dc-b75b-a2a7741d6f16",
+    "genTaskId": "01a2695a-efdb-74af-a449-721e6d404625",
+    "prompt": "A heavy professional fog machine: a long rounded black steel box with a large round silver nozzle in the middle of the front face, side vents and a big black hanging bracket arching over the top.",
+    "glbSha256": "b2e75978ad043f07cc7709fa9626655d0cbc4b29626f39c92d8f3f3dc47425c5"
+  },
+  "prop-hazer": {
+    "sourcePictureSha256": "15bc4f05374c2781031249ae265977039462bce35993b18340b622967b8f6a11",
+    "drawTaskId": "01a26940-5ef2-7350-bbd2-60def40c3f40",
+    "genTaskId": "01a26945-a43c-73c3-8bd0-4c4f2539655b",
+    "remeshTaskId": "01a26946-caad-76e5-a998-3a160df3e533",
+    "prompt": "One touring haze machine: a rugged black flight-case style unit with aluminium edges, an output vent and a small blank control panel.",
+    "glbSha256": "90549cfe87a81de4f32e3c1174455de5412b545aa52a349143117e1180d53422"
+  },
+  "prop-laser": {
+    "sourcePictureSha256": "b10c4c38a313ccfeb4a8011525d2b6e4597307e1d09126fdd53aabcb09027cf1",
+    "drawTaskId": "01a26940-1956-73ad-bc29-00b52fe44d71",
+    "genTaskId": "01a26944-98c6-72cd-9d03-d1bc7a3cd532",
+    "remeshTaskId": "01a26945-7b3e-7068-87c8-2bc315c6a210",
+    "prompt": "One compact professional stage laser projector: a black metal box with cooling vents, a clear glass window on the front and a U-shaped mounting bracket.",
+    "glbSha256": "f5dcb0abd37bb23c55939ee9e8d1208b4fd0e697dacc31dc71a3565b79c37691"
+  },
+  "prop-par": {
+    "sourcePictureSha256": "47dc75c4d63e719bfe031ebd16921c40c1d5a7a32835dff3a54a5d1961c1eef5",
+    "drawTaskId": "01a26940-84d6-72fa-aa91-6f2da76c875a",
+    "genTaskId": "01a26945-e7f4-71cb-b6fe-1ed5fd32efb8",
+    "remeshTaskId": "01a26946-e3ec-7307-9950-11e287691cf3",
+    "prompt": "One LED par stage light: a short black round can with a front face of many small round lenses and a U-shaped yoke bracket.",
+    "glbSha256": "edad83b7ddef8b098b2b3e92873ae6e90a92c8b46eecbdb58a360d0f9600c315"
+  },
+  "prop-strobe": {
+    "sourcePictureSha256": "401542335fd07e6ceac6068ab55737a062a641b5d2ac6752bbf0119ad79f6b39",
+    "drawTaskId": "01a26940-9cd4-7748-ad81-02271a234af6",
+    "genTaskId": "01a26946-71c3-7238-895e-1b5de99a1d09",
+    "remeshTaskId": "01a26947-5000-7555-a80e-32704b944735",
+    "prompt": "One rectangular stage strobe light: a wide flat black housing with one long horizontal tube in a shiny ridged reflector, on a U-shaped bracket.",
+    "glbSha256": "33ae40f315e90cff9c88aef5ffeaf9d85cb112b06de8124456cbcac662e340c7"
   }
 }

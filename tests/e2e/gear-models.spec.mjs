@@ -10,6 +10,11 @@ const gearPath = /\/models\/gear\/[^/?]+\.glb$/;
 
 test('Signal Tower and Arena render the textured housings and keep their fixtures batched', async ({ page }) => {
   const errors = [];
+  const models = new Set();
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    if (gearPath.test(path) && response.ok()) models.add(path.split('/').at(-1));
+  });
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (/THREE\.WebGLProgram/.test(message.text())) errors.push(message.text());
@@ -17,6 +22,10 @@ test('Signal Tower and Arena render the textured housings and keep their fixture
   await page.addInitScript(() => localStorage.setItem('stageforge.render.v1', JSON.stringify({ detailedHumans: false })));
   await page.goto('/?probe&no-sw');
   await expect.poll(async () => (await stats(page))?.gearMeshes).toBeGreaterThan(0);
+  expect([...models]).toEqual(expect.arrayContaining([
+    'prop-fx-atme.glb', 'prop-fx-zr45.glb', 'prop-fx-co2.glb', 'prop-fx-laser-club.glb',
+    'prop-fx-bar-head.glb', 'prop-fx-bar-base.glb',
+  ]));
   await expect.poll(async () => (await stats(page)).batching.instances).toBeGreaterThan(300);
 
   await openLegacyArena(page);

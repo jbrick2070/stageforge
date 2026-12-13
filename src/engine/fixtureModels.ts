@@ -93,7 +93,7 @@ export const MODEL_SPECS: Readonly<Record<string, ModelSpec>> = {
     motion: 'pan-tilt',
     base: { w: 0.24, h: 0.10, d: 0.20, lcd: true },
     yoke: { armH: 0.20, armW: 0.04, armD: 0.08, gap: 0.17 },
-    head: { kind: 'stub-cells', len: 0.17, dia: 0.15, cells: [3, 1], fins: false },
+    head: { kind: 'stub-cells', len: 0.17, dia: 0.15, cells: [7, 1], fins: false },
   },
 
   // ── Spot & Profile Moving Heads ─────────────────────────────────────────────
@@ -159,7 +159,7 @@ export const MODEL_SPECS: Readonly<Record<string, ModelSpec>> = {
     motion: 'pan-tilt',
     base: { w: 0.29, h: 0.11, d: 0.25, lcd: true },
     yoke: { armH: 0.22, armW: 0.048, armD: 0.095, gap: 0.22 },
-    head: { kind: 'stub-cells', len: 0.19, dia: 0.21, cells: [4, 4], fins: false },
+    head: { kind: 'stub-cells', len: 0.19, dia: 0.21, cells: [19, 1], fins: false },
   },
   'martin-mac-aura-xip': {
     id: 'martin-mac-aura-xip',
@@ -169,7 +169,7 @@ export const MODEL_SPECS: Readonly<Record<string, ModelSpec>> = {
     motion: 'pan-tilt',
     base: { w: 0.32, h: 0.12, d: 0.27, lcd: true },
     yoke: { armH: 0.24, armW: 0.052, armD: 0.105, gap: 0.24 },
-    head: { kind: 'stub-cells', len: 0.21, dia: 0.23, cells: [4, 4], fins: true, ip65Fins: true },
+    head: { kind: 'stub-cells', len: 0.21, dia: 0.23, cells: [7, 1], fins: true, ip65Fins: true },
   },
   'robe-spiider': {
     id: 'robe-spiider',
@@ -179,7 +179,7 @@ export const MODEL_SPECS: Readonly<Record<string, ModelSpec>> = {
     motion: 'pan-tilt',
     base: { w: 0.38, h: 0.13, d: 0.32, lcd: true, handles: 'side' },
     yoke: { armH: 0.29, armW: 0.06, armD: 0.12, gap: 0.30 },
-    head: { kind: 'stub-cells', len: 0.22, dia: 0.29, cells: [5, 4], fins: true },
+    head: { kind: 'stub-cells', len: 0.22, dia: 0.29, cells: [19, 1], fins: true },
   },
   'chauvet-rogue-r1-beamwash': {
     id: 'chauvet-rogue-r1-beamwash',
@@ -189,7 +189,7 @@ export const MODEL_SPECS: Readonly<Record<string, ModelSpec>> = {
     motion: 'pan-tilt',
     base: { w: 0.26, h: 0.10, d: 0.22, lcd: true },
     yoke: { armH: 0.22, armW: 0.045, armD: 0.09, gap: 0.20 },
-    head: { kind: 'stub-cells', len: 0.18, dia: 0.19, cells: [3, 3], fins: false },
+    head: { kind: 'stub-cells', len: 0.18, dia: 0.19, cells: [7, 1], fins: false },
   },
 
   // ── LED PARs & Battens ──────────────────────────────────────────────────────

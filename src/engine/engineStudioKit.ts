@@ -56,16 +56,16 @@ export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): Fi
   let loading = false;
   let offline = false;
   let model: GearModels | undefined;
-  let targets: readonly FixtureGearTarget[] = [];
+  let targets: readonly { gear: FixtureGearTarget }[] | undefined;
   const sync = () => {
-    if (offline) return;
-    if (model) model.setTargets(targets);
-    else if (!loading && targets.length) {
+    if (offline || !targets) return;
+    if (model) model.setFixtures(targets, root);
+    else if (!loading) {
       loading = true;
       void import('./gearModels').then(({ GearModels }) => {
-        if (offline || !targets.length) return;
+        if (offline || !targets) return;
         model = new GearModels(updateBatches);
-        model.setTargets(targets);
+        model.setFixtures(targets, root);
       }).catch(() => {
         // Keep the procedural housing if the optional chunk is unavailable.
       }).finally(() => { loading = false; });
@@ -78,15 +78,15 @@ export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): Fi
   return {
     get housingCount() { return model?.housingCount ?? 0; },
     setTargets(fixtures) {
-      targets = fixtures.map(fixture => fixture.gear);
+      targets = fixtures;
       sync();
     },
     clearTargets() {
-      targets = [];
+      targets = undefined;
       model?.clearTargets();
     },
     suspend() {
-      targets = [];
+      targets = undefined;
       release(true);
     },
     beginOfflineSuspend() {
@@ -98,7 +98,7 @@ export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): Fi
       sync();
     },
     dispose() {
-      targets = [];
+      targets = undefined;
       release(false);
     },
   };

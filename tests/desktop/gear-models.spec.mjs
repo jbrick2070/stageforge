@@ -17,10 +17,10 @@ test('built Desktop loads and renders the gear housings through the app protocol
     page.on('console', message => {
       if (/THREE\.WebGLProgram/.test(message.text())) errors.push(message.text());
     });
-    const model = page.waitForResponse(response =>
-      response.url().startsWith('stageforge://app/models/gear/') && response.ok());
+    const models = ['fx-head-megapointe', 'fx-atme', 'fx-co2'].map(id =>
+      page.waitForResponse(response => response.url() === `stageforge://app/models/gear/prop-${id}.glb` && response.ok()));
     await page.goto('stageforge://app/?probe');
-    await model;
+    await Promise.all(models);
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.renderStats().gearMeshes)).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   } finally {
