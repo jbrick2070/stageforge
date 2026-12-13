@@ -978,3 +978,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - **Lead review:** the one caller of `confirmDiscardBeforeOpen` handles its new return shape; the longer test timeouts are all in the new spec file; the `measureFrames` checkpoint deferral runs only under `?probe` and reschedules in `finally`.
 - **Logged, not fixed (Low), for the Wave A agy review:** on Desktop, an edit made while the native file read is in flight, after the user already chose to discard, is dropped without a second prompt.
 - **Pushed** `main` with Sprint 66. The Wave A agy review runs after Sprint 69, from base `f0e27e6`.
+
+### 2026-12-12 Sprint 83 — Look sheets and default-off neon
+
+- Scope ae1b784..6a6ef48. Added the Playwright sheet, fixed camera and simulation time, and seeded festival stars.
+- Default and legacy Custom neon are off. Opting in saves lookRevision and survives reload in Studio and Desktop.
+- StageEngine.ts fixed-time probe digest b37cb77bbede4aa291133b4f5a44f1f2c39005a97bab0efd469bc732576341c5 → 654c0ffcc768c51fa0406ee54523369b72093f6413c3a59c597b19e7d8a95968.
+- Sonnet 5.5 found 0 Critical, 0 High, 1 Medium and 1 Low. Replaced the stale receipt and verified the same-directory alias guard. Advisor and recheck skipped.
+- Fast gate passed after the XR opt-in and linked-view retry fixes. Safety 305 passed and 7 skipped. Serial safety 12 passed.
+- Focused production browser checks passed 10 ordinary and 2 serial cases. Neon CPU p50 opt-in cost was 0 ms desktop and 0.3 ms phone.
+- Built Desktop safety 21 passed and 1 skipped. The Desktop migration and reload regression passed.
+- Startup bytes against Wave F baseline for index.html and xr-show.html respectively. Default +153 B and +365 B. Pages +274 B and +497 B. Both guards passed.
+- [Look receipt](docs/receipts/look-sprint-83.json) covers 12 Balanced 1920×1080 views with 60 warmup and 240 measured frames each. Opting out saved one draw per view with primary LED mode and brightness preserved.
+- Two particle-free runs differed at 2,702 pixels across 12 images, with at most 882 per image and one 8-bit code value per channel. Exact repeatability remains open.
+- Captured baselines for 73, 74, 84, 76 and 85 under %LOCALAPPDATA%\stageforge-overnight\look\sprint-N\before, alongside Sprint 83 imagery.
+- Physical Quest 3S witness pending. Local main only with deployment pending.
