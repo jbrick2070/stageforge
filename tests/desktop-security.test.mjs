@@ -913,16 +913,24 @@ test('DL14-DL15: document-files validates .sfshow/.mvr magic bytes, argv extract
     assert.equal(rigAck.saveFormat, null);
     assert.equal(session.getCurrentDocument(1)?.canDirectSave, false);
 
-    // M4: Issuing a new openToken for the same window supersedes earlier un-acked tokens (no out-of-order clobber).
+    // A second delivery can race a successful installation whose acknowledgement is still in flight.
+    const installed = session.issueOpenToken(1, validSfshow);
+    const declined = session.issueOpenToken(1, validJson);
+    assert.equal((await session.ackOpen(1, { openToken: installed, ok: true })).accepted, true);
+    assert.equal((await session.ackOpen(1, { openToken: declined, ok: false })).accepted, false);
+    assert.equal(session.getCurrentDocument(1).displayName, validSfshow.displayName);
+
+    // A newer successful acknowledgement retires older tokens before they can rebind the file.
     const olderTok = session.issueOpenToken(1, validSfshow);
     const newerTok = session.issueOpenToken(1, validJson);
-    const staleAck = await session.ackOpen(1, { openToken: olderTok, ok: true, title: 'Stale' });
-    assert.equal(staleAck.accepted, false);
     // M5: Loose-show opened from generic .json preserves 'loose-show' saveFormat when resolvedSaveFormat is supplied.
     const looseAck = await session.ackOpen(1, { openToken: newerTok, ok: true, title: 'Loose Show', resolvedSaveFormat: 'loose-show' });
     assert.equal(looseAck.accepted, true);
     assert.equal(looseAck.saveFormat, 'loose-show');
     assert.ok(typeof looseAck.docGeneration === 'string' && looseAck.docGeneration.startsWith('doc-gen-'));
+    const staleAck = await session.ackOpen(1, { openToken: olderTok, ok: true, title: 'Stale' });
+    assert.equal(staleAck.accepted, false);
+    assert.equal(session.getCurrentDocument(1).docGeneration, looseAck.docGeneration);
 
     // M2: normalizeSaveTargetPath blocks cross-format overwrites and appends default extension when omitted.
     assert.ok(normalizeSaveTargetPath(path.join(tmp, 'myshow'), 'sfshow').endsWith('myshow.sfshow'));

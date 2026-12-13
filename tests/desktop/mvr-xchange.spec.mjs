@@ -41,16 +41,12 @@ async function openShow(page, source, asViewer = false) {
 }
 
 async function saveShow(app, page, target) {
-  await app.evaluate(({ session }, target) => {
-    globalThis.e2SaveState = 'waiting';
-    session.defaultSession.once('will-download', (_event, item) => {
-      item.setSavePath(target);
-      item.once('done', (_event, state) => { globalThis.e2SaveState = state; });
-    });
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, target);
   const files = await openFiles(page);
   await button(files, 'Save show JSON').click();
-  await expect.poll(() => app.evaluate(() => globalThis.e2SaveState)).toBe('completed');
+  await expect(page.getByText(`Saved ${path.basename(target)}.`, { exact: true })).toBeVisible();
   await button(files, 'Close Show files').click();
   return JSON.parse(await readFile(target, 'utf8'));
 }

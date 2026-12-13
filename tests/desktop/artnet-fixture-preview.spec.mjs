@@ -160,19 +160,13 @@ test('P4 Art-Net External Levels renders independently over desktop loopback and
     await button(reopened.drawer, 'Close DMX monitor').click();
 
     const savedPath = path.join(temp, 'p4-saved.stageforge.show.json');
-    await app.evaluate(({ session }, target) => {
-      globalThis.__p4Download = 'waiting';
-      const download = (_event, item) => {
-        session.defaultSession.off('will-download', download);
-        item.setSavePath(target);
-        item.once('done', (_event, state) => { globalThis.__p4Download = state; });
-      };
-      session.defaultSession.on('will-download', download);
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
     }, savedPath);
     await button(page, 'Show files').click();
     const files = page.getByRole('dialog', { name: 'Show files', exact: true });
     await button(files, 'Save show JSON').click();
-    await expect.poll(() => app.evaluate(() => globalThis.__p4Download)).toBe('completed');
+    await expect(page.getByText(`Saved ${path.basename(savedPath)}.`, { exact: true })).toBeVisible();
     const saved = JSON.parse(await readFile(savedPath, 'utf8'));
     expect(saved.cues).toEqual(show.cues);
     expect(saved.rig.trussPods[0].fixtures).toEqual(show.rig.trussPods[0].fixtures);

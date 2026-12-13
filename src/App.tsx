@@ -1569,6 +1569,7 @@ export const App: React.FC = () => {
   ) => {
     if (!openToken) return;
     if (ok) desktopDocEpochRef.current += 1;
+    const installedEpoch = desktopDocEpochRef.current;
     void window.stageforgeDesktop?.documentAction?.({
       type: 'ackOpen',
       openToken,
@@ -1576,8 +1577,11 @@ export const App: React.FC = () => {
       ...(title ? { title: title.slice(0, 128) } : {}),
       ...(restrictDirectSave ? { restrictDirectSave: true } : {}),
       ...(resolvedSaveFormat ? { resolvedSaveFormat } : {}),
-    })?.catch(() => {});
-  }, []);
+    })?.then((result) => {
+      if (ok && (result as { accepted?: boolean })?.accepted === false &&
+          desktopDocEpochRef.current === installedEpoch) detachDesktopDocument();
+    }).catch(() => {});
+  }, [detachDesktopDocument]);
   const setPendingMvr = (next: PendingMvr | null) => {
     const prev = pendingMvrRef.current;
     if (prev && prev !== next && prev.desktopOpenToken) {
@@ -1826,6 +1830,8 @@ export const App: React.FC = () => {
   const sessionDirtyMutationRevRef = useRef(0);
   const desktopDocumentRevisionRef = useRef(0);
   const desktopSaveRequestRef = useRef(0);
+  const desktopBindingSavesRef = useRef(0);
+  const desktopSavePreparationRef = useRef(Promise.resolve());
   // Viewer changes native file admission without changing the authored recovery snapshot.
   const publishDesktopDocument = useCallback((dirty: boolean, advanceRevision = false) => {
     if (advanceRevision) desktopDocumentRevisionRef.current += 1;
@@ -8073,44 +8079,55 @@ export const App: React.FC = () => {
       await saveDocument(requestedFormat);
       return;
     }
-    const saveRequest = ++desktopSaveRequestRef.current;
+    const saveCopy = type === 'saveAs' && requestedFormat !== 'sfshow';
+    const saveRequest = saveCopy ? desktopSaveRequestRef.current : ++desktopSaveRequestRef.current;
+    const copyCanConfirm = desktopBindingSavesRef.current === 0;
     const documentRevision = desktopDocumentRevisionRef.current;
     const save = captureSave();
-    const superseded = () => desktopSaveRequestRef.current !== saveRequest;
+    const superseded = () => !saveCopy && desktopSaveRequestRef.current !== saveRequest;
     const isStale = () => superseded() || save.isStale();
-    const docState = type === 'saveCurrent' ? await bridge.documentAction({ type: 'getState' }) : undefined;
-    if (superseded()) return;
-    if (isStale()) {
-      showToast(STALE_SAVE_MSG);
-      return;
-    }
-    const format = (docState?.canDirectSave && docState.saveFormat) || requestedFormat;
-    const serialized = await serializeCurrentShow(format, isStale);
-    if (superseded()) return;
-    if (!serialized || isStale()) {
-      showToast(STALE_SAVE_MSG);
-      return;
-    }
-    const res = await bridge.documentAction({
-      type,
-      format,
-      suggestedName: type === 'saveAs' && format !== 'sfshow'
-        ? stageDownloadFilename(serialized.rigName.slice(0, 224), stageArchiveExtension(format))
-        : serialized.rigName.slice(0, 128),
-      title: serialized.rigName.slice(0, 128),
-      documentRevision,
-      expectedDocGeneration: docState?.canDirectSave ? (docState.docGeneration ?? null) : null,
-      ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
+    // Submit in invocation order even when formats serialize at different speeds.
+    // The next preparation can proceed while main waits for a dialog or disk I/O.
+    const preparation = desktopSavePreparationRef.current.then(async () => {
+      if (isStale()) return null;
+      const docState = type === 'saveCurrent' ? await bridge.documentAction({ type: 'getState' }) : undefined;
+      if (isStale()) return null;
+      const format = (docState?.canDirectSave && docState.saveFormat) || requestedFormat;
+      const serialized = await serializeCurrentShow(format, isStale);
+      if (!serialized || isStale()) return null;
+      const result = bridge.documentAction({
+        type,
+        format,
+        suggestedName: saveCopy
+          ? stageDownloadFilename(serialized.rigName.slice(0, 224), stageArchiveExtension(format))
+          : serialized.rigName.slice(0, 128),
+        title: serialized.rigName.slice(0, 128),
+        documentRevision,
+        expectedDocGeneration: docState?.canDirectSave ? (docState.docGeneration ?? null) : null,
+        ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
+      });
+      return { format, serialized, result };
     });
-    if (superseded() || res.cancelled) return;
-    if (res.stale || isStale()) {
-      showToast(STALE_SAVE_MSG);
-    } else if (res.saved) {
-      markConfirmedDiskSave(save.ownership);
-      const saved = `Saved ${res.displayName || serialized.rigName}.`;
-      showToast(format === 'show' && serialized.file.stage?.layout?.models?.length
-        ? saved + ' Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).'
-        : saved);
+    desktopSavePreparationRef.current = preparation.then(() => {}, () => {});
+    if (!saveCopy) desktopBindingSavesRef.current += 1;
+    try {
+      const submitted = await preparation;
+      const res = await submitted?.result;
+      if (superseded() || res?.cancelled) return;
+      if (!submitted || res?.stale || isStale()) {
+        showToast(STALE_SAVE_MSG);
+      } else if (res?.saved) {
+        if (!saveCopy || (copyCanConfirm && desktopSaveRequestRef.current === saveRequest)) {
+          markConfirmedDiskSave(save.ownership);
+        }
+        const { format, serialized } = submitted;
+        const saved = `Saved ${res.displayName || serialized.rigName}.`;
+        showToast(format === 'show' && serialized.file.stage?.layout?.models?.length
+          ? saved + ' Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).'
+          : saved);
+      }
+    } finally {
+      if (!saveCopy) desktopBindingSavesRef.current -= 1;
     }
   };
 

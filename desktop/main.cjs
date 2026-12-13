@@ -443,6 +443,10 @@ async function openPathInWindow(filePath, { viewerOnly = false, allowGenericDial
   if (!isCurrent()) return reportChanged();
 
   const openToken = docSession.issueOpenToken(contents.id, doc);
+  if (!openToken) {
+    dialog.showErrorBox('Could not open file', 'Too many file opens are pending. Try again after they finish.');
+    return false;
+  }
   contents.send('stageforge:rig-command', doc.command, doc.source, {
     openToken,
     displayName: doc.displayName,
@@ -861,7 +865,7 @@ function registerDesktopIpc() {
         if (!revisionMatches() || docSession.hasPendingOpens(wcId) ||
             (command.type === 'saveCurrent' && (current?.canDirectSave ? current.docGeneration : null) !==
               command.expectedDocGeneration)) return stale;
-        const transaction = documentSaves.begin(wcId);
+        const transaction = documentSaves.begin(saveCopy ? undefined : wcId);
         try {
           const canBind = () => transaction.isLatest() && !event.sender.isDestroyed() && !isRestricted(wcId) &&
             docSession.getWindowEpoch(wcId) === startWindowEpoch && !docSession.hasPendingOpens(wcId);

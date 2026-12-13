@@ -133,6 +133,47 @@ test('edits during File Open and after Recent Files discard consent stay on the 
   expect(JSON.parse(await readFile(first, 'utf8')).cues).toHaveLength(fixture.cues.length);
 });
 
+test('a second native Open cannot detach the file installed by the first Open', async () => {
+  const secondText = await readFile(second, 'utf8');
+  const third = path.join(tmp, 'third.stageforge.show.json');
+  await writeFile(third, secondText.replace('Second native show', 'Third native show'));
+  await page.evaluate(source => {
+    const parse = JSON.parse;
+    let reads = 0;
+    JSON.parse = function (input, reviver) {
+      // The first parse preloads the schema. The second runs synchronously past the replacement guard.
+      if (input === source && ++reads === 2) {
+        JSON.parse = parse;
+        console.info('Second native show is installing');
+        const until = performance.now() + 1500;
+        while (performance.now() < until) { /* simulate a slow synchronous parse */ }
+      }
+      return parse(input, reviver);
+    };
+  }, secondText);
+  const installing = page.waitForEvent('console', msg => msg.text() === 'Second native show is installing');
+  await app.evaluate(({ dialog, Menu }, filePath) => {
+    let count = 0;
+    dialog.showOpenDialog = async () => ++count === 1
+      ? { canceled: false, filePaths: [filePath] }
+      : new Promise(resolve => { globalThis.finishSecondPicker = resolve; });
+    const item = Menu.getApplicationMenu().getMenuItemById('file-open');
+    item.click();
+    item.click();
+  }, second);
+  await installing;
+  await app.evaluate((_electron, filePath) => {
+    globalThis.finishSecondPicker({ canceled: false, filePaths: [filePath] });
+  }, third);
+  await expect(page.getByText('File open cancelled because the current show changed while opening.')).toBeVisible();
+  expect(await state()).toMatchObject({ hasPendingOpen: false, displayName: path.basename(second) });
+  await storeCue();
+  await menu('file-save');
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  expect(JSON.parse(await readFile(second, 'utf8')).cues).toHaveLength(fixture.cues.length + 1);
+  expect(JSON.parse(await readFile(first, 'utf8')).cues).toHaveLength(fixture.cues.length);
+});
+
 test('a show copy delayed at fsync cannot overwrite a newer save to the same file', async () => {
   const initial = await readFile(first);
   await storeCue();
@@ -152,6 +193,30 @@ test('a show copy delayed at fsync cannot overwrite a newer save to the same fil
   await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
   expect(JSON.parse(await readFile(first, 'utf8')).cues).toHaveLength(fixture.cues.length + 2);
   expect((await readdir(tmp)).filter(name => name.startsWith('.stageforge-tmp-'))).toEqual([]);
+});
+
+test('a cancelled copy and a copy to a different path leave an in-flight Save intact', async () => {
+  const copy = path.join(tmp, 'copy.stageforge.show.json');
+  const initial = await readFile(first);
+  await storeCue();
+  await pauseFileOperation('sync');
+  await menu('file-save');
+  await expect.poll(filePauseCount).toBe(1);
+  await app.evaluate(({ dialog }, filePath) => {
+    globalThis.copyPickers = 0;
+    dialog.showSaveDialog = async () => ++globalThis.copyPickers === 1
+      ? { canceled: true }
+      : { canceled: false, filePath };
+  }, copy);
+  await menu('file-save-show');
+  await expect.poll(() => app.evaluate(() => globalThis.copyPickers)).toBe(1);
+  await menu('file-save-show');
+  await expect(page.getByText(`Saved ${path.basename(copy)}.`, { exact: true })).toBeVisible();
+  expect(await readFile(first)).toEqual(initial);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await releaseFileOperation(0);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'false');
+  expect(await readFile(first)).toEqual(await readFile(copy));
 });
 
 test('Viewer cancels a pending native relink and leaves both Save commands usable', async () => {

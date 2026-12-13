@@ -236,8 +236,8 @@ function createDocumentSaveQueue() {
   function begin(wcId) {
     const order = ++sequence;
     active.add(order);
-    latestByWindow.set(wcId, order);
-    const isLatest = () => latestByWindow.get(wcId) === order;
+    if (wcId !== undefined) latestByWindow.set(wcId, order);
+    const isLatest = () => wcId === undefined || latestByWindow.get(wcId) === order;
 
     async function write(targetPath, data, isCurrent) {
       // Atomic rename replaces a directory entry. Resolve parent aliases without following a leaf symlink.
@@ -261,7 +261,7 @@ function createDocumentSaveQueue() {
     }
 
     function finish() {
-      if (isLatest()) latestByWindow.delete(wcId);
+      if (wcId !== undefined && isLatest()) latestByWindow.delete(wcId);
       active.delete(order);
       // Keep a completed destination's order while any older dialog may still choose it.
       const oldest = active.values().next().value ?? Infinity;
@@ -446,24 +446,18 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
   }
 
   function issueOpenToken(wcId, doc) {
-    // M4: Supersede any earlier un-acked open token for this window so out-of-order acks can never clobber a newer open.
-    for (const [oldToken, entry] of pendingOpens) {
-      if (entry.wcId === wcId) pendingOpens.delete(oldToken);
-    }
+    // A dispatched open can already have installed in the renderer while its acknowledgement is in transit.
+    if (pendingOpens.size >= 32) return null;
     const openToken = `doc-open-${++tokenSeq}`;
     pendingOpens.set(openToken, {
       wcId,
+      order: tokenSeq,
       filePath: doc.filePath,
       displayName: doc.displayName,
       kind: doc.kind,
       canDirectSave: doc.canDirectSave,
       saveFormat: doc.saveFormat,
     });
-    // Bound map growth if a renderer never acks.
-    if (pendingOpens.size > 32) {
-      const oldestKey = pendingOpens.keys().next().value;
-      if (oldestKey) pendingOpens.delete(oldestKey);
-    }
     return openToken;
   }
 
@@ -475,6 +469,9 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
     if (!ok) {
       // Failed validation MUST NOT alter current document path or Recent Files (DL15).
       return { accepted: false };
+    }
+    for (const [olderToken, entry] of pendingOpens) {
+      if (entry.wcId === wcId && entry.order < pending.order) pendingOpens.delete(olderToken);
     }
     const canDirectSave = restrictDirectSave ? false : pending.canDirectSave;
     // M5: If a loose-show manifest was opened from a generic `.json` or `.stageforge.show.json`, preserve `'loose-show'` format on Save.
