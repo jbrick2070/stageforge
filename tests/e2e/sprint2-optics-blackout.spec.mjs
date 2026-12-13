@@ -41,13 +41,20 @@ test('Arena Rock keeps illuminated lenses while zero haze removes the beam bodie
       }
       return { changedFraction: changed / (a.length / 4), lens };
     };
-    return { hazy: await capture(0.75), dry: await capture(0) };
+    const hazy = await capture(0.75);
+    const dry = await capture(0);
+    probe.setBatching(true, { proxies: true });
+    probe.setCameraPose([-10, 10, 7], [-6, 11, 0]);
+    const dryTruss = await capture(0);
+    return { hazy, dry, dryTruss };
   });
   expect(samples.hazy.changedFraction).toBeGreaterThan(0.025);
   // With particles and bloom off, the dry cone still contributes its small aperture glow.
   expect(samples.dry.changedFraction).toBeGreaterThan(0);
   expect(samples.dry.changedFraction).toBeLessThan(0.005);
   expect(samples.dry.lens).toBe(true);
+  expect(samples.dryTruss.changedFraction).toBeGreaterThan(0);
+  expect(samples.dryTruss.changedFraction).toBeLessThan(0.025);
 });
 
 test('Sprint 2: optical lens glare, tungsten thermal lag, static proxy merge, and 1-LSB blackout parity @safety', async ({ page }) => {

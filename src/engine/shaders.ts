@@ -209,7 +209,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   const float BEAM_NEAR_FADE_START_M = 0.60;
   const float BEAM_NEAR_FADE_END_M = 3.00;
   const float BEAM_LENS_GAIN = 0.30;
-  const float BEAM_LENS_FALLOFF = 35.0;
+  const float BEAM_LENS_FALLOFF = 160.0;
   const float BEAM_LENS_HAZE_FLOOR = 0.06;
 
   float beamHgPhase(float mu) {
