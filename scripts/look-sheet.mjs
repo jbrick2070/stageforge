@@ -3,7 +3,7 @@
 import { chromium, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, createServer, preview } from 'vite';
@@ -214,8 +214,13 @@ async function countChangedPixels(page, before, after) {
 
 async function main() {
   const compareDir = values.compare && resolve(values.compare);
-  if (compareDir === resolve(directory)) throw new Error('--compare must point to a different capture directory');
   if (compareDir) {
+    await mkdir(directory, { recursive: true });
+    const [reference, output] = await Promise.all([realpath(compareDir), realpath(directory)]);
+    const normalize = path => process.platform === 'win32' ? path.toLowerCase() : path;
+    if (normalize(reference) === normalize(output)) {
+      throw new Error('--compare must point to a different capture directory');
+    }
     await Promise.all(views.flatMap(view => [captureFile(view.id), particleFreeFile(view.id)]
       .map(file => access(join(compareDir, file)))));
   }

@@ -135,6 +135,21 @@ test('neon defaults off in fresh Studio and legacy Custom, and an explicit choic
   await expect(await openNeonSettings()).toBeChecked();
 });
 
+test('look-sheet steps use an exact time only in a paused preview', async ({ page }) => {
+  await page.goto('/?probe');
+  await page.waitForFunction(() => window.stageforgeProbe?.stepAndReadLuminance);
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 6, 24], [0, 5, 0]));
+  await expect(page.evaluate(() => window.stageforgeProbe.stepAndReadLuminance(16, undefined, 24_000)))
+    .rejects.toThrow('paused, isolated preview');
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
+  for (const time of [-1, NaN]) {
+    await expect(page.evaluate(time => window.stageforgeProbe.stepAndReadLuminance(16, undefined, time), time))
+      .rejects.toThrow('nonnegative time');
+  }
+  const step = await page.evaluate(() => window.stageforgeProbe.stepAndReadLuminance(16, undefined, 24_000));
+  expect(step.elapsedMs).toBe(24_000);
+});
+
 test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle @safety', async ({ page }, testInfo) => {
   test.setTimeout(360_000);
   await openNeonArena(page);
