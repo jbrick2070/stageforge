@@ -1,6 +1,6 @@
 {
   "sprint": 83,
-  "baseRevision": "f94c4e0",
+  "baseRevision": "b5933db",
   "dirty": false,
   "source": "fresh-build",
   "drawingBufferSize": {
@@ -28,13 +28,18 @@
         ]
       },
       "counts": {
-        "calls": 168,
-        "triangles": 399480,
-        "textures": 25
+        "calls": 220,
+        "triangles": 806514,
+        "textures": 77
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 621574
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -54,31 +59,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "0cf77420550cab2a9169e67e76d8807e97e9e7e92c92d45189c2b241732b821e",
+      "particleFreeSha256": "b6ae199417b109f7bbc96c564b1a13fbb17a7575432c7cb5f76e5c5b2e1501f3",
+      "referenceParticleFreeSha256": "b6ae199417b109f7bbc96c564b1a13fbb17a7575432c7cb5f76e5c5b2e1501f3",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 1.0999999940395355,
         "p95": 1.300000011920929,
-        "p99": 7.699999988079071,
+        "p99": 5.9000000059604645,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.154304,
-        "p95": 1.619968,
-        "p99": 4.803776,
-        "samples": 237
+        "p50": 1.222176,
+        "p95": 1.795104,
+        "p99": 5.093184,
+        "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.300000011920929,
-        "p95": 5.4000000059604645,
-        "p99": 10.599999994039536,
+        "p50": 4.399999976158142,
+        "p95": 5.200000017881393,
+        "p99": 9.599999994039536,
         "samples": 240
       },
-      "medianFps": 232.55813889016068,
+      "medianFps": 227.2727285042282,
       "meanCalls": 220,
-      "meanTriangles": 806523.3833333333
+      "meanTriangles": 806524.65
     },
     {
       "id": "front-row",
@@ -96,13 +102,18 @@
         ]
       },
       "counts": {
-        "calls": 136,
-        "triangles": 392072,
-        "textures": 24
+        "calls": 209,
+        "triangles": 1502542,
+        "textures": 97
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1199756
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -122,31 +133,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "b49eba4ea669ab5257ed0da203635700f6b596fdaa332cc380d0c2e685549271",
+      "particleFreeSha256": "ab5db2baba77c23058c6ac06012dd134677cfbf9b6e0cfdc356334c94451845a",
+      "referenceParticleFreeSha256": "ab5db2baba77c23058c6ac06012dd134677cfbf9b6e0cfdc356334c94451845a",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 1.0999999940395355,
-        "p95": 1.5,
-        "p99": 8.900000005960464,
+        "p95": 1.300000011920929,
+        "p99": 8.300000011920929,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.3776,
-        "p95": 2.4984,
-        "p99": 4.40032,
+        "p50": 1.412736,
+        "p95": 1.768288,
+        "p99": 2.9104,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.399999976158142,
-        "p95": 5.5999999940395355,
-        "p99": 10.900000005960464,
+        "p50": 4.4000000059604645,
+        "p95": 5,
+        "p99": 11.300000011920929,
         "samples": 240
       },
-      "medianFps": 227.2727285042282,
+      "medianFps": 227.27272696485204,
       "meanCalls": 209,
-      "meanTriangles": 1502551.2666666666
+      "meanTriangles": 1502552.5916666666
     },
     {
       "id": "stage-side",
@@ -164,13 +176,18 @@
         ]
       },
       "counts": {
-        "calls": 168,
-        "triangles": 399480,
-        "textures": 25
+        "calls": 248,
+        "triangles": 1464995,
+        "textures": 105
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1113526
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -190,31 +207,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "885fc79c2f25ab2382f54ec7f65bbf24401d8ade116d8a39fae1562d77d3d57b",
+      "particleFreeSha256": "1ed568510ac9a79d076e9a9f5c34cd1e9ac41982ec16d65e7a3004a312cbabce",
+      "referenceParticleFreeSha256": "1ed568510ac9a79d076e9a9f5c34cd1e9ac41982ec16d65e7a3004a312cbabce",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
-        "p50": 1.199999988079071,
+        "p50": 1.100000023841858,
         "p95": 1.4000000059604645,
-        "p99": 7.699999988079071,
+        "p99": 7.399999976158142,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.77312,
-        "p95": 2.020928,
-        "p99": 3.6384,
+        "p50": 1.76208,
+        "p95": 2.076224,
+        "p99": 2.212416,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.4000000059604645,
-        "p95": 5,
-        "p99": 10.400000005960464,
+        "p50": 4.200000017881393,
+        "p95": 5.199999988079071,
+        "p99": 10.899999976158142,
         "samples": 240
       },
-      "medianFps": 227.27272696485204,
+      "medianFps": 238.09523708155368,
       "meanCalls": 248,
-      "meanTriangles": 1465004.225
+      "meanTriangles": 1465005.575
     },
     {
       "id": "pa-close-up",
@@ -232,13 +250,18 @@
         ]
       },
       "counts": {
-        "calls": 141,
-        "triangles": 395732,
-        "textures": 25
+        "calls": 160,
+        "triangles": 802924,
+        "textures": 44
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 891159
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -258,31 +281,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "7963a79f7d54a543b0e8cd71361b272b17dbaa70d262e3771b6eeaa3dc27c34e",
+      "particleFreeSha256": "22cbd9eb7edffbd2e263f3f64ad3aae0f2870d583f2d065a98dc5ffed9df1e24",
+      "referenceParticleFreeSha256": "22cbd9eb7edffbd2e263f3f64ad3aae0f2870d583f2d065a98dc5ffed9df1e24",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
-        "p50": 0.9000000059604645,
-        "p95": 1.2999999821186066,
+        "p50": 1,
+        "p95": 1.199999988079071,
         "p99": 6.5999999940395355,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.399584,
-        "p95": 1.575168,
-        "p99": 2.70224,
-        "samples": 237
+        "p50": 1.35264,
+        "p95": 1.607168,
+        "p99": 3.949664,
+        "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
         "p50": 4.299999982118607,
-        "p95": 5.5,
-        "p99": 10.299999982118607,
+        "p95": 5.0999999940395355,
+        "p99": 9.699999988079071,
         "samples": 240
       },
       "medianFps": 232.55814050196827,
       "meanCalls": 160,
-      "meanTriangles": 802933.2583333333
+      "meanTriangles": 802934.625
     },
     {
       "id": "overhead",
@@ -300,13 +324,18 @@
         ]
       },
       "counts": {
-        "calls": 168,
-        "triangles": 399480,
-        "textures": 25
+        "calls": 215,
+        "triangles": 766073,
+        "textures": 72
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 371433
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -326,31 +355,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "c99bf10cf499125c6fdba7c8e6cc18a515e7b2ba2876626ab4ff6ce01c661c06",
+      "particleFreeSha256": "389cd751878cf18f24d343976bef64b90fd3b2363a640b835fcbd9ecc02c99ab",
+      "referenceParticleFreeSha256": "389cd751878cf18f24d343976bef64b90fd3b2363a640b835fcbd9ecc02c99ab",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
-        "p50": 1,
-        "p95": 1.2999999821186066,
-        "p99": 5.899999976158142,
+        "p50": 1.0999999940395355,
+        "p95": 1.399999976158142,
+        "p99": 5.5999999940395355,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.147424,
-        "p95": 1.694816,
-        "p99": 2.827008,
-        "samples": 238
+        "p50": 1.785952,
+        "p95": 8.307168,
+        "p99": 9.258272,
+        "samples": 237
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.300000011920929,
+        "p50": 4.4000000059604645,
         "p95": 5.4000000059604645,
-        "p99": 9.199999988079071,
+        "p99": 8.400000005960464,
         "samples": 240
       },
-      "medianFps": 232.55813889016068,
+      "medianFps": 227.27272696485204,
       "meanCalls": 215,
-      "meanTriangles": 766083.025
+      "meanTriangles": 766083.6416666667
     },
     {
       "id": "wide-arena",
@@ -368,13 +398,18 @@
         ]
       },
       "counts": {
-        "calls": 168,
-        "triangles": 399480,
-        "textures": 25
+        "calls": 224,
+        "triangles": 816474,
+        "textures": 81
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 560423
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -394,31 +429,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "e62992ba3ff69389788322cec0162e81e7188d0b47b3257223c35e3942745b82",
+      "particleFreeSha256": "7120f54b64c9428e26abcf8f2cd6ffd35db51354e63631512a15eb38863fb32c",
+      "referenceParticleFreeSha256": "7120f54b64c9428e26abcf8f2cd6ffd35db51354e63631512a15eb38863fb32c",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 1.0999999940395355,
-        "p95": 1.4000000059604645,
-        "p99": 7.600000023841858,
+        "p95": 1.300000011920929,
+        "p99": 6.100000023841858,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.287104,
-        "p95": 1.703136,
-        "p99": 3.177472,
+        "p50": 1.275232,
+        "p95": 2.11184,
+        "p99": 2.99664,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.200000017881393,
-        "p95": 5.299999982118607,
-        "p99": 9.799999982118607,
+        "p50": 4.300000011920929,
+        "p95": 5.5,
+        "p99": 8.600000023841858,
         "samples": 240
       },
-      "medianFps": 238.09523708155368,
+      "medianFps": 232.55813889016068,
       "meanCalls": 224,
-      "meanTriangles": 816483.5083333333
+      "meanTriangles": 816484.6583333333
     },
     {
       "id": "z-crowd",
@@ -436,13 +472,18 @@
         ]
       },
       "counts": {
-        "calls": 145,
-        "triangles": 380500,
-        "textures": 25
+        "calls": 231,
+        "triangles": 1560040,
+        "textures": 111
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1199761
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -462,31 +503,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "cfc8b2fbd300c389552357be445487a48e6302b3488dae1b94e9f35011db3120",
+      "particleFreeSha256": "8c6b33b2279585693f2e80fb9b2540fc016b3551542251796d1577a2c2d89b3b",
+      "referenceParticleFreeSha256": "8c6b33b2279585693f2e80fb9b2540fc016b3551542251796d1577a2c2d89b3b",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
-        "p50": 1.199999988079071,
+        "p50": 1.100000023841858,
         "p95": 1.5,
-        "p99": 12.400000005960464,
+        "p99": 9.300000011920929,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.715584,
-        "p95": 2.080768,
-        "p99": 2.994848,
+        "p50": 1.647968,
+        "p95": 2.12416,
+        "p99": 3.602784,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.299999982118607,
-        "p95": 5.0999999940395355,
-        "p99": 15.400000005960464,
+        "p50": 4.4000000059604645,
+        "p95": 5.199999988079071,
+        "p99": 12.700000017881393,
         "samples": 240
       },
-      "medianFps": 232.55814050196827,
+      "medianFps": 227.27272696485204,
       "meanCalls": 231,
-      "meanTriangles": 1560049.225
+      "meanTriangles": 1560050.6
     },
     {
       "id": "z-deck",
@@ -504,13 +546,18 @@
         ]
       },
       "counts": {
-        "calls": 127,
-        "triangles": 376056,
-        "textures": 25
+        "calls": 177,
+        "triangles": 1365535,
+        "textures": 75
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1199692
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -530,31 +577,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "0e25315042bcd78887843d7a5bfc6e69cd0524896d6e2a94e608c352a7b1416a",
+      "particleFreeSha256": "c0336e81e337ef3a287005f2dc9daaf43398c9e779344aa1e393c1bdac08d9c6",
+      "referenceParticleFreeSha256": "c0336e81e337ef3a287005f2dc9daaf43398c9e779344aa1e393c1bdac08d9c6",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 1,
-        "p95": 1.2999999821186066,
-        "p99": 10.299999982118607,
+        "p95": 1.2000000178813934,
+        "p99": 7.5999999940395355,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.36016,
-        "p95": 2.682368,
-        "p99": 4.643488,
+        "p50": 1.430048,
+        "p95": 2.1176,
+        "p99": 3.801856,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.4000000059604645,
-        "p95": 5.199999988079071,
-        "p99": 13.299999982118607,
+        "p50": 4.300000011920929,
+        "p95": 5.0999999940395355,
+        "p99": 10.200000017881393,
         "samples": 240
       },
-      "medianFps": 227.27272696485204,
+      "medianFps": 232.55813889016068,
       "meanCalls": 177,
-      "meanTriangles": 1365544.325
+      "meanTriangles": 1365545.5833333333
     },
     {
       "id": "z-truss",
@@ -572,13 +620,18 @@
         ]
       },
       "counts": {
-        "calls": 127,
-        "triangles": 387790,
-        "textures": 24
+        "calls": 139,
+        "triangles": 604155,
+        "textures": 36
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 899481
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -598,31 +651,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "4426414baeaf3e69585cb375a06c597ee5bc76f18f68805d3706c6c578d5de30",
+      "particleFreeSha256": "1607ec6c73b3adf5c6483bb7135b087e444f004978f54727a47665e6abd0a7cd",
+      "referenceParticleFreeSha256": "1607ec6c73b3adf5c6483bb7135b087e444f004978f54727a47665e6abd0a7cd",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 0.9000000059604645,
-        "p95": 1.199999988079071,
-        "p99": 9.199999988079071,
+        "p95": 1.0999999940395355,
+        "p99": 7.200000017881393,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.373856,
-        "p95": 2.804256,
-        "p99": 4.068544,
+        "p50": 1.32144,
+        "p95": 1.516672,
+        "p99": 2.735648,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.300000011920929,
-        "p95": 5.4000000059604645,
-        "p99": 11.200000017881393,
+        "p50": 4.399999976158142,
+        "p95": 4.9000000059604645,
+        "p99": 10.799999982118607,
         "samples": 240
       },
-      "medianFps": 232.55813889016068,
+      "medianFps": 227.2727285042282,
       "meanCalls": 139,
-      "meanTriangles": 604164.3083333333
+      "meanTriangles": 604165.6416666667
     },
     {
       "id": "dim",
@@ -640,13 +694,18 @@
         ]
       },
       "counts": {
-        "calls": 173,
-        "triangles": 415426,
-        "textures": 24
+        "calls": 225,
+        "triangles": 822436,
+        "textures": 76
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 621574
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -666,31 +725,32 @@
         "mode": 0,
         "brightness": 0.2016
       },
-      "particleFreeSha256": "e1a564d2bc28da354fd85cad69ba3bf0b388e40b6d90494e8e260112d619a572",
+      "particleFreeSha256": "11e9275ab306143c6b81d5a960d980dd0991f268e49ff20c8de9990587abddfb",
+      "referenceParticleFreeSha256": "11e9275ab306143c6b81d5a960d980dd0991f268e49ff20c8de9990587abddfb",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 1.199999988079071,
-        "p95": 1.5,
-        "p99": 8.199999988079071,
+        "p95": 1.5999999940395355,
+        "p99": 6.5999999940395355,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.064448,
-        "p95": 1.632416,
-        "p99": 5.5376,
+        "p50": 1.015776,
+        "p95": 1.438528,
+        "p99": 3.729632,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.300000011920929,
-        "p95": 5.5,
-        "p99": 11.5,
+        "p50": 4.399999976158142,
+        "p95": 5.300000011920929,
+        "p99": 9.5,
         "samples": 240
       },
-      "medianFps": 232.55813889016068,
+      "medianFps": 227.2727285042282,
       "meanCalls": 225,
-      "meanTriangles": 822453.2416666667
+      "meanTriangles": 822441.2833333333
     },
     {
       "id": "detroit",
@@ -715,6 +775,11 @@
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "unrequested",
+        "promoted": 0,
+        "triangles": 0
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -731,26 +796,27 @@
         "extraBufferBytes": 0
       },
       "mainWall": {},
-      "particleFreeSha256": "b54357793cdf23c3158652d6dc2ac2241b6883a6477cceb0af84f97e2a9e69e0",
+      "particleFreeSha256": "3bba35f32be5c275e1f0ca4cd25f715683c04d9adb21bf72467db44d8e14b3fc",
+      "referenceParticleFreeSha256": "3bba35f32be5c275e1f0ca4cd25f715683c04d9adb21bf72467db44d8e14b3fc",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 0.699999988079071,
-        "p95": 0.8999999761581421,
+        "p95": 0.9000000059604645,
         "p99": 1.0999999940395355,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 3.006048,
-        "p95": 8.312448,
-        "p99": 8.791072,
+        "p50": 1.679808,
+        "p95": 8.392416,
+        "p99": 9.40672,
         "samples": 237
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
         "p50": 4.299999982118607,
-        "p95": 5.199999988079071,
-        "p99": 5.699999988079071,
+        "p95": 5.300000011920929,
+        "p99": 6.100000023841858,
         "samples": 240
       },
       "medianFps": 232.55814050196827,
@@ -773,13 +839,18 @@
         ]
       },
       "counts": {
-        "calls": 134,
-        "triangles": 435516,
-        "textures": 25
+        "calls": 191,
+        "triangles": 896925,
+        "textures": 82
       },
       "tier": "high",
       "quality": "balanced",
       "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 680,
+        "triangles": 621170
+      },
       "neon": {
         "requested": false,
         "allocated": false,
@@ -799,31 +870,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "877fd4b5f457f577a54b72131f0b44bc32211152eabf1c3589edb17c498904b0",
+      "particleFreeSha256": "e1d8013bd0b5818541d5954d9cc0c37f3da2821ee02bc08e2a36b0ca0f8c92d5",
+      "referenceParticleFreeSha256": "e1d8013bd0b5818541d5954d9cc0c37f3da2821ee02bc08e2a36b0ca0f8c92d5",
       "changedPixelsWithoutParticles": 0,
       "maxChannelDeltaWithoutParticles": 0,
       "cpuMs": {
         "p50": 1,
-        "p95": 1.2999999821186066,
-        "p99": 8.199999988079071,
+        "p95": 1.5,
+        "p99": 6.5999999940395355,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.13648,
-        "p95": 1.79744,
-        "p99": 3.628192,
-        "samples": 238
+        "p50": 1.16304,
+        "p95": 1.71328,
+        "p99": 3.274016,
+        "samples": 237
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.300000011920929,
-        "p95": 5.5999999940395355,
-        "p99": 10.700000017881393,
+        "p50": 4.4000000059604645,
+        "p95": 5.4000000059604645,
+        "p99": 9.299999982118607,
         "samples": 240
       },
-      "medianFps": 232.55813889016068,
+      "medianFps": 227.27272696485204,
       "meanCalls": 191,
-      "meanTriangles": 896930.3666666667
+      "meanTriangles": 896930.825
     }
   ]
 }

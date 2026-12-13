@@ -100,6 +100,9 @@ npx playwright test tests/e2e/sprint23-neon-frame.spec.mjs -g "neon architecture
 
 Review the captured panels under `test-results` before copying them into `docs/looks`.
 
+For sprint-wide look sheets, pass the current sprint number to `node scripts/look-sheet.mjs --sprint N`.
+Use `--compare <directory>` to record exact pixel differences against a reference capture.
+
 The B panels total 67,976 bytes; all six Sprint 23 panels total 144,620 bytes, below the 600 KB allowance.
 
 ### Slice B budget and evidence boundaries
