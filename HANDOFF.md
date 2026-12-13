@@ -80,7 +80,7 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 
 **Current position.**
 - Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
-- Handoff snapshot (2026-12-12) — Sprint 66 shipped at `147cdfb`. Wave A base `f0e27e6`. Next **69**, untested phone changes in `stash@{0}`. Check the zero-draw flake and finish safety coverage before wave review.
+- Handoff snapshot (2026-12-12) — Wave A base `f0e27e6`. Sprint 69 and Wave A recovery fixes are committed locally through `8a13749`. The WIP stash is consumed. Complete final wave validation before pushing, then start **83**.
 - Sprint 69 builds on `a522824`, which pins full frame rate in the two sprint23 phone CPU checks.
 - The `xr2-pwa` first-install flake held Sprint 45's `gate:wave` again; Sprint 70 owns it (finding 28).
 
@@ -157,7 +157,7 @@ Routine use of an existing editor, engine, export or schema extension point rece
 Sprint 66 gets a full gate because it changes the protection of unsaved work across the application, and Sprint 69 because it changes which tests run. Sprint 46 receives full security and Desktop coverage at its wave end.
 
 **What the lighter tier does not check before a push (the live-site risk).** `gate:fast` (see `scripts/run-gate.mjs` `fastSteps`) runs typecheck, unit, build, bundle, the `@safety` browser cohort and the `@safety @serial-perf` intersection. Compared with `gate:wave` (`unifiedShipSteps`: typecheck, unit, build, bundle, browser, perf, desktop), an ordinary push does **not** run the following. Counts below use Playwright discovery at Sprint 69.
-- 185 of 507 browser cases are outside the 322 safety cases unless selected as affected. Mixed-purpose cases stay whole to preserve output-off, pre-flight, accessibility and isolation assertions.
+- 185 of 509 browser cases are outside the 324 safety cases unless selected as affected. Mixed-purpose cases stay whole to preserve output-off, pre-flight, accessibility and isolation assertions.
 - 13 of 25 serial cases are outside the 12 serial safety cases.
 - Every Desktop test (32 in `tests/desktop`) except what step 4 runs by hand. `gate:fast` itself never uses `playwright.desktop.config.mjs`.
 
@@ -907,6 +907,15 @@ Goal: people should feel like they are running a real rig, with real equipment, 
 Keep each item shippable on its own, with tests, docs and a short note in the Overnight log.
 
 ## Overnight log
+
+### 2026-12-12 Wave A / Sprint 69 and recovery review
+
+- Runner and archive installed in `9f32eef`. Sol, Astra, Sonnet and Opus probes passed. Verified rendered dry runs for 69 and 83,73,74.
+- Sprint 69 tests and inventory committed in `8e2c02f` and `f978126`. See [the receipt](docs/receipts/sprint-69.md) for phone timings, gates, retry results and review findings.
+- Wave review of `f0e27e6..f978126` confirmed recovery bugs reproduced by new tests. Fixed both in `8a13749`. Sonnet found zero Critical, High or Medium on those fixes.
+- The earlier Sprint 69 candidate passed the wave gate. Final candidate `8a13749` passed typecheck, unit and bundle, but the four-worker browser run had 15 failures, 458 passed and 11 skipped. Gate log `gate-wave-20261212-190411.log` in the runner log directory.
+- Push awaits final wave verification. The hourly continuation resumes Wave A before Sprint 83. The live site still serves Sprint 66.
+
 
 ### 2026-12-12 Sprint 45 lead QA and push; queue re-baselined (Sprints 40 to 89)
 - **`gate:wave` on `a522824`:** typecheck, unit, build and bundle passed; browser 475 passed, 1 failed (`xr2-pwa` first install, no worker registered; Sprint 45 touched no PWA code). That spec file then passed 18 of 18 (`--repeat-each=3`), and `--from perf` passed: perf 14 of 14, desktop 31 passed, 1 skipped.

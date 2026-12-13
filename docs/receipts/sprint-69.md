@@ -4,7 +4,7 @@
 
 [Reviewed test names by cohort](sprint-69-safety.txt) come from Playwright discovery on the production configuration. Run `node scripts/check-safety-inventory.mjs` to compare the fast gate's two filters with all browser safety titles, reject duplicates, and check the focused Desktop list. Review title changes and new assertions before updating the list with `--write`. Discovery proves selection. The wave log records skips and execution.
 
-- 310 ordinary and 12 serial browser cases cover flash governors including post-processing and offline export, APC40 holds and releases, laser and CO2 effects, blackout, pre-flight, output stops, Viewer and XR isolation, and recovery. Mixed-purpose tests run in full. Five performance cases, six PWA cases and the cold-start XR activation test run with one worker. The PWA fixture builds three releases and primes their caches. Keeping it out of the parallel wave avoids competition with XR startup. The same six cases remain mandatory.
+- 312 ordinary and 12 serial browser cases cover flash governors including post-processing and offline export, APC40 holds and releases, laser and CO2 effects, blackout, pre-flight, output stops, Viewer and XR isolation, and recovery. Mixed-purpose tests run in full. Five performance cases, six PWA cases and the cold-start XR activation test run with one worker. The PWA fixture builds three releases and primes their caches. Keeping it out of the parallel wave avoids competition with XR startup. The same six cases remain mandatory.
 - 22 built Desktop cases cover live-output shutdown, renderer crash, Viewer, CSP, AI bridge, network input, controller, exchange, offline export and XR boundaries. Only loopback and simulated devices are used.
 
 Use the following from PowerShell on ordinary sprints. Keep shared browser-source preparation and serial unit isolation in the gate. For wave ends run `scripts/check-sprint.ps1 -Gate wave` alone.
@@ -44,3 +44,19 @@ The fast and wave gates check the reviewed manifest and reject statically skippe
 On iDream's 24-thread 275HX only, the runner applies mask 0xC03C03 to serial Playwright children. Both the 17:14 and 17:38 measurements used that mask. The parallel browser workers use normal scheduling.
 
 Cold XR preload, chooser recovery and standalone take upload run with one worker because their readiness depends on shared asset preparation. Their existing conditions and timeouts apply.
+
+
+## Wave gates and review
+
+The 17:57 wave run at the Sprint 69 candidate passed 475 ordinary browser cases with 11 skips, 21 serial cases and 31 Desktop cases with one skip. Pages startup deltas were −59 B Studio and +237 B XR. The helper rebuilt default-base dist afterward. The review follow-up automated the inventory and the serial CPU affinity, tightened pixel evidence and moved four cold-start cases into the serial group. The extra prewarm uses 60 warmup and 60 discarded frames. The measured windows and all budgets remain as recorded above.
+
+Sonnet found no Critical or High issues on the Sprint 69 candidate. It found three Medium issues covering inventory enforcement, performance affinity and stderr handling. All were addressed. Gemini's `f0e27e6..f978126` wave review reported no blockers but identified two reproducible recovery regressions. In `8a13749` the desk checkpoint flushes before Viewer switches modes, returning to an active desk ignores its own checkpoint, and confirmed document replacement clears a queued checkpoint for the outgoing document. Browser and Electron dirty-close state accounts for a suspended editor. The two tests failed on the earlier build and passed on the fix in a 12-case run covering Viewer and recovery.
+
+Sonnet follow-up on `f978126..8a13749` gave a clean verdict. Three lower-priority cases remain for Sprint 67: Desktop open can miss a new edit while its main process reads a file after consent, and a Viewer flush that times out can leave an older recovery snapshot or stale media relink metadata. Dirty-close protection remains active for a suspended editor in those cases.
+
+The 19:04 wave run for `8a13749` passed typecheck, units, build and default bundle. Its ordinary browser stage returned 458 passes, 11 skips and 15 failures. The earlier 18:57 serial run passed 23 of 25 after the warmer setup. Look output's +0.40 ms was inconclusive inside the measured noise band. Wet deck's −0.40 ms was inconclusive due to paired dispersion. That evidence is separate from the passing controlled samples above. Do not treat isolated successes as a green final wave. Keep the release held until validated.
+
+
+For the recovery build, the 19:20 focused selection passed 22 cases, including every test from the four-worker failure list. Built Desktop passed 31 with one skip. The PowerShell Pages build passed at +7 B Studio, +237 B XR and +0 B schema bytes. The default HTML asset base was restored and checked.
+
+The 19:24 final serial run on `8a13749` passed 24 of 25. Look output measured −0.10 ms against 0.20 ms and wet deck measured 0.00 ms against 0.30 ms. The deliberate regression was rejected. Atmosphere measured +0.50 ms against its 0.20 ms limit. Retain the raw AB/BA window evidence in `gate-wave-20261212-192456.log`. Validate atmosphere separately from the look-output and wet-deck cases during Wave A follow-through. The final gate and push are pending.
