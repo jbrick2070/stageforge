@@ -991,11 +991,12 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 - Scope `d0b30ab..0fb5028`. Cone bodies split across faces, disappear at zero haze, and fade per eye from 0.6 to 3 m. The aperture glow stays close to the lens.
 - Chose bloom strength 0.50× and threshold 0.90 after comparing the brighter variant. Exposure and authored cue values retain their existing settings, including 0.38 in the synth golden fixture.
-- Sonnet 5.5 reviewed `cc31f54` with 0 Critical, 0 High, 1 Medium and 3 Low in `sprint-73-qa-cc31f54.md`. L2 gained rendered aperture checks and L3 gained a clean final receipt.
-- Declined M1 because pixel-bar curtains use the separate `curtainBladeBatch.ts` shader outside this sprint’s two-file production scope.
-- Declined L1 because reduced effects keeps its existing 0.80 threshold, 0.36 strength and half-resolution cap.
-- Fast gate passed on the final code from `unit` after the initial typecheck. 305 safety passed, 7 skipped, and 12 serial safety passed in `gate-fast-20261212-223338.log`.
-- Lagoon’s production/qualification comparison permits one RGB byte of 1 LSB on D3D11 only. The second render repeat remains byte-exact. The Laser Tunnel parity check retains its signal-relative bound.
+- Sonnet 5.5 reviewed the full `d0b30ab..a31cef9` diff read-only in `sprint-73-qa-a31cef9.md`. The verdict was 0 Critical, 0 High, 2 Medium and 2 Low.
+- M1 verified. The separate pixel-bar curtain shader retains its 0.28 haze floor and 0.45–1.65 m fade, outside Sprint 73’s production scope.
+- M2 verified. Reduced effects can admit luminance below the new normal cutoff. Its existing 0.80 threshold, 0.36 strength and half-resolution cap preserve the sprint’s reduced-effects behavior.
+- L1 verified. The CPU scatter model retains a 4.8 cap and has only test callers. The shipping cone shader caps scatter at 2.5.
+- Full fast gate and Pages bundle check passed on `a31cef9`. Browser safety had 305 passes and 7 skips, and all 12 serial safety tests passed. See `gate-fast-20261212-224812.log` and `pages-bundle-20261212-224812.log`.
+- L2 verified. One RGB byte differed by 1 LSB in the sampled D3D11 production/qualification comparison. The test allows that bound only on D3D11. Repeated qualification remains byte-exact.
 - Focused hardware browser 15 ordinary and 3 serial passed, including Signal Tower and Detroit stereo budgets. Built Desktop 21 safety passed with 1 skip across the cohort and two isolated passes of the stale-input case. Both focused Desktop checks passed.
 - Startup deltas against the Wave F baseline for Studio and XR were +975 B and +1,187 B at the default base, and +1,096 B and +1,319 B at `/stageforge/`.
 - The three-column sheet has 14 views, including dim PA and truss close-ups. The verified PNG is under `%LOCALAPPDATA%\stageforge-overnight\look\sprint-73\comparison.png`. [Look receipt](docs/receipts/look-sprint-73.json)
