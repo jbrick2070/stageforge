@@ -50,7 +50,8 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
         atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false },
         led: { enabled: true, brightness: 0.95, visualMode: 'tour_text', tourText: 'STAGEFORGE // DEPTH' },
       });
-      p.stepAndReadLuminance(250);
+      // Warm the patched opaque scene for one simulated second before comparing quality presets.
+      for (let frame = 0; frame < 4; frame++) p.stepAndReadLuminance(250);
       const res = p.stepAndReadLuminance(250);
       return {
         wholeY: res.grid.whole.y,
