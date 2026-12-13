@@ -76,3 +76,12 @@ The resumed four-worker browser stage passed 473 tests with 11 skips (`gate-wave
 | Unrestricted 4 | +0.10 / 0.40 / 0.25, inconclusive | +0.20 / 0.20 / 0.10 |
 
 The latest serial stage (`gate-wave-20261212-195626.log`) passed 24 of 25. Atmosphere passed at −0.30 ms. Look output passed at +0.05 ms. Wet deck measured −0.20 ms against the +0.30 ms budget, with A/A median absolute drift of 0.50 ms above its 0.45 ms ceiling. The deliberate regression was detected at +6.80 ms. The remaining blocker is wet-deck measurement repeatability in the serial cohort. Keep the collected JSON at `%TEMP%/wave-a-affinity-*.json` and the failure artifacts at `%TEMP%/wave-a-failed-195626` for diagnosis. Push and Sprint 83 remain pending.
+
+
+## Final validation
+
+A diagnostic kept the 22 other serial cases together, then relaunched Chrome for the two paired phone checks. All passed. The fresh-process check measured −0.15 ms for look output and 0.00 ms for wet deck, with wet-deck A/A at 0.30 ms. That supports a fresh browser boundary after the heavier serial cases. It does not establish which resource in the reused browser contributed the earlier noise.
+
+`7381db6` puts the two paired tests and their deliberate regression in a second one-worker invocation with a fresh Chrome process. Both invocations share the same prepared fixtures. The inventory verifies that every serial test runs once, and Sonnet cleared the selection and failure propagation. The 19:41 browser pass remains applicable because the change only partitions cases already excluded from that stage.
+
+The 20:38 gate log `gate-wave-20261212-203815.log` recorded 22 other serial passes and three phone passes, then 31 Desktop passes and one packaged-only skip. Atmosphere measured +0.10 ms. Both paired phone medians were −0.10 ms, with identical-setting medians 0.20 ms for look output and 0.30 ms for wet deck. The +6.30 ms synthetic regression was rejected. The PowerShell Pages check passed at +7 B for Studio, +237 B for XR and +0 B for schema. The default build was restored. Combined with the preceding clean typecheck, units and build on the same application source, the 473-pass four-worker run and the Wave A review plus Sonnet follow-ups, this clears Wave A for release.
