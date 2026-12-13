@@ -5,7 +5,11 @@ import test from 'node:test';
 test('Sprint 22 near-eye fade is per-eye shader data on beams, procedural lasers, and ILDA ribbons', async () => {
   const shaders = await readFile(new URL('../src/engine/shaders.ts', import.meta.url), 'utf8');
   const ilda = await readFile(new URL('../src/engine/ildaScanEnergy.ts', import.meta.url), 'utf8');
-  assert.equal((shaders.match(/smoothstep\(0\.30, 1\.00, length\(cameraPosition - vWorld\)\)/g) ?? []).length, 3);
+  const beam = shaders.slice(shaders.indexOf('export const VOLUMETRIC_BEAM_FRAG'), shaders.indexOf('const LASER_GLSL'));
+  assert.match(beam, /BEAM_NEAR_FADE_START_M = 0\.60/);
+  assert.match(beam, /BEAM_NEAR_FADE_END_M = 3\.00/);
+  assert.match(beam, /smoothstep\(BEAM_NEAR_FADE_START_M, BEAM_NEAR_FADE_END_M, length\(cameraPosition - vWorld\)\)/);
+  assert.equal((shaders.match(/smoothstep\(0\.30, 1\.00, length\(cameraPosition - vWorld\)\)/g) ?? []).length, 2);
   assert.match(ilda, /ILDA_SCAN_ENERGY_NEAR_FADE_START_M = 0\.30/);
   assert.match(ilda, /ILDA_SCAN_ENERGY_NEAR_FADE_END_M = 1\.0/);
 });
