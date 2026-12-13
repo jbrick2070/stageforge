@@ -976,15 +976,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-13 Sprint 68 — Document suspension and media isolation
 
-- Scope `d277453..7ba70f2` in Wave B. Confirmed and fixed findings 5, 8 and 9 and qa-82 R2/R3.
+- Scope `d277453..a4f8e87` in Wave B. Confirmed and fixed findings 5, 8 and 9 and qa-82 R2/R3.
 - Concert and Viewer share a suspended desk snapshot with independent media bindings and retained attachments. A saved bundle cold-reopened with identical show JSON and asset bytes.
 - An acknowledged checkpoint gates suspension of a dirty desk. The native Save binding and close prompt survive. Concert preview edits require discard consent, and Viewer and take recording are available after leaving Concert.
 - Show replacement clears prior filename bindings. Starting a recording invalidates older open requests, and take recovery captures the current wall reference and media bytes together.
 - GPT-6.3 Astra approved with changes in `sprint-68-design-astra-reply.md`. Windows denied its file reads, so the transition and recovery call sites were checked locally.
 - Sonnet 5.5 reported 0 Critical, 1 High, 3 Medium and 3 Low in `sprint-68-qa-b38f235.md`. `79fe0a8` addressed recording loss, preview edits, stale refs, checkpoint guidance and entry rollback.
-- The sole recheck `sprint-68-recheck-79fe0a8.md` reported 0 Critical, 2 High, 1 Medium and 1 Low. `7ba70f2` isolates AI proposals and Revert, closes MVR reviews, and releases live capture. Declined the checkpoint bypass because suspension requires a current recovery write.
+- The initial recheck `sprint-68-recheck-79fe0a8.md` reported 0 Critical, 2 High, 1 Medium and 1 Low. `7ba70f2` isolates AI proposals and Revert, closes MVR reviews, and releases live capture. Declined the checkpoint bypass because suspension requires a current recovery write.
+- The automatic full-diff Sonnet QA `sprint-68-qa-b0f5fa5.md` found one High and four Low. `a4f8e87` restores Concert act changes during video capture and fixes shot identity, preset cancellation, capture exit guards and history controls. The read-only full-diff recheck `sprint-68-recheck-a4f8e87.md` verified all five fixes and the capture regression and returned CLEAN.
 - The fixture-axis test sampled the zero-tilt pose before slew. `d2a83cd` now waits for the commanded tilt. Three focused repetitions and the resumed gate passed. Failure evidence is in `sprint68-fixture-axis-first-failure`.
-- Final fast gate passed on `7ba70f2` with 1,240 unit checks, 305 browser safety passes, 7 skips and 12 serial safety passes in `gate-fast-20261213-050556.log`.
-- Default startup deltas were +1,321 B Studio and +1,143 B XR. Pages passed at +1,431 B Studio and +1,275 B XR in `pages-bundle-20261213-050556.log`.
-- Final focused production browser passed 8 cases including shared-window release. Built Windows Desktop passed 21 safety cases with 1 configured skip and all 8 focused cases. The checks used mocks and loopback with physical output disarmed.
+- Fast gate on `a4f8e87` passed 1,240 unit checks, 305 browser safety cases with 7 skips, and all 12 serial cases. One offline schema request was aborted on the first run, then the case passed three focused repetitions and the serial step passed. See `gate-fast-20261213-052754.log` and `gate-fast-20261213-053655.log`.
+- Default startup deltas were +1,365 B Studio and +1,143 B XR. Pages passed at +1,475 B Studio and +1,275 B XR in `pages-bundle-20261213-053655.log`.
+- Six focused production browser cases and two built Desktop document cases passed on `a4f8e87`, including real video capture across automatic and manual act changes. On `7ba70f2`, production browser passed 8 focused cases, and built Windows Desktop passed 21 safety cases with 1 configured skip and all 8 focused cases. The checks used mocks and loopback for output.
 - macOS native close and Pages deployment remain pending. Local main only with upstream at `d277453`.
