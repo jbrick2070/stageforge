@@ -386,6 +386,7 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   test.setTimeout(90_000);
   const errors = collectErrors(page);
   await page.setViewportSize({ width: 1280, height: 900 });
+  await page.clock.install();
   await page.goto('/?probe&ui=focused');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.cameraPose), pollOptions).toBe('function');
 
@@ -440,16 +441,9 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
     }, pollOptions).toBeGreaterThan(0.8);
   }
 
-  const waitFramesAndMinMs = (minFrames, minMs) => page.evaluate(({ frames, ms }) => new Promise((resolve) => {
-    const start = performance.now();
-    let count = 0;
-    const step = () => {
-      count++;
-      if (count >= frames && performance.now() - start >= ms) resolve();
-      else requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }), { frames: minFrames, ms: minMs });
+  // The flight controller caps each RAF delta. Equal virtual holds keep slow
+  // renderer frames from shortening one flight relative to the other.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
 
   // 3. Holding Middle mouse button + W & E flies camera forward & up smoothly (Shift sprints faster),
   //    without firing lighting hotkeys (e.g. S strobe).
@@ -458,10 +452,10 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   await page.mouse.move(cx, cy);
   await page.mouse.down({ button: 'middle' });
   await page.keyboard.down('KeyW');
-  await waitFramesAndMinMs(6, 240);
+  await page.clock.runFor(240);
+  const afterWalk = await page.evaluate(() => window.stageforgeProbe.cameraPose());
   await page.keyboard.up('KeyW');
   await page.mouse.up({ button: 'middle' });
-  const afterWalk = await page.evaluate(() => window.stageforgeProbe.cameraPose());
   const walkDist = beforeWalk.position[2] - afterWalk.position[2];
   expect(walkDist).toBeGreaterThan(1.0);
 
@@ -472,19 +466,18 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   await page.keyboard.down('Shift');
   await page.keyboard.down('KeyW');
   await page.keyboard.down('KeyE');
-  await waitFramesAndMinMs(6, 240);
+  await page.clock.runFor(240);
+  const afterSprint = await page.evaluate(() => window.stageforgeProbe.cameraPose());
   await page.keyboard.up('KeyW');
   await page.keyboard.up('KeyE');
   await page.keyboard.up('Shift');
   await page.keyboard.down('KeyS');
-  await waitFramesAndMinMs(3, 120);
+  await page.clock.runFor(120);
   const bumpsWhileFlying = await page.locator('.bump-btn[aria-pressed="true"]').count();
   await page.keyboard.up('KeyS');
   await page.mouse.up({ button: 'middle' });
-  const afterSprint = await page.evaluate(() => window.stageforgeProbe.cameraPose());
-  const sprintDist = beforeSprint.position[2] - afterSprint.position[2];
-  expect(sprintDist).toBeGreaterThan(walkDist * 1.4);
-  expect(afterSprint.position[1]).toBeGreaterThan(beforeSprint.position[1] + 1.2);
+  expect(beforeSprint.position[2] - afterSprint.position[2]).toBeGreaterThan(walkDist * 1.4);
+  expect(afterSprint.position[1] - beforeSprint.position[1]).toBeGreaterThan(1.2);
   expect(bumpsWhileFlying).toBe(0);
 
   // 4. Focused text input blocks 3D flight keys while mouse navigation is held.
@@ -502,7 +495,7 @@ test('3D viewport supports standard Planet Zoo world navigation (middle-drag orb
   await page.mouse.move(cx, cy);
   await page.mouse.down({ button: 'middle' });
   await page.keyboard.down('KeyW');
-  await waitFramesAndMinMs(4, 200);
+  await page.clock.runFor(200);
   await page.keyboard.up('KeyW');
   await page.mouse.up({ button: 'middle' });
   const afterInput = await page.evaluate(() => {

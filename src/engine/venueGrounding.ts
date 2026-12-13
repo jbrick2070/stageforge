@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { withExportRole } from './exportRole';
 import { mulberry32 } from './prng';
-import type { RigConfig } from '../types/show';
+import type { RigConfig, StagePlatform } from '../types/show';
 import { floorFixturePose } from '../data/fixturePlacement';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { getPlatforms, stageSurfaceHeight } from '../data/stageDesign';
@@ -382,6 +382,57 @@ function legacyContactShadowPlacements(rig: RigConfig, capacity: number): Contac
   return placements;
 }
 
+function fitContactPad(
+  decks: readonly StagePlatform[], x: number, y: number, z: number, halfWidth: number, halfDepth: number,
+): number {
+  const rectangles: { left: number; right: number; back: number; front: number }[] = [];
+  let scale = 0;
+  for (const deck of decks) {
+    if (deck.height !== y) continue;
+    const halfX = deck.width / 2, halfZ = deck.depth / 2;
+    const roomX = halfX - Math.abs(x - deck.x), roomZ = halfZ - Math.abs(z - deck.z);
+    scale = Math.max(scale, Math.min(1, roomX / halfWidth, roomZ / halfDepth));
+    if (roomX > -halfWidth && roomZ > -halfDepth) {
+      rectangles.push({ left: deck.x - halfX, right: deck.x + halfX, back: deck.z - halfZ, front: deck.z + halfZ });
+    }
+  }
+  if (scale === 1 || rectangles.length < 2) return scale;
+
+  // Between consecutive X edges, the union is constant. Scan Z intervals in each
+  // strip to allow continuous seams while keeping the pad clear of gaps.
+  rectangles.sort((a, b) => a.back - b.back);
+  const covers = (factor: number) => {
+    const left = x - factor * halfWidth, right = x + factor * halfWidth;
+    const back = z - factor * halfDepth, front = z + factor * halfDepth;
+    const edges = [left, right];
+    for (const rect of rectangles) {
+      if (rect.left > left && rect.left < right) edges.push(rect.left);
+      if (rect.right > left && rect.right < right) edges.push(rect.right);
+    }
+    edges.sort((a, b) => a - b);
+    for (let i = 1; i < edges.length; i++) {
+      if (edges[i] - edges[i - 1] < 1e-6) continue;
+      const midX = (edges[i - 1] + edges[i]) / 2;
+      let endZ = back;
+      for (const rect of rectangles) {
+        if (rect.back > endZ + 1e-6) break;
+        if (midX >= rect.left && midX <= rect.right) endZ = Math.max(endZ, rect.front);
+        if (endZ >= front - 1e-6) break;
+      }
+      if (endZ < front - 1e-6) return false;
+    }
+    return true;
+  };
+  if (covers(1)) return 1;
+  let upper = 1;
+  for (let i = 0; i < 8; i++) {
+    const mid = (scale + upper) / 2;
+    if (covers(mid)) scale = mid;
+    else upper = mid;
+  }
+  return scale;
+}
+
 export function contactShadowPlacements(rig: RigConfig, capacity = CONTACT_SHADOW_MAX_INSTANCES): ContactShadowPlacement[] {
   const placements: ContactShadowPlacement[] = [];
   const decks = getPlatforms(rig);
@@ -390,14 +441,7 @@ export function contactShadowPlacements(rig: RigConfig, capacity = CONTACT_SHADO
   const push = (x: number, y: number, z: number, halfWidthX: number, halfDepthZ: number, opacity: number) => {
     if (placements.length >= capacity) return;
     if (y > 0) {
-      // Keep the pad within a deck at its own elevation so it cannot hang over an edge.
-      let scale = 0;
-      for (const deck of decks) {
-        if (deck.height !== y) continue;
-        const roomX = deck.width / 2 - Math.abs(x - deck.x);
-        const roomZ = deck.depth / 2 - Math.abs(z - deck.z);
-        scale = Math.max(scale, Math.min(1, roomX / halfWidthX, roomZ / halfDepthZ));
-      }
+      const scale = fitContactPad(decks, x, y, z, halfWidthX, halfDepthZ);
       if (scale <= 0) return;
       halfWidthX *= scale;
       halfDepthZ *= scale;

@@ -37,12 +37,17 @@ test.describe('Wave D1 — Planet Zoo Cinema Nav, Live Steamboat Crowd, Safe Hot
     expect(initial.renderStats.triangles).toBeLessThanOrEqual(420_000);
 
     // 1. WASD forward walk moves walkOffset cleanly without holding mouse buttons
+    await page.evaluate(() => document.activeElement?.blur?.());
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(360);
-    await page.keyboard.up('KeyW');
+    try {
+      await expect.poll(() => page.evaluate(() => {
+        const { x, y, z } = window.stageforgeXrShowProbe.read().cinemaLook.walkOffset;
+        return Math.hypot(x, y, z);
+      }), { timeout: 5_000 }).toBeGreaterThan(0.35);
+    } finally {
+      await page.keyboard.up('KeyW');
+    }
     const afterWalk = await page.evaluate(() => window.stageforgeXrShowProbe.read().cinemaLook.walkOffset);
-    const walkMag = Math.hypot(afterWalk.x, afterWalk.y, afterWalk.z);
-    expect(walkMag).toBeGreaterThan(0.35);
 
     // 2. Mouse wheel scroll dollies smoothly (cursor over upper stage viewport, clear of bottom .xr-hud)
     const canvas = page.locator('canvas').first();

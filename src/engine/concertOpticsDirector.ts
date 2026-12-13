@@ -806,7 +806,10 @@ export class ConcertOpticsDirector {
    */
   public onWebXrExit(): void {
     this.resetXrBudgetLadder();
-    if (!this.host.isDisposed() && !this.host.hasWebXrLease()) this.refreshContactShadows();
+    if (!this.host.isDisposed() && !this.host.hasWebXrLease()) {
+      if (this.contactShadows) this.refreshContactShadows();
+      else if (this.isEffectiveVenueGroundingEnabled()) void this.syncVenueGrounding();
+    }
     if (
       !this.mirrorBallEnabled ||
       this.host.isDisposed() ||

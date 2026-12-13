@@ -66,6 +66,24 @@ test('legacy contact pads use the centered deck, honor equipment toggles and fit
   }
 });
 
+test('a pad spans a level seam and stays within the supported part of a split deck', () => {
+  const { audioRig } = signalTower;
+  const left = { id: 'left', name: 'Left', x: -3, z: 0, width: 6, depth: 6, height: 1.5 };
+  const right = { id: 'right', name: 'Right', x: 3, z: 0.4, width: 6, depth: 4, height: 1.5 };
+  const rig = { ...signalTower, audioRig: { ...audioRig, djBooth: true }, platforms: [left, right] };
+  const [booth] = grounding.contactShadowPlacements(rig, 1);
+  assert.equal(booth.x, 0);
+  assert.equal(booth.supportY, 1.504);
+  assert.equal(booth.halfWidthX, 2.15);
+  assert.equal(booth.halfDepthZ, 1);
+
+  // Leave a 0.1 m gap between the deck under the booth and the other section.
+  const split = { ...rig, platforms: [{ ...left, x: -2.7 }, { ...right, x: 3.4 }] };
+  const [clipped] = grounding.contactShadowPlacements(split, 1);
+  assert.equal(clipped.x, 0);
+  assert.ok(Math.abs(clipped.halfWidthX - 0.3) < 1e-6);
+});
+
 test('authored grounding swaps synchronously to the existing layout during XR and restores on exit', async () => {
   const scene = new THREE.Scene();
   let xrLease = false;
@@ -92,6 +110,28 @@ test('authored grounding swaps synchronously to the existing layout during XR an
     director.dispose();
   }
   assert.equal(scene.getObjectByName('Analytic contact shadows'), undefined);
+});
+
+test('exiting XR restores desktop pads after a pending grounding import was suppressed', async () => {
+  const scene = new THREE.Scene();
+  let xrLease = false;
+  const director = new optics.ConcertOpticsDirector({
+    scene, mats: {}, renderer: { xr: { isPresenting: false } },
+    getCurrentRig: () => signalTower, isDisposed: () => false,
+    hasWebXrLease: () => xrLease, useLegacyContactLayout: () => xrLease,
+  });
+  try {
+    const enabling = director.setDesktopPresetContactGrounding(true);
+    xrLease = true;
+    director.onWebXrEnter();
+    await enabling;
+    assert.equal(scene.getObjectByName('Analytic contact shadows'), undefined);
+    xrLease = false;
+    director.onWebXrExit();
+    assert.ok(scene.getObjectByName('Analytic contact shadows').geometry.instanceCount > 0);
+  } finally {
+    director.dispose();
+  }
 });
 
 test('beam rectangles retain the six largest tops in Studio and the two largest in XR', () => {
