@@ -63,6 +63,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
     const paths = [...settings.xrPrecache, ...settings.editorPrecache];
     assert.equal(new Set(paths).size, paths.length);
     assert.ok(paths.every((path) => !/^\/|^[\w-]+:/.test(path)));
+    assert.ok(settings.editorPrecache.some((path) => /\/StageDesigner-/.test(path)), 'Studio-only authoring panel belongs in the editor precache');
     for (const path of paths) assert.ok((await stat(join(outDir, path))).isFile(), path);
     for (const file of [
       'xr-show.html', 'manifest.webmanifest', 'studio.webmanifest',

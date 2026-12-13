@@ -686,8 +686,10 @@ test('F5 LTC stays 0 B in XR startup closure & sw.js xrPrecache, and default Sho
   }
   const swPath = join(ROOT, 'dist', 'sw.js');
   if (existsSync(swPath)) {
-    const sw = readFileSync(swPath, 'utf8');
-    assert.ok(!/ltc/i.test(sw), 'LTC chunk leaked into dist/sw.js xrPrecache');
+    const settingsLine = /^const STAGEFORGE_PWA = (.+);/m.exec(readFileSync(swPath, 'utf8'));
+    assert.ok(settingsLine, 'Expected the production worker precache settings');
+    const { xrPrecache } = JSON.parse(settingsLine[1]);
+    for (const path of xrPrecache) assert.ok(!/ltc/i.test(path), `LTC chunk leaked into xrPrecache: ${path}`);
   }
 });
 
