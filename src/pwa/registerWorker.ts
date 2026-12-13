@@ -49,8 +49,7 @@ export async function startRegistration(
   const scriptUrl = new URL('sw.js', scope).href;
   if (mode === 'reset') {
     setStatus('disabled');
-    if ((await container.getRegistration(scope))?.scope === scope) await resetPwa(container, scope);
-    else await resetPwa(container, scope);
+    await resetPwa(container, scope);
     return;
   }
 
@@ -70,11 +69,7 @@ export async function startRegistration(
     if (!controller) return;
     clearTimeout(retryTimer);
     retryTimer = undefined;
-    const pending = registration?.installing ?? registration?.waiting;
-    if (pending && pending !== controller && pending.state !== 'redundant') {
-      setStatus('updating');
-      return;
-    }
+    // The active controller can remain in use for the lifetime of the tab while an update waits.
     const ready = await workerHasOfflineShow(controller);
     if (!killed && id === checkId && ownController() === controller) {
       setStatus(ready ? (navigator.onLine ? 'ready' : 'offline-cached') : 'disabled');
@@ -151,7 +146,12 @@ export async function startRegistration(
   window.addEventListener('online', () => {
     refresh();
     if (ownController()) update();
-    else if (retryTimer === undefined) void connect();
+    else {
+      coldAttempts = 0;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      void connect();
+    }
   });
   window.addEventListener('offline', refresh);
   container.addEventListener('message', ({ data, source }) => {

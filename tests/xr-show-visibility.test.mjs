@@ -47,6 +47,7 @@ function createFakeCacheStorage() {
     async has(name) { return buckets.has(name); },
     async delete(name) { return buckets.delete(name); },
     async keys() { return Array.from(buckets.keys()); },
+    async match(url, { cacheName }) { return buckets.get(cacheName)?.get(url)?.clone(); },
     async open(name) {
       let map = buckets.get(name);
       if (!map) { map = new Map(); buckets.set(name, map); }

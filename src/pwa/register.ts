@@ -1,7 +1,7 @@
 import { createLiveStore } from '../state/liveTelemetry.ts';
 
 export type StageForgePwaStatus =
-  'unsupported' | 'registering' | 'ready' | 'offline-cached' | 'updating' | 'disabled';
+  'unsupported' | 'registering' | 'ready' | 'offline-cached' | 'disabled';
 
 type PwaLocation = Pick<Location, 'protocol' | 'hostname' | 'search'>;
 

@@ -84,7 +84,7 @@ test('C5 headset visibility pause/resume, zero-draw HUD controls (ownedTextures=
   expect(errors).toEqual([]);
 });
 
-test('C5 360° Detroit landing does not advertise or expose offline audio download controls', async ({ page }) => {
+test('C5 360° Detroit landing only offers offline audio as an explicit download', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION !== '1', 'Service worker 360° Detroit landing test requires production build.');
   test.setTimeout(60_000);
   const errors = [];
@@ -95,8 +95,8 @@ test('C5 360° Detroit landing does not advertise or expose offline audio downlo
     .toBe('ready');
 
   await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('xr-detroit-offline')).toHaveCount(0);
-  await expect(page.getByTestId('xr-detroit-offline-download')).toHaveCount(0);
-  await expect(page.locator('body')).not.toContainText(/download offline audio/i);
+  await expect(page.getByRole('button', { name: 'Save Detroit audio offline' })).toBeVisible();
+  await expect(page.getByText('Detroit Offline Ready', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => caches.has('stageforge-concert-media-v1'))).toBe(false);
   expect(errors).toEqual([]);
 });

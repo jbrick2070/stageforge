@@ -84,6 +84,7 @@ const siteTest = test.extend({
     let precacheFault;
     let cacheWriteFault;
     let audioFault;
+    let stallSecondTrack = false;
     const workerRequests = [];
     const offlineBlockedRequests = [];
     const requestLog = [];
@@ -117,6 +118,7 @@ const siteTest = test.extend({
         stalledNavigations++;
         return; // Leave the socket open without sending headers or a body.
       }
+      if (stallSecondTrack && file === 'demo/detroit/02-detroit.mp3') return;
 
       try {
         const directory = file === 'sw.js' && killSwitch ? 'kill' : release;
@@ -155,7 +157,10 @@ const siteTest = test.extend({
             body = Buffer.from('<!DOCTYPE html><title>Missing audio</title>');
             contentType = 'text/html';
           } else if (audioFault === 'truncated') {
-            body = body.subarray(0, body.length - 1);
+            response.writeHead(200, { 'Content-Type': contentType });
+            response.write(body.subarray(0, body.length - 1));
+            response.end();
+            return;
           } else {
             // No Content-Length. The downloader must stop reading when the stream exceeds the known size.
             response.writeHead(200, { 'Content-Type': contentType });
@@ -191,6 +196,7 @@ const siteTest = test.extend({
         failPrecache: (path, remaining) => { precacheFault = { path, remaining }; },
         failCacheWrite: (path, remaining) => { cacheWriteFault = { path, remaining }; },
         failDetroitAudio: fault => { audioFault = fault; },
+        stallSecondTrack: value => { stallSecondTrack = value; },
         watchContext,
         lifecycle: () => [...lifecycle],
         stallXr: () => { stallXr = true; },
@@ -841,9 +847,14 @@ siteTest('XR2 PWA retains the open editor offline until release B can retire rel
   const upgradedShow = await showPage.goto(show);
   expect(upgradedShow?.fromServiceWorker()).toBe(true);
   await expectRelease(showPage, 'A');
+  await expectOnlineShowReady(showPage);
 
   await context.setOffline(true);
   site.setServerOffline(true);
+  await showPage.reload();
+  await expectRelease(showPage, 'A');
+  await expectShow(showPage, { ready: true, pwaStatus: 'offline-cached', trackBytes });
+  await expect(showPage.getByText('Offline Show Ready', { exact: true })).toBeVisible();
   const lazyResponse = page.waitForResponse(response => response.url().includes('ShortcutOverlay'));
   await page.getByTestId('studio-shortcuts-btn').click();
   await expect(page.getByTestId('shortcut-overlay')).toContainText('Keyboard & 3D Navigation Shortcuts (A)');
@@ -883,7 +894,7 @@ siteTest('Cold XR recovers from a rejected registration and a failed precache @s
   expect(await projectCaches(page)).toHaveLength(1);
 });
 
-siteTest('Cold Studio stops after bounded cache write failures @serial-perf', async ({ page, site }) => {
+siteTest('Cold Studio stops after bounded cache write failures and recovers on reconnect @serial-perf', async ({ context, page, site }) => {
   site.failCacheWrite('ShortcutOverlay-', 100);
   await page.goto(`${site.url}?probe`);
   await expect.poll(() => site.lifecycle().filter(line => line.includes('worker redundant')).length, pollOptions).toBe(3);
@@ -891,6 +902,12 @@ siteTest('Cold Studio stops after bounded cache write failures @serial-perf', as
   expect(site.lifecycle()).toContainEqual(expect.stringMatching(/Precache failed.*ShortcutOverlay-.*Injected cache write failure/));
   expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
   expect(await projectCaches(page)).toEqual([]);
+
+  await context.setOffline(true);
+  site.failCacheWrite('ShortcutOverlay-', 0);
+  await context.setOffline(false);
+  await expectController(page, firstInstallTimeout);
+  expect(site.workerRequests()).toEqual(['A', 'A', 'A', 'A']);
 });
 
 siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @serial-perf', async ({ context, page, site }) => {
@@ -902,7 +919,7 @@ siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @s
   const save = page.getByRole('button', { name: 'Save Detroit audio offline' });
   const ready = page.getByText('Detroit Offline Ready', { exact: true });
   for (const [fault, error] of [
-    ['html', 'did not return MP3 audio'], ['truncated', 'does not match the shipped track'], ['oversized', 'exceeds the shipped byte size'],
+    ['html', 'did not return MP3 audio'], ['truncated', 'audio download is truncated'], ['oversized', 'exceeds the shipped byte size'],
   ]) {
     site.failDetroitAudio(fault);
     await save.click();
@@ -910,6 +927,14 @@ siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @s
     await expect(ready).toHaveCount(0);
   }
   site.failDetroitAudio(null);
+  site.stallSecondTrack(true);
+  await save.click();
+  await expect(page.getByText(/1\/7 saved/)).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel download' }).click();
+  await expect(page.getByText('Download cancelled.')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove offline audio' }).click();
+  await expect.poll(() => page.evaluate(() => caches.has('stageforge-concert-media-v1')), pollOptions).toBe(false);
+  site.stallSecondTrack(false);
   await save.click();
   await expect(ready).toBeVisible({ timeout: 30_000 });
   await context.setOffline(true);
@@ -917,6 +942,23 @@ siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @s
   await page.reload();
   await expect(ready).toBeVisible(pollOptions);
   await expectShow(page, { ready: true, pwaStatus: 'offline-cached', audioSource: 'file' });
+});
+
+siteTest('XR keeps the concert available when the optional offline controls chunk fails @serial-perf', async ({ page, site }) => {
+  await page.goto(site.url + xrUrl);
+  await expectOnlineShowReady(page);
+  const removed = await page.evaluate(async () => {
+    const generation = (await caches.keys()).find(name => name.startsWith('stageforge-pwa-'));
+    const cache = await caches.open(generation);
+    const module = (await cache.keys()).find(request => request.url.includes('DetroitOfflineAudio-'));
+    return module && cache.delete(module);
+  });
+  expect(removed).toBe(true);
+  site.failPrecache('DetroitOfflineAudio-', 1);
+  await page.getByRole('button', { name: /Detroit.*Concert/i }).click();
+  await expect(page.getByText('Offline audio controls unavailable.')).toBeVisible();
+  await expectShow(page, { ready: true, audioSource: 'file' });
+  await expect(page.getByRole('heading', { name: /Detroit/i })).toBeVisible();
 });
 
 siteTest('XR2 PWA stable worker URL tears down its registration and every project cache @safety @serial-perf', async ({ page, site }) => {
@@ -942,4 +984,22 @@ siteTest('XR2 PWA stable worker URL tears down its registration and every projec
   await expect.poll(() => projectCaches(page), pollOptions).toEqual([]);
   expect(await page.evaluate(() => caches.keys())).toEqual(['unrelated-e2e-cache']);
   expect((await readShow(page)).pwaStatus).toBe('disabled');
+});
+
+siteTest('An explicit PWA reset clears offline caches even when registration lookup rejects @serial-perf', async ({ page, site }) => {
+  await page.addInitScript(() => {
+    if (new URLSearchParams(location.search).has('sw-reset')) {
+      navigator.serviceWorker.getRegistration = async () => { throw new Error('Injected registration lookup failure'); };
+    }
+  });
+  await page.goto(site.url + xrUrl);
+  await expectOnlineShowReady(page);
+  await page.evaluate(async () => {
+    await caches.open('stageforge-concert-media-v1');
+    await caches.open('unrelated-e2e-cache');
+  });
+  await page.goto(`${site.url}${xrUrl}&sw-reset=1`);
+  await expectShow(page, { pwaStatus: 'disabled' });
+  await expect.poll(() => page.evaluate(() => caches.keys()), pollOptions).toEqual(['unrelated-e2e-cache']);
+  expect(site.lifecycle()).toContainEqual(expect.stringContaining('Injected registration lookup failure'));
 });

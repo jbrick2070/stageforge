@@ -125,12 +125,16 @@ async function verifyTrack(
   }
 }
 
-async function verifiedTracks(cache: Cache, tracks: readonly DetroitOfflineTrackEntry[], signal?: AbortSignal) {
+async function verifiedTracks(
+  match: (url: string) => Promise<Response | undefined>,
+  tracks: readonly DetroitOfflineTrackEntry[],
+  signal?: AbortSignal,
+) {
   const verified = new Set<string>();
   let totalBytes = 0;
   for (const track of tracks) {
     signal?.throwIfAborted();
-    const response = await cache.match(track.url);
+    const response = await match(track.url);
     if (!response) continue;
     try {
       await verifyTrack(response, track, MAX_CONCERT_TOTAL_BYTES - totalBytes, signal);
@@ -153,10 +157,9 @@ export async function inspectDetroitOfflineCache(
   const tracks = resolveDetroitOfflineTracks(baseUrl, baseHref);
   const store = deps?.cacheStorage ?? defaultCacheStorage();
   const empty = { supported: !!store, cachedCount: 0, totalCount: tracks.length, totalBytes: 0, ready: false };
+  if (!store) return empty;
   try {
-    if (!store || !await store.has(CONCERT_MEDIA_CACHE_NAME)) return empty;
-    const cache = await store.open(CONCERT_MEDIA_CACHE_NAME);
-    const { verified, totalBytes } = await verifiedTracks(cache, tracks);
+    const { verified, totalBytes } = await verifiedTracks((url) => store.match(url, { cacheName: CONCERT_MEDIA_CACHE_NAME }), tracks);
     return { ...empty, cachedCount: verified.size, totalBytes, ready: verified.size === tracks.length };
   } catch {
     return { ...empty, supported: false };
@@ -189,8 +192,9 @@ export async function downloadDetroitOfflineCache(
   try {
     signal?.throwIfAborted();
     await storage?.persist?.().catch(() => false);
+    signal?.throwIfAborted();
     const cache = await store.open(CONCERT_MEDIA_CACHE_NAME);
-    const existing = await verifiedTracks(cache, tracks, signal);
+    const existing = await verifiedTracks((url) => cache.match(url), tracks, signal);
     cachedCount = existing.verified.size;
     totalBytes = existing.totalBytes;
     const remaining = tracks.filter((track) => !existing.verified.has(track.url));

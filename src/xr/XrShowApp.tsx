@@ -65,7 +65,10 @@ import {
 } from './xrShowInput';
 import type { WebXrShowScene } from './xrShowScene';
 
-const DetroitOfflineAudio = lazy(() => import('./DetroitOfflineAudio'));
+const DetroitOfflineAudio = lazy(() => import('./DetroitOfflineAudio').catch((error) => {
+  console.warn('Could not load Detroit offline audio controls', error);
+  return { default: () => <p className="xr-notice">Offline audio controls unavailable.</p> };
+}));
 const OPENING = getDemoPosition(0);
 const XR_MODEL_LOAD_ESCAPE_MS = 15_000;
 const SPATIAL_HINT_STORAGE_KEY = 'stageforge.xr.spatialHintDismissed';
@@ -2149,7 +2152,7 @@ export function XrShowApp() {
                 {concertActive || view.isCustom ? 'App shell cached' : 'Offline Show Ready'}
               </p>
             )}
-            {concertActive && (pwaStatus === 'ready' || pwaStatus === 'offline-cached' || pwaStatus === 'updating') && (
+            {concertActive && (pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
               <Suspense fallback={null}><DetroitOfflineAudio /></Suspense>
             )}
             {view.phase === 'ready' && (

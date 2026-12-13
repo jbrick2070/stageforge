@@ -23,7 +23,9 @@ test.after(() => loader.close());
 function workerEvents(source, self, caches, extraGlobals = {}) {
   const listeners = new Map();
   self.addEventListener = (event, listener) => listeners.set(event, listener);
-  runInNewContext(source, { self, caches, Request, URL, AbortController, setTimeout, clearTimeout, ...extraGlobals }, { filename: 'sw.js' });
+  runInNewContext(source, {
+    self, caches, Request, URL, AbortController, Headers, Response, TransformStream, setTimeout, clearTimeout, ...extraGlobals,
+  }, { filename: 'sw.js' });
   return (event) => new Promise((resolve) => listeners.get(event)({ waitUntil: resolve }));
 }
 
@@ -286,6 +288,71 @@ test('production builds emit a relative manifest and scoped precache under /stag
       });
       await assert.rejects(() => dispatchDelayedWrite('install'), /Precache failed/);
       assert.ok(cacheWriteSettled);
+
+      const trackPath = 'demo/track.mp3';
+      const trackWorker = source.replace(/^const STAGEFORGE_PWA = .+;/m, `const STAGEFORGE_PWA = ${JSON.stringify({
+        cacheName: settings.cacheName, xrPrecache: [trackPath], editorPrecache: [],
+      })};`);
+      for (const idleMs of [3000, 9000]) {
+        let now = 0;
+        const timers = new Map();
+        let attempts = 0;
+        let storedBytes = 0;
+        const dispatchStream = workerEvents(trackWorker, { registration: { scope } }, {
+          async has() { return false; },
+          async open() {
+            return { async put(_request, response) { storedBytes = (await response.arrayBuffer()).byteLength; } };
+          },
+          async delete() {},
+        }, {
+          setTimeout(callback, delay) {
+            const timer = Symbol();
+            timers.set(timer, { callback, deadline: now + delay });
+            return timer;
+          },
+          clearTimeout(timer) { timers.delete(timer); },
+          async fetch(_request, { signal }) {
+            attempts++;
+            let chunks = 4;
+            return new Response(new ReadableStream({
+              pull(controller) {
+                if (!chunks--) {
+                  controller.close();
+                  return;
+                }
+                now += idleMs;
+                for (const [timer, { deadline, callback }] of timers) {
+                  if (now >= deadline) {
+                    timers.delete(timer);
+                    callback();
+                  }
+                }
+                if (signal.aborted) controller.error(signal.reason);
+                else controller.enqueue(new Uint8Array(1024));
+              },
+            }, { highWaterMark: 0 }));
+          },
+        });
+        if (idleMs === 3000) {
+          await dispatchStream('install');
+          assert.equal(now, 12_000, 'A healthy download can exceed the idle timeout in total');
+          assert.equal(storedBytes, 4096);
+          assert.equal(attempts, 1);
+        } else {
+          await assert.rejects(() => dispatchStream('install'), /demo\/track\.mp3.*timed out without progress/);
+          assert.equal(attempts, 2);
+        }
+        assert.equal(timers.size, 0);
+      }
+
+      let existingMatched = 0;
+      const dispatchRollback = workerEvents(trackWorker, { registration: { scope } }, {
+        async has() { return true; },
+        async open() { return { async match() { return ++existingMatched === 1 ? new Response('old asset') : undefined; } }; },
+        async delete() { assert.fail('Do not delete the active generation if its reinstall fails'); },
+      }, { fetch: async () => ({ ok: false, status: 503 }) });
+      await dispatchRollback('install');
+      await assert.rejects(() => dispatchRollback('install'), /demo\/track\.mp3.*HTTP 503/);
     }
   }
 });

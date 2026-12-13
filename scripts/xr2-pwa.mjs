@@ -19,9 +19,13 @@ export function generateKillSwitchWorker() {
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of clients) {
-      if (client.url.startsWith(self.registration.scope)) client.postMessage({ type: 'stageforge-sw-killswitch' });
+    try {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        if (client.url.startsWith(self.registration.scope)) client.postMessage({ type: 'stageforge-sw-killswitch' });
+      }
+    } catch (error) {
+      console.warn('[StageForge PWA] Kill switch notification failed', error);
     }
     const names = (await caches.keys()).filter((name) => name.startsWith(${JSON.stringify(CACHE_PREFIX)}) || name === ${JSON.stringify(CONCERT_MEDIA_CACHE)});
     await Promise.all(names.map((name) => caches.delete(name)));

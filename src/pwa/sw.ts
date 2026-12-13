@@ -22,21 +22,44 @@ const editorShell = scopedUrl(EDITOR_SHELL_PATH);
 const track = scopedUrl(XR_TRACK_PATH);
 const xrPrecache = STAGEFORGE_PWA.xrPrecache.map(scopedUrl);
 const precache = new Set([...xrPrecache, ...STAGEFORGE_PWA.editorPrecache.map(scopedUrl)]);
-const PRECACHE_TIMEOUT_MS = 8000;
+const PRECACHE_IDLE_TIMEOUT_MS = 8000;
 
 async function storePrecacheEntry(cache: Cache, request: Request, installSignal: AbortSignal) {
   installSignal.throwIfAborted();
   const attempt = new AbortController();
   const abort = () => attempt.abort(installSignal.reason);
   installSignal.addEventListener('abort', abort, { once: true });
-  const timeout = setTimeout(() => attempt.abort(new Error('Precache request timed out')), PRECACHE_TIMEOUT_MS);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const progress = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => attempt.abort(new Error('Precache request timed out without progress')), PRECACHE_IDLE_TIMEOUT_MS);
+  };
+  progress();
   try {
     const response = await fetch(request, { signal: attempt.signal });
     try {
       if (!response.ok || response.type === 'opaqueredirect') throw new Error(`HTTP ${response.status}`);
       attempt.signal.throwIfAborted();
-      await cache.put(request, response);
+      progress();
+      if (!response.body) {
+        await cache.put(request, response);
+        return;
+      }
+      const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, stream) {
+          if (chunk.byteLength) progress();
+          stream.enqueue(chunk);
+        },
+      }));
+      const headers = new Headers(response.headers);
+      if (headers.has('content-encoding')) {
+        // Fetch already decoded the stream before it reached the worker.
+        headers.delete('content-encoding');
+        headers.delete('content-length');
+      }
+      await cache.put(request, new Response(body, { headers, status: response.status, statusText: response.statusText }));
     } catch (error) {
+      attempt.abort(error);
       if (!response.bodyUsed) void response.body?.cancel().catch(() => {});
       throw error;
     }

@@ -52,15 +52,17 @@ export default function DetroitOfflineAudio() {
   if (!status?.supported) return null;
 
   return (
-    <div className="xr-offline-ready">
-      {status.ready && <p role="status">Detroit Offline Ready</p>}
-      {message && <p role="status">{message}</p>}
-      {download.current ? (
-        <button type="button" onClick={() => download.current?.abort()}>Cancel download</button>
-      ) : status.ready ? (
-        <button type="button" disabled={busy} onClick={() => void remove()}>Remove offline audio</button>
-      ) : (
-        <button type="button" disabled={busy} onClick={() => void save()}>Save Detroit audio offline</button>
+    <div>
+      {status.ready && <p className="xr-offline-ready" role="status">Detroit Offline Ready</p>}
+      {message && <p className="xr-notice" role="status">{message}</p>}
+      {download.current && (
+        <button className="xr-secondary" type="button" onClick={() => download.current?.abort()}>Cancel download</button>
+      )}
+      {!download.current && !status.ready && (
+        <button className="xr-secondary" type="button" disabled={busy} onClick={() => void save()}>Save Detroit audio offline</button>
+      )}
+      {!download.current && status.cachedCount > 0 && (
+        <button className="xr-secondary" type="button" disabled={busy} onClick={() => void remove()}>Remove offline audio</button>
       )}
     </div>
   );
