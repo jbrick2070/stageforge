@@ -14,6 +14,22 @@ type ManifestBody = { format: 'stageforge-bundle'; show: { bytes: number; sha256
 type Manifest = ManifestBody & ({ version: 1 } | { version: 2; assets: readonly BundleAssetManifestEntry[] });
 export type BundleAsset = { kind: AssetKind; file: File };
 
+export async function fetchShowExample(name: string) {
+  const folder = import.meta.env.BASE_URL + 'examples/';
+  const mediaName = name === 'amber-walk-on' || name === 'split-rig' ? 'amber-clouds.mp4' : undefined;
+  const [show, video] = await Promise.all([
+    fetch(folder + name + '.stageforge.show.json'),
+    mediaName ? fetch(folder + mediaName) : undefined,
+  ]);
+  if (!show.ok || (video && !video.ok)) throw new Error('The example files could not be opened.');
+  const [json, blob] = await Promise.all([show.text(), video?.blob()]);
+  await preloadShowSchemaForDocumentJson(json);
+  const media: BundleAsset[] = blob && mediaName
+    ? [{ kind: 'video', file: new File([blob], mediaName, { type: 'video/mp4' }) }]
+    : [];
+  return { json, media };
+}
+
 // The browser implementation holds the archive in memory during import/export.
 export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
 const MAX_META = MAX_SHOW_JSON_BYTES;

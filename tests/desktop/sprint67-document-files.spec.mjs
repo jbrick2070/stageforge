@@ -278,3 +278,32 @@ test('Viewer cancels a pending native relink and leaves both Save commands usabl
   const archived = unzipSync(new Uint8Array(await readFile(archive)));
   expect(JSON.parse(strFromU8(archived['show.json'])).rig.name).toBe(saved.rig.name);
 });
+
+test('Closing the window immediately after entering Viewer preserves the unsaved desktop show', async () => {
+  await storeCue();
+  await chooseOpen(second, 'file-open-viewer');
+  await expect(page.getByRole('button', { name: 'Exit viewer', exact: true })).toBeVisible();
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = (_window, options) => {
+      if (options.title === 'Unsaved show changes') globalThis.discardPrompts.push(options.message);
+      return 0;
+    };
+  });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await expect.poll(() => app.evaluate(() => globalThis.discardPrompts.length)).toBe(1);
+  await expect(page.getByRole('button', { name: 'Exit viewer', exact: true })).toBeVisible();
+  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+  const disposed = page.waitForEvent('close');
+  await app.close();
+  await disposed;
+  app = await electron.launch({
+    executablePath: require('electron'),
+    args: [path.join(root, 'desktop/build/app'), `--user-data-dir=${path.join(tmp, 'profile')}`],
+  });
+  page = await app.firstWindow();
+  const recovery = page.getByTestId('session-recovery-banner');
+  await expect(recovery).toContainText('First native show');
+  await recovery.getByRole('button', { name: 'Restore session' }).click();
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await expect(recovery).toBeHidden();
+});
