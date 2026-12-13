@@ -293,6 +293,7 @@ export function beginOfflineRenderSession(
   let interlockEngaged = false;
   let detailedSuspended = false;
   const gear = host.modelCache?.gear;
+  let gearSuspended = false;
   let ended = false;
   let lastNowMs: number | null = null;
 
@@ -528,7 +529,10 @@ export function beginOfflineRenderSession(
     }
     host.setCaptureOutputInterlock(true);
     interlockEngaged = true;
-    gear?.beginOfflineSuspend();
+    if (gear) {
+      gearSuspended = true;
+      gear.beginOfflineSuspend();
+    }
 
     // Reset simulation & governor state to deterministic `initialElapsedSec` (0 for full shows, range start for range exports, H2/M1/R4-M10) without firing live `previewRig()` callbacks.
     const initialElapsed = options?.initialElapsedSec !== undefined && Number.isFinite(options.initialElapsedSec) && options.initialElapsedSec > 0
@@ -615,7 +619,7 @@ export function beginOfflineRenderSession(
       try { host.startLoop(); } catch { /* ignore */ }
     }
     activeHosts.delete(host);
-    gear?.endOfflineSuspend();
+    if (gearSuspended) gear?.endOfflineSuspend();
     throw err;
   }
 
@@ -636,10 +640,11 @@ export function beginOfflineRenderSession(
       }
       host.offlineSession = false;
       host.setCaptureOutputInterlock(false);
-      if (rafWasRunning && !isHostBlocked(host)) {
-        host.startLoop();
+      try {
+        gear?.endOfflineSuspend();
+      } finally {
+        if (rafWasRunning && !isHostBlocked(host)) host.startLoop();
       }
-      gear?.endOfflineSuspend();
     }
   };
 

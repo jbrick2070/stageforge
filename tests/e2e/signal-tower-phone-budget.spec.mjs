@@ -63,6 +63,10 @@ test('Signal Tower stays within phone render counters alongside Arena @safety', 
   const stages = {};
   for (const stage of ['Signal Tower', 'Arena']) {
     const page = await context.newPage();
+    const gearRequests = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.includes('/models/gear/')) gearRequests.push(request.url());
+    });
     try {
       const { renderedTime, resume } = await openPhoneStage(page, stage);
       const renderer = await rendererName(page);
@@ -82,6 +86,7 @@ test('Signal Tower stays within phone render counters alongside Arena @safety', 
       expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
       await resume.click();
       await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+      expect(gearRequests).toEqual([]);
       const preflightRuns = await page.evaluate(async before => {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         return window.stageforgeProbe.preflightEvaluationCount() - before;

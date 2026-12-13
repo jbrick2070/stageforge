@@ -268,6 +268,7 @@ export class GearModels {
       if (this.controller.signal.aborted || this.targets !== targets ||
           !rows.some(row => row.parts.some(part => part.source))) return;
       this.updateBatches(() => {
+        this.clearSwaps();
         for (const { target, parts } of rows) for (const { part, source } of parts) {
           if (source) this.swap(target, part, source);
         }
@@ -327,6 +328,10 @@ export class GearModels {
 
   clearTargets() {
     this.targets = [];
+    this.clearSwaps();
+  }
+
+  private clearSwaps() {
     for (const { original, preview, layerMask } of this.swaps) {
       preview.removeFromParent();
       original.layers.mask = layerMask;

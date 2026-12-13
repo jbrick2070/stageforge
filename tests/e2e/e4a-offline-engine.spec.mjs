@@ -381,6 +381,7 @@ test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, supp
     result.maxPixelRunDiff,
     `run1=${JSON.stringify(result.run1Pixels)} run2=${JSON.stringify(result.run2Pixels)}`,
   ).toBeLessThan(0.02);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
 

@@ -195,10 +195,15 @@ test('loaded housings preserve hardware picking, height haze and shadow classifi
     attachHeightHazeHook(target.base.material, uniforms);
     preview.material.onBeforeRender();
     assert.ok(hasShaderHook(preview.material, HEIGHT_HAZE_HOOK_ID));
+
+    gear.setTargets([target]);
+    await settle();
+    assert.equal(gear.housingCount, 4);
   } finally {
     detachHeightHazeHook(target.base.material);
     gear.dispose(true);
   }
+  assert.equal(target.base.layers.mask, 1);
 });
 
 test('GLB and MVR output bytes stay identical with loaded preview housings', async () => {

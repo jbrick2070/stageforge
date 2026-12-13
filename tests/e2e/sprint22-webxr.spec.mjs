@@ -117,6 +117,8 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
 
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const baseline = await xrState(page);
   expect(baseline.phase).toBe('ready');
   expect(baseline.loopOwner).toBe('window-requestAnimationFrame');
@@ -171,6 +173,8 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   await expect(page.locator('[data-testid="dmx-output-arm"]:visible')).toBeDisabled();
   await page.getByRole('button', { name: 'Close DMX monitor' }).click();
   await exit(page);
+  // Desktop-only housing buffers and textures are restored after asynchronous decoding.
+  await expect.poll(async () => (await xrState(page)).memory).toEqual(baseline.memory);
   const warmedAfterFirst = await xrState(page);
 
   // A slow browser end keeps both UI and renderer interlocks fail-closed until the lease restores.
@@ -241,6 +245,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
     await exit(page);
   }
 
+  await expect.poll(async () => (await xrState(page)).memory).toEqual(warmedAfterFirst.memory);
   const restored = await xrState(page);
   const fake = await page.evaluate(() => window.__fakeWebXr.snapshot());
   expect(restored.entries).toBe(10);
