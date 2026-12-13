@@ -108,9 +108,9 @@ Read top to bottom. The numbers are IDs, not an order; pass each one to the runn
 | K | `55,56` | G3 schedules and diagrams | None | 56 |
 | L | `57,58` | V4 authored venue and seating | 57 | 58 |
 | M | `59,60` | V5 sightlines, stairs, ramps, drapes (60 reuses 76's stair builder) | 59 | 60 |
-| N | `61,62,63` | A1 and A2: LED geometry, projectors, cameras | 61 | 63 |
-| O | `64,65` | A3 browser capture, A4 pixel-map preview | 64 | 65 |
-| P (conditional) | `82` | A3 Desktop capture, only after explicit owner permission | None, reuses 64 | 82 |
+| N | `61,62,63` | A1 and A2: LED geometry, multi-surface projection, cameras | 61 | 63 |
+| O | `64,65` | A3 live browser sources for projection, A4 pixel-map preview | 64 | 65 |
+| P | `82` | A3 Desktop camera and display capture, owner-approved 2026-12-13 | None, reuses 64 | 82 |
 
 **Why this order.**
 - Findings 1 to 3 (silent loss of unsaved work) go first, as the review found.
@@ -119,7 +119,7 @@ Read top to bottom. The numbers are IDs, not an order; pass each one to the runn
 - 75 (XR budget enforcement) lands before any new model.
 - 78 lands before 51, because 51 validates against the bundled-human contract that 78 changes.
 
-Keep Wave P out of the runner until it is authorized. Its absence never blocks Wave O. If the owner gives permission early, run 82 right after 65.
+The owner approved Sprint 82 on 2026-12-13. Run it after 65. Approval covers the camera and display-media handlers specified below.
 
 #### Test policy
 
@@ -215,7 +215,7 @@ The Pages workflow (`.github/workflows/pages.yml`) runs only `npm test` (with `S
 | Request | Verified implementation | Remaining work |
 |---|---|---|
 | Computer audio | `AudioEngine.startSystemAudio`, Studio Computer audio control, `tests/e2e/system-audio.spec.mjs` | Browser sharing and loopback exist. Desktop uses a loopback recording device. Preserve both. |
-| Live window or virtual camera on LED wall | `src/data/liveWall.ts`, `App.tsx`, `tests/e2e/live-wall.spec.mjs` | Browser main wall supports window capture and virtual cameras such as OBS. Extend in 64 and conditionally 82. Direct Spout integration is absent and unnecessary for the requested OBS route. |
+| Live window or virtual camera on LED wall | `src/data/liveWall.ts`, `App.tsx`, `tests/e2e/live-wall.spec.mjs` | Browser main wall supports window capture and virtual cameras such as OBS. Extend in 64 and 82. Direct Spout integration is absent and unnecessary for the requested OBS route. |
 | Non-APC controller presets and learn | `ApcPerformance.tsx`, `controllerPresets.ts`, APC40 browser tests | On-screen learning, device-local named presets and JSON import/export exist. Verify representative hardware separately. |
 | Every APC40 mkII button | `apc40Pack.ts`, `apc40Midi.ts`, `tests/apc40-pack.test.mjs` | 147 logical controls, including 65 additional buttons, are mapped. Physical completeness remains a witness. A "Stop note 92" discrepancy is claimed but was not found in `docs/apc40-deep-house.md` or `src/input/apc40*.ts`; Sprint 81 first locates its source and logs "not found" if there is none. |
 | Forward assigned controls to Resolume | `resolumeMidi.ts`, `apc40Midi.ts`, controller UI and browser routing tests | Lights, Resolume, Both and Video page already exist. Preserve the implemented routing and verify its isolation. No new native bridge or forwarding redesign. |
@@ -784,25 +784,29 @@ Card V5: parametric stairs, ramps and drapes, on Sprint 59's schema.
 #### Sprint 61: AV A1, pitched LED surfaces
 Card A1. This sprint defines the wave's one schema bump, with the fields Sprints 62 and 63 need (projectors, camera sensor and lens).
 **Added 2026-12-12:** keep Sprint 84's LED shader changes (mode 0 background, cabinet variation, typography) on pitched surfaces.
+**Added 2026-12-13:** reserve stable receiver IDs and source-to-receiver mapping fields for Sprint 62. Saved mappings retain geometry, crop and source reference. Live device and stream handles stay in the running session.
 
 #### Sprint 62: AV A2 slice 1, projectors
 Card A2: projector throw, lens shift, footprint and a two-projector blend.
+
+**Owner-added 2026-12-13:** Map one video source onto multiple independently positioned surfaces. Each surface can mirror the whole video or use a cropped region, with independent four-corner alignment. Provide a stage preview and a full-screen mapped image for a projector display. Start with recorded video. Share a single playback clock and decoded video texture across the receivers, so pause and seek affect every surface on the same frame. Verify a split image across three surfaces, a mirrored image, and a saved mapping reopened with the same surface placement. Preserve the existing projector blend, blackout and renderer budgets.
+
+Use the existing [MIT-licensed Three.js renderer](https://github.com/mrdoob/three.js/blob/dev/LICENSE) and [VideoTexture](https://threejs.org/docs/pages/VideoTexture.html). [MapMap](https://github.com/mapmapteam/mapmap) is a GPL-3.0 workflow reference. Implement the mapping in StageForge's renderer.
 
 #### Sprint 63: AV A2 slice 2, camera frustums
 Card A2: camera sensor and lens frustums with an optional picture-in-picture. Extend the shipped v23 `cameraShots` and `src/data/cameraTrack.ts`, never duplicate them, using what Sprint 40 recorded.
 
 #### Sprint 64: AV A3, live image and screen capture
-Card A3. Never grant capture in the Pitch Viewer or in headless CI without mocked media tracks, and verify every track stops on close, switch or deny. Do not change Electron's display-media or permission handlers without the owner's OK (log the Desktop half BLOCKED). This sprint defines the wave's one schema bump, with the fields Sprint 65 needs.
-**Added 2026-12-12:** the Desktop half is conditional Sprint 82 (owner approval of Electron display-media and permission handler changes); the browser half closes here.
+Card A3. This sprint defines the wave's one schema bump, with the fields Sprint 65 needs. Let an explicitly chosen browser camera, virtual camera, or shared window or screen feed the Sprint 62 mappings. Test one mocked stream driving multiple surfaces, switching between live and recorded sources, denial, source loss and teardown. Pitch Viewer has no capture access. Headless capture uses mocked media tracks. The Electron handlers land in Sprint 82.
 
 #### Sprint 65: AV A4, pixel-map preview
 Card A4, on Sprint 64's schema and the shipped P2 network contract.
 
 **Card sprints (44 and 47 to 65):** read the card's row in `docs/implementation-plan.md`, its "Scheduling after the first milestone" table and "Implementation gate and handoff" section. Deliver the first demonstrable vertical slice, with unit tests and a browser spec for anything with UI. Update the ledger, and mark a card COMPLETE only when every acceptance criterion is met.
 
-#### Sprint 82: AV A3, Desktop capture permissions — conditional
+#### Sprint 82: AV A3, Desktop capture permissions
 
-**Scope** — BLOCKED until the owner explicitly approves Electron camera and display-media handler changes. After approval, implement camera permission checks and requests, the applicable macOS camera prompt, and an explicit display-source chooser for the authenticated active editor only. Reuse Sprint 64’s wall targeting, placeholder and teardown paths. Do not expand other permissions or change CSP.
+**Scope** — The owner approved Electron camera and display-media handler changes on 2026-12-13. Implement camera permission checks and requests, the applicable macOS camera prompt, and an explicit display-source chooser for the authenticated active editor only. Reuse Sprint 64’s wall targeting, multi-surface mappings, placeholders and teardown. Preserve all other permissions and CSP.
 
 **Done when** — Built Electron tests cover editor-only access, denial, cancellation, revocation, device loss, late callbacks, Viewer isolation, window destruction and show replacement using mocked capture. No headless real-media grants. Every track is released and the saved show remains private. Document the physical camera/window smoke test. Run the full gate and close A3 when all acceptance evidence is available.
 
