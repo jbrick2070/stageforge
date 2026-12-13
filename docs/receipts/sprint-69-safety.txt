@@ -347,5 +347,6 @@ mvr-xchange.spec.mjs > E2 desktop peers transfer only on request and review, dis
 preview-spotlight.spec.mjs > Spotlight packaged preview adjusts one beam without starting physical output @safety
 psn-input.spec.mjs > E3 desktop PSN tracks a scenic prop over UDP loopback and releases each receive-only session @safety
 sacn-input.spec.mjs > P5 desktop sACN listens on UDP loopback, merges CIDs and releases the port on Stop @safety
+sprint67-document-files.spec.mjs > Concert video capture preserves the native close warning for preview edits @safety
 v2-glb-csp.spec.mjs > textured custom GLB loads under Electron CSP and survives reload via IndexedDB @safety
 v3-walk-vr-confirm.spec.mjs > Electron Walk in VR confirms before tearing down active Show Control and loads custom stage without native bridge @safety
