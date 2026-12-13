@@ -908,14 +908,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-12 Sprint 45 lead QA and push; queue re-baselined (Sprints 40 to 89)
-- **`gate:wave` on `a522824`:** typecheck, unit, build and bundle passed; browser 475 passed, 1 failed (`xr2-pwa` first install, no worker registered; Sprint 45 touched no PWA code). That spec file then passed 18 of 18 (`--repeat-each=3`), and `--from perf` passed: perf 14 of 14, desktop 31 passed, 1 skipped.
-- **`a522824`** pins `phoneFrameRate: 'full'` in the two sprint23 phone CPU checks; budgets and sample counts are unchanged. A trial at ten pairs ran past the 5-minute test timeout and was dropped before commit.
-- **agy `qa-89` (`8ce5d2d..a522824`): NO BLOCKERS.** Logged, not fixed: R1 Medium (preview then cancel leaves a GLB looking available) and R2 Low (tier labels for a picked role). Both are in Sprint 72.
-- **Pushed** `main` at `a522824`.
-- **Startup size** on the `/stageforge/` base: `index.html` non-schema +622 B of 1,536 (914 B left). The first figure logged here, +842 B, came from a Git Bash path rewrite.
-- **Plan:** re-baselined with the owner's pre-approval; drafted by GPT-6.3-Astra (ultra), converged by Claude Opus 5.5.
-
 ### 2026-12-12 — Wave A / Sprint 66: Protect Unsaved Work and Recovery Ownership (`24f1bcf`)
 
 - **Base, scope, plan cards & commits:**
@@ -1003,3 +995,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - RTX 5080 A/B/B/A frame intervals held at about 4.3 ms. Median GPU time fell from 1.48 to 1.44 ms at front row and from 1.28 to 1.20 ms at FOH. Draws and triangles held steady.
 - Sonnet cleared `8e6913a`. The two affected specs passed seven tests. The resumed fast gate passed 305 ordinary safety cases with 7 skips and all 12 serial safety cases. The PowerShell Pages bundle check passed at the same byte deltas and restored the default local build.
 - Physical Quest 3S and owner look review are pending. The candidate is ready for Pages.
+
+### 2026-12-13 Sprint 74 — Ground beams, shadows, and proxy lights
+
+- Scope `87fbcdd..47a484f`. Signal Tower pads follow the 1.5 m apron and 2.25 m booth island. Beam cones and curtain blades use up to six finite tops in Studio and up to two in the standalone XR engine. The two desktop spots track lit fixtures with stage hits and 20% hysteresis.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-74-design-astra-reply.md`. Used its finite first-hit advice for spotlight targets and kept fragment clipping for wide cones.
+- Sonnet 5.5 reviewed `66a1342` in `sprint-74-qa-66a1342.md`. Verdict 0 Critical, 0 High, 2 Medium, 2 Low. Fixed M1 platform seams and L1 pending grounding import on XR exit, both with regressions.
+- M2 deferred. The brief limits two rectangles to the standalone XR engine, and Studio WebXR keeps its established beam material variant across a lease.
+- L2 declined. Equal levels use deterministic rig order, and an unlit fixture releases its slot so another lit fixture can take over.
+- `src/engine/StageEngine.ts` normalized SHA-256 for the beam and proxy integration changed from `b428e008d7f72b0b0981f084055ac2551a8dee02672ebfc516a938f3c366690c` to `34840cec5c8ed1af6c4dc3c8bc0c7fd74b2e1ea29c307ab1cb47e1cc1dc16cb2`.
+- Wave passed typecheck, 1,235 unit tests, build and bundle in `gate-wave-20261213-004557.log`, then 477 browser passes, 25 serial passes and 32 Electron passes in `gate-wave-20261213-010612.log`. Focused production browser, built Desktop optics/Spotlight/D5, and three isolated P4 loopback runs passed.
+- Reproduced test timing issues and stabilized the Spotlight and navigation timing, phone neon/wet-deck sampling, Desktop recent-open acknowledgement, and P4 rendered-stale assertion. The existing performance ceilings and safety inventory remain enforced.
+- The startup deltas were +1,139 B Studio and +1,143 B XR at the default base, and +1,260 B Studio and +1,275 B XR on `/stageforge/`. The Pages base-path guard passed and the wrapper restored the default local build.
+- RTX 5080 A/B/B/A frame p95 held at 5.50 ms FOH and went from 5.45 to 5.25 ms at front row. Median changes were at most 0.05 ms. Performance preset p95 held at 5.30 ms with the proxy spots and contact pads off.
+- Mock stereo frame p95 went from 4.25 to 4.20 ms for Signal Tower and 4.30 to 4.20 ms for Detroit. Worst sampled eyes were 146 calls / 398,180 triangles and 58 / 130,030, respectively. XR pad counts held at zero and 20.
+- [Look receipt](docs/receipts/look-sprint-74.json) covers 12 matched views. The comparison sheet is under `%LOCALAPPDATA%\stageforge-overnight\look\sprint-74\comparison.png`. Physical Quest 3S and owner look review remain pending. Local main only, with deployment pending.

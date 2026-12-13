@@ -2936,3 +2936,11 @@ Only if the user asks:
 - Wave review of `f0e27e6..f978126` confirmed recovery bugs reproduced by new tests. Fixed both in `8a13749`. Sonnet found zero Critical, High or Medium on those fixes.
 - The earlier Sprint 69 candidate passed the wave gate. Final candidate `8a13749` passed typecheck, unit and bundle, but the four-worker browser run had 15 failures, 458 passed and 11 skipped. Gate log `gate-wave-20261212-190411.log` in the runner log directory.
 - Push awaits final wave verification. The hourly continuation resumes Wave A before Sprint 83. The live site still serves Sprint 66.
+
+### 2026-12-12 Sprint 45 lead QA and push; queue re-baselined (Sprints 40 to 89)
+- **`gate:wave` on `a522824`:** typecheck, unit, build and bundle passed; browser 475 passed, 1 failed (`xr2-pwa` first install, no worker registered; Sprint 45 touched no PWA code). That spec file then passed 18 of 18 (`--repeat-each=3`), and `--from perf` passed: perf 14 of 14, desktop 31 passed, 1 skipped.
+- **`a522824`** pins `phoneFrameRate: 'full'` in the two sprint23 phone CPU checks; budgets and sample counts are unchanged. A trial at ten pairs ran past the 5-minute test timeout and was dropped before commit.
+- **agy `qa-89` (`8ce5d2d..a522824`): NO BLOCKERS.** Logged, not fixed: R1 Medium (preview then cancel leaves a GLB looking available) and R2 Low (tier labels for a picked role). Both are in Sprint 72.
+- **Pushed** `main` at `a522824`.
+- **Startup size** on the `/stageforge/` base: `index.html` non-schema +622 B of 1,536 (914 B left). The first figure logged here, +842 B, came from a Git Bash path rewrite.
+- **Plan:** re-baselined with the owner's pre-approval; drafted by GPT-6.3-Astra (ultra), converged by Claude Opus 5.5.
