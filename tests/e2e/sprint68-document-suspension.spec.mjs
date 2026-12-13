@@ -117,6 +117,7 @@ test('Concert and Viewer suspend the same complete authored show and cold reopen
   const assets = await page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics());
   expect(assets.activeAssets).toEqual([]);
   expect(assets.suspendedAssets.map(a => a.id)).toEqual(['tour-plan.txt']);
+  await expect(page.getByRole('button', { name: 'Undo document edit', exact: true })).toBeDisabled();
 
   await showCues(page);
   await page.getByRole('button', { name: /^Record (?:new )?take$/ }).click();
@@ -125,6 +126,17 @@ test('Concert and Viewer suspend the same complete authored show and cold reopen
   await page.getByRole('button', { name: /Store cue/i }).click();
   await page.getByTestId('store-next-cue-btn').click();
   expect(await dbRecord(page, 'stageforge-session-recovery-v1', 'snapshots')).toEqual(checkpoint);
+
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  const stagePrompt = page.waitForEvent('dialog');
+  const choosePreset = page.getByRole('button', { name: /Arena Touring Rig/i }).click();
+  const stageDialog = await stagePrompt;
+  const message = stageDialog.message();
+  await stageDialog.dismiss();
+  await choosePreset;
+  expect(message).toContain('Replacing the rig discards');
+  await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
 
   await page.getByRole('button', { name: 'Shows and demos', exact: true }).click();
   const leavePrompt = page.waitForEvent('dialog');
@@ -163,6 +175,35 @@ test('Concert and Viewer suspend the same complete authored show and cold reopen
   } finally {
     await fresh.close();
   }
+});
+
+test('Studio video capture spans Concert act changes and stops an attempted switch to synth Demo', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  const audio = page.getByRole('button', { name: 'Audio settings', exact: true });
+  const concert = page.getByRole('group', { name: 'Detroit 7-Act Concert' });
+  const actIndex = () => page.evaluate(() => window.stageforgeProbe.concertState().actIndex);
+  await audio.click();
+  await concert.getByRole('button', { name: /Play Concert/i }).click();
+  await expect.poll(actIndex, { timeout: 15_000 }).toBe(0);
+  if (await audio.getAttribute('aria-expanded') === 'true') await audio.click();
+
+  await page.getByTestId('topbar-capture-toggle').click();
+  await page.getByTestId('capture-start-recording').click();
+  await expect(page.getByTestId('capture-recording-status')).toBeVisible();
+  await page.getByTestId('capture-minimize-recording').click();
+
+  await page.evaluate(() => window.stageforgeProbe.seekConcertTrack(274.8));
+  await expect.poll(actIndex, { timeout: 15_000 }).toBe(1);
+  await expect(page.getByTestId('capture-rec-pill')).toBeVisible();
+  await audio.click();
+  await concert.getByRole('button', { name: 'Next Act', exact: true }).click();
+  await expect.poll(actIndex, { timeout: 15_000 }).toBe(2);
+  await page.getByRole('button', { name: 'Play synth demo', exact: true }).click();
+  await expect(page.getByTestId('toast-queue')).toContainText('Stop video capture first.');
+  expect(await actIndex()).toBe(2);
+  await expect(page.getByTestId('capture-rec-pill')).toBeVisible();
+  await page.getByTestId('capture-pill-cancel').click();
+  await expect(page.getByTestId('capture-rec-pill')).toHaveCount(0);
 });
 
 test('starting synth Demo after Concert uses the restored desk BPM and wall media', async ({ page }) => {

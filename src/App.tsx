@@ -563,6 +563,7 @@ interface ConfirmedSaveOwnership {
 
 type ShowSaveFormat = 'sfshow' | 'bundle' | 'show' | 'loose-show';
 const CONCERT_SAVE_MESSAGE = 'Exit Detroit Concert before saving the show.';
+const STOP_CAPTURE_MESSAGE = 'Stop video capture first.';
 
 type AuthoredDocument = {
   rig: RigConfig;
@@ -1097,11 +1098,11 @@ export const App: React.FC = () => {
     interchangeRef.current = interchange;
   };
   // Replacing the rig drops authored walls, hangs and wall cues; never do that silently.
-  const confirmDiscardStage = () => {
-    const stage = pruneNativeStage(nativeStage.current);
-    const crowd = crowdRef.current;
+  const confirmDiscardStage = (desk?: DeskSessionSnapshot | null) => {
+    const stage = pruneNativeStage(desk ? desk.stage : nativeStage.current);
+    const crowd = desk ? desk.crowd : crowdRef.current;
     if (!stage && !crowd) return true;
-    if (!crowd && localDesignMode.current === 'preset' &&
+    if (!crowd && (desk?.designMode ?? localDesignMode.current) === 'preset' &&
       JSON.stringify(stage) === JSON.stringify(SIGNAL_TOWER_STAGE)) return true;
     const parts = [
       stage?.walls.some(w => w.id !== 'main-led') && 'secondary screens',
@@ -4261,6 +4262,10 @@ export const App: React.FC = () => {
 
   const restoreStageFromConcert = (confirmDiscard = true) => {
     if (concertActIndexRef.current === null) return true;
+    if (confirmDiscard && captureRecordingActiveRef.current) {
+      showToast(STOP_CAPTURE_MESSAGE);
+      return false;
+    }
     if (confirmDiscard && concertEditedRef.current && !window.confirm('Leave Detroit Concert and discard its temporary preview changes?')) return false;
     cancelDemoLoads();
     audioEngineRef.current?.stopAll();
@@ -4280,7 +4285,7 @@ export const App: React.FC = () => {
 
   const exitConcert = () => {
     if (!capabilitiesRef.current.edit || concertActIndexRef.current === null) return;
-    if (timelineRef.current.mode !== 'idle' || designerOpenRef.current || captureRecordingActiveRef.current) {
+    if (timelineRef.current.mode !== 'idle' || designerOpenRef.current) {
       showToast('Stop the active take or close Stage Designer before exiting Detroit Concert.');
       return;
     }
@@ -4501,8 +4506,9 @@ export const App: React.FC = () => {
       showToast('Stop the take first.');
       return;
     }
-    if (captureRecordingActiveRef.current) {
-      showToast('Stop recording before starting Detroit Concert.');
+    const firstAct = concertActIndexRef.current === null;
+    if (firstAct && captureRecordingActiveRef.current) {
+      showToast(STOP_CAPTURE_MESSAGE);
       return;
     }
     if (designerOpenRef.current) {
@@ -4512,7 +4518,7 @@ export const App: React.FC = () => {
     if (
       !skipConfirm
       && !isAutoAdvance
-      && concertActIndexRef.current === null
+      && firstAct
       && localDesignMode.current === 'attached'
       && !isPristinePreset(rigRef.current)
       && !window.confirm('Starting Detroit Concert will switch the stage across each Act venue (your saved design stays safe). Continue?')
@@ -4522,7 +4528,6 @@ export const App: React.FC = () => {
     const clamped = clampConcertActIndex(targetIndex);
     const act = getConcertAct(clamped);
     const epoch = sessionEpochRef.current;
-    const firstAct = concertActIndexRef.current === null;
     const dirtyRevision = sessionDirtyMutationRevRef.current;
     cancelDemoTrackLoad(true);
     cancelReplayDemoLoad();
@@ -4536,8 +4541,8 @@ export const App: React.FC = () => {
     setFollow(null);
     const isCurrent = () => demoPlayRef.current === intent && !abort.signal.aborted &&
       epoch === sessionEpochRef.current && capabilitiesRef.current.edit
-      && !designerOpenRef.current && !captureRecordingActiveRef.current && timelineRef.current.mode === 'idle'
-      && (!firstAct || dirtyRevision === sessionDirtyMutationRevRef.current);
+      && !designerOpenRef.current && timelineRef.current.mode === 'idle'
+      && (!firstAct || (!captureRecordingActiveRef.current && dirtyRevision === sessionDirtyMutationRevRef.current));
     setDemoTrackLoading(true);
     setDemoTrackProgress(null);
     let committed = false;
@@ -5959,7 +5964,7 @@ export const App: React.FC = () => {
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
     if (replacing) advanceInputDocument();
     const nextShotDocId = deriveShowShotDocumentId(next);
-    if (mode === 'preset' || mode === 'replace') {
+    if (!deskSnapshotRef.current && (mode === 'preset' || mode === 'replace')) {
       shotDocumentIdRef.current = nextShotDocId;
       setShotDocumentId(nextShotDocId);
     } else if (mode === 'edit' && !deskSnapshotRef.current && nextShotDocId !== shotDocumentIdRef.current) {
@@ -9067,6 +9072,7 @@ export const App: React.FC = () => {
 
   const takeDurationMs = Math.max(timeline.timeline?.durationMs ?? 0, studioStage?.screenEvents.at(-1)?.atMs ?? 0);
   const hasTake = !!timeline.timeline && (timeline.timeline.events.length > 0 || timeline.timeline.durationMs > 0);
+  const canStepHistory = !deskSnapshotRef.current && timeline.mode !== 'recording';
 
   const playTake = () => {
     if (!allows(clockModeRef.current, 'internal', 'take_play')) {
@@ -10519,8 +10525,8 @@ export const App: React.FC = () => {
       <>
       {/* Top Transport, Audio, Cameras & Tools Bar */}
       <TopBar
-        onUndo={timeline.mode !== 'recording' && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined}
-        onRedo={timeline.mode !== 'recording' && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined}
+        onUndo={canStepHistory && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined}
+        onRedo={canStepHistory && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined}
         fpsStore={live.fps}
         fixtureCount={counts.fixtures}
         laserCount={counts.lasers}
@@ -11012,7 +11018,7 @@ export const App: React.FC = () => {
             }}
             onChangeRig={(next, replacing, modelChange, gesture) => {
               if (!capabilitiesRef.current.edit) return;
-              if (replacing && !restoreStageFromConcert()) return;
+              if (replacing && (!confirmDiscardStage(deskSnapshotRef.current) || !restoreStageFromConcert())) return;
               const current = rigRef.current;
               if (!replacing && !checkLayerEdit(next, nativeStage.current)) return;
               const crowdError = !replacing && crowdLayoutResizeError(current, next, crowdRef.current);
@@ -11020,7 +11026,6 @@ export const App: React.FC = () => {
                 showToast(crowdError);
                 return;
               }
-              if (replacing && !confirmDiscardStage()) return;
               applyDocumentEdit('Rig or patch changed', () => {
                 if (modelChange) {
                   interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
