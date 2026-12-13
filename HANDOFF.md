@@ -909,22 +909,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 67 — Native file transactions
-
-- Wave B starts at `183beba`. Findings 4, 6, 13 and 14 were confirmed and fixed in `eb9a9db`, `1782bd6` and `9636991`.
-- Menu Open and Recent Files carry the exact desk revision from request through install. A dispatched token remains eligible until a newer open succeeds. Viewer cancels pending imports while retaining the editor's save path.
-- Save and Desktop show copies share a canonical destination queue and recheck after fsync. Copies keep their own destination and leave a concurrent binding save in charge of clearing dirty state.
-- Plain JSON, loose JSON, and both bundle metadata entries enforce the reader's 32 MiB UTF-8 limit. Compact boundary files reopen and oversized output leaves the desk dirty.
-- GPT-6.3 Astra approved with changes in `sprint-67-design-astra-reply.md`. Applied request-start revision capture, destination ordering through delayed dialogs, and Viewer token invalidation.
-- Claude Sonnet 5.5 returned CLEAN in `sprint-67-qa-eb9a9db.md` with three Low findings. The one permitted recheck in `sprint-67-recheck-1782bd6.md` cleared the independently found legacy copy race and reported 0 Critical, 1 High, 1 Medium and 2 Low.
-- `9636991` fixes recheck H1 and M1 with two-open binding and concurrent copy regressions. Initial L3 was fixed in `1782bd6` by separating native and recovery revisions and capturing recovery media before serialization.
-- Initial L1 and L2 were declined because binding saves use the latest intent and each open retains its original discard scope. Recheck L1 and L2 were declined because Viewer lock cancels pending imports and persisted edits invalidate an earlier open.
-- Automatic read-only Sonnet QA of `183beba..803afa5` found 0 Critical, 0 High, 1 Medium and 2 Low in `sprint-67-qa-803afa5.md`. Fix `778378e` reports a cancelled Save As that interrupted Save. L1 retains the revision check before replacement. L2 retains pending-token cancellation at Viewer admission.
-- Fast gate passed on `778378e` with 1,239 unit tests, 305 ordinary browser safety passes, 7 skips and 12 serial safety passes in `gate-fast-20261213-034844.log`. The earlier count-in failure passed three isolated probes and the resumed gate.
-- Focused production browser passed both cases. Built Desktop had 21 safety passes, 1 configured skip and 14 focused passes on `9636991`. All six Sprint 67 Desktop regressions passed on `778378e`, including the cancelled Save As case.
-- Default startup delta was +858 B Studio and +1,143 B XR. Pages passed at +979 B Studio and +1,275 B XR in `pages-bundle-20261213-034844.log`.
-- Windows and browser witnessed. macOS native picker and virtual-volume behavior remain unwitnessed. Upstream remains at `183beba`.
-
 ### 2026-12-13 Sprint 68 — Document suspension and media isolation
 
 - Scope `d277453..a4f8e87` in Wave B. Confirmed and fixed findings 5, 8 and 9 and qa-82 R2/R3.
@@ -985,3 +969,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Focused production browser checks passed nine ordinary and three serial cases. Built Desktop passed 22 safety cases with one configured skip and the dedicated gear-render check.
 - RTX 5080 Laptop GPU FOH A/B/B/A frame-interval p95 measured 6.65→6.45 ms at 168 calls in Signal Tower and 6.45→6.55 ms at 127 calls in Arena. No atlas follow-up was triggered. [Look receipt](docs/receipts/look-sprint-77.json)
 - The Stage side, z-truss and nine head close-ups are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-77\look-sheet.png`. XR request, precache and Studio lease release checks passed. Repeat them at Look 3 close. The lead's 4060 run and physical Quest 3S witness remain pending. Upstream remains `1531813`.
+
+### 2026-12-13 Sprint 86 — Fixed fixture and effects housings
+
+- `7824070..30dbcd6` adds 23 unchanged stock GLBs with verified hashes and Meshy XMP, catalogue selection, and Studio-only fitting for PARs, battens, strobes, blinders, lasers and floor effects.
+- Spiider and Aura XB have 19 lenses. LEDBeam 150, Rogue R1 and Aura XIP have seven. Molefay retains the maroon body and chrome yoke. Procedural aim and GLB/MVR export bytes match with the preview active.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-86-design-astra-reply.md`. Verified Studio lease reuse, unchanged emitter poses and lazy asset loading in source and tests.
+- Sonnet 5.5 reported 0 Critical, 0 High, 2 Medium and 4 Low in `sprint-86-qa-7824070.md`. Fixed truss contact, lamp fit, CO₂ nozzle height, floor-laser clearance, legacy wash lens count and empty-rig batch rebuilds.
+- Kept the one-time lazy import for an empty Studio rig because the Studio entry cannot distinguish static-only rigs before discovery. Empty rigs skip housing requests and batch rebuilds.
+- Final `gate-fast-20261213-125518.log` passed 1,253 units, 305 ordinary browser safety cases with seven configured skips, and all 12 serial safety cases. Focused browser passed six ordinary, eight serial and the development-only P4 buffer case.
+- Built Windows Desktop passed 22 safety cases with one installed-app skip and the gear-protocol regression. XR request, precache and Studio WebXR release checks passed.
+- Startup deltas were +1,425 B Studio and +1,371 B XR by default, and +1,524 B Studio and +1,492 B XR on `/stageforge/`. Restored the default build.
+- RTX 5080 A/B/B/A frame-interval p95 in ms was 5.5/5.3/5.5/5.4 at Stage side, 5.3/5.1/5.3/5.3 at z-crowd, and 5.4/5.5/5.4/5.1 for floor FX. Stage-side draws went from 248 to 247. [Look receipt](docs/receipts/look-sprint-86.json)
+- Before-and-after sheets are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-86`. Physical Quest 3S and the lead's 4060 measurements remain pending. Upstream remains `7824070`.

@@ -3049,3 +3049,19 @@ Only if the user asks:
 - RTX 5080 A/B/B/A frame p95 held at 5.50 ms FOH and went from 5.45 to 5.25 ms at front row. Median changes were at most 0.05 ms. Performance preset p95 held at 5.30 ms with the proxy spots and contact pads off.
 - Mock stereo frame p95 went from 4.25 to 4.20 ms for Signal Tower and 4.30 to 4.20 ms for Detroit. Worst sampled eyes were 146 calls / 398,180 triangles and 58 / 130,030, respectively. XR pad counts held at zero and 20.
 - Neon integrated Look 1 review `ae1b784..354a2c1` found no blockers in `look-1-agy-354a2c1.md`. Reduced Effects keeps its existing bloom threshold. Mixed deck counts within a single beam batch are a future case, and unit coverage for curtain deck-count transitions remains open. The clean `bb446ce` rebuild reproduced all 12 particle-free capture hashes and retains the earlier A/B/B/A evidence. Physical Quest 3S and owner look review are pending. [Look receipt](../receipts/look-sprint-74.json)
+
+### 2026-12-13 Sprint 67 — Native file transactions
+
+- Wave B starts at `183beba`. Findings 4, 6, 13 and 14 were confirmed and fixed in `eb9a9db`, `1782bd6` and `9636991`.
+- Menu Open and Recent Files carry the exact desk revision from request through install. A dispatched token remains eligible until a newer open succeeds. Viewer cancels pending imports while retaining the editor's save path.
+- Save and Desktop show copies share a canonical destination queue and recheck after fsync. Copies keep their own destination and leave a concurrent binding save in charge of clearing dirty state.
+- Plain JSON, loose JSON, and both bundle metadata entries enforce the reader's 32 MiB UTF-8 limit. Compact boundary files reopen and oversized output leaves the desk dirty.
+- GPT-6.3 Astra approved with changes in `sprint-67-design-astra-reply.md`. Applied request-start revision capture, destination ordering through delayed dialogs, and Viewer token invalidation.
+- Claude Sonnet 5.5 returned CLEAN in `sprint-67-qa-eb9a9db.md` with three Low findings. The one permitted recheck in `sprint-67-recheck-1782bd6.md` cleared the independently found legacy copy race and reported 0 Critical, 1 High, 1 Medium and 2 Low.
+- `9636991` fixes recheck H1 and M1 with two-open binding and concurrent copy regressions. Initial L3 was fixed in `1782bd6` by separating native and recovery revisions and capturing recovery media before serialization.
+- Initial L1 and L2 were declined because binding saves use the latest intent and each open retains its original discard scope. Recheck L1 and L2 were declined because Viewer lock cancels pending imports and persisted edits invalidate an earlier open.
+- Automatic read-only Sonnet QA of `183beba..803afa5` found 0 Critical, 0 High, 1 Medium and 2 Low in `sprint-67-qa-803afa5.md`. Fix `778378e` reports a cancelled Save As that interrupted Save. L1 retains the revision check before replacement. L2 retains pending-token cancellation at Viewer admission.
+- Fast gate passed on `778378e` with 1,239 unit tests, 305 ordinary browser safety passes, 7 skips and 12 serial safety passes in `gate-fast-20261213-034844.log`. The earlier count-in failure passed three isolated probes and the resumed gate.
+- Focused production browser passed both cases. Built Desktop had 21 safety passes, 1 configured skip and 14 focused passes on `9636991`. All six Sprint 67 Desktop regressions passed on `778378e`, including the cancelled Save As case.
+- Default startup delta was +858 B Studio and +1,143 B XR. Pages passed at +979 B Studio and +1,275 B XR in `pages-bundle-20261213-034844.log`.
+- Windows and browser witnessed. macOS native picker and virtual-volume behavior remain unwitnessed. Upstream remains at `183beba`.
