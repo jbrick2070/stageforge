@@ -188,7 +188,8 @@ test('frozen-frame pixel parity: instanced beams match unbatched rendering withi
   expect(laser.statsOn.batching.proxied).toBe(44);
   expect(laser.statsOn.batching.released).toBe(0);
   expect(laser.statsBeamsOff.calls - laser.statsOn.calls).toBeGreaterThanOrEqual(40);
-  expect(laser.beamSignal).toBeGreaterThan(0.005);
+  // The softer beam look lowers the absolute signal. Keep the 10% signal-relative parity limit.
+  expect(laser.beamSignal).toBeGreaterThan(0.004);
   expect(laser.diffOnVsOff).toBeLessThan(0.01);
   expect(laser.diffOnVsOff).toBeLessThan(laser.beamSignal * 0.1);
   expect(laser.diffOnVsBeamsOff).toBeLessThan(0.01);

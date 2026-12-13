@@ -44,6 +44,8 @@ test('Arena Rock keeps illuminated lenses while zero haze removes the beam bodie
     return { hazy: await capture(0.75), dry: await capture(0) };
   });
   expect(samples.hazy.changedFraction).toBeGreaterThan(0.025);
+  // With particles and bloom off, the dry cone still contributes its small aperture glow.
+  expect(samples.dry.changedFraction).toBeGreaterThan(0);
   expect(samples.dry.changedFraction).toBeLessThan(0.005);
   expect(samples.dry.lens).toBe(true);
 });
