@@ -80,7 +80,7 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 
 **Current position.**
 - Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
-- Handoff snapshot (2026-12-12) — Wave A base `f0e27e6`. Sprint 69 and Wave A recovery fixes are committed locally through `8a13749`. The WIP stash is consumed. Complete final wave validation before pushing, then start **83**.
+- Handoff snapshot (2026-12-12) — Wave A base `f0e27e6`. Sprint 69 and Wave A recovery fixes are committed locally through `8a13749`. The WIP stash is consumed. The stereo test fix `261a270` passed review and the four-worker browser stage. Resolve the inconclusive wet-deck serial measurement before pushing, then start **83**.
 - Sprint 69 builds on `a522824`, which pins full frame rate in the two sprint23 phone CPU checks.
 - The `xr2-pwa` first-install flake held Sprint 45's `gate:wave` again; Sprint 70 owns it (finding 28).
 

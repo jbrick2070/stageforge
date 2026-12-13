@@ -60,3 +60,19 @@ The 19:04 wave run for `8a13749` passed typecheck, units, build and default bund
 For the recovery build, the 19:20 focused selection passed 22 cases, including every test from the four-worker failure list. Built Desktop passed 31 with one skip. The PowerShell Pages build passed at +7 B Studio, +237 B XR and +0 B schema bytes. The default HTML asset base was restored and checked.
 
 The 19:24 final serial run on `8a13749` passed 24 of 25. Look output measured −0.10 ms against 0.20 ms and wet deck measured 0.00 ms against 0.30 ms. The deliberate regression was rejected. Atmosphere measured +0.50 ms against its 0.20 ms limit. Retain the raw AB/BA window evidence in `gate-wave-20261212-192456.log`. Validate atmosphere separately from the look-output and wet-deck cases during Wave A follow-through. The final gate and push are pending.
+
+
+## 19:30 scheduled follow-through
+
+Atmosphere passed three focused runs on the unchanged recovery build at +0.10, −0.20 and +0.20 ms. The next four-worker wave run had one browser failure. The SBS screenshot sampled a dim transition. Commit `261a270` seeks three seconds into Main drop and waits for fresh full-SBS frames before capturing. The four-worker focused repeat passed four matches, and Sonnet returned CLEAN. Sonnet noted that an upper time bound would additionally detect a broken seek if the show had already reached the same section. The test currently validates the expected section, minimum time and two fresh frames, and all existing stereo assertions apply.
+
+The resumed four-worker browser stage passed 473 tests with 11 skips (`gate-wave-20261212-194106.log`). An Astra-recommended four-block CPU affinity diagnostic confirmed the renderer and GPU child processes inherited the eight performance-core mask, verified using Windows CPU-set efficiency classes. Both pinned blocks passed both phone tests. Unrestricted blocks each had one inconclusive result. This supports the existing mask on this host and also shows why isolated passes cannot substitute for the full serial stage.
+
+| Affinity block | Look output median / A/A / MAD in ms | Wet-deck median / A/A / MAD in ms |
+|---|---|---|
+| Unrestricted 1 | +0.10 / 0.30 / 0.20 | +0.10 / 0.20 / 0.50, inconclusive |
+| Performance cores 2 | 0.00 / 0.30 / 0.05 | −0.10 / 0.00 / 0.20 |
+| Performance cores 3 | +0.20 / 0.10 / 0.15 | 0.00 / 0.20 / 0.20 |
+| Unrestricted 4 | +0.10 / 0.40 / 0.25, inconclusive | +0.20 / 0.20 / 0.10 |
+
+The latest serial stage (`gate-wave-20261212-195626.log`) passed 24 of 25. Atmosphere passed at −0.30 ms. Look output passed at +0.05 ms. Wet deck measured −0.20 ms against the +0.30 ms budget, with A/A median absolute drift of 0.50 ms above its 0.45 ms ceiling. The deliberate regression was detected at +6.80 ms. The remaining blocker is wet-deck measurement repeatability in the serial cohort. Keep the collected JSON at `%TEMP%/wave-a-affinity-*.json` and the failure artifacts at `%TEMP%/wave-a-failed-195626` for diagnosis. Push and Sprint 83 remain pending.
