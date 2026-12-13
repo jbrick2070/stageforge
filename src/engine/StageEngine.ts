@@ -4056,7 +4056,7 @@ export class StageEngine {
    * and returns an 8×8 WCAG luminance/red grid alongside current physical DMX bytes.
    * The development probe can supply a deterministic audio frame to the same scene evaluator.
    */
-  public stepAndReadLuminance(dtMs: number, audioFrame?: AudioMetrics): {
+  public stepAndReadLuminance(dtMs: number, audioFrame?: AudioMetrics, elapsedMs?: number): {
     elapsedMs: number;
     grid: FrameLuminanceGrid;
     previewFlashLimiting: boolean;
@@ -4066,10 +4066,10 @@ export class StageEngine {
     if (this.standby) throw new Error('stepAndReadLuminance called while StageEngine is in standby');
     const safeDtMs = Math.max(1, Math.min(250, Number.isFinite(dtMs) ? dtMs : 16.667));
     const dt = safeDtMs / 1000;
-    this.elapsed += dt;
+    this.elapsed = elapsedMs === undefined ? this.elapsed + dt : elapsedMs / 1000;
     const audio = audioFrame ?? this.audioGetter(dt);
     this.renderer.info.reset();
-    if (this.updateScene(dt, audio, dt)) this.renderViewport(0);
+    if (this.updateScene(dt, audio, dt, elapsedMs)) this.renderViewport(0);
     else this.clearStage();
     this.controlLoopSeq++;
     this.lastControlTickMs = performance.now();
@@ -5409,10 +5409,10 @@ export class StageEngine {
     this.controls.update();
   }
 
-  public getCameraPose(): { position: [number, number, number]; target: [number, number, number] } {
+  public getCameraPose(preset = false): { position: [number, number, number]; target: [number, number, number] } {
     return {
-      position: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
-      target: [this.controls.target.x, this.controls.target.y, this.controls.target.z],
+      position: (preset ? this.cameraTargetPos : this.camera.position).toArray(),
+      target: (preset ? this.cameraTargetLook : this.controls.target).toArray(),
     };
   }
 

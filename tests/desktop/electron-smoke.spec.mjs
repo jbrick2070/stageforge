@@ -314,6 +314,24 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
   expectNoProblems();
 });
 
+test('the built renderer migrates legacy neon settings and persists an explicit opt-in', async () => {
+  await page.evaluate(() => {
+    localStorage.setItem('stageforge.render.v1', JSON.stringify({ lookNeonFrame: true, bloom: 'half' }));
+  });
+  await page.reload();
+  await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('display-advanced-summary').click();
+  const checkbox = page.getByTestId('render-neon-frame-checkbox');
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.check();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('stageforge.render.v1'))))
+    .toMatchObject({ lookRevision: 1, lookNeonFrame: true, bloom: 'half' });
+  await page.reload();
+  await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('display-advanced-summary').click();
+  await expect(checkbox).toBeChecked();
+});
+
 test('the packaged XR show opens from the splash with no native bridge or file commands @safety', async () => {
   const fileMenuEnabled = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('file-menu').enabled);
   const runningServiceWorkers = () => app.evaluate(({ session }) => session.defaultSession.serviceWorkers.getAllRunning());

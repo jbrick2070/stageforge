@@ -1,0 +1,278 @@
+// Run from the repository root. --built uses the existing dist build.
+// --compare takes a directory produced by an earlier run. --neon on keeps the opt-in variant separately.
+import { chromium, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { build, createServer, preview } from 'vite';
+
+const { values } = parseArgs({
+  options: {
+    sprint: { type: 'string', default: '83' },
+    compare: { type: 'string' },
+    neon: { type: 'string' },
+    dev: { type: 'boolean' },
+    built: { type: 'boolean' },
+  },
+});
+if (!/^\d+$/.test(values.sprint)) throw new Error('--sprint must be a sprint number');
+if (values.neon !== undefined && !['on', 'off'].includes(values.neon)) {
+  throw new Error('--neon must be on or off');
+}
+if (values.dev && values.built) throw new Error('Choose at most one of --dev and --built');
+if (!process.env.LOCALAPPDATA) throw new Error('LOCALAPPDATA is required for look-sheet pictures');
+
+const size = { width: 1920, height: 1080 };
+const seed = 0x23d0cafe;
+const showTimeMs = 8000;
+const lookRoot = join(process.env.LOCALAPPDATA, 'stageforge-overnight', 'look');
+const directory = join(lookRoot, `sprint-${values.sprint}`, values.neon === 'on' ? 'neon-on' : '');
+const captureFile = id => `${id}.png`;
+const particleFreeFile = id => `${id}-particle-free.png`;
+const asDataUrl = bytes => `data:image/png;base64,${bytes.toString('base64')}`;
+const fromDataUrl = url => Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+
+const views = [
+  { id: 'foh', label: 'Front of house', camera: 'foh' },
+  { id: 'front-row', label: 'Front row', camera: 'front_row' },
+  { id: 'stage-side', label: 'Stage side', camera: 'stage_side' },
+  { id: 'pa-close-up', label: 'PA close-up', camera: 'pa_closeup' },
+  { id: 'overhead', label: 'Overhead', camera: 'overhead' },
+  { id: 'wide-arena', label: 'Wide arena', camera: 'wide_arena' },
+  { id: 'z-crowd', label: 'z-crowd', pose: [[2, 1.9, 16], [0, 1.6, 10]] },
+  { id: 'z-deck', label: 'z-deck', pose: [[5, 2.7, 8], [0, 2.1, 1]] },
+  { id: 'z-truss', label: 'z-truss', pose: [[-10, 10, 7], [-6, 11, 0]] },
+  { id: 'dim', label: '01 Liquid Sky · dim · haze 0', camera: 'foh', scene: 'dim' },
+  { id: 'detroit', label: 'Detroit Act 1 · Grand Fox Theatre', scene: 'detroit' },
+  { id: 'festival', label: 'Festival Mainstage · Wide arena', camera: 'wide_arena', scene: 'festival' },
+];
+
+async function prepareView(page, view) {
+  if (view.scene === 'detroit') {
+    await page.evaluate(() => window.stageforgeProbe.startConcertAct(0));
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId))
+      .toBe('detroit-act-1');
+    const pause = page.getByRole('button', { name: 'Pause', exact: true });
+    if (await pause.isVisible()) await pause.click();
+    await page.evaluate(ms => window.stageforgeProbe.seekConcertTrack(ms / 1000), showTimeMs);
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.previewTiming().controlTime))
+      .toBe(showTimeMs / 1000);
+  } else {
+    if (view.scene === 'festival') {
+      await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+      await page.getByRole('button', { name: 'Festival Mainstage Mega-Rig' }).click();
+      await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
+      await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name))
+        .toBe('Festival Mainstage Mega-Rig');
+    } else {
+      await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name))
+        .toBe('Signal Tower Broadcast Rig');
+    }
+    const dim = view.scene === 'dim';
+    const cue = page.getByRole('button', { name: dim ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
+    if (view.scene !== 'festival' || await cue.count()) await cue.click();
+    await page.evaluate(dim => {
+      window.stageforgeProbe.patchShowState({
+        autoDirector: false,
+        audioReactive: false,
+        ...(dim ? {
+          masterDimmer: 0.32,
+          atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false, co2AutoOnDrop: false },
+        } : {}),
+      });
+    }, dim);
+  }
+
+  if (view.camera) await page.getByRole('combobox', { name: 'Camera view' }).selectOption(view.camera);
+  await page.evaluate(pose => {
+    const probe = window.stageforgeProbe;
+    const { position, target } = probe.cameraPose(true);
+    probe.setCameraPose(...(pose ?? [position, target]));
+  }, view.pose);
+  if (values.neon !== undefined) {
+    await page.evaluate(on => window.stageforgeProbe.setRenderSettings({ lookNeonFrame: on }), values.neon === 'on');
+  }
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().drawingBufferSize)).toEqual(size);
+}
+
+async function capture(page) {
+  return page.evaluate(({ seed, showTimeMs }) => {
+    const probe = window.stageforgeProbe;
+    probe.setPreviewFramesPaused(true);
+    try {
+      probe.resetParticles(seed);
+      const tickMs = 1000 / 60;
+      for (let i = 60; i >= 0; i--) probe.stepAndReadLuminance(tickMs, undefined, showTimeMs - i * tickMs);
+      const image = probe.redrawAndCapture();
+      const diagnostics = probe.graphicsProbe();
+      const particleFree = probe.redrawAndCapture({ hideParticles: true });
+      const { wallMode, wallBrightness } = probe.showcaseVisuals();
+      return {
+        image, particleFree,
+        camera: probe.cameraPose(),
+        counts: {
+          calls: diagnostics.stats.calls,
+          triangles: diagnostics.stats.triangles,
+          textures: diagnostics.stats.textures,
+        },
+        tier: diagnostics.tier,
+        quality: diagnostics.quality.effectivePreset,
+        neon: diagnostics.neonFrame,
+        mainWall: { mode: wallMode, brightness: wallBrightness },
+      };
+    } finally {
+      probe.setPreviewFramesPaused(false);
+    }
+  }, { seed, showTimeMs });
+}
+
+async function compose(browser, rows, comparison) {
+  const page = await browser.newPage();
+  try {
+    const columns = comparison ? 2 : 3;
+    await page.evaluate(({ columns, count, comparison }) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = columns * 640;
+      canvas.height = (comparison ? count : Math.ceil(count / columns)) * 390;
+      document.body.append(canvas);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#141821';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.font = '19px system-ui';
+      ctx.fillStyle = '#f2f4f8';
+    }, { columns, count: rows.length, comparison });
+
+    for (const [index, { label, before, after }] of rows.entries()) {
+      const tiles = comparison ? [
+        { image: before, label: `Before · ${label}`, x: 0, y: index },
+        { image: after, label: `After · ${label}`, x: 1, y: index },
+      ] : [{ image: after, label, x: index % columns, y: Math.floor(index / columns) }];
+      for (const tile of tiles) {
+        await page.evaluate(async ({ image, label, x, y }) => {
+          const canvas = document.querySelector('canvas');
+          const ctx = canvas.getContext('2d');
+          const img = new Image();
+          img.src = image;
+          await img.decode();
+          ctx.drawImage(img, x * 640, y * 390 + 30, 640, 360);
+          ctx.fillText(label, x * 640 + 10, y * 390 + 22);
+        }, tile);
+      }
+    }
+    return fromDataUrl(await page.locator('canvas').evaluate(canvas => canvas.toDataURL()));
+  } finally {
+    await page.close();
+  }
+}
+
+function percentiles(summary) {
+  return summary.count ? { p50: summary.p50, p95: summary.p95, p99: summary.p99, samples: summary.count } : null;
+}
+
+async function countChangedPixels(page, before, after) {
+  return page.evaluate(async ({ before, after }) => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const pixels = async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      canvas.width = image.width;
+      canvas.height = image.height;
+      ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, image.width, image.height);
+    };
+    const a = await pixels(before);
+    const b = await pixels(after);
+    if (a.width !== b.width || a.height !== b.height) throw new Error('Capture dimensions differ');
+    let changed = 0;
+    for (let i = 0; i < a.data.length; i += 4) {
+      if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1]
+        || a.data[i + 2] !== b.data[i + 2] || a.data[i + 3] !== b.data[i + 3]) changed++;
+    }
+    return changed;
+  }, { before, after });
+}
+
+async function main() {
+  const compareDir = values.compare && resolve(values.compare);
+  if (compareDir === resolve(directory)) throw new Error('--compare must point to a different capture directory');
+  if (compareDir) {
+    await Promise.all(views.flatMap(view => [captureFile(view.id), particleFreeFile(view.id)]
+      .map(file => readFile(join(compareDir, file)))));
+  }
+  if (!values.dev && !values.built) await build({ logLevel: 'warn' });
+  const server = values.dev
+    ? await createServer({ server: { host: '127.0.0.1', port: 0 } })
+    : await preview({ preview: { host: '127.0.0.1', port: 0 } });
+  let browser;
+  try {
+    if (values.dev) await server.listen();
+    const baseURL = `http://127.0.0.1:${server.httpServer.address().port}`;
+    browser = await chromium.launch({ channel: 'chrome' });
+    await mkdir(directory, { recursive: true });
+    const rows = [];
+    const results = [];
+    for (const view of views) {
+      const context = await browser.newContext({ viewport: size, deviceScaleFactor: 1, reducedMotion: 'no-preference' });
+      try {
+        const page = await context.newPage();
+        await page.goto(`${baseURL}/?probe`);
+        await page.waitForFunction(() => window.stageforgeProbe?.measureFrames);
+        await page.addStyleTag({ content: '.stage-viewport { width: 1920px !important; height: 1080px !important; }' });
+        await page.evaluate(() => window.stageforgeProbe.setQualityPreset('balanced'));
+        await prepareView(page, view);
+        const { image, particleFree, ...snapshot } = await capture(page);
+        if (snapshot.quality !== 'balanced') throw new Error(`Expected Balanced for ${view.id}`);
+        const report = await page.evaluate(() =>
+          window.stageforgeProbe.measureFrames({ warmupFrames: 60, sampleFrames: 240, gpu: true }));
+        if (report.recordedFrames !== 240) throw new Error(`Incomplete frame sample for ${view.id}`);
+        await writeFile(join(directory, captureFile(view.id)), fromDataUrl(image));
+        await writeFile(join(directory, particleFreeFile(view.id)), fromDataUrl(particleFree));
+        const before = compareDir && asDataUrl(await readFile(join(compareDir, captureFile(view.id))));
+        const label = view.scene ? view.label : `04 Arena Rock · ${view.label}`;
+        rows.push({ label, before, after: image });
+        results.push({
+          id: view.id, label, ...snapshot,
+          particleFreeSha256: createHash('sha256').update(fromDataUrl(particleFree)).digest('hex'),
+          ...(compareDir && { changedPixelsWithoutParticles: await countChangedPixels(
+            page, asDataUrl(await readFile(join(compareDir, particleFreeFile(view.id)))), particleFree,
+          ) }),
+          cpuMs: percentiles(report.cpuTotalMs),
+          gpuMs: percentiles(report.gpuMs),
+          gpuTimerStatus: report.gpuTimerStatus,
+          frameIntervalMs: percentiles(report.frameIntervalMs),
+          medianFps: report.frameIntervalMs.p50 ? 1000 / report.frameIntervalMs.p50 : null,
+          meanCalls: report.meanCalls,
+          meanTriangles: report.meanTriangles,
+        });
+        console.log(`Captured ${label}`);
+      } finally {
+        await context.close();
+      }
+    }
+    const sheet = join(directory, compareDir ? 'comparison.png' : 'look-sheet.png');
+    await writeFile(sheet, await compose(browser, rows, Boolean(compareDir)));
+    const receipt = {
+      sprint: Number(values.sprint),
+      baseRevision: execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(),
+      drawingBufferSize: size, seed, showTimeMs, warmupFrames: 60, measuredFrames: 240,
+      views: results,
+    };
+    const output = values.neon === 'on' || values.dev
+      ? join(directory, 'receipt.json') : `docs/receipts/look-sprint-${values.sprint}.json`;
+    await writeFile(output, `${JSON.stringify(receipt, null, 2)}\n`);
+    console.log(sheet);
+    console.log(output);
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      await server.close();
+    }
+  }
+}
+
+await main();

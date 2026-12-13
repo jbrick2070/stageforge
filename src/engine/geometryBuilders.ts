@@ -11,6 +11,7 @@ import {
 } from './originalCrowdGeometry';
 import { packCrowdGeometry, setPackedCrowdMaterial } from './packedCrowdGeometry';
 import { registerShaderHook } from './shaderHookRegistry';
+import { mulberry32 } from './prng';
 import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
@@ -1838,9 +1839,10 @@ export function buildVenueArchitecture(
     group.add(canopy);
     // Starry festival night sky points
     const starPositions: number[] = [];
+    const random = mulberry32(0x57a25);
     for (let i = 0; i < 650; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.44;
+      const theta = random() * Math.PI * 2;
+      const phi = random() * Math.PI * 0.44;
       const r = 95;
       starPositions.push(
         r * Math.sin(phi) * Math.cos(theta),

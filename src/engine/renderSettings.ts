@@ -66,7 +66,7 @@ export const DEFAULT_RENDER_SETTINGS: Readonly<RenderSettings> = Object.freeze({
   // Promoted by Sprint 23A after localized visual, lifecycle and measured-budget evidence.
   lookOutput: true,
   // Promoted by Sprint 23B after localized visual, lifecycle and measured-budget evidence.
-  lookNeonFrame: true,
+  lookNeonFrame: false,
   // Promoted by Sprint 23C after localized visual, lifecycle and measured-budget evidence.
   lookWetDeck: true,
   // Promoted by Sprint 23D after localized visual, lifecycle and measured-budget evidence.
@@ -92,7 +92,7 @@ const VALID_AA_MODES: ReadonlySet<string> = new Set<AaMode>(['auto', 'msaa', 'fx
 const VALID_CROWD_MODES: ReadonlySet<string> = new Set<CrowdDanceMode>(['auto', 'organic', 'wave-lr', 'ripple', 'sync']);
 const VALID_CROWD_WAVE_RATES: ReadonlySet<string> = new Set<CrowdWaveRate>(['slow', 'medium', 'fast']);
 
-export function parseRenderSettings(raw: unknown): RenderSettings {
+export function parseRenderSettings(raw: unknown, fromStorage = false): RenderSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ...DEFAULT_RENDER_SETTINGS };
   }
@@ -106,7 +106,9 @@ export function parseRenderSettings(raw: unknown): RenderSettings {
   const lookOutput = Object.hasOwn(obj, 'lookOutput') && typeof obj.lookOutput === 'boolean'
     ? obj.lookOutput
     : DEFAULT_RENDER_SETTINGS.lookOutput;
-  const lookNeonFrame = Object.hasOwn(obj, 'lookNeonFrame') && typeof obj.lookNeonFrame === 'boolean'
+  // Pre-revision Custom profiles saved the former default even without a deliberate edit.
+  const lookNeonFrame = (!fromStorage || Object.hasOwn(obj, 'lookRevision'))
+    && Object.hasOwn(obj, 'lookNeonFrame') && typeof obj.lookNeonFrame === 'boolean'
     ? obj.lookNeonFrame
     : DEFAULT_RENDER_SETTINGS.lookNeonFrame;
   const lookWetDeck = Object.hasOwn(obj, 'lookWetDeck') && typeof obj.lookWetDeck === 'boolean'
@@ -272,7 +274,7 @@ export function loadRenderSettings(): RenderSettings {
     if (typeof localStorage === 'undefined') return { ...DEFAULT_RENDER_SETTINGS };
     const text = localStorage.getItem(RENDER_SETTINGS_STORAGE_KEY);
     if (!text || text.length > 4096) return { ...DEFAULT_RENDER_SETTINGS };
-    return parseRenderSettings(JSON.parse(text));
+    return parseRenderSettings(JSON.parse(text), true);
   } catch {
     return { ...DEFAULT_RENDER_SETTINGS };
   }
@@ -282,7 +284,7 @@ export function saveRenderSettings(settings: RenderSettings): void {
   try {
     if (typeof localStorage === 'undefined') return;
     const clean = parseRenderSettings(settings);
-    localStorage.setItem(RENDER_SETTINGS_STORAGE_KEY, JSON.stringify(clean));
+    localStorage.setItem(RENDER_SETTINGS_STORAGE_KEY, JSON.stringify({ ...clean, lookRevision: 1 }));
   } catch {
     // Ignore storage quota / private-browsing failures.
   }

@@ -104,6 +104,37 @@ async function openNeonArena(page) {
   await waitFrames(page, 8);
 }
 
+test('neon defaults off in fresh Studio and legacy Custom, and an explicit choice survives reload', async ({ page }) => {
+  const openNeonSettings = async () => {
+    await page.getByTestId('display-settings-toggle').click();
+    await page.getByTestId('display-advanced-summary').click();
+    return page.getByTestId('render-neon-frame-checkbox');
+  };
+  await page.goto('/?probe');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.graphicsProbe().neonFrame.requested)).toBe(false);
+  await expect(await openNeonSettings()).not.toBeChecked();
+
+  await page.evaluate(() => {
+    localStorage.setItem('stageforge.render.v1', JSON.stringify({ lookNeonFrame: true, bloom: 'half' }));
+    localStorage.setItem('stageforge.quality.v1', JSON.stringify({
+      preset: 'custom', dismissedBalancedOffer: true, presentationBase: 'balanced',
+    }));
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => {
+    const graphics = window.stageforgeProbe?.graphicsProbe();
+    return graphics && [graphics.quality.preset, graphics.settings.bloom, graphics.neonFrame.requested];
+  })).toEqual(['custom', 'half', false]);
+  const checkbox = await openNeonSettings();
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.check();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('stageforge.render.v1'))))
+    .toMatchObject({ lookRevision: 1, lookNeonFrame: true, bloom: 'half' });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.graphicsProbe().neonFrame.requested)).toBe(true);
+  await expect(await openNeonSettings()).toBeChecked();
+});
+
 test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle @safety', async ({ page }, testInfo) => {
   test.setTimeout(360_000);
   await openNeonArena(page);

@@ -264,7 +264,7 @@ export function loadInitialQualityState(
     try {
       const json = JSON.parse(rawRenderText);
       if (json && typeof json === 'object' && !Array.isArray(json)) {
-        parsedRender = parseRenderSettings(json);
+        parsedRender = parseRenderSettings(json, true);
         hasValidLegacyRender = true;
       }
     } catch {

@@ -69,7 +69,7 @@ describe('Sprint 15: renderSettings & policy', () => {
       aa: 'auto',
       phoneFrameRate: 'auto',
       lookOutput: true,
-      lookNeonFrame: true,
+      lookNeonFrame: false,
       lookWetDeck: true,
       lookAtmosphere: true,
       trueColour: false,

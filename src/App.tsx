@@ -3859,9 +3859,8 @@ export const App: React.FC = () => {
       }),
       setMidiMtcTxEnabled: (enabled: boolean) => showControlRef.current.setMidiMtcTxEnabled(enabled),
       resetParticles: (seed?: number) => engine.resetParticles(seed),
-      stepAndReadLuminance: (dtMs: number, audioFrame?: AudioMetrics) => import.meta.env.DEV
-        ? engine.stepAndReadLuminance(dtMs, audioFrame)
-        : engine.stepAndReadLuminance(dtMs),
+      stepAndReadLuminance: (dtMs: number, audioFrame?: AudioMetrics, elapsedMs?: number) =>
+        engine.stepAndReadLuminance(dtMs, import.meta.env.DEV ? audioFrame : undefined, elapsedMs),
       patchShowState: (patch: Partial<ShowState>) => {
         const prev = showStateRef.current;
         const next: ShowState = {
@@ -3967,7 +3966,7 @@ export const App: React.FC = () => {
       setConcertArmLiftOverride: (lift: number | null) => engine.setConcertArmLiftOverride(lift),
       setCameraPose: (pos: [number, number, number], target: [number, number, number]) =>
         engine.setProbeCameraPose(pos, target),
-      cameraPose: () => engine.getCameraPose(),
+      cameraPose: (preset?: boolean) => engine.getCameraPose(preset),
       renderOfflineFrame: (nowMs: number, audioMetrics: AudioMetrics, dtSec?: number) =>
         engine.renderOfflineFrame(nowMs, audioMetrics, dtSec),
       getOfflineSessionHost: () => engine.getOfflineSessionHost(),

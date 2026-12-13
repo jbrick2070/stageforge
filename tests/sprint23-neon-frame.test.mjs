@@ -10,6 +10,7 @@ let neon;
 let stageGlb;
 let presets;
 let authored;
+let renderSettings;
 
 before(async () => {
   server = await createServer({
@@ -19,6 +20,7 @@ before(async () => {
     logLevel: 'error',
   });
   neon = await server.ssrLoadModule('/src/engine/neonFrame.ts');
+  renderSettings = await server.ssrLoadModule('/src/engine/renderSettings.ts');
   stageGlb = await server.ssrLoadModule('/src/engine/stageGlb.ts');
   presets = await server.ssrLoadModule('/src/data/presets.ts');
   authored = JSON.parse(await readFile(join(process.cwd(), 'tests', 'fixtures', 'native-authoring-v3.stageforge.show.json'), 'utf8'));
@@ -29,6 +31,15 @@ after(async () => {
 });
 
 describe('Sprint 23B: static neon architecture', () => {
+  it('defaults neon off and drops the legacy stored default once', () => {
+    assert.equal(renderSettings.parseRenderSettings(null).lookNeonFrame, false);
+    const previousCustom = { lookNeonFrame: true, bloom: 'half' };
+    const migrated = renderSettings.parseRenderSettings(previousCustom, true);
+    assert.equal(migrated.lookNeonFrame, false);
+    assert.equal(migrated.bloom, 'half');
+    assert.equal(renderSettings.parseRenderSettings({ ...previousCustom, lookRevision: 1 }, true).lookNeonFrame, true);
+  });
+
   it('builds deterministic recognizable legacy and authored families within tier caps', () => {
     const legacyRig = structuredClone(presets.RIG_TEMPLATES.arena_mainstage);
     const legacyA = neon.buildNeonFrameSegments(legacyRig, [], 'low');
