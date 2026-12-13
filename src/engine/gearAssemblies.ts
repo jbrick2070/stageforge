@@ -245,7 +245,9 @@ function barricade(venue: THREE.Object3D, rig: RigConfig, material: THREE.Materi
       const group = withExportRole(new THREE.Group().add(remainder), 'preview');
       for (let index = 0; index < count; index++) {
         const x = -width / 2 + (index + 0.5) * size[0];
-        group.add(fit(model, 'barricade', size, [x, rail.height / 2, z], Math.PI));
+        const bay = fit(model, 'barricade', size, [x, rail.height / 2, z], Math.PI);
+        bay.name = 'Venue barricade housing';
+        group.add(bay);
       }
       return { mesh: group, dispose: () => geometry.dispose() };
     },
