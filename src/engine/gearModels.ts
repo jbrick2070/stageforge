@@ -8,7 +8,7 @@ import { exportRoleOf, withExportRole } from './exportRole';
 import { countTriangles, resolveModelSpec, type FixtureGearPreview, type FixtureGearTarget, type ModelSpec } from './fixtureModels';
 import { detachHeightHazeHook, HEIGHT_HAZE_HOOK_ID } from './heightHaze';
 import type { LocalCellDescriptor } from './multiCellFaces';
-import { BATCH_HIDDEN_LAYER, registerCompoundBatch } from './renderBatcher';
+import { BATCH_HIDDEN_LAYER, registerCompoundBatch, type RenderBatcher } from './renderBatcher';
 import { copyShaderHooks, hasShaderHook, registerShaderHook } from './shaderHookRegistry';
 import { assemblyLimits, createAssemblyModel, discoverGearAssemblies, type AssemblyContext, type GearAssembly } from './gearAssemblies';
 
@@ -494,8 +494,12 @@ export class GearModels {
     this.scene?.addEventListener('childremoved', this.sceneryChanged);
   }
 
-  static studio(updateBatches: (change: () => void) => void, engine: object) {
-    return new GearModels(updateBatches, loadHousing, engine);
+  static studio(batcher: RenderBatcher, engine: object) {
+    return new GearModels(change => {
+      batcher.clear();
+      change();
+      batcher.rebuild((engine as { rigGroup: THREE.Group }).rigGroup);
+    }, loadHousing, engine);
   }
 
   get housingCount() {
