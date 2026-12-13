@@ -75,6 +75,9 @@ function releaseHousing(housing: Housing) {
 }
 
 async function loadHousing(id: AssetId, signal: AbortSignal): Promise<Housing> {
+  // Web gear files load on demand. A disconnected PWA can draw the procedural rig
+  // immediately, while the packaged Desktop can still read its local app protocol.
+  if (!navigator.onLine && /^https?:$/.test(location.protocol)) throw new Error('Gear assets are unavailable offline.');
   const response = await fetch(new URL('models/gear/prop-' + id + '.glb',
     new URL(import.meta.env.BASE_URL, document.baseURI)), { signal, redirect: 'error' });
   if (!response.ok) throw new Error('Gear housing request failed.');
