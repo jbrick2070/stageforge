@@ -8,13 +8,29 @@ import { showWithSizedTake } from './support/large-show.mjs';
 const compiler = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false },
   appType: 'custom', optimizeDeps: { noDiscovery: true } });
 after(() => compiler.close());
-const { createShowBundle, openShowBundle, parseLooseShow, relinkBundleAssets, serializeLooseShow, serializeShowJson } =
+const { createShowBundle, openShowBundle, parseImportedShowJson, parseLooseShow, relinkBundleAssets, serializeLooseShow, serializeShowJson, serializeShowSave } =
   await compiler.ssrLoadModule('/src/data/showBundle.ts');
 const { MAX_SHOW_JSON_BYTES, parseShowFile, referencedFiles } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const show = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
 const refs = [...referencedFiles(show.media, show.cues, show.timeline, show.stage)];
 const media = new Map(refs.map(key => [key, { file: new File([key], key.slice(6), { type: 'video/mp4' }) }]));
 const bytes = async blob => new Uint8Array(await blob.arrayBuffer());
+
+test('file-open dispatch reads BOM-prefixed shows and rigs, and the save dispatcher preserves each format', async () => {
+  assert.deepEqual(parseImportedShowJson('\uFEFF' + JSON.stringify(show)), { kind: 'show', show });
+  const rig = parseImportedShowJson('\uFEFF' + JSON.stringify(show.rig));
+  assert.equal(rig.kind, 'rig');
+  assert.equal(rig.rig.name, show.rig.name);
+  assert.throws(() => parseImportedShowJson('{'), /Choose a valid StageForge JSON file/);
+
+  assert.deepEqual(await serializeShowSave('show', show, media, []), { text: serializeShowJson(show) });
+  assert.deepEqual(await serializeShowSave('loose-show', show, media, []), { text: serializeLooseShow(show, []) });
+  for (const format of ['sfshow', 'bundle']) {
+    const result = await serializeShowSave(format, show, media, []);
+    assert.deepEqual(result.bytes, await bytes(result.blob));
+    assert.deepEqual((await openShowBundle(result.bytes)).show, show);
+  }
+});
 
 test('plain show JSON and bundle show.json compact to the inclusive UTF-8 reader limit', async () => {
   const boundary = showWithSizedTake(show, MAX_SHOW_JSON_BYTES);

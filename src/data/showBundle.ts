@@ -5,6 +5,8 @@ import {
   verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetBudgetOptions, type BundleAssetInput, type BundleAssetManifestEntry,
 } from './bundleAssets';
 import { MAX_SHOW_JSON_BYTES, parseShowFile, parseShowFileAsync, preloadShowSchemaForDocumentJson, referencedFiles, type StageForgeShowFile } from './showFile';
+import { parseRigJson } from './rigImport';
+import type { ShowSaveArchiveFormat } from './documentReplacement';
 
 export { relinkBundleAssets, type BundleAssetManifestEntry } from './bundleAssets';
 
@@ -13,6 +15,32 @@ export type MediaEntry = { kind: AssetKind; name: string; path: string; mime: st
 type ManifestBody = { format: 'stageforge-bundle'; show: { bytes: number; sha256: string }; media: MediaEntry[] };
 type Manifest = ManifestBody & ({ version: 1 } | { version: 2; assets: readonly BundleAssetManifestEntry[] });
 export type BundleAsset = { kind: AssetKind; file: File };
+
+export function parseImportedShowJson(rawJson: string) {
+  const json = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;
+  if (json.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(json).length > MAX_SHOW_JSON_BYTES) {
+    throw new Error('This JSON file exceeds the 32 MiB limit.');
+  }
+  let object: unknown;
+  try { object = JSON.parse(json); } catch { throw new Error('Choose a valid StageForge JSON file.'); }
+  return object && typeof object === 'object' && 'format' in object
+    ? { kind: 'show' as const, show: parseShowFile(json) }
+    : { kind: 'rig' as const, rig: parseRigJson(json) };
+}
+
+export async function serializeShowSave(
+  format: ShowSaveArchiveFormat,
+  show: StageForgeShowFile,
+  media: ReadonlyMap<string, { file: File }>,
+  entries: readonly BundleAssetManifestEntry[],
+  reference?: AssetBundleReference,
+) {
+  if (format === 'sfshow' || format === 'bundle') {
+    const blob = await createShowBundle(show, media, reference);
+    return { blob, bytes: new Uint8Array(await blob.arrayBuffer()) };
+  }
+  return { text: format === 'loose-show' ? serializeLooseShow(show, entries) : serializeShowJson(show) };
+}
 
 export async function fetchShowExample(name: string) {
   const folder = import.meta.env.BASE_URL + 'examples/';
@@ -27,7 +55,7 @@ export async function fetchShowExample(name: string) {
   const media: BundleAsset[] = blob && mediaName
     ? [{ kind: 'video', file: new File([blob], mediaName, { type: 'video/mp4' }) }]
     : [];
-  return { json, media };
+  return { document: parseImportedShowJson(json), media };
 }
 
 // The browser implementation holds the archive in memory during import/export.

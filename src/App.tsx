@@ -77,7 +77,7 @@ import {
   type DemoTrackMap,
 } from './data/demoTrack';
 import { normalizeDesign } from './data/stageDesign';
-import { downloadRig, downloadStageFile, parseRigJson, stageDownloadFilename, standaloneRigExportIssue } from './data/rigImport';
+import { downloadRig, downloadStageFile, stageDownloadFilename, standaloneRigExportIssue } from './data/rigImport';
 import { makeDesignRecoveryShow, makeDesignRecoveryShowAsync, peekSavedDesignSchemaVersions, readSavedDesign, SAVED_DESIGN_KEY, savedDesignRecordSchemaVersions, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
 import { cloneConcertOptics, isDefaultConcertOptics, type ConcertOptics } from './data/concertOptics';
 import { useConcertOptics } from './input/useConcertOptics';
@@ -1470,6 +1470,7 @@ export const App: React.FC = () => {
   const concertAutoAdvanceRef = useRef(true);
   concertAutoAdvanceRef.current = concertAutoAdvance;
   const concertAutoAdvancedRef = useRef<number | null>(null);
+  const concertEditedRef = useRef(false);
   const concertAutoAdvanceRetryAtRef = useRef<number>(0);
   const concertPrefetchAbortRef = useRef<AbortController | null>(null);
   const concertPrefetchActIdRef = useRef<string | null>(null);
@@ -1487,6 +1488,7 @@ export const App: React.FC = () => {
     concertAutoAdvancedRef.current = null;
     concertAutoAdvanceRetryAtRef.current = 0;
     concertActIndexRef.current = null;
+    concertEditedRef.current = false;
     setConcertActIndex(null);
     setDetroitRuntimeOverlay(null);
     void engineRef.current?.setDetroitActOpticalScenery(null, { skipCrowdRebuild });
@@ -4255,8 +4257,9 @@ export const App: React.FC = () => {
     engine?.setCameraPreset(cam);
   };
 
-  const restoreStageFromConcert = () => {
-    if (concertActIndexRef.current === null) return;
+  const restoreStageFromConcert = (confirmDiscard = true) => {
+    if (concertActIndexRef.current === null) return true;
+    if (confirmDiscard && concertEditedRef.current && !window.confirm('Leave Detroit Concert and discard its temporary preview changes?')) return false;
     cancelDemoLoads();
     audioEngineRef.current?.stopAll();
     beatGridAbortRef.current?.abort();
@@ -4270,6 +4273,7 @@ export const App: React.FC = () => {
     publishDesktopDocument(fileDirtyRef.current, true);
     resumeDeskSession();
     if (fileDirtyRef.current) scheduleSessionCheckpointRef.current();
+    return true;
   };
 
   const exitConcert = () => {
@@ -4278,8 +4282,7 @@ export const App: React.FC = () => {
       showToast('Stop the active take or close Stage Designer before exiting Detroit Concert.');
       return;
     }
-    restoreStageFromConcert();
-    showToast('Exited Detroit Concert and restored the prior show.');
+    if (restoreStageFromConcert()) showToast('Exited Detroit Concert and restored the prior show.');
   };
 
   const startDemo = () => {
@@ -4298,7 +4301,7 @@ export const App: React.FC = () => {
       showToast('Close Stage Designer before leaving Detroit Concert.');
       return;
     }
-    restoreStageFromConcert();
+    if (!restoreStageFromConcert()) return;
     if (timelineRef.current.mode === 'idle') {
       setPlaybackTarget('source');
       timelineRef.current.clearResume();
@@ -4349,7 +4352,7 @@ export const App: React.FC = () => {
       showToast('Close Stage Designer before leaving Detroit Concert.');
       return;
     }
-    restoreStageFromConcert();
+    if (!restoreStageFromConcert()) return;
     if (timelineRef.current.mode === 'idle') {
       setPlaybackTarget('source');
       timelineRef.current.clearResume();
@@ -4536,6 +4539,7 @@ export const App: React.FC = () => {
     setDemoTrackLoading(true);
     setDemoTrackProgress(null);
     let committed = false;
+    let suspended = false;
     try {
       // Reuse the already gesture-unlocked media element on automatic Act 1->7 transitions so
       // browsers (Safari/iOS/mobile/desktop) never autoplay-block the next act.
@@ -4558,7 +4562,7 @@ export const App: React.FC = () => {
       concertPrefetchFailedAtRef.current.delete(act.id);
       if (!cached) cacheConcertActAudio(act.id, loaded);
       if (firstAct && !await flushSessionCheckpoint()) {
-        showToast('Detroit Concert needs a current local checkpoint. Retry in Show files.');
+        showToast('Save the show or resolve the recovery banner before starting Detroit Concert.');
         return;
       }
       if (!isCurrent()) return;
@@ -4590,6 +4594,8 @@ export const App: React.FC = () => {
       const bundle = resolveConcertActStage(act);
       if (firstAct) {
         deskSnapshotRef.current = captureDeskSession();
+        suspended = true;
+        concertActIndexRef.current = clamped;
         sessionEpochRef.current++;
         publishDesktopDocument(fileDirtyRef.current, true);
         revokeSessionMedia();
@@ -4670,12 +4676,17 @@ export const App: React.FC = () => {
           ? `Act ${act.actNumber}/7 ready (${act.venueLabel}) — tap Play track to start.`
           : `Act ${act.actNumber}/7 · ${act.title} — ${act.venueLabel}`,
       );
+      if (firstAct) showToast('Detroit Concert is a preview. Changes here are temporary.');
     } catch (error) {
-      if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
+      if (suspended && !committed) restoreStageFromConcert(false);
+      else if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
       showToast(error instanceof Error ? error.message : `Could not load Act ${act.actNumber}.`);
     } finally {
       intent.prepared?.cleanup();
       if (demoPlayRef.current === intent) {
+        if (!committed && firstAct && epoch === sessionEpochRef.current && dirtyRevision !== sessionDirtyMutationRevRef.current) {
+          showToast('Detroit Concert cancelled because the show changed while loading.');
+        }
         if (isAutoAdvance && !committed) {
           concertAutoAdvancedRef.current = null;
           concertAutoAdvanceRetryAtRef.current = performance.now() + 3000;
@@ -5724,7 +5735,10 @@ export const App: React.FC = () => {
       invalidatePreflight();
       apply();
       markMvrEdit();
-      if (deskSnapshotRef.current) return false;
+      if (deskSnapshotRef.current) {
+        markSessionDirtyRef.current();
+        return false;
+      }
       if (mode === 'switch') {
         resetMvrDocument();
         documentHistory.clear();
@@ -5945,7 +5959,7 @@ export const App: React.FC = () => {
     if (mode === 'preset' || mode === 'replace') {
       shotDocumentIdRef.current = nextShotDocId;
       setShotDocumentId(nextShotDocId);
-    } else if (mode === 'edit' && nextShotDocId !== shotDocumentIdRef.current) {
+    } else if (mode === 'edit' && !deskSnapshotRef.current && nextShotDocId !== shotDocumentIdRef.current) {
       const prevShotDocId = shotDocumentIdRef.current;
       shotDocumentIdRef.current = nextShotDocId;
       setShotDocumentId(nextShotDocId);
@@ -6214,25 +6228,20 @@ export const App: React.FC = () => {
   const captureDeskSession = (): DeskSessionSnapshot => {
     const liveDesk = deskLiveStateRef.current;
     return {
-      rig: structuredClone(rigRef.current),
-      stage: nativeStage.current ? structuredClone(nativeStage.current) : undefined,
-      crowd: crowdRef.current ? structuredClone(crowdRef.current) : undefined,
-      interchange: interchangeRef.current ? structuredClone(interchangeRef.current) : undefined,
+      ...structuredClone({
+        rig: rigRef.current, stage: nativeStage.current, crowd: crowdRef.current, interchange: interchangeRef.current,
+        cues: cuesRef.current, cameraShots: cameraShotsRef.current, ...fxRef.current,
+        showState: showStateRef.current, screen: readScreenRef.current(), take: timelineRef.current.readTakeSnapshot(),
+        expectedMusic: expectedMusic.current,
+      }),
       bundleAssets: activeBundleAssets.current?.retain(),
-      cues: structuredClone(cuesRef.current),
-      cameraShots: structuredClone(cameraShotsRef.current),
-      ...fxRef.current,
       activeCueId: activeCueIdRef.current,
       cueModified: liveDesk.cueModified,
-      showState: structuredClone(showStateRef.current),
-      screen: { ...readScreenRef.current() },
       captureVideoPosition: liveDesk.captureVideoPosition,
       activeCamera: activeCameraRef.current,
       volume: volumeRef.current,
-      take: structuredClone(timelineRef.current.readTakeSnapshot()),
       playbackTarget: playbackTargetRef.current,
       designMode: localDesignMode.current,
-      expectedMusic: { ...expectedMusic.current },
       mediaFiles: [...assets.current].map(([key, { file }]) => ({
         kind: key.slice(0, key.indexOf(':')) as BundleAsset['kind'], file,
       })),
@@ -6276,11 +6285,15 @@ export const App: React.FC = () => {
     setRig(snap.rig);
     installCues(snap.cues);
     installDocLayers(snap);
+    activeCueIdRef.current = snap.activeCueId;
     setActiveCueId(snap.activeCueId);
     setCueModified(snap.cueModified);
+    showStateRef.current = deskLook;
     setShowState(deskLook);
     setScreen(pausedScreen);
     setCaptureVideoPosition(snap.captureVideoPosition);
+    activeCameraRef.current = snap.activeCamera;
+    volumeRef.current = snap.volume;
     setActiveCamera(snap.activeCamera);
     setVolume(snap.volume);
     setIldaClip(snap.ildaClip);
@@ -6470,7 +6483,7 @@ export const App: React.FC = () => {
       // Preserve the desk's pending recovery before Viewer suspends writes.
       const checkpointed = await flushSessionCheckpoint();
       if (checkViewerEntryStale()) return false;
-      if (!checkpointed) throw new Error('Pitch Viewer needs a current local checkpoint. Retry in Show files.');
+      if (!checkpointed) throw new Error('Pitch Viewer needs a current local checkpoint. Save the show or resolve the recovery banner.');
       if (pendingDesign.current) {
         await ensureShowSchemas(SAVED_DESIGN_SCHEMA_VERSIONS).catch(() => {});
         if (checkViewerEntryStale()) return false;
@@ -6675,17 +6688,11 @@ export const App: React.FC = () => {
     tourText: INITIAL_SHOW_STATE.led.tourText,
   });
 
-  const openDocument = (rawJson: string, bundledMedia: BundleAsset[] = [], fromDesktopPipeline = false): 'rig' | 'show' | null => {
+  const openDocument = (doc: ReturnType<typeof import('./data/showBundle').parseImportedShowJson>, bundledMedia: BundleAsset[] = [], fromDesktopPipeline = false): 'rig' | 'show' | null => {
     if (!capabilitiesRef.current.edit) return null;
-    const json = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;
-    if (json.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(json).length > MAX_SHOW_JSON_BYTES) {
-      throw new Error('This JSON file exceeds the 32 MiB limit.');
-    }
-    let object: unknown;
-    try { object = JSON.parse(json); } catch { throw new Error('Choose a valid StageForge JSON file.'); }
-    if (!object || typeof object !== 'object' || !('format' in object)) {
-      const next = normalizeDesign(parseRigJson(json));
-      restoreStageFromConcert();
+    if (doc.kind === 'rig') {
+      const next = normalizeDesign(doc.rig);
+      restoreStageFromConcert(false);
       const current = rigRef.current;
       const resetShowcaseLook = isSignalTower(current) && !isSignalTower(next);
       if (!fromDesktopPipeline) detachDesktopDocument();
@@ -6710,7 +6717,7 @@ export const App: React.FC = () => {
       return 'rig';
     }
     // Parse and normalize everything fallible before mutating any live desk state or assets.
-    installShowDocument(parseShowFile(json), bundledMedia, undefined, [], { fromDesktopPipeline });
+    installShowDocument(doc.show, bundledMedia, undefined, [], { fromDesktopPipeline });
     return 'show';
   };
   const installShowDocument = (file: ReturnType<typeof parseShowFile>, bundledMedia: BundleAsset[] = [],
@@ -6844,7 +6851,7 @@ export const App: React.FC = () => {
     viewerMode: viewerModeRef.current,
     designerOpen: designerOpenRef.current,
     recordingActive: Boolean(captureRecordingActiveRef.current || timelineRef.current.isRecording()),
-    fileDirty: fileDirtyRef.current,
+    fileDirty: fileDirtyRef.current || concertEditedRef.current,
     dirtyRevision: sessionDirtyMutationRevRef.current,
     docEpoch: desktopDocEpochRef.current,
     sessionEpoch: sessionEpochRef.current,
@@ -6901,7 +6908,7 @@ export const App: React.FC = () => {
     consent: DocumentReplacementConsent,
     desktopOpenToken?: string,
   ): Promise<'show' | 'loose' | 'rig' | 'pending-loose' | 'cancelled'> => {
-    const [{ parseLooseShow }] = await Promise.all([loadShowBundle(), preloadShowSchemaForDocumentJson(text)]);
+    const [{ parseLooseShow, parseImportedShowJson }] = await Promise.all([loadShowBundle(), preloadShowSchemaForDocumentJson(text)]);
     if (replacementCancelled(consent)) return 'cancelled';
     const fromDesktopPipeline = Boolean(desktopOpenToken);
     const loose = parseLooseShow(text);
@@ -6913,7 +6920,7 @@ export const App: React.FC = () => {
       installShowDocument(loose.show, [], undefined, [], { fromDesktopPipeline });
       return 'loose';
     } else {
-      const kind = openDocument(text, [], fromDesktopPipeline);
+      const kind = openDocument(parseImportedShowJson(text), [], fromDesktopPipeline);
       return kind ?? 'cancelled';
     }
   };
@@ -6965,15 +6972,15 @@ export const App: React.FC = () => {
     if (!consent) return false;
     const restoreSeq = ++restoreDesignSeqRef.current;
     const recoveryShow = await makeDesignRecoveryShowAsync(content);
-    await ensureShowSchemas([recoveryShow.version]);
+    const [{ parseImportedShowJson }] = await Promise.all([loadShowBundle(), ensureShowSchemas([recoveryShow.version])]);
     if (restoreSeq !== restoreDesignSeqRef.current || !filesOpenRef.current) {
       return false;
     }
     if (replacementCancelled(consent)) return false;
-    const json = JSON.stringify(recoveryShow);
+    const doc = parseImportedShowJson(JSON.stringify(recoveryShow));
     pendingDesign.current = null;
     setDesignSaveFailed(false);
-    openDocument(json);
+    openDocument(doc);
     if (which === 'previous') queueDesign(rigRef.current, true, true);
     else localDesignMode.current = 'attached';
     showToast(`Restored ${content.rig.name}. Linked media can be relinked in Show files.`);
@@ -7232,7 +7239,7 @@ export const App: React.FC = () => {
     const reference = pending.bundleAssets?.retain();
     const openToken = pending.desktopOpenToken;
     pending.desktopOpenToken = undefined;
-    restoreStageFromConcert();
+    restoreStageFromConcert(false);
     try {
       applyDocumentEdit('Imported an MVR scene', () => {
         resetMvrDocument();
@@ -7728,10 +7735,14 @@ export const App: React.FC = () => {
   }), []);
 
   const markSessionDirty = useCallback(() => {
-    if (!capabilitiesRef.current.edit || deskSnapshotRef.current) return;
+    if (!capabilitiesRef.current.edit) return;
     sessionDirtyMutationRevRef.current += 1;
-    fileDirtyRef.current = true;
     publishDesktopDocument(true, true);
+    if (deskSnapshotRef.current) {
+      concertEditedRef.current = true;
+      return;
+    }
+    fileDirtyRef.current = true;
     setFileDirty(true);
     scheduleSessionCheckpoint();
   }, [publishDesktopDocument, scheduleSessionCheckpoint]);
@@ -7884,14 +7895,15 @@ export const App: React.FC = () => {
   // A temporary Viewer session may still have a dirty desk behind it.
   const hasDirtyDesk = fileDirty && (capabilities.edit || (viewerMode && !!deskSnapshotRef.current));
   useEffect(() => {
-    if (!hasDirtyDesk || window.stageforgeDesktop) return;
+    if ((!hasDirtyDesk && concertActIndex === null) || window.stageforgeDesktop) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!fileDirtyRef.current && !concertEditedRef.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [hasDirtyDesk]);
+  }, [hasDirtyDesk, concertActIndex]);
 
   const handleRestoreRecoveredSession = useCallback(async () => {
     const env = recoverableSessionRef.current;
@@ -8063,17 +8075,10 @@ export const App: React.FC = () => {
     try {
       const file = await deskShowFileAsync(rig, cues, showState, activeCueId, timeline.snapshot());
       if (isStale()) return null;
-      if (format === 'sfshow' || format === 'bundle') {
-        const { createShowBundle } = await loadShowBundle();
-        const blob = await createShowBundle(file, bundledMedia, reference);
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (isStale()) return null;
-        return { file, blob, bytes, rigName };
-      }
-      const { serializeShowJson, serializeLooseShow } = await loadShowBundle();
+      const { serializeShowSave } = await loadShowBundle();
       if (isStale()) return null;
-      const text = format === 'loose-show' ? serializeLooseShow(file, looseEntries) : serializeShowJson(file);
-      return { file, text, rigName };
+      const serialized = await serializeShowSave(format, file, bundledMedia, looseEntries, reference);
+      return isStale() ? null : { ...serialized, file, rigName };
     } finally {
       reference?.release();
     }
@@ -8312,9 +8317,9 @@ export const App: React.FC = () => {
     if (!consent) return false;
     setPendingMvr(null);
     const { fetchShowExample } = await loadShowBundle();
-    const { json, media } = await fetchShowExample(name);
+    const { document, media } = await fetchShowExample(name);
     if (replacementCancelled(consent)) return false;
-    const opened = openDocument(json, media);
+    const opened = openDocument(document, media);
     if (!opened) return false;
     if (name === 'deep-house') { apcOpenRef.current = true; setApcOpen(true); setApcPanel(true); }
     return true;
@@ -11010,7 +11015,7 @@ export const App: React.FC = () => {
             }}
             onChangeRig={(next, replacing, modelChange, gesture) => {
               if (!capabilitiesRef.current.edit) return;
-              if (replacing) restoreStageFromConcert();
+              if (replacing && !restoreStageFromConcert()) return;
               const current = rigRef.current;
               if (!replacing && !checkLayerEdit(next, nativeStage.current)) return;
               const crowdError = !replacing && crowdLayoutResizeError(current, next, crowdRef.current);
@@ -11515,6 +11520,10 @@ export const App: React.FC = () => {
             playhead: () => timeline.playhead(),
             record: () => {
               if (!capabilitiesRef.current.edit) return;
+              if (deskSnapshotRef.current) {
+                showToast('Exit Detroit Concert before recording a take.');
+                return;
+              }
               replacedPriorTakeRef.current = Boolean(timeline.timeline && (timeline.timeline.events.length > 0 || timeline.timeline.durationMs > 0));
               cancelDemoLoads();
               cancelCuePreview(false);

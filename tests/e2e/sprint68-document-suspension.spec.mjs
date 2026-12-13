@@ -118,7 +118,25 @@ test('Concert and Viewer suspend the same complete authored show and cold reopen
   expect(assets.activeAssets).toEqual([]);
   expect(assets.suspendedAssets.map(a => a.id)).toEqual(['tour-plan.txt']);
 
+  await showCues(page);
+  await page.getByRole('button', { name: /^Record (?:new )?take$/ }).click();
+  await expect(page.getByTestId('toast-queue')).toContainText('Exit Detroit Concert before recording a take.');
+  await expect(page.getByRole('button', { name: 'Stop recording', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: /Store cue/i }).click();
+  await page.getByTestId('store-next-cue-btn').click();
+  expect(await dbRecord(page, 'stageforge-session-recovery-v1', 'snapshots')).toEqual(checkpoint);
+
   await page.getByRole('button', { name: 'Shows and demos', exact: true }).click();
+  const leavePrompt = page.waitForEvent('dialog');
+  const tryLeave = page.getByTestId('shows-exit-detroit').click();
+  const dialog = await leavePrompt;
+  expect(dialog.message()).toContain('discard its temporary preview changes');
+  await dialog.dismiss();
+  await tryLeave;
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Shows and demos', exact: true }).click();
+  page.once('dialog', dialog => dialog.accept());
   await page.getByTestId('shows-exit-detroit').click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe(show.rig.name);
   await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
@@ -145,6 +163,23 @@ test('Concert and Viewer suspend the same complete authored show and cold reopen
   } finally {
     await fresh.close();
   }
+});
+
+test('starting synth Demo after Concert uses the restored desk BPM and wall media', async ({ page }) => {
+  const show = makeShow('Synth demo return');
+  show.look.bpm = 137;
+  await page.goto('/?probe&no-sw');
+  await open(page, bundle(show, intro));
+  const audio = page.getByRole('button', { name: 'Audio settings', exact: true });
+  await audio.click();
+  await page.getByRole('group', { name: 'Detroit 7-Act Concert' }).getByRole('button', { name: /Play Concert/i }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.concertState().actIndex), { timeout: 15_000 }).toBe(0);
+  if (await audio.getAttribute('aria-expanded') !== 'true') await audio.click();
+  await page.getByRole('button', { name: 'Play synth demo', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().bpm)).toBe(137);
+  await expect(page.getByTestId('studio-concert-bar')).toHaveCount(0);
+  const { entries } = await exportBundle(page);
+  expect(Buffer.from(entries['media/video/intro.mp4'])).toEqual(intro);
 });
 
 test('a plain show must relink intro.mp4 even when the previous show bundled that filename', async ({ page }) => {
