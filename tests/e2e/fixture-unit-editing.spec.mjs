@@ -173,14 +173,9 @@ test('beam axes follow explicit cue aim, unit defaults and desk fallback after a
   const audience = [0, 1.6, 10];
   await expect.poll(async () => toward((await aims())[0], deck)).toBeGreaterThan(0.995);
   await expect.poll(async () => toward((await aims())[2], audience)).toBeGreaterThan(0.995);
-  // A missing mark leaves the hung head on its manual desk aim; wait for slew to settle before sampling reference.
-  let prevDeskDir = null;
-  await expect.poll(async () => {
-    const dir = (await aims())[1].dir;
-    const settled = prevDeskDir !== null && Math.hypot(...dir.map((value, i) => value - prevDeskDir[i])) < 0.002;
-    prevDeskDir = dir;
-    return dir[1] < -0.96 && settled;
-  }).toBe(true);
+  // Two identical samples can still be two frames at rest before the commanded tilt takes effect.
+  const manualDeskY = -Math.cos(show.look.manualTilt * 1.15);
+  await expect.poll(async () => Math.abs((await aims())[1].dir[1] - manualDeskY)).toBeLessThan(0.001);
   const deskDirection = (await aims())[1].dir;
 
   await page.getByRole('button', { name: /^Cue 1, Aim at audience,/ }).click();
