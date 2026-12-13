@@ -109,7 +109,7 @@ async function expectSelection(page, id) {
   }).toEqual([id, id]);
 }
 
-test('linked plan and real 3D picking share a durable fixture through editing, history, reopening and layers', async ({ page }) => {
+test('linked plan and real 3D picking share a durable fixture through editing, history, reopening and layers @safety', async ({ page }) => {
   await openDesk(page);
   await openShow(page, showWithDurableObjects());
   await enablePlan(page);
@@ -263,7 +263,7 @@ async function geometryExports(page) {
   return { glb, dxf, patch, show };
 }
 
-test('orthographic views preserve perspective and resources and clip only the active viewport', async ({ page }) => {
+test('orthographic views preserve perspective and resources and clip only the active viewport @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const shaderErrors = [];
   page.on('console', message => {
@@ -393,7 +393,7 @@ test('orthographic views preserve perspective and resources and clip only the ac
 });
 
 for (const viewport of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
-  test(`linked workspace uses one usable pane at ${viewport.width}×${viewport.height}`, async ({ page }) => {
+  test(`linked workspace uses one usable pane at ${viewport.width}×${viewport.height} @safety`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openDesk(page);
     await openShow(page, showWithDurableObjects());

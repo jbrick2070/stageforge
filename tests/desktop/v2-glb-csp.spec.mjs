@@ -68,7 +68,7 @@ function buildTexturedGlb() {
   return Buffer.from(out);
 }
 
-test('textured custom GLB loads under Electron CSP and survives reload via IndexedDB', async () => {
+test('textured custom GLB loads under Electron CSP and survives reload via IndexedDB @safety', async () => {
   if (!existsSync(path.join(appDir, 'main.cjs')) || !existsSync(path.join(appDir, 'renderer', 'index.html'))) {
     throw new Error('desktop/build/app is missing: run `npm run desktop:prepare` first.');
   }

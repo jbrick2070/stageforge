@@ -21,7 +21,7 @@ function rehearsal() {
   return file;
 }
 
-test('a live override keeps GO, timed follow, Xbox D-pad and the saved show on the same stack position', async ({ page }, info) => {
+test('a live override keeps GO, timed follow, Xbox D-pad and the saved show on the same stack position @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));

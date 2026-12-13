@@ -76,7 +76,7 @@ async function checkPreflight(page, eligible) {
   expect(await output(page)).toEqual([false, false]);
 }
 
-test('hidden and locked fixtures cannot be picked or allocated, and keep their occupied slots', async ({ page }) => {
+test('hidden and locked fixtures cannot be picked or allocated, and keep their occupied slots @safety', async ({ page }) => {
   const show = rehearsal([{ ...wash('Wash row', 1, 1, 3, 3),
     unitOverrides: ids.map((unitId, index) => ({ unitId, index })) }], 'Protected patch rehearsal');
   const hidden = '00000000-0000-4000-8000-000000000004';
@@ -123,7 +123,7 @@ test('hidden and locked fixtures cannot be picked or allocated, and keep their o
   expect(await output(page)).toEqual([false, false]);
 });
 
-test('keyboard Cancel and cross-universe drag Apply preserve neighbors, and Undo and Redo update output eligibility', async ({ page }) => {
+test('keyboard Cancel and cross-universe drag Apply preserve neighbors, and Undo and Redo update output eligibility @safety', async ({ page }) => {
   const show = rehearsal([{ ...wash('Wash row', 1, 1, 3, 3), catalogId: 'etc-colorsource-par', dmxMode: 'RGB (3-Ch)',
     unitOverrides: ids.map((unitId, index) => ({ unitId, index })) }],
     'Patch movement rehearsal');
@@ -222,7 +222,7 @@ test('keyboard Cancel and cross-universe drag Apply preserve neighbors, and Undo
   await checkPreflight(page, false);
 });
 
-test('dropping after wheel scrolling stages the slot under the stationary mouse', async ({ page }) => {
+test('dropping after wheel scrolling stages the slot under the stationary mouse @safety', async ({ page }) => {
   await page.setViewportSize({ width: 1150, height: 620 });
   await page.goto('/?probe');
   await openShow(page, rehearsal([wash('Wheel wash', 1, 181, 1)], 'Wheel drop rehearsal'));
@@ -246,7 +246,7 @@ test('dropping after wheel scrolling stages the slot under the stationary mouse'
 test.describe('touch patch editor', () => {
   test.use({ viewport: { width: 390, height: 600 }, isMobile: true, hasTouch: true });
 
-  test('a staged move survives switching between the phone sheet and desktop drawer', async ({ page }) => {
+  test('a staged move survives switching between the phone sheet and desktop drawer @safety', async ({ page }) => {
     await page.setViewportSize({ width: 650, height: 900 });
     await page.goto('/?probe');
     await page.getByTitle('Show desk (H)', { exact: true }).tap();
@@ -272,7 +272,7 @@ test.describe('touch patch editor', () => {
     expect(await output(page)).toEqual([false, false]);
   });
 
-  test('a held touch drag scrolls from slot 500 to the universe controls and back down to slot 501', async ({ page }) => {
+  test('a held touch drag scrolls from slot 500 to the universe controls and back down to slot 501 @safety', async ({ page }) => {
     await page.goto('/?probe');
     await page.getByTitle('Show desk (H)', { exact: true }).tap();
     await openShow(page, rehearsal([wash('Phone wash', 1, 500, 1)], 'Phone drag rehearsal'));
@@ -302,7 +302,7 @@ test.describe('touch patch editor', () => {
   });
 });
 
-test('imported conflicts remain inspectable, and mixed footprints first-fit past a full universe', async ({ page }) => {
+test('imported conflicts remain inspectable, and mixed footprints first-fit past a full universe @safety', async ({ page }) => {
   const show = rehearsal([
     wash('Full universe', 1, 1, 512), wash('Occupied span', 2, 2, 509),
     wash('Wide repair', 2, 511, 3), wash('Narrow repair', 2, 511, 1),
@@ -364,7 +364,7 @@ test('imported conflicts remain inspectable, and mixed footprints first-fit past
   expect(await output(page)).toEqual([false, false]);
 });
 
-test('the patch editor blocks APC40 MIDI and gamepad commands while its draft is open', async ({ page }) => {
+test('the patch editor blocks APC40 MIDI and gamepad commands while its draft is open @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.addInitScript(() => {
     window.patchGamepadButtons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
@@ -414,7 +414,7 @@ test('the patch editor blocks APC40 MIDI and gamepad commands while its draft is
   expect(await output(page)).toEqual([false, false]);
 });
 
-test('live DMX blackout stays keyboard-reachable inside the patch editor, preserves the staged draft, and Apply/Undo/Redo each disarm an armed session', async ({ page }) => {
+test('live DMX blackout stays keyboard-reachable inside the patch editor, preserves the staged draft, and Apply/Undo/Redo each disarm an armed session @safety', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.addInitScript(() => {
     let status = {
@@ -539,7 +539,7 @@ test('live DMX blackout stays keyboard-reachable inside the patch editor, preser
   await expect.poll(() => output(page)).toEqual([false, false]);
 });
 
-test('Help refuses tool launchers while a patch draft is open, preserves the draft, and succeeds after closing the editor', async ({ page }) => {
+test('Help refuses tool launchers while a patch draft is open, preserves the draft, and succeeds after closing the editor @safety', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?probe');
   const editor = await openEditor(page);

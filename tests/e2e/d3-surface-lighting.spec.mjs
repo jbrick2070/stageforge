@@ -10,7 +10,7 @@ const waitFrames = (page, count = 4) =>
   }), count);
 
 test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
-  test('rig-stable fixture proxies, true blackout & show-coupled fill, LED HDR gain + haze fog, and Balanced+ contact grounding', async ({ page }) => {
+  test('rig-stable fixture proxies, true blackout & show-coupled fill, LED HDR gain + haze fog, and Balanced+ contact grounding @safety', async ({ page }) => {
     test.setTimeout(150_000);
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));

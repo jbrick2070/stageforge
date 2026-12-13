@@ -29,7 +29,7 @@ async function exportGlbBytesAndJson(page) {
   };
 }
 
-test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapping smoke & CO2, near-camera fade, GLB & context-restore lifecycle, and flash safety', async ({ page }, testInfo) => {
+test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapping smoke & CO2, near-camera fade, GLB & context-restore lifecycle, and flash safety @safety', async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));

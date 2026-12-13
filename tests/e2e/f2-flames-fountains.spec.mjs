@@ -84,7 +84,7 @@ async function installHelpers(page) {
   });
 }
 
-test('F2 render: flames + fountains non-black when fired, readPixels 0 on blackout, zero new lights, stable programs, occlusion', async ({ page }) => {
+test('F2 render: flames + fountains non-black when fired, readPixels 0 on blackout, zero new lights, stable programs, occlusion @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   await openStudio(page);

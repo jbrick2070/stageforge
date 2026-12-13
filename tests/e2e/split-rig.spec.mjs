@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-test('split rehearsal heads move and tint independently, and can share an attribute again', async ({ page }) => {
+test('split rehearsal heads move and tint independently, and can share an attribute again @safety', async ({ page }) => {
   test.setTimeout(100_000);
   await page.goto('/?probe');
   const button = name => page.getByRole('button', { name, exact: true });

@@ -34,7 +34,7 @@ test('Signal Tower remains the default XR show and fetches zero Detroit audio on
   expect(errors).toEqual([]);
 });
 
-test('Detroit 7-Act Cinema concert transforms venues, shows blackout intermission, preserves seat slot, and auto-advances', async ({ page }) => {
+test('Detroit 7-Act Cinema concert transforms venues, shows blackout intermission, preserves seat slot, and auto-advances @safety', async ({ page }) => {
   const errors = collectErrors(page);
   const requestedTracks = [];
   page.on('request', (req) => {
@@ -155,7 +155,7 @@ test('Detroit 7-Act WebXR immersive session stays alive across multi-act blackou
   expect(errors).toEqual([]);
 });
 
-test('Studio Audio popover runs Detroit 7-Act Concert with stage swaps while keeping focused TopBar and DMX safety intact', async ({ page }) => {
+test('Studio Audio popover runs Detroit 7-Act Concert with stage swaps while keeping focused TopBar and DMX safety intact @safety', async ({ page }) => {
   const errors = collectErrors(page);
   await page.addInitScript(() => {
     try {

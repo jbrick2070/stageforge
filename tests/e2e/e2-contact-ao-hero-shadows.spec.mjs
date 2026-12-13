@@ -10,7 +10,7 @@ const waitFrames = (page, count = 4) =>
   }), count);
 
 test.describe('Wave E2 — Contact AO, Hero Shadows, UI Controls & XR Pre-Entry (EL6, EL7, EL11-EL13)', () => {
-  test('Cinematic activates Contact AO + Hero Shadows, holds blackout 0.00, skips dark-frame shadows, promotes Custom on toggle, and keeps measure overlay visible', async ({ page }) => {
+  test('Cinematic activates Contact AO + Hero Shadows, holds blackout 0.00, skips dark-frame shadows, promotes Custom on toggle, and keeps measure overlay visible @safety', async ({ page }) => {
     test.setTimeout(150_000);
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));

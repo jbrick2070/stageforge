@@ -29,7 +29,7 @@ async function exit(page) {
   await expect.poll(async () => (await xrState(page)).phase).toBe('ready');
 }
 
-test('native Demo controller defers the opening clear to the dedicated XR framebuffer', async ({ page }, info) => {
+test('native Demo controller defers the opening clear to the dedicated XR framebuffer @safety', async ({ page }, info) => {
   await page.route('**/demo/track.json', route => route.fulfill({ status: 204 }));
   const absentRecording = page.waitForResponse(response => response.url().endsWith('/demo/track.json') && response.status() === 204);
   await boot(page, { directEyeCapture: true, dedicatedXrFramebuffer: true });
@@ -526,7 +526,7 @@ test('stock venues keep stage-front and floor XR landings clear with a packed de
   }
 });
 
-test('audience viewpoints, comfort menu, preview workflows and emulator budgets stay isolated', async ({ page }) => {
+test('audience viewpoints, comfort menu, preview workflows and emulator budgets stay isolated @safety', async ({ page }) => {
   await boot(page);
   await openLegacyArena(page);
   await playSynthDemo(page);
@@ -1294,7 +1294,7 @@ async function verifyVisibleActor(page, info, label, present, absent) {
 }
 
 for (const quality of ['pc-link-high','standalone-low']) {
-  test('direct paired audience-eye landmarks and cast visibility · '+quality, async ({page},info) => {
+  test('direct paired audience-eye landmarks and cast visibility @safety · '+quality, async ({page},info) => {
     test.setTimeout(150_000);
     const webglMessages = [];
     page.on('console', message => {
@@ -1597,7 +1597,7 @@ async function stereoActorLightingStats(page, present, empty, landmark) {
 }
 
 for (const profile of ['pc-link-high','standalone-low']) {
-  test('direct-eye authored crowd lighting and XR blackout · '+profile,async ({page},info)=>{
+  test('direct-eye authored crowd lighting and XR blackout @safety · '+profile,async ({page},info)=>{
     test.setTimeout(120_000);
     await boot(page,{directEyeCapture:true});
     await page.evaluate(() => window.stageforgeProbe.setCrowdPoseFrozen(true));

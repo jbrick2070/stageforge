@@ -442,7 +442,7 @@ test('Sprint 18: default-off parity, close grazing & far FOH specular response, 
   expect(errors).toEqual([]);
 });
 
-test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128x128 roughness-only invariant, grazing flash safety, and Display UI persistence', async ({ page }) => {
+test('Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128x128 roughness-only invariant, grazing flash safety, and Display UI persistence @safety', async ({ page }) => {
   test.setTimeout(150_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));

@@ -11,7 +11,7 @@ const staged = path.join(root, 'desktop', 'build', 'app');
 const installed = process.env.STAGEFORGE_APC_DESKTOP_EXE;
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 
-test('Spotlight packaged preview adjusts one beam without starting physical output', async () => {
+test('Spotlight packaged preview adjusts one beam without starting physical output @safety', async () => {
   test.setTimeout(90_000);
   const temp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-spotlight-'));
   const profile = '--user-data-dir=' + path.join(temp, 'profile');

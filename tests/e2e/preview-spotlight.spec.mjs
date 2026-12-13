@@ -44,7 +44,7 @@ const patchStart = (page, id) => page.evaluate(id =>
   window.stageforgeProbe.patchOccupancy('resolved').units.find(unit => unit.unitId === id).effectiveStart, id);
 const deck = [[2.7, 0.82, 0.4], [4.4, 0.82, 1.5]];
 
-test('Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue', async ({ page }, info) => {
+test('Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue @safety', async ({ page }, info) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Precise spotlight pick and projection coordinates require development probes.');
   test.setTimeout(120_000);
   await page.clock.install();
@@ -138,7 +138,7 @@ async function expectMonitorAxes(page, id, [pan, tilt]) {
   await button(drawer, 'Close DMX monitor').press('Enter');
 }
 
-test('Spotlight follows the moving cue, sweeps and releases through desk controls', async ({ page }) => {
+test('Spotlight follows the moving cue, sweeps and releases through desk controls @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.clock.install();
   await openSpotlight(page);
@@ -198,7 +198,7 @@ async function aimSpotlightWhileRecording(page) {
   return { baseline, changed, id, pan, tilt };
 }
 
-test('Spotlight keyboard aim leaves U3 SIM, wire and recorded show state unchanged', async ({ page }) => {
+test('Spotlight keyboard aim leaves U3 SIM, wire and recorded show state unchanged @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const { baseline, id, pan, tilt } = await aimSpotlightWhileRecording(page);
   await page.getByTestId('topbar-measure-toggle').press('Enter');
@@ -249,7 +249,7 @@ test('Spotlight keyboard aim leaves U3 SIM, wire and recorded show state unchang
   await expect(button(page, 'Play demo')).toBeVisible();
 });
 
-test('Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged', async ({ page }) => {
+test('Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged @safety', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Full extended SIM and serial snapshots require development probes.');
   test.setTimeout(120_000);
   const { baseline, changed, id } = await aimSpotlightWhileRecording(page);
@@ -260,7 +260,7 @@ test('Spotlight keyboard aim leaves the full extended SIM and serial buffers unc
   expect(measureDmx(fixture(changed, id))).toEqual(simulatedAxes(changed, await patchStart(page, id)));
 });
 
-test('Spotlight releases pointer capture and revokes selection during XR and Viewer replacement', async ({ page }) => {
+test('Spotlight releases pointer capture and revokes selection during XR and Viewer replacement @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await installFakeWebXr(page);
   await openSpotlight(page);
@@ -298,7 +298,7 @@ test('Spotlight releases pointer capture and revokes selection during XR and Vie
   await expect(layer(page)).toHaveCount(0);
 });
 
-test('Spotlight aim leaves an admitted Art-Net External Levels blinder and its receiver unchanged', async ({ page }) => {
+test('Spotlight aim leaves an admitted Art-Net External Levels blinder and its receiver unchanged @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
     let batchListener, session;

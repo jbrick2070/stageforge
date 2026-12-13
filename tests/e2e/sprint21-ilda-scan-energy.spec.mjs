@@ -42,7 +42,7 @@ async function bootArenaIlda(page) {
   await waitFrames(page, 5);
 }
 
-test('Sprint 21: high-tier line replacement, visual/core parity, safety isolation, dense fallback and lifecycle', async ({ page }, testInfo) => {
+test('Sprint 21: high-tier line replacement, visual/core parity, safety isolation, dense fallback and lifecycle @safety', async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -297,7 +297,7 @@ test('Sprint 21: high-tier line replacement, visual/core parity, safety isolatio
 test.describe('Sprint 21 low tier and combined optional ceiling', () => {
   test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 
-  test('populates ribbons within low budgets, persists the mobile control, and measures the combined configuration', async ({ page }) => {
+  test('populates ribbons within low budgets, persists the mobile control, and measures the combined configuration @safety', async ({ page }) => {
     test.setTimeout(180_000);
     await page.addInitScript(() => {
       localStorage.setItem('stageforge.render.v1', JSON.stringify({ ildaScanEnergy: true }));

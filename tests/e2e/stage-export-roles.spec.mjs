@@ -36,7 +36,7 @@ for (const [stage, rigName] of [
   ['Arena Rock', 'Arena World Tour Rig'],
   ['1928 cast', null],
 ]) {
-  test(`${stage} assigns an export role to every renderable`, async ({ page }) => {
+  test(`${stage} assigns an export role to every renderable @safety`, async ({ page }) => {
     await openStudio(page);
     if (stage === 'Arena Rock') await openLegacyArena(page);
     if (stage === 'Festival Mainstage') {
@@ -85,7 +85,7 @@ for (const [stage, rigName] of [
   });
 }
 
-test('stage GLB bytes are identical across crowd densities and authored layouts', async ({ page }) => {
+test('stage GLB bytes are identical across crowd densities and authored layouts @safety', async ({ page }) => {
   await openStudio(page);
   const authored = await detailedHumanShow();
   // Use the same rig and rebuild pose for each crowd variant.

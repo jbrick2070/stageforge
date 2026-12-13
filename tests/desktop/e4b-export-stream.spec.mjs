@@ -10,7 +10,7 @@ const electronPath = require('electron');
 const desktopRoot = fileURLToPath(new URL('../../desktop/build/app', import.meta.url));
 const POLL = { timeout: 25_000 };
 
-test('E4b Desktop positional-write streaming IPC: real offline export atomic finalize, abort unlink, and security rejections', async () => {
+test('E4b Desktop positional-write streaming IPC: real offline export atomic finalize, abort unlink, and security rejections @safety', async () => {
   test.setTimeout(120_000);
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-e4b-desktop-export-'));
   const userDataDir = path.join(tmpDir, 'user-data');

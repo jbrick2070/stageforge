@@ -13,7 +13,7 @@ const staged = fileURLToPath(new URL('../../desktop/build/app', import.meta.url)
 const loopback = '127.0.0.1';
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 
-test('P5 desktop sACN listens on UDP loopback, merges CIDs and releases the port on Stop', async () => {
+test('P5 desktop sACN listens on UDP loopback, merges CIDs and releases the port on Stop @safety', async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-sacn-rx-'));
   const sender = dgram.createSocket('udp4');
   const reservation = dgram.createSocket('udp4');

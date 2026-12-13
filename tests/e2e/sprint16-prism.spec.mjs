@@ -322,7 +322,7 @@ test('Sprint 16: default-off parity, localized floor prism projections, prism ro
   expect(errors).toEqual([]);
 });
 
-test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI persistence, and 10 Hz goboPrism flash-limit safety', async ({ page }) => {
+test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI persistence, and 10 Hz goboPrism flash-limit safety @safety', async ({ page }) => {
   test.setTimeout(240_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));

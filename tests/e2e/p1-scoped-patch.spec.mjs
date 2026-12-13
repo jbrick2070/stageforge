@@ -134,7 +134,7 @@ async function readGovernorFrames(page) {
   });
 }
 
-test('P1 valid scoped ETC heads sustain independent preview and delivered RGB governor history', async ({ page }) => {
+test('P1 valid scoped ETC heads sustain independent preview and delivered RGB governor history @safety', async ({ page }) => {
   for (const frame of await readGovernorFrames(page)) {
     expect(frame.colors).toEqual(['ff0000', '00ffff']);
     expect(frame.physical).toEqual([[153, 0, 0], [0, 153, 153]]);
@@ -144,7 +144,7 @@ test('P1 valid scoped ETC heads sustain independent preview and delivered RGB go
   }
 });
 
-test('P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers', async ({ page }) => {
+test('P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers @safety', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
   for (const frame of await readGovernorFrames(page)) {
     expect(frame.serial).toEqual(frame.physical);

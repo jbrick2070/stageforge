@@ -91,7 +91,7 @@ test.describe('Wave D1 — Planet Zoo Cinema Nav, Live Steamboat Crowd, Safe Hot
     expect(errors).toEqual([]);
   });
 
-  test('Studio: ? shortcut overlay, Editor Enter GO, Shift+S safety + release order, Store + Next, Stage Designer discard prompt & IndexedDB session recovery', async ({ page }) => {
+  test('Studio: ? shortcut overlay, Editor Enter GO, Shift+S safety + release order, Store + Next, Stage Designer discard prompt & IndexedDB session recovery @safety', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
 

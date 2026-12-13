@@ -11,7 +11,7 @@ async function waitFrames(page, count = 4) {
   }), count);
 }
 
-test('B3 hardware WebGL: single-batch 224-tri concert crowd + composed shaders, standalone confetti + blackout, and Arena Touring Stagecraft rig', async ({ page }) => {
+test('B3 hardware WebGL: single-batch 224-tri concert crowd + composed shaders, standalone confetti + blackout, and Arena Touring Stagecraft rig @safety', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));

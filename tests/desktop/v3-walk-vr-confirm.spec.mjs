@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const appDir = path.join(root, 'desktop', 'build', 'app');
 
-test('Electron Walk in VR confirms before tearing down active Show Control and loads custom stage without native bridge', async () => {
+test('Electron Walk in VR confirms before tearing down active Show Control and loads custom stage without native bridge @safety', async () => {
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stageforge-v3-walk-'));
   const app = await electron.launch({
     args: [appDir, `--user-data-dir=${userDataDir}`],

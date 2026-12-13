@@ -54,7 +54,7 @@ const playDemo = page => page.getByRole('button', { name: 'Play demo', exact: tr
 const audioSettings = page => page.getByRole('button', { name: 'Audio settings', exact: true });
 const primaryTransport = page => page.locator('.play-btn');
 
-test('Stop and accepted GO cancel pending Play without losing the operator blackout', async ({ page }) => {
+test('Stop and accepted GO cancel pending Play without losing the operator blackout @safety', async ({ page }) => {
   let releaseMap, releaseAudio, releaseNextAudio;
   const mapGate = new Promise(resolve => { releaseMap = resolve; });
   const audioGate = new Promise(resolve => { releaseAudio = resolve; });
@@ -176,7 +176,7 @@ test('a newer audio upload survives a superseded demo element play promise', asy
   await expect(page.getByText(/Falling back to built-in synth demo/)).toHaveCount(0);
 });
 
-test('demo track is lazy-loaded, drives lighting through its section map on seek, pauses/resumes/replays cleanly, and fits 390px phones', async ({ page }) => {
+test('demo track is lazy-loaded, drives lighting through its section map on seek, pauses/resumes/replays cleanly, and fits 390px phones @safety', async ({ page }) => {
   const wav = buildDemoTrackWav(32, 120);
   let mapRequests = 0;
   let audioRequests = 0;
@@ -301,7 +301,7 @@ test('demo track is lazy-loaded, drives lighting through its section map on seek
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.demoPosition()?.sectionId)).toBe('intro');
 });
 
-test('firstDownbeatMs > 0 holds count-in blackout, and switching to synth mid-fetch aborts the slow demo track load', async ({ page }) => {
+test('firstDownbeatMs > 0 holds count-in blackout, and switching to synth mid-fetch aborts the slow demo track load @safety', async ({ page }) => {
   const wav = buildDemoTrackWav(26, 120);
   let releaseAudio;
   const audioGate = new Promise((resolve) => { releaseAudio = resolve; });

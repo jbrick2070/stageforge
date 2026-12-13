@@ -58,7 +58,7 @@ async function rendererName(page) {
 
 // Gate on counters because software-rendered timing swings from 1.07 to 1.77 for the same code.
 // Keep timing as a gross guard.
-test('Signal Tower stays within phone render counters alongside Arena', async ({ context }, testInfo) => {
+test('Signal Tower stays within phone render counters alongside Arena @safety', async ({ context }, testInfo) => {
   test.setTimeout(180_000);
   const stages = {};
   for (const stage of ['Signal Tower', 'Arena']) {

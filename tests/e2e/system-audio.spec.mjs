@@ -140,7 +140,7 @@ test('desktop discovers loopback after a microphone prompt and browser falls bac
   expect(result.shared).toBe('ended');
 });
 
-test('Audio settings fits every source at each width and switches between live inputs', async ({ page }) => {
+test('Audio settings fits every source at each width and switches between live inputs @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
     navigator.mediaDevices.enumerateDevices = async () => [];

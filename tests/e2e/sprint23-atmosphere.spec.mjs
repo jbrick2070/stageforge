@@ -62,14 +62,22 @@ async function loadMode(page, enabled, width = 1280, height = 720) {
 }
 
 async function captureViews(page, views) {
-  return page.evaluate(async (defs) => {
+  return page.evaluate((defs) => {
     const p = window.stageforgeProbe, out = [];
-    for (const view of defs) {
-      p.setCameraPose(view.pos, view.target);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      out.push({ name: view.name, dataUrl: p.redrawAndCapture() });
+    // Start both captures with identical particle state and advance the
+    // same number of fixed ticks independent of worker and GPU load.
+    p.setPreviewFramesPaused(true);
+    try {
+      p.resetParticles(0x23d0cafe);
+      for (const view of defs) {
+        p.setCameraPose(view.pos, view.target);
+        for (let i = 0; i < 4; i++) p.stepAndReadLuminance(16.667);
+        out.push({ name: view.name, dataUrl: p.redrawAndCapture() });
+      }
+      return out;
+    } finally {
+      p.setPreviewFramesPaused(false);
     }
-    return out;
   }, views);
 }
 
@@ -135,7 +143,7 @@ function mvrFingerprint(bytes) {
   return Object.fromEntries(Object.entries(archive).sort(([a], [b]) => a.localeCompare(b)).map(([name, data]) => [name, sha256(data)]));
 }
 
-test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety', async ({ page }, testInfo) => {
+test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety @safety', async ({ page }, testInfo) => {
   test.setTimeout(540_000);
   const views = [
     { name: 'foh', pos: [0, 6.2, 24.5], target: [0, 5.0, -0.6], region: [0.14, 0.14, 0.86, 0.88] },

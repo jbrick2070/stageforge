@@ -108,7 +108,7 @@ async function downloadSupportReactions(page, panel) {
   return readFile(await download.path(), 'utf8');
 }
 
-test('A6 markers, rigging paperwork, print and Support Reactions CSV agree with the authored show', async ({ page }) => {
+test('A6 markers, rigging paperwork, print and Support Reactions CSV agree with the authored show @safety', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => { window.print = () => {}; });

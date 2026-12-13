@@ -1,4 +1,9 @@
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
+import {
+  computeMedian,
+  runControlledPhoneBenchmark,
+  waitForRenderedFrame,
+} from '../support/phone-perf-benchmark.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -19,7 +24,7 @@ async function waitFrames(page, count = 4) {
 
 async function loadMode(page, enabled, width = 1280, height = 720) {
   await page.setViewportSize({ width, height });
-  if (page.url() === 'about:blank') await page.goto('/?probe');
+  if (page.url() === 'about:blank') await page.goto('/?probe&no-sw');
   await page.evaluate((lookWetDeck) => {
     localStorage.clear();
     localStorage.setItem('stageforge.render.v1', JSON.stringify({ lookWetDeck, detailedHumans: false }));
@@ -153,17 +158,20 @@ function mvrFingerprint(bytes) {
   return Object.fromEntries(Object.entries(archive).sort(([a], [b]) => a.localeCompare(b)).map(([name, data]) => [name, sha256(data)]));
 }
 
+const applyWetDeckSetting = (page, enabled) =>
+  page.evaluate((lookWetDeck) => window.stageforgeProbe.setRenderSettings({ lookWetDeck }), enabled);
+
 const measurePairs = async (page, pairs, warmupFrames, sampleFrames) => {
   const out = [];
   for (let i = 0; i < pairs; i++) for (const enabled of (i % 2 === 0 ? [false, true] : [true, false])) {
-    await page.evaluate((lookWetDeck) => window.stageforgeProbe.setRenderSettings({ lookWetDeck }), enabled);
-    await waitFrames(page, 3);
+    await applyWetDeckSetting(page, enabled);
+    await waitForRenderedFrame(page);
     const report = sampleFrames ? await page.evaluate(({ warmupFrames, sampleFrames }) => window.stageforgeProbe.measureFrames({ warmupFrames, sampleFrames, gpu: true }), { warmupFrames, sampleFrames }) : undefined;
     out.push({ enabled, report, probe: await page.evaluate(() => window.stageforgeProbe.graphicsProbe()) });
   }
   return out;
 };
-const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const median = computeMedian;
 const summarize = (pairs) => ({
   offP50: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50), onP50: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50),
   offP95: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p95), onP95: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p95),
@@ -171,7 +179,7 @@ const summarize = (pairs) => ({
   gpuOffP50: pairs.filter((x) => !x.enabled).map((x) => x.report.gpuMs.p50), gpuOnP50: pairs.filter((x) => x.enabled).map((x) => x.report.gpuMs.p50),
 });
 
-test('Sprint 23C: wet deck composition, exports, lifecycle, safety', async ({ page }, testInfo) => {
+test('Sprint 23C: wet deck composition, exports, lifecycle, safety @safety', async ({ page }, testInfo) => {
   test.setTimeout(480_000);
   let views = [
     { name: 'foh', pos: [0, 6.2, 24.5], target: [0, 4.0, -0.6], region: [0.18, 0.42, 0.82, 0.90] },
@@ -391,27 +399,194 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety', async ({ pa
 
 test('Sprint 23C: low-tier wet deck bypass and memory budget', async ({ page }) => {
   test.setTimeout(480_000);
-  await loadMode(page, true, 390, 844);
-  const phonePairs = await measurePairs(page, 1, 0, 0);
-  const onProbe = phonePairs.find((x) => x.enabled).probe;
-  expect(onProbe.resources.wetDeckExtraGpuBytes).toBe(0);
-  expect(onProbe.tier).toBe('low');
-  expect(onProbe.wetDeck.active).toBe(false);
-  expect(onProbe.wetDeck.composition).toBe('legacy');
+  await loadMode(page, false, 390, 844);
+  await page.evaluate(() => {
+    const p = window.stageforgeProbe;
+    p.resetParticles(0x23c0cafe);
+    const { stageHeight, stageDepth } = p.rig();
+    p.setCameraPose([5.0, stageHeight + 0.58, stageDepth * 0.42], [0, stageHeight, stageDepth * 0.18]);
+  });
+  await waitForRenderedFrame(page);
+  // Compare one scene instant. Even paused transport advances visual effects on rAF.
+  const [offProbe, onProbe, offAgainProbe] = await page.evaluate(() => {
+    const p = window.stageforgeProbe;
+    p.setPreviewFramesPaused(true);
+    try {
+      return [false, true, false].map(lookWetDeck => {
+        p.setRenderSettings({ lookWetDeck });
+        p.redrawAndCapture();
+        return p.graphicsProbe();
+      });
+    } finally {
+      p.setPreviewFramesPaused(false);
+    }
+  });
+
+  for (const [probe, requested] of [[offProbe, false], [onProbe, true], [offAgainProbe, false]]) {
+    expect(probe.tier).toBe('low');
+    expect(probe.wetDeck.requested).toBe(requested);
+    expect(probe.wetDeck.active).toBe(false);
+    expect(probe.wetDeck.composition).toBe('legacy');
+    expect(probe.wetDeck.narrowStripCount).toBe(0);
+    expect(probe.wetDeck.persistentTargetCount).toBe(1);
+    expect(probe.wetDeck.buildCount).toBe(1);
+    expect(probe.wetDeck.sceneOwnsTargetTexture).toBe(true);
+    expect(probe.resources.wetDeckExtraGpuBytes).toBe(0);
+    expect(probe.deckSheen.extraTextureBytes).toBe(0);
+    expect(probe.stats.calls).toBeGreaterThan(0);
+  }
+
+  // Structural invariance: toggling lookWetDeck on low tier must not rebuild the PMREM target,
+  // attach the wet-deck shader hook, compile any additional WebGL program, or alter passes/draws.
+  expect(offProbe.wetDeck.targetUuid).toBeTruthy();
+  expect(onProbe.wetDeck.targetUuid).toBe(offProbe.wetDeck.targetUuid);
+  expect(offAgainProbe.wetDeck.targetUuid).toBe(offProbe.wetDeck.targetUuid);
+  expect(onProbe.stats.calls).toBe(offProbe.stats.calls);
+  expect(onProbe.stats.triangles).toBe(offProbe.stats.triangles);
+  expect(onProbe.stats.programs).toBe(offProbe.stats.programs);
+  expect(onProbe.stats.textures).toBe(offProbe.stats.textures);
+  expect(onProbe.stats.geometries).toBe(offProbe.stats.geometries);
+  expect(onProbe.activePasses).toEqual(offProbe.activePasses);
+
+  // Exact zero-tolerance grazing-deck pixel equivalence with preview simulation frozen and particles hidden.
+  const pixelParity = await page.evaluate(async () => {
+    const p = window.stageforgeProbe;
+    const canvas = document.querySelector('canvas');
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    const dither = gl.isEnabled(gl.DITHER);
+    p.setPreviewFramesPaused(true);
+    try {
+      // Compare the same byte quantization on every read, including the A/A control.
+      gl.disable(gl.DITHER);
+      const w = canvas.width;
+      const h = canvas.height;
+      const readRaw = () => {
+        p.redrawAndCapture({ hideParticles: true });
+        const pixels = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return pixels;
+      };
+      const diffStats = (a, b) => {
+        let maxAbsByteDiff = 0;
+        let changedPixels = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          const d = Math.max(
+            Math.abs(a[i] - b[i]),
+            Math.abs(a[i + 1] - b[i + 1]),
+            Math.abs(a[i + 2] - b[i + 2]),
+            Math.abs(a[i + 3] - b[i + 3]),
+          );
+          if (d > 0) changedPixels += 1;
+          if (d > maxAbsByteDiff) maxAbsByteDiff = d;
+        }
+        return { maxAbsByteDiff, changedPixels, totalPixels: a.length / 4 };
+      };
+      // 1. Default low-tier MSAA + bloom pipeline: cross-setting diff stays within <= 1 LSB hardware ping-pong floor.
+      p.setRenderSettings({ lookWetDeck: false, aa: 'auto', bloom: 'auto' });
+      // Suppress stochastic one-byte blend rounding with the per-channel
+      // median of five renders of the identical frozen frame, on each arm.
+      const captureMedian = () => {
+        const frames = Array.from({ length: 5 }, () => readRaw());
+        const result = new Uint8Array(frames[0].length);
+        const samples = new Uint8Array(frames.length);
+        for (let i = 0; i < result.length; i++) {
+          for (let j = 0; j < frames.length; j++) samples[j] = frames[j][i];
+          result[i] = samples.sort()[2];
+        }
+        return result;
+      };
+      const msaaOff1 = captureMedian();
+      const msaaOff2 = captureMedian();
+      p.setRenderSettings({ lookWetDeck: true, aa: 'auto', bloom: 'auto' });
+      const msaaOn = captureMedian();
+
+      // 2. Single-sample non-bloom deck pass: exact 0-LSB byte-for-byte identity across every pixel.
+      p.setRenderSettings({ lookWetDeck: false, aa: 'none', bloom: 'off' });
+      readRaw();
+      const singleOff = readRaw();
+      p.setRenderSettings({ lookWetDeck: true, aa: 'none', bloom: 'off' });
+      readRaw();
+      const singleOn = readRaw();
+
+      p.setRenderSettings({ lookWetDeck: false, aa: 'auto', bloom: 'auto' });
+      return {
+        width: w,
+        height: h,
+        msaaAa: diffStats(msaaOff1, msaaOff2),
+        msaaAb: diffStats(msaaOff2, msaaOn),
+        singleSampleAb: diffStats(singleOff, singleOn),
+      };
+    } finally {
+      if (dither) gl.enable(gl.DITHER);
+      p.setPreviewFramesPaused(false);
+    }
+  });
+  console.log('[SPRINT23C_LOW_TIER_PARITY]', JSON.stringify(pixelParity));
+  expect(pixelParity.width).toBeGreaterThan(0);
+  expect(pixelParity.height).toBeGreaterThan(0);
+  expect(pixelParity.msaaAb.maxAbsByteDiff).toBeLessThanOrEqual(1);
+  expect(pixelParity.msaaAb.changedPixels / pixelParity.msaaAb.totalPixels).toBeLessThan(0.0005);
+  expect(pixelParity.singleSampleAb.maxAbsByteDiff).toBe(0);
+  expect(pixelParity.singleSampleAb.changedPixels).toBe(0);
 });
 
-test('Sprint 23C: wet deck phone CPU p50 budget @serial-perf', async ({ page }) => {
+test('Sprint 23C: wet deck phone CPU p50 budget @serial-perf', async ({ page }, testInfo) => {
   test.setTimeout(480_000);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  // Prepare the phone scene at 1x speed; renderTier depends only on viewport, pointer, and memory.
   await loadMode(page, true, 390, 844);
-  // Pin full rate: 'auto' can drop to 30 fps mid-run, which folds skipped callbacks into the next frame's CPU time.
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
-  const phonePairs = await measurePairs(page, 5, 10, 40);
-  const phone = summarize(phonePairs);
-  phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3));
-  phone.debugRenderer = phonePairs[0].probe.debugRenderer;
-  console.log('[SPRINT23C_PHONE_BUDGET]', JSON.stringify({ phone, measurementResolutionMs: 0.1 }));
+  const phone = await runControlledPhoneBenchmark(page, {
+    name: 'sprint23c-wet-deck',
+    budgetMs: 0.30,
+    pairs: 5,
+    aaPairs: 3,
+    warmupFrames: 10,
+    sampleFrames: 40,
+    testInfo,
+    applySetting: applyWetDeckSetting,
+    assertPath: (enabled, probe) => {
+      if (probe.wetDeck?.requested !== enabled) {
+        throw new Error(`Expected wetDeck.requested=${String(enabled)}, got ${String(probe.wetDeck?.requested)}`);
+      }
+      if (
+        probe.wetDeck?.active !== false ||
+        probe.wetDeck?.composition !== 'legacy' ||
+        probe.wetDeck?.narrowStripCount !== 0 ||
+        probe.wetDeck?.persistentTargetCount !== 1 ||
+        !probe.wetDeck?.sceneOwnsTargetTexture
+      ) {
+        throw new Error(`Expected low-tier wet-deck bypass on lookWetDeck=${String(enabled)}, got ${JSON.stringify(probe.wetDeck)}`);
+      }
+      if (probe.resources?.wetDeckExtraGpuBytes !== 0 || probe.deckSheen?.extraTextureBytes !== 0) {
+        throw new Error(
+          `Expected 0 wetDeck/deckSheen extra GPU bytes on low tier, got wetDeck=${String(probe.resources?.wetDeckExtraGpuBytes)}, deckSheen=${String(probe.deckSheen?.extraTextureBytes)}`,
+        );
+      }
+    },
+  });
+  console.log('[SPRINT23C_PHONE_BUDGET]', JSON.stringify({
+    phone: {
+      classification: phone.classification,
+      offP50: phone.offP50,
+      onP50: phone.onP50,
+      pairDeltasP50: phone.pairDeltasP50,
+      deltaP50: phone.deltaP50,
+      unpairedMedianDeltaP50: phone.unpairedMedianDeltaP50,
+      aaDeltasP50: phone.aaDeltasP50,
+      aaMedianAbsMs: phone.aaMedianAbsMs,
+      aaMaxAbsMs: phone.aaMaxAbsMs,
+      abMadMs: phone.abMadMs,
+      noiseCeilingMs: phone.noiseCeilingMs,
+      offP95: phone.offP95,
+      onP95: phone.onP95,
+      offP99: phone.offP99,
+      onP99: phone.onP99,
+      gpuOffP50: phone.gpuOffP50,
+      gpuOnP50: phone.gpuOnP50,
+      debugRenderer: phone.debugRenderer,
+    },
+    measurementResolutionMs: 0.1,
+  }));
+  expect(phone.classification).toBe('passed');
   expect(phone.deltaP50).toBeLessThanOrEqual(0.30);
 });
 

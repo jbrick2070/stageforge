@@ -13,7 +13,7 @@ const staged = path.join(root, 'desktop', 'build', 'app');
 const installed = process.env.STAGEFORGE_APC_DESKTOP_EXE;
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 
-test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and disconnect, and never starts output', async () => {
+test('APC40 packaged rehearsal uses selected mocked MIDI, handles denial and disconnect, and never starts output @safety', async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-apc40-'));
   const config = '--user-data-dir=' + path.join(temp, 'profile');
   let app;

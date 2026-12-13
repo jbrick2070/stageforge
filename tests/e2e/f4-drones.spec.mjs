@@ -48,7 +48,7 @@ function syntheticSkyc(n = 12) {
 
 const fixtureButtons = (page) => page.getByTestId('spectacle-fixture-list').locator('[data-testid^="spectacle-fixture-"]');
 
-test('F4 render: a swarm is non-black, readPixels 0 on blackout, zero new lights', async ({ page }) => {
+test('F4 render: a swarm is non-black, readPixels 0 on blackout, zero new lights @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   await openStudio(page);

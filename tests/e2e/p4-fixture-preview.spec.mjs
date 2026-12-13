@@ -211,7 +211,7 @@ async function cueDeskDuringExternalPreview(page) {
   return { show, initial, right, left, cued };
 }
 
-test('P4 Desk serial and extended SIM buffers retain their cue levels in External Levels', async ({ page }) => {
+test('P4 Desk serial and extended SIM buffers retain their cue levels in External Levels @safety', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial and extended SIM snapshots require development probes.');
   test.setTimeout(120_000);
   const { initial, cued } = await cueDeskDuringExternalPreview(page);
@@ -219,7 +219,7 @@ test('P4 Desk serial and extended SIM buffers retain their cue levels in Externa
   expect(cued.output.extended[3].slice(0, 2)).toEqual([255, 255]);
 });
 
-test('P4 Art-Net External Levels renders independently while Desk buffers and cue ownership remain separate', async ({ page }, info) => {
+test('P4 Art-Net External Levels renders independently while Desk buffers and cue ownership remain separate @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   const { show, initial, right, left, cued } = await cueDeskDuringExternalPreview(page);
   await page.clock.fastForward(3001);
@@ -264,7 +264,7 @@ test('P4 Art-Net External Levels renders independently while Desk buffers and cu
     expired: expired.pixels, reconnected: reconnected.lenses, firstDeskFrame: firstDeskFrame.pixels, settled: settled.pixels }), contentType: 'application/json' });
 });
 
-test('P4 delayed Start and malformed preview timing leave monitor ACKs intact and recover only on a fresh authority', async ({ page }) => {
+test('P4 delayed Start and malformed preview timing leave monitor ACKs intact and recover only on a fresh authority @safety', async ({ page }) => {
   await mockP3(page);
   await freezeAfterFirstFrame(page, p4Rehearsal());
   const rx = await openInput(page);
@@ -301,7 +301,7 @@ test('P4 delayed Start and malformed preview timing leave monitor ACKs intact an
   expect(failed.levels[1]).toBeLessThan(recovered.levels[1] - contrast);
 });
 
-test('P4 Reduced renders anti-phase input within the shared flash ceiling and honors blackout', async ({ page }, info) => {
+test('P4 Reduced renders anti-phase input within the shared flash ceiling and honors blackout @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockP3(page);
@@ -330,7 +330,7 @@ test('P4 Reduced renders anti-phase input within the shared flash ceiling and ho
   await info.attach('p4-reduced-lens-edges', { body: JSON.stringify(wins), contentType: 'application/json' });
 });
 
-test('P4 preheated External lamps and Desk handoff govern the post-bloom lenses and room spill', async ({ page }, info) => {
+test('P4 preheated External lamps and Desk handoff govern the post-bloom lenses and room spill @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   await mockP3(page);
   await freezeAfterFirstFrame(page, roomRehearsal());
@@ -400,7 +400,7 @@ test('P4 preheated External lamps and Desk handoff govern the post-bloom lenses 
   await info.attach('p4-preheated-post-bloom', { body: JSON.stringify({ dark, lit, trace, warm, handoff, steadyDesk }), contentType: 'application/json' });
 });
 
-test('P4 adding a stock Desk bank cannot relight a dark room during External refractory', async ({ page }, info) => {
+test('P4 adding a stock Desk bank cannot relight a dark room during External refractory @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockP3(page);
@@ -448,7 +448,7 @@ test('P4 adding a stock Desk bank cannot relight a dark room during External ref
   await info.attach('p4-new-stock-post-bloom', { body: JSON.stringify({ desk, externalDark, externalLit, fell, blocked, resumed }), contentType: 'application/json' });
 });
 
-test('P4 a co-timed full-rate Desk sibling cannot exempt a newly External lens from its local history', async ({ page }, info) => {
+test('P4 a co-timed full-rate Desk sibling cannot exempt a newly External lens from its local history @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   await mockP3(page);
   await freezeAfterFirstFrame(page, p4Rehearsal({ sibling: true }));
@@ -487,7 +487,7 @@ test('P4 a co-timed full-rate Desk sibling cannot exempt a newly External lens f
   await info.attach('p4-co-timed-same-spill', { body: JSON.stringify({ dark, coTimed, sameSpill, permitted }), contentType: 'application/json' });
 });
 
-test('P4 a live patch and its reversal wait for a fresh frame at the resolved address', async ({ page }) => {
+test('P4 a live patch and its reversal wait for a fresh frame at the resolved address @safety', async ({ page }) => {
   await mockP3(page);
   await freezeAfterFirstFrame(page, p4Rehearsal());
   const rx = await openInput(page);

@@ -119,16 +119,16 @@ async function checkExtendedShow(page, devBuffers) {
   expect(await savedRaw(page)).toBe(storageBeforeViewer);
 }
 
-test('P2 opens and saves three equal addresses, monitors the patch and preserves physical U2', async ({ page }) => {
+test('P2 opens and saves three equal addresses, monitors the patch and preserves physical U2 @safety', async ({ page }) => {
   await checkExtendedShow(page, false);
 });
 
-test('P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import', async ({ page }) => {
+test('P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import @safety', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Immediate extended SIM buffer snapshots require the development probe.');
   await checkExtendedShow(page, true);
 });
 
-test('P2 applies Stage Designer edits from a v15 show and a saved design without changing the extended patch', async ({ page }) => {
+test('P2 applies Stage Designer edits from a v15 show and a saved design without changing the extended patch @safety', async ({ page }) => {
   await page.goto('/?probe');
   const show = p2Rehearsal();
   const authored = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
@@ -181,7 +181,7 @@ test('P2 applies Stage Designer edits from a v15 show and a saved design without
   expect(await checkExport('Recalled relay')).toEqual(layout);
 });
 
-test('P2 adopts fixture edits after a protected Show open and atomically recovers a local draft after a failed pagehide save', async ({ page }) => {
+test('P2 adopts fixture edits after a protected Show open and atomically recovers a local draft after a failed pagehide save @safety', async ({ page }) => {
   const legacy = legacyShow().rig;
   await page.addInitScript(({ key, legacy }) => {
     if (!sessionStorage.getItem('seeded-p2')) {
@@ -253,7 +253,7 @@ test('P2 adopts fixture edits after a protected Show open and atomically recover
   expect(restored.previous.rig.name).toBe('Edited local draft');
 });
 
-test('P2 Retry rotates in the disk design when the initial local read was denied', async ({ page }) => {
+test('P2 Retry rotates in the disk design when the initial local read was denied @safety', async ({ page }) => {
   const prior = { rig: { ...legacyShow().rig, name: 'Existing disk design' } };
   const older = { rig: { ...legacyShow().rig, name: 'Older disk design' } };
   const raw = JSON.stringify({ format: 'stageforge-local-design', version: 1, current: prior, previous: older });
@@ -372,7 +372,7 @@ async function revertAi(page) {
   await button(page, 'Close show control').press('Enter');
 }
 
-test('P2 AI whole-show approval rotates local designs and Revert restores the pre-AI desk', async ({ page }) => {
+test('P2 AI whole-show approval rotates local designs and Revert restores the pre-AI desk @safety', async ({ page }) => {
   const baseShow = p2Rehearsal();
   baseShow.rig = { ...legacyShow().rig, name: 'Prior live design' };
   baseShow.look.primaryColor = '#2288cc';
@@ -475,7 +475,7 @@ test('P2 AI whole-show approval rotates local designs and Revert restores the pr
   expect(redone.controls.camera).toBe('overhead');
 });
 
-test('P2 AI Revert restores a detached desk and its protected design history', async ({ page }) => {
+test('P2 AI Revert restores a detached desk and its protected design history @safety', async ({ page }) => {
   const prior = { rig: { ...legacyShow().rig, name: 'Protected saved design' } };
   const older = { rig: { ...legacyShow().rig, name: 'Protected previous design' } };
   const raw = designEnvelope(prior, older);
@@ -538,7 +538,7 @@ test('P2 AI Revert restores a detached desk and its protected design history', a
   expect(await savedRaw(page)).toBe(raw);
 });
 
-test('P2 AI Revert retry leaves a later saved design untouched', async ({ page }) => {
+test('P2 AI Revert retry leaves a later saved design untouched @safety', async ({ page }) => {
   const saved = { rig: { ...legacyShow().rig, name: 'Protected design before AI' } };
   await installMockAi(page, designEnvelope(saved));
   await page.goto('/?probe');
@@ -646,7 +646,7 @@ for (const kind of ['whole show', 'wall cue']) {
   });
 }
 
-test('P2 manual adoption during AI Revert keeps the later save until explicit Retry', async ({ page }) => {
+test('P2 manual adoption during AI Revert keeps the later save until explicit Retry @safety', async ({ page }) => {
   const saved = { rig: { ...legacyShow().rig, name: 'Protected design before AI' } };
   await installMockAi(page, designEnvelope(saved));
   await page.goto('/?probe');
@@ -728,7 +728,7 @@ async function openPreflight(page, transport = 'sacn') {
   return panel;
 }
 
-test('P2 authored extended patch hard-blocks both existing transports before their mock claim or chooser', async ({ page }) => {
+test('P2 authored extended patch hard-blocks both existing transports before their mock claim or chooser @safety', async ({ page }) => {
   await installMockDmx(page, 'reply-first');
   await page.goto('/?probe');
   await openShow(page, p2Rehearsal());
@@ -742,7 +742,7 @@ test('P2 authored extended patch hard-blocks both existing transports before the
 });
 
 for (const order of ['push-first', 'reply-first', 'pending-revocation']) {
-  test(`P2 network authority survives ${order} only while its exact Go claim is current`, async ({ page }) => {
+  test(`P2 network authority survives ${order} only while its exact Go claim is current @safety`, async ({ page }) => {
     await installMockDmx(page, order);
     await page.goto('/?probe');
     await openShow(page, legacyShow());
@@ -795,7 +795,7 @@ for (const order of ['push-first', 'reply-first', 'pending-revocation']) {
   });
 }
 
-test('P2 browser Web Serial keeps the live lease when Advanced collapses and stops with the final black frame', async ({ page }) => {
+test('P2 browser Web Serial keeps the live lease when Advanced collapses and stops with the final black frame @safety', async ({ page }) => {
   await page.addInitScript(() => {
     const audit = { bytes: [], chooser: 0, opened: 0, closed: 0 };
     window.p2Serial = audit;
@@ -825,7 +825,7 @@ test('P2 browser Web Serial keeps the live lease when Advanced collapses and sto
   expect((await read()).bytes.at(-1)).toEqual([0, 0, 0]);
 });
 
-test('P2 preserves corrupt and newer local drafts through editing and pagehide', async ({ page }) => {
+test('P2 preserves corrupt and newer local drafts through editing and pagehide @safety', async ({ page }) => {
   for (const [raw, notice] of [
     ['broken draft JSON', /local design is unreadable/],
     [JSON.stringify({ format: 'stageforge-local-design', version: 91 }), /saved by a newer version/],
@@ -844,7 +844,7 @@ test('P2 preserves corrupt and newer local drafts through editing and pagehide',
   }
 });
 
-test('AI Revert restores the authored wall look and releases its live camera', async ({ page }) => {
+test('AI Revert restores the authored wall look and releases its live camera @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const show = p2Rehearsal();
   show.rig.ledWall.enabled = true;
@@ -888,7 +888,7 @@ test('AI Revert restores the authored wall look and releases its live camera', a
 });
 
 
-test('AI Stop commits a recording once and clears the abandoned redo branch', async ({ page }) => {
+test('AI Stop commits a recording once and clears the abandoned redo branch @safety', async ({ page }) => {
   const show = p2Rehearsal();
   delete show.timeline;
   await installMockAi(page, designEnvelope({ rig: show.rig }));

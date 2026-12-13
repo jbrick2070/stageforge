@@ -98,7 +98,7 @@ for (const viewport of sizes) {
   test.describe(`${viewport.width}×${viewport.height} touch layout`, () => {
     test.use({ viewport, isMobile: true, hasTouch: true });
 
-    test('the dock, performance desk and Rig Builder fit and remain operable', async ({ page }, info) => {
+    test('the dock, performance desk and Rig Builder fit and remain operable @safety', async ({ page }, info) => {
       const portrait = viewport.height > viewport.width;
       const capture = viewport.width === 402;
       await page.goto('/?probe');
@@ -361,7 +361,7 @@ test.describe('phone header and details regressions', () => {
     for (const gap of rowGaps) expect.soft(gap).toBeGreaterThanOrEqual(6);
   });
 
-  test('the Rig Builder sheet keeps feedback and stopped-output controls reachable', async ({ page }) => {
+  test('the Rig Builder sheet keeps feedback and stopped-output controls reachable @safety', async ({ page }) => {
     await page.addInitScript(() => {
       const status = { enabled: false, state: 'idle', nodes: [], lastStopReason: 'heartbeat-timeout', stopEventId: 1 };
       window.stageforgeDesktop = {

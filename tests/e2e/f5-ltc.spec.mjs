@@ -63,7 +63,7 @@ test.describe('Wave F5 — Audio LTC Decode, Show Config & Session-Only RX', () 
     expect(errors).toEqual([]);
   });
 
-  test('Live AudioWorklet decodes synthetic SMPTE 12M LTC stream, locks Chase TC, and disarms cleanly', async ({ page }) => {
+  test('Live AudioWorklet decodes synthetic SMPTE 12M LTC stream, locks Chase TC, and disarms cleanly @safety', async ({ page }) => {
     test.setTimeout(90_000);
     const errors = collectErrors(page);
     await openStudio(page);

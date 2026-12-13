@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('Desktop Help: prominent Help button, 4-step animated workflow, 6 chapters, functional launchers, and focus handoff', async ({ page }) => {
+test('Desktop Help: prominent Help button, 4-step animated workflow, 6 chapters, functional launchers, and focus handoff @safety', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?probe');
 
@@ -215,7 +215,7 @@ test('Reduced motion hides animation toggle and shows all 4 workflow cards stati
   await expect(dialog.locator('.help-journey-card')).toHaveCount(4);
 });
 
-test('Active physical DMX switches Help to safe browse-only mode while keeping Blackout & stop above Help', async ({ page }) => {
+test('Active physical DMX switches Help to safe browse-only mode while keeping Blackout & stop above Help @safety', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.addInitScript(() => {
     let status = {

@@ -29,7 +29,7 @@ async function openInput(page) {
   return { drawer, rx: drawer.getByRole('region', { name: 'Art-Net input monitor' }) };
 }
 
-test('desktop Art-Net input monitors pinned U3, keeps Timecode listening, emits no UDP and restarts off', async () => {
+test('desktop Art-Net input monitors pinned U3, keeps Timecode listening, emits no UDP and restarts off @safety', async () => {
   // Positive test ports are intentionally available only in the staged, unpackaged build.
   // The packaged editor's cold surface is covered in electron-smoke.spec.mjs.
   const temp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-artnet-input-'));

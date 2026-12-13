@@ -173,7 +173,7 @@ test('360° SBS dual-eye mode mirrors Eye toggle cleanly with accessible left ey
   expect(errors).toEqual([]);
 });
 
-test('Studio desktop focused & full toolbars expose consistent Eye toggle, Shows picker, safety, and Studio↔VR Detroit round-trip', async ({ page }) => {
+test('Studio desktop focused & full toolbars expose consistent Eye toggle, Shows picker, safety, and Studio↔VR Detroit round-trip @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   const vp = { width: 1280, height: 900 };

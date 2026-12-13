@@ -41,7 +41,7 @@ async function stageExport(page) {
   return bytes;
 }
 
-test('real GLBs replace eligible slots, preserve export and phones, and release GPU memory', async ({ page }, info) => {
+test('real GLBs replace eligible slots, preserve export and phones, and release GPU memory @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   const assetRequests = [];
   const errors = [];
@@ -274,7 +274,7 @@ test('a missing or corrupt GLB warns once and the other variants still render', 
   await expect(warning).toBeVisible();
 });
 
-test('an XR lease releases detailed batches and restores the saved desktop preference', async ({ page }) => {
+test('an XR lease releases detailed batches and restores the saved desktop preference @safety', async ({ page }) => {
   await installFakeWebXr(page);
   await openFixture(page);
   await page.evaluate(() => window.stageforgeProbe.allowDetailedHumansOnSoftware(true));

@@ -78,7 +78,7 @@ async function testFocusOrder(page, width, height) {
   expect(await page.locator('header.stage-transport').evaluate(header => header.scrollLeft)).toBe(0);
 }
 
-test('desk tools stay visible, focusable and reachable on laptops and phones', async ({ page }) => {
+test('desk tools stay visible, focusable and reachable on laptops and phones @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/?probe');
   for (const [width, height] of [[960, 800], [1023, 800], [1024, 800], [1280, 800], [1366, 768],
@@ -112,7 +112,7 @@ test('desk tools stay visible, focusable and reachable on laptops and phones', a
   }
 });
 
-test('long loading progress fits the primary action at the responsive boundary and on phones', async ({ page }) => {
+test('long loading progress fits the primary action at the responsive boundary and on phones @safety', async ({ page }) => {
   const mp3 = await readFile(new URL('../../public/demo/track.mp3', import.meta.url));
   await page.route('**/demo/track.mp3', route => route.fulfill({
     contentType: 'audio/mpeg', headers: { 'content-length': String(mp3.byteLength) }, body: mp3,
@@ -231,7 +231,7 @@ async function checkSafetyActionWithPanels(page, action) {
   expect(audioOverlap, 'the Audio popover overlaps the safety action in the test matrix').toContain(true);
 }
 
-test('Measure and mock live or stopped output stay below the actual desk header', async ({ page }) => {
+test('Measure and mock live or stopped output stay below the actual desk header @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await installMockOutput(page);
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -98,7 +98,7 @@ async function armMockOutput(page) {
   expect((await dmxAudit(page)).claims).toEqual([armedClaim]);
 }
 
-test('the Club venue rejection preserves the Steamboat Willie desk, saved rig and mocked output claim', async ({ page }) => {
+test('the Club venue rejection preserves the Steamboat Willie desk, saved rig and mocked output claim @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -190,7 +190,7 @@ test('the Club venue rejection preserves the Steamboat Willie desk, saved rig an
   expect(errors).toEqual([]);
 });
 
-test('an ordinary venue change works without an authored crowd', async ({ page }) => {
+test('an ordinary venue change works without an authored crowd @safety', async ({ page }) => {
   await page.goto('/?probe');
   const drawer = await openRigBuilder(page);
   const initial = await rig(page);
@@ -202,7 +202,7 @@ test('an ordinary venue change works without an authored crowd', async ({ page }
   expect((await crowd(page)).authored).toBe(false);
 });
 
-test('Stage Designer holds an incompatible crowd draft open and applies a compatible platform envelope', async ({ page }) => {
+test('Stage Designer holds an incompatible crowd draft open and applies a compatible platform envelope @safety', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/?probe');

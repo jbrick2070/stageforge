@@ -97,7 +97,7 @@ function canConnect(port) {
   });
 }
 
-test('E2 desktop peers transfer only on request and review, disarm, undo, save, reopen and close the TCP session', async () => {
+test('E2 desktop peers transfer only on request and review, disarm, undo, save, reopen and close the TCP session @safety', async () => {
   const protocol = require(path.join(staged, 'mvr-xchange-protocol.cjs'));
   const { createMvrXchange } = require(path.join(staged, 'mvr-xchange.cjs'));
   const { decodeSacnPacket, SACN_OPT_STREAM_TERMINATED } = require('../../desktop/dmx-packets.cjs');

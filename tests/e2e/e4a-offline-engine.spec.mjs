@@ -176,7 +176,7 @@ test('E4a pure-JS OfflineFftAnalyzer matches Chromium AnalyserNode within ±1 bi
   expect(errors).toEqual([]);
 });
 
-test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, suppresses armed DMX & full-rate strobe, preserves standby, and repeats deterministically (H2/M1/M5)', async ({ page }) => {
+test('E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, suppresses armed DMX & full-rate strobe, preserves standby, and repeats deterministically (H2/M1/M5) @safety', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = collectErrors(page);
   await page.setViewportSize({ width: 960, height: 540 });

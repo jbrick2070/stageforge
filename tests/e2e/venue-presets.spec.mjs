@@ -41,7 +41,7 @@ async function openRigBuilder(page) {
   return page.getByRole('dialog').or(page.locator('aside')).filter({ hasText: 'LOAD VENUE & RIG PRESET' }).first();
 }
 
-test('a first-time user edits the small theatre preset and keeps it after reload', async ({ page }) => {
+test('a first-time user edits the small theatre preset and keeps it after reload @safety', async ({ page }) => {
   await page.goto('/');
   await page.evaluate((k) => localStorage.removeItem(k), KEY);
   await page.reload();

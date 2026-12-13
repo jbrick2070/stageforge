@@ -26,7 +26,7 @@ function attachStrictErrorListeners(page) {
   return errors;
 }
 
-test('B5 Studio showcase: Arena Touring Rig + Detroit acts across FOH/side/balcony, Act 7 confetti transitions, blackout recovery & authored isolation', async ({ page }) => {
+test('B5 Studio showcase: Arena Touring Rig + Detroit acts across FOH/side/balcony, Act 7 confetti transitions, blackout recovery & authored isolation @safety', async ({ page }) => {
   test.setTimeout(180_000);
   const errors = attachStrictErrorListeners(page);
 

@@ -103,7 +103,7 @@ async function readStage(page) {
   });
 }
 
-test('APC40 Deep House opens silently and plays independent rendered lighting, laser and lift with keyboard and mouse', async ({ page }, info) => {
+test('APC40 Deep House opens silently and plays independent rendered lighting, laser and lift with keyboard and mouse @safety', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/?probe');
@@ -222,7 +222,7 @@ async function connectApc(page) {
   await expect(panel(page).locator('.apc-link')).toHaveAttribute('data-link', 'apc');
 }
 
-test('APC40 Nudge + moves the light clock 10 ms later at 124 BPM and reports the shift', async ({ page }) => {
+test('APC40 Nudge + moves the light clock 10 ms later at 124 BPM and reports the shift @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -242,7 +242,7 @@ test('APC40 Nudge + moves the light clock 10 ms later at 124 BPM and reports the
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('APC40 shifts the lighting pulse with Beat sync on and gridless audio playing', async ({ page }) => {
+test('APC40 shifts the lighting pulse with Beat sync on and gridless audio playing @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -277,7 +277,7 @@ test('APC40 shifts the lighting pulse with Beat sync on and gridless audio playi
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('APC40 reports the mapped demo tempo lock and explains Record while the wall is off', async ({ page }) => {
+test('APC40 reports the mapped demo tempo lock and explains Record while the wall is off @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -310,7 +310,7 @@ test('APC40 reports the mapped demo tempo lock and explains Record while the wal
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk', async ({ page }) => {
+test('APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(installApcMidiMock);
   await page.setViewportSize({ width: 1440, height: 1050 });
@@ -433,7 +433,7 @@ test('APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk', a
   await expect.poll(async () => (await look(page)).beamIntensity).toBe(1);
 });
 
-test('APC40 Play switches off when sharing ends between preview frames', async ({ page }) => {
+test('APC40 Play switches off when sharing ends between preview frames @safety', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.addInitScript(installApcMidiMock);
   await page.addInitScript(() => {
@@ -473,7 +473,7 @@ test('APC40 Play switches off when sharing ends between preview frames', async (
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('APC40 suspends cue and fader writes in Chase and replay while blackout stays available', async ({ page }) => {
+test('APC40 suspends cue and fader writes in Chase and replay while blackout stays available @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(installApcMidiMock);
   await page.clock.install();
@@ -544,7 +544,7 @@ test('APC40 suspends cue and fader writes in Chase and replay while blackout sta
     ((bytes[0] & 0xf0) === 0x90 || bytes[0] === 0xb0 || bytes[0] === 0xf0))).toBe(true);
 });
 
-test('APC40 drops a pending identity on a mixed U1 show and Viewer entry and leaves the pack unavailable', async ({ page }) => {
+test('APC40 drops a pending identity on a mixed U1 show and Viewer entry and leaves the pack unavailable @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -591,7 +591,7 @@ async function enableMidi(page) {
   await button(panel(page), 'Enable MIDI access').click();
 }
 
-test('another MIDI controller connects unidentified, plays the desk and is never sent pad lights or a mode message', async ({ page }) => {
+test('another MIDI controller connects unidentified, plays the desk and is never sent pad lights or a mode message @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/?probe');
@@ -635,7 +635,7 @@ test('another MIDI controller connects unidentified, plays the desk and is never
   expect([...wire.u1, ...wire.u2].every(byte => byte === 0)).toBe(true);
 });
 
-test('MIDI without SysEx still connects a controller, and the documented APC40 reply is still accepted', async ({ page }) => {
+test('MIDI without SysEx still connects a controller, and the documented APC40 reply is still accepted @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/?probe');
@@ -659,7 +659,7 @@ test('MIDI without SysEx still connects a controller, and the documented APC40 r
   await expect.poll(async () => (await sends(page)).length).toBe(await connectTraffic(page));
 });
 
-test('a controller preset is made, taught from the controller, kept on the device, exported and imported', async ({ page }) => {
+test('a controller preset is made, taught from the controller, kept on the device, exported and imported @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(installApcMidiMock);
   await page.setViewportSize({ width: 1440, height: 1050 });
@@ -803,7 +803,7 @@ function beatGridTrack() {
   return wav;
 }
 
-test('cue recall overrides a batched tempo request even when both specify the same BPM', async ({ page }) => {
+test('cue recall overrides a batched tempo request even when both specify the same BPM @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -874,7 +874,7 @@ test('cue recall overrides a batched tempo request even when both specify the sa
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('the rest of the controller: held buttons, knobs with rings, endless tempo, looks, heads and their lights', async ({ page }) => {
+test('the rest of the controller: held buttons, knobs with rings, endless tempo, looks, heads and their lights @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(installApcMidiMock);
   await page.setViewportSize({ width: 1440, height: 1050 });
@@ -1045,7 +1045,7 @@ test('the rest of the controller: held buttons, knobs with rings, endless tempo,
   expect([...wire.u1, ...wire.u2].every(byte => byte === 0)).toBe(true);
 });
 
-test('the desk shows whether a controller is connected, connects in one step and keeps playing with its panel closed', async ({ page }) => {
+test('the desk shows whether a controller is connected, connects in one step and keeps playing with its panel closed @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(installApcMidiMock);
   await page.setViewportSize({ width: 1440, height: 1050 });
@@ -1176,7 +1176,7 @@ test('the desk shows whether a controller is connected, connects in one step and
 });
 
 
-test('screen holds release when Show files pauses the desk and stay with their own show', async ({ page }) => {
+test('screen holds release when Show files pauses the desk and stay with their own show @safety', async ({ page }) => {
   await page.addInitScript(() => {
     window.stageforgeDesktop = {
       onRigCommand: listener => {
@@ -1229,7 +1229,7 @@ test('screen holds release when Show files pauses the desk and stay with their o
   await expect(beam).toHaveValue(before);
 });
 
-test('a cue can author the same lift, movement and beam width values as active flashes', async ({ page }) => {
+test('a cue can author the same lift, movement and beam width values as active flashes @safety', async ({ page }) => {
   await page.goto('/?probe');
   await openExample(page);
   const show = JSON.parse(await readFile(sourceShow, 'utf8'));
@@ -1265,7 +1265,7 @@ test('a cue can author the same lift, movement and beam width values as active f
   }
 });
 
-test('the Lighting desk takes ownership of a beam level matching its flash', async ({ page }) => {
+test('the Lighting desk takes ownership of a beam level matching its flash @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -1288,7 +1288,7 @@ test('the Lighting desk takes ownership of a beam level matching its flash', asy
   await expect(beam).toHaveValue('1');
 });
 
-test('a stock rig replacement resets APC head selection and Clear ownership', async ({ page }) => {
+test('a stock rig replacement resets APC head selection and Clear ownership @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -1314,7 +1314,7 @@ test('a stock rig replacement resets APC head selection and Clear ownership', as
   await expect(button(tower, 'Blackout')).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('a MIDI flash restores a beam edit delivered earlier in the same batch', async ({ page }) => {
+test('a MIDI flash restores a beam edit delivered earlier in the same batch @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await openExample(page);
@@ -1337,7 +1337,7 @@ test('a MIDI flash restores a beam edit delivered earlier in the same batch', as
   }
 });
 
-test('batched desk edits survive MIDI flashes and a document fence rejects queued MIDI writes', async ({ page }) => {
+test('batched desk edits survive MIDI flashes and a document fence rejects queued MIDI writes @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.addInitScript(() => {
     window.stageforgeDesktop = {
@@ -1429,7 +1429,7 @@ async function openResolumeDesk(page) {
   return desk;
 }
 
-test('Resolume bus becomes selectable again when a controller binding ends', async ({ page }) => {
+test('Resolume bus becomes selectable again when a controller binding ends @safety', async ({ page }) => {
   const desk = await prepareResolumeDesk(page);
   const port = resolumeSelect(desk);
   const videoOption = port.locator('option[value="out-video"]');
@@ -1463,7 +1463,7 @@ test('Resolume bus becomes selectable again when a controller binding ends', asy
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('Connect now ignores the selected Resolume bus and finds the only physical controller', async ({ page }) => {
+test('Connect now ignores the selected Resolume bus and finds the only physical controller @safety', async ({ page }) => {
   const desk = await prepareResolumeDesk(page);
   const port = resolumeSelect(desk);
   await page.evaluate(() => {
@@ -1489,7 +1489,7 @@ test('Connect now ignores the selected Resolume bus and finds the only physical 
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('Resolume preset targets forward by logical control after re-learning, with or without lighting', async ({ page }) => {
+test('Resolume preset targets forward by logical control after re-learning, with or without lighting @safety', async ({ page }) => {
   const desk = await openResolumeDesk(page);
   const port = resolumeSelect(desk);
   const red = button(desk, 'Lighting color Red');
@@ -1532,7 +1532,7 @@ test('Resolume preset targets forward by logical control after re-learning, with
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('Resolume Video page sends grid, scene and track controls while lighting keeps master and both blackouts', async ({ page }) => {
+test('Resolume Video page sends grid, scene and track controls while lighting keeps master and both blackouts @safety', async ({ page }) => {
   const desk = await openResolumeDesk(page);
   const port = resolumeSelect(desk);
   const video = button(desk, 'Video page');

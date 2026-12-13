@@ -73,7 +73,7 @@ function buildPulsedTestWav(durationSec = 4, periodSec = 0.5, onSec = 0.175, {
   return buf;
 }
 
-test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in phase, recall in cues, and survive v8 save/reopen', async ({ page }) => {
+test('audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in phase, recall in cues, and survive v8 save/reopen @safety', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sf-audio-e2e-'));
   const wavPath = path.join(tmpDir, 'pulse.wav');
@@ -333,7 +333,7 @@ test('live microphone FFT source drives audio mappings periodically from fake au
   }
 });
 
-test('frozen-frame pixel parity: no mappings and disabled mappings match bit-for-bit on Arena Rock', async ({ page }) => {
+test('frozen-frame pixel parity: no mappings and disabled mappings match bit-for-bit on Arena Rock @safety', async ({ page }) => {
   await page.clock.install();
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.redrawAndCapture)).toBe('function');
@@ -446,6 +446,9 @@ test('phone-like 4x CPU throttle with 16 audio mappings vs 0 on Arena Rock @seri
   test.setTimeout(120_000);
   const { audioToggle, expectMappings, audioMap } = await openArenaAudioMappings(page);
   const cdp = await page.context().newCDPSession(page);
+  // An adaptive transition from full to 30 fps adds ~25 ms to an
+  // interval pair without adding that much CPU work. Match both arms.
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
   const setThrottle = (rate) => cdp.send('Emulation.setCPUThrottlingRate', { rate });
   const measureFrames = async () => {
     await expect(audioToggle).toHaveAttribute('aria-expanded', 'false');
@@ -455,7 +458,12 @@ test('phone-like 4x CPU throttle with 16 audio mappings vs 0 on Arena Rock @seri
         // Start each warmed sample at the same point in the repeating audio.
         const probe = window.stageforgeProbe;
         probe.seekTrack(0);
-        return probe.measureFrames({ warmupFrames: 20, sampleFrames: 36, gpu: false });
+        const report = await probe.measureFrames({ warmupFrames: 20, sampleFrames: 36, gpu: false });
+        const { pacing, settings } = probe.graphicsProbe();
+        if (pacing !== 'full' || settings.phoneFrameRate !== 'full' || report.frameIntervalMs.count !== 36) {
+          throw new Error('Audio mapping comparison requires 36 full-rate frame intervals');
+        }
+        return report;
       });
     } finally {
       await setThrottle(1);

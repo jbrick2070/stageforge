@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 
-test('Sprint 5: Integrated Concert Cutaway scene (all lanes), single haze owner, mirror ball + static probe, and blackout parity', async ({ page }) => {
+test('Sprint 5: Integrated Concert Cutaway scene (all lanes), single haze owner, mirror ball + static probe, and blackout parity @safety', async ({ page }) => {
   const glErrors = [];
   page.on('console', (msg) => {
     const text = msg.text();

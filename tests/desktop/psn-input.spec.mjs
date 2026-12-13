@@ -57,7 +57,7 @@ async function openPanel(page) {
   return page.getByRole('region', { name: 'PosiStageNet tracking preview', exact: true });
 }
 
-test('E3 desktop PSN tracks a scenic prop over UDP loopback and releases each receive-only session', async () => {
+test('E3 desktop PSN tracks a scenic prop over UDP loopback and releases each receive-only session @safety', async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-psn-rx-'));
   const sender = dgram.createSocket('udp4');
   let app;

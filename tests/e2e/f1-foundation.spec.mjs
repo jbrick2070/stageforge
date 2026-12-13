@@ -25,7 +25,7 @@ async function openStudio(page) {
   await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe?.getOfflineSessionHost?.())), POLL).toBe(true);
 }
 
-test('F1 lazy spectacle runtime: empty load/dispose, far clip, stub blackout readPixels = 0 + parity, stable programs', async ({ page }) => {
+test('F1 lazy spectacle runtime: empty load/dispose, far clip, stub blackout readPixels = 0 + parity, stable programs @safety', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = collectErrors(page);
   await openStudio(page);
@@ -144,7 +144,7 @@ test('F1 lazy spectacle runtime: empty load/dispose, far clip, stub blackout rea
   expect(errors).toEqual([]);
 });
 
-test('H1 operator blackout with a placed fixture + lit stub emitter skips the scene render and reads back raw 0', async ({ page }) => {
+test('H1 operator blackout with a placed fixture + lit stub emitter skips the scene render and reads back raw 0 @safety', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = collectErrors(page);
   await openStudio(page);

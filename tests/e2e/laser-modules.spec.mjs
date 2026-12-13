@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('select real laser models, verify single-color lock, safety danger status, ILDA load/cleanup, and corrupt .ild handling', async ({ page }) => {
+test('select real laser models, verify single-color lock, safety danger status, ILDA load/cleanup, and corrupt .ild handling @safety', async ({ page }) => {
   await page.goto('/?probe');
   await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
   await page.getByRole('button', { name: /Club Stage \(300 Cap\)/ }).click();
@@ -90,7 +90,7 @@ test('select real laser models, verify single-color lock, safety danger status, 
 test.describe('phone viewport (390px) Laser tab usability', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('safety panel and ILDA loader stay visible with 44px touch targets and zero horizontal overflow', async ({ page }) => {
+  test('safety panel and ILDA loader stay visible with 44px touch targets and zero horizontal overflow @safety', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Lasers', exact: true }).click();
 

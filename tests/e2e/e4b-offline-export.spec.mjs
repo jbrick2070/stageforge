@@ -18,7 +18,7 @@ async function waitStudioReady(page) {
   ).toBe(true);
 }
 
-test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exact frame count, A/V duration alignment, decoded video & viewport restore', async ({ page }) => {
+test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exact frame count, A/V duration alignment, decoded video & viewport restore @safety', async ({ page }) => {
   test.setTimeout(150_000);
   const errors = collectErrors(page);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -247,7 +247,7 @@ test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exac
   expect(errors).toEqual([]);
 });
 
-test('E4b Offline Strobe Export (EL11): decoded video enforces <= 3 Hz flash rate, disarms DMX, and supports clean cancel', async ({ page }) => {
+test('E4b Offline Strobe Export (EL11): decoded video enforces <= 3 Hz flash rate, disarms DMX, and supports clean cancel @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   await page.setViewportSize({ width: 960, height: 540 });

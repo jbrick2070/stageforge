@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 
-test('Sprint 3: lazy gobo DataArrayTexture compiles/renders across all 16 slots while keeping 44/44 beams instanced and 0 textures when off', async ({ page }) => {
+test('Sprint 3: lazy gobo DataArrayTexture compiles/renders across all 16 slots while keeping 44/44 beams instanced and 0 textures when off @safety', async ({ page }) => {
   const glErrors = [];
   page.on('console', (msg) => {
     const text = msg.text();
@@ -17,6 +17,15 @@ test('Sprint 3: lazy gobo DataArrayTexture compiles/renders across all 16 slots 
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+  // The crowd streams its own textures. Finish those uploads before
+  // charging any new texture to the lazy gobo atlas.
+  await expect.poll(() => page.evaluate(() => {
+    const crowd = window.stageforgeProbe.graphicsProbe().detailedHumans;
+    return !crowd.requested || !!crowd.suppression ||
+      (crowd.manifest === 'ready' && !Object.values(crowd.versions).includes('loading'));
+  })).toBe(true);
+  await page.evaluate(() => window.stageforgeProbe.redrawAndCapture().length);
 
   // 1. Default startup: zero gobo texture allocated, >= 40 instanced beams.
   const before = await page.evaluate(() => ({

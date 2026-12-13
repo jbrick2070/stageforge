@@ -104,7 +104,7 @@ async function openNeonArena(page) {
   await waitFrames(page, 8);
 }
 
-test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle', async ({ page }, testInfo) => {
+test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle @safety', async ({ page }, testInfo) => {
   test.setTimeout(360_000);
   await openNeonArena(page);
 

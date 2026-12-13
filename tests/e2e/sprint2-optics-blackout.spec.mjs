@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 
-test('Sprint 2: optical lens glare, tungsten thermal lag, static proxy merge, and 1-LSB blackout parity', async ({ page }) => {
+test('Sprint 2: optical lens glare, tungsten thermal lag, static proxy merge, and 1-LSB blackout parity @safety', async ({ page }) => {
   const glErrors = [];
   page.on('pageerror', (err) => glErrors.push(err.message));
   page.on('console', (msg) => {

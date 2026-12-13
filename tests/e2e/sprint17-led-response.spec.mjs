@@ -577,7 +577,7 @@ test('Sprint 17: default-off parity, front/side/grazing views on curved & flat w
   await dprContext.close();
 });
 
-test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view flash-limit safety, and Display UI persistence', async ({ page }) => {
+test('Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view flash-limit safety, and Display UI persistence @safety', async ({ page }) => {
   test.setTimeout(150_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));

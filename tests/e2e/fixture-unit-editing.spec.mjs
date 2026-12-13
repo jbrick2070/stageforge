@@ -65,7 +65,7 @@ async function selectUnit(editor, key, expand = true) {
 
 const saveUnit = editor => editor.getByRole('button', { name: 'Save fixture unit', exact: true }).click();
 
-test('edit a hung unit in Rig Builder and a floor unit in Stage Designer, then reopen v18', async ({ page }) => {
+test('edit a hung unit in Rig Builder and a floor unit in Stage Designer, then reopen v18 @safety', async ({ page }) => {
   await page.goto('/?probe');
   await load(page, rehearsal(17));
 
@@ -152,7 +152,7 @@ test('edit a hung unit in Rig Builder and a floor unit in Stage Designer, then r
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('beam axes follow explicit cue aim, unit defaults and desk fallback after a mark is cleared', async ({ page }) => {
+test('beam axes follow explicit cue aim, unit defaults and desk fallback after a mark is cleared @safety', async ({ page }) => {
   const show = rehearsal(18);
   show.rig.trussPods[0].fixtures[0].unitOverrides = [{ index: 0, focusMarkId: 'platform:deck' },
     { index: 1, fixtureId: 'Console-28', focusMarkId: 'platform:removed' }];
@@ -207,7 +207,7 @@ test('beam axes follow explicit cue aim, unit defaults and desk fallback after a
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('reset unit pose and patch from Rig Builder and clear legacy unsupported focus', async ({ page }) => {
+test('reset unit pose and patch from Rig Builder and clear legacy unsupported focus @safety', async ({ page }) => {
   const show = rehearsal(18);
   show.rig.trussPods[0].fixtures[0].unitOverrides[0] = {
     index: 1, fixtureId: 'Console-28', label: 'Kept label', unitId: LEGACY_UUID,
@@ -258,7 +258,7 @@ test('reset unit pose and patch from Rig Builder and clear legacy unsupported fo
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('a unit patch edit stops an in-memory output session before changing the rig', async ({ page }) => {
+test('a unit patch edit stops an in-memory output session before changing the rig @safety', async ({ page }) => {
   await page.addInitScript(() => {
     if (window.stageforgeDesktop) throw new Error('The output test requires a browser without a desktop bridge.');
     // All bridge calls stay in this page. The stub has no network or serial transport.

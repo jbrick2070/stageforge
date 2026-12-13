@@ -9,7 +9,7 @@ const waitFrames = (page, count = 4) =>
   }), count);
 
 test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M1/R2-M2)', () => {
-  test('Cinematic preserves opaque stage under MSAA 2x (with fxRT) and FXAA, survives WebGL context loss/restore, draws Pass D beams on top, keeps 0 batcher releases, and holds blackout at 0.00', async ({ page }) => {
+  test('Cinematic preserves opaque stage under MSAA 2x (with fxRT) and FXAA, survives WebGL context loss/restore, draws Pass D beams on top, keeps 0 batcher releases, and holds blackout at 0.00 @safety', async ({ page }) => {
     test.setTimeout(240_000);
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));

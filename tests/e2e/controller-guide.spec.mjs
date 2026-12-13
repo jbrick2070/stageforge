@@ -44,7 +44,7 @@ test('the waiting guide remembers the selected button names across reloads', asy
   await expect(bottomFace(page)).toHaveText('✕');
 });
 
-test('connected names follow the pad identity and the bottom face button still plays and pauses', async ({ page }) => {
+test('connected names follow the pad identity and the bottom face button still plays and pauses @safety', async ({ page }) => {
   const dualSenseId = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)';
   await installGamepad(page, dualSenseId);
   await openStage(page);
@@ -96,7 +96,7 @@ test.describe('on iPhone Chrome', () => {
 
   const sizes = [[402, 874], [375, 667], [390, 425], [568, 320], [600, 360], [667, 375], [844, 390], [874, 402]];
   for (const [width, height] of sizes) {
-    test(`the open guide fits at ${width}×${height} and clears the active demo and desk button`, async ({ page }, testInfo) => {
+    test(`the open guide fits at ${width}×${height} and clears the active demo and desk button @safety`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height });
       await installGamepad(page);
       await openStage(page);

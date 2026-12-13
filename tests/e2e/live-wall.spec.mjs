@@ -74,7 +74,7 @@ async function openWallControls(page, ...more) {
   await button(page, 'Motors & FX').click();
 }
 
-test('a shared window goes onto the LED wall as a live picture, is never saved, and comes off cleanly', async ({ page }) => {
+test('a shared window goes onto the LED wall as a live picture, is never saved, and comes off cleanly @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   const idle = await page.evaluate(() => window.stageforgeProbe.controlLoopHealth());
@@ -132,7 +132,7 @@ test('a shared window goes onto the LED wall as a live picture, is never saved, 
   expect(afterStop.health).toMatchObject({ standby: true, seq: idle.seq });
 });
 
-test('capture stops when either the stock or the last custom main wall goes away', async ({ page }) => {
+test('capture stops when either the stock or the last custom main wall goes away @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   const drawer = page.getByRole('complementary', { name: 'Rig Builder' });
@@ -174,7 +174,7 @@ test('capture stops when either the stock or the last custom main wall goes away
 });
 
 for (const action of ['stop', 'end']) {
-  test(`live video releases the texture when a feed is told to ${action} as playback commits`, async ({ page }) => {
+  test(`live video releases the texture when a feed is told to ${action} as playback commits @safety`, async ({ page }) => {
     test.setTimeout(120_000);
     await openWallControls(page);
     await page.evaluate(action => {
@@ -212,7 +212,7 @@ for (const action of ['stop', 'end']) {
   });
 }
 
-test('a camera feed ends when the browser ends it, when other media goes on the wall, and a refusal changes nothing', async ({ page }) => {
+test('a camera feed ends when the browser ends it, when other media goes on the wall, and a refusal changes nothing @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   // Refused in the browser's own dialog: the wall stays as it was.
@@ -244,7 +244,7 @@ test('a camera feed ends when the browser ends it, when other media goes on the 
   expect(await lastTrack(page)).toBe('ended');
 });
 
-test('Live camera names every camera once one is allowed, switches the wall to the one picked and remembers it', async ({ page }) => {
+test('Live camera names every camera once one is allowed, switches the wall to the one picked and remembers it @safety', async ({ page }) => {
   test.setTimeout(150_000);
   await openWallControls(page, installCameras);
   const picker = page.getByLabel('Camera for the LED wall');
@@ -296,7 +296,7 @@ test('Live camera names every camera once one is allowed, switches the wall to t
   await expect(picker).toHaveValue('obs-1');
 });
 
-test('Stop wins over a pending window and live playback errors release the feed', async ({ page }) => {
+test('Stop wins over a pending window and live playback errors release the feed @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   await page.evaluate(() => {
@@ -335,7 +335,7 @@ test('Stop wins over a pending window and live playback errors release the feed'
   await expect(button(page, 'Stop live video')).toHaveCount(0);
 });
 
-test('a failed or canceled camera switch preserves the saved choice and releases every track', async ({ page }) => {
+test('a failed or canceled camera switch preserves the saved choice and releases every track @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page, installCameras);
   await button(page, 'Live camera').click();
@@ -364,7 +364,7 @@ test('a failed or canceled camera switch preserves the saved choice and releases
   await expect(picker).toHaveValue('cam-1');
 });
 
-test('selecting a pattern and going through Pitch Viewer each stop the live feed', async ({ page }) => {
+test('selecting a pattern and going through Pitch Viewer each stop the live feed @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   await button(page, 'Live window').click();
@@ -388,7 +388,7 @@ test('selecting a pattern and going through Pitch Viewer each stop the live feed
   expect(saved.look.led.visualMode).toBe('mandala');
 });
 
-test('APC40 wall pads and the strobe bars button stop the live feed', async ({ page }) => {
+test('APC40 wall pads and the strobe bars button stop the live feed @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   await button(page, 'Show files').click();
@@ -408,7 +408,7 @@ test('APC40 wall pads and the strobe bars button stop the live feed', async ({ p
   }
 });
 
-test('opening a rig file stops the live feed', async ({ page }) => {
+test('opening a rig file stops the live feed @safety', async ({ page }) => {
   await openWallControls(page);
   await button(page, 'Live window').click();
   await expect(button(page, 'Stop live video')).toBeVisible();
@@ -422,7 +422,7 @@ test('opening a rig file stops the live feed', async ({ page }) => {
   expect(await screen(page)).toEqual({ playing: false, offsetSeconds: 0 });
 });
 
-test('relinking a secondary clip preserves live video until the main wall clip is relinked', async ({ page }) => {
+test('relinking a secondary clip preserves live video until the main wall clip is relinked @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.addInitScript(installFeeds);
   await page.goto('/?probe');
@@ -449,7 +449,7 @@ test('relinking a secondary clip preserves live video until the main wall clip i
   expect((await screen(page)).playing).toBe(false);
 });
 
-test('an uploaded video freezes under a live feed and resumes when the feed stops', async ({ page }) => {
+test('an uploaded video freezes under a live feed and resumes when the feed stops @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   await page.getByLabel('Load screen media').setInputFiles('tests/fixtures/transport.webm');
@@ -474,7 +474,7 @@ test('an uploaded video freezes under a live feed and resumes when the feed stop
   await expect.poll(async () => (await fileScreen()).offsetSeconds).not.toBe(frozen.offsetSeconds);
 });
 
-test('the live overlay leaves a paused video and the wall power intact', async ({ page }) => {
+test('the live overlay leaves a paused video and the wall power intact @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   await page.getByLabel('Load screen media').setInputFiles('tests/fixtures/transport.webm');
@@ -496,7 +496,7 @@ test('the live overlay leaves a paused video and the wall power intact', async (
   expect(await lastTrack(page)).toBe('ended');
 });
 
-test('camera discovery ignores stale and unnamed device lists', async ({ page }) => {
+test('camera discovery ignores stale and unnamed device lists @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page, installCameras);
   await button(page, 'Live camera').click();
@@ -527,7 +527,7 @@ test('camera discovery ignores stale and unnamed device lists', async ({ page })
   await expect(picker).toHaveValue('cam-1');
 });
 
-test('unavailable capture, camera refusal and a missing camera have distinct messages', async ({ page }) => {
+test('unavailable capture, camera refusal and a missing camera have distinct messages @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   await page.evaluate(() => { navigator.mediaDevices.getDisplayMedia = undefined; });
@@ -547,7 +547,7 @@ test('unavailable capture, camera refusal and a missing camera have distinct mes
   await expect(button(page, 'Stop live video')).toHaveCount(0);
 });
 
-test('cues and takes save the authored wall while live, and cue media or a new show stops capture', async ({ page }) => {
+test('cues and takes save the authored wall while live, and cue media or a new show stops capture @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   await button(page, 'Live window').click();
@@ -582,7 +582,7 @@ test('cues and takes save the authored wall while live, and cue media or a new s
   expect(await lastTrack(page)).toBe('ended');
 });
 
-test('a replacement camera must play before it can take over the wall', async ({ page }) => {
+test('a replacement camera must play before it can take over the wall @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page, installCameras);
   await button(page, 'Live camera').click();
@@ -703,7 +703,7 @@ async function switchAfterOutgoingDrop(page, event, delay, refreshDevices = null
 }
 
 for (const outgoingEvent of ['ended', 'error']) {
-  test(`an outgoing camera ${outgoingEvent} event leaves a pending replacement intact`, async ({ page }) => {
+  test(`an outgoing camera ${outgoingEvent} event leaves a pending replacement intact @safety`, async ({ page }) => {
     test.setTimeout(120_000);
     await openWallControls(page, installCameras);
     await holdCameraReplacement(page);
@@ -712,7 +712,7 @@ for (const outgoingEvent of ['ended', 'error']) {
   });
 }
 
-test('repeated camera switches survive outgoing ended and error events', async ({ page }) => {
+test('repeated camera switches survive outgoing ended and error events @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page, installCameras);
   await holdCameraReplacement(page);
@@ -733,7 +733,7 @@ test('repeated camera switches survive outgoing ended and error events', async (
 });
 
 for (const refresh of ['before', 'after']) {
-  test(`an unplugged replacement stays out of the camera list when refresh resolves ${refresh} commit`, async ({ page }) => {
+  test(`an unplugged replacement stays out of the camera list when refresh resolves ${refresh} commit @safety`, async ({ page }) => {
     test.setTimeout(120_000);
     await openWallControls(page, installCameras);
     await holdCameraReplacement(page);
@@ -766,7 +766,7 @@ for (const refresh of ['before', 'after']) {
   });
 }
 
-test('the camera picker selects a remaining device when devicechange comes before track end', async ({ page }) => {
+test('the camera picker selects a remaining device when devicechange comes before track end @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page, installCameras);
   await button(page, 'Live camera').click();
@@ -796,7 +796,7 @@ test('the camera picker selects a remaining device when devicechange comes befor
   await expect(picker).toHaveValue('cam-1');
 });
 
-test('a camera switch cannot replace a newer devicechange list', async ({ page }) => {
+test('a camera switch cannot replace a newer devicechange list @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page, installCameras);
   await button(page, 'Live camera').click();
@@ -826,14 +826,14 @@ test('a camera switch cannot replace a newer devicechange list', async ({ page }
   await expect(picker.getByRole('option', { name: 'USB camera' })).toHaveCount(1);
 });
 
-test('desktop window sharing explains that it is unavailable and never opens capture', async ({ page }) => {
+test('desktop window sharing explains that it is unavailable and never opens capture @safety', async ({ page }) => {
   await openWallControls(page, () => { window.stageforgeDesktop = { onRigCommand: () => () => {} }; });
   await button(page, 'Live window').click();
   await expect(page.getByText('Live window sharing is not yet available in the desktop app.')).toBeVisible();
   expect(await page.evaluate(() => window.liveTest.asked)).toEqual([]);
 });
 
-test('AI desk snapshots omit the live feed and restore an old marker as no media', async ({ page }) => {
+test('AI desk snapshots omit the live feed and restore an old marker as no media @safety', async ({ page }) => {
   test.skip(production, 'AI snapshot and restore probes are development-only.');
   test.setTimeout(120_000);
   await openWallControls(page);
@@ -870,7 +870,7 @@ test('AI desk snapshots omit the live feed and restore an old marker as no media
   expect(restored.timeline.events[1].look.led).toMatchObject({ visualMode: 'custom', customMediaUrl: 'blob:existing-video' });
 });
 
-test('the rendered live picture follows wall power, brightness, master dimmer and blackout', async ({ page }) => {
+test('the rendered live picture follows wall power, brightness, master dimmer and blackout @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openWallControls(page);
   const power = page.getByText('LED VIDEO WALL', { exact: true }).locator('..');

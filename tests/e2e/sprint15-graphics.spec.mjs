@@ -280,7 +280,7 @@ test('Sprint 15: graphics probe, output controls (bloom/FXAA/MSAA), zero-bloom p
   expect(errors).toEqual([]);
 });
 
-test('Sprint 15: post-bloom rendered luminance rolling 1-second flash limiter, positive control, reduced-motion, and physical DMX isolation', async ({ page }) => {
+test('Sprint 15: post-bloom rendered luminance rolling 1-second flash limiter, positive control, reduced-motion, and physical DMX isolation @safety', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/?probe');
@@ -632,7 +632,7 @@ test('Sprint 15: image vs video sRGB colour equivalence diagnosis and videoSrgbD
   expect(Math.abs(comparison.vidOn - comparison.imgOff)).toBeLessThan(Math.abs(comparison.vidOff - comparison.imgOff));
 });
 
-test('Sprint 24 hardening: WebGL frame readback on multi-frame ramps, group colour swaps, laser bumps, blackout control-loop health & context loss', async ({ page }) => {
+test('Sprint 24 hardening: WebGL frame readback on multi-frame ramps, group colour swaps, laser bumps, blackout control-loop health & context loss @safety', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/?probe');

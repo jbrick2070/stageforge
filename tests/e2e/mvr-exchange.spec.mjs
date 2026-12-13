@@ -13,7 +13,7 @@ async function files(page) {
   return dialog;
 }
 
-test('export the rig as MVR and reopen it in a fresh desk with no warnings and the same trusses, hangs and screens', async ({ page, browser }, info) => {
+test('export the rig as MVR and reopen it in a fresh desk with no warnings and the same trusses, hangs and screens @safety', async ({ page, browser }, info) => {
   await page.goto('/?probe');
   let dialog = await files(page);
   await dialog.getByLabel('Open show file').setInputFiles(showFile);
@@ -71,7 +71,7 @@ test('export the rig as MVR and reopen it in a fresh desk with no warnings and t
   }
 });
 
-test('foreign MVR preflight preserves asymmetric poses and console identity through editor and Viewer reopen', async ({ page }, info) => {
+test('foreign MVR preflight preserves asymmetric poses and console identity through editor and Viewer reopen @safety', async ({ page }, info) => {
   const scene = `<?xml version="1.0" encoding="UTF-8"?>
 <GeneralSceneDescription verMajor="1" verMinor="6" provider="OtherTool" providerVersion="1">
  <Scene><Layers><Layer uuid="11111111-2222-4333-8444-555555555555" name="Club rig"><ChildList>
@@ -182,7 +182,7 @@ test('foreign MVR preflight preserves asymmetric poses and console identity thro
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('Rig Builder extends and splits floor rows while keeping their authored fixtures in place', async ({ page }) => {
+test('Rig Builder extends and splits floor rows while keeping their authored fixtures in place @safety', async ({ page }) => {
   const show = JSON.parse(await readFile(showFile, 'utf8'));
   show.version = 17;
   show.$schema = show.$schema.replace('v3', 'v17');
@@ -231,7 +231,7 @@ test('Rig Builder extends and splits floor rows while keeping their authored fix
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('authored hung projector housings in the 3D scene follow their mount yaw', async ({ page }) => {
+test('authored hung projector housings in the 3D scene follow their mount yaw @safety', async ({ page }) => {
   const show = JSON.parse(await readFile(showFile, 'utf8'));
   show.version = 17;
   show.$schema = show.$schema.replace('v3', 'v17');
@@ -263,7 +263,7 @@ test('authored hung projector housings in the 3D scene follow their mount yaw', 
   }
 });
 
-test('a blocking MVR opens preflight, Cancel leaves rig and saved design byte-identical, and accept-anyway imports and keeps report viewable', async ({ page }, info) => {
+test('a blocking MVR opens preflight, Cancel leaves rig and saved design byte-identical, and accept-anyway imports and keeps report viewable @safety', async ({ page }, info) => {
   await page.goto('/?probe');
   // Adopt a known v3 show so the desk and prior local recovery have real authored state.
   let dialog = await files(page);

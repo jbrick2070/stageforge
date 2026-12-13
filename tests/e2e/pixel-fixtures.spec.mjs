@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
-test('B2: Touring multi-cell pixel fixtures drive governed faces, 40-tri CurtainBladeBatch with exclusive cone hiding, blackout zeroing, and WebXR single-tick parity', async ({ page }) => {
+test('B2: Touring multi-cell pixel fixtures drive governed faces, 40-tri CurtainBladeBatch with exclusive cone hiding, blackout zeroing, and WebXR single-tick parity @safety', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   page.on('console', (msg) => {

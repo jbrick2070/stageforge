@@ -26,7 +26,7 @@ async function openStudio(page) {
   await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe?.getOfflineSessionHost?.())), POLL).toBe(true);
 }
 
-test('F3 render: Test Launch burst is non-black, readPixels 0 on blackout, zero new lights, stable programs', async ({ page }) => {
+test('F3 render: Test Launch burst is non-black, readPixels 0 on blackout, zero new lights, stable programs @safety', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   await openStudio(page);

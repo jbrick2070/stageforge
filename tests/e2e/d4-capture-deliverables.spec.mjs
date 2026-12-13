@@ -113,7 +113,7 @@ test('D4 Saved Camera Shots: save, perspective & ortho viewMode/zoom jump, renam
   expect(errors).toEqual([]);
 });
 
-test('D4 Single-Frame PNG Still Export: exports valid 1920x1080 PNG, restores viewport/camera, and preserves blackout black', async ({ page }) => {
+test('D4 Single-Frame PNG Still Export: exports valid 1920x1080 PNG, restores viewport/camera, and preserves blackout black @safety', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = collectErrors(page);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -210,7 +210,7 @@ test('D4 Single-Frame PNG Still Export: exports valid 1920x1080 PNG, restores vi
   expect(errors).toEqual([]);
 });
 
-test('D4 Real-Time Recording: probes codec, disarms DMX & outbound timecode without auto-rearm, locks <= 3 Hz governor, saves decodable video, and cancels cleanly', async ({ page }) => {
+test('D4 Real-Time Recording: probes codec, disarms DMX & outbound timecode without auto-rearm, locks <= 3 Hz governor, saves decodable video, and cancels cleanly @safety', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = collectErrors(page);
   await page.setViewportSize({ width: 1280, height: 800 });

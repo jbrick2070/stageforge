@@ -22,7 +22,7 @@ async function samplePlaying(page, beat) {
   return sample.dance;
 }
 
-test('demo crowd follows the beat and sections with static instance matrices', async ({ page }) => {
+test('demo crowd follows the beat and sections with static instance matrices @safety', async ({ page }) => {
   const shaderErrors = [];
   page.on('console', message => {
     if (/THREE\.WebGLProgram.*Shader Error/i.test(message.text())) shaderErrors.push(message.text());

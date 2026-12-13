@@ -46,7 +46,7 @@ async function freezeArenaMovement(page) {
   });
 }
 
-test('Measure overlay is off and zero-cost by default, matches live ?probe aim values, toggles 3D and plan safety zones', async ({
+test('Measure overlay is off and zero-cost by default, matches live ?probe aim values, toggles 3D and plan safety zones @safety', async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -149,7 +149,7 @@ test('Measure overlay is off and zero-cost by default, matches live ?probe aim v
   expect(errors).toEqual([]);
 });
 
-test('Measure overlay Arena Rock CPU p50 budget @serial-perf', async ({ page }) => {
+test('Measure overlay Arena Rock CPU p50 budget @serial-perf @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await openArenaRock(page);
   // Freeze the moving-head sweep so both samples render the same fixture geometry.
@@ -173,7 +173,7 @@ test('Measure overlay Arena Rock CPU p50 budget @serial-perf', async ({ page }) 
   expect(cpuDeltaMs).toBeLessThan(2);
 });
 
-test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale on fixture edit, keeps Advanced collapsed, and prints/exports Commissioning Record', async ({
+test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale on fixture edit, keeps Advanced collapsed, and prints/exports Commissioning Record @safety', async ({
   page,
   context,
 }) => {
@@ -384,7 +384,7 @@ test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale
   expect(errors).toEqual([]);
 });
 
-test('narrow desktop 390x844 TopBar fits without horizontal overflow and shows pre-flight status indicator (M6 regression)', async ({
+test('narrow desktop 390x844 TopBar fits without horizontal overflow and shows pre-flight status indicator (M6 regression) @safety', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });

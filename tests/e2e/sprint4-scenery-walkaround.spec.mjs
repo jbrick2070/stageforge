@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 
-test('Sprint 4: curved/mesh LED architecture, 4x2 deck spill, scrims, velvet drapes, walk-around & blackout parity', async ({ page }) => {
+test('Sprint 4: curved/mesh LED architecture, 4x2 deck spill, scrims, velvet drapes, walk-around & blackout parity @safety', async ({ page }) => {
   const glErrors = [];
   page.on('console', (msg) => {
     const text = msg.text();

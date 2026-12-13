@@ -61,6 +61,8 @@ async function buildRelease(outDir, version, killSwitch) {
   }
 }
 
+// Keep all cases on the same serial worker. This hook builds three production
+// releases and their precaches, competing with concurrent XR startup probes.
 test.beforeAll(async ({}, testInfo) => {
   testInfo.setTimeout(180_000);
   builds = await mkdtemp(join(tmpdir(), 'stageforge-xr2-pwa-'));
@@ -225,7 +227,7 @@ async function readCdpManifestInfo(page) {
   }
 }
 
-siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety', async ({ browser, context: desktopContext, page: desktopPage, site }, testInfo) => {
+siteTest('Studio and XR manifests install with distinct IDs and launch offline @safety @serial-perf', async ({ browser, context: desktopContext, page: desktopPage, site }, testInfo) => {
   testInfo.setTimeout(120_000);
   const androidContext = await browser.newContext({
     viewport: { width: 412, height: 915 },
@@ -501,7 +503,7 @@ async function reloadWithWorkerUpdate(page) {
   }
 }
 
-siteTest('XR2 PWA runs the shipped track and cinema show offline @safety', async ({ context, page, site }) => {
+siteTest('XR2 PWA runs the shipped track and cinema show offline @safety @serial-perf', async ({ context, page, site }) => {
   test.setTimeout(120_000);
   await installFakeWebXr(page, { supported: false });
   await page.goto(site.url + xrUrl);
@@ -559,7 +561,7 @@ siteTest('XR2 PWA runs the shipped track and cinema show offline @safety', async
   expect(failures).toEqual([]);
 });
 
-siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline saved-design boot, legacy v3 open, and custom XR walk load schemas from SW cache @safety', async ({ context, page, site }, testInfo) => {
+siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline saved-design boot, legacy v3 open, and custom XR walk load schemas from SW cache @safety @serial-perf', async ({ context, page, site }, testInfo) => {
   testInfo.setTimeout(90_000);
   const legacyV3 = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
   await installFakeWebXr(page, { supported: false });
@@ -657,7 +659,7 @@ siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline sa
   expect(failures).toEqual([]);
 });
 
-siteTest('XR2 PWA recovers from a stalled HTML response in three seconds @safety', async ({ page, site }) => {
+siteTest('XR2 PWA recovers from a stalled HTML response in three seconds @safety @serial-perf', async ({ page, site }) => {
   test.setTimeout(120_000);
   const show = site.url + xrUrl;
   await page.goto(show);
@@ -675,7 +677,7 @@ siteTest('XR2 PWA recovers from a stalled HTML response in three seconds @safety
   await expectShow(page, { ready: true, audioSource: 'file', trackBytes, physicalOutputInterlocked: true });
 });
 
-siteTest('XR2 PWA serves release B editor and XR HTML on first online navigation and purges release A @safety', async ({ context, page, site }, testInfo) => {
+siteTest('XR2 PWA serves release B editor and XR HTML on first online navigation and purges release A @safety @serial-perf', async ({ context, page, site }, testInfo) => {
   // Chromium may finish an in-flight update job before the forced reload can check release B.
   testInfo.setTimeout(120_000);
   const editor = `${site.url}?probe`;
@@ -716,7 +718,7 @@ siteTest('XR2 PWA serves release B editor and XR HTML on first online navigation
   expect(cachedRelease).toBe('B');
 });
 
-siteTest('XR2 PWA stable worker URL tears down its registration and every project cache @safety', async ({ page, site }) => {
+siteTest('XR2 PWA stable worker URL tears down its registration and every project cache @safety @serial-perf', async ({ page, site }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
     navigator.serviceWorker.addEventListener('message', event => {

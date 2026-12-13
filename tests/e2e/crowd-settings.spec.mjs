@@ -34,7 +34,7 @@ async function changeField(dialog, label, value) {
   await expect(field).toHaveValue(String(value));
 }
 
-test('crowd controls save, reopen and restore the same crowd without changing the stage GLB', async ({ page }) => {
+test('crowd controls save, reopen and restore the same crowd without changing the stage GLB @safety', async ({ page }) => {
   const show = await detailedHumanShow();
   delete show.crowd;
   await page.goto('/?probe');
@@ -114,7 +114,7 @@ test('crowd controls save, reopen and restore the same crowd without changing th
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('an arena show with an old seated share can edit shares and place characters', async ({ page }) => {
+test('an arena show with an old seated share can edit shares and place characters @safety', async ({ page }) => {
   const show = await detailedHumanShow();
   show.version = 16;
   show.$schema = show.$schema.replace(/show-v\d+/, 'show-v16');

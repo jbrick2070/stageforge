@@ -13,7 +13,7 @@ async function openHelpAndClick(page, chapterName, buttonName, fromCinema = fals
   await expect(dialog).toBeHidden();
 }
 
-test('focused mode defaults for real users, exposes Build·Light·Walk in VR, opens every Pro Tool, and persists toolbar toggle', async ({ page }) => {
+test('focused mode defaults for real users, exposes Build·Light·Walk in VR, opens every Pro Tool, and persists toolbar toggle @safety', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false });
     window.sessionStorage.setItem('stageforge.ldiSplashDismissed.v1', '1');
@@ -131,7 +131,7 @@ test('focused mode defaults for real users, exposes Build·Light·Walk in VR, op
   await expect(header).toHaveAttribute('data-ui-density', 'focused');
 });
 
-test('all 14 Help Tutorial launchers work cleanly in focused mode', async ({ page }) => {
+test('all 14 Help Tutorial launchers work cleanly in focused mode @safety', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?ui=focused');
 

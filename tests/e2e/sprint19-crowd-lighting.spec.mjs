@@ -28,7 +28,7 @@ async function exportGlbBytesAndJson(page) {
   };
 }
 
-test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-orbit & close-up halo checks, standing characters, seated theatre, GLB & context-restore lifecycle', async ({ page }) => {
+test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-orbit & close-up halo checks, standing characters, seated theatre, GLB & context-restore lifecycle @safety', async ({ page }) => {
   test.setTimeout(180_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
@@ -564,7 +564,7 @@ test('Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-o
   expect(errors).toEqual([]);
 });
 
-test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled toggle cycle, flash-limit safety & Display UI persistence', async ({ page }) => {
+test('Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled toggle cycle, flash-limit safety & Display UI persistence @safety', async ({ page }) => {
   test.setTimeout(150_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));

@@ -104,7 +104,7 @@ test('F6 Blank Lagoon Canvas: Planet Coaster authoring, category filter, timelin
   expect(errors).toEqual([]);
 });
 
-test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11 farClip 690<->220, FL12 0 shader compiles & 0 new lights, EL8 <= 256 MiB at 4K, double 60 fps deterministic + <= 3 Hz flash', async ({ page }) => {
+test('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11 farClip 690<->220, FL12 0 shader compiles & 0 new lights, EL8 <= 256 MiB at 4K, double 60 fps deterministic + <= 3 Hz flash @safety', async ({ page }) => {
   test.setTimeout(180_000);
   const errors = collectErrors(page);
   await openStudio(page);

@@ -687,7 +687,7 @@ test('Realism 7 MegaPointe square-law preview reaches aerial, lens and receiver 
   expect(cache.darkPools).toEqual([]);
 });
 
-test('Realism 7 MegaPointe square-law preview preserves addressed colour and limits flashes', async ({ page }) => {
+test('Realism 7 MegaPointe square-law preview preserves addressed colour and limits flashes @safety', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1000, height: 700 });
   await openDimmerPreview(page);
@@ -726,7 +726,7 @@ test('Realism 7 MegaPointe square-law preview preserves addressed colour and lim
   }
 });
 
-test('Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe', async ({ page }) => {
+test('Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe @safety', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Synthetic audio frame injection requires the development probe.');
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1000, height: 700 });

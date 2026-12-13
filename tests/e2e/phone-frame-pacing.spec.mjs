@@ -33,7 +33,7 @@ const pacing = page => page.evaluate(() => {
 test.describe('phone viewport', () => {
   test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 
-  test('phone pacing skips draws while the demo cues and beat follow audio', async ({ page }) => {
+  test('phone pacing skips draws while the demo cues and beat follow audio @safety', async ({ page }) => {
     await useDisplayTimestamps(page, 25);
     await page.goto('/?probe', { waitUntil: 'commit' });
     const graphics = () => pacing(page);
@@ -85,7 +85,7 @@ test.describe('phone viewport', () => {
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.graphicsProbe().settings.phoneFrameRate)).toBe('full');
   });
 
-  test('Signal Tower paces during slow display callbacks with 4x CPU throttling @serial-perf', async ({ page }) => {
+  test('Signal Tower paces during slow display callbacks with 4x CPU throttling @serial-perf @safety', async ({ page }) => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
     // CPU throttling can leave the display cadence healthy on a fast host.
@@ -103,7 +103,7 @@ test.describe('phone viewport', () => {
   });
 });
 
-test('the high-tier StageEngine stays at full rate under sustained slow callbacks', async ({ page }) => {
+test('the high-tier StageEngine stays at full rate under sustained slow callbacks @safety', async ({ page }) => {
   await useDisplayTimestamps(page, 40);
   await page.goto('/?probe', { waitUntil: 'commit' });
   await page.getByRole('button', { name: 'Play demo', exact: true }).click();

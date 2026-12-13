@@ -362,7 +362,7 @@ test('individual film characters and the complete cast stay editable and reopen 
   }
 });
 
-test('native layout IDs survive reopening and every recreated object gets a fresh ID', async ({ page }) => {
+test('native layout IDs survive reopening and every recreated object gets a fresh ID @safety', async ({ page }) => {
   await openShow(page);
   const files = page.getByRole('dialog', { name: 'Show files' });
   const showFiles = page.getByRole('button', { name: 'Show files', exact: true });
@@ -433,7 +433,7 @@ test('native layout IDs survive reopening and every recreated object gets a fres
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });
 
-test('Rig Builder preserves legacy MVR hang UUIDs on first edit and retires them on reset', async ({ page }) => {
+test('Rig Builder preserves legacy MVR hang UUIDs on first edit and retires them on reset @safety', async ({ page }) => {
   const legacy = JSON.parse(await readFile(showFile, 'utf8'));
   const ids = ['ABCD0000-0000-4000-8000-000000000001', 'ABCD0000-0000-4000-8000-000000000002'];
   legacy.version = 4;

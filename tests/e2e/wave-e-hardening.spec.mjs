@@ -10,7 +10,7 @@ const waitFrames = (page, count = 4) =>
   }), count);
 
 test.describe('Sprint E5 — Wave E Hardening: Golden Frames, XR Hitch & 4K RT Ledger Fuzz', () => {
-  test('Golden-frame isolated Depth FX/AO/Hero Shadows visual delta, visible 3D gizmo & measure overlays, and exact blackout 0.00', async ({ page }) => {
+  test('Golden-frame isolated Depth FX/AO/Hero Shadows visual delta, visible 3D gizmo & measure overlays, and exact blackout 0.00 @safety', async ({ page }) => {
     test.setTimeout(150_000);
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));

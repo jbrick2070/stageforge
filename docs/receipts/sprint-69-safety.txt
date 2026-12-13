@@ -1,0 +1,348 @@
+[parallel]
+a6-center-of-gravity.spec.mjs > A6 markers, rigging paperwork, print and Support Reactions CSV agree with the authored show @safety
+apc40-pack.spec.mjs > APC40 Deep House opens silently and plays independent rendered lighting, laser and lift with keyboard and mouse @safety
+apc40-pack.spec.mjs > APC40 Nudge + moves the light clock 10 ms later at 124 BPM and reports the shift @safety
+apc40-pack.spec.mjs > APC40 Play switches off when sharing ends between preview frames @safety
+apc40-pack.spec.mjs > APC40 drops a pending identity on a mixed U1 show and Viewer entry and leaves the pack unavailable @safety
+apc40-pack.spec.mjs > APC40 mocked MIDI shares cue, pickup and Clip Stop paths with the desk @safety
+apc40-pack.spec.mjs > APC40 reports the mapped demo tempo lock and explains Record while the wall is off @safety
+apc40-pack.spec.mjs > APC40 shifts the lighting pulse with Beat sync on and gridless audio playing @safety
+apc40-pack.spec.mjs > APC40 suspends cue and fader writes in Chase and replay while blackout stays available @safety
+apc40-pack.spec.mjs > Connect now ignores the selected Resolume bus and finds the only physical controller @safety
+apc40-pack.spec.mjs > MIDI without SysEx still connects a controller, and the documented APC40 reply is still accepted @safety
+apc40-pack.spec.mjs > Resolume Video page sends grid, scene and track controls while lighting keeps master and both blackouts @safety
+apc40-pack.spec.mjs > Resolume bus becomes selectable again when a controller binding ends @safety
+apc40-pack.spec.mjs > Resolume preset targets forward by logical control after re-learning, with or without lighting @safety
+apc40-pack.spec.mjs > a MIDI flash restores a beam edit delivered earlier in the same batch @safety
+apc40-pack.spec.mjs > a controller preset is made, taught from the controller, kept on the device, exported and imported @safety
+apc40-pack.spec.mjs > a cue can author the same lift, movement and beam width values as active flashes @safety
+apc40-pack.spec.mjs > a stock rig replacement resets APC head selection and Clear ownership @safety
+apc40-pack.spec.mjs > another MIDI controller connects unidentified, plays the desk and is never sent pad lights or a mode message @safety
+apc40-pack.spec.mjs > batched desk edits survive MIDI flashes and a document fence rejects queued MIDI writes @safety
+apc40-pack.spec.mjs > cue recall overrides a batched tempo request even when both specify the same BPM @safety
+apc40-pack.spec.mjs > screen holds release when Show files pauses the desk and stay with their own show @safety
+apc40-pack.spec.mjs > the Lighting desk takes ownership of a beam level matching its flash @safety
+apc40-pack.spec.mjs > the desk shows whether a controller is connected, connects in one step and keeps playing with its panel closed @safety
+apc40-pack.spec.mjs > the rest of the controller: held buttons, knobs with rings, endless tempo, looks, heads and their lights @safety
+async-save-open.spec.mjs > a checkpoint queued behind a show switch is still written @safety
+async-save-open.spec.mjs > a queued checkpoint records the camera as it is now, not as it was when the save started @safety
+async-save-open.spec.mjs > stopping a recording while its draft save is still loading writes the finished take @safety
+audio-mappings.spec.mjs > audio mappings drive wash dimmer, beam strobe, laser rotation and DMX in phase, recall in cues, and survive v8 save/reopen @safety
+audio-mappings.spec.mjs > frozen-frame pixel parity: no mappings and disabled mappings match bit-for-bit on Arena Rock @safety
+b3-crowd-confetti.spec.mjs > B3 hardware WebGL: single-batch 224-tri concert crowd + composed shaders, standalone confetti + blackout, and Arena Touring Stagecraft rig @safety
+b5-detroit-showcase.spec.mjs > B5 Studio showcase: Arena Touring Rig + Detroit acts across FOH/side/balcony, Act 7 confetti transitions, blackout recovery & authored isolation @safety
+controller-guide.spec.mjs > connected names follow the pad identity and the bottom face button still plays and pauses @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 375×667 and clears the active demo and desk button @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 390×425 and clears the active demo and desk button @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 402×874 and clears the active demo and desk button @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 568×320 and clears the active demo and desk button @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 600×360 and clears the active demo and desk button @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 667×375 and clears the active demo and desk button @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 844×390 and clears the active demo and desk button @safety
+controller-guide.spec.mjs > on iPhone Chrome > the open guide fits at 874×402 and clears the active demo and desk button @safety
+crowd-dance.spec.mjs > demo crowd follows the beat and sections with static instance matrices @safety
+crowd-settings.spec.mjs > an arena show with an old seated share can edit shares and place characters @safety
+crowd-settings.spec.mjs > crowd controls save, reopen and restore the same crowd without changing the stage GLB @safety
+cue-stack.spec.mjs > a live override keeps GO, timed follow, Xbox D-pad and the saved show on the same stack position @safety
+d1-nav-crowd-recovery.spec.mjs > Wave D1 — Planet Zoo Cinema Nav, Live Steamboat Crowd, Safe Hotkeys & Session Recovery > Studio: ? shortcut overlay, Editor Enter GO, Shift+S safety + release order, Store + Next, Stage Designer discard prompt & IndexedDB session recovery @safety
+d3-surface-lighting.spec.mjs > Wave D3 — Light That Lands (DL1-DL3, DL19-DL20) > rig-stable fixture proxies, true blackout & show-coupled fill, LED HDR gain + haze fog, and Balanced+ contact grounding @safety
+d4-capture-deliverables.spec.mjs > D4 Real-Time Recording: probes codec, disarms DMX & outbound timecode without auto-rearm, locks <= 3 Hz governor, saves decodable video, and cancels cleanly @safety
+d4-capture-deliverables.spec.mjs > D4 Single-Frame PNG Still Export: exports valid 1920x1080 PNG, restores viewport/camera, and preserves blackout black @safety
+d5-linked-views.spec.mjs > linked plan and real 3D picking share a durable fixture through editing, history, reopening and layers @safety
+d5-linked-views.spec.mjs > linked workspace uses one usable pane at 375×667 @safety
+d5-linked-views.spec.mjs > linked workspace uses one usable pane at 390×844 @safety
+d5-linked-views.spec.mjs > orthographic views preserve perspective and resources and clip only the active viewport @safety
+d7-lux-overlay.spec.mjs > 375×667 touch desk > applies the phone cell cap before sampling and fits the Lux control and legend @safety
+d7-lux-overlay.spec.mjs > 874×402 touch desk > applies the phone cell cap before sampling and fits the Lux control and legend @safety
+d7-lux-overlay.spec.mjs > Signal Tower distinguishes lux, dark and unknown coverage and releases WebGL resources on each disable @safety
+d7-lux-overlay.spec.mjs > the on-axis grid sample matches Measure, respects local visibility and stays out of exports @safety
+demo-track.spec.mjs > Stop and accepted GO cancel pending Play without losing the operator blackout @safety
+demo-track.spec.mjs > demo track is lazy-loaded, drives lighting through its section map on seek, pauses/resumes/replays cleanly, and fits 390px phones @safety
+demo-track.spec.mjs > firstDownbeatMs > 0 holds count-in blackout, and switching to synth mid-fetch aborts the slow demo track load @safety
+detailed-humans.spec.mjs > an XR lease releases detailed batches and restores the saved desktop preference @safety
+detailed-humans.spec.mjs > real GLBs replace eligible slots, preserve export and phones, and release GPU memory @safety
+detroit-concert.spec.mjs > Detroit 7-Act Cinema concert transforms venues, shows blackout intermission, preserves seat slot, and auto-advances @safety
+detroit-concert.spec.mjs > Detroit 7-Act WebXR immersive session stays alive across multi-act blackout venue swap @safety
+detroit-concert.spec.mjs > Studio Audio popover runs Detroit 7-Act Concert with stage swaps while keeping focused TopBar and DMX safety intact @safety
+document-history.spec.mjs > exporting MVR preserves redo and the current pre-flight @safety
+document-history.spec.mjs > native text undo leaves active document history alone and branching drops redo @safety
+document-history.spec.mjs > one Rig Builder slider drag undoes in one step and keeps the preceding cue edit @safety
+document-history.spec.mjs > one drag makes one draft edit, Apply makes one document edit, and Cancel preserves redo @safety
+document-history.spec.mjs > receive preview changes stay outside document undo and redo @safety
+document-history.spec.mjs > reviewed MVR imports undo as one edit and Pitch Viewer preserves the desk history @safety
+document-history.spec.mjs > the desk keeps pending timecode with no take and commits recording and existing take metadata through history @safety
+document-history.spec.mjs > undo a rig removal with its unit patch and projector references in the desk, cues and take @safety
+document-history.spec.mjs > undo and redo a standalone rig import preserve a later master level adjustment @safety
+document-history.spec.mjs > undo and redo restore the show look and main wall after a Rig Builder preset replacement @safety
+document-history.spec.mjs > undo and redo restore wall cues and durable layout IDs together while the camera stays put and DMX stays off @safety
+document-history.spec.mjs > undoing a secondary cue keeps the same-named clip uploaded to the main wall @safety
+e1-cinematic-depth.spec.mjs > Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M1/R2-M2) > Cinematic preserves opaque stage under MSAA 2x (with fxRT) and FXAA, survives WebGL context loss/restore, draws Pass D beams on top, keeps 0 batcher releases, and holds blackout at 0.00 @safety
+e2-contact-ao-hero-shadows.spec.mjs > Wave E2 — Contact AO, Hero Shadows, UI Controls & XR Pre-Entry (EL6, EL7, EL11-EL13) > Cinematic activates Contact AO + Hero Shadows, holds blackout 0.00, skips dark-frame shadows, promotes Custom on toggle, and keeps measure overlay visible @safety
+e2-mvr-xchange.spec.mjs > Accept refuses a locked object before changing the document or history @safety
+e2-mvr-xchange.spec.mjs > Pitch Viewer exposes no exchange UI and never subscribes to remote transfer events @safety
+e2-mvr-xchange.spec.mjs > a layered native offer accepts with local organization intact and Undo restores the original desk @safety
+e2-mvr-xchange.spec.mjs > a smaller remote stage cannot invalidate the local crowd or change the desk @safety
+e2-mvr-xchange.spec.mjs > an explicit wall remap commits through the output barrier and persists after undo, redo and reopen @safety
+e2-mvr-xchange.spec.mjs > offers are request-only, cancel and retry are scoped, and a clean revision goes stale after a local cue edit @safety
+e2-mvr-xchange.spec.mjs > remote organization changes are visible in preflight and cannot replace local assignments @safety
+e3-psn-tracking.spec.mjs > PSN preview replays calibrated scenic motion, expires stale input, and keeps exports authored @safety
+e4a-offline-engine.spec.mjs > E4a OfflineRenderSession locks <= 3 Hz flash governor on media clock, suppresses armed DMX & full-rate strobe, preserves standby, and repeats deterministically (H2/M1/M5) @safety
+e4b-offline-export.spec.mjs > E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exact frame count, A/V duration alignment, decoded video & viewport restore @safety
+e4b-offline-export.spec.mjs > E4b Offline Strobe Export (EL11): decoded video enforces <= 3 Hz flash rate, disarms DMX, and supports clean cancel @safety
+f1-foundation.spec.mjs > F1 lazy spectacle runtime: empty load/dispose, far clip, stub blackout readPixels = 0 + parity, stable programs @safety
+f1-foundation.spec.mjs > H1 operator blackout with a placed fixture + lit stub emitter skips the scene render and reads back raw 0 @safety
+f2-flames-fountains.spec.mjs > F2 render: flames + fountains non-black when fired, readPixels 0 on blackout, zero new lights, stable programs, occlusion @safety
+f3-fireworks.spec.mjs > F3 render: Test Launch burst is non-black, readPixels 0 on blackout, zero new lights, stable programs @safety
+f4-drones.spec.mjs > F4 render: a swarm is non-black, readPixels 0 on blackout, zero new lights @safety
+f5-ltc.spec.mjs > Wave F5 — Audio LTC Decode, Show Config & Session-Only RX > Live AudioWorklet decodes synthetic SMPTE 12M LTC stream, locks Chase TC, and disarms cleanly @safety
+f6-lagoon.spec.mjs > F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout = 0, FL11 farClip 690<->220, FL12 0 shader compiles & 0 new lights, EL8 <= 256 MiB at 4K, double 60 fps deterministic + <= 3 Hz flash @safety
+fixture-unit-editing.spec.mjs > a unit patch edit stops an in-memory output session before changing the rig @safety
+fixture-unit-editing.spec.mjs > beam axes follow explicit cue aim, unit defaults and desk fallback after a mark is cleared @safety
+fixture-unit-editing.spec.mjs > edit a hung unit in Rig Builder and a floor unit in Stage Designer, then reopen v18 @safety
+fixture-unit-editing.spec.mjs > reset unit pose and patch from Rig Builder and clear legacy unsupported focus @safety
+graphical-patch.spec.mjs > Help refuses tool launchers while a patch draft is open, preserves the draft, and succeeds after closing the editor @safety
+graphical-patch.spec.mjs > dropping after wheel scrolling stages the slot under the stationary mouse @safety
+graphical-patch.spec.mjs > hidden and locked fixtures cannot be picked or allocated, and keep their occupied slots @safety
+graphical-patch.spec.mjs > imported conflicts remain inspectable, and mixed footprints first-fit past a full universe @safety
+graphical-patch.spec.mjs > keyboard Cancel and cross-universe drag Apply preserve neighbors, and Undo and Redo update output eligibility @safety
+graphical-patch.spec.mjs > live DMX blackout stays keyboard-reachable inside the patch editor, preserves the staged draft, and Apply/Undo/Redo each disarm an armed session @safety
+graphical-patch.spec.mjs > the patch editor blocks APC40 MIDI and gamepad commands while its draft is open @safety
+graphical-patch.spec.mjs > touch patch editor > a held touch drag scrolls from slot 500 to the universe controls and back down to slot 501 @safety
+graphical-patch.spec.mjs > touch patch editor > a staged move survives switching between the phone sheet and desktop drawer @safety
+help-tutorial.spec.mjs > Active physical DMX switches Help to safe browse-only mode while keeping Blackout & stop above Help @safety
+help-tutorial.spec.mjs > Desktop Help: prominent Help button, 4-step animated workflow, 6 chapters, functional launchers, and focus handoff @safety
+hud-visibility-regression.spec.mjs > Studio desktop focused & full toolbars expose consistent Eye toggle, Shows picker, safety, and Studio↔VR Detroit round-trip @safety
+laser-modules.spec.mjs > phone viewport (390px) Laser tab usability > safety panel and ILDA loader stay visible with 44px touch targets and zero horizontal overflow @safety
+laser-modules.spec.mjs > select real laser models, verify single-color lock, safety danger status, ILDA load/cleanup, and corrupt .ild handling @safety
+laser-projectors.spec.mjs > deleting and regrowing a projector retires legacy and UUID settings in the desk, cues and take @safety
+laser-projectors.spec.mjs > per-projector beams, pattern resolution and two independent colors survive a saved cue @safety
+laser-projectors.spec.mjs > preset rig swaps publish the new desk look as they retire projector settings @safety
+laser-projectors.spec.mjs > projector settings drive individual WebGL surfaces, color uniforms and simulated DMX counts @safety
+live-wall.spec.mjs > AI desk snapshots omit the live feed and restore an old marker as no media @safety
+live-wall.spec.mjs > APC40 wall pads and the strobe bars button stop the live feed @safety
+live-wall.spec.mjs > Live camera names every camera once one is allowed, switches the wall to the one picked and remembers it @safety
+live-wall.spec.mjs > Stop wins over a pending window and live playback errors release the feed @safety
+live-wall.spec.mjs > a camera feed ends when the browser ends it, when other media goes on the wall, and a refusal changes nothing @safety
+live-wall.spec.mjs > a camera switch cannot replace a newer devicechange list @safety
+live-wall.spec.mjs > a failed or canceled camera switch preserves the saved choice and releases every track @safety
+live-wall.spec.mjs > a replacement camera must play before it can take over the wall @safety
+live-wall.spec.mjs > a shared window goes onto the LED wall as a live picture, is never saved, and comes off cleanly @safety
+live-wall.spec.mjs > an outgoing camera ended event leaves a pending replacement intact @safety
+live-wall.spec.mjs > an outgoing camera error event leaves a pending replacement intact @safety
+live-wall.spec.mjs > an unplugged replacement stays out of the camera list when refresh resolves after commit @safety
+live-wall.spec.mjs > an unplugged replacement stays out of the camera list when refresh resolves before commit @safety
+live-wall.spec.mjs > an uploaded video freezes under a live feed and resumes when the feed stops @safety
+live-wall.spec.mjs > camera discovery ignores stale and unnamed device lists @safety
+live-wall.spec.mjs > capture stops when either the stock or the last custom main wall goes away @safety
+live-wall.spec.mjs > cues and takes save the authored wall while live, and cue media or a new show stops capture @safety
+live-wall.spec.mjs > desktop window sharing explains that it is unavailable and never opens capture @safety
+live-wall.spec.mjs > live video releases the texture when a feed is told to end as playback commits @safety
+live-wall.spec.mjs > live video releases the texture when a feed is told to stop as playback commits @safety
+live-wall.spec.mjs > opening a rig file stops the live feed @safety
+live-wall.spec.mjs > relinking a secondary clip preserves live video until the main wall clip is relinked @safety
+live-wall.spec.mjs > repeated camera switches survive outgoing ended and error events @safety
+live-wall.spec.mjs > selecting a pattern and going through Pitch Viewer each stop the live feed @safety
+live-wall.spec.mjs > the camera picker selects a remaining device when devicechange comes before track end @safety
+live-wall.spec.mjs > the live overlay leaves a paused video and the wall power intact @safety
+live-wall.spec.mjs > the rendered live picture follows wall power, brightness, master dimmer and blackout @safety
+live-wall.spec.mjs > unavailable capture, camera refusal and a missing camera have distinct messages @safety
+measure-overlay.spec.mjs > Measure overlay is off and zero-cost by default, matches live ?probe aim values, toggles 3D and plan safety zones @safety
+measure-overlay.spec.mjs > Pre-flight gate enforces acknowledgements, never skips lasers, marks stale on fixture edit, keeps Advanced collapsed, and prints/exports Commissioning Record @safety
+measure-overlay.spec.mjs > narrow desktop 390x844 TopBar fits without horizontal overflow and shows pre-flight status indicator (M6 regression) @safety
+mvr-exchange.spec.mjs > Rig Builder extends and splits floor rows while keeping their authored fixtures in place @safety
+mvr-exchange.spec.mjs > a blocking MVR opens preflight, Cancel leaves rig and saved design byte-identical, and accept-anyway imports and keeps report viewable @safety
+mvr-exchange.spec.mjs > authored hung projector housings in the 3D scene follow their mount yaw @safety
+mvr-exchange.spec.mjs > export the rig as MVR and reopen it in a fresh desk with no warnings and the same trusses, hangs and screens @safety
+mvr-exchange.spec.mjs > foreign MVR preflight preserves asymmetric poses and console identity through editor and Viewer reopen @safety
+operator-blackout.spec.mjs > Pitch Viewer plays the authored look and the editor restores its hold without re-arming @safety
+operator-blackout.spec.mjs > first held control tick and immediate re-arm deliver dark ETC intensity to a mock listener @safety
+operator-blackout.spec.mjs > focused GO consumes Space once and the operator hold survives Follow and authored cue recall @safety
+operator-blackout.spec.mjs > replay pause and idle seeks clear replay holds while preserving live owners @safety
+p1-scoped-patch.spec.mjs > P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers @safety
+p1-scoped-patch.spec.mjs > P1 valid scoped ETC heads sustain independent preview and delivered RGB governor history @safety
+p2-universes.spec.mjs > AI Revert restores the authored wall look and releases its live camera @safety
+p2-universes.spec.mjs > AI Stop commits a recording once and clears the abandoned redo branch @safety
+p2-universes.spec.mjs > P2 AI Revert restores a detached desk and its protected design history @safety
+p2-universes.spec.mjs > P2 AI Revert retry leaves a later saved design untouched @safety
+p2-universes.spec.mjs > P2 AI whole-show approval rotates local designs and Revert restores the pre-AI desk @safety
+p2-universes.spec.mjs > P2 Retry rotates in the disk design when the initial local read was denied @safety
+p2-universes.spec.mjs > P2 adopts fixture edits after a protected Show open and atomically recovers a local draft after a failed pagehide save @safety
+p2-universes.spec.mjs > P2 applies Stage Designer edits from a v15 show and a saved design without changing the extended patch @safety
+p2-universes.spec.mjs > P2 authored extended patch hard-blocks both existing transports before their mock claim or chooser @safety
+p2-universes.spec.mjs > P2 browser Web Serial keeps the live lease when Advanced collapses and stops with the final black frame @safety
+p2-universes.spec.mjs > P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import @safety
+p2-universes.spec.mjs > P2 manual adoption during AI Revert keeps the later save until explicit Retry @safety
+p2-universes.spec.mjs > P2 network authority survives pending-revocation only while its exact Go claim is current @safety
+p2-universes.spec.mjs > P2 network authority survives push-first only while its exact Go claim is current @safety
+p2-universes.spec.mjs > P2 network authority survives reply-first only while its exact Go claim is current @safety
+p2-universes.spec.mjs > P2 opens and saves three equal addresses, monitors the patch and preserves physical U2 @safety
+p2-universes.spec.mjs > P2 preserves corrupt and newer local drafts through editing and pagehide @safety
+p3-artnet-input.spec.mjs > the web desk keeps SIM and WIRE controls and has no desktop Art-Net receive surface @safety
+p4-fixture-preview.spec.mjs > P4 Art-Net External Levels renders independently while Desk buffers and cue ownership remain separate @safety
+p4-fixture-preview.spec.mjs > P4 Desk serial and extended SIM buffers retain their cue levels in External Levels @safety
+p4-fixture-preview.spec.mjs > P4 Reduced renders anti-phase input within the shared flash ceiling and honors blackout @safety
+p4-fixture-preview.spec.mjs > P4 a co-timed full-rate Desk sibling cannot exempt a newly External lens from its local history @safety
+p4-fixture-preview.spec.mjs > P4 a live patch and its reversal wait for a fresh frame at the resolved address @safety
+p4-fixture-preview.spec.mjs > P4 adding a stock Desk bank cannot relight a dark room during External refractory @safety
+p4-fixture-preview.spec.mjs > P4 delayed Start and malformed preview timing leave monitor ACKs intact and recover only on a fresh authority @safety
+p4-fixture-preview.spec.mjs > P4 preheated External lamps and Desk handoff govern the post-bloom lenses and room spill @safety
+p5-sacn-input.spec.mjs > P5 monitor shows received sACN levels when preview timing is unavailable and labels receiver failures @safety
+p5-sacn-input.spec.mjs > P5 sACN visual preview applies priority, HTP and an older fallback to two independent dimmers @safety
+p6-gdtf-playback.spec.mjs > P6 external playback decodes both bytes and survives an offline bundle reopen @safety
+p6-gdtf-playback.spec.mjs > P6 profile relink, attachment, Viewer and document history retain the selected digest @safety
+phone-frame-pacing.spec.mjs > phone viewport > phone pacing skips draws while the demo cues and beat follow audio @safety
+phone-frame-pacing.spec.mjs > the high-tier StageEngine stays at full rate under sustained slow callbacks @safety
+phone-layout.spec.mjs > 375×667 touch layout > the dock, performance desk and Rig Builder fit and remain operable @safety
+phone-layout.spec.mjs > 402×874 touch layout > the dock, performance desk and Rig Builder fit and remain operable @safety
+phone-layout.spec.mjs > 430×932 touch layout > the dock, performance desk and Rig Builder fit and remain operable @safety
+phone-layout.spec.mjs > 874×402 touch layout > the dock, performance desk and Rig Builder fit and remain operable @safety
+phone-layout.spec.mjs > phone header and details regressions > the Rig Builder sheet keeps feedback and stopped-output controls reachable @safety
+pitch-viewer.spec.mjs > ?view loads a verified .stageforge.zip bundle with bundled media, rejects corrupt/MVR files, and fits a 390px phone screen @safety
+pitch-viewer.spec.mjs > ?view opens v3 fixture read-only: playback/scrub/cues/relink work, edits/hotkeys/drag/storage/transports stay blocked, Exit restores desk @safety
+pitch-viewer.spec.mjs > QA M3 regression: Play / Space on a cue-only show with no music never starts demo score or Auto-Director @safety
+pitch-viewer.spec.mjs > entering viewer via Show files -> Open in viewer… preserves and restores the active desk session exactly on Exit @safety
+pixel-fixtures.spec.mjs > B2: Touring multi-cell pixel fixtures drive governed faces, 40-tri CurtainBladeBatch with exclusive cone hiding, blackout zeroing, and WebXR single-tick parity @safety
+preview-spotlight.spec.mjs > Spotlight aim leaves an admitted Art-Net External Levels blinder and its receiver unchanged @safety
+preview-spotlight.spec.mjs > Spotlight follows the moving cue, sweeps and releases through desk controls @safety
+preview-spotlight.spec.mjs > Spotlight keyboard aim leaves U3 SIM, wire and recorded show state unchanged @safety
+preview-spotlight.spec.mjs > Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged @safety
+preview-spotlight.spec.mjs > Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue @safety
+preview-spotlight.spec.mjs > Spotlight releases pointer capture and revokes selection during XR and Viewer replacement @safety
+quest-asset-profile.spec.mjs > @safety Quest asset profile reports Quest OK and Over the Quest budget with exact excesses, warns without blocking placement, and updates cumulative XR draw-call totals
+realism7-zoom.spec.mjs > Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe @safety
+realism7-zoom.spec.mjs > Realism 7 MegaPointe square-law preview preserves addressed colour and limits flashes @safety
+render-budget.spec.mjs > frozen-frame pixel parity: instanced beams match unbatched rendering within 1% on Arena Rock and Laser Tunnel @safety
+responsive-desk.spec.mjs > Measure and mock live or stopped output stay below the actual desk header @safety
+responsive-desk.spec.mjs > desk tools stay visible, focusable and reachable on laptops and phones @safety
+responsive-desk.spec.mjs > long loading progress fits the primary action at the responsive boundary and on phones @safety
+show-file.spec.mjs > Resume demo continues the saved score position under the authored manual look @safety
+show-file.spec.mjs > Sprint 43 async schema guards: slow-boot saved-design restore preserves take/session recovery, pending session offer blocks autosave, and stale New Show / StageDesigner Apply cancel cleanly @safety
+show-file.spec.mjs > a web save preserves native stage data and a replacement rig starts without it @safety
+show-file.spec.mjs > open an authored show, run and edit its cues, reject an invalid file during playback, then reopen the download @safety
+showcase.spec.mjs > APC40 All flash leaves disabled devices and their levels at rest @safety
+showcase.spec.mjs > APC40 channel stops restore disabled laser and wall previews @safety
+showcase.spec.mjs > APC40 spotlight, labels, trim capture and preview power work on Signal Tower @safety
+showcase.spec.mjs > Play demo and Replay track restore the FOH pose after manual orbit @safety
+showcase.spec.mjs > Show cues, palette, quick levels and bump bank drive the playing stage @safety
+showcase.spec.mjs > Signal Tower plays all stage systems through the incremental rock-build arc @safety
+showcase.spec.mjs > Signal Tower stays within the render budget with the full screen stack and lasers active @safety
+showcase.spec.mjs > a standard Xbox controller moves the camera and fires a simulated effect @safety
+showcase.spec.mjs > laser settings preserve disarm and zero power during manual takeover @safety
+showcase.spec.mjs > opening a standalone legacy rig clears Signal Tower look and cue defaults @safety
+showcase.spec.mjs > rig swaps reset the showcase look and leave unavailable desk controls explained @safety
+showcase.spec.mjs > switching off Auto-LD in the opening gives the manual desk visible beams and washes @safety
+showcase.spec.mjs > the APC desk and MIDI controller change beam colors while the demo keeps playing @safety
+showcase.spec.mjs > the demo track keeps its mapped tempo through preset reloads and replay @safety
+showcase.spec.mjs > the desk controls a repositioned primary wall with inherited dimensions @safety
+showcase.spec.mjs > the desk makes visible changes while the demo keeps playing @safety
+showcase.spec.mjs > the mouse owns orbit until Replay track restores camera choreography @safety
+showcase.spec.mjs > the ready prompt clears after Spotlight @safety
+showcase.spec.mjs > the ready prompt clears after blinder hotkey @safety
+showcase.spec.mjs > the ready prompt clears after orbit @safety
+signal-tower-phone-budget.spec.mjs > Signal Tower stays within phone render counters alongside Arena @safety
+split-rig.spec.mjs > split rehearsal heads move and tint independently, and can share an attribute again @safety
+sprint13-safety.spec.mjs > H1 + H4: physical DMX outputs neutral zeros for unimplemented catalogue fixtures, and Space blackout zeroes CO2, smoke, and haze @safety
+sprint13-safety.spec.mjs > L1: startup loads zero deferred editor panel chunks until a panel is opened @safety
+sprint13-safety.spec.mjs > Sprint 10 amendment: failed demo track audio load falls back to built-in synth demo with toast @safety
+sprint15-graphics.spec.mjs > Sprint 15: post-bloom rendered luminance rolling 1-second flash limiter, positive control, reduced-motion, and physical DMX isolation @safety
+sprint15-graphics.spec.mjs > Sprint 24 hardening: WebGL frame readback on multi-frame ramps, group colour swaps, laser bumps, blackout control-loop health & context loss @safety
+sprint16-prism.spec.mjs > Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI persistence, and 10 Hz goboPrism flash-limit safety @safety
+sprint17-led-response.spec.mjs > Sprint 17: warmed desktop & 390x844 phone-like probe budgets, side-view flash-limit safety, and Display UI persistence @safety
+sprint18-deck-sheen.spec.mjs > Sprint 18: warmed desktop & 390x844 phone-like probe budgets, low-tier 128x128 roughness-only invariant, grazing flash safety, and Display UI persistence @safety
+sprint19-crowd-lighting.spec.mjs > Sprint 19: default-off parity, blackout, coloured FOH backlight, reverse-orbit & close-up halo checks, standing characters, seated theatre, GLB & context-restore lifecycle @safety
+sprint19-crowd-lighting.spec.mjs > Sprint 19: warmed desktop & 390x844 phone-like probe budgets, boot-enabled toggle cycle, flash-limit safety & Display UI persistence @safety
+sprint2-optics-blackout.spec.mjs > Sprint 2: optical lens glare, tungsten thermal lag, static proxy merge, and 1-LSB blackout parity @safety
+sprint20-lit-puffs.spec.mjs > Sprint 20: default-off parity, blackout, crossing coloured beams, overlapping smoke & CO2, near-camera fade, GLB & context-restore lifecycle, and flash safety @safety
+sprint21-ilda-scan-energy.spec.mjs > Sprint 21 low tier and combined optional ceiling > populates ribbons within low budgets, persists the mobile control, and measures the combined configuration @safety
+sprint21-ilda-scan-energy.spec.mjs > Sprint 21: high-tier line replacement, visual/core parity, safety isolation, dense fallback and lifecycle @safety
+sprint22-webxr.spec.mjs > React unmount during a pending chooser retains page authority through rejected termination @safety
+sprint22-webxr.spec.mjs > WebGL loss during a pending chooser ends the late session before releasing physical output @safety
+sprint22-webxr.spec.mjs > a canceled chooser whose late session cannot end keeps physical output latched @safety
+sprint22-webxr.spec.mjs > audience viewpoints, comfort menu, preview workflows and emulator budgets stay isolated @safety
+sprint22-webxr.spec.mjs > direct paired audience-eye landmarks and cast visibility @safety · pc-link-high
+sprint22-webxr.spec.mjs > direct paired audience-eye landmarks and cast visibility @safety · standalone-low
+sprint22-webxr.spec.mjs > direct-eye authored crowd lighting and XR blackout @safety · pc-link-high
+sprint22-webxr.spec.mjs > direct-eye authored crowd lighting and XR blackout @safety · standalone-low
+sprint22-webxr.spec.mjs > dispose stays fail-closed when the headset session rejects termination @safety
+sprint22-webxr.spec.mjs > native Demo controller defers the opening clear to the dedicated XR framebuffer @safety
+sprint22-webxr.spec.mjs > reference-space failure after Three attaches the session stays closed until authoritative end @safety
+sprint22-webxr.spec.mjs > unsupported immersive-vr stays hidden even when the device-local renderer flag is on @safety
+sprint22-webxr.spec.mjs > warning-gated stereo entry restores one loop owner and every renderer lease across denial, cancel, error, system exit, and ten cycles @safety
+sprint23-atmosphere.spec.mjs > Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety @safety
+sprint23-look-output.spec.mjs > Sprint 23A: restrained bloom, accessibility policy, export parity, localized references @safety
+sprint23-neon-frame.spec.mjs > Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle @safety
+sprint23-wet-deck.spec.mjs > Sprint 23C: wet deck composition, exports, lifecycle, safety @safety
+sprint3-gobos-multicell.spec.mjs > Sprint 3: lazy gobo DataArrayTexture compiles/renders across all 16 slots while keeping 44/44 beams instanced and 0 textures when off @safety
+sprint4-scenery-walkaround.spec.mjs > Sprint 4: curved/mesh LED architecture, 4x2 deck spill, scrims, velvet drapes, walk-around & blackout parity @safety
+sprint5-cutaway-acceptance.spec.mjs > Sprint 5: Integrated Concert Cutaway scene (all lanes), single haze owner, mirror ball + static probe, and blackout parity @safety
+sprint66-unsaved-work.spec.mjs > Finding 1: cancelled replacements preserve dirty state, D2 Undo history, and checkpoint; mid-load edit invalidates consent @safety
+sprint66-unsaved-work.spec.mjs > Finding 2: unacknowledged browser downloads and cancelled/mid-write-edited File System Access saves retain dirty state and recovery, while acknowledged writes clear only matching recovery @safety
+sprint66-unsaved-work.spec.mjs > Finding 3: two live tabs cannot delete or overwrite each other’s current or previous session and take recovery slots @safety
+sprint66-unsaved-work.spec.mjs > Finding 7 & qa-82 R1: BPM, volume, and Beat sync mark dirty and recover across reload; slow Open in viewer cancels on edit or Stage Designer draft @safety
+sprint66-unsaved-work.spec.mjs > Sonnet QA H2 & M1: restored take is protected against unprompted replacement, and APC40 momentary holds do not falsely mark a clean manual show dirty @safety
+stage-export-roles.spec.mjs > 1928 cast assigns an export role to every renderable @safety
+stage-export-roles.spec.mjs > Arena Rock assigns an export role to every renderable @safety
+stage-export-roles.spec.mjs > Festival Mainstage assigns an export role to every renderable @safety
+stage-export-roles.spec.mjs > Signal Tower assigns an export role to every renderable @safety
+stage-export-roles.spec.mjs > stage GLB bytes are identical across crowd densities and authored layouts @safety
+stage-organization.spec.mjs > authors durable layer and class IDs, restores history and reopens with the same local view in the desk and Viewer @safety
+stage-organization.spec.mjs > hidden fixture remains in DMX, preflight, loads and full exchange and invalid organization leaves the desk intact @safety
+stage-organization.spec.mjs > hidden main wall and strobe bars stop contributing to crowd lighting @safety
+stage-plan-authoring.spec.mjs > Rig Builder preserves legacy MVR hang UUIDs on first edit and retires them on reset @safety
+stage-plan-authoring.spec.mjs > native layout IDs survive reopening and every recreated object gets a fresh ID @safety
+system-audio.spec.mjs > Audio settings fits every source at each width and switches between live inputs @safety
+v2-asset-bundle.spec.mjs > a real MVR resource saves and reopens offline in a fresh profile @safety
+v2-asset-bundle.spec.mjs > corrupt and missing required V2 assets leave the active desk unchanged @safety
+v2-asset-bundle.spec.mjs > loose relink validates required assets, keeps the desk on Cancel and shows optional placeholders @safety
+v2-asset-bundle.spec.mjs > same-named MVR replacements survive Viewer, undo and redo before all asset handles are evicted @safety
+v2-builder-glb.spec.mjs > @safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cancel 0-IDB), 2D/3D stage scale, cold V2 bundle reopen, move and Undo, and unsupported-material visible fallback
+v2-builder-glb.spec.mjs > @safety V3 over-cap and external/data-URI GLBs fail before decoder allocation with zero outbound fetches, zero GLTFLoader loads, and zero partial state
+v2b-gizmo.spec.mjs > @safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures cleanly without orbiting, pick-through, or unsafe output
+v2c-gizmo.spec.mjs > @safety V2c 3D transform gizmo moves and rotates truss pods via bounds-outline preview with zero mid-drag rebuilds, single undo, and safe output
+v4-focused-ui.spec.mjs > all 14 Help Tutorial launchers work cleanly in focused mode @safety
+v4-focused-ui.spec.mjs > focused mode defaults for real users, exposes Build·Light·Walk in VR, opens every Pro Tool, and persists toolbar toggle @safety
+venue-crowd-repair.spec.mjs > Stage Designer holds an incompatible crowd draft open and applies a compatible platform envelope @safety
+venue-crowd-repair.spec.mjs > an ordinary venue change works without an authored crowd @safety
+venue-crowd-repair.spec.mjs > the Club venue rejection preserves the Steamboat Willie desk, saved rig and mocked output claim @safety
+venue-presets.spec.mjs > a first-time user edits the small theatre preset and keeps it after reload @safety
+wave-e-hardening.spec.mjs > Sprint E5 — Wave E Hardening: Golden Frames, XR Hitch & 4K RT Ledger Fuzz > Golden-frame isolated Depth FX/AO/Hero Shadows visual delta, visible 3D gizmo & measure overlays, and exact blackout 0.00 @safety
+xr2-show.spec.mjs > XR2 ends a late chooser session after WebGL context loss while keeping output interlocked @safety
+xr2-show.spec.mjs > XR2 gives OLED display glasses and a 375 × 667 browser the cinema HUD and host controls @safety
+xr2-show.spec.mjs > XR2 preloads the shipped track and starts immersive VR from one trusted click @safety
+
+[serial]
+crowd-profile.spec.mjs > Arena and Signal Tower crowd profiles @serial-perf @safety
+d7-lux-overlay.spec.mjs > Arena Rock Lux sampling stays within the preview frame budget @safety @serial-perf
+measure-overlay.spec.mjs > Measure overlay Arena Rock CPU p50 budget @serial-perf @safety
+phone-frame-pacing.spec.mjs > phone viewport > Signal Tower paces during slow display callbacks with 4x CPU throttling @serial-perf @safety
+showcase.spec.mjs > Signal Tower full screen stack and lasers meet the hardware FPS budget @serial-perf @safety
+xr2-pwa.spec.mjs > Sprint 43: cold Studio startup fetches 0 schema chunks, and offline saved-design boot, legacy v3 open, and custom XR walk load schemas from SW cache @safety @serial-perf
+xr2-pwa.spec.mjs > Studio and XR manifests install with distinct IDs and launch offline @safety @serial-perf
+xr2-pwa.spec.mjs > XR2 PWA recovers from a stalled HTML response in three seconds @safety @serial-perf
+xr2-pwa.spec.mjs > XR2 PWA runs the shipped track and cinema show offline @safety @serial-perf
+xr2-pwa.spec.mjs > XR2 PWA serves release B editor and XR HTML on first online navigation and purges release A @safety @serial-perf
+xr2-pwa.spec.mjs > XR2 PWA stable worker URL tears down its registration and every project cache @safety @serial-perf
+
+[desktop]
+apc40-pack.spec.mjs > APC40 packaged rehearsal uses selected mocked MIDI, handles denial and disconnect, and never starts output @safety
+artnet-fixture-preview.spec.mjs > P4 Art-Net External Levels renders independently over desktop loopback and returns to the current Desk cue @safety
+artnet-fixture-preview.spec.mjs > P4 packaged desktop opens on Desk with External Levels unavailable until listening @safety
+artnet-input.spec.mjs > desktop Art-Net input monitors pinned U3, keeps Timecode listening, emits no UDP and restarts off @safety
+d5-desktop-1-0.spec.mjs > Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic Save, bounds, diagnostics, crash recovery) > cold argv .sfshow open, warm second-instance open, corrupt rejection, Recent ack-gating, and atomic Save vs .mvr Save As @safety
+d5-desktop-1-0.spec.mjs > Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic Save, bounds, diagnostics, crash recovery) > persisted window bounds clamp off-screen saved state and render-process-gone shuts down DMX before recovery dialog @safety
+e4b-export-stream.spec.mjs > E4b Desktop positional-write streaming IPC: real offline export atomic finalize, abort unlink, and security rejections @safety
+electron-smoke.spec.mjs > AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/revert/capture_frame, and closes port on disable @safety
+electron-smoke.spec.mjs > File menu opens and saves Show v22 concertOptics without session glare and keeps DMX off @safety
+electron-smoke.spec.mjs > File → Open in viewer… enters pitch viewer via openViewer IPC, disables mutating File menus, blocks DMX/show-control, and restores desk on Exit @safety
+electron-smoke.spec.mjs > Gear & production Inventory loads under stageforge:// CSP, prints via window.print(), and exports equipment CSV @safety
+electron-smoke.spec.mjs > boots the renderer from stageforge://app/ with CSP, a sandboxed preload bridge and WebGL @safety
+electron-smoke.spec.mjs > live DMX output stays off by default, streams on enable, stays visible in cinema mode, and blackouts on disable and renderer crash @safety
+electron-smoke.spec.mjs > primary Play starts the shipped demo from stageforge://app/ under strict CSP and jumps sections cleanly @safety
+electron-smoke.spec.mjs > show control boots offline in Master mode, ignores OSC in Master, and triggers cues once in Cue Caller mode @safety
+electron-smoke.spec.mjs > the packaged XR show opens from the splash with no native bridge or file commands @safety
+mvr-xchange.spec.mjs > E2 desktop peers transfer only on request and review, disarm, undo, save, reopen and close the TCP session @safety
+preview-spotlight.spec.mjs > Spotlight packaged preview adjusts one beam without starting physical output @safety
+psn-input.spec.mjs > E3 desktop PSN tracks a scenic prop over UDP loopback and releases each receive-only session @safety
+sacn-input.spec.mjs > P5 desktop sACN listens on UDP loopback, merges CIDs and releases the port on Stop @safety
+v2-glb-csp.spec.mjs > textured custom GLB loads under Electron CSP and survives reload via IndexedDB @safety
+v3-walk-vr-confirm.spec.mjs > Electron Walk in VR confirms before tearing down active Show Control and loads custom stage without native bridge @safety

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
-test('Arena and Signal Tower crowd profiles @serial-perf', async ({ browser, baseURL }, testInfo) => {
+test('Arena and Signal Tower crowd profiles @serial-perf @safety', async ({ browser, baseURL }, testInfo) => {
   const samples = [];
   test.setTimeout(300_000);
   for (const phone of [false, true]) for (const arena of [false, true]) {

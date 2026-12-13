@@ -80,7 +80,7 @@ test('repeated rig parts draw as instanced batches: far fewer draw calls, same p
   expect(leak.after.batching.batches).toBe(leak.before.batching.batches);
 });
 
-test('frozen-frame pixel parity: instanced beams match unbatched rendering within 1% on Arena Rock and Laser Tunnel', async ({ page }) => {
+test('frozen-frame pixel parity: instanced beams match unbatched rendering within 1% on Arena Rock and Laser Tunnel @safety', async ({ page }) => {
   const glErrors = [];
   page.on('pageerror', (err) => glErrors.push(err.message));
   page.on('console', (msg) => {

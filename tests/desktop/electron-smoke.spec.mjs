@@ -185,7 +185,7 @@ test.afterEach(async () => {
   expect(await app.evaluate(() => globalThis.__stageforgeTest.errorBox), 'main-process error box').toBeUndefined();
 });
 
-test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload bridge and WebGL', async () => {
+test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload bridge and WebGL @safety', async () => {
   expect(existsSync(path.join(appDir, 'protocol.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-packets.cjs'))).toBe(true);
   expect(existsSync(path.join(appDir, 'dmx-sender.cjs'))).toBe(true);
@@ -314,7 +314,7 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
   expectNoProblems();
 });
 
-test('the packaged XR show opens from the splash with no native bridge or file commands', async () => {
+test('the packaged XR show opens from the splash with no native bridge or file commands @safety', async () => {
   const fileMenuEnabled = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('file-menu').enabled);
   const runningServiceWorkers = () => app.evaluate(({ session }) => session.defaultSession.serviceWorkers.getAllRunning());
   try {
@@ -448,7 +448,7 @@ test('File → Export → MVR scene writes a conforming .mvr that reopens throug
   expectNoProblems();
 });
 
-test('live DMX output stays off by default, streams on enable, stays visible in cinema mode, and blackouts on disable and renderer crash', async () => {
+test('live DMX output stays off by default, streams on enable, stays visible in cinema mode, and blackouts on disable and renderer crash @safety', async () => {
   const { decodeSacnPacket, SACN_OPT_STREAM_TERMINATED } = createRequire(import.meta.url)('../../desktop/dmx-packets.cjs');
   const receiver = dgram.createSocket('udp4');
   const packets = [];
@@ -977,7 +977,7 @@ test('live DMX output stays off by default, streams on enable, stays visible in 
   }
 });
 
-test('show control boots offline in Master mode, ignores OSC in Master, and triggers cues once in Cue Caller mode', async () => {
+test('show control boots offline in Master mode, ignores OSC in Master, and triggers cues once in Cue Caller mode @safety', async () => {
   const { encodeOscMessage } = createRequire(import.meta.url)('../../desktop/osc-packets.cjs');
   const scTmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-sc-smoke-'));
   const packaged = process.env.STAGEFORGE_DESKTOP_EXE;
@@ -1056,7 +1056,7 @@ test('show control boots offline in Master mode, ignores OSC in Master, and trig
   }
 });
 
-test('Gear & production Inventory loads under stageforge:// CSP, prints via window.print(), and exports equipment CSV', async () => {
+test('Gear & production Inventory loads under stageforge:// CSP, prints via window.print(), and exports equipment CSV @safety', async () => {
   await page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Gear & production' });
   await expect(dialog).toBeVisible();
@@ -1219,7 +1219,7 @@ test('Gear & production Inventory loads under stageforge:// CSP, prints via wind
   expectNoProblems();
 });
 
-test('File → Open in viewer… enters pitch viewer via openViewer IPC, disables mutating File menus, blocks DMX/show-control, and restores desk on Exit', async () => {
+test('File → Open in viewer… enters pitch viewer via openViewer IPC, disables mutating File menus, blocks DMX/show-control, and restores desk on Exit @safety', async () => {
   const getMenuStates = () => app.evaluate(({ Menu }) => {
     const menu = Menu.getApplicationMenu();
     const ids = [
@@ -1333,7 +1333,7 @@ test('File → Open in viewer… enters pitch viewer via openViewer IPC, disable
   expectNoProblems();
 });
 
-test('primary Play starts the shipped demo from stageforge://app/ under strict CSP and jumps sections cleanly', async () => {
+test('primary Play starts the shipped demo from stageforge://app/ under strict CSP and jumps sections cleanly @safety', async () => {
   const demoTmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-desktop-demo-'));
   const packaged = process.env.STAGEFORGE_DESKTOP_EXE;
   let demoApp;
@@ -1462,7 +1462,7 @@ test('when renderer/demo is absent, stageforge://app/demo/track.json returns 204
   }
 });
 
-test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/revert/capture_frame, and closes port on disable', async () => {
+test('AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/revert/capture_frame, and closes port on disable @safety', async () => {
   const aiTmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-ai-smoke-'));
   const packaged = process.env.STAGEFORGE_DESKTOP_EXE;
   const profile = `--user-data-dir=${path.join(aiTmp, 'profile')}`;
@@ -1820,7 +1820,7 @@ test('File menu opens and saves Show v20 organization without local view setting
   expectNoProblems();
 });
 
-test('File menu opens and saves Show v22 concertOptics without session glare and keeps DMX off', async () => {
+test('File menu opens and saves Show v22 concertOptics without session glare and keeps DMX off @safety', async () => {
   const show = structuredClone(fixture);
   show.version = 22;
   show.$schema = showSchemaUrl(22);

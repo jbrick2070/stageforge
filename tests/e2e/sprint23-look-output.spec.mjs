@@ -1,4 +1,9 @@
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
+import {
+  computeMedian,
+  runControlledPhoneBenchmark,
+  waitForRenderedFrame,
+} from '../support/phone-perf-benchmark.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -90,7 +95,7 @@ async function exportGlbParts(page) {
 
 async function openBloomDesktop(page) {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
@@ -126,24 +131,29 @@ async function openBloomDesktop(page) {
 
 async function openBloomPhone(page) {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/?probe');
+  await page.goto('/?probe&no-sw');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
   await openLegacyArena(page);
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.evaluate(() => {
-    window.stageforgeProbe.patchShowState({
-      autoDirector: false, audioReactive: false, masterDimmer: 1, bloomStrength: 0.38,
+    const p = window.stageforgeProbe;
+    p.patchShowState({
+      autoDirector: false, audioReactive: false, blackout: false, masterDimmer: 1, bloomStrength: 0.38,
       primaryColor: '#00d9ff', accentColor: '#ff2d86', beamIntensity: 0.82, washIntensity: 0.72,
       blinderLevel: 0, strobeRate: 0, movementMode: 'manual', manualPan: 0, manualTilt: 0.42,
       led: { enabled: true, brightness: 0.72, visualMode: 'custom', customMediaUrl: null, customMediaType: null, speed: 0 },
       laser: { enabled: false, intensity: 0, strobe: 0 },
     });
+    // Settle out of the demo's dark opening and flash governor ramps so subsequent draw ticks render the lit scene.
+    p.stepAndReadLuminance(220);
+    p.stepAndReadLuminance(220);
   });
+  await waitForRenderedFrame(page);
 }
 
-test('Sprint 23A: restrained bloom, accessibility policy, export parity, localized references', async ({ page }, testInfo) => {
+test('Sprint 23A: restrained bloom, accessibility policy, export parity, localized references @safety', async ({ page }, testInfo) => {
   test.setTimeout(300_000);
   await openBloomDesktop(page);
 
@@ -336,6 +346,8 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   const [{ probe: phoneOffProbe }, { probe: phoneOnProbe }] = await measurePairs(page, 1, 0, 0);
   expect(phoneOnProbe.lookOutput.reducedReason).toBe('low-tier');
   expect(phoneOnProbe.bloomScale).toBe(0.5);
+  expect(phoneOffProbe.stats.calls).toBeGreaterThan(0);
+  expect(phoneOnProbe.stats.calls).toBeGreaterThan(0);
   expect(phoneOnProbe.stats.calls).toBe(phoneOffProbe.stats.calls);
   expect(phoneOnProbe.resources.lookOutputExtraGpuBytes).toBe(0);
   expect(phoneOnProbe.resources.renderTargetBytesEstimate).toBeLessThan(phoneOffProbe.resources.renderTargetBytesEstimate);
@@ -348,32 +360,31 @@ test('Sprint 23A: restrained bloom, accessibility policy, export parity, localiz
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(392);
 });
 
+const applyLookOutputSetting = (page, enabled) =>
+  page.evaluate((lookOutput) => window.stageforgeProbe.setRenderSettings({
+    lookOutput,
+    trueColour: false,
+    reducedEffects: false,
+    bloom: 'auto',
+    aa: 'auto',
+  }), enabled);
+
 const measurePairs = async (page, pairs, warmupFrames, sampleFrames) => {
   const out = [];
   for (let i = 0; i < pairs; i++) {
     // Counterbalance which setting runs first as the renderer and CPU warm up.
     for (const enabled of i % 2 === 0 ? [false, true] : [true, false]) {
-      await page.evaluate((lookOutput) => window.stageforgeProbe.setRenderSettings({
-        lookOutput,
-        trueColour: false,
-        reducedEffects: false,
-        bloom: 'auto',
-        aa: 'auto',
-      }), enabled);
-      await waitFrames(page, 3);
+      await applyLookOutputSetting(page, enabled);
+      const rendered = await waitForRenderedFrame(page);
       const report = sampleFrames ? await page.evaluate(
         ({ warmupFrames: warm, sampleFrames: samples }) =>
           window.stageforgeProbe.measureFrames({ warmupFrames: warm, sampleFrames: samples, gpu: true }),
         { warmupFrames, sampleFrames },
       ) : undefined;
-      out.push({ enabled, report, probe: await page.evaluate(() => window.stageforgeProbe.graphicsProbe()) });
+      out.push({ enabled, report, probe: report ? await waitForRenderedFrame(page) : rendered });
     }
   }
   return out;
-};
-const median = (values) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
 };
 const pairedDeltas = (samples) => samples
   .filter((_, i) => i % 2 === 0)
@@ -383,7 +394,7 @@ const pairedDeltas = (samples) => samples
     return first.enabled ? delta : -delta;
   });
 
-test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf', async ({ page }) => {
+test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf', async ({ page }, testInfo) => {
   test.setTimeout(300_000);
   await openBloomDesktop(page);
   await page.evaluate(() => {
@@ -399,23 +410,54 @@ test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf', a
   const desktopPairs = await measurePairs(page, 3, 12, 36);
   const desktopOff = desktopPairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
   const desktopOn = desktopPairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const desktopDelta = Number(median(pairedDeltas(desktopPairs)).toFixed(3));
+  const desktopDelta = Number(computeMedian(pairedDeltas(desktopPairs)).toFixed(3));
   const desktopOffProbe = desktopPairs.find((x) => !x.enabled).probe;
   expect(desktopDelta).toBeLessThanOrEqual(0.10);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  await openBloomPhone(page);
-  // Pin full rate: 'auto' can drop to 30 fps mid-run, which folds skipped callbacks into the next frame's CPU time.
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
-  // Warm both bloom sizes before recording the counterbalanced phone samples.
-  await measurePairs(page, 1, 20, 12);
-  const phonePairs = await measurePairs(page, 4, 20, 90);
-  const phoneOff = phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const phoneOn = phonePairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50);
-  const phoneDeltas = pairedDeltas(phonePairs);
-  const phoneDelta = Number(median(phoneDeltas).toFixed(3));
-  const phoneOffProbe = phonePairs.find((x) => !x.enabled).probe;
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+
+  // Release the high-tier desktop engine before opening a clean phone page so V8/WebGL teardown GC
+  // from the 1280x720 desktop engine never fires mid-window under 4x phone CPU throttling.
+  const context = page.context();
+  await page.goto('about:blank');
+  const phonePage = await context.newPage();
+  let phone;
+  try {
+    await openBloomPhone(phonePage);
+    phone = await runControlledPhoneBenchmark(phonePage, {
+      name: 'sprint23a-look-output',
+      budgetMs: 0.20,
+      pairs: 4,
+      aaPairs: 3,
+      warmupFrames: 20,
+      sampleFrames: 90,
+      testInfo,
+      applySetting: applyLookOutputSetting,
+      assertPath: (enabled, probe) => {
+        if (probe.lookOutput?.enabled !== enabled) {
+          throw new Error(`Expected lookOutput.enabled=${String(enabled)}, got ${String(probe.lookOutput?.enabled)}`);
+        }
+        if (!probe.bloomAllocated || !probe.bloomActive) {
+          throw new Error(`Expected bloomAllocated and bloomActive on low-tier lookOutput=${String(enabled)}`);
+        }
+        if (enabled) {
+          if (probe.lookOutput.reducedReason !== 'low-tier' || probe.bloomScale !== 0.5) {
+            throw new Error(
+              `Expected low-tier reduced lookOutput path (reducedReason="low-tier", bloomScale=0.5), got reducedReason=${String(probe.lookOutput.reducedReason)}, bloomScale=${String(probe.bloomScale)}`,
+            );
+          }
+        } else if (probe.lookOutput.reducedReason !== null || probe.bloomScale !== 1) {
+          throw new Error(
+            `Expected legacy lookOutput=false path (reducedReason=null, bloomScale=1), got reducedReason=${String(probe.lookOutput.reducedReason)}, bloomScale=${String(probe.bloomScale)}`,
+          );
+        }
+        if (probe.resources?.lookOutputExtraGpuBytes !== 0) {
+          throw new Error(`Expected 0 lookOutputExtraGpuBytes, got ${String(probe.resources?.lookOutputExtraGpuBytes)}`);
+        }
+      },
+    });
+  } finally {
+    await phonePage.close().catch(() => {});
+  }
+
   console.log('[SPRINT23A_BUDGET]', JSON.stringify({
     desktop: {
       offP50: desktopOff, onP50: desktopOn, deltaP50: desktopDelta,
@@ -428,17 +470,28 @@ test('Sprint 23A: look output desktop and phone CPU p50 budgets @serial-perf', a
       debugRenderer: desktopOffProbe.debugRenderer,
     },
     phone: {
-      offP50: phoneOff, onP50: phoneOn, pairDeltasP50: phoneDeltas, deltaP50: phoneDelta,
-      offP95: phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p95),
-      onP95: phonePairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p95),
-      offP99: phonePairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p99),
-      onP99: phonePairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p99),
-      gpuOffP50: phonePairs.filter((x) => !x.enabled).map((x) => x.report.gpuMs.p50),
-      gpuOnP50: phonePairs.filter((x) => x.enabled).map((x) => x.report.gpuMs.p50),
-      debugRenderer: phoneOffProbe.debugRenderer,
+      classification: phone.classification,
+      offP50: phone.offP50,
+      onP50: phone.onP50,
+      pairDeltasP50: phone.pairDeltasP50,
+      deltaP50: phone.deltaP50,
+      unpairedMedianDeltaP50: phone.unpairedMedianDeltaP50,
+      aaDeltasP50: phone.aaDeltasP50,
+      aaMedianAbsMs: phone.aaMedianAbsMs,
+      aaMaxAbsMs: phone.aaMaxAbsMs,
+      abMadMs: phone.abMadMs,
+      noiseCeilingMs: phone.noiseCeilingMs,
+      offP95: phone.offP95,
+      onP95: phone.onP95,
+      offP99: phone.offP99,
+      onP99: phone.onP99,
+      gpuOffP50: phone.gpuOffP50,
+      gpuOnP50: phone.gpuOnP50,
+      debugRenderer: phone.debugRenderer,
     },
   }));
-  expect(phoneDelta).toBeLessThanOrEqual(0.20);
+  expect(phone.classification).toBe('passed');
+  expect(phone.deltaP50).toBeLessThanOrEqual(0.20);
 });
 
 test('Sprint 23A: controlled intermediate colour bars decode video once on main and secondary walls while stills stay unchanged', async ({ page }) => {

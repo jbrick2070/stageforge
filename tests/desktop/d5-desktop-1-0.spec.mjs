@@ -45,7 +45,7 @@ async function makeSfshowArchive(targetPath, fixtureObj) {
 test.describe('Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic Save, bounds, diagnostics, crash recovery)', () => {
   test.describe.configure({ mode: 'serial' });
 
-  test('cold argv .sfshow open, warm second-instance open, corrupt rejection, Recent ack-gating, and atomic Save vs .mvr Save As', async () => {
+  test('cold argv .sfshow open, warm second-instance open, corrupt rejection, Recent ack-gating, and atomic Save vs .mvr Save As @safety', async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-d5-open-'));
     const profileDir = path.join(tmp, 'profile');
     const profileArg = `--user-data-dir=${profileDir}`;
@@ -238,7 +238,7 @@ test.describe('Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic 
     }
   });
 
-  test('persisted window bounds clamp off-screen saved state and render-process-gone shuts down DMX before recovery dialog', async () => {
+  test('persisted window bounds clamp off-screen saved state and render-process-gone shuts down DMX before recovery dialog @safety', async () => {
     const { decodeSacnPacket, SACN_OPT_STREAM_TERMINATED } = require(path.join(root, 'desktop', 'dmx-packets.cjs'));
     const receiver = dgram.createSocket('udp4');
     const packets = [];

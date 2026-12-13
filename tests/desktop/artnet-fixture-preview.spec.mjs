@@ -53,7 +53,7 @@ const readLenses = page => page.evaluate(() => {
     cue: p.activeCueId(), take: p.takeState().mode, live: p.dmxLive(), output: p.physicalDmxSnapshot() };
 });
 
-test('P4 packaged desktop opens on Desk with External Levels unavailable until listening', async () => {
+test('P4 packaged desktop opens on Desk with External Levels unavailable until listening @safety', async () => {
   const packaged = process.env.STAGEFORGE_CAST_DESKTOP_EXE ?? process.env.STAGEFORGE_DESKTOP_EXE;
   test.skip(!packaged, 'Supply the installed StageForge executable for the packaged cold-start proof.');
   const temp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-p4-offline-'));
@@ -74,7 +74,7 @@ test('P4 packaged desktop opens on Desk with External Levels unavailable until l
   }
 });
 
-test('P4 Art-Net External Levels renders independently over desktop loopback and returns to the current Desk cue', async ({}, info) => {
+test('P4 Art-Net External Levels renders independently over desktop loopback and returns to the current Desk cue @safety', async ({}, info) => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-external-levels-'));
   const profile = `--user-data-dir=${path.join(temp, 'profile')}`;
   const sender = dgram.createSocket('udp4');

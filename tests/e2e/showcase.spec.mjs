@@ -33,7 +33,7 @@ async function shot(page, testInfo, name) {
   await page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
 }
 
-test('Signal Tower plays all stage systems through the incremental rock-build arc', async ({ page }, testInfo) => {
+test('Signal Tower plays all stage systems through the incremental rock-build arc @safety', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await page.goto('/?probe');
   await expect.poll(() => read(page, 'rig')).toMatchObject({ name: 'Signal Tower Broadcast Rig' });
@@ -109,7 +109,7 @@ test('Signal Tower plays all stage systems through the incremental rock-build ar
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('the desk makes visible changes while the demo keeps playing', async ({ page }) => {
+test('the desk makes visible changes while the demo keeps playing @safety', async ({ page }) => {
   await page.goto('/?probe');
   await button(page, 'Motors & FX').click();
   await button(page, 'High Roof').click();
@@ -216,7 +216,7 @@ test('the desk makes visible changes while the demo keeps playing', async ({ pag
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('the APC desk and MIDI controller change beam colors while the demo keeps playing', async ({ page }) => {
+test('the APC desk and MIDI controller change beam colors while the demo keeps playing @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.goto('/?probe');
   await play(page);
@@ -238,7 +238,7 @@ test('the APC desk and MIDI controller change beam colors while the demo keeps p
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('a standard Xbox controller moves the camera and fires a simulated effect', async ({ page }) => {
+test('a standard Xbox controller moves the camera and fires a simulated effect @safety', async ({ page }) => {
   await page.addInitScript(() => {
     window.showcaseAxes = [0, 0, 0, 0];
     window.showcaseButtons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
@@ -269,7 +269,7 @@ test('a standard Xbox controller moves the camera and fires a simulated effect',
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('Show cues, palette, quick levels and bump bank drive the playing stage', async ({ page }) => {
+test('Show cues, palette, quick levels and bump bank drive the playing stage @safety', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
   await seek(page, buildEnd + 8);
@@ -339,7 +339,7 @@ test('Show cues, palette, quick levels and bump bank drive the playing stage', a
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('APC40 spotlight, labels, trim capture and preview power work on Signal Tower', async ({ page }) => {
+test('APC40 spotlight, labels, trim capture and preview power work on Signal Tower @safety', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
   await button(apcDesk(page), 'Show desk').click();
@@ -391,7 +391,7 @@ test('APC40 spotlight, labels, trim capture and preview power work on Signal Tow
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('the mouse owns orbit until Replay track restores camera choreography', async ({ page }) => {
+test('the mouse owns orbit until Replay track restores camera choreography @safety', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
   await seek(page, buildEnd + 8);
@@ -427,7 +427,7 @@ async function orbitFromFoh(page) {
   expect(await read(page, 'camera')).toBe('foh');
 }
 
-test('Play demo and Replay track restore the FOH pose after manual orbit', async ({ page }) => {
+test('Play demo and Replay track restore the FOH pose after manual orbit @safety', async ({ page }) => {
   await page.goto('/?probe');
   const expectFohPose = async () => {
     await expect.poll(() => read(page, 'camera')).toBe('foh');
@@ -449,7 +449,7 @@ test('Play demo and Replay track restore the FOH pose after manual orbit', async
 });
 
 for (const action of ['orbit', 'blinder hotkey', 'Spotlight']) {
-  test(`the ready prompt clears after ${action}`, async ({ page }) => {
+  test(`the ready prompt clears after ${action} @safety`, async ({ page }) => {
     await page.goto('/?probe');
     const ready = page.locator('.showcase-ready');
     await expect(ready).toBeVisible();
@@ -467,7 +467,7 @@ for (const action of ['orbit', 'blinder hotkey', 'Spotlight']) {
   });
 }
 
-test('the demo track keeps its mapped tempo through preset reloads and replay', async ({ page }) => {
+test('the demo track keeps its mapped tempo through preset reloads and replay @safety', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
   const bpm = async () => (await read(page, 'showStateSummary')).bpm;
@@ -485,7 +485,7 @@ test('the demo track keeps its mapped tempo through preset reloads and replay', 
   await expect.poll(bpm).toBe(122);
 });
 
-test('APC40 channel stops restore disabled laser and wall previews', async ({ page }) => {
+test('APC40 channel stops restore disabled laser and wall previews @safety', async ({ page }) => {
   await page.goto('/?probe');
   await button(apcDesk(page), 'Show desk').click();
   await page.getByText('More controls', { exact: true }).click();
@@ -512,7 +512,7 @@ test('APC40 channel stops restore disabled laser and wall previews', async ({ pa
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('opening a standalone legacy rig clears Signal Tower look and cue defaults', async ({ page }) => {
+test('opening a standalone legacy rig clears Signal Tower look and cue defaults @safety', async ({ page }) => {
   const { rig } = JSON.parse(await readFile(new URL('../fixtures/legacy-v1.stageforge.show.json', import.meta.url)));
   await page.goto('/?probe');
   await button(page, 'Show files').click();
@@ -530,7 +530,7 @@ test('opening a standalone legacy rig clears Signal Tower look and cue defaults'
   await expect.poll(async () => (await read(page, 'fixtureParams')).laser.audienceScan).toBe(true);
 });
 
-test('rig swaps reset the showcase look and leave unavailable desk controls explained', async ({ page }) => {
+test('rig swaps reset the showcase look and leave unavailable desk controls explained @safety', async ({ page }) => {
   await page.goto('/?probe');
   const preset = async name => {
     await button(page, 'Rig builder').click();
@@ -580,7 +580,7 @@ test('rig swaps reset the showcase look and leave unavailable desk controls expl
   await expect(page.getByText('This stage has no main wall.', { exact: true })).toBeVisible();
 });
 
-test('laser settings preserve disarm and zero power during manual takeover', async ({ page }) => {
+test('laser settings preserve disarm and zero power during manual takeover @safety', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
   await seek(page, 0.4);
@@ -610,7 +610,7 @@ test('laser settings preserve disarm and zero power during manual takeover', asy
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('switching off Auto-LD in the opening gives the manual desk visible beams and washes', async ({ page }) => {
+test('switching off Auto-LD in the opening gives the manual desk visible beams and washes @safety', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
   await seek(page, 0.35);
@@ -624,7 +624,7 @@ test('switching off Auto-LD in the opening gives the manual desk visible beams a
   await expect.poll(async () => (await read(page, 'beamLevels')).some(beam => beam.visible && beam.aerial > 0)).toBe(true);
 });
 
-test('APC40 All flash leaves disabled devices and their levels at rest', async ({ page }) => {
+test('APC40 All flash leaves disabled devices and their levels at rest @safety', async ({ page }) => {
   await page.goto('/?probe');
   await play(page);
   await button(page, 'Pause').click();
@@ -644,7 +644,7 @@ test('APC40 All flash leaves disabled devices and their levels at rest', async (
   expect(await read(page, 'dmxLive')).toBe(false);
 });
 
-test('the desk controls a repositioned primary wall with inherited dimensions', async ({ page }) => {
+test('the desk controls a repositioned primary wall with inherited dimensions @safety', async ({ page }) => {
   const show = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url)));
   show.rig.ledWall.enabled = false;
   show.look.blackout = false;
@@ -673,7 +673,7 @@ async function openFullScreenStack(page) {
   await expect.poll(async () => (await read(page, 'laserPreviewColors')).filter(laser => laser.visible).length).toBe(7);
 }
 
-test('Signal Tower stays within the render budget with the full screen stack and lasers active', async ({ page }) => {
+test('Signal Tower stays within the render budget with the full screen stack and lasers active @safety', async ({ page }) => {
   await openFullScreenStack(page);
   const stats = await read(page, 'renderStats');
   const humans = (await read(page, 'graphicsProbe')).detailedHumans;
@@ -685,7 +685,7 @@ test('Signal Tower stays within the render budget with the full screen stack and
   expect(detailedTriangles).toBeLessThanOrEqual(1_200_000);
 });
 
-test('Signal Tower full screen stack and lasers meet the hardware FPS budget @serial-perf', async ({ page }, testInfo) => {
+test('Signal Tower full screen stack and lasers meet the hardware FPS budget @serial-perf @safety', async ({ page }, testInfo) => {
   test.skip(process.env.PW_HARDWARE !== '1', 'FPS budget requires a hardware GPU.');
   await openFullScreenStack(page);
   const stats = await read(page, 'renderStats');
