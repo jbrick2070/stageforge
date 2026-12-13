@@ -1,4 +1,5 @@
 ## Model Routing
-- **Plan Mode (Opus via `opusplan`):** Required before any sprint-plan change (per `HANDOFF.md`, which also asks you to record the model and verdict), 4+ file refactors, or schema/API changes.
-- **Execution (Sonnet via `opusplan`):** Core feature implementation, debugging, and test writing.
-- **Haiku (`scout` subagent):** All initial file discovery, grep searches, log parsing, and simple boilerplate edits.
+- **Main coding:** Handed off to Codex (`gpt-6.2-sol`) via `scripts/overnight.ps1` and `AGENTS.md`. Do not take over main sprint coding unless explicitly asked.
+- **Mandatory diff QA (Sonnet 5.5, read-only):** Invoked via `scripts/qa-diff.ps1` (`--model sonnet --permission-mode plan`). Report Critical/High/Medium/Low findings with `file:line`, concrete failure scenarios, missing tests, and a final `VERDICT:` line.
+- **Tough-decision advisor (Opus 5.5, read-only):** Invoked via `scripts/ask-advisor.ps1` (`--model claude-opus-5-5 --permission-mode plan`) for hard architecture, schema, security/IPC, safety interlock, recovery-race, and XR/bundle-budget decisions.
+- **Haiku (`scout` subagent):** Keep prompts strictly under 100k tokens (Haiku 5.5 jumps 5x past 100k input tokens, including cache reads). Use only for short `rg` lookups and small file slices; never read `HANDOFF.md`, `src/App.tsx`, `src/engine/StageEngine.ts`, or any >30 KB file whole.
