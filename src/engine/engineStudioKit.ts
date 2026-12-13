@@ -7,7 +7,7 @@ import { exportStageGlb } from './stageGlb';
 import { computeFrameLuminanceGrid } from './renderProbe';
 import { surfaceLightingRuntime } from './surfaceLighting';
 import type { EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
-import type { FixtureGearPreview, FixtureGearTarget } from './fixtureModels';
+import type { FixtureGearPreview } from './fixtureModels';
 import type { GearModels } from './gearModels';
 import { exportRoleOf, requiresExportRole } from './exportRole';
 import type { RenderBatcher } from './renderBatcher';
@@ -56,7 +56,7 @@ export function createGearPreview(batcher: RenderBatcher, root: THREE.Group): Fi
   let loading = false;
   let offline = false;
   let model: GearModels | undefined;
-  let targets: readonly { gear: FixtureGearTarget }[] | undefined;
+  let targets: Parameters<FixtureGearPreview['setTargets']>[0] | undefined;
   const sync = () => {
     if (offline || !targets) return;
     if (model) model.setFixtures(targets, root);

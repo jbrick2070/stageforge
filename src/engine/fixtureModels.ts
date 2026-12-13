@@ -603,7 +603,10 @@ export interface FixtureGearTarget {
 
 export interface FixtureGearPreview {
   readonly housingCount: number;
-  setTargets(fixtures: readonly { gear: FixtureGearTarget }[]): void;
+  setTargets(fixtures: readonly {
+    gear: FixtureGearTarget;
+    localCells: readonly import('./multiCellFaces').LocalCellDescriptor[];
+  }[]): void;
   clearTargets(): void;
   suspend(): void;
   beginOfflineSuspend(): void;

@@ -79,13 +79,13 @@ test('the Studio replaces the single glow disc with 7 or 19 tightly packed physi
   ]);
   const fixtures = [...ids].flatMap(([id]) => [fixture(id, false), fixture(id, true)]);
   const gear = new GearModels(change => change(), async () => { throw new Error('offline'); });
-  gear.setTargets(fixtures.map(fx => fx.gear));
+  gear.setFixtures(fixtures, new THREE.Group());
   await settle();
 
-  for (const { gear: { parts }, head } of fixtures) {
+  for (const { gear: { parts }, head, localCells } of fixtures) {
     const count = ids.get(parts.spec.id);
     const radius = parts.lensShape.radius;
-    const cells = fixtureLensCells(parts.spec, radius);
+    const cells = fixtureLensCells(parts.spec, radius, localCells);
     assert.equal(cells.length, count);
     assert.equal(cells.filter(cell => cell.x === 0 && cell.y === 0).length, 1);
     assert.ok(cells.every(cell => Math.hypot(cell.x, cell.y) + cell.radius <= radius));
@@ -97,6 +97,15 @@ test('the Studio replaces the single glow disc with 7 or 19 tightly packed physi
     assert.equal(preview.geometry.index.count, count * 8 * 3);
     assert.equal(preview.material, original.material);
     assert.deepEqual(preview.matrix.elements, original.matrix.elements);
+    const positions = preview.geometry.getAttribute('position');
+    const emitters = localCells.filter(cell => cell.group === 'beam');
+    assert.ok(!emitters.length || emitters.length === count);
+    for (const [index, cell] of emitters.entries()) {
+      // Each eight-segment circle has a centre vertex followed by nine rim vertices.
+      const centre = new THREE.Vector3().fromBufferAttribute(positions, index * 10).applyMatrix4(preview.matrix);
+      assert.ok(Math.abs(centre.x - cell.localX) < 1e-6, parts.spec.id);
+      assert.ok(Math.abs(centre.z - cell.localY) < 1e-6, parts.spec.id);
+    }
   }
   gear.dispose(true);
   for (const { head } of fixtures) {
@@ -165,27 +174,39 @@ test('a static-only rig chooses named and family housings, preserving procedural
 });
 
 test('PARs and battens fit their assemblies and restore the original parts after disposal', async () => {
-  const par = fixture('chauvet-colorado-1-quad-zoom', false);
+  const pars = ['chauvet-colorado-1-quad-zoom', 'etc-colorsource-par'].flatMap(id =>
+    [false, true].map(floor => {
+      const unit = fixture(id, floor);
+      unit.root.userData.catalogId = id;
+      return unit;
+    }));
   const bar = fixture('glp-impression-x4-bar-20', false);
-  par.root.userData.catalogId = 'chauvet-colorado-1-quad-zoom';
+  const units = [...pars, bar];
   bar.root.userData.catalogId = 'glp-impression-x4-bar-20';
   const requested = [];
   const gear = new GearModels(change => change(), async id => {
     requested.push(id);
     return fakeHousing();
   });
-  const before = [par, bar].map(opticsPose);
-  gear.setTargets([par.gear, bar.gear]);
+  const before = units.map(opticsPose);
+  gear.setTargets(units.map(unit => unit.gear));
   await settle();
-  assert.deepEqual(requested, ['fx-par-can', 'fx-bar-base', 'fx-bar-head']);
-  assert.deepEqual([par, bar].map(opticsPose), before);
-  for (const item of [par, bar]) {
-    assert.equal(item.gear.base.layers.mask, hiddenLayer);
-    assert.equal(item.gear.yoke.layers.mask, hiddenLayer);
+  assert.deepEqual(requested, ['fx-par-can', 'fx-par-source', 'fx-bar-base', 'fx-bar-head']);
+  assert.deepEqual(units.map(opticsPose), before);
+  for (const { gear: { base, mount, yoke, head }, root } of pars) {
+    assert.equal(head.layers.mask, hiddenLayer);
+    for (const support of [base, mount, yoke]) assert.equal(support.layers.mask, 1);
+    root.updateMatrixWorld(true);
+    const stockHead = head.parent.children.find(child => child !== head && child.name === head.name);
+    assert.ok(stockHead);
+    const yokeBounds = new THREE.Box3().setFromObject(yoke);
+    const stockBounds = new THREE.Box3().setFromObject(stockHead);
+    assert.ok(yokeBounds.intersectsBox(stockBounds), 'mounting yoke reaches the stock head');
   }
-  assert.equal(par.gear.mount.layers.mask, 1);
+  assert.equal(bar.gear.base.layers.mask, hiddenLayer);
+  assert.equal(bar.gear.yoke.layers.mask, hiddenLayer);
   gear.dispose(true);
-  for (const item of [par, bar]) {
+  for (const item of units) {
     assert.equal(item.gear.base.layers.mask, 1);
     assert.equal(item.gear.yoke.layers.mask, 1);
   }

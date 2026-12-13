@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import fixtureDimensions from '../../assets-src/gear/fixtures-real.json';
 import type { CatalogBodyFamily, HardwareType } from '../data/equipmentCatalog';
 import { validateUserGlb } from '../data/userGlb';
 import { exportRoleOf, withExportRole } from './exportRole';
-import { countTriangles, resolveModelSpec, type FixtureGearTarget, type ModelSpec } from './fixtureModels';
+import { countTriangles, resolveModelSpec, type FixtureGearPreview, type FixtureGearTarget, type ModelSpec } from './fixtureModels';
 import { detachHeightHazeHook, HEIGHT_HAZE_HOOK_ID } from './heightHaze';
+import type { LocalCellDescriptor } from './multiCellFaces';
 import { BATCH_HIDDEN_LAYER, registerCompoundBatch } from './renderBatcher';
 import { copyShaderHooks, hasShaderHook, registerShaderHook } from './shaderHookRegistry';
 
@@ -123,6 +123,7 @@ function selectBody(family: FamilyHousings, catalogId?: string) {
 
 function selectAssets(target: FixtureGearTarget, catalogId?: string): Partial<Record<Part, AssetId>> {
   const spec = target.parts.spec;
+  // Keep the original PAR base and yoke between the mount and the tilt pivot.
   if (spec.family === 'led-par') return { head: selectBody(familyHousings['led-par']!, catalogId) };
   if (spec.family === 'led-batten') return {
     base: 'fx-bar-base', head: selectBody(familyHousings['led-batten']!, catalogId),
@@ -135,16 +136,33 @@ function selectAssets(target: FixtureGearTarget, catalogId?: string): Partial<Re
   };
 }
 
-type DimensionsMm = { width_mm: number | null; height_mm: number | null; depth_mm: number | null };
-const dimensions: Readonly<Record<string, DimensionsMm>> = fixtureDimensions;
+// Width, height and depth in millimetres from assets-src/gear/fixtures-real.json.
+// CS-500G and Spectrum dimensions are unconfirmed, so they use the authored envelope.
+const dimensions: Readonly<Partial<Record<string, readonly [number, number, number]>>> = {
+  'chauvet-colorado-1-quad-zoom': [236, 357, 190],
+  'etc-colorsource-par': [203, 310, 240],
+  'chauvet-colorado-pxl-bar-16': [1000, 273, 139],
+  'glp-impression-x4-bar-20': [1000, 240, 100],
+  'glp-jdc1': [390, 251, 150],
+  'martin-atomic-3000-led': [425, 240, 245],
+  'mole-richardson-molefay-4lite': [356, 279, 111],
+  'chauvet-strike-4': [362, 362, 163],
+  'mdg-atme': [180, 300, 685],
+  // The model includes the touring cradle described in the dimensions record.
+  'mdg-theone': [760, 1060, 610],
+  'look-solutions-unique-21': [250, 250, 470],
+  'martin-jem-zr45': [395, 306, 602],
+  'look-solutions-viper-nt': [230, 240, 470],
+  'magicfx-co2jet-ii': [290, 200, 290],
+  'unity-raw-1-7': [192, 126, 238],
+  'laserworld-ds-3000rgb': [215, 142, 210],
+  'kvant-clubmax': [255, 168, 359],
+  'laserworld-pl-10000rgb': [240, 207, 345],
+};
 
 function realEnvelope(spec: ModelSpec) {
   const mm = dimensions[spec.id];
-  const { w, h, d } = spec.envelope;
-  if (!mm || spec.id === 'kvant-spectrum') return { w, h, d };
-  // The stock theONE includes its cradle. The dimensions record lists the bare generator.
-  if (spec.id === 'mdg-theone') return { w: 0.76, h: 1.06, d: 0.61 };
-  return { w: (mm.width_mm ?? w * 1000) / 1000, h: (mm.height_mm ?? h * 1000) / 1000, d: (mm.depth_mm ?? d * 1000) / 1000 };
+  return mm ? { w: mm[0] / 1000, h: mm[1] / 1000, d: mm[2] / 1000 } : spec.envelope;
 }
 
 interface StaticTarget {
@@ -403,11 +421,15 @@ function fitHousing(source: Housing, part: Part, target: FixtureGearTarget): Fit
   return { geometry, material, mount, compound };
 }
 
-/** Studio lens centres on a hexagonal lattice in the optical face plane. */
-export function fixtureLensCells(spec: ModelSpec, faceRadius: number) {
+/** Physical lens centres in the same face axes as the live pixel overlays. */
+export function fixtureLensCells(spec: ModelSpec, faceRadius: number, localCells: readonly LocalCellDescriptor[] = []) {
   const count = spec.head.kind === 'stub-cells' ? spec.head.cells?.[0] : undefined;
   const rings = count === 19 ? 2 : count === 7 ? 1 : 0;
   if (!rings) return [];
+  const beamCells = localCells.filter(cell => cell.group === 'beam');
+  if (beamCells.length) {
+    return beamCells.map(cell => ({ x: cell.localX, y: cell.localY, radius: cell.halfWidth }));
+  }
   const pitch = faceRadius / (rings + 0.5);
   const cells = [{ x: 0, y: 0, radius: pitch * 0.44 }];
   for (let ring = 1; ring <= rings; ring++) {
@@ -449,11 +471,15 @@ export class GearModels {
     return this.swaps.filter(({ preview }) => preview?.material instanceof THREE.MeshStandardMaterial).length;
   }
 
-  setFixtures(fixtures: readonly { gear: FixtureGearTarget }[], root: THREE.Group) {
-    this.setTargets(fixtures.map(fixture => fixture.gear), root);
+  setFixtures(fixtures: Parameters<FixtureGearPreview['setTargets']>[0], root: THREE.Group) {
+    const layouts = new Map(fixtures.map(({ gear, localCells }) => [gear, localCells]));
+    this.setTargets(fixtures.map(fixture => fixture.gear), root, layouts);
   }
 
-  setTargets(targets: readonly FixtureGearTarget[], root?: THREE.Group) {
+  setTargets(
+    targets: readonly FixtureGearTarget[], root?: THREE.Group,
+    layouts?: ReadonlyMap<FixtureGearTarget, readonly LocalCellDescriptor[]>,
+  ) {
     this.targets = targets;
     const bodies = staticTargets(root);
     if (!targets.length && !bodies.length && !this.swaps.length) return;
@@ -471,7 +497,7 @@ export class GearModels {
       this.updateBatches(() => {
         this.clearSwaps();
         for (const { target, parts } of rows) {
-          this.swapLensFace(target);
+          this.swapLensFace(target, layouts?.get(target));
           for (const { part, id, source } of parts) {
             if (source) this.swap(target, part, id, source);
           }
@@ -520,10 +546,6 @@ export class GearModels {
       registerCompoundBatch(preview, mount, fitted.compound);
     }
     if (part === 'base' && id === 'fx-bar-base') this.hide(target.yoke);
-    if (part === 'head' && target.parts.spec.family === 'led-par') {
-      this.hide(target.base);
-      this.hide(target.yoke);
-    }
   }
 
   private swapStatic(target: StaticTarget, source: Housing) {
@@ -541,17 +563,19 @@ export class GearModels {
     if (fitted) this.replace(target.body, fitted.geometry, fitted.material);
   }
 
-  private swapLensFace(target: FixtureGearTarget) {
+  private swapLensFace(target: FixtureGearTarget, localCells: readonly LocalCellDescriptor[] | undefined) {
     const { spec, lensShape } = target.parts;
     if (lensShape.kind !== 'circle') return;
-    let geometry = this.cellFaces.get(spec.id);
+    const key = spec.id + '|' + Number(target.isFloor);
+    let geometry = this.cellFaces.get(key);
     if (!geometry) {
-      const parts = fixtureLensCells(spec, lensShape.radius).map(({ x, y, radius }) =>
-        new THREE.CircleGeometry(radius, 8).translate(x, y, 0));
+      // Floor lens meshes rotate local +Y toward head -Z, while pixel cells use head +Z.
+      const parts = fixtureLensCells(spec, lensShape.radius, localCells).map(({ x, y, radius }) =>
+        new THREE.CircleGeometry(radius, 8).translate(x, target.isFloor ? -y : y, 0));
       if (!parts.length) return;
       geometry = mergeGeometries(parts);
       for (const part of parts) part.dispose();
-      this.cellFaces.set(spec.id, geometry);
+      this.cellFaces.set(key, geometry);
     }
     const lens = target.head.parent?.getObjectByName('Optical lens') as THREE.Mesh | undefined;
     if (lens?.isMesh) this.replace(lens, geometry, lens.material);
