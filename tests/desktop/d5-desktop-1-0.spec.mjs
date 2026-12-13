@@ -135,6 +135,9 @@ test.describe('Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic 
       const recentAId = stateAfterBad.recent.find((r) => r.displayName === 'cold-launch.sfshow').id;
       await page.evaluate((id) => window.stageforgeDesktop.documentAction({ type: 'openRecent', recentId: id }), recentAId);
       await expect(page.getByText(/Desktop Cold Launch Show/)).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => page.evaluate(async () =>
+        (await window.stageforgeDesktop.documentAction({ type: 'getState' })).displayName,
+      )).toBe('cold-launch.sfshow');
 
       // 6. Export MVR, open MVR -> canDirectSave MUST be false so File -> Save prompts Save As (.sfshow)
       const mvrPath = path.join(tmp, 'imported.mvr');

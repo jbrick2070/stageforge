@@ -10,7 +10,7 @@ const waitFrames = (page, count = 4) =>
   }), count);
 
 test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
-  test('rig-stable fixture proxies, true blackout & show-coupled fill, LED HDR gain + haze fog, and Balanced+ contact grounding @safety', async ({ page }) => {
+  test('cue-driven fixture proxies, true blackout & show-coupled fill, LED HDR gain + haze fog, and Balanced+ contact grounding @safety', async ({ page }) => {
     test.setTimeout(150_000);
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -30,7 +30,7 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
     // Wait for lazy desktop-preset contact grounding batch (0 trim-sheet textures)
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().venueGrounding.contactShadows)).toBeGreaterThan(10);
 
-    // 1. Verify DL1 (no shadow maps), DL2 (0 added SpotLights + 2 rig-stable proxies), DL3 (device-local contact grounding), DL20 (1.6x LED HDR + fog)
+    // 1. Verify DL1 (no shadow maps), DL2 (0 added SpotLights + 2 cue-driven proxies), DL3 (device-local contact grounding), DL20 (1.6x LED HDR + fog)
     const initial = await page.evaluate(() => {
       const p = window.stageforgeProbe;
       p.stepAndReadLuminance(220);
@@ -51,20 +51,19 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
     expect(initial.venueGrounding.authoredEnabled).toBe(false);
     expect(initial.venueGrounding.trimSheetsAllocated).toBe(false);
 
-    // Rig-stable proxy IDs stay identical across dimmer/cue/color sweeps (no per-frame re-ranking)
-    const proxyStability = await page.evaluate(() => {
+    const proxyGroups = await page.evaluate(() => {
       const p = window.stageforgeProbe;
-      const before = p.graphicsProbe().surfaceLighting.boundProxyUnitIds;
-      p.patchShowState({ beamIntensity: 0.1, washIntensity: 1.0, primaryColor: '#ff0044' });
-      p.stepAndReadLuminance(50);
-      const mid = p.graphicsProbe().surfaceLighting.boundProxyUnitIds;
-      p.patchShowState({ beamIntensity: 1.0, washIntensity: 0.05, primaryColor: '#00ffaa' });
-      p.stepAndReadLuminance(50);
-      const after = p.graphicsProbe().surfaceLighting.boundProxyUnitIds;
-      return { before, mid, after };
+      const sample = (beamIntensity, washIntensity) => {
+        p.patchShowState({ beamIntensity, washIntensity, autoDirector: false, audioReactive: false, strobeRate: 0 });
+        for (let i = 0; i < 4; i++) p.stepAndReadLuminance(220);
+        const selected = p.graphicsProbe().surfaceLighting.boundProxyUnitIds;
+        const axes = p.beamAxes();
+        return p.beamLevels().flatMap(({ unitId }, i) => selected.includes(unitId) ? [axes[i].group] : []);
+      };
+      return { washes: sample(0, 1), beams: sample(1, 0) };
     });
-    expect(proxyStability.mid).toEqual(proxyStability.before);
-    expect(proxyStability.after).toEqual(proxyStability.before);
+    expect(proxyGroups.washes).toEqual(['wash', 'wash']);
+    expect(proxyGroups.beams).toEqual(['beam', 'beam']);
 
     // 2. DL19: True blackouts produce exact black (<= 0.0005, no 0.06 floor) and instant darkening of fill
     const blackoutCheck = await page.evaluate(() => {
@@ -256,4 +255,39 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
 
     expect(errors).toEqual([]);
   });
+});
+
+test('Signal Tower proxy spots follow moving beam axes to the stage surfaces', async ({ page }) => {
+  const shaderErrors = [];
+  page.on('console', message => {
+    if (/THREE\.WebGLProgram/.test(message.text())) shaderErrors.push(message.text());
+  });
+  await page.goto('/?probe&no-sw');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name)).toBe('Signal Tower Broadcast Rig');
+  await page.getByRole('button', { name: /^Cue 4, Arena Rock,/ }).first().click();
+  const poses = await page.evaluate(() => {
+    const p = window.stageforgeProbe;
+    p.setQualityPreset('balanced');
+    p.patchShowState({ autoDirector: false, audioReactive: false, beamIntensity: 1, washIntensity: 0,
+      strobeRate: 0, movementMode: 'manual', movingGroups: {}, manualPan: 0 });
+    const sample = manualTilt => {
+      p.patchShowState({ manualTilt });
+      for (let i = 0; i < 5; i++) p.stepAndReadLuminance(220);
+      const axes = p.beamAxes();
+      const levels = p.beamLevels();
+      return p.graphicsProbe().surfaceLighting.proxyTargets.map(({ unitId, point }) => {
+        const { origin, dir } = axes[levels.findIndex(unit => unit.unitId === unitId)];
+        const offset = point.map((v, i) => v - origin[i]);
+        const distance = offset.reduce((sum, v, i) => sum + v * dir[i], 0);
+        const axisError = Math.hypot(...offset.map((v, i) => v - distance * dir[i]));
+        return { unitId, point, axisError };
+      });
+    };
+    return [-0.4, -0.2, 0, 0.2, 0.4].map(sample);
+  });
+  expect(poses.every(pair => pair.length === 2)).toBe(true);
+  for (const pose of poses.flat()) expect(pose.axisError).toBeLessThan(1e-4);
+  expect(poses.flat().map(({ point }) => point[1])).toContainEqual(expect.closeTo(1.8, 4));
+  expect(poses.at(-1)).not.toEqual(poses[0]);
+  expect(shaderErrors).toEqual([]);
 });

@@ -7,6 +7,25 @@ export const GRID_HEIGHT: Record<VenueType, number> = {
   arena: 15.8, warehouse: 11.2, festival: 16.5, theatre: 17, club: 5.2,
 };
 
+export const DJ_BOOTH_Z = 0.6;
+
+export function subwooferPositions(rig: RigConfig) {
+  if (!rig.audioRig.subWall) return [];
+  const count = Math.max(2, rig.audioRig.subCount);
+  const sub = SPEAKER_PROFILES[rig.audioRig.speakerProfile ?? 'touring'].sub;
+  const spacing = sub.width + 0.05;
+  const cabinetsPerRow = Math.max(1, Math.floor((rig.stageWidth - 0.5) / spacing));
+  const columns = Math.ceil(count / Math.ceil(count / cabinetsPerRow));
+  const z = rig.stageDepth / 2 + sub.depth / 2 + 0.12;
+  return Array.from({ length: count }, (_, index) => {
+    const level = Math.floor(index / columns);
+    const rowCount = Math.min(columns, count - level * columns);
+    const x = (index % columns - (rowCount - 1) / 2) * spacing;
+    const supportY = stageSurfaceHeight(rig, x, z);
+    return { x, y: supportY + (0.5 + level) * sub.height, z, supportY, level };
+  });
+}
+
 export function monitorPositions(rig: RigConfig) {
   const count = Math.min(8, Math.max(0, Math.floor(rig.audioRig.monitorCount ?? 0)));
   if (!count) return [];

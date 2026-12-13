@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { withExportRole } from './exportRole';
 import { mulberry32 } from './prng';
 import type { RigConfig } from '../types/show';
+import { floorFixturePose } from '../data/fixturePlacement';
+import { SPEAKER_PROFILES } from '../data/speakerProfiles';
+import { getPlatforms, stageSurfaceHeight } from '../data/stageDesign';
+import { DJ_BOOTH_Z, monitorPositions, subwooferPositions } from '../data/stageEquipment';
 import {
   hasShaderHook,
   registerShaderHook,
@@ -323,6 +327,125 @@ export interface ContactShadowPlacement {
   readonly opacity: number;
 }
 
+// Preserve the geometry and clipping budget of shows that already enabled contact grounding in XR.
+function legacyContactShadowPlacements(rig: RigConfig, capacity: number): ContactShadowPlacement[] {
+  const placements: ContactShadowPlacement[] = [];
+  const sw = rig.stageWidth;
+  const sd = rig.stageDepth;
+  const sh = rig.stageHeight;
+  const floorY = 0.004;
+  const deckY = sh + 0.004;
+
+  const push = (x: number, supportY: number, z: number, halfWidthX: number, halfDepthZ: number, opacity: number) => {
+    if (placements.length >= capacity) return;
+    placements.push({ x, supportY, z, halfWidthX, halfDepthZ, opacity });
+  };
+
+  // Main stage perimeter grounding along audience floor
+  const skirtCount = Math.max(4, Math.min(12, Math.round(sw / 2.2)));
+  for (let i = 0; i < skirtCount; i++) {
+    const x = -sw * 0.45 + (i / Math.max(1, skirtCount - 1)) * sw * 0.90;
+    push(x, floorY, sd * 0.5 + 0.35, 1.35, 0.75, 0.56);
+  }
+
+  // Front subwoofer wall on audience floor
+  if (rig.audioRig.subWall) {
+    const subs = Math.min(16, Math.max(2, rig.audioRig.subCount));
+    for (let i = 0; i < subs; i++) {
+      const x = ((i + 0.5) / subs - 0.5) * (sw - 1.2);
+      push(x, floorY, sd * 0.5 + 0.65, 0.68, 0.55, 0.64);
+    }
+  }
+
+  // Monitor wedges & DJ booth on stage deck
+  if (rig.audioRig.djBooth) {
+    push(0, deckY, 0.6, 1.35, 0.72, 0.60);
+  }
+  const wedgeCount = Math.max(4, Math.min(8, Math.round(sw / 3)));
+  for (let i = 0; i < wedgeCount; i++) {
+    const x = ((i + 0.5) / wedgeCount - 0.5) * (sw - 2.4);
+    push(x, deckY, sd * 0.5 - 0.85, 0.48, 0.36, 0.50);
+  }
+
+  // Floor FX / upstage towers & truss base plates
+  for (const side of [-1, 1]) {
+    push(side * (sw * 0.5 + 1.35), floorY, sd * 0.5 - 0.4, 0.95, 0.95, 0.54);
+    push(side * (sw * 0.5 + 0.72), floorY, sd * 0.5 - 1.8, 0.85, 1.15, 0.48);
+  }
+
+  // Upstage riser / floor beam bases on stage deck
+  const upstageCount = Math.min(12, Math.max(4, Math.round(sw / 1.8)));
+  for (let i = 0; i < upstageCount; i++) {
+    const x = ((i + 0.5) / upstageCount - 0.5) * (sw - 2.0);
+    push(x, deckY, -sd * 0.35, 0.52, 0.48, 0.46);
+  }
+  return placements;
+}
+
+export function contactShadowPlacements(rig: RigConfig, capacity = CONTACT_SHADOW_MAX_INSTANCES): ContactShadowPlacement[] {
+  const placements: ContactShadowPlacement[] = [];
+  const decks = getPlatforms(rig);
+  const { sub, monitor } = SPEAKER_PROFILES[rig.audioRig.speakerProfile ?? 'touring'];
+
+  const push = (x: number, y: number, z: number, halfWidthX: number, halfDepthZ: number, opacity: number) => {
+    if (placements.length >= capacity) return;
+    if (y > 0) {
+      // Keep the pad within a deck at its own elevation so it cannot hang over an edge.
+      let scale = 0;
+      for (const deck of decks) {
+        if (deck.height !== y) continue;
+        const roomX = deck.width / 2 - Math.abs(x - deck.x);
+        const roomZ = deck.depth / 2 - Math.abs(z - deck.z);
+        scale = Math.max(scale, Math.min(1, roomX / halfWidthX, roomZ / halfDepthZ));
+      }
+      if (scale <= 0) return;
+      halfWidthX *= scale;
+      halfDepthZ *= scale;
+    }
+    placements.push({ x, supportY: y + 0.004, z, halfWidthX, halfDepthZ, opacity });
+  };
+
+  if (rig.audioRig.djBooth) {
+    push(0, stageSurfaceHeight(rig, 0, DJ_BOOTH_Z), DJ_BOOTH_Z, 2.15, 1.0, 0.60);
+  }
+  for (const { x, y, z, rotationY } of monitorPositions(rig)) {
+    const c = Math.abs(Math.cos(rotationY)), s = Math.abs(Math.sin(rotationY));
+    push(x, y, z, (c * monitor.width + s * monitor.depth) * 0.65,
+      (s * monitor.width + c * monitor.depth) * 0.65, 0.55);
+  }
+  for (const { x, supportY, z, level } of subwooferPositions(rig)) {
+    if (level === 0) push(x, supportY, z, sub.width * 0.68, sub.depth * 0.68, 0.64);
+  }
+  for (const fx of rig.floorFx) {
+    for (let i = 0; i < fx.count && placements.length < capacity; i++) {
+      const { x, y, z } = floorFixturePose(rig, fx, i);
+      const supportY = stageSurfaceHeight(rig, x, z);
+      if (Math.abs(y - supportY) <= 0.025) push(x, supportY, z, 0.52, 0.48, 0.48);
+    }
+  }
+
+  // Ground platform skirts on the floor or the lower deck immediately outside each side.
+  for (const deck of decks) {
+    if (deck.height <= 0.05) continue;
+    for (const front of [true, false]) {
+      const span = front ? deck.width : deck.depth;
+      const count = Math.ceil(span / 2.5);
+      for (const sign of [1, -1]) {
+        for (let i = 0; i < count && placements.length < capacity; i++) {
+          const along = ((i + 0.5) / count - 0.5) * span;
+          const x = deck.x + (front ? along : sign * (deck.width / 2 + 0.24));
+          const z = deck.z + (front ? sign * (deck.depth / 2 + 0.24) : along);
+          const supportY = stageSurfaceHeight(rig, x, z);
+          if (supportY < deck.height) {
+            push(x, supportY, z, front ? 1.45 : 0.62, front ? 0.62 : 1.45, 0.50);
+          }
+        }
+      }
+    }
+  }
+  return placements;
+}
+
 /**
  * 64-128 instanced analytic contact-shadow ellipses placed on actual floor/deck/riser support planes.
  * Grounding decals (`exp(-4.5 * r^2)`, NormalBlending, depthWrite off, polygonOffset -1/-2, `exportRole='preview'`).
@@ -380,7 +503,7 @@ export class ContactShadowSystem {
   }
 
   /** Build deterministic contact shadows anchored to the rig's real stage deck, subs, wedges, towers, and props. */
-  rebuildFromRig(rig: RigConfig, enabled: boolean): number {
+  rebuildFromRig(rig: RigConfig, enabled: boolean, legacy = false): number {
     if (!enabled) {
       this.count = 0;
       this.mesh.geometry.instanceCount = 0;
@@ -388,58 +511,9 @@ export class ContactShadowSystem {
       return 0;
     }
 
-    const placements: ContactShadowPlacement[] = [];
-    const sw = rig.stageWidth;
-    const sd = rig.stageDepth;
-    const sh = rig.stageHeight;
-    const floorY = 0.004;
-    const deckY = sh + 0.004;
-
-    const push = (x: number, supportY: number, z: number, halfWidthX: number, halfDepthZ: number, opacity: number) => {
-      if (placements.length >= this.capacity) return;
-      placements.push({ x, supportY, z, halfWidthX, halfDepthZ, opacity });
-    };
-
-    // Main stage perimeter grounding along audience floor
-    const skirtCount = Math.max(4, Math.min(12, Math.round(sw / 2.2)));
-    for (let i = 0; i < skirtCount; i++) {
-      const x = -sw * 0.45 + (i / Math.max(1, skirtCount - 1)) * sw * 0.90;
-      push(x, floorY, sd * 0.5 + 0.35, 1.35, 0.75, 0.56);
-    }
-
-    // Front subwoofer wall on audience floor
-    if (rig.audioRig.subWall) {
-      const subs = Math.min(16, Math.max(2, rig.audioRig.subCount));
-      for (let i = 0; i < subs; i++) {
-        const x = ((i + 0.5) / subs - 0.5) * (sw - 1.2);
-        push(x, floorY, sd * 0.5 + 0.65, 0.68, 0.55, 0.64);
-      }
-    }
-
-    // Monitor wedges & DJ booth on stage deck
-    if (rig.audioRig.djBooth) {
-      push(0, deckY, 0.6, 1.35, 0.72, 0.60);
-    }
-    const wedgeCount = Math.max(4, Math.min(8, Math.round(sw / 3)));
-    for (let i = 0; i < wedgeCount; i++) {
-      const x = ((i + 0.5) / wedgeCount - 0.5) * (sw - 2.4);
-      push(x, deckY, sd * 0.5 - 0.85, 0.48, 0.36, 0.50);
-    }
-
-    // Floor FX / upstage towers & truss base plates
-    for (const side of [-1, 1]) {
-      push(side * (sw * 0.5 + 1.35), floorY, sd * 0.5 - 0.4, 0.95, 0.95, 0.54);
-      push(side * (sw * 0.5 + 0.72), floorY, sd * 0.5 - 1.8, 0.85, 1.15, 0.48);
-    }
-
-    // Upstage riser / floor beam bases on stage deck
-    const upstageCount = Math.min(12, Math.max(4, Math.round(sw / 1.8)));
-    for (let i = 0; i < upstageCount; i++) {
-      const x = ((i + 0.5) / upstageCount - 0.5) * (sw - 2.0);
-      push(x, deckY, -sd * 0.35, 0.52, 0.48, 0.46);
-    }
-
-    this.setPlacements(placements);
+    this.setPlacements(legacy
+      ? legacyContactShadowPlacements(rig, this.capacity)
+      : contactShadowPlacements(rig, this.capacity));
     return this.count;
   }
 

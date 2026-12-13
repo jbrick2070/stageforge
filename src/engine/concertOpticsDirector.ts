@@ -84,6 +84,7 @@ export interface ConcertOpticsHost {
   readonly getCrowdBaseTransforms: () => readonly OpticsCrowdAnchor[];
   readonly isMainAppWebXrActive: () => boolean;
   readonly hasWebXrLease: () => boolean;
+  readonly useLegacyContactLayout?: () => boolean;
   readonly getMovingFixtures: () => readonly OpticsMovingFixtureLike[];
   readonly rebuildRigBatcher: () => void;
   readonly rebuildBeamPools: () => void;
@@ -796,9 +797,7 @@ export class ConcertOpticsDirector {
   public onWebXrEnter(): void {
     this.resetXrBudgetLadder();
     this.reflectionSystem?.releaseStaticProbe();
-    if (this.desktopPresetContactGrounding && !this.authoredVenueGroundingEnabled) {
-      void this.syncVenueGrounding();
-    }
+    this.refreshContactShadows();
   }
 
   /**
@@ -807,9 +806,7 @@ export class ConcertOpticsDirector {
    */
   public onWebXrExit(): void {
     this.resetXrBudgetLadder();
-    if (!this.host.isDisposed() && !this.host.hasWebXrLease() && this.desktopPresetContactGrounding && !this.authoredVenueGroundingEnabled) {
-      void this.syncVenueGrounding();
-    }
+    if (!this.host.isDisposed() && !this.host.hasWebXrLease()) this.refreshContactShadows();
     if (
       !this.mirrorBallEnabled ||
       this.host.isDisposed() ||
@@ -1359,6 +1356,12 @@ export class ConcertOpticsDirector {
     return this.authoredVenueGroundingEnabled || (this.desktopPresetContactGrounding && !this.host.hasWebXrLease());
   }
 
+  private refreshContactShadows(rig = this.host.getCurrentRig()): void {
+    if (rig) {
+      this.contactShadows?.rebuildFromRig(rig, this.isEffectiveVenueGroundingEnabled(), this.host.useLegacyContactLayout?.());
+    }
+  }
+
   /**
    * Wave D DL3: Device-local desktop preset contact grounding (single contact-shadow batch only,
    * 0 trim-sheet textures, suppressed during WebXR). Never mutates authored `ShowState.concertOptics`.
@@ -1380,10 +1383,7 @@ export class ConcertOpticsDirector {
     const effective = this.isEffectiveVenueGroundingEnabled();
     const mats = this.host.mats;
     if (!effective) {
-      this.contactShadows?.rebuildFromRig(
-        this.host.getCurrentRig() ?? ({ stageWidth: 20, stageDepth: 10, stageHeight: 1.5, audioRig: { subWall: false, subCount: 0, djBooth: false } } as RigConfig),
-        false,
-      );
+      this.contactShadows?.setPlacements([]);
       if (this.archTrimPair && this.venueGroundingModule) {
         this.venueGroundingModule.detachArchitecturalTrimHook(mats.darkSteel);
         this.archTrimPair.dispose();
@@ -1398,10 +1398,7 @@ export class ConcertOpticsDirector {
     if (!this.contactShadows) {
       this.contactShadows = new this.venueGroundingModule.ContactShadowSystem(this.host.scene);
     }
-    const rig = this.host.getCurrentRig();
-    if (rig) {
-      this.contactShadows.rebuildFromRig(rig, true);
-    }
+    this.refreshContactShadows();
     const latestMats = this.host.mats;
     const latestTrim = this.authoredVenueGroundingEnabled && this.venueTrimSheetsEnabled;
     if (latestTrim) {
@@ -1583,7 +1580,7 @@ export class ConcertOpticsDirector {
   }
 
   public applyGoboDefinesToBeamMaterial(beamMat: THREE.ShaderMaterial): void {
-    const nextDefines: Record<string, string | number> = {};
+    const nextDefines: Record<string, string | number> = { DECK_COUNT: Number(beamMat.defines.DECK_COUNT ?? 0) };
     if (this.goboEnabled && this.goboTextures) {
       if (this.goboTextures.mode === 'array') {
         nextDefines.USE_GOBO_ARRAY = 1;
@@ -1620,9 +1617,7 @@ export class ConcertOpticsDirector {
       this.opticalScenery.rebuild(rig, this.opticalSceneryPreset, mats.stageDeck);
     }
     this.syncScrimBlockerUniforms();
-    if (this.contactShadows) {
-      this.contactShadows.rebuildFromRig(rig, this.isEffectiveVenueGroundingEnabled());
-    }
+    this.refreshContactShadows(rig);
     if (this.balladPhonesEnabled || this.balladPhones) {
       void this.reconcileBalladPhoneOwnership();
     }

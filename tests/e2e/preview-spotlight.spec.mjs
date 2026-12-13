@@ -144,7 +144,7 @@ test('Spotlight follows the moving cue, sweeps and releases through desk control
   await openSpotlight(page);
   const id = await page.evaluate(() => window.stageforgeProbe.patchOccupancy('resolved').units
     .find(unit => unit.groupId === 'deep-house-beams').unitId);
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
   await chooser(page).selectOption(id);
   await slider(page, 'Tilt').press('Home');
   await slider(page, 'Pan').press('Home');

@@ -165,7 +165,7 @@ describe('Sprint 2: fixture optics, HG haze, tungsten thermal lag, glare coronas
     assert.equal(sys.mesh.visible, false);
 
     // Scene-global soft-clip uniforms must be synced in volumetricBeamProxy.
-    for (const u of ['uFloorY', 'uStageDeckBounds', 'uStageDeckY', 'uBackWallPlane']) {
+    for (const u of ['uFloorY', 'uDeckRects', 'uDeckHeights', 'uDeckTop', 'uBackWallPlane']) {
       assert.ok(beamProxy.volumetricBeamProxy.sharedUniforms.includes(u), `missing ${u} in beamProxy.sharedUniforms`);
     }
 

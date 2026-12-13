@@ -127,7 +127,8 @@ import type { PsnPreviewController, PsnResolvedPose } from '../tracking/psnPrevi
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdCastMode, type CrowdLayout } from '../data/crowdPlacement';
 import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
-import { ledPlacement, monitorPositions, stageBayWidth, type LedSurface } from '../data/stageEquipment';
+import { DJ_BOOTH_Z, ledPlacement, monitorPositions, stageBayWidth, subwooferPositions, type LedSurface } from '../data/stageEquipment';
+import { selectBeamDecks, type BeamDeckUniforms } from './beamDecks';
 import { AtmosphericParticles, type ParticleLightingUpdate } from './ParticleSystem';
 import type { LitPuffsStats } from './litPuffs';
 import { laserGeometry } from './laserGeometry';
@@ -723,10 +724,8 @@ export class StageEngine {
   private multiCellFaces!: MultiCellFaceBatch;
   private opticsDirector!: ConcertOpticsDirector;
   private readonly blinderTungsten = createTungstenFilamentState();
-  private readonly beamDeckBounds = new THREE.Vector4(-11, 11, -5.5, 5.5);
+  private beamDecks!: BeamDeckUniforms;
   private readonly beamBackWallPlane = new THREE.Vector4(0, 0, 1, 200);
-  private beamFloorY = 0;
-  private beamDeckY = -999;
   private readonly pixelFxAudioScratch = { energy: 0, bass: 0, mid: 0, high: 0 };
   private readonly pixelFxInputScratch = {
     fixtureKey: '',
@@ -808,8 +807,7 @@ export class StageEngine {
     ledHdrGain: false,
     contactGrounding: false,
   };
-  private boundFixtureProxies: Array<MovingFixtureInstance | null> = [null, null];
-  private boundFixtureProxyIds: string[] = [];
+  private readonly boundFixtureProxies: [MovingFixtureInstance | null, MovingFixtureInstance | null] = [null, null];
   private readonly proxySpotScratch: MutableFixtureProxySpotParams | null;
   private readonly showFillEnvelope: ShowCoupledFillEnvelope | null;
   private readonly showFillOut: MutableShowCoupledFillOutput | null;
@@ -1508,6 +1506,7 @@ export class StageEngine {
       getCrowdBaseTransforms: () => this.crowdBaseTransforms,
       isMainAppWebXrActive: () => this.webXrLease !== null && !this.xrShowLighting,
       hasWebXrLease: () => Boolean(this.webXrLease),
+      useLegacyContactLayout: () => Boolean(this.xrShowLighting || this.webXrLease),
       getMovingFixtures: () => this.movingFixtures,
       rebuildRigBatcher: () => { this.batcher?.rebuild(this.rigGroup); },
       rebuildBeamPools: () => { this.rebuildBeamPools(true); },
@@ -1773,50 +1772,7 @@ export class StageEngine {
       this.restoreSingleLegacySideFill(i);
     }
     this.fixtureProxiesApplied = false;
-  }
-
-  private bindStableFixtureProxies() {
-    if (!this.surfaceLightingRuntime) {
-      this.boundFixtureProxyIds = [];
-      this.boundFixtureProxies = [null, null];
-      return;
-    }
-    this.rigGroup.updateMatrixWorld(true);
-    const candidates = this.movingFixtures.map((fx) => {
-      const he = fx.head.matrixWorld.elements;
-      return {
-        unitId: fx.unitId,
-        x: he[12],
-        y: he[13],
-        z: he[14],
-        isFloor: fx.isFloor,
-        type: fx.type,
-        motion: fx.motion,
-      };
-    });
-    const selectedIds = this.surfaceLightingRuntime.selectStableFixtureProxies(candidates);
-    this.boundFixtureProxyIds = selectedIds;
-    this.boundFixtureProxies = [null, null];
-    for (let i = 0; i < selectedIds.length && i < this.sideFills.length; i++) {
-      const fx = this.movingFixtures.find((candidate) => candidate.unitId === selectedIds[i]) ?? null;
-      this.boundFixtureProxies[i] = fx;
-      if (fx) {
-        fx.head.updateWorldMatrix(true, false);
-        const he = fx.head.matrixWorld.elements;
-        const sign = fx.isFloor ? 1 : -1;
-        const ax = he[4] * sign;
-        const ay = he[5] * sign;
-        const az = he[6] * sign;
-        const lenSq = ax * ax + ay * ay + az * az;
-        const invLen = lenSq > 1e-12 ? 1 / Math.sqrt(lenSq) : 0;
-        fx.lastWorldX = he[12];
-        fx.lastWorldY = he[13];
-        fx.lastWorldZ = he[14];
-        fx.lastAimX = invLen > 0 ? ax * invLen : 0;
-        fx.lastAimY = invLen > 0 ? ay * invLen : -1;
-        fx.lastAimZ = invLen > 0 ? az * invLen : 0;
-      }
-    }
+    this.boundFixtureProxies.fill(null);
   }
 
   /** Update the system accessibility signal without changing the stored device preference. */
@@ -2044,8 +2000,8 @@ export class StageEngine {
         changed = true;
       }
     }
-    if (batch) {
-      batch.syncVenueBounds(this.beamFloorY, this.beamDeckBounds, this.beamDeckY, this.beamBackWallPlane);
+    if (batch && this.beamDecks) {
+      batch.syncVenueBounds(this.beamDecks, this.beamBackWallPlane);
     }
     if (changed && rebuildBatcher) {
       this.batcher?.rebuild(this.rigGroup);
@@ -3926,8 +3882,10 @@ export class StageEngine {
       surfaceLighting: {
         shadowMapEnabled: this.renderer.shadowMap.enabled,
         spotLightCount: 1 + this.sideFills.length,
-        fixtureProxiesActive: this.isFixtureProxiesEffective() && this.boundFixtureProxyIds.length > 0,
-        boundProxyUnitIds: [...this.boundFixtureProxyIds],
+        fixtureProxiesActive: this.fixtureProxiesApplied && this.boundFixtureProxies.some(Boolean),
+        boundProxyUnitIds: this.boundFixtureProxies.flatMap(fx => fx ? [fx.unitId] : []),
+        proxyTargets: this.boundFixtureProxies.flatMap((fx, i) =>
+          fx ? [{ unitId: fx.unitId, point: this.sideFills[i].target.position.toArray() }] : []),
         showCoupledFillActive: this.showFillOut?.active ?? false,
         showCoupledFillEnvelope: this.showFillOut?.envelope ?? 1,
         houseAmbientIntensity: this.houseAmbient.intensity,
@@ -6578,26 +6536,7 @@ export class StageEngine {
     this.roofY = venueBuild.roofY;
     resetTungstenFilamentState(this.blinderTungsten);
     // Scene-global finite analytic soft-intersection planes shared across all instanced & plain beams.
-    this.beamFloorY = 0;
-    const platforms = rig.platforms;
-    if (platforms && platforms.length > 0) {
-      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxH = 0;
-      for (const p of platforms) {
-        minX = Math.min(minX, p.x - p.width * 0.5);
-        maxX = Math.max(maxX, p.x + p.width * 0.5);
-        minZ = Math.min(minZ, p.z - p.depth * 0.5);
-        maxZ = Math.max(maxZ, p.z + p.depth * 0.5);
-        maxH = Math.max(maxH, p.height);
-      }
-      this.beamDeckBounds.set(minX, maxX, minZ, maxZ);
-      this.beamDeckY = maxH > 0.05 ? maxH : -999;
-    } else if (platforms === undefined && rig.stageHeight > 0.05) {
-      this.beamDeckBounds.set(-rig.stageWidth * 0.5, rig.stageWidth * 0.5, -rig.stageDepth * 0.5, rig.stageDepth * 0.5);
-      this.beamDeckY = rig.stageHeight;
-    } else {
-      this.beamDeckBounds.set(0, 0, 0, 0);
-      this.beamDeckY = -999;
-    }
+    this.beamDecks = selectBeamDecks(rig, Boolean(this.xrShowLighting));
     const backWallOffset = rig.venue === 'festival'
       ? 200
       : rig.venue === 'theatre' || rig.venue === 'club'
@@ -6668,7 +6607,7 @@ export class StageEngine {
     if (rig.audioRig.djBooth) {
       const dj = createDjBooth(this.mats);
       dj.group.name = 'DJ booth';
-      dj.group.position.set(0, stageSurfaceHeight(rig, 0, 0.6), 0.6);
+      dj.group.position.set(0, stageSurfaceHeight(rig, 0, DJ_BOOTH_Z), DJ_BOOTH_Z);
       stageGroup.add(dj.group);
       this.djStripMat = dj.stripMat;
     }
@@ -6708,23 +6647,12 @@ export class StageEngine {
     });
 
     // Front-of-Stage Subwoofer Wall (SB28 twin-18" concert subs)
-    if (rig.audioRig.subWall) {
-      const count = Math.max(2, rig.audioRig.subCount);
-      const sub = SPEAKER_PROFILES[speakerProfile].sub;
-      const spacing = sub.width + 0.05;
-      const cabinetsPerRow = Math.max(1, Math.floor((rig.stageWidth - 0.5) / spacing));
-      const columns = Math.ceil(count / Math.ceil(count / cabinetsPerRow));
-      for (let i = 0; i < count; i++) {
-        const level = Math.floor(i / columns);
-        const rowCount = Math.min(columns, count - level * columns);
-        const sx = (i % columns - (rowCount - 1) / 2) * spacing;
-        const subGroup = createSubwoofer(this.mats, speakerProfile);
-        subGroup.name = `Subwoofer ${i + 1}`;
-        subGroup.userData = { kind: 'subwoofer', model: SPEAKER_PROFILES[speakerProfile].sub.label };
-        const sz = rig.stageDepth / 2 + sub.depth / 2 + 0.12;
-        subGroup.position.set(sx, stageSurfaceHeight(rig, sx, sz) + (0.5 + level) * sub.height, sz);
-        stageGroup.add(subGroup);
-      }
+    for (const [i, { x, y, z }] of subwooferPositions(rig).entries()) {
+      const subGroup = createSubwoofer(this.mats, speakerProfile);
+      subGroup.name = `Subwoofer ${i + 1}`;
+      subGroup.userData = { kind: 'subwoofer', model: SPEAKER_PROFILES[speakerProfile].sub.label };
+      subGroup.position.set(x, y, z);
+      stageGroup.add(subGroup);
     }
 
     for (const [i, { x, y, z, rotationY }] of monitorPositions(rig).entries()) {
@@ -7160,7 +7088,7 @@ export class StageEngine {
     });
     this.applyOrganizationView(true);
     this.initializeFixtureFocus();
-    this.bindStableFixtureProxies();
+    this.boundFixtureProxies.fill(null);
     this.reconcileGdtfPreview();
     this.reconcileBlinderPreview();
     this.demoRigCaps = computeDemoRigCapabilities(rig);
@@ -7457,6 +7385,7 @@ export class StageEngine {
       clipping: true,
       vertexShader: VOLUMETRIC_BEAM_VERT,
       fragmentShader: VOLUMETRIC_BEAM_FRAG,
+      defines: { DECK_COUNT: this.beamDecks.uDeckRects.value.length },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -7473,9 +7402,8 @@ export class StageEngine {
         uPrismTopology: { value: prismTopology },
         uSoftness: { value: type === 'wash' ? 2.4 : 1.55 },
         uSeed: { value: index * 0.731 },
-        uFloorY: { value: this.beamFloorY },
-        uStageDeckBounds: { value: this.beamDeckBounds },
-        uStageDeckY: { value: this.beamDeckY },
+        uFloorY: { value: 0 },
+        ...this.beamDecks,
         uBackWallPlane: { value: this.beamBackWallPlane },
         uScrimCenter: { value: this.opticsDirector.beamScrimCenter },
         uScrimNormalT: { value: this.opticsDirector.beamScrimNormalT },
@@ -9977,17 +9905,19 @@ export class StageEngine {
       this.scene.environmentIntensity = 0.55 * legacyScale;
     }
 
-    // Wave D3 DL2: Rig-stable non-shadowing fixture proxies reusing the 2 existing side-fill SpotLights (0 added lights).
+    // Steer the two existing non-shadowing side fills with the brightest preview fixtures.
     const slRuntime = this.surfaceLightingRuntime;
     const spotScratch = this.proxySpotScratch;
-    if (slRuntime && spotScratch && this.isFixtureProxiesEffective() && this.boundFixtureProxyIds.length > 0) {
+    if (slRuntime && spotScratch && this.isFixtureProxiesEffective() && this.movingFixtures.length > 0) {
       this.fixtureProxiesApplied = true;
+      slRuntime.selectFixtureProxies(this.movingFixtures, this.boundFixtureProxies, this.beamDecks);
+      const noLanding = !this.boundFixtureProxies[0] && !this.boundFixtureProxies[1];
       for (let i = 0; i < this.sideFills.length; i++) {
         const light = this.sideFills[i];
-        const fx = this.boundFixtureProxies[i] ?? null;
-        if (!fx || !fx.root.visible || fx.lastPreviewIntensity <= 0.001) {
+        const fx = this.boundFixtureProxies[i];
+        if (!fx) {
           this.restoreSingleLegacySideFill(i);
-          light.intensity = isShowDark ? 0 : (fx ? previewBlinder * 70 * roomGain : activeLightPower * 113 + previewBlinder * 70);
+          light.intensity = isShowDark ? 0 : (noLanding ? activeLightPower * 100 : 0) + previewBlinder * 70 * roomGain;
           continue;
         }
         slRuntime.computeFixtureProxySpotParams({
@@ -10012,7 +9942,7 @@ export class StageEngine {
           previewBlinder,
           roomGain,
           blackout: blackoutActive || darkOpening,
-        }, spotScratch);
+        }, spotScratch, this.beamDecks);
         light.position.set(spotScratch.posX, spotScratch.posY, spotScratch.posZ);
         light.target.position.set(spotScratch.targetX, spotScratch.targetY, spotScratch.targetZ);
         light.target.updateMatrixWorld();

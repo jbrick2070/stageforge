@@ -143,8 +143,9 @@ test('P4 Art-Net External Levels renders independently over desktop loopback and
     await page.getByRole('button', { name: /^Cue 2, Desk full,/ }).press('Enter');
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.activeCueId())).toBe('warm');
     await expect.poll(() => status(page).textContent(), { timeout: 6000 }).toContain('stale');
+    await expect.poll(async () => (await readLenses(page)).levels[0], { timeout: 1000 })
+      .toBeLessThan(left.levels[0] - contrast);
     const expired = await readLenses(page);
-    expect(expired.levels[0]).toBeLessThan(left.levels[0] - contrast);
     await send(0, 255);
     await expect.poll(async () => { const { levels } = await readLenses(page); return levels[1] - levels[0]; })
       .toBeGreaterThan(contrast);

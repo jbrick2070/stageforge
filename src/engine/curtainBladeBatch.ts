@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { withExportRole } from './exportRole';
-import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
+import { BEAM_DECK_GLSL, DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
+import type { BeamDeckUniforms } from './beamDecks';
 
 /**
  * Lazy-loaded Aerial Curtain Blade Batch for multi-cell pixel bars (X4 Bar 20, PXL Bar 16).
@@ -71,8 +72,7 @@ export const CURTAIN_BLADE_VERT = /* glsl */ `
 export const CURTAIN_BLADE_FRAG = /* glsl */ `
   #include <clipping_planes_pars_fragment>
   uniform float uFloorY;
-  uniform vec4 uStageDeckBounds;
-  uniform float uStageDeckY;
+  ${BEAM_DECK_GLSL}
   uniform vec4 uBackWallPlane;
 
   varying vec2 vUv;
@@ -111,15 +111,7 @@ export const CURTAIN_BLADE_FRAG = /* glsl */ `
     if (intensity <= 0.0005) discard;
 
     // Physical venue clipping matching VOLUMETRIC_BEAM_FRAG
-    if (vWorld.y < uFloorY - 0.02) discard;
-    if (
-      uStageDeckY > -900.0 &&
-      vWorld.y < uStageDeckY - 0.02 &&
-      vWorld.x >= uStageDeckBounds.x && vWorld.x <= uStageDeckBounds.y &&
-      vWorld.z >= uStageDeckBounds.z && vWorld.z <= uStageDeckBounds.w
-    ) {
-      discard;
-    }
+    if (vWorld.y < max(uFloorY, beamDeckHeight(vWorld)) - 0.02) discard;
     if (dot(vWorld, uBackWallPlane.xyz) + uBackWallPlane.w < -0.05) discard;
 
     // Sample governed per-cell intensity with subtle inter-beamlet trough shaping
@@ -263,8 +255,6 @@ export class CurtainBladeBatch {
       side: THREE.DoubleSide,
       uniforms: {
         uFloorY: { value: 0 },
-        uStageDeckBounds: { value: new THREE.Vector4(-11, 11, -5.5, 5.5) },
-        uStageDeckY: { value: -999 },
         uBackWallPlane: { value: new THREE.Vector4(0, 0, 1, 200) },
       },
     });
@@ -276,12 +266,15 @@ export class CurtainBladeBatch {
     this.mesh.renderOrder = 2;
   }
 
-  public syncVenueBounds(floorY: number, deckBounds: THREE.Vector4, deckY: number, backWallPlane: THREE.Vector4): void {
-    const u = this.mesh.material.uniforms;
-    u.uFloorY.value = floorY;
-    (u.uStageDeckBounds.value as THREE.Vector4).copy(deckBounds);
-    u.uStageDeckY.value = deckY;
-    (u.uBackWallPlane.value as THREE.Vector4).copy(backWallPlane);
+  public syncVenueBounds(decks: BeamDeckUniforms, backWallPlane: THREE.Vector4): void {
+    const mat = this.mesh.material;
+    const count = decks.uDeckRects.value.length;
+    if (mat.defines.DECK_COUNT !== count) {
+      mat.defines.DECK_COUNT = count;
+      mat.needsUpdate = true;
+    }
+    Object.assign(mat.uniforms, decks);
+    mat.uniforms.uBackWallPlane.value = backWallPlane;
   }
 
   public beginFrame(): void {

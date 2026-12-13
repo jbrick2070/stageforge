@@ -20,40 +20,41 @@ try {
   await vite.close();
 }
 
-test('Wave D3 (DL2): selectStableFixtureProxies picks 2 spatially separated units deterministically regardless of order', () => {
-  const { selectStableFixtureProxies } = surfaceMod;
-  const rig = [
-    { unitId: 'beam-r2', x: 9.0, y: 11.0, z: -2.0, isFloor: false, type: 'beam', motion: 'pan-tilt' },
-    { unitId: 'wash-l1', x: -7.5, y: 10.5, z: 1.0, isFloor: false, type: 'wash', motion: 'pan-tilt' },
-    { unitId: 'floor-c', x: 0.0, y: 1.5, z: -4.0, isFloor: true, type: 'beam', motion: 'pan-tilt' },
-    { unitId: 'wash-r1', x: 7.5, y: 10.5, z: 1.0, isFloor: false, type: 'wash', motion: 'pan-tilt' },
-    { unitId: 'beam-l2', x: -9.0, y: 11.0, z: -2.0, isFloor: false, type: 'beam', motion: 'pan-tilt' },
-    { unitId: 'wash-c', x: 0.0, y: 10.5, z: 1.0, isFloor: false, type: 'wash', motion: 'pan-tilt' },
-  ];
+test('fixture proxy selection follows brightness and retains lit incumbents near ties', () => {
+  const { selectFixtureProxies } = surfaceMod;
+  const makeFixture = (lastPreviewIntensity, fluxRatio = 1) => ({
+    lastPreviewIntensity, optics: { fluxRatio, length: 20 }, lensOffsetY: 0.4,
+    lastWorldX: 0, lastWorldY: 9, lastWorldZ: 0, lastAimX: 0, lastAimY: -1, lastAimZ: 0,
+  });
+  const floorOnly = { uDeckRects: { value: [] } };
+  const a = makeFixture(0.8);
+  const b = makeFixture(0.75);
+  const c = makeFixture(0.4, 1.5);
+  const sky = { ...makeFixture(1.6, 4), lastAimY: 1 };
+  const selected = [null, null];
+  const candidates = [sky, c, a, b];
 
-  const first = selectStableFixtureProxies(rig);
-  const reversed = selectStableFixtureProxies([...rig].reverse());
-  const rotated = selectStableFixtureProxies([...rig.slice(3), ...rig.slice(0, 3)]);
-
-  assert.equal(first.length, 2);
-  assert.deepEqual(reversed, first, 'order-invariant deterministic selection');
-  assert.deepEqual(rotated, first, 'rotation-invariant deterministic selection');
-  assert.notEqual(first[0], first[1]);
-  assert.ok(!first.includes('floor-c'), 'prefers overhead moving heads when >= 2 exist');
-
-  // Edge cases: 0, 1, and floor-only fallback
-  assert.deepEqual(selectStableFixtureProxies([]), []);
-  assert.deepEqual(selectStableFixtureProxies([rig[2]]), ['floor-c']);
-  const floorOnly = selectStableFixtureProxies([
-    { unitId: 'fl-b', x: 4, y: 1.5, z: -3, isFloor: true, type: 'beam', motion: 'pan-tilt' },
-    { unitId: 'fl-a', x: -4, y: 1.5, z: -3, isFloor: true, type: 'beam', motion: 'pan-tilt' },
-  ]);
-  assert.deepEqual(floorOnly, ['fl-a', 'fl-b']);
+  selectFixtureProxies(candidates, selected, floorOnly);
+  assert.deepEqual(selected, [a, b]);
+  c.lastPreviewIntensity = 0.58; // 0.87 is within 20% of the weaker incumbent.
+  selectFixtureProxies(candidates, selected, floorOnly);
+  assert.deepEqual(selected, [a, b]);
+  c.lastPreviewIntensity = 0.66;
+  selectFixtureProxies(candidates, selected, floorOnly);
+  assert.deepEqual(selected, [a, c]);
+  a.lastPreviewIntensity = 0;
+  b.lastPreviewIntensity = 0;
+  selectFixtureProxies(candidates, selected, floorOnly);
+  assert.deepEqual(selected, [null, c]);
+  c.lastPreviewIntensity = 0;
+  selectFixtureProxies(candidates, selected, floorOnly);
+  assert.deepEqual(selected, [null, null]);
 });
 
 test('Wave D3 (DL2): computeFixtureProxySpotParams tracks lens world pose, aim, zoom, color & governed blackout', () => {
   const { computeFixtureProxySpotParams, createMutableFixtureProxySpotParams } = surfaceMod;
   const out = createMutableFixtureProxySpotParams();
+  const floorOnly = { uDeckRects: { value: [] } };
 
   computeFixtureProxySpotParams({
     visible: true,
@@ -77,10 +78,10 @@ test('Wave D3 (DL2): computeFixtureProxySpotParams tracks lens world pose, aim, 
     previewBlinder: 0,
     roomGain: 1.0,
     blackout: false,
-  }, out);
+  }, out, floorOnly);
 
   assert.ok(Math.abs(out.posY - 9.6) < 1e-6, 'offset along aim by lensOffsetY');
-  assert.ok(Math.abs(out.targetY - (9.6 - 20)) < 1e-6, 'aims along committed aim axis');
+  assert.equal(out.targetY, 0, 'lands on the venue floor');
   assert.equal(out.r, 0.2);
   assert.equal(out.g, 0.8);
   assert.equal(out.b, 1.0);
@@ -98,7 +99,7 @@ test('Wave D3 (DL2): computeFixtureProxySpotParams tracks lens world pose, aim, 
     zoomScale: 0.35,
     previewR: 1, previewG: 0, previewB: 0,
     previewIntensity: 0.9, previewMaster: 1, previewBlinder: 0, roomGain: 1, blackout: false,
-  }, narrow);
+  }, narrow, floorOnly);
   assert.ok(narrow.angle < out.angle, 'tighter zoom narrows SpotLight cone angle');
 
   // Hard blackout or master 0 immediately kills intensity to exact 0
@@ -111,7 +112,7 @@ test('Wave D3 (DL2): computeFixtureProxySpotParams tracks lens world pose, aim, 
     zoomScale: 1.0,
     previewR: 1, previewG: 1, previewB: 1,
     previewIntensity: 1.5, previewMaster: 1.0, previewBlinder: 1.0, roomGain: 1.0, blackout: true,
-  }, out);
+  }, out, floorOnly);
   assert.equal(out.intensity, 0);
 });
 
@@ -161,7 +162,7 @@ test('Wave D3 (DL19): ShowCoupledFillEnvelope preserves exact 0 blackout (no 0.0
   assert.ok(out.ambientIntensity > firstStep);
   assert.ok(out.ambientIntensity <= LEGACY_HOUSE_AMBIENT_INTENSITY + 1e-6);
   assert.ok(out.environmentIntensity <= LEGACY_ENVIRONMENT_INTENSITY + 1e-6);
-  assert.ok(out.ambientIntensity > LEGACY_HOUSE_AMBIENT_INTENSITY * 0.95);
+  assert.ok(Math.abs(out.ambientIntensity - LEGACY_HOUSE_AMBIENT_INTENSITY * 0.9) < 1e-4);
 
   // Instant darkening on blackout: exact 0.0, NO 0.06 floor!
   env.step({

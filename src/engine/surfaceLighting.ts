@@ -1,11 +1,9 @@
 import type { RenderTier } from './hardwareMaterials';
-import type { FixtureMotion } from './fixtureModels';
+import type { BeamDeckUniforms } from './beamDecks';
 import type { QualityPresentationExtras } from './qualityPolicy';
 
 export const DESKTOP_LED_HDR_EMISSIVE_GAIN = 1.6;
 export const DEFAULT_LED_EMISSIVE_GAIN = 1.0;
-export const FIXTURE_PROXY_COUNT = 2;
-
 export const LEGACY_HOUSE_AMBIENT_INTENSITY = 0.36;
 export const LEGACY_ENVIRONMENT_INTENSITY = 0.55;
 
@@ -22,14 +20,16 @@ export const DEFAULT_QUALITY_PRESENTATION: Readonly<QualityPresentationExtras> =
   contactGrounding: false,
 });
 
-export interface FixtureProxyCandidate {
-  readonly unitId: string;
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  readonly isFloor: boolean;
-  readonly type: 'beam' | 'wash';
-  readonly motion: FixtureMotion;
+interface FixtureProxyCandidate {
+  readonly lastPreviewIntensity: number;
+  readonly lastWorldX: number;
+  readonly lastWorldY: number;
+  readonly lastWorldZ: number;
+  readonly lastAimX: number;
+  readonly lastAimY: number;
+  readonly lastAimZ: number;
+  readonly lensOffsetY: number;
+  readonly optics: { readonly fluxRatio: number; readonly length: number };
 }
 
 export interface FixtureProxyFrameSample {
@@ -96,68 +96,64 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function compareProxyOrder(a: FixtureProxyCandidate, b: FixtureProxyCandidate): number {
-  if (Math.abs(a.x - b.x) > 1e-4) return a.x - b.x;
-  if (Math.abs(a.z - b.z) > 1e-4) return a.z - b.z;
-  return a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0;
-}
-
-/**
- * DL2: Rig-stable fixture proxy binding computed ONLY on structural rig commit.
- * Chooses up to 2 eligible, spatially separated moving-head units with deterministic tie-breaking,
- * avoiding per-frame brightness re-ranking flicker and adding zero new lights.
- */
-export function selectStableFixtureProxies(
-  candidates: readonly FixtureProxyCandidate[],
-): string[] {
-  if (candidates.length === 0) return [];
-
-  const overheadMoving = candidates.filter((c) => !c.isFloor && c.motion !== 'fixed');
-  const overhead = overheadMoving.length >= FIXTURE_PROXY_COUNT
-    ? overheadMoving
-    : candidates.filter((c) => !c.isFloor);
-  const moving = overhead.length >= FIXTURE_PROXY_COUNT
-    ? overhead
-    : candidates.filter((c) => c.motion !== 'fixed');
-  const pool = moving.length >= FIXTURE_PROXY_COUNT ? moving : candidates;
-
-  if (pool.length === 1) return [pool[0].unitId];
-
-  let bestScore = -Infinity;
-  let bestFirst: FixtureProxyCandidate | null = null;
-  let bestSecond: FixtureProxyCandidate | null = null;
-
-  for (let i = 0; i < pool.length; i++) {
-    for (let j = i + 1; j < pool.length; j++) {
-      const orderedFirst = compareProxyOrder(pool[i], pool[j]) <= 0 ? pool[i] : pool[j];
-      const orderedSecond = orderedFirst === pool[i] ? pool[j] : pool[i];
-
-      const sepX = Math.abs(orderedSecond.x - orderedFirst.x);
-      const sepXZ = Math.hypot(orderedSecond.x - orderedFirst.x, orderedSecond.z - orderedFirst.z);
-      const oppositeSides = orderedFirst.x < -0.25 && orderedSecond.x > 0.25 ? 1 : 0;
-      const washBonus = (orderedFirst.type === 'wash' ? 0.5 : 0) + (orderedSecond.type === 'wash' ? 0.5 : 0);
-      const symmetryPenalty = Math.abs((orderedFirst.x + orderedSecond.x) * 0.5) * 0.35;
-      const score = Math.min(sepX, 20) + Math.min(sepXZ, 24) * 0.25 + oppositeSides * 4.5 + washBonus - symmetryPenalty;
-      const qScore = Math.round(score * 1e4);
-
-      const better = qScore > bestScore || (
-        qScore === bestScore &&
-        bestFirst !== null &&
-        bestSecond !== null &&
-        (
-          orderedFirst.unitId < bestFirst.unitId ||
-          (orderedFirst.unitId === bestFirst.unitId && orderedSecond.unitId < bestSecond.unitId)
-        )
-      );
-      if (bestFirst === null || better) {
-        bestScore = qScore;
-        bestFirst = orderedFirst;
-        bestSecond = orderedSecond;
-      }
+/** Retain grounded, lit incumbents until a challenger has a 20% brightness advantage. */
+export function selectFixtureProxies<T extends FixtureProxyCandidate>(
+  candidates: readonly T[],
+  selected: [T | null, T | null],
+  decks: BeamDeckUniforms,
+): void {
+  let first: T | null = null;
+  let second: T | null = null;
+  let firstScore = 0;
+  let secondScore = 0;
+  for (const fx of candidates) {
+    if (fx.lastPreviewIntensity <= 0.001 || fx.lastAimY >= -1e-4) continue;
+    const incumbent = fx === selected[0] || fx === selected[1];
+    const score = fx.lastPreviewIntensity * fx.optics.fluxRatio * (incumbent ? 1.2 : 1);
+    if (score <= secondScore || !Number.isFinite(landingDistance(
+      fx.lastWorldX + fx.lastAimX * fx.lensOffsetY,
+      fx.lastWorldY + fx.lastAimY * fx.lensOffsetY,
+      fx.lastWorldZ + fx.lastAimZ * fx.lensOffsetY,
+      fx.lastAimX, fx.lastAimY, fx.lastAimZ, fx.optics.length, decks,
+    ))) continue;
+    if (score > firstScore) {
+      second = first;
+      secondScore = firstScore;
+      first = fx;
+      firstScore = score;
+    } else {
+      second = fx;
+      secondScore = score;
     }
   }
 
-  return bestFirst && bestSecond ? [bestFirst.unitId, bestSecond.unitId] : [];
+  // Keep the same spotlight slot when the two retained fixtures trade rank.
+  if ((first && first === selected[1]) || (second && second === selected[0])) {
+    selected[0] = second;
+    selected[1] = first;
+  } else {
+    selected[0] = first;
+    selected[1] = second;
+  }
+}
+
+function landingDistance(
+  ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
+  maxDistance: number, decks: BeamDeckUniforms,
+): number {
+  if (dy >= -1e-4) return Infinity;
+  const floor = -oy / dy;
+  let nearest = floor > 0 && floor <= maxDistance ? floor : Infinity;
+  const rects = decks.uDeckRects.value;
+  for (let i = 0; i < rects.length; i++) {
+    const t = (decks.uDeckHeights.value[i] - oy) / dy;
+    if (t <= 0 || t > maxDistance || t >= nearest) continue;
+    const x = ox + dx * t;
+    const z = oz + dz * t;
+    const { x: minX, y: minZ, z: maxX, w: maxZ } = rects[i];
+    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) nearest = t;
+  }
+  return nearest;
 }
 
 /**
@@ -167,11 +163,14 @@ export function selectStableFixtureProxies(
 export function computeFixtureProxySpotParams(
   sample: FixtureProxyFrameSample,
   out: MutableFixtureProxySpotParams,
+  decks: BeamDeckUniforms,
 ): void {
-  const reach = clamp(sample.opticsLength, 6, 32);
   const lensX = sample.worldX + sample.aimX * sample.lensOffsetY;
   const lensY = sample.worldY + sample.aimY * sample.lensOffsetY;
   const lensZ = sample.worldZ + sample.aimZ * sample.lensOffsetY;
+
+  const reach = Math.min(sample.opticsLength, landingDistance(lensX, lensY, lensZ,
+    sample.aimX, sample.aimY, sample.aimZ, sample.opticsLength, decks));
 
   out.posX = lensX;
   out.posY = lensY;
@@ -314,8 +313,8 @@ export class ShowCoupledFillEnvelope {
     this.value = clamp(this.value, 0, 1);
 
     const curve = this.value <= 1e-4 ? 0 : Math.pow(this.value, 0.72);
-    out.ambientIntensity = LEGACY_HOUSE_AMBIENT_INTENSITY * curve * safeRoom * safeAmbient;
-    out.environmentIntensity = LEGACY_ENVIRONMENT_INTENSITY * curve * safeRoom * safeAmbient;
+    out.ambientIntensity = LEGACY_HOUSE_AMBIENT_INTENSITY * 0.9 * curve * safeRoom * safeAmbient;
+    out.environmentIntensity = LEGACY_ENVIRONMENT_INTENSITY * 0.9 * curve * safeRoom * safeAmbient;
     out.envelope = this.value;
     out.active = true;
   }
@@ -347,7 +346,7 @@ export function resolveLedEmissiveGain(input: {
 }
 
 export interface SurfaceLightingRuntime {
-  readonly selectStableFixtureProxies: typeof selectStableFixtureProxies;
+  readonly selectFixtureProxies: typeof selectFixtureProxies;
   readonly computeFixtureProxySpotParams: typeof computeFixtureProxySpotParams;
   readonly createMutableFixtureProxySpotParams: typeof createMutableFixtureProxySpotParams;
   readonly createShowCoupledFillEnvelope: () => ShowCoupledFillEnvelope;
@@ -356,7 +355,7 @@ export interface SurfaceLightingRuntime {
 }
 
 export const surfaceLightingRuntime: SurfaceLightingRuntime = Object.freeze({
-  selectStableFixtureProxies,
+  selectFixtureProxies,
   computeFixtureProxySpotParams,
   createMutableFixtureProxySpotParams,
   createShowCoupledFillEnvelope: () => new ShowCoupledFillEnvelope(),

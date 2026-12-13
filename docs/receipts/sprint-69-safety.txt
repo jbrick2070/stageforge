@@ -45,7 +45,7 @@ crowd-settings.spec.mjs > an arena show with an old seated share can edit shares
 crowd-settings.spec.mjs > crowd controls save, reopen and restore the same crowd without changing the stage GLB @safety
 cue-stack.spec.mjs > a live override keeps GO, timed follow, Xbox D-pad and the saved show on the same stack position @safety
 d1-nav-crowd-recovery.spec.mjs > Wave D1 — Planet Zoo Cinema Nav, Live Steamboat Crowd, Safe Hotkeys & Session Recovery > Studio: ? shortcut overlay, Editor Enter GO, Shift+S safety + release order, Store + Next, Stage Designer discard prompt & IndexedDB session recovery @safety
-d3-surface-lighting.spec.mjs > Wave D3 — Light That Lands (DL1-DL3, DL19-DL20) > rig-stable fixture proxies, true blackout & show-coupled fill, LED HDR gain + haze fog, and Balanced+ contact grounding @safety
+d3-surface-lighting.spec.mjs > Wave D3 — Light That Lands (DL1-DL3, DL19-DL20) > cue-driven fixture proxies, true blackout & show-coupled fill, LED HDR gain + haze fog, and Balanced+ contact grounding @safety
 d4-capture-deliverables.spec.mjs > D4 Real-Time Recording: probes codec, disarms DMX & outbound timecode without auto-rearm, locks <= 3 Hz governor, saves decodable video, and cancels cleanly @safety
 d4-capture-deliverables.spec.mjs > D4 Single-Frame PNG Still Export: exports valid 1920x1080 PNG, restores viewport/camera, and preserves blackout black @safety
 d5-linked-views.spec.mjs > linked plan and real 3D picking share a durable fixture through editing, history, reopening and layers @safety

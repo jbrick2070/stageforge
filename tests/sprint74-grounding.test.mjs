@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { createServer } from 'vite';
+import * as THREE from 'three';
+
+let vite, signalTower, presets, equipment, fixturePlacement, stageDesign, grounding, beamDecks, surfaceLighting, optics;
+
+before(async () => {
+  vite = await createServer({ configFile: false, server: { middlewareMode: true, ws: false }, logLevel: 'error' });
+  [
+    { SIGNAL_TOWER: signalTower }, { RIG_TEMPLATES: presets }, equipment, fixturePlacement, stageDesign,
+    grounding, beamDecks, surfaceLighting, optics,
+  ] = await Promise.all([
+    '/src/data/signalTower.ts', '/src/data/presets.ts', '/src/data/stageEquipment.ts',
+    '/src/data/fixturePlacement.ts', '/src/data/stageDesign.ts', '/src/engine/venueGrounding.ts',
+    '/src/engine/beamDecks.ts', '/src/engine/surfaceLighting.ts', '/src/engine/concertOpticsDirector.ts',
+  ].map(path => vite.ssrLoadModule(path)));
+});
+
+after(() => vite?.close());
+
+test('Signal Tower contact pads follow booth, apron wedges, bottom subs, and floor FX', () => {
+  const pads = grounding.contactShadowPlacements(signalTower);
+  const expectPad = (x, y, z) => assert.ok(pads.some(p =>
+    p.x === x && p.z === z && Math.abs(p.supportY - y - 0.004) < 1e-6), `no pad at ${x}, ${y}, ${z}`);
+  expectPad(0, 2.25, equipment.DJ_BOOTH_Z);
+  const monitors = equipment.monitorPositions(signalTower);
+  assert.ok(monitors.some(monitor => monitor.y === 1.5));
+  for (const { x, y, z } of monitors) expectPad(x, y, z);
+  for (const { x, supportY, z, level } of equipment.subwooferPositions(signalTower)) {
+    if (level === 0) expectPad(x, supportY, z);
+  }
+  for (const fx of signalTower.floorFx) {
+    for (let i = 0; i < fx.count; i++) {
+      const { x, y, z } = fixturePlacement.floorFixturePose(signalTower, fx, i);
+      expectPad(x, y, z);
+    }
+  }
+  assert.ok(pads.every(({ x, z, supportY }) =>
+    Math.abs(supportY - stageDesign.stageSurfaceHeight(signalTower, x, z) - 0.004) < 1e-6));
+  assert.ok(pads.some(({ z, supportY }) => z > 6 && z < 6.3 && supportY === 0.004), 'apron skirt sits on the venue floor');
+});
+
+test('legacy contact pads use the centered deck, honor equipment toggles and fit the live instance capacity', () => {
+  const arena = presets.blank_stage;
+  const rig = {
+    ...arena, stageWidth: 20, stageDepth: 10, stageHeight: 1.25, platforms: undefined, floorFx: [],
+    audioRig: { ...arena.audioRig, monitorCount: 2, djBooth: true, subWall: false },
+  };
+  const pads = grounding.contactShadowPlacements(rig);
+  assert.equal(pads.filter(p => p.supportY === 1.254).length, 3);
+  assert.ok(pads.some(p => p.z === 5.24 && p.supportY === 0.004));
+  const empty = { ...rig, platforms: [], audioRig: { ...rig.audioRig, monitorCount: 0, djBooth: false } };
+  assert.deepEqual(grounding.contactShadowPlacements(empty), []);
+
+  const scene = new THREE.Scene();
+  const batch = new grounding.ContactShadowSystem(scene, 2);
+  try {
+    assert.equal(batch.rebuildFromRig(rig, true), 2);
+    assert.equal(batch.mesh.geometry.instanceCount, 2);
+    assert.ok(Math.abs(batch.mesh.geometry.getAttribute('shadowCenter').getY(0) - 1.254) < 1e-6);
+    assert.equal(batch.rebuildFromRig(rig, false), 0);
+    assert.equal(batch.mesh.visible, false);
+  } finally {
+    batch.dispose();
+  }
+});
+
+test('authored grounding swaps synchronously to the existing layout during XR and restores on exit', async () => {
+  const scene = new THREE.Scene();
+  let xrLease = false;
+  const director = new optics.ConcertOpticsDirector({
+    scene, mats: {}, renderer: { xr: { isPresenting: false } },
+    getCurrentRig: () => signalTower, isDisposed: () => false,
+    hasWebXrLease: () => xrLease, useLegacyContactLayout: () => xrLease,
+  });
+  try {
+    await director.setVenueGroundingEnabled(true);
+    const shadows = scene.getObjectByName('Analytic contact shadows');
+    const centers = shadows.geometry.getAttribute('shadowCenter');
+    const studioCount = shadows.geometry.instanceCount;
+    assert.ok(Math.abs(centers.getY(0) - 2.254) < 1e-6, 'Studio booth pad uses the console island');
+    xrLease = true;
+    director.onWebXrEnter();
+    assert.equal(shadows.geometry.instanceCount, 49, 'XR retains the original Signal Tower pad count');
+    assert.ok(Math.abs(centers.getY(0) - 0.004) < 1e-6, 'XR retains the original first skirt pad');
+    xrLease = false;
+    director.onWebXrExit();
+    assert.equal(shadows.geometry.instanceCount, studioCount);
+    assert.ok(Math.abs(centers.getY(0) - 2.254) < 1e-6);
+  } finally {
+    director.dispose();
+  }
+  assert.equal(scene.getObjectByName('Analytic contact shadows'), undefined);
+});
+
+test('beam rectangles retain the six largest tops in Studio and the two largest in XR', () => {
+  const { selectBeamDecks } = beamDecks;
+  const platforms = [...signalTower.platforms, { id: 'small', x: 40, z: 0, width: 1, depth: 1, height: 6 }];
+  const rig = { ...signalTower, platforms };
+  const studio = selectBeamDecks(rig, false);
+  const xr = selectBeamDecks(rig, true);
+  const rects = studio.uDeckRects.value.map(rect => rect.toArray());
+  assert.equal(rects.length, 6);
+  assert.deepEqual(xr.uDeckRects.value.map(rect => rect.toArray()), rects.slice(0, 2));
+  assert.deepEqual(Array.from(xr.uDeckHeights.value), Array.from(new Float32Array([1.8, 2.85])));
+  assert.equal(studio.uDeckTop.value, 2.85);
+  assert.ok(rects.every(rect => rect[0] < 39.5));
+  assert.equal(platforms[6].id, 'small');
+  const legacy = selectBeamDecks({ ...rig, platforms: undefined }, false);
+  assert.equal(legacy.uDeckRects.value.length, 1);
+  assert.deepEqual(legacy.uDeckRects.value[0].toArray(),
+    [-rig.stageWidth / 2, -rig.stageDepth / 2, rig.stageWidth / 2, rig.stageDepth / 2]);
+  assert.equal(selectBeamDecks({ ...rig, platforms: [] }, false).uDeckRects.value.length, 0);
+});
+
+test('proxy targets use the first finite ray hit across levels, with a floor and throw fallback', () => {
+  const { computeFixtureProxySpotParams, createMutableFixtureProxySpotParams } = surfaceLighting;
+  const decks = beamDecks.selectBeamDecks(signalTower, false);
+  const out = createMutableFixtureProxySpotParams();
+  const sample = {
+    type: 'beam', visible: true, worldX: 0, worldY: 9, worldZ: 0, aimX: 0, aimY: -1, aimZ: 0,
+    lensOffsetY: 0.25, opticsLength: 20, opticsFarRadius: 2, fluxRatio: 1, zoomScale: 1,
+    previewR: 1, previewG: 1, previewB: 1, previewIntensity: 1, previewMaster: 1,
+    previewBlinder: 0, roomGain: 1, blackout: false,
+  };
+  const hit = changes => {
+    computeFixtureProxySpotParams({ ...sample, ...changes }, out, decks);
+    return out.targetY;
+  };
+  assert.ok(Math.abs(hit({ worldX: 6.5 }) - 1.8) < 1e-6);
+  assert.equal(hit({}), 2.25);
+  assert.equal(hit({ worldZ: 5.4 }), 1.5);
+  assert.equal(hit({ worldZ: 8 }), 0);
+  assert.equal(hit({ aimY: 1 }), 29.25);
+  assert.equal(hit({ opticsLength: 5 }), 3.75);
+  // The angled ray reaches the console island first even though its floor endpoint lies outside the island.
+  assert.equal(hit({ worldX: -7.2, aimX: 0.8, aimY: -0.6 }), 2.25);
+});

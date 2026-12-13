@@ -463,10 +463,20 @@ test('Sprint 23B: neon frame desktop and phone CPU p50 budgets @serial-perf', as
   laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
 
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await page.setViewportSize({ width: 390, height: 844 });
-  const phonePairs = await measurePairs(page, 3, 10, 30);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
+  let phonePairs;
+  try {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    phonePairs = await measurePairs(page, 5, 15, 60);
+    for (const { probe, report } of phonePairs) {
+      expect(probe.pacing).toBe('full');
+      expect(report.cpuTotalMs.count).toBe(60);
+    }
+  } finally {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
+    await cdp.detach().catch(() => {});
+  }
   const phone = summarize(phonePairs);
   phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3));
   phone.debugRenderer = phonePairs[0].probe.debugRenderer;

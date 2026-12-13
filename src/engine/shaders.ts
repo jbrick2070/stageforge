@@ -161,6 +161,31 @@ export const VOLUMETRIC_BEAM_VERT = /* glsl */ `
   }
 `;
 
+export const BEAM_DECK_GLSL = /* glsl */ `
+  #ifndef DECK_COUNT
+  #define DECK_COUNT 0
+  #endif
+  #if DECK_COUNT > 0
+  uniform vec4 uDeckRects[DECK_COUNT];
+  uniform float uDeckHeights[DECK_COUNT];
+  uniform float uDeckTop;
+  #endif
+  float beamDeckHeight(vec3 p) {
+    float h = 0.0;
+    #if DECK_COUNT > 0
+    if (p.y < uDeckTop + 0.24) {
+      for (int i = 0; i < DECK_COUNT; ++i) {
+        vec4 r = uDeckRects[i];
+        if (all(greaterThanEqual(p.xz, r.xy)) && all(lessThanEqual(p.xz, r.zw))) {
+          h = max(h, uDeckHeights[i]);
+        }
+      }
+    }
+    #endif
+    return h;
+  }
+`;
+
 export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   #include <clipping_planes_pars_fragment>
 #ifdef INSTANCED_BEAM
@@ -179,8 +204,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
   uniform vec4 uGobo;
 #endif
   uniform float uFloorY;
-  uniform vec4 uStageDeckBounds;
-  uniform float uStageDeckY;
+  ${BEAM_DECK_GLSL}
   uniform vec4 uBackWallPlane;
   // Optional scene-global finite scrim plane blocker (uScrimNormalT.w == 0 disables attenuation).
   uniform vec3 uScrimCenter;
@@ -295,10 +319,8 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     float edgeSoft = smoothstep(0.0, BEAM_EDGE_SOFTNESS, chord);
     // Finite analytic soft intersections against floor, bounded stage deck, and oriented back wall.
     float floorFade = smoothstep(-0.04, 0.28, vWorld.y - uFloorY);
-    float inDeck = step(uStageDeckBounds.x, vWorld.x) * step(vWorld.x, uStageDeckBounds.y)
-      * step(uStageDeckBounds.z, vWorld.z) * step(vWorld.z, uStageDeckBounds.w)
-      * step(uFloorY + 0.05, uStageDeckY);
-    float deckFade = mix(1.0, smoothstep(-0.04, 0.24, vWorld.y - uStageDeckY), inDeck);
+    float deckY = beamDeckHeight(vWorld);
+    float deckFade = deckY > 0.0 ? smoothstep(-0.04, 0.24, vWorld.y - deckY) : 1.0;
     float wallDist = dot(vWorld, uBackWallPlane.xyz) + uBackWallPlane.w;
     float wallFade = smoothstep(-0.05, 0.36, wallDist);
     float scrimAtten = 1.0;
