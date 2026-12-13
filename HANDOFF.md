@@ -80,8 +80,8 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 
 **Current position.**
 - Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
-- Wave A and Look 1 are shipped through `ae1b784` and `183beba`, respectively. Sprint 68 shipped at `394b5d0`. Sprint 70 closes Wave B after the final Pages check.
-- Next is Q01, Sprint 75. GPT-6.3 Astra approved the owner-requested reordering on 2026-12-13 in `sprint-queue-rebaseline-20261213-astra-reply.md`.
+- Wave A, Look 1 and Wave B are shipped through `ae1b784`, `183beba` and `09f32b6`, respectively.
+- Sprint 75 closes Wave D. Q02, Sprint 77, follows its Pages deployment. GPT-6.3 Astra approved the owner-requested reordering on 2026-12-13 in `sprint-queue-rebaseline-20261213-astra-reply.md`.
 
 #### Waves
 
@@ -985,6 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-75-design-astra-reply.md`. Its checkout read failed. Verified the reserve and confetti progression in source and exercised active Detroit venue swaps under the same headset lease.
 - Sonnet 5.5 found 0 Critical, 0 High, 2 Medium and 0 Low in `sprint-75-qa-09f32b6.md`. Fixed cue-ID-only handling and scenery readiness with regressions.
 - `src/engine/StageEngine.ts` normalized SHA-256 `34840cec5c8ed1af6c4dc3c8bc0c7fd74b2e1ea29c307ab1cb47e1cc1dc16cb2` → `718f6af1bffbb4a1f95bd835a1adcfa106760744afccbdaecfd6b337cf1ea48e` for the XR base measurement, generated crowd budget and scenery readiness.
-- `gate-wave-20261213-092635.log` passed 1,185 units, 486 browser cases with 11 configured skips, 31 serial cases, and 41 built Desktop cases with 1 configured skip. The focused built Desktop handoff also passed.
+- `gate-wave-20261213-092635.log` passed 1,243 units, 486 browser cases with 11 configured skips, 31 serial cases, and 41 built Desktop cases with 1 configured skip. The focused built Desktop handoff also passed.
 - Startup deltas were −221 B Studio and +1,373 B XR by default, and −122 B Studio and +1,494 B XR on `/stageforge/`. The Pages guard passed and the default build was restored.
-- Physical Quest 3S witness pending. The checkout stays on local `main`.
+- Final Sonnet review `sprint-75-qa-11a30ce.md` found no Critical, High or Medium defects. Five Low findings cover scenery-load failure and stalls, the pending-admission label and visual recovery after triangle pressure. Integrated Neon review `wave-d-agy-11a30ce.md` found no blockers, flagged 42 B of remaining XR startup headroom, and noted the pending label and lack of a browser base-only refusal case. Unit tests cover base-only refusal. Physical Quest 3S witness remains pending.
