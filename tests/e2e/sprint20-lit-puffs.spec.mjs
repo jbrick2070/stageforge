@@ -1,5 +1,6 @@
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
+import { waitForPosedCrowd } from '../support/wait-for-posed-crowd.mjs';
 import { expect, test } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -667,6 +668,7 @@ test('Sprint 20: Desktop & 390x844 phone-like warmed A/B benchmarks, low-tier ca
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await waitForPosedCrowd(page);
   await page.evaluate(() => {
     const p = window.stageforgeProbe;
     p.patchShowState({
@@ -703,6 +705,7 @@ test('Sprint 20: Desktop & 390x844 phone-like warmed A/B benchmarks, low-tier ca
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.measureFrames)).toBe('function');
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await waitForPosedCrowd(page);
   await page.evaluate(() => {
     const p = window.stageforgeProbe;
     p.patchShowState({

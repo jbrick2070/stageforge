@@ -47,8 +47,11 @@ async function checkExtendedShow(page, devBuffers) {
     const p = window.stageforgeProbe;
     return { legacy: p.dmxSnapshot(), extended: p.simulatedDmxSnapshot?.(), physical: p.physicalDmxSnapshot(), seq: p.controlLoopHealth().seq };
   });
-  await expect.poll(async () => (await readBuffers()).physical.u2.slice(0, 3).some(Boolean)).toBe(true);
-  const initial = await readBuffers();
+  let initial;
+  await expect.poll(async () => {
+    initial = await readBuffers();
+    return initial.physical.u2.slice(0, 3).some(Boolean);
+  }).toBe(true);
   if (devBuffers) expect(initial.extended[3][22]).toBeGreaterThan(5);
   if (devBuffers) expect(initial.extended[3][100]).toBeGreaterThan(5);
   if (devBuffers) expect(initial.extended[16][511]).toBeGreaterThan(5);

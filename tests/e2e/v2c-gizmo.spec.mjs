@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { waitForPosedCrowd } from '../support/wait-for-posed-crowd.mjs';
 
 async function openDesk(page) {
   await page.goto('/?probe&no-sw');
@@ -15,7 +16,14 @@ async function openDesk(page) {
 
 test('@safety V2c 3D transform gizmo moves and rotates truss pods via bounds-outline preview with zero mid-drag rebuilds, single undo, and safe output', async ({ page }) => {
   test.setTimeout(120_000);
+  const crowdChunk = /\/concertCrowdArchetypes(?:-[^/]+)?\.(?:js|ts)$/;
+  const poses = Promise.withResolvers();
+  await page.route(crowdChunk, async route => {
+    await poses.promise;
+    await route.continue();
+  });
   await openDesk(page);
+  await page.getByRole('button', { name: /^Cue 4, Arena Rock,/ }).first().click();
 
   // Open Linked 2D/3D Plan workspace and select a rig truss pod.
   await page.getByRole('button', { name: 'Views', exact: true }).click();
@@ -43,6 +51,19 @@ test('@safety V2c 3D transform gizmo moves and rotates truss pods via bounds-out
     return Boolean(g.attached && g.helperInScene && g.previewKind === 'bounds' && g.handlesScreen?.X);
   })).toBe(true);
 
+  const rebuildsWhileHeld = await page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics().rigRebuildCount);
+  poses.resolve();
+  await page.waitForFunction(() =>
+    Boolean(window.stageforgeProbe.getOfflineSessionHost().opticsDirector.getConcertCrowdModuleSync()),
+    undefined, { timeout: 15_000 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics())).toMatchObject({
+    attached: true, dragging: false, rigRebuildCount: rebuildsWhileHeld,
+  });
+  await translateBtn.click();
+  await waitForPosedCrowd(page);
+  await translateBtn.click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics().attached)).toBe(true);
   const rebuildsBefore = await page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics().rigRebuildCount);
   const posBefore = await inspector.innerText();
   const handleX = await page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics().handlesScreen.X);

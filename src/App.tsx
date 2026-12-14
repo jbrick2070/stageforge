@@ -1681,6 +1681,8 @@ export const App: React.FC = () => {
   const [selectionFilter, setSelectionFilter] = useState<SelectionFilterCategory>('all');
   const [moveFixture3D, setMoveFixture3D] = useState(false);
   const [gizmoMode, setGizmoMode] = useState<GizmoMode | null>(null);
+  const gizmoModeRef = useRef(gizmoMode);
+  gizmoModeRef.current = gizmoMode;
   const gizmoDocRevRef = useRef({ rig, stage: studioStage, rev: 0 });
   if (gizmoDocRevRef.current.rig !== rig || gizmoDocRevRef.current.stage !== studioStage) {
     gizmoDocRevRef.current = { rig, stage: studioStage, rev: gizmoDocRevRef.current.rev + 1 };
@@ -3593,7 +3595,7 @@ export const App: React.FC = () => {
                   module => { crowdPoses = module ? 'ready' : 'settled'; },
                   () => { crowdPoses = 'settled'; },
                 );
-              } else if (crowdPoses === 'ready') {
+              } else if (crowdPoses === 'ready' && !gizmoModeRef.current && !engine.previewSpotlightState()) {
                 crowdPoses = 'settled';
                 void engine.setCrowdPresentation('posed');
               }

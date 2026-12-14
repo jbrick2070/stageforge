@@ -6,6 +6,7 @@ import {
 } from '../support/phone-perf-benchmark.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
+import { waitForPosedCrowd } from '../support/wait-for-posed-crowd.mjs';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -511,6 +512,8 @@ test('Sprint 23A: controlled intermediate colour bars decode video once on main 
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.setSecondaryScreenStates)).toBe('function');
+  await page.getByRole('button', { name: /^Cue 4, Arena Rock,/ }).first().click();
+  await waitForPosedCrowd(page);
   await openAuthoredShow(page);
 
   const evidence = await page.evaluate(async () => {

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { Color } from 'three';
 import { installApcMidiMock } from '../support/apc40-midi.mjs';
 import { expect, test } from '@playwright/test';
+import { waitForPosedCrowd } from '../support/wait-for-posed-crowd.mjs';
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
 const barSec = bar => 0.096 + bar * 4 * 60 / 122;
@@ -680,9 +681,11 @@ async function openFullScreenStack(page) {
 
 test('Signal Tower stays within the render budget with the full screen stack and lasers active @safety', async ({ page }) => {
   await openFullScreenStack(page);
-  const stats = await read(page, 'renderStats');
-  const humans = (await read(page, 'graphicsProbe')).detailedHumans;
-  const detailedTriangles = humans?.triangles ?? 0;
+  await waitForPosedCrowd(page);
+  const { stats, detailedTriangles } = await page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    return { stats: probe.renderStats(), detailedTriangles: probe.graphicsProbe().detailedHumans?.triangles ?? 0 };
+  });
   expect(stats.tier).toBe('high');
   expect(stats.calls).toBeGreaterThan(0);
   expect(stats.calls).toBeLessThanOrEqual(270);
