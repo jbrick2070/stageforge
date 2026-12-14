@@ -262,6 +262,7 @@ test('the on-axis grid sample matches Measure, respects local visibility and sta
   await afterFrames(page, 16);
   expect((await lux(page)).sampleCount).toBe(stopped);
   await page.reload();
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.luxOverlay === 'function');
   await expect.poll(async () => (await lux(page)).sampleCount).toBe(0);
   await expect(legend(page)).toHaveCount(0);
   await assertOutputOff(page);

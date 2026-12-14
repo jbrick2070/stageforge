@@ -48,6 +48,7 @@ test('undo and redo a standalone rig import preserve a later master level adjust
   const look = () => page.evaluate(() => window.stageforgeProbe.showStateSummary());
   const rigName = () => page.evaluate(() => window.stageforgeProbe.rig().name);
   await page.goto('/?probe');
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.rig === 'function');
   await expect.poll(rigName).toBe('Signal Tower Broadcast Rig');
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
