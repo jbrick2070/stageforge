@@ -88,6 +88,11 @@ test('F2 render: flames + fountains non-black when fired, readPixels 0 on blacko
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   await openStudio(page);
+  // Complete optional housing uploads before measuring spectacle shader stability.
+  await expect.poll(() => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    return probe.graphicsProbe().tier === 'low' || probe.renderStats().gearMeshes > 0;
+  }), POLL).toBe(true);
   await installHelpers(page);
 
   const r = await page.evaluate(async () => {
