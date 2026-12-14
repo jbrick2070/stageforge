@@ -498,6 +498,7 @@ export function populateConcertTemplateInstanceAttributes(
   geometry: THREE.BufferGeometry,
   instances: readonly ConcertTemplateInstanceInput[],
   seed = 0x1928cafe,
+  ambientPhones = true,
 ): Uint8Array {
   const count = instances.length;
   const archetypes = new Float32Array(count);
@@ -516,7 +517,7 @@ export function populateConcertTemplateInstanceAttributes(
     } else if (inst.phone) {
       archId = 'phone-recording';
     } else {
-      archId = r < 0.44 ? 'standing-casual'
+      archId = r < 0.44 || (r >= 0.86 && !ambientPhones) ? 'standing-casual'
         : r < 0.68 ? 'hands-raised'
           : r < 0.86 ? 'hoodie-one-arm'
             : 'phone-recording';
@@ -556,6 +557,27 @@ attribute vec2 crowdSurface;
 attribute vec3 crowdSkinColor;
 attribute vec3 crowdClothingColor;
 varying float vCrowdScreenMask;
+attribute float crowdArchetype;
+attribute vec4 crowdArmPart;
+uniform float uCrowdArmLift;
+uniform float uCrowdArmWave;
+
+float concertArmLift(float arch, float partCode, float globalLift, float variation) {
+  float lift = clamp(globalLift, 0.0, 1.0);
+  float result = 0.0;
+  if (partCode > 0.5 && partCode < 1.5) {
+    if (arch > 0.5 && arch < 1.5) result = min(1.0, 0.82 + 0.18 * lift);
+    else if (arch > 1.5 && arch < 2.5) result = 0.10 + 0.30 * lift * (0.6 + 0.4 * variation);
+    else if (arch > 2.5) result = 0.54 + 0.08 * lift;
+    else result = 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
+  } else if (partCode > 1.5 && partCode < 2.5) {
+    if (arch > 0.5 && arch < 1.5) result = min(1.0, 0.85 + 0.15 * lift);
+    else if (arch > 1.5 && arch < 2.5) result = min(1.0, 0.78 + 0.22 * lift);
+    else if (arch > 2.5) result = 0.54 + 0.08 * lift;
+    else result = 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
+  }
+  return result;
+}
 `;
 
 const CONCERT_SURFACE_VERT_COLOR = /* glsl */ `

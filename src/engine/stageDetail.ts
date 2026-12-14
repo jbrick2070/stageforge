@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { getPlatforms, stageSurfaceHeight } from '../data/stageDesign';
 import { DJ_BOOTH_DEPTH, DJ_BOOTH_HEIGHT, DJ_BOOTH_STRIP_DEPTH, DJ_BOOTH_STRIP_Z, DJ_BOOTH_WIDTH, DJ_BOOTH_Z,
-  subwooferPositions } from '../data/stageEquipment';
+  GRID_HEIGHT, stageBayWidth, subwooferPositions } from '../data/stageEquipment';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import type { RigConfig } from '../types/show';
 import { withExportRole, type ExportRole } from './exportRole';
-import { buildTrussGeometry, buildVenueArchitecture, type SharedMaterials, type TrussDetail } from './geometryBuilders';
+import { ARENA_SEAT_RISERS, buildTrussGeometry, buildVenueArchitecture, type SharedMaterials,
+  type TrussDetail } from './geometryBuilders';
 import { HARDWARE_ATLAS_BAND_COUNT, HardwareAtlasBand } from './hardwareMaterials';
 import { createPleatedVelvetMaterial } from './scenicFabrics';
 import { applyAtomicShaderPatch, hasShaderHook, registerShaderHook, unregisterShaderHook, type ShaderHookDescriptor } from './shaderHookRegistry';
+import { evaluateArchitecturalAo } from './venueGrounding';
 
 const EPSILON = 1e-6;
 const GOING = 0.28;
@@ -837,5 +839,82 @@ export function updateStageDetail(rig: RigConfig, mats: SharedMaterials, enabled
     } : rig;
     updateDeckDetail(deck, platform ?? deck.children[0], filtered, mats, enabled, desktop, rig);
   }
-  return updateTrussDetail(pods, venue, rig, mats, enabled && desktop);
+  const venueChanged = venue ? updateVenueLook(venue, rig, enabled) : false;
+  return updateTrussDetail(pods, venue, rig, mats, enabled && desktop) || venueChanged;
+}
+
+const HORIZON_NAME = 'Festival horizon';
+
+export function updateVenueLook(venue: THREE.Group, rig: RigConfig, enabled: boolean) {
+  if (rig.venue === 'festival') {
+    const sky = venue.getObjectByName(HORIZON_NAME);
+    if (sky) sky.visible = enabled;
+    else if (enabled) {
+      const geometry = new THREE.SphereGeometry(118, 24, 12);
+      const horizon = new THREE.Color(0x344765);
+      const zenith = new THREE.Color(0x030408);
+      const color = new THREE.Color();
+      const positions = geometry.getAttribute('position');
+      const colors = new Float32Array(positions.count * 3);
+      for (let i = 0; i < positions.count; i++) {
+        color.copy(horizon).lerp(zenith, THREE.MathUtils.smoothstep(positions.getY(i), 0, 62));
+        color.toArray(colors, i * 3);
+      }
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const backdrop = withExportRole(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false, dithering: true,
+      })), 'preview');
+      backdrop.name = HORIZON_NAME;
+      backdrop.renderOrder = -1;
+      venue.add(backdrop);
+    }
+    return false;
+  }
+  if (!enabled || (rig.venue !== 'arena' && rig.venue !== 'warehouse')) return false;
+
+  const halfWidth = stageBayWidth(rig.venue, rig.stageWidth) / 2;
+  const seatingBounds = { minX: -halfWidth, maxX: halfWidth, floorY: 0, ceilingY: GRID_HEIGHT[rig.venue], minZ: 0, maxZ: 44 };
+  const { firstTop, rise } = ARENA_SEAT_RISERS;
+  const seatTints = [0x70849d, 0x78899e, 0x657c96, 0x7a879b, 0x6a839b].map(hex => new THREE.Color(hex));
+  let changed = false;
+  for (const mesh of venue.children) {
+    if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardMaterial) ||
+      mesh.material.vertexColors) continue;
+    const { geometry, material } = mesh;
+    const isSeat = material.name === 'Arena seats';
+    if (!isSeat && material.name !== 'Pleated curtain') continue;
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox!;
+    const positions = geometry.getAttribute('position');
+    const colors = new Float32Array(positions.count * 3);
+    const color = new THREE.Color();
+    for (let i = 0; i < positions.count; i++) {
+      const z = positions.getZ(i);
+      if (isSeat) {
+        const y = positions.getY(i);
+        const row = Math.floor((y - firstTop) / rise);
+        seatingBounds.floorY = firstTop + row * rise;
+        const ao = evaluateArchitecturalAo(positions.getX(i), y, z, seatingBounds);
+        color.copy(seatTints[row]).multiplyScalar(ao);
+      } else {
+        const fold = (z - min.z) / (max.z - min.z);
+        color.copy(material.color).multiplyScalar(0.38 + 0.62 * fold);
+      }
+      color.toArray(colors, i * 3);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    material.color.set(0xffffff);
+    material.userData.staticVenueColors = true;
+    material.vertexColors = true;
+    material.needsUpdate = true;
+    changed = true;
+  }
+  return changed;
+}
+
+export function hideFestivalHorizon(rig: THREE.Group) {
+  const sky = rig.getObjectByName(HORIZON_NAME);
+  if (!sky?.visible) return;
+  sky.visible = false;
+  return () => { sky.visible = true; };
 }

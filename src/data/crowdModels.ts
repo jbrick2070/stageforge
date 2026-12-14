@@ -2,7 +2,7 @@ import { isSteamboatModelId, STEAMBOAT_APPEARANCES, STEAMBOAT_FILM, STEAMBOAT_MO
 
 export type CrowdPose = 'standing' | 'seated';
 export type CrowdRenderTier = 'high' | 'low' | 'xr';
-export type CrowdPresentation = 'library' | 'concert';
+export type CrowdPresentation = 'library' | 'posed' | 'concert';
 export type CrowdModelFamily = 'human' | 'robot' | 'alien' | 'animal' | 'cartoon';
 export type CrowdGeometryKey = 'legacy-human-v1' | 'original-robot-v1' | 'original-alien-v1' | 'original-human-v2' | 'original-fox-v1' | 'original-moth-v1' | 'original-ticket-taker-v1' | SteamboatModelId;
 
@@ -538,7 +538,7 @@ export function planCrowdFigureBatches<T extends CrowdResourcePlacement>(
     if (placement.phone && !model.poses.standing.handset) {
       throw new Error(`crowd model ${model.id} cannot own a handset.`);
     }
-    if (presentation === 'concert' && isConcertTemplateEligible(placement)) {
+    if (presentation !== 'library' && isConcertTemplateEligible(placement)) {
       concertEligible.push(placement);
       continue;
     }

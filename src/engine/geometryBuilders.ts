@@ -1701,12 +1701,15 @@ export interface ConcertCrowdTemplateHooks {
     geometry: THREE.BufferGeometry,
     instances: readonly { id: string; phone?: boolean; paletteIndex?: number }[],
     seed?: number,
+    ambientPhones?: boolean,
   ) => Uint8Array;
   readonly attachConcertCrowdSurfaceHook?: (
     material: THREE.MeshStandardMaterial,
     phoneGlowUniform?: { value: number },
   ) => void;
 }
+
+export const ARENA_SEAT_RISERS = { firstTop: 0.85, rise: 0.86 };
 
 export function buildVenueArchitecture(
   venue: VenueType,
@@ -1756,7 +1759,6 @@ export function buildVenueArchitecture(
 
   const houseLamp = new THREE.MeshBasicMaterial({ color: 0xaa805b });
   practicals.push(houseLamp);
-  const seatMat = new THREE.MeshStandardMaterial({ color: 0x36404c, roughness: 0.85 });
   const supportedPeople = new Set(venue === 'theatre' && authoredCrowd?.generatorVersion === 2
     ? authoredCrowd.placements.filter(person => person.modelId === 'stageforge-human-v2' && person.pose === 'seated')
     : []);
@@ -1797,6 +1799,7 @@ export function buildVenueArchitecture(
 
     // Side structural columns & dark walls
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x242932, roughness: 0.87 });
+    const seatMat = new THREE.MeshStandardMaterial({ name: 'Arena seats', color: 0x36404c, roughness: 0.85 });
     const warehouseGlass = new THREE.MeshBasicMaterial({ color: 0x182b39 });
     practicals.push(warehouseGlass);
     for (const side of [-1, 1]) {
@@ -1822,14 +1825,14 @@ export function buildVenueArchitecture(
       if (venue === 'arena') {
         for (let tier = 0; tier < 5; tier++) {
           const edgeX = side * (hallW / 2 - 1.5 - (4 - tier) * 1.4);
-          const top = 0.85 + tier * 0.86;
+          const top = ARENA_SEAT_RISERS.firstTop + tier * ARENA_SEAT_RISERS.rise;
           addBox(group, wallMat, edgeX, top / 2, 22, 1.46, top, 44);
-          // Low marker lights follow the aisles between seat banks.
+          // Step lights follow the risers in the clear aisles between seat banks.
           for (let bank = 0; bank < 4; bank++) {
             const z = 5.5 + bank * 11;
             addBox(group, seatMat, edgeX, top + 0.25, z, 0.58, 0.14, 9.55);
             addBox(group, seatMat, edgeX + side * 0.26, top + 0.44, z, 0.10, 0.4, 9.55);
-            addBox(group, houseLamp, edgeX - side * 0.74, top - 0.13, z - 5.15, 0.03, 0.045, 0.34);
+            addBox(group, houseLamp, edgeX - side * 0.74, top - 0.17, z - 5.15, 0.045, 0.09, 0.48);
           }
           if (tier === 4) {
             addBox(group, mats.darkSteel, edgeX + side * 0.68, top + 1.06, 22, 0.05, 0.05, 44);
@@ -1853,7 +1856,9 @@ export function buildVenueArchitecture(
       folds.setZ(i, Math.cos(x * 5.0 + 0.2 * Math.sin(x * 1.4)) * 0.14);
     }
     curtainGeo.computeVertexNormals();
-    const drape = withExportRole(new THREE.Mesh(curtainGeo, new THREE.MeshStandardMaterial({color: 0x302b32, roughness: 0.97})), 'stage');
+    const drape = withExportRole(new THREE.Mesh(curtainGeo, new THREE.MeshStandardMaterial({
+      name: 'Pleated curtain', color: 0x302b32, roughness: 0.97,
+    })), 'stage');
     drape.position.set(0, (roofY - 1.0) / 2, -14.9);
     group.add(drape);
   } else {
@@ -2047,8 +2052,7 @@ export function buildVenueArchitecture(
       transforms: crowdBaseTransforms, placementIds: placementBindings.map(binding => binding.placementId),
     });
   } else if (maxCrowd > 0 && authoredPlacements) {
-    const effectivePresentation: CrowdPresentation =
-      crowdPresentation === 'concert' && concertTemplateHooks ? 'concert' : 'library';
+    const effectivePresentation = concertTemplateHooks ? crowdPresentation : 'library';
     resourceAdmission = crowdResourceAdmission(authoredPlacements, crowdTier, undefined, effectivePresentation);
     if (!resourceAdmission.admitted) {
       throw new Error(`Authored crowd exceeds Arena XR headroom: ${JSON.stringify(resourceAdmission.arenaDelta)}.`);
@@ -2119,6 +2123,7 @@ export function buildVenueArchitecture(
           geometry,
           placements,
           LEGACY_CROWD_SEED,
+          effectivePresentation === 'concert',
         );
         material.defines = { ...(material.defines ?? {}), CROWD_CONCERT_TEMPLATE: 1 };
         concertTemplateHooks.attachConcertCrowdSurfaceHook?.(material, concertPhoneGlowUniform);

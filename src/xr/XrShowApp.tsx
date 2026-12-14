@@ -1563,7 +1563,12 @@ export function XrShowApp() {
         const customAmbience = !isSignalTower(activeRig)
           ? deriveXrCustomAmbience(activeRig, true)
           : undefined;
-        const xrAntialias = await vrReady;
+        const [xrAntialias, concertCrowd] = await Promise.all([
+          vrReady,
+          !walk.crowd && activeRig.venue !== 'theatre'
+            ? import('../engine/concertCrowdArchetypes').catch(() => null)
+            : null,
+        ]);
         if (abort.signal.aborted) return;
         const xrProfile = loadXrQualityProfile(navigator.userAgent);
         engine = new StageEngine(canvasHost, activeRig, walk.showState,
@@ -1604,6 +1609,7 @@ export function XrShowApp() {
           }, undefined, undefined, {
             stage: initialStage,
             crowd: walk.crowd,
+            concertCrowd,
             xrAntialias,
             // Use the built-in crowd so every viewpoint works with the offline shell.
             // Wave C5 (L20): zero-draw LED angular response + non-standalone crowd lighting.

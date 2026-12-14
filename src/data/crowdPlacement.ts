@@ -1002,9 +1002,10 @@ function defaultAudienceHouse(
   let weights: readonly CrowdModelWeight[];
   if (castMode === 'humans-only') {
     weights = CONCERT_DEFAULT_AUDIENCE_WEIGHTS;
-  } else if (presentation === 'concert' && rig.venue !== 'theatre') {
+  } else if (presentation === 'concert' && zone.kind === 'standing') {
     weights = castMode === 'mixed' ? CONCERT_MIXED_AUDIENCE_WEIGHTS : CONCERT_DEFAULT_AUDIENCE_WEIGHTS;
   } else {
+    // The posed renderer reuses the same roster and placement seed as the library.
     weights = DEFAULT_AUDIENCE_WEIGHTS;
   }
   zone.modelWeights = weights.map(item => ({ ...item }));

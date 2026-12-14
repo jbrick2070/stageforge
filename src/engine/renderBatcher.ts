@@ -108,7 +108,7 @@ interface VenueMergeBatch {
   ownedMaterial: boolean;
   sources: THREE.Mesh[];
   sourceMaterials: THREE.Material[];
-  /** Baked linear (r, g, b, roughness, metalness) per source for consolidated surface drift detection. */
+  /** Baked linear color, roughness, metalness and vertex-color flag per source. */
   sourceSurfaceSnapshots: Float32Array | null;
   /** Snapshot of each source's world matrix at merge time; any live transform releases the batch. */
   matrices: Float32Array[];
@@ -172,7 +172,8 @@ function isSafeVenueSurfaceMaterial(material: THREE.Material): material is THREE
     return false;
   }
   if (
-    m.transparent || m.opacity !== 1 || m.alphaTest !== 0 || m.vertexColors ||
+    m.transparent || m.opacity !== 1 || m.alphaTest !== 0 ||
+    (m.vertexColors && m.userData.staticVenueColors !== true) ||
     m.side !== THREE.FrontSide || m.wireframe || m.flatShading || !m.visible ||
     !m.depthWrite || !m.depthTest || m.depthFunc !== THREE.LessEqualDepth ||
     !m.colorWrite || m.blending !== THREE.NormalBlending ||
@@ -753,6 +754,8 @@ export class RenderBatcher {
           ) {
             return;
           }
+          const colors = geo.getAttribute('color');
+          if (mat.vertexColors && (colors?.itemSize !== 3 || colors.count !== pos.count)) return;
           if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : pos.count))) {
             return;
           }
@@ -784,20 +787,21 @@ export class RenderBatcher {
               clone.clearGroups();
               // Strip extraneous attributes so every venue surface shares the exact minimal layout.
               for (const attrName of Object.keys(clone.attributes)) {
-                if (attrName !== 'position' && attrName !== 'normal') {
+                if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'color') {
                   clone.deleteAttribute(attrName);
                 }
               }
               clone.applyMatrix4(source.matrixWorld);
               const vCount = clone.getAttribute('position').count;
               const colors = new Float32Array(vCount * 3);
+              const tint = smat.vertexColors ? clone.getAttribute('color') : undefined;
               const surface = new Float32Array(vCount * 2);
               const cr = smat.color.r, cg = smat.color.g, cb = smat.color.b;
               const rough = smat.roughness, metal = smat.metalness;
               for (let v = 0; v < vCount; v++) {
-                colors[v * 3] = cr;
-                colors[v * 3 + 1] = cg;
-                colors[v * 3 + 2] = cb;
+                colors[v * 3] = cr * (tint ? tint.getX(v) : 1);
+                colors[v * 3 + 1] = cg * (tint ? tint.getY(v) : 1);
+                colors[v * 3 + 2] = cb * (tint ? tint.getZ(v) : 1);
                 surface[v * 2] = rough;
                 surface[v * 2 + 1] = metal;
               }
@@ -816,14 +820,12 @@ export class RenderBatcher {
             mergedMesh.matrixAutoUpdate = false;
             const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
             const sourceMaterials = bucket.sources.map((s) => s.material as THREE.Material);
-            const sourceSurfaceSnapshots = new Float32Array(bucket.sources.length * 5);
+            const sourceSurfaceSnapshots = new Float32Array(bucket.sources.length * 6);
             for (let si = 0; si < bucket.sources.length; si++) {
               const sm = sourceMaterials[si] as THREE.MeshStandardMaterial;
-              sourceSurfaceSnapshots[si * 5] = Math.fround(sm.color.r);
-              sourceSurfaceSnapshots[si * 5 + 1] = Math.fround(sm.color.g);
-              sourceSurfaceSnapshots[si * 5 + 2] = Math.fround(sm.color.b);
-              sourceSurfaceSnapshots[si * 5 + 3] = Math.fround(sm.roughness);
-              sourceSurfaceSnapshots[si * 5 + 4] = Math.fround(sm.metalness);
+              const offset = si * 6;
+              sourceSurfaceSnapshots.set([sm.color.r, sm.color.g, sm.color.b,
+                sm.roughness, sm.metalness, Number(sm.vertexColors)], offset);
             }
             for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
             this.venueMerges.push({
@@ -1023,13 +1025,14 @@ export class RenderBatcher {
         }
         if (merge.sourceSurfaceSnapshots) {
           const sm = expectedMat as THREE.MeshStandardMaterial;
-          const off = i * 5;
+          const off = i * 6;
           if (
             Math.fround(sm.color.r) !== merge.sourceSurfaceSnapshots[off] ||
             Math.fround(sm.color.g) !== merge.sourceSurfaceSnapshots[off + 1] ||
             Math.fround(sm.color.b) !== merge.sourceSurfaceSnapshots[off + 2] ||
             Math.fround(sm.roughness) !== merge.sourceSurfaceSnapshots[off + 3] ||
-            Math.fround(sm.metalness) !== merge.sourceSurfaceSnapshots[off + 4]
+            Math.fround(sm.metalness) !== merge.sourceSurfaceSnapshots[off + 4] ||
+            Number(sm.vertexColors) !== merge.sourceSurfaceSnapshots[off + 5]
           ) {
             invalidated = true;
             break;

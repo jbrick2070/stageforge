@@ -30,6 +30,41 @@ after(async () => {
 });
 
 describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
+  it('adds a deterministic Festival horizon behind the stars and hides it for both XR paths', () => {
+    const rig = { venue: 'festival', stageWidth: 32, stageDepth: 16, stageHeight: 1.8 };
+    const mats = geoBuildersMod.createSharedMaterials();
+    const { group } = geoBuildersMod.buildVenueArchitecture(rig.venue, 0, mats, rig.stageWidth, rig.stageDepth, rig.stageHeight);
+    try {
+      const stars = group.children.find(item => item.isPoints);
+      const before = Array.from(stars.geometry.getAttribute('position').array);
+      stageDetail.updateVenueLook(group, rig, false);
+      assert.equal(group.getObjectByName('Festival horizon'), undefined);
+      stageDetail.updateVenueLook(group, rig, true);
+      const sky = group.getObjectByName('Festival horizon');
+      assert.equal(sky.material.side, THREE.BackSide);
+      assert.equal(sky.material.depthWrite, false);
+      assert.ok(sky.renderOrder < stars.renderOrder);
+      const color = sky.geometry.getAttribute('color');
+      assert.ok(color.getZ(color.count - 1) > color.getZ(0), 'horizon is lighter than the zenith');
+      assert.deepEqual(Array.from(stars.geometry.getAttribute('position').array), before);
+      const restore = stageDetail.hideFestivalHorizon(group);
+      assert.equal(sky.visible, false, 'hidden during admission');
+      restore();
+      assert.equal(sky.visible, true);
+      stageDetail.updateVenueLook(group, rig, false);
+      assert.equal(sky.visible, false, 'hidden while the immersive lease is active');
+      stageDetail.updateVenueLook(group, rig, true);
+      assert.equal(group.getObjectByName('Festival horizon'), sky);
+      assert.equal(sky.visible, true);
+    } finally {
+      group.traverse(mesh => {
+        mesh.geometry?.dispose();
+        if (!mesh.material?.userData.sharedRigMaterial) mesh.material?.dispose();
+      });
+      geoBuildersMod.disposeSharedMaterials(mats);
+    }
+  });
+
   it('places the four Festival tower pads on distinct sides of the base', () => {
     const mats = geoBuildersMod.createSharedMaterials();
     const tower = new THREE.Group();
@@ -170,6 +205,21 @@ describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
     const mats = geoBuildersMod.createSharedMaterials({ tier: 'high', maxAnisotropy: 1 });
     const built = geoBuildersMod.buildVenueArchitecture('arena', 0, mats, 22, 11, 1.5);
     built.group.name = 'Venue';
+    assert.equal(stageDetail.updateVenueLook(built.group, { venue: 'arena', stageWidth: 22 }, true), true);
+    assert.equal(stageDetail.updateVenueLook(built.group, { venue: 'arena', stageWidth: 22 }, true), false);
+    const seats = built.group.children.find(mesh => mesh.material.name === 'Arena seats');
+    const seatColors = seats.geometry.getAttribute('color');
+    assert.ok(new Set(seatColors.array).size > 10, 'seat rows have distinct tints and corner shading');
+    const curtain = built.group.children.find(mesh => mesh.material.name === 'Pleated curtain');
+    const foldColors = curtain.geometry.getAttribute('color');
+    const folds = curtain.geometry.getAttribute('position');
+    let root = 0;
+    let crest = 0;
+    for (let i = 1; i < folds.count; i++) {
+      if (folds.getZ(i) < folds.getZ(root)) root = i;
+      if (folds.getZ(i) > folds.getZ(crest)) crest = i;
+    }
+    assert.ok(foldColors.getX(root) < 0.45 * foldColors.getX(crest), 'curtain fold roots are darker');
 
     // Add an incompatible mapped surface to verify rejection (never approximated).
     const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
@@ -203,6 +253,10 @@ describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
     assert.ok(consolidated, 'Consolidated venue surface mesh must exist');
     assert.equal(fixtureModelsMod.countTriangles(consolidated.geometry), 1768, 'Exact Arena consolidated triangle count');
     assert.ok(consolidated.geometry.getAttribute('color'), 'linear albedo vertex color required');
+    const mergedColors = consolidated.geometry.getAttribute('color').array;
+    assert.ok(mergedColors.some((r, i) => i % 3 === 0 && r === seatColors.getX(0) &&
+      mergedColors[i + 1] === seatColors.getY(0) && mergedColors[i + 2] === seatColors.getZ(0)),
+    'consolidation preserves source seat colors');
     assert.ok(consolidated.geometry.getAttribute('aVenueSurface'), 'aVenueSurface(roughness, metalness) required');
     assert.ok(registryMod.hasShaderHook(consolidated.material, 'venue-surface-v1'));
 

@@ -107,29 +107,6 @@ vec3 crowdMotion(vec2 dancerXZ) {
   }
   return vec3(sway * swayScale, nod * nodScale, hop * music) * drive;
 }
-#ifdef CROWD_CONCERT_TEMPLATE
-attribute float crowdArchetype;
-attribute vec4 crowdArmPart;
-uniform float uCrowdArmLift;
-uniform float uCrowdArmWave;
-
-float concertArmLift(float arch, float partCode, float globalLift, float variation) {
-  float lift = clamp(globalLift, 0.0, 1.0);
-  float result = 0.0;
-  if (partCode > 0.5 && partCode < 1.5) {
-    if (arch > 0.5 && arch < 1.5) result = min(1.0, 0.82 + 0.18 * lift);
-    else if (arch > 1.5 && arch < 2.5) result = 0.10 + 0.30 * lift * (0.6 + 0.4 * variation);
-    else if (arch > 2.5) result = 0.54 + 0.08 * lift;
-    else result = 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
-  } else if (partCode > 1.5 && partCode < 2.5) {
-    if (arch > 0.5 && arch < 1.5) result = min(1.0, 0.85 + 0.15 * lift);
-    else if (arch > 1.5 && arch < 2.5) result = min(1.0, 0.78 + 0.22 * lift);
-    else if (arch > 2.5) result = 0.54 + 0.08 * lift;
-    else result = 0.06 + 0.76 * lift * (0.55 + 0.45 * variation);
-  }
-  return result;
-}
-#endif
 `;
 
 export class CrowdDanceUniforms {

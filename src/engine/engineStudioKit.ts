@@ -68,9 +68,10 @@ export function showProceduralStage(material: THREE.MeshStandardMaterial,
   rig: THREE.Group, batcher: RenderBatcher | undefined) {
   const restoreTrusses = detail?.showProceduralTrusses(rig, () => batcher?.rebuild(rig));
   const restoreDetail = detail?.showProceduralDeck(assembly, material);
+  const restoreSky = detail?.hideFestivalHorizon(rig);
   const { roughnessMap, normalMap, roughness } = material;
   const normalScale = roughnessMap || normalMap ? material.normalScale.clone() : null;
-  if (!normalScale && !restoreTrusses) return restoreDetail;
+  if (!normalScale && !restoreTrusses && !restoreSky) return restoreDetail;
   if (normalScale) resetDeckSheenMaterial(material);
   return () => {
     try {
@@ -83,6 +84,7 @@ export function showProceduralStage(material: THREE.MeshStandardMaterial,
       }
       restoreDetail?.();
     } finally {
+      restoreSky?.();
       restoreTrusses?.();
     }
   };

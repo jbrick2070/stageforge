@@ -46,6 +46,8 @@ test('the desktop loads real detailed humans under its offline protocol and CSP'
       probe: await page.evaluate(() => typeof window.stageforgeProbe?.crowd),
       errors: [...errors],
     })).toEqual({ probe: 'function', errors: [] });
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().transforms
+      .some(person => person.concertTemplate))).toBe(true);
     const show = await detailedHumanShow();
     show.version = 25;
     show.$schema = show.$schema.replace(/show-v\d+/, 'show-v25');
@@ -59,6 +61,8 @@ test('the desktop loads real detailed humans under its offline protocol and CSP'
       buffer: Buffer.from(JSON.stringify(show)),
     });
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().count)).toBe(16);
+    expect(await page.evaluate(() => window.stageforgeProbe.crowd().transforms
+      .some(person => person.concertTemplate))).toBe(false);
     await page.evaluate(() => {
       const probe = window.stageforgeProbe;
       probe.setCameraPose([0, 2.5, 11.4], [0, 1, 16]);

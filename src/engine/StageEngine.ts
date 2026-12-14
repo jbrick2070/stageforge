@@ -894,7 +894,7 @@ export class StageEngine {
   private crowdPlacementBindings: CrowdPlacementBinding[] = [];
   private crowdResourceAdmission: CrowdResourceAdmission | null = null;
   private crowdSeated = false;
-  private crowdPresentation: CrowdPresentation = 'library';
+  private crowdPresentation: CrowdPresentation = 'posed';
   private preDetroitCrowdPresentation: CrowdPresentation | null = null;
   private lastBuiltCrowdPresentation: CrowdPresentation = 'library';
   private crowdPresentationGen = 0;
@@ -1243,6 +1243,7 @@ export class StageEngine {
       operatorBlackout?: boolean;
       stage?: NativeStage;
       crowd?: CrowdLayout;
+      concertCrowd?: typeof import('./concertCrowdArchetypes') | null;
       onManualOrbit?: () => void;
       onPreviewRig?: () => void;
       onContextLossChange?: (lost: boolean) => void;
@@ -1525,7 +1526,7 @@ export class StageEngine {
         if (this.beamPools) out.push(this.beamPools.group);
         return out;
       },
-    });
+    }, options?.concertCrowd);
     this.deckSheen = new DeckSheenController(
       this.renderTier,
       this.renderer.capabilities.getMaxAnisotropy(),
@@ -1571,6 +1572,7 @@ export class StageEngine {
     this.scene.add(this.particles.group);
 
     this.rebuildRig(initialRig, options?.stage, options?.crowd);
+    if (!this.xrShowLighting) void this.setCrowdPresentation('posed').catch(console.warn);
     this.syncQualityPresentation();
     if (this.renderTier !== 'low') {
       void this.preloadBeamProfileResolver();
@@ -6255,17 +6257,18 @@ export class StageEngine {
     const gen = ++this.crowdPresentationGen;
     if (
       this.crowdPresentation === presentation &&
-      (presentation !== 'concert' || Boolean(this.opticsDirector.getConcertCrowdModuleSync()))
+      (presentation === 'library' || Boolean(this.opticsDirector.getConcertCrowdModuleSync()))
     ) {
       return;
     }
-    if (presentation === 'concert') {
+    if (presentation !== 'library') {
       await this.opticsDirector.preloadConcertCrowd();
       if (this.disposed || gen !== this.crowdPresentationGen) return;
     }
     const prev = this.crowdPresentation;
     this.crowdPresentation = presentation;
-    if (!options?.skipRebuild && prev !== presentation && this.lastRebuildSource) {
+    if (!options?.skipRebuild && (prev !== presentation || this.lastBuiltCrowdPresentation !== presentation) &&
+      this.lastRebuildSource) {
       this.rebuildRig(this.lastRebuildSource, this.lastRebuildStage, this.lastRebuildCrowd);
     }
   }
@@ -6284,9 +6287,7 @@ export class StageEngine {
     }
   }
 
-  private defaultAudience(rig: RigConfig) {
-    const concertReady = this.crowdPresentation === 'concert' && Boolean(this.opticsDirector?.getConcertCrowdModuleSync());
-    const effectivePresentation: CrowdPresentation = concertReady ? 'concert' : 'library';
+  private defaultAudience(rig: RigConfig, effectivePresentation: CrowdPresentation) {
     const castMode = this.crowdCastMode;
     const key = JSON.stringify([rig.venue, rig.stageWidth, rig.stageDepth, rig.audioRig.crowdDensity, this.renderTier, effectivePresentation, castMode]);
     if (this.defaultAudienceCache?.key === key) return this.defaultAudienceCache.resolved;
@@ -6446,8 +6447,8 @@ export class StageEngine {
     const old = this.currentRig;
     const oldCrowd = this.currentCrowd;
     const concertMod = this.opticsDirector?.getConcertCrowdModuleSync() ?? null;
-    const effectivePresentation: CrowdPresentation =
-      this.crowdPresentation === 'concert' && concertMod ? 'concert' : 'library';
+    const effectivePresentation = !concertMod || (this.crowdPresentation === 'posed' && (crowd || rig.venue === 'theatre'))
+      ? 'library' : this.crowdPresentation;
     const oldPresentation: CrowdPresentation = this.lastBuiltCrowdPresentation ?? 'library';
     this.currentRig = rig;
     this.signalTower = isSignalTower(rig);
@@ -6469,7 +6470,7 @@ export class StageEngine {
     this.lastBuiltCrowdCastMode = this.crowdCastMode;
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
     this.rigRebuildCount++;
-    const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig);
+    const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig, effectivePresentation);
     this.clearPreviewSpotlight();
     this.beamPools?.dispose();
     this.measureSurfacesCache = null;

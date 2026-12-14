@@ -452,7 +452,7 @@ export class ConcertOpticsDirector {
   private readonly heightHazeUniforms = createHeightHazeUniforms();
   private heightHazeEnabled = false;
 
-  private crowdArchetypesModule: typeof import('./concertCrowdArchetypes') | null = null;
+  private crowdArchetypesModule: typeof import('./concertCrowdArchetypes') | null;
   private balladPhones: BalladPhoneSystem | null = null;
   private balladPhonesEnabled = false;
   private readonly concertPhoneGlowUniform = { value: 0 };
@@ -531,7 +531,8 @@ export class ConcertOpticsDirector {
     lensRadius: number; slope: number; beamAngleDeg: number; intensity: number; r: number; g: number; b: number;
   }> = [];
 
-  constructor(host: ConcertOpticsHost) {
+  constructor(host: ConcertOpticsHost, crowdModule: typeof import('./concertCrowdArchetypes') | null = null) {
+    this.crowdArchetypesModule = crowdModule;
     this.host = host;
   }
 

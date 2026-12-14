@@ -82,7 +82,7 @@ async function addActivationWitness(page) {
   });
 }
 
-test('XR2 preloads the shipped track and starts immersive VR from one trusted click @safety @serial-perf', async ({ page }) => {
+test('XR2 preloads the shipped track and starts immersive VR from one trusted click @safety @serial-perf', async ({ page }, testInfo) => {
   await installFakeWebXr(page);
   const errors = collectErrors(page);
   const decorativeRequests = [];
@@ -158,6 +158,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
     });
   }
   const sweepPeak = await page.evaluate(() => window.stageforgeXrShowProbe.xrBudgetPeak());
+  await testInfo.attach('Signal Tower budget peak', { body: JSON.stringify(sweepPeak), contentType: 'application/json' });
   expect(sweepPeak).not.toBeNull();
   expect(sweepPeak.views).toBe(2);
   expect(sweepPeak.calls).toBeGreaterThanOrEqual(initialXrStats.lastCalls);
@@ -167,9 +168,9 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(sweepPeak.perViewTriangles).toBeGreaterThan(0);
   expect(sweepPeak.perViewTriangles).toBeLessThanOrEqual(420_000);
   expect(sweepPeak.maxEyeCalls).toBeGreaterThan(0);
-  expect(sweepPeak.maxEyeCalls).toBeLessThanOrEqual(165);
+  expect(sweepPeak.maxEyeCalls).toBeLessThanOrEqual(141);
   expect(sweepPeak.maxEyeTriangles).toBeGreaterThan(0);
-  expect(sweepPeak.maxEyeTriangles).toBeLessThanOrEqual(420_000);
+  expect(sweepPeak.maxEyeTriangles).toBeLessThanOrEqual(385_000);
 
   const dwell = await aimWithGaze(page, 'seat:front-row');
   expect(dwell.justBeforeThreshold).toBeCloseTo(1199 / 1200);
@@ -379,6 +380,20 @@ test('XR2 gives OLED display glasses and a 375 × 667 browser the cinema HUD and
   await expectShow(page, { phase: 'ready', mode: 'landing', audioState: 'ready', physicalOutputInterlocked: true });
   expect(await page.evaluate(() => window.__fakeWebXr.snapshot().requests)).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('XR2 still starts with the library crowd when the posed crowd chunk is unavailable', async ({ page }) => {
+  await installFakeWebXr(page);
+  await page.route(/\/concertCrowdArchetypes(?:-[^/]+)?\.(?:js|ts)$/, route => route.abort());
+  const requested = page.waitForRequest(/\/concertCrowdArchetypes(?:-[^/]+)?\.(?:js|ts)$/);
+  await page.goto(showUrl);
+  await requested;
+  await expectShow(page, { ready: true, xrAdmission: { entryAllowed: true }, physicalOutputInterlocked: true });
+  await enterXr(page);
+  const { xr } = await readShow(page);
+  expect(xr.maxEyeTriangles).toBeGreaterThan(385_000);
+  expect(xr.maxEyeTriangles).toBeLessThanOrEqual(420_000);
+  expect(xr.maxEyeCalls).toBeLessThanOrEqual(165);
 });
 
 test('LDI splash Launch One-Tap XR Show opens the dedicated entry at mobile width', async ({ page }) => {

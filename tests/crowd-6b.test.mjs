@@ -22,6 +22,7 @@ const geometry = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts')
 const lighting = await compiler.ssrLoadModule('/src/engine/crowdLighting.ts');
 const { CROWD_CHARACTER_IDS, LEGACY_CROWD_CHARACTER_IDS } = await compiler.ssrLoadModule('/src/data/crowdCharacterIds.ts');
 const { detailedVariant } = await compiler.ssrLoadModule('/src/data/detailedCrowdModels.ts');
+const archetypes = await compiler.ssrLoadModule('/src/engine/concertCrowdArchetypes.ts');
 
 const arena = structuredClone(RIG_TEMPLATES.arena_mainstage);
 const theatre = structuredClone(RIG_TEMPLATES.small_theatre);
@@ -30,6 +31,40 @@ function write(rig, layout) {
   return showFiles.makeShowFile(rig, [], structuredClone(INITIAL_SHOW_STATE), null,
     undefined, undefined, undefined, undefined, undefined, layout);
 }
+
+test('generated standing humans reuse the cheaper concert geometry and its varied poses', () => {
+  const layout = crowd.defaultAudienceCrowd(arena, 'posed', 'mixed');
+  assert.deepEqual(layout, crowd.defaultAudienceCrowd(arena, 'library', 'mixed'));
+  const resolved = crowd.resolveCrowdLayout(arena, layout);
+  const mats = geometry.createSharedMaterials();
+  const build = presentation => geometry.buildVenueArchitecture('arena', 0, mats, arena.stageWidth,
+    arena.stageDepth, arena.stageHeight, resolved, 'xr', presentation, archetypes);
+  const posed = build('posed');
+  const library = build('library');
+  try {
+    const humans = posed.crowdBatches.find(batch => batch.concertTemplate);
+    assert.ok(humans);
+    assert.equal(humans.mesh.geometry.index.count / 3, 224);
+    assert.equal(models.STAGEFORGE_HUMAN_V2.budgets.xr.trianglesPerInstance, 260);
+    assert.deepEqual([...new Set(humans.mesh.geometry.getAttribute('crowdArchetype').array)].sort(), [0, 1, 2]);
+    assert.equal(humans.transforms.some(person => person.embeddedPhone), false, 'preserve Studio promotion eligibility');
+    assert.ok(new Set(humans.mesh.geometry.getAttribute('crowdClothingColor').array).size > 4);
+    assert.ok(library.crowdBatches.every(batch => !batch.concertTemplate));
+    assert.equal(library.resourceAdmission.sceneTriangles - posed.resourceAdmission.sceneTriangles,
+      (library.crowdBatches[0].mesh.geometry.index.count / 3 - 224) * humans.mesh.count);
+    assert.deepEqual([...posed.placementBindings.map(binding => binding.placementId)].sort(),
+      [...library.placementBindings.map(binding => binding.placementId)].sort());
+    const seated = crowd.resolveCrowdLayout(theatre, crowd.defaultAudienceCrowd(theatre, 'posed', 'mixed'));
+    assert.ok(seated.placements.length > 0);
+    assert.ok(models.planCrowdFigureBatches(seated.placements, 'xr', 'posed').every(batch => !batch.concertTemplate));
+  } finally {
+    for (const { group } of [posed, library]) group.traverse(mesh => {
+      mesh.geometry?.dispose();
+      if (!mesh.material?.userData.sharedRigMaterial) mesh.material?.dispose();
+    });
+    geometry.disposeSharedMaterials(mats);
+  }
+});
 
 test('full generated crowds can select all 60 rebuilt figures', async () => {
   const rig = RIG_TEMPLATES.festival_mega;
