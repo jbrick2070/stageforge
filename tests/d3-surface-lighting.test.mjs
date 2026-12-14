@@ -222,7 +222,7 @@ test('Wave D3 (DL20): LED HDR gain resolution & full Three.js fog/tail shader co
   const { resolveLedEmissiveGain, DESKTOP_LED_HDR_EMISSIVE_GAIN, DEFAULT_LED_EMISSIVE_GAIN } = surfaceMod;
   const { LED_WALL_VERT, LED_WALL_FRAG, DIRECT_OUTPUT_SURFACE_TAIL_GLSL, DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } = shadersMod;
 
-  // Desktop-high Balanced/Cinematic -> 1.6
+  // Desktop-high Balanced/Cinematic -> 1.25
   assert.equal(
     resolveLedEmissiveGain({
       ledHdrGain: true, tier: 'high', xrActive: false, trueColour: false, reducedEffects: false, prefersReducedMotion: false,

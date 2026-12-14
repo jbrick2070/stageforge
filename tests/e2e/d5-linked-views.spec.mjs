@@ -69,7 +69,8 @@ async function download(page, files, name) {
 
 async function openDesk(page) {
   await page.goto('/?probe');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.linkedViewDiagnostics)).toBe('function');
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.linkedViewDiagnostics === 'function',
+    undefined, { timeout: 30_000 });
   const showDesk = page.getByTitle('Show desk (H)', { exact: true });
   const views = control(page, 'Views');
   await expect(showDesk.or(views).filter({ visible: true }).first()).toBeVisible();

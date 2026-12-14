@@ -89,7 +89,7 @@ export interface OfflineSessionHost {
   ildaPlayTime?: number;
   cameraLerpActive?: boolean;
   orbitAuto?: boolean;
-  fitFohOnResize?: boolean;
+  fitCameraOnResize?: boolean;
   cameraTargetPos?: { x: number; y: number; z: number; set?(x: number, y: number, z: number): unknown };
   cameraTargetLook?: { x: number; y: number; z: number; set?(x: number, y: number, z: number): unknown };
   movingFixtures?: Array<{
@@ -331,7 +331,7 @@ export function beginOfflineRenderSession(
     ildaPlayTime: number | undefined;
     cameraLerpActive: boolean | undefined;
     orbitAuto: boolean | undefined;
-    fitFohOnResize: boolean | undefined;
+    fitCameraOnResize: boolean | undefined;
     cameraTargetPos: [number, number, number] | null;
     cameraTargetLook: [number, number, number] | null;
   };
@@ -430,8 +430,8 @@ export function beginOfflineRenderSession(
     if ('orbitAuto' in host && savedFadeState.orbitAuto !== undefined) {
       host.orbitAuto = savedFadeState.orbitAuto;
     }
-    if ('fitFohOnResize' in host && savedFadeState.fitFohOnResize !== undefined) {
-      host.fitFohOnResize = savedFadeState.fitFohOnResize;
+    if ('fitCameraOnResize' in host && savedFadeState.fitCameraOnResize !== undefined) {
+      host.fitCameraOnResize = savedFadeState.fitCameraOnResize;
     }
     if (host.movingFixtures && savedFixtures) {
       const count = Math.min(host.movingFixtures.length, savedFixtures.length);
@@ -493,7 +493,7 @@ export function beginOfflineRenderSession(
       ildaPlayTime: host.ildaPlayTime,
       cameraLerpActive: host.cameraLerpActive,
       orbitAuto: host.orbitAuto,
-      fitFohOnResize: host.fitFohOnResize,
+      fitCameraOnResize: host.fitCameraOnResize,
       cameraTargetPos: host.cameraTargetPos
         ? [host.cameraTargetPos.x, host.cameraTargetPos.y, host.cameraTargetPos.z]
         : null,
@@ -580,7 +580,7 @@ export function beginOfflineRenderSession(
     if ('ildaPlayTime' in host) host.ildaPlayTime = initialElapsed;
     if ('cameraLerpActive' in host) host.cameraLerpActive = false;
     if ('orbitAuto' in host) host.orbitAuto = false;
-    if ('fitFohOnResize' in host) host.fitFohOnResize = false;
+    if ('fitCameraOnResize' in host) host.fitCameraOnResize = false;
     if (host.movingFixtures) {
       const freshHead = createHeadMotionState(0, 0);
       for (const fx of host.movingFixtures) {

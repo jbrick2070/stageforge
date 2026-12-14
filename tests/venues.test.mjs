@@ -11,7 +11,8 @@ const compiler = await createServer({
 after(() => compiler.close());
 
 const THREE = await compiler.ssrLoadModule('three');
-const { buildVenueArchitecture } = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts');
+const { buildTrussGeometry, buildVenueArchitecture } = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts');
+const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { buildDmxPatch } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 const { calculateProductionEstimate } = await compiler.ssrLoadModule('/src/data/productionEstimator.ts');
@@ -28,6 +29,58 @@ test('every preset patches without DMX conflicts', () => {
     for (const row of buildDmxPatch(rig).rows) {
       assert.deepEqual(row.conflicts, [], `${key}: ${row.group.id} overlaps another fixture`);
       assert.ok(row.end <= 512, `${key}: ${row.group.id} runs past channel 512`);
+    }
+  }
+});
+
+test('overhead fits the entire deck below the venue roof and above the highest truss trim', () => {
+  for (const [key, rig] of Object.entries(RIG_TEMPLATES)) {
+    const { roofY, room } = build({ ...rig, audioRig: { ...rig.audioRig, crowdDensity: 0 } });
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth, rig.stageHeight, rig.stageDepth));
+    deck.position.y = rig.stageHeight / 2;
+    const wall = rig.ledWall.enabled ? ledPlacement(rig) : undefined;
+    const screen = wall && new THREE.Mesh(new THREE.PlaneGeometry(wall.width, wall.height));
+    screen?.position.set(wall.x, wall.y, wall.z);
+    let highestTrim = -Infinity;
+    const trussPods = rig.trussPods.map(config => {
+      const { group: structure } = buildTrussGeometry(config.shape, config.width, mats, config.path, 0,
+        config.trussProfileId, config.hoistCount);
+      structure.name = 'Truss structure';
+      const group = new THREE.Group();
+      group.add(structure);
+      group.position.set(config.x, config.motorized ? config.motorMaxY : config.baseY, config.z);
+      group.rotation.y = config.rotationY;
+      highestTrim = Math.max(highestTrim, new THREE.Box3().setFromObject(group).max.y);
+      group.position.y = config.baseY;
+      return { config, group };
+    });
+    for (const aspect of [16 / 9, 9 / 16]) {
+      const camera = new THREE.PerspectiveCamera(42, aspect, 0.18, 220);
+      const host = {
+        camera, room, roofY, trussPods,
+        currentRig: rig, overheadDeck: deck, overheadScreen: screen,
+        cameraTargetPos: new THREE.Vector3(), cameraTargetLook: new THREE.Vector3(),
+      };
+      StageEngine.prototype.setCameraPreset.call(host, 'overhead');
+      camera.position.copy(host.cameraTargetPos);
+      camera.lookAt(host.cameraTargetLook);
+      camera.updateMatrixWorld(true);
+      assert.ok(camera.position.y < (room?.ceilingY ?? roofY), `${key}: eye clears the roof`);
+      assert.ok(camera.position.y > highestTrim, `${key}: eye clears ${highestTrim} m trim`);
+      for (const x of [-rig.stageWidth / 2, rig.stageWidth / 2]) {
+        for (const z of [-rig.stageDepth / 2, rig.stageDepth / 2]) {
+          const point = new THREE.Vector3(x, rig.stageHeight, z).project(camera);
+          assert.ok(Math.abs(point.x) < 1 && Math.abs(point.y) < 1 && Math.abs(point.z) < 1,
+            `${key}: deck corner visible at ${aspect}`);
+        }
+      }
+      if (wall) {
+        for (const x of [wall.x - wall.width / 2, wall.x + wall.width / 2]) {
+          const top = new THREE.Vector3(x, wall.y + wall.height / 2, wall.z).project(camera);
+          assert.ok(Math.abs(top.x) < 1 && Math.abs(top.y) < 1 && Math.abs(top.z) < 1,
+            `${key}: main screen top visible at ${aspect}`);
+        }
+      }
     }
   }
 });

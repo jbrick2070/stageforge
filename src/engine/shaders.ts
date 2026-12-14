@@ -587,6 +587,7 @@ export const LED_WALL_FRAG = /* glsl */ `
   uniform float uBeatPulse;
   uniform sampler2D uCustomTex;
   uniform sampler2D uTextTex;
+  uniform float uTextRegion;
   uniform float uHasCustom;
   uniform float uCustomTexDecode;
   uniform float uFlashLimited;
@@ -653,7 +654,9 @@ export const LED_WALL_FRAG = /* glsl */ `
         vec2 q = abs(p * vec2(1.75 / uAspect, 1.92));
         float radius = max(max(q.x, q.y), (q.x + q.y) * 0.68);
         float pixel = max(0.001, fwidth(radius));
+        float vignette = 1.0 - smoothstep(0.53, 1.18, radius);
         float edge = (1.0 - smoothstep(0.84, 1.01, radius)) * smoothstep(0.09, 0.19, radius);
+        col += mix(uColorA, uColorB, radius) * (0.035 + 0.12 * vignette);
         for (int gate = 0; gate < 5; ++gate) {
           float depth = fract(float(gate) * 0.2 + t * 0.075);
           float size = 0.085 + 0.98 * depth * depth;
@@ -662,7 +665,8 @@ export const LED_WALL_FRAG = /* glsl */ `
           float trim = stroke(radius - size * 1.044, 0.0015, pixel) * smoothstep(0.3, 0.7, q.x);
           float corner = smoothstep(0.20 * size, 0.61 * size, min(q.x, q.y));
           vec3 ink = mix(uColorA * 0.81, uColorB * 1.25, corner);
-          col += ink * (line + 0.34 * trim) * edge * fade * (0.83 + 0.50 * depth + 0.30 * uBeatPulse);
+          float glow = 1.0 - smoothstep(0.0, 0.09 + 0.04 * depth, abs(radius - size));
+          col += ink * (0.75 * line + 0.20 * trim + 0.24 * glow) * edge * fade * (0.83 + 0.50 * depth + 0.30 * uBeatPulse);
         }
       } else {
         vec2 q = abs(uv - 0.5);
@@ -671,7 +675,8 @@ export const LED_WALL_FRAG = /* glsl */ `
         float facet = stroke(fract(slat) - 0.5, 0.058, max(0.01, fwidth(slat)));
         float lit = 0.50 + 0.45 * cos(slat * 0.90 - t * 0.25);
         vec3 bank = mix(uColorA * 0.70, uColorB, smoothstep(0.5, 0.8, lit));
-        col += bank * facet * column * (0.60 + 0.5 * lit) * (1.0 - smoothstep(0.39, 0.49, q.y));
+        float fill = 0.10 + 0.32 * lit * column;
+        col += bank * (fill + 0.65 * facet * column) * (1.0 - smoothstep(0.39, 0.49, q.y));
       }
     } else if (uMode < 1.5) {
       // 1: Cyber Grid & Horizon Sun
@@ -741,11 +746,11 @@ export const LED_WALL_FRAG = /* glsl */ `
     } else if (uMode < 6.5) {
       // 6: Tour Typography Wall
       vec2 textUV = mediaUV(uv, 2.0);
-      vec4 txt = texture2D(uTextTex, textUV) * inFrame(textUV);
+      float textMask = texture2D(uTextTex, vec2(textUV.x, clamp(textUV.y, 0.0, 1.0) * 0.5 + uTextRegion)).a * inFrame(textUV);
       float bgWave = 0.5 + 0.5 * sin(uv.x * 12.0 + t * 2.2) * cos(uv.y * 6.0 - t * 1.4);
-      vec3 bg = mix(uColorA, uColorB, uv.x) * (0.14 + 0.14 * bgWave) * (0.8 + uBass * 0.8);
+      vec3 bg = mix(uColorA, uColorB, uv.x) * (0.035 + 0.055 * bgWave) * (0.8 + uBass * 0.8);
       vec3 fg = mix(vec3(1.0), mix(uColorA, uColorB, 0.5 + 0.5 * sin(t + uv.x * 4.0)), 0.32) * (1.25 + uBeatPulse * 0.55);
-      col = mix(bg, fg, txt.a);
+      col = mix(bg, fg, textMask);
     } else {
       // 7: User-uploaded Image / Video
       if (uHasCustom > 0.5) {
@@ -768,7 +773,12 @@ export const LED_WALL_FRAG = /* glsl */ `
     vec2 seam = abs(fract(cabinet + 0.5) - 0.5);
     vec2 seamWidth = max(fwidth(cabinet), vec2(0.001));
     vec2 gap = (1.0 - smoothstep(vec2(0.003), vec2(0.003) + seamWidth, seam)) * min(vec2(1.0), 0.014 / seamWidth);
-    vec3 outRgb = max(col, vec3(0.0)) * diodeMask * (1.0 - 0.20 * max(gap.x, gap.y)) * uBrightness * 0.78 * uEmissiveGain;
+    vec2 cell = clamp(floor(cabinet), vec2(0.0), uCabinetGrid - 1.0);
+    float variation = (fract(dot(cell, vec2(0.3183, 0.7549))) - 0.5) * 0.08;
+    float resolvedCabinet = step(1.5, max(uCabinetGrid.x, uCabinetGrid.y))
+      * (1.0 - smoothstep(0.45, 1.4, max(seamWidth.x, seamWidth.y)));
+    vec3 outRgb = max(col, vec3(0.0)) * diodeMask * (1.0 + variation * resolvedCabinet)
+      * (1.0 - 0.20 * max(gap.x, gap.y)) * uBrightness * 0.78 * uEmissiveGain;
 #ifdef LED_ANGULAR_RESPONSE
     outRgb *= evaluateLedAngularGainFromView(vViewNormal, vViewDir, gl_FrontFacing);
 #endif

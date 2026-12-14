@@ -1124,6 +1124,7 @@ export const App: React.FC = () => {
   const cancelCuePreviewRef = useRef<(record?: boolean) => void>(() => {});
   const [showState, setShowStateRaw] = useState<ShowState>(() => {
     const base = presetLook(rig);
+    if (!initialDesign && isSignalTower(rig)) base.led.visualMode = 'tour_text';
     const savedOptics = initialDesign?.look?.concertOptics;
     return savedOptics && !isDefaultConcertOptics(savedOptics)
       ? { ...base, concertOptics: cloneConcertOptics(savedOptics) }
@@ -4622,6 +4623,11 @@ export const App: React.FC = () => {
           setDetroitRuntimeOverlay(applied);
         }
       });
+      if (act.id === 'detroit-act-1' && viewMode === 'perspective' && (firstAct || activeCameraRef.current === 'foh')) {
+        activeCameraRef.current = 'foh';
+        setActiveCamera('foh');
+        engineRef.current?.setCameraPreset('foh');
+      }
 
       demoTrackFilesRef.current.set(loaded.file, loaded.map);
       registerAsset('file', loaded.file);

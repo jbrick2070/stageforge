@@ -17,6 +17,7 @@ const { values } = parseArgs({
     built: { type: 'boolean' },
     dist: { type: 'string' },
     optics: { type: 'boolean' },
+    'cameras-led': { type: 'boolean' },
     'bloom-off': { type: 'boolean' },
     views: { type: 'string' },
     'artifacts-only': { type: 'boolean' },
@@ -59,6 +60,10 @@ if (values.optics) allViews.push(
   { id: 'haze-off', label: '04 Arena Rock · Haze off', camera: 'foh', scene: 'dry' },
   { id: 'blackout', label: '04 Arena Rock · Blackout', camera: 'foh', scene: 'blackout' },
 );
+if (values['cameras-led']) allViews.push(
+  { id: 'first-foh', label: 'Signal Tower · First front of house', scene: 'first' },
+  { id: 'dim-portals', label: '01 Liquid Sky · Dim portals', camera: 'foh', scene: 'portals' },
+);
 const requestedViews = values.views?.split(',');
 const views = requestedViews ? requestedViews.map(id => {
   const view = allViews.find(view => view.id === id);
@@ -76,7 +81,7 @@ async function prepareView(page, view) {
     await page.evaluate(ms => window.stageforgeProbe.seekConcertTrack(ms / 1000), showTimeMs);
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime()))
       .toBe(showTimeMs / 1000);
-  } else {
+  } else if (view.scene !== 'first') {
     if (view.scene === 'festival') {
       await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
       await page.getByRole('button', { name: 'Festival Mainstage Mega-Rig' }).click();
@@ -87,20 +92,21 @@ async function prepareView(page, view) {
       await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name))
         .toBe('Signal Tower Broadcast Rig');
     }
-    const dim = view.scene === 'dim';
-    const cue = page.getByRole('button', { name: dim && !values.optics ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
+    const dim = view.scene === 'dim' || view.scene === 'portals';
+    const portals = view.scene === 'portals' || (dim && !values.optics);
+    const cue = page.getByRole('button', { name: portals ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
     if (view.scene !== 'festival' || await cue.count()) await cue.click();
-    await page.evaluate(({ dim, scene, optics }) => {
+    await page.evaluate(({ dim, scene, portals }) => {
       window.stageforgeProbe.patchShowState({
         autoDirector: false,
         audioReactive: false,
         ...(dim ? { masterDimmer: 0.32 } : {}),
-        ...(dim && !optics || scene === 'dry' ? {
+        ...(portals || scene === 'dry' ? {
           atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false, co2AutoOnDrop: false },
         } : {}),
         ...(scene === 'blackout' ? { blackout: true } : {}),
       });
-    }, { dim, scene: view.scene, optics: values.optics });
+    }, { dim, scene: view.scene, portals });
   }
 
   if (view.camera) await page.getByRole('combobox', { name: 'Camera view' }).selectOption(view.camera);
@@ -145,7 +151,7 @@ async function capture(page) {
       const { wallMode, wallBrightness } = probe.showcaseVisuals();
       return {
         image, particleFree,
-        camera: probe.cameraPose(),
+        camera: { ...probe.cameraPose(), fov: probe.getOfflineSessionHost().camera.fov },
         counts: {
           calls: diagnostics.stats.calls,
           triangles: diagnostics.stats.triangles,

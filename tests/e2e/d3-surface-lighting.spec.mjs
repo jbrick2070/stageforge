@@ -30,7 +30,7 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
     // Wait for lazy desktop-preset contact grounding batch (0 trim-sheet textures)
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().venueGrounding.contactShadows)).toBeGreaterThan(10);
 
-    // 1. Verify DL1 (no shadow maps), DL2 (0 added SpotLights + 2 cue-driven proxies), DL3 (device-local contact grounding), DL20 (1.6x LED HDR + fog)
+    // 1. Verify DL1 (no shadow maps), DL2 (0 added SpotLights + 2 cue-driven proxies), DL3 (device-local contact grounding), DL20 (LED HDR + fog)
     const initial = await page.evaluate(() => {
       const p = window.stageforgeProbe;
       p.stepAndReadLuminance(220);
@@ -44,8 +44,8 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
     expect(initial.surfaceLighting.boundProxyUnitIds[0]).not.toBe(initial.surfaceLighting.boundProxyUnitIds[1]);
     expect(initial.surfaceLighting.showCoupledFillActive).toBe(true);
     expect(initial.surfaceLighting.showCoupledFillEnvelope).toBeGreaterThan(0.2);
-    expect(initial.surfaceLighting.ledEmissiveGain).toBe(1.6);
-    expect(initial.ledWalls.emissiveGain).toBe(1.6);
+    expect(initial.surfaceLighting.ledEmissiveGain).toBe(1.25);
+    expect(initial.ledWalls.emissiveGain).toBe(1.25);
     expect(initial.ledWalls.fogEnabled).toBe(true);
     expect(initial.venueGrounding.enabled).toBe(true);
     expect(initial.venueGrounding.authoredEnabled).toBe(false);
@@ -118,7 +118,7 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
     await page.getByRole('button', { name: 'Views', exact: true }).click();
     await expect(page.getByTestId('linked-plan-pane')).toBeHidden({ timeout: 10_000 });
 
-    // 3. DL20: LED HDR gain (1.6 vs 1.0), exact black at brightness=0 even with heavy haze, and haze veiling at distance
+    // 3. DL20: LED HDR gain, exact black at brightness=0 even with heavy haze, and haze veiling at distance
     const ledChecks = await page.evaluate(async () => {
       const p = window.stageforgeProbe;
       const decode = (url) => new Promise((resolve, reject) => {
@@ -173,7 +173,7 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
         await new Promise((r) => setTimeout(r, 40));
       }
 
-      // A/B: Balanced (1.6x) vs Performance (1.0x)
+      // A/B: Balanced (1.25x) vs Performance (1.0x)
       const imgBal = await decode(p.redrawAndCapture());
       const gainBal = p.graphicsProbe().ledWalls.emissiveGain;
 
@@ -229,12 +229,13 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
       };
     });
 
-    expect(ledChecks.gainBal).toBe(1.6);
+    expect(ledChecks.gainBal).toBe(1.25);
     expect(ledChecks.gainPerf).toBe(1.0);
     expect(ledChecks.proxiesPerf).toBe(false);
     expect(ledChecks.fillPerf).toBe(false);
     expect(ledChecks.groundingPerf).toBe(0);
-    expect(ledChecks.lumaBal).toBeGreaterThan(ledChecks.lumaPerf * 1.15);
+    // The display transform compresses the 25% linear gain.
+    expect(ledChecks.lumaBal).toBeGreaterThan(ledChecks.lumaPerf * 1.06);
     // Heavy haze veils distant LED wall toward dark arena fog
     expect(ledChecks.farHazeMean).toBeLessThan(ledChecks.farClearMean * 0.88);
     // Unlit LED wall stays exact black even under heavy haze

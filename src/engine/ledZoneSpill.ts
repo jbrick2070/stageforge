@@ -130,11 +130,11 @@ export function evaluateProceduralLedZones(
           let amp = 0.55;
 
           if (mode === 0) {
-            // Tunnel portals: radial ring energy
+            // Tunnel portals: use a soft fill under the moving radial energy.
             const dist = Math.hypot((u - 0.5) * 1.8, (v - 0.5) * 1.9);
             const gate = 0.5 + 0.5 * Math.sin(dist * 9.0 - t * 2.4);
             mixAB = Math.min(1, Math.max(0, dist * 0.9));
-            amp = (0.35 + 0.55 * gate) * (0.85 + 0.30 * input.beatPulse);
+            amp = (0.42 + 0.46 * gate) * (0.85 + 0.30 * input.beatPulse);
           } else if (mode === 1) {
             // Cyber grid & horizon sun
             mixAB = v < 0.44 ? Math.min(1, (0.44 - v) * 2.2) : 1 - Math.min(1, v * 1.1);
@@ -166,9 +166,9 @@ export function evaluateProceduralLedZones(
             mixAB = 0.5 + 0.5 * Math.sin(r * 5 - t * 2);
             amp = Math.max(0.15, (1 - r * 0.55) * (0.7 + 0.6 * input.mid + 0.35 * input.beatPulse));
           } else {
-            // Tour text / fallback wash
+            // Tour text is a low background with a small area of bright lettering.
             mixAB = u;
-            amp = 0.42 + 0.28 * input.bass + 0.25 * input.beatPulse;
+            amp = 0.11 + 0.05 * input.bass + 0.06 * input.beatPulse;
           }
 
           accR += (ar + (br - ar) * mixAB) * amp * b;

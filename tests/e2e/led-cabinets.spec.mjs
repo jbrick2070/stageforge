@@ -1,6 +1,46 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+test('first-time Signal Tower FOH shows the title and sends the subtitle to the cabinet wings', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await page.waitForFunction(() => window.stageforgeProbe?.getOfflineSessionHost);
+  await expect(page.getByRole('combobox', { name: 'Camera view' })).toHaveValue('foh');
+  const wall = await page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const { position, target } = probe.cameraPose(true);
+    probe.setCameraPose(position, target);
+    probe.stepAndReadLuminance(50);
+    const [main, wing] = probe.getOfflineSessionHost().ledWallMats.map(material => material.uniforms);
+    const canvas = main.uTextTex.value.image;
+    const ctx = canvas.getContext('2d');
+    const initial = canvas.toDataURL();
+    probe.patchShowState({ led: { tourText: 'Replacement title // LIVE FEED' } });
+    probe.stepAndReadLuminance(50);
+    const middle = canvas.height / 2;
+    const beforeReplacementWing = ctx.getImageData(0, 0, canvas.width, middle).data;
+    probe.patchShowState({ led: { tourText: 'Replacement title // Another line' } });
+    probe.stepAndReadLuminance(50);
+    const afterReplacementWing = ctx.getImageData(0, 0, canvas.width, middle).data;
+    const titleChanged = initial !== canvas.toDataURL();
+    const subtitleChanged = beforeReplacementWing.some((value, i) => value !== afterReplacementWing[i]);
+    probe.patchShowState({ led: { tourText: 'TOUR 2026' } });
+    probe.stepAndReadLuminance(50);
+    return {
+      mode: main.uMode.value,
+      singleLineWingMode: wing.uMode.value,
+      sameTexture: main.uTextTex.value === wing.uTextTex.value,
+      distinctRegions: main.uTextRegion.value !== wing.uTextRegion.value,
+      transparentEdge: ctx.getImageData(36, middle + 44, 1, 1).data[3] === 0,
+      titleChanged,
+      subtitleChanged,
+    };
+  });
+  expect(wall).toEqual({
+    mode: 6, singleLineWingMode: 0, sameTexture: true, distinctRegions: true, transparentEdge: true, titleChanged: true,
+    subtitleChanged: true,
+  });
+});
+
 test('an authored cabinet wall keeps its requested grid and exports each installed pixel canvas', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Rig builder', exact: true }).click();

@@ -92,6 +92,8 @@ test('B5 Studio showcase: Arena Touring Rig + Detroit acts across FOH/side/balco
   expect(preDetroit.confetti).toBe(0);
 
   // 3. Enter Detroit Concert Act 1 -> Act 6 -> Act 7 (Encore Climax) in Studio.
+  const cameraView = page.getByRole('combobox', { name: 'Camera view' });
+  await cameraView.selectOption('stage_side');
   await page.evaluate(() => window.stageforgeProbe.startConcertAct(0));
   await expect.poll(
     () => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId),
@@ -102,6 +104,21 @@ test('B5 Studio showcase: Arena Touring Rig + Detroit acts across FOH/side/balco
   expect(act1Diag.pixelFx.effect).toBe('sparkle');
   expect(act1Diag.detroitArmLiftCurveId).toBe('theatre-sway');
   expect(act1Diag.confetti.activeInstances).toBe(0);
+  await expect(cameraView).toHaveValue('foh');
+  const openingWidth = await page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const rig = probe.rig();
+    const { position, target } = probe.cameraPose(true);
+    const camera = probe.getOfflineSessionHost().camera.clone();
+    camera.position.fromArray(position);
+    camera.lookAt(camera.position.clone().fromArray(target));
+    camera.updateMatrixWorld(true);
+    const edge = camera.position.clone()
+      .set(rig.stageWidth / 2, target[1], rig.stageDepth / 2 - 1.5);
+    return edge.project(camera).x;
+  });
+  expect(openingWidth).toBeGreaterThan(0.6);
+  expect(openingWidth).toBeLessThan(0.7);
 
   await page.evaluate(() => window.stageforgeProbe.startConcertAct(5));
   await expect.poll(

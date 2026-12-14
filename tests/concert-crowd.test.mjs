@@ -396,7 +396,7 @@ describe('B3 Commit 4: Exclusive phone ownership across concert, library, and mi
     director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.1, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [] });
     assert.equal(director.getDiagnostics().balladPhones.owner, 'embedded');
     assert.equal(director.getDiagnostics().balladPhones.activeCount, 0, 'legacy BalladPhoneSystem must emit 0 instances (0 accessory draw) on pure concert crowd');
-    assert.ok(director.getConcertPhoneGlowUniform().value > 0.5, 'embedded concert screen uniform must be active');
+    assert.equal(director.getConcertPhoneGlowUniform().value, 0.48, 'embedded screen uses the softer concert gain');
     assert.equal(director.getDiagnostics().balladPhones.embeddedCount, 2);
 
     // 3. Mixed hybrid crowd -> legacy BalladPhoneSystem receives ONLY non-concert anchors!
@@ -409,7 +409,7 @@ describe('B3 Commit 4: Exclusive phone ownership across concert, library, and mi
     director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.2, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [] });
     assert.equal(director.getDiagnostics().balladPhones.owner, 'hybrid');
     assert.ok(director.getDiagnostics().balladPhones.activeCount <= 1, 'legacy BalladPhoneSystem must filter out concert-template occupants so zero occupants receive two screens');
-    assert.ok(director.getConcertPhoneGlowUniform().value > 0.5);
+    assert.equal(director.getConcertPhoneGlowUniform().value, 0.48);
 
     // 4. Concurrent reconcile calls with changing rig anchors: stale async reconcile must NOT overwrite newer rig anchors!
     const staleTransforms = Array.from({ length: 20 }, (_, i) => ({ x: i - 10, y: 0, z: 10 }));

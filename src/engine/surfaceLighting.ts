@@ -2,7 +2,7 @@ import type { RenderTier } from './hardwareMaterials';
 import type { BeamDeckUniforms } from './beamDecks';
 import type { QualityPresentationExtras } from './qualityPolicy';
 
-export const DESKTOP_LED_HDR_EMISSIVE_GAIN = 1.6;
+export const DESKTOP_LED_HDR_EMISSIVE_GAIN = 1.25;
 export const DEFAULT_LED_EMISSIVE_GAIN = 1.0;
 export const LEGACY_HOUSE_AMBIENT_INTENSITY = 0.36;
 export const LEGACY_ENVIRONMENT_INTENSITY = 0.55;

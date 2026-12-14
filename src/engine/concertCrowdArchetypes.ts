@@ -234,7 +234,7 @@ export function buildConcertTemplateGeometry(): THREE.BufferGeometry {
   // Embedded phone (12 tris): collapses to pivot unless archetype === 3 ('phone-recording').
   // Front & rear OLED screen faces carry screenMask = 1.0 so stage/FOH/balcony views read the screen glow.
   parts.push(indexedTemplatePart(
-    new THREE.BoxGeometry(0.080, 0.132, 0.014),
+    new THREE.BoxGeometry(0.055, 0.090, 0.014),
     0, 1.63, -0.21,
     PHONE, 0, 1.63, -0.21,
     PHONE_REGION, 1.0,
@@ -771,7 +771,7 @@ export class BalladPhoneSystem {
       const handH = (p.archetype === 'phone-recording' ? 1.72 : 1.84) * p.scale;
       this.anchorAttr.setXYZ(count, p.x, p.y + handH, p.z - 0.18);
       this.colorPhaseAttr.setXYZW(count, col[0], col[1], col[2], p.phase);
-      this.sizeFreqAttr.setXY(count, isFlame ? 0.085 : 0.072, 0.55 + rand() * 0.75); // <= 1.30 Hz <= 1.5 Hz
+      this.sizeFreqAttr.setXY(count, isFlame ? 0.058 : 0.050, 0.55 + rand() * 0.75); // <= 1.30 Hz <= 1.5 Hz
       count++;
     }
     this.placedCount = count;
@@ -795,7 +795,7 @@ export class BalladPhoneSystem {
   update(timeSec: number, previewMaster: number, blackout: boolean, allowedInCurrentXrMode: boolean): void {
     const active = this.enabled && allowedInCurrentXrMode && !blackout && previewMaster > 0.001 && this.placedCount > 0;
     this.mesh.material.uniforms.uTime.value = timeSec;
-    this.mesh.material.uniforms.uIntensity.value = active ? Math.min(1.0, previewMaster * 0.85) : 0;
+    this.mesh.material.uniforms.uIntensity.value = active ? previewMaster * 0.48 : 0;
     this.mesh.geometry.instanceCount = active ? this.placedCount : 0;
     this.mesh.visible = active;
   }

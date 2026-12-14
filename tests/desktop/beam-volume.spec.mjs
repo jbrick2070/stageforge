@@ -52,6 +52,18 @@ test('built Desktop renders the Cinematic beam pass and returns to the ordinary 
       probe.stepAndReadLuminance(250, undefined, 23_000);
     });
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().cinematic?.active ?? false)).toBe(false);
+    await page.getByRole('combobox', { name: 'Camera view' }).selectOption('overhead');
+    const overhead = await page.evaluate(() => {
+      const probe = window.stageforgeProbe;
+      const { position } = probe.cameraPose(true);
+      probe.setCameraPose(position, probe.cameraPose(true).target);
+      probe.stepAndReadLuminance(50, undefined, 24_000);
+      return { eyeY: position[1], wallMode: probe.showcaseVisuals().wallMode, frame: probe.redrawAndCapture() };
+    });
+    expect(overhead.eyeY).toBeGreaterThan(14.6);
+    expect(overhead.eyeY).toBeLessThan(15.8);
+    expect(overhead.wallMode).toBe(6);
+    expect(overhead.frame).toMatch(/^data:image\/png;base64,/);
     expect(errors).toEqual([]);
   } finally {
     await app?.close();

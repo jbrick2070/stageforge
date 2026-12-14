@@ -4,9 +4,7 @@ import { exportRoleOf } from './exportRole';
 /** Shared material name for LED display shader surfaces (used by StageEngine, FOH framing and GLB export). */
 export const LED_DISPLAY_MATERIAL_NAME = 'LED display';
 
-/** Fit authored hardware from the positive-Z audience side. Beam volumes do not set the framing. */
-export function fitAuthoredFoh(subjects: THREE.Object3D[], screens: THREE.ShaderMaterial[],
-    aspect: number, roofY: number, roomFront: number, normalFov: number) {
+function authoredBounds(subjects: THREE.Object3D[], screens: THREE.ShaderMaterial[]) {
   const bounds = new THREE.Box3();
   const scratch = new THREE.Box3();
   for (const subject of subjects) {
@@ -23,6 +21,13 @@ export function fitAuthoredFoh(subjects: THREE.Object3D[], screens: THREE.Shader
       }
     });
   }
+  return bounds;
+}
+
+/** Fit authored hardware from the positive-Z audience side. Beam volumes do not set the framing. */
+export function fitAuthoredFoh(subjects: THREE.Object3D[], screens: THREE.ShaderMaterial[],
+    aspect: number, roofY: number, roomFront: number, normalFov: number) {
+  const bounds = authoredBounds(subjects, screens);
   if (bounds.isEmpty()) {
     return { target: new THREE.Vector3(0, 3, 0), position: new THREE.Vector3(0, 5, 24),
       distance: Math.hypot(2, 24), fov: normalFov, far: 220 };
@@ -54,4 +59,49 @@ export function fitAuthoredFoh(subjects: THREE.Object3D[], screens: THREE.Shader
   const position = new THREE.Vector3(target.x, target.y + distance * sin, target.z + distance * cos);
   return { target, position, distance, fov: THREE.MathUtils.radToDeg(2 * Math.atan(fittedTangent)),
     far: Math.max(220, distance + half.length() + 30) };
+}
+
+/** Fit the deck and main screen inside the vertical slot between the rig and venue steel. */
+export function fitAuthoredOverhead(deck: THREE.Object3D, screenBounds: THREE.Box3, aspect: number,
+    ceilingY: number, trussTop: number, normalFov: number,
+    stage: { stageWidth: number; stageDepth: number; stageHeight: number }) {
+  const bounds = authoredBounds([deck], []);
+  if (bounds.isEmpty()) {
+    bounds.min.set(-stage.stageWidth / 2, 0, -stage.stageDepth / 2);
+    bounds.max.set(stage.stageWidth / 2, stage.stageHeight, stage.stageDepth / 2);
+  }
+
+  const target = bounds.getCenter(new THREE.Vector3());
+  if (!screenBounds.isEmpty()) target.y = THREE.MathUtils.lerp(target.y, screenBounds.max.y, 0.17);
+  const ceiling = ceilingY - 0.12;
+  // A custom rig can intersect the roof. Keep the camera under the roof even when the slot is gone.
+  const y = Math.min(ceiling, Math.max(ceiling - 0.7, (ceiling + trussTop) / 2));
+  const position = new THREE.Vector3(target.x, y, bounds.max.z + Math.max(2, (y - target.y) * 0.43));
+  const pitch = Math.atan2(y - target.y, position.z - target.z);
+  const [sin, cos] = [Math.sin(pitch), Math.cos(pitch)];
+  let tangent = Math.tan(THREE.MathUtils.degToRad(normalFov / 2));
+  for (const box of [bounds, screenBounds]) {
+    if (box.isEmpty()) continue;
+    const halfWidth = Math.max(Math.abs(box.max.x - target.x), Math.abs(box.min.x - target.x));
+    for (const cornerY of [box.min.y, box.max.y]) {
+      for (const cornerZ of [box.min.z, box.max.z]) {
+        const dy = cornerY - y;
+        const dz = position.z - cornerZ;
+        const depth = Math.max(0.18, dz * cos - dy * sin);
+        tangent = Math.max(tangent, 1.1 * Math.max(halfWidth / aspect, Math.abs(dy * cos + dz * sin)) / depth);
+      }
+    }
+  }
+  return { target, position, fov: THREE.MathUtils.radToDeg(2 * Math.atan(tangent)) };
+}
+
+export function fitTheatreConcertFoh(width: number, stageFront: number, height: number,
+    aspect: number, rearLimit: number, fov: number) {
+  const openingZ = stageFront - 1.5;
+  const openingDistance = width / (2 * 0.65 * aspect * Math.tan(THREE.MathUtils.degToRad(fov / 2)));
+  const z = Math.min(rearLimit, Math.max(stageFront + 5, openingZ + openingDistance));
+  const position = new THREE.Vector3(0, height + 3.7, z);
+  const target = new THREE.Vector3(0, height + 2.5, 0);
+  const depth = (z - openingZ) * Math.cos(Math.atan2(position.y - target.y, z));
+  return { position, target, fov: THREE.MathUtils.radToDeg(2 * Math.atan(width / (2 * 0.65 * aspect * depth))) };
 }

@@ -205,7 +205,7 @@ const DEFAULT_STAGE_MEASURE_OPTIONS: MeasureOverlayOptions = Object.freeze({
 function isStageMeasureActive(opts: MeasureOverlayOptions): boolean {
   return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap || opts.showCenterOfGravity;
 }
-import { fitAuthoredFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
+import { fitAuthoredFoh, fitAuthoredOverhead, fitTheatreConcertFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
 import type { XrPose } from '../xr/audienceExperience';
 import { buildScenicPiece, ScenicPiece } from './scenicProps';
@@ -541,7 +541,7 @@ interface WebXrLease {
   controlsTarget: THREE.Vector3;
   cameraLerpActive: boolean;
   orbitAuto: boolean;
-  fitFohOnResize: boolean;
+  fitCameraOnResize: boolean;
   litPuffs: boolean;
   xrEnabled: boolean;
   audience: WebXrPreviewScene | null;
@@ -843,6 +843,8 @@ export class StageEngine {
 
   // Dynamic scene references
   private roofY = 15.8;
+  private overheadDeck?: THREE.Object3D;
+  private overheadScreen?: THREE.Mesh;
   private trussPods: TrussPodRuntime[] = [];
   private movingFixtures: MovingFixtureInstance[] = [];
   private laserUnits: LaserUnitInstance[] = [];
@@ -909,6 +911,7 @@ export class StageEngine {
   private textCanvas: HTMLCanvasElement;
   private textTex: THREE.CanvasTexture;
   private lastTourText = '';
+  private hasTourSubtitle = false;
   private customTex: THREE.Texture | null = null;
   private missingScreenTex: THREE.CanvasTexture | null = null;
   private customVideoEl: HTMLVideoElement | null = null;
@@ -1540,7 +1543,7 @@ export class StageEngine {
     // Tour text offscreen texture for LED wall mode 6
     this.textCanvas = document.createElement('canvas');
     this.textCanvas.width = 1024;
-    this.textCanvas.height = 512;
+    this.textCanvas.height = 1024;
     this.textTex = new THREE.CanvasTexture(this.textCanvas);
     this.updateTourTextTexture(initialState.led.tourText);
     void document.fonts.ready.then(() => {
@@ -2199,7 +2202,7 @@ export class StageEngine {
     this.controls.enabled = false;
     this.cameraLerpActive = false;
     this.orbitAuto = false;
-    this.fitFohOnResize = false;
+    this.fitCameraOnResize = false;
     const { position, orientation } = pose;
     this.camera.position.set(position.x, position.y, position.z);
     this.camera.quaternion.set(orientation.x, orientation.y, orientation.z, orientation.w);
@@ -2316,7 +2319,7 @@ export class StageEngine {
       controlsTarget: this.controls.target.clone(),
       cameraLerpActive: this.cameraLerpActive,
       orbitAuto: this.orbitAuto,
-      fitFohOnResize: this.fitFohOnResize,
+      fitCameraOnResize: this.fitCameraOnResize,
       litPuffs: this.particles.isLitPuffsEnabled(),
       xrEnabled: this.renderer.xr.enabled,
       audience: null,
@@ -2344,7 +2347,7 @@ export class StageEngine {
       this.controls.enabled = false;
       this.cameraLerpActive = false;
       this.orbitAuto = false;
-      this.fitFohOnResize = false;
+      this.fitCameraOnResize = false;
       this.effectiveFullRateStrobe = false;
       this.camera.position.set(0, 0, 18);
       this.camera.quaternion.identity();
@@ -2533,7 +2536,7 @@ export class StageEngine {
     this.controls.enabled = lease.controlsEnabled;
     this.cameraLerpActive = lease.cameraLerpActive;
     this.orbitAuto = lease.orbitAuto;
-    this.fitFohOnResize = lease.fitFohOnResize;
+    this.fitCameraOnResize = lease.fitCameraOnResize;
     // Session-only full-rate opt-in is intentionally not re-armed after a VR warning cycle.
     this.effectiveFullRateStrobe = false;
 
@@ -2784,7 +2787,7 @@ export class StageEngine {
       this.controls.enableDamping = true;
       this.cameraLerpActive = false;
       this.orbitAuto = false;
-      this.fitFohOnResize = false;
+      this.fitCameraOnResize = false;
     }
     if (mode === 'perspective') {
       if (restore) {
@@ -2799,7 +2802,7 @@ export class StageEngine {
       }
       this.cameraLerpActive = false;
       this.orbitAuto = false;
-      this.fitFohOnResize = false;
+      this.fitCameraOnResize = false;
       this.controls.connect(this.renderer.domElement);
     } else {
       let ortho = this.orthoViews.get(mode);
@@ -3579,7 +3582,7 @@ export class StageEngine {
     controls.maxDistance = Math.max(controls.maxDistance, distance);
     this.cameraLerpActive = false;
     this.orbitAuto = false;
-    this.fitFohOnResize = false;
+    this.fitCameraOnResize = false;
     controls.enableDamping = false;
     controls.update();
     controls.enableDamping = true;
@@ -3646,8 +3649,8 @@ export class StageEngine {
     if (!w || !h) return;
     const aspectChanged = Math.abs(this.camera.aspect - w / h) > 0.01;
     this.camera.aspect = w / h;
-    if (aspectChanged && this.activeView === 'foh' && this.fitFohOnResize && !this.orthoView &&
-      !this.linkedViewportActive) this.setCameraPreset('foh');
+    if (aspectChanged && this.fitCameraOnResize && !this.orthoView &&
+      !this.linkedViewportActive) this.setCameraPreset(this.activeView);
     this.camera.updateProjectionMatrix();
     for (const { camera } of this.orthoViews?.values() ?? []) {
       camera.left = -camera.top * w / h;
@@ -5326,7 +5329,7 @@ export class StageEngine {
   private beginManualOrbit() {
     this.onManualOrbit?.();
     if (!this.linkedViewportActive) this.previewRig();
-    this.fitFohOnResize = false;
+    this.fitCameraOnResize = false;
     this.cameraLerpActive = false;
     this.orbitAuto = false;
   }
@@ -5411,7 +5414,7 @@ export class StageEngine {
    */
   public setProbeCameraPose(pos: [number, number, number], target: [number, number, number]) {
     this.previewRig();
-    this.fitFohOnResize = false;
+    this.fitCameraOnResize = false;
     this.cameraLerpActive = false;
     this.orbitAuto = false;
     this.camera.position.set(pos[0], pos[1], pos[2]);
@@ -5443,7 +5446,7 @@ export class StageEngine {
       this.camera.lookAt(target);
     }
     this.activeView = preset;
-    this.fitFohOnResize = preset === 'foh';
+    this.fitCameraOnResize = preset === 'foh' || preset === 'overhead';
     this.orbitAuto = preset === 'orbit';
     this.cameraLerpActive = preset !== 'orbit';
     let fov = CAMERA_FOV;
@@ -5455,6 +5458,17 @@ export class StageEngine {
           // Keep the eye inside the room: in front of the rear wall and under the ceiling.
           const rearLimit = room ? room.rearZ - 1.5 : rig?.venue === 'warehouse' ? 32 : rig?.venue === 'arena' ? 45 : 60;
           const eyeCeiling = room ? room.ceilingY : this.roofY;
+          if (rig?.venue === 'theatre' && !this.xrShowLighting && this.opticsDirector.getActiveDetroitActId() === 'detroit-act-1') {
+            const frame = fitTheatreConcertFoh(rig.stageWidth, rig.stageDepth / 2, rig.stageHeight,
+              this.camera.aspect, rearLimit, CAMERA_FOV);
+            this.cameraTargetPos.copy(frame.position);
+            this.cameraTargetLook.copy(frame.target);
+            this.controls.maxDistance = 95;
+            this.camera.far = 220;
+            fov = frame.fov;
+            this.camera.updateProjectionMatrix();
+            break;
+          }
           if (rig && (this.screenLayout?.some(w => w.id !== 'main-led' || isCustomMainWall(w)) || rig.platforms !== undefined || rig.trussPods.some(pod => pod.shape === 'path'))) {
             // The first rig child is the venue shell. Remaining children are stage equipment.
             const subjects = [...this.rigGroup.children.slice(1), ...Array.from(this.scenicPieces.values(), p => p.root)];
@@ -5560,15 +5574,34 @@ export class StageEngine {
         }
         break;
       }
-      case 'overhead':
-        if (this.room) {
-          this.cameraTargetPos.set(0.5, this.room.ceilingY - 0.5, this.room.rearZ * 0.55);
-          this.cameraTargetLook.set(0, 1.0, 0);
-        } else {
-          this.cameraTargetPos.set(0.5, 22.0, 20.0);
-          this.cameraTargetLook.set(0, 3.8, 0);
+      case 'overhead': {
+        const rig = this.currentRig;
+        if (!rig || !this.overheadDeck) break;
+        const venue = rig.venue;
+        // Festival bracing spans hang lower than the arena and warehouse cross beams.
+        const ceilingY = this.room ? this.room.ceilingY - (venue === 'club' ? 0.08 : 0)
+          : this.roofY - (venue === 'festival' ? 0.48 : 0.21);
+        const trussBounds = new THREE.Box3();
+        let trussTop = -Infinity;
+        for (const { group, config } of this.trussPods) {
+          const structure = group.getObjectByName('Truss structure');
+          if (!structure) continue;
+          group.updateWorldMatrix(true, false);
+          const currentTop = trussBounds.setFromObject(structure).max.y;
+          const travel = config.motorized ? Math.max(0, config.motorMaxY - group.position.y) : 0;
+          trussTop = Math.max(trussTop, currentTop + travel);
         }
+        const screenBounds = new THREE.Box3();
+        if (this.overheadScreen) {
+          this.overheadScreen.updateWorldMatrix(true, false);
+          screenBounds.setFromObject(this.overheadScreen);
+        }
+        const frame = fitAuthoredOverhead(this.overheadDeck, screenBounds, this.camera.aspect, ceilingY, trussTop, fov, rig);
+        this.cameraTargetPos.copy(frame.position);
+        this.cameraTargetLook.copy(frame.target);
+        fov = frame.fov;
         break;
+      }
       case 'orbit':
         this.cameraTargetLook.set(0, this.room ? Math.min(5.6, this.room.ceilingY * 0.45) : 5.6, 0);
         break;
@@ -5579,32 +5612,27 @@ export class StageEngine {
     }
   }
 
-  private fitFohOnResize = true;
+  private fitCameraOnResize = true;
 
   private updateTourTextTexture(text: string) {
     this.lastTourText = text;
     const ctx = this.textCanvas.getContext('2d')!;
     ctx.clearRect(0, 0, this.textCanvas.width, this.textCanvas.height);
 
-    // Subtle graphic frame lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(36, 44, this.textCanvas.width - 72, this.textCanvas.height - 88);
-
-    const lines = (text || 'STAGEFORGE 3D').split('//').map((s) => s.trim());
+    const [title, ...subtitles] = (text || 'STAGEFORGE 3D').toUpperCase().split('//').map(s => s.trim());
+    const subtitle = subtitles.join(' // ');
+    this.hasTourSubtitle = Boolean(subtitle);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-
-    if (lines.length === 1) {
-      ctx.font = '900 108px "Space Grotesk", Arial, sans-serif';
-      ctx.fillText(lines[0].toUpperCase(), 512, 256, 900);
-    } else {
-      ctx.font = '900 102px "Space Grotesk", Arial, sans-serif';
-      ctx.fillText(lines[0].toUpperCase(), 512, 205, 900);
+    // Main and wing content occupy separate halves of the same texture.
+    ctx.font = '900 120px "Space Grotesk", Arial, sans-serif';
+    ctx.fillText(title, 512, subtitle ? 717 : 768, 900);
+    if (subtitle) {
       ctx.font = '700 46px "JetBrains Mono", monospace';
-      ctx.fillStyle = 'rgba(255,255,255,0.88)';
-      ctx.fillText(lines.slice(1).join(' // ').toUpperCase(), 512, 322, 880);
+      ctx.fillText(subtitle, 512, 830, 880);
+      ctx.font = '900 146px "Space Grotesk", Arial, sans-serif';
+      ctx.fillText(subtitle, 512, 256, 900);
     }
     this.textTex.needsUpdate = true;
   }
@@ -6355,6 +6383,7 @@ export class StageEngine {
     deck.removeFromParent();
     parent?.add(next);
     this.platformDeck = next;
+    this.overheadDeck = next;
     if (!rebuilding) this.batcher?.rebuild(this.rigGroup);
   }
 
@@ -6493,6 +6522,7 @@ export class StageEngine {
       if (!isPhysicalDmxUniverse(universe)) this.extendedSimDmx.set(universe, new Uint8Array(512));
     }
     this.ledWallMats = [];
+    this.overheadScreen = undefined;
     this.allLedMaterials = [];
     this.djStripMat = null;
 
@@ -6559,11 +6589,13 @@ export class StageEngine {
       platforms.userData.kind = 'platforms';
       stageGroup.add(platforms);
       this.platformDeck = platforms;
+      this.overheadDeck = platforms;
     } else {
       const deck = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth, rig.stageHeight, rig.stageDepth), this.mats.stageDeck), 'stage');
       deck.position.y = rig.stageHeight / 2;
       deck.name = 'Main stage deck';
       stageGroup.add(deck);
+      this.overheadDeck = deck;
 
       const frontTrim = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth + 0.1, 0.14, 0.12), this.mats.aluminumTruss), 'stage');
       frontTrim.position.set(0, rig.stageHeight - 0.06, rig.stageDepth / 2 + 0.04);
@@ -6682,7 +6714,10 @@ export class StageEngine {
       freezeLocalTransforms(mount);
       this.rigGroup.add(mount);
       this.organizationRoots.set(mount, 'wall:' + screen.id);
-      if (primary) this.ledWallMats.push(material);
+      if (primary) {
+        this.ledWallMats.push(material);
+        this.overheadScreen = panel;
+      }
       else {
         material.uniforms.uMode.value = LED_MODE_INDEX.custom;
         material.uniforms.uBrightness.value = 0;
@@ -6732,6 +6767,7 @@ export class StageEngine {
         Object.assign(wallMesh.userData, cabinetMetadata(wall));
         wallMesh.position.set(wall.x, wallY, wallZ + radius);
         this.rigGroup.add(wallMesh);
+        this.overheadScreen = wallMesh;
 
         // A closed annular section forms the dark back, narrow bezel and end caps.
         const profile = new THREE.Shape();
@@ -6755,6 +6791,7 @@ export class StageEngine {
         wallMesh.name = 'LED wall';
         Object.assign(wallMesh.userData, cabinetMetadata(wall));
         this.rigGroup.add(wallMesh);
+        this.overheadScreen = wallMesh;
 
         if (rig.ledWall.cabinets) {
           const backs = this.createLedCabinetBacks(wall, -0.01);
@@ -6786,6 +6823,7 @@ export class StageEngine {
       if (wall.wing.width > 0) {
         const { width: wingW, height: wingH } = wall.wing;
         const wingMat = this.createLedMaterial(wall.wing, !!rig.ledWall.cabinets);
+        wingMat.uniforms.uTextRegion.value = 0.5;
         this.ledWallMats.push(wingMat);
 
         for (const side of [-1, 1]) {
@@ -7087,7 +7125,7 @@ export class StageEngine {
     this.rebuildBeamPools(false);
     this.spillFluxGain = this.movingFixtures.reduce((total, fx) => total + fx.optics.fluxRatio, 0)
       / Math.max(1, this.movingFixtures.length);
-    if ((old && old.venue !== rig.venue) || (this.activeView === 'foh' && this.fitFohOnResize) || this.activeView === 'pa_closeup') {
+    if ((old && old.venue !== rig.venue) || this.fitCameraOnResize || this.activeView === 'pa_closeup') {
       this.setCameraPreset(this.activeView);
     }
     // Prepare exclusive blade/cone assignment before rebuilding the rig batcher, and kick off
@@ -7204,6 +7242,7 @@ export class StageEngine {
         uBeatPulse: { value: 0 },
         uCustomTex: { value: this.customTex ?? this.missingScreenTex ?? this.textTex },
         uTextTex: { value: this.textTex },
+        uTextRegion: { value: 0 },
         uHasCustom: { value: (this.customTex || this.missingScreenTex) ? 1 : 0 },
         uCustomTexDecode: {
           value: (
@@ -8390,7 +8429,9 @@ export class StageEngine {
     let roomGain: number;
     let demoScenicGain: number;
     if (demo && demoResolved) {
-      const openingRoom = Math.max(orientationLight, demoFade(demoOpeningStep!, 96, 208));
+      const theatreFill = !xrRenderClampActive && !blackoutActive && !darkOpening && this.currentRig?.venue === 'theatre' &&
+        this.opticsDirector.getActiveDetroitActId() === 'detroit-act-1' ? 0.16 : 0;
+      const openingRoom = Math.max(orientationLight, theatreFill, demoFade(demoOpeningStep!, 96, 208));
       roomGain = isDarkLaserSolo ? Math.max(orientationLight, Math.min(openingRoom, 0.28)) : openingRoom;
       demoScenicGain = Math.max(demoResolved.scenicGain, orientationLight);
       this.lastDemoRoomGain = roomGain;
@@ -9802,11 +9843,12 @@ export class StageEngine {
       player.setMaster(darkOpening ? 0 : previewMaster, index !== undefined);
     }
     const ledModeNum = LED_MODE_INDEX[s.led.visualMode];
+    const useProceduralWings = ledModeNum === LED_MODE_INDEX.tour_text && !this.hasTourSubtitle;
     const ledFlashLimitedUniform = previewFlash.ledFlashLimited ? 1.0 : 0.0;
     for (const m of this.ledWallMats) {
       m.uniforms.uTime.value = t;
       m.uniforms.uPhaseOffset.value = this.ledPhaseOffset;
-      m.uniforms.uMode.value = ledModeNum;
+      m.uniforms.uMode.value = useProceduralWings && m.uniforms.uTextRegion.value ? LED_MODE_INDEX.tunnel : ledModeNum;
       m.uniforms.uBrightness.value = previewLedBright;
       m.uniforms.uSpeed.value = s.led.speed;
       m.uniforms.uColorA.value.copy(previewPrimaryColor);

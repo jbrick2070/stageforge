@@ -405,7 +405,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
       crowdDanceTransport: crowd,
       cameraLerpActive: true,
       orbitAuto: true,
-      fitFohOnResize: true,
+      fitCameraOnResize: true,
       particles: { reset: () => { particleResets++; } },
       customVideoEl: {
         get paused() { return videoPaused; },
@@ -465,7 +465,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
     assert.equal(host.crowdDanceTransport.frame.barBeat, 0);
     assert.equal(host.cameraLerpActive, false);
     assert.equal(host.orbitAuto, false);
-    assert.equal(host.fitFohOnResize, false);
+    assert.equal(host.fitCameraOnResize, false);
     assert.equal(fx.getParticleResets(), 1);
     assert.equal(fx.isVideoPaused(), true);
 
@@ -499,7 +499,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
     assert.equal(host.crowdDanceTransport.frame.barBeat, 2.75);
     assert.equal(host.cameraLerpActive, true);
     assert.equal(host.orbitAuto, true);
-    assert.equal(host.fitFohOnResize, true);
+    assert.equal(host.fitCameraOnResize, true);
     assert.strictEqual(host.previewFlashState.unitRgbGovernors.get('unit-1'), cachedUnitGov);
     assert.strictEqual(host.audioModState.unitRgbGovernors.get('unit-1'), cachedAudioGov);
     assert.equal(host.previewFlashState.blinderGov.delivered, 0.85);
@@ -541,7 +541,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
     assert.equal(host.elapsed, 42.5, 'elapsed rolled back');
     assert.equal(host.cameraLerpActive, true, 'cameraLerpActive rolled back');
     assert.equal(host.orbitAuto, true, 'orbitAuto rolled back');
-    assert.equal(host.fitFohOnResize, true, 'fitFohOnResize rolled back');
+    assert.equal(host.fitCameraOnResize, true, 'fitCameraOnResize rolled back');
     assert.deepEqual(fx.getInterlockLog(), [true, false], 'interlock released on startup rollback');
     assert.equal(fx.getStartLoopCalls(), 1, 'rAF loop restarted on startup rollback');
 
@@ -3028,7 +3028,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
       'ildaPlayTime',
       'cameraLerpActive',
       'orbitAuto',
-      'fitFohOnResize',
+      'fitCameraOnResize',
       'movingFixtures',
       'trussPods',
       'customVideoEl',

@@ -45,7 +45,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
         beamIntensity: 0,
         washIntensity: 0,
         strobeRate: 0,
-        blinderLevel: 0.7,
+        blinderLevel: 0.9,
         laser: { enabled: false, intensity: 0 },
         atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false },
         led: { enabled: true, brightness: 0.95, visualMode: 'tour_text', tourText: 'STAGEFORGE // DEPTH' },
@@ -150,7 +150,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
 
     // 6. R2-L6: Unconfounded Pass D FX-on-top check!
     //    Keep opaque lighting AND haze fog IDENTICAL (`hazeLevel: 0.85`, `beamIntensity: 0`, `washIntensity: 0`,
-    //    `blinderLevel: 0.7`, `led: 0.95`) and toggle ONLY Pass D volumetric laser fan ON — proves Pass D
+    //    `blinderLevel: 0.9`, `led: 0.95`) and toggle ONLY Pass D volumetric laser fan ON — proves Pass D
     //    additive FX renders cleanly on top without fog or fixture-proxy confounding!
     await page.evaluate(() => {
       const p = window.stageforgeProbe;
@@ -158,7 +158,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
       p.patchShowState({
         beamIntensity: 0,
         washIntensity: 0,
-        blinderLevel: 0.7,
+        blinderLevel: 0.9,
         atmo: { hazeLevel: 0.85, smokeOutput: 0, co2Active: false },
         laser: { enabled: false, intensity: 0 },
       });
@@ -241,7 +241,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
         blackout: false,
         beamIntensity: 0,
         washIntensity: 0,
-        blinderLevel: 0.7,
+        blinderLevel: 0.9,
         laser: { enabled: false, intensity: 0 },
         atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false },
         led: { enabled: true, brightness: 0.95, visualMode: 'tour_text', tourText: 'STAGEFORGE // DEPTH' },

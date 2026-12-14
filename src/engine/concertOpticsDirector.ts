@@ -1768,7 +1768,7 @@ export class ConcertOpticsDirector {
       (this.phoneOwnerMode === 'embedded' || this.phoneOwnerMode === 'hybrid') &&
       !input.blackout &&
       input.previewMaster > 0.001;
-    this.concertPhoneGlowUniform.value = embeddedActive ? Math.min(1.0, input.previewMaster * 0.92) : 0;
+    this.concertPhoneGlowUniform.value = embeddedActive ? input.previewMaster * 0.48 : 0;
     const legacyPhonesAllowed =
       legacyPhonesAllowedByBudget && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
     this.balladPhones?.update(input.timeSec, input.previewMaster, input.blackout, legacyPhonesAllowed);

@@ -129,7 +129,7 @@ test('a shared window goes onto the LED wall as a live picture, is never saved, 
   await button(files, 'Save show JSON').click();
   const saved = await readFile(await (await download).path(), 'utf8');
   expect(saved).not.toContain('stageforge-live');
-  expect(JSON.parse(saved).look.led).toMatchObject({ visualMode: 'tunnel', customMediaUrl: null, customMediaType: null });
+  expect(JSON.parse(saved).look.led).toMatchObject({ visualMode: 'tour_text', customMediaUrl: null, customMediaType: null });
   await page.keyboard.press('Escape');
   await expect(files).toBeHidden();
 
@@ -578,8 +578,8 @@ test('cues and takes save the authored wall while live, and cue media or a new s
   const download = page.waitForEvent('download');
   await button(files, 'Save show JSON').click();
   const saved = JSON.parse(await readFile(await (await download).path(), 'utf8'));
-  expect(saved.cues[0].state.led).toMatchObject({ visualMode: 'tunnel', customMediaUrl: null });
-  expect(saved.timeline.events[0].look.led).toMatchObject({ visualMode: 'tunnel', customMediaUrl: null });
+  expect(saved.cues[0].state.led).toMatchObject({ visualMode: 'tour_text', customMediaUrl: null });
+  expect(saved.timeline.events[0].look.led).toMatchObject({ visualMode: 'tour_text', customMediaUrl: null });
   expect(await lastTrack(page)).toBe('live');
   await page.keyboard.press('Escape');
   await expect(files).toBeHidden();

@@ -117,6 +117,14 @@ describe('Sprint 4: 4x2 linear LED zone illumination sampler & blackout', () => 
     }, 1500);
     assert.equal(rec.source, 'procedural');
     assert.ok(rec.zonesVec3.some((z) => z.lengthSq() > 0.01));
+    const portalSpill = rec.zonesVec3.reduce((sum, zone) => sum + zone.length(), 0);
+    ledSpillMod.evaluateProceduralLedZones(rec, {
+      mode: 6, brightness: 1, time: 1.5, speed: 0.5, phaseOffset: 0,
+      colorA: new THREE.Color(0x00f0ff), colorB: new THREE.Color(0xff00aa),
+      bass: 0.6, mid: 0.4, high: 0.3, beatPulse: 0.8, blackout: false,
+    }, 1500);
+    const textSpill = rec.zonesVec3.reduce((sum, zone) => sum + zone.length(), 0);
+    assert.ok(textSpill > 0 && textSpill < portalSpill * 0.45);
 
     ledSpillMod.evaluateProceduralLedZones(rec, {
       mode: 0,
