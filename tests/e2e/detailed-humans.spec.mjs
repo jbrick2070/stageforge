@@ -14,20 +14,21 @@ const settled = page => expect.poll(async () => {
   return state.promoted > 0 && Object.values(state.versions).every(status => status !== 'loading');
 }).toBe(true);
 
-async function openFixture(page) {
+async function openFixture(page, show) {
+  const fixture = show ?? await detailedHumanShow();
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.crowd)).toBe('function');
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
   await files.getByLabel('Open show file').setInputFiles({
     name: 'detailed-human.stageforge.show.json', mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(await detailedHumanShow())),
+    buffer: Buffer.from(JSON.stringify(fixture)),
   });
   await expect(files).toBeHidden();
   await expect.poll(async () => {
     const { authored, count } = await readCrowd(page);
     return { authored, count };
-  }).toEqual({ authored: true, count: 16 });
+  }).toEqual({ authored: true, count: fixture.crowd.placements.length });
   await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 2.5, 11.4], [0, 1, 16]));
 }
 
@@ -272,6 +273,29 @@ test('a missing or corrupt GLB warns once and the other variants still render', 
   await expect(warning).toBeHidden();
   await page.getByRole('button', { name: 'Show desk', exact: true }).press('Enter');
   await expect(warning).toBeVisible();
+});
+
+test('a wide costume in an authored row fits its slot at full height at both levels of detail', async ({ page }) => {
+  const show = await detailedHumanShow();
+  const [moth, neighbor] = show.crowd.placements;
+  show.crowd.placements = [
+    { ...moth, modelId: 'stageforge-moth-v1', position: { x: 0, y: 0, z: 13 } },
+    { ...neighbor, position: { x: 0.98, y: 0, z: 13 } },
+  ];
+  await openFixture(page, show);
+  await page.evaluate(() => window.stageforgeProbe.allowDetailedHumansOnSoftware(true));
+  const mothId = `explicit:${moth.id}`;
+  const expectFitted = async lod => {
+    await expect.poll(async () => (await detail(page)).promotions.find(person => person.id === mothId)?.variant)
+      .toBe(`costume-stageforge-moth-v1-relaxed-${lod}`);
+    const { matrix } = (await matrices(page)).detailed.find(person => person.id === mothId);
+    expect(matrix[5]).toBeCloseTo(1);
+    expect(Math.hypot(matrix[0], matrix[2])).toBeLessThan(0.85);
+    expect(Math.hypot(matrix[8], matrix[10])).toBeCloseTo(Math.hypot(matrix[0], matrix[2]));
+  };
+  await expectFitted('near');
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 3, -17], [0, 1, 13]));
+  await expectFitted('far');
 });
 
 test('Detroit standing audiences render rebuilt ordinary people and costumes at both levels of detail', async ({ page }) => {

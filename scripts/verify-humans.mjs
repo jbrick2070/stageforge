@@ -32,7 +32,7 @@ function meshLabel(png, task) {
   return false;
 }
 
-function validRebuildSource(source, characters) {
+function validRebuildSource(source, characters, mouseScriptSha) {
   switch (source?.type) {
     case 'meshy':
       return taskPattern.test(source.genTaskId) && taskPattern.test(source.rigTaskId) &&
@@ -43,7 +43,7 @@ function validRebuildSource(source, characters) {
       return Object.hasOwn(characters, source.base) && characters[source.base].source?.type === 'meshy' &&
         nonempty(source.description);
     case 'modelled':
-      return source.script === 'mouse.py' && hashPattern.test(source.scriptSha256) &&
+      return source.script === 'mouse.py' && source.scriptSha256 === mouseScriptSha &&
         taskPattern.test(source.drawTaskId) && nonempty(source.prompt) &&
         (source.sourcePictureSha256 === undefined || hashPattern.test(source.sourcePictureSha256));
     default:
@@ -84,9 +84,11 @@ try {
   requireAsset(expectedPairs.size > 0 && entries.length === expectedPairs.size * 2,
     `${missing}: expected a near and far model for every configured variant`);
   const rebuildRecords = Object.entries(rebuilt);
+  const mouseSource = await readFile(new URL('mouse.py', configFile), 'utf8');
+  const mouseScriptSha = await humanSha256(new TextEncoder().encode(mouseSource.replaceAll('\r\n', '\n')));
   requireAsset(new Set(rebuildRecords.map(([, record]) => record?.figure)).size === rebuildRecords.length &&
     rebuildRecords.every(([id, record]) => (bases.has(id) || costumes.has(id)) &&
-      nonempty(record?.figure) && validRebuildSource(record.source, rebuilt) &&
+      nonempty(record?.figure) && validRebuildSource(record.source, rebuilt, mouseScriptSha) &&
       Object.keys(record.exports ?? {}).length === config.poses.length * 2 &&
       config.poses.every(({ id }) => ['near', 'far'].every(lod => hashPattern.test(record.exports?.[`${id}-${lod}`])))),
   'Crowd rebuild provenance is incomplete');
@@ -129,15 +131,15 @@ try {
       const asset = parseHumanAsset(item);
       requireAsset(asset && !files.has(asset.file), 'Invalid or repeated detailed human manifest entry');
       files.add(asset.file);
+      const costume = costumes.get(asset.characterId);
+      requireAsset(!costume || Math.abs(asset.aabb.max[1] - costume.height) < .025,
+        `Costume height mismatch in ${asset.file}`);
       const rebuild = Object.hasOwn(rebuilt, asset.characterId) ? rebuilt[asset.characterId] : undefined;
       if (rebuild) {
         requireAsset(rebuild.exports[`${asset.poseId}-${asset.lod}`] === asset.sha256,
           `GLB lacks matching rebuild export provenance in ${asset.file}`);
       } else {
-        const costume = costumes.get(asset.characterId);
         const inputs = Object.values(provenance.characters?.[costume?.base ?? asset.characterId] ?? {});
-        requireAsset(!costume || Math.abs(asset.aabb.max[1] - costume.height) < .025,
-          `Costume height mismatch in ${asset.file}`);
         requireAsset(inputs.length >= 8 && inputs.every(hash => hashPattern.test(hash)) &&
           provenance.exports?.[asset.id] === asset.sha256, 'GLB lacks matching MPFB export provenance');
       }

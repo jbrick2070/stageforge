@@ -1,6 +1,7 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { crowdDancer } from '../data/crowdDance';
+import { CROWD_PLACEMENT_ENVELOPE } from '../data/crowdModels';
 import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
 import {
   DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, MAX_DETAILED_TEXTURE_BYTES,
@@ -448,6 +449,7 @@ export class DetailedHumans {
     return selectDetailedHumans({
       camera, candidates: this.people, current: this.promotion, variants: this.variants, versions,
       manifest: this.manifest, seed: this.seed, clearance: this.clearance, suppression: this.suppression,
+      standingSlotRadius: CROWD_PLACEMENT_ENVELOPE.standing.clearanceRadiusM,
       residentAtlasBytes: new Map([...this.atlases].map(([key, atlas]) => [key, atlas.bytes])),
       textureLimit: this.textureLimit,
     });
@@ -512,7 +514,8 @@ export class DetailedHumans {
     const next = this.summary.promotions;
     if (previous.size === next.size && [...next].every(([id, item]) => {
       const prior = previous.get(id);
-      return prior?.asset === item.asset && prior.scale === item.scale && prior.yaw === item.yaw;
+      return prior?.asset === item.asset && prior.scale === item.scale &&
+        prior.horizontalScale === item.horizontalScale && prior.yaw === item.yaw;
     })) return;
     this.promotion = next;
     this.members.clear();
@@ -537,12 +540,13 @@ export class DetailedHumans {
       for (const [index, { person, promotion }] of members.entries()) {
         this.transform.position.set(person.x, person.y, person.z);
         this.transform.rotation.y = person.rotY + promotion.yaw;
-        this.transform.scale.setScalar(promotion.scale);
+        this.transform.scale.set(promotion.horizontalScale, promotion.scale, promotion.horizontalScale);
         this.transform.updateMatrix();
         mesh.setMatrixAt(index, this.transform.matrix);
         writeCrowdDancer(attribute, index, crowdDancer(person.id, person.z, this.stageFront, person.seated, person.x));
         const margin = promotion.radius;
-        mesh.boundingBox.expandByPoint(this.point.set(person.x - margin, person.y, person.z - margin));
+        mesh.boundingBox.expandByPoint(this.point.set(
+          person.x - margin, person.y + promotion.scale * promotion.asset.aabb.min[1], person.z - margin));
         mesh.boundingBox.expandByPoint(this.point.set(
           person.x + margin, person.y + promotion.scale * promotion.asset.aabb.max[1], person.z + margin));
       }

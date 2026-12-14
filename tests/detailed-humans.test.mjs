@@ -7,7 +7,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { createServer } from 'vite';
 import {
-  MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_GLB_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
+  DETAILED_SWAY_M, MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_GLB_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
   humanAssetUrl, humanMipBytes, humanRandom, humanSuppression, parseHumanAsset, readHumanRenderer, selectDetailedHumans,
 } from '../src/data/detailedCrowdModels.ts';
 import { humanSha256, inspectHumanGlb } from '../src/data/detailedHumanGlb.ts';
@@ -20,6 +20,7 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 const { validateDecodedHuman, DetailedHumans } = await compiler.ssrLoadModule('/src/engine/detailedHumans.ts');
+const { CROWD_PLACEMENT_ENVELOPE } = await compiler.ssrLoadModule('/src/data/crowdModels.ts');
 
 const asset = (lod, options = {}) => ({
   id: `one-relaxed-${lod}`, characterId: 'one', poseId: 'relaxed', lod, license: 'CC0-1.0',
@@ -41,7 +42,8 @@ const person = (id, x, z, options = {}) => ({
 const clearance = { minX: -60, maxX: 60, minZ: -60, maxZ: 60, ceiling: 4, exclusions: [] };
 const select = (candidates, overrides = {}) => selectDetailedHumans({
   candidates, camera: { x: 0, y: 1, z: 0 }, current: new Map(), variants: ['one-relaxed'],
-  versions: ready, manifest: 'ready', seed: 21, clearance, suppression: null, ...overrides,
+  versions: ready, manifest: 'ready', seed: 21, clearance, suppression: null,
+  standingSlotRadius: CROWD_PLACEMENT_ENVELOPE.standing.clearanceRadiusM, ...overrides,
 });
 
 test('detailed humans require high tier hardware outside XR and resolve to the bundled origin', () => {
@@ -180,6 +182,34 @@ test('a loading manifest uses procedural clearance until measured bounds are kno
     manifest: 'loading', variants: [], versions: new Map(),
   });
   assert.deepEqual(blocked.fallback, { clearance: 1 });
+});
+
+test('shipped poses fit a packed standing grid without shrinking sparse placements or bypassing venue clearance', async () => {
+  const url = new URL('../public/models/humans/manifest.json', import.meta.url);
+  const { variants } = JSON.parse(await readFile(url, 'utf8'));
+  const neighbors = [
+    person('left', -0.98, 3, { proceduralRadius: 0.47, phone: true }),
+    person('right', 0.98, 3, { proceduralRadius: 0.47, phone: true }),
+    person('front', 0, 2.02, { proceduralRadius: 0.47, phone: true }),
+    person('back', 0, 3.98, { proceduralRadius: 0.47, phone: true }),
+  ];
+  for (const asset of variants) {
+    const subject = person('subject', 0, 3, { detailedVariant: `${asset.characterId}-${asset.poseId}` });
+    const camera = { x: 0, y: 1, z: asset.lod === 'near' ? 0 : -24 };
+    const versions = new Map([[asset.id, { asset, state: 'ready' }]]);
+    const sparse = select([subject], { camera, versions }).promotions.get(subject.id);
+    assert.equal(sparse.horizontalScale, sparse.scale, asset.id);
+    const dense = select([subject, ...neighbors], { camera, versions }).promotions.get(subject.id);
+    assert.equal(dense?.asset.id, asset.id, asset.id);
+    assert.equal(dense.scale, sparse.scale, asset.id);
+    assert.ok(dense.radius + 0.47 <= 0.98, asset.id);
+    assert.ok(Math.abs(dense.radius - (dense.horizontalScale * asset.maxXzRadiusM + DETAILED_SWAY_M)) < 1e-9);
+    if (sparse.radius + 0.47 > 0.98) {
+      assert.ok(dense.horizontalScale < sparse.horizontalScale, asset.id);
+      const tight = select([subject, ...neighbors], { camera, versions, clearance: { ...clearance, minX: -0.5 } });
+      assert.equal(tight.reasons.get(subject.id), 'clearance', asset.id);
+    }
+  }
 });
 
 test('texture selection budgets unique mip chains, including resident atlases without occupants', () => {
@@ -548,7 +578,7 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     for (const file of ['scripts/verify-humans.mjs', 'src/data/detailedCrowdModels.ts',
       'src/data/detailedHumanGlb.ts', 'assets-src/humans/modelled_parts.py', 'assets-src/humans/provenance.json',
       'assets-src/humans/variants.json', 'assets-src/humans/costumes.json', 'assets-src/humans/costume_parts.py',
-      'assets-src/humans/rebuild-provenance.json']) {
+      'assets-src/humans/rebuild-provenance.json', 'assets-src/humans/mouse.py']) {
       await cp(new URL(`../${file}`, import.meta.url), path.join(root, file));
     }
     const verify = message => assert.throws(
@@ -616,6 +646,36 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     verify('Detailed human directory exceeds 1 MiB');
     await writeFile(constants, source);
 
+    const mousePath = path.join(root, 'assets-src/humans/mouse.py');
+    const mouse = await readFile(mousePath, 'utf8');
+    await writeFile(mousePath, mouse + '\n# changed input\n');
+    verify('Crowd rebuild provenance is incomplete');
+    await writeFile(mousePath, mouse);
+
+    const rebuildPath = path.join(root, 'assets-src/humans/rebuild-provenance.json');
+    const rebuild = JSON.parse(await readFile(rebuildPath, 'utf8'));
+    await writeFile(rebuildPath, JSON.stringify({ ...rebuild, dedication: undefined }));
+    verify('Crowd rebuild CC0 dedication is incomplete');
+    const foxId = 'costume-stageforge-fox-v1';
+    await writeFile(rebuildPath, JSON.stringify({
+      ...rebuild, characters: {
+        ...rebuild.characters,
+        [foxId]: { ...rebuild.characters[foxId], source: { ...rebuild.characters[foxId].source, genTaskId: 'wrong' } },
+      },
+    }));
+    verify('Crowd rebuild provenance is incomplete');
+    const piglet = rebuild.characters['costume-stageforge-steamboat-1928-piglet-dark'];
+    const originalBase = piglet.source.base;
+    piglet.source.base = 'costume-stageforge-steamboat-1928-mickey-bare';
+    await writeFile(rebuildPath, JSON.stringify(rebuild));
+    verify('Crowd rebuild provenance is incomplete');
+    piglet.source.base = originalBase;
+    await writeFile(rebuildPath, JSON.stringify(rebuild));
+    await manifest(released.map(entry => entry.characterId === foxId
+      ? { ...entry, aabb: { ...entry.aabb, max: [entry.aabb.max[0], 1.55, entry.aabb.max[2]] } }
+      : entry));
+    verify('Costume height mismatch in costume-stageforge-fox-v1');
+
     // Changing both output hashes still fails if a derived texture loses its original Meshy label.
     const derived = released.find(entry => entry.id === 'costume-stageforge-steamboat-1928-piglet-dark-relaxed-far');
     const glb = await readFile(new URL(derived.file, shipped));
@@ -626,8 +686,6 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     derived.sha256 = await humanSha256(glb);
     await manifest(released);
     await writeFile(path.join(dir, derived.file), glb);
-    const rebuildPath = path.join(root, 'assets-src/humans/rebuild-provenance.json');
-    const rebuild = JSON.parse(await readFile(rebuildPath, 'utf8'));
     rebuild.characters[derived.characterId].exports['relaxed-far'] = derived.sha256;
     await writeFile(rebuildPath, JSON.stringify(rebuild));
     verify(`Missing or mismatched Meshy texture label in ${derived.file}`);

@@ -174,6 +174,7 @@ interface Version {
 export interface HumanPromotion {
   asset: HumanAsset;
   scale: number;
+  horizontalScale: number;
   yaw: number;
   radius: number;
 }
@@ -190,6 +191,7 @@ export function selectDetailedHumans(params: {
   manifest: HumanAssetState;
   seed: number;
   clearance: HumanClearance;
+  standingSlotRadius: number;
   suppression: 'tier' | 'xr' | null;
   triangleLimit?: number;
   drawLimit?: number;
@@ -209,19 +211,19 @@ export function selectDetailedHumans(params: {
   let textureBytes = [...atlasBytes.values()].reduce((total, bytes) => total + bytes, 0);
   const triangleLimit = params.triangleLimit ?? MAX_DETAILED_TRIANGLES;
   const drawLimit = params.drawLimit ?? MAX_DETAILED_DRAW_CALLS;
-  const clear = (person: HumanCandidate, radius: number, height: number) => {
+  const clearsVenue = (person: HumanCandidate, radius: number, height: number) => {
     const { x, y, z } = person;
     return Math.abs(y) <= 1e-4 && x - radius >= clearance.minX && x + radius <= clearance.maxX &&
       z - radius >= clearance.minZ && z + radius <= clearance.maxZ && y + height <= clearance.ceiling &&
-      clearance.exclusions.every(rect => rectDistance(x, z, rect) >= radius) &&
-      candidates.every(other => {
-        if (other === person) return true;
-        const spacing = radius + (promotions.get(other.id)?.radius ?? other.proceduralRadius);
-        const dx = x - other.x;
-        const dz = z - other.z;
-        return Math.abs(dx) >= spacing || Math.abs(dz) >= spacing || dx * dx + dz * dz >= spacing * spacing;
-      });
+      clearance.exclusions.every(rect => rectDistance(x, z, rect) >= radius);
   };
+  const clearsNeighbors = (person: HumanCandidate, radius: number) => candidates.every(other => {
+    if (other === person) return true;
+    const spacing = radius + (promotions.get(other.id)?.radius ?? other.proceduralRadius);
+    const dx = person.x - other.x;
+    const dz = person.z - other.z;
+    return Math.abs(dx) >= spacing || Math.abs(dz) >= spacing || dx * dx + dz * dz >= spacing * spacing;
+  });
   const admit = (id: string, promotion: HumanPromotion, atlasKey: string | undefined, ready: boolean, maxDraws: number) => {
     const asset = promotion.asset;
     const old = promotions.get(id)?.asset;
@@ -274,9 +276,19 @@ export function selectDetailedHumans(params: {
       if (state === 'missing') return 'asset-missing';
       if (state === 'invalid') return 'asset-invalid';
       const asset = version?.asset;
-      const radius = asset ? asset.maxXzRadiusM * scale + DETAILED_SWAY_M : person.proceduralRadius;
-      if (!clear(person, radius, (asset?.aabb.max[1] ?? 1.98) * scale)) return 'clearance';
-      return asset ? admit(id, { asset, scale, yaw, radius }, version?.atlasKey, state === 'ready', maxDraws) : 'loading';
+      let horizontalScale = scale;
+      let radius = asset ? asset.maxXzRadiusM * scale + DETAILED_SWAY_M : person.proceduralRadius;
+      if (!clearsVenue(person, radius, (asset?.aabb.max[1] ?? 1.98) * scale)) return 'clearance';
+      if (!clearsNeighbors(person, radius)) {
+        // Keep wide costumed silhouettes at full size where there is room. In packed rows,
+        // fit the model's measured horizontal radius to one standing slot at the same height.
+        const slotRadius = params.standingSlotRadius;
+        if (!asset || radius <= slotRadius || !clearsNeighbors(person, slotRadius)) return 'clearance';
+        horizontalScale = (slotRadius - DETAILED_SWAY_M) / asset.maxXzRadiusM;
+        radius = slotRadius;
+      }
+      return asset ? admit(id, { asset, scale, horizontalScale, yaw, radius }, version?.atlasKey,
+        state === 'ready', maxDraws) : 'loading';
     };
     eligible.push({ person, variant, preferNear, tryLod });
   }
