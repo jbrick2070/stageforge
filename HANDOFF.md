@@ -1045,7 +1045,7 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-14 Sprint 85 — Touring truss and venue reflections (Q10)
 
-- `bf8f3ca..bedab05` adds spigot couplers, braced corner blocks, bolted end frames, round 76 mm Festival chords and four outrigger bases. Studio uses the existing brushed hardware atlas and one venue-shaped wet-deck PMREM.
+- `bf8f3ca..ce74a02` adds spigot couplers, braced corner blocks, bolted end frames, round 76 mm Festival chords and four tower bases with four distinct outriggers each. Studio uses the existing brushed hardware atlas and one venue-shaped wet-deck PMREM.
 - All twelve matched Studio views kept their draw counts. The Festival venue gained 4,456 triangles and the Festival wide frame gained 5,008. Exact Arena consolidated geometry remains at 1,768 triangles. [Comparison and timings](docs/receipts/look-sprint-85.json)
 - Both XR paths retain the legacy truss geometry. Editor-VR admission renders that geometry and restores the Studio batches even on render failure. Mounts, hoist anchors and authored GLB geometry remain stable.
 - GPT-6.3 Astra returned APPROVE WITH CHANGES. The implementation keeps the variant builders lazy and validates geometry ownership and batching locally.
@@ -1055,4 +1055,8 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - `gate-wave-20261214-054622.log` passed 44 built Desktop cases with one configured skip. The three focused Desktop cases also passed.
 - Startup deltas are −2,237 B Studio and +1,362 B XR by default, and −2,138 B Studio and +1,483 B XR on Pages. The Pages guard passed with 53 B of XR headroom and restored the default build.
 - Normalized `StageEngine.ts` digest changed from `4b33a55470932fbdecdbe44c1b5a9efffa33509b67bdaef22a02fb66a92eeb48` to `1ed933d7dfe354348ea2f79cfe02157fd660f0ece621e5d2833b67cf9e0afada` for lazy detail and XR admission. Released schemas remain frozen.
-- Owner look review, physical Quest 3S, RTX 4060 and Pages deployment remain pending. Upstream remains `bf8f3ca`.
+- Neon reviewed Look 2 from `c7445cf` through `79f577d` and caught duplicated Festival outriggers and a missing bundle sentinel. `ce74a02` fixes both. The pad test reproduced the duplicate before the fix, all 17 targeted units passed afterwards, and the sentinel caught deliberately added eager code in both entry points. Sonnet 5.5 confirmed the fixes with no Critical, High or Medium findings. Its only Low finding was the old validation record.
+- At `ce74a02`, 1,274 units, 508 production browser cases and 44 packaged Desktop cases passed, with 11 browser and one Desktop configured skips. The deterministic APC40 test also passed all six focused repeats. The `/stageforge/` bundle passed with 53 B of XR headroom and the script restored the default build.
+- The combined performance run passed 27 serial cases and detected the deliberate phone regression. Isolated phone checks passed at −0.30 ms twice for atmosphere, 0 ms for wet deck, and 0, 0 and −0.05 ms for look output. The receipt retains the earlier overrun and inconclusive runs alongside the passing results.
+- Look 2's matched front-of-house, truss, deck and Festival views added three to four desktop draws. Median steady-state frame intervals changed by at most 0.10 ms. The corrected Festival wide view and cumulative CPU, GPU and rebuild timings are in the receipt.
+- Owner look review, physical Quest 3S and RTX 4060 remain pending.

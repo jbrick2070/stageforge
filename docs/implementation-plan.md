@@ -67,9 +67,13 @@ Sprint 76 (Q09) adds aluminium edge frames, pleated black skirts, 1 × 2 m panel
 
 All 900 paced rebuilds of 40-platform decks stayed under 4 ms, with a 1.9 ms maximum in the final release run. The focused browser and packaged Desktop checks passed. A fixed-affinity wet-deck phone check passed with a 0.00 ms paired median delta. The receipt preserves the earlier inconclusive measurements. The owner’s look review and physical Quest 3S and RTX 4060 witnesses remain pending. [Sprint 76 timing and verification results](receipts/look-sprint-76.json)
 
-Sprint 85 (Q10) adds spigot couplers, braced corner blocks, bolted end frames and Festival tower bases with outriggers. The Festival chords retain a round 76 mm diameter across the wider profiles. Longitudinal grain uses the existing hardware atlas, and the wet deck and metal reflect rig strips from a single venue-shaped PMREM.
+Sprint 85 (Q10) adds spigot couplers, braced corner blocks, bolted end frames and Festival tower bases with four outriggers each. The Festival chords retain a round 76 mm diameter across the wider profiles. Longitudinal grain uses the existing hardware atlas, and the wet deck and metal reflect rig strips from a single venue-shaped PMREM.
 
 The twelve matched desktop views kept their draw counts. Festival venue geometry gained 4,456 triangles, and the Arena consolidated surface remains at 1,768. Both XR paths use the original truss geometry, and the editor-VR admission probe measures that same geometry before restoring Studio. Mounts, hoist anchors and authored truss GLB geometry were preserved. [Sprint 85 comparison and timing results](receipts/look-sprint-85.json)
+
+The Look 2 close repeats four identical camera views from the deployed `c7445cf` base to `ce74a02`. The detailed stage adds three to four calls per frame. Across those views, median CPU frame time changed by −0.15 to +0.05 ms and median frame interval changed by 0 to +0.10 ms. The final comparison includes the corrected Festival tower bases. [Look 2 measurements](receipts/look-sprint-85.json)
+
+On the RTX 5080 laptop, the Festival preset's full synchronous rig rebuild increased from about 124 ms to 171 ms at the median against Sprint 76. Sprint 85 constructs the original and detailed truss geometry when a full rebuild is needed. [Festival rebuild measurements](receipts/look-sprint-85.json)
 
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 

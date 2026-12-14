@@ -3,7 +3,7 @@
   "queue": "Q10",
   "baseRevision": "bf8f3ca",
   "candidateCodeAndTestTree": "366718a8670800ca3971aad6d44c965e6205582d",
-  "captureSourceNote": "The comparison captures predate the final change to the temporary editor-VR admission render. It does not run in the Studio capture path.",
+  "captureSourceNote": "The original twelve Studio captures precede the final editor-VR admission fix and the corrected Festival outriggers. See releaseVerification for the refreshed Festival frame and Look 2 comparison.",
   "comparisonSheet": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-85/verified/comparison.png",
   "artifactDirectories": {
     "before": "before",
@@ -2590,10 +2590,425 @@
       "resolution": "Rebuild batches on geometry swaps, probe the actual active geometry, and measure custom-model admission with the legacy trusses. All findings were fixed."
     }
   },
+  "releaseVerification": {
+    "revision": "ce74a02b318190220b21341544a34ce1a54d4f5c",
+    "tree": "eca1560d3c5e76fe0d0e4173048ce909eb6c1950",
+    "originalComparison": "The original twelve-view Sprint 85 sheet precedes the final signed outrigger correction.",
+    "correctedComparisonSheet": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-85111/comparison.png",
+    "correctedFestivalFrame": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-85111/festival.png",
+    "integratedNeon": {
+      "file": "look-2-agy-79f577d.md",
+      "waveBase": "c7445cf4037552283cf729283363620c2a8a897c",
+      "reviewed": "79f577d",
+      "releaseCorrections": [
+        "Four distinct outrigger directions per tower",
+        "Startup sentinel in both static closures"
+      ]
+    },
+    "sonnet55": {
+      "file": "sprint-85-release-qa-ce74a02.md",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 1,
+      "resolution": "This record and the corrected Festival capture close the evidence finding."
+    },
+    "tests": {
+      "waveRun": "gate-wave-20261214-065401.log",
+      "unitPassed": 1274,
+      "productionBrowserPassed": 508,
+      "browserSkipped": 11,
+      "serialPassed": 27,
+      "phonePositiveControlDetectedRegressionMs": 7,
+      "combinedPerformance": "Atmosphere phone timing exceeded its budget by 0.20 ms. Look output and wet deck were inconclusive. The exact release was resampled in isolated runs with the original limits.",
+      "targetedUnitPassed": 17,
+      "apc40FocusedPassed": 6,
+      "apc40Log": "sprint-85-ce74a02-release-validation.log",
+      "atmosphere": [
+        {
+          "run": "base-1",
+          "desktopDeltaP50Ms": 0,
+          "phoneDeltaP50Ms": -0.6,
+          "log": "sprint-85-ce74a02-atmosphere-base-1.log"
+        },
+        {
+          "run": "final-1",
+          "desktopDeltaP50Ms": 0.1,
+          "phoneDeltaP50Ms": -0.3,
+          "log": "sprint-85-ce74a02-atmosphere-final-1.log"
+        },
+        {
+          "run": "final-2",
+          "desktopDeltaP50Ms": 0,
+          "phoneDeltaP50Ms": -0.3,
+          "log": "sprint-85-ce74a02-atmosphere-final-2.log"
+        },
+        {
+          "run": "base-2",
+          "desktopDeltaP50Ms": 0.1,
+          "phoneDeltaP50Ms": 0,
+          "log": "sprint-85-ce74a02-atmosphere-base-2.log"
+        }
+      ],
+      "wetDeck": {
+        "phoneDeltaP50Ms": 0,
+        "aaMedianAbsMs": 0.4,
+        "log": "sprint-85-ce74a02-wet-deck-final.log"
+      },
+      "firstIsolatedLookOutput": {
+        "classification": "inconclusive",
+        "reason": "excessive-aa-noise",
+        "phoneDeltaP50Ms": 0,
+        "aaMedianAbsMs": 0.4,
+        "log": "sprint-85-ce74a02-look-output-final.log"
+      },
+      "lookOutput": [
+        {
+          "run": "final-retest-1",
+          "classification": "desktop-budget-exceeded",
+          "desktopDeltaP50Ms": 0.2,
+          "log": "sprint-85-look-output-final-retest-1.log"
+        },
+        {
+          "run": "base-retest-1",
+          "desktopDeltaP50Ms": -0.1,
+          "phoneDeltaP50Ms": -0.1,
+          "aaMedianAbsMs": 0.1,
+          "classification": "passed",
+          "log": "sprint-85-look-output-base-retest-1.log"
+        },
+        {
+          "run": "base-retest-2",
+          "desktopDeltaP50Ms": 0,
+          "phoneDeltaP50Ms": 0.15,
+          "aaMedianAbsMs": 0.2,
+          "classification": "passed",
+          "log": "sprint-85-look-output-base-retest-2.log"
+        },
+        {
+          "run": "final-retest-2",
+          "classification": "inconclusive",
+          "reason": "excessive-pair-dispersion",
+          "phoneDeltaP50Ms": -0.15,
+          "aaMedianAbsMs": 0.2,
+          "log": "sprint-85-look-output-final-retest-2.log"
+        },
+        {
+          "run": "final-retest-3",
+          "desktopDeltaP50Ms": 0,
+          "phoneDeltaP50Ms": 0,
+          "aaMedianAbsMs": 0.2,
+          "classification": "passed",
+          "log": "sprint-85-look-output-final-retest-3.log"
+        },
+        {
+          "run": "final-retest-4",
+          "desktopDeltaP50Ms": -0.1,
+          "phoneDeltaP50Ms": 0,
+          "aaMedianAbsMs": 0.1,
+          "classification": "passed",
+          "log": "sprint-85-look-output-final-retest-4.log"
+        },
+        {
+          "run": "final-retest-5",
+          "desktopDeltaP50Ms": -0.1,
+          "phoneDeltaP50Ms": -0.05,
+          "aaMedianAbsMs": 0.1,
+          "classification": "passed",
+          "log": "sprint-85-look-output-final-retest-5.log"
+        }
+      ],
+      "desktopResumption": "sprint-85-ce74a02-desktop-pages.log",
+      "desktopPassed": 44,
+      "desktopSkipped": 1,
+      "pages": {
+        "studioDeltaBytes": -2138,
+        "xrDeltaBytes": 1483,
+        "xrHeadroomBytes": 53,
+        "defaultRestored": true,
+        "log": "pages-bundle-20261214-071322.log",
+        "sentinelControl": "sprint-85-stage-detail-sentinel/report.log"
+      }
+    },
+    "cumulativeLook2": {
+      "baseRevision": "c7445cf4037552283cf729283363620c2a8a897c",
+      "renderPreset": "Balanced",
+      "desktopTier": "high",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "size": [
+        1920,
+        1080
+      ],
+      "sameCameraAcrossAllRuns": true,
+      "warmupFrames": 60,
+      "measuredFrames": 240,
+      "rawCaptureRuns": [
+        "%LOCALAPPDATA%/stageforge-overnight/look/sprint-85110/receipt.json",
+        "%LOCALAPPDATA%/stageforge-overnight/look/sprint-85111/receipt.json",
+        "%LOCALAPPDATA%/stageforge-overnight/look/sprint-85112/receipt.json",
+        "%LOCALAPPDATA%/stageforge-overnight/look/sprint-85113/receipt.json"
+      ],
+      "order": "baseline / candidate / candidate / baseline",
+      "views": [
+        {
+          "id": "foh",
+          "camera": {
+            "position": [
+              0,
+              15.046236123492635,
+              35.7586928073735
+            ],
+            "target": [
+              0,
+              7.900000047683717,
+              0.4194999954700469
+            ],
+            "fov": 42
+          },
+          "drawCalls": {
+            "before": 175,
+            "after": 179,
+            "delta": 4
+          },
+          "triangles": {
+            "before": 926396,
+            "after": 953268,
+            "delta": 26872
+          },
+          "cpuP50Ms": {
+            "before": 1.35,
+            "after": 1.4,
+            "delta": 0.05
+          },
+          "cpuP95Ms": {
+            "before": 2,
+            "after": 2.2,
+            "delta": 0.2
+          },
+          "gpuP50Ms": {
+            "before": 1.401,
+            "after": 1.578,
+            "delta": 0.177
+          },
+          "gpuP95Ms": {
+            "before": 2.06,
+            "after": 2.095,
+            "delta": 0.035
+          },
+          "frameP50Ms": {
+            "before": 4.3,
+            "after": 4.3,
+            "delta": 0
+          },
+          "frameP95Ms": {
+            "before": 5.35,
+            "after": 5.45,
+            "delta": 0.1
+          }
+        },
+        {
+          "id": "z-truss",
+          "camera": {
+            "position": [
+              -10.030154537737701,
+              11.127606849075034,
+              7.0527704410409795
+            ],
+            "target": [
+              -6,
+              11,
+              0
+            ],
+            "fov": 42
+          },
+          "drawCalls": {
+            "before": 120,
+            "after": 124,
+            "delta": 4
+          },
+          "triangles": {
+            "before": 713541,
+            "after": 740413,
+            "delta": 26872
+          },
+          "cpuP50Ms": {
+            "before": 1.25,
+            "after": 1.1,
+            "delta": -0.15
+          },
+          "cpuP95Ms": {
+            "before": 2.05,
+            "after": 1.6,
+            "delta": -0.45
+          },
+          "gpuP50Ms": {
+            "before": 1.395,
+            "after": 1.432,
+            "delta": 0.037
+          },
+          "gpuP95Ms": {
+            "before": 2.065,
+            "after": 2.147,
+            "delta": 0.082
+          },
+          "frameP50Ms": {
+            "before": 4.3,
+            "after": 4.4,
+            "delta": 0.1
+          },
+          "frameP95Ms": {
+            "before": 5.6,
+            "after": 5.25,
+            "delta": -0.35
+          }
+        },
+        {
+          "id": "z-deck",
+          "camera": {
+            "position": [
+              5.000000000000001,
+              2.7,
+              7.999999999999999
+            ],
+            "target": [
+              0,
+              2.1,
+              1
+            ],
+            "fov": 42
+          },
+          "drawCalls": {
+            "before": 155,
+            "after": 159,
+            "delta": 4
+          },
+          "triangles": {
+            "before": 1478159,
+            "after": 1503687,
+            "delta": 25528
+          },
+          "cpuP50Ms": {
+            "before": 1.35,
+            "after": 1.3,
+            "delta": -0.05
+          },
+          "cpuP95Ms": {
+            "before": 2.2,
+            "after": 1.95,
+            "delta": -0.25
+          },
+          "gpuP50Ms": {
+            "before": 1.477,
+            "after": 1.546,
+            "delta": 0.07
+          },
+          "gpuP95Ms": {
+            "before": 2.162,
+            "after": 2.121,
+            "delta": -0.041
+          },
+          "frameP50Ms": {
+            "before": 4.35,
+            "after": 4.35,
+            "delta": 0
+          },
+          "frameP95Ms": {
+            "before": 5.55,
+            "after": 5.35,
+            "delta": -0.2
+          }
+        },
+        {
+          "id": "festival",
+          "camera": {
+            "position": [
+              21.999999999999993,
+              12.800000000000002,
+              30.499999999999996
+            ],
+            "target": [
+              0,
+              5.2,
+              0
+            ],
+            "fov": 42
+          },
+          "drawCalls": {
+            "before": 153,
+            "after": 156,
+            "delta": 3
+          },
+          "triangles": {
+            "before": 911209,
+            "after": 924841,
+            "delta": 13632
+          },
+          "cpuP50Ms": {
+            "before": 1.2,
+            "after": 1.2,
+            "delta": 0
+          },
+          "cpuP95Ms": {
+            "before": 1.9,
+            "after": 1.85,
+            "delta": -0.05
+          },
+          "gpuP50Ms": {
+            "before": 1.38,
+            "after": 1.324,
+            "delta": -0.056
+          },
+          "gpuP95Ms": {
+            "before": 2.063,
+            "after": 2.233,
+            "delta": 0.17
+          },
+          "frameP50Ms": {
+            "before": 4.3,
+            "after": 4.3,
+            "delta": 0
+          },
+          "frameP95Ms": {
+            "before": 5.4,
+            "after": 5.5,
+            "delta": 0.1
+          }
+        }
+      ],
+      "festivalFullRebuild": {
+        "cumulative": {
+          "baseRevision": "c7445cf4037552283cf729283363620c2a8a897c",
+          "log": "look2-paced-festival-rebuild.log",
+          "samplesPerRun": 24,
+          "medianMs": {
+            "before": 127.725,
+            "after": 173.575
+          },
+          "p95Ms": {
+            "before": 146.5,
+            "after": 197.45
+          }
+        },
+        "comparedWithSprint76": {
+          "baseRevision": "bf8f3ca2f534eb891c252526e6fff984295afc59",
+          "log": "sprint-85-paced-festival-rebuild.log",
+          "samplesPerRun": 24,
+          "medianMs": {
+            "before": 124,
+            "after": 170.925
+          },
+          "p95Ms": {
+            "before": 145.85,
+            "after": 198.85
+          }
+        },
+        "method": "Synchronous full rig rebuild with rendered frames between samples. This measures edit-time cost on the Festival preset."
+      }
+    }
+  },
   "pendingWitnesses": [
     "Physical Quest 3S",
     "RTX 4060",
-    "Owner look review",
-    "Pages deployment"
+    "Owner look review"
   ]
 }
