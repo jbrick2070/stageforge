@@ -79,6 +79,35 @@ test('Lagoon restores its procedural architecture for offline rendering and XR, 
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.name)).toBe('Lagoon Nocturne');
   await expect.poll(installed).toEqual(installedFlags);
 
+  const admission = await page.evaluate(() => {
+    const engine = window.stageforgeProbe.getOfflineSessionHost();
+    const { renderer, scene } = engine;
+    const water = scene.getObjectByName('lagoon-water-surface');
+    const stone = scene.getObjectByName('lagoon-castle-arch');
+    const stock = scene.getObjectByName('Stock castle housing');
+    const desktopWater = water.geometry;
+    const render = renderer.render;
+    let measured;
+    renderer.render = (scene, camera) => {
+      measured = {
+        procedural: camera.layers.test(stone.layers) && !camera.layers.test(stock.layers),
+        budgetWater: water.geometry.index.count < desktopWater.index.count,
+      };
+      render.call(renderer, scene, camera);
+    };
+    try {
+      engine.measureBaseVenueCostForXrAdmission();
+    } finally {
+      renderer.render = render;
+    }
+    return {
+      measured,
+      restored: water.geometry === desktopWater && !engine.camera.layers.test(stone.layers) &&
+        engine.camera.layers.test(stock.layers) && scene.getObjectByName(stock.name) === stock,
+    };
+  });
+  expect(admission).toEqual({ measured: { procedural: true, budgetWater: true }, restored: true });
+
   const offline = await page.evaluate(async () => {
     const probe = window.stageforgeProbe;
     const { session } = await probe.loadOfflineAudioKit();

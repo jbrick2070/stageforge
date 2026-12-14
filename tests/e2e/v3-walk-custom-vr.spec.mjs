@@ -56,19 +56,10 @@ function makeUnitCubeGlb() {
   return Buffer.from(out);
 }
 
-test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, switches looks safely, and stays inside XR render budgets', async ({ page }) => {
-  test.setTimeout(120_000);
-  const errors = [];
-  page.on('pageerror', err => errors.push(err.message));
-  await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/?ui=focused');
-
-  // 1. Open Stage Designer from Build mode rail, rename stage, and drop in a custom 3D GLB prop
-  await page.getByTestId('mode-rail-build').click();
+async function placeCustomModel(page, name) {
   const designer = page.getByRole('dialog', { name: 'Stage designer' });
   await expect(designer).toBeVisible();
-  await designer.getByLabel('Design name').fill('My Custom Arena');
+  await designer.getByLabel('Design name').fill(name);
   await designer.getByLabel('Upload custom GLB 3D model').setInputFiles({
     name: 'dj-riser.glb',
     mimeType: 'model/gltf-binary',
@@ -79,6 +70,133 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
   await expect(designer.getByLabel('Model name')).toBeVisible({ timeout: 10_000 });
   await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
   await expect(designer).toBeHidden();
+}
+
+test('Editor-VR admits a custom GLB against procedural gear and restores loaded Studio housings', async ({ page }) => {
+  await installFakeWebXr(page);
+  const gearRequests = [];
+  page.on('request', request => {
+    if (/\/models\/gear\/[^/?]+\.glb$/.test(request.url())) gearRequests.push(request.url());
+  });
+  await page.goto('/?probe&no-sw');
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'Small Proscenium Theatre' }).click();
+  await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
+  await page.getByRole('button', { name: 'Design stage', exact: true }).click();
+  await placeCustomModel(page, 'Editor VR Admission');
+  const studio = () => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const engine = probe.getOfflineSessionHost();
+    return {
+      phase: probe.webXr().phase,
+      gear: probe.renderStats().gearMeshes,
+      loaded: engine.userModelLoadStatus().loaded,
+      admission: engine.userModels.xrAdmissionMode,
+    };
+  });
+  await expect.poll(studio).toMatchObject({ phase: 'ready', loaded: 1, admission: null });
+  await expect.poll(async () => (await studio()).gear).toBeGreaterThan(0);
+  const studioGear = (await studio()).gear;
+  const requestsBeforeProbe = gearRequests.length;
+  const probeResults = await page.evaluate(() => {
+    const engine = window.stageforgeProbe.getOfflineSessionHost();
+    const { renderer, scene } = engine;
+    const snapshot = () => {
+      const masks = [];
+      scene.traverse(node => {
+        if (node.parent !== engine.batcher.group &&
+            (node.userData.exportRole === 'preview' || node.layers.mask === (1 << 31))) {
+          masks.push([node.uuid, node.layers.mask]);
+        }
+      });
+      return { masks, batches: engine.batcher.stats() };
+    };
+    const before = snapshot();
+    const render = renderer.render;
+    let failure;
+    renderer.render = () => { throw new Error('Admission render failed'); };
+    try {
+      engine.applyXrModelBudgetAdmission('editor-vr');
+    } catch (error) {
+      failure = error.message;
+    } finally {
+      renderer.render = render;
+    }
+    const afterFailure = snapshot();
+    const { admittedIds, projectedCalls, projectedTriangles } = engine.applyXrModelBudgetAdmission('editor-vr');
+    engine.clearXrModelBudgetAdmission();
+    const afterSuccess = snapshot();
+    return { before, afterFailure, afterSuccess, failure, admitted: admittedIds.size, projectedCalls, projectedTriangles };
+  });
+  expect(probeResults.failure).toBe('Admission render failed');
+  expect(probeResults.afterFailure).toEqual(probeResults.before);
+  expect(probeResults.afterSuccess).toEqual(probeResults.before);
+  expect(gearRequests).toHaveLength(requestsBeforeProbe);
+
+  const base = await page.evaluate(() => {
+    const engine = window.stageforgeProbe.getOfflineSessionHost();
+    const gear = engine.modelCache.gear;
+    const preview = engine.measureBaseVenueCostForXrAdmission();
+    gear.suspend();
+    const procedural = engine.measureBaseVenueCostForXrAdmission();
+    gear.setTargets(engine.movingFixtures);
+    return { preview, procedural };
+  });
+  expect(base.preview).toEqual(base.procedural);
+  expect(probeResults.admitted, JSON.stringify(base)).toBe(1);
+  expect(probeResults.projectedCalls).toBeLessThanOrEqual(270);
+  expect(probeResults.projectedTriangles).toBeLessThanOrEqual(750_000);
+  const ready = { phase: 'ready', gear: studioGear, loaded: 1, admission: null };
+  await expect.poll(studio).toEqual(ready);
+
+  const enter = page.getByTestId('webxr-enter');
+  const fake = () => page.evaluate(() => window.__fakeWebXr.snapshot());
+  await page.evaluate(() => window.__fakeWebXr.denyNext());
+  await enter.click();
+  await page.getByTestId('webxr-warning-confirm').click();
+  await expect.poll(async () => (await fake()).requests.length).toBe(1);
+  await expect.poll(studio).toEqual(ready);
+
+  // Hold the preparation boundary after requestSession resolves, then cancel before attach.
+  await page.evaluate(() => {
+    const { post } = window.stageforgeProbe.getOfflineSessionHost();
+    const prepare = post.prepareForXrEntry.bind(post);
+    post.prepareForXrEntry = () => new Promise(resolve => {
+      window.releaseXrPreparation = () => {
+        post.prepareForXrEntry = prepare;
+        resolve();
+      };
+    });
+  });
+  await enter.click();
+  await page.waitForFunction(() => typeof window.releaseXrPreparation === 'function');
+  expect(await studio()).toEqual({ ...ready, phase: 'requesting' });
+  await page.getByTestId('webxr-cancel-request').click();
+  await page.evaluate(() => window.releaseXrPreparation());
+  await expect.poll(studio).toEqual(ready);
+
+  await page.evaluate(() => window.__fakeWebXr.failReferenceSpaceNext());
+  await enter.click();
+  await expect.poll(async () => (await fake()).referenceSpaces.length).toBe(1);
+  await expect.poll(studio).toEqual(ready);
+
+  const requestsBeforeEntry = gearRequests.length;
+  await enter.click();
+  await expect.poll(studio).toEqual({ phase: 'active', gear: 0, loaded: 1, admission: 'editor-vr' });
+  expect(gearRequests).toHaveLength(requestsBeforeEntry);
+  await page.getByTestId('webxr-exit').click();
+  await expect.poll(studio).toEqual(ready);
+});
+
+test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, switches looks safely, and stays inside XR render budgets', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await placeCustomModel(page, 'My Custom Arena');
 
   // 2. Click Walk in VR directly on the mode rail -> lands on xr-show.html?walk=<id>
   await page.getByTestId('mode-rail-vr').click();

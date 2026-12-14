@@ -2096,16 +2096,6 @@ export const App: React.FC = () => {
         if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
         return;
       }
-      if (requestOwner.userModelDiagnostics().entries > 0) {
-        const admission = requestOwner.applyXrModelBudgetAdmission('editor-vr');
-        if (!admission.entryAllowed) {
-          requestOwner.clearXrModelBudgetAdmission();
-          if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
-          if (admission.notice) showToast(admission.notice);
-          return;
-        }
-        if (admission.notice) showToast(admission.notice);
-      }
       const quality = webXrQualityProfileRef.current ?? mod.loadXrQualityProfile();
       webXrQualityProfileRef.current = quality;
       const qualitySettings = mod.xrSessionQuality(quality);
@@ -2121,6 +2111,17 @@ export const App: React.FC = () => {
         studioPostRef.current?.restoreAfterXrExit?.();
         if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
         return;
+      }
+      if (requestOwner.userModelDiagnostics().entries > 0) {
+        const admission = requestOwner.applyXrModelBudgetAdmission('editor-vr');
+        if (!admission.entryAllowed) {
+          requestOwner.clearXrModelBudgetAdmission();
+          studioPostRef.current?.restoreAfterXrExit?.();
+          if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
+          if (admission.notice) showToast(admission.notice);
+          return;
+        }
+        if (admission.notice) showToast(admission.notice);
       }
       const entering = requestOwner.enterWebXrSession(session, {
         referenceSpaceType: mod.WEBXR_REFERENCE_SPACE,

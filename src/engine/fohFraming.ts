@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { exportRoleOf } from './exportRole';
 
 /** Shared material name for LED display shader surfaces (used by StageEngine, FOH framing and GLB export). */
 export const LED_DISPLAY_MATERIAL_NAME = 'LED display';
@@ -11,7 +12,7 @@ export function fitAuthoredFoh(subjects: THREE.Object3D[], screens: THREE.Shader
   for (const subject of subjects) {
     subject.updateWorldMatrix(true, true);
     subject.traverse(node => {
-      if (!(node instanceof THREE.Mesh)) return;
+      if (!(node instanceof THREE.Mesh) || exportRoleOf(node) === 'preview') return;
       const materials = Array.isArray(node.material) ? node.material : [node.material];
       if (materials.some(m => m instanceof THREE.ShaderMaterial && !screens.includes(m) && m.name !== LED_DISPLAY_MATERIAL_NAME)) return;
       const source = node instanceof THREE.InstancedMesh ? node : node.geometry;

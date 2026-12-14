@@ -608,6 +608,7 @@ export interface FixtureGearPreview {
     localCells: readonly import('./multiCellFaces').LocalCellDescriptor[];
   }[]): void;
   clearTargets(): void;
+  showProcedural(): (() => void) | undefined;
   suspend(): void;
   beginOfflineSuspend(): void;
   endOfflineSuspend(): void;

@@ -82,6 +82,7 @@ export function createGearPreview(
       targets = undefined;
       model?.clearTargets();
     },
+    showProcedural() { return model?.showProcedural(); },
     suspend() {
       targets = undefined;
       release(true);

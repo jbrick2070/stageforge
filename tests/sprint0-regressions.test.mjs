@@ -165,6 +165,23 @@ test('fitAuthoredFoh frames far-off secondary LED screens named "LED display"', 
   assert.ok(frame.target.x < 20, `target.x (${frame.target.x}) must ignore beam volume at x=-200`);
 });
 
+test('fitAuthoredFoh keeps the authored envelope after stock previews replace procedural meshes', () => {
+  const rig = new THREE.Group();
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(6, 1, 4));
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1));
+  housing.position.set(5, 4, -2);
+  rig.add(deck, housing);
+  const frame = () => fitAuthoredFoh([rig], [], 16 / 9, 18, 45, 48);
+  const before = frame();
+
+  const preview = new THREE.Mesh(new THREE.BoxGeometry(10, 12, 8));
+  preview.position.copy(housing.position);
+  preview.userData.exportRole = 'preview';
+  housing.layers.set(30);
+  rig.add(preview);
+  assert.deepEqual(frame(), before);
+});
+
 test('studioGeometry clamps extreme wall-cue timestamps and rejects NaN geometry edits cleanly', () => {
   const rig = createBlankDesign();
   let stage = upsertStageWall(rig, undefined, { id: 'side-led', x: Number.NaN, y: 2, z: -2, width: 3, height: 2, yaw: 0 });

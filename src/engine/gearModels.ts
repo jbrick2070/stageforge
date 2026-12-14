@@ -698,6 +698,35 @@ export class GearModels {
     original.layers.set(BATCH_HIDDEN_LAYER);
   }
 
+  /** Swap layers and batches for a synchronous render probe, keeping loaded assets and targets. */
+  showProcedural() {
+    if (!this.swaps.length && !this.assemblies.length) return;
+    const savedLayers = new Map<THREE.Object3D, number>();
+    const setMask = (node: THREE.Object3D, mask: number) => {
+      if (!savedLayers.has(node)) savedLayers.set(node, node.layers.mask);
+      node.layers.mask = mask;
+    };
+    const restore = () => this.updateBatches(() => {
+      for (const [node, mask] of savedLayers) node.layers.mask = mask;
+    });
+    try {
+      this.updateBatches(() => {
+        for (const { original, preview, layerMask } of this.swaps) {
+          setMask(original, layerMask);
+          if (preview) setMask(preview, 0);
+        }
+        for (const { preview, originals: parts } of this.assemblies) {
+          preview.traverse(node => setMask(node, 0));
+          for (const { mesh, mask } of parts) setMask(mesh, mask);
+        }
+      });
+    } catch (error) {
+      restore();
+      throw error;
+    }
+    return restore;
+  }
+
   clearTargets() {
     this.targets = [];
     this.reconcile = undefined;

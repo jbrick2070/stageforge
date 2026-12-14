@@ -3091,11 +3091,11 @@ export class StageEngine {
 
   /**
    * Deterministically measure direct base venue render cost from the canonical FOH audience camera,
-   * with custom user models, desktop-only detailed humans, and selection helpers hidden so the
+   * with procedural gear and without custom user models, detailed humans or selection helpers, so the
    * measurement never depends on desktop zoom/orbit or skipped frames.
    */
   private measureBaseVenueCostForXrAdmission(): { calls: number; triangles: number } {
-    const { foh } = this.getWebXrViewpointContext();
+    const foh = this.buildWebXrFohFrame();
     const probeCam = this.camera.clone();
     // Use a conservative Quest-3-like wide square eye projection rather than desktop narrow aspect.
     probeCam.fov = 95;
@@ -3108,16 +3108,14 @@ export class StageEngine {
     probeCam.updateProjectionMatrix();
     probeCam.updateMatrixWorld(true);
 
-    const prevModelsVisible = this.userModels.group.visible;
-    const savedDetailed = this.detailedHumans?.batches.map(({ mesh }) => ({ mesh, visible: mesh.visible })) ?? [];
-    const savedHighlightVisible = this.linkedHighlight?.visible;
-    this.userModels.group.visible = false;
-    for (const item of savedDetailed) item.mesh.visible = false;
-    if (this.linkedHighlight) this.linkedHighlight.visible = false;
-
+    const hidden = [this.userModels.group, this.linkedHighlight,
+      ...this.detailedHumans?.batches.map(({ mesh }) => mesh) ?? []].filter(node => node?.visible);
     const prevTarget = this.renderer.getRenderTarget();
-    const restoreSpectacle = this.xrShowLighting && this.spectacle?.showXrBaseVenue();
+    const restoreGear = this.modelCache.gear?.showProcedural();
+    let restoreVenue: (() => void) | undefined;
     try {
+      restoreVenue = this.spectacle?.showXrBaseVenue();
+      for (const node of hidden) node!.visible = false;
       this.renderer.setRenderTarget(null);
       this.renderer.info.reset();
       this.renderer.render(this.scene, probeCam);
@@ -3126,11 +3124,16 @@ export class StageEngine {
         triangles: this.renderer.info.render.triangles,
       };
     } finally {
-      if (restoreSpectacle) restoreSpectacle();
-      this.userModels.group.visible = prevModelsVisible;
-      for (const item of savedDetailed) item.mesh.visible = item.visible;
-      if (this.linkedHighlight) this.linkedHighlight.visible = savedHighlightVisible!;
-      this.renderer.setRenderTarget(prevTarget);
+      for (const node of hidden) node!.visible = true;
+      try {
+        this.renderer.setRenderTarget(prevTarget);
+      } finally {
+        try {
+          restoreVenue?.();
+        } finally {
+          restoreGear?.();
+        }
+      }
     }
   }
 
