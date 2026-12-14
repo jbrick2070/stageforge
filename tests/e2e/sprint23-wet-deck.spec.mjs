@@ -5,6 +5,7 @@ import {
   waitForRenderedFrame,
 } from '../support/phone-perf-benchmark.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
+import { waitForPosedCrowd } from '../support/wait-for-posed-crowd.mjs';
 import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -555,6 +556,7 @@ test('Sprint 23C: wet deck phone CPU p50 budget @serial-perf @phone-benchmark', 
   test.setTimeout(480_000);
   // Prepare the phone scene at 1x speed; renderTier depends only on viewport, pointer, and memory.
   await loadMode(page, true, 390, 844);
+  await waitForPosedCrowd(page);
   const phone = await runControlledPhoneBenchmark(page, {
     name: 'sprint23c-wet-deck',
     budgetMs: 0.30,
