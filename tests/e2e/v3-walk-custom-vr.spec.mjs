@@ -107,6 +107,7 @@ test('Editor-VR admits a custom GLB against the procedural deck and gear and res
     const engine = window.stageforgeProbe.getOfflineSessionHost();
     const { renderer, scene, deckAssembly, mats } = engine;
     const deckDetail = deckAssembly.getObjectByName('Deck detail');
+    engine.batcher.rebuild(engine.rigGroup);
     const fallback = deckAssembly.children[0];
     const hiddenDeck = engine.platformDeck ? fallback.getObjectByName('Deck fascia') : fallback;
     const material = mats.stageDeck;
@@ -121,6 +122,7 @@ test('Editor-VR admits a custom GLB against the procedural deck and gear and res
     const snapshot = () => ({
       masks: subjects.map(node => [scene.getObjectById(node.id) === node, node.layers.mask]),
       batches: engine.batcher.stats(),
+      staticMerges: engine.batcher.venueMergeStats(),
       deck: {
         detailed: deckDetail.visible, procedural: hiddenDeck.visible,
         geometry: deckDetail.getObjectByName('Stair treads').geometry.uuid,

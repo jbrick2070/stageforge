@@ -252,10 +252,12 @@ export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
   for (const edge of transitions) {
     const key = `${edge.upper}:${edge.lower}`;
     if (connected.has(key)) continue;
-    if (placeAlong(edge, edge.start, edge.end)) {
-      connected.add(key);
-      continue;
-    }
+    if (placeAlong(edge, edge.start, edge.end)) connected.add(key);
+  }
+  // A stair beside the booth is a fallback after trying the other edges of the same landing.
+  for (const edge of transitions) {
+    const key = `${edge.upper}:${edge.lower}`;
+    if (connected.has(key)) continue;
     if (!booth || !boothAtFlight(edge)) continue;
     const foot = approachEnd(edge, (stepCount(edge) - 1) * GOING);
     const crossStart = edge.alongX ? booth.back : booth.left;

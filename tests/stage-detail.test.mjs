@@ -172,6 +172,15 @@ test('a centred raiser leaves a reachable lower landing clear of the elevated DJ
   }
 });
 
+test('a broad lower deck uses the full-width side stair before a narrow gap beside the booth', () => {
+  const [main, raiser] = boothDeck.platforms;
+  const rig = { ...boothDeck, platforms: [{ ...main, width: 12 }, raiser] };
+  const flights = layoutDeckAccess(rig).flights.filter(flight => flight.edge.bottom === main.height);
+  assert.equal(flights.length, 1);
+  assert.equal(flights[0].edge.alongX, false);
+  around(flights[0].width, 1.2);
+});
+
 test('enabling detail preserves deck tops and destroys stale detail on a filtered rebuild', () => {
   const assembly = new THREE.Group();
   const rig = rigWith(platform('deck', 0, 0, 8, 6, 1.6), platform('riser', 0, -1.5, 4, 3, 2.5));
