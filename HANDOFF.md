@@ -831,6 +831,7 @@ Card G3, second slice: branching and cyclic DMX, power, AV and network diagrams.
 #### Sprint 57: venue V4 slice 1
 Card V4: enclosing walls, doors and ceiling. This sprint defines the wave's one schema bump, with the fields Sprint 58 needs (seating rows, rake, aisles, accessibility, seat inventory).
 **Added 2026-12-12:** reuse Sprint 88's seating materials for authored seats.
+- Check the Small Proscenium Theatre LED wall sightline as part of venue shell work. Sprint 84 raycasts found the cyclorama in front of the optional screen in both revisions. Keep the backdrop when the wall is off. Verify the visible wall and deck from FOH and Overhead with the screen on.
 
 #### Sprint 58: venue V4 slice 2
 Card V4: seating rows, rake, aisles, accessibility and seat inventory, on Sprint 57's schema.
@@ -1043,4 +1044,5 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The full gate passed the Help Tutorial dismissal that timed out in `gate-fast-20261214-010520.log`. The receipt retains the earlier timeout and isolated-pass evidence.
 - The comparison sheet and bloom-off views show roof clearance and readable text through crossing beams. The receipt records all four RTX 5080 timing legs and the isolated phone pass. [Look receipt](docs/receipts/look-sprint-84.json)
 - Normalized StageEngine SHA-256 changed from `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` to `c7ea9b2073c207f7ff72e9aff1dc7b27f7e2e39fd77c138fe7f8cb85c0db8b2f` for camera and LED rendering.
-- Pending witnesses include the owner's framing and lighting review, RTX 4060 and physical Quest 3S. Local main carries the candidate and upstream remains at `c7445cf`.
+- The lead restored the original 1.15 D3 display-luminance ratio and passed it at the intended 1.25 HDR gain. The E1 depth comparison uses a 0.9 blinder after the planned LED dimming and keeps every original assertion. All three focused checks passed. The theatre wall sightline is queued in Sprint 57.
+- Pending witnesses include the owner's framing and lighting review, RTX 4060 and physical Quest 3S.

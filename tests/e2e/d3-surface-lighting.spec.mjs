@@ -234,8 +234,7 @@ test.describe('Wave D3 — Light That Lands (DL1-DL3, DL19-DL20)', () => {
     expect(ledChecks.proxiesPerf).toBe(false);
     expect(ledChecks.fillPerf).toBe(false);
     expect(ledChecks.groundingPerf).toBe(0);
-    // The display transform compresses the 25% linear gain.
-    expect(ledChecks.lumaBal).toBeGreaterThan(ledChecks.lumaPerf * 1.06);
+    expect(ledChecks.lumaBal).toBeGreaterThan(ledChecks.lumaPerf * 1.15);
     // Heavy haze veils distant LED wall toward dark arena fog
     expect(ledChecks.farHazeMean).toBeLessThan(ledChecks.farClearMean * 0.88);
     // Unlit LED wall stays exact black even under heavy haze

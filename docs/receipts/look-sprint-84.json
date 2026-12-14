@@ -2189,5 +2189,20 @@
         "disposition": "The pre-existing screen and cyclorama placement requires a theatre scenery change."
       }
     }
+  },
+  "leadReleaseReview": {
+    "candidate": "8531df0",
+    "reviewedCode": "475b8c1",
+    "sonnetReview": "sprint-84-final-qa-6a555c3.md",
+    "findings": {
+      "theatreLedWall": "The same cyclorama blocks all 441 sampled screen points at the old and new camera poses. Correct it with the venue shell in Sprint 57.",
+      "ledRatio": "Restored the original 1.15 display-luminance check. It passes with the intended 1.25 gain.",
+      "depthFixture": "With the original 0.7 blinder the dimmed LED scene measured 0.01940664, below the 0.02 opaque-scene sanity floor. The existing 0.9 blinder test cue restores a lit starting scene without changing the floor, MSAA/FXAA comparisons or exact blackout. All comparisons use the same scene stimulus."
+    },
+    "originalThresholdProbe": "sprint-84-lead-original-baseline.log",
+    "finalFocused": {
+      "passed": 3,
+      "log": "sprint-84-lead-d3-e1.log"
+    }
   }
 }
