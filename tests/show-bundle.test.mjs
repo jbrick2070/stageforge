@@ -79,6 +79,10 @@ test('portable saves require referenced trajectories and retain unused inventory
   assert.deepEqual(inventoryBundle.show.spectacle.assets, droneShow.spectacle.assets);
   assert.equal(inventoryBundle.assets.length, 0);
   assert.deepEqual(parseShowFile(serializeLooseShow(inventoryOnly, [])).spectacle.assets, droneShow.spectacle.assets);
+  const optionalBundle = await openShowBundle(await bytes(await createShowBundle(inventoryOnly, media, [placeholder])));
+  assert.deepEqual(optionalBundle.show.spectacle.assets, droneShow.spectacle.assets);
+  assert.equal(optionalBundle.assets[0].data, undefined);
+  await assert.rejects(createShowBundle(inventoryOnly, media, [wrongDigest]), missing);
 });
 
 test('plain show JSON and bundle show.json compact to the inclusive UTF-8 reader limit', async () => {

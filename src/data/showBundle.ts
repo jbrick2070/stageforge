@@ -186,8 +186,9 @@ function verifyDocumentAssets(
   const byId = new Map(entries.filter(entry => entry.role === 'drone-trajectory').map(entry => [entry.id, entry]));
   for (const asset of spectacle.assets) {
     const entry = byId.get(asset.id);
-    if (!entry && !referenced.has(asset.id)) continue;
-    if (!entry || entry.sha256 !== asset.sha256 || entry.bytes !== asset.bytes || (hasData && !hasData(entry.path))) {
+    const required = referenced.has(asset.id);
+    if (!entry && !required) continue;
+    if (!entry || entry.sha256 !== asset.sha256 || entry.bytes !== asset.bytes || (required && hasData && !hasData(entry.path))) {
       throw new Error(`Missing required drone trajectory asset "${asset.id}". Relink the original in Show files before saving a bundle.`);
     }
   }
