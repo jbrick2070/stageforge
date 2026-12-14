@@ -8,7 +8,7 @@ import {
 import { BATCH_HIDDEN_MASK } from './fxLayerSplit';
 
 export const DEPTH_FX_HOOK_ID = 'sf.depthfx';
-export const DEPTH_FX_CACHE_KEY = '|sf-dfx1';
+export const DEPTH_FX_CACHE_KEY = '|sf-dfx2';
 export const DEPTH_FX_HOOK_ORDER = 50;
 
 export const DEPTH_FX_BEAM_SOFT_RANGE_M = 0.35;
@@ -16,7 +16,7 @@ export const DEPTH_FX_VAPOR_SOFT_RANGE_M = 0.60;
 
 /** Verified fragment anchors (unit-tested against shaders.ts & litPuffs.ts). */
 export const DEPTH_FX_DECL_ANCHOR = '#include <clipping_planes_pars_fragment>';
-export const DEPTH_FX_BEAM_FADE_ANCHOR = 'float clipFade = floorFade * deckFade * wallFade * scrimAtten;';
+export const DEPTH_FX_BEAM_FADE_ANCHOR = 'float clipFade = beamClipFade(vWorld);';
 export const DEPTH_FX_VAPOR_FADE_ANCHOR = 'float alpha = density * cloud.a;';
 
 export type DepthFxMaterialKind = 'beam' | 'vapor' | 'emitter';
@@ -92,6 +92,22 @@ float sfLinearizeFragDepth(float zBuf, vec3 cam) {
 }
 `;
 
+// The opaque depth pass writes positive view Z to a separate half-resolution
+// target. Fetch one texel so silhouettes never interpolate foreground with sky.
+export const BEAM_OPAQUE_DEPTH_GLSL = /* glsl */ `
+float sfBeamOpaqueViewZ() {
+  ivec2 size = textureSize(uSfLinDepth, 0);
+  ivec2 pixel = ivec2(gl_FragCoord.xy * uSfDepthInvRes * vec2(size));
+  return texelFetch(uSfLinDepth, clamp(pixel, ivec2(0), size - 1), 0).r;
+}
+
+float sfBeamWindowDepth(float viewZ) {
+  vec2 range = uSfDepthCamParams.xy;
+  float depth = isOrthographic ? viewZ - range.x : (1.0 - range.x / viewZ) * range.y;
+  return clamp(depth / (range.y - range.x), 0.0, 1.0);
+}
+`;
+
 const BEAM_HOOK_DESCRIPTOR: ShaderHookDescriptor = Object.freeze({
   id: DEPTH_FX_HOOK_ID,
   cacheKey: DEPTH_FX_CACHE_KEY,
@@ -108,6 +124,9 @@ const BEAM_HOOK_DESCRIPTOR: ShaderHookDescriptor = Object.freeze({
           label: 'ffade',
           anchor: DEPTH_FX_BEAM_FADE_ANCHOR,
           replacement: `${DEPTH_FX_BEAM_FADE_ANCHOR}
+    #ifdef SF_BEAM_INTERVAL
+    if (!sfIntervalActive)
+    #endif
     if (uSfDepthFxOn > 0.5) {
       vec2 sfDepthUv = clamp(gl_FragCoord.xy * uSfDepthInvRes, vec2(0.0), vec2(1.0));
       float sfSceneZ = texture2D(uSfLinDepth, sfDepthUv).r;

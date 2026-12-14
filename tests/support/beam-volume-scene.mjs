@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { measureDepthAndOverlap } from './depth-overlap-scene.mjs';
 import { BEAM_INTERVAL_GLSL } from '../../src/engine/beamIntervalGlsl.ts';
 import { attachBeamFieldProfileHook, volumetricBeamProxy } from '../../src/engine/beamProxy.ts';
 import { BeamVolumeCoverage } from '../../src/engine/beamVolume.ts';
@@ -266,6 +267,7 @@ export async function renderShafts(goboMode, check = 'optics') {
     return max;
   };
   try {
+    if (check === 'depth') return await measureDepthAndOverlap(renderer, scene, beam, batch, occluder);
     if (check === 'precompile') {
       return await checkPrecompile(renderer, scene, camera, beam, batch, occluder);
     }
@@ -432,11 +434,11 @@ export async function renderShafts(goboMode, check = 'optics') {
     const reopened = capture();
     return {
       side: side.center, axial: axial.center, axialLegacy: axialLegacy.center, dry: dry.center,
-      inside: inside.center, clip: clip.center, blocked: blocked.center, sweep,
+      inside: inside.center, clip: clip.center, blocked: blocked.center, oldBlocked: oldBlocked.center, sweep,
       sideChange: redDiff(side, legacySide), batchError: redDiff(side, instanced),
       prismChange: redDiff(side, prism), prismBatchError: redDiff(prism, instancedPrism),
       crossingError: redDiff(instanced, crossings), crossingGreen: crossings.center[1], secondGreen: secondOnly.center[1],
-      blockedCenterError: Math.abs(blocked.center[0] - oldBlocked.center[0]), directError: redDiff(direct, oldDirect),
+      directError: redDiff(direct, oldDirect),
       batchKeyStable: beforeHook === afterHook,
       disabledAfterPass, reopenedError: redDiff(side, reopened),
       scrimError: redDiff(scrim, oldScrim), rectangularError: redDiff(rectangular, legacySide),
@@ -476,8 +478,8 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
   camera.position.set(0, 3, 7);
   camera.up.set(0, 1, 0);
   camera.lookAt(0, 3, 0);
-  const settings = depthFx => pipeline.applySettings(SIZE, SIZE, 1, { ...DEFAULT_RENDER_SETTINGS, bloom: 'off', aa: 'none' },
-    'high', false, 0, { depthFx, contactAo: false, heroShadows: false });
+  const settings = (depthFx, tier = 'high') => pipeline.applySettings(SIZE, SIZE, 1, { ...DEFAULT_RENDER_SETTINGS, bloom: 'off', aa: 'none' },
+    tier, false, 0, { depthFx, contactAo: false, heroShadows: false });
   settings(true);
 
   const compile = renderer.compileAsync.bind(renderer);
@@ -530,11 +532,9 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
     renderer.capabilities.maxVaryings = 23;
     const low = render().draws;
     renderer.capabilities.maxVaryings = maxVaryings;
-    pipeline.camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.18, 220);
-    pipeline.camera.position.copy(camera.position);
-    pipeline.camera.lookAt(0, 3, 0);
-    const ortho = render().draws;
-    pipeline.camera = camera;
+    settings(true, 'low');
+    const lowTier = render().draws;
+    settings(true);
     renderer.xr.isPresenting = true;
     const xr = render().draws;
     renderer.xr.isPresenting = false;
@@ -579,7 +579,7 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
     await pipeline.beamVolume.pending;
     const reenabled = render().draws;
     return {
-      gatedCompiles, low, ortho, xr, first, waiting, activated, scrim, dry, wet, changedGeometry, changedMaterial,
+      gatedCompiles, low, lowTier, xr, first, waiting, activated, scrim, dry, wet, changedGeometry, changedMaterial,
       nextPending, nextActive, restored, exited, reentered, reenabled, submittedTargets, transitions,
       batchWaiting: pendingFrame.batchDraws, steadyBatch, steadyCompiles, batchVersionDelta,
     };

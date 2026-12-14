@@ -1096,14 +1096,17 @@ export class CinematicPostPipeline {
     const far = Number.isFinite(typedCam.far) && typedCam.far > near ? typedCam.far : 220;
     const activeSceneRT = this.fxRT ?? this.sceneRT;
     // Leave room for the instancing, cell, gobo and interval varyings together.
-    const useBeamIntervals = this.effectiveDepthFx && this.linDepthRT && !isOrtho && !renderer.xr.isPresenting &&
+    const useBeamIntervals = this.effectiveDepthFx && this.lastApply?.renderTier !== 'low' &&
+      (isOrtho || (cam as THREE.PerspectiveCamera).isPerspectiveCamera) && !renderer.xr.isPresenting &&
+      !renderer.capabilities.logarithmicDepthBuffer && !renderer.capabilities.reversedDepthBuffer &&
       renderer.clippingPlanes.length === 0 && renderer.capabilities.maxVaryings >= 24;
+    let opaqueLinearDepth: THREE.Texture | null = null;
 
     try {
       this.splitter.withSplitLayers(
         cam,
         () => {
-          if (useBeamIntervals && typeof renderer.compileAsync === 'function') {
+          if (useBeamIntervals && this.linDepthRT && typeof renderer.compileAsync === 'function') {
             void this.beamVolume.prepare(this.scene, this.splitter.objects, group => this.compileBeamVariants(group, cam, activeSceneRT));
           }
           // Pass 0 + Pass A: Hero Shadows (EL7, skipped on dark/blackout) + Opaque (L0 only -> sceneRT).
@@ -1168,6 +1171,7 @@ export class CinematicPostPipeline {
                 renderer.autoClear = true;
                 renderer.setRenderTarget(this.linDepthRT);
                 this.depthLinearQuad.render(renderer);
+                opaqueLinearDepth = this.linDepthRT.texture;
               }
 
               // H1: When MSAA is active, Three.js invalidated the multisampled FBO during Pass A resolve.
@@ -1199,8 +1203,8 @@ export class CinematicPostPipeline {
           // force-clear opaque colour & depth when `scene.background` is a solid Color!
           // R2-L3: Disable shadowMap.autoUpdate during Pass D so E2 Hero Shadows never re-render with FX-only casters.
           updateDepthFxUniforms({
-            enabled: this.effectiveDepthFx && this.linDepthRT !== null,
-            linDepthTexture: this.effectiveDepthFx && this.linDepthRT ? this.linDepthRT.texture : null,
+            enabled: this.effectiveDepthFx,
+            linDepthTexture: this.effectiveDepthFx ? opaqueLinearDepth : null,
             drawWidth: this.drawWidth,
             drawHeight: this.drawHeight,
             camera: cam,
@@ -1211,7 +1215,7 @@ export class CinematicPostPipeline {
           renderer.setRenderTarget(activeSceneRT);
           this.passTimer.begin('fx');
           try {
-            if (useBeamIntervals) {
+            if (useBeamIntervals && opaqueLinearDepth) {
               this.beamVolume.render(this.scene, this.splitter.objects, () => renderer.render(this.scene, cam));
             } else {
               renderer.render(this.scene, cam);

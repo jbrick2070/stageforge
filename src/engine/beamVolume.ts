@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BEAM_INTERVAL_GLSL } from './beamIntervalGlsl';
-import { DEPTH_FX_HOOK_ID } from './depthAwareFx';
+import { BEAM_OPAQUE_DEPTH_GLSL, DEPTH_FX_HOOK_ID } from './depthAwareFx';
 import { BATCH_HIDDEN_MASK, belongsToScene } from './fxLayerSplit';
 import { applyAtomicShaderPatch, BEAM_VOLUME_HOOK_ID, cloneMaterialWithHooks, hasShaderHook, registerShaderHook, type ShaderHookDescriptor } from './shaderHookRegistry';
 const RING_SIZE = 20;
@@ -8,13 +8,14 @@ const RING_SIZE = 20;
 const RAY_VARYINGS = /* glsl */ `
 uniform vec4 uSfBeamShape;
 varying vec3 sfBeamLocal;
-flat varying vec3 sfBeamEye;
+varying vec3 sfBeamEye;
 flat varying vec2 sfBeamFarRadius;
 `;
 
 const VOLUME_FRAGMENT = /* glsl */ `
 ${RAY_VARYINGS}
 ${BEAM_INTERVAL_GLSL}
+${BEAM_OPAQUE_DEPTH_GLSL}
 
 // The analytic circular section fits inside the original 20-sided proxy.
 // Test the actual polygon at the near plane to select the surviving face.
@@ -26,48 +27,17 @@ bool sfBeamProxyContains(vec3 p, vec3 shape) {
   return dot(p.xz, vec2(sin(angle), cos(angle))) <= mix(shape.x, shape.y, p.y / shape.z);
 }
 
-// Feather only beyond the existing soft-depth margin. Interpolate coverage,
-// not depth: a blocked nearest texel contributes at least one quarter and
-// keeps this pixel on the legacy path. Sprint 92 can clip to resolved depth.
-float sfBeamDepthConfidence(float endViewZ) {
-  ivec2 size = textureSize(uSfLinDepth, 0);
-  vec2 pixel = gl_FragCoord.xy * uSfDepthInvRes * vec2(size) - 0.5;
-  ivec2 lo = ivec2(floor(pixel));
-  vec2 fraction = fract(pixel);
-  float confidence = 0.0;
-  float margin = endViewZ + uSfBeamSoftRange;
-  for (int y = 0; y <= 1; y++) {
-    for (int x = 0; x <= 1; x++) {
-      ivec2 texel = clamp(lo + ivec2(x, y), ivec2(0), size - 1);
-      vec2 weight = mix(1.0 - fraction, fraction, vec2(x, y));
-      confidence += weight.x * weight.y * smoothstep(margin, margin + 0.7, texelFetch(uSfLinDepth, texel, 0).r);
-    }
-  }
-  return smoothstep(0.75, 1.0, confidence);
-}
-
-// xy are visible ray distances in metres, z blends legacy and integrated
-// shading, and w is the integrated contribution's face ownership.
-vec4 sfFindBeamInterval(vec3 eyeDir, float worldDistance) {
-  if (uSfBeamShape.w == 0.0 || sfBeamFarRadius.y == 0.0 || uSfDepthFxOn < 0.5 || uHaze <= 0.0) return vec4(0.0);
-  // A finite scrim projects a transmission boundary from the lens. Keep
-  // its original per-face fade until interval clipping can account for it.
-  if (uScrimNormalT.w > 0.001) return vec4(0.0);
-  float viewRate = (viewMatrix * vec4(eyeDir, 0.0)).z;
+vec2 sfFindBeamInterval(float viewRate, float worldDistance, float opaqueZ) {
   vec2 cameraRange = uSfDepthCamParams.xy / viewRate;
   vec3 ray = (sfBeamLocal - sfBeamEye) / worldDistance;
   vec3 shape = vec3(uSfBeamShape.x, sfBeamFarRadius.x, uSfBeamShape.z);
   shape.xy *= 0.9876883406;
-  vec2 interval = sfTaperedBeamInterval(sfBeamEye, ray, shape, cameraRange);
-  // Routing is identical on both proxy faces, including at silhouettes.
-  // Test the full original proxy radius so that even a legacy rim keeps
-  // its original shading where opaque depth could intersect it.
-  vec3 expanded = vec3(uSfBeamShape.x, sfBeamFarRadius.x, shape.z);
-  vec2 proxyRange = sfTaperedBeamInterval(sfBeamEye, ray, expanded, cameraRange);
-  float confidence = proxyRange.y > proxyRange.x ? sfBeamDepthConfidence(proxyRange.y * viewRate) : 1.0;
-  if (confidence <= 0.0 || interval.y <= interval.x) return vec4(0.0, 0.0, confidence, 0.0);
   bool entryClipped = sfBeamProxyContains(sfBeamEye + ray * cameraRange.x, shape);
-  return vec4(interval, confidence, gl_FrontFacing != entryClipped ? 1.0 : 0.0);
+  if (gl_FrontFacing == entryClipped) return vec2(0.0);
+  // Both scene depth and the camera planes are axial view Z. Convert to
+  // world metres along this pixel's ray before intersecting the beam.
+  vec2 visibleRange = sfClipBeamInterval(cameraRange, vec2(0.0, opaqueZ / viewRate));
+  return sfTaperedBeamInterval(sfBeamEye, ray, shape, visibleRange);
 }
 `;
 
@@ -78,7 +48,7 @@ const FRAGMENT_OUTPUT = 'gl_FragColor = vec4(uColor, clamp((body + lens) * uInte
 
 const INTERVAL_HOOK: ShaderHookDescriptor = {
   id: BEAM_VOLUME_HOOK_ID,
-  cacheKey: '|sf.beamInterval3',
+  cacheKey: '|sf.beamInterval4',
   order: 60,
   patch(shader) {
     applyAtomicShaderPatch(shader, BEAM_VOLUME_HOOK_ID, {
@@ -94,7 +64,12 @@ const INTERVAL_HOOK: ShaderHookDescriptor = {
     if (sfSign != 0.0 && sfBeamFarRadius.x > 0.0) {
       mat3 sfTransform = mat3(m);
       if (abs(determinant(sfTransform)) > 1e-12) {
-        vec3 p = inverse(sfTransform) * (cameraPosition - m[3].xyz);
+        vec3 eyeOrigin = cameraPosition;
+        if (isOrthographic) {
+          vec3 back = vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z);
+          eyeOrigin = world.xyz + back * dot(back, cameraPosition - world.xyz);
+        }
+        vec3 p = inverse(sfTransform) * (eyeOrigin - m[3].xyz);
         sfBeamEye = vec3(p.x, p.y * sfSign - uLensOffset, p.z);
         sfBeamFarRadius.y = 1.0;
       }
@@ -106,22 +81,34 @@ const INTERVAL_HOOK: ShaderHookDescriptor = {
         {
           anchor: FRAGMENT_MAIN,
           replacement: `${FRAGMENT_MAIN}
-    vec4 sfInterval = vec4(0.0);
+    gl_FragDepth = gl_FragCoord.z;
+    vec2 sfInterval = vec2(0.0);
     bool sfCap = vUv.x > 1.5;
+    bool sfIntervalActive = false;
+    float opaqueZ = 0.0;
+    vec3 cameraBack = vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z);
+    vec3 rayBack = isOrthographic ? cameraBack : eye;
+    float viewRate = dot(cameraBack, rayBack);
+    float worldDistance = isOrthographic ? dot(cameraBack, cameraPosition - vWorld) : length(cameraPosition - vWorld);
 #if !defined(TONE_MAPPING)
-    if (!isOrthographic) sfInterval = sfFindBeamInterval(eye, length(cameraPosition - vWorld));
+    if (uSfBeamShape.w != 0.0 && sfBeamFarRadius.y != 0.0 && uSfDepthFxOn > 0.5 &&
+        uHaze > 0.0 && uScrimNormalT.w <= 0.001 && viewRate > 1e-5 && worldDistance > 1e-5) {
+      opaqueZ = sfBeamOpaqueViewZ();
+      sfIntervalActive = opaqueZ > 0.0;
+      if (sfIntervalActive) sfInterval = sfFindBeamInterval(viewRate, worldDistance, opaqueZ);
+    }
 #endif
-    if (sfCap && (sfInterval.z <= 0.0 || sfInterval.w == 0.0)) discard;`,
+    if (sfCap && sfInterval.y <= sfInterval.x) discard;`,
         },
         {
           anchor: FRAGMENT_OUTPUT,
           replacement: `${FRAGMENT_OUTPUT}
-    if (sfInterval.z > 0.0) {
+    if (sfIntervalActive) {
+      float lensAlpha = sfCap ? 0.0 : lens * nearEyeFade;
       float air = 0.0;
-      if (sfInterval.w > 0.5) {
+      if (sfInterval.y > sfInterval.x) {
         float t = (sfInterval.x + sfInterval.y) * 0.5;
-        float worldDistance = length(cameraPosition - vWorld);
-        vec3 point = cameraPosition - eye * t;
+        vec3 point = vWorld + rayBack * (worldDistance - t);
         vec3 localPoint = mix(sfBeamEye, sfBeamLocal, t / worldDistance);
         float axial = clamp(localPoint.y / uSfBeamShape.z, 0.0, 1.0);
         float coneR = mix(uSfBeamShape.x, sfBeamFarRadius.x, axial);
@@ -135,16 +122,21 @@ const INTERVAL_HOOK: ShaderHookDescriptor = {
         float halfLength = (sfInterval.y - sfInterval.x) * 0.5;
         float axialSpan = (sfBeamLocal.y - sfBeamEye.y) * halfLength / (worldDistance * uSfBeamShape.z);
         float radiusSpan = (sfBeamFarRadius.x - uSfBeamShape.x) * axialSpan * (radius / footprint);
-        vec4 goboSpan = vec4(-eye * halfLength, radiusSpan);
+        vec4 goboSpan = vec4(-rayBack * halfLength, radiusSpan);
         float shape = beamProfile(signedAcross, fieldRadius, axial, wash, point, vRadial, worldRadius, true, goboSpan);
         float density = uHaze * airDensityVariation(point, uTime);
         float integrated = sfUniformBeamScatter(density, sfInterval.y - sfInterval.x);
-        air = mix(0.25, 0.13, wash) * integrated * beamAttenuation(axial, wash) * shape * scatter
+        float rayScatter = isOrthographic ? 0.80 * beamHazeScatter(clamp(dot(rayBack, vAxis), -1.0, 1.0)) : scatter;
+        air = mix(0.25, 0.13, wash) * integrated * beamAttenuation(axial, wash) * shape * rayScatter
           * beamClipFade(point) * smoothstep(BEAM_NEAR_FADE_START_M, BEAM_NEAR_FADE_END_M, t);
+        // Test the first visible air against full-resolution opaque depth, even
+        // when the near plane cut leaves only the proxy's exit face to draw it.
+        if (air > 0.0) {
+          gl_FragDepth = sfBeamWindowDepth(sfInterval.x * viewRate);
+          if (worldDistance * viewRate > opaqueZ) lensAlpha = 0.0;
+        }
       }
-      float lensAlpha = sfCap ? 0.0 : lens * nearEyeFade;
-      float legacyAir = sfCap ? 0.0 : body * nearEyeFade;
-      gl_FragColor.a = clamp((mix(legacyAir, air, sfInterval.z) + lensAlpha) * uIntensity, 0.0, 1.0);
+      gl_FragColor.a = clamp((air + lensAlpha) * uIntensity, 0.0, 1.0);
     }`,
         },
       ],
@@ -240,6 +232,7 @@ export class BeamVolumeCoverage {
       const sourceMaterial = mesh.material;
       const sourceGeometry = mesh.geometry;
       const material = cloneMaterialWithHooks(sourceMaterial);
+      material.defines.SF_BEAM_INTERVAL = 1;
       // Only the shape belongs to the variant. Runtime optics still update the original uniforms.
       material.uniforms = { ...sourceMaterial.uniforms, uSfBeamShape: { value: this.disabledShape } };
       registerShaderHook(material, INTERVAL_HOOK);

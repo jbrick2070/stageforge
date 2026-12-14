@@ -68,7 +68,8 @@ test('closed proxy covers axial, inside and clipped rays once while retaining de
   expect(observed.crossingGreen).toBeGreaterThan(0.005);
   expect(observed.crossingGreen).toBeCloseTo(observed.secondGreen, 5);
   expect(observed.blocked[0]).toBeGreaterThan(0.005);
-  expect(observed.blockedCenterError).toBe(0);
+  expect(observed.blocked[0]).toBeLessThan(observed.side[0]);
+  expect(observed.blocked[0]).toBeGreaterThan(observed.oldBlocked[0]);
   expect(observed.directError).toBeLessThanOrEqual(1);
   expect(observed.batchKeyStable).toBe(true);
   expect(observed.scrimError).toBe(0);
@@ -85,6 +86,51 @@ test('closed proxy covers axial, inside and clipped rays once while retaining de
   const depthSteps = observed.depthSweep.slice(1).map((value, i) => Math.abs(value - observed.depthSweep[i]));
   expect(Math.max(...depthSteps)).toBeLessThan(0.015);
   expect(observed.depthSweep.at(-1)).toBeCloseTo(observed.side[0], 5);
+});
+
+test('resolved opaque depth clips beam air and preserves additive linear HDR before bloom', async ({ page }, testInfo) => {
+  const issues = [];
+  page.on('console', message => {
+    if (/INVALID_OPERATION|WebGLProgram/.test(message.text())) issues.push(message.text());
+  });
+  await page.addScriptTag({ content: harness });
+  const { images, ...result } = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'depth'));
+  await testInfo.attach('depth-and-hdr', { body: JSON.stringify(result, null, 2), contentType: 'application/json' });
+  for (const [name, url] of Object.entries(images)) {
+    await testInfo.attach(name, { body: Buffer.from(url.split(',')[1], 'base64'), contentType: 'image/png' });
+  }
+  expect(issues).toEqual([]);
+  expect(result.depthReleases).toBe(2);
+  expect(result.distinctDepth).toBe(true);
+  expect(result.sharedDepthCleared).toBe(true);
+  expect(result.memory.samples).toBe(2);
+  for (const { pose, aa, open, front, through, behind } of result.frames) {
+    const label = `${pose}, ${aa}`;
+    expect(front.center, label).toBe(0);
+    expect(through.center, label).toBeGreaterThan(open.center * 0.05);
+    expect(through.center, label).toBeLessThan(open.center * 0.95);
+    expect(Math.abs(behind.center / open.center - 1), label).toBeLessThan(0.002);
+    expect(through.energy, label).toBeGreaterThan(front.energy);
+  }
+  expect(result.line[1.1].occluded).toBe(result.line[1.1].open);
+  expect(result.line[-0.7].occluded).toBeGreaterThan(0);
+  expect(result.line[-0.7].occluded).toBeLessThan(result.line[-0.7].open * 0.75);
+  expect(result.line[-0.7].center).toBe(0);
+  const states = Object.fromEntries(result.states.map(row => [row.name, row]));
+  const relativeError = (actual, expected) => Math.abs(actual / expected - 1);
+  for (const count of [2, 4]) {
+    expect(relativeError(states[`${count} red`].energy[0], states['1 red'].energy[0] * count)).toBeLessThan(0.002);
+  }
+  expect(states['4 red'].center[0]).toBeGreaterThan(1);
+  expect(states['4 red'].displayCenter[0]).toBeGreaterThan(states['1 red'].displayCenter[0]);
+  expect(states['saturated source'].center[0]).toBe(1);
+  expect(states['saturated source doubled'].center[0]).toBe(1);
+  for (let channel = 0; channel < 3; channel++) {
+    const expected = [0, 1, 2, 3].reduce((sum, i) => sum + states[`mixed source ${i}`].energy[channel], 0);
+    expect(relativeError(states.mixed.energy[channel], expected)).toBeLessThan(0.002);
+    expect(relativeError(states['mixed reversed'].energy[channel], expected)).toBeLessThan(0.002);
+    expect(relativeError(states['mixed bloom'].energy[channel], expected)).toBeLessThan(0.002);
+  }
 });
 
 test('head-on single scattering projects gobos in both atlas modes and through instancing', async ({ page }) => {
@@ -134,7 +180,7 @@ test('Cinematic draws only asynchronously prepared interval variants across rend
   const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'precompile'));
   await testInfo.attach('shader-transition', { body: JSON.stringify(observed, null, 2), contentType: 'application/json' });
   expect(observed.gatedCompiles).toBe(0);
-  for (const key of ['low', 'ortho', 'xr', 'waiting', 'scrim', 'dry', 'changedGeometry', 'changedMaterial', 'nextPending', 'exited', 'reentered']) {
+  for (const key of ['low', 'lowTier', 'xr', 'waiting', 'scrim', 'dry', 'changedGeometry', 'changedMaterial', 'nextPending', 'exited', 'reentered']) {
     expect(observed[key], key).toEqual(['legacy']);
   }
   expect(observed.first.draws).toEqual(['legacy']);

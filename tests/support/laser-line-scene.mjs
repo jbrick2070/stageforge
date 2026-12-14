@@ -73,7 +73,7 @@ function pixelSummary(pixels, stride, box, line) {
   };
 }
 
-function writeSegment(ribbon, index, start, end) {
+export function writeSegment(ribbon, index, start, end) {
   const { position, other, ribbonColor, edge } = ribbon.geometry.attributes;
   const codes = [-1, 1, -2, 1, 2, -2];
   for (let i = 0; i < codes.length; i++) {
@@ -110,6 +110,11 @@ export function sampleLaserLines(capture = false) {
   const renderer = new THREE.WebGLRenderer({ antialias: false });
   const scene = new THREE.Scene();
   const ribbon = new IldaScanEnergyProjector({ frames: [] }, 2, false);
+  const material = ribbon.mesh.material;
+  const fadeReference = material.clone();
+  fadeReference.uniforms = { ...material.uniforms, referenceFade: { value: 1 } };
+  fadeReference.vertexShader = `uniform float referenceFade;\n${material.vertexShader}`
+    .replace(/vRadialFade = smoothstep\([^;]+;/, 'vRadialFade = referenceFade;');
   ribbon.mesh.visible = true;
   ribbon.geometry.setDrawRange(0, 6);
   ribbon.setAppearance(gain, 0.5);
@@ -209,6 +214,36 @@ export function sampleLaserLines(capture = false) {
     return { joinError, crossingError, crossingPeak, clipDifference, clippedEnergy: sum(clipped), behindEnergy, darkEnergy, outsideEnergy };
   }
 
+  function checkNearFade(cam, eyeCamera) {
+    const energy = () => draw(eyeCamera).reduce((sum, value, i) => i % 4 === 0 ? sum + THREE.DataUtils.fromHalfFloat(value) : sum, 0);
+    cam.near = 0.18;
+    cam.updateProjectionMatrix();
+    ribbon.mesh.position.z = 0;
+    ribbon.setAppearance(0.35, 0.5);
+    const eye = cam.position;
+    const end = new THREE.Vector3(-0.7, 0.12, -2.7);
+    return [0.04, 0.14, 0.28].map(x => {
+      const start = new THREE.Vector3(x, 0.12, 0.05);
+      writeSegment(ribbon, 0, start.toArray(), end.toArray());
+      const closestAt = depth => {
+        const clippedStart = start.clone().lerp(end, (depth + start.z) / (start.z - end.z));
+        return new THREE.Line3(clippedStart, end).closestPointToPoint(eye, true, new THREE.Vector3()).distanceTo(eye);
+      };
+      const expectedDistance = closestAt(0.42);
+      const baselineDistance = closestAt(cam.near);
+      const current = energy();
+      ribbon.mesh.material = fadeReference;
+      try {
+        fadeReference.uniforms.referenceFade.value = THREE.MathUtils.smoothstep(expectedDistance, 0.30, 1);
+        const reference = energy();
+        fadeReference.uniforms.referenceFade.value = THREE.MathUtils.smoothstep(baselineDistance, 0.30, 1);
+        return { baselineDistance, expectedDistance, current, reference, oldTrimFade: energy() };
+      } finally {
+        ribbon.mesh.material = material;
+      }
+    });
+  }
+
   try {
     const gl = renderer.getContext();
     const resolvedSamples = [];
@@ -219,6 +254,7 @@ export function sampleLaserLines(capture = false) {
     const sampleCounts = Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES));
     const result = [];
     const geometry = [];
+    const nearFade = [];
     const stereoDifferences = [];
     for (const samples of [0, 4]) {
       if (samples && !sampleCounts.includes(samples)) throw new Error('RGBA16F 4x MSAA is required for line-energy verification');
@@ -226,6 +262,7 @@ export function sampleLaserLines(capture = false) {
       target.dispose();
       const eyes = [];
       for (const [eye, box] of boxes.entries()) {
+        ribbon.setAppearance(gain, 0.5);
         const camera = new THREE.PerspectiveCamera(55, box.width / box.height, 0.6, 100);
         camera.position.x = (eye ? 1 : -1) * 0.032;
         camera.updateMatrixWorld();
@@ -266,10 +303,14 @@ export function sampleLaserLines(capture = false) {
         }
       }
       stereoDifferences.push({ samples, mismatchedChannels });
+      for (const [eye, cam] of eyes.entries()) {
+        nearFade.push({ samples, eye, points: checkNearFade(cam, new THREE.ArrayCamera([cam])) });
+      }
     }
-    return { sampleCounts, resolvedSamples, result, geometry, stereoDifferences, ...(capture ? { sheet: sheet.toDataURL() } : {}) };
+    return { sampleCounts, resolvedSamples, result, geometry, nearFade, stereoDifferences, ...(capture ? { sheet: sheet.toDataURL() } : {}) };
   } finally {
     ribbon.dispose();
+    fadeReference.dispose();
     target.dispose();
     renderer.dispose();
   }

@@ -394,6 +394,9 @@ describe('Wave E1: XR Diet, Cinematic Depth Core & Guards (EL1-EL5, EL8)', () =>
     assert.match(beamPatched.fragmentShader, /uSfDepthFxOn/);
     assert.match(beamPatched.fragmentShader, /clipFade \*= smoothstep/);
     assert.match(beamPatched.fragmentShader, /floorFade \* deckFade \* wallFade \* scrimAtten/);
+    const physicalAttenuation = beamPatched.fragmentShader.split('float beamClipFade(')[1].split('float beamAttenuation(')[0];
+    assert.doesNotMatch(physicalAttenuation, /uSfLinDepth|gl_FragCoord/);
+    assert.match(beamPatched.fragmentShader, /if \(!sfIntervalActive\)/);
 
     const vaporBasePatched = depthAwareFx.testApplyDepthFxPatch('vapor', litPuffs.VAPOR_FRAG_BASE);
     assert.equal(vaporBasePatched.applied, true);

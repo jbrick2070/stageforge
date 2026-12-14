@@ -25,6 +25,7 @@ test('built Desktop renders the Cinematic beam pass and returns to the ordinary 
       const probe = window.stageforgeProbe;
       probe.setPreviewFramesPaused(true);
       probe.setQualityPreset('cinematic');
+      probe.setRenderSettings({ aa: 'none' });
     });
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().cinematic?.depthFxActive)).toBe(true);
     const cinematic = await page.evaluate(() => {
@@ -35,6 +36,16 @@ test('built Desktop renders the Cinematic beam pass and returns to the ordinary 
     expect(cinematic.activePasses).toContain('CinematicFxPass');
     expect(cinematic.cinematic.hookedMaterialCount).toBeGreaterThan(0);
     expect(cinematic.batcher.released).toBe(0);
+    expect(cinematic.cinematic.fxRTActive).toBe(false);
+    const msaa = await page.evaluate(() => {
+      const probe = window.stageforgeProbe;
+      probe.setRenderSettings({ aa: 'msaa' });
+      probe.stepAndReadLuminance(250, undefined, 22_750);
+      return probe.graphicsProbe().cinematic;
+    });
+    expect(msaa.depthFxActive).toBe(true);
+    expect(msaa.fxRTActive).toBe(true);
+    expect(msaa.estimatedRtBytes).toBeGreaterThan(cinematic.cinematic.estimatedRtBytes);
     await page.evaluate(() => {
       const probe = window.stageforgeProbe;
       probe.setQualityPreset('balanced');

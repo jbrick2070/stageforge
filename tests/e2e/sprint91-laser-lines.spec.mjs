@@ -55,6 +55,14 @@ test('ILDA ribbon coverage conserves linear energy through fractional-pixel moti
     expect(row.peak, label).toBeGreaterThan(35);
     expect(row.maxDelta, label).toBeLessThanOrEqual(2);
   }
+  for (const { eye, samples, points } of measured.nearFade) {
+    for (const point of points) {
+      const label = `eye ${eye + 1}, ${samples}x MSAA, closest ${point.baselineDistance.toFixed(3)} m`;
+      expect(point.reference, label).toBeGreaterThan(0.005);
+      expect(Math.abs(point.current / point.reference - 1), label).toBeLessThan(0.005);
+      expect(point.oldTrimFade, label).toBeLessThan(point.current * 0.15);
+    }
+  }
 });
 
 test('Studio stereo uses opted-in ribbons, hides the legacy fallback in WebXR, and restores it on exit', async ({ page }) => {
