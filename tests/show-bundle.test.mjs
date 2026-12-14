@@ -34,7 +34,7 @@ test('file-open dispatch reads BOM-prefixed shows and rigs, and the save dispatc
   }
 });
 
-test('portable saves verify the trajectory ID, digest and bytes against the document declarations', async () => {
+test('portable saves require referenced trajectories and retain unused inventory metadata', async () => {
   const metadata = {
     id: 'encore', role: 'drone-trajectory', name: 'encore.sf-trajectory', mime: 'application/octet-stream', required: false,
     provenance: { source: 'test', importedAt: '2026-01-01T00:00:00.000Z', originalName: 'encore.sf-trajectory' },
@@ -47,10 +47,17 @@ test('portable saves verify the trajectory ID, digest and bytes against the docu
   const wrongDigest = await createBundleAsset(metadata, new Uint8Array(payload.byteLength));
   const droneShow = makeShowFile(show.rig, show.cues, show.look, show.activeCueId, show.controls,
     show.timeline, show.media, show.stage, show.interchange, show.crowd, show.cameraShots, {
-    spectacle: { version: 1, mode: 'preview-only', seed: 1, assets: [{
-      id: metadata.id, role: metadata.role, sha256: exact.entry.sha256, bytes: exact.entry.bytes,
-      format: 'sf-trajectory', version: 1, droneCount: 1, durationMs: 1000,
-    }] },
+    spectacle: {
+      version: 1, mode: 'preview-only', seed: 1,
+      assets: [{
+        id: metadata.id, role: metadata.role, sha256: exact.entry.sha256, bytes: exact.entry.bytes,
+        format: 'sf-trajectory', version: 1, droneCount: 1, durationMs: 1000,
+      }],
+      droneGroups: [{
+        id: 'swarm-1', count: 1, source: 'asset', assetId: metadata.id, originM: [0, 0, 0],
+        yawDeg: 0, scale: 1, minClearanceM: 1, startMs: 0,
+      }],
+    },
   });
   const missing = /Missing required drone trajectory asset "encore"/;
   const [placeholder] = await verifyBundleAssetInputs([exact.entry], () => undefined);
@@ -64,6 +71,14 @@ test('portable saves verify the trajectory ID, digest and bytes against the docu
   const opened = await openShowBundle(await bytes(await createShowBundle(droneShow, media, [exact])));
   assert.deepEqual(opened.show.spectacle.assets, droneShow.spectacle.assets);
   assert.deepEqual(opened.assets[0].data, payload);
+  const inventoryOnly = parseShowFile(JSON.stringify({
+    ...droneShow,
+    spectacle: { ...droneShow.spectacle, droneGroups: [] },
+  }));
+  const inventoryBundle = await openShowBundle(await bytes(await createShowBundle(inventoryOnly, media, [])));
+  assert.deepEqual(inventoryBundle.show.spectacle.assets, droneShow.spectacle.assets);
+  assert.equal(inventoryBundle.assets.length, 0);
+  assert.deepEqual(parseShowFile(serializeLooseShow(inventoryOnly, [])).spectacle.assets, droneShow.spectacle.assets);
 });
 
 test('plain show JSON and bundle show.json compact to the inclusive UTF-8 reader limit', async () => {

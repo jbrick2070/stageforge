@@ -7,7 +7,7 @@ import {
 import { MAX_SHOW_JSON_BYTES, parseShowFile, parseShowFileAsync, preloadShowSchemaForDocumentJson, referencedFiles, type StageForgeShowFile } from './showFile';
 import { parseRigJson } from './rigImport';
 import { getCachedAsset, putCachedAsset } from './assetCache';
-import type { SpectacleTrajectoryAsset } from '../types/spectacleTypes';
+import type { SpectacleDocument, SpectacleTrajectoryAsset } from '../types/spectacleTypes';
 import type { ShowSaveArchiveFormat } from './documentReplacement';
 
 export { relinkBundleAssets, type BundleAssetManifestEntry } from './bundleAssets';
@@ -163,15 +163,30 @@ export async function createShowBundle(
   return writeShowBundle(show, assets, typed ?? []);
 }
 
-/** Trajectory declarations bind the asset role, ID and content independently of manifest flags. */
+export function referencedDroneTrajectories(doc: SpectacleDocument | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const group of doc?.droneGroups ?? []) {
+    if (group.assetId) ids.add(group.assetId);
+  }
+  for (const program of doc?.programs ?? []) {
+    for (const track of program.droneTracks ?? []) {
+      if (track.trajectoryAssetId) ids.add(track.trajectoryAssetId);
+    }
+  }
+  return ids;
+}
+
+/** Referenced trajectories bind the asset role, ID and content independently of manifest flags. */
 function verifyDocumentAssets(
   show: StageForgeShowFile, entries: readonly BundleAssetManifestEntry[], hasData?: (path: string) => boolean,
 ): void {
-  const trajectories = show.spectacle?.assets;
-  if (!trajectories?.length) return;
+  const spectacle = show.spectacle;
+  if (!spectacle?.assets?.length) return;
+  const referenced = referencedDroneTrajectories(spectacle);
   const byId = new Map(entries.filter(entry => entry.role === 'drone-trajectory').map(entry => [entry.id, entry]));
-  for (const asset of trajectories) {
+  for (const asset of spectacle.assets) {
     const entry = byId.get(asset.id);
+    if (!entry && !referenced.has(asset.id)) continue;
     if (!entry || entry.sha256 !== asset.sha256 || entry.bytes !== asset.bytes || (hasData && !hasData(entry.path))) {
       throw new Error(`Missing required drone trajectory asset "${asset.id}". Relink the original in Show files before saving a bundle.`);
     }

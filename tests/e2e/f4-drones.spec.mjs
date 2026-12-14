@@ -183,6 +183,25 @@ test('rig and reviewed MVR imports preserve drone bytes through a clean-profile 
     await expect(commit).toHaveText('✓ Commit to Show');
     await commit.click();
     await expect.poll(() => droneCount(reopened), POLL).toBe(24);
+
+    // A show with only an unused declaration can save and re-import the swarm in one action.
+    const inventory = JSON.parse(plain);
+    delete inventory.spectacle.droneGroups;
+    for (const program of inventory.spectacle.programs ?? []) delete program.droneTracks;
+    const inventoryFiles = await showFiles(reopened);
+    await inventoryFiles.getByLabel('Open show file').setInputFiles({
+      name: 'unused-trajectory.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(inventory)),
+    });
+    await expect(inventoryFiles).toBeHidden();
+    await expect.poll(() => droneCount(reopened)).toBe(0);
+    const inventorySave = await showFiles(reopened);
+    const inventoryZip = unzipSync(await saveFromFiles(reopened, inventorySave, 'Save show (.sfshow)'));
+    expect(JSON.parse(strFromU8(inventoryZip['show.json'])).spectacle.assets).toEqual(inventory.spectacle.assets);
+    await inventorySave.getByRole('button', { name: 'Close Show files' }).click();
+    await reopened.getByTestId('f4-import-file').setInputFiles(source);
+    await expect(commit).toHaveText('✓ Commit to Show');
+    await commit.click();
+    await expect.poll(() => droneCount(reopened), POLL).toBe(12);
   } finally {
     await fresh.close();
   }

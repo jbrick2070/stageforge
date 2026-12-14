@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 // Static (not dynamic) import: `bundleAssets` already exports this from its own chunk, so the lazy editor adds 0 B there.
 import { bundleAssetPath, createBundleAsset, verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetInput } from '../../data/bundleAssets';
+import { referencedDroneTrajectories } from '../../data/showBundle';
 import type { SpectacleEditResult } from '../../data/spectacleEdit';
 import type {
   DroneFormationShape,
@@ -373,17 +374,19 @@ function findTrajectoryRepairs(
   const imported = new Map(result.spectaclePatch.assets.map(asset => [contentKey(asset), asset.id]));
   const entries = new Map(bundle?.entries.filter(entry => entry.role === 'drone-trajectory').map(entry => [entry.id, entry]));
   const available = new Set(bundle?.availableDigests);
-  const matching = new Set<string>();
+  const referenced = referencedDroneTrajectories(doc);
+  const missingReferencedContent = new Set<string>();
   const repairs: { sourceId: string; asset: SpectacleTrajectoryAsset }[] = [];
   for (const asset of doc?.assets ?? []) {
-    const sourceId = imported.get(contentKey(asset));
+    const key = contentKey(asset);
+    const sourceId = imported.get(key);
     if (!sourceId) continue;
     const entry = entries.get(asset.id);
     if (entry?.sha256 === asset.sha256 && entry.bytes === asset.bytes && available.has(entry.sha256)) continue;
-    matching.add(contentKey(asset));
+    if (referenced.has(asset.id)) missingReferencedContent.add(key);
     repairs.push({ sourceId, asset });
   }
-  return repairs.length && matching.size === imported.size ? repairs : undefined;
+  return { repairs, restoreOnly: repairs.length > 0 && missingReferencedContent.size === imported.size };
 }
 
 function DroneImporter({ api, doc, commitWithAssets, readBundleAssets }: DroneEditorProps) {
@@ -435,10 +438,9 @@ function DroneImporter({ api, doc, commitWithAssets, readBundleAssets }: DroneEd
       const { runDroneImportAsync } = await import('../../importers/droneImportRunner');
       const res = await runDroneImportAsync(input, { signal: controller.signal, originM: [0, 0, -30] });
       if (controller.signal.aborted) return;
-      const repairs = findTrajectoryRepairs(docRef.current, res, readBundleAssets?.());
-      const capProblem = repairs ? null : api.droneImportCapProblem(docRef.current, res.report.droneCount, 1, 1);
-      if (capProblem) setProblem(capProblem);
-      else setResult(res);
+      const { restoreOnly } = findTrajectoryRepairs(docRef.current, res, readBundleAssets?.());
+      if (!restoreOnly) api.applyDroneImport(docRef.current ?? api.createEmptySpectacle(), res.spectaclePatch);
+      setResult(res);
     } catch (err) {
       if (!controller.signal.aborted) setProblem(err instanceof Error ? err.message : String(err));
     } finally {
@@ -478,34 +480,31 @@ function DroneImporter({ api, doc, commitWithAssets, readBundleAssets }: DroneEd
     setCommitting(true);
     try {
       const bundleAtStart = readBundleAssets?.();
-      const repairs = findTrajectoryRepairs(docAtStart, picked, bundleAtStart);
+      const { repairs, restoreOnly } = findTrajectoryRepairs(docAtStart, picked, bundleAtStart);
       const metadata = (id: string) => ({
         id, role: 'drone-trajectory' as const, name: `${id}.sf-trajectory`, mime: 'application/octet-stream', required: true,
         provenance: { source: `skybrush-import:${picked.report.dialect}`, importedAt: IMPORT_PROVENANCE_AT, originalName: (names[0] ?? `${id}.skyc`).slice(0, 255) },
       });
-      let inputs: readonly BundleAssetInput[];
-      if (repairs) {
-        const sourceBytes = new Map(repairs.map(({ sourceId, asset }) => [asset.id, picked.assetBytes.get(sourceId)]));
-        const entries = repairs.map(({ asset }) => ({
-          ...metadata(asset.id), path: bundleAssetPath(asset.sha256), sha256: asset.sha256, bytes: asset.bytes,
-        }));
-        inputs = await verifyBundleAssetInputs(entries, entry => sourceBytes.get(entry.id));
-      } else {
+      const sourceBytes = new Map(repairs.map(({ sourceId, asset }) => [asset.id, picked.assetBytes.get(sourceId)]));
+      const repairEntries = repairs.map(({ asset }) => ({
+        ...metadata(asset.id), path: bundleAssetPath(asset.sha256), sha256: asset.sha256, bytes: asset.bytes,
+      }));
+      const inputs = [...await verifyBundleAssetInputs(repairEntries, entry => sourceBytes.get(entry.id))];
+      if (!restoreOnly) {
         const preview = api.applyDroneImport(docAtStart ?? api.createEmptySpectacle(), picked.spectaclePatch);
-        const imported: BundleAssetInput[] = [];
         for (const [sourceId, bytes] of picked.assetBytes) {
-          imported.push(await createBundleAsset(metadata(preview.assetIds.get(sourceId) ?? sourceId), bytes));
+          const id = preview.assetIds.get(sourceId) ?? sourceId;
+          if (!sourceBytes.has(id)) inputs.push(await createBundleAsset(metadata(id), bytes));
         }
-        inputs = imported;
       }
       if (!mountedRef.current || resultRef.current !== picked || docRef.current !== docAtStart) return;
-      if (repairs && readBundleAssets?.() !== bundleAtStart) {
+      if (repairs.length > 0 && readBundleAssets?.() !== bundleAtStart) {
         setProblem('Show attachments changed while reading. Review the import and try again.');
         return;
       }
       if (commitRef.current(
-        repairs ? 'Restored missing drone trajectories' : 'Drone show imported',
-        (d) => repairs ? { doc: d, refs: [] } : api.applyDroneImport(d, picked.spectaclePatch), inputs,
+        restoreOnly ? 'Restored missing drone trajectories' : 'Drone show imported',
+        (d) => restoreOnly ? { doc: d, refs: [] } : api.applyDroneImport(d, picked.spectaclePatch), inputs,
       )) {
         qaAbort.current?.abort();
         setResult(null);
@@ -519,7 +518,7 @@ function DroneImporter({ api, doc, commitWithAssets, readBundleAssets }: DroneEd
     }
   };
   const report = result?.report;
-  const restoresTrajectories = result && findTrajectoryRepairs(doc, result, readBundleAssets?.());
+  const restoresTrajectories = result && findTrajectoryRepairs(doc, result, readBundleAssets?.()).restoreOnly;
   return (
     <div className={C.card} data-testid="f4-importer">
       <div className={C.head}>Import Asset · Skybrush (.skyc / .skyb / CSV ZIP) &amp; Drone CSV (max 64 MiB)</div>
