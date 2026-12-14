@@ -704,13 +704,15 @@ test('Realism 7 MegaPointe square-law preview preserves addressed colour and lim
     for (let i = 0; i < 6; i++) p.stepAndReadLuminance(250);
     const reducedSteady = preview();
     const rises = [];
+    const stepMs = 50;
     let limited = false;
     let prev = preview();
     for (let i = 0; i < 40; i++) {
       p.patchShowState({ beamIntensity: i % 2 === 0 ? 1 : 0.7 });
-      const frame = p.stepAndReadLuminance(50);
+      const frame = p.stepAndReadLuminance(stepMs);
       const next = preview();
-      if (next - prev > 0.1) rises.push(frame.elapsedMs);
+      // Use the fixed step clock so a rise exactly 1 s later stays outside the half-open window.
+      if (next - prev > 0.1) rises.push(i * stepMs);
       prev = next;
       limited ||= frame.previewFlashLimiting;
     }
@@ -722,7 +724,7 @@ test('Realism 7 MegaPointe square-law preview preserves addressed colour and lim
   expect(effects.limited).toBe(true);
   expect(effects.rises.length).toBeGreaterThan(0);
   for (const rise of effects.rises) {
-    expect(effects.rises.filter((time) => time >= rise && time < rise + 1000).length).toBeLessThanOrEqual(3);
+    expect(effects.rises.filter((time) => time >= rise && time < rise + 1000).length, JSON.stringify(effects.rises)).toBeLessThanOrEqual(3);
   }
 });
 
